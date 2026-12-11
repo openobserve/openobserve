@@ -162,6 +162,18 @@ export interface OnCallTeamMember {
   user_email: string;
 }
 
+/** What removing a user from the org does to the on-call teams they are the last member of. */
+export interface OnCallLeaveImpact {
+  deleted_teams: string[];
+  left_empty: { team: string; reason: string }[];
+}
+
+/** Whether a team could be deleted now; `reason` is the server's refusal when it could not. */
+export interface OnCallDeleteBlocker {
+  blocked: boolean;
+  reason: string | null;
+}
+
 /// A window a rotation is restricted to. Days are 0 = Monday .. 6 = Sunday,
 /// matching the engine; minutes are from local midnight in the team's zone.
 export interface TimeWindow {

@@ -30208,7 +30208,6 @@
     "rotationPreviewEmpty": "Wählen Sie Personen und eine erste Übergabe, um zu sehen, wer wann Bereitschaft hat.",
     "rotationPreviewNow": "Jetzt – {until}",
     "defaultRotationName": "Rotation",
-    "teamCreatedWithoutMembers": "Das Team wurde erstellt, aber seine Mitglieder konnten nicht hinzugefügt werden. Fügen Sie sie auf dem Tab „Mitglieder“ hinzu.",
     "teamCreatedWithoutRotation": "Das Team und seine Mitglieder wurden erstellt, aber die Rotation konnte nicht gespeichert werden. Legen Sie sie auf dem Tab „Dienstplan“ fest.",
     "membersNextStep": "Nächster Schritt: Öffnen Sie den Dienstplan, um festzulegen, wer Primär ist und wie oft die Übergabe erfolgt.",
     "scheduleNeedsMembers": "Fügen Sie zuerst Personen auf dem Tab „Mitglieder“ hinzu – eine Rotation kann nur Personen enthalten, die zum Team gehören.",

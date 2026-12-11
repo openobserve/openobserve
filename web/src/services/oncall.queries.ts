@@ -567,8 +567,12 @@ export const recheckOncallReach = async (org: string) => {
 
 export const createTeamMutation = (org: string) =>
   mutationOptions({
-    mutationFn: (data: { name: string; timezone: string; description?: string | null }) =>
-      oncallService.createTeam({ org_identifier: org, data }),
+    mutationFn: (data: {
+      name: string;
+      timezone: string;
+      description?: string | null;
+      members: string[];
+    }) => oncallService.createTeam({ org_identifier: org, data }),
     // A new team starts unstaffed, so it is part of the coverage answer at once; the first one lets incidents page.
     meta: {
       invalidates: [
@@ -623,7 +627,11 @@ export const removeTeamMemberMutation = (org: string, teamId: string) =>
   mutationOptions({
     mutationFn: (userEmail: string) =>
       oncallService.removeMember({ org_identifier: org, team_id: teamId, user_email: userEmail }),
-    meta: { invalidates: teamWriteScopes(org, teamId), silentError: true },
+    // The teams list too: removing the last member deletes the team.
+    meta: {
+      invalidates: [...teamWriteScopes(org, teamId), oncallKeys.teamsAll(org)],
+      silentError: true,
+    },
   });
 
 /// Every client schedule write is a human's, so none of it is the untouched default; one place, so no caller can forget.
@@ -879,27 +887,16 @@ export const promoteResponseMutation = (org: string) =>
   });
 
 /**
- * Creating a team is three calls, and the id only exists after the first, so
- * these two carry it in the variables instead of binding it at setup. The new
- * team has nothing cached under its own prefix yet, which is why dropping the
- * teams scope is enough.
+ * Creating a team is two calls, and the id only exists after the first, so
+ * the schedule write carries it in the variables instead of binding it at
+ * setup. The new team has nothing cached under its own prefix yet, which is
+ * why dropping the teams scope is enough.
  */
 const newTeamScopes = (org: string) => [
   oncallKeys.teamsAll(org),
   oncallKeys.coverageGaps(org),
   oncallKeys.myAll(org),
 ];
-
-export const staffNewTeamMembersMutation = (org: string) =>
-  mutationOptions({
-    mutationFn: ({ teamId, userEmails }: { teamId: string; userEmails: string[] }) =>
-      oncallService.addMembers({
-        org_identifier: org,
-        team_id: teamId,
-        data: { user_emails: userEmails },
-      }),
-    meta: { invalidates: newTeamScopes(org), silentError: true },
-  });
 
 export const staffNewTeamScheduleMutation = (org: string) =>
   mutationOptions({

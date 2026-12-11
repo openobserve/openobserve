@@ -404,9 +404,12 @@ class OnCallClient:
     # ---- teams and rosters --------------------------------------------------
 
     def create_team(self, name: str | None = None, *, timezone: str = "UTC",
-                    description: str = "api test") -> requests.Response:
+                    description: str = "api test",
+                    members: list[str] | None = None) -> requests.Response:
+        """A team needs a member, so it defaults to the caller, who is always one of the org."""
         body = {"name": name or uniq(f"{PREFIX}_team"), "timezone": timezone,
-                "description": description}
+                "description": description,
+                "members": [self._c.email] if members is None else members}
         resp = self.oc("POST", "teams", json=body)
         if resp.status_code == 200:
             team_id = resp.json().get("id")
@@ -442,13 +445,7 @@ class OnCallClient:
         members exist, so after this the team resolves somebody on call without
         a schedule ever being PUT.
         """
-        tid = self.team_id(**kw)
-        for email in emails:
-            resp = self.add_member(tid, email)
-            if resp.status_code != 200:
-                raise AssertionError(
-                    f"adding {email} to {tid} failed: {resp.status_code} {resp.text}")
-        return tid
+        return self.team_id(members=emails, **kw)
 
     # ---- schedule, rotations, covers ---------------------------------------
 

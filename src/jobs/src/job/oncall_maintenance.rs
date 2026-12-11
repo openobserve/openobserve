@@ -281,7 +281,7 @@ async fn warn_about(
                 team_name: gap.team.name.clone(),
                 title: "coverage gap".to_string(),
                 priority: config::meta::alerts::priority::AlertPriority::P3,
-                reason: "you are on this team, or an admin of this org".to_string(),
+                reason: "you are on this team".to_string(),
                 detail_url: schedule_url.clone(),
                 // No alert behind this one, so no runbook to follow.
                 runbook_url: None,

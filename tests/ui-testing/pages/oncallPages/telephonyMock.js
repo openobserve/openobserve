@@ -3,7 +3,6 @@ const { request: playwrightRequest } = require('@playwright/test');
 const testLogger = require('../../playwright-tests/utils/test-logger.js');
 const { getAuthHeaders } = require('../../playwright-tests/utils/cloud-auth.js');
 const {
-  addTeamMembers,
   api,
   baseUrl,
   createOrg,
@@ -329,8 +328,7 @@ async function stageTeamWithPerson(page, mock, prefix, { channels = ['email', 's
   await mock.verifyPhoneAs({ org: orgId(), ...person, phone });
   const verifiedAt = await mock.requests({ to: phone });
   const seq = verifiedAt[verifiedAt.length - 1].seq;
-  const team = await createTeam(page, { name: `${prefix}_team`, timezone: 'UTC' });
-  await addTeamMembers(page, team.id, [person.email]);
+  const team = await createTeam(page, { name: `${prefix}_team`, timezone: 'UTC', members: [person.email] });
   await setTeamSchedule(page, team.id, {
     timezone: 'UTC',
     rotations: [rotation({ id: 'Primary', members: [person.email] })],
