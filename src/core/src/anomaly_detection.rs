@@ -27,7 +27,10 @@ use std::{
 use anyhow::Result;
 use chrono::Utc;
 #[cfg(feature = "enterprise")]
-use config::meta::anomaly_detection::{LEGACY_VALUE_COLUMNS, TIMESTAMP_COLUMNS};
+use config::meta::{
+    anomaly_detection::{LEGACY_VALUE_COLUMNS, TIMESTAMP_COLUMNS},
+    search::{AgentOptions, AgentSearchMode},
+};
 use config::{
     meta::{
         folder::{DEFAULT_FOLDER, FolderType},
@@ -42,10 +45,8 @@ use infra::{
     table::anomaly_detection::config as anomaly_config_table,
 };
 use sea_orm::{IntoActiveModel, Set};
-use search_service::{
-    input::{RangeLimit, SearchInput},
-    streaming::collect::search_by_partitions,
-};
+#[cfg(feature = "enterprise")]
+use search_service::grpc_search::grpc_search;
 use serde::{Deserialize, Serialize};
 use sqlparser::{
     ast::{
@@ -2352,7 +2353,7 @@ async fn checked_template(org_id: &str, name: Option<&str>) -> Result<Option<Str
 
 /// A destination that does not resolve would drop every notification without a word.
 async fn checked_destinations(org_id: &str, names: &[String]) -> Result<()> {
-    crate::alerts::alert::validate_template_and_destinations(org_id, None, names)
+    crate::alerts::alert::validate_template_and_destinations(org_id, None, None, names)
         .await
         .map_err(|e| validation_error(anyhow::anyhow!(e)))
 }
@@ -3440,10 +3441,9 @@ pub async fn execute_anomaly_query(
     let trace_id = config::ider::generate_trace_id();
     let req = anomaly_search_request(query_sql, start_time, end_time, size);
     let stream_type = StreamType::from(stream_type);
-    let input =
-        SearchInput::new(&trace_id, org_id, stream_type, req).with_range_limit(RangeLimit::Skip);
-    let resp = search_by_partitions(input)
+    let resp = grpc_search(&trace_id, org_id, stream_type, None, &req)
         .await
+        .and_then(|output| output.into_response())
         .map_err(|e| anyhow::anyhow!("[anomaly_detection {anomaly_id}] search failed: {e}"))?;
 
     log::info!(
@@ -3498,7 +3498,11 @@ fn anomaly_search_request(
         encoding: config::meta::search::RequestEncoding::Empty,
         regions: vec![],
         clusters: vec![],
-        timeout: 0,
+        timeout: config::get_config()
+            .limit
+            .query_timeout
+            .saturating_mul(10)
+            .max(3600) as i64,
         // Untagged, this multi-day training scan routes to the interactive nodes serving the UI.
         search_type: Some(config::meta::search::SearchEventType::DerivedStream),
         search_event_context: None,
@@ -3507,7 +3511,10 @@ fn anomaly_search_request(
         use_index: true,
         clear_cache: false,
         local_mode: None,
-        agent_options: None,
+        agent_options: Some(AgentOptions {
+            mode: AgentSearchMode::Partition,
+            ..Default::default()
+        }),
         raw_streams: None,
     }
 }

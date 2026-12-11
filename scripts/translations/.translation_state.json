@@ -5813,6 +5813,7 @@
       "isRealTimeBoolean": "189049c577c8ad5d",
       "jsonStringEmpty": "54f3dd1a1287c279",
       "multiTimeRangeEmpty": "dbd2cbfd6ef4989d",
+      "nameExists": "c7c3025ccf8898a1",
       "nameRequired": "97a1c79e4be372d5",
       "periodPositiveNumber": "31f215ed64346ede",
       "promqlRequired": "ca2fe6ad6fb71dee",
@@ -8941,7 +8942,6 @@
       "theLastDays": "ee3c54fbb817578a",
       "theLastHours": "40b5c76cfcfc2ce8",
       "theLastMinutes": "6b296d091ca1e90d",
-      "tokens": "94165fbbd99e8602",
       "tryWider": "fa5a7eee594b884a"
     },
     "fork": {
@@ -9890,6 +9890,7 @@
         "saveFailed": "23dc43b76f6a5d5a",
         "skillTemplate": "0e19fdb58ce8534c",
         "updated": "395502dc72b04228",
+        "viewTitle": "6a0b5d22b04a9d73",
         "wholeNumber": "2562c1e9a5c62c33"
       },
       "healthUnsupported": "9a1cb05d5d98a92d",
@@ -13796,6 +13797,21 @@
   "correlation": {
     "addCustomGroup": "4950e465462971b9",
     "alertDeduplicationMessage": "bc755a6265e8c4a9",
+    "alertDeleted": "8f644ef7b7fd579e",
+    "alertDeletedScoped": "a2109806a4e665f3",
+    "alertEdited": "638d6124e363b066",
+    "alertFilteredBy": "ac23359696799e95",
+    "alertFiresAt": "e9aba087892c3025",
+    "alertLogsBlocked": "c69b79bc4c69817a",
+    "alertMarker": "44a57b22e03d9a66",
+    "alertMarkerCount": "bcbe0c1aaba56c3a",
+    "alertQueryFailed": "573ee4ad731c052b",
+    "alertQueryFailedDetail": "388797897ea6e325",
+    "alertQueryFailedIn": "565bc47abb97385b",
+    "alertQueryFailedMore": "18f1068161112a21",
+    "alertScopeNotApplied": "17298630516f1654",
+    "alertWatchedBy": "a95518dac7de4a9f",
+    "alertWatchesMetric": "212501afb611fad8",
     "all": "a52ace420f2175d0",
     "allNoDataAction": "b7e0d723aaea308a",
     "allNoDataScope": "a0eadd47638dc8e7",
@@ -13838,6 +13854,21 @@
     "fieldsCount": "bfe5d697162d9029",
     "fieldsLabel": "616f48c1db195b6f",
     "filters": "546ebb8eb993ea56",
+    "groupNoDataChecked": "01a362787471b9dc",
+    "groupNoDataMore": "5f4f590acbda8ee3",
+    "groupNoDataNoneMany": "153abe6b9a37c315",
+    "groupNoDataNoneManyUnscoped": "11c95e364669a3d0",
+    "groupNoDataNoneOne": "6cb57d8e9a80acf9",
+    "groupNoDataNoneOneUnscoped": "f813c83fc783a957",
+    "groupNoDataNoneTwo": "ace2fe5e292387a0",
+    "groupNoDataNoneTwoUnscoped": "6fffa7933f2954ab",
+    "groupNoDataShowMany": "2de1d0c1d572bdb2",
+    "groupNoDataShowOne": "586fc6a18e38266d",
+    "groupNoDataTitleMany": "1303c77c37337fd7",
+    "groupNoDataTitleManyUnscoped": "b974d1683bb9ba7e",
+    "groupNoDataTitleOne": "c85818cd3099b54b",
+    "groupNoDataTitleOneUnscoped": "6e80c13c5f247d7a",
+    "groupNoDataWiden": "78c995105861ce11",
     "importFromJson": "09d8ff540ac2c354",
     "importSemanticGroups": {
       "applyChanges": "d80d0faa58963b92",
@@ -16442,14 +16473,15 @@
   },
   "dbm": {
     "activity": {
+      "allOnInstance": "1b9f2be0d314f95d",
       "columns": {
         "application": "e7ad522ea327e5ba",
         "blockedBy": "36931a940259dfe1",
-        "lastQuery": "5d831de673f700e4",
         "query": "b80a37564fbb3c07",
-        "running": "2958ac7c7c1b3823",
         "session": "6959b4159575d8dd",
         "state": "a3b50c476732c740",
+        "time": "33b93476cf597a33",
+        "timeHint": "92a09bdff55970c7",
         "user": "b512d97e7cbf97c2",
         "waitEvent": "7ab15c8cd5a34cdf"
       },
@@ -16512,8 +16544,11 @@
         "description": "e2f61d8b77c5a7ed",
         "title": "149e9cc8645410e5"
       },
+      "pidUnknown": "b23a6a8439c0dde5",
       "searchPlaceholder": "ef5fbaefd6dba726",
+      "snapshotAge": "dcd2862b93e8f791",
       "state": {
+        "active": "96879611650f80a8",
         "unknown": "0e906fd86d00ebf4"
       },
       "summary": {
@@ -16522,7 +16557,11 @@
         "sessions": "6fa3cbf451b2a1d5",
         "waiting": "6e293a8c009e0011"
       },
-      "transactionOpen": "56ca82c3416e10d6",
+      "timeLast": "374c43421c04b22d",
+      "timeRunning": "54d08f0b86564f60",
+      "timeSnapshot": "588830215eac918c",
+      "transactionAgeActive": "0453111d54230fef",
+      "transactionAgeIdle": "c6d44325e253da97",
       "wait": {
         "onCpu": "08e24f59d004b84b",
         "plain": "4e8b10f5aec0b797",
@@ -16530,6 +16569,12 @@
         "remainder": "d3275b24ee951581",
         "remainderNoShare": "5873a8c58a01d102"
       }
+    },
+    "age": {
+      "days": "9ee9a9d813b7ffc7",
+      "hours": "20d19fdf6d827942",
+      "minutes": "69344369fc9ef404",
+      "seconds": "d120e2f60083c437"
     },
     "ai": {
       "blockingFix": "3182b06ef4000954",
@@ -16546,7 +16591,10 @@
       "markerHint": "12a5bb54e13f57b7"
     },
     "blocked": {
+      "blockerState": "f6ca05e190f1c858",
       "columns": {
+        "allInApp": "5937b9162cd38be1",
+        "allOnInstance": "ff729e993c3a1e02",
         "application": "e7ad522ea327e5ba",
         "blocking": "f778a33133e5c30b",
         "heldUpBy": "0d91a125f1d4c944",
@@ -16554,17 +16602,20 @@
         "sessionQuery": "4b26663684cda2d8",
         "stuckQuery": "962ba2da7333d116",
         "waiting": "6e293a8c009e0011",
-        "waitingFor": "68a86b7bebd2e858"
+        "waitingFor": "68a86b7bebd2e858",
+        "waitingHint": "5b27de6bdeda855d"
       },
       "coverage": {
+        "cappedShort": "102b201619ba7b06",
         "checked": "c50d68e9e6803d91",
         "checkedUnknown": "9538b235de44df1b",
         "summary": "e583ffe619b54aab",
-        "summaryCapped": "0f650c7f19870f34",
+        "summaryCapped": "12386e96ad92f6f5",
         "summaryManyRoots": "27de9b3be346a2ab",
         "summaryOneRoot": "d19e135be045694d"
       },
-      "deep": "7a5735c0262c785b",
+      "deep": "55f4604c58eaa3b6",
+      "deepHint": "e97ce210ef86f35e",
       "degraded": "cbed33ad77ea1104",
       "footer": {
         "allLeadBack": "b28f585a7d8cb059",
@@ -16600,6 +16651,7 @@
       "idleInTransaction": "80790b2dabe82b6a",
       "inChain": "9185ac12ea245ca5",
       "lastStatement": "b27c3cbfcbacffbf",
+      "lockType": "7565d547bb9ec3ee",
       "longestWait": "0344209e8a455cc7",
       "notCollecting": {
         "checklistTitle": "cf26b983696fd931",
@@ -16633,9 +16685,9 @@
       },
       "notWaiting": "8ceb5247217bb2fe",
       "perspective": {
-        "blocking": "692c411ee47b3481",
+        "blocking": "36ec0339a3480024",
         "blockingHint": "33c422971e6cc302",
-        "waiting": "e35c2e0fe39fc376",
+        "waiting": "4fcb7e41a89167d0",
         "waitingHint": "9e6c00f40d167720"
       },
       "pills": {
@@ -16645,7 +16697,6 @@
       },
       "rootCount": "ce593fc61daaa6cb",
       "rowActions": {
-        "alertMe": "6b76bf57e7d08007",
         "copy": "8e5a75e93167b5a0",
         "showChain": "5ea85713bb5832cd"
       },
@@ -16676,50 +16727,57 @@
       "waitingOn": "33f64ff69cb80e8a"
     },
     "breakdown": {
+      "kindApp": "0d04bfeb7d64b71c",
+      "kindSchema": "07b091a3fdc4e4c0",
       "loading": "7eb1adad6a1418ed",
       "noSchema": "423ec07ec4376f30",
       "noService": "0ba8105bbc7b85fd",
       "nothingToAttribute": "210b4828b9c22778",
       "queryCount": "b4c1491b12b6dcef",
-      "shortfall": "883e563de1437274"
+      "shareOf": "e936a4d4b07ee273",
+      "shortfall": "883e563de1437274",
+      "worstQuerySpeed": "50f1c818ead8b7bf"
     },
     "common": {
       "actions": "ff8059dc6752afdd",
+      "createAlert": "0d45260035d06818",
       "lastRefreshed": "41200a71998f3e68",
       "loadFailed": "188f776fec6ce374",
       "reload": "0e91610117029a62"
     },
     "coverage": {
-      "lineCountedTo": "d8f1b4147c054a4f",
-      "lineCountedToBehind": "fda756c37a0ee644",
-      "lineExact": "22fc00c3268448a7",
-      "lineExactEstimated": "3abdcfd5183d925a",
-      "lineExactSlowestSchema": "ef3365493b226924",
+      "bannerGap": "e3fe09d1a7268131",
+      "bannerGapToday": "e00c0ddd7c3d538f",
+      "bannerNeverAggregated": "574b3ec31ac18745",
+      "bannerStale": "f893b3ed48ac1d19",
+      "bannerToday": "171a27d61a9d1c0a",
+      "bannerTruncated": "2143c2f1c3a3f579",
+      "bannerTruncatedStale": "0fceffc82672eeff",
+      "bannerUncodedErrors": "ccbe42cf9a0cbfc1",
+      "bannerYesterday": "b40b2e7a0047c13c",
+      "details": "45989de49fb7f66d",
+      "lagDays": "901bac8a657292dd",
+      "lagDaysShort": "3f2e9c59984c0b94",
+      "lagHours": "e2f49aad27ca4b0f",
+      "lagHoursShort": "068deca46a360c34",
+      "lagMinutes": "9a36ae74b40ffa3a",
+      "lagMinutesShort": "913185ba21fbe409",
       "lineGap": "71db3c726692dd2f",
-      "lineHealthy": "ad6f89d68992ae3f",
-      "lineHealthyAll": "9724ad1e593159ca",
-      "lineHealthyAllEstimated": "4ee79e730680ad42",
-      "lineQuery": "40f2ccb80331a448",
-      "lineRemainder": "a7837a746f591c45",
-      "lineStale": "b2cda703219a3a2d",
-      "lineSubset": "2a2dc4a6ecfc51b9",
-      "lineSubsetStale": "724acfa75ce56553",
-      "lineSubsetUnnamed": "d424eb157dd48fb2",
-      "lineSubsetUnnamedStale": "9067cb83dc4f6778",
+      "lineStale": "e9a6f6cd2461fcd9",
+      "lineSubsetStale": "f8eb6927c634a207",
+      "lineSubsetUnnamedStale": "16c78dda88c5417d",
       "lineTruncated": "d371a0ff86bb307c",
-      "lineTruncatedStale": "357b4547a1fe8be0",
+      "lineTruncatedStale": "08c1c3ba62c8642b",
       "lineUncodedErrors": "b6ac4733db8ca570",
-      "unknownNote": "55a5134d23a0dba2"
+      "tipBlendedSpeeds": "f4da349c9213dfa7",
+      "tipQueryTimings": "a51df66e4639772e",
+      "tipRowsShown": "5bc4d4b0848d1547",
+      "tipSlowestSchema": "3e15a7dd2ffb0c0c"
     },
     "databases": {
-      "alertMe": "4c75600fe5d78bc8",
-      "attention": {
-        "connections": "1e5fac867454a4fe",
-        "noLimit": "cbb564dd838f0437",
-        "unknown": "059dcc0936227b8d"
-      },
       "columnHints": {
         "attention": "f637acbed6494055",
+        "instance": "30db1eaacadb1713",
         "load": "90a2db52e5fcdd49",
         "p50": "54050c2587036649",
         "p95": "b98a294c679bd3ba",
@@ -16727,12 +16785,10 @@
         "qps": "cbe3d3c993d70f3d"
       },
       "columnSubLabels": {
-        "attention": "07f5bf0fd362aedf",
-        "calls": "c6954de01f69594e",
-        "load": "c6954de01f69594e"
+        "calls": "c6954de01f69594e"
       },
       "columns": {
-        "attention": "c1ebc7817870e5be",
+        "attention": "55898449eb74fb2e",
         "calls": "b73a5e2ca6458665",
         "errorRate": "031a8f0f659df890",
         "instance": "fa7fe67124e94375",
@@ -16746,7 +16802,7 @@
       "databaseCount": "c405ca55f4cdfccc",
       "failedChip": "cd8f5051cba3686a",
       "moreServices": "ecadd87ff0e5d0aa",
-      "openQueries": "1cc7003257a55ac4",
+      "openTopQueries": "51e06cc8ae6ce70c",
       "schemaCount": "af8b06d8319b5766",
       "searchPlaceholder": "5b5e4ae9bc9f4827",
       "summary": {
@@ -16756,8 +16812,7 @@
         "time": "1235846a41c69aa3"
       },
       "unnamedInstance": "11ca9f99e438664d",
-      "unnamedInstanceHint": "d793c53a423bbdd2",
-      "viewMetrics": "7b19ee50ebad5717"
+      "unnamedInstanceHint": "d793c53a423bbdd2"
     },
     "deadlocks": {
       "chips": {
@@ -16767,13 +16822,18 @@
         "partial": "ab2b74be6ba03379"
       },
       "columns": {
+        "allCause": "32a968577b23321f",
+        "allOnInstance": "eea57a6958ae34c5",
         "applications": "98e33b0f3104fcf1",
         "cancelled": "d353a99eb4556847",
+        "cause": "7ba6317aefb0fec5",
+        "causeLine": "6e307bf96022e499",
         "count": "cdc2395de66afa4f",
         "finished": "7804f7a79a9eee32",
         "lastSeen": "49cb79fa27c3c7d9",
         "objects": "3711d7b9f930756e",
-        "pair": "5edb5b87efad467a",
+        "pair": "76e659bb8bd9f3a4",
+        "pairHint": "e5409753804bc63e",
         "when": "cf9c7aa24a26aac4"
       },
       "coverage": {
@@ -16784,7 +16844,7 @@
       },
       "deadlockCount": "48c75baf5315db30",
       "detail": {
-        "bothSidesLose": "742ef5f82bf617b4",
+        "bothSidesLose": "1bdf2f62a36cb33f",
         "copy": "4f61ddf87f04daa4",
         "copyForSlack": "e21f935f11d7e966",
         "copyForSlackHint": "71294c89cabdc3f2",
@@ -16792,38 +16852,36 @@
         "copySqlTooltip": "636199e234e8d7c2",
         "deadlock": "aaf168baa09e163b",
         "eachWaits": "180ec31d59123e9c",
-        "earlier": "e10ae99074011888",
-        "fixBody": "88c1adb586d85b45",
+        "earlier": "d2d2074ca0f66e80",
+        "eventAt": "9e0f8aafb0d41d74",
+        "fixBody": "6727fb21ea7e7b21",
         "fixGeneric": "7828652ddd07e5b8",
-        "fixTitle": "f010256efc746736",
-        "later": "73b6e48a1b552d11",
-        "lostLabel": "40283f9da276ba3c",
-        "mostRecent": "e021bac2df584ff4",
+        "fixTitle": "369a2d925dbd6264",
+        "later": "ba09336a325473a7",
         "noQueryCaptured": "a34e03703b260166",
         "nthOf": "790f5dfff0cec7ee",
-        "occurrencesHint": "61b0dd7aa9a7e6d5",
-        "occurrencesTitle": "c811a5cf10abffe0",
-        "oneSideLoses": "67b7a0b473bd9a43",
+        "oneSideLoses": "0818f09cb50d1530",
         "partialBody": "5ce0c956ef3c122d",
         "partialTitle": "9489413ab7de814b",
         "pid": "65f494aa84f1b7a0",
         "plainBody": "334fdaa9c9981916",
-        "plainTitle": "f2a44ec104c6c5b4",
+        "plainTitle": "202faec0b45a259a",
         "rawLock": "1b15c5459368f3a2",
         "seeInTopQueries": "cc8757f686c7142b",
-        "showAbove": "2da59bd3f2496c5f",
+        "spanLabel": "dba728ceaa826206",
         "survivor": "a4a0b1bdb8c523dd",
         "thread": "03fb9d31d0826f1e",
         "transaction": "00b12e15f66da866",
         "victim": "3612c0bb0e395267",
+        "victimIs": "c8e56a40d0829ea8",
         "waitingFor": "32f00133a310f239",
         "waitingForRow": "6d3ba221e632427a",
         "whichService": "972d25ef37273a57"
       },
       "grouping": {
-        "events": "b7f2d4d2a0a4ece4",
+        "events": "6af516f4c0d167fd",
         "eventsHint": "9305feb0a1b47b24",
-        "pairs": "1b9663de2a0ba3c8",
+        "pairs": "7dd1d15c82d7bab5",
         "pairsHint": "21302e4829aed22b"
       },
       "healthy": {
@@ -16892,16 +16950,15 @@
       },
       "pairCount": "eb533bd6cea9a7cf",
       "rowActions": {
-        "alert": "d1022c65fec4347f",
         "copy": "1acfaec9ff47ffaa",
         "topQueries": "c6ffd87f34386528"
       },
       "searchPlaceholder": "9d15a817c957bdb7",
       "storm": {
         "biasWarning": "a69d2ab0a04812b4",
-        "body": "f74e7504e4b676dc",
         "copyForSlack": "e21f935f11d7e966",
-        "title": "c904ede925e58ed8"
+        "short": "5741442d3287c79d",
+        "truncated": "f75bbb726cbe75ae"
       },
       "summary": {
         "deadlocks": "cdc2395de66afa4f",
@@ -16973,11 +17030,11 @@
         "sampleHint": "14ce64e949b654ce",
         "title": "68e083296db6bae0"
       },
-      "firstSeen": "80a3b2a23bf8b137",
+      "firstSeen": "4911822898768ca9",
       "firstSeenCaveat": "c72190d565eff3cc",
       "firstSeenHint": "99328bb38f9b438f",
       "invalidStream": "42bb740f4729b7d6",
-      "lastSeen": "30444ca8a5f3abae",
+      "lastSeen": "0947bed7ea69ed30",
       "lastSeenHint": "e7cbd5f9d66bd7fb",
       "latencyTitle": "7f5fb7a6e419d850",
       "liveSeries": "f756770545aec2b1",
@@ -17001,6 +17058,7 @@
       },
       "pickStream": "cc28e43b883c1877",
       "plans": {
+        "capturedCount": "e65e24f927f83a97",
         "capturedDurations": "525b2816b6543505",
         "driftCallout": "b09549423d3efb15",
         "estVsAct": "2eb446f712662876",
@@ -17015,6 +17073,7 @@
         "noTree": "33f3f2621ccb7050",
         "nodeCost": "50e6ffdc8e5eef1f",
         "planHash": "fa8ed0bdabdd6bcb",
+        "planLabel": "7fc5d793b3abf3d5",
         "sourceLabel": "073e5c3630b65e2a",
         "sourceTooltip": "e506543056c4cec4",
         "stableCaveat": "c062b9daafbac576",
@@ -17152,23 +17211,27 @@
       "viewDocs": "392e16f77e9f5d6d"
     },
     "filters": {
+      "all": "a52ace420f2175d0",
       "allEngines": "3e443c4d346170b8",
       "allEnvs": "f19ac5a6af557f79",
       "allInstances": "76c10219010f0c2a",
       "allNamespaces": "c41468c144a7b981",
       "allServices": "5b980982fa251af0",
-      "clearScope": "29a390f9237e3c84",
+      "clearScope": "ddceb7adfdb8816e",
       "dimension": {
         "env": "9e471951a1b4106e",
         "insight": "1d7ecddb3e1f0881",
-        "instance": "fa7fe67124e94375",
+        "instance": "425f233626b3cd02",
         "namespace": "07b091a3fdc4e4c0",
         "service": "d677190e0a9990e7",
         "system": "8e75ebbdb21505d2"
       },
+      "failedOnly": "f46f52c21ea3bd97",
+      "moreFilters": "d0587c249dbefa68",
       "popoverTitle": "2ee6635f891bb689",
       "removeScope": "7b7141ee715851b5",
-      "scope": "546ebb8eb993ea56"
+      "scope": "546ebb8eb993ea56",
+      "setByInstance": "031dd494899b2f97"
     },
     "freshness": {
       "neverAggregated": "97037dc42d71e89c"
@@ -17193,7 +17256,8 @@
         "yesterdayHint": "2077ac94a79ff34e",
         "yesterdayShort": "83a02d56055df4f8"
       },
-      "clearFilter": "ba59e2d4a5e39a42",
+      "clearFilter": "5879d6d6a4c5e6f8",
+      "empty": "6c4fe0fb2cf3d46f",
       "findRow": "affe78aded9921af",
       "hide": "ac20a57bfde0bbc4",
       "more": "73d065d41bbad790",
@@ -17221,6 +17285,7 @@
       "show": "0df6f1cad36c49da",
       "showLess": "94ea9b1d33a02975",
       "showRows": "1bbe3051414ea38e",
+      "title": "2a932f90172e99ea",
       "volume-shift": {
         "body": "f918fcacfbdabcdd",
         "rule": "5c3791751762c82e",
@@ -17229,21 +17294,29 @@
     },
     "instanceMetrics": {
       "cacheHit": "d49f7590d68e7e25",
-      "columnHeader": "b8fd501ce1fa39a1",
-      "columnHint": "98279261b90b1d81",
+      "connectionsInUse": "efe9f859e6302c3e",
+      "connectionsIssue": "78a3fed9fbef3d90",
       "connectionsNoLimit": "6ff40963673afa31",
       "connectionsOf": "41d0e5a55f592f62",
+      "connectionsOfPercent": "8a770fee93e81db0",
       "deadlockLabel": "89de8c20698b05f1",
       "deadlocks": "f477d3ecbbcf9f32",
-      "lagBytes": "f06a1a42813d7247",
       "lagLabel": "8a4b61b2c9870c97",
-      "lagSeconds": "f06a1a42813d7247",
       "limitUnknownHint": "39d208280049c339",
       "noLimitHint": "91e8615aba65a2e0",
       "noReading": "b438d4b3d25997b8",
       "noReadingHint": "5a011ab2f57e1156",
       "noTraffic": "2b211d9b062ba6ab",
       "noTrafficHint": "786564b66c742335",
+      "rowCacheHit": "a90ba1f1f245adee",
+      "rowConnections": "dc273117482b4429",
+      "rowDeadlocks": "cdc2395de66afa4f",
+      "status": {
+        "criticalIssues": "4f33c31cd8160bec",
+        "healthy": "7f1e323b6272c620",
+        "notAssessed": "7c8246737e604b7e",
+        "warningIssues": "3d1f76671dabd723"
+      },
       "trendLabel": "1eb3dc4d9f8c9cf9",
       "unmatched": {
         "engineUnsupported": "d1d8423e1098ff27",
@@ -17384,8 +17457,8 @@
       "searchPlaceholder": "e85d6e4ee345e48c",
       "sections": {
         "featured": "7f647166bc698340",
-        "mysql": "cbe68c834f358536",
-        "postgresql": "61c2c3758d95d6e0"
+        "mysql": "cd9f61de910c2bac",
+        "postgresql": "cc52d03280b7034c"
       },
       "serverStreamMissing": {
         "action": "59e869c26fb67329",
@@ -17421,13 +17494,13 @@
     },
     "queries": {
       "actions": {
-        "alert": "1355b68662d07dfb",
         "copied": "2b5f7fe902cb48bc",
         "copy": "8e5a75e93167b5a0",
         "copyFailed": "b2bb5886dceb7908",
-        "open": "67d16bb1d5a749a3",
         "traces": "9a299ceee07b5508"
       },
+      "allFromApp": "d84dc5fa90bbccf3",
+      "allOnInstance": "0714100e63e5f008",
       "columnHints": {
         "calls": "eed528a3ea89a98a",
         "errors": "aca82f21e2e1e5bf",
@@ -17437,10 +17510,6 @@
         "p95": "b98a294c679bd3ba",
         "p99": "144d4b05cbe375da",
         "perTrace": "b28571e6673fdb9b"
-      },
-      "columnSubLabels": {
-        "calls": "2db82b914e83692b",
-        "load": "2db82b914e83692b"
       },
       "columns": {
         "calls": "b73a5e2ca6458665",
@@ -17501,7 +17570,6 @@
     "recommendations": {
       "allClearDescription": "4f772463287faba0",
       "allClearTitle": "656ce38699ad3070",
-      "andMore": "c44be9d5c74e6c5b",
       "countersCumulative": "9aad20efea1f816f",
       "enginePartialDescription": "babb2a50c300fae3",
       "enginePartialTitle": "450949895e07e616",
@@ -17520,8 +17588,9 @@
         "rule": "89f2fc75a7363654",
         "title": "9a92a46f746ed593"
       },
-      "subtitle": "d9ab2d20cfe05fab",
-      "title": "0738ee00b61bc3af",
+      "menuEmpty": "fec6c4899aa4012a",
+      "menuEmptyBlocked": "0af097b61a605d37",
+      "menuEmptyTables": "be2ef069501aa047",
       "unused-index": {
         "body": "9c35a1069b731ae5",
         "caveat": "c6bb8f36c88aae8a",
@@ -17538,6 +17607,7 @@
       "slower": "1476a550f6f3ae46"
     },
     "samples": {
+      "allInNamespace": "c8659eee8623f2e3",
       "columnHints": {
         "duration": "e2b6a3104736bf92"
       },
@@ -17611,19 +17681,21 @@
       "checkRecipe": "ff4d64a63b3fbc94",
       "checklistTitle": "8de0b3df1a96843c",
       "columns": {
+        "allOnInstance": "a42ec6c7ac894f56",
         "autovacuumCount": "833e3b8da3b87617",
         "deadTupPct": "bff3ee225f48e1e8",
+        "deadTupPctHint": "571c005eff3244ce",
         "deadTuples": "2da87917957b66ec",
         "frozenXidAge": "63cbf74670087322",
         "heapBytes": "9430a43e7f1db215",
         "idxScanCount": "df3b7307edc7b638",
-        "instance": "425f233626b3cd02",
         "lastAnalyze": "2a74bc8c0ad81cfa",
         "lastAutovacuum": "f13e2989c724ae5a",
         "lastVacuum": "35b81844537a450e",
         "liveTuples": "17aa701131393ab0",
         "modSinceAnalyze": "46d14c643cd8576a",
         "overheadBytes": "406f38b96c25d184",
+        "overheadBytesHint": "cfeaf0a4422a5f4b",
         "relation": "16d1c9050a0b32e8",
         "seqScanCount": "75519ee1da0c68c3",
         "seqTupRead": "39a4bd6a48464027",
@@ -17638,6 +17710,106 @@
       "searchPlaceholder": "3394de3474d7cbf2",
       "tuplesEstimated": "0ede6fcd9e883244"
     }
+  },
+  "dbmSources": {
+    "alloydbClusterLabel": "096172128125d789",
+    "alloydbInstanceLabel": "0dc49fb52ef24934",
+    "alloydbRegionLabel": "d3a008ef1335692d",
+    "auroraClusterParamGroupLabel": "eba371a652b30e3c",
+    "auroraInstanceLabel": "a9c9f44adb2cc930",
+    "azureLocationLabel": "15b61974b2707a7b",
+    "azureLogsRgLabel": "e8f0991761ce9107",
+    "azureRgLabel": "11b0ae8e2634e65c",
+    "azureServerLabel": "21babfed6c382998",
+    "cloudSqlInstanceLabel": "0bf3adab0777d9f7",
+    "dbInstallerDbmNoteAbove": "6695f30faf420fc3",
+    "dbInstallerMetricsOnlyNoteAbove": "0f66bbb929702d56",
+    "dbmEnterpriseTabsNote": "31a3cb5ef498b36e",
+    "dbmPgDockerLogPathHelp": "19961ed505f52417",
+    "dbmPgWinLogPathHelp": "b8abd6cacb08ecc3",
+    "dbmVerifyNetworkDesc": "fcb4d68ad55410e9",
+    "hostingSelfHosted": "beafec79ffddbdec",
+    "k8sHostLabel": "e00647e22172773b",
+    "k8sPgNamespaceLabel": "e037b5a3b0dfa96e",
+    "k8sPgPodHelp": "4eaee6c09692f092",
+    "k8sPgPodLabel": "de0f4ce010d80141",
+    "pgAdminUserHelp": "6b2a988117aa0f8f",
+    "pgAdminUserLabel": "2c2501836097b564",
+    "pgAzureLogsDeployDesc": "d902e93fef937094",
+    "pgAzureLogsDeployNote": "72cc24007e666c19",
+    "pgAzureLogsDeployTitle": "f6b991841eaa5510",
+    "pgAzureLogsDocLink": "b9eedded9a3e2bb3",
+    "pgAzureLogsParamsDesc": "c299455dbc02dadd",
+    "pgAzureLogsParamsTitle": "022eefa67ed89ad1",
+    "pgAzurePrepareNote": "580f57a3d3579d39",
+    "pgCheckDesc": "3cc0b4086386648b",
+    "pgCheckLogsDesc": "d0d6eb533cb520a2",
+    "pgCheckTitle": "8045307b9084de02",
+    "pgCollectorInstallDesc": "8079f85805d17ac4",
+    "pgConfigureDesc": "2bcc0018ec6ffac0",
+    "pgConfigureLogDesc": "e1c58926193bad4e",
+    "pgCoverageActivity": "38da1505ca837328",
+    "pgCoverageBlockedQueries": "5bac8cf1c59575e9",
+    "pgCoverageDeadlocks": "cdc2395de66afa4f",
+    "pgCoverageExecutedPlans": "7bdbf4c694606e8e",
+    "pgCoverageMetrics": "a58da793c7250f1b",
+    "pgCoverageSlowStatements": "d54585bc62aa06c4",
+    "pgCoverageTableHealth": "e25af56211da67f1",
+    "pgCoverageTopQueries": "6fbe590f4fe13e19",
+    "pgCoverageWhyAzure": "518ade40146bc647",
+    "pgCoverageWhyK8s": "81d28c02f01ed86c",
+    "pgCoverageWhyManaged": "fa995e231403a43c",
+    "pgCoverageWhyManagedPlans": "a171129ce6f5ea8c",
+    "pgDatabaseHelp": "d56df821c1091c88",
+    "pgDockerHostHelp": "c49ea959a647ca49",
+    "pgEndpointLabel": "d0cfb9bbd0275192",
+    "pgHostIdentityHelp": "adb97cf9cd2fff02",
+    "pgHostingAlloydbDesc": "6b0706f52c99973b",
+    "pgHostingAuroraDesc": "b8cae182c0d3965d",
+    "pgHostingAzureDesc": "b225351f62288218",
+    "pgHostingCloudSqlDesc": "7059c307354ac1ab",
+    "pgHostingDockerDesc": "772fa0c1a2953e89",
+    "pgHostingKubernetesDesc": "20f23ecd365b9c89",
+    "pgHostingRdsDesc": "688bd5becd01fdea",
+    "pgHostingSelfHostedDesc": "e41483326779d3be",
+    "pgInstallerNoLogCaveat": "1dfe3fb4ddc487cb",
+    "pgInstallerNoLogCaveatAzure": "882cb8c164087b62",
+    "pgParamsAlloydbDesc": "177f8502b594bd8a",
+    "pgParamsAuroraDesc": "abfa04678f323ff8",
+    "pgParamsAzureDesc": "cba2e51ee58dc4ea",
+    "pgParamsCloudSqlDesc": "e80f3c90cf4ff810",
+    "pgParamsDockerDesc": "abded64ad24e053c",
+    "pgParamsKubernetesDesc": "28bf17e047050e4b",
+    "pgParamsRdsDesc": "66f69f3d5ccfdee2",
+    "pgParamsSelfHostedDesc": "4402f21b7df74f0a",
+    "pgParamsTitle": "7c0c8bd090aeb26d",
+    "pgPlacementAws": "be9094da8dfae90d",
+    "pgPlacementAzure": "362c5a27b13a992b",
+    "pgPlacementDocker": "bcd893ff2a3a6ab5",
+    "pgPlacementGcp": "395cfb90b3287855",
+    "pgPlacementKubernetes": "936b2639c4f23ce9",
+    "pgPlacementSelfHosted": "baf7447312a214b9",
+    "pgPrepareDesc": "c8c3696b404f32c1",
+    "pgPrepareK8sDesc": "dadf4a4401408322",
+    "pgPrepareManagedDesc": "1c2708f2d52322cf",
+    "pgPrepareTitle": "57c1c9ac745f5575",
+    "pgQuickInstallSslDesc": "785d5468d3300edf",
+    "pgRunDesc": "821da30e09dcd72e",
+    "pgRunServiceDesc": "1c03d5862a4af483",
+    "pgRunServiceTitle": "45461ad027843f1f",
+    "pgSectionAzureLogs": "89eec2ad8f1c256e",
+    "pgSectionCollector": "4c5805a9eaf684fa",
+    "pgSectionPrepare": "60f61c0d169eb7cf",
+    "pgSectionVerify": "a7f88cf70e368899",
+    "pgTagline": "eddc1b66dce2da00",
+    "pgUserHelp": "1a9fd67ec108d98d",
+    "pgUserLabel": "2bd708513ae6421c",
+    "pgVerifyExplainNoise": "fd0a3493cf23e934",
+    "pgVerifyLogTitle": "442e7ee241b69801",
+    "pgVerifyNetworkTitle": "f91564d13f26115f",
+    "pgVerifyTableHealthPerInstance": "d8f15f65d052bb38",
+    "rdsInstanceLabel": "3fef340aeb75d70f",
+    "rdsParamGroupLabel": "d7f5292bb7482c94"
   },
   "deviceSources": {
     "gnmiConfigDesc": "82f44b2f7a8bbdd2",
@@ -20259,6 +20431,8 @@
       "loadingOrganizations": "a863d587b91807e2",
       "organizationAdded": "694fa5d81188cd54",
       "organizationBlocked": "d40f94e329c3dd11",
+      "organizationCreated": "10fc8ff12903b117",
+      "organizationReady": "9c3a09ca3e12b4a3",
       "organizationResurrected": "eca431ceb6829bc4",
       "organizationUnblocked": "d88c0dfb6ee65516",
       "organizationUpdated": "c2dc3ed876fefe43",
@@ -21863,6 +22037,7 @@
       "countLogs": "1f2a2a07ec3f5874",
       "countMetricStreams": "cbbf52fc24212dc3",
       "countSpans": "7c048203171e0876",
+      "coverageOptional": "0d6ed475845dc550",
       "dashboardReadyDesc": "a98ded0d0418ca51",
       "dashboardReadyTitle": "2fee38b47ab81358",
       "dbInstallerDbmNote": "f08b2ac28b657876",
@@ -21891,7 +22066,7 @@
       "dbmMysqlLogPathLabel": "0256c8b25968cd4a",
       "dbmPgAutoExplainDesc": "a9bc6fe7b0d289c9",
       "dbmPgAutoExplainTitle": "239dbd1c6432dd05",
-      "dbmPgLogPathHelp": "f17af5fef2db7bce",
+      "dbmPgLogPathHelp": "aad44cedfb52dcc2",
       "dbmPgLogPathLabel": "f0437b5cefade46e",
       "dbmPgLoggingDesc": "849e743d2cf54f4e",
       "dbmPgLoggingTitle": "9eabc87b1bf56cdc",
@@ -21998,6 +22173,7 @@
       "hostDashboardImportFailed": "0460d538cd82f132",
       "hostDashboardImportForbidden": "162d8490f8b09976",
       "hostDashboardImported": "a6609e46d35c3e4e",
+      "hostingTabsLabel": "73da16e8a820b160",
       "hotCommerceExampleLink": "15c610dd60053adf",
       "iFixedItTestAgain": "559e63929c9411f1",
       "idempotentSuffix": "7b35c1cc57d9362c",
@@ -22070,6 +22246,7 @@
       "logsMetricsVariant": "135e5dc6dde761de",
       "logsStreamNameLabel": "dbda43b95e71a7cd",
       "macQuarantineNote": "453a351e4438931f",
+      "machinePickerLabel": "e4af40d583d2dcc1",
       "macosAgentFixBody": "75fabc69f3414b2f",
       "macosAgentServicesFixTitle": "f63b424f15cd9210",
       "macosTroubleEmptyLogA": "c787d9d5ca1622bb",
@@ -22080,6 +22257,7 @@
       "macosTroubleVolumeQ": "62dfc254c9336251",
       "mariadbHostLabel": "4da4c6a310725eba",
       "mariadbTagline": "3a1f2d0468fce6b3",
+      "modeNeedsOtherMachine": "ebb6832bca5b15c6",
       "mongodbHostLabel": "4baef46079590687",
       "mongodbTagline": "7df8782ca959720e",
       "mostLikelyFix": "765e72d5ab9d185f",
@@ -22359,7 +22537,7 @@
       "viewStreams": "f4bc97a3d7a67c2a",
       "viewTraces": "217fc82530e714a3",
       "whatTheInstallerDoes": "4312f1f47c5adb37",
-      "windowsAgentFixBody": "bbbf121e248b1c5e",
+      "windowsAgentFixBody": "facc0a901daa6394",
       "windowsTroubleScriptA": "b8f791c244d02128",
       "windowsTroubleScriptQ": "8e213d5b9b7b25a6",
       "writesTheseKeysTo": "06ed42acb3c10de2",
@@ -27822,7 +28000,7 @@
     "statusBlocked": "18f2a0947f9d6523",
     "statusDeleting": "21ed2f9e00a509be",
     "subscription_plan": "1c8b07d56c07434b",
-    "switchToIt": "ed9bc91172127370",
+    "switchToNamed": "f6d893e24f3c3d2f",
     "switchToNewFailed": "3658f826c2f8d4fa",
     "type": "baaddf70fb5d432b",
     "unblock": "b5a76d3ad3bae30d",
@@ -37419,6 +37597,10 @@
       "readyToAdd": "7cd86028abae2a83",
       "reviewSetUp": "b3a27a48de846129",
       "reviewSetUpLabel": "2eb8d7b0cc01408f",
+      "setUpCard": {
+        "description": "f2cd17a72aea426e",
+        "title": "36290f4b426416eb"
+      },
       "startedBy": "44c1ab0073d52c49",
       "startedBySomeone": "73a5834a60231a0e",
       "streamTypeLogs": "98f38f12db221a8c",
@@ -40492,12 +40674,9 @@
     "semanticGroupsLoadFailed": "a5681aef510d6941",
     "serviceDiscoveryNotEnabled": "9f19504d30d22622",
     "serviceGraph": {
-      "borderColor": "a42d1353ab153ecc",
-      "borderColorMetric": "cb702378f31507ef",
       "close": "7d9eb7acb13e2462",
       "dashedRingInferred": "48dcfdb67330a622",
-      "distribution": "72a23e549d099bbd",
-      "entities": "2cc497857559ff85",
+      "entityCount": "bea185a321000715",
       "errorAccessDenied": "40f6fa37d9dac17b",
       "errorApiNotFound": "21d16de3f7a7509a",
       "errorLoadFailed": "18c9cd243207c237",
@@ -40505,6 +40684,7 @@
       "errorRequestTimeout": "136c4d3397eebffd",
       "errorServerError": "1d44d53624f7919f",
       "fitToScreen": "32bb0d298ca1545c",
+      "healthTiersInfo": "3928eec2c2d48873",
       "kind": {
         "agent": "279b44d2ab4b40c0",
         "database": "7b180047ed9121ac",
@@ -40538,7 +40718,6 @@
       "settingsDescription": "723b059c930ca3a2",
       "settingsTitle": "f4942bbefb16a785",
       "settingsTooltip": "f6da6542b640ce91",
-      "showTypes": "7011e98af0aeb21b",
       "sizeHigh": "c4ebc6d4a5832cd9",
       "sizeLow": "f793de205ead5ac3",
       "status": {
@@ -40547,7 +40726,6 @@
         "healthy": "7f1e323b6272c620",
         "warning": "e981ddae45d8f4ca"
       },
-      "total": "c9b3c38247f744e1",
       "types": "a5fc918683bf9602",
       "typesFiltered": "3d6dd8df44668a42",
       "zoomIn": "0e47f09a748fa132",

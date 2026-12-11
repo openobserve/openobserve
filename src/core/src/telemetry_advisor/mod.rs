@@ -18,20 +18,20 @@
 #[cfg(feature = "enterprise")]
 pub mod port;
 pub mod read;
+pub mod sample_io;
 pub mod sensitive_patterns;
 #[cfg(feature = "enterprise")]
 pub mod service;
 
 use config::{
-    ider,
+    QUERY_WITH_NO_LIMIT, ider,
     meta::{
-        cluster::RoleGroup,
         search::{Query, Request, RequestEncoding, SearchEventType},
-        self_reporting::protected_streams::{ProtectedReader, as_reader},
         stream::StreamType,
         telemetry_advisor::{FACTS_STREAM, RETENTION_DAYS, RunSummary, STREAMS},
     },
 };
+use search_service::input::SearchInput;
 use serde_json::Value;
 
 use crate::ingestion::feature_writer::{self, FeatureWriter, WriterToken, WriterTransport};
@@ -68,40 +68,10 @@ pub async fn read_rows(
     if schema.schema().fields().is_empty() || columns.iter().any(|c| !schema.contains_field(c)) {
         return Ok(Vec::new());
     }
-    let request = Request {
-        query: Query {
-            sql,
-            size: -1,
-            start_time,
-            end_time,
-            ..Default::default()
-        },
-        encoding: RequestEncoding::Empty,
-        regions: vec![],
-        clusters: vec![],
-        timeout: 0,
-        search_type: Some(SearchEventType::TelemetryAdvisor),
-        search_event_context: None,
-        use_cache: false,
-        use_index: true,
-        clear_cache: false,
-        local_mode: None,
-        agent_options: None,
-        raw_streams: None,
-    };
+    let request = read_request(sql, start_time, end_time);
     let trace_id = ider::generate_trace_id();
-    let response = as_reader(
-        ProtectedReader::TelemetryAdvisor,
-        crate::search::grpc_search::grpc_search(
-            &trace_id,
-            org_id,
-            StreamType::Logs,
-            None,
-            &request,
-            Some(RoleGroup::Background),
-        ),
-    )
-    .await?;
+    let input = SearchInput::internal(&trace_id, org_id, StreamType::Logs, request);
+    let response = search_service::search(input).await?;
     if response.is_partial {
         anyhow::bail!("partial result: {}", response.function_error.join(", "));
     }
@@ -137,6 +107,33 @@ async fn seed_stream_retention(org_id: &str, stream: &str) -> Result<(), anyhow:
     Ok(())
 }
 
+/// Tagged `telemetry_advisor`, so the history read's `SELF_SEARCH_FILTER` skips the Advisor's
+/// reads.
+fn read_request(sql: String, start_time: i64, end_time: i64) -> Request {
+    Request {
+        query: Query {
+            sql,
+            // Every read is bounded by its SQL; the default cap would cut a large org's read-back.
+            size: QUERY_WITH_NO_LIMIT,
+            start_time,
+            end_time,
+            ..Default::default()
+        },
+        encoding: RequestEncoding::Empty,
+        regions: vec![],
+        clusters: vec![],
+        timeout: 0,
+        search_type: Some(SearchEventType::TelemetryAdvisor),
+        search_event_context: None,
+        use_cache: false,
+        use_index: true,
+        clear_cache: false,
+        local_mode: None,
+        agent_options: None,
+        raw_streams: None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use config::meta::telemetry_advisor::FactKind;
@@ -155,6 +152,9 @@ mod tests {
             streams_failed: 0,
             duration_ms: 12,
             error: error.map(str::to_string),
+            draw_sampled: None,
+            draw_failed: None,
+            draw_left: None,
         }
     }
 
@@ -179,6 +179,13 @@ mod tests {
         assert_eq!(rows[0]["run_id"], "run1");
         assert_eq!(rows[0]["region"], "us-east");
         assert_eq!(rows[0]["error"], "stage failed");
+    }
+
+    #[test]
+    fn the_advisor_reads_are_tagged_so_its_history_read_skips_them() {
+        let request = read_request("SELECT 1".to_string(), 1, 2);
+        assert_eq!(request.search_type, Some(SearchEventType::TelemetryAdvisor));
+        assert_eq!(request.query.size, QUERY_WITH_NO_LIMIT);
     }
 
     #[tokio::test]

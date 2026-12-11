@@ -32,7 +32,10 @@ use proto::cluster_rpc::SearchQuery;
 use vector_enrichment::TableRegistry;
 
 use crate::{
-    QueryTracker, SearchResult, cluster::flight, sql::Sql, utils::is_default_query_limit_exceeded,
+    QueryTracker,
+    cluster::{SearchResult, flight},
+    sql::Sql,
+    utils::is_default_query_limit_exceeded,
 };
 
 #[tracing::instrument(name = "service:search:cluster", skip_all)]
@@ -102,7 +105,7 @@ pub async fn search(
             // compile vrl function & apply the same before returning the response
             let input_fn = query_fn.trim();
 
-            let apply_over_hits = super::super::RESULT_ARRAY.is_match(input_fn);
+            let apply_over_hits = config::meta::function::RESULT_ARRAY.is_match(input_fn);
             let mut runtime = transform::init_vrl_runtime();
             let program = match transform::compile_vrl_function(&query_fn, &sql.org_id) {
                 Ok(program) => {

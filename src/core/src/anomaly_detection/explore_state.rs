@@ -18,6 +18,7 @@
 use std::collections::HashSet;
 
 use config::meta::stream::StreamType;
+use search_service::input::SearchInput;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -614,7 +615,8 @@ async fn search_hits(
         ..Default::default()
     };
     let trace_id = config::ider::generate_trace_id();
-    let resp = search_service::search(&trace_id, org_id, StreamType::Logs, None, &req)
+    let input = SearchInput::internal(&trace_id, org_id, StreamType::Logs, req);
+    let resp = search_service::search(input)
         .await
         .map_err(|e| anyhow::anyhow!("reading {ANOMALY_STREAM} failed: {e}"))?;
     complete_hits(resp)
