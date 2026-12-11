@@ -82,7 +82,7 @@ pub async fn create_pairing(
         let server = o2_enterprise::enterprise::oncall::notify::web_root();
         let now = config::utils::time::now_micros();
         match create_code(&org_id, caller, &server, now).await {
-            Ok(Some(created)) => MetaHttpResponse::json(created),
+            Ok(Some(created)) => created_response(created),
             Ok(None) => coded(StatusCode::CONFLICT, "too_many_codes"),
             Err(e) => super::internal_error("create_pairing", &e),
         }
@@ -169,7 +169,7 @@ pub async fn approve_pairing(
         let now = config::utils::time::now_micros();
         let caller = &user_email.user_id;
         match approve_code(&org_id, caller, &code_id, body.match_number, now).await {
-            Ok(decision) => approve_answer(decision),
+            Ok(decision) => approve_response(decision, &code_id),
             Err(e) => super::internal_error("approve_pairing", &e),
         }
     }
@@ -270,6 +270,19 @@ async fn approve_code(
             return Ok(decision);
         }
     }
+}
+
+/// Endpoint 1's answer, naming the code it created (A5-R3). [pure][no-fail]
+#[cfg(feature = "enterprise")]
+fn created_response(created: PairingCreated) -> Response {
+    let code_id = created.code_id.clone();
+    super::audit_target(MetaHttpResponse::json(created), &code_id)
+}
+
+/// Endpoint 15's answer, naming the code it decided on (A5-R3). [pure][no-fail]
+#[cfg(feature = "enterprise")]
+fn approve_response(decision: ApproveDecision, code_id: &str) -> Response {
+    super::audit_target(approve_answer(decision), code_id)
 }
 
 /// Endpoint 15's HTTP answer for each decision. [pure]
@@ -471,5 +484,29 @@ pub(crate) mod tests {
         });
         let (status, _) = body_of(create_pairing(Path(org), caller).await).await;
         assert_eq!(status, StatusCode::FORBIDDEN);
+    }
+
+    /// A5-R3: endpoints 1 and 15 name the code as the audit record's target.
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn test_create_and_approve_name_the_code_as_the_audit_target() {
+        use o2_enterprise::enterprise::common::auditor::AuditTarget;
+
+        let target = |res: &Response| res.extensions().get::<AuditTarget>().cloned();
+        let created = PairingCreated {
+            code_id: "c_1".into(),
+            pairing_code: "pc-1".into(),
+            qr_payload: "https://pair.openobserve.ai/p#c=pc-1".into(),
+            expires_at: 1,
+        };
+        let want = Some(AuditTarget {
+            fleet_id: None,
+            target: "c_1".into(),
+        });
+        assert_eq!(target(&created_response(created)), want);
+        for decision in [ApproveDecision::Approve, ApproveDecision::WrongNumber] {
+            let res = approve_response(decision, "c_1");
+            assert_eq!(target(&res), want, "{decision:?}");
+        }
     }
 }

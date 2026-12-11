@@ -291,6 +291,7 @@ fn audit_message(owner: &TurnOwner, call: &ToolsetCall, now: i64) -> AuditMessag
             trace_id: None,
         },
         delegated: None,
+        mobile: None,
         fleet_id: None,
         target: None,
         v2: Default::default(),

@@ -375,7 +375,7 @@ async fn remove(
     }
     let owner = owner.to_lowercase();
     match remove_device(org_id, &owner, install_id, remover(route, caller), ends).await {
-        Ok((deleted, actions)) => {
+        Ok((deleted, registration_id, actions)) => {
             for action in actions {
                 match action {
                     RemovalAction::Publish => {
@@ -387,7 +387,7 @@ async fn remove(
                     RemovalAction::Email(notice) => send_removal_email(org_id, &notice).await,
                 }
             }
-            MetaHttpResponse::json(DeviceDeleted { deleted })
+            removal_response(deleted, registration_id.as_deref())
         }
         Err(e) => super::internal_error("delete_device", &e),
     }
@@ -412,11 +412,30 @@ async fn save_own_device(call: RegisterCall<'_>) -> Response {
                     RegisterAction::Email(notice) => send_register_email(&device, notice).await,
                 }
             }
-            MetaHttpResponse::json(DeviceView::from(&device, now))
+            register_response(&device, now)
         }
         Ok(Err(refusal)) => refusal.response(),
         Err(e) => super::internal_error("put_device", &e),
     }
+}
+
+/// Endpoint 9 or 17's answer, naming the registration it deleted (A5-R3). [pure][no-fail]
+#[cfg(feature = "enterprise")]
+fn removal_response(deleted: bool, registration_id: Option<&str>) -> Response {
+    let res = MetaHttpResponse::json(DeviceDeleted { deleted });
+    match registration_id {
+        Some(id) => super::audit_target(res, id),
+        None => res,
+    }
+}
+
+/// Endpoint 8's answer, naming the registration it wrote (A5-R3). [pure][no-fail]
+#[cfg(feature = "enterprise")]
+fn register_response(device: &PushDevice, now: i64) -> Response {
+    super::audit_target(
+        MetaHttpResponse::json(DeviceView::from(device, now)),
+        &device.id,
+    )
 }
 
 /// Whether `caller` may use `route` in `org_id`; OpenFGA is bypassed, so RBAC never changes it.
@@ -532,7 +551,7 @@ async fn remove_device(
     install_id: &str,
     removed_by: Option<&str>,
     ends: bool,
-) -> Result<(bool, Vec<RemovalAction>), infra::errors::Error> {
+) -> Result<(bool, Option<String>, Vec<RemovalAction>), infra::errors::Error> {
     use infra::table::{mobile_sessions, oncall_push_devices};
 
     let device = oncall_push_devices::list_for(org_id, owner)
@@ -544,8 +563,10 @@ async fn remove_device(
         let now = config::utils::time::now_micros();
         mobile_sessions::revoke_install(owner, install_id, now).await?;
     }
+    let registration_id = device.as_ref().filter(|_| deleted).map(|d| d.id.clone());
     Ok((
         deleted,
+        registration_id,
         removal_actions(deleted, device.as_ref(), removed_by, ends),
     ))
 }
@@ -855,7 +876,7 @@ pub(crate) mod tests {
                 .unwrap();
         }
 
-        let (deleted, actions) = remove_device(&org, "ana@o2.ai", "i_1", None, false)
+        let (deleted, _, actions) = remove_device(&org, "ana@o2.ai", "i_1", None, false)
             .await
             .unwrap();
         assert!(deleted);
@@ -864,12 +885,12 @@ pub(crate) mod tests {
         let again = remove_device(&org, "ana@o2.ai", "i_1", None, false)
             .await
             .unwrap();
-        assert_eq!(again, (false, vec![RemovalAction::Publish]));
+        assert_eq!(again, (false, None, vec![RemovalAction::Publish]));
 
         let others = remove_device(&org, "ana@o2.ai", "i_2", None, false)
             .await
             .unwrap();
-        assert_eq!(others, (false, vec![RemovalAction::Publish]));
+        assert_eq!(others, (false, None, vec![RemovalAction::Publish]));
         assert_eq!(device_views(&org, "bo@o2.ai", 10).await.unwrap().len(), 1);
     }
 
@@ -914,7 +935,7 @@ pub(crate) mod tests {
         .await
         .unwrap();
 
-        let (deleted, actions) = remove_device(&org, &owner, "i_1", None, false)
+        let (deleted, _, actions) = remove_device(&org, &owner, "i_1", None, false)
             .await
             .unwrap();
 
@@ -1096,7 +1117,7 @@ pub(crate) mod tests {
         assert!(device_views(&org, &owner, 1).await.unwrap().is_empty());
         assert!(live().await, "the session outlives the failed revoke");
 
-        let (deleted, _) = remove_device(&org, &owner, "i_1", None, true)
+        let (deleted, ..) = remove_device(&org, &owner, "i_1", None, true)
             .await
             .unwrap();
         assert!(!deleted);
@@ -1312,6 +1333,48 @@ pub(crate) mod tests {
             .unwrap();
         let after = registration_id(register_body(&with_key(1))).await;
         assert_ne!(first, after, "a new row gets a new one");
+    }
+
+    /// A5-R3: endpoints 8, 9 and 17 name the registration as the audit target when a row exists.
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn test_register_and_removal_name_the_registration_as_the_audit_target() {
+        use o2_enterprise::enterprise::common::auditor::AuditTarget;
+
+        if !meta_store().await {
+            return;
+        }
+        let target = |res: &Response| {
+            res.extensions()
+                .get::<AuditTarget>()
+                .map(|named| named.target.clone())
+        };
+        let org = format!("t_register_target_{}", config::utils::time::now_micros());
+        let owner = format!("ana_{org}@o2.ai");
+        let caller = app_caller(&org, &owner, "i_1", "k1").await;
+        let body = register_body(&with_key(1));
+        let (device, _) = register_as(&org, "i_1", Some(&caller), body.as_bytes(), true)
+            .await
+            .unwrap();
+        assert_eq!(
+            target(&register_response(&device, 1)),
+            Some(device.id.clone())
+        );
+
+        let (deleted, registration_id, _) = remove_device(&org, &owner, "i_1", None, true)
+            .await
+            .unwrap();
+        assert_eq!(registration_id.as_deref(), Some(device.id.as_str()));
+        let res = removal_response(deleted, registration_id.as_deref());
+        assert_eq!(target(&res), Some(device.id));
+
+        let (deleted, registration_id, _) = remove_device(&org, &owner, "i_1", None, true)
+            .await
+            .unwrap();
+        assert_eq!(
+            target(&removal_response(deleted, registration_id.as_deref())),
+            None
+        );
     }
 
     #[cfg(not(feature = "enterprise"))]
