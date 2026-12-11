@@ -836,6 +836,7 @@ import {
   nextTick,
   defineAsyncComponent,
   onActivated,
+  onBeforeUnmount,
   computed,
   toRef,
   shallowRef,
@@ -916,7 +917,7 @@ import {
   tracesToolbarLayout,
   TRACES_TOOLBAR_WIDTHS,
 } from "./tracesSearchBar.utils";
-import { toast } from "@/lib/feedback/Toast/useToast";
+import { toast, toastRecords } from "@/lib/feedback/Toast/useToast";
 import { downloadFile } from "@/utils/dom";
 import { toCsv } from "@/utils/csv";
 import { useMutation, useQuery } from "@tanstack/vue-query";
@@ -949,6 +950,14 @@ import {
   updateSavedViewMutation,
   deleteSavedViewMutation,
 } from "@/services/saved_views.queries";
+
+/** The stored SQL and what came from it, as they were before a SELECT typed in Traces replaced them. */
+interface StoredSql {
+  sql: string;
+  conditions: Record<string, unknown>;
+  prefill: string | null;
+  scopeBeforePrefill: unknown;
+}
 
 export default defineComponent({
   name: "ComponentSearchSearchBar",
@@ -1289,26 +1298,62 @@ export default defineComponent({
       );
     };
 
-    // Writes the edited SQL, runs it, and offers Undo that puts the exact previous text back.
-    const applySqlEdit = (before: string, after: string, message: string, onUndo?: () => void) => {
-      const write = (text: string) => {
-        writeEditor(text);
-        emit("searchdata");
-      };
-      write(after);
-      toast({
+    let closeUndoToast: (() => void) | undefined;
+    onBeforeUnmount(() => closeUndoToast?.());
+
+    // The Undo stays on screen only while it can still act; one at a time, as the store merges equal messages.
+    const toastUndo = (message: string, canUndo: () => boolean, undo: () => void) => {
+      closeUndoToast?.();
+      const dismiss = toast({
         variant: "info",
         message,
         action: {
           label: t("traces.sqlMode.undo"),
           handler: () => {
-            if (!searchObj.meta.sqlMode || String(searchObj.data.editorValue ?? "") !== after)
-              return;
-            onUndo?.();
-            write(before);
+            if (canUndo()) undo();
           },
         },
+        onDismiss: () => close(),
       });
+      // A timed-out toast only turns its record's open off, so the watch reads that too.
+      const isOpen = () => toastRecords.find((r) => r.id === dismiss?.id)?.open === true;
+      const stopWatch = watch(
+        () => isOpen() && canUndo(),
+        (live) => {
+          if (!live) close();
+        },
+      );
+      const close = () => {
+        stopWatch();
+        dismiss?.();
+        if (closeUndoToast === close) closeUndoToast = undefined;
+      };
+      closeUndoToast = close;
+    };
+
+    const editorShows = (text: string) =>
+      searchObj.meta.sqlMode && String(searchObj.data.editorValue ?? "") === text;
+
+    // Writes the edited SQL and runs it.
+    const applySqlEdit = (after: string) => {
+      writeEditor(after);
+      emit("searchdata");
+    };
+
+    // A SELECT typed in Traces took the stored SQL's place; Undo brings it and its sidebar conditions back without running.
+    const offerSqlBack = (stored: StoredSql | null) => {
+      const shown = String(searchObj.data.editorValue ?? "");
+      if (!stored?.sql || !searchObj.meta.sqlMode || shown === stored.sql) return;
+      toastUndo(
+        t("traces.sqlMode.sqlReplaced"),
+        () => editorShows(shown),
+        () => {
+          searchObj.data.stream.sqlFieldConditions = stored.conditions;
+          sqlTexts.prefill = stored.prefill;
+          sqlTexts.scopeBeforePrefill = stored.scopeBeforePrefill;
+          writeEditor(stored.sql);
+        },
+      );
     };
 
     const insertSqlCondition = (term: string) => {
@@ -1319,7 +1364,7 @@ export default defineComponent({
         toast({ message: t("traces.sqlMode.putConditionInWhere"), variant: "info" });
         return;
       }
-      applySqlEdit(before, after, t("traces.sqlMode.conditionAdded", { condition }));
+      applySqlEdit(after);
     };
 
     // A sidebar tick rewrites only the one condition it wrote for the field; typed conditions are never touched.
@@ -1345,14 +1390,7 @@ export default defineComponent({
       }
       if (next) owned[field] = { text: next, values: [...values], exclude };
       else delete owned[field];
-      const restore = () => {
-        if (previous) owned[field] = previous;
-        else delete owned[field];
-      };
-      const message = next
-        ? t("traces.sqlMode.conditionAdded", { condition: next })
-        : t("traces.sqlMode.conditionRemoved", { field });
-      applySqlEdit(before, after, message, restore);
+      applySqlEdit(after);
       if (next && fieldHasOtherCondition(after, field, next, ref)) {
         toast({ message: t("traces.sqlMode.editWhereToRemove", { field }), variant: "info" });
       }
@@ -2146,6 +2184,7 @@ export default defineComponent({
       redDashboardDisabledReason,
       openRedDashboardDialog,
       setEditorValue,
+      offerSqlBack,
       autoCompleteKeywords,
       effectiveKeywords,
       resolveFieldValues,

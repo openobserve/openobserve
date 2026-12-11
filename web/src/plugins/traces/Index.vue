@@ -2625,7 +2625,9 @@ const onSearchModeChange = (
   // Leaving the Drill down tab for the view it sits on shows that view as it was, without a new search.
   if (leavingDrillDown && mode === searchObj.meta.searchMode) return;
   statementInTraces.value = false;
+  const stored = storedSqlOffscreen();
   const { view, waitForRun } = normalizeTracesView(mode, { kind: "move", sql: entrySql });
+  if (entrySql === undefined) searchBarRef.value?.offerSqlBack?.(stored);
   if (view === "service-graph" || view === "services-catalog") return;
   // SQL that stayed on through a graph or catalog view runs again only if it ran here unedited.
   const edited = searchObj.meta.sqlMode && tracesEditorIsStaged(searchObj);
@@ -2676,9 +2678,22 @@ const onOpenStatementInSpans = () => {
     : typed;
   statementInTraces.value = false;
   subqueryInTraces.value = false;
+  const stored = storedSqlOffscreen();
   normalizeTracesView("spans", { kind: "sql", text });
+  searchBarRef.value?.offerSqlBack?.(stored);
   showViewResults(false);
 };
+
+// Taken before the move clears them, so the Undo can give the sidebar its own conditions back.
+const storedSqlOffscreen = () =>
+  searchObj.meta.sqlMode
+    ? null
+    : {
+        sql: sqlTexts.sql,
+        conditions: { ...searchObj.data.stream.sqlFieldConditions },
+        prefill: sqlTexts.prefill,
+        scopeBeforePrefill: sqlTexts.scopeBeforePrefill,
+      };
 
 // Like the view switch, a new scope runs at once and starts from page 1.
 const onScopeChange = (scope: TracesScope) => {
@@ -3241,8 +3256,14 @@ watch(
     if (!searchObj.data.stream.streamLists.some((s: any) => s.value === stream)) return;
     const org = store.state.selectedOrganization.identifier;
     searchObj.data.stream.selectedStream = { label: stream, value: stream };
-    const query = router.currentRoute.value.query.query;
-    searchObj.data.editorValue = typeof query === "string" ? b64DecodeUnicode(query) || "" : "";
+    const { query, sql_mode } = router.currentRoute.value.query;
+    const text = typeof query === "string" ? b64DecodeUnicode(query) || "" : "";
+    // A link names its own mode; SQL left on over an empty editor would run nothing.
+    normalizeTracesView(searchObj.meta.searchMode, {
+      kind: "open",
+      text,
+      sqlMode: sql_mode === "true",
+    });
     await extractFields();
     if (
       !pageActive.value ||
