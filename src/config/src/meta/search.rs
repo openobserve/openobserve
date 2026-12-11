@@ -352,16 +352,6 @@ impl Request {
     }
 }
 
-/// A search job's stored payload: the request and the URL's `use_cache` it was submitted with.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct SearchJobPayload {
-    #[serde(flatten)]
-    pub req: Request,
-    /// Jobs queued before the flag left `Request` carry it under the same key.
-    #[serde(default = "default_use_cache")]
-    pub use_cache: bool,
-}
-
 #[derive(Clone, Debug, Serialize, Deserialize, Default, ToSchema)]
 #[schema(as = SearchResponse)]
 pub struct Response {
@@ -2094,26 +2084,6 @@ mod tests {
         assert_eq!(a.took, 2000);
         assert_eq!(a.took_detail.total, 2000);
         assert_eq!(a.took_detail.wait_in_queue, 30);
-    }
-
-    #[test]
-    fn a_job_payload_keeps_its_use_cache_and_reads_older_payloads() {
-        let payload = SearchJobPayload {
-            req: Request::new("SELECT * FROM t", 1, 2),
-            use_cache: false,
-        };
-        let stored = json::to_string(&payload).unwrap();
-        let read: SearchJobPayload = json::from_str(&stored).unwrap();
-        assert!(!read.use_cache);
-        assert_eq!(read.req.query.sql, "SELECT * FROM t");
-
-        let older = r#"{"query":{"sql":"SELECT 1","start_time":1,"end_time":2},"use_cache":false,"clear_cache":true}"#;
-        let read: SearchJobPayload = json::from_str(older).unwrap();
-        assert!(!read.use_cache);
-
-        let bare = r#"{"query":{"sql":"SELECT 1","start_time":1,"end_time":2}}"#;
-        let read: SearchJobPayload = json::from_str(bare).unwrap();
-        assert_eq!(read.use_cache, default_use_cache());
     }
 
     #[test]

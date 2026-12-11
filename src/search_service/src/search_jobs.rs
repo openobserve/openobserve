@@ -15,7 +15,7 @@
 
 use config::{
     meta::{
-        search::{self, Response, SearchJobPayload},
+        search::{self, Response, default_use_cache},
         stream::StreamType,
     },
     utils::json,
@@ -118,7 +118,7 @@ pub async fn run(id: i64) -> Result<(), anyhow::Error> {
 }
 
 async fn search_job(job: &Job) -> Result<GrpcOutput, anyhow::Error> {
-    let SearchJobPayload { mut req, use_cache } = job_payload(job)?;
+    let mut req = job_request(job)?;
     // The submitter's permission at run time, so a revoke also reaches a queued job.
     let raw_streams = job_raw_streams(job, &req).await;
     if req.query.size <= 0 {
@@ -128,8 +128,8 @@ async fn search_job(job: &Job) -> Result<GrpcOutput, anyhow::Error> {
     let input = SearchInput::internal(&job.trace_id, &job.org_id, stream_type, req)
         .with_user_id(Some(&job.user_id))
         .with_raw_streams(raw_streams)
-        // a job never clears the aggregation cache every user shares
-        .with_cache(CacheMode::from_flags(use_cache, false));
+        // a job's flags are not kept in its payload, so it runs with the default
+        .with_cache(CacheMode::from_flags(default_use_cache(), false));
     Ok(grpc_search(input).await?)
 }
 
@@ -182,11 +182,11 @@ async fn job_raw_streams(job: &Job, req: &search::Request) -> search::RawStreams
     .await
 }
 
-/// Parses the job payload with named zones pinned at the job end, so partitions share one offset.
-fn job_payload(job: &Job) -> Result<SearchJobPayload, anyhow::Error> {
-    let mut payload: SearchJobPayload = json::from_str(&job.payload)?;
-    crate::sql::Sql::normalize_query(&mut payload.req.query)?;
-    Ok(payload)
+/// Parses the job request with named zones pinned at the job end, so partitions share one offset.
+fn job_request(job: &Job) -> Result<search::Request, anyhow::Error> {
+    let mut req: search::Request = json::from_str(&job.payload)?;
+    crate::sql::Sql::normalize_query(&mut req.query)?;
+    Ok(req)
 }
 
 async fn delete_job_data(job: &Job) -> Result<(), anyhow::Error> {
