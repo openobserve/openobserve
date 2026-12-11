@@ -39,6 +39,7 @@ use config::{
     },
 };
 use lru::LruCache;
+use search_service::input::SearchInput;
 
 /// The identity config's implicit service dimension, the one notion shared with discovery.
 pub const SERVICE_DIMENSION: &str = "service";
@@ -323,8 +324,8 @@ impl StreamSource for Live<'_> {
             trace_id: config::ider::generate_trace_id(),
             answered: false,
         };
-        let response =
-            crate::search::search(&pending.trace_id, self.0, stream_type, None, &request).await;
+        let input = SearchInput::internal(&pending.trace_id, self.0, stream_type, request);
+        let response = search_service::search(input).await;
         pending.answered = true;
         let response = response?;
         anyhow::ensure!(!response.is_partial, "partial record search");
@@ -347,9 +348,9 @@ impl Drop for Pending<'_> {
         let (org_id, trace_id) = (self.org.to_string(), std::mem::take(&mut self.trace_id));
         tokio::spawn(async move {
             #[cfg(feature = "enterprise")]
-            let _ = crate::search::cancel_query(&org_id, &trace_id).await;
+            let _ = crate::search::query_manager::cancel_query(&org_id, &trace_id).await;
             #[cfg(not(feature = "enterprise"))]
-            crate::search::abort_trace_family(&org_id, &trace_id).await;
+            crate::search::query_manager::abort_trace_family(&org_id, &trace_id).await;
         });
     }
 }
@@ -522,7 +523,7 @@ async fn span_candidate(
     groups: &[FieldAlias],
 ) -> Option<String> {
     // The span vote runs a search, so a refused search leaves correlate its other ranks.
-    search_service::check_org_search_allowed(org_id).ok()?;
+    search_service::gate::check_org_search_allowed(org_id).ok()?;
     let started = Instant::now();
     // One candidate needs no vote: correlate names it anyway.
     if located.len() < 2 {
