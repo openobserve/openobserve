@@ -40,6 +40,7 @@ import {
   shouldShowDrilldown,
   shouldShowTimeShift,
   shouldShowPromQLQueryType,
+  shouldShowTooltipTimeFormat,
   pruneDependentOptions,
 } from "./configUtils";
 
@@ -1745,5 +1746,32 @@ describe("pruneDependentOptions", () => {
     const before = { ...config };
     pruneDependentOptions(config);
     expect(config).toEqual(before);
+  });
+});
+
+describe("shouldShowTooltipTimeFormat", () => {
+  const field = (column: string, functionName: string | null = "histogram") => ({
+    alias: "x_axis_1",
+    functionName,
+    args: [{ type: "field", value: { field: column } }],
+  });
+  const panel = (type: string, x: unknown[], customQuery = false) => ({
+    data: { type, queries: [{ customQuery, fields: { x } }] },
+  });
+  const show = (data: any, promql = false, page = "dashboard", column = "_timestamp") =>
+    shouldShowTooltipTimeFormat(data, promql, page, column);
+
+  it("reads the org's own timestamp column, bucketed or raw", () => {
+    expect(show(panel("line", [field("_ts")]), false, "dashboard", "_ts")).toBe(true);
+    expect(show(panel("line", [field("_ts", null)]), false, "dashboard", "_ts")).toBe(true);
+    expect(show(panel("line", [field("_timestamp")]), false, "dashboard", "_ts")).toBe(false);
+  });
+
+  it("finds the time field among several x fields", () => {
+    expect(show(panel("bar", [field("service", null), field("_timestamp")]))).toBe(true);
+  });
+
+  it("has nothing to name without an x field", () => {
+    expect(show(panel("line", []))).toBe(false);
   });
 });

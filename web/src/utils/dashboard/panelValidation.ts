@@ -22,6 +22,7 @@ import {
   Y_AXIS_SCALES,
 } from "@/utils/dashboard/cartesianOptions";
 import { TOOLTIP_SORT_VALUES } from "@/utils/dashboard/tooltipSort";
+import { TOOLTIP_TIME_FORMAT_VALUES } from "@/utils/dashboard/dateTimeUtils";
 import { isOneQueryChart, type OneQueryType } from "@/utils/dashboard/chartTypeGroups";
 import { isAdditiveSizeField, SUNBURST_MAX_LEVELS } from "@/utils/dashboard/convertSunburstData";
 import { STAT_TEXT_MODES } from "@/utils/dashboard/metricOptions";
@@ -1176,6 +1177,7 @@ const TOOLTIP_MODE_VALUES: readonly unknown[] = [...CARTESIAN_TOOLTIP_MODES, "se
 const CARTESIAN_CHOICE_KEYS: ReadonlyArray<[string, I18nKey, readonly unknown[]]> = [
   ["tooltip_mode", "dashboard.chartTooltipMode", TOOLTIP_MODE_VALUES],
   ["tooltip_sort", "dashboard.tooltipSort", TOOLTIP_SORT_VALUES],
+  ["tooltip_time_format", "dashboard.tooltipTimeFormat", TOOLTIP_TIME_FORMAT_VALUES],
   ["y_axis_scale", "dashboard.yAxisScale", Y_AXIS_SCALES],
   ["y_axis_log_base", "dashboard.yAxisLogBase", Y_AXIS_LOG_BASES],
   ["line_style", "dashboard.lineStyle", LINE_STYLES],

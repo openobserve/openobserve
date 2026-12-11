@@ -19,7 +19,11 @@ import {
   applyAutoSQLTimeSeries,
   applyCustomSQLTimeSeries,
 } from "@/utils/dashboard/sqlTimeSeriesConverter";
-import { histogramKeyToChartDate, sqlHistogramTimeZone } from "@/utils/dashboard/histogramTimeZone";
+import {
+  histogramKeyToChartDate,
+  sqlHistogramWidth,
+  sqlHistogramTimeZone,
+} from "@/utils/dashboard/histogramTimeZone";
 
 const DAY_KEYS = ["2025-10-29T00:00:00", "2025-10-30T00:00:00"];
 
@@ -263,5 +267,38 @@ describe("sqlHistogramTimeZone", () => {
     expect(
       sqlHistogramTimeZone(`SELECT histogram(_timestamp, '1 hour', 'UTC') AS x FROM t`, undefined),
     ).toBeNull();
+  });
+});
+
+describe("sqlHistogramWidth", () => {
+  const intervalOf = (sql: string) => sqlHistogramWidth(sql, "x_axis_1");
+
+  it.each([
+    [`SELECT histogram(_timestamp, '1 day') AS x_axis_1 FROM t`, 86_400_000],
+    [`SELECT histogram(_timestamp, '2 hours', 'Asia/Kolkata') AS x_axis_1 FROM t`, 7_200_000],
+    [`SELECT histogram(_timestamp, '5m') AS x_axis_1 FROM t`, 300_000],
+    [`SELECT histogram(_timestamp, '30 Seconds') AS x_axis_1 FROM t`, 30_000],
+    [`SELECT histogram(_timestamp, '10second') AS x_axis_1 FROM t`, 10_000],
+    [`SELECT histogram(_timestamp, interval '1 day') AS x_axis_1 FROM t`, 86_400_000],
+    [`SELECT histogram(_timestamp, '1 week') AS x_axis_1 FROM t`, 604_800_000],
+    [`SELECT histogram(_timestamp, '2w') AS x_axis_1 FROM t`, 1_209_600_000],
+    [`SELECT histogram(_timestamp, '1 month') AS x_axis_1 FROM t`, "months"],
+    [`SELECT histogram(_timestamp, '3 mons') AS x_axis_1 FROM t`, "months"],
+    [`SELECT histogram(_timestamp, '1 Year') AS x_axis_1 FROM t`, "months"],
+  ])("%s -> %s", (sql, expected) => {
+    expect(intervalOf(sql)).toBe(expected);
+  });
+
+  it.each([
+    ["an automatic interval", `SELECT histogram(_timestamp) AS x_axis_1 FROM t`],
+    ["a zero interval", `SELECT histogram(_timestamp, '0 seconds') AS x_axis_1 FROM t`],
+    [
+      "a unit arrow's interval cast rejects",
+      `SELECT histogram(_timestamp, '1 fortnight') AS x_axis_1 FROM t`,
+    ],
+    ["an interval from a variable", `SELECT histogram(_timestamp, $interval) AS x_axis_1 FROM t`],
+    ["a histogram on a non-x column", `SELECT histogram(_timestamp, '1 day') AS other FROM t`],
+  ])("has no interval for %s", (_, sql) => {
+    expect(intervalOf(sql)).toBeNull();
   });
 });

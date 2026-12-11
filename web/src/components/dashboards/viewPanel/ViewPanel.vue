@@ -226,6 +226,7 @@
                     :showLegendsButton="true"
                     :exemplars-override="viewExemplarOverride"
                     :allowPointExplore="allowPointExplore"
+                    :autoTooltipTimeFormat="autoTooltipTimeFormat"
                     @error="handleChartApiError"
                     @updated:data-zoom="onDataZoom"
                     @update:initialVariableValues="onUpdateInitialVariableValues"
@@ -407,6 +408,11 @@ export default defineComponent({
     },
     /** Offers View logs / traces / metrics on a right-clicked point, as the dashboard's own panels do. */
     allowPointExplore: {
+      type: Boolean,
+      default: false,
+    },
+    /** Names an unset tooltip time by its bucket, as the dashboard's own panels do. */
+    autoTooltipTimeFormat: {
       type: Boolean,
       default: false,
     },

@@ -19,7 +19,7 @@ import echartsTokens from "echarts/lib/visual/tokens.js";
 import { formatUnitValue, getUnitValue } from "./convertDataIntoUnitValue";
 import { formatAxisTickValue } from "./axisTickFormat";
 import { applySeriesColorMappings, getContrastColor } from "./chartColorUtils";
-import { formatDate } from "./dateTimeUtils";
+import { FULL_TIME_FORMAT, formatBucketTime } from "./dateTimeUtils";
 import { toZonedTime } from "date-fns-tz";
 import { calculateGridPositions } from "./calculateGridForSubPlot";
 import {
@@ -836,7 +836,7 @@ export const convertPromQLData = async (
           seriesOverrides,
           (it: any) => it.data?.[1],
         );
-        return `${formatDate(date)} <br/> ${[...totals, ...shown].join("<br/>")}`;
+        return `${formatBucketTime(FULL_TIME_FORMAT, date, panelSchema?.config)} <br/> ${[...totals, ...shown].join("<br/>")}`;
       },
       axisPointer: {
         show: true,
@@ -856,8 +856,7 @@ export const convertPromQLData = async (
                   panelSchema.config?.decimals,
                 ),
               );
-            const date = new Date(name.value);
-            return `${formatDate(date)}`;
+            return formatBucketTime(FULL_TIME_FORMAT, name.value, panelSchema?.config);
           },
         },
       },
