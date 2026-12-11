@@ -65,13 +65,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           class="showLabelOnTop mt-2"
         />
 
-        <!-- Access grants happen in the same flow. Roles/groups are locked
-             (not hidden) when rbac isn't allowed — see rbacAccess — so OSS
-             shows what it's missing instead of pretending it doesn't exist.
-             Both pickers are optional; assignments are applied after the
-             account is created, and failures surface in the token-reveal
-             screen without blocking it. -->
-        <template v-if="!beingUpdated && rbacState !== 'hidden'">
+        <!-- Optional roles/groups: locked when rbac is offered but not allowed, absent
+             where the build has no RBAC. Failures surface in the token-reveal screen. -->
+        <template v-if="!beingUpdated && rbacAccess.visible && rbacState !== 'hidden'">
           <!-- RBAC not allowed: the select would write to form state and the
                button would open AddRole on click, so a locked click is caught
                on this wrapper BEFORE it reaches either — removing `disabled`
@@ -240,8 +236,7 @@ export default defineComponent({
       groups: [],
     }));
 
-    // Same rbac gate IdentityAccessManagement.vue uses for the Groups/Roles
-    // rail items — reused here so the pickers lock instead of vanish in OSS.
+    // Same rbac gate IdentityAccessManagement.vue uses for the Groups/Roles rail items.
     const rbacAccess = useLockedAffordance("rbac");
     const { open: openUpgradeDialog } = useEnterpriseUpgradeDialog();
     // Every role/group list and assignment API needs the rbac license; without it the pickers go.
