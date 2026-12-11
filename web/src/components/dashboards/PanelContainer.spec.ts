@@ -1927,7 +1927,7 @@ describe("PanelContainer", () => {
         expect(seps.every((sep: any) => sep.attributes("compact") !== undefined)).toBe(true);
       });
 
-      it("nests the assistant actions under Ask Autobot and the formats under Download", async () => {
+      it("nests the assistant actions under the assistant submenu and the formats under Download", async () => {
         await mountMenu();
 
         expect(inside("dashboard-panel-ask-autobot-submenu")).toEqual([
@@ -1947,7 +1947,7 @@ describe("PanelContainer", () => {
         expect(subs.map((sub: any) => sub.props("alignFirstItem"))).toEqual([true, true]);
       });
 
-      it("drops Ask Autobot and its divider when the assistant is unavailable", async () => {
+      it("drops the assistant submenu and its divider when the assistant is unavailable", async () => {
         assistantGate.value = "not_configured";
         await mountMenu();
 
