@@ -125,14 +125,13 @@ impl SearchCtx {
             .with_dashboard_info(get_dashboard_info_from_request(&self.url_query))
     }
 
-    /// Reads, authorizes and, with `validate`, field-checks a `_search` or `_search_stream`
-    /// request, converting a UI histogram. `resource` picks the grant from the resolved search
-    /// type.
+    /// Reads, authorizes and field-checks a `_search` or `_search_stream` request into its search,
+    /// its page shape and the streams its SQL reads, which a failed search's suggestions use.
     pub(crate) async fn check(
         &self,
         mut req: Request,
         resource: fn(Option<SearchEventType>) -> StreamPermissionResourceType,
-    ) -> Result<Checked, Refusal> {
+    ) -> Result<(SearchInput, PageShape, Vec<String>), Refusal> {
         let stream_names = self.read_request(&mut req)?;
 
         let histogram = if get_is_ui_histogram_from_request(&self.url_query) {
@@ -162,11 +161,8 @@ impl SearchCtx {
         }
 
         let is_ui = req.search_type == Some(SearchEventType::UI);
-        Ok(Checked {
-            input: self.search_input(req, self.cache),
-            shape: PageShape { is_ui, histogram },
-            stream_names,
-        })
+        let shape = PageShape { is_ui, histogram };
+        Ok((self.search_input(req, self.cache), shape, stream_names))
     }
 
     /// Decodes `req`, applies the URL's search type, and returns the streams it reads.
@@ -310,14 +306,6 @@ impl PageShape {
 struct UiHistogram {
     query: String,
     breakdown_field: Option<String>,
-}
-
-/// A `_search` or `_search_stream` request that passed every check and is ready to run.
-pub(crate) struct Checked {
-    pub(crate) input: SearchInput,
-    pub(crate) shape: PageShape,
-    /// The streams the SQL reads, for the field suggestions of a failed search.
-    pub(crate) stream_names: Vec<String>,
 }
 
 /// Rewrites a UI histogram request into its histogram query.

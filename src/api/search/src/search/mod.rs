@@ -38,7 +38,7 @@ use config::{
     },
     utils::{base64, json, query_range::clamp_start_time, time::now_micros},
 };
-use context::{Checked, Refusal, SearchCtx};
+use context::{Refusal, SearchCtx};
 use db::enrichment_table;
 #[cfg(feature = "enterprise")]
 use error_utils::map_error_to_http_response;
@@ -176,11 +176,7 @@ pub async fn search(
     let output_format = req.agent_options.as_ref().map(|o| o.output_format);
 
     let resource = |_: Option<SearchEventType>| StreamPermissionResourceType::Search;
-    let Checked {
-        input,
-        shape,
-        stream_names,
-    } = match ctx.check(req, resource).await {
+    let (input, shape, stream_names) = match ctx.check(req, resource).await {
         Ok(v) => v,
         Err(refusal) => return refusal.response,
     };
