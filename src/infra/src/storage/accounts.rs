@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use std::ops::Range;
+use std::{ops::Range, sync::Arc};
 
 use async_trait::async_trait;
 use bytes::Bytes;
@@ -31,9 +31,12 @@ use crate::storage::{ObjectStoreExt, get_stream_from_file, remote::StorageConfig
 const DEFAULT_ACCOUNT: &str = "default";
 
 pub struct StorageClientFactory {
-    accounts: HashMap<String, Box<dyn ObjectStore>>,
+    accounts: HashMap<String, Arc<dyn ObjectStore>>,
     stream_strategy: StreamStrategy,
     only_default: bool,
+    // Recorded in file_list instead of "" when ZO_S3_ACCOUNTS is set; None keeps the legacy empty
+    // name.
+    default_account: Option<String>,
 }
 
 impl Default for StorageClientFactory {
@@ -62,6 +65,7 @@ impl StorageClientFactory {
             accounts: HashMap::with_capacity(accounts.len()),
             only_default: accounts.len() == 1,
             stream_strategy,
+            default_account: (!local_mode).then(|| first_account_name(config)).flatten(),
         };
 
         if local_mode {
@@ -69,7 +73,7 @@ impl StorageClientFactory {
                 .expect("create stream data dir success");
             storage.accounts.insert(
                 DEFAULT_ACCOUNT.to_string(),
-                Box::<super::local::Local>::default(),
+                Arc::new(super::local::Local::default()),
             );
             // local storage only has one account
             storage.only_default = true;
@@ -77,7 +81,13 @@ impl StorageClientFactory {
             for (name, config) in accounts {
                 storage
                     .accounts
-                    .insert(name, Box::new(super::remote::Remote::new(config)));
+                    .insert(name, Arc::new(super::remote::Remote::new(config)));
+            }
+            // The first account is the default one; share its client so both names use one pool.
+            if let Some(name) = &storage.default_account
+                && let Some(default) = storage.accounts.get(DEFAULT_ACCOUNT).cloned()
+            {
+                storage.accounts.insert(name.clone(), default);
             }
         }
         storage
@@ -86,9 +96,9 @@ impl StorageClientFactory {
     /// Get the account name for the path by the given strategy.
     pub fn get_name_by_path(&self, path: &Path) -> Option<String> {
         if self.only_default {
-            return None;
+            return self.default_account.clone();
         }
-        match &self.stream_strategy {
+        let name = match &self.stream_strategy {
             StreamStrategy::Default => None,
             StreamStrategy::FileHash(account_names) => {
                 let file = path.to_string();
@@ -104,7 +114,8 @@ impl StorageClientFactory {
             }),
             StreamStrategy::Stream(stream_map) => get_stream_from_file(path)
                 .and_then(|stream| stream_map.get(&stream).map(|s| s.to_string())),
-        }
+        };
+        name.or_else(|| self.default_account.clone())
     }
 
     /// Get the client for the given name.
@@ -201,6 +212,16 @@ impl std::fmt::Display for StorageClientFactory {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("storage for StorageClientFactory")
     }
+}
+
+fn first_account_name(config: &config::S3) -> Option<String> {
+    config
+        .accounts
+        .split(',')
+        .next()
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(str::to_string)
 }
 
 fn get_value_by_idx(values: &[&str], index: usize) -> String {
@@ -392,6 +413,8 @@ mod tests {
 
     use super::*;
 
+    const DATA_FILE: &str = "files/acme/logs/stream1/2026/12/11/00/a.parquet";
+
     fn base_s3_config() -> S3 {
         S3 {
             accounts: "default".to_string(),
@@ -405,6 +428,25 @@ mod tests {
             stream_strategy: "".to_string(),
             ..Default::default()
         }
+    }
+
+    fn two_accounts(strategy: &str) -> S3 {
+        S3 {
+            accounts: "acc1,acc2".to_string(),
+            provider: "aws,aws".to_string(),
+            server_url: "url1,url2".to_string(),
+            region_name: "r1,r2".to_string(),
+            access_key: "k1,k2".to_string(),
+            secret_key: "s1,s2".to_string(),
+            bucket_name: "b1,b2".to_string(),
+            bucket_prefix: "p1,p2".to_string(),
+            stream_strategy: strategy.to_string(),
+            ..Default::default()
+        }
+    }
+
+    fn account_for(factory: &StorageClientFactory, file: &str) -> Option<String> {
+        factory.get_name_by_path(&file.into())
     }
 
     #[test]
@@ -536,5 +578,60 @@ mod tests {
         config.bucket_prefix = "p1,p2".to_string();
         config.stream_strategy = "stream1:acc3".to_string(); // acc3 does not exist
         StorageClientFactory::new_with_config(&config, false);
+    }
+
+    #[test]
+    fn test_unconfigured_accounts_record_empty_account() {
+        let mut config = base_s3_config();
+        config.accounts = "".to_string();
+        let factory = StorageClientFactory::new_with_config(&config, false);
+        assert_eq!(account_for(&factory, DATA_FILE), None);
+    }
+
+    #[test]
+    fn test_single_configured_account_is_recorded_by_name() {
+        let mut config = base_s3_config();
+        config.accounts = " acc1 ".to_string();
+        let factory = StorageClientFactory::new_with_config(&config, false);
+        assert_eq!(account_for(&factory, DATA_FILE).as_deref(), Some("acc1"));
+        assert_eq!(
+            account_for(&factory, "o2_test/check.txt").as_deref(),
+            Some("acc1")
+        );
+
+        config.accounts = "default".to_string();
+        let factory = StorageClientFactory::new_with_config(&config, false);
+        assert_eq!(account_for(&factory, DATA_FILE).as_deref(), Some("default"));
+    }
+
+    #[test]
+    fn test_first_account_shares_the_default_client() {
+        let factory = StorageClientFactory::new_with_config(&two_accounts(""), false);
+        let accounts = &factory.accounts;
+        assert!(Arc::ptr_eq(&accounts["acc1"], &accounts[DEFAULT_ACCOUNT]));
+        assert!(!Arc::ptr_eq(&accounts["acc2"], &accounts[DEFAULT_ACCOUNT]));
+    }
+
+    #[test]
+    fn test_unrouted_paths_fall_back_to_first_account() {
+        let factory = StorageClientFactory::new_with_config(&two_accounts(""), false);
+        assert_eq!(account_for(&factory, DATA_FILE).as_deref(), Some("acc1"));
+
+        let factory = StorageClientFactory::new_with_config(&two_accounts("stream_hash"), false);
+        assert_eq!(
+            account_for(&factory, "o2_test/check.txt").as_deref(),
+            Some("acc1")
+        );
+
+        let factory = StorageClientFactory::new_with_config(&two_accounts("stream1:acc2"), false);
+        assert_eq!(account_for(&factory, DATA_FILE).as_deref(), Some("acc2"));
+        let other = "files/acme/logs/stream9/2026/12/11/00/a.parquet";
+        assert_eq!(account_for(&factory, other).as_deref(), Some("acc1"));
+    }
+
+    #[test]
+    fn test_local_mode_records_empty_account_even_when_configured() {
+        let factory = StorageClientFactory::new_with_config(&two_accounts("file_hash"), true);
+        assert_eq!(account_for(&factory, DATA_FILE), None);
     }
 }
