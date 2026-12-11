@@ -19,6 +19,7 @@ pub mod agent;
 pub mod chat;
 pub mod confidence;
 pub mod contact;
+pub mod device;
 pub mod policy;
 pub mod preset;
 pub mod rca;
@@ -51,6 +52,7 @@ pub use contact::{
     SEND_WINDOW_MICROS, SENDS_PER_NUMBER_PER_WINDOW, SENDS_PER_USER_PER_WINDOW, SendDecision,
     WaitLimit, code_check, code_send_decision, next_counts, to_e164, wait_message,
 };
+pub use device::{DeviceView, PushDevice, STALE_AFTER_MICROS, open_payload_key, seal_payload_key};
 pub use policy::{
     Admission, AfterRung, BREAKER_OPEN_MICROS, BREAKER_WINDOW_MICROS, CHANNEL_ORDER, Channel,
     ChannelBreaker, DEFAULT_PAGING_PRIORITY, EscalationPolicy, LadderAction, LadderStep,

@@ -237,6 +237,18 @@ pub(crate) async fn process_msg(msg: OncallMessage, payload: &[u8]) -> Result<()
             log::debug!("[SUPER_CLUSTER:oncall] Delete telephony account org={org_id}");
             table::org_telephony::delete(&org_id).await?;
         }
+        OncallMessage::PushDevicePut { device } => put_push_device(*device).await?,
+        OncallMessage::PushDeviceDelete {
+            org_id,
+            user_email,
+            install_id,
+        } => {
+            log::debug!(
+                "[SUPER_CLUSTER:oncall] Delete push device org={org_id} user={user_email} install={install_id}"
+            );
+            // Deleting a device that is already gone is a no-op, so a redelivery is harmless.
+            table::oncall_push_devices::delete(&org_id, &user_email, &install_id).await?;
+        }
     }
     Ok(())
 }
@@ -254,6 +266,32 @@ async fn put_telephony_account(
         // Erroring would block the queue forever; the source region keeps the account.
         TelephonyPutAction::SkipNoKey => log::error!(
             "[SUPER_CLUSTER:oncall] telephony account for org={org_id} not stored: O2_MASTER_ENCRYPTION_KEY is not set in AES mode"
+        ),
+    }
+    Ok(())
+}
+
+/// Seals the wire's clear payload key under this region's master key, then stores the row. [strong]
+async fn put_push_device(mut device: config::meta::oncall::PushDevice) -> Result<()> {
+    let master = o2_enterprise::enterprise::common::config::get_config()
+        .encryption
+        .master_key
+        .clone();
+    match config::meta::oncall::seal_payload_key(&master, &device.payload_key) {
+        Ok(sealed) => {
+            log::debug!(
+                "[SUPER_CLUSTER:oncall] Put push device org={} install={}",
+                device.org_id,
+                device.install_id
+            );
+            device.payload_key = sealed;
+            table::oncall_push_devices::put_replica(&device).await?;
+        }
+        // Erroring would block the queue forever; startup already refuses a malformed master key.
+        Err(e) => log::error!(
+            "[SUPER_CLUSTER:oncall] push device org={} install={} not stored: {e}",
+            device.org_id,
+            device.install_id
         ),
     }
     Ok(())
@@ -397,6 +435,71 @@ mod tests {
         assert_eq!(ledger.len(), 1, "the delivery was stored, not dropped");
         assert_eq!(ledger[0].recipient.as_deref(), Some("ana@o2.ai"));
         assert_eq!(ledger[0].channel, None);
+    }
+
+    fn push_device_put(org: &str, id: &str, name: &str) -> String {
+        serde_json::json!({"PushDevicePut": {"device": {
+            "id": id, "org_id": org, "user_email": "ana@o2.ai", "install_id": "i_1",
+            "session_id": null, "platform": 1, "device_type": "phone", "push_token": "tok",
+            "payload_key": "clear-key", "device_public_key": "pk", "device_name": name,
+            "os_version": null, "app_version": null, "sound": "default", "ring_through": 1,
+            "critical_alerts": true, "health": null, "enabled": true, "verified_at": null,
+            "disabled_reason": null, "last_seen_at": null, "created_at": 1, "updated_at": 1
+        }}})
+        .to_string()
+    }
+
+    /// MS-1: a put stores the row sealed, a new id replaces the install, and deletes are
+    /// idempotent.
+    #[tokio::test]
+    async fn push_device_put_and_delete_messages_apply() {
+        meta_store().await;
+        let org = format!("org_{}", config::ider::ksuid());
+        let key = format!("/oncall/{org}/devices/ana@o2.ai/i_1");
+        let master = o2_enterprise::enterprise::common::config::get_config()
+            .encryption
+            .master_key
+            .clone();
+
+        process(oncall_msg(&key, &push_device_put(&org, "d_1", "Pixel 8")))
+            .await
+            .unwrap();
+        let stored = table::oncall_push_devices::list_for(&org, "ana@o2.ai")
+            .await
+            .unwrap();
+        assert_eq!(stored.len(), 1);
+        assert_ne!(stored[0].payload_key, "clear-key");
+        assert_eq!(
+            config::meta::oncall::open_payload_key(&master, &stored[0].payload_key).unwrap(),
+            "clear-key"
+        );
+
+        process(oncall_msg(&key, &push_device_put(&org, "d_2", "Pixel 9")))
+            .await
+            .unwrap();
+        let stored = table::oncall_push_devices::list_for(&org, "ana@o2.ai")
+            .await
+            .unwrap();
+        assert_eq!(
+            stored
+                .iter()
+                .map(|d| (d.id.as_str(), d.device_name.as_str()))
+                .collect::<Vec<_>>(),
+            vec![("d_2", "Pixel 9")]
+        );
+
+        let delete = serde_json::json!({"PushDeviceDelete": {
+            "org_id": org, "user_email": "ana@o2.ai", "install_id": "i_1"
+        }})
+        .to_string();
+        process(oncall_msg(&key, &delete)).await.unwrap();
+        process(oncall_msg(&key, &delete)).await.unwrap();
+        assert!(
+            table::oncall_push_devices::list_for(&org, "ana@o2.ai")
+                .await
+                .unwrap()
+                .is_empty()
+        );
     }
 
     /// Installs an AES master key once; it is process-global, so no test here runs keyless.

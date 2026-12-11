@@ -661,6 +661,7 @@ pub async fn delete_by_org(org_id: &str) -> Result<(), errors::Error> {
         .exec(&txn)
         .await?;
     super::oncall_user_contacts::delete_by_org(&txn, org_id).await?;
+    super::oncall_push_devices::delete_by_org(&txn, org_id).await?;
     let teams = oncall_teams::Entity::delete_many().filter(oncall_teams::Column::OrgId.eq(org_id));
     let removed: Vec<String> =
         super::delete_returning(&txn, teams, &[oncall_teams::Column::Id]).await?;
@@ -918,5 +919,50 @@ mod tests {
         let stored = get(&org, &team.id).await.unwrap().unwrap();
         assert_eq!(stored.slack_channel_id, None);
         assert_eq!(stored.updated_at, team.updated_at);
+    }
+
+    #[tokio::test]
+    async fn test_org_delete_removes_the_orgs_push_devices() {
+        if !crate::table::testing::meta_store().await {
+            return;
+        }
+        let org = crate::table::testing::unique("t_org_delete_devices");
+        let other = format!("{org}_other");
+        for (id, org_id) in [(format!("{org}_d1"), &org), (format!("{org}_d2"), &other)] {
+            let device = config::meta::oncall::PushDevice {
+                id,
+                org_id: org_id.clone(),
+                user_email: "ana@o2.ai".into(),
+                install_id: "i_1".into(),
+                session_id: None,
+                platform: 1,
+                device_type: "phone".into(),
+                push_token: "tok".into(),
+                payload_key: "plain:k".into(),
+                device_public_key: "pk".into(),
+                device_name: "Pixel 8".into(),
+                os_version: None,
+                app_version: None,
+                sound: "default".into(),
+                ring_through: 1,
+                critical_alerts: true,
+                health: None,
+                enabled: true,
+                verified_at: None,
+                disabled_reason: None,
+                last_seen_at: None,
+                created_at: 1,
+                updated_at: 1,
+            };
+            super::super::oncall_push_devices::put_replica(&device)
+                .await
+                .unwrap();
+        }
+
+        delete_by_org(&org).await.unwrap();
+
+        let devices = super::super::oncall_push_devices::list_for;
+        assert!(devices(&org, "ana@o2.ai").await.unwrap().is_empty());
+        assert_eq!(devices(&other, "ana@o2.ai").await.unwrap().len(), 1);
     }
 }
