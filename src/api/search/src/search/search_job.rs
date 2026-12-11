@@ -29,7 +29,7 @@ use {
         meta::http::HttpResponse as MetaHttpResponse,
         utils::http::{
             get_or_create_trace_id, get_search_event_context_from_request,
-            get_stream_type_from_request,
+            get_stream_type_from_request, get_use_cache_from_request,
         },
     },
     crate::search::{
@@ -41,7 +41,11 @@ use {
     axum::http::HeaderMap,
     config::{
         get_config,
-        meta::{search::SearchEventType, sql::resolve_stream_names, stream::StreamType},
+        meta::{
+            search::{SearchEventType, SearchJobPayload},
+            sql::resolve_stream_names,
+            stream::StreamType,
+        },
         utils::json,
     },
     db::search_job::search_jobs::*,
@@ -191,6 +195,11 @@ pub async fn submit_job(
 
         // add stream_names for rbac
         let stream_names = json::to_string(&stream_names).unwrap();
+        let (start_time, end_time) = (req.query.start_time, req.query.end_time);
+        let payload = SearchJobPayload {
+            req,
+            use_cache: get_use_cache_from_request(&query),
+        };
 
         // submit query to db
         let res = submit(
@@ -199,9 +208,9 @@ pub async fn submit_job(
             &user_id,
             stream_type.as_str(),
             &stream_names,
-            &json::to_string(&req).unwrap(),
-            req.query.start_time,
-            req.query.end_time,
+            &json::to_string(&payload).unwrap(),
+            start_time,
+            end_time,
         )
         .await;
 
