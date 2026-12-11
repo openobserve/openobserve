@@ -114,6 +114,19 @@ describe("CompositeExpressionBuilder", () => {
     expect(wrapper.find('[data-test="alerts-composite-expression-live"]').exists()).toBe(true);
   });
 
+  // A live region created together with its content is not announced.
+  it("fills the preview into a live region that is already there", async () => {
+    const wrapper = mountBuilder("", []);
+    const region = wrapper.find('[data-test="alerts-composite-expression-live-region"]');
+    expect(region.attributes("aria-live")).toBe("polite");
+    expect(region.text()).toBe("");
+
+    await wrapper.setProps({ modelValue: "{id-a} && {id-b}", selectedChildren });
+    const filled = wrapper.find('[data-test="alerts-composite-expression-live-region"]');
+    expect(filled.element).toBe(region.element);
+    expect(filled.find('[data-test="alerts-composite-expression-live"]').exists()).toBe(true);
+  });
+
   it("names the rendered expression a preview, so it does not read as a second field", () => {
     const wrapper = mountBuilder("{id-a} && {id-b}");
     const live = wrapper.find('[data-test="alerts-composite-expression-live"]');

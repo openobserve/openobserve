@@ -103,21 +103,29 @@ onMounted(maybeApplyDefault);
 
 <template>
   <section class="flex flex-col gap-3" data-test="alerts-composite-expression-builder">
-    <!-- Read-only render of the expression. Unlabelled or empty it reads as a second input, so it
-         waits for an expression and carries a caption. -->
-    <div v-if="effectiveExpression.trim()" class="flex flex-col gap-1">
-      <span :id="previewLabelId" class="text-text-secondary text-xs">
-        {{ t("alerts.composite.expressionPreview") }}
-      </span>
-      <div
-        class="border-border-default bg-surface-subtle rounded-default flex min-h-12 flex-wrap items-center gap-1.5 border p-3"
-        data-test="alerts-composite-expression-live"
-        role="group"
-        :aria-labelledby="previewLabelId"
-        aria-live="polite"
-      >
-        <CompositeExpressionPills :expression="effectiveExpression" :children="selectedChildren" />
-      </div>
+    <!-- The preview waits for an expression and carries a caption, or it reads as a second input. Its
+         live region stays while empty, for screen readers only, so the preview's arrival is announced. -->
+    <div
+      :class="effectiveExpression.trim() ? 'flex flex-col gap-1' : 'sr-only'"
+      aria-live="polite"
+      data-test="alerts-composite-expression-live-region"
+    >
+      <template v-if="effectiveExpression.trim()">
+        <span :id="previewLabelId" class="text-text-secondary text-xs">
+          {{ t("alerts.composite.expressionPreview") }}
+        </span>
+        <div
+          class="border-border-default bg-surface-subtle rounded-default flex min-h-12 flex-wrap items-center gap-1.5 border p-3"
+          data-test="alerts-composite-expression-live"
+          role="group"
+          :aria-labelledby="previewLabelId"
+        >
+          <CompositeExpressionPills
+            :expression="effectiveExpression"
+            :children="selectedChildren"
+          />
+        </div>
+      </template>
     </div>
 
     <!-- Lettered expression — the editable, human-readable form. -->
