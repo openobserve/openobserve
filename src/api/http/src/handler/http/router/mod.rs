@@ -4321,6 +4321,103 @@ mod tests {
         );
     }
 
+    /// The same rule for routes mounted under `/api` by `.nest`: asks the real `/api`
+    /// table which route each org path reaches when the org id is a static first segment
+    /// that this file registers anywhere, and fails when a static route wins over the
+    /// org route for an id that auto-provisioning still accepts.
+    #[tokio::test]
+    async fn nested_static_segments_are_reserved_org_ids() {
+        let (production, _) = include_str!("mod.rs")
+            .split_once("\n#[cfg(test)]\nmod tests {")
+            .expect("test module marker moved; this scan would read fixtures as routes");
+        let reserved = |seg: &str| {
+            openobserve_core::organization::RESERVED_ORG_IDS
+                .iter()
+                .any(|r| r.eq_ignore_ascii_case(seg))
+        };
+        // Every static first segment of a registered path, with or without `/api/`.
+        let mut segments: Vec<&str> = production
+            .match_indices("\"/")
+            .map(|(i, m)| &production[i + m.len()..])
+            .map(|rest| rest.strip_prefix("api/").unwrap_or(rest))
+            .filter_map(|rest| rest.split(['/', '"']).next())
+            .filter(|seg| {
+                !seg.is_empty()
+                    && seg
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+                    && !reserved(seg)
+            })
+            .collect();
+        segments.sort_unstable();
+        segments.dedup();
+        // Every org route tail, with each path parameter filled in.
+        let mut tails: Vec<String> = production
+            .match_indices("\"/{org_id}/")
+            .filter_map(|(i, m)| production[i + m.len()..].split('"').next())
+            .map(|tail| {
+                tail.split('/')
+                    .map(|part| if part.starts_with('{') { "p" } else { part })
+                    .collect::<Vec<_>>()
+                    .join("/")
+            })
+            .collect();
+        tails.sort_unstable();
+        tails.dedup();
+
+        let app = Router::new()
+            .nest("/api", service_route_table())
+            .layer(middleware::from_fn(
+                |req: Request<Body>, _next: Next| async move {
+                    req.extensions()
+                        .get::<MatchedPath>()
+                        .map(|m| m.as_str().to_owned())
+                        .unwrap_or_default()
+                        .into_response()
+                },
+            ));
+        let matched = |path: String| {
+            let app = app.clone();
+            async move {
+                let req = Request::builder().uri(path).body(Body::empty()).unwrap();
+                let resp = app.oneshot(req).await.unwrap();
+                let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+                    .await
+                    .unwrap();
+                String::from_utf8(body.to_vec()).unwrap()
+            }
+        };
+
+        let mut org_routes = Vec::new();
+        for tail in &tails {
+            let route = matched(format!("/api/probe_org_17884/{tail}")).await;
+            if route.starts_with("/api/{org_id}/") {
+                org_routes.push((tail, route));
+            }
+        }
+        assert!(
+            org_routes.len() > 100,
+            "the probe found only {} org routes; the scan is broken",
+            org_routes.len()
+        );
+        let mut offenders = Vec::new();
+        for seg in &segments {
+            for (tail, org_route) in &org_routes {
+                let route = matched(format!("/api/{seg}/{tail}")).await;
+                if &route != org_route {
+                    offenders.push(format!("{seg}: /api/{seg}/{tail} -> {route:?}"));
+                    break;
+                }
+            }
+        }
+        assert!(
+            offenders.is_empty(),
+            "an org with one of these ids loses its own routes to a static route; add the \
+             id to RESERVED_ORG_IDS in src/core/src/organization.rs:\n{}",
+            offenders.join("\n")
+        );
+    }
+
     #[cfg(feature = "enterprise")]
     #[test]
     fn audit_redacts_every_secret_write_body() {
