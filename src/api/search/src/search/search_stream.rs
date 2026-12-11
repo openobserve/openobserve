@@ -30,12 +30,12 @@ use futures::{FutureExt, stream::StreamExt};
 use hashbrown::HashMap;
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
-use search_service::{
-    cache::is_result_array_skip_vrl,
-    streaming::{EVENT_CHANNEL_SIZE, QueryError, apply_result_array_vrl, stream_search},
+use search_service::streaming::{
+    EVENT_CHANNEL_SIZE, QueryError, apply_result_array_vrl, is_result_array_skip_vrl, stream_search,
 };
 use tokio::sync::mpsc;
 use tracing::Instrument;
+use usage_reporting::http_report_metrics;
 
 use crate::search::{
     context::{self, Prepared, Refusal, SearchCtx},
@@ -74,6 +74,33 @@ impl StreamError for QueryError {
     }
 }
 
+/// A search's events, marking the guard finished on a terminal one. Fields drop in order, so the
+/// guard records a left client before the closed receiver lets the run end.
+struct GuardedEvents<E> {
+    guard: SearchStreamGuard,
+    rx: mpsc::Receiver<Result<StreamResponses, E>>,
+}
+
+impl<E: StreamError> futures::Stream for GuardedEvents<E> {
+    type Item = Result<StreamResponses, E>;
+
+    fn poll_next(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Self::Item>> {
+        let event = std::task::ready!(self.rx.poll_recv(cx));
+        let ends = match &event {
+            Some(Ok(v)) => matches!(v, StreamResponses::Done),
+            Some(Err(err)) => err.ends_stream(),
+            None => false,
+        };
+        if ends {
+            self.guard.mark_finished();
+        }
+        std::task::Poll::Ready(event)
+    }
+}
+
 #[utoipa::path(
     post,
     path = "/{org_id}/_search_stream",
@@ -103,7 +130,7 @@ impl StreamError for QueryError {
         ("x-o2-mcp" = json!({"enabled": false}))
     )
 )]
-pub async fn search_http2_stream(
+pub async fn search_stream(
     Path(org_id): Path<String>,
     Query(query): Query<HashMap<String, String>>,
     Headers(user_email): Headers<UserEmail>,
@@ -116,7 +143,7 @@ pub async fn search_http2_stream(
         Err(refusal) => return refusal.response,
     };
     log::debug!(
-        "[HTTP2_STREAM trace_id {}] Received HTTP/2 stream request at handler for org_id: {}",
+        "[SEARCH_STREAM trace_id {}] Received stream request at handler for org_id: {}",
         ctx.trace_id,
         ctx.org_id
     );
@@ -130,8 +157,11 @@ pub async fn search_http2_stream(
         Err(refusal) => return ctx.refuse(refusal).await,
     };
 
+    let metric = ("_search_stream", input.req.search_type);
     let run = |tx| stream_search(input, tx).map(Some);
-    serve_stream_search(ctx, run, http_span, move |results| shape.apply(results))
+    serve_stream_search(ctx, metric, run, http_span, move |results| {
+        shape.apply(results)
+    })
 }
 
 #[utoipa::path(
@@ -162,7 +192,7 @@ pub async fn search_http2_stream(
         ("x-o2-mcp" = json!({"enabled": false}))
     )
 )]
-pub async fn values_http2_stream(
+pub async fn values_stream(
     Path(org_id): Path<String>,
     Query(query): Query<HashMap<String, String>>,
     Headers(user_email): Headers<UserEmail>,
@@ -176,7 +206,7 @@ pub async fn values_http2_stream(
             Err(refusal) => return refusal.response,
         };
     log::debug!(
-        "[HTTP2_STREAM trace_id {}] Received values HTTP/2 stream request for org_id: {}",
+        "[SEARCH_STREAM trace_id {}] Received values stream request for org_id: {}",
         ctx.trace_id,
         ctx.org_id
     );
@@ -209,8 +239,9 @@ pub async fn values_http2_stream(
         .take_if(|f| is_result_array_skip_vrl(f));
     let (org_id, trace_id) = (ctx.org_id.clone(), ctx.trace_id.clone());
 
+    let metric = ("_values_stream", input.req.search_type);
     let run = |tx| stream_search(input, tx).map(Some);
-    serve_stream_search(ctx, run, http_span, move |results| {
+    serve_stream_search(ctx, metric, run, http_span, move |results| {
         reshape_values_page(results, &field, from);
 
         // A chunk the search cut short carries the partial notice; the range cut alone does not.
@@ -226,9 +257,11 @@ pub async fn values_http2_stream(
     })
 }
 
-/// Runs a streaming search behind an SSE response; audits the outcome it ends with, if any.
+/// Runs a streaming search behind an SSE response; once it ends, reports one HTTP metric under
+/// `endpoint` (499 when the client left) and audits its outcome.
 pub(crate) fn serve_stream_search<E, F>(
     ctx: SearchCtx,
+    (endpoint, search_type): (&'static str, Option<SearchEventType>),
     run: impl FnOnce(mpsc::Sender<Result<StreamResponses, E>>) -> F,
     http_span: tracing::Span,
     shape: impl FnMut(&mut SearchResponse) + Send + 'static,
@@ -237,45 +270,58 @@ where
     E: StreamError,
     F: Future<Output = Option<Result<(), (u16, String)>>> + Send + 'static,
 {
+    let start = std::time::Instant::now();
     let (tx, rx) = mpsc::channel(EVENT_CHANNEL_SIZE);
-    let (org_id, trace_id) = (ctx.org_id.clone(), ctx.trace_id.clone());
+    let guard = SearchStreamGuard::new(ctx.org_id.clone(), ctx.trace_id.clone());
+    let client_left = guard.client_left();
     let search = run(tx).instrument(http_span);
 
-    // Audits after the run, also when the client left before it ended.
+    // Reports and audits after the run, also when the client left before it ended.
     tokio::spawn(async move {
-        if let Some(outcome) = search.await {
+        let outcome = search.await;
+        let code = match &outcome {
+            _ if client_left.load(std::sync::atomic::Ordering::Acquire) => 499,
+            Some(Ok(())) => 200,
+            Some(Err((status, _))) => *status,
+            None => 499,
+        };
+        let search_type = search_type.map(|t| t.to_string()).unwrap_or_default();
+        http_report_metrics(
+            start,
+            &ctx.org_id,
+            ctx.stream_type,
+            &code.to_string(),
+            endpoint,
+            &search_type,
+            "",
+        );
+        if let Some(outcome) = outcome {
             ctx.audit_outcome(outcome).await;
         }
     });
 
-    sse_response(rx, org_id, trace_id, shape)
+    sse_response(rx, guard, shape)
 }
 
 /// Streams a search's events as SSE, letting `shape` edit each result page.
 /// Dropping the response before a terminal event cancels the search.
 fn sse_response<E: StreamError>(
     rx: mpsc::Receiver<Result<StreamResponses, E>>,
-    org_id: String,
-    trace_id: String,
+    guard: SearchStreamGuard,
     mut shape: impl FnMut(&mut SearchResponse) + Send + 'static,
 ) -> Response {
-    let mut guard = SearchStreamGuard::new(org_id, trace_id.clone());
+    let trace_id = guard.trace_id().to_string();
 
-    let stream = tokio_stream::wrappers::ReceiverStream::new(rx).flat_map(move |event| {
+    let stream = GuardedEvents { guard, rx }.flat_map(move |event| {
         let event = match event {
             Ok(mut v) => {
-                match &mut v {
-                    StreamResponses::Done => guard.mark_finished(),
-                    StreamResponses::SearchResponse { results, .. } => shape(results),
-                    _ => {}
+                if let StreamResponses::SearchResponse { results, .. } = &mut v {
+                    shape(results);
                 }
                 v
             }
             Err(err) => {
-                if err.ends_stream() {
-                    guard.mark_finished();
-                }
-                log::error!("[HTTP2_STREAM trace_id {trace_id}] Error in search stream: {err}");
+                log::error!("[SEARCH_STREAM trace_id {trace_id}] Error in search stream: {err}");
                 err.event()
             }
         };
@@ -356,6 +402,39 @@ mod tests {
         assert_eq!(code.as_deref(), Some("20014"), "{body}");
     }
 
+    #[tokio::test]
+    async fn a_client_leaving_before_done_is_flagged_and_one_after_done_is_not() {
+        use std::sync::atomic::Ordering;
+
+        use futures::StreamExt;
+
+        use super::{GuardedEvents, SearchStreamGuard, StreamResponses};
+
+        let events = |guard: SearchStreamGuard| {
+            let (tx, rx) = tokio::sync::mpsc::channel::<Result<_, infra::errors::Error>>(4);
+            (tx, GuardedEvents { guard, rx })
+        };
+
+        let guard = SearchStreamGuard::new("org".to_string(), "t".to_string());
+        let left = guard.client_left();
+        let (tx, mut stream) = events(guard);
+        tx.send(Ok(StreamResponses::Progress { percent: 10 }))
+            .await
+            .unwrap();
+        stream.next().await;
+        drop(stream);
+        assert!(left.load(Ordering::Acquire));
+        assert!(tx.is_closed());
+
+        let guard = SearchStreamGuard::new("org".to_string(), "t".to_string());
+        let left = guard.client_left();
+        let (tx, mut stream) = events(guard);
+        tx.send(Ok(StreamResponses::Done)).await.unwrap();
+        stream.next().await;
+        drop(stream);
+        assert!(!left.load(Ordering::Acquire));
+    }
+
     // Enterprise answers the same refusal from its audited stream-permission check.
     #[cfg(not(any(feature = "cloud", feature = "enterprise")))]
     #[tokio::test]
@@ -367,7 +446,7 @@ mod tests {
                 "end_time": 2,
             }
         });
-        let resp = super::search_http2_stream(
+        let resp = super::search_stream(
             Path("default".to_string()),
             Query(HashMap::new()),
             caller(),
@@ -401,7 +480,7 @@ mod tests {
             "stream_type": "logs",
             "sql": "",
         });
-        let resp = super::values_http2_stream(
+        let resp = super::values_stream(
             Path("default".to_string()),
             Query(HashMap::new()),
             caller(),

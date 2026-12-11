@@ -25,12 +25,9 @@ use arrow::{
     datatypes::{DataType, Field, SchemaRef},
     ipc::{reader::FileReader as ArrowFileReader, writer::FileWriter as ArrowFileWriter},
 };
-use config::{
-    meta::search::SearchPartitionRequest,
-    utils::{
-        record_batch_ext::RecordBatchExt,
-        time::{now_micros, second_micros},
-    },
+use config::utils::{
+    record_batch_ext::RecordBatchExt,
+    time::{now_micros, second_micros},
 };
 use hashbrown::HashMap;
 use infra::cache::file_data::disk;
@@ -507,15 +504,17 @@ pub fn get_cache_file_path(file_path: &str, file_name: &str) -> String {
 }
 
 /// `redaction_digest` changes with the search-time patterns, since cached results are redacted.
-pub fn get_aggregation_cache_key_from_request(
-    req: &SearchPartitionRequest,
+pub fn get_aggregation_cache_key(
+    sql: &str,
+    regions: &[String],
+    clusters: &[String],
     histogram_interval: Option<i64>,
     histogram_offset: i64,
     redaction_digest: Option<&str>,
 ) -> u64 {
     // Bump whenever cached partial states can change shape, e.g. on a DataFusion upgrade:
     // files are read back by column position and an older layout no longer lines up.
-    let mut hash_body = vec!["aggregation-v3".to_string(), req.sql.clone()];
+    let mut hash_body = vec!["aggregation-v3".to_string(), sql.to_string()];
     // `histogram(_timestamp)` buckets by the time range, so equal SQL can hold different buckets.
     if let Some(interval) = histogram_interval {
         hash_body.push(format!("histogram_interval={interval}"));
@@ -524,15 +523,8 @@ pub fn get_aggregation_cache_key_from_request(
     if histogram_offset != 0 {
         hash_body.push(format!("histogram_offset={histogram_offset}"));
     }
-    if let Some(vrl_function) = &req.query_fn {
-        hash_body.push(vrl_function.to_string());
-    }
-    if !req.regions.is_empty() {
-        hash_body.extend(req.regions.clone());
-    }
-    if !req.clusters.is_empty() {
-        hash_body.extend(req.clusters.clone());
-    }
+    hash_body.extend(regions.iter().cloned());
+    hash_body.extend(clusters.iter().cloned());
     if let Some(digest) = redaction_digest {
         hash_body.push(digest.to_string());
     }
@@ -551,66 +543,44 @@ mod tests {
 
     #[test]
     fn timezone_aggregation_cache_key_excludes_legacy() {
-        let req: SearchPartitionRequest = serde_json::from_value(serde_json::json!({
-            "sql": "SELECT count(*) AS cnt FROM t GROUP BY histogram(_timestamp, '1 day')",
-            "start_time": 1,
-            "end_time": 2,
-        }))
-        .unwrap();
-        let utc = get_aggregation_cache_key_from_request(&req, None, 0, None);
-        assert_eq!(
-            utc,
-            get_aggregation_cache_key_from_request(&req, None, 0, None)
-        );
+        let sql = "SELECT count(*) AS cnt FROM t GROUP BY histogram(_timestamp, '1 day')";
+        let utc = get_aggregation_cache_key(sql, &[], &[], None, 0, None);
+        assert_eq!(utc, get_aggregation_cache_key(sql, &[], &[], None, 0, None));
         assert_ne!(
             utc,
-            config::utils::hash::sum64(&req.sql),
+            config::utils::hash::sum64(sql),
             "legacy key must not match"
         );
     }
 
     #[test]
     fn aggregation_cache_key_separates_histogram_intervals() {
-        let req: SearchPartitionRequest = serde_json::from_value(serde_json::json!({
-            "sql": "SELECT histogram(_timestamp) AS ts, count(*) AS c FROM t GROUP BY ts ORDER BY c DESC",
-            "start_time": 1,
-            "end_time": 2,
-        }))
-        .unwrap();
-        let minute = get_aggregation_cache_key_from_request(&req, Some(60), 0, None);
+        let sql =
+            "SELECT histogram(_timestamp) AS ts, count(*) AS c FROM t GROUP BY ts ORDER BY c DESC";
+        let minute = get_aggregation_cache_key(sql, &[], &[], Some(60), 0, None);
         assert_eq!(
             minute,
-            get_aggregation_cache_key_from_request(&req, Some(60), 0, None)
+            get_aggregation_cache_key(sql, &[], &[], Some(60), 0, None)
         );
         assert_ne!(
             minute,
-            get_aggregation_cache_key_from_request(&req, Some(30), 0, None)
+            get_aggregation_cache_key(sql, &[], &[], Some(30), 0, None)
         );
         assert_ne!(
             minute,
-            get_aggregation_cache_key_from_request(&req, None, 0, None)
+            get_aggregation_cache_key(sql, &[], &[], None, 0, None)
         );
     }
 
     #[test]
     fn aggregation_cache_key_separates_histogram_offsets() {
-        let req: SearchPartitionRequest = serde_json::from_value(serde_json::json!({
-            "sql": "SELECT histogram(_timestamp, '1 day') AS ts, count(*) AS c FROM t GROUP BY ts",
-            "start_time": 1,
-            "end_time": 2,
-        }))
-        .unwrap();
-        let key = |offset| get_aggregation_cache_key_from_request(&req, Some(86_400), offset, None);
+        let sql = "SELECT histogram(_timestamp, '1 day') AS ts, count(*) AS c FROM t GROUP BY ts";
+        let key = |offset| get_aggregation_cache_key(sql, &[], &[], Some(86_400), offset, None);
         let utc = key(0);
         assert_eq!(
             utc,
             config::utils::hash::sum64(
-                &[
-                    "aggregation-v3",
-                    req.sql.as_str(),
-                    "histogram_interval=86400"
-                ]
-                .join(",")
+                &["aggregation-v3", sql, "histogram_interval=86400"].join(",")
             ),
             "UTC keys must not change"
         );
@@ -619,19 +589,28 @@ mod tests {
     }
 
     #[test]
+    fn aggregation_cache_key_keeps_its_layout() {
+        let regions = ["r1".to_string()];
+        let clusters = ["c1".to_string(), "c2".to_string()];
+        let key =
+            get_aggregation_cache_key("SELECT 1", &regions, &clusters, Some(60), 5, Some("d"));
+        let body = "aggregation-v3,SELECT 1,histogram_interval=60,histogram_offset=5,r1,c1,c2,d";
+        assert_eq!(
+            key,
+            config::utils::hash::sum64(body),
+            "cached keys must not change"
+        );
+    }
+
+    #[test]
     fn aggregation_cache_key_separates_redaction_digests() {
-        let req: SearchPartitionRequest = serde_json::from_value(serde_json::json!({
-            "sql": "SELECT count(*) AS c FROM t",
-            "start_time": 1,
-            "end_time": 2,
-        }))
-        .unwrap();
-        let plain = get_aggregation_cache_key_from_request(&req, None, 0, None);
-        let first = get_aggregation_cache_key_from_request(&req, None, 0, Some("sdr=a"));
+        let sql = "SELECT count(*) AS c FROM t";
+        let plain = get_aggregation_cache_key(sql, &[], &[], None, 0, None);
+        let first = get_aggregation_cache_key(sql, &[], &[], None, 0, Some("sdr=a"));
         assert_ne!(plain, first);
         assert_ne!(
             first,
-            get_aggregation_cache_key_from_request(&req, None, 0, Some("sdr=b"))
+            get_aggregation_cache_key(sql, &[], &[], None, 0, Some("sdr=b"))
         );
     }
 

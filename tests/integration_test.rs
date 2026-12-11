@@ -5501,13 +5501,32 @@ mod tests {
                 now + 1,
             )
             .await
-            .expect("the Advisor reads its own protected stream");
+            .expect("the Advisor reads its own stream");
             if read.len() == rows.len() {
                 break;
             }
             tokio::time::sleep(tokio::time::Duration::from_millis(500)).await;
         }
         assert_eq!(read.len(), rows.len());
+
+        let body = json!({"query": {
+            "sql": format!("SELECT count(*) AS n FROM \"{FACTS_STREAM}\" WHERE run_id = 'e2e'"),
+            "from": 0,
+            "size": 1,
+            "start_time": now - 3_600_000_000,
+            "end_time": now + 1,
+        }});
+        let (status, body) = make_request(
+            &init_test_router(),
+            Method::POST,
+            "/api/e2e/_search",
+            Some(auth_headers(setup())),
+            Some(body.to_string()),
+        )
+        .await;
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert!(status.is_success(), "{status}: {body}");
+        assert_eq!(body["hits"][0]["n"].as_u64(), Some(rows.len() as u64));
     }
 
     async fn e2e_list_users() {
