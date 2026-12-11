@@ -461,15 +461,23 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 <template #trigger>
                   <OButton
                     :aria-label="t('common.moreOptions')"
-                    :variant="showRunQueryPending && !isLoading ? 'pending' : 'ghost'"
+                    :variant="
+                      showRunQueryPending && !isLoading
+                        ? 'pending'
+                        : noStreamsInOrg
+                          ? 'primary'
+                          : 'ghost'
+                    "
                     size="icon-toolbar"
-                    :disabled="isLoading"
+                    :disabled="isLoading || noStreamsInOrg"
                     :class="[
                       config.isEnterprise == 'true' && isLoading
                         ? 'bg-cancel-query-bg! text-button-primary-foreground!'
                         : showRunQueryPending
                           ? 'border-s-0'
-                          : 'bg-button-primary! text-button-primary-foreground! hover:ring-button-primary/70 hover:opacity-90 hover:ring-2',
+                          : noStreamsInOrg
+                            ? ''
+                            : 'bg-button-primary! text-button-primary-foreground! hover:ring-button-primary/70 hover:opacity-90 hover:ring-2',
                       'rounded-e-default! rounded-s-none!',
                     ]"
                   >

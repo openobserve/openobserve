@@ -1489,6 +1489,17 @@ describe("SearchBar", () => {
       expect(runBtn().classes()).not.toContain("hover:opacity-90");
     });
 
+    it("disables the Run query menu caret in the disabled fill while the org has no trace stream", async () => {
+      setAutoRun(false);
+      wrapper = mountSearchBar({ noStreamsInOrg: true });
+      await flushPromises();
+      const caret = wrapper.find('[aria-label="common.moreOptions"]');
+      expect(caret.attributes("disabled")).toBeDefined();
+      expect(caret.classes()).toContain("disabled:bg-button-primary-disabled");
+      expect(caret.classes()).not.toContain("bg-button-primary!");
+      expect(caret.classes()).not.toContain("hover:opacity-90");
+    });
+
     it("leaves Run query and the time range alone once a trace stream exists", async () => {
       wrapper = mountSearchBar();
       await flushPromises();
