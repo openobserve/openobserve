@@ -31,6 +31,7 @@ use super::{
 use crate::{
     input::{SearchInput, SearchMode},
     query_range::apply_range_limit,
+    raw_streams::resolve_input,
 };
 
 /// Everything a streaming search decides before it runs, for all its partitions.
@@ -51,11 +52,6 @@ impl SearchPlan {
 
         let (stream_names, row_cap) = parse_sql(input).await?;
 
-        // A fold keeps only the last streaming aggs chunk, so earlier slices need not merge.
-        if input.mode == SearchMode::FoldedPartitions {
-            input.req.query.streaming_slice_only = true;
-        }
-
         // A `#ResultArray#` VRL runs on each chunk's hits, so the search itself runs none.
         let query_fn = input.req.query.query_fn.as_deref();
         let query_fn = query_fn.map(|v| base64::decode_url(v).unwrap_or_else(|_| v.to_string()));
@@ -67,16 +63,9 @@ impl SearchPlan {
 
         let transforms = get_all_transform_keys(&input.org_id).await;
         let sql = &input.req.query.sql;
-        input.req.query.uses_zo_fn |= transforms.iter().any(|f| sql.contains(&format!("{f}(")));
+        input.uses_zo_fn = transforms.iter().any(|f| sql.contains(&format!("{f}(")));
 
-        crate::raw_streams::resolve_request(
-            &input.trace_id,
-            &input.org_id,
-            input.stream_type,
-            input.user_id.as_deref(),
-            &mut input.req,
-        )
-        .await;
+        resolve_input(input).await;
 
         let is_histogram_eligible = is_eligible_for_histogram(&input.req.query.sql).ok();
         crate::sql::Sql::normalize_query(&mut input.req.query)?;

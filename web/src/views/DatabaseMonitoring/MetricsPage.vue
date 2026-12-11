@@ -357,6 +357,9 @@ import {
   buildDbmLoadPanelSchema,
   buildDbmMetricsSections,
   DBM_LOAD_BREAKDOWNS,
+  dbmLoadNoDataText,
+  dbmMetricPrefixOf,
+  dbmMetricSystemOf,
   filterDbmMetricPanels,
   filterDbmMetricStreams,
   panelErrorIsForbidden,
@@ -397,6 +400,13 @@ const {
 
 const streams = shallowRef<MetricStream[]>([]);
 
+/** Engines whose receivers ship metric streams to this org. */
+const metricEngines = computed(() => [
+  ...new Set(
+    streams.value.map((s) => (s?.name ? dbmMetricSystemOf(s.name) : null)).filter(Boolean),
+  ),
+]);
+
 const tabCounts = computed(() => tabCountProps(tabCountsContext.counts.value));
 
 const {
@@ -417,9 +427,9 @@ const {
     startTime: current.value.startTime,
     endTime: current.value.endTime,
   }),
-  // The stream list carries engines but no per-dimension values worth offering;
-  // instance/system come from the fleet read, namespace stays free-text-less.
-  options: () => ({ system: [], instance: [], namespace: [] }),
+  // An engine with metric streams but no server-vantage rows (MongoDB) is absent
+  // from the fleet read, so the stream list adds the engines it proves exist.
+  options: () => ({ system: metricEngines.value, instance: [], namespace: [] }),
   apply: () => {
     syncUrl();
   },
@@ -452,7 +462,7 @@ const allMetricStreamNames = computed(
 );
 
 const catalogSections = computed<DbmSectionDef[]>(() =>
-  availableDbmSections(metricStreamNames.value, allMetricStreamNames.value),
+  availableDbmSections(metricStreamNames.value, allMetricStreamNames.value, scope.value.system),
 );
 
 /** The honesty hint about the hostname join the host section rides on. */
@@ -550,6 +560,7 @@ const loadPanelSchema = computed(() =>
       time: t("dbm.metrics.load.timeAxis"),
       sessions: t("dbm.metrics.load.sessionsAxis"),
       segment: t(`dbm.metrics.load.breakdowns.${loadBreakdown.value}`),
+      noDataText: dbmLoadNoDataText(scope.value, t),
     },
     loadBreakdown.value,
   ),
@@ -702,14 +713,25 @@ const sectionGridClass = (count: number): string => {
 const groupTitle = (system: string): I18nText => {
   if (system === "postgresql") return t("dbm.metrics.sections.postgresql");
   if (system === "mysql") return t("dbm.metrics.sections.mysql");
+  if (system === "mssql") return t("dbm.metrics.sections.mssql");
+  if (system === "mongodb") return t("dbm.metrics.sections.mongodb");
+  if (system === "oracle") return t("dbm.metrics.sections.oracle");
+  if (system === "clickhouse") return t("dbm.metrics.sections.clickhouse");
   return raw(system);
 };
+
+/** The scoped engine's stream prefix, so the empty state names exactly what is missing. */
+const scopedEnginePrefix = computed(() => dbmMetricPrefixOf(scope.value.system));
 
 const notCollectingChecks = computed<DbmLockCheck[]>(() => [
   {
     id: "receivers",
     status: "fail",
-    title: t("dbm.metrics.notCollecting.checks.receivers.no"),
+    title: scopedEnginePrefix.value
+      ? t("dbm.metrics.notCollecting.checks.receivers.noEngine", {
+          prefix: raw(`${scopedEnginePrefix.value}*`),
+        })
+      : t("dbm.metrics.notCollecting.checks.receivers.no"),
     detail: t("dbm.metrics.notCollecting.checks.receivers.noDetail"),
   },
   {
