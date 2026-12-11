@@ -40121,7 +40121,8 @@
       "metrics": "메트릭",
       "traces": "트레이스",
       "sensitive": "민감 정보",
-      "ignored": "무시됨"
+      "ignored": "무시됨",
+      "applied": "적용됨"
     },
     "sub": {
       "usage": "사용량",
@@ -40154,7 +40155,8 @@
       "restore": "복원",
       "shortenRetention": "보존 기간 단축",
       "streamSettings": "스트림 설정",
-      "openLogs": "로그에서 열기"
+      "openLogs": "로그에서 열기",
+      "drop": "삭제…"
     },
     "off": {
       "title": "텔레메트리 볼륨이 어디로 가는지 확인하세요",
@@ -40383,6 +40385,140 @@
       "storedNote": "결과는 이 조직의 자체 스트림에 저장됩니다. Advisor는 알림을 보내지 않으며 스스로 아무것도 변경하지 않습니다.",
       "rulesHeading": "발견 항목 판정 방식",
       "rulesNote": "이 규칙은 모든 조직에 동일하게 적용됩니다. 특정 발견 항목이 사용자의 상황에 맞지 않으면 해당 항목은 무시하세요."
+    },
+    "rule": {
+      "where": "조건",
+      "and": "및",
+      "field": "필드",
+      "value": "값",
+      "listValue": "쉼표로 구분된 값",
+      "removeTerm": "이 조건 제거",
+      "addTerm": "조건 추가",
+      "operators": {
+        "in": "다음 중 하나임",
+        "not_in": "다음 중 어느 것도 아님",
+        "contains": "포함",
+        "not_contains": "포함하지 않음",
+        "re_match": "정규식과 일치",
+        "re_not_match": "정규식과 일치하지 않음",
+        "is_null": "null임",
+        "is_not_null": "null이 아님",
+        "is_empty": "비어 있음",
+        "is_not_empty": "비어 있지 않음"
+      },
+      "title": {
+        "rows": "행 삭제",
+        "field": "필드 삭제",
+        "stream": "메트릭 삭제"
+      },
+      "condition": "조건",
+      "runAgain": "다시 미리 보기",
+      "applied": "적용했습니다",
+      "existing": "이 규칙은 이미 추적 중입니다. {by}님이 {time}에 등록했습니다.",
+      "openApplied": "적용됨 열기",
+      "volume": "삭제되는 항목",
+      "countLine": "최근 7일간 {total}개 행 중 {matched}개가 일치합니다({share}). 하루 약 {perDay}개 행, {bytes}입니다.",
+      "countLineNoBytes": "최근 7일간 {total}개 행 중 {matched}개가 일치합니다({share}). 하루 약 {perDay}개 행입니다.",
+      "streamLine": "하루 {bytes}, {rows}개 행입니다. | 하루 {bytes}, {rows}개 행입니다.",
+      "fieldLine": "하루 약 {bytes}로, 스트림에 저장된 바이트의 {share}입니다. 행의 {empty}에서 비어 있습니다.",
+      "fieldNoSize": "최신 샘플에는 이 필드의 크기가 없습니다.",
+      "periodCount": "권한에 따라 최근 {days}일을 지금 집계했습니다. 바이트는 스트림의 평균 행 크기를 사용합니다.",
+      "periodSample": "필드 크기는 {time}의 샘플에서 추정했습니다.",
+      "periodVolume": "{time} 실행 시점의 스트림 볼륨입니다.",
+      "dependencies": "데이터가 줄어드는 대상(최근 {days}일)",
+      "dependenciesWarning": "저장된 객체 또는 쿼리가 이 규칙이 삭제하는 데이터를 읽습니다. 규칙이 적용되면 더 적은 데이터를 보게 됩니다.",
+      "dependenciesNone": "확인된 저장 객체나 쿼리 중 이 규칙이 삭제하는 데이터를 읽는 것이 없습니다.",
+      "why": "이유",
+      "reason": {
+        "names_field": "규칙의 필드를 사용함",
+        "reads_stream": "이 스트림을 읽음",
+        "unknown_fields": "스트림을 읽음, 필드 알 수 없음",
+        "unparsed": "쿼리를 구문 분석할 수 없음"
+      },
+      "queriesAffected": "규칙이 삭제하는 값으로 규칙 필드를 필터링하는 쿼리",
+      "searches": "쿼리 {count}개 | 쿼리 {count}개",
+      "counts": {
+        "hiddenObjects": "열 수 없는 저장 객체 {count}개 | 열 수 없는 저장 객체 {count}개",
+        "collapsedObjects": "저장 객체 {count}개가 규칙 필드 없이 스트림을 읽어 일치하는 행을 잃습니다 | 저장 객체 {count}개가 규칙 필드 없이 스트림을 읽어 일치하는 행을 잃습니다",
+        "hiddenQueries": "영향받는 쿼리 {count}개가 읽을 수 없는 스트림을 읽습니다 | 영향받는 쿼리 {count}개가 읽을 수 없는 스트림을 읽습니다",
+        "unfilteredQueries": "쿼리 {count}개가 규칙 필드 없이 스트림을 읽어 일치하는 행을 잃습니다 | 쿼리 {count}개가 규칙 필드 없이 스트림을 읽어 일치하는 행을 잃습니다",
+        "disjointQueries": "쿼리 {count}개가 규칙이 유지하는 값으로 필터링합니다 | 쿼리 {count}개가 규칙이 유지하는 값으로 필터링합니다",
+        "unparsedQueries": "쿼리 {count}개를 구문 분석할 수 없습니다 | 쿼리 {count}개를 구문 분석할 수 없습니다",
+        "streamQueries": "쿼리 {count}개가 이 스트림을 읽었습니다 | 쿼리 {count}개가 이 스트림을 읽었습니다",
+        "field": {
+          "filter": "이 필드에 대한 필터 참조 {count}개 | 이 필드에 대한 필터 참조 {count}개",
+          "group": "이 필드로 그룹화하거나 집계한 쿼리 {count}개 | 이 필드로 그룹화하거나 집계한 쿼리 {count}개",
+          "select": "이 필드를 선택한 쿼리 {count}개 | 이 필드를 선택한 쿼리 {count}개"
+        }
+      },
+      "notChecked": "확인하지 않음: {kinds}",
+      "pathTitle": "삭제할 위치",
+      "atSender": "전송 측",
+      "inPipeline": "파이프라인",
+      "senderNote": "전송 및 과금되는 수집을 절약합니다. 전송 측에 블록을 추가한 다음 돌아와서 적용했습니다를 클릭하세요.",
+      "keys": "전송 측 키, 저장된 이름에서 추정함",
+      "updateSnippet": "스니펫 업데이트",
+      "pipelineNote": "스트림의 실시간 파이프라인에 이 조건과 일치하는 레코드를 유지하는 조건 노드를 추가한 다음 적용했습니다를 클릭하세요. 수집은 계속 과금됩니다.",
+      "vrlNote": "스트림의 실시간 파이프라인에 이 함수를 추가한 다음 적용했습니다를 클릭하세요. 수집은 계속 과금됩니다.",
+      "writeCondition": "조건으로 행 삭제",
+      "writeConditionHelp": "직접 조건을 작성하세요. 미리 보기에서 일치하는 행 수를 집계합니다.",
+      "tracked": "이 규칙은 적용됨에서 추적됩니다",
+      "trackFailed": "규칙을 등록할 수 없습니다: {message}"
+    },
+    "applied": {
+      "count": "추적 중인 규칙 {count}개 | 추적 중인 규칙 {count}개",
+      "kind": {
+        "rows": "행",
+        "field": "필드",
+        "stream": "메트릭"
+      },
+      "wholeStream": "전체 메트릭",
+      "path": {
+        "collector_manual": "전송 측",
+        "pipeline_manual": "파이프라인"
+      },
+      "drops": "삭제 대상",
+      "where": "적용 시각",
+      "registeredBy": "등록자",
+      "registeredAt": "등록 시각",
+      "empty": "추적 중인 규칙 없음",
+      "emptyHelp": "규칙을 적용하고 적용했습니다를 클릭하면 여기에 표시됩니다.",
+      "effect": "효과",
+      "stop": "추적 중지",
+      "stopTitle": "이 규칙 추적을 중지하시겠습니까?",
+      "stopMessage": "Advisor가 규칙을 잊습니다. 전송 측 또는 파이프라인의 변경 사항은 그대로 유지되므로 해당 위치에서 되돌리세요.",
+      "stopped": "규칙 추적을 중지했습니다",
+      "stopFailed": "추적을 중지할 수 없습니다: {message}"
+    },
+    "effect": {
+      "title": "규칙 효과",
+      "state": {
+        "in_effect": "적용 중",
+        "not_in_effect": "적용되지 않음",
+        "unknown": "알 수 없음",
+        "no_baseline": "측정할 항목 없음",
+        "too_early": "너무 이릅니다"
+      },
+      "explain": {
+        "in_effect": "규칙이 삭제하는 데이터가 더 이상 도착하지 않습니다.",
+        "not_in_effect": "규칙이 삭제하는 데이터가 여전히 도착합니다. 변경 사항이 모든 전송 측에 반영되었는지와 추정된 키를 확인하세요.",
+        "unknown": "도착하는 것이 없지만 전체 스트림도 중단되어 전송 측 장애와 정상 작동하는 규칙을 구분할 수 없습니다.",
+        "no_baseline": "규칙이 등록되기 전 일주일 동안 규칙이 삭제하는 데이터가 도착하지 않았습니다.",
+        "too_early": "규칙이 한 시간 이내에 등록되었습니다. 나중에 다시 여세요."
+      },
+      "quantity": {
+        "rows": "하루 일치 행: 이전 {before}, 이후 {after}",
+        "field": "필드를 포함한 하루 행: 이전 {before}, 이후 {after}",
+        "stream": "하루 행: 이전 {before}, 이후 {after}"
+      },
+      "saved": "하루 약 {bytes} 절약",
+      "others": "하루 기타 행: 이전 {before}, 이후 {after}",
+      "collateral": "규칙과 일치하지 않는 행이 절반 넘게 줄었습니다. 변경 사항이 삭제해야 할 항목만 삭제하는지 확인하세요.",
+      "period": "이전: 규칙이 등록된 {registered}까지의 7일. 이후: {since}부터.",
+      "undo": {
+        "collector_manual": "되돌리려면 전송 측 구성에서 블록을 제거하세요.",
+        "pipeline_manual": "되돌리려면 스트림의 파이프라인에서 조건 또는 함수를 제거하세요."
+      }
     }
   }
 }

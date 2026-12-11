@@ -40121,7 +40121,8 @@
       "metrics": "Metryki",
       "traces": "Trace",
       "sensitive": "Wrażliwe",
-      "ignored": "Zignorowane"
+      "ignored": "Zignorowane",
+      "applied": "Zastosowane"
     },
     "sub": {
       "usage": "Użycie",
@@ -40154,7 +40155,8 @@
       "restore": "Przywróć",
       "shortenRetention": "Skróć retencję",
       "streamSettings": "Ustawienia strumienia",
-      "openLogs": "Otwórz w Logach"
+      "openLogs": "Otwórz w Logach",
+      "drop": "Odrzuć…"
     },
     "off": {
       "title": "Zobacz, gdzie trafia objętość Twojej telemetrii",
@@ -40383,6 +40385,140 @@
       "storedNote": "Wyniki są przechowywane we własnych strumieniach tej organizacji. Doradca nie wysyła powiadomień i sam niczego nie zmienia.",
       "rulesHeading": "Jak powstają ustalenia",
       "rulesNote": "Te reguły są takie same dla każdej organizacji. Jeśli jedno ustalenie nie pasuje do Twojego przypadku, zignoruj to ustalenie."
+    },
+    "rule": {
+      "where": "Gdzie",
+      "and": "i",
+      "field": "Pole",
+      "value": "Wartość",
+      "listValue": "Wartości oddzielone przecinkami",
+      "removeTerm": "Usuń ten warunek",
+      "addTerm": "Dodaj warunek",
+      "operators": {
+        "in": "jest jedną z",
+        "not_in": "nie jest żadną z",
+        "contains": "zawiera",
+        "not_contains": "nie zawiera",
+        "re_match": "pasuje do wyrażenia regularnego",
+        "re_not_match": "nie pasuje do wyrażenia regularnego",
+        "is_null": "ma wartość null",
+        "is_not_null": "nie ma wartości null",
+        "is_empty": "jest puste",
+        "is_not_empty": "nie jest puste"
+      },
+      "title": {
+        "rows": "Odrzuć wiersze",
+        "field": "Odrzuć pole",
+        "stream": "Odrzuć metrykę"
+      },
+      "condition": "Warunek",
+      "runAgain": "Podejrzyj ponownie",
+      "applied": "Zastosowałem to",
+      "existing": "Ta reguła jest już śledzona: {by} zarejestrował(a) ją {time}.",
+      "openApplied": "Otwórz Zastosowane",
+      "volume": "Co odrzuca",
+      "countLine": "{matched} z {total} wierszy z ostatnich 7 dni pasuje ({share}): około {perDay} wierszy i {bytes} dziennie.",
+      "countLineNoBytes": "{matched} z {total} wierszy z ostatnich 7 dni pasuje ({share}): około {perDay} wierszy dziennie.",
+      "streamLine": "{bytes} i {rows} wiersz dziennie. | {bytes} i {rows} wierszy dziennie.",
+      "fieldLine": "Około {bytes} dziennie, {share} zapisanych bajtów strumienia; puste w {empty} wierszy.",
+      "fieldNoSize": "Najnowsza próbka nie zawiera rozmiaru tego pola.",
+      "periodCount": "Policzone teraz z ostatnich {days} dni, z uwzględnieniem Twoich uprawnień. Bajty wynikają ze średniego rozmiaru wiersza strumienia.",
+      "periodSample": "Rozmiar pola oszacowany na podstawie próbki z {time}.",
+      "periodVolume": "Wolumen strumienia według przebiegu z {time}.",
+      "dependencies": "Co zobaczyłoby mniej danych (ostatnie {days} dni)",
+      "dependenciesWarning": "Zapisane obiekty lub zapytania odczytują to, co odrzuca ta reguła. Po jej zastosowaniu zobaczą mniej danych.",
+      "dependenciesNone": "Żaden sprawdzony zapisany obiekt ani zapytanie nie odczytuje tego, co odrzuca ta reguła.",
+      "why": "Dlaczego",
+      "reason": {
+        "names_field": "Używa pola reguły",
+        "reads_stream": "Odczytuje ten strumień",
+        "unknown_fields": "Odczytuje strumień; pola nieznane",
+        "unparsed": "Nie udało się przeanalizować zapytania"
+      },
+      "queriesAffected": "Zapytania filtrujące po polu reguły z wartością, którą reguła odrzuca",
+      "searches": "{count} zapytanie | {count} zapytań",
+      "counts": {
+        "hiddenObjects": "{count} zapisany obiekt, którego nie możesz otworzyć | {count} zapisanych obiektów, których nie możesz otworzyć",
+        "collapsedObjects": "{count} zapisany obiekt odczytuje strumień bez pola reguły i traci pasujące wiersze | {count} zapisanych obiektów odczytuje strumień bez pola reguły i traci pasujące wiersze",
+        "hiddenQueries": "{count} dotknięte zapytanie odczytuje strumień, którego nie możesz odczytać | {count} dotkniętych zapytań odczytuje strumienie, których nie możesz odczytać",
+        "unfilteredQueries": "{count} zapytanie odczytuje strumień bez pola reguły i traci pasujące wiersze | {count} zapytań odczytuje strumień bez pola reguły i traci pasujące wiersze",
+        "disjointQueries": "{count} zapytanie filtruje po wartościach, które reguła zachowuje | {count} zapytań filtruje po wartościach, które reguła zachowuje",
+        "unparsedQueries": "{count} zapytania nie udało się przeanalizować | {count} zapytań nie udało się przeanalizować",
+        "streamQueries": "{count} zapytanie odczytało ten strumień | {count} zapytań odczytało ten strumień",
+        "field": {
+          "filter": "{count} odwołanie filtru do pola | {count} odwołań filtru do pola",
+          "group": "{count} zapytanie grupowało lub agregowało po polu | {count} zapytań grupowało lub agregowało po polu",
+          "select": "{count} zapytanie wybrało pole | {count} zapytań wybrało pole"
+        }
+      },
+      "notChecked": "Niesprawdzone: {kinds}",
+      "pathTitle": "Gdzie to odrzucić",
+      "atSender": "U nadawcy",
+      "inPipeline": "W potoku",
+      "senderNote": "Oszczędza transfer i rozliczaną ingestię. Dodaj blok u nadawcy, wróć i kliknij Zastosowałem to.",
+      "keys": "Klucze nadawcy, odgadnięte z zapisanych nazw",
+      "updateSnippet": "Zaktualizuj fragment",
+      "pipelineNote": "Dodaj do potoku czasu rzeczywistego strumienia węzeł warunku, który zachowuje rekordy pasujące do tego warunku, a następnie kliknij Zastosowałem to. Ingestia nadal jest rozliczana.",
+      "vrlNote": "Dodaj tę funkcję do potoku czasu rzeczywistego strumienia, a następnie kliknij Zastosowałem to. Ingestia nadal jest rozliczana.",
+      "writeCondition": "Odrzuć wiersze według warunku",
+      "writeConditionHelp": "Napisz własny warunek; podgląd zlicza pasujące wiersze.",
+      "tracked": "Reguła jest śledzona w Zastosowanych",
+      "trackFailed": "Nie udało się zarejestrować reguły: {message}"
+    },
+    "applied": {
+      "count": "{count} śledzona reguła | {count} śledzonych reguł",
+      "kind": {
+        "rows": "Wiersze",
+        "field": "Pole",
+        "stream": "Metryka"
+      },
+      "wholeStream": "Cała metryka",
+      "path": {
+        "collector_manual": "U nadawcy",
+        "pipeline_manual": "W potoku"
+      },
+      "drops": "Odrzuca",
+      "where": "Zastosowana",
+      "registeredBy": "Zarejestrowana przez",
+      "registeredAt": "Zarejestrowana",
+      "empty": "Brak śledzonych reguł",
+      "emptyHelp": "Reguła pojawia się tutaj po jej zastosowaniu i kliknięciu Zastosowałem to.",
+      "effect": "Efekt",
+      "stop": "Przestań śledzić",
+      "stopTitle": "Przestać śledzić tę regułę?",
+      "stopMessage": "Advisor zapomina o regule. Zmiana u nadawcy lub w potoku pozostaje; cofnij ją tam.",
+      "stopped": "Przestano śledzić regułę",
+      "stopFailed": "Nie udało się przestać śledzić: {message}"
+    },
+    "effect": {
+      "title": "Efekt reguły",
+      "state": {
+        "in_effect": "Obowiązuje",
+        "not_in_effect": "Nie obowiązuje",
+        "unknown": "Nieznany",
+        "no_baseline": "Nie ma czego mierzyć",
+        "too_early": "Za wcześnie"
+      },
+      "explain": {
+        "in_effect": "To, co odrzuca reguła, przestało napływać.",
+        "not_in_effect": "To, co odrzuca reguła, nadal napływa. Sprawdź, czy zmiana dotarła do każdego nadawcy, oraz odgadnięte klucze.",
+        "unknown": "Nic nie napływa, ale cały strumień również ucichł, więc awarii nadawcy nie da się odróżnić od działającej reguły.",
+        "no_baseline": "W tygodniu przed zarejestrowaniem reguły nie napłynęło nic z tego, co odrzuca.",
+        "too_early": "Reguła została zarejestrowana mniej niż godzinę temu. Otwórz ją ponownie później."
+      },
+      "quantity": {
+        "rows": "Pasujące wiersze dziennie: {before} przed, {after} od tego czasu",
+        "field": "Wiersze zawierające pole dziennie: {before} przed, {after} od tego czasu",
+        "stream": "Wiersze dziennie: {before} przed, {after} od tego czasu"
+      },
+      "saved": "Około {bytes} zaoszczędzone dziennie",
+      "others": "Pozostałe wiersze dziennie: {before} przed, {after} od tego czasu",
+      "collateral": "Wiersze niepasujące do reguły spadły o ponad połowę. Sprawdź, czy zmiana odrzuca tylko to, co powinna.",
+      "period": "Przed: 7 dni do {registered}, kiedy zarejestrowano regułę. Od tego czasu: od {since}.",
+      "undo": {
+        "collector_manual": "Aby cofnąć, usuń blok z konfiguracji nadawcy.",
+        "pipeline_manual": "Aby cofnąć, usuń warunek lub funkcję z potoku strumienia."
+      }
     }
   }
 }

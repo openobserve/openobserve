@@ -40121,7 +40121,8 @@
       "metrics": "指标",
       "traces": "追踪",
       "sensitive": "敏感",
-      "ignored": "已忽略"
+      "ignored": "已忽略",
+      "applied": "已应用"
     },
     "sub": {
       "usage": "用量",
@@ -40154,7 +40155,8 @@
       "restore": "恢复",
       "shortenRetention": "缩短保留期",
       "streamSettings": "数据流设置",
-      "openLogs": "在日志中打开"
+      "openLogs": "在日志中打开",
+      "drop": "丢弃…"
     },
     "off": {
       "title": "了解遥测数据量的去向",
@@ -40383,6 +40385,140 @@
       "storedNote": "结果存储在当前组织自己的数据流中。Advisor 不会发送通知，也不会自行更改任何内容。",
       "rulesHeading": "发现项的判定方式",
       "rulesNote": "这些规则对每个组织都相同。如果某个发现项不适用于你的情况，请忽略该发现项。"
+    },
+    "rule": {
+      "where": "条件",
+      "and": "且",
+      "field": "字段",
+      "value": "值",
+      "listValue": "值，以逗号分隔",
+      "removeTerm": "移除此条件项",
+      "addTerm": "添加条件项",
+      "operators": {
+        "in": "属于",
+        "not_in": "不属于",
+        "contains": "包含",
+        "not_contains": "不包含",
+        "re_match": "匹配正则表达式",
+        "re_not_match": "不匹配正则表达式",
+        "is_null": "为 null",
+        "is_not_null": "不为 null",
+        "is_empty": "为空",
+        "is_not_empty": "不为空"
+      },
+      "title": {
+        "rows": "丢弃行",
+        "field": "丢弃字段",
+        "stream": "丢弃指标"
+      },
+      "condition": "条件",
+      "runAgain": "重新预览",
+      "applied": "我已应用",
+      "existing": "此规则已被跟踪：{by} 于 {time} 注册。",
+      "openApplied": "打开“已应用”",
+      "volume": "丢弃的内容",
+      "countLine": "过去 7 天的 {total} 行中有 {matched} 行匹配（{share}）：每天约 {perDay} 行和 {bytes}。",
+      "countLineNoBytes": "过去 7 天的 {total} 行中有 {matched} 行匹配（{share}）：每天约 {perDay} 行。",
+      "streamLine": "每天 {bytes} 和 {rows} 行。 | 每天 {bytes} 和 {rows} 行。",
+      "fieldLine": "每天约 {bytes}，占该数据流已存储字节的 {share}；{empty} 的行为空。",
+      "fieldNoSize": "最新样本中没有此字段的大小。",
+      "periodCount": "已按您的权限对过去 {days} 天实时统计。字节数按数据流的平均行大小计算。",
+      "periodSample": "字段大小根据 {time} 的样本估算。",
+      "periodVolume": "数据流体量截至 {time} 的运行。",
+      "dependencies": "将看到更少数据的对象（过去 {days} 天）",
+      "dependenciesWarning": "已保存对象或查询会读取此规则丢弃的数据。规则生效后，它们看到的数据会减少。",
+      "dependenciesNone": "没有任何已检查的已保存对象或查询读取此规则丢弃的数据。",
+      "why": "原因",
+      "reason": {
+        "names_field": "使用了规则的字段",
+        "reads_stream": "读取此数据流",
+        "unknown_fields": "读取该数据流；字段未知",
+        "unparsed": "无法解析查询"
+      },
+      "queriesAffected": "按规则字段过滤、且过滤值会被丢弃的查询",
+      "searches": "{count} 个查询 | {count} 个查询",
+      "counts": {
+        "hiddenObjects": "{count} 个您无法打开的已保存对象 | {count} 个您无法打开的已保存对象",
+        "collapsedObjects": "{count} 个已保存对象在不使用规则字段的情况下读取数据流，将丢失匹配的行 | {count} 个已保存对象在不使用规则字段的情况下读取数据流，将丢失匹配的行",
+        "hiddenQueries": "{count} 个受影响的查询读取了您无权读取的数据流 | {count} 个受影响的查询读取了您无权读取的数据流",
+        "unfilteredQueries": "{count} 个查询在不使用规则字段的情况下读取数据流，将丢失匹配的行 | {count} 个查询在不使用规则字段的情况下读取数据流，将丢失匹配的行",
+        "disjointQueries": "{count} 个查询按规则保留的值过滤 | {count} 个查询按规则保留的值过滤",
+        "unparsedQueries": "{count} 个查询无法解析 | {count} 个查询无法解析",
+        "streamQueries": "{count} 个查询读取过此数据流 | {count} 个查询读取过此数据流",
+        "field": {
+          "filter": "{count} 处对该字段的过滤引用 | {count} 处对该字段的过滤引用",
+          "group": "{count} 个查询按该字段分组或聚合 | {count} 个查询按该字段分组或聚合",
+          "select": "{count} 个查询选择了该字段 | {count} 个查询选择了该字段"
+        }
+      },
+      "notChecked": "未检查：{kinds}",
+      "pathTitle": "在哪里丢弃",
+      "atSender": "在发送端",
+      "inPipeline": "在 Pipeline 中",
+      "senderNote": "节省传输和计量的摄取量。将该块添加到发送端，然后返回并点击“我已应用”。",
+      "keys": "发送端密钥，根据已存储的名称推测",
+      "updateSnippet": "更新代码片段",
+      "pipelineNote": "在该数据流的实时 Pipeline 中添加一个条件节点，保留匹配此条件的记录，然后点击“我已应用”。摄取仍会计量。",
+      "vrlNote": "将此函数添加到该数据流的实时 Pipeline，然后点击“我已应用”。摄取仍会计量。",
+      "writeCondition": "按条件丢弃行",
+      "writeConditionHelp": "编写您自己的条件；预览会统计其匹配的行数。",
+      "tracked": "该规则已在“已应用”中跟踪",
+      "trackFailed": "无法注册规则：{message}"
+    },
+    "applied": {
+      "count": "{count} 条被跟踪的规则 | {count} 条被跟踪的规则",
+      "kind": {
+        "rows": "行",
+        "field": "字段",
+        "stream": "指标"
+      },
+      "wholeStream": "整个指标",
+      "path": {
+        "collector_manual": "在发送端",
+        "pipeline_manual": "在 Pipeline 中"
+      },
+      "drops": "丢弃",
+      "where": "应用时间",
+      "registeredBy": "注册人",
+      "registeredAt": "注册时间",
+      "empty": "没有被跟踪的规则",
+      "emptyHelp": "规则在您应用并点击“我已应用”后显示在此处。",
+      "effect": "效果",
+      "stop": "停止跟踪",
+      "stopTitle": "停止跟踪此规则？",
+      "stopMessage": "Advisor 将忘记该规则。发送端或 Pipeline 中的更改会保留；请在那里撤销。",
+      "stopped": "已停止跟踪该规则",
+      "stopFailed": "无法停止跟踪：{message}"
+    },
+    "effect": {
+      "title": "规则效果",
+      "state": {
+        "in_effect": "已生效",
+        "not_in_effect": "未生效",
+        "unknown": "未知",
+        "no_baseline": "无可测量内容",
+        "too_early": "为时过早"
+      },
+      "explain": {
+        "in_effect": "规则丢弃的数据已不再到达。",
+        "not_in_effect": "规则丢弃的数据仍在到达。请检查更改是否已到达每个发送端，以及推测的密钥。",
+        "unknown": "没有任何数据到达，但整个数据流也已停止，因此无法区分发送端故障和规则正常工作。",
+        "no_baseline": "在规则注册前的一周内，没有规则丢弃的数据到达。",
+        "too_early": "规则注册还不到一小时。请稍后再打开。"
+      },
+      "quantity": {
+        "rows": "每天匹配的行数：之前 {before}，之后 {after}",
+        "field": "每天包含该字段的行数：之前 {before}，之后 {after}",
+        "stream": "每天的行数：之前 {before}，之后 {after}"
+      },
+      "saved": "每天约节省 {bytes}",
+      "others": "每天其他行数：之前 {before}，之后 {after}",
+      "collateral": "不匹配规则的行数下降了一半以上。请检查更改是否只丢弃了应丢弃的内容。",
+      "period": "之前：截至 {registered} 的 7 天，即规则注册时。之后：自 {since} 起。",
+      "undo": {
+        "collector_manual": "如需撤销，请从发送端的配置中移除该块。",
+        "pipeline_manual": "如需撤销，请从数据流的 Pipeline 中移除该条件或函数。"
+      }
     }
   }
 }

@@ -40121,7 +40121,8 @@
       "metrics": "Métricas",
       "traces": "Traces",
       "sensitive": "Sensível",
-      "ignored": "Ignorados"
+      "ignored": "Ignorados",
+      "applied": "Aplicadas"
     },
     "sub": {
       "usage": "Utilização",
@@ -40154,7 +40155,8 @@
       "restore": "Restaurar",
       "shortenRetention": "Reduzir a retenção",
       "streamSettings": "Definições da stream",
-      "openLogs": "Abrir em Logs"
+      "openLogs": "Abrir em Logs",
+      "drop": "Descartar…"
     },
     "off": {
       "title": "Veja para onde vai o volume da sua telemetria",
@@ -40383,6 +40385,140 @@
       "storedNote": "Os resultados são guardados nos streams da própria organização. O Advisor não envia notificações nem altera nada por si só.",
       "rulesHeading": "Como são determinados os resultados",
       "rulesNote": "Estas regras são iguais para todas as organizações. Se um resultado não se aplicar ao seu caso, ignore esse resultado."
+    },
+    "rule": {
+      "where": "Onde",
+      "and": "e",
+      "field": "Campo",
+      "value": "Valor",
+      "listValue": "Valores, separados por vírgulas",
+      "removeTerm": "Remover este termo",
+      "addTerm": "Adicionar um termo",
+      "operators": {
+        "in": "é um de",
+        "not_in": "não é nenhum de",
+        "contains": "contém",
+        "not_contains": "não contém",
+        "re_match": "corresponde à regex",
+        "re_not_match": "não corresponde à regex",
+        "is_null": "é nulo",
+        "is_not_null": "não é nulo",
+        "is_empty": "está vazio",
+        "is_not_empty": "não está vazio"
+      },
+      "title": {
+        "rows": "Descartar linhas",
+        "field": "Descartar um campo",
+        "stream": "Descartar uma métrica"
+      },
+      "condition": "Condição",
+      "runAgain": "Pré-visualizar novamente",
+      "applied": "Já a apliquei",
+      "existing": "Esta regra já está a ser acompanhada: {by} registou-a em {time}.",
+      "openApplied": "Abrir Aplicadas",
+      "volume": "O que descarta",
+      "countLine": "{matched} de {total} linhas dos últimos 7 dias correspondem ({share}): cerca de {perDay} linhas e {bytes} por dia.",
+      "countLineNoBytes": "{matched} de {total} linhas dos últimos 7 dias correspondem ({share}): cerca de {perDay} linhas por dia.",
+      "streamLine": "{bytes} e {rows} linha por dia. | {bytes} e {rows} linhas por dia.",
+      "fieldLine": "Cerca de {bytes} por dia, {share} dos bytes armazenados da stream; vazio em {empty} das linhas.",
+      "fieldNoSize": "A amostra mais recente não tem tamanho para este campo.",
+      "periodCount": "Contado agora nos últimos {days} dias, com as suas permissões. Os bytes usam o tamanho médio das linhas da stream.",
+      "periodSample": "Tamanho do campo estimado a partir da amostra de {time}.",
+      "periodVolume": "Volume da stream à data da execução de {time}.",
+      "dependencies": "O que passaria a ver menos dados (últimos {days} dias)",
+      "dependenciesWarning": "Há objetos guardados ou consultas que leem o que esta regra descarta. Passam a ver menos dados quando for aplicada.",
+      "dependenciesNone": "Nenhum objeto guardado verificado nem consulta lê o que esta regra descarta.",
+      "why": "Porquê",
+      "reason": {
+        "names_field": "Usa um campo da regra",
+        "reads_stream": "Lê esta stream",
+        "unknown_fields": "Lê a stream; campos desconhecidos",
+        "unparsed": "Não foi possível analisar a consulta"
+      },
+      "queriesAffected": "Consultas que filtram por um campo da regra com um valor que descarta",
+      "searches": "{count} consulta | {count} consultas",
+      "counts": {
+        "hiddenObjects": "{count} objeto guardado que não pode abrir | {count} objetos guardados que não pode abrir",
+        "collapsedObjects": "{count} objeto guardado lê a stream sem um campo da regra e perde as linhas correspondentes | {count} objetos guardados leem a stream sem um campo da regra e perdem as linhas correspondentes",
+        "hiddenQueries": "{count} consulta afetada lê uma stream que não pode ler | {count} consultas afetadas leem streams que não pode ler",
+        "unfilteredQueries": "{count} consulta lê a stream sem um campo da regra e perde as linhas correspondentes | {count} consultas leem a stream sem um campo da regra e perdem as linhas correspondentes",
+        "disjointQueries": "{count} consulta filtra por valores que a regra mantém | {count} consultas filtram por valores que a regra mantém",
+        "unparsedQueries": "{count} consulta não pôde ser analisada | {count} consultas não puderam ser analisadas",
+        "streamQueries": "{count} consulta leu esta stream | {count} consultas leram esta stream",
+        "field": {
+          "filter": "{count} referência de filtro ao campo | {count} referências de filtro ao campo",
+          "group": "{count} consulta agrupada ou agregada pelo campo | {count} consultas agrupadas ou agregadas pelo campo",
+          "select": "{count} consulta selecionou o campo | {count} consultas selecionaram o campo"
+        }
+      },
+      "notChecked": "Não verificado: {kinds}",
+      "pathTitle": "Onde descartar",
+      "atSender": "No emissor",
+      "inPipeline": "Numa pipeline",
+      "senderNote": "Poupa transferência e ingestão faturada. Adicione o bloco ao emissor, volte e clique em Já a apliquei.",
+      "keys": "Chaves do emissor, deduzidas dos nomes armazenados",
+      "updateSnippet": "Atualizar o fragmento",
+      "pipelineNote": "Adicione à pipeline em tempo real da stream um nó de condição que mantenha os registos que correspondem a esta condição e, depois, clique em Já a apliquei. A ingestão continua a ser faturada.",
+      "vrlNote": "Adicione esta função à pipeline em tempo real da stream e, depois, clique em Já a apliquei. A ingestão continua a ser faturada.",
+      "writeCondition": "Descartar linhas por uma condição",
+      "writeConditionHelp": "Escreva uma condição sua; a pré-visualização conta as linhas que correspondem.",
+      "tracked": "A regra está a ser acompanhada em Aplicadas",
+      "trackFailed": "Não foi possível registar a regra: {message}"
+    },
+    "applied": {
+      "count": "{count} regra acompanhada | {count} regras acompanhadas",
+      "kind": {
+        "rows": "Linhas",
+        "field": "Campo",
+        "stream": "Métrica"
+      },
+      "wholeStream": "Toda a métrica",
+      "path": {
+        "collector_manual": "No emissor",
+        "pipeline_manual": "Numa pipeline"
+      },
+      "drops": "Descarta",
+      "where": "Aplicada",
+      "registeredBy": "Registada por",
+      "registeredAt": "Registada em",
+      "empty": "Nenhuma regra acompanhada",
+      "emptyHelp": "Uma regra aparece aqui depois de a aplicar e de clicar em Já a apliquei.",
+      "effect": "Efeito",
+      "stop": "Parar de acompanhar",
+      "stopTitle": "Parar de acompanhar esta regra?",
+      "stopMessage": "O Advisor esquece a regra. A alteração no emissor ou na pipeline mantém-se; desfaça-a aí.",
+      "stopped": "Deixou de se acompanhar a regra",
+      "stopFailed": "Não foi possível parar de acompanhar: {message}"
+    },
+    "effect": {
+      "title": "Efeito da regra",
+      "state": {
+        "in_effect": "Em vigor",
+        "not_in_effect": "Não está em vigor",
+        "unknown": "Desconhecido",
+        "no_baseline": "Nada para medir",
+        "too_early": "Demasiado cedo"
+      },
+      "explain": {
+        "in_effect": "O que a regra descarta deixou de chegar.",
+        "not_in_effect": "O que a regra descarta continua a chegar. Verifique se a alteração chegou a todos os emissores e as chaves deduzidas.",
+        "unknown": "Não chega nada, mas toda a stream também parou, pelo que uma falha do emissor não se distingue de uma regra a funcionar.",
+        "no_baseline": "Nada do que a regra descarta chegou na semana anterior ao seu registo.",
+        "too_early": "A regra foi registada há menos de uma hora. Abra-a novamente mais tarde."
+      },
+      "quantity": {
+        "rows": "Linhas correspondentes por dia: {before} antes, {after} desde então",
+        "field": "Linhas com o campo por dia: {before} antes, {after} desde então",
+        "stream": "Linhas por dia: {before} antes, {after} desde então"
+      },
+      "saved": "Cerca de {bytes} poupados por dia",
+      "others": "Outras linhas por dia: {before} antes, {after} desde então",
+      "collateral": "As linhas que a regra não abrange caíram mais de metade. Verifique se a alteração descarta apenas o que deve.",
+      "period": "Antes: os 7 dias até {registered}, quando a regra foi registada. Desde então: a partir de {since}.",
+      "undo": {
+        "collector_manual": "Para anular, remova o bloco da configuração do emissor.",
+        "pipeline_manual": "Para anular, remova a condição ou a função da pipeline da stream."
+      }
     }
   }
 }

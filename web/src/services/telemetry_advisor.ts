@@ -277,6 +277,134 @@ export interface FieldParams {
   page_size?: number;
 }
 
+export type RuleKind = "rows" | "field" | "stream";
+export type RulePath = "collector_manual" | "pipeline_manual";
+
+/** One term of a rule condition, in the pipeline condition format (v2). */
+export interface ConditionTerm {
+  filterType: "condition";
+  column: string;
+  operator: string;
+  value: string | number | boolean | (string | number | boolean)[];
+  logicalOperator: "AND" | "OR";
+  case_insensitive?: boolean;
+}
+
+export interface ConditionGroup {
+  filterType: "group";
+  logicalOperator: "AND" | "OR";
+  conditions: ConditionTerm[];
+}
+
+export interface RuleTarget {
+  kind: RuleKind;
+  stream_type: AdvisorStreamType;
+  stream_name: string;
+  condition?: ConditionGroup | null;
+  field?: string | null;
+}
+
+export interface RuleView {
+  id: string;
+  stream_type: AdvisorStreamType;
+  stream_name: string;
+  kind: RuleKind;
+  condition: ConditionGroup | null;
+  condition_text: string | null;
+  field: string | null;
+  path: RulePath;
+  state: string;
+  reported_by_user: boolean;
+  registered_by: string | null;
+  registered_at: number | null;
+}
+
+/** A search the UI runs on `_search_stream` as an Advisor search. */
+export interface CountQuery {
+  sql: string;
+  start_time: number;
+  end_time: number;
+}
+
+export interface CollectorView {
+  snippets: { sender: "otel_collector" | "prometheus"; yaml: string }[];
+  not_translatable: string | null;
+  keys: Record<string, string>;
+  notes: string[];
+}
+
+export interface PipelineView {
+  kept_condition: ConditionGroup | null;
+  kept_text: string | null;
+  vrl: string | null;
+  not_offered: string | null;
+}
+
+export type DependencyReason = "names_field" | "reads_stream" | "unknown_fields" | "unparsed";
+
+export interface DependencyView {
+  window_days: number;
+  objects: {
+    object_kind: string;
+    object_id: string;
+    object_name: string;
+    folder_id: string;
+    reason: DependencyReason;
+  }[];
+  hidden_objects: number;
+  collapsed_objects: number;
+  queries: { text: string; queries: number }[];
+  hidden_queries: number;
+  unfiltered_queries: number;
+  disjoint_queries: number;
+  unparsed_queries: number;
+  field_queries: Partial<Record<"filter" | "group" | "select", number>>;
+  stream_queries: number;
+  not_checked: string[];
+}
+
+export interface StoredFigures {
+  volume_measured_at: number | null;
+  bytes_per_day: number;
+  rows_per_day: number;
+  sample_at: number | null;
+  sizes_available: boolean | null;
+  field_share: number | null;
+  field_bytes_per_day: number | null;
+  field_empty_ratio: number | null;
+  field_avg_value_bytes: number | null;
+}
+
+export interface RulePreview {
+  rule_id: string;
+  target: RuleTarget;
+  condition_text: string | null;
+  existing: RuleView | null;
+  count: CountQuery | null;
+  stored: StoredFigures;
+  dependencies: DependencyView;
+  collector: CollectorView;
+  pipeline: PipelineView;
+}
+
+export interface RuleEffect {
+  rule: RuleView;
+  before: CountQuery;
+  after: CountQuery;
+  stored: StoredFigures;
+}
+
+export interface PreviewBody {
+  target: RuleTarget;
+  keys?: Record<string, string>;
+}
+
+export interface TrackBody {
+  id: string;
+  target: RuleTarget;
+  path: RulePath;
+}
+
 const base = (org: string) => `/api/${encodeURIComponent(org)}/advisor`;
 const streamPath = (org: string, type: AdvisorStreamType, stream: string) =>
   `${base(org)}/streams/${type}/${encodeURIComponent(stream)}`;
@@ -312,6 +440,15 @@ const telemetryAdvisor = {
     http().post<IgnoreRecord>(`${base(org)}/ignores`, body),
   restore: (org: string, id: string) =>
     http().delete(`${base(org)}/ignores/${encodeURIComponent(id)}`),
+  previewRule: (org: string, body: PreviewBody, signal?: AbortSignal) =>
+    http().post<RulePreview>(`${base(org)}/rules/preview`, body, { signal }),
+  rules: (org: string, signal?: AbortSignal) =>
+    http().get<RuleView[]>(`${base(org)}/rules`, { signal }),
+  trackRule: (org: string, body: TrackBody) => http().post<RuleView>(`${base(org)}/rules`, body),
+  stopTracking: (org: string, id: string) =>
+    http().delete(`${base(org)}/rules/${encodeURIComponent(id)}`),
+  ruleEffect: (org: string, id: string, signal?: AbortSignal) =>
+    http().get<RuleEffect>(`${base(org)}/rules/${encodeURIComponent(id)}/effect`, { signal }),
 };
 
 export const httpStatus = (error: unknown): number | undefined =>

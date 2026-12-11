@@ -40121,7 +40121,8 @@
       "metrics": "Metrikler",
       "traces": "İzler",
       "sensitive": "Hassas",
-      "ignored": "Yoksayılan"
+      "ignored": "Yoksayılan",
+      "applied": "Uygulananlar"
     },
     "sub": {
       "usage": "Kullanım",
@@ -40154,7 +40155,8 @@
       "restore": "Geri yükle",
       "shortenRetention": "Saklama süresini kısalt",
       "streamSettings": "Akış ayarları",
-      "openLogs": "Günlüklerde aç"
+      "openLogs": "Günlüklerde aç",
+      "drop": "Bırak…"
     },
     "off": {
       "title": "Telemetri hacminizin nereye gittiğini görün",
@@ -40383,6 +40385,140 @@
       "storedNote": "Sonuçlar bu kuruluşun kendi akışlarında saklanır. Advisor hiçbir bildirim göndermez ve kendi başına hiçbir şeyi değiştirmez.",
       "rulesHeading": "Bulgular nasıl belirlenir",
       "rulesNote": "Bu kurallar her kuruluş için aynıdır. Bir bulgu durumunuza uymuyorsa o bulguyu yok sayın."
+    },
+    "rule": {
+      "where": "Nerede",
+      "and": "ve",
+      "field": "Alan",
+      "value": "Değer",
+      "listValue": "Değerler, virgülle ayrılmış",
+      "removeTerm": "Bu terimi kaldır",
+      "addTerm": "Terim ekle",
+      "operators": {
+        "in": "şunlardan biri",
+        "not_in": "şunların hiçbiri değil",
+        "contains": "içerir",
+        "not_contains": "içermez",
+        "re_match": "normal ifadeyle eşleşir",
+        "re_not_match": "normal ifadeyle eşleşmez",
+        "is_null": "null",
+        "is_not_null": "null değil",
+        "is_empty": "boş",
+        "is_not_empty": "boş değil"
+      },
+      "title": {
+        "rows": "Satırları bırak",
+        "field": "Bir alanı bırak",
+        "stream": "Bir metriği bırak"
+      },
+      "condition": "Koşul",
+      "runAgain": "Yeniden önizle",
+      "applied": "Uyguladım",
+      "existing": "Bu kural zaten izleniyor: {by}, {time} tarihinde kaydetti.",
+      "openApplied": "Uygulananları aç",
+      "volume": "Neyi bıraktığı",
+      "countLine": "Son 7 gündeki {total} satırın {matched} tanesi eşleşiyor ({share}): günde yaklaşık {perDay} satır ve {bytes}.",
+      "countLineNoBytes": "Son 7 gündeki {total} satırın {matched} tanesi eşleşiyor ({share}): günde yaklaşık {perDay} satır.",
+      "streamLine": "Günde {bytes} ve {rows} satır. | Günde {bytes} ve {rows} satır.",
+      "fieldLine": "Günde yaklaşık {bytes}, akışın depolanan baytlarının {share} kadarı; satırların {empty} kadarında boş.",
+      "fieldNoSize": "En son örnekte bu alan için boyut yok.",
+      "periodCount": "Şimdi, izinlerinizle son {days} gün üzerinden sayıldı. Baytlar akışın ortalama satır boyutunu kullanır.",
+      "periodSample": "Alan boyutu, {time} tarihli örnekten tahmin edildi.",
+      "periodVolume": "Akış hacmi, {time} tarihli çalıştırma itibarıyla.",
+      "dependencies": "Neyin daha az veri göreceği (son {days} gün)",
+      "dependenciesWarning": "Kayıtlı nesneler veya sorgular bu kuralın bıraktığı veriyi okuyor. Kural uygulandığında daha az veri görecekler.",
+      "dependenciesNone": "Denetlenen hiçbir kayıtlı nesne veya sorgu bu kuralın bıraktığı veriyi okumuyor.",
+      "why": "Neden",
+      "reason": {
+        "names_field": "Kuralın bir alanını kullanır",
+        "reads_stream": "Bu akışı okur",
+        "unknown_fields": "Akışı okur; alanlar bilinmiyor",
+        "unparsed": "Sorgu ayrıştırılamadı"
+      },
+      "queriesAffected": "Kural alanına, kuralın bıraktığı bir değerle filtre uygulayan sorgular",
+      "searches": "{count} sorgu | {count} sorgu",
+      "counts": {
+        "hiddenObjects": "Açamadığınız {count} kayıtlı nesne | Açamadığınız {count} kayıtlı nesne",
+        "collapsedObjects": "{count} kayıtlı nesne akışı kural alanı olmadan okuyor ve eşleşen satırları kaybediyor | {count} kayıtlı nesne akışı kural alanı olmadan okuyor ve eşleşen satırları kaybediyor",
+        "hiddenQueries": "Etkilenen {count} sorgu, okuyamadığınız bir akışı okuyor | Etkilenen {count} sorgu, okuyamadığınız akışları okuyor",
+        "unfilteredQueries": "{count} sorgu akışı kural alanı olmadan okuyor ve eşleşen satırları kaybediyor | {count} sorgu akışı kural alanı olmadan okuyor ve eşleşen satırları kaybediyor",
+        "disjointQueries": "{count} sorgu, kuralın koruduğu değerlere göre filtreliyor | {count} sorgu, kuralın koruduğu değerlere göre filtreliyor",
+        "unparsedQueries": "{count} sorgu ayrıştırılamadı | {count} sorgu ayrıştırılamadı",
+        "streamQueries": "{count} sorgu bu akışı okudu | {count} sorgu bu akışı okudu",
+        "field": {
+          "filter": "Alana {count} filtre başvurusu | Alana {count} filtre başvurusu",
+          "group": "{count} sorgu alana göre gruplandı veya toplandı | {count} sorgu alana göre gruplandı veya toplandı",
+          "select": "{count} sorgu alanı seçti | {count} sorgu alanı seçti"
+        }
+      },
+      "notChecked": "Denetlenmedi: {kinds}",
+      "pathTitle": "Nerede bırakılacağı",
+      "atSender": "Gönderen tarafında",
+      "inPipeline": "Bir pipeline'da",
+      "senderNote": "Aktarımdan ve ücretlendirilen alımdan tasarruf sağlar. Bloğu gönderene ekleyin, sonra geri dönüp Uyguladım'a tıklayın.",
+      "keys": "Gönderen anahtarları, depolanan adlardan tahmin edildi",
+      "updateSnippet": "Kod parçasını güncelle",
+      "pipelineNote": "Akışın gerçek zamanlı pipeline'ına bu koşulla eşleşen kayıtları tutan bir koşul düğümü ekleyin, sonra Uyguladım'a tıklayın. Alım hâlâ ücretlendirilir.",
+      "vrlNote": "Bu işlevi akışın gerçek zamanlı pipeline'ına ekleyin, sonra Uyguladım'a tıklayın. Alım hâlâ ücretlendirilir.",
+      "writeCondition": "Satırları bir koşula göre bırak",
+      "writeConditionHelp": "Kendi koşulunuzu yazın; önizleme eşleşen satırları sayar.",
+      "tracked": "Kural Uygulananlar altında izleniyor",
+      "trackFailed": "Kural kaydedilemedi: {message}"
+    },
+    "applied": {
+      "count": "{count} izlenen kural | {count} izlenen kural",
+      "kind": {
+        "rows": "Satırlar",
+        "field": "Alan",
+        "stream": "Metrik"
+      },
+      "wholeStream": "Metriğin tamamı",
+      "path": {
+        "collector_manual": "Gönderen tarafında",
+        "pipeline_manual": "Bir pipeline'da"
+      },
+      "drops": "Bıraktığı",
+      "where": "Uygulandı",
+      "registeredBy": "Kaydeden",
+      "registeredAt": "Kayıt zamanı",
+      "empty": "İzlenen kural yok",
+      "emptyHelp": "Bir kural, uyguladıktan ve Uyguladım'a tıkladıktan sonra burada görünür.",
+      "effect": "Etki",
+      "stop": "İzlemeyi durdur",
+      "stopTitle": "Bu kuralın izlenmesi durdurulsun mu?",
+      "stopMessage": "Advisor kuralı unutur. Gönderendeki veya pipeline'daki değişiklik kalır; geri almayı orada yapın.",
+      "stopped": "Kuralın izlenmesi durduruldu",
+      "stopFailed": "İzleme durdurulamadı: {message}"
+    },
+    "effect": {
+      "title": "Kural etkisi",
+      "state": {
+        "in_effect": "Etkili",
+        "not_in_effect": "Etkili değil",
+        "unknown": "Bilinmiyor",
+        "no_baseline": "Ölçülecek bir şey yok",
+        "too_early": "Çok erken"
+      },
+      "explain": {
+        "in_effect": "Kuralın bıraktığı veri artık gelmiyor.",
+        "not_in_effect": "Kuralın bıraktığı veri hâlâ geliyor. Değişikliğin her göndericiye ulaştığını ve tahmin edilen anahtarları kontrol edin.",
+        "unknown": "Hiçbir şey gelmiyor, ancak akışın tamamı da durmuş; bu yüzden bir gönderici kesintisi çalışan bir kuraldan ayırt edilemiyor.",
+        "no_baseline": "Kuralın bıraktığı verinin hiçbiri, kural kaydedilmeden önceki haftada gelmedi.",
+        "too_early": "Kural bir saatten kısa süre önce kaydedildi. Daha sonra yeniden açın."
+      },
+      "quantity": {
+        "rows": "Günlük eşleşen satırlar: önce {before}, sonra {after}",
+        "field": "Günlük alanı içeren satırlar: önce {before}, sonra {after}",
+        "stream": "Günlük satırlar: önce {before}, sonra {after}"
+      },
+      "saved": "Günde yaklaşık {bytes} tasarruf",
+      "others": "Günlük diğer satırlar: önce {before}, sonra {after}",
+      "collateral": "Kuralla eşleşmeyen satırlar yarıdan fazla düştü. Değişikliğin yalnızca olması gerekeni bıraktığını kontrol edin.",
+      "period": "Önce: kuralın kaydedildiği {registered} tarihine kadar olan 7 gün. Sonra: {since} tarihinden itibaren.",
+      "undo": {
+        "collector_manual": "Geri almak için bloğu göndericinin yapılandırmasından kaldırın.",
+        "pipeline_manual": "Geri almak için koşulu veya işlevi akışın pipeline'ından kaldırın."
+      }
     }
   }
 }

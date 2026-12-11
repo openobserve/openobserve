@@ -40121,7 +40121,8 @@
       "metrics": "Métriques",
       "traces": "Traces",
       "sensitive": "Sensibles",
-      "ignored": "Ignorées"
+      "ignored": "Ignorées",
+      "applied": "Appliquées"
     },
     "sub": {
       "usage": "Utilisation",
@@ -40154,7 +40155,8 @@
       "restore": "Restaurer",
       "shortenRetention": "Réduire la rétention",
       "streamSettings": "Paramètres du flux",
-      "openLogs": "Ouvrir dans Logs"
+      "openLogs": "Ouvrir dans Logs",
+      "drop": "Écarter…"
     },
     "off": {
       "title": "Voyez où va le volume de votre télémétrie",
@@ -40383,6 +40385,140 @@
       "storedNote": "Les résultats sont stockés dans les flux propres à cette organisation. L'Advisor n'envoie aucune notification et ne modifie rien de lui-même.",
       "rulesHeading": "Comment les constats sont déterminés",
       "rulesNote": "Ces règles sont identiques pour toutes les organisations. Si un constat ne correspond pas à votre cas, ignorez ce constat."
+    },
+    "rule": {
+      "where": "Où",
+      "and": "et",
+      "field": "Champ",
+      "value": "Valeur",
+      "listValue": "Valeurs, séparées par des virgules",
+      "removeTerm": "Supprimer ce terme",
+      "addTerm": "Ajouter un terme",
+      "operators": {
+        "in": "est l'une de",
+        "not_in": "n'est aucune de",
+        "contains": "contient",
+        "not_contains": "ne contient pas",
+        "re_match": "correspond à l'expression régulière",
+        "re_not_match": "ne correspond pas à l'expression régulière",
+        "is_null": "est nul",
+        "is_not_null": "n'est pas nul",
+        "is_empty": "est vide",
+        "is_not_empty": "n'est pas vide"
+      },
+      "title": {
+        "rows": "Supprimer des lignes",
+        "field": "Supprimer un champ",
+        "stream": "Supprimer une métrique"
+      },
+      "condition": "Condition",
+      "runAgain": "Prévisualiser à nouveau",
+      "applied": "Je l'ai appliquée",
+      "existing": "Cette règle est déjà suivie : {by} l'a enregistrée le {time}.",
+      "openApplied": "Ouvrir Appliquées",
+      "volume": "Ce qui est supprimé",
+      "countLine": "{matched} lignes sur {total} au cours des 7 derniers jours correspondent ({share}) : environ {perDay} lignes et {bytes} par jour.",
+      "countLineNoBytes": "{matched} lignes sur {total} au cours des 7 derniers jours correspondent ({share}) : environ {perDay} lignes par jour.",
+      "streamLine": "{bytes} et {rows} ligne par jour. | {bytes} et {rows} lignes par jour.",
+      "fieldLine": "Environ {bytes} par jour, soit {share} des octets stockés du flux ; vide dans {empty} des lignes.",
+      "fieldNoSize": "Le dernier échantillon n'indique aucune taille pour ce champ.",
+      "periodCount": "Compté maintenant sur les {days} derniers jours, avec vos autorisations. Les octets utilisent la taille moyenne des lignes du flux.",
+      "periodSample": "Taille du champ estimée à partir de l'échantillon du {time}.",
+      "periodVolume": "Volume du flux à la date de l'exécution du {time}.",
+      "dependencies": "Ce qui verrait moins de données (derniers {days} jours)",
+      "dependenciesWarning": "Des objets enregistrés ou des requêtes lisent ce que cette règle supprime. Ils verront moins de données une fois la règle appliquée.",
+      "dependenciesNone": "Aucun objet enregistré vérifié ni aucune requête ne lit ce que cette règle supprime.",
+      "why": "Pourquoi",
+      "reason": {
+        "names_field": "Utilise un champ de la règle",
+        "reads_stream": "Lit ce flux",
+        "unknown_fields": "Lit le flux ; champs inconnus",
+        "unparsed": "La requête n'a pas pu être analysée"
+      },
+      "queriesAffected": "Requêtes qui filtrent sur un champ de la règle avec une valeur qu'elle supprime",
+      "searches": "{count} requête | {count} requêtes",
+      "counts": {
+        "hiddenObjects": "{count} objet enregistré que vous ne pouvez pas ouvrir | {count} objets enregistrés que vous ne pouvez pas ouvrir",
+        "collapsedObjects": "{count} objet enregistré lit le flux sans champ de la règle et perd les lignes correspondantes | {count} objets enregistrés lisent le flux sans champ de la règle et perdent les lignes correspondantes",
+        "hiddenQueries": "{count} requête concernée lit un flux que vous ne pouvez pas lire | {count} requêtes concernées lisent des flux que vous ne pouvez pas lire",
+        "unfilteredQueries": "{count} requête lit le flux sans champ de la règle et perd les lignes correspondantes | {count} requêtes lisent le flux sans champ de la règle et perdent les lignes correspondantes",
+        "disjointQueries": "{count} requête filtre sur des valeurs que la règle conserve | {count} requêtes filtrent sur des valeurs que la règle conserve",
+        "unparsedQueries": "{count} requête n'a pas pu être analysée | {count} requêtes n'ont pas pu être analysées",
+        "streamQueries": "{count} requête a lu ce flux | {count} requêtes ont lu ce flux",
+        "field": {
+          "filter": "{count} référence de filtre au champ | {count} références de filtre au champ",
+          "group": "{count} requête regroupée ou agrégée sur le champ | {count} requêtes regroupées ou agrégées sur le champ",
+          "select": "{count} requête a sélectionné le champ | {count} requêtes ont sélectionné le champ"
+        }
+      },
+      "notChecked": "Non vérifié : {kinds}",
+      "pathTitle": "Où la supprimer",
+      "atSender": "Chez l'émetteur",
+      "inPipeline": "Dans un pipeline",
+      "senderNote": "Économise le transfert et l'ingestion facturée. Ajoutez le bloc chez l'émetteur, puis revenez et cliquez sur Je l'ai appliquée.",
+      "keys": "Clés de l'émetteur, devinées à partir des noms stockés",
+      "updateSnippet": "Mettre à jour l'extrait",
+      "pipelineNote": "Ajoutez au pipeline temps réel du flux un nœud de condition qui conserve les enregistrements correspondant à cette condition, puis cliquez sur Je l'ai appliquée. L'ingestion reste facturée.",
+      "vrlNote": "Ajoutez cette fonction au pipeline temps réel du flux, puis cliquez sur Je l'ai appliquée. L'ingestion reste facturée.",
+      "writeCondition": "Supprimer des lignes selon une condition",
+      "writeConditionHelp": "Écrivez votre propre condition ; l'aperçu compte les lignes qui correspondent.",
+      "tracked": "La règle est suivie sous Appliquées",
+      "trackFailed": "Impossible d'enregistrer la règle : {message}"
+    },
+    "applied": {
+      "count": "{count} règle suivie | {count} règles suivies",
+      "kind": {
+        "rows": "Lignes",
+        "field": "Champ",
+        "stream": "Métrique"
+      },
+      "wholeStream": "Toute la métrique",
+      "path": {
+        "collector_manual": "Chez l'émetteur",
+        "pipeline_manual": "Dans un pipeline"
+      },
+      "drops": "Supprime",
+      "where": "Appliquée",
+      "registeredBy": "Enregistrée par",
+      "registeredAt": "Enregistrée le",
+      "empty": "Aucune règle suivie",
+      "emptyHelp": "Une règle apparaît ici après que vous l'avez appliquée et cliqué sur Je l'ai appliquée.",
+      "effect": "Effet",
+      "stop": "Arrêter le suivi",
+      "stopTitle": "Arrêter le suivi de cette règle ?",
+      "stopMessage": "L'Advisor oublie la règle. La modification chez l'émetteur ou dans le pipeline reste en place ; annulez-la à cet endroit.",
+      "stopped": "Le suivi de la règle est arrêté",
+      "stopFailed": "Impossible d'arrêter le suivi : {message}"
+    },
+    "effect": {
+      "title": "Effet de la règle",
+      "state": {
+        "in_effect": "En vigueur",
+        "not_in_effect": "Non effective",
+        "unknown": "Inconnu",
+        "no_baseline": "Rien à mesurer",
+        "too_early": "Trop tôt"
+      },
+      "explain": {
+        "in_effect": "Ce que la règle supprime a cessé d'arriver.",
+        "not_in_effect": "Ce que la règle supprime arrive toujours. Vérifiez que la modification a atteint tous les émetteurs, ainsi que les clés devinées.",
+        "unknown": "Rien n'arrive, mais le flux entier s'est lui aussi arrêté ; une panne de l'émetteur ne peut donc pas être distinguée d'une règle qui fonctionne.",
+        "no_baseline": "Rien de ce que la règle supprime n'est arrivé la semaine précédant son enregistrement.",
+        "too_early": "La règle a été enregistrée il y a moins d'une heure. Rouvrez-la plus tard."
+      },
+      "quantity": {
+        "rows": "Lignes correspondantes par jour : {before} avant, {after} depuis",
+        "field": "Lignes contenant le champ par jour : {before} avant, {after} depuis",
+        "stream": "Lignes par jour : {before} avant, {after} depuis"
+      },
+      "saved": "Environ {bytes} économisés par jour",
+      "others": "Autres lignes par jour : {before} avant, {after} depuis",
+      "collateral": "Les lignes qui ne correspondent pas à la règle ont baissé de plus de moitié. Vérifiez que la modification ne supprime que ce qu'elle doit.",
+      "period": "Avant : les 7 jours jusqu'au {registered}, date d'enregistrement de la règle. Depuis : à partir du {since}.",
+      "undo": {
+        "collector_manual": "Pour annuler, retirez le bloc de la configuration de l'émetteur.",
+        "pipeline_manual": "Pour annuler, retirez la condition ou la fonction du pipeline du flux."
+      }
     }
   }
 }

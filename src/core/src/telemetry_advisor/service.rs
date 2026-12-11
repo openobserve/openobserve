@@ -39,7 +39,9 @@ use infra::{
         entity::advisor_ignores::Model as Ignore,
     },
 };
-use o2_enterprise::enterprise::telemetry_advisor::{RunContext, analyse_stream, last_sample_at};
+use o2_enterprise::enterprise::telemetry_advisor::{
+    AdvisorPort, RunContext, analyse_stream, last_sample_at, sample_window,
+};
 use serde_json::Value;
 
 use super::{
@@ -313,6 +315,17 @@ pub async fn analyse(
             "this stream was sampled less than an hour ago (at {at}); analyse again an hour after that"
         )));
     }
+    let (start, end) = sample_window(now);
+    if port
+        .files(org, stream_type, stream, start, end)
+        .await?
+        .is_empty()
+    {
+        return Err(ReadError::Invalid(
+            "this stream has no file in the 7 whole days before today, so there is nothing to sample yet"
+                .to_string(),
+        ));
+    }
     let Some(running) = Analysing::start((org.to_string(), stream_type, stream.to_string())) else {
         return Err(ReadError::Conflict(
             "this stream is being analysed now".to_string(),
@@ -405,18 +418,18 @@ pub async fn delete_ignore(org: &str, user: &str, id: &str) -> Result<(), ReadEr
     Ok(())
 }
 
-async fn ignores(org: &str) -> Result<Vec<Ignore>, ReadError> {
+pub(super) async fn ignores(org: &str) -> Result<Vec<Ignore>, ReadError> {
     Ok(advisor_ignores::list(get_orm_client_ro().await, org).await?)
 }
 
-async fn window_days(org: &str) -> Result<i32, ReadError> {
+pub(super) async fn window_days(org: &str) -> Result<i32, ReadError> {
     Ok(advisor_configs::get(get_orm_client_ro().await, org)
         .await?
         .map_or(DEFAULT_WINDOW_DAYS, |c| c.window_days))
 }
 
 /// The first day of the window, as the run computes it: whole days up to an hour ago.
-fn window_start(window_days: i32, now: i64) -> i64 {
+pub(super) fn window_start(window_days: i32, now: i64) -> i64 {
     let day = day_micros(1);
     let target = now - hour_micros(1);
     let today = target - target.rem_euclid(day);
@@ -424,7 +437,7 @@ fn window_start(window_days: i32, now: i64) -> i64 {
 }
 
 /// The stream's latest sample, however old; its rows share its `_timestamp`.
-async fn latest_sample(
+pub(super) async fn latest_sample(
     org: &str,
     stream_type: StreamType,
     stream: &str,
@@ -489,7 +502,7 @@ async fn streams_sampled(org: &str) -> Result<BTreeMap<String, u64>, ReadError> 
         .collect())
 }
 
-async fn last_run(org: &str) -> Result<Option<LastRun>, ReadError> {
+pub(super) async fn last_run(org: &str) -> Result<Option<LastRun>, ReadError> {
     let now = now_micros();
     let sql = format!(
         "SELECT * FROM \"{FACTS_STREAM}\" WHERE kind = 'run_summary' ORDER BY _timestamp DESC LIMIT 1"
@@ -502,7 +515,7 @@ async fn last_run(org: &str) -> Result<Option<LastRun>, ReadError> {
         .and_then(|row| serde_json::from_value(row).ok()))
 }
 
-async fn run_rows(
+pub(super) async fn run_rows(
     org: &str,
     run: &LastRun,
     stream: &'static str,
@@ -526,7 +539,7 @@ async fn run_rows(
 }
 
 /// Each day's latest chunk rows of one stream over the window.
-async fn stream_refs(
+pub(super) async fn stream_refs(
     org: &str,
     stream_type: StreamType,
     stream: &str,
@@ -579,7 +592,7 @@ async fn stream_refs(
         .collect())
 }
 
-async fn require_readable(
+pub(super) async fn require_readable(
     org: &str,
     user: &str,
     stream_type: StreamType,
@@ -596,7 +609,7 @@ async fn require_readable(
 }
 
 /// One list call for every stream the response may show.
-async fn readable(
+pub(super) async fn readable(
     org: &str,
     user: &str,
     streams: StreamSet,
@@ -630,7 +643,7 @@ fn stream_set(rows: &[Value]) -> StreamSet {
         .collect()
 }
 
-fn stream_filter(stream_type: StreamType, stream: &str) -> String {
+pub(super) fn stream_filter(stream_type: StreamType, stream: &str) -> String {
     format!(
         " AND stream_type = '{}' AND stream_name = '{}'",
         stream_type.as_str(),
@@ -638,7 +651,7 @@ fn stream_filter(stream_type: StreamType, stream: &str) -> String {
     )
 }
 
-fn quote(value: &str) -> String {
+pub(super) fn quote(value: &str) -> String {
     value.replace('\'', "''")
 }
 

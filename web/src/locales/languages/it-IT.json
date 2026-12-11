@@ -40121,7 +40121,8 @@
       "metrics": "Metriche",
       "traces": "Tracce",
       "sensitive": "Sensibili",
-      "ignored": "Ignorati"
+      "ignored": "Ignorati",
+      "applied": "Applicate"
     },
     "sub": {
       "usage": "Utilizzo",
@@ -40154,7 +40155,8 @@
       "restore": "Ripristina",
       "shortenRetention": "Riduci la conservazione",
       "streamSettings": "Impostazioni dello stream",
-      "openLogs": "Apri nei log"
+      "openLogs": "Apri nei log",
+      "drop": "Scarta…"
     },
     "off": {
       "title": "Scopri dove va il volume della tua telemetria",
@@ -40383,6 +40385,140 @@
       "storedNote": "I risultati sono archiviati negli stream della stessa organizzazione. L'Advisor non invia notifiche e non modifica nulla da solo.",
       "rulesHeading": "Come vengono determinati i rilevamenti",
       "rulesNote": "Queste regole sono le stesse per ogni organizzazione. Se un rilevamento non si adatta al tuo caso, ignorarlo."
+    },
+    "rule": {
+      "where": "Dove",
+      "and": "e",
+      "field": "Campo",
+      "value": "Valore",
+      "listValue": "Valori, separati da virgole",
+      "removeTerm": "Rimuovi questo termine",
+      "addTerm": "Aggiungi un termine",
+      "operators": {
+        "in": "è uno tra",
+        "not_in": "non è nessuno tra",
+        "contains": "contiene",
+        "not_contains": "non contiene",
+        "re_match": "corrisponde alla regex",
+        "re_not_match": "non corrisponde alla regex",
+        "is_null": "è nullo",
+        "is_not_null": "non è nullo",
+        "is_empty": "è vuoto",
+        "is_not_empty": "non è vuoto"
+      },
+      "title": {
+        "rows": "Scarta righe",
+        "field": "Scarta un campo",
+        "stream": "Scarta una metrica"
+      },
+      "condition": "Condizione",
+      "runAgain": "Anteprima di nuovo",
+      "applied": "L'ho applicata",
+      "existing": "Questa regola è già monitorata: {by} l'ha registrata il {time}.",
+      "openApplied": "Apri Applicate",
+      "volume": "Cosa scarta",
+      "countLine": "{matched} righe su {total} negli ultimi 7 giorni corrispondono ({share}): circa {perDay} righe e {bytes} al giorno.",
+      "countLineNoBytes": "{matched} righe su {total} negli ultimi 7 giorni corrispondono ({share}): circa {perDay} righe al giorno.",
+      "streamLine": "{bytes} e {rows} riga al giorno. | {bytes} e {rows} righe al giorno.",
+      "fieldLine": "Circa {bytes} al giorno, il {share} dei byte archiviati dello stream; vuoto nel {empty} delle righe.",
+      "fieldNoSize": "L'ultimo campione non ha una dimensione per questo campo.",
+      "periodCount": "Conteggio eseguito ora sugli ultimi {days} giorni, con le tue autorizzazioni. I byte usano la dimensione media delle righe dello stream.",
+      "periodSample": "Dimensione del campo stimata dal campione del {time}.",
+      "periodVolume": "Volume dello stream all'esecuzione del {time}.",
+      "dependencies": "Cosa vedrebbe meno dati (ultimi {days} giorni)",
+      "dependenciesWarning": "Alcuni oggetti salvati o query leggono ciò che questa regola scarta. Vedranno meno dati una volta applicata.",
+      "dependenciesNone": "Nessun oggetto salvato verificato né query legge ciò che questa regola scarta.",
+      "why": "Perché",
+      "reason": {
+        "names_field": "Usa un campo della regola",
+        "reads_stream": "Legge questo stream",
+        "unknown_fields": "Legge lo stream; campi sconosciuti",
+        "unparsed": "Impossibile analizzare la query"
+      },
+      "queriesAffected": "Query che filtrano su un campo della regola con un valore che scarta",
+      "searches": "{count} query | {count} query",
+      "counts": {
+        "hiddenObjects": "{count} oggetto salvato che non puoi aprire | {count} oggetti salvati che non puoi aprire",
+        "collapsedObjects": "{count} oggetto salvato legge lo stream senza un campo della regola e perde le righe corrispondenti | {count} oggetti salvati leggono lo stream senza un campo della regola e perdono le righe corrispondenti",
+        "hiddenQueries": "{count} query interessata legge uno stream che non puoi leggere | {count} query interessate leggono stream che non puoi leggere",
+        "unfilteredQueries": "{count} query legge lo stream senza un campo della regola e perde le righe corrispondenti | {count} query leggono lo stream senza un campo della regola e perdono le righe corrispondenti",
+        "disjointQueries": "{count} query filtra su valori che la regola mantiene | {count} query filtrano su valori che la regola mantiene",
+        "unparsedQueries": "{count} query non ha potuto essere analizzata | {count} query non hanno potuto essere analizzate",
+        "streamQueries": "{count} query ha letto questo stream | {count} query hanno letto questo stream",
+        "field": {
+          "filter": "{count} riferimento di filtro al campo | {count} riferimenti di filtro al campo",
+          "group": "{count} query raggruppata o aggregata sul campo | {count} query raggruppate o aggregate sul campo",
+          "select": "{count} query ha selezionato il campo | {count} query hanno selezionato il campo"
+        }
+      },
+      "notChecked": "Non verificato: {kinds}",
+      "pathTitle": "Dove scartarla",
+      "atSender": "Al mittente",
+      "inPipeline": "In una pipeline",
+      "senderNote": "Risparmia trasferimento e ingestione a consumo. Aggiungi il blocco al mittente, poi torna qui e fai clic su L'ho applicata.",
+      "keys": "Chiavi del mittente, dedotte dai nomi archiviati",
+      "updateSnippet": "Aggiorna lo snippet",
+      "pipelineNote": "Aggiungi alla pipeline in tempo reale dello stream un nodo di condizione che mantiene i record corrispondenti a questa condizione, poi fai clic su L'ho applicata. L'ingestione viene comunque conteggiata.",
+      "vrlNote": "Aggiungi questa funzione alla pipeline in tempo reale dello stream, poi fai clic su L'ho applicata. L'ingestione viene comunque conteggiata.",
+      "writeCondition": "Scarta righe in base a una condizione",
+      "writeConditionHelp": "Scrivi una condizione tua; l'anteprima conta le righe che corrispondono.",
+      "tracked": "La regola è monitorata in Applicate",
+      "trackFailed": "Impossibile registrare la regola: {message}"
+    },
+    "applied": {
+      "count": "{count} regola monitorata | {count} regole monitorate",
+      "kind": {
+        "rows": "Righe",
+        "field": "Campo",
+        "stream": "Metrica"
+      },
+      "wholeStream": "Intera metrica",
+      "path": {
+        "collector_manual": "Al mittente",
+        "pipeline_manual": "In una pipeline"
+      },
+      "drops": "Scarta",
+      "where": "Applicata",
+      "registeredBy": "Registrata da",
+      "registeredAt": "Registrata il",
+      "empty": "Nessuna regola monitorata",
+      "emptyHelp": "Una regola compare qui dopo che l'hai applicata e hai fatto clic su L'ho applicata.",
+      "effect": "Effetto",
+      "stop": "Smetti di monitorare",
+      "stopTitle": "Smettere di monitorare questa regola?",
+      "stopMessage": "L'Advisor dimentica la regola. La modifica al mittente o nella pipeline resta; annullala lì.",
+      "stopped": "Monitoraggio della regola interrotto",
+      "stopFailed": "Impossibile interrompere il monitoraggio: {message}"
+    },
+    "effect": {
+      "title": "Effetto della regola",
+      "state": {
+        "in_effect": "In vigore",
+        "not_in_effect": "Non in vigore",
+        "unknown": "Sconosciuto",
+        "no_baseline": "Niente da misurare",
+        "too_early": "Troppo presto"
+      },
+      "explain": {
+        "in_effect": "Ciò che la regola scarta ha smesso di arrivare.",
+        "not_in_effect": "Ciò che la regola scarta arriva ancora. Verifica che la modifica abbia raggiunto ogni mittente e le chiavi dedotte.",
+        "unknown": "Non arriva nulla, ma anche l'intero stream si è fermato, quindi un'interruzione del mittente non è distinguibile da una regola funzionante.",
+        "no_baseline": "Nella settimana precedente alla registrazione della regola non è arrivato nulla di ciò che scarta.",
+        "too_early": "La regola è stata registrata meno di un'ora fa. Riaprila più tardi."
+      },
+      "quantity": {
+        "rows": "Righe corrispondenti al giorno: {before} prima, {after} da allora",
+        "field": "Righe con il campo al giorno: {before} prima, {after} da allora",
+        "stream": "Righe al giorno: {before} prima, {after} da allora"
+      },
+      "saved": "Circa {bytes} risparmiati al giorno",
+      "others": "Altre righe al giorno: {before} prima, {after} da allora",
+      "collateral": "Le righe che la regola non copre sono calate di oltre la metà. Verifica che la modifica scarti solo ciò che deve.",
+      "period": "Prima: i 7 giorni fino a {registered}, quando la regola è stata registrata. Da allora: a partire da {since}.",
+      "undo": {
+        "collector_manual": "Per annullare, rimuovi il blocco dalla configurazione del mittente.",
+        "pipeline_manual": "Per annullare, rimuovi la condizione o la funzione dalla pipeline dello stream."
+      }
     }
   }
 }

@@ -40116,7 +40116,8 @@
       "metrics": "指標",
       "traces": "追蹤",
       "sensitive": "敏感",
-      "ignored": "已忽略"
+      "ignored": "已忽略",
+      "applied": "已套用"
     },
     "sub": {
       "usage": "使用量",
@@ -40149,7 +40150,8 @@
       "restore": "還原",
       "shortenRetention": "縮短保留期",
       "streamSettings": "串流設定",
-      "openLogs": "在日誌中開啟"
+      "openLogs": "在日誌中開啟",
+      "drop": "捨棄…"
     },
     "off": {
       "title": "查看您的遙測資料量流向",
@@ -40378,6 +40380,140 @@
       "storedNote": "結果會儲存在此組織自己的串流中。Advisor 不會傳送任何通知，也不會自行變更任何內容。",
       "rulesHeading": "發現項目的判定方式",
       "rulesNote": "這些規則對每個組織都相同。若某個發現項目不符合您的情況，請忽略該發現項目。"
+    },
+    "rule": {
+      "where": "條件",
+      "and": "且",
+      "field": "欄位",
+      "value": "值",
+      "listValue": "值，以逗號分隔",
+      "removeTerm": "移除此條件項",
+      "addTerm": "新增條件項",
+      "operators": {
+        "in": "屬於",
+        "not_in": "不屬於",
+        "contains": "包含",
+        "not_contains": "不包含",
+        "re_match": "符合正規表示式",
+        "re_not_match": "不符合正規表示式",
+        "is_null": "為 null",
+        "is_not_null": "不為 null",
+        "is_empty": "為空",
+        "is_not_empty": "不為空"
+      },
+      "title": {
+        "rows": "捨棄列",
+        "field": "捨棄欄位",
+        "stream": "捨棄指標"
+      },
+      "condition": "條件",
+      "runAgain": "重新預覽",
+      "applied": "我已套用",
+      "existing": "此規則已被追蹤：{by} 於 {time} 註冊。",
+      "openApplied": "開啟「已套用」",
+      "volume": "捨棄的內容",
+      "countLine": "過去 7 天的 {total} 列中有 {matched} 列符合（{share}）：每天約 {perDay} 列和 {bytes}。",
+      "countLineNoBytes": "過去 7 天的 {total} 列中有 {matched} 列符合（{share}）：每天約 {perDay} 列。",
+      "streamLine": "每天 {bytes} 和 {rows} 列。 | 每天 {bytes} 和 {rows} 列。",
+      "fieldLine": "每天約 {bytes}，占該串流已儲存位元組的 {share}；{empty} 的列為空。",
+      "fieldNoSize": "最新取樣中沒有此欄位的大小。",
+      "periodCount": "已依您的權限即時統計過去 {days} 天。位元組數依串流的平均列大小計算。",
+      "periodSample": "欄位大小根據 {time} 的取樣估算。",
+      "periodVolume": "串流量截至 {time} 的執行。",
+      "dependencies": "將看到較少資料的對象（過去 {days} 天）",
+      "dependenciesWarning": "已儲存物件或查詢會讀取此規則捨棄的資料。規則生效後，它們看到的資料會減少。",
+      "dependenciesNone": "沒有任何已檢查的已儲存物件或查詢讀取此規則捨棄的資料。",
+      "why": "原因",
+      "reason": {
+        "names_field": "使用了規則的欄位",
+        "reads_stream": "讀取此串流",
+        "unknown_fields": "讀取該串流；欄位未知",
+        "unparsed": "無法解析查詢"
+      },
+      "queriesAffected": "依規則欄位篩選、且篩選值會被捨棄的查詢",
+      "searches": "{count} 個查詢 | {count} 個查詢",
+      "counts": {
+        "hiddenObjects": "{count} 個您無法開啟的已儲存物件 | {count} 個您無法開啟的已儲存物件",
+        "collapsedObjects": "{count} 個已儲存物件在不使用規則欄位的情況下讀取串流，將遺失符合的列 | {count} 個已儲存物件在不使用規則欄位的情況下讀取串流，將遺失符合的列",
+        "hiddenQueries": "{count} 個受影響的查詢讀取了您無權讀取的串流 | {count} 個受影響的查詢讀取了您無權讀取的串流",
+        "unfilteredQueries": "{count} 個查詢在不使用規則欄位的情況下讀取串流，將遺失符合的列 | {count} 個查詢在不使用規則欄位的情況下讀取串流，將遺失符合的列",
+        "disjointQueries": "{count} 個查詢依規則保留的值篩選 | {count} 個查詢依規則保留的值篩選",
+        "unparsedQueries": "{count} 個查詢無法解析 | {count} 個查詢無法解析",
+        "streamQueries": "{count} 個查詢讀取過此串流 | {count} 個查詢讀取過此串流",
+        "field": {
+          "filter": "{count} 處對該欄位的篩選引用 | {count} 處對該欄位的篩選引用",
+          "group": "{count} 個查詢依該欄位分組或彙總 | {count} 個查詢依該欄位分組或彙總",
+          "select": "{count} 個查詢選取了該欄位 | {count} 個查詢選取了該欄位"
+        }
+      },
+      "notChecked": "未檢查：{kinds}",
+      "pathTitle": "在哪裡捨棄",
+      "atSender": "在傳送端",
+      "inPipeline": "在 Pipeline 中",
+      "senderNote": "節省傳輸和計量的擷取量。將該區塊加入傳送端，然後回來並點擊「我已套用」。",
+      "keys": "傳送端金鑰，根據已儲存的名稱推測",
+      "updateSnippet": "更新程式碼片段",
+      "pipelineNote": "在該串流的即時 Pipeline 中加入一個條件節點，保留符合此條件的記錄，然後點擊「我已套用」。擷取仍會計量。",
+      "vrlNote": "將此函式加入該串流的即時 Pipeline，然後點擊「我已套用」。擷取仍會計量。",
+      "writeCondition": "依條件捨棄列",
+      "writeConditionHelp": "撰寫您自己的條件；預覽會統計其符合的列數。",
+      "tracked": "該規則已在「已套用」中追蹤",
+      "trackFailed": "無法註冊規則：{message}"
+    },
+    "applied": {
+      "count": "{count} 條被追蹤的規則 | {count} 條被追蹤的規則",
+      "kind": {
+        "rows": "列",
+        "field": "欄位",
+        "stream": "指標"
+      },
+      "wholeStream": "整個指標",
+      "path": {
+        "collector_manual": "在傳送端",
+        "pipeline_manual": "在 Pipeline 中"
+      },
+      "drops": "捨棄",
+      "where": "套用時間",
+      "registeredBy": "註冊者",
+      "registeredAt": "註冊時間",
+      "empty": "沒有被追蹤的規則",
+      "emptyHelp": "規則在您套用並點擊「我已套用」後會顯示在此處。",
+      "effect": "效果",
+      "stop": "停止追蹤",
+      "stopTitle": "停止追蹤此規則？",
+      "stopMessage": "Advisor 將忘記該規則。傳送端或 Pipeline 中的變更會保留；請在那裡復原。",
+      "stopped": "已停止追蹤該規則",
+      "stopFailed": "無法停止追蹤：{message}"
+    },
+    "effect": {
+      "title": "規則效果",
+      "state": {
+        "in_effect": "已生效",
+        "not_in_effect": "未生效",
+        "unknown": "未知",
+        "no_baseline": "無可測量內容",
+        "too_early": "為時過早"
+      },
+      "explain": {
+        "in_effect": "規則捨棄的資料已不再到達。",
+        "not_in_effect": "規則捨棄的資料仍在到達。請檢查變更是否已到達每個傳送端，以及推測的金鑰。",
+        "unknown": "沒有任何資料到達，但整個串流也已停止，因此無法區分傳送端故障和規則正常運作。",
+        "no_baseline": "在規則註冊前的一週內，沒有規則捨棄的資料到達。",
+        "too_early": "規則註冊還不到一小時。請稍後再開啟。"
+      },
+      "quantity": {
+        "rows": "每天符合的列數：之前 {before}，之後 {after}",
+        "field": "每天包含該欄位的列數：之前 {before}，之後 {after}",
+        "stream": "每天的列數：之前 {before}，之後 {after}"
+      },
+      "saved": "每天約節省 {bytes}",
+      "others": "每天其他列數：之前 {before}，之後 {after}",
+      "collateral": "不符合規則的列數下降了一半以上。請檢查變更是否只捨棄了應捨棄的內容。",
+      "period": "之前：截至 {registered} 的 7 天，即規則註冊時。之後：自 {since} 起。",
+      "undo": {
+        "collector_manual": "如需復原，請從傳送端的設定中移除該區塊。",
+        "pipeline_manual": "如需復原，請從串流的 Pipeline 中移除該條件或函式。"
+      }
     }
   }
 }

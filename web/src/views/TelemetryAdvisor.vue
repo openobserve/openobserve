@@ -78,10 +78,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :stream-type="activeTab"
           />
           <AdvisorSensitive v-else-if="activeTab === 'sensitive'" />
+          <AdvisorApplied v-else-if="activeTab === 'applied'" />
           <AdvisorIgnored v-else-if="activeTab === 'ignored'" />
         </div>
       </template>
     </div>
+    <AdvisorRuleDrawer />
   </OPageLayout>
 </template>
 
@@ -108,6 +110,8 @@ import AdvisorOverview from "@/components/telemetry_advisor/AdvisorOverview.vue"
 import AdvisorStreamList from "@/components/telemetry_advisor/AdvisorStreamList.vue";
 import AdvisorSensitive from "@/components/telemetry_advisor/AdvisorSensitive.vue";
 import AdvisorIgnored from "@/components/telemetry_advisor/AdvisorIgnored.vue";
+import AdvisorApplied from "@/components/telemetry_advisor/AdvisorApplied.vue";
+import AdvisorRuleDrawer from "@/components/telemetry_advisor/AdvisorRuleDrawer.vue";
 import AdvisorStreamDetail from "@/components/telemetry_advisor/AdvisorStreamDetail.vue";
 import {
   advisorLocation,
@@ -136,6 +140,7 @@ const tabs = computed<{ name: AdvisorTab; label: I18nText }[]>(() => [
   { name: "metrics", label: t("telemetryAdvisor.tabs.metrics") },
   { name: "traces", label: t("telemetryAdvisor.tabs.traces") },
   { name: "sensitive", label: t("telemetryAdvisor.tabs.sensitive") },
+  { name: "applied", label: t("telemetryAdvisor.tabs.applied") },
   { name: "ignored", label: t("telemetryAdvisor.tabs.ignored") },
 ]);
 

@@ -40121,7 +40121,8 @@
       "metrics": "メトリクス",
       "traces": "トレース",
       "sensitive": "機密",
-      "ignored": "無視済み"
+      "ignored": "無視済み",
+      "applied": "適用済み"
     },
     "sub": {
       "usage": "使用状況",
@@ -40154,7 +40155,8 @@
       "restore": "復元",
       "shortenRetention": "保持期間を短縮",
       "streamSettings": "ストリーム設定",
-      "openLogs": "ログで開く"
+      "openLogs": "ログで開く",
+      "drop": "破棄…"
     },
     "off": {
       "title": "テレメトリのボリュームがどこに使われているかを確認",
@@ -40383,6 +40385,140 @@
       "storedNote": "結果はこの組織自身のストリームに保存されます。Advisor は通知を送信せず、それ自体では何も変更しません。",
       "rulesHeading": "検出結果の判定方法",
       "rulesNote": "これらのルールはすべての組織で共通です。ある検出結果がお客様のケースに当てはまらない場合は、その検出結果を無視してください。"
+    },
+    "rule": {
+      "where": "条件",
+      "and": "かつ",
+      "field": "フィールド",
+      "value": "値",
+      "listValue": "値(カンマ区切り)",
+      "removeTerm": "この条件を削除",
+      "addTerm": "条件を追加",
+      "operators": {
+        "in": "のいずれか",
+        "not_in": "のいずれでもない",
+        "contains": "を含む",
+        "not_contains": "を含まない",
+        "re_match": "正規表現に一致する",
+        "re_not_match": "正規表現に一致しない",
+        "is_null": "が null",
+        "is_not_null": "が null ではない",
+        "is_empty": "が空",
+        "is_not_empty": "が空ではない"
+      },
+      "title": {
+        "rows": "行を破棄",
+        "field": "フィールドを破棄",
+        "stream": "メトリクスを破棄"
+      },
+      "condition": "条件",
+      "runAgain": "再度プレビュー",
+      "applied": "適用しました",
+      "existing": "このルールはすでに追跡されています。{by} が {time} に登録しました。",
+      "openApplied": "適用済みを開く",
+      "volume": "破棄されるもの",
+      "countLine": "過去 7 日間の {total} 行中 {matched} 行が一致します({share})。1 日あたり約 {perDay} 行、{bytes} です。",
+      "countLineNoBytes": "過去 7 日間の {total} 行中 {matched} 行が一致します({share})。1 日あたり約 {perDay} 行です。",
+      "streamLine": "1 日あたり {bytes}、{rows} 行です。 | 1 日あたり {bytes}、{rows} 行です。",
+      "fieldLine": "1 日あたり約 {bytes}。ストリームの保存バイト数の {share} に相当し、行の {empty} で空です。",
+      "fieldNoSize": "最新のサンプルには、このフィールドのサイズがありません。",
+      "periodCount": "あなたの権限で、過去 {days} 日間を今カウントしました。バイト数はストリームの平均行サイズを使用しています。",
+      "periodSample": "フィールドサイズは {time} のサンプルから推定しています。",
+      "periodVolume": "{time} の実行時点のストリーム量です。",
+      "dependencies": "データが減る対象(過去 {days} 日間)",
+      "dependenciesWarning": "保存済みオブジェクトまたはクエリが、このルールで破棄されるデータを読み取っています。ルールが適用されると、見えるデータが減ります。",
+      "dependenciesNone": "このルールで破棄されるデータを読み取る、チェック済みの保存済みオブジェクトやクエリはありません。",
+      "why": "理由",
+      "reason": {
+        "names_field": "ルールのフィールドを使用",
+        "reads_stream": "このストリームを読み取り",
+        "unknown_fields": "ストリームを読み取り。フィールドは不明",
+        "unparsed": "クエリを解析できませんでした"
+      },
+      "queriesAffected": "破棄される値でルールのフィールドを絞り込むクエリ",
+      "searches": "{count} 件のクエリ | {count} 件のクエリ",
+      "counts": {
+        "hiddenObjects": "開けない保存済みオブジェクト {count} 件 | 開けない保存済みオブジェクト {count} 件",
+        "collapsedObjects": "{count} 件の保存済みオブジェクトがルールのフィールドなしでストリームを読み取り、一致する行が失われます | {count} 件の保存済みオブジェクトがルールのフィールドなしでストリームを読み取り、一致する行が失われます",
+        "hiddenQueries": "影響を受ける {count} 件のクエリが、読み取れないストリームを読み取っています | 影響を受ける {count} 件のクエリが、読み取れないストリームを読み取っています",
+        "unfilteredQueries": "{count} 件のクエリがルールのフィールドなしでストリームを読み取り、一致する行が失われます | {count} 件のクエリがルールのフィールドなしでストリームを読み取り、一致する行が失われます",
+        "disjointQueries": "{count} 件のクエリが、ルールが保持する値で絞り込んでいます | {count} 件のクエリが、ルールが保持する値で絞り込んでいます",
+        "unparsedQueries": "{count} 件のクエリを解析できませんでした | {count} 件のクエリを解析できませんでした",
+        "streamQueries": "{count} 件のクエリがこのストリームを読み取りました | {count} 件のクエリがこのストリームを読み取りました",
+        "field": {
+          "filter": "このフィールドへのフィルター参照 {count} 件 | このフィールドへのフィルター参照 {count} 件",
+          "group": "このフィールドでグループ化または集計したクエリ {count} 件 | このフィールドでグループ化または集計したクエリ {count} 件",
+          "select": "このフィールドを選択したクエリ {count} 件 | このフィールドを選択したクエリ {count} 件"
+        }
+      },
+      "notChecked": "未チェック: {kinds}",
+      "pathTitle": "破棄する場所",
+      "atSender": "送信側",
+      "inPipeline": "パイプライン内",
+      "senderNote": "転送量と従量課金の取り込み量を節約できます。送信側にブロックを追加してから、ここに戻って「適用しました」をクリックしてください。",
+      "keys": "送信側のキー(保存された名前から推測)",
+      "updateSnippet": "スニペットを更新",
+      "pipelineNote": "ストリームのリアルタイムパイプラインに、この条件に一致するレコードを保持する条件ノードを追加し、「適用しました」をクリックしてください。取り込みは引き続き課金されます。",
+      "vrlNote": "この関数をストリームのリアルタイムパイプラインに追加し、「適用しました」をクリックしてください。取り込みは引き続き課金されます。",
+      "writeCondition": "条件で行を破棄",
+      "writeConditionHelp": "独自の条件を記述してください。プレビューで一致する行数をカウントします。",
+      "tracked": "このルールは「適用済み」で追跡されています",
+      "trackFailed": "ルールを登録できませんでした: {message}"
+    },
+    "applied": {
+      "count": "追跡中のルール {count} 件 | 追跡中のルール {count} 件",
+      "kind": {
+        "rows": "行",
+        "field": "フィールド",
+        "stream": "メトリクス"
+      },
+      "wholeStream": "メトリクス全体",
+      "path": {
+        "collector_manual": "送信側",
+        "pipeline_manual": "パイプライン内"
+      },
+      "drops": "破棄するもの",
+      "where": "適用日時",
+      "registeredBy": "登録者",
+      "registeredAt": "登録日時",
+      "empty": "追跡中のルールはありません",
+      "emptyHelp": "ルールを適用して「適用しました」をクリックすると、ここに表示されます。",
+      "effect": "効果",
+      "stop": "追跡を停止",
+      "stopTitle": "このルールの追跡を停止しますか?",
+      "stopMessage": "Advisor はこのルールを忘れます。送信側またはパイプラインでの変更はそのまま残るため、そちらで元に戻してください。",
+      "stopped": "ルールの追跡を停止しました",
+      "stopFailed": "追跡を停止できませんでした: {message}"
+    },
+    "effect": {
+      "title": "ルールの効果",
+      "state": {
+        "in_effect": "有効",
+        "not_in_effect": "無効",
+        "unknown": "不明",
+        "no_baseline": "測定対象なし",
+        "too_early": "早すぎます"
+      },
+      "explain": {
+        "in_effect": "ルールで破棄されるデータの受信が止まりました。",
+        "not_in_effect": "ルールで破棄されるデータがまだ届いています。変更がすべての送信側に反映されているか、および推測されたキーを確認してください。",
+        "unknown": "何も届いていませんが、ストリーム全体も停止しているため、送信側の障害と正常に動作しているルールを区別できません。",
+        "no_baseline": "ルールが登録される前の 1 週間に、ルールで破棄されるデータは届いていませんでした。",
+        "too_early": "ルールは 1 時間以内に登録されました。後でもう一度開いてください。"
+      },
+      "quantity": {
+        "rows": "1 日あたりの一致行数: 以前 {before}、以降 {after}",
+        "field": "フィールドを含む 1 日あたりの行数: 以前 {before}、以降 {after}",
+        "stream": "1 日あたりの行数: 以前 {before}、以降 {after}"
+      },
+      "saved": "1 日あたり約 {bytes} を節約",
+      "others": "1 日あたりのその他の行数: 以前 {before}、以降 {after}",
+      "collateral": "ルールに一致しない行が半分以上減少しました。変更が破棄すべきものだけを破棄しているか確認してください。",
+      "period": "以前: ルールが登録された {registered} までの 7 日間。以降: {since} から。",
+      "undo": {
+        "collector_manual": "元に戻すには、送信側の設定からブロックを削除してください。",
+        "pipeline_manual": "元に戻すには、ストリームのパイプラインから条件または関数を削除してください。"
+      }
     }
   }
 }

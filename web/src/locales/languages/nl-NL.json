@@ -40121,7 +40121,8 @@
       "metrics": "Metrieken",
       "traces": "Traces",
       "sensitive": "Gevoelig",
-      "ignored": "Genegeerd"
+      "ignored": "Genegeerd",
+      "applied": "Toegepast"
     },
     "sub": {
       "usage": "Gebruik",
@@ -40154,7 +40155,8 @@
       "restore": "Herstellen",
       "shortenRetention": "Bewaartermijn verkorten",
       "streamSettings": "Streaminstellingen",
-      "openLogs": "Openen in Logs"
+      "openLogs": "Openen in Logs",
+      "drop": "Verwijderen…"
     },
     "off": {
       "title": "Bekijk waar je telemetrievolume naartoe gaat",
@@ -40383,6 +40385,140 @@
       "storedNote": "Resultaten worden opgeslagen in de eigen streams van deze organisatie. De Advisor verstuurt geen meldingen en wijzigt zelf niets.",
       "rulesHeading": "Hoe bevindingen worden bepaald",
       "rulesNote": "Deze regels zijn hetzelfde voor elke organisatie. Als een bevinding niet bij je situatie past, negeer die bevinding."
+    },
+    "rule": {
+      "where": "Waar",
+      "and": "en",
+      "field": "Veld",
+      "value": "Waarde",
+      "listValue": "Waarden, gescheiden door komma's",
+      "removeTerm": "Deze term verwijderen",
+      "addTerm": "Een term toevoegen",
+      "operators": {
+        "in": "is een van",
+        "not_in": "is geen van",
+        "contains": "bevat",
+        "not_contains": "bevat niet",
+        "re_match": "komt overeen met regex",
+        "re_not_match": "komt niet overeen met regex",
+        "is_null": "is null",
+        "is_not_null": "is niet null",
+        "is_empty": "is leeg",
+        "is_not_empty": "is niet leeg"
+      },
+      "title": {
+        "rows": "Rijen verwijderen",
+        "field": "Een veld verwijderen",
+        "stream": "Een metriek verwijderen"
+      },
+      "condition": "Voorwaarde",
+      "runAgain": "Opnieuw in voorvertoning bekijken",
+      "applied": "Ik heb het toegepast",
+      "existing": "Deze regel wordt al gevolgd: {by} heeft hem op {time} geregistreerd.",
+      "openApplied": "Toegepast openen",
+      "volume": "Wat er wordt verwijderd",
+      "countLine": "{matched} van {total} rijen in de afgelopen 7 dagen komen overeen ({share}): ongeveer {perDay} rijen en {bytes} per dag.",
+      "countLineNoBytes": "{matched} van {total} rijen in de afgelopen 7 dagen komen overeen ({share}): ongeveer {perDay} rijen per dag.",
+      "streamLine": "{bytes} en {rows} rij per dag. | {bytes} en {rows} rijen per dag.",
+      "fieldLine": "Ongeveer {bytes} per dag, {share} van de opgeslagen bytes van de stream; leeg in {empty} van de rijen.",
+      "fieldNoSize": "De laatste sample heeft geen grootte voor dit veld.",
+      "periodCount": "Nu geteld over de afgelopen {days} dagen, met uw rechten. Bytes gebruiken de gemiddelde rijgrootte van de stream.",
+      "periodSample": "Veldgrootte geschat op basis van de sample van {time}.",
+      "periodVolume": "Streamvolume op het moment van de run van {time}.",
+      "dependencies": "Wat minder gegevens zou zien (afgelopen {days} dagen)",
+      "dependenciesWarning": "Opgeslagen objecten of query's lezen wat deze regel verwijdert. Ze zien minder gegevens zodra de regel is toegepast.",
+      "dependenciesNone": "Geen gecontroleerd opgeslagen object of query leest wat deze regel verwijdert.",
+      "why": "Waarom",
+      "reason": {
+        "names_field": "Gebruikt een veld van de regel",
+        "reads_stream": "Leest deze stream",
+        "unknown_fields": "Leest de stream; velden onbekend",
+        "unparsed": "Query kon niet worden geparseerd"
+      },
+      "queriesAffected": "Query's die filteren op een regelveld met een waarde die wordt verwijderd",
+      "searches": "{count} query | {count} query's",
+      "counts": {
+        "hiddenObjects": "{count} opgeslagen object dat u niet kunt openen | {count} opgeslagen objecten die u niet kunt openen",
+        "collapsedObjects": "{count} opgeslagen object leest de stream zonder regelveld en verliest de overeenkomende rijen | {count} opgeslagen objecten lezen de stream zonder regelveld en verliezen de overeenkomende rijen",
+        "hiddenQueries": "{count} getroffen query leest een stream die u niet kunt lezen | {count} getroffen query's lezen streams die u niet kunt lezen",
+        "unfilteredQueries": "{count} query leest de stream zonder regelveld en verliest de overeenkomende rijen | {count} query's lezen de stream zonder regelveld en verliezen de overeenkomende rijen",
+        "disjointQueries": "{count} query filtert op waarden die de regel behoudt | {count} query's filteren op waarden die de regel behoudt",
+        "unparsedQueries": "{count} query kon niet worden geparseerd | {count} query's konden niet worden geparseerd",
+        "streamQueries": "{count} query las deze stream | {count} query's lazen deze stream",
+        "field": {
+          "filter": "{count} filterverwijzing naar het veld | {count} filterverwijzingen naar het veld",
+          "group": "{count} query gegroepeerd of geaggregeerd op het veld | {count} query's gegroepeerd of geaggregeerd op het veld",
+          "select": "{count} query selecteerde het veld | {count} query's selecteerden het veld"
+        }
+      },
+      "notChecked": "Niet gecontroleerd: {kinds}",
+      "pathTitle": "Waar te verwijderen",
+      "atSender": "Bij de verzender",
+      "inPipeline": "In een pipeline",
+      "senderNote": "Bespaart transfer en gemeten ingest. Voeg het blok toe aan de verzender, kom dan terug en klik op Ik heb het toegepast.",
+      "keys": "Verzendersleutels, geraden uit de opgeslagen namen",
+      "updateSnippet": "Het fragment bijwerken",
+      "pipelineNote": "Voeg aan de realtime pipeline van de stream een conditieknooppunt toe dat de records behoudt die aan deze voorwaarde voldoen, en klik dan op Ik heb het toegepast. Ingest wordt nog steeds gemeten.",
+      "vrlNote": "Voeg deze functie toe aan de realtime pipeline van de stream en klik dan op Ik heb het toegepast. Ingest wordt nog steeds gemeten.",
+      "writeCondition": "Rijen verwijderen op voorwaarde",
+      "writeConditionHelp": "Schrijf een eigen voorwaarde; de voorvertoning telt de rijen die overeenkomen.",
+      "tracked": "De regel wordt gevolgd onder Toegepast",
+      "trackFailed": "Kon de regel niet registreren: {message}"
+    },
+    "applied": {
+      "count": "{count} gevolgde regel | {count} gevolgde regels",
+      "kind": {
+        "rows": "Rijen",
+        "field": "Veld",
+        "stream": "Metriek"
+      },
+      "wholeStream": "De hele metriek",
+      "path": {
+        "collector_manual": "Bij de verzender",
+        "pipeline_manual": "In een pipeline"
+      },
+      "drops": "Verwijdert",
+      "where": "Toegepast",
+      "registeredBy": "Geregistreerd door",
+      "registeredAt": "Geregistreerd op",
+      "empty": "Geen gevolgde regels",
+      "emptyHelp": "Een regel verschijnt hier nadat u hem hebt toegepast en op Ik heb het toegepast hebt geklikt.",
+      "effect": "Effect",
+      "stop": "Niet meer volgen",
+      "stopTitle": "Deze regel niet meer volgen?",
+      "stopMessage": "De Advisor vergeet de regel. De wijziging bij de verzender of in de pipeline blijft; maak die daar ongedaan.",
+      "stopped": "De regel wordt niet meer gevolgd",
+      "stopFailed": "Kon het volgen niet stoppen: {message}"
+    },
+    "effect": {
+      "title": "Effect van de regel",
+      "state": {
+        "in_effect": "Van kracht",
+        "not_in_effect": "Niet van kracht",
+        "unknown": "Onbekend",
+        "no_baseline": "Niets om te meten",
+        "too_early": "Te vroeg"
+      },
+      "explain": {
+        "in_effect": "Wat de regel verwijdert, komt niet meer binnen.",
+        "not_in_effect": "Wat de regel verwijdert, komt nog steeds binnen. Controleer of de wijziging elke verzender heeft bereikt, en de geraden sleutels.",
+        "unknown": "Er komt niets binnen, maar de hele stream is ook gestopt, dus een uitval van de verzender is niet te onderscheiden van een werkende regel.",
+        "no_baseline": "In de week voordat de regel werd geregistreerd, kwam niets binnen van wat de regel verwijdert.",
+        "too_early": "De regel is minder dan een uur geleden geregistreerd. Open hem later opnieuw."
+      },
+      "quantity": {
+        "rows": "Overeenkomende rijen per dag: {before} ervoor, {after} sindsdien",
+        "field": "Rijen met het veld per dag: {before} ervoor, {after} sindsdien",
+        "stream": "Rijen per dag: {before} ervoor, {after} sindsdien"
+      },
+      "saved": "Ongeveer {bytes} per dag bespaard",
+      "others": "Overige rijen per dag: {before} ervoor, {after} sindsdien",
+      "collateral": "Rijen die niet overeenkomen met de regel daalden met meer dan de helft. Controleer of de wijziging alleen verwijdert wat het moet.",
+      "period": "Ervoor: de 7 dagen tot {registered}, toen de regel werd geregistreerd. Sindsdien: vanaf {since}.",
+      "undo": {
+        "collector_manual": "Verwijder om ongedaan te maken het blok uit de configuratie van de verzender.",
+        "pipeline_manual": "Verwijder om ongedaan te maken de voorwaarde of functie uit de pipeline van de stream."
+      }
     }
   }
 }

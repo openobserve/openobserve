@@ -40125,7 +40125,8 @@
       "metrics": "Metrics",
       "traces": "Traces",
       "sensitive": "Sensitive",
-      "ignored": "Ignored"
+      "ignored": "Ignored",
+      "applied": "Applied"
     },
     "sub": {
       "usage": "Usage",
@@ -40158,7 +40159,8 @@
       "restore": "Restore",
       "shortenRetention": "Shorten retention",
       "streamSettings": "Stream settings",
-      "openLogs": "Open in Logs"
+      "openLogs": "Open in Logs",
+      "drop": "Drop…"
     },
     "off": {
       "title": "See where your telemetry volume goes",
@@ -40387,6 +40389,140 @@
       "storedNote": "Results are stored in this organization's own streams. The Advisor sends no notification and changes nothing by itself.",
       "rulesHeading": "How findings are decided",
       "rulesNote": "These rules are the same for every organization. If one finding does not fit your case, ignore that finding."
+    },
+    "rule": {
+      "where": "Where",
+      "and": "and",
+      "field": "Field",
+      "value": "Value",
+      "listValue": "Values, separated by commas",
+      "removeTerm": "Remove this term",
+      "addTerm": "Add a term",
+      "operators": {
+        "in": "is one of",
+        "not_in": "is none of",
+        "contains": "contains",
+        "not_contains": "does not contain",
+        "re_match": "matches regex",
+        "re_not_match": "does not match regex",
+        "is_null": "is null",
+        "is_not_null": "is not null",
+        "is_empty": "is empty",
+        "is_not_empty": "is not empty"
+      },
+      "title": {
+        "rows": "Drop rows",
+        "field": "Drop a field",
+        "stream": "Drop a metric"
+      },
+      "condition": "Condition",
+      "runAgain": "Preview again",
+      "applied": "I've applied it",
+      "existing": "This rule is already tracked: {by} registered it at {time}.",
+      "openApplied": "Open Applied",
+      "volume": "What it drops",
+      "countLine": "{matched} of {total} rows in the last 7 days match ({share}): about {perDay} rows and {bytes} a day.",
+      "countLineNoBytes": "{matched} of {total} rows in the last 7 days match ({share}): about {perDay} rows a day.",
+      "streamLine": "{bytes} and {rows} row a day. | {bytes} and {rows} rows a day.",
+      "fieldLine": "About {bytes} a day, {share} of the stream's stored bytes; empty in {empty} of rows.",
+      "fieldNoSize": "The latest sample has no size for this field.",
+      "periodCount": "Counted now over the last {days} days, with your permissions. Bytes use the stream's average row size.",
+      "periodSample": "Field size estimated from the sample of {time}.",
+      "periodVolume": "Stream volume as of the run of {time}.",
+      "dependencies": "What would see less data (last {days} days)",
+      "dependenciesWarning": "Saved objects or searches read what this rule drops. They see less data once it applies.",
+      "dependenciesNone": "No checked saved object or search reads what this rule drops.",
+      "why": "Why",
+      "reason": {
+        "names_field": "Uses a field of the rule",
+        "reads_stream": "Reads this stream",
+        "unknown_fields": "Reads the stream; fields unknown",
+        "unparsed": "Query could not be parsed"
+      },
+      "queriesAffected": "Searches that filter on a rule field with a value it drops",
+      "searches": "{count} search | {count} searches",
+      "counts": {
+        "hiddenObjects": "{count} saved object you cannot open | {count} saved objects you cannot open",
+        "collapsedObjects": "{count} saved object reads the stream without a rule field and loses the matching rows | {count} saved objects read the stream without a rule field and lose the matching rows",
+        "hiddenQueries": "{count} affected search reads a stream you cannot read | {count} affected searches read streams you cannot read",
+        "unfilteredQueries": "{count} search reads the stream without a rule field and loses the matching rows | {count} searches read the stream without a rule field and lose the matching rows",
+        "disjointQueries": "{count} search filters on values the rule keeps | {count} searches filter on values the rule keeps",
+        "unparsedQueries": "{count} search could not be parsed | {count} searches could not be parsed",
+        "streamQueries": "{count} search read this stream | {count} searches read this stream",
+        "field": {
+          "filter": "{count} filter reference to the field | {count} filter references to the field",
+          "group": "{count} search grouped or aggregated on the field | {count} searches grouped or aggregated on the field",
+          "select": "{count} search selected the field | {count} searches selected the field"
+        }
+      },
+      "notChecked": "Not checked: {kinds}",
+      "pathTitle": "Where to drop it",
+      "atSender": "At the sender",
+      "inPipeline": "In a pipeline",
+      "senderNote": "Saves transfer and metered ingest. Add the block to the sender, then come back and click I've applied it.",
+      "keys": "Sender keys, guessed from the stored names",
+      "updateSnippet": "Update the snippet",
+      "pipelineNote": "Add a condition node to the stream's realtime pipeline that keeps the records matching this condition, then click I've applied it. Ingest is still metered.",
+      "vrlNote": "Add this function to the stream's realtime pipeline, then click I've applied it. Ingest is still metered.",
+      "writeCondition": "Drop rows by a condition",
+      "writeConditionHelp": "Write a condition of your own; the preview counts the rows it matches.",
+      "tracked": "The rule is tracked under Applied",
+      "trackFailed": "Could not register the rule: {message}"
+    },
+    "applied": {
+      "count": "{count} tracked rule | {count} tracked rules",
+      "kind": {
+        "rows": "Rows",
+        "field": "Field",
+        "stream": "Metric"
+      },
+      "wholeStream": "The whole metric",
+      "path": {
+        "collector_manual": "At the sender",
+        "pipeline_manual": "In a pipeline"
+      },
+      "drops": "Drops",
+      "where": "Applied",
+      "registeredBy": "Registered by",
+      "registeredAt": "Registered at",
+      "empty": "No tracked rules",
+      "emptyHelp": "A rule appears here after you apply it and click I've applied it.",
+      "effect": "Effect",
+      "stop": "Stop tracking",
+      "stopTitle": "Stop tracking this rule?",
+      "stopMessage": "The Advisor forgets the rule. The change at the sender or in the pipeline stays; undo it there.",
+      "stopped": "Stopped tracking the rule",
+      "stopFailed": "Could not stop tracking: {message}"
+    },
+    "effect": {
+      "title": "Rule effect",
+      "state": {
+        "in_effect": "In effect",
+        "not_in_effect": "Not in effect",
+        "unknown": "Unknown",
+        "no_baseline": "Nothing to measure",
+        "too_early": "Too early"
+      },
+      "explain": {
+        "in_effect": "What the rule drops has stopped arriving.",
+        "not_in_effect": "What the rule drops still arrives. Check that the change reached every sender, and the guessed keys.",
+        "unknown": "Nothing arrives, but the whole stream has stopped too, so a sender outage cannot be told apart from a working rule.",
+        "no_baseline": "Nothing the rule drops arrived in the week before it was registered.",
+        "too_early": "The rule was registered less than an hour ago. Open it again later."
+      },
+      "quantity": {
+        "rows": "Matching rows a day: {before} before, {after} since",
+        "field": "Rows holding the field a day: {before} before, {after} since",
+        "stream": "Rows a day: {before} before, {after} since"
+      },
+      "saved": "About {bytes} a day saved",
+      "others": "Other rows a day: {before} before, {after} since",
+      "collateral": "Rows the rule does not match fell by more than half. Check that the change drops only what it should.",
+      "period": "Before: the 7 days up to {registered}, when the rule was registered. Since: from {since}.",
+      "undo": {
+        "collector_manual": "To undo, remove the block from the sender's configuration.",
+        "pipeline_manual": "To undo, remove the condition or function from the stream's pipeline."
+      }
     }
   }
 }

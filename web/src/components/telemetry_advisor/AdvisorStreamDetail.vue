@@ -73,6 +73,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <span v-if="banner.ignored" class="block">{{ banner.ignoredLine }}</span>
         <template #actions>
           <OButton
+            v-if="dropTargetOf(banner.finding)"
+            variant="outline"
+            size="sm"
+            data-test="telemetry-advisor-banner-drop"
+            @click="openDrop(dropTargetOf(banner.finding)!)"
+          >
+            {{ t("telemetryAdvisor.actions.drop") }}
+          </OButton>
+          <OButton
             v-if="banner.finding.kind === 'unused_stream' && !banner.ignored"
             variant="outline"
             size="sm"
@@ -179,6 +188,7 @@ import {
 } from "@/services/telemetry_advisor.queries";
 import { useAdvisorRights } from "@/composables/telemetryAdvisor/useAdvisorRights";
 import AdvisorIgnoreDialog from "./AdvisorIgnoreDialog.vue";
+import { dropTargetOf, openDrop } from "./advisorRule";
 import AdvisorUsageTab from "./AdvisorUsageTab.vue";
 import AdvisorFieldsTab from "./AdvisorFieldsTab.vue";
 import AdvisorValuesTab from "./AdvisorValuesTab.vue";

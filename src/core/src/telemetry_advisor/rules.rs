@@ -1,0 +1,437 @@
+// Copyright 2026 OpenObserve Inc.
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+//! What the rule routes answer, and the SQL the UI runs for a rule's counts.
+
+use std::collections::BTreeMap;
+
+use config::{
+    meta::{
+        alerts::ConditionGroup,
+        telemetry_advisor_rules::{RuleKind, RuleTarget, ValidTarget, describe, kept_condition},
+    },
+    utils::{
+        sql::quote_identifier,
+        time::{day_micros, hour_micros},
+    },
+};
+use infra::table::advisor_rules::Model as Rule;
+use serde::Serialize;
+
+/// The preview counts this many days back, the span the sample and the effect view use.
+pub const PREVIEW_DAYS: i64 = 7;
+/// The effect view compares the week before registering with the last day.
+pub const EFFECT_BEFORE_DAYS: i64 = 7;
+pub const EFFECT_AFTER_HOURS: i64 = 24;
+/// Distinct past search texts a `rows` preview reads.
+pub const DEPENDENCY_TEXTS: usize = 1_000;
+
+#[derive(Clone, Debug, PartialEq, Serialize, utoipa::ToSchema)]
+pub struct RuleView {
+    pub id: String,
+    pub stream_type: String,
+    pub stream_name: String,
+    pub kind: String,
+    pub condition: Option<ConditionGroup>,
+    pub condition_text: Option<String>,
+    pub field: Option<String>,
+    pub path: String,
+    pub state: String,
+    pub reported_by_user: bool,
+    pub registered_by: Option<String>,
+    pub registered_at: Option<i64>,
+}
+
+impl RuleView {
+    pub fn from_rule(rule: &Rule) -> Self {
+        let condition: Option<ConditionGroup> = rule
+            .condition
+            .as_deref()
+            .and_then(|c| serde_json::from_str(c).ok());
+        Self {
+            id: rule.id.clone(),
+            stream_type: rule.stream_type.clone(),
+            stream_name: rule.stream_name.clone(),
+            kind: rule.kind.clone(),
+            condition_text: condition.as_ref().map(describe),
+            condition,
+            field: rule.field.clone(),
+            path: rule.path.clone(),
+            state: rule.state.clone(),
+            reported_by_user: rule.reported_by_user,
+            registered_by: rule.registered_by.clone(),
+            registered_at: rule.registered_at,
+        }
+    }
+}
+
+/// A search the UI runs on `_search_stream` as an Advisor search, between the two times.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+pub struct CountQuery {
+    pub sql: String,
+    pub start_time: i64,
+    pub end_time: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+pub struct SnippetView {
+    pub sender: String,
+    pub yaml: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+pub struct CollectorView {
+    pub snippets: Vec<SnippetView>,
+    pub not_translatable: Option<String>,
+    pub keys: BTreeMap<String, String>,
+    pub notes: Vec<String>,
+}
+
+/// The manual pipeline path; `not_offered` says why a kind has none.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, utoipa::ToSchema)]
+pub struct PipelineView {
+    pub kept_condition: Option<ConditionGroup>,
+    pub kept_text: Option<String>,
+    pub vrl: Option<String>,
+    pub not_offered: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+pub struct DependentObject {
+    pub object_kind: String,
+    pub object_id: String,
+    pub object_name: String,
+    pub folder_id: String,
+    /// `names_field`, `reads_stream`, `unknown_fields` or `unparsed`.
+    pub reason: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+pub struct DependentQuery {
+    pub text: String,
+    pub queries: u64,
+}
+
+/// What the rule would take data from; it is always shown and cannot be turned off.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+pub struct DependencyView {
+    pub window_days: i32,
+    pub objects: Vec<DependentObject>,
+    /// Objects the caller cannot open, counted.
+    pub hidden_objects: usize,
+    /// `rows`: objects that read the stream without a rule field.
+    pub collapsed_objects: usize,
+    pub queries: Vec<DependentQuery>,
+    /// Searches that read a stream the caller cannot read, counted.
+    pub hidden_queries: u64,
+    pub unfiltered_queries: u64,
+    pub disjoint_queries: u64,
+    pub unparsed_queries: u64,
+    /// `field`: searches in the window by role, `filter`, `group` and `select`.
+    pub field_queries: BTreeMap<String, u64>,
+    /// `stream`: searches of the stream in the window.
+    pub stream_queries: u64,
+    pub not_checked: Vec<String>,
+}
+
+/// Stored figures: the stream's volume as of the last run, the field's from the latest sample.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, utoipa::ToSchema)]
+pub struct StoredFigures {
+    pub volume_measured_at: Option<i64>,
+    pub bytes_per_day: f64,
+    pub rows_per_day: f64,
+    pub sample_at: Option<i64>,
+    pub sizes_available: Option<bool>,
+    pub field_share: Option<f64>,
+    pub field_bytes_per_day: Option<f64>,
+    pub field_empty_ratio: Option<f64>,
+    pub field_avg_value_bytes: Option<f64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, utoipa::ToSchema)]
+pub struct PreviewView {
+    /// The id "I've applied it" registers, which the snippet's processor already carries.
+    pub rule_id: String,
+    pub target: RuleTarget,
+    pub condition_text: Option<String>,
+    pub existing: Option<RuleView>,
+    /// `rows`: matched and total rows per day, run by the UI.
+    pub count: Option<CountQuery>,
+    pub stored: StoredFigures,
+    pub dependencies: DependencyView,
+    pub collector: CollectorView,
+    pub pipeline: PipelineView,
+}
+
+/// The UI runs `before` and `after` with the same SQL and derives the state from the two.
+#[derive(Clone, Debug, PartialEq, Serialize, utoipa::ToSchema)]
+pub struct EffectView {
+    pub rule: RuleView,
+    pub before: CountQuery,
+    pub after: CountQuery,
+    pub stored: StoredFigures,
+}
+
+/// Matched and total rows per day over the preview span.
+pub fn count_query(stream: &str, condition_sql: &str, now: i64) -> CountQuery {
+    CountQuery {
+        sql: format!(
+            "SELECT histogram(_timestamp, '1 day') AS day, COUNT(*) AS total, SUM(CASE WHEN {condition_sql} THEN 1 ELSE 0 END) AS matched FROM {} GROUP BY day ORDER BY day",
+            quote_identifier(stream)
+        ),
+        start_time: now - day_micros(PREVIEW_DAYS),
+        end_time: now,
+    }
+}
+
+/// The week before registering and the last day, or the time since registering when shorter.
+pub fn effect_queries(
+    valid: &ValidTarget,
+    condition_sql: Option<&str>,
+    registered_at: i64,
+    now: i64,
+) -> (CountQuery, CountQuery) {
+    let quantity = match (valid.target.kind, condition_sql, &valid.target.field) {
+        (RuleKind::Rows, Some(condition), _) => {
+            format!("SUM(CASE WHEN {condition} THEN 1 ELSE 0 END)")
+        }
+        (RuleKind::Field, _, Some(field)) => format!("COUNT({})", quote_identifier(field)),
+        _ => "COUNT(*)".to_string(),
+    };
+    let sql = format!(
+        "SELECT COUNT(*) AS total, {quantity} AS quantity FROM {}",
+        quote_identifier(&valid.target.stream_name)
+    );
+    let before = CountQuery {
+        sql: sql.clone(),
+        start_time: registered_at - day_micros(EFFECT_BEFORE_DAYS),
+        end_time: registered_at,
+    };
+    let after = CountQuery {
+        sql,
+        start_time: registered_at.max(now - hour_micros(EFFECT_AFTER_HOURS)),
+        end_time: now,
+    };
+    (before, after)
+}
+
+pub fn pipeline_view(valid: &ValidTarget) -> PipelineView {
+    match valid.target.kind {
+        RuleKind::Rows => {
+            let kept = kept_condition(valid);
+            PipelineView {
+                kept_text: kept.as_ref().map(describe),
+                kept_condition: kept,
+                ..Default::default()
+            }
+        }
+        RuleKind::Field => PipelineView {
+            vrl: valid
+                .target
+                .field
+                .as_ref()
+                .map(|f| format!("del(.{})", vrl_path(f))),
+            ..Default::default()
+        },
+        RuleKind::Stream => PipelineView {
+            not_offered: Some(
+                "A pipeline runs after ingest has parsed and metered the data, so it cannot stop a stream; drop it at the sender."
+                    .to_string(),
+            ),
+            ..Default::default()
+        },
+    }
+}
+
+/// A rule id names a collector processor, so it is the 27 letters and digits of a KSUID.
+pub fn is_rule_id(id: &str) -> bool {
+    id.len() == 27 && id.chars().all(|c| c.is_ascii_alphanumeric())
+}
+
+fn vrl_path(field: &str) -> String {
+    if field.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        field.to_string()
+    } else {
+        format!("\"{}\"", field.replace('\\', "\\\\").replace('"', "\\\""))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use arrow_schema::{DataType, Field, Schema};
+    use config::meta::{
+        alerts::{ConditionItem, ConditionItemCondition, LogicalOperator, Operator},
+        stream::StreamType,
+        telemetry_advisor_rules::validate_target,
+    };
+    use serde_json::{Map, Value, json};
+
+    use super::*;
+    use crate::alerts::ConditionGroupExt;
+
+    fn term(column: &str, operator: Operator, value: Value) -> ConditionItem {
+        ConditionItem::Condition(ConditionItemCondition {
+            column: column.into(),
+            operator,
+            value,
+            ignore_case: None,
+            case_insensitive: None,
+            logical_operator: LogicalOperator::And,
+        })
+    }
+
+    fn rows(conditions: Vec<ConditionItem>) -> ValidTarget {
+        validate_target(
+            "acme",
+            &RuleTarget {
+                kind: RuleKind::Rows,
+                stream_type: StreamType::Logs,
+                stream_name: "app".into(),
+                condition: Some(ConditionGroup {
+                    filter_type: "group".into(),
+                    logical_operator: LogicalOperator::And,
+                    conditions,
+                }),
+                field: None,
+            },
+        )
+        .unwrap()
+    }
+
+    fn record(value: Value) -> Map<String, Value> {
+        value.as_object().unwrap().clone()
+    }
+
+    fn schema() -> Arc<Schema> {
+        Arc::new(Schema::new(vec![
+            Field::new("level", DataType::Utf8, true),
+            Field::new("code", DataType::Int64, true),
+            Field::new("body", DataType::Utf8, true),
+        ]))
+    }
+
+    #[test]
+    fn the_pipeline_keeps_every_record_the_rule_does_not_drop() {
+        let cases = [
+            term("level", Operator::EqualTo, json!("debug")),
+            term("level", Operator::In, json!(["debug", "trace"])),
+            term("body", Operator::Contains, json!("timeout")),
+            term("level", Operator::NotEqualTo, json!("info")),
+            term("code", Operator::GreaterThanEquals, json!(500)),
+            term("level", Operator::IsNull, json!(null)),
+        ];
+        let records = [
+            json!({}),
+            json!({"level": null, "code": null, "body": null}),
+            json!({"level": "debug", "code": 500, "body": "a timeout here"}),
+            json!({"level": "trace", "code": 200, "body": "ok"}),
+            json!({"level": "info", "code": 404, "body": "fine"}),
+        ];
+        for item in cases {
+            let rule = rows(vec![item]);
+            let drops = rule.target.condition.clone().unwrap();
+            let keeps = kept_condition(&rule).unwrap();
+            for r in &records {
+                let r = record(r.clone());
+                let dropped = drops.evaluate(&r);
+                assert_eq!(
+                    keeps.evaluate(&r),
+                    !dropped,
+                    "{} on {r:?}",
+                    describe(&drops)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_record_without_the_field_is_kept_by_the_pipeline() {
+        let rule = rows(vec![term("level", Operator::EqualTo, json!("debug"))]);
+        let keeps = kept_condition(&rule).unwrap();
+        assert!(keeps.evaluate(&record(json!({}))));
+        assert!(keeps.evaluate(&record(json!({"level": null}))));
+        assert!(keeps.evaluate(&record(json!({"level": "info"}))));
+        assert!(!keeps.evaluate(&record(json!({"level": "debug"}))));
+    }
+
+    #[tokio::test]
+    async fn the_count_and_effect_sql_use_the_pipeline_condition_sql() {
+        let rule = rows(vec![
+            term("level", Operator::EqualTo, json!("debug")),
+            term("code", Operator::In, json!([500, 404])),
+        ]);
+        let condition = rule
+            .target
+            .condition
+            .as_ref()
+            .unwrap()
+            .to_sql(&schema())
+            .await
+            .unwrap();
+        let count = count_query("app", &condition, 1_000_000_000_000);
+        assert!(count.sql.contains("SUM(CASE WHEN ("), "{}", count.sql);
+        assert!(count.sql.contains("\"level\" = 'debug'"), "{}", count.sql);
+        assert!(
+            count
+                .sql
+                .ends_with("FROM \"app\" GROUP BY day ORDER BY day")
+        );
+        assert_eq!(count.end_time - count.start_time, day_micros(PREVIEW_DAYS));
+        let now = 100 * day_micros(1);
+        let registered = now - hour_micros(2);
+        let (before, after) = effect_queries(&rule, Some(&condition), registered, now);
+        assert_eq!(before.sql, after.sql);
+        assert_eq!(
+            (before.start_time, before.end_time),
+            (registered - day_micros(7), registered)
+        );
+        assert_eq!((after.start_time, after.end_time), (registered, now));
+        let (_, after) = effect_queries(&rule, Some(&condition), now - day_micros(3), now);
+        assert_eq!(after.start_time, now - hour_micros(24));
+    }
+
+    #[test]
+    fn a_field_rule_counts_rows_holding_the_field() {
+        let field = validate_target(
+            "acme",
+            &RuleTarget {
+                kind: RuleKind::Field,
+                stream_type: StreamType::Logs,
+                stream_name: "app".into(),
+                condition: None,
+                field: Some("request.headers".into()),
+            },
+        )
+        .unwrap();
+        let (before, _) = effect_queries(&field, None, 10, 20);
+        assert_eq!(
+            before.sql,
+            "SELECT COUNT(*) AS total, COUNT(\"request.headers\") AS quantity FROM \"app\""
+        );
+        assert_eq!(
+            pipeline_view(&field).vrl.as_deref(),
+            Some("del(.\"request.headers\")")
+        );
+    }
+
+    #[test]
+    fn a_rule_id_is_a_ksuid() {
+        assert!(is_rule_id(&config::ider::uuid()));
+        assert!(!is_rule_id("r1"));
+        assert!(!is_rule_id("abcdefghijklmnopqrstuvwxy-1"));
+    }
+}

@@ -69,6 +69,7 @@ pub mod synthetics_composition;
 pub mod synthetics_variables;
 pub mod system_settings;
 pub mod telemetry_advisor;
+pub mod telemetry_advisor_rules;
 pub mod timed_annotations;
 pub mod traces;
 pub mod triggers;

@@ -20,7 +20,9 @@ import telemetryAdvisor, {
   type FieldParams,
   type FindingParams,
   type IgnoreBody,
+  type PreviewBody,
   type StreamParams,
+  type TrackBody,
   type UpdateAdvisorConfig,
 } from "./telemetry_advisor";
 import { telemetryAdvisorKeys } from "./telemetry_advisor.querykeys";
@@ -95,6 +97,48 @@ export const advisorIgnoresQuery = (org: string) =>
     queryKey: telemetryAdvisorKeys.ignores(org),
     queryFn: async ({ signal }) => (await telemetryAdvisor.ignores(org, signal)).data,
     staleTime: MEDIUM_STALE_TIME,
+  });
+
+export const advisorRulesQuery = (org: string) =>
+  queryOptions({
+    queryKey: telemetryAdvisorKeys.rules(org),
+    queryFn: async ({ signal }) => (await telemetryAdvisor.rules(org, signal)).data,
+    staleTime: MEDIUM_STALE_TIME,
+  });
+
+/** A preview writes nothing, so it is a read keyed by the rule it previews. */
+export const advisorRulePreviewQuery = (org: string, body: PreviewBody) =>
+  queryOptions({
+    queryKey: telemetryAdvisorKeys.rulePreview(org, { ...body }),
+    queryFn: async ({ signal }) => (await telemetryAdvisor.previewRule(org, body, signal)).data,
+    staleTime: MEDIUM_STALE_TIME,
+  });
+
+export const advisorRuleEffectQuery = (org: string, id: string) =>
+  queryOptions({
+    queryKey: telemetryAdvisorKeys.ruleEffect(org, id),
+    queryFn: async ({ signal }) => (await telemetryAdvisor.ruleEffect(org, id, signal)).data,
+    staleTime: MEDIUM_STALE_TIME,
+  });
+
+export const trackRuleMutation = (org: string) =>
+  mutationOptions({
+    mutationFn: async (body: TrackBody) => (await telemetryAdvisor.trackRule(org, body)).data,
+    meta: {
+      invalidates: [telemetryAdvisorKeys.rules(org)],
+      awaitInvalidation: true,
+      silentError: true,
+    },
+  });
+
+export const stopTrackingMutation = (org: string) =>
+  mutationOptions({
+    mutationFn: (id: string) => telemetryAdvisor.stopTracking(org, id),
+    meta: {
+      invalidates: [telemetryAdvisorKeys.rules(org)],
+      awaitInvalidation: true,
+      silentError: true,
+    },
   });
 
 export const updateAdvisorConfigMutation = (org: string) =>
