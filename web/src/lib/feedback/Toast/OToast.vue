@@ -16,7 +16,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <script setup lang="ts">
 import type { ToastProps, ToastEmits } from "./OToast.types";
-import { computed, ref, onUnmounted } from "vue";
+import { computed, defineAsyncComponent, ref, onUnmounted, watch } from "vue";
+import OButton from "@/lib/core/Button/OButton.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
@@ -111,6 +112,37 @@ const isTopPosition = computed(() => props.position.startsWith("top-"));
 
 const detailsExpanded = ref(false);
 
+// Every page mounts the toast viewport; a static import would pull highlight.js into the entry bundle.
+const OCodeBlock = defineAsyncComponent(() => import("@/lib/core/Code/OCodeBlock.vue"));
+
+// Error messages are often raw backend output; past two lines the rest folds into a copyable block.
+const messageRef = ref<{ $el: HTMLElement } | null>(null);
+const messageClamped = ref(false);
+const fullMessageOpen = ref(false);
+
+let messageObserver: ResizeObserver | undefined;
+
+function measureMessage() {
+  // While the block is open the clamped text is hidden, so its box says nothing about the fold.
+  if (fullMessageOpen.value) return;
+  const el = messageRef.value?.$el;
+  messageClamped.value = !!el && el.scrollHeight > el.clientHeight;
+}
+
+// The ref, not onMounted: the toast body renders through the viewport's teleport, which can land later.
+watch([messageRef, () => props.message, fullMessageOpen], measureMessage, { flush: "post" });
+// A narrower viewport can wrap the message onto a third line well after the first measure.
+watch(
+  () => messageRef.value?.$el,
+  (el) => {
+    messageObserver?.disconnect();
+    if (!el || typeof ResizeObserver === "undefined") return;
+    messageObserver = new ResizeObserver(measureMessage);
+    messageObserver.observe(el);
+  },
+  { flush: "post" },
+);
+
 // Temporary success state for the action button (e.g. "Copied!")
 const actionSucceeded = ref(false);
 let actionResetTimer: ReturnType<typeof setTimeout> | undefined;
@@ -129,6 +161,7 @@ function handleActionClick() {
 
 onUnmounted(() => {
   clearTimeout(actionResetTimer);
+  messageObserver?.disconnect();
 });
 </script>
 
@@ -138,7 +171,7 @@ onUnmounted(() => {
     :duration="0"
     :class="[
       'pointer-events-auto relative',
-      details && details.length > 0 ? 'w-[28rem]' : 'w-[22rem]',
+      (details && details.length > 0) || fullMessageOpen ? 'w-[28rem]' : 'w-[22rem]',
       'max-w-[calc(100vw-2rem)]',
       'data-[state=open]:animate-in data-[state=open]:fade-in-0',
       isTopPosition
@@ -218,10 +251,19 @@ onUnmounted(() => {
             :class="[
               'text-sm leading-snug break-words whitespace-pre-line',
               title ? 'text-toast-fg-secondary' : 'text-toast-fg',
+              fullMessageOpen ? 'sr-only' : '',
             ]"
             data-test="o-toast-message"
           >
-            {{ message }}
+            <OTruncatedText
+              v-if="variant === 'error'"
+              ref="messageRef"
+              as="div"
+              :lines="2"
+              :tooltip="false"
+              >{{ message }}</OTruncatedText
+            >
+            <template v-else>{{ message }}</template>
           </ToastDescription>
 
           <!-- Action button — plain <button>, NOT wrapped in ToastAction.
@@ -249,6 +291,32 @@ onUnmounted(() => {
             />
             {{ actionSucceeded && action.successLabel ? action.successLabel : action.label }}
           </button>
+        </div>
+
+        <div v-if="messageClamped" class="mt-1 w-full">
+          <OButton
+            variant="ghost"
+            size="xs"
+            :icon-left="fullMessageOpen ? 'expand-less' : 'expand-more'"
+            :aria-expanded="fullMessageOpen"
+            data-test="o-toast-full-message-toggle"
+            @click.stop="fullMessageOpen = !fullMessageOpen"
+          >
+            {{
+              fullMessageOpen
+                ? t("components.toast.hideDetails")
+                : t("components.toast.showDetails")
+            }}
+          </OButton>
+          <OCodeBlock
+            v-if="fullMessageOpen"
+            :code="message"
+            :highlight="false"
+            wrap
+            :max-lines="12"
+            data-test="o-toast-full-message"
+            class="my-1!"
+          />
         </div>
 
         <!-- Expandable affected-sections list -->

@@ -89,6 +89,7 @@ vi.mock("@/services/reodotdev_analytics", () => ({ useReo: () => ({ track: vi.fn
 
 import AddAlert from "@/components/alerts/AddAlert.vue";
 import anomalyService from "@/services/anomaly_detection";
+import alertsService from "@/services/alerts";
 import { queryClient } from "@/composables/query/queryClient";
 import { anomalyKeys } from "@/services/anomaly_detection.querykeys";
 
@@ -220,6 +221,18 @@ describe("AddAlert — editing an anomaly seeds its stream", () => {
 
     expect(wrapper.vm.form.state.values.name).toBe("latency-anomaly");
     expect(wrapper.vm.activeFolderId).toBe("team-a");
+  });
+
+  // The edit route mounts the form as a new item; only the anomaly load marks it an edit.
+  it("does not read the folder's alerts to name the anomaly", async () => {
+    wrapper = mount(AddAlert, {
+      global: { provide: { store }, plugins: [i18n], stubs },
+      props: { isUpdated: false, destinations: [] },
+    });
+    await flushPromises();
+
+    expect(wrapper.vm.anomalyEditMode).toBe(true);
+    expect(alertsService.listByFolderId).not.toHaveBeenCalled();
   });
 
   describe("corner cases", () => {

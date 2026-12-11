@@ -192,6 +192,7 @@
         :should-refresh-without-cache-obj="{}"
         :injected-panel-data="injectedPanelData"
         :allow-alert-creation="false"
+        :auto-tooltip-time-format="true"
         :show-legends-button="true"
         data-test="dashboards-public-dashboard-charts"
       />

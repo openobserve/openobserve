@@ -29,6 +29,11 @@ let safeApex: { x: number; y: number } | null = null;
 const drawerDepth = inject<number>("o2DrawerDepth", 0);
 const dialogDepth = inject<number>("o2DialogDepth", 0);
 const contentZIndex = computed(() => 6000 + Math.max(drawerDepth, dialogDepth) * 1000);
+// Floating UI offsets are unitless pixels: the content's hairline border plus its p-1 inset.
+const FIRST_ITEM_INSET = 5;
+const alignOffset = computed(() => (props.alignFirstItem ? -FIRST_ITEM_INSET : 0));
+// An unset align reaches Reka as undefined, overrides its submenu start and centres the panel.
+const contentAlign = computed(() => (props.alignFirstItem ? "start" : props.align));
 const parentRegistry = inject<DropdownNestedRegistry | null>(O_DROPDOWN_NESTED_KEY, null);
 let closeRegistration: ((skipGrace?: boolean) => void) | null = null;
 
@@ -144,7 +149,8 @@ function onKeydown(event: KeyboardEvent) {
       <DropdownMenuSubContent
         ref="content"
         :side-offset="4"
-        :align="align"
+        :align="contentAlign"
+        :align-offset="alignOffset"
         :collision-padding="8"
         :hide-when-detached="true"
         :style="{ zIndex: contentZIndex }"

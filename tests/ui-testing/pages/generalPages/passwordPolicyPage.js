@@ -87,11 +87,8 @@ export class PasswordPolicyPage {
     if (await visibleWithin(this.notAdminEmptyState)) {
       throw new Error("Password Policy page denied access (not-admin state)");
     }
-    // Skip only on a confirmed OSS build: the gated route redirected to the enterprise-locked page.
-    if (
-      this.page.url().includes("enterprise-locked?feature=passwordPolicy") &&
-      (await visibleWithin('[data-test="enterprise-feature-locked"]'))
-    ) {
+    // Skip only on a confirmed OSS build: the gated route renders the 404 page.
+    if (await visibleWithin('[data-test="error-404-go-home-btn"]')) {
       return false;
     }
     // Older builds redirected away to the authenticated app shell instead.

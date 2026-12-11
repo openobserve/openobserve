@@ -25,7 +25,7 @@ use common::meta::http::HttpResponse as MetaHttpResponse;
 #[cfg(any(feature = "enterprise", test))]
 use config::meta::synthetics_variables::SyntheticsEnvironmentView;
 use config::meta::synthetics_variables::{
-    PromoteVariableRequest, SplitVariableRequest, SyntheticsEnvironmentRequest,
+    PromoteVariableRequest, SplitTarget, SplitVariableRequest, SyntheticsEnvironmentRequest,
     SyntheticsVariableRequest,
 };
 #[cfg(feature = "enterprise")]
@@ -264,12 +264,12 @@ pub async fn list_synthetics_environments(
     // Per environment: `list_objects_for_user` is None unless list-only-permitted is on.
     #[cfg(feature = "enterprise")]
     let environments = {
-        let names = environments
+        let keys = environments
             .iter()
             .filter(|env| !env.is_global)
-            .map(|env| env.name.clone())
+            .map(|env| env.id.clone())
             .collect();
-        let readable = gettable(&org_id, &user_email.user_id, &ENVIRONMENT_GET, names).await;
+        let readable = gettable(&org_id, &user_email.user_id, &ENVIRONMENT_GET, keys).await;
         readable_environments(environments, &readable)
     };
 
@@ -337,9 +337,18 @@ pub async fn create_synthetics_environment(
 )]
 pub async fn update_synthetics_environment(
     Path((org_id, env)): Path<(String, String)>,
+    #[cfg(feature = "enterprise")] Headers(user_email): Headers<UserEmail>,
     Json(body): Json<SyntheticsEnvironmentRequest>,
 ) -> Response {
-    match openobserve_synthetics::service::update_environment(&org_id, &env, body).await {
+    #[cfg(feature = "enterprise")]
+    let user_id = user_email.user_id.as_str();
+    #[cfg(not(feature = "enterprise"))]
+    let user_id = "";
+    let record = match authorized_environment(&org_id, &env, user_id, "PUT").await {
+        Ok(record) => record,
+        Err(response) => return response,
+    };
+    match openobserve_synthetics::service::update_environment(&org_id, &record.id, body).await {
         Ok(Some(view)) => MetaHttpResponse::json(view),
         Ok(None) => MetaHttpResponse::not_found("environment not found"),
         Err(e) => update_error(e),
@@ -370,9 +379,18 @@ pub async fn update_synthetics_environment(
 )]
 pub async fn delete_synthetics_environment(
     Path((org_id, env)): Path<(String, String)>,
+    #[cfg(feature = "enterprise")] Headers(user_email): Headers<UserEmail>,
     Query(q): Query<ForceQuery>,
 ) -> Response {
-    match openobserve_synthetics::service::delete_environment(&org_id, &env, q.force).await {
+    #[cfg(feature = "enterprise")]
+    let user_id = user_email.user_id.as_str();
+    #[cfg(not(feature = "enterprise"))]
+    let user_id = "";
+    let record = match authorized_environment(&org_id, &env, user_id, "DELETE").await {
+        Ok(record) => record,
+        Err(response) => return response,
+    };
+    match openobserve_synthetics::service::delete_environment(&org_id, &record.id, q.force).await {
         Ok(true) => MetaHttpResponse::ok("environment deleted"),
         Ok(false) => MetaHttpResponse::not_found("environment not found"),
         Err(e) => MetaHttpResponse::conflict(e),
@@ -405,12 +423,19 @@ pub async fn list_synthetics_environment_variables(
     #[cfg(feature = "enterprise")] Headers(user_email): Headers<UserEmail>,
 ) -> Response {
     #[cfg(feature = "enterprise")]
-    let readable_checks = permitted(&org_id, &user_email.user_id, &CHECK_GET);
+    let (user_id, readable_checks) = (
+        user_email.user_id.as_str(),
+        permitted(&org_id, &user_email.user_id, &CHECK_GET),
+    );
     #[cfg(not(feature = "enterprise"))]
-    let readable_checks = permitted_all();
+    let (user_id, readable_checks) = ("", permitted_all());
+    let record = match authorized_environment(&org_id, &env, user_id, "GET").await {
+        Ok(record) => record,
+        Err(response) => return response,
+    };
     match openobserve_synthetics::service::list_environment_variables(
         &org_id,
-        &env,
+        &record.id,
         readable_checks,
     )
     .await
@@ -454,9 +479,8 @@ pub async fn create_synthetics_environment_variable(
     let created_by = user_email.user_id.clone();
     #[cfg(not(feature = "enterprise"))]
     let created_by = String::new();
-    let record = match resolve_environment(&org_id, &env).await {
-        Ok(Some(record)) => record,
-        Ok(None) => return MetaHttpResponse::not_found("environment not found"),
+    let record = match authorized_environment(&org_id, &env, &created_by, "PUT").await {
+        Ok(record) => record,
         Err(response) => return response,
     };
     match openobserve_synthetics::service::create_variable(
@@ -499,12 +523,16 @@ pub async fn create_synthetics_environment_variable(
 )]
 pub async fn update_synthetics_environment_variable(
     Path((org_id, env, id)): Path<(String, String, String)>,
+    #[cfg(feature = "enterprise")] Headers(user_email): Headers<UserEmail>,
     Query(q): Query<ForceQuery>,
     Json(body): Json<SyntheticsVariableRequest>,
 ) -> Response {
-    let record = match resolve_environment(&org_id, &env).await {
-        Ok(Some(record)) => record,
-        Ok(None) => return MetaHttpResponse::not_found("environment not found"),
+    #[cfg(feature = "enterprise")]
+    let user_id = user_email.user_id.as_str();
+    #[cfg(not(feature = "enterprise"))]
+    let user_id = "";
+    let record = match authorized_environment(&org_id, &env, user_id, "PUT").await {
+        Ok(record) => record,
         Err(response) => return response,
     };
     match openobserve_synthetics::service::update_variable(
@@ -547,11 +575,15 @@ pub async fn update_synthetics_environment_variable(
 )]
 pub async fn delete_synthetics_environment_variable(
     Path((org_id, env, id)): Path<(String, String, String)>,
+    #[cfg(feature = "enterprise")] Headers(user_email): Headers<UserEmail>,
     Query(q): Query<ForceQuery>,
 ) -> Response {
-    let record = match resolve_environment(&org_id, &env).await {
-        Ok(Some(record)) => record,
-        Ok(None) => return MetaHttpResponse::not_found("environment not found"),
+    #[cfg(feature = "enterprise")]
+    let user_id = user_email.user_id.as_str();
+    #[cfg(not(feature = "enterprise"))]
+    let user_id = "";
+    let record = match authorized_environment(&org_id, &env, user_id, "PUT").await {
+        Ok(record) => record,
         Err(response) => return response,
     };
     match openobserve_synthetics::service::delete_variable(&org_id, Some(&record), &id, q.force)
@@ -571,7 +603,7 @@ fn readable_environments(
 ) -> Vec<SyntheticsEnvironmentView> {
     environments
         .into_iter()
-        .filter(|env| env.is_global || readable.contains(&env.name))
+        .filter(|env| env.is_global || readable.contains(&env.id))
         .collect()
 }
 
@@ -631,6 +663,55 @@ async fn resolve_environment(
     openobserve_synthetics::service::get_environment(org_id, env)
         .await
         .map_err(|e| variables_error("get_environment", e))
+}
+
+/// Finds the URL's environment and, with OpenFGA, checks `method` on its id-keyed object. The
+/// route skips OpenFGA because the URL carries the name, and the object id is the environment id.
+async fn authorized_environment(
+    org_id: &str,
+    env: &str,
+    user_id: &str,
+    method: &str,
+) -> Result<SyntheticsEnvironmentRecord, Response> {
+    let Some(record) = resolve_environment(org_id, env).await? else {
+        // A 404 only for callers the router would have let through, so a name is not probed.
+        #[cfg(feature = "enterprise")]
+        if !allowed(org_id, user_id, env, method).await {
+            return Err(forbidden_environment(env));
+        }
+        return Err(MetaHttpResponse::not_found("environment not found"));
+    };
+    // Global reads are open (design §7), as on `/synthetics/variables`.
+    #[cfg(feature = "enterprise")]
+    if !(record.is_global && method == "GET")
+        && !allowed(org_id, user_id, record.fga_key(), method).await
+    {
+        return Err(forbidden_environment(&record.name));
+    }
+    #[cfg(not(feature = "enterprise"))]
+    let _ = (user_id, method);
+    Ok(record)
+}
+
+#[cfg(feature = "enterprise")]
+async fn allowed(org_id: &str, user_id: &str, key: &str, method: &str) -> bool {
+    openobserve_core::auth::check_permissions(
+        key,
+        org_id,
+        user_id,
+        ENVIRONMENT_RESOURCE,
+        method,
+        None,
+        false,
+        false,
+        true,
+    )
+    .await
+}
+
+#[cfg(feature = "enterprise")]
+fn forbidden_environment(name: &str) -> Response {
+    MetaHttpResponse::forbidden(format!("Forbidden: no access to environment '{name}'"))
 }
 
 /// 409 for a taken name or the reference guard, like a delete, so the client can confirm or rename.
@@ -805,9 +886,12 @@ pub async fn promote_environment_variable(
     Path((org_id, env, id)): Path<(String, String, String)>,
     #[cfg(feature = "enterprise")] Headers(user_email): Headers<UserEmail>,
 ) -> Response {
-    let record = match resolve_environment(&org_id, &env).await {
-        Ok(Some(record)) => record,
-        Ok(None) => return MetaHttpResponse::not_found("environment not found"),
+    #[cfg(feature = "enterprise")]
+    let user_id = user_email.user_id.as_str();
+    #[cfg(not(feature = "enterprise"))]
+    let user_id = "";
+    let record = match authorized_environment(&org_id, &env, user_id, "PUT").await {
+        Ok(record) => record,
         Err(response) => return response,
     };
     // The route authorizes the environment being LEFT; entering global is a second object.
@@ -862,28 +946,26 @@ pub async fn split_synthetics_variable(
     #[cfg(not(feature = "enterprise"))]
     let created_by = String::new();
 
-    #[cfg(feature = "enterprise")]
-    for target in &body.targets {
-        match resolve_environment(&org_id, &target.environment).await {
-            Ok(Some(record)) => {
-                if let Err(response) =
-                    require_scope_write(&org_id, &user_email.user_id, &record).await
-                {
-                    return response;
-                }
-            }
+    // The service gets the ids checked here, so a rename racing the request cannot redirect it.
+    let mut targets = Vec::with_capacity(body.targets.len());
+    for target in body.targets {
+        let record = match resolve_environment(&org_id, &target.environment).await {
+            Ok(Some(record)) => record,
             Ok(None) => return MetaHttpResponse::not_found("environment not found"),
             Err(response) => return response,
+        };
+        #[cfg(feature = "enterprise")]
+        if let Err(response) = require_scope_write(&org_id, &user_email.user_id, &record).await {
+            return response;
         }
+        targets.push(SplitTarget {
+            environment: record.id,
+            value: target.value,
+        });
     }
 
-    match openobserve_synthetics::service::split_to_environments(
-        &org_id,
-        &id,
-        body.targets,
-        &created_by,
-    )
-    .await
+    match openobserve_synthetics::service::split_to_environments(&org_id, &id, targets, &created_by)
+        .await
     {
         Ok(views) => MetaHttpResponse::json(views),
         Err(e) => update_error(e),
@@ -898,7 +980,7 @@ async fn require_scope_write(
     destination: &SyntheticsEnvironmentRecord,
 ) -> Result<(), Response> {
     if openobserve_core::auth::check_permissions(
-        &destination.name,
+        destination.fga_key(),
         org_id,
         user_id,
         ENVIRONMENT_RESOURCE,
@@ -957,7 +1039,11 @@ pub async fn duplicate_synthetics_environment(
     #[cfg(not(feature = "enterprise"))]
     let created_by = String::new();
 
-    // The route authorizes the SOURCE; creating the copy needs what `POST /environments` needs.
+    // Reading the source needs its GET; creating the copy needs what `POST /environments` needs.
+    let source = match authorized_environment(&org_id, &env, &created_by, "GET").await {
+        Ok(record) => record,
+        Err(response) => return response,
+    };
     #[cfg(feature = "enterprise")]
     if !openobserve_core::auth::check_permissions(
         &org_id,
@@ -977,7 +1063,7 @@ pub async fn duplicate_synthetics_environment(
 
     match openobserve_synthetics::service::duplicate_environment(
         &org_id,
-        &env,
+        &source.id,
         &body.name,
         &created_by,
     )
@@ -1029,6 +1115,7 @@ mod tests {
 
     fn env(name: &str, is_global: bool) -> SyntheticsEnvironmentView {
         SyntheticsEnvironmentView {
+            id: format!("id-{name}"),
             name: name.into(),
             is_global,
             ..Default::default()
@@ -1072,7 +1159,7 @@ mod tests {
             env("staging", false),
             env("production", false),
         ];
-        let readable = HashSet::from(["staging".to_string()]);
+        let readable = HashSet::from(["id-staging".to_string()]);
         let names: Vec<String> = readable_environments(envs, &readable)
             .into_iter()
             .map(|e| e.name)

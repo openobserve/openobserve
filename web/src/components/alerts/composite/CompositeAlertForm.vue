@@ -265,7 +265,11 @@ watch(
             v-else
             class="text-text-secondary flex items-center justify-center gap-2 py-6 text-sm"
           >
-            {{ t("alerts.composite.invalidExpression") }}
+            {{
+              selectedIds.length < 2
+                ? t("alerts.composite.previewEmpty")
+                : t("alerts.composite.invalidExpression")
+            }}
           </div>
         </div>
       </div>

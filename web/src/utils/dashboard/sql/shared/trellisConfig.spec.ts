@@ -294,7 +294,10 @@ describe("createTrellisHelpers", () => {
       expect(axis.min).toBeUndefined();
       expect(axis.axisLabel.show).toBe(true);
       expect(axis.axisLabel.hideOverlap).toBe(true);
-      expect(vi.mocked(getTrellisGrid).mock.calls[0][6]).toEqual({ left: getYAxisNameGap() });
+      expect(vi.mocked(getTrellisGrid).mock.calls[0][6]).toEqual({
+        left: getYAxisNameGap(),
+        minPlotWidth: 60,
+      });
     });
 
     it("independent fits a soft max to the cell's own data", () => {
@@ -314,6 +317,253 @@ describe("createTrellisHelpers", () => {
       createTrellisHelpers(deps).updateTrellisConfig();
       expect(vi.mocked(getTrellisGrid).mock.calls[0][6]).toEqual({ bottom: 20 });
       expect(deps.options.yAxis[0].axisLabel.show).toBe(true);
+    });
+  });
+
+  describe("cells built from per-cell data", () => {
+    const cells = [
+      { left: "10%", top: "10%", width: "40%", height: "30%" },
+      { left: "55%", top: "10%", width: "40%", height: "30%" },
+      { left: "10%", top: "50%", width: "40%", height: "30%" },
+    ];
+    const withCells = (
+      data: (number | null)[][],
+      mode: unknown,
+      isHorizontalChart = false,
+      config: Record<string, unknown> = {},
+      baseMin?: number,
+      type = "bar",
+    ) => {
+      const values = data.flat();
+      const deps = makeDeps({
+        isHorizontalChart,
+        getAxisDataFromKey: vi.fn((key: string) => (key === "y1" ? values : ["Jan", "Feb"])),
+      });
+      deps.panelSchema.type = type;
+      Object.assign(deps.panelSchema.config, config);
+      deps.panelSchema.config.trellis = { layout: "auto", y_axis_mode: mode };
+      deps.options.yAxis.min = baseMin;
+      deps.options.series = data.map((points, index) => ({ name: `s${index}`, data: points }));
+      vi.mocked(getTrellisGrid).mockReturnValue({
+        gridArray: cells.slice(0, data.length),
+        gridNoOfCol: 2,
+        panelHeight: 400,
+      } as any);
+      createTrellisHelpers(deps).updateTrellisConfig();
+      return deps.options;
+    };
+    const bounds = (options: any) => options.yAxis.map((axis: any) => [axis.min, axis.max]);
+
+    it("shared: every cell gets one rounded min when any value is negative", () => {
+      const options = withCells(
+        [
+          [-50, 50],
+          [0, 10_000_000],
+        ],
+        "shared",
+      );
+      expect(bounds(options)).toEqual([
+        [-55, 11_000_000],
+        [-55, 11_000_000],
+      ]);
+    });
+
+    it("shared: min stays with ECharts when no value is negative, as before", () => {
+      const options = withCells(
+        [
+          [5, 50],
+          [0, 100],
+        ],
+        "shared",
+      );
+      expect(bounds(options)).toEqual([
+        [undefined, 110],
+        [undefined, 110],
+      ]);
+    });
+
+    it("shared: a configured soft min already spans every cell and is kept", () => {
+      // The base axis min is min(y_axis_min, data min), as contextBuilder sets it.
+      const options = withCells(
+        [
+          [-50, 50],
+          [5, 10],
+        ],
+        "shared",
+        false,
+        { y_axis_min: -10 },
+        -50,
+      );
+      expect(options.yAxis.map((axis: any) => axis.min)).toEqual([-50, -50]);
+    });
+
+    it("shared: the max+10% bound is not labelled on vertical cells", () => {
+      const options = withCells(
+        [
+          [1, 2],
+          [3, 30],
+        ],
+        "shared",
+      );
+      expect(options.yAxis.map((axis: any) => axis.axisLabel.showMaxLabel)).toEqual([false, false]);
+    });
+
+    it("shared: a hard max or a percent stack's 100 replaces the bound and keeps its label", () => {
+      const data = [
+        [1, 2],
+        [3, 30],
+      ];
+      const hardMax = withCells(data, "shared", false, { y_axis_hard_max: 20 });
+      expect(hardMax.yAxis.map((axis: any) => axis.axisLabel.showMaxLabel)).toEqual([
+        undefined,
+        undefined,
+      ]);
+      const percent = withCells(
+        data,
+        "shared",
+        false,
+        { stack_mode: "percent" },
+        undefined,
+        "area-stacked",
+      );
+      expect(percent.yAxis.map((axis: any) => axis.axisLabel.showMaxLabel)).toEqual([
+        undefined,
+        undefined,
+      ]);
+      const logBelowZero = withCells(data, "shared", false, {
+        y_axis_scale: "log",
+        y_axis_hard_max: -5,
+      });
+      expect(logBelowZero.yAxis[0].axisLabel.showMaxLabel).toBe(false);
+    });
+
+    it("shared h-bar and independent cells keep their max label", () => {
+      const hbar = withCells(
+        [
+          [1, 2],
+          [3, 30],
+        ],
+        "shared",
+        true,
+      );
+      expect(hbar.yAxis.map((axis: any) => axis.axisLabel.showMaxLabel)).toEqual([
+        undefined,
+        undefined,
+      ]);
+      const independent = withCells(
+        [
+          [1, 2],
+          [3, 30],
+        ],
+        "independent",
+      );
+      expect(independent.yAxis[0].axisLabel.showMaxLabel).toBeUndefined();
+    });
+
+    it.each(["shared", "independent"])(
+      "%s: a cell with no numbers shows No Data at its centre and keeps an unset min",
+      (mode) => {
+        const options = withCells(
+          [
+            [-5, 5],
+            [null, null],
+            [1, 2],
+          ],
+          mode,
+        );
+        const messages = options.title.filter((title: any) => title.text === "No Data");
+        expect(messages).toEqual([
+          expect.objectContaining({
+            left: "75%",
+            top: "25%",
+            textAlign: "center",
+            textVerticalAlign: "middle",
+          }),
+        ]);
+        expect(options.yAxis[1].min).toBeUndefined();
+      },
+    );
+
+    it.each([
+      ["shared", { y_axis_min: 0 }],
+      ["shared", { y_axis_hard_min: 0, y_axis_hard_max: 10 }],
+      ["independent", { y_axis_min: 0, y_axis_max: 10 }],
+    ])("%s with %o: an empty cell draws no value labels or gridlines", (mode, config) => {
+      const options = withCells(
+        [
+          [-5, 5],
+          [null, null],
+          [1, 2],
+        ],
+        mode,
+        false,
+        config,
+        -5,
+      );
+      expect(options.yAxis[1].axisLabel.show).toBe(false);
+      expect(options.yAxis[1].splitLine).toEqual({ show: false });
+      expect(options.yAxis[0].axisLabel.show).toBe(true);
+      expect(options.yAxis[0].splitLine).toBeUndefined();
+    });
+
+    it.each([
+      ["no bounds", {}, [1, 2], undefined, [0, 33]],
+      ["a negative value", {}, [-5, 2], undefined, [-5.5, 33]],
+      ["a soft min", { y_axis_min: 0 }, [1, 2], 0, [0, 33]],
+    ] as const)(
+      "shared with %s: an empty label-column cell keeps the row's labels on the row's scale",
+      (_name, config, first, baseMin, scale) => {
+        const options = withCells(
+          [[...first], [3, 30], [null, null]],
+          "shared",
+          false,
+          { ...config },
+          baseMin,
+        );
+        expect(options.yAxis[2].axisLabel.show).toBe(true);
+        expect(options.yAxis[2].splitLine).toEqual({ show: false });
+        expect([options.yAxis[2].min, options.yAxis[2].max]).toEqual(scale);
+        expect(options.yAxis[0].max).toBe(scale[1]);
+      },
+    );
+
+    it("shared log scale: an empty label-column cell gets no zero floor", () => {
+      const options = withCells(
+        [
+          [1, 2],
+          [3, 30],
+          [null, null],
+        ],
+        "shared",
+        false,
+        {
+          y_axis_scale: "log",
+        },
+      );
+      expect(options.yAxis[2].min).toBeUndefined();
+    });
+
+    it.each([
+      ["  Nothing to show  ", "Nothing to show"],
+      ["   ", "No Data"],
+    ])("the panel's empty text %j reads %j in an empty cell", (noDataText, message) => {
+      const options = withCells(
+        [
+          [1, 2],
+          [null, null],
+        ],
+        "shared",
+        false,
+        {
+          no_data_text: noDataText,
+        },
+      );
+      expect(options.title.map((title: any) => title.text)).toEqual(["s0", "s1", message]);
+    });
+
+    it("cells that all have numbers get no message", () => {
+      const options = withCells([[1], [2]], "shared");
+      expect(options.title.map((title: any) => title.text)).toEqual(["s0", "s1"]);
     });
   });
 });

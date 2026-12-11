@@ -32,6 +32,7 @@ import OForm from "@/lib/forms/Form/OForm.vue";
 import OFormInput from "@/lib/forms/Input/OFormInput.vue";
 import OInput from "@/lib/forms/Input/OInput.vue";
 import { createAdvancedSchema } from "@/components/alerts/AddAlert.schema";
+import config from "@/aws-exports";
 import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
 
@@ -244,6 +245,16 @@ describe("Advanced — on-call team picker", () => {
     expect(listTeamsMock).not.toHaveBeenCalled();
   });
 
+  it("gives the Priority select the team picker's width, so 'Not set (pages as P2)' is not cut", async () => {
+    setOnCall(true);
+    const host = mountDescendant();
+    await flushPromises();
+
+    const selects = host.findAllComponents({ name: "OFormSelect" });
+    const widthOf = (name: string) => selects.find((s) => s.props("name") === name)?.props("width");
+    expect(widthOf("priority")).toBe(widthOf("oncall_team"));
+  });
+
   it("renders the team options when on-call is enabled", async () => {
     setOnCall(true);
     listTeamsMock.mockResolvedValueOnce({
@@ -287,13 +298,25 @@ describe("Advanced — on-call team picker", () => {
     const options = (host: any) =>
       host.findComponent({ name: "Step6Advanced" }).vm.oncallTeamOptions;
     let savedConfig: any;
+    const edition = { isEnterprise: config.isEnterprise, isCloud: config.isCloud };
 
     beforeEach(() => {
       savedConfig = store.state.zoConfig;
+      config.isEnterprise = "true";
       lockOnCall();
     });
     afterEach(() => {
       store.state.zoConfig = savedConfig;
+      Object.assign(config, edition);
+    });
+
+    it("shows nothing, not even a lock, on an OSS build", async () => {
+      config.isEnterprise = "false";
+      config.isCloud = "false";
+      const host = mountDescendant();
+      await seedTeam(host, "tm_sre", { tm_sre: "Platform SRE" });
+      expect(host.find('[data-test="alert-oncall-team-select"]').exists()).toBe(false);
+      expect(host.find('[data-test="alert-oncall-team-locked"]').exists()).toBe(false);
     });
 
     it("shows a kept team by name with the lock, and fetches nothing", async () => {

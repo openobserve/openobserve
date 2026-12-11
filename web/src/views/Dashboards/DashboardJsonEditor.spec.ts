@@ -35,7 +35,9 @@ vi.mock("vue-i18n", async () => {
   };
 });
 
-vi.mock("@/utils/zincutils", () => ({
+// Partial, since the dashboard utils reach @/stores, which reads zincutils on load.
+vi.mock("@/utils/zincutils", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/utils/zincutils")>()),
   getImageURL: vi.fn((path: string) => `mocked-${path}`),
 }));
 
@@ -132,7 +134,8 @@ const mockStore = {
   },
 };
 
-vi.mock("vuex", () => ({
+vi.mock("vuex", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("vuex")>()),
   useStore: () => mockStore,
 }));
 

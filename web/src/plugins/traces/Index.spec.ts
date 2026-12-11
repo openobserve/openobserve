@@ -965,6 +965,103 @@ describe("Index.vue (Main Traces Page)", () => {
     });
   });
 
+  describe("search bar while the org has no trace stream", () => {
+    const mountIndex = () =>
+      mount(Index, {
+        attachTo: node,
+        global: {
+          plugins: [i18n, router],
+          provide: { store: store },
+          stubs: {
+            "search-bar": true,
+            StreamFieldPanel: true,
+            "search-result": true,
+            "service-graph": true,
+            "services-catalog": true,
+            SanitizedHtmlRenderer: true,
+          },
+        },
+      });
+    // SearchBar is an async component, so its stub declares no props and the values land as attributes.
+    const noStreams = () =>
+      wrapper.findComponent({ name: "search-bar" }).attributes("no-streams-in-org");
+    // This suite's searchObj is a plain object, so the slot that renders the bar is re-run by hand.
+    const rerender = async () => {
+      wrapper.findComponent({ name: "search-bar" }).vm.$parent?.$forceUpdate();
+      await flushPromises();
+    };
+
+    it("tells the search bar once the stream list has loaded empty", async () => {
+      mockGetStreams.mockResolvedValue({ list: [] });
+      wrapper = mountIndex();
+      await flushPromises();
+      await rerender();
+
+      expect(mockSearchObj.loadingStream).toBe(false);
+      expect(noStreams()).toBe("true");
+    });
+
+    it("leaves the search bar enabled while the stream list is still loading", async () => {
+      mockGetStreams.mockReturnValue(new Promise(() => {}));
+      wrapper = mountIndex();
+      await flushPromises();
+      await rerender();
+
+      expect(mockSearchObj.loadingStream).toBe(true);
+      expect(noStreams()).toBe("false");
+    });
+
+    it("leaves the search bar enabled when the stream list fails to load", async () => {
+      mockGetStreams.mockRejectedValue(new Error("stream list unavailable"));
+      wrapper = mountIndex();
+      await flushPromises();
+      await rerender();
+
+      expect(mockSearchObj.loadingStream).toBe(false);
+      expect(mockSearchObj.data.stream.streamLists).toEqual([]);
+      expect(noStreams()).toBe("false");
+    });
+
+    it("enables the search bar again as soon as a trace stream appears", async () => {
+      mockGetStreams.mockResolvedValue({ list: [] });
+      wrapper = mountIndex();
+      await flushPromises();
+      await rerender();
+      expect(noStreams()).toBe("true");
+
+      mockSearchObj.data.stream.streamLists = [{ label: "default", value: "default" }];
+      await rerender();
+
+      expect(noStreams()).toBe("false");
+    });
+
+    // Traces picks a stream whenever one exists, so the field panel's card has nothing to offer as a pick.
+    it("shows the Logs stream card, without quick picks, in the field panel of an org with no trace stream", async () => {
+      mockGetStreams.mockResolvedValue({ list: [] });
+      wrapper = mount(Index, {
+        attachTo: node,
+        global: {
+          plugins: [i18n, router],
+          provide: { store: store },
+          stubs: {
+            "search-bar": true,
+            StreamFieldPanel: { template: "<div><slot name='no-stream' /></div>" },
+            "search-result": true,
+            "service-graph": true,
+            "services-catalog": true,
+            SanitizedHtmlRenderer: true,
+          },
+        },
+      });
+      await flushPromises();
+
+      const card = wrapper.find('[data-test="traces-search-no-stream-selected"]');
+      expect(card.exists()).toBe(true);
+      expect(card.text()).toContain("Select a stream to get started");
+      expect(wrapper.find('[data-test="logs-search-stream-quick-pick"]').exists()).toBe(false);
+    });
+  });
+
   describe("Auto Run off (#14760)", () => {
     const mountTraces = () =>
       mount(Index, {

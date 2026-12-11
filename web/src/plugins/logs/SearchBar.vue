@@ -17,7 +17,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <template>
   <div class="logs-search-bar-component" id="searchBarComponent">
     <div
-      class="solid border-border-default m-0! flex w-full items-center! overflow-hidden border-b p-1.5! max-md:flex-wrap max-md:gap-y-1 max-md:overflow-visible"
+      class="solid border-border-default lg:h-toolbar-row m-0! flex w-full items-center! overflow-hidden border-b p-1.5! max-md:flex-wrap max-md:gap-y-1 max-md:overflow-visible"
     >
       <div
         ref="toolbarLeftRef"
@@ -132,17 +132,20 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             </OToggleGroupItem>
 
             <OToggleGroupItem
+              v-if="patternsAccess.visible"
               data-test="logs-patterns-toggle"
               :aria-label="t('search.showPatternsLabel')"
               value="patterns"
               size="toolbar"
-              :disabled="isNonLogsStream"
+              focusable-unavailable
+              :disabled="isNonLogsStream || noStreamsInOrg"
               :tooltip="
-                isNonLogsStream
+                noDataReason ??
+                (isNonLogsStream
                   ? t('search.patternsLogsOnly')
                   : toolbarToggleIconOnly
                     ? t('search.showPatternsLabel')
-                    : undefined
+                    : undefined)
               "
             >
               <template #icon-left>
@@ -713,7 +716,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
           <ODropdownSeparator />
 
-          <ODropdownGroup :label="t('search.menuGroupSchedule')">
+          <ODropdownGroup
+            v-if="scheduledSearchAccess.visible"
+            :label="t('search.menuGroupSchedule')"
+          >
             <template v-if="!scheduledSearchAccess.allowed" #label-action>
               <OIcon
                 name="lock"
@@ -771,7 +777,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             </ODropdownItem>
           </ODropdownGroup>
 
-          <ODropdownSeparator />
+          <ODropdownSeparator v-if="scheduledSearchAccess.visible" />
 
           <!-- Alert creation is shared platform machinery: this page contributes
                its search state through a pure adapter and CreateAlertAction owns
@@ -890,9 +896,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :queryRangeRestrictionInHour="searchObj.data.datetime.queryRangeRestrictionInHour"
             @on:date-change="updateDateTime"
             @on:timezone-change="updateTimezone"
-            :disable="disable"
+            :disable="disable || noStreamsInOrg"
             class="h-8.5!"
           />
+          <OTooltip v-if="noDataReason" :content="noDataReason" />
         </div>
 
         <div class="search-time order-2">
@@ -1156,7 +1163,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 size="sm-toolbar"
                 class="rounded-s-default! relative min-w-[5.875rem] rounded-e-none! [transition:box-shadow_0.3s_ease,opacity_0.2s_ease]"
                 :class="[
-                  showRunQueryPending
+                  showRunQueryPending || noStreamsInOrg
                     ? ''
                     : [
                         runButtonTone,
@@ -1169,18 +1176,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 :disabled="
                   searchObj.loading == true ||
                   searchObj.loadingHistogram == true ||
-                  patternsState.loading
+                  patternsState.loading ||
+                  noStreamsInOrg
                 "
+                :focusable-unavailable="noStreamsInOrg"
               >
-                <OTooltip
-                  v-if="
-                    (searchObj.meta.liveMode && store.state.zoConfig.auto_query_enabled) ||
-                    showRunQueryPending
-                  "
-                  :content="
-                    showRunQueryPending ? t('search.autoRunPendingDot') : t('search.autoRunEnabled')
-                  "
-                />
+                <template #unavailable-reason>{{ noDataReason }}</template>
+                <OTooltip v-if="runQueryTooltip" :content="runQueryTooltip" />
                 <OIcon
                   v-if="searchObj.meta.liveMode && store.state.zoConfig.auto_query_enabled"
                   name="autorenew"
@@ -1197,14 +1199,21 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <ODropdown align="end" side="bottom">
                 <template #trigger>
                   <OButton
-                    :variant="showRunQueryPending && !isRunQueryCancelShown ? 'pending' : 'ghost'"
+                    :variant="
+                      showRunQueryPending && !isRunQueryCancelShown
+                        ? 'pending'
+                        : noStreamsInOrg
+                          ? 'primary'
+                          : 'ghost'
+                    "
                     size="icon-toolbar"
                     :aria-label="t('search.refreshCacheAndRunQuery')"
+                    :disabled="noStreamsInOrg"
                     data-test="logs-search-bar-refresh-cache-dropdown-trigger"
                     :class="[
                       isRunQueryCancelShown
                         ? 'bg-cancel-query-bg! text-button-primary-foreground!'
-                        : !showRunQueryPending
+                        : !showRunQueryPending && !noStreamsInOrg
                           ? [
                               runButtonTone,
                               'hover:shadow-button-primary/70 hover:opacity-90 hover:shadow-md',
@@ -1231,6 +1240,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 <ODropdownItem
                   v-if="store.state.zoConfig.auto_query_enabled"
                   data-test="logs-search-bar-live-mode-toggle-btn"
+                  :description="liveModeDescription"
                   @select="toggleLiveMode"
                 >
                   <template #icon-left>
@@ -1240,21 +1250,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       :class="searchObj.meta.liveMode ? 'text-accent' : ''"
                     />
                   </template>
-                  <span>
-                    <div class="font-medium">
-                      {{
-                        searchObj.meta.liveMode
-                          ? t("search.turnOffLiveMode")
-                          : t("search.turnOnLiveMode")
-                      }}
-                    </div>
-                    <div class="text-text-secondary text-xs">
-                      {{ t("search.liveModeTooltip") }}
-                    </div>
-                    <div class="text-text-secondary text-xs">
-                      {{ t("search.autoRunAppliesTo") }}
-                    </div>
-                  </span>
+                  {{
+                    searchObj.meta.liveMode
+                      ? t("search.turnOffLiveMode")
+                      : t("search.turnOnLiveMode")
+                  }}
                 </ODropdownItem>
               </ODropdown>
               <!-- Compact Auto Refresh Button -->
@@ -2201,6 +2201,10 @@ export default defineComponent({
       type: Boolean,
       default: false,
     },
+    noStreamsInOrg: {
+      type: Boolean,
+      default: false,
+    },
   },
   setup(props, { emit }) {
     const router = useRouter();
@@ -2212,13 +2216,11 @@ export default defineComponent({
       () => !!searchObj.data.stream.streamType && searchObj.data.stream.streamType !== "logs",
     );
 
-    // Log-pattern mining ("Patterns" toggle) — shown locked (not hidden) in
-    // builds that don't unlock it, with the shared nav/settings tooltip.
+    // Log-pattern mining ("Patterns" toggle).
     const patternsAccess = computed(() =>
       checkFeatureAccess("logPatterns", buildFeatureGateContext(store.state.zoConfig)),
     );
-    // Scheduled Search menu — shown locked (not hidden) in builds that don't
-    // unlock it, same treatment as the Patterns toggle above.
+    // Scheduled Search menu group.
     const scheduledSearchAccess = computed(() =>
       checkFeatureAccess("scheduledSearch", buildFeatureGateContext(store.state.zoConfig)),
     );
@@ -2326,8 +2328,10 @@ export default defineComponent({
     const shareReason = computed(() => persistReasonText(activeSurface.value, "share-link"));
     const scheduleJobReason = computed(() => persistReasonText("logs", "search-job"));
     const scheduleJobNote = computed(() => unrunQueryNote("logs", "search-job"));
+    const noDataReason = computed(() => (props.noStreamsInOrg ? t("search.sendDataFirst") : null));
     // Neither SQL mode nor a run makes Timechart work on a non-logs stream, so that reason goes first.
     const visualizeReason = computed(() => {
+      if (noDataReason.value) return noDataReason.value;
       if (isNonLogsStream.value) return t("search.timechartLogsOnly");
       if (!searchObj.meta.sqlMode && searchObj.data.stream.selectedStream.length > 1) {
         return t("search.enableSqlModeOrSelectSingleStream");
@@ -2415,7 +2419,9 @@ export default defineComponent({
     );
     // Mirrors QueryEditor's floating AI button; the builder shows its own copy in the same corner slot.
     const aiButtonShown = computed(
-      () => !aiAccess.value.allowed || Boolean(store.state.zoConfig.ai_enabled),
+      () =>
+        aiAccess.value.visible &&
+        (!aiAccess.value.allowed || Boolean(store.state.zoConfig.ai_enabled)),
     );
     const aiButtonRight = computed(() =>
       searchObj.meta.showTransformEditor ? "0.25rem" : "2.375rem",
@@ -2872,7 +2878,7 @@ export default defineComponent({
               value: "patterns",
               icon: "layers",
               label: t("search.showPatternsLabel"),
-              disabled: isNonLogsStream.value,
+              disabled: isNonLogsStream.value || props.noStreamsInOrg,
             },
           ]
         : []),
@@ -4761,6 +4767,22 @@ export default defineComponent({
       localStorage.setItem("oo_toggle_auto_run", String(searchObj.meta.liveMode));
     };
 
+    const liveModeDescription = computed(() =>
+      t("search.liveModeDescription", {
+        action: t("search.liveModeTooltip"),
+        scope: t("search.autoRunAppliesTo"),
+      }),
+    );
+
+    const runQueryTooltip = computed(() => {
+      if (noDataReason.value) return noDataReason.value;
+      if (showRunQueryPending.value) return t("search.autoRunPendingDot");
+      if (searchObj.meta.liveMode && store.state.zoConfig.auto_query_enabled) {
+        return t("search.autoRunEnabled");
+      }
+      return searchObj.data.stream.selectedStream.length ? null : t("search.selectStreamFirst");
+    });
+
     const handleHistogramMode = () => {};
 
     const flushEditorValue = () => {
@@ -4896,6 +4918,8 @@ export default defineComponent({
     };
 
     const handleRunQueryFn = (clear_cache = false) => {
+      // Shortcuts and the editor's Run reach here without the disabled button.
+      if (props.noStreamsInOrg) return;
       flushEditorValue();
 
       if (
@@ -5713,6 +5737,9 @@ export default defineComponent({
       toggleViewOptions,
       currentToggleOption,
       toggleLiveMode,
+      liveModeDescription,
+      noDataReason,
+      runQueryTooltip,
       aiQueryPlaceholder,
       editorPlaceholder,
       showEditorPlaceholder,

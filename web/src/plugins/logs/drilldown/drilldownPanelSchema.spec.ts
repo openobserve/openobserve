@@ -54,7 +54,7 @@ const tooltipOf = (
   const tooltip = schema.config.custom_chart_options.tooltip as {
     position: Position;
     formatter: (params: unknown) => string;
-    axisPointer: { label: { backgroundColor?: string } };
+    axisPointer: { type?: string; label?: { show?: boolean } };
   };
   return tooltip;
 };
@@ -107,8 +107,12 @@ describe("drill down tooltip", () => {
     expect(html).not.toContain("(");
   });
 
-  it("labels the axis pointer with the crosshair colour the dashboards use", () => {
-    expect(tooltipOf("h-bar").axisPointer.label).toHaveProperty("backgroundColor");
+  it("hides the category axis pointer chip, which covered the tick labels, and keeps the shadow", () => {
+    for (const type of ["h-bar", "bar"] as const) {
+      const pointer = tooltipOf(type).axisPointer;
+      expect(pointer.type).toBe("shadow");
+      expect(pointer.label?.show).not.toBe(true);
+    }
   });
 });
 

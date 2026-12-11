@@ -322,7 +322,7 @@ describe("usePanelDrilldown point menu", () => {
       expect(api.pointExplore.value).toBeNull();
     });
 
-    it.each(["gauge", "metric", "table", "sankey", "custom_chart", "bar-gauge"])(
+    it.each(["table", "sankey", "custom_chart"])(
       "%s without drilldowns opens no menu, as before",
       async (type) => {
         const deps = makeDeps({ type });
@@ -335,6 +335,18 @@ describe("usePanelDrilldown point menu", () => {
         });
 
         expect(menuOpen(deps)).toBe(false);
+        expect(api.pointExplore.value).toBeNull();
+      },
+    );
+
+    it.each(["metric", "gauge", "bar-gauge"])(
+      "a PromQL %s opens no menu: its values carry no series labels",
+      async (type) => {
+        const deps = makeDeps({ type });
+        deps.panelSchema.value.queryType = "promql";
+        const api = (lastApi = usePanelDrilldown(deps as any));
+        await api.explorePoint({ componentType: "series", seriesIndex: 0, name: "up", value: 1 });
+
         expect(api.pointExplore.value).toBeNull();
       },
     );
@@ -517,16 +529,18 @@ describe("usePanelDrilldown point menu", () => {
       [
         "a group-by field starting with a digit",
         { breakdown: [field("breakdown_1", "5xx_count")] },
+        "enabled",
       ],
-      ["a stream name with a dash", { stream: "app-logs" }],
-    ])("%s, which the logs drawer refuses, hides View logs", async (_name, fields) => {
+      ["a stream name with a dash", { stream: "app-logs" }, "enabled"],
+      ["a stream name holding a double quote", { stream: 'app"logs' }, "hidden"],
+    ])("%s leaves View logs %s", async (_name, fields, state) => {
       appConfig.isEnterprise = "true";
       const deps = makeDeps({ fields });
       deps.findRelatedTelemetry.mockImplementation(() => new Promise(() => undefined));
       const api = (lastApi = usePanelDrilldown(deps as any));
       await api.explorePoint(lineClick);
 
-      expect(api.pointExplore.value?.logs.state).toBe("hidden");
+      expect(api.pointExplore.value?.logs.state).toBe(state);
       expect(api.pointExplore.value?.traces.state).toBe("pending");
     });
 
@@ -717,9 +731,8 @@ describe("usePanelDrilldown point menu", () => {
 
     it("enterprise: no matching service on a chart without View logs closes the empty menu", async () => {
       appConfig.isEnterprise = "true";
-      // A JOIN hides View logs, leaving only the rows correlation settles.
-      const deps = makeDeps();
-      deps.panelSchema.value.queries[0].joins = [{ stream: "other" }];
+      // A stream name holding a double quote hides View logs, leaving the rows correlation settles.
+      const deps = makeDeps({ fields: { stream: 'app"logs' } });
       let settle: (value: unknown) => void = () => undefined;
       deps.findRelatedTelemetry.mockImplementation(
         () => new Promise((resolve) => (settle = resolve)),
@@ -736,9 +749,8 @@ describe("usePanelDrilldown point menu", () => {
 
     it("enterprise: a miss that lands before the menu opens leaves no empty menu", async () => {
       appConfig.isEnterprise = "true";
-      // A JOIN hides View logs, leaving only the rows correlation settles.
-      const deps = makeDeps();
-      deps.panelSchema.value.queries[0].joins = [{ stream: "other" }];
+      // A stream name holding a double quote hides View logs, leaving the rows correlation settles.
+      const deps = makeDeps({ fields: { stream: 'app"logs' } });
       deps.findRelatedTelemetry.mockResolvedValue(null);
       const api = (lastApi = usePanelDrilldown(deps as any));
       await api.explorePoint(lineClick);
@@ -790,7 +802,7 @@ describe("usePanelDrilldown point menu", () => {
       return deps;
     };
 
-    it("a custom SQL JOIN hides View logs", async () => {
+    it("a custom SQL JOIN shows View logs disabled, saying why", async () => {
       const deps = joinDeps();
       const sql =
         'SELECT histogram(a._timestamp) AS x_axis_1, b.service AS breakdown_1 FROM "app" a JOIN "users" b ON a.uid = b.id GROUP BY x_axis_1, breakdown_1';
@@ -800,17 +812,30 @@ describe("usePanelDrilldown point menu", () => {
       const api = (lastApi = usePanelDrilldown(deps as any));
       await api.explorePoint(lineClick);
 
-      expect(api.pointExplore.value?.logs.state).toBe("hidden");
+      expect(api.pointExplore.value?.logs).toEqual({
+        state: "unavailable",
+        detail: "Joined streams can't be scoped to one stream's logs",
+      });
       expect(api.pointExplore.value?.traces.state).toBe("pending");
     });
 
-    it("a builder join hides View logs", async () => {
+    it("a builder join shows View logs disabled, saying why", async () => {
       const deps = joinDeps();
       (deps.panelSchema.value.queries[0] as any).joins = [{ stream: "users" }];
       const api = (lastApi = usePanelDrilldown(deps as any));
       await api.explorePoint(lineClick);
 
-      expect(api.pointExplore.value?.logs.state).toBe("hidden");
+      expect(api.pointExplore.value?.logs.state).toBe("unavailable");
+    });
+
+    it("OSS: a join with nothing else to offer still opens the menu with its reason", async () => {
+      const deps = makeDeps();
+      (deps.panelSchema.value.queries[0] as any).joins = [{ stream: "users" }];
+      const api = (lastApi = usePanelDrilldown(deps as any));
+      expect(await api.explorePoint(lineClick)).toBe(true);
+
+      expect(api.pointExplore.value?.logs.state).toBe("unavailable");
+      expect(api.pointExplore.value?.traces.state).toBe("hidden");
     });
 
     it("a single-stream query keeps View logs", async () => {
@@ -818,6 +843,20 @@ describe("usePanelDrilldown point menu", () => {
       const api = (lastApi = usePanelDrilldown(deps as any));
       await api.explorePoint(lineClick);
 
+      expect(api.pointExplore.value?.logs.state).toBe("enabled");
+    });
+
+    it("a stream with a dash and a group-by field with an at sign keep View logs", async () => {
+      const deps = makeDeps({
+        fields: { stream: "app-logs", breakdown: [field("breakdown_1", "@service")] },
+      });
+      const api = (lastApi = usePanelDrilldown(deps as any));
+      await api.explorePoint(lineClick);
+
+      expect(api.pointExplore.value?.target).toMatchObject({
+        stream: "app-logs",
+        filters: [{ field: "@service", value: "cart" }],
+      });
       expect(api.pointExplore.value?.logs.state).toBe("enabled");
     });
 
