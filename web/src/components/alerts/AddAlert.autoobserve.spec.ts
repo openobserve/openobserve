@@ -532,6 +532,10 @@ describe("AddAlert with an AutoObserve prefill", () => {
         afterEach(() => {
           store.state.selectedOrganization.identifier = home;
           recently.clearOnPass("elsewhere-org", Number.MAX_SAFE_INTEGER);
+          // The form reads its folder's names on mount, so a switch left in the mock would fire in the next test.
+          vi.mocked(alertsService.listByFolderId).mockImplementation(
+            () => Promise.resolve({ data: { list: [] } }) as any,
+          );
         });
 
         // The check awaits the alerts list; the switch lands while it is in flight.
