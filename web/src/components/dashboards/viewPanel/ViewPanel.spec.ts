@@ -483,6 +483,22 @@ describe("ViewPanel", () => {
       );
     });
 
+    // The dashboard drops a link's panelId when this view closes; only a push started after that replace wins.
+    it("emits the close before it pushes the editor route", async () => {
+      const onClosePanel = vi.fn();
+      wrapper = createWrapper({ onClosePanel }, { PanelErrorButtons });
+      await flushPromises();
+      mockRouter.push.mockClear();
+
+      wrapper.findComponent(PanelErrorButtons).vm.$emit("edit-panel", "edit-function");
+
+      expect(onClosePanel).toHaveBeenCalledTimes(1);
+      expect(mockRouter.push).toHaveBeenCalledTimes(1);
+      expect(onClosePanel.mock.invocationCallOrder[0]).toBeLessThan(
+        mockRouter.push.mock.invocationCallOrder[0],
+      );
+    });
+
     it("hides the editor actions in a view-only embedding", async () => {
       wrapper = createWrapper({ viewOnly: true }, { PanelErrorButtons });
       await flushPromises();
