@@ -153,10 +153,11 @@ impl SearchCtx {
         .await?;
 
         if get_bool_from_request(&self.url_query, "validate") {
-            let sql = &req.query.sql;
-            validate_query_fields(&self.org_id, &stream_names, self.stream_type, sql)
-                .await
-                .map_err(|e| Refusal::error(e, &self.trace_id))?;
+            for stream_name in &stream_names {
+                validate_query_fields(&self.org_id, stream_name, self.stream_type, &req.query.sql)
+                    .await
+                    .map_err(|e| Refusal::error(e, &self.trace_id))?;
+            }
         }
 
         let is_ui = req.search_type == Some(SearchEventType::UI);
