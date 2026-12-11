@@ -4914,6 +4914,8 @@ export default defineComponent({
     };
 
     const handleRunQueryFn = (clear_cache = false) => {
+      // Shortcuts and the editor's Run reach here without the disabled button.
+      if (props.noStreamsInOrg) return;
       flushEditorValue();
 
       if (

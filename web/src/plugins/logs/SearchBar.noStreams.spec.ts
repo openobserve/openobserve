@@ -21,6 +21,7 @@ import store from "@/test/unit/helpers/store";
 import router from "@/test/unit/helpers/router";
 import config from "@/aws-exports";
 import SearchBar from "@/plugins/logs/SearchBar.vue";
+import { useLogsAutoRun } from "@/composables/useLogs/logsAutoRun";
 
 // An org with no user stream has nothing to query, so the query actions explain that instead of doing nothing.
 describe("SearchBar — query actions before any stream exists", () => {
@@ -143,6 +144,21 @@ describe("SearchBar — query actions before any stream exists", () => {
     expect(reachable.exists()).toBe(true);
     const reason = wrapper.find(`[id="${reachable.attributes("aria-describedby")}"]`);
     expect(reason.text()).toBe("Send data to create a stream first");
+  });
+
+  it("runs nothing from the keyboard or a panel view while no stream exists", async () => {
+    wrapper = mountSearchBar({ noStreamsInOrg: true });
+    const requestRun = vi.spyOn(useLogsAutoRun().engine, "requestRun");
+    wrapper.vm.searchObj.meta.logsVisualizeToggle = "logs";
+    await nextTick();
+
+    wrapper.vm.handleKeyDown(new KeyboardEvent("keydown", { key: "Enter", metaKey: true }));
+    wrapper.vm.handleRunQueryFn();
+    wrapper.vm.searchObj.meta.logsVisualizeToggle = "visualize";
+    wrapper.vm.handleRunQueryFn();
+
+    expect(requestRun).not.toHaveBeenCalled();
+    expect(wrapper.emitted("handleRunQueryFn")).toBeUndefined();
   });
 
   it("keeps Run query enabled once a stream exists, and asks for one while none is picked", async () => {
