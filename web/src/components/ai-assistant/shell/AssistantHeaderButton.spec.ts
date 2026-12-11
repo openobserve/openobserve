@@ -125,7 +125,14 @@ describe("AssistantHeaderButton gates", () => {
     expect(wrapper.find('[data-test="assistant-header-skeleton"]').exists()).toBe(true);
   });
 
-  it("is locked with the lock in its name on OSS and opens the pitch", async () => {
+  it("is hidden on an OSS build, which does not offer the assistant", () => {
+    const { wrapper } = setup("not_entitled", { edition: "oss" });
+    expect(button(wrapper).exists()).toBe(false);
+    expect(wrapper.find('[data-test="menu-link-ai-badge"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="assistant-header-skeleton"]').exists()).toBe(false);
+  });
+
+  it("is locked with the lock in its name when the edition lacks the assistant and opens the pitch", async () => {
     const { wrapper } = setup("not_entitled");
     const el = button(wrapper);
     expect(el.attributes("data-state")).toBe("locked");

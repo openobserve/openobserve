@@ -414,9 +414,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 >{{ dependencies.length }}</OTag
               ></OTab
             >
-            <!-- Agent behavior (loops/failures) — only for agent nodes;
-                   locked without an Enterprise/Cloud edition. See Agent
-                   Signals design §4b. -->
+            <!-- An OSS build omits this tab; Cloud/RBAC-off may still show it locked. -->
             <OTab
               v-if="isAgentBehaviorContext"
               name="behavior"
@@ -2530,17 +2528,16 @@ export default defineComponent({
       () => props.selectedNode?.name || props.selectedNode?.label || props.selectedNode?.id || "",
     );
 
-    // The Behavior tab (loop/failure signals) is relevant only for agent
-    // nodes, and only when a concrete stream is selected (the signals stream
-    // is per-source-stream) — independent of edition, so it drives the tab's
-    // VISIBILITY. Actually unlocking it is a separate, edition-gated check.
+    const agentBehaviorAccess = useLockedAffordance("agentBehavior");
+    // The Behavior tab (loop/failure signals) is for agent nodes on a concrete
+    // stream (the signals stream is per-source-stream), in editions that offer it.
     const isAgentBehaviorContext = computed(
       () =>
+        agentBehaviorAccess.value.visible &&
         props.selectedNode?.service_type === "agent" &&
         props.streamFilter !== "all" &&
         !!props.streamFilter,
     );
-    const agentBehaviorAccess = useLockedAffordance("agentBehavior");
     // The AgentNodeBehaviorTab itself degrades gracefully to a "feature off"
     // hint if the rollup is disabled, so the panel only needs to mount once
     // both the context is right AND the edition allows it.
