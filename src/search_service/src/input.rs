@@ -13,7 +13,11 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use config::meta::{dashboards::usage_report::DashboardInfo, search::Request, stream::StreamType};
+use config::meta::{
+    dashboards::usage_report::DashboardInfo,
+    search::{RawStreams, Request},
+    stream::StreamType,
+};
 
 /// One search: who runs it, its request, and how the engine runs it.
 pub struct SearchInput {
@@ -31,6 +35,11 @@ pub struct SearchInput {
     pub(crate) usage: Usage,
     /// Set by the engine entry the search goes through.
     pub(crate) mode: SearchMode,
+    /// The streams it may read unredacted; resolved once where the user request arrives.
+    pub(crate) raw_streams: Option<RawStreams>,
+    /// The SQL calls a saved VRL function, so the result hits get flattened; set by the plan.
+    pub(crate) uses_zo_fn: bool,
+    pub(crate) cache: CacheMode,
 }
 
 impl SearchInput {
@@ -53,6 +62,9 @@ impl SearchInput {
             fallback_order_by_col: None,
             usage: Usage::Always,
             mode: SearchMode::Partitions,
+            raw_streams: None,
+            uses_zo_fn: false,
+            cache: CacheMode::Skip,
         }
     }
 
@@ -87,6 +99,17 @@ impl SearchInput {
         self
     }
 
+    /// Skips resolving the raw streams, for a caller that already did or must redact all.
+    pub fn with_raw_streams(mut self, raw_streams: RawStreams) -> Self {
+        self.raw_streams = Some(raw_streams);
+        self
+    }
+
+    pub fn with_cache(mut self, cache: CacheMode) -> Self {
+        self.cache = cache;
+        self
+    }
+
     pub fn with_fallback_order_by_col(mut self, col: Option<String>) -> Self {
         self.fallback_order_by_col = col;
         self
@@ -103,6 +126,30 @@ pub enum SearchMode {
     /// Partitions folded into one result; with no SQL LIMIT it fetches one row past the default
     /// limit, so the result can report that the limit cut rows off.
     FoldedPartitions,
+}
+
+/// How a search uses the aggregation and row caches.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum CacheMode {
+    /// Reads cached results and writes what it searches.
+    Use,
+    /// Reads no cached result and writes no row cache; the aggregation cache still stores the
+    /// partitions it computes.
+    #[default]
+    Skip,
+    /// Drops what the cache holds for this search, then writes what it searches.
+    Refresh,
+}
+
+impl CacheMode {
+    /// The mode the `use_cache` and `clear_cache` request flags ask for; a clear wins.
+    pub fn from_flags(use_cache: bool, clear_cache: bool) -> Self {
+        match (use_cache, clear_cache) {
+            (_, true) => Self::Refresh,
+            (true, false) => Self::Use,
+            (false, false) => Self::Skip,
+        }
+    }
 }
 
 /// Which searches write a usage row.

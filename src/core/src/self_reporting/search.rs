@@ -20,9 +20,7 @@ use config::{
     ider,
     meta::{
         cluster::NodeInfo,
-        search::{
-            Query, Request as SearchRequest, RequestEncoding, SearchEventType, default_use_cache,
-        },
+        search::{Request as SearchRequest, SearchEventType, default_use_cache},
         self_reporting::usage::USAGE_STREAM,
         stream::StreamType,
     },
@@ -31,7 +29,11 @@ use config::{
 use infra::{client::grpc::make_grpc_search_client, cluster::get_node_by_uuid, errors::ErrorCodes};
 use proto::cluster_rpc::GetLicenseUsageResponse;
 
-use crate::search::{self as SearchService, grpc_search::grpc_search, input::SearchInput};
+use crate::search::{
+    self as SearchService,
+    grpc_search::grpc_search,
+    input::{CacheMode, SearchInput},
+};
 
 pub async fn get_usage(
     sql: String,
@@ -61,35 +63,19 @@ pub async fn get_usage_as(
         return Ok(vec![]);
     }
 
-    let req = SearchRequest {
-        query: Query {
-            sql,
-            size: -1,
-            start_time,
-            end_time,
-            ..Default::default()
-        },
-        encoding: RequestEncoding::Empty,
-        regions,
-        clusters,
-        timeout: 0,
-        search_type: Some(search_type),
-        search_event_context: None,
-        use_cache: default_use_cache(),
-        use_index: true,
-        clear_cache: false,
-        local_mode: None,
-        agent_options: None,
-        raw_streams: None,
-    };
+    let req = SearchRequest::new(sql, start_time, end_time)
+        .with_size(-1)
+        .with_search_type(search_type)
+        .with_regions(regions, clusters);
 
     let trace_id = ider::ksuid();
+    let input = SearchInput::internal(&trace_id, META_ORG_ID, StreamType::Logs, req)
+        .with_cache(CacheMode::from_flags(default_use_cache(), false));
     let resp = if LOCAL_NODE.is_querier() {
-        let input = SearchInput::internal(&trace_id, META_ORG_ID, StreamType::Logs, req);
         SearchService::search(input).await?
     } else {
         // Off a querier this is a background job, so a Background querier leads it.
-        grpc_search(&trace_id, META_ORG_ID, StreamType::Logs, None, &req)
+        grpc_search(input)
             .await
             .and_then(|output| output.into_response())?
     };

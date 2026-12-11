@@ -21,6 +21,7 @@ import { raw, type TranslateFn } from "@/types/i18n";
 
 import { getImageURL } from "@/utils/zincutils";
 import type { CardSubstitutions, RichCardContent } from "../types";
+import { dbCardCoverage } from "./dbmCard";
 import { collectorInstallStep, writeConfigVariants } from "./otelShared";
 
 // Upstream deprecated the jmx receiver in 0.145.0 and dropped it from the Contrib build in 0.154.0, so this card stays on 0.115.1.
@@ -62,6 +63,11 @@ export default function cassandraCard(subs: CardSubstitutions, t: TranslateFn): 
       tone: "#1287B1",
       metaBadges: [t("common.metrics")],
     },
+    coverage: dbCardCoverage(t, {
+      engine: raw("Cassandra"),
+      metrics: { state: "yes", whyKey: "dbmSources.cassandra.whyMetrics" },
+      appQueries: true,
+    }),
     steps: [
       {
         id: "jmx-jar",

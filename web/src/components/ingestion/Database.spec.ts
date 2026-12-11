@@ -494,7 +494,7 @@ describe("Database Component", () => {
     it("should expose databaseTabs array", () => {
       expect(wrapper.vm.databaseTabs).toBeDefined();
       expect(Array.isArray(wrapper.vm.databaseTabs)).toBe(true);
-      expect(wrapper.vm.databaseTabs.length).toBe(13);
+      expect(wrapper.vm.databaseTabs.length).toBe(15);
     });
 
     // MariaDB shipped a working backend (deadlock canonicalization, the

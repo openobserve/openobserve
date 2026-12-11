@@ -26,18 +26,14 @@ import type {
   RichCardCode,
   RichCardContent,
   RichCardHosting,
-  RichCardHostingCoverage,
   RichCardInput,
-  RichCardMachine,
   RichCardStep,
   RichCardStepVariant,
 } from "../types";
 import { applySubs } from "../subs";
 import {
-  type CollectorPlace,
   collectorInstallStep,
   collectorRunVariants,
-  contribImage,
   sharedToolIcons,
   writeConfigVariants,
 } from "./otelShared";
@@ -52,6 +48,7 @@ import {
   PG_DBM_CHECK_SQL,
   PG_DBM_SELF_HOSTED_CONF,
   PG_DOCKER_LOG_GLOB,
+  PG_TOP_QUERY_DATABASE,
   azurePgLogsDeployCommand,
   dbmVerifyStep,
   pgAzureLogParamsCommands,
@@ -64,15 +61,43 @@ import {
   pgParamsGcloudFlags,
   pgParamsRdsJson,
 } from "./dbmShared";
+import {
+  DBM_SECTION_COLLECTOR,
+  DBM_SECTION_PREPARE,
+  DBM_SECTION_VERIFY,
+  DOCKER_MACHINES,
+  KUBERNETES_MACHINES,
+  SELF_HOSTED_MACHINES,
+  type DbHosting,
+  type DbShell,
+  adminUserInput,
+  bash,
+  collectorMachines,
+  collectorPlace,
+  COLLECTOR_NAME_INPUT_ID,
+  collectorRunCommands,
+  withCollectorNameInput,
+  dbmCoverage,
+  dbmPageLinks,
+  endpointInputs as dbEndpointInputs,
+  heredocSqlScript,
+  shellSqlVariants,
+  systemdServiceScript,
+  systemdServiceVariants,
+  tabStepId,
+  withLogPathInputs,
+} from "./dbmCard";
 
 export type PgHostingId =
   "self-hosted" | "docker" | "kubernetes" | "rds" | "aurora" | "cloud-sql" | "alloydb" | "azure";
 
-/** The role, its read grant and the extension in one block, so no tab can ship a role that sees nothing. */
+/** The role, its read grant and the extension in one block, run in the postgres database where server top queries read it. */
 export const PG_PREPARE_SQL = `CREATE ROLE {user} WITH LOGIN PASSWORD 'change-me';
 GRANT pg_monitor TO {user};
+-- In the ${PG_TOP_QUERY_DATABASE} database: server top queries read pg_stat_statements there, whatever database you monitor.
 CREATE EXTENSION IF NOT EXISTS pg_stat_statements;
--- Optional: estimated plans for INSERT/UPDATE/DELETE need the table privilege, not just pg_monitor.
+-- Optional, in {database}: estimated plans for INSERT/UPDATE/DELETE need the table privilege, not just pg_monitor.
+-- \\c {database}
 -- GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO {user};`;
 
 /** The monitoring role's name, typed once on the role step and carried into every later command. */
@@ -84,7 +109,7 @@ export const PG_USER_INPUT: RichCardInput = {
   helpKey: "dbmSources.pgUserHelp",
   width: "sm",
 };
-// CREATE EXTENSION is per database, so the role step must run in the one the collector will read.
+// The prepare and check steps connect to the postgres database; this one feeds the metrics receiver and the recipes.
 export const PG_DATABASE_INPUT: RichCardInput = {
   id: "database",
   labelKey: "ingestion.setupCard.dbmDatabaseLabel",
@@ -98,44 +123,15 @@ const PG_WIN_LOG_PATH = "C:\\Program Files\\PostgreSQL\\16\\data\\log\\postgresq
 
 // Verified on the rig (contrib 0.158.0, Postgres 16): EXPLAIN of a write needs the table privilege, so plans for writes fail with "permission denied" on pg_monitor alone.
 const PREPARE_NOTE = raw(
-  "pg_monitor is what lets the collector read OTHER sessions' query text; without it the Blocked queries page can show that something is blocking, but never what. It does NOT include privileges on your tables, and the receiver's EXPLAIN pass runs under this role: estimated plans for SELECTs work, but EXPLAIN of an INSERT, UPDATE or DELETE fails with 'failed to explain statement: permission denied' and those plans come back empty while everything else works. The commented GRANT buys exactly that — estimated plans for write statements — at the cost of a monitoring role that can read and change your data; grant it per schema if you take it. pg_stat_statements is what server top queries read; creating the extension here is safe, its counters start filling after the restart in the next step.",
+  "pg_monitor is what lets the collector read OTHER sessions' query text; without it the Blocked queries page can show that something is blocking, but never what. It does NOT include privileges on your tables, and the receiver's EXPLAIN pass runs under this role: estimated plans for SELECTs work, but EXPLAIN of an INSERT, UPDATE or DELETE fails with 'failed to explain statement: permission denied' and those plans come back empty while everything else works. The commented GRANT buys exactly that — estimated plans for write statements — at the cost of a monitoring role that can read and change your data; grant it per schema if you take it. pg_stat_statements is what server top queries read, and the collector always reads it from the postgres database whatever database it monitors, so the block runs there; creating the extension is safe, its counters start filling after the restart in the next step.",
 );
 
 const PG_LOG_PATH = "/var/log/postgresql/postgresql*.log";
 const COLLECTOR_NAME = "o2-postgres-collector";
 const K8S_NAMESPACE = "o2-collectors";
 
-const psqlCmd = (connect: string) => `${connect} -c "${PG_PREPARE_SQL}"`;
-// psql -c shows only the LAST statement's result, so a multi-query check goes through stdin.
-const psqlScript = (connect: string, sql: string) => `${connect} <<'SQL'
-${sql}
-SQL`;
-
-/** The shell each hosting reaches psql through; the role step and the self-check both run in it. */
-interface PgShell {
-  id: string;
-  label: I18nText;
-  icon: string;
-  connect: string;
-  inputs?: RichCardInput[];
-  note?: I18nText;
-}
-
-interface PgHosting {
-  id: PgHostingId;
-  tab: RichCardHosting;
-  /** Card input that holds the endpoint; one per tab so each keeps its own value and example. */
-  hostId: string;
-  hostDefault: string;
-  hostLabelKey: I18nKey;
-  hostHelpKey?: I18nKey;
+interface PgHosting extends DbHosting<PgHostingId> {
   sslmode: "disable" | "require";
-  /** Present only where a collector can read the server log; its id is per tab for the same reason as hostId. */
-  logPath?: { id: string; default: string; helpKey: I18nKey };
-  /** The one-command installer runs on a host; a cluster has none to run it on. */
-  auto: boolean;
-  collectorFirst?: CollectorPlace;
-  shell: PgShell;
   prepare: { descriptionKey: I18nKey };
   /** Readiness rows this hosting can answer; the log rows only where the collector tails a log. */
   checkSql: string;
@@ -172,47 +168,22 @@ const K8S_PARAMS_NOTE = raw(
   "The shipped log parser reads Postgres's plain-text log file, and no operator hands one to a separate collector pod: CloudNativePG does not persist the file at all — it re-emits every Postgres log line as a JSON record on the pod's stdout — and the Bitnami chart keeps it inside the database pod's data volume. Deadlock, slow-statement and auto_explain capture on Kubernetes therefore need either a sidecar sharing that volume or a parser for the operator's JSON stdout format — neither is covered by this card.",
 );
 
-const sqlClientVariant = (icon: string, sql: string): RichCardStepVariant => ({
-  id: "sql-client",
-  labelKey: "ingestion.setupCard.sqlClientGuiVariant",
-  icon,
-  code: { lang: "sql", raw: sql },
-});
-
 const endpointInputs = (
   h: Pick<PgHosting, "hostId" | "hostDefault" | "hostLabelKey" | "hostHelpKey">,
-): RichCardInput[] => [
-  {
-    id: h.hostId,
-    labelKey: h.hostLabelKey,
-    default: h.hostDefault,
-    placeholder: raw(h.hostDefault),
-    helpKey: h.hostHelpKey,
-  },
-  {
-    id: "port",
-    labelKey: "ingestion.setupCard.portLabel",
-    default: "5432",
-    placeholder: raw("5432"),
-    width: "sm",
-  },
-];
+): RichCardInput[] => dbEndpointInputs(h, "5432");
 
-const ADMIN_USER_INPUT: RichCardInput = {
-  id: "adminUser",
-  labelKey: "dbmSources.pgAdminUserLabel",
+const ADMIN_USER_INPUT: RichCardInput = adminUserInput({
   default: "postgres",
-  placeholder: raw("postgres"),
+  labelKey: "dbmSources.pgAdminUserLabel",
   helpKey: "dbmSources.pgAdminUserHelp",
-  width: "sm",
-};
+});
 
 /** psql over the network, as the managed tabs connect: the admin login, TLS on, against the primary endpoint. */
 const managedShell = (
   h: Pick<PgHosting, "hostId" | "hostDefault" | "hostLabelKey">,
   terminalIcon: string,
   note?: I18nText,
-): PgShell => ({
+): DbShell => ({
   id: "psql",
   label: raw("psql"),
   icon: terminalIcon,
@@ -229,51 +200,10 @@ const PG_NAMESPACE_INPUT: RichCardInput = {
   width: "sm",
 };
 
-const bash = (lines: string): RichCardCode => ({ lang: "bash", raw: lines });
-
-/** Signals in the order the pages appear: the network ones first, then the three that need the server log. */
-const COVERAGE_SIGNALS: { id: string; labelKey: I18nKey }[] = [
-  { id: "metrics", labelKey: "dbmSources.pgCoverageMetrics" },
-  { id: "activity", labelKey: "dbmSources.pgCoverageActivity" },
-  { id: "top-queries", labelKey: "dbmSources.pgCoverageTopQueries" },
-  { id: "blocked-queries", labelKey: "dbmSources.pgCoverageBlockedQueries" },
-  { id: "table-health", labelKey: "dbmSources.pgCoverageTableHealth" },
-  { id: "deadlocks", labelKey: "dbmSources.pgCoverageDeadlocks" },
-  { id: "slow-statements", labelKey: "dbmSources.pgCoverageSlowStatements" },
-  { id: "executed-plans", labelKey: "dbmSources.pgCoverageExecutedPlans" },
-];
-const LOG_SIGNALS = new Set(["deadlocks", "slow-statements", "executed-plans"]);
-
 function hostings(t: TranslateFn): PgHosting[] {
   const tool = sharedToolIcons();
-  // Only the log-fed signals differ by hosting, and only their reason does.
-  const coverageFor = (
-    kind: "log" | "k8s" | "managed" | "azure",
-    provider?: I18nText,
-  ): RichCardHostingCoverage[] =>
-    COVERAGE_SIGNALS.map(({ id, labelKey }) => {
-      if (!LOG_SIGNALS.has(id) || kind === "log") return { id, labelKey, state: "yes" };
-      if (kind === "k8s")
-        return { id, labelKey, state: "no", whyKey: "dbmSources.pgCoverageWhyK8s" };
-      if (kind === "azure")
-        return {
-          id,
-          labelKey,
-          state: "optional",
-          whyKey: "dbmSources.pgCoverageWhyAzure",
-        };
-      return {
-        id,
-        labelKey,
-        state: "no",
-        why: t(
-          id === "executed-plans"
-            ? "dbmSources.pgCoverageWhyManagedPlans"
-            : "dbmSources.pgCoverageWhyManaged",
-          { provider },
-        ),
-      };
-    });
+  const coverageFor = (kind: Parameters<typeof dbmCoverage>[1], provider?: I18nText) =>
+    dbmCoverage(t, kind, provider);
   const aws = getImageURL("images/ingestion/aws.svg");
   const gcp = getImageURL("images/ingestion/gcp.svg");
   const k8sLogo = getImageURL("images/common/kubernetes.svg");
@@ -388,7 +318,9 @@ docker run -d --name postgres --restart unless-stopped -p 5432:5432 \\
   -v pgdata:/var/lib/postgresql/data \\
   postgres:16 \\
 ${pgParamsDockerFlags()} \\
-${pgLogSettingsDockerFlags()}`),
+${pgLogSettingsDockerFlags()}
+# Postgres creates log/ owner-only and log_file_mode covers only new files; open both once for the non-root collector.
+until docker exec postgres sh -c 'chmod 755 /var/lib/postgresql/data/log && chmod 644 /var/lib/postgresql/data/log/*.log' 2>/dev/null; do sleep 1; done`),
         note: LOGGING_NOTE,
       },
     },
@@ -620,134 +552,34 @@ az postgres flexible-server restart -g {azureRg} -n {azureServer}`),
   ];
 }
 
-/** Step ids stay bare on the first tab, which is what the existing specs and deep links name. */
-const stepId = (h: PgHosting, base: string) => (h.id === "self-hosted" ? base : `${base}-${h.id}`);
+const stepId = (h: PgHosting, base: string) => tabStepId(h.id, base);
 
-const runCommands = (h: PgHosting) => {
-  const image = contribImage(DBM_CONTRIB_VERSION);
-  // The log directory is mounted at its own path so the glob in config.yaml resolves unchanged inside the container.
-  const logMount = h.logPath
-    ? ` \\\n  -v "$(dirname '{${h.logPath.id}}'):$(dirname '{${h.logPath.id}}'):ro"`
-    : "";
-  // A database on the host's loopback needs host networking (Linux only); a published container port is
-  // reachable everywhere through host.docker.internal once the gateway alias exists.
-  const network =
-    h.id === "self-hosted"
-      ? " \\\n  --network host"
-      : h.id === "docker"
-        ? " \\\n  --add-host=host.docker.internal:host-gateway"
-        : "";
-  const creds = `PGUSER='{user}' PGPASS='${PASSWORD_PLACEHOLDER}'`;
-  return {
-    unix: `${creds} otelcol-contrib --config ./config.yaml`,
-    windows: `$env:PGUSER='{user}'; $env:PGPASS='${PASSWORD_PLACEHOLDER}'
-.\\otelcol-contrib.exe --config .\\config.yaml`,
-    docker: `docker run -d --name ${COLLECTOR_NAME} --restart unless-stopped${network} \\
-  -e PGUSER='{user}' -e PGPASS='${PASSWORD_PLACEHOLDER}' \\
-  -v "$PWD/config.yaml:/etc/otelcol-contrib/config.yaml:ro"${logMount} \\
-  ${image}`,
-    kubernetes: `kubectl -n ${K8S_NAMESPACE} create secret generic ${COLLECTOR_NAME} \\
-  --from-literal=PGUSER='{user}' --from-literal=PGPASS='${PASSWORD_PLACEHOLDER}' \\
-  --dry-run=client -o yaml | kubectl apply -f -
-kubectl -n ${K8S_NAMESPACE} create configmap ${COLLECTOR_NAME} --from-file=config.yaml \\
-  --dry-run=client -o yaml | kubectl apply -f -
-kubectl -n ${K8S_NAMESPACE} apply -f - <<'EOF'
-apiVersion: apps/v1
-kind: Deployment
-metadata:
-  name: ${COLLECTOR_NAME}
-spec:
-  replicas: 1
-  selector:
-    matchLabels:
-      app: ${COLLECTOR_NAME}
-  template:
-    metadata:
-      labels:
-        app: ${COLLECTOR_NAME}
-    spec:
-      containers:
-        - name: otelcol
-          image: ${image}
-          args: ["--config=/etc/otelcol-contrib/config.yaml"]
-          envFrom:
-            - secretRef:
-                name: ${COLLECTOR_NAME}
-          volumeMounts:
-            - name: config
-              mountPath: /etc/otelcol-contrib
-          resources:
-            limits:
-              memory: 1Gi
-      volumes:
-        - name: config
-          configMap:
-            name: ${COLLECTOR_NAME}
-EOF
-kubectl -n ${K8S_NAMESPACE} rollout restart deployment/${COLLECTOR_NAME}`,
-  };
-};
+const runCommands = (h: PgHosting) =>
+  collectorRunCommands({
+    collectorName: COLLECTOR_NAME,
+    namespace: K8S_NAMESPACE,
+    collectorNameInputId: COLLECTOR_NAME_INPUT_ID,
+    env: [
+      ["PGUSER", "{user}"],
+      ["PGPASS", PASSWORD_PLACEHOLDER],
+    ],
+    network: h.id === "self-hosted" ? "host" : h.id === "docker" ? "gateway" : "none",
+    logPathId: h.logPath?.id,
+  });
 
-// The env file keeps the password out of the unit, which `systemctl cat` prints to anyone who can read units.
-const SYSTEMD_SERVICE = `sudo install -d -m 755 /etc/otelcol-postgres && sudo cp config.yaml /etc/otelcol-postgres/config.yaml
-sudo install -m 600 /dev/stdin /etc/otelcol-postgres.env <<'ENV'
-PGUSER={user}
-PGPASS=${PASSWORD_PLACEHOLDER}
-ENV
-sudo tee /etc/systemd/system/otelcol-postgres.service >/dev/null <<'UNIT'
-[Unit]
-Description=OpenTelemetry Collector for PostgreSQL monitoring
-After=network-online.target
+const SYSTEMD_SERVICE = systemdServiceScript({
+  service: "otelcol-postgres",
+  description: "OpenTelemetry Collector for PostgreSQL monitoring",
+  env: [
+    ["PGUSER", "{user}"],
+    ["PGPASS", PASSWORD_PLACEHOLDER],
+  ],
+});
 
-[Service]
-EnvironmentFile=/etc/otelcol-postgres.env
-ExecStart=/usr/local/bin/otelcol-contrib --config /etc/otelcol-postgres/config.yaml
-Restart=always
-RestartSec=5
-
-[Install]
-WantedBy=multi-user.target
-UNIT
-sudo systemctl daemon-reload && sudo systemctl enable --now otelcol-postgres
-systemctl status otelcol-postgres --no-pager`;
-
-// install.sh is a systemd/launchd script, so the one-command path exists only on Linux and macOS.
-const MANUAL_ONLY_MACHINES = new Set(["windows-amd64", "docker", "kubernetes"]);
-const HOST_MACHINES = [
-  "linux-amd64",
-  "linux-arm64",
-  "darwin-arm64",
-  "darwin-amd64",
-  "windows-amd64",
-];
-// A database outside a cluster is not watched from one; a cluster is watched from inside it or a VM.
-const SELF_HOSTED_MACHINES = [...HOST_MACHINES, "docker"];
-const DOCKER_MACHINES = ["docker", ...HOST_MACHINES];
-const KUBERNETES_MACHINES = ["kubernetes", "linux-amd64", "linux-arm64"];
-
-/** The picker's ids ARE the "os" variant ids, taken from the install step so the two can never drift. */
-const collectorMachines = (t: TranslateFn): RichCardMachine[] =>
-  (collectorInstallStep(t, DBM_CONTRIB_VERSION, { containers: true }).variants ?? []).flatMap(
-    (v) =>
-      "variants" in v
-        ? []
-        : [
-            {
-              id: v.id,
-              label: v.label,
-              labelKey: v.labelKey,
-              icon: v.icon,
-              iconInvertDark: v.iconInvertDark,
-              modes: MANUAL_ONLY_MACHINES.has(v.id) ? ["manual" as const] : undefined,
-            },
-          ],
-  );
-
-// Section labels: the collector and the Azure ARM pipeline are different mechanisms and must read as such.
-const SECTION_PREPARE = "dbmSources.pgSectionPrepare" as const;
-const SECTION_COLLECTOR = "dbmSources.pgSectionCollector" as const;
+const SECTION_PREPARE = DBM_SECTION_PREPARE;
+const SECTION_COLLECTOR = DBM_SECTION_COLLECTOR;
 const SECTION_AZURE_LOGS = "dbmSources.pgSectionAzureLogs" as const;
-const SECTION_VERIFY = "dbmSources.pgSectionVerify" as const;
+const SECTION_VERIFY = DBM_SECTION_VERIFY;
 
 export default function postgresCard(subs: CardSubstitutions, t: TranslateFn): RichCardContent {
   const H = hostings(t);
@@ -756,22 +588,18 @@ export default function postgresCard(subs: CardSubstitutions, t: TranslateFn): R
   // Azure has no log file a collector can read, but its Diagnostic Settings pipeline delivers the same events.
   const verifyLogTabs: PgHostingId[] = [...logTabs, "azure"];
   const verifyNetworkTabs = networkTabs.filter((id) => id !== "azure");
-  const containers = (h: PgHosting) => ({ containers: true, first: h.collectorFirst });
+  const containers = (h: PgHosting) => collectorPlace(h);
   const only = (h: PgHosting) => [h.id];
 
   const pgLogo = getImageURL("images/ingestion/postgres.png");
-  // The same two ways in on every step that runs SQL: the hosting's shell, or any SQL client.
-  const sqlVariants = (h: PgHosting, code: string, script = false): RichCardStepVariant[] => [
-    {
-      id: h.shell.id,
-      label: h.shell.label,
-      icon: h.shell.icon,
-      inputs: h.shell.inputs,
-      code: bash(script ? psqlScript(h.shell.connect, code) : psqlCmd(h.shell.connect)),
-      note: h.shell.note,
-    },
-    sqlClientVariant(pgLogo, code),
-  ];
+  // The hosting's shell or any SQL client, through stdin so psql prints every result and honours \c.
+  const topQueryDbVariants = (h: PgHosting, code: string): RichCardStepVariant[] =>
+    shellSqlVariants(
+      { ...h.shell, connect: h.shell.connect.replace("{database}", PG_TOP_QUERY_DATABASE) },
+      pgLogo,
+      code,
+      heredocSqlScript,
+    );
 
   const prepareStep = (h: PgHosting): RichCardStep => ({
     id: stepId(h, "prepare"),
@@ -782,7 +610,7 @@ export default function postgresCard(subs: CardSubstitutions, t: TranslateFn): R
     chip: { kind: "terminal", labelKey: "ingestion.setupCard.chipTerminal" },
     completeOn: "copy",
     inputs: [PG_USER_INPUT, PG_DATABASE_INPUT],
-    variants: sqlVariants(h, PG_PREPARE_SQL),
+    variants: topQueryDbVariants(h, PG_PREPARE_SQL),
     note: PREPARE_NOTE,
   });
 
@@ -794,7 +622,7 @@ export default function postgresCard(subs: CardSubstitutions, t: TranslateFn): R
     descriptionKey: h.logPath ? "dbmSources.pgCheckLogsDesc" : "dbmSources.pgCheckDesc",
     chip: { kind: "terminal", labelKey: "ingestion.setupCard.chipTerminal" },
     completeOn: "copy",
-    variants: sqlVariants(h, h.checkSql, true),
+    variants: topQueryDbVariants(h, h.checkSql),
   });
 
   const paramsStep = (h: PgHosting): RichCardStep => ({
@@ -818,6 +646,7 @@ export default function postgresCard(subs: CardSubstitutions, t: TranslateFn): R
       hostInputId: h.hostId,
       hostDefault: h.hostDefault,
       hostLabelKey: h.hostLabelKey,
+      sslmode: h.sslmode,
       defaultPort: "5432",
       defaultUser: "myuser",
       defaultDatabase: "postgres",
@@ -831,6 +660,7 @@ export default function postgresCard(subs: CardSubstitutions, t: TranslateFn): R
             helpKey: h.logPath.helpKey,
           }
         : undefined,
+      noLogTail: !h.logPath,
     });
     const tail = `${t("ingestion.setupCard.dbInstallerNote", { version: DBM_CONTRIB_VERSION })} ${t("ingestion.setupCard.dbInstallerManualHint")}`;
     // The role and parameters sit ABOVE this step here, so the shared installer notes' "steps below" would point the wrong way.
@@ -853,10 +683,6 @@ export default function postgresCard(subs: CardSubstitutions, t: TranslateFn): R
       id: stepId(h, "quick-install"),
       hostings: only(h),
       sectionKey: SECTION_COLLECTOR,
-      // install.sh connects with sslmode=require; where the card itself expects no SSL, the user must know before copying.
-      ...(h.sslmode === "disable"
-        ? { descriptionKey: "dbmSources.pgQuickInstallSslDesc" as const }
-        : {}),
       variants: step.variants?.map((v) =>
         "variants" in v ? v : { ...v, note: notes[v.id] ?? v.note },
       ),
@@ -897,37 +723,19 @@ export default function postgresCard(subs: CardSubstitutions, t: TranslateFn): R
     note: h.logPath ? CONFIGURE_NOTE_LOG : CONFIGURE_NOTE_NETWORK,
   });
 
-  // The log path lives on the variant, because a Windows collector reads a Windows path and must not see the Linux field.
-  const logPathVariants = (
-    h: PgHosting,
-    variants: RichCardStepVariant[],
-  ): RichCardStepVariant[] => {
-    if (!h.logPath) return variants;
-    const logInput: RichCardInput = {
-      id: h.logPath.id,
+  const logPathVariants = (h: PgHosting, variants: RichCardStepVariant[]) =>
+    withLogPathInputs(variants, {
+      logPath: h.logPath,
       labelKey: "ingestion.setupCard.dbmPgLogPathLabel",
-      default: h.logPath.default,
-      placeholder: raw(h.logPath.default),
-      helpKey: h.logPath.helpKey,
-    };
-    const winInput: RichCardInput = {
-      id: "winLogpath",
-      labelKey: "ingestion.setupCard.dbmPgLogPathLabel",
-      default: PG_WIN_LOG_PATH,
-      placeholder: raw(PG_WIN_LOG_PATH),
-      helpKey: "dbmSources.dbmPgWinLogPathHelp",
-    };
-    const toWin = (text?: string) => text?.replaceAll(`{${h.logPath!.id}}`, "{winLogpath}");
-    return variants.map((v) =>
-      v.id === "windows-amd64" && h.id === "self-hosted"
-        ? {
-            ...v,
-            inputs: [winInput],
-            code: { ...v.code, raw: toWin(v.code.raw)!, masked: toWin(v.code.masked) },
-          }
-        : { ...v, inputs: [logInput] },
-    );
-  };
+      windows:
+        h.id === "self-hosted"
+          ? {
+              id: "winLogpath",
+              default: PG_WIN_LOG_PATH,
+              helpKey: "dbmSources.dbmPgWinLogPathHelp",
+            }
+          : undefined,
+    });
 
   const runStep = (h: PgHosting): RichCardStep => ({
     id: stepId(h, "run"),
@@ -940,7 +748,10 @@ export default function postgresCard(subs: CardSubstitutions, t: TranslateFn): R
     completeOn: "copy",
     variantGroup: "os",
     variantToggle: false,
-    variants: collectorRunVariants(runCommands(h), containers(h)),
+    variants: withCollectorNameInput(
+      collectorRunVariants(runCommands(h), containers(h)),
+      COLLECTOR_NAME,
+    ),
   });
 
   // Linux only has a unit to show; other machines read the description and get no code block.
@@ -956,10 +767,7 @@ export default function postgresCard(subs: CardSubstitutions, t: TranslateFn): R
     collapsed: true,
     variantGroup: "os",
     variantToggle: false,
-    variants: collectorRunVariants(
-      { unix: SYSTEMD_SERVICE, windows: "", docker: "", kubernetes: "" },
-      containers(h),
-    ).filter((v) => v.id.startsWith("linux-")),
+    variants: systemdServiceVariants(SYSTEMD_SERVICE, containers(h)),
   });
 
   // Flexible Server never exposes its log file; Diagnostic Settings → Event Hub → a Function that emits the
@@ -1008,15 +816,7 @@ export default function postgresCard(subs: CardSubstitutions, t: TranslateFn): R
     },
   ];
 
-  const dbmLinks = (deadlocks: boolean) => [
-    { id: "activity", label: raw("Activity"), to: "/infra/databases/activity" },
-    { id: "queries", label: raw("Queries"), to: "/infra/databases/queries" },
-    { id: "blocking", label: raw("Blocked queries"), to: "/infra/databases/blocking" },
-    ...(deadlocks
-      ? [{ id: "deadlocks", label: raw("Deadlocks"), to: "/infra/databases/deadlocks" }]
-      : []),
-    { id: "table-health", label: raw("Table health"), to: "/infra/databases/table-health" },
-  ];
+  const dbmLinks = dbmPageLinks;
 
   // 300s: the pg table/index recipes tick every 5 minutes, not every 60s.
   const verifyDbm = dbmVerifyStep("full", true, "300s", "plain");
