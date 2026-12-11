@@ -28,6 +28,7 @@ import searchService from "@/services/search";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import anomalyDetectionService from "@/services/anomaly_detection";
 import store from "@/test/unit/helpers/store";
+import config from "@/aws-exports";
 import { b64EncodeUnicode } from "@/utils/zincutils";
 import router from "@/test/unit/helpers/router";
 import i18n from "@/locales";
@@ -1821,6 +1822,52 @@ describe("AddAlert (OForm owner)", () => {
       await flushPromises();
 
       expect(wrapper.vm.activeTab).toBe("anomaly-config");
+    });
+  });
+
+  describe("summary values and the fields they name", () => {
+    const zoConfig = store.state.zoConfig;
+    const isEnterprise = config.isEnterprise;
+
+    beforeEach(() => {
+      config.isEnterprise = "true";
+      store.state.zoConfig = { ...zoConfig, incidents_enabled: true };
+      // Not implemented in jsdom.
+      (Element.prototype as any).scrollIntoView = vi.fn();
+    });
+    afterEach(() => {
+      config.isEnterprise = isEnterprise;
+      store.state.zoConfig = zoConfig;
+    });
+
+    it("takes the incident title value in the summary to its input", async () => {
+      wrapper = mountAlert(
+        {},
+        {
+          attachTo: document.body,
+          global: {
+            provide: { store },
+            plugins: [i18n, router],
+            stubs: { ...stubs, AlertSettings: false, AlertSummary: false },
+          },
+        },
+      );
+      await flushPromises();
+      seedValidScheduled(wrapper.vm.form);
+      wrapper.vm.form.setFieldValue("creates_incident", true);
+      wrapper.vm.form.setFieldValue("incident_title_template", "Errors on {stream_name}");
+      await flushPromises();
+      expect(wrapper.find('[data-focus-target="incident_title_template"]').text()).toBe(
+        "Errors on {stream_name}",
+      );
+      const input = wrapper.get('[data-test="alert-incident-title-template-input-field"]');
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      onTestFinished(() => warn.mockRestore());
+
+      wrapper.vm.focusManager.focusField("incident_title_template", "auto");
+
+      expect(warn).not.toHaveBeenCalled();
+      await vi.waitFor(() => expect(document.activeElement).toBe(input.element));
     });
   });
 

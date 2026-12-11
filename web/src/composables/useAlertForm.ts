@@ -21,6 +21,7 @@ import {
   onUnmounted,
   onBeforeMount,
   nextTick,
+  toRef,
   type Ref,
 } from "vue";
 import { useI18nTyped, raw } from "@/types/i18n";
@@ -3184,6 +3185,13 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
               },
             });
           }
+          // The row renders only while Creates Incident is on, so it is looked up at focus time.
+          focusManager.registerField("incident_title_template", {
+            ref: toRef(() => (step4Ref.value as any)?.incidentTitleFieldRef),
+            onBeforeFocus: () => {
+              activeTab.value = "condition";
+            },
+          });
         });
       }
     },

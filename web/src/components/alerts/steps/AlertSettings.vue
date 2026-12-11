@@ -355,6 +355,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
         <div
           v-if="incidentsEnabled && formData?.creates_incident"
+          ref="incidentTitleFieldRef"
           class="mb-4! flex items-start max-md:gap-3"
         >
           <div class="text-text-heading flex h-7 w-47.5 items-center font-semibold max-md:w-auto">
@@ -615,6 +616,7 @@ export default defineComponent({
     const destinationsFieldRef = ref<any>(null);
     const pendingPeriodFieldRef = ref<any>(null);
     const keepFiringForFieldRef = ref<HTMLElement | null>(null);
+    const incidentTitleFieldRef = ref<HTMLElement | null>(null);
 
     // Period / silence are composite "number + Minutes addon" fields: a 5.4rem
     // OFormInput glued to a unit block. OFormInput renders its message INSIDE
@@ -917,6 +919,7 @@ export default defineComponent({
       destinationsFieldRef,
       pendingPeriodFieldRef,
       keepFiringForFieldRef,
+      incidentTitleFieldRef,
       periodError,
       isForecastMode,
       silenceError,
