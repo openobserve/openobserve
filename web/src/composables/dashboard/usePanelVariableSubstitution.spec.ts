@@ -1167,4 +1167,19 @@ describe("variables used only in Step Value", () => {
     expect(inst.variablesDataUpdated()).toBe(true);
     expect(inst.replaceQueryValue("$bucket", 0, 3_600_000_000, "promql").query).toBe("1h");
   });
+
+  it("ignores a Step Value left on an SQL panel", () => {
+    const inst = usePanelVariableSubstitution({
+      panelSchema: ref({
+        queryType: "sql",
+        config: { step_value: "$bucket" },
+        queries: [{ query: "SELECT 1", config: { step_value: "$bucket" } }],
+      }),
+      variablesData: makeVariablesData([bucket("5m")]),
+      chartPanelRef: makeChartPanelRef(),
+      store: makeStore(),
+      log,
+    });
+    expect(inst.getDependentVariablesData()).toEqual([]);
+  });
 });

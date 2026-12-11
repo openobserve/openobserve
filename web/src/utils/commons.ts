@@ -296,6 +296,7 @@ interface MovedPanel {
   queries?: unknown[];
   markdownContent?: string;
   htmlContent?: string;
+  queryType?: string;
   config?: { drilldown?: PanelDrilldown[]; no_data_text?: string; step_value?: string | null };
 }
 
@@ -326,9 +327,7 @@ const variableNamesUsedByPanels = (
   const textCandidates = variables.filter((v) => v.type !== "dynamic_filters").map((v) => v.name);
   const graph = buildVariablesDependencyGraph(variables);
   const pending: string[] = panels.flatMap((panel) => [
-    ...(getVariablesReferencedInQueries(variables, panel.queries, panel.config) ?? []).map(
-      (v) => v.name,
-    ),
+    ...(getVariablesReferencedInQueries(variables, panel.queries, panel) ?? []).map((v) => v.name),
     ...getReferencedVariableNames(
       [
         panel.title,

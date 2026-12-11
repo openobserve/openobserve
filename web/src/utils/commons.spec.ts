@@ -1896,8 +1896,11 @@ describe("Commons Utility Functions", () => {
     it.each([
       ["title", { title: "Latency for $svc" }],
       ["no data text", { config: { no_data_text: "No traffic for $svc" } }],
-      ["panel step value", { config: { step_value: "$svc" } }],
-      ["query step value", { queries: [{ query: "up", config: { step_value: "$svc" } }] }],
+      ["panel step value", { queryType: "promql", config: { step_value: "$svc" } }],
+      [
+        "query step value",
+        { queryType: "promql", queries: [{ query: "up", config: { step_value: "$svc" } }] },
+      ],
       ["drilldown url", { config: { drilldown: [{ data: { url: "https://x.io/?s=${svc}" } }] } }],
       [
         "drilldown logs query",

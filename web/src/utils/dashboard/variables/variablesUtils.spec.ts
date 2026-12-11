@@ -800,18 +800,21 @@ describe("Variables Utils", () => {
       ).toEqual(["factor"]);
     });
 
-    it("includes variables used only in a query or panel Step Value", () => {
+    it("includes variables used only in a PromQL query or panel Step Value", () => {
       const variables = [
         { name: "bucket", type: "custom" },
         { name: "res", type: "custom" },
       ];
+      const queries = [{ query: "up", config: { step_value: "$bucket" } }];
+      const config = { step_value: "${res}" };
       expect(
-        getVariablesReferencedInQueries(
-          variables,
-          [{ query: "up", config: { step_value: "$bucket" } }],
-          { step_value: "${res}" },
-        )?.map((v) => v.name),
+        getVariablesReferencedInQueries(variables, queries, { queryType: "promql", config })?.map(
+          (v) => v.name,
+        ),
       ).toEqual(["bucket", "res"]);
+      expect(
+        getVariablesReferencedInQueries(variables, queries, { queryType: "sql", config }),
+      ).toEqual([]);
     });
   });
 

@@ -134,7 +134,7 @@ export const usePanelVariableSubstitution = ({
       getVariablesReferencedInQueries(
         variablesData?.value?.values,
         panelSchema.value.queries,
-        panelSchema.value.config,
+        panelSchema.value,
       ) ?? [],
     ),
   );
@@ -163,7 +163,7 @@ export const usePanelVariableSubstitution = ({
     getVariablesReferencedInQueries(
       variablesData.value?.values,
       panelSchema.value.queries,
-      panelSchema.value.config,
+      panelSchema.value,
     );
 
   const getDynamicVariablesData = () => {

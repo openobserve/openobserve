@@ -2962,11 +2962,8 @@ export default defineComponent({
       const values: CustomChartVariable[] = props.variablesData?.values ?? [];
       const referenced = new Set(
         (
-          getVariablesReferencedInQueries(
-            values,
-            panelSchema.value?.queries,
-            panelSchema.value?.config,
-          ) ?? []
+          getVariablesReferencedInQueries(values, panelSchema.value?.queries, panelSchema.value) ??
+          []
         ).map((v: CustomChartVariable) => v.name),
       );
       return values.filter((v) => v?.type !== "dynamic_filters" && !referenced.has(v?.name));

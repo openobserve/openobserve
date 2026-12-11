@@ -1497,11 +1497,7 @@ export default defineComponent({
       }
     };
     const getDependentVariablesData = () =>
-      getVariablesReferencedInQueries(
-        props.variablesData?.values,
-        props.data.queries,
-        props.data.config,
-      );
+      getVariablesReferencedInQueries(props.variablesData?.values, props.data.queries, props.data);
 
     // Check if any dependent variable's value has changed
     const variablesDataUpdated = computed(() => {
