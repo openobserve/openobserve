@@ -416,6 +416,9 @@ pub struct AxisArgValue {
 #[serde(rename_all = "camelCase")]
 pub struct Join {
     pub stream: String,
+    /// The joined stream's type, set only when it differs from the panel's own stream type.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stream_type: Option<String>,
     pub stream_alias: String,
     pub join_type: String,
     pub conditions: Vec<JoinCondition>,
@@ -3940,5 +3943,27 @@ mod tests {
         let from_empty: PanelConfig = serde_json::from_value(serde_json::json!({})).unwrap();
         assert_eq!(panel.config, from_empty);
         assert_eq!(PanelConfig::default(), from_empty);
+    }
+
+    #[test]
+    fn a_join_keeps_its_own_stream_type_and_omits_it_when_unset() {
+        let cross: Join = serde_json::from_value(serde_json::json!({
+            "stream": "cpu", "streamAlias": "stream_0", "joinType": "left", "conditions": [],
+            "streamType": "metrics",
+        }))
+        .unwrap();
+        assert_eq!(cross.stream_type.as_deref(), Some("metrics"));
+        assert_eq!(
+            serde_json::to_value(&cross).unwrap()["streamType"],
+            "metrics"
+        );
+
+        let saved_before: Join = serde_json::from_value(serde_json::json!({
+            "stream": "orders", "streamAlias": "stream_0", "joinType": "inner", "conditions": [],
+        }))
+        .unwrap();
+        assert_eq!(saved_before.stream_type, None);
+        let json = serde_json::to_value(&saved_before).unwrap();
+        assert!(json.get("streamType").is_none(), "{json}");
     }
 }
