@@ -374,7 +374,7 @@ pub async fn update_environment(
     req: SyntheticsEnvironmentRequest,
 ) -> anyhow::Result<Option<SyntheticsEnvironmentView>> {
     let conn = get_orm_client_rw().await;
-    let Some(mut record) = synthetics_environments::get_by_id(conn, org_id, id)
+    let Some(record) = synthetics_environments::get_by_id(conn, org_id, id)
         .await
         .map_err(infra_message)?
     else {
@@ -383,21 +383,18 @@ pub async fn update_environment(
     if let Err(e) = validate_environment_update(&record, &req) {
         anyhow::bail!(e);
     }
-    record.description = req.description;
-    record.updated_at = next_updated_at(record.updated_at);
-    let updated = synthetics_environments::update(
+    let Some(record) = synthetics_environments::update(
         conn,
         org_id,
         &record.id,
-        &record.name,
-        &record.description,
-        record.updated_at,
+        &req.description,
+        next_updated_at(record.updated_at),
     )
     .await
-    .map_err(infra_message)?;
-    if !updated {
+    .map_err(infra_message)?
+    else {
         return Ok(None);
-    }
+    };
     publish_environment_put(&record).await;
     Ok(Some(environment_view(record)))
 }

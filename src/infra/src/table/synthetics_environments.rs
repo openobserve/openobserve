@@ -192,33 +192,24 @@ pub async fn list<C: ConnectionTrait>(
         .collect())
 }
 
+/// Edits the description. The name is never written: names do not change after create, and a
+/// loser rename that a replicated put made after the caller read the row must stay. Returns the
+/// stored row, or `None` if the environment is gone.
 pub async fn update<C: ConnectionTrait>(
     conn: &C,
     org_id: &str,
     id: &str,
-    name: &str,
     description: &str,
     updated_at: i64,
-) -> Result<bool, errors::Error> {
-    let Some(model) = Entity::find()
+) -> Result<Option<SyntheticsEnvironmentRecord>, errors::Error> {
+    Entity::update_many()
+        .col_expr(Column::Description, Expr::value(description))
+        .col_expr(Column::UpdatedAt, Expr::value(updated_at))
         .filter(Column::OrgId.eq(org_id))
         .filter(Column::Id.eq(id))
-        .one(conn)
-        .await?
-    else {
-        return Ok(false);
-    };
-    let mut am: ActiveModel = model.into();
-    am.name = Set(name.to_string());
-    am.description = Set(description.to_string());
-    am.updated_at = Set(updated_at);
-    match Entity::update(am).exec(conn).await {
-        Ok(_) => Ok(true),
-        Err(e) => match e.sql_err() {
-            Some(SqlErr::UniqueConstraintViolation(_)) => Err(duplicate_name(name)),
-            _ => Err(Error::DbError(DbError::SeaORMError(e.to_string()))),
-        },
-    }
+        .exec(conn)
+        .await?;
+    get_by_id(conn, org_id, id).await
 }
 
 /// Writes a row as another region has it, unless the stored copy is newer. A name clash renames the
@@ -434,9 +425,10 @@ mod tests {
         let db = db().await;
         let (global, _) = get_or_create_global(&db, "acme").await.unwrap();
         assert!(
-            update(&db, "acme", &global.id, "global", "shared defaults", 2)
+            update(&db, "acme", &global.id, "shared defaults", 2)
                 .await
                 .unwrap()
+                .is_some()
         );
         let stored = get_by_id(&db, "acme", &global.id).await.unwrap().unwrap();
         assert!(stored.is_global);
@@ -579,6 +571,21 @@ mod tests {
         assert_eq!(name_of(&a, "x").await, "staging.x");
         resync(&a, &b).await;
         assert_eq!(name_of(&b, "x").await, "staging.x");
+    }
+
+    /// A description edit that read `staging` before a replicated put renamed the row must not
+    /// write `staging` back.
+    #[tokio::test]
+    async fn a_description_edit_keeps_a_rename_made_after_its_read() {
+        let db = db().await;
+        add(&db, &life("x", 10)).await.unwrap();
+        apply_upsert(&db, &life("y", 20)).await.unwrap();
+        let stored = update(&db, "acme", "x", "edited", 5)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(stored.name, "staging.x");
+        assert_eq!(stored.description, "edited");
     }
 
     #[tokio::test]
