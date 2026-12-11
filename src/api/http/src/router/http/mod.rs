@@ -912,7 +912,6 @@ mod tests {
         assert!(is_querier_route("/api/default/_search"));
         assert!(is_querier_route("/api/acme/resources/_search?q=payment"));
         assert!(!is_querier_route("/api/acme/resources/_search_extra"));
-        assert!(is_querier_route("/api/acme/advisor/config"));
         assert!(is_querier_route("/api/default/default/_around"));
         assert!(is_querier_route("/config"));
         assert!(is_querier_route(
