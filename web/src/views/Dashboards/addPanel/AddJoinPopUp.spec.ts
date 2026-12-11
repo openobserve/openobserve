@@ -517,13 +517,16 @@ describe("AddJoinPopUp — the joined stream's type (#9945)", () => {
   });
 
   it("keeps the join's stream when the picked type lists it", async () => {
-    wrapper = mountJoin({ stream: "iv_9945_cpu" });
+    getStreamsMock.mockImplementation(async (type: string) => ({
+      list: [...(STREAMS_BY_TYPE[type] ?? []), { name: "shared", storage_type: "disk" }],
+    }));
+    wrapper = mountJoin({ stream: "shared" });
     await flushPromises();
 
     await pickType("metrics");
 
     expect(wrapper.props().modelValue).toMatchObject({
-      stream: "iv_9945_cpu",
+      stream: "shared",
       streamType: "metrics",
     });
   });
@@ -629,11 +632,11 @@ describe("AddJoinPopUp — the joined stream's type (#9945)", () => {
     expect(wrapper.props().modelValue.stream).toBe("iv_9945_cpu");
   });
 
-  it("keeps a saved join stream that its type's list does not hold", async () => {
+  it("replaces a saved join stream its type's list does not hold, as on main", async () => {
     wrapper = mountJoin({ stream: "gone_stream" });
     await flushPromises();
 
-    expect(wrapper.props().modelValue.stream).toBe("gone_stream");
+    expect(wrapper.props().modelValue.stream).toBe("stream1");
   });
 
   it("hands each stream's type to the clause field pickers", async () => {

@@ -498,9 +498,7 @@ export default defineComponent({
       if (!streamType) return;
       const names = await loadStreamOptions(streamType);
       if (!names?.length) return;
-      const stream = props.modelValue.stream;
-      // Dashboards keep a saved stream the list lacks: replacing it would silently change what the join reads.
-      if (!stream || (!isDashboard && !names.includes(stream))) {
+      if (!names.includes(props.modelValue.stream)) {
         modelValueModel.value.stream = names[0];
       }
     }
