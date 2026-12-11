@@ -27,7 +27,6 @@ use config::{
     META_ORG_ID, TIMESTAMP_COL_NAME, get_config,
     meta::{
         agent_format,
-        function::decode_query_fn,
         search::{
             AgentSearchMode, Request, ResultSchemaResponse, SearchEventType,
             SearchHistoryHitResponse, SearchHistoryRequest, ValuesRequest, default_use_cache,
@@ -176,14 +175,14 @@ pub async fn search(
         .is_some_and(|o| o.mode == AgentSearchMode::Partition);
     let output_format = req.agent_options.as_ref().map(|o| o.output_format);
 
-    let checked = ctx
-        .check(req, |_| StreamPermissionResourceType::Search)
-        .await;
     let Checked {
         input,
         shape,
         stream_names,
-    } = match checked {
+    } = match ctx
+        .check(req, |_| StreamPermissionResourceType::Search)
+        .await
+    {
         Ok(v) => v,
         Err(refusal) => return refusal.response,
     };
@@ -453,11 +452,10 @@ pub async fn values(
 
     let mut resp = config::meta::search::Response::default();
     let mut work_group_set = Vec::with_capacity(field_reqs.len());
-    let (mut size, mut range, mut sql, mut num_fn) = (0, (0, 0), String::new(), 0);
+    let (mut size, mut range, mut sql) = (0, (0, 0), String::new());
     for (input, field) in field_reqs {
         let query = &input.req.query;
         (size, range) = (query.size, (query.start_time, query.end_time));
-        num_fn = query.query_fn.is_some() as u16;
         sql = query.sql.clone();
 
         let ret = match search_service::search(input)
@@ -524,7 +522,7 @@ pub async fn values(
         &stream_name,
         stream_type,
         UsageType::SearchTopNValues,
-        num_fn,
+        0,
         started_at,
     )
     .await;
@@ -575,7 +573,6 @@ async fn build_search_request_per_field(
             .unwrap_or(get_config().limit.query_values_default_num),
         start_time,
         end_time,
-        query_fn: req.vrl_fn.as_deref().and_then(decode_query_fn),
         ..Default::default()
     };
 
@@ -657,16 +654,8 @@ pub(crate) async fn prepare_values(
     // Checked on the fields' shared FROM and WHERE, also when the stream has none of the fields.
     let clear_cache =
         (cache == CacheMode::Refresh).then_some(std::slice::from_ref(&values_req.stream_name));
-    let query_fn = values_req.vrl_fn.as_deref();
     let resource = StreamPermissionResourceType::Search;
-    context::authorize(
-        ctx,
-        resource,
-        &base.query.sql,
-        query_fn.as_slice(),
-        clear_cache,
-    )
-    .await?;
+    context::authorize(ctx, resource, &base.query.sql, &[], clear_cache).await?;
 
     if base.query.start_time == 0 {
         return Err(Refusal::bad_request("start_time is empty"));
@@ -721,7 +710,6 @@ fn values_request_from_url(
             .is_some_and(|v| v.eq_ignore_ascii_case("true") || v == "1"),
         regions: get_list_from_request(query, "regions"),
         clusters: get_list_from_request(query, "clusters"),
-        vrl_fn: query.get("query_fn").cloned(),
         start_time: int("start_time"),
         end_time: int("end_time"),
         filter: query.get("filter").filter(|v| !v.is_empty()).cloned(),
@@ -1942,44 +1930,13 @@ mod tests {
         #[tokio::test]
         async fn a_twice_encoded_url_query_fn_is_checked_as_run() {
             let email = caller().await;
-            let url = |extra: &[(&str, &str)]| {
-                let mut query: HashMap<String, String> = extra
-                    .iter()
-                    .map(|(k, v)| (k.to_string(), v.to_string()))
-                    .collect();
-                query.insert("query_fn".to_string(), twice(VRL));
-                Query(query)
-            };
-            let path = || Path((ORG.to_string(), "qf2_logs".to_string()));
-            let resp = values(
-                path(),
-                HeaderMap::new(),
-                user(&email),
-                url(&[("fields", "k")]),
-            )
-            .await;
-            assert_refused(resp, "_values").await;
-            let resp =
-                around_v1(path(), HeaderMap::new(), user(&email), url(&[("key", "1")])).await;
+            let query = HashMap::from([
+                ("key".to_string(), "1".to_string()),
+                ("query_fn".to_string(), twice(VRL)),
+            ]);
+            let path = Path((ORG.to_string(), "qf2_logs".to_string()));
+            let resp = around_v1(path, HeaderMap::new(), user(&email), Query(query)).await;
             assert_refused(resp, "_around").await;
-        }
-
-        #[tokio::test]
-        async fn a_twice_encoded_values_stream_vrl_is_checked_as_run() {
-            let email = caller().await;
-            let body = serde_json::json!({
-                "fields": ["k"], "no_count": false, "vrl_fn": twice(VRL), "start_time": 1,
-                "end_time": 2, "stream_name": "qf2_logs", "stream_type": "logs", "sql": ""
-            });
-            let resp = values_stream(
-                Path(ORG.to_string()),
-                Query(HashMap::new()),
-                user(&email),
-                HeaderMap::new(),
-                body.to_string().into(),
-            )
-            .await;
-            assert_refused(resp, "_values_stream").await;
         }
 
         async fn search_body(email: &str, vrl: &str) -> Response {
@@ -2047,24 +2004,6 @@ mod tests {
             )
             .await;
             assert_refused(resp, "_search agent_options.mode=partition").await;
-        }
-
-        #[tokio::test]
-        async fn a_triple_encoded_values_stream_vrl_is_checked() {
-            let email = caller().await;
-            let body = serde_json::json!({
-                "fields": ["k"], "no_count": false, "vrl_fn": thrice(VRL), "start_time": 1,
-                "end_time": 2, "stream_name": "qf2_logs", "stream_type": "logs", "sql": ""
-            });
-            let resp = values_stream(
-                Path(ORG.to_string()),
-                Query(HashMap::new()),
-                user(&email),
-                HeaderMap::new(),
-                body.to_string().into(),
-            )
-            .await;
-            assert_refused(resp, "_values_stream thrice").await;
         }
 
         #[tokio::test]
