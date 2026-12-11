@@ -12,6 +12,79 @@ const RAIL_FADE_REM = 3;
 const STALL_MS = 80;
 const SCAN_ATTEMPTS = 3;
 
+// Every rail destination: tile = rail link, group/child = flyout owner and row, path matches as a prefix.
+export const NAV_ROUTES = {
+  home: { tile: '/', path: '/', title: 'Home', indicator: 'home-page' },
+  logs: { tile: '/logs', path: '/logs', title: 'Logs', indicator: 'logs-page-container' },
+  metrics: { tile: '/metrics', path: '/metrics', title: 'Metrics', indicator: 'metrics-explorer' },
+  traces: { tile: '/traces', group: 'traces', path: '/traces', title: 'Traces', indicator: 'traces-search-mode-spans-btn' },
+  alertList: { tile: '/alerts', group: 'reliability', child: 'alertList', path: '/alerts', title: 'Alerts', indicator: 'alert-list-add-alert-btn' },
+  alertDestinations: { tile: '/alerts', group: 'reliability', child: 'alertDestinations', path: '/alert-destinations', title: 'Notification Destinations', indicator: 'alert-destinations-list-title' },
+  alertTemplates: { tile: '/alerts', group: 'reliability', child: 'alertTemplates', path: '/alert-templates', title: 'Destination Templates', indicator: 'template-list-add-btn' },
+  alertLibrary: { tile: '/alerts', group: 'reliability', child: 'alertLibrary', path: '/alert-library', title: 'Alert Library', indicator: 'alert-library-title' },
+  alertSources: { tile: '/alerts', group: 'reliability', child: 'alertSources', path: '/alert-sources', title: 'External Alert Sources', indicator: 'alert-sources-list-title', ent: true },
+  sloList: { tile: '/alerts', group: 'reliability', child: 'sloList', path: '/slos', title: 'SLOs', indicator: 'slos-slolist-title' },
+  incidentList: { tile: '/alerts', group: 'reliability', child: 'incidentList', path: '/incidents', title: 'Incidents', indicator: 'incident-list', ent: true },
+  downtimes: { tile: '/alerts', group: 'reliability', child: 'downtimes', path: '/downtimes', title: 'Downtimes', indicator: 'downtime-list-page', ent: true },
+  onCallRouting: { tile: '/alerts', group: 'reliability', child: 'onCallRouting', path: '/oncall/routing', title: 'On-call routing', indicator: 'oncall-routing-page', ent: true },
+  autoresolve: { tile: '/alerts', group: 'reliability', child: 'autoresolve', path: '/autoresolve', title: null, indicator: 'autoresolve-home-page', ent: true },
+  onCallMine: { tile: '/alerts', group: 'reliability', child: 'onCallMine', path: '/oncall/me', title: 'My on-call', indicator: 'oncall-mine-page', ent: true },
+  dbmDatabases: { tile: '/infra/databases', group: 'infra', child: 'dbmDatabases', path: '/infra/databases', title: 'Databases', indicator: 'dbm-databases-title' },
+  infraHosts: { tile: '/infra/databases', group: 'infra', child: 'infraHosts', path: '/infra/hosts', title: 'Hosts', indicator: 'hosts-view-tabs' },
+  infraKubernetes: { tile: '/infra/databases', group: 'infra', child: 'infraKubernetes', path: '/infra/kubernetes', title: 'Kubernetes', indicator: 'k8s2-breadcrumb' },
+  aiFactoryOverview: { tile: '/infra/databases', group: 'infra', child: 'aiFactoryOverview', path: '/infra/ai-factory', title: 'AI Factory', indicator: 'ai-factory-overview-title', ent: true },
+  logstreams: { tile: '/streams', group: 'data', child: 'logstreams', path: '/streams', title: 'Streams', indicator: 'log-stream-title-text' },
+  pipelines: { tile: '/streams', group: 'data', child: 'pipelines', path: '/pipeline/pipelines', title: 'Pipeline', indicator: 'pipeline-list-page' },
+  functionList: { tile: '/streams', group: 'data', child: 'functionList', path: '/pipeline/functions', title: 'Pipeline', indicator: 'function-list-page' },
+  enrichmentTables: { tile: '/streams', group: 'data', child: 'enrichmentTables', path: '/pipeline/enrichment-tables', title: 'Pipeline', indicator: 'enrichment-tables-list-page' },
+  ingestion: { tile: '/streams', group: 'data', child: 'ingestion', path: '/ingestion', title: 'Ingestion', indicator: 'ingestion-page' },
+  workflows: { tile: '/streams', group: 'data', child: 'workflows', path: '/workflows', title: 'Workflows', indicator: 'workflows-list-page', ent: true },
+  fleet: { tile: '/streams', group: 'data', child: 'fleet', path: '/fleet', title: 'Fleet management', indicator: 'fleet-manager-page', ent: true },
+  dashboards: { tile: '/dashboards', group: 'dashboards', child: 'dashboards', path: '/dashboards', title: 'Dashboards', indicator: 'dashboard-new' },
+  reports: { tile: '/dashboards', group: 'dashboards', child: 'reports', path: '/reports', title: 'Reports', indicator: 'report-list-title' },
+  rum: { tile: '/rum', group: 'experience', child: 'RUM', path: '/rum', title: 'Real User Monitoring', indicator: 'rum-tab-performance' },
+  synthetics: { tile: '/rum', group: 'experience', child: 'synthetics', path: '/synthetics', title: 'Synthetics', indicator: 'synthetic-monitoring-new-check-btn', ent: true },
+  productAnalytics: { tile: '/rum', group: 'experience', child: 'productAnalytics', path: '/product-analytics', title: 'Product Analytics', indicator: 'rum-analytics-page', ent: true },
+  settings: { tile: '/settings', group: 'settings', child: 'settings', path: '/settings', title: 'General', indicator: 'general-settings-tab' },
+  iam: { tile: '/settings', group: 'settings', child: 'iam', path: '/iam', title: 'Users', indicator: 'iam-page' },
+  profiles: { tile: '/profiles', path: '/profiles', title: 'Profiles', indicator: 'profiles-page', ent: true },
+  ai: { tile: '/ai', path: '/ai', title: 'Insights', indicator: 'ai-secondary-nav-llm-insights', ent: true },
+  autoobserve: { tile: '/autoobserve', path: '/autoobserve', title: 'AutoObserve', indicator: 'autoobserve-home', ent: true, firstVisitDrawer: true },
+};
+
+// Group tiles land on their first child.
+export const TILE_LANDING = {
+  '/': 'home',
+  '/logs': 'logs',
+  '/metrics': 'metrics',
+  '/traces': 'traces',
+  '/alerts': 'alertList',
+  '/infra/databases': 'dbmDatabases',
+  '/streams': 'logstreams',
+  '/dashboards': 'dashboards',
+  '/rum': 'rum',
+  '/settings': 'settings',
+  '/profiles': 'profiles',
+  '/ai': 'ai',
+  '/autoobserve': 'autoobserve',
+};
+
+function pathMatches(actual, expected) {
+  if (expected === '/') return actual === '/';
+  return actual === expected || actual.startsWith(`${expected}/`);
+}
+
+const HOME_CARDS = {
+  logs: 'overview-signal-logs-view-all',
+  metrics: 'overview-signal-metrics-view-all',
+  traces: 'overview-signal-traces-view-all',
+  streams: 'overview-streams-view-all',
+  alerts: 'overview-alerts-view-all',
+  usageDashboards: 'home-usage-tab-dashboards-card',
+  usageFunctions: 'home-usage-tab-functions-card',
+  dataHealth: 'overview-data-health-view-all',
+};
+
 export class NavRailPage {
   constructor(page) {
     this.page = page;
@@ -246,5 +319,203 @@ export class NavRailPage {
     await this.drawerToggle.click();
     await this.drawerNav.waitFor({ state: 'visible' });
     await this.page.waitForTimeout(400);
+  }
+
+  // A loaded shared env can stall a navigation past 30s, so the cross-feature specs retry once.
+  async gotoWithRetry(path = '/') {
+    await this.page.goto(this.url(path), { waitUntil: 'domcontentloaded' }).catch(() =>
+      this.page.goto(this.url(path), { waitUntil: 'domcontentloaded' }),
+    );
+    await this.nav.locator('.nav-menu-item--active').first().waitFor({ state: 'attached', timeout: 60000 });
+    await this.waitUrlStable(500);
+  }
+
+
+  pathOf(url = this.page.url()) {
+    return new URL(url).pathname.replace(/^\/web/, '') || '/';
+  }
+
+  // A page's late query rewrite overrides a rail click, so let it settle first.
+  async settle() {
+    await this.page.waitForLoadState('networkidle', { timeout: 10000 }).catch(() => {});
+    await this.waitUrlStable(1500);
+  }
+
+  // The first-visit drawer opens a beat after mount.
+  async dismissFirstVisitDrawer() {
+    const overlay = this.page.locator('[data-test="o-drawer-overlay"]');
+    const opened = await overlay.first().waitFor({ state: 'visible', timeout: 5000 }).then(() => true, () => false);
+    if (!opened) return;
+    await this.page.keyboard.press('Escape');
+    await expect(overlay).toHaveCount(0);
+  }
+
+  async back() {
+    await this.settle();
+    await this.page.goBack();
+  }
+
+  async forward() {
+    await this.settle();
+    await this.page.goForward();
+  }
+
+  async clickTile(link) {
+    await this.settle();
+    await this.resetPointer();
+    await this.tile(link).click();
+  }
+
+  childRow(groupKey, child) {
+    return this.flyout(groupKey).locator(`[data-test="nav-group-item-${child}"]`);
+  }
+
+  // Rests on the group tile until its flyout opens, then clicks the row.
+  async openFlyoutAndClick(groupKey, child) {
+    await this.settle();
+    await this.resetPointer();
+    const owner = groupKey === 'traces' ? this.tile('/traces') : this.groupTile(groupKey);
+    await this.restOn(owner);
+    const row = this.childRow(groupKey, child);
+    await expect(row).toBeVisible();
+    await row.click();
+    await this.resetPointer();
+  }
+
+  async flyoutChildren(groupKey) {
+    await this.resetPointer();
+    await this.restOn(groupKey === 'traces' ? this.tile('/traces') : this.groupTile(groupKey));
+    await expect(this.flyoutItems(groupKey).first()).toBeVisible();
+    const names = await this.flyoutItems(groupKey).evaluateAll((els) =>
+      els.map((e) => e.getAttribute('data-test').replace('nav-group-item-', '')),
+    );
+    await this.resetPointer();
+    return names;
+  }
+
+  async activeTileTestId() {
+    return (await this.railState()).active;
+  }
+
+  async expectActive(link) {
+    await expect.poll(() => this.activeTileTestId(), { message: `active rail tile for ${link}` }).toBe(`menu-link-${link}-item`);
+    await expect(this.tile(link)).toHaveAttribute('aria-current', 'page');
+  }
+
+  async expectOrg(org = process.env.ORGNAME || 'default') {
+    await expect.poll(() => new URL(this.page.url()).searchParams.get('org_identifier')).toBe(org);
+  }
+
+  async expectChildActive(groupKey, child) {
+    await this.resetPointer();
+    await this.restOn(groupKey === 'traces' ? this.tile('/traces') : this.groupTile(groupKey));
+    await expect(this.childRow(groupKey, child)).toHaveAttribute('aria-current', 'page');
+    await this.resetPointer();
+  }
+
+  indicator(route) {
+    return this.page.locator(`[data-test="${route.indicator}"]`).first();
+  }
+
+  // Dashboards rewrites its query after mount and drops clicks in that window.
+  async waitUrlStable(quietMs = 800) {
+    let last = this.page.url();
+    let since = Date.now();
+    await expect
+      .poll(() => {
+        const now = this.page.url();
+        if (now !== last) {
+          last = now;
+          since = Date.now();
+        }
+        return Date.now() - since >= quietMs;
+      }, { timeout: 30000 })
+      .toBe(true);
+  }
+
+  async expectLanded(route, { tile = route.tile, org } = {}) {
+    await expect
+      .poll(() => (pathMatches(this.pathOf(), route.path) ? route.path : this.pathOf()), { message: `path for ${route.path}`, timeout: 30000 })
+      .toBe(route.path);
+    await expect(this.indicator(route)).toBeVisible({ timeout: 30000 });
+    if (route.title) await expect(this.page).toHaveTitle(new RegExp(` · ${route.title} · OpenObserve$`));
+    await this.expectActive(tile);
+    await this.expectOrg(org);
+    if (route.firstVisitDrawer) await this.dismissFirstVisitDrawer();
+    await this.waitUrlStable();
+  }
+
+
+  async openHomeTab(id) {
+    await this.page.locator(`[data-test="home-tab-${id}"]`).click();
+  }
+
+  async clickHomeCard(key) {
+    const card = this.page.locator(`[data-test="${HOME_CARDS[key]}"]`);
+    await expect(card).toBeVisible({ timeout: 30000 });
+    await card.click();
+  }
+
+
+  async exploreStreamFromList(name) {
+    await this.page.locator('[data-test="streams-search-stream-input"] input').fill(name);
+    const row = this.page.locator('[data-test="o2-table-row-0"]');
+    await expect(row).toContainText(name);
+    await row.locator('[data-test="log-stream-explore-btn"]').click();
+  }
+
+
+  async otherOrgId() {
+    await this.page.locator('[data-test="navbar-organizations-select-trigger"]').click();
+    const options = this.page.locator('[data-test="organization-menu-item-label-item-label"]');
+    await expect(options.first()).toBeVisible();
+    const current = process.env.ORGNAME || 'default';
+    const ids = await options.evaluateAll((els) => els.map((e) => e.getAttribute('data-test-org-identifier')));
+    await this.page.keyboard.press('Escape');
+    return ids.find((id) => id && id !== current && id !== '_meta') || null;
+  }
+
+  async switchToOtherOrg() {
+    await this.page.locator('[data-test="navbar-organizations-select-trigger"]').click();
+    const options = this.page.locator('[data-test="organization-menu-item-label-item-label"]');
+    await expect(options.first()).toBeVisible();
+    const current = process.env.ORGNAME || 'default';
+    const ids = await options.evaluateAll((els) => els.map((e) => e.getAttribute('data-test-org-identifier')));
+    const idx = ids.findIndex((id) => id && id !== current && id !== '_meta');
+    if (idx < 0) throw new Error('no second organization to switch to');
+    await options.nth(idx).click();
+  }
+
+  async clickDrawerTile(link) {
+    await this.settle();
+    await this.drawerNav.locator(`[data-test="menu-link-${link}-item"]`).click();
+  }
+
+  // Drawer group tiles expand inline instead of opening a flyout.
+  async clickDrawerGroupChild(groupKey, child) {
+    await this.drawerNav.locator(`[data-test="nav-group-${groupKey}"] .nav-menu-item`).click();
+    await this.drawerNav.locator(`[data-test="nav-group-inline-${groupKey}"] [data-test="nav-group-item-${child}"]`).click();
+  }
+
+  lockedTiles() {
+    return this.nav.locator('[data-test$="-item-locked"]');
+  }
+
+  async expectLockedMarkup(locator) {
+    expect(await locator.evaluate((el) => el.tagName), 'locked tile is not a link').not.toBe('A');
+    await expect(locator).not.toHaveAttribute('href', /.+/);
+  }
+
+  async expectInert(locator) {
+    const before = this.page.url();
+    await locator.click();
+    await expect.poll(() => this.page.url()).toBe(before);
+  }
+
+  async isEnterprise() {
+    if (!process.env.ZO_BASE_URL) throw new Error('ZO_BASE_URL is not set');
+    const org = process.env.ORGNAME || 'default';
+    const res = await this.page.request.get(`${(process.env.ZO_BASE_URL || '').replace(/\/+$/, '')}/api/${org}/config`);
+    return res.ok() && (await res.json()).build_type === 'enterprise';
   }
 }
