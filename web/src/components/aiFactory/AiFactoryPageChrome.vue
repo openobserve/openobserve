@@ -28,6 +28,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     tabs-below
     :scroll="scroll"
   >
+    <template #title>
+      <span class="inline-flex max-w-full min-w-0 items-center gap-2">
+        <span class="truncate">{{ t("aiFactory.title") }}</span>
+        <BetaBadge class="shrink-0" />
+      </span>
+    </template>
+
     <template #header-tabs>
       <OTabs :model-value="activeTab" align="left" data-test="ai-factory-tabs" @change="navigate">
         <OTab
@@ -83,6 +90,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 import { computed } from "vue";
 import { useRoute, useRouter } from "vue-router";
 
+import BetaBadge from "@/components/common/BetaBadge.vue";
 import DateTime from "@/components/DateTime.vue";
 import { scopeQuery } from "@/composables/aiFactory/useAiFactoryScope";
 import type { DbmDateChange, DbmRange } from "@/composables/dbm/useDbmScope";

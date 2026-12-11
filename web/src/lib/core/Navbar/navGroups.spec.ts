@@ -723,11 +723,12 @@ describe("groupNavLinks", () => {
     expect(NAV_SUBNAV.traces.some((c) => c.name === "dbmDatabases")).toBe(false);
   });
 
-  it("gates the AI Factory child on its licence feature and keeps it lit on every tab", () => {
+  it("gates the AI Factory child on its licence feature, marks it beta and keeps it lit on every tab", () => {
     const child = NAV_GROUPS.find((g) => g.key === "infra")?.children.find(
       (c) => c.name === "aiFactoryOverview",
     );
     expect(child?.feature).toBe("ai_factory");
+    expect(child?.beta).toBe(true);
     expect(child?.activeOnRoutes).toEqual([
       "aiFactoryFleet",
       "aiFactoryWorkloads",
