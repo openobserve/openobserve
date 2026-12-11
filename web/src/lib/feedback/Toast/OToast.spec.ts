@@ -251,7 +251,8 @@ describe("OToast long message", () => {
     expect(fullBlock()).toBeNull();
 
     toggle()!.click();
-    await vueNextTick();
+    // The block loads on demand, so it renders a tick or two after the click.
+    await vi.waitFor(() => expect(fullBlock()).not.toBeNull());
     expect(fullBlock()?.textContent).toContain("line 40 of the compiler output");
     expect(
       document.body.querySelector('[data-test="o-toast-full-message-copy-btn"]'),

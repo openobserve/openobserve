@@ -16,9 +16,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <script setup lang="ts">
 import type { ToastProps, ToastEmits } from "./OToast.types";
-import { computed, ref, onUnmounted, watch } from "vue";
+import { computed, defineAsyncComponent, ref, onUnmounted, watch } from "vue";
 import OButton from "@/lib/core/Button/OButton.vue";
-import OCodeBlock from "@/lib/core/Code/OCodeBlock.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
@@ -112,6 +111,9 @@ const screenReaderTitle = computed(() => (props.title ? props.title : props.mess
 const isTopPosition = computed(() => props.position.startsWith("top-"));
 
 const detailsExpanded = ref(false);
+
+// Every page mounts the toast viewport; a static import would pull highlight.js into the entry bundle.
+const OCodeBlock = defineAsyncComponent(() => import("@/lib/core/Code/OCodeBlock.vue"));
 
 // Error messages are often raw backend output; past two lines the rest folds into a copyable block.
 const messageRef = ref<{ $el: HTMLElement } | null>(null);
