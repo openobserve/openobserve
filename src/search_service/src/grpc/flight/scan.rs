@@ -41,9 +41,9 @@ use rayon::slice::ParallelSliceMut;
 
 use super::{index::IndexPlan, plan::StreamSource, redaction::ScanRedaction};
 use crate::{
+    file_match::match_file,
     grpc::{QueryParams, storage, wal},
     inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
-    match_file,
     tantivy::aggregate::{IndexAggregate, prepare_aggregate},
 };
 

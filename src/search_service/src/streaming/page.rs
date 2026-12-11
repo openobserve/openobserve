@@ -20,7 +20,7 @@ use config::{
 
 /// The `from`/`size` page a request asks for, counted across partitions.
 pub(crate) struct Pagination {
-    /// Rows the page asks for; -1 is unlimited.
+    /// Rows the page asks for; only positive sizes cap the page.
     pub(crate) req_size: i64,
     /// The request's size, which an EXPLAIN still fetches with although nothing caps it.
     fetch_size: i64,
@@ -50,6 +50,9 @@ impl Pagination {
 
     /// Rows a partition still has to fetch: the requested ones plus those still to skip.
     pub(crate) fn rows_to_fetch(&self, streaming_aggs: bool) -> i64 {
+        if self.fetch_size <= 0 {
+            return self.fetch_size;
+        }
         if streaming_aggs {
             return self.fetch_size + self.from;
         }
@@ -95,13 +98,16 @@ impl Pagination {
 
     /// Never true under streaming aggs, whose rows only count once the last partition merges.
     pub(crate) fn is_full(&self) -> bool {
-        self.req_size != -1 && self.req_size != 0 && self.curr_res_size >= self.req_size
+        self.req_size > 0 && self.curr_res_size >= self.req_size
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use config::meta::search::{Request, Response, SearchEventType};
+    use config::{
+        QUERY_WITH_NO_LIMIT,
+        meta::search::{Request, Response, SearchEventType},
+    };
 
     use super::Pagination;
 
@@ -147,6 +153,42 @@ mod tests {
         page.skip(&mut second, false);
         assert_eq!(second.hits[0]["i"], 1);
         assert_eq!(page.rows_to_fetch(false), 2);
+    }
+
+    #[test]
+    fn unlimited_page_keeps_fetching_across_partitions() {
+        let mut page = page(QUERY_WITH_NO_LIMIT, 3);
+        assert_eq!(page.rows_to_fetch(false), QUERY_WITH_NO_LIMIT);
+        assert_eq!(page.rows_to_fetch(true), QUERY_WITH_NO_LIMIT);
+
+        let mut first = rows(2);
+        page.skip(&mut first, false);
+        page.take(&mut first);
+        assert!(first.hits.is_empty());
+        assert!(!page.is_full());
+        assert_eq!(page.rows_to_fetch(false), QUERY_WITH_NO_LIMIT);
+
+        let mut second = rows(4);
+        page.skip(&mut second, false);
+        page.take(&mut second);
+        assert_eq!(second.hits[0]["i"], 1);
+        assert_eq!(second.hits.len(), 3);
+        assert!(!page.is_full());
+    }
+
+    #[test]
+    fn default_limit_sizes_survive_offsets_and_partitions() {
+        for size in [-998, -1, 0] {
+            let mut page = page(size, 3);
+            assert_eq!(page.rows_to_fetch(false), size);
+            assert_eq!(page.rows_to_fetch(true), size);
+
+            let mut first = rows(5);
+            page.skip(&mut first, false);
+            page.take(&mut first);
+            assert_eq!(first.hits.len(), 2);
+            assert_eq!(page.rows_to_fetch(false), size);
+        }
     }
 
     #[test]
