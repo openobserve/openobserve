@@ -13,16 +13,82 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-//! The VRL a search runs on its result rows: per row on the leader, or once over a chunk's rows.
+//! The VRL a search runs on its result rows: per row, or once over all of a chunk's rows.
 
 use config::{
     meta::{
-        function::{RESULT_ARRAY_SKIP_VRL, VRLResultResolver},
+        function::{RESULT_ARRAY, RESULT_ARRAY_SKIP_VRL, VRLResultResolver, terminate_vrl},
         search::Response,
     },
-    utils::json,
+    utils::{base64, json},
 };
 use vector_enrichment::TableRegistry;
+
+/// A request's VRL, which the engine runs on each chunk after the sort and before the page cut.
+pub(crate) struct SearchVrl {
+    vrl: String,
+    result_array: bool,
+    org_id: String,
+    stream_names: Vec<String>,
+}
+
+impl SearchVrl {
+    /// Reads a request's VRL, base64 or plain; none when it is empty.
+    pub(crate) fn new(
+        query_fn: Option<&str>,
+        org_id: &str,
+        stream_names: Vec<String>,
+    ) -> Option<Self> {
+        let vrl = query_fn.map(|v| base64::decode_url(v).unwrap_or_else(|_| v.to_string()))?;
+        if vrl.trim().is_empty() {
+            return None;
+        }
+
+        let vrl = terminate_vrl(vrl);
+        Some(Self {
+            result_array: RESULT_ARRAY.is_match(vrl.trim()),
+            vrl,
+            org_id: org_id.to_string(),
+            stream_names,
+        })
+    }
+
+    pub(crate) fn apply(&self, res: &mut Response, trace_id: &str) {
+        if !self.result_array {
+            self.apply_rows(res, trace_id);
+            return;
+        }
+
+        // A chunk the search cut short holds only some of the rows the VRL reads as a whole.
+        if !res.is_partial {
+            let streams = self.stream_names.join(",");
+            apply_result_array_vrl(res, &self.vrl, &self.org_id, &streams, trace_id);
+        }
+    }
+
+    fn apply_rows(&self, res: &mut Response, trace_id: &str) {
+        if res.hits.is_empty() {
+            return;
+        }
+
+        let resolver = match compile(&self.vrl, &self.org_id) {
+            Ok(resolver) => resolver,
+            Err(err) => {
+                log::error!("[trace_id {trace_id}] search->vrl: compile err: {err}");
+                res.function_error.push(err);
+                return;
+            }
+        };
+
+        let hits = std::mem::take(&mut res.hits);
+        let (rows, error) = apply_rows(&resolver, hits, &self.org_id, &self.stream_names);
+        if let Some(msg) = error {
+            log::error!("[trace_id {trace_id}] Error applying vrl function: {msg}");
+            res.function_error.push(msg);
+        }
+        res.hits = rows;
+    }
+}
 
 /// Compiles a post-search VRL and loads the enrichment tables it reads.
 pub(crate) fn compile(vrl: &str, org_id: &str) -> Result<VRLResultResolver, String> {
@@ -37,7 +103,7 @@ pub(crate) fn compile(vrl: &str, org_id: &str) -> Result<VRLResultResolver, Stri
 
 /// Runs a `#ResultArray#` VRL over a chunk's hits as one array; a failure keeps the hits and is
 /// reported in the chunk's function errors.
-pub fn apply_result_array_vrl(
+pub(crate) fn apply_result_array_vrl(
     res: &mut Response,
     vrl: &str,
     org_id: &str,
@@ -129,7 +195,7 @@ pub(crate) fn flatten_vrl_result(value: json::Value) -> Option<json::Value> {
 mod tests {
     use config::{meta::search::Response, utils::json};
 
-    use super::{apply_result_array_vrl, apply_rows, compile, flatten_vrl_result};
+    use super::{SearchVrl, apply_result_array_vrl, apply_rows, compile, flatten_vrl_result};
 
     fn run(vrl: &str, hits: Vec<json::Value>) -> Response {
         let mut res = Response {
@@ -230,5 +296,32 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![json::json!({"nested_value": 42})]
         );
+    }
+
+    #[test]
+    fn a_search_vrl_reads_base64_or_plain_and_skips_an_array_vrl_on_a_cut_short_chunk() {
+        assert!(SearchVrl::new(Some("  "), "default", vec![]).is_none());
+        assert!(SearchVrl::new(None, "default", vec![]).is_none());
+
+        let row = SearchVrl::new(Some(".b = 1"), "default", vec!["s".to_string()]).unwrap();
+        let mut res = Response {
+            hits: vec![json::json!({"a": 1})],
+            ..Default::default()
+        };
+        row.apply(&mut res, "t");
+        assert_eq!(res.hits, vec![json::json!({"a": 1, "b": 1})]);
+
+        let encoded = config::utils::base64::encode_url("#ResultArray#\n. = []");
+        let array = SearchVrl::new(Some(&encoded), "default", vec!["s".to_string()]).unwrap();
+        let mut cut_short = Response {
+            hits: vec![json::json!({"a": 1})],
+            is_partial: true,
+            ..Default::default()
+        };
+        array.apply(&mut cut_short, "t");
+        assert_eq!(cut_short.hits.len(), 1);
+        cut_short.is_partial = false;
+        array.apply(&mut cut_short, "t");
+        assert!(cut_short.hits.is_empty());
     }
 }

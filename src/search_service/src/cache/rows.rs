@@ -70,11 +70,11 @@ impl RowsCacheKey {
             return None;
         }
 
-        // Serialized as one JSON value so no field's text can shift into another's.
+        // Serialized as one JSON value so no field's text can shift into another's. The engine runs
+        // the VRL after reading the rows, so it shapes none of them.
         let body = serde_json::json!([
             ROWS_CACHE_VERSION,
             query.sql,
-            query.query_fn,
             query.quick_mode,
             query.timezone,
             query.size,
@@ -536,13 +536,12 @@ mod tests {
         assert!(key(&req, StreamType::EnrichmentTables).is_none());
 
         req.query.query_fn = Some(".a = 1".to_string());
-        assert_ne!(key(&req, StreamType::Logs).unwrap(), plain);
-        let with_vrl = key(&req, StreamType::Logs).unwrap();
+        assert_eq!(key(&req, StreamType::Logs).unwrap(), plain);
         req.local_mode = Some(true);
-        assert_ne!(key(&req, StreamType::Logs).unwrap(), with_vrl);
+        assert_ne!(key(&req, StreamType::Logs).unwrap(), plain);
         req.local_mode = None;
         req.query.uses_zo_fn = true;
-        assert_ne!(key(&req, StreamType::Logs).unwrap(), with_vrl);
+        assert_ne!(key(&req, StreamType::Logs).unwrap(), plain);
         req.query.uses_zo_fn = false;
 
         let (mut regions, mut clusters) = (req.clone(), req.clone());

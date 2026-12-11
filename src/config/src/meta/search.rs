@@ -1491,8 +1491,6 @@ pub struct ValuesRequest {
     #[serde(default)]
     pub clusters: Vec<String>,
     #[serde(default)]
-    pub vrl_fn: Option<String>,
-    #[serde(default)]
     pub start_time: Option<i64>,
     #[serde(default)]
     pub end_time: Option<i64>,
@@ -3053,7 +3051,6 @@ mod tests {
             no_count: true,
             regions: vec!["region1".to_string()],
             clusters: vec!["cluster1".to_string()],
-            vrl_fn: Some("vrl_fn".to_string()),
             start_time: Some(100),
             end_time: Some(200),
             filter: Some("filter_expr".to_string()),
@@ -3070,7 +3067,6 @@ mod tests {
         assert!(request.no_count);
         assert_eq!(request.regions.len(), 1);
         assert_eq!(request.clusters.len(), 1);
-        assert_eq!(request.vrl_fn, Some("vrl_fn".to_string()));
         assert_eq!(request.start_time, Some(100));
         assert_eq!(request.end_time, Some(200));
         assert_eq!(request.filter, Some("filter_expr".to_string()));

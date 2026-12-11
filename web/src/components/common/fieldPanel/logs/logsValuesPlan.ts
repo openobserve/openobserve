@@ -99,11 +99,6 @@ export function createValuesPlanner(deps: ValuesPlanDeps) {
     return `SELECT * FROM "${INDEX_PLACEHOLDER}"${whereClause ? ` WHERE ${whereClause}` : ""}`;
   };
 
-  const vrlFunction = () =>
-    searchObj.data.tempFunctionContent !== "" && searchObj.data.transformType === "function"
-      ? b64EncodeUnicode(searchObj.data.tempFunctionContent) || ""
-      : "";
-
   // A stream the text filter cannot search is named.
   const nothingToAskError = (streams: string[], textWhere: Map<string, string> | null) => {
     const skipped = streams.filter((stream) => textWhere?.get(stream) === "FALSE");
@@ -143,8 +138,6 @@ export function createValuesPlanner(deps: ValuesPlanDeps) {
       searchObj.meta.sqlMode === true && searchObj.data.stream.selectedStream.length > 1
         ? deps.extractValueQuery()
         : {};
-    const vrlFn = vrlFunction();
-
     if (isFilterHeld(searchObj, zoConfig)) {
       return { error: t("search.searchQueryEmptyOrInvalid"), payloads: [] };
     }
@@ -169,7 +162,6 @@ export function createValuesPlanner(deps: ValuesPlanDeps) {
         no_count: false,
         regions: searchObj.meta.regions,
         clusters: searchObj.meta.clusters,
-        vrl_fn: vrlFn,
         start_time: range.startTime,
         end_time: range.endTime,
         timeout: 30000,
