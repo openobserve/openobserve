@@ -14,8 +14,14 @@ export interface SecretInputProps {
   replaceLabel: I18nText;
   keepLabel: I18nText;
   willReplaceLabel: I18nText;
-  showLabel: I18nText;
-  hideLabel: I18nText;
+  /** Required while `revealable`; names the show and hide toggle. */
+  showLabel?: I18nText;
+  hideLabel?: I18nText;
+  /** `false` drops the show toggle, for values the product never displays, even to their author. */
+  revealable?: boolean;
+  placeholder?: I18nText;
+  /** Hint under the field while it has no error; not shown in the unchanged state. */
+  helpText?: I18nText;
   required?: boolean;
   disabled?: boolean;
   error?: boolean;

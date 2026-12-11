@@ -43,7 +43,7 @@ import i18n, {
 } from "@/locales";
 import enMessages from "@/locales/languages/en-US.json";
 import enSecurityMessages from "@/locales/languages/security/en-US.json";
-import entryMessages from "@/locales/languages/en-US.json?without=serviceVersions,autoresolve,starterPacks,aiToolset,aiMemory,alertCalibration,statusPages,slackApp,deviceSources,cicdSources,dbmSources,correlation";
+import entryMessages from "@/locales/languages/en-US.json?without=serviceVersions,autoresolve,starterPacks,aiToolset,aiMemory,alertCalibration,statusPages,slackApp,deviceSources,cicdSources,dbmSources,correlation,secrets";
 
 const withNavigatorLanguage = (language: string, assertion: () => void) => {
   const descriptor = Object.getOwnPropertyDescriptor(navigator, "language");
@@ -108,6 +108,7 @@ describe("locale registry stays in sync", () => {
     expect(entryMessages).not.toHaveProperty("cicdSources");
     expect(entryMessages).not.toHaveProperty("dbmSources");
     expect(entryMessages).not.toHaveProperty("correlation");
+    expect(entryMessages).not.toHaveProperty("secrets");
     await loadLazyLocaleBlocks();
     // setupTests merges the Security namespace into en-us as well.
     expect(i18n.global.getLocaleMessage("en-us")).toEqual({
