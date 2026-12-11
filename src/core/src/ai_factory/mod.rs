@@ -35,6 +35,7 @@ use o2_enterprise::enterprise::ai_factory::{
     AiFactoryPort, IncidentRef, JobRecord, Row, StreamKind, rollup,
 };
 use sea_orm::{ColumnTrait, Condition, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
+use search_service::input::SearchInput;
 use serde_json::Value;
 
 use crate::{
@@ -75,7 +76,8 @@ impl AiFactoryPort for CorePort {
             false,
         );
         let trace_id = config::ider::generate();
-        let resp = match crate::search::search(&trace_id, org, stream_type, None, &req).await {
+        let input = SearchInput::internal(&trace_id, org, stream_type, req);
+        let resp = match search_service::search(input).await {
             Ok(resp) => resp,
             Err(infra::errors::Error::ErrorCode(
                 infra::errors::ErrorCodes::SearchStreamNotFound(_),
