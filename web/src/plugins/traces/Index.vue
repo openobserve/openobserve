@@ -828,6 +828,15 @@ const fieldSource = useTracesFieldSource({
 });
 // Only once the new stream's fields and query are final, or open fields fetch from a half-applied state.
 const refreshOpenFieldValues = () => fieldSource.refreshOpenFieldValues();
+// Open fields are never refetched by a run; each one whose counts predate it offers its own refresh.
+watch(
+  () => searchObj.loading,
+  (loading, wasLoading) => {
+    if (wasLoading && !loading) fieldSource.markStaleFields();
+  },
+  // The grouped run sets loading back within one tick, which a deferred watcher never sees.
+  { flush: "sync" },
+);
 const { getStreams, getStream } = useStreams(t);
 const chartRedrawTimeout = ref(null);
 const { fetchQueryDataWithHttpStream, cancelStreamQueryBasedOnRequestId } = useHttpStreaming();
@@ -1524,6 +1533,7 @@ async function getQueryData(
       sqlRanView.value = searchObj.meta.sqlMode ? searchObj.meta.searchMode : null;
       dropStaleSelection();
       searchObj.meta.lastRunSignature = tracesSearchRunSignature(searchObj);
+      fieldSource.noteRun();
     }
     if (submittedSql && searchObj.meta.searchMode === "spans") {
       const paging = sqlPaging(

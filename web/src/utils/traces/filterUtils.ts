@@ -72,6 +72,11 @@ export const replaceExistingFieldCondition = (
   return null;
 };
 
+const isFieldGroup = (where: string, fieldName: string): boolean => {
+  const condPat = fieldConditionPattern(fieldName, `(?:=|!=|>=|<=|>|<|is(?:\\s+not)?)`);
+  return new RegExp(`^${fieldGroupPattern(condPat)}$`, "i").test(`(${where})`);
+};
+
 /**
  * Removes all conditions for `fieldName` from `queryStr`.
  * The whole string is treated as the WHERE clause. Cleans up dangling AND
@@ -108,14 +113,18 @@ export const applyFilterTerm = (
   baseValue: string,
   mode: "replace" | "append" = "replace",
 ): string => {
+  const fieldName = mode === "append" ? null : getFieldFromExpression(filter);
   // ANDing onto a bare top-level OR would bind only to its last branch.
   const base = baseValue.trim();
-  if (base && splitTopLevel(base, "or").length > 1) return `${wrapInParens(base)} and ${filter}`;
+  if (base && splitTopLevel(base, "or").length > 1) {
+    // An OR of only this field's conditions is its whole condition, as it is once bracketed.
+    if (fieldName && isFieldGroup(base, fieldName)) return filter;
+    return `${wrapInParens(base)} and ${filter}`;
+  }
 
   // The whole base value is the where clause — never split it on "|". The split
   // is quote-unaware, so a pipe inside a term such as match_all('text | error')
   // would be rejoined as "| " and silently alter the search term.
-  const fieldName = mode === "append" ? null : getFieldFromExpression(filter);
   const replaced = fieldName ? replaceExistingFieldCondition(baseValue, fieldName, filter) : null;
 
   if (replaced !== null) return replaced;

@@ -1341,6 +1341,7 @@ export default defineComponent({
           ? t("traces.sqlMode.putConditionInWhere")
           : t("traces.sqlMode.editWhereToRemove", { field });
         toast({ message, variant: "info" });
+        searchObj.data.stream.refusedSqlPicks += 1;
         return;
       }
       if (next) owned[field] = { text: next, values: [...values], exclude };
