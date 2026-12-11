@@ -28,7 +28,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :rows="3"
       autogrow
       :max-rows="10"
-      :help-text="editPausesTrigger ? t('autoresolve.saved.form.editPausesHelp') : undefined"
       required
       data-test="autoresolve-saved-form-goal"
     />
@@ -60,36 +59,36 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         data-test="autoresolve-saved-form-connections-removed"
       />
     </AutoResolveConnectionPicker>
-    <OFormSelect
-      name="trigger_kind"
-      :label="t('autoresolve.saved.form.runsWhen')"
-      :options="kindOptions"
-      :help-text="kindHelp"
-      required
-      data-test="autoresolve-saved-form-runs-when"
-    />
-    <OFormSelect
-      v-if="kind !== 'person'"
-      name="trigger_alert_id"
-      :label="
-        kind === 'incident'
-          ? t('autoresolve.saved.form.incidentAlert')
-          : t('autoresolve.saved.form.alert')
-      "
-      :placeholder="t('autoresolve.saved.form.alertPlaceholder')"
-      :options="alertOptions"
-      :loading="alerts.isPending.value"
-      :help-text="alertsHelp"
-      searchable
-      required
-      data-test="autoresolve-saved-form-alert"
-    />
-    <OBanner
-      v-if="kind !== 'person' && !triggersFireHere && slackApprovalAvailable"
-      variant="info"
-      :content="t('autoresolve.saved.regionNotice')"
-      data-test="autoresolve-saved-form-region-notice"
-    />
+
+    <div
+      v-if="nextVersion !== null"
+      class="flex flex-col gap-2"
+      data-test="autoresolve-saved-form-versions"
+    >
+      <p class="text-text-secondary m-0 text-sm" data-test="autoresolve-saved-form-version-line">
+        {{ t("autoresolve.saved.form.versionLine", { version: nextVersion }) }}
+      </p>
+      <template v-if="linkedAlerts.length">
+        <span class="text-text-label text-sm font-medium">
+          {{ t("autoresolve.saved.form.alsoMove") }}
+        </span>
+        <OFormCheckboxGroup
+          name="also_move_alert_ids"
+          :aria-label="t('autoresolve.saved.form.alsoMove')"
+          data-test="autoresolve-saved-form-also-move"
+        >
+          <div class="flex flex-col gap-1.5">
+            <OCheckbox
+              v-for="alert in linkedAlerts"
+              :key="alert.id"
+              :value="alert.id"
+              :label="raw(alert.name)"
+              :data-test="`autoresolve-saved-form-also-move-${alert.id}`"
+            />
+          </div>
+        </OFormCheckboxGroup>
+      </template>
+    </div>
 
     <div
       class="flex flex-wrap items-center justify-end gap-2"
@@ -127,30 +126,28 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 import { computed, ref, watch } from "vue";
 import { useMutation, useQuery } from "@tanstack/vue-query";
 import OButton from "@/lib/core/Button/OButton.vue";
-import OBanner from "@/lib/feedback/Banner/OBanner.vue";
+import OCheckbox from "@/lib/forms/Checkbox/OCheckbox.vue";
+import OFormCheckboxGroup from "@/lib/forms/Checkbox/OFormCheckboxGroup.vue";
 import OInlineNotice from "@/lib/feedback/InlineNotice/OInlineNotice.vue";
 import OForm from "@/lib/forms/Form/OForm.vue";
 import { useOForm } from "@/lib/forms/Form/useOForm";
 import OFormInput from "@/lib/forms/Input/OFormInput.vue";
 import OFormTextarea from "@/lib/forms/Input/OFormTextarea.vue";
-import OFormSelect from "@/lib/forms/Select/OFormSelect.vue";
 import AutoResolveConnectionPicker from "@/components/autoresolve/AutoResolveConnectionPicker.vue";
 import { useOrgId } from "@/composables/query/useOrgId";
 import {
   autoresolveErrorConnection,
   autoresolveErrorStatus,
   DEFAULT_MAX_CONNECTIONS,
-  isForbidden,
   type AutoResolveConnectionRef,
   type AutoResolveRun,
   type AutoResolveSaved,
-  type AutoResolveSavedInput,
+  type AutoResolveSavedEdit,
 } from "@/services/autoresolve";
 import {
   createAutoResolveSavedMutation,
   updateAutoResolveSavedMutation,
 } from "@/services/autoresolve.queries";
-import { alertsListQuery } from "@/services/alerts.queries";
 import { mcpToolsetsQuery } from "@/services/ai_toolsets.queries";
 import productAnalytics from "@/services/product_analytics";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
@@ -175,22 +172,16 @@ const props = withDefaults(
     saved?: AutoResolveSaved | null;
     /** The finished run a new AutoResolve is saved from. */
     fromRun?: AutoResolveRun | null;
-    triggersFireHere: boolean;
-    /** False: alert and incident triggers cannot be turned on, so only a person can start it. */
-    slackApprovalAvailable?: boolean;
     maxConnections?: number;
   }>(),
   {
     saved: null,
     fromRun: null,
-    slackApprovalAvailable: true,
     maxConnections: DEFAULT_MAX_CONNECTIONS,
   },
 );
 
 const emit = defineEmits<{ saved: [view: AutoResolveSaved]; cancel: [] }>();
-
-const SLACK = raw("Slack");
 
 const { t } = useI18nTyped();
 const orgId = useOrgId();
@@ -206,23 +197,24 @@ const onSubmit = async (value: AutoResolveSavedFormValues) => {
     removedLine.value?.$el?.scrollIntoView?.({ block: "nearest" });
     return;
   }
-  const body: AutoResolveSavedInput = {
+  const fields = {
     name: value.name.trim(),
     goal: value.goal.trim(),
     connection_ids: [...value.connection_ids],
-    trigger_kind: value.trigger_kind,
-    trigger_alert_id: value.trigger_kind === "person" ? null : value.trigger_alert_id,
-    from_run_id: props.saved ? null : (props.fromRun?.id ?? null),
   };
   try {
-    const view = props.saved
-      ? await update.mutateAsync({ id: props.saved.id, body })
-      : await create.mutateAsync(body);
-    if (!props.saved) {
-      productAnalytics.track("autoresolve_saved", {
-        trigger_kind: body.trigger_kind,
-        from_run: !!body.from_run_id,
-      });
+    let view: AutoResolveSaved;
+    if (props.saved) {
+      const ticked = new Set(value.also_move_alert_ids);
+      const moved = linkedAlerts.value.map((a) => a.id).filter((id) => ticked.has(id));
+      const body: AutoResolveSavedEdit = moved.length
+        ? { ...fields, also_move_alert_ids: moved }
+        : fields;
+      view = await update.mutateAsync({ id: props.saved.id, body });
+    } else {
+      const fromRunId = props.fromRun?.id ?? null;
+      view = await create.mutateAsync({ ...fields, from_run_id: fromRunId });
+      productAnalytics.track("autoresolve_saved", { from_run: !!fromRunId });
     }
     emit("saved", view);
   } catch (err) {
@@ -246,12 +238,20 @@ const form = useOForm({
   schema: makeAutoResolveSavedSchema(t),
   onSubmit,
 });
-const kind = form.useStore((s) => s.values.trigger_kind);
 const chosenIds = form.useStore((s) => s.values.connection_ids);
 
-const editPausesTrigger = computed(
-  () => !!props.saved && props.saved.trigger.kind !== "person" && props.saved.trigger.enabled,
+// Without links there is no alert to move, so the next version goes unsaid.
+const nextVersion = computed(() =>
+  props.saved?.triggers.length ? props.saved.version_n + 1 : null,
 );
+// One alert can hold two links (it fires, and its incident opens); a tick moves both.
+const linkedAlerts = computed(() => {
+  const names = new Map<string, string>();
+  for (const link of props.saved?.triggers ?? []) {
+    if (link.alert_name !== null) names.set(link.alert_id, link.alert_name);
+  }
+  return [...names].map(([id, name]) => ({ id, name }));
+});
 
 // A chosen MCP this person cannot update, or one since removed, stays under its stored name.
 const connectionOptions = computed<AutoResolveConnectionRef[]>(() => {
@@ -301,59 +301,5 @@ const connectionsHelp = computed<I18nText>(() => {
     ? connectionLimitText(chosenIds.value.length, props.maxConnections, t)
     : null;
   return limit ?? t("autoresolve.saved.form.connectionsHelp");
-});
-
-const noTriggers = computed(() => !props.slackApprovalAvailable);
-const kindOptions = computed(() => [
-  { label: t("autoresolve.saved.kind.person"), value: "person" },
-  { label: t("autoresolve.saved.kind.alert"), value: "alert", disabled: noTriggers.value },
-  { label: t("autoresolve.saved.kind.incident"), value: "incident", disabled: noTriggers.value },
-]);
-
-const kindHelp = computed<I18nText | undefined>(() => {
-  if (noTriggers.value) return t("autoresolve.saved.slackUnavailable");
-  if (!props.saved && kind.value !== "person") {
-    return t("autoresolve.saved.form.createTriggerHelp", { slack: SLACK });
-  }
-  return undefined;
-});
-
-// A new AutoResolve saved from a triggered run could not be saved with that trigger here.
-watch(
-  noTriggers,
-  (off) => {
-    if (off && !props.saved && kind.value !== "person")
-      form.setFieldValue("trigger_kind", "person");
-  },
-  { immediate: true },
-);
-
-const alerts = useQuery(() =>
-  Object.assign(alertsListQuery(orgId.value, "", undefined, undefined, { silentForbidden: true }), {
-    enabled: !!orgId.value && kind.value !== "person",
-  }),
-);
-const alertOptions = computed(() => {
-  const rows = (alerts.data.value ?? []) as { alert_id: string; name: string }[];
-  const options = rows.map((a) => ({ label: raw(a.name), value: a.alert_id }));
-  const stored = props.saved?.trigger.alert_id;
-  if (stored && !rows.some((a) => a.alert_id === stored)) {
-    const name = props.saved?.trigger.alert_name;
-    options.push({
-      label: name ? raw(name) : t("autoresolve.saved.form.alertGone"),
-      value: stored,
-    });
-  }
-  return options;
-});
-
-const alertsHelp = computed<I18nText | undefined>(() => {
-  if (alerts.isPending.value && !alerts.error.value) return undefined;
-  if (alerts.error.value) {
-    return isForbidden(alerts.error.value)
-      ? t("autoresolve.saved.form.alertsForbidden")
-      : t("autoresolve.saved.form.alertsFailed");
-  }
-  return alertOptions.value.length ? undefined : t("autoresolve.saved.form.alertsNone");
 });
 </script>

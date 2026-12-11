@@ -245,6 +245,7 @@ async fn start_run_after(
 
 /// Return false on a lost state guard; dispatch non-cancel workflows after commit.
 pub async fn update_run(org_id: &str, run_id: &str, patch: RunUpdate) -> anyhow::Result<bool> {
+    let ends = patch.state.is_some_and(|state| state.is_terminal());
     let incident_id = if patch.event.is_some() {
         match runs_table::get_rw(org_id, run_id).await? {
             Some(run) => incident_subject(&runs_table::to_item(&run).subject_type, &run.subject_id),
@@ -256,7 +257,12 @@ pub async fn update_run(org_id: &str, run_id: &str, patch: RunUpdate) -> anyhow:
     } else {
         None
     };
-    write_run(org_id, run_id, patch, incident_id.as_deref()).await
+    let written = write_run(org_id, run_id, patch, incident_id.as_deref()).await?;
+    // Every write that ends an analysis carries an event, so its incident is known here.
+    if let (true, true, Some(incident_id)) = (written, ends, &incident_id) {
+        crate::autoresolve::analysis_wait::on_incident_analysed(org_id, incident_id);
+    }
+    Ok(written)
 }
 
 /// End as failed with one failure event; count only a winning write.

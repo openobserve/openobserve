@@ -13,7 +13,8 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-// Lapse AutoResolve plans nobody decided on and end runs whose turn or step went silent.
+// Lapse AutoResolve plans nobody decided on, end runs whose turn or step went silent, and start
+// runs whose wait for an incident's analysis is over.
 
 use config::{cluster::LOCAL_NODE, spawn_pausable_job, utils::time::now_micros};
 use openobserve_core::autoresolve::sweep::sweep;
@@ -31,11 +32,12 @@ pub fn run() {
         let counts = sweep(now_micros()).await;
         if !counts.is_empty() {
             log::info!(
-                "[AUTORESOLVE_SWEEP] lapsed {}, failed {}, outcome unknown {}, check retried {}",
+                "[AUTORESOLVE_SWEEP] lapsed {}, failed {}, outcome unknown {}, check retried {}, started after analysis {}",
                 counts.lapsed,
                 counts.failed,
                 counts.outcome_unknown,
-                counts.check_retried
+                counts.check_retried,
+                counts.started_after_analysis
             );
         }
     });

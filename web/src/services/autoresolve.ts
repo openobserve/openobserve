@@ -25,6 +25,7 @@ import type {
 } from "./incidents";
 
 export type AutoResolveRunState =
+  | "waiting_analysis"
   | "investigating"
   | "waiting_approval"
   | "proceeding"
@@ -75,8 +76,10 @@ export interface AutoResolveSummary {
   connections: (AutoResolveConnectionRef & { can_approve: boolean })[];
   region: string;
   triggers_fire_here: boolean;
-  /** False when this deployment cannot post Slack approvals, so alert and incident triggers stay off. */
+  /** False when this deployment cannot post Slack approvals, so no alert can be attached. */
   slack_approval_available: boolean;
+  /** The org chose the Slack channel its approvals are asked in. */
+  has_slack_channel: boolean;
   /** How many connections one run may be given. */
   max_connections: number;
 }
@@ -349,42 +352,90 @@ export interface AutoResolveErrorBody {
 
 export type AutoResolveTriggerKind = "person" | "alert" | "incident";
 
+/** What a link starts on: its alert firing, or an incident that alert opens. */
+export type AutoResolveLinkKind = Exclude<AutoResolveTriggerKind, "person">;
+
+/** One alert a saved AutoResolve starts from, with its own switch. */
 export interface AutoResolveSavedTrigger {
-  kind: AutoResolveTriggerKind;
-  alert_id: string | null;
-  /** Null when the alert is gone. */
+  id: string;
+  kind: AutoResolveLinkKind;
+  alert_id: string;
+  /** Null when the alert was deleted. */
   alert_name: string | null;
+  /** Null when the alert was deleted. */
+  alert_enabled: boolean | null;
   enabled: boolean;
-  /** An edit turned it off; someone who may approve must turn it on again. */
-  paused_for_reapproval: boolean;
+  /** Who attached it, or last approved it. */
   approved_by: string | null;
   approved_at_us: number | null;
+  /** The version of the AutoResolve this link runs. */
+  version_n: number;
+  /** Null until someone moves the link to another version. */
+  version_moved_by: string | null;
+  version_moved_at_us: number | null;
 }
 
 /** One saved AutoResolve (the server's `SavedView`). */
 export interface AutoResolveSaved {
   id: string;
   name: string;
+  /** The latest version; `goal` and `connections` are this version's. */
+  version_n: number;
   goal: string;
   connections: AutoResolveConnectionRef[];
-  trigger: AutoResolveSavedTrigger;
+  /** Oldest link first; empty when only a person starts it. */
+  triggers: AutoResolveSavedTrigger[];
   created_by: string;
   created_at_us: number;
   updated_at_us: number;
   from_run_id: string | null;
-  /** This region evaluates alerts and incidents, so its triggers fire. */
+  /** This region evaluates alerts and incidents, so its alerts start it. */
   triggers_fire_here: boolean;
   /** Who may approve changes through its MCPs, read from IAM as for a run. */
   approvers: AutoResolveApprover[];
 }
 
-/** Body of `POST /saved` and `PUT /saved/{id}`; an edit ignores `from_run_id`. */
-export interface AutoResolveSavedInput {
+/** Body of `POST /saved/{id}/triggers`. */
+export interface AutoResolveSavedTriggerInput {
+  alert_id: string;
+  kind: AutoResolveLinkKind;
+}
+
+/** One row of `GET /saved/{id}/versions`, newest first. */
+export interface AutoResolveVersionRow {
+  n: number;
+  saved_by: string;
+  saved_at_us: number;
+  /** How many links run this version. */
+  alerts: number;
+  /** The latest move of a link onto this version. */
+  last_move: { by: string; at_us: number } | null;
+}
+
+/** `GET /saved/{id}/versions/{n}`: what one version runs. */
+export interface AutoResolveVersion {
+  n: number;
+  goal: string;
+  connections: AutoResolveConnectionRef[];
+  saved_by: string;
+  saved_at_us: number;
+}
+
+interface AutoResolveSavedFields {
   name: string;
   goal: string;
   connection_ids: string[];
-  trigger_kind: AutoResolveTriggerKind;
-  trigger_alert_id: string | null;
+}
+
+/** Body of `PUT /saved/{id}`; a changed goal or MCP list makes a version and moves no link. */
+export interface AutoResolveSavedEdit extends AutoResolveSavedFields {
+  /** The alerts whose links move to the new version in the same save. */
+  also_move_alert_ids?: string[];
+}
+
+/** Body of `POST /saved`. */
+export interface AutoResolveSavedInput extends AutoResolveSavedFields {
+  triggers?: AutoResolveSavedTriggerInput[];
   from_run_id: string | null;
 }
 
@@ -480,8 +531,9 @@ export interface AutoResolveRun {
   thread: RcaThread;
   /** Set only while a turn is live: investigating, proceeding or checking. */
   turn: AutoResolveTurnStatus | null;
-  /** The saved AutoResolve this run belongs to; null for a run started from the goal box. */
-  autoresolve?: { id: string; name: string } | null;
+  /** The saved AutoResolve this run belongs to; null for a run started from the goal box.
+   *  `version_n` is null for a run started before versions. */
+  autoresolve?: { id: string; name: string; version_n?: number | null } | null;
   /** The org's connections this run does not have, by name. */
   not_connected?: string[];
   corrections_used?: AutoResolveCorrectionUsed[];
@@ -596,6 +648,8 @@ const parseLiveFrame = (frame: string): AutoResolveLiveEvent | null => {
 const base = (org: string) => `/api/v2/${org}/autoresolve`;
 const runPath = (org: string, id: string) => `${base(org)}/runs/${encodeURIComponent(id)}`;
 const savedPath = (org: string, id: string) => `${base(org)}/saved/${encodeURIComponent(id)}`;
+const savedTriggerPath = (org: string, id: string, triggerId: string) =>
+  `${savedPath(org, id)}/triggers/${encodeURIComponent(triggerId)}`;
 
 // These calls show the server's 403 sentence themselves, so the access toast stays quiet.
 const rendersForbidden = { skipAccessToast: true };
@@ -649,27 +703,56 @@ const autoresolve = {
       rendersForbidden,
     ),
 
-  listSaved: (org: string) => http().get<{ autoresolve: AutoResolveSaved[] }>(`${base(org)}/saved`),
+  /** With `alertId`, only the ones that start from that alert. */
+  listSaved: (org: string, filter?: { alertId?: string }) =>
+    http().get<{ autoresolve: AutoResolveSaved[] }>(`${base(org)}/saved`, {
+      params: { alert_id: filter?.alertId },
+    }),
 
   getSaved: (org: string, id: string) => http().get<AutoResolveSaved>(savedPath(org, id)),
 
   createSaved: (org: string, body: AutoResolveSavedInput) =>
     http().post<AutoResolveSaved>(`${base(org)}/saved`, body, rendersForbidden),
 
-  updateSaved: (org: string, id: string, body: AutoResolveSavedInput) =>
+  updateSaved: (org: string, id: string, body: AutoResolveSavedEdit) =>
     http().put<AutoResolveSaved>(savedPath(org, id), body, rendersForbidden),
 
   deleteSaved: (org: string, id: string) =>
     http().delete<void>(savedPath(org, id), rendersForbidden),
 
-  setTrigger: (org: string, id: string, enabled: boolean) =>
-    http().post<AutoResolveSaved>(`${savedPath(org, id)}/trigger`, { enabled }, rendersForbidden),
+  listSavedVersions: (org: string, id: string) =>
+    http().get<AutoResolveVersionRow[]>(`${savedPath(org, id)}/versions`),
 
-  /** With `incidentId` the run becomes the incident's run; 409 while that incident has a live one. */
-  runSaved: (org: string, id: string, incidentId?: string) =>
+  getSavedVersion: (org: string, id: string, n: number) =>
+    http().get<AutoResolveVersion>(`${savedPath(org, id)}/versions/${n}`),
+
+  addSavedTrigger: (org: string, id: string, body: AutoResolveSavedTriggerInput) =>
+    http().post<AutoResolveSaved>(`${savedPath(org, id)}/triggers`, body, rendersForbidden),
+
+  setSavedTriggerEnabled: (org: string, id: string, triggerId: string, enabled: boolean) =>
+    http().put<AutoResolveSaved>(
+      savedTriggerPath(org, id, triggerId),
+      { enabled },
+      rendersForbidden,
+    ),
+
+  /** Moves one link to another version, newer or older. */
+  setSavedTriggerVersion: (org: string, id: string, triggerId: string, versionN: number) =>
+    http().put<AutoResolveSaved>(
+      savedTriggerPath(org, id, triggerId),
+      { version_n: versionN },
+      rendersForbidden,
+    ),
+
+  removeSavedTrigger: (org: string, id: string, triggerId: string) =>
+    http().delete<AutoResolveSaved>(savedTriggerPath(org, id, triggerId), rendersForbidden),
+
+  /** With `incidentId` the run becomes the incident's run; 409 while that incident has a live one.
+   *  With `triggerId` it runs that link's version, else the latest. */
+  runSaved: (org: string, id: string, incidentId?: string, triggerId?: string) =>
     http().post<{ run_id: string }>(
       `${savedPath(org, id)}/run`,
-      incidentId ? { incident_id: incidentId } : undefined,
+      incidentId || triggerId ? { incident_id: incidentId, trigger_id: triggerId } : undefined,
       rendersForbidden,
     ),
 

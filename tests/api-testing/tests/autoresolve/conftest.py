@@ -5,8 +5,11 @@ helpers/autoresolve_agent_mock.py as its O2_AGENT_URL. The mock stands in for th
 options (a dry run, a change), runs the approved steps and reports `worked`; `[af-step:fail]` and `[af-verdict:worse]`
 in the goal change the ending.
 
+A link to an alert also needs Slack approval: O2_SLACK_ENABLED, O2_SLACK_INSIGHTS_ENABLED and the AutoObserve decision
+routes on the server, with helpers/slack_mock.py as its O2_SLACK_API_BASE_URL (SLACK_MOCK_URL is where it listens).
+
 AUTORESOLVE_REQUIRED=1 (set in ent CI) turns every skip of this suite into a failure, so a closed gate or a
-missing mock cannot pass as silent skips. AUTORESOLVE_AGENT_MOCK_URL is where the mock listens.
+missing mock cannot pass as silent skips. AUTORESOLVE_AGENT_MOCK_URL is where the agent mock listens.
 """
 
 import base64
@@ -14,16 +17,20 @@ import logging
 import os
 import time
 import uuid
+from urllib.parse import parse_qs, urlparse
 
 import pytest
 import requests
 
+from helpers.slack_mock import member, mock_code
 from support.wait import wait_until
 
 log = logging.getLogger("o2-api.autoresolve")
 
 ORG_ID = os.environ.get("TEST_ORG_ID", "default")
 MOCK_URL = os.environ.get("AUTORESOLVE_AGENT_MOCK_URL", "http://127.0.0.1:5098").rstrip("/")
+SLACK_MOCK_URL = os.environ.get("SLACK_MOCK_URL", "http://127.0.0.1:5099").rstrip("/")
+SLACK_CHANNEL = {"id": "C0ARAPI1", "name": "autoresolve-approvals"}
 USER_PASSWORD = "Complexpass#123"
 # The mock answers at once; the slack covers a slow runner.
 RUN_TIMEOUT = 60
@@ -199,6 +206,54 @@ def new_run(api, toolset):
     return start
 
 
+@pytest.fixture(scope="session")
+def slack_channel(root, base):
+    """The Slack channel triggered runs ask in, without which a link to an alert is refused; chosen once, on the mock."""
+    summary = root.get(f"{base}api/v2/{ORG_ID}/autoresolve/summary").json()
+    if not summary["slack_approval_available"]:
+        skip_or_fail("Slack approval is off: the server needs O2_SLACK_ENABLED=true and the Slack mock.")
+    if summary["has_slack_channel"]:
+        yield
+        return
+    team = f"T0AR{uuid.uuid4().hex[:6].upper()}"
+    members = [member("U0ANN", team, "ann", os.environ["ZO_ROOT_USER_EMAIL"]), {**member("U0BOT", team, "bot", None), "is_bot": True}]
+    channel = {**SLACK_CHANNEL, "is_private": False, "is_member": True, "is_shared": False}
+    try:
+        added = requests.post(
+            f"{SLACK_MOCK_URL}/_mock/teams",
+            json={"team_id": team, "team_name": "AutoResolve API", "members": members, "channels": [channel]},
+            timeout=REQUEST_TIMEOUT,
+        )
+        added.raise_for_status()
+    except requests.RequestException as e:
+        skip_or_fail(f"The Slack mock does not answer at {SLACK_MOCK_URL}: {e}.")
+    slack = f"{base}api/{ORG_ID}/slack"
+    created = root.post(
+        f"{slack}/installations",
+        json={"mode": "http", "config_refresh_token": f"xoxe-1-{uuid.uuid4().hex[:8]}", "app_name": "AutoResolve API"},
+    )
+    assert created.status_code == 201, f"slack installation: {created.status_code} {created.text[:300]}"
+    state = parse_qs(urlparse(created.json()["authorize_url"]).query)["state"][0]
+    exchanged = root.post(f"{slack}/install/exchange", json={"code": mock_code(team_id=team), "state": state})
+    assert exchanged.status_code == 200, f"slack install: {exchanged.status_code} {exchanged.text[:300]}"
+    installation = exchanged.json()["installation"]["id"]
+    settings = root.get(f"{slack}/insights-settings")
+    assert settings.status_code == 200, f"insights settings: {settings.status_code} {settings.text[:300]}"
+    chosen = {
+        "channel": {"installation_id": installation, "channel_id": SLACK_CHANNEL["id"], "channel_name": SLACK_CHANNEL["name"]},
+        "digest_time": settings.json()["digest_time"],
+        "digest_time_zone": settings.json().get("digest_time_zone") or "UTC",
+        "post_trial_findings": False,
+        "allow_changes_from_slack": False,
+        "revision": settings.json()["revision"],
+    }
+    saved = root.put(f"{slack}/insights-settings", json=chosen)
+    assert saved.status_code == 200, f"insights channel: {saved.status_code} {saved.text[:300]}"
+    yield
+    root.put(f"{slack}/insights-settings", json={**chosen, "channel": None, "revision": saved.json()["revision"]})
+    root.delete(f"{slack}/installations/{installation}")
+
+
 @pytest.fixture
 def saved_ids(api):
     """Append the id of every saved AutoResolve a test creates; they are deleted afterwards."""
@@ -206,6 +261,71 @@ def saved_ids(api):
     yield ids
     for saved_id in ids:
         api.delete(f"saved/{saved_id}")
+
+
+@pytest.fixture
+def alert(root, base):
+    """A scheduled alert, switched off and with no destination; one ingested row creates its stream."""
+    stream = "ar_api_stream"
+    resp = root.post(f"{base}api/{ORG_ID}/{stream}/_json", json=[{"level": "error", "message": "checkout failed"}])
+    assert resp.status_code == 200, f"ingest: {resp.status_code} {resp.text[:300]}"
+    name = unique("ar_api_alert").replace("-", "_")
+    body = {
+        "name": name,
+        "stream_type": "logs",
+        "stream_name": stream,
+        "is_real_time": False,
+        "query_condition": {
+            "type": "custom",
+            "conditions": {"version": 2, "conditions": {"filterType": "group", "logicalOperator": "AND", "conditions": []}},
+            "sql": None, "promql": None, "promql_condition": None, "aggregation": None,
+            "vrl_function": None, "search_event_type": None, "multi_time_range": [],
+        },
+        "trigger_condition": {
+            "period": 10, "operator": ">=", "threshold": 3, "frequency": 10, "cron": "",
+            "frequency_type": "minutes", "silence": 10, "timezone": "UTC", "align_time": True,
+        },
+        "destinations": [], "context_attributes": {}, "row_template": "", "enabled": False,
+    }
+    resp = root.post(f"{base}api/v2/{ORG_ID}/alerts?folder=default", json=body)
+    assert resp.status_code == 200, f"alert create: {resp.status_code} {resp.text[:300]}"
+    alert_id = resp.json()["id"]
+    yield {"id": alert_id, "name": name}
+    root.delete(f"{base}api/v2/{ORG_ID}/alerts/{alert_id}?folder=default")
+
+
+@pytest.fixture
+def alert_stranger(root, base, toolset):
+    """A user who may edit AutoResolve and change through the toolset, but holds nothing on alerts. Needs OpenFGA."""
+    if root.get(f"{base}api/{ORG_ID}/roles").status_code != 200:
+        skip_or_fail("The roles API is unavailable: OpenFGA is not enabled.")
+    tag = unique("ar_api").replace("-", "_")
+    role = f"{tag}_no_alerts"
+    email = f"{tag}@automation.local"
+    module = f"autoresolve:_all_{ORG_ID}"
+    grants = [(module, "AllowGet"), (module, "AllowPost"), (module, "AllowPut"), (f"ai_toolsets:{toolset['id']}", "AllowPut")]
+    resp = root.post(
+        f"{base}api/{ORG_ID}/users",
+        json={"email": email, "password": USER_PASSWORD, "first_name": "Auto", "last_name": "Resolve", "role": "user"},
+    )
+    assert resp.status_code in (200, 201), f"user create: {resp.status_code} {resp.text[:300]}"
+    try:
+        resp = root.post(f"{base}api/{ORG_ID}/roles", json={"role": role})
+        assert resp.status_code in (200, 201), f"role create: {resp.status_code} {resp.text[:300]}"
+        resp = root.put(
+            f"{base}api/{ORG_ID}/roles/{role}",
+            json={
+                "add": [{"object": obj, "permission": perm} for obj, perm in grants],
+                "remove": [],
+                "add_users": [email],
+                "remove_users": [],
+            },
+        )
+        assert resp.status_code == 200, f"role grant: {resp.status_code} {resp.text[:300]}"
+        yield basic_session(email, USER_PASSWORD)
+    finally:
+        root.delete(f"{base}api/{ORG_ID}/roles/{role}")
+        root.delete(f"{base}api/{ORG_ID}/users/{email}")
 
 
 @pytest.fixture

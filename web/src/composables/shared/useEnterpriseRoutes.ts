@@ -603,7 +603,7 @@ const useEnterpriseRoutes = () => {
         path: "autoresolve/saved/new",
         name: "autoresolveSavedNew",
         component: () => import("@/views/AutoResolve/AutoResolveSavedView.vue"),
-        meta: { titleKey: "autoresolve.saved.newTitle", allowOnEmptyData: true },
+        meta: { titleKey: "autoresolve.saved.newBlankTitle", allowOnEmptyData: true },
         beforeEnter: autoresolveRouteGuard,
       }),
       withLicenseFeature("autoresolve", {

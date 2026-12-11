@@ -16,6 +16,7 @@
 //! AutoResolve: the deployment and licence gate, starting a run, and the one function every run
 //! state change goes through.
 
+pub(crate) mod analysis_wait;
 pub mod approve;
 pub mod consume;
 pub mod corrections;
@@ -140,6 +141,13 @@ pub enum ConnectionRefusal {
     },
     #[error(transparent)]
     Db(anyhow::Error),
+}
+
+/// The saved AutoResolve a run starts from, at the version it runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SavedOrigin {
+    pub autoresolve_id: String,
+    pub version_n: i32,
 }
 
 /// Looks up a connection by id or connection key; tests pass a fixture that needs no
@@ -272,19 +280,13 @@ pub async fn start_run_for(
     trigger_context: Option<Value>,
     approval_channel: ApprovalChannel,
     idempotency_key: String,
-    autoresolve_id: Option<String>,
+    saved: Option<SavedOrigin>,
     incident_id: Option<String>,
 ) -> Result<Option<String>, AutoResolveError> {
     if !autoresolve_on() {
         return Err(AutoResolveError::NotEnabled);
     }
-    let ids: Vec<String> = connections.iter().map(|c| c.id.clone()).collect();
-    match turn::load_tools(org, &ids).await {
-        Err(AutoResolveError::NoConnections) if autoresolve_id.is_some() => {
-            return Err(AutoResolveError::ConnectionsGone);
-        }
-        loaded => loaded?,
-    };
+    require_connections(org, connections, saved.is_some()).await?;
     let new = launch_row(
         org,
         goal,
@@ -295,7 +297,7 @@ pub async fn start_run_for(
         trigger_context,
         approval_channel,
         idempotency_key,
-        autoresolve_id,
+        saved,
         incident_id.clone(),
     )?;
     let db = infra::db::get_orm_client_rw().await;
@@ -324,11 +326,15 @@ pub(crate) fn launch_row(
     trigger_context: Option<Value>,
     approval_channel: ApprovalChannel,
     idempotency_key: String,
-    autoresolve_id: Option<String>,
+    saved: Option<SavedOrigin>,
     incident_id: Option<String>,
 ) -> Result<NewRun, AutoResolveError> {
     let ids: Vec<&str> = connections.iter().map(|c| c.id.as_str()).collect();
     let now = now_micros();
+    let (autoresolve_id, version_n) = match saved {
+        Some(saved) => (Some(saved.autoresolve_id), Some(saved.version_n)),
+        None => (None, None),
+    };
     Ok(NewRun {
         id: autoresolve_runs::new_run_id(),
         org: org.to_string(),
@@ -346,13 +352,15 @@ pub(crate) fn launch_row(
         turn_deadline_us: Some(turn_deadline_us(now)),
         idempotency_key,
         incident_id,
+        version_n,
+        waits_for_analysis: false,
         now_us: now,
     })
 }
 
 /// A refused insert of a run on an incident: the incident's live run names the refusal, else
 /// the other unique keys refused it.
-async fn incident_refusal(
+pub(crate) async fn incident_refusal(
     db: &sea_orm::DatabaseConnection,
     org: &str,
     incident_id: &str,
@@ -439,10 +447,18 @@ pub(crate) fn run_connection_ids(run: &RunRow) -> Result<Vec<String>, AutoResolv
 pub(crate) fn saved_connections(
     flow: &AutoResolveRow,
 ) -> Result<Vec<AutoResolveConnectionRef>, AutoResolveError> {
-    let ids: Vec<String> =
-        serde_json::from_str(&flow.connection_ids).map_err(|e| AutoResolveError::Db(e.into()))?;
+    stored_refs(&flow.connection_ids, &flow.connection_names)
+}
+
+/// Connections from the JSON a saved AutoResolve or one of its versions stores: the ids in
+/// order, each under its name at that save.
+pub(crate) fn stored_refs(
+    ids: &str,
+    names: &str,
+) -> Result<Vec<AutoResolveConnectionRef>, AutoResolveError> {
+    let ids: Vec<String> = serde_json::from_str(ids).map_err(|e| AutoResolveError::Db(e.into()))?;
     let names: HashMap<String, String> =
-        serde_json::from_str(&flow.connection_names).map_err(|e| AutoResolveError::Db(e.into()))?;
+        serde_json::from_str(names).map_err(|e| AutoResolveError::Db(e.into()))?;
     Ok(ids
         .into_iter()
         .map(|id| AutoResolveConnectionRef {
@@ -600,6 +616,19 @@ pub(crate) async fn mark_not_run<C: ConnectionTrait>(
     Ok(autoresolve_steps::set_many(conn, org, &ids, &from, to).await?)
 }
 
+/// Refuses a run none of whose connections is left; a saved AutoResolve says its MCPs are gone.
+pub(crate) async fn require_connections(
+    org: &str,
+    connections: &[AutoResolveConnectionRef],
+    saved: bool,
+) -> Result<(), AutoResolveError> {
+    let ids: Vec<String> = connections.iter().map(|c| c.id.clone()).collect();
+    match turn::load_tools(org, &ids).await {
+        Err(AutoResolveError::NoConnections) if saved => Err(AutoResolveError::ConnectionsGone),
+        loaded => loaded.map(|_| ()),
+    }
+}
+
 /// Each id once, in first-seen order.
 pub(crate) fn distinct_ids<'a>(ids: impl IntoIterator<Item = &'a str>) -> Vec<String> {
     distinct_within(ids, usize::MAX).unwrap_or_default()
@@ -645,6 +674,29 @@ pub(crate) fn trigger_by(run: &RunRow) -> String {
     }
 }
 
+pub(crate) async fn fail_unstarted(run: &RunRow, e: &AutoResolveError) {
+    log::error!("[autoresolve] run {} could not start: {e}", run.id);
+    let shown = match e {
+        AutoResolveError::Db(_) => "The run could not start.".to_string(),
+        e => e.to_string(),
+    };
+    let patch = RunPatch {
+        error: Some(Some(shown)),
+        ..Default::default()
+    };
+    let moved = transition(
+        &run.org,
+        &run.id,
+        &[RunState::Investigating],
+        RunState::Failed,
+        patch,
+    )
+    .await;
+    if let Err(e) = moved {
+        log::error!("[autoresolve] run {} could not be failed: {e}", run.id);
+    }
+}
+
 fn gate_open(flag: bool, licensed: bool, keys_ok: bool, secret_set: bool) -> bool {
     flag && licensed && keys_ok && secret_set
 }
@@ -676,29 +728,6 @@ fn removed_text(connections: &[AutoResolveConnectionRef]) -> String {
         "{} {verb} removed. Take {them} out of this AutoResolve or add {them} again.",
         capitalized(&named_mcps(&names))
     )
-}
-
-async fn fail_unstarted(run: &RunRow, e: &AutoResolveError) {
-    log::error!("[autoresolve] run {} could not start: {e}", run.id);
-    let shown = match e {
-        AutoResolveError::Db(_) => "The run could not start.".to_string(),
-        e => e.to_string(),
-    };
-    let patch = RunPatch {
-        error: Some(Some(shown)),
-        ..Default::default()
-    };
-    let moved = transition(
-        &run.org,
-        &run.id,
-        &[RunState::Investigating],
-        RunState::Failed,
-        patch,
-    )
-    .await;
-    if let Err(e) = moved {
-        log::error!("[autoresolve] run {} could not be failed: {e}", run.id);
-    }
 }
 
 #[cfg(test)]

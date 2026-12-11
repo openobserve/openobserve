@@ -68,10 +68,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :max-connections="maxConnections"
           :starting="startRun.isPending.value"
           :loading="summary.isPending.value || mcps.isPending.value"
-          :error="startError"
+          :error="refusal"
           :can-add-mcps="mcps.data.value?.canCreate === true"
+          savable
+          :saving="createSaved.isPending.value"
+          :save-disabled="savedList.isPending.value || !!cannotSave"
+          :save-disabled-reason="cannotSave"
           @start="onStart"
-          @edit="startError = null"
+          @save="onSave"
+          @edit="refusal = null"
         />
         <template v-if="summary.isPending.value || mcps.isPending.value || connections.length">
           <section class="flex flex-col gap-2" data-test="autoresolve-home-examples">
@@ -124,7 +129,9 @@ import AutoResolveRunsTable from "@/components/autoresolve/AutoResolveRunsTable.
 import AutoResolveSavedList from "@/components/autoresolve/AutoResolveSavedList.vue";
 import { useOrgId } from "@/composables/query/useOrgId";
 import {
+  autoresolveSavedListQuery,
   autoresolveSummaryQuery,
+  createAutoResolveSavedMutation,
   startAutoResolveRunMutation,
 } from "@/services/autoresolve.queries";
 import { mcpToolsetsQuery } from "@/services/ai_toolsets.queries";
@@ -136,6 +143,7 @@ import {
   isForbidden,
 } from "@/services/autoresolve";
 import productAnalytics from "@/services/product_analytics";
+import { nameFromGoal, savedRefusal, theMcps } from "@/utils/autoresolve/autoresolveText";
 
 type HomeTab = "home" | "saved" | "runs";
 const QUERY_TABS: readonly HomeTab[] = ["saved", "runs"];
@@ -193,15 +201,15 @@ const examples = computed(() => [
 const goal = ref(typeof route.query.goal === "string" ? route.query.goal : "");
 const connectionIds = ref<string[]>([]);
 const startRun = useMutation(() => startAutoResolveRunMutation(orgId.value));
-const startError = ref<I18nText | null>(null);
+const refusal = ref<I18nText | null>(null);
 
 const pickExample = (label: string) => {
   goal.value = label;
-  startError.value = null;
+  refusal.value = null;
 };
 
 const onStart = (run: { goal: string; connectionIds: string[] }) => {
-  startError.value = null;
+  refusal.value = null;
   startRun.mutate(
     { goal: run.goal, connection_ids: run.connectionIds },
     {
@@ -214,9 +222,57 @@ const onStart = (run: { goal: string; connectionIds: string[] }) => {
         });
       },
       onError: (error: unknown) => {
-        startError.value = raw(autoresolveErrorMessage(error)) || t("autoresolve.home.startFailed");
+        refusal.value = raw(autoresolveErrorMessage(error)) || t("autoresolve.home.startFailed");
         // A refused choice may name a connection removed since the list was read.
         if (autoresolveErrorStatus(error) === 400) void mcps.refetch();
+      },
+    },
+  );
+};
+
+// A new name must miss every saved one, so the list is read before the first save.
+const savedList = useQuery(() =>
+  Object.assign(autoresolveSavedListQuery(orgId.value), { enabled: !!orgId.value }),
+);
+const createSaved = useMutation(() => createAutoResolveSavedMutation(orgId.value));
+
+// The server refuses to save a goal for someone who cannot approve through each of its MCPs.
+const cannotSave = computed(() => {
+  const names = (summary.data.value?.connections ?? [])
+    .filter((c) => !c.can_approve && connectionIds.value.includes(c.id))
+    .map((c) => c.name);
+  return names.length
+    ? t("autoresolve.goalBox.saveCannotApprove", { mcps: theMcps(names, t) })
+    : null;
+});
+
+const onSave = (draft: { goal: string; connectionIds: string[] }) => {
+  refusal.value = null;
+  createSaved.mutate(
+    {
+      name: nameFromGoal(
+        draft.goal,
+        (savedList.data.value ?? []).map((saved) => saved.name),
+      ),
+      goal: draft.goal,
+      connection_ids: draft.connectionIds,
+      from_run_id: null,
+    },
+    {
+      onSuccess: ({ id }) => {
+        productAnalytics.track("autoresolve_saved", { from_run: false });
+        void router.push({
+          name: "autoresolveSaved",
+          params: { id },
+          query: { org_identifier: orgId.value },
+        });
+      },
+      onError: (error: unknown) => {
+        refusal.value = savedRefusal(error, t);
+        const status = autoresolveErrorStatus(error);
+        if (status === 400) void mcps.refetch();
+        // The name was taken since the list was read; the next save numbers past it.
+        if (status === 409) void savedList.refetch();
       },
     },
   );

@@ -8,6 +8,7 @@ deterministic: it plans two options (a dry run, a change), runs the approved ste
 - End states: Decline, Lapsed (needs O2_AUTORESOLVE_APPROVAL_WAIT_MINUTES=1 on the server), Step failed, Worse.
 - A refused decision answers 403 with the people who may decide (`approvers`), or 409 when it is out of date.
 - The routes o2-ai reports through refuse a person, whatever the person's rights.
+- A link to an alert needs the Slack channel triggered runs ask in: the `slack_channel` fixture chooses it on helpers/slack_mock.py.
 
 All artifacts are namespaced `ar-api-*`; toolsets, saved AutoResolves, users and roles are deleted on teardown, and a run
 still waiting for approval is declined.
@@ -159,6 +160,7 @@ def test_summary_lists_the_toolset_and_whether_the_caller_may_approve_through_it
     assert [(c["name"], c["can_approve"]) for c in mine] == [(toolset["name"], True)]
     assert isinstance(summary["max_connections"], int)
     assert summary["max_connections"] >= 1
+    assert isinstance(summary["has_slack_channel"], bool)
 
 
 def test_runs_are_listed_filtered_by_state_and_text(api, new_run):
@@ -250,13 +252,13 @@ def test_a_connection_the_run_already_has_cannot_be_added_again(api, new_run, to
 
 def test_a_saved_autoresolve_is_created_read_changed_run_and_deleted(api, toolset, saved_ids):
     name = unique("ar-api-saved")
-    body = {"name": name, "goal": "Keep the checkout error rate down", "connection_ids": [toolset["id"]], "trigger_kind": "person"}
+    body = {"name": name, "goal": "Keep the checkout error rate down", "connection_ids": [toolset["id"]]}
 
     resp = api.post("saved", body)
     assert resp.status_code == 201, resp.text
     saved = resp.json()
     saved_ids.append(saved["id"])
-    assert (saved["name"], saved["trigger"]["kind"]) == (name, "person")
+    assert (saved["name"], saved["triggers"]) == (name, [])
     assert [c["id"] for c in saved["connections"]] == [toolset["id"]]
     assert api.post("saved", body).status_code == 409
 
@@ -265,12 +267,14 @@ def test_a_saved_autoresolve_is_created_read_changed_run_and_deleted(api, toolse
     assert got.json()["goal"] == body["goal"]
     assert {"kind": "org_admins", "name": "Org admins"} in got.json()["approvers"]
     assert saved["id"] in [s["id"] for s in api.get("saved").json()["autoresolve"]]
+    # No AutoResolve starts from this alert, so the filter leaves the person's one out.
+    of_alert = api.get("saved", params={"alert_id": "2qJ0Rk1Xh5vBqT2Jd9eM8nV4cWz"})
+    assert of_alert.status_code == 200, of_alert.text
+    assert of_alert.json()["autoresolve"] == []
 
     changed = api.put(f"saved/{saved['id']}", {**body, "goal": "Keep the checkout latency down"})
     assert changed.status_code == 200, changed.text
     assert changed.json()["goal"] == "Keep the checkout latency down"
-    # A person's AutoResolve has no trigger to turn on.
-    assert api.post(f"saved/{saved['id']}/trigger", {"enabled": True}).status_code == 400
     corrections = api.get(f"saved/{saved['id']}/corrections")
     assert corrections.status_code == 200
     assert (corrections.json()["corrections"], corrections.json()["total"]) == ([], 0)
@@ -280,7 +284,7 @@ def test_a_saved_autoresolve_is_created_read_changed_run_and_deleted(api, toolse
     run_id = started.json()["run_id"]
     api.started.append(run_id)
     run = api.waiting(run_id)
-    assert run["autoresolve"]["id"] == saved["id"]
+    assert (run["autoresolve"]["id"], run["autoresolve"]["version_n"]) == (saved["id"], 2)
     assert run["goal"] == "Keep the checkout latency down"
     # Its first run is still waiting for a decision.
     assert api.post(f"saved/{saved['id']}/run").status_code == 409
@@ -288,6 +292,117 @@ def test_a_saved_autoresolve_is_created_read_changed_run_and_deleted(api, toolse
     assert api.delete(f"saved/{saved['id']}").status_code == 204
     assert api.get(f"saved/{saved['id']}").status_code == 404
     assert api.delete(f"saved/{saved['id']}").status_code == 404
+
+
+def test_a_changed_goal_makes_a_version_and_a_changed_name_does_not(api, toolset, saved_ids, alert):
+    saved, body = _person_saved(api, toolset, saved_ids)
+    path = f"saved/{saved['id']}"
+    assert saved["version_n"] == 1
+
+    renamed = api.put(path, {**body, "name": unique("ar-api-saved")})
+    assert renamed.status_code == 200, renamed.text
+    assert renamed.json()["version_n"] == 1
+    changed = api.put(path, {**body, "goal": "Keep the checkout latency down"})
+    assert changed.status_code == 200, changed.text
+    assert changed.json()["version_n"] == 2
+
+    versions = api.get(f"{path}/versions")
+    assert versions.status_code == 200, versions.text
+    assert [(v["n"], v["saved_by"], v["alerts"], v["last_move"]) for v in versions.json()] == [
+        (2, ROOT_EMAIL, 0, None),
+        (1, ROOT_EMAIL, 0, None),
+    ]
+    first = api.get(f"{path}/versions/1")
+    assert first.status_code == 200, first.text
+    assert (first.json()["n"], first.json()["goal"]) == (1, body["goal"])
+    assert [c["id"] for c in first.json()["connections"]] == [toolset["id"]]
+    missing = api.get(f"{path}/versions/9")
+    assert missing.status_code == 404, missing.text
+    assert missing.json()["message"] == "Version not found."
+
+    # It does not start from this alert, so the whole save is refused and no version is made.
+    stray = api.put(path, {**body, "goal": "A third goal", "also_move_alert_ids": [alert["id"]]})
+    assert stray.status_code == 400, stray.text
+    assert api.get(path).json()["version_n"] == 2
+
+
+def _person_saved(api, toolset, saved_ids):
+    body = {"name": unique("ar-api-saved"), "goal": "Keep the checkout error rate down", "connection_ids": [toolset["id"]]}
+    resp = api.post("saved", body)
+    assert resp.status_code == 201, resp.text
+    saved_ids.append(resp.json()["id"])
+    return resp.json(), body
+
+
+def test_a_saved_autoresolve_is_attached_to_an_alert_paused_resumed_and_removed(api, toolset, saved_ids, alert, slack_channel):
+    saved, body = _person_saved(api, toolset, saved_ids)
+    link = {"alert_id": alert["id"], "kind": "alert"}
+
+    added = api.post(f"saved/{saved['id']}/triggers", link)
+    assert added.status_code == 200, added.text
+    [trigger] = added.json()["triggers"]
+    assert (trigger["alert_id"], trigger["alert_name"], trigger["kind"]) == (alert["id"], alert["name"], "alert")
+    assert (trigger["enabled"], trigger["alert_enabled"], trigger["approved_by"]) == (True, False, ROOT_EMAIL)
+    assert api.post(f"saved/{saved['id']}/triggers", link).status_code == 409
+    of_alert = api.get("saved", params={"alert_id": alert["id"]}).json()["autoresolve"]
+    assert [s["id"] for s in of_alert] == [saved["id"]]
+
+    path = f"saved/{saved['id']}/triggers/{trigger['id']}"
+    paused = api.put(path, {"enabled": False})
+    assert paused.status_code == 200, paused.text
+    assert [(t["enabled"], t["approved_by"]) for t in paused.json()["triggers"]] == [(False, ROOT_EMAIL)]
+    resumed = api.put(path, {"enabled": True})
+    assert resumed.status_code == 200, resumed.text
+    assert [t["enabled"] for t in resumed.json()["triggers"]] == [True]
+
+    # A save leaves the alert on the version it runs; a person moves it, forward or back.
+    assert trigger["version_n"] == 1
+    edited = api.put(f"saved/{saved['id']}", {**body, "goal": "Keep the checkout latency down"})
+    assert edited.status_code == 200, edited.text
+    assert [(edited.json()["version_n"], t["version_n"]) for t in edited.json()["triggers"]] == [(2, 1)]
+    # Run now from the alert's row runs the version that alert is on, not the latest.
+    started = api.post(f"saved/{saved['id']}/run", {"trigger_id": trigger["id"]})
+    assert started.status_code == 201, started.text
+    api.started.append(started.json()["run_id"])
+    run = api.waiting(started.json()["run_id"])
+    assert (run["goal"], run["autoresolve"]["version_n"]) == (body["goal"], 1)
+    assert api.decline(run).status_code == 204
+    assert api.post(f"saved/{saved['id']}/run", {"trigger_id": "nope"}).status_code == 404
+    moved = api.put(path, {"version_n": 2})
+    assert moved.status_code == 200, moved.text
+    assert [(t["version_n"], t["version_moved_by"]) for t in moved.json()["triggers"]] == [(2, ROOT_EMAIL)]
+    assert [v["alerts"] for v in api.get(f"saved/{saved['id']}/versions").json()] == [1, 0]
+    assert api.put(path, {"version_n": 1}).status_code == 200
+    assert api.put(path, {"version_n": 9}).status_code == 404
+    assert api.put(path, {"enabled": True, "version_n": 2}).status_code == 400
+    assert api.put(path, {}).status_code == 400
+    removed = api.delete(path)
+    assert removed.status_code == 200, removed.text
+    assert removed.json()["triggers"] == []
+    assert api.delete(path).status_code == 404
+
+
+def test_a_link_to_an_alert_that_is_gone_is_refused_and_an_unknown_link_is_a_404(api, toolset, saved_ids):
+    saved, body = _person_saved(api, toolset, saved_ids)
+    gone = {"alert_id": "2qJ0Rk1Xh5vBqT2Jd9eM8nV4cWz", "kind": "alert"}
+
+    resp = api.post(f"saved/{saved['id']}/triggers", gone)
+    assert resp.status_code == 400, resp.text
+    assert resp.json()["message"] == "The chosen alert no longer exists."
+    inline = api.post("saved", {**body, "name": unique("ar-api-saved"), "triggers": [gone]})
+    assert inline.status_code == 400, inline.text
+    assert api.put(f"saved/{saved['id']}/triggers/nope", {"enabled": False}).status_code == 404
+    assert api.delete(f"saved/{saved['id']}/triggers/nope").status_code == 404
+
+
+def test_a_user_who_may_not_update_the_alert_cannot_attach_to_it(api, toolset, saved_ids, alert, alert_stranger):
+    saved, _ = _person_saved(api, toolset, saved_ids)
+
+    resp = api.as_user(alert_stranger).post(f"saved/{saved['id']}/triggers", {"alert_id": alert["id"], "kind": "alert"})
+
+    assert resp.status_code == 403, resp.text
+    assert resp.json()["message"] == "You cannot update this alert."
+    assert api.get(f"saved/{saved['id']}").json()["triggers"] == []
 
 
 def test_the_routes_o2_ai_reports_through_refuse_a_person(api, new_run):

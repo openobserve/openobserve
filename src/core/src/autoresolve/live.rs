@@ -96,6 +96,9 @@ pub struct AutoResolveSummary {
     pub triggers_fire_here: bool,
     /// False where Slack is off (a super cluster, or the Slack flag), so triggers cannot be on.
     pub slack_approval_available: bool,
+    /// The org chose the Slack channel triggered runs ask in; false when Slack is off or its
+    /// settings cannot be read.
+    pub has_slack_channel: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
@@ -291,6 +294,8 @@ pub struct AutoResolveChangedBy {
 pub struct AutoResolveRunOf {
     pub id: String,
     pub name: String,
+    /// The version the run started from; null for a run started before versions.
+    pub version_n: Option<i32>,
 }
 
 /// A correction the current plan's turn read.
@@ -763,6 +768,7 @@ impl Loaded {
         Ok(flow.map(|f| AutoResolveRunOf {
             id: f.id,
             name: f.name,
+            version_n: self.run.version_n,
         }))
     }
 
@@ -1161,6 +1167,7 @@ pub async fn summary(org: &str, email: &str) -> Result<AutoResolveSummary, AutoR
         region: crate::downtimes::notify::this_region(),
         triggers_fire_here: super::saved::triggers_fire_here().await,
         slack_approval_available: super::saved::slack_approval_available(org),
+        has_slack_channel: super::saved::has_slack_channel(org).await,
     })
 }
 
@@ -1232,6 +1239,16 @@ pub(crate) fn connection_ref(
             removed: true,
         },
     }
+}
+
+/// The trigger context names the alert as its subject, or as the alert behind an incident.
+pub(crate) fn trigger_alert_id(trigger_context: Option<&str>) -> Option<String> {
+    let context: Value = serde_json::from_str(trigger_context?).ok()?;
+    let id = match context.get("subject_type").and_then(Value::as_str) {
+        Some("alert") => context.get("subject_id"),
+        _ => context.get("alert_id"),
+    };
+    id.and_then(Value::as_str).map(str::to_string)
 }
 
 /// The org's MCP connections a run can use: a key two toolsets share reaches neither.
@@ -1428,16 +1445,6 @@ pub(crate) fn trigger_of(run: &RunRow) -> AutoResolveTrigger {
         label: trigger_label(run),
         alert_id: trigger_alert_id(run.trigger_context.as_deref()),
     }
-}
-
-/// The trigger context names the alert as its subject, or as the alert behind an incident.
-fn trigger_alert_id(trigger_context: Option<&str>) -> Option<String> {
-    let context: Value = serde_json::from_str(trigger_context?).ok()?;
-    let id = match context.get("subject_type").and_then(Value::as_str) {
-        Some("alert") => context.get("subject_id"),
-        _ => context.get("alert_id"),
-    };
-    id.and_then(Value::as_str).map(str::to_string)
 }
 
 fn end_frame(state: Option<RunState>) -> LiveFrame {

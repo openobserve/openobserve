@@ -41,6 +41,8 @@ pub struct Model {
     pub created_at_us: i64,
     pub updated_at_us: i64,
     pub from_run_id: Option<String>,
+    /// The number of the latest version, whose goal and connections the row holds a copy of.
+    pub version_n: i32,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

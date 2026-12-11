@@ -43,6 +43,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       />
     </template>
     <template #toolbar-trailing>
+      <OButton
+        variant="primary"
+        size="sm-toolbar"
+        icon-left="add"
+        data-test="autoresolve-saved-new"
+        @click="newSaved"
+      >
+        {{ t("autoresolve.saved.newAutoResolve") }}
+      </OButton>
       <ORefreshButton
         layout="inline"
         variant="outline"
@@ -51,15 +60,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         data-test="autoresolve-saved-refresh"
         @click="refresh"
       />
-    </template>
-    <template #cell-trigger="{ row }">
-      <OTag
-        v-if="triggerState(row.trigger)"
-        type="autoresolveTriggerState"
-        :value="triggerState(row.trigger) ?? ''"
-        size="sm"
-      />
-      <span v-else class="text-text-muted">{{ raw("—") }}</span>
     </template>
     <template #cell-created_by="{ row }">
       <OUserCell :value="row.created_by" />
@@ -88,8 +88,8 @@ import { useMutation, useQuery } from "@tanstack/vue-query";
 import { useRouter } from "vue-router";
 import { useStore } from "vuex";
 import { raw, useI18nTyped } from "@/types/i18n";
+import OButton from "@/lib/core/Button/OButton.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
-import OTag from "@/lib/core/Badge/OTag.vue";
 import OTable from "@/lib/core/Table/OTable.vue";
 import OTimeCell from "@/lib/core/Table/cells/OTimeCell.vue";
 import OUserCell from "@/lib/core/Table/cells/OUserCell.vue";
@@ -107,7 +107,7 @@ import {
   runAutoResolveSavedMutation,
 } from "@/services/autoresolve.queries";
 import productAnalytics from "@/services/product_analytics";
-import { connectionsSentence, triggerState } from "@/utils/autoresolve/autoresolveText";
+import { connectionsSentence, savedRunsWhen } from "@/utils/autoresolve/autoresolveText";
 
 const props = defineProps<{ org: string }>();
 
@@ -134,22 +134,6 @@ const loadError = computed(() => {
   return autoresolveErrorMessage(e) ?? t("emptyState.loadError.description");
 });
 
-const runsWhen = (row: AutoResolveSaved) => {
-  const alert = row.trigger.alert_name ? raw(row.trigger.alert_name) : null;
-  switch (row.trigger.kind) {
-    case "alert":
-      return alert
-        ? t("autoresolve.saved.runsWhenAlert", { alert })
-        : t("autoresolve.saved.runsWhenAlertGone");
-    case "incident":
-      return alert
-        ? t("autoresolve.saved.runsWhenIncident", { alert })
-        : t("autoresolve.saved.runsWhenIncidentGone");
-    default:
-      return t("autoresolve.saved.kind.person");
-  }
-};
-
 const savedRoute = (row: AutoResolveSaved) => ({
   name: "autoresolveSaved",
   params: { id: row.id },
@@ -168,14 +152,8 @@ const columns: OTableColumnDef<AutoResolveSaved>[] = [
   {
     id: "runs_when",
     header: t("autoresolve.saved.list.column.runsWhen"),
-    accessorFn: runsWhen,
-    size: 260,
-  },
-  {
-    id: "trigger",
-    header: t("autoresolve.saved.list.column.trigger"),
-    accessorFn: (row) => triggerState(row.trigger) ?? "",
-    size: 170,
+    accessorFn: (row) => savedRunsWhen(row.triggers, t),
+    size: 360,
   },
   {
     id: "connections",
@@ -208,6 +186,8 @@ const columns: OTableColumnDef<AutoResolveSaved>[] = [
 ];
 
 const openSaved = (row: AutoResolveSaved) => router.push(savedRoute(row));
+const newSaved = () =>
+  router.push({ name: "autoresolveSavedNew", query: { org_identifier: props.org } });
 
 const runSaved = useMutation(() => runAutoResolveSavedMutation(props.org));
 const runningId = ref<string | null>(null);
@@ -247,5 +227,6 @@ const refresh = () => void list.refetch();
 
 const onEmptyAction = (id?: string) => {
   if (id === "clear-filters") search.value = "";
+  else if (id === "create") void newSaved();
 };
 </script>

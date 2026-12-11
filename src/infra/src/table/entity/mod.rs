@@ -39,6 +39,8 @@ pub mod autoresolve_corrections;
 pub mod autoresolve_run_connections;
 pub mod autoresolve_runs;
 pub mod autoresolve_steps;
+pub mod autoresolve_triggers;
+pub mod autoresolve_versions;
 pub mod backfill_jobs;
 pub mod cipher_keys;
 pub mod compactor_manual_jobs;

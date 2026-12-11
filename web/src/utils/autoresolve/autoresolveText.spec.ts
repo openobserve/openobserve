@@ -15,7 +15,12 @@
 
 import { describe, expect, it } from "vitest";
 import { gt } from "@/types/i18n";
-import type { AutoResolvePlan, AutoResolveRun, AutoResolveRunState } from "@/services/autoresolve";
+import {
+  isTerminalRunState,
+  type AutoResolvePlan,
+  type AutoResolveRun,
+  type AutoResolveRunState,
+} from "@/services/autoresolve";
 import {
   autoresolveOption,
   autoresolveRun,
@@ -29,12 +34,12 @@ import {
   asksVerdict,
   autoresolveDuration,
   autoresolveWhen,
-  cannotApproveTexts,
   canUseSentence,
   changedSinceText,
   connectionsSentence,
   investigationSummary,
   namesSentence,
+  nameFromGoal,
   needsText,
   removedChips,
   runConnections,
@@ -144,43 +149,8 @@ describe("autoresolveText", () => {
     expect(approversSentence(approvers, gt)).toBe(expected);
   });
 
-  const CODE = { id: "c-git", name: "Code host" };
-  const CLUSTER = { id: "c-k8s", name: "Cluster" };
-  it.each([
-    [
-      "one the summary marks not approvable",
-      [
-        ["c-git", false],
-        ["c-k8s", true],
-      ],
-      ["Code host"],
-    ],
-    ["one missing from the summary", [["c-k8s", true]], ["Code host"]],
-    [
-      "none when every MCP is approvable",
-      [
-        ["c-git", true],
-        ["c-k8s", true],
-      ],
-      [],
-    ],
-  ] as [string, [string, boolean][], string[]][])(
-    "cannotApproveTexts reserves %s, naming who may",
-    (_case, summary, refused) => {
-      expect(
-        cannotApproveTexts([CODE, CLUSTER], new Map(summary), [role("sre"), ADMINS], gt),
-      ).toEqual(
-        refused.map((name) =>
-          gt("autoresolve.approval.cannotApprove", {
-            mcps: theMcps([name], gt),
-            approvers: "Role sre; Org admins",
-          }),
-        ),
-      );
-    },
-  );
-
   it.each<[AutoResolveRunState, number]>([
+    ["waiting_analysis", 0],
     ["investigating", 0],
     ["waiting_approval", 1],
     ["proceeding", 2],
@@ -558,5 +528,41 @@ describe("autoresolveText", () => {
       },
     });
     expect(turnLine(run, RCA_T0 + sec(30), gt).spinner).toBe(spinner);
+  });
+
+  it.each([
+    ["a short goal is the name, on one line", "  Fix the\n checkout  ", [], "Fix the checkout"],
+    [
+      "a long goal is cut at a word, without the comma it ended on",
+      `${"a".repeat(60)}, ${"b".repeat(50)}`,
+      [],
+      "a".repeat(60),
+    ],
+    ["one word past the limit is cut to it", "x".repeat(120), [], "x".repeat(100)],
+    ["a taken name gets the next free number", "Fix it", ["Fix it", "Fix it 2"], "Fix it 3"],
+    ["a name is taken only by the same letters", "Fix it", ["fix it"], "Fix it"],
+    [
+      "a number makes room for itself at a word",
+      `${"a".repeat(48)} ${"b".repeat(51)}`,
+      [`${"a".repeat(48)} ${"b".repeat(51)}`],
+      `${"a".repeat(48)} 2`,
+    ],
+    [
+      "a number on one long word keeps the name at the limit",
+      "x".repeat(120),
+      ["x".repeat(100)],
+      `${"x".repeat(98)} 2`,
+    ],
+  ])("nameFromGoal: %s", (_case, goal, taken, name) => {
+    expect(nameFromGoal(goal, taken)).toBe(name);
+    expect(name.length).toBeLessThanOrEqual(100);
+  });
+
+  it("a run that waits for the incident's analysis is live and has skipped no stage", () => {
+    const run = autoresolveRun({ state: "waiting_analysis", plan: null });
+
+    expect(isTerminalRunState(run.state)).toBe(false);
+    expect(skippedStages(run)).toEqual([]);
+    expect(shownRunState(run)).toBe("waiting_analysis");
   });
 });

@@ -43,6 +43,7 @@ import AutoResolveHome from "@/views/AutoResolve/AutoResolveHome.vue";
 import AutoResolveGoalBox from "./AutoResolveGoalBox.vue";
 
 const START = '[data-test="autoresolve-goal-box-start"]';
+const SAVE = '[data-test="autoresolve-goal-box-save"]';
 const INPUT = '[data-test="autoresolve-goal-box-input"] textarea';
 const REASON = '[data-test="autoresolve-goal-box-reason"]';
 const ERROR = '[data-test="autoresolve-goal-box-error"]';
@@ -101,6 +102,37 @@ describe("AutoResolveGoalBox", () => {
     await w.find(INPUT).trigger("keydown", { key: "Enter", metaKey: true });
     const run = { goal: "Find why checkout fails", connectionIds: ["c1"] };
     expect(w.emitted("start")).toEqual([[run], [run]]);
+  });
+
+  it("Save emits save with the goal and connections, only on a page that offers it", async () => {
+    const w = mountBox({ modelValue: "  Find why checkout fails  " });
+    expect(w.find(SAVE).exists()).toBe(false);
+
+    await w.setProps({ savable: true });
+    await w.find(SAVE).trigger("click");
+    expect(w.emitted("save")).toEqual([
+      [{ goal: "Find why checkout fails", connectionIds: ["c1"] }],
+    ]);
+    expect(w.emitted("start")).toBeUndefined();
+  });
+
+  it.each([
+    ["there is no goal", { modelValue: "   " }, null],
+    ["no MCP is chosen", { connections: THREE, connectionIds: [] }, null],
+    ["a run is starting", { starting: true }, null],
+    [
+      "the page refuses it, and says why on the button",
+      { saveDisabled: true, saveDisabledReason: "You can't approve through the Cluster MCP." },
+      "You can't approve through the Cluster MCP.",
+    ],
+  ])("Save is unavailable when %s", async (_case, props, reason) => {
+    const w = mountBox({ modelValue: "Fix it", savable: true, ...props });
+    const save = w.find(SAVE);
+    expect(save.attributes("aria-disabled")).toBe("true");
+    await save.trigger("click");
+    expect(w.emitted("save")).toBeUndefined();
+    const described = save.attributes("aria-describedby");
+    expect(described ? w.find(`[id="${described}"]`).text() : null).toBe(reason);
   });
 
   it.each([
@@ -221,5 +253,61 @@ describe("AutoResolveGoalBox", () => {
     await wrapper.find(INPUT).setValue("Fix it now");
     expect(wrapper.find(ERROR).exists()).toBe(false);
     expect(wrapper.find(`${BELOW} ${ASKS_FIRST}`).exists()).toBe(true);
+  });
+
+  it("Save keeps the goal as a person-started AutoResolve named from it, then opens it", async () => {
+    const taken = "An AutoResolve with this name already exists.";
+    const service = vi.mocked(autoresolve);
+    service.getSummary.mockResolvedValue(
+      axiosReply({
+        connections: THREE.map((c) => ({ ...c, can_approve: c.id !== "c3" })),
+        region: "local",
+        triggers_fire_here: true,
+        slack_approval_available: true,
+        max_connections: 20,
+      }),
+    );
+    service.listSaved
+      .mockResolvedValueOnce(axiosReply({ autoresolve: [] }))
+      .mockResolvedValue(axiosReply({ autoresolve: [{ id: "s0", name: "Fix it" }] }));
+    service.createSaved
+      .mockRejectedValueOnce({ response: { status: 409, data: { code: 409, message: taken } } })
+      .mockResolvedValue(axiosReply({ id: "s1" }));
+    vi.mocked(aiToolsets.list).mockResolvedValue(axiosReply({ toolsets: THREE }));
+    const push = vi.spyOn(router, "push").mockResolvedValue(undefined);
+    wrapper = mount(AutoResolveHome, {
+      global: {
+        plugins: [i18n, store, router],
+        provide: { store },
+        stubs: { AutoResolveRunsTable: true },
+      },
+    });
+    await flushPromises();
+    await wrapper.find(INPUT).setValue("Fix it");
+
+    wrapper.findComponent(OSelect).vm.$emit("update:modelValue", ["c2", "c3"]);
+    await flushPromises();
+    expect(wrapper.find(SAVE).attributes("aria-disabled")).toBe("true");
+    expect(wrapper.find(SAVE).text()).toContain(
+      i18n.global.t("autoresolve.goalBox.saveCannotApprove", { mcps: "the Deploys MCP" }),
+    );
+
+    wrapper.findComponent(OSelect).vm.$emit("update:modelValue", ["c2"]);
+    await flushPromises();
+    await wrapper.find(SAVE).trigger("click");
+    await flushPromises();
+    expect(wrapper.find(`${BELOW} ${ERROR}`).text()).toBe(taken);
+    expect(push).not.toHaveBeenCalled();
+
+    await wrapper.find(SAVE).trigger("click");
+    await flushPromises();
+    const body = { goal: "Fix it", connection_ids: ["c2"], from_run_id: null };
+    expect(service.createSaved.mock.calls.map(([, sent]) => sent)).toEqual([
+      { ...body, name: "Fix it" },
+      { ...body, name: "Fix it 2" },
+    ]);
+    expect(push).toHaveBeenCalledWith(
+      expect.objectContaining({ name: "autoresolveSaved", params: { id: "s1" } }),
+    );
   });
 });

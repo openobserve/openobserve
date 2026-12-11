@@ -165,6 +165,10 @@ struct TurnExtras {
 #[async_trait::async_trait]
 pub(crate) trait TurnLauncher: Send + Sync {
     async fn planning(&self, run: &RunRow, note: Option<&str>) -> Result<(), AutoResolveError>;
+    /// The run's first planning turn; a failure to start it says the trigger tries again.
+    async fn first_planning(&self, run: &RunRow) -> Result<(), AutoResolveError> {
+        self.planning(run, None).await
+    }
     async fn execute(&self, run: &RunRow, steps: &[StepRow]) -> Result<(), AutoResolveError>;
     async fn check(&self, run: &RunRow, steps: &[StepRow]) -> Result<(), AutoResolveError>;
     async fn cancel(&self, run: &RunRow);
@@ -177,6 +181,10 @@ pub(crate) struct LiveTurns;
 impl TurnLauncher for LiveTurns {
     async fn planning(&self, run: &RunRow, note: Option<&str>) -> Result<(), AutoResolveError> {
         spawn_planning_turn(run, note, false).await
+    }
+
+    async fn first_planning(&self, run: &RunRow) -> Result<(), AutoResolveError> {
+        spawn_planning_turn(run, None, true).await
     }
 
     async fn execute(&self, run: &RunRow, steps: &[StepRow]) -> Result<(), AutoResolveError> {
