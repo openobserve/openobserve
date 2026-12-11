@@ -368,6 +368,9 @@ export interface AutoResolveSavedTrigger {
   /** Who attached it, or last approved it. */
   approved_by: string | null;
   approved_at_us: number | null;
+  /** Who switched it off; null while it is on, and on a link the system or an older server paused. */
+  paused_by: string | null;
+  paused_at_us: number | null;
 }
 
 /** One saved AutoResolve (the server's `SavedView`). */

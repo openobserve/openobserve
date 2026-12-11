@@ -57,6 +57,8 @@ pub async fn add_with<C: ConnectionTrait>(conn: &C, link: NewTrigger) -> Result<
         enabled: Set(link.enabled),
         approved_by: Set(link.approved_by),
         approved_at_us: Set(link.approved_at_us),
+        paused_by: Set(None),
+        paused_at_us: Set(None),
         created_by: Set(link.created_by),
         created_at_us: Set(link.now_us),
         updated_at_us: Set(link.now_us),
@@ -79,18 +81,40 @@ pub async fn get_with<C: ConnectionTrait>(
         .await?)
 }
 
-/// Switches the link; `approved` records who approved it and when, and `None` keeps the last
-/// approval. False when the link does not exist.
-pub async fn set_enabled_with<C: ConnectionTrait>(
+/// Switches the link off and records who did it; the approval stays. False when the link does
+/// not exist.
+pub async fn pause_with<C: ConnectionTrait>(
     conn: &C,
     org: &str,
     id: &str,
-    enabled: bool,
+    by: &str,
+    now_us: i64,
+) -> Result<bool, Error> {
+    let res = Entity::update_many()
+        .col_expr(Column::Enabled, Expr::value(false))
+        .col_expr(Column::PausedBy, Expr::value(by))
+        .col_expr(Column::PausedAtUs, Expr::value(now_us))
+        .col_expr(Column::UpdatedAtUs, Expr::value(now_us))
+        .filter(Column::Org.eq(org))
+        .filter(Column::Id.eq(id))
+        .exec(conn)
+        .await?;
+    Ok(res.rows_affected == 1)
+}
+
+/// Switches the link on; `approved` records who approved it and when, and `None` keeps the last
+/// approval. False when the link does not exist.
+pub async fn resume_with<C: ConnectionTrait>(
+    conn: &C,
+    org: &str,
+    id: &str,
     approved: Option<(&str, i64)>,
     now_us: i64,
 ) -> Result<bool, Error> {
     let mut update = Entity::update_many()
-        .col_expr(Column::Enabled, Expr::value(enabled))
+        .col_expr(Column::Enabled, Expr::value(true))
+        .col_expr(Column::PausedBy, Expr::value(None::<String>))
+        .col_expr(Column::PausedAtUs, Expr::value(None::<i64>))
         .col_expr(Column::UpdatedAtUs, Expr::value(now_us));
     if let Some((by, at_us)) = approved {
         update = update
@@ -267,7 +291,7 @@ mod tests {
             assert!(elsewhere.unwrap().is_empty(), "{backend}");
 
             assert!(
-                set_enabled_with(&db, ORG, "l2", false, None, 60)
+                pause_with(&db, ORG, "l2", "carol@example.com", 60)
                     .await
                     .unwrap()
             );
@@ -278,21 +302,27 @@ mod tests {
                 "{backend}: a pause keeps the approval"
             );
             assert_eq!(
+                (paused.paused_by.as_deref(), paused.paused_at_us),
+                (Some("carol@example.com"), Some(60)),
+                "{backend}"
+            );
+            assert_eq!(
                 ids(fired(TriggerKind::Alert).await.unwrap()),
                 ["l1"],
                 "{backend}"
             );
             let by_bob = Some(("bob@example.com", 70));
-            assert!(
-                set_enabled_with(&db, ORG, "l2", true, by_bob, 70)
-                    .await
-                    .unwrap()
-            );
+            assert!(resume_with(&db, ORG, "l2", by_bob, 70).await.unwrap());
             let resumed = get_with(&db, ORG, "f2", "l2").await.unwrap().unwrap();
             assert_eq!(
                 (resumed.enabled, resumed.approved_by.as_deref()),
                 (true, Some("bob@example.com")),
                 "{backend}"
+            );
+            assert_eq!(
+                (resumed.paused_by, resumed.paused_at_us),
+                (None, None),
+                "{backend}: a resume forgets the pause"
             );
 
             let named = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();

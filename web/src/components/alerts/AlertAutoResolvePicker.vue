@@ -136,7 +136,44 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </ORadio>
       </ORadioGroup>
 
-      <OBanner v-if="selected" variant="info" dense data-test="alert-autoresolve-picker-effect">
+      <OBanner
+        v-if="selected && runner"
+        variant="warning"
+        dense
+        data-test="alert-autoresolve-picker-only-one"
+      >
+        <span class="wrap-anywhere">
+          {{ t("alerts.autoresolve.add.onlyOne", { name: raw(runner.name) }) }}
+        </span>
+        <template #footer>
+          <div class="flex flex-wrap items-center gap-2">
+            <OButton
+              variant="primary"
+              size="sm"
+              :loading="busy"
+              data-test="alert-autoresolve-picker-swap-instead"
+              @click="emit('attach', selected, runner)"
+            >
+              {{ t("alerts.autoresolve.add.swapInstead") }}
+            </OButton>
+            <OButton
+              variant="outline"
+              size="sm"
+              :disabled="busy"
+              data-test="alert-autoresolve-picker-only-one-cancel"
+              @click="emit('cancel')"
+            >
+              {{ t("common.cancel") }}
+            </OButton>
+          </div>
+        </template>
+      </OBanner>
+      <OBanner
+        v-else-if="selected"
+        variant="info"
+        dense
+        data-test="alert-autoresolve-picker-effect"
+      >
         <div class="flex flex-col gap-1 wrap-anywhere">
           <template v-if="swapping">
             <span>
@@ -166,7 +203,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     />
 
     <div
-      v-if="!loading"
+      v-if="!loading && !(selected && runner)"
       class="flex flex-wrap items-center justify-end gap-2"
       data-test="alert-autoresolve-picker-actions"
     >
@@ -186,7 +223,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :disabled="!selected"
         :loading="busy"
         data-test="alert-autoresolve-picker-attach"
-        @click="selected && emit('attach', selected)"
+        @click="selected && emit('attach', selected, swapping)"
       >
         {{ swapping ? t("alerts.autoresolve.picker.swap") : t("alerts.autoresolve.picker.attach") }}
       </OButton>
@@ -211,6 +248,7 @@ import { autoresolveSavedListQuery, autoresolveSummaryQuery } from "@/services/a
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import {
   attachableSaved,
+  incidentRunner,
   otherAlertNames,
   type AlertAutoResolveTarget,
 } from "@/utils/autoresolve/alertAutoResolve";
@@ -230,7 +268,8 @@ const props = withDefaults(
 );
 
 const emit = defineEmits<{
-  attach: [saved: AutoResolveSaved];
+  /** The pick and the attached AutoResolve it replaces; null when it is only added. */
+  attach: [saved: AutoResolveSaved, replacing: AutoResolveSaved | null];
   cancel: [];
   /** With nothing saved yet, the text box is how the first one is made. */
   back: [];
@@ -245,10 +284,26 @@ const list = useQuery(() =>
 const summary = useQuery(() =>
   Object.assign(autoresolveSummaryQuery(orgId.value), { enabled: !!orgId.value }),
 );
+// Only an alert that opens incidents is held to one AutoResolve, so only it needs its own read.
+const attached = useQuery(() =>
+  Object.assign(autoresolveSavedListQuery(orgId.value, props.alert.id), {
+    enabled: !!orgId.value && props.alert.creates_incident,
+  }),
+);
 
-const loading = computed(() => list.isPending.value || summary.isPending.value);
+const loading = computed(
+  () =>
+    list.isPending.value ||
+    summary.isPending.value ||
+    (props.alert.creates_incident && attached.isPending.value),
+);
 const loadError = computed<I18nText | null>(() =>
   list.isError.value || summary.isError.value ? t("alerts.autoresolve.picker.loadFailed") : null,
+);
+
+// DR-7: a pick on an alert that already runs one can only replace it; a swap already does.
+const runner = computed(() =>
+  props.swapping ? null : incidentRunner(attached.data.value ?? [], props.alert),
 );
 
 const savedAll = computed(() => list.data.value ?? []);

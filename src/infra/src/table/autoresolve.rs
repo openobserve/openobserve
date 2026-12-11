@@ -345,7 +345,7 @@ mod tests {
                 "{backend}"
             );
 
-            let paused = autoresolve_triggers::set_enabled_with(&db, ORG, "d-a1", false, None, 40);
+            let paused = autoresolve_triggers::pause_with(&db, ORG, "d-a1", "ada@example.com", 40);
             assert!(paused.await.unwrap());
             assert_eq!(fired().await, [pair("c"), pair("b")], "{backend}");
             let named = |alerts: &[&str]| alerts.iter().map(|a| a.to_string()).collect::<Vec<_>>();

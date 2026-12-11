@@ -38,6 +38,7 @@ import AlertAutoResolvePicker from "./AlertAutoResolvePicker.vue";
 const service = vi.mocked(autoresolve);
 
 const ALERT: AlertAutoResolveTarget = { id: "a-5xx", name: "Gateway 5xx", creates_incident: false };
+const OPENS_INCIDENTS: AlertAutoResolveTarget = { ...ALERT, creates_incident: true };
 const CLUSTER = { id: "c1", name: "Cluster" };
 const GITHUB = { id: "c2", name: "github" };
 const ARGO = { id: "c3", name: "argocd-prod" };
@@ -77,9 +78,13 @@ const mountPicker = async (
   saved: AutoResolveSaved[],
   props: Record<string, unknown> = {},
   summary: Partial<AutoResolveSummary> = {},
+  /** The ones that start from the alert. */
+  attached: AutoResolveSaved[] = [],
 ) => {
   service.getSummary.mockResolvedValue(axiosReply(autoresolveSummary(summary)));
-  service.listSaved.mockResolvedValue(axiosReply({ autoresolve: saved }));
+  service.listSaved.mockImplementation(async (_org, filter) =>
+    axiosReply({ autoresolve: filter?.alertId ? attached : saved }),
+  );
   wrapper = mount(AlertAutoResolvePicker, {
     props: { alert: ALERT, ...props },
     attachTo: document.body,
@@ -158,7 +163,7 @@ describe("AlertAutoResolvePicker", () => {
       "Attaching runs it each time Gateway 5xx fires. When a firing opens an incident, the run works on that incident.",
     );
     await w.find(sel("attach")).trigger("click");
-    expect(w.emitted("attach")).toEqual([[SCALE]]);
+    expect(w.emitted("attach")).toEqual([[SCALE, null]]);
   });
 
   it("on an alert that opens incidents, says the run follows each incident's analysis", async () => {
@@ -182,6 +187,10 @@ describe("AlertAutoResolvePicker", () => {
     );
     expect(effect).toContain("Attaches Restart payments pods. It runs each time this alert fires.");
     expect(w.find(sel("attach")).text()).toBe("Swap");
+    expect(w.find(sel("only-one")).exists()).toBe(false);
+
+    await w.find(sel("attach")).trigger("click");
+    expect(w.emitted("attach")).toEqual([[RESTART, ALREADY_HERE]]);
   });
 
   it("the search narrows the list by name, goal, MCP or alert", async () => {
@@ -202,5 +211,53 @@ describe("AlertAutoResolvePicker", () => {
     expect(w.find(sel("refusal")).text()).toBe("This AutoResolve already starts from this alert.");
     await w.find(sel("cancel")).trigger("click");
     expect(w.emitted("cancel")).toHaveLength(1);
+  });
+
+  it("on an alert that opens incidents and already runs one, a pick offers Swap instead of Attach", async () => {
+    const w = await mountPicker([ALREADY_HERE, RESTART], { alert: OPENS_INCIDENTS }, {}, [
+      ALREADY_HERE,
+    ]);
+    expect(service.listSaved).toHaveBeenCalledWith("default", { alertId: "a-5xx" });
+    expect(w.find(sel("only-one")).exists()).toBe(false);
+    expect(w.find(sel("attach")).exists()).toBe(true);
+
+    await w.find(sel("option-s-restart")).trigger("click");
+
+    expect(w.find(sel("only-one")).text()).toContain(
+      "This alert opens incidents, and Already on this alert already runs after each incident analysis. Each incident gets one run, so this alert can run only one AutoResolve.",
+    );
+    expect(w.find(sel("effect")).exists()).toBe(false);
+    expect(w.find(sel("attach")).exists()).toBe(false);
+    expect(w.find(sel("cancel")).exists()).toBe(false);
+
+    await w.find(sel("swap-instead")).trigger("click");
+    expect(w.emitted("attach")).toEqual([[RESTART, ALREADY_HERE]]);
+
+    await w.find(sel("only-one-cancel")).trigger("click");
+    expect(w.emitted("cancel")).toHaveLength(1);
+  });
+
+  it.each([
+    ["the alert opens no incidents", ALERT, autoresolveSavedTrigger({ id: "t-here" })],
+    [
+      "the existing link is switched off",
+      OPENS_INCIDENTS,
+      autoresolveSavedTrigger({ id: "t-here", enabled: false }),
+    ],
+    [
+      "the existing link is only suggested in Slack",
+      OPENS_INCIDENTS,
+      autoresolveSavedTrigger({ id: "t-here", kind: "incident" }),
+    ],
+  ])("a pick is attached as usual when %s", async (_case, alert, link) => {
+    const here = { ...ALREADY_HERE, triggers: [link] };
+    const w = await mountPicker([here, RESTART], { alert }, {}, [here]);
+
+    await w.find(sel("option-s-restart")).trigger("click");
+
+    expect(w.find(sel("only-one")).exists()).toBe(false);
+    expect(w.find(sel("effect")).exists()).toBe(true);
+    await w.find(sel("attach")).trigger("click");
+    expect(w.emitted("attach")).toEqual([[RESTART, null]]);
   });
 });

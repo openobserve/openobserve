@@ -31,6 +31,9 @@ pub struct Model {
     pub enabled: bool,
     pub approved_by: Option<String>,
     pub approved_at_us: Option<i64>,
+    /// Who switched the link off, and when; null while it is on.
+    pub paused_by: Option<String>,
+    pub paused_at_us: Option<i64>,
     pub created_by: String,
     pub created_at_us: i64,
     pub updated_at_us: i64,

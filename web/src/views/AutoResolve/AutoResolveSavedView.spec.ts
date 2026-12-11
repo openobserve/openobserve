@@ -21,6 +21,7 @@ import store from "@/test/unit/helpers/store";
 import { axiosReply } from "@/test/unit/helpers/mockService";
 import { queryClient } from "@/composables/query/queryClient";
 import AutoResolveRemoveLinkDialog from "@/components/autoresolve/AutoResolveRemoveLinkDialog.vue";
+import { relativeTimeText } from "@/lib/core/Table/cells/relativeTime";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
 
 // vi.mock is hoisted above the imports, so its factory has to load the helper itself.
@@ -162,6 +163,32 @@ describe("AutoResolveSavedView", () => {
     expect(w.find(sel("person")).text()).toBe("A person starts it");
     expect(w.find(sel("add")).attributes("disabled")).toBeUndefined();
     expect(w.find('[data-test="autoresolve-saved-region-notice"]').exists()).toBe(false);
+  });
+
+  it("a paused link says who paused it and when; without a name it reads as before", async () => {
+    const pausedAt = Date.now() - 5 * 60_000;
+    const byPriya = autoresolveSavedTrigger({
+      id: "t-priya",
+      alert_id: "a-disk",
+      alert_name: "Disk full",
+      enabled: false,
+      paused_by: "priya@example.com",
+      paused_at_us: pausedAt * 1000,
+    });
+    await mountView(autoresolveSaved({ triggers: [byPriya, PAUSED] }));
+
+    const line = row("t-priya").find(sel("line")).text();
+    expect(line).toContain("When it fires");
+    expect(line).toContain(
+      `Paused by priya@example.com, ${relativeTimeText(pausedAt, Date.now())}`,
+    );
+    expect(line).toContain("attached by ada@example.com on ");
+    expect(row("t-priya").find(sel("paused")).text()).toBe("Paused");
+
+    expect(row("t-paused").find(sel("line")).text()).toContain(
+      "When it fires · Attached by ada@example.com on ",
+    );
+    expect(row("t-paused").find(sel("line")).text()).not.toContain("Paused by");
   });
 
   it("says alerts do not start it in a region that does not run them", async () => {

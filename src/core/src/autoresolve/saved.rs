@@ -92,6 +92,9 @@ pub struct SavedTrigger {
     pub enabled: bool,
     pub approved_by: Option<String>,
     pub approved_at_us: Option<i64>,
+    /// Who switched this link off, and when; null while it is on or when nobody is recorded.
+    pub paused_by: Option<String>,
+    pub paused_at_us: Option<i64>,
 }
 
 /// One saved AutoResolve as its page shows it.
@@ -617,8 +620,8 @@ pub(crate) async fn set_trigger_enabled_with(
     let now = now_micros();
     if enabled {
         resume(seams, org, email, &row, &link, now).await?;
-    } else {
-        links::set_enabled_with(db, org, &link.id, false, None, now).await?;
+    } else if link.enabled {
+        links::pause_with(db, org, &link.id, email.trim(), now).await?;
     }
     links::get_with(db, org, id, trigger_id)
         .await?
@@ -655,7 +658,7 @@ async fn resume(
     require_slack(seams.facts, org)?;
     if link.approved_by.is_some() {
         require_slack_channel(seams.facts, org).await?;
-        links::set_enabled_with(db, org, &link.id, true, None, now).await?;
+        links::resume_with(db, org, &link.id, None, now).await?;
         return Ok(());
     }
     let connections = stored_connections(seams, org, row).await?;
@@ -664,7 +667,7 @@ async fn resume(
     let txn = db.begin().await?;
     write_unchanged(&txn, org, row, touched(now)).await?;
     let approved = Some((email.trim(), now));
-    links::set_enabled_with(&txn, org, &link.id, true, approved, now).await?;
+    links::resume_with(&txn, org, &link.id, approved, now).await?;
     Ok(txn.commit().await?)
 }
 
@@ -985,6 +988,8 @@ fn saved_trigger(link: TriggerRow, alert: Option<&AlertFacts>) -> SavedTrigger {
         enabled: link.enabled,
         approved_by: link.approved_by,
         approved_at_us: link.approved_at_us,
+        paused_by: link.paused_by,
+        paused_at_us: link.paused_at_us,
     }
 }
 
@@ -1429,6 +1434,9 @@ mod tests {
 
         let paused = switch(ALICE, SLACK_OFF, false).await.unwrap();
         assert!(!paused.enabled && paused.approved_by.as_deref() == Some(ADA));
+        assert!(paused.paused_by.as_deref() == Some(ALICE) && paused.paused_at_us.is_some());
+        let again = switch(ADA, SLACK_OFF, false).await.unwrap();
+        assert_eq!(again, paused, "a second pause keeps the first");
         let no_channel = switch(ALICE, OFF, true).await;
         assert!(matches!(no_channel, Err(SavedError::NoSlackChannel)));
         let slack_off = switch(ALICE, SLACK_OFF, true).await;
@@ -1438,6 +1446,7 @@ mod tests {
         );
         let resumed = switch(ALICE, ON, true).await.unwrap();
         assert!(on_by_ada(&resumed), "Ada's approval stands: {resumed:?}");
+        assert_eq!((&resumed.paused_by, resumed.paused_at_us), (&None, None));
 
         let unknown = set_trigger_enabled_with(&seams, ORG, ADA, &flow.id, "nope", false).await;
         assert!(matches!(unknown, Err(SavedError::NotFound)), "{unknown:?}");
@@ -1525,6 +1534,8 @@ mod tests {
             enabled: true,
             approved_by: Some(ADA.into()),
             approved_at_us: Some(1),
+            paused_by: None,
+            paused_at_us: None,
             created_by: ADA.into(),
             created_at_us: 1,
             updated_at_us: 1,

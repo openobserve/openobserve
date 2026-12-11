@@ -221,9 +221,8 @@ const subTitle = computed<I18nText>(() => {
 const attach = useMutation(() => addAutoResolveSavedTriggerMutation(orgId.value));
 const remove = useMutation(() => removeAutoResolveSavedTriggerMutation(orgId.value));
 
-const onAttach = async (pick: AutoResolveSaved) => {
+const onAttach = async (pick: AutoResolveSaved, old: AutoResolveSaved | null) => {
   pickRefusal.value = null;
-  const old = swapping.value;
   const oldLink = old ? linkForAlert(old, props.alert.id) : null;
   if (old && oldLink) {
     try {

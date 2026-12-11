@@ -37430,6 +37430,8 @@
       "startsFrom": {
         "alertDeleted": "Alert deleted",
         "paused": "Paused",
+        "pausedBy": "Paused by {name}, {time}",
+        "thenAttachedBy": "attached by {name} on {time}",
         "whenFires": "When it fires",
         "whenFiresBy": "When it fires · Attached by {name} on {time}",
         "suggested": "Suggested in Slack",

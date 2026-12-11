@@ -205,6 +205,8 @@ mod tests {
             enabled: true,
             approved_by: None,
             approved_at_us: None,
+            paused_by: None,
+            paused_at_us: None,
         };
         let saved_with = |triggers| saved::SavedView {
             id: "f1".into(),

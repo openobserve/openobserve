@@ -63,6 +63,8 @@ enum AutoresolveTriggers {
     Enabled,
     ApprovedBy,
     ApprovedAtUs,
+    PausedBy,
+    PausedAtUs,
     CreatedBy,
     CreatedAtUs,
     UpdatedAtUs,
@@ -100,6 +102,8 @@ fn triggers_table() -> TableCreateStatement {
         .col(ColumnDef::new(T::Enabled).boolean().not_null())
         .col(ColumnDef::new(T::ApprovedBy).string_len(256).null())
         .col(ColumnDef::new(T::ApprovedAtUs).big_integer().null())
+        .col(ColumnDef::new(T::PausedBy).string_len(256).null())
+        .col(ColumnDef::new(T::PausedAtUs).big_integer().null())
         .col(varchar(T::CreatedBy, 256))
         .col(bigint(T::CreatedAtUs))
         .col(bigint(T::UpdatedAtUs))

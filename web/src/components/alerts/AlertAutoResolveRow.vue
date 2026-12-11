@@ -75,8 +75,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             />
           </template>
         </div>
+        <AutoResolvePausedLine
+          v-if="link && !link.enabled"
+          :link="link"
+          :date-format="DATE"
+          class="text-text-secondary gap-x-2 text-xs"
+          data-test="alert-autoresolve-row-paused-line"
+        />
         <div
-          v-if="attachedLine || lastRun"
+          v-else-if="attachedLine || lastRun"
           class="text-text-secondary flex flex-wrap items-center gap-x-2 gap-y-1 text-xs"
           data-test="alert-autoresolve-row-attached"
         >
@@ -202,6 +209,7 @@ import OSwitch from "@/lib/forms/Switch/OSwitch.vue";
 import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
 import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
 import ODropdownSeparator from "@/lib/overlay/Dropdown/ODropdownSeparator.vue";
+import AutoResolvePausedLine from "@/components/autoresolve/AutoResolvePausedLine.vue";
 import AutoResolveRemovedConnection from "@/components/autoresolve/AutoResolveRemovedConnection.vue";
 import AutoResolveRemoveLinkDialog from "@/components/autoresolve/AutoResolveRemoveLinkDialog.vue";
 import { useOrgId } from "@/composables/query/useOrgId";

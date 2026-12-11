@@ -30,6 +30,8 @@ export function autoresolveSavedTrigger(
     enabled: true,
     approved_by: "ada@example.com",
     approved_at_us: 1_700_000_300_000_000,
+    paused_by: null,
+    paused_at_us: null,
     ...overrides,
   };
 }

@@ -27,6 +27,7 @@ import {
   overlayStubs,
 } from "@/test/unit/helpers/alertAutoResolve";
 import { queryClient } from "@/composables/query/queryClient";
+import { relativeTimeText } from "@/lib/core/Table/cells/relativeTime";
 
 // vi.mock is hoisted above the imports, so its factory has to load the helper itself.
 vi.mock("@/services/autoresolve", async (importOriginal) => {
@@ -137,6 +138,45 @@ describe("AlertAutoResolveRow", () => {
 
     expect(w.find(sel("paused")).text()).toBe("Paused on this alert");
     expect(w.find(`${sel("switch")} button`).attributes("aria-checked")).toBe("false");
+  });
+
+  it("a paused link says who paused it and when, in place of the attached line and the last run", async () => {
+    const pausedAt = Date.now() - 5 * 60_000;
+    const paused = {
+      ...HERE,
+      enabled: false,
+      paused_by: "priya@example.com",
+      paused_at_us: pausedAt * 1000,
+    };
+    const w = await mountRow({
+      saved: autoresolveSaved({ triggers: [paused] }),
+      runs: [autoresolveRunRow()],
+    });
+
+    const line = w.find(sel("paused-line"));
+    expect(line.findAll("span").map((part) => part.text())).toEqual(
+      expect.arrayContaining([
+        `Paused by priya@example.com, ${relativeTimeText(pausedAt, Date.now())}`,
+        "attached by ada@example.com on Nov 14, 2023",
+      ]),
+    );
+    expect(w.find(sel("attached")).exists()).toBe(false);
+    expect(w.text()).not.toContain("Last run");
+    expect(w.find(sel("open-run")).exists()).toBe(false);
+  });
+
+  it("a paused link without a name says Paused, then who attached it", async () => {
+    const w = await mountRow({
+      saved: autoresolveSaved({ triggers: [{ ...HERE, enabled: false }] }),
+      runs: [autoresolveRunRow()],
+    });
+
+    const parts = w
+      .find(sel("paused-line"))
+      .findAll("span")
+      .map((part) => part.text());
+    expect(parts).toEqual(["Paused", "·", "attached by ada@example.com on Nov 14, 2023"]);
+    expect(w.text()).not.toContain("Last run");
   });
 
   it("a refused switch shows the server's sentence under the row and swings back", async () => {

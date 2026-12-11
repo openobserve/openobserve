@@ -60,10 +60,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             </OTag>
           </div>
           <span
-            class="text-text-secondary text-xs wrap-anywhere"
+            class="text-text-secondary inline-flex flex-wrap items-center gap-x-1 gap-y-0.5 text-xs wrap-anywhere"
             data-test="autoresolve-starts-from-line"
           >
-            {{ linkLine(link) }}
+            <template v-if="!link.enabled && link.paused_by && link.paused_at_us">
+              <span>{{ startsText(link) }}</span>
+              <span aria-hidden="true">·</span>
+              <AutoResolvePausedLine :link="link" :date-format="DATE_TIME" class="gap-x-1" />
+            </template>
+            <template v-else>{{ linkLine(link) }}</template>
           </span>
         </div>
         <OButton
@@ -179,6 +184,7 @@ import OBanner from "@/lib/feedback/Banner/OBanner.vue";
 import OInlineNotice from "@/lib/feedback/InlineNotice/OInlineNotice.vue";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
 import OSwitch from "@/lib/forms/Switch/OSwitch.vue";
+import AutoResolvePausedLine from "@/components/autoresolve/AutoResolvePausedLine.vue";
 import AutoResolveRemoveLinkDialog from "@/components/autoresolve/AutoResolveRemoveLinkDialog.vue";
 import { useOrgId } from "@/composables/query/useOrgId";
 import { alertsListQuery } from "@/services/alerts.queries";
@@ -225,13 +231,14 @@ const blocked = computed<I18nText | null>(() => {
   return props.hasSlackChannel ? null : t("autoresolve.saved.noSlackChannel");
 });
 
+const startsText = (link: AutoResolveSavedTrigger): I18nText =>
+  link.kind === "incident"
+    ? t("autoresolve.saved.startsFrom.suggested")
+    : t("autoresolve.saved.startsFrom.whenFires");
+
 const linkLine = (link: AutoResolveSavedTrigger): I18nText => {
   const incident = link.kind === "incident";
-  if (!link.approved_by || !link.approved_at_us) {
-    return incident
-      ? t("autoresolve.saved.startsFrom.suggested")
-      : t("autoresolve.saved.startsFrom.whenFires");
-  }
+  if (!link.approved_by || !link.approved_at_us) return startsText(link);
   const by = {
     name: raw(link.approved_by),
     time: autoresolveTime(link.approved_at_us, DATE_TIME),
