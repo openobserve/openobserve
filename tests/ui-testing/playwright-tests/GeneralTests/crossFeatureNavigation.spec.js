@@ -62,8 +62,8 @@ test.describe('Cross-feature navigation', () => {
       { tab: 'overview', card: 'logs', route: 'logs' },
       { tab: 'overview', card: 'metrics', route: 'metrics' },
       { tab: 'overview', card: 'traces', route: 'traces' },
-      { tab: 'overview', card: 'streams', route: 'logstreams' },
-      { tab: 'overview', card: 'alerts', route: 'alertList' },
+      { tab: 'overview', card: 'streams', route: 'logstreams', emptyRoute: 'ingestion' },
+      { tab: 'overview', card: 'alerts', route: 'alertList', emptyRoute: 'addAlert' },
       { tab: 'overview', card: 'dataHealth', route: 'pipelines' },
       { tab: 'usage', card: 'usageDashboards', route: 'dashboards' },
       { tab: 'usage', card: 'usageFunctions', route: 'functionList' },
@@ -72,8 +72,8 @@ test.describe('Cross-feature navigation', () => {
       await test.step(`Home ${c.tab} card ${c.card} -> ${c.route}`, async () => {
         await rail.gotoWithRetry('/');
         await rail.openHomeTab(c.tab);
-        await rail.clickHomeCard(c.card);
-        await landed(NAV_ROUTES[c.route], c.card);
+        const empty = await rail.clickHomeCard(c.card);
+        await landed(NAV_ROUTES[empty ? c.emptyRoute : c.route], c.card);
       });
     }
   });

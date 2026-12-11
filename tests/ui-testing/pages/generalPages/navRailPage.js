@@ -19,6 +19,7 @@ export const NAV_ROUTES = {
   metrics: { tile: '/metrics', path: '/metrics', title: 'Metrics', indicator: 'metrics-explorer' },
   traces: { tile: '/traces', group: 'traces', path: '/traces', title: 'Traces', indicator: 'traces-search-mode-spans-btn' },
   alertList: { tile: '/alerts', group: 'reliability', child: 'alertList', path: '/alerts', title: 'Alerts', indicator: 'alert-list-add-alert-btn' },
+  addAlert: { tile: '/alerts', path: '/alerts/add', title: 'Add Alert', indicator: 'add-alert-name-input' },
   alertDestinations: { tile: '/alerts', group: 'reliability', child: 'alertDestinations', path: '/alert-destinations', title: 'Notification Destinations', indicator: 'alert-destinations-list-title' },
   alertTemplates: { tile: '/alerts', group: 'reliability', child: 'alertTemplates', path: '/alert-templates', title: 'Destination Templates', indicator: 'template-list-add-btn' },
   alertLibrary: { tile: '/alerts', group: 'reliability', child: 'alertLibrary', path: '/alert-library', title: 'Alert Library', indicator: 'alert-library-title' },
@@ -30,7 +31,7 @@ export const NAV_ROUTES = {
   autoresolve: { tile: '/alerts', group: 'reliability', child: 'autoresolve', path: '/autoresolve', title: null, indicator: 'autoresolve-home-page', ent: true },
   onCallMine: { tile: '/alerts', group: 'reliability', child: 'onCallMine', path: '/oncall/me', title: 'My on-call', indicator: 'oncall-mine-page', ent: true },
   dbmDatabases: { tile: '/infra/databases', group: 'infra', child: 'dbmDatabases', path: '/infra/databases', title: 'Databases', indicator: 'dbm-databases-title' },
-  infraHosts: { tile: '/infra/databases', group: 'infra', child: 'infraHosts', path: '/infra/hosts', title: 'Hosts', indicator: 'hosts-view-tabs' },
+  infraHosts: { tile: '/infra/databases', group: 'infra', child: 'infraHosts', path: '/infra/hosts', title: 'Hosts', indicator: ['hosts-view-tabs', 'hosts-empty-state'] },
   infraKubernetes: { tile: '/infra/databases', group: 'infra', child: 'infraKubernetes', path: '/infra/kubernetes', title: 'Kubernetes', indicator: 'k8s2-breadcrumb' },
   aiFactoryOverview: { tile: '/infra/databases', group: 'infra', child: 'aiFactoryOverview', path: '/infra/ai-factory', title: 'AI Factory', indicator: 'ai-factory-overview-title', ent: true },
   logstreams: { tile: '/streams', group: 'data', child: 'logstreams', path: '/streams', title: 'Streams', indicator: 'log-stream-title-text' },
@@ -73,6 +74,9 @@ function pathMatches(actual, expected) {
   if (expected === '/') return actual === '/';
   return actual === expected || actual.startsWith(`${expected}/`);
 }
+
+// A Home card with no data swaps its view-all target for an onboarding one.
+const HOME_EMPTY_STATE = { streams: 'overview-streams-empty', alerts: 'overview-alerts-empty' };
 
 const HOME_CARDS = {
   logs: 'overview-signal-logs-view-all',
@@ -414,7 +418,8 @@ export class NavRailPage {
   }
 
   indicator(route) {
-    return this.page.locator(`[data-test="${route.indicator}"]`).first();
+    const [first, ...rest] = [].concat(route.indicator).map((id) => this.page.locator(`[data-test="${id}"]`));
+    return rest.reduce((acc, loc) => acc.or(loc), first).first();
   }
 
   // Dashboards rewrites its query after mount and drops clicks in that window.
@@ -453,7 +458,9 @@ export class NavRailPage {
   async clickHomeCard(key) {
     const card = this.page.locator(`[data-test="${HOME_CARDS[key]}"]`);
     await expect(card).toBeVisible({ timeout: 30000 });
+    const empty = HOME_EMPTY_STATE[key] ? await this.page.locator(`[data-test="${HOME_EMPTY_STATE[key]}"]`).isVisible() : false;
     await card.click();
+    return empty;
   }
 
 
