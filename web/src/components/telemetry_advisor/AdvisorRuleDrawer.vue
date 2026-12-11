@@ -20,9 +20,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     size="lg"
     :title="title"
     :sub-title="subTitle"
-    :primary-button-label="t('telemetryAdvisor.rule.applied')"
+    :primary-button-label="primaryLabel"
     :primary-button-disabled="!canTrack"
-    :primary-button-loading="track.isPending.value"
+    :primary-button-loading="track.isPending.value || apply.isPending.value"
     primary-button-data-test="telemetry-advisor-rule-track"
     :secondary-button-label="t('common.cancel')"
     data-test="telemetry-advisor-rule-drawer"
@@ -146,7 +146,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               {{ raw(preview.collector.not_translatable) }}
             </OBanner>
             <template v-else>
-              <OText variant="meta" as="p">{{ t("telemetryAdvisor.rule.senderNote") }}</OText>
+              <AdvisorFleetPicker
+                v-model:ready="fleetReady"
+                :rule-id="preview.rule_id"
+                :target="preview.target"
+                :keys="body?.keys ?? {}"
+              />
+              <OText variant="meta" as="p">{{
+                fleetReady
+                  ? t("telemetryAdvisor.rule.otherSenders")
+                  : t("telemetryAdvisor.rule.senderNote")
+              }}</OText>
               <div
                 v-for="snippet in preview.collector.snippets"
                 :key="snippet.sender"
@@ -203,7 +213,35 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               {{ raw(preview.pipeline.not_offered) }}
             </OBanner>
             <template v-else-if="preview.pipeline.kept_text">
-              <OText variant="meta" as="p">{{ t("telemetryAdvisor.rule.pipelineNote") }}</OText>
+              <OBanner
+                v-if="preview.pipeline.auto"
+                variant="info"
+                dense
+                data-test="telemetry-advisor-rule-pipeline-auto"
+              >
+                {{
+                  preview.pipeline.auto.action === "create"
+                    ? t("telemetryAdvisor.rule.pipelineCreate", {
+                        name: raw(preview.pipeline.auto.pipeline_name),
+                      })
+                    : t("telemetryAdvisor.rule.pipelineExtend", {
+                        name: raw(preview.pipeline.auto.pipeline_name),
+                      })
+                }}
+              </OBanner>
+              <OText
+                v-else-if="preview.pipeline.auto_blocked"
+                variant="meta"
+                as="p"
+                data-test="telemetry-advisor-rule-pipeline-blocked"
+              >
+                {{ raw(preview.pipeline.auto_blocked) }}
+              </OText>
+              <OText variant="meta" as="p">{{
+                preview.pipeline.auto
+                  ? t("telemetryAdvisor.rule.pipelineAutoNote")
+                  : t("telemetryAdvisor.rule.pipelineNote")
+              }}</OText>
               <OCodeBlock
                 :code="preview.pipeline.kept_text"
                 lang="sql"
@@ -245,6 +283,8 @@ import { raw, useI18nTyped } from "@/types/i18n";
 import { formatBytes, formatCount, formatOrgTime } from "@/utils/formatters";
 import {
   serverMessage,
+  type DraftToken,
+  type FleetChoice,
   type PreviewBody,
   type RulePath,
   type RuleTarget,
@@ -252,11 +292,13 @@ import {
 import {
   advisorFieldsQuery,
   advisorRulePreviewQuery,
+  applyRuleMutation,
   trackRuleMutation,
 } from "@/services/telemetry_advisor.queries";
 import { useAdvisorSearch } from "@/composables/telemetryAdvisor/useAdvisorLiveSearch";
 import analytics from "@/services/product_analytics";
 import AdvisorConditionEditor from "./AdvisorConditionEditor.vue";
+import AdvisorFleetPicker from "./AdvisorFleetPicker.vue";
 import AdvisorRuleDependencies from "./AdvisorRuleDependencies.vue";
 import {
   bytesPerUnit,
@@ -287,6 +329,8 @@ const count = useAdvisorSearch(() => orgId.value);
 const body = ref<PreviewBody | null>(null);
 const terms = ref<EditableTerm[]>([]);
 const path = ref<RulePath>("collector_manual");
+const fleetReady = ref<{ choice: FleetChoice; token: DraftToken } | null>(null);
+const apply = useMutation(() => applyRuleMutation(orgId.value));
 const editedKeys = reactive<Record<string, string>>({});
 
 watch(
@@ -296,6 +340,7 @@ watch(
     body.value = { target: next, keys: {} };
     terms.value = fromCondition(next.condition);
     path.value = "collector_manual";
+    fleetReady.value = null;
     for (const key of Object.keys(editedKeys)) delete editedKeys[key];
   },
   { immediate: true },
@@ -416,6 +461,23 @@ const periodLine = computed(() => {
   });
 });
 
+/** What "the primary button" writes: a Fleet draft, the Advisor's pipeline, or a report. */
+const writes = computed<"fleet" | "pipeline" | "manual">(() => {
+  if (path.value === "collector_manual" && fleetReady.value) return "fleet";
+  if (path.value === "pipeline_manual" && preview.value?.pipeline.auto) return "pipeline";
+  return "manual";
+});
+const primaryLabel = computed(() => {
+  const auto = preview.value?.pipeline.auto;
+  if (writes.value === "fleet") return t("telemetryAdvisor.rule.saveDraft");
+  if (writes.value === "pipeline" && auto) {
+    return auto.action === "create"
+      ? t("telemetryAdvisor.rule.createPipeline")
+      : t("telemetryAdvisor.rule.extendPipeline");
+  }
+  return t("telemetryAdvisor.rule.applied");
+});
+
 const pathOffers = computed(() => {
   const value = preview.value;
   if (!value) return false;
@@ -436,12 +498,34 @@ async function trackRule() {
   const value = preview.value;
   if (!value || !canTrack.value) return;
   try {
-    await track.mutateAsync({ id: value.rule_id, target: value.target, path: path.value });
+    const keys = body.value?.keys ?? {};
+    const ready = fleetReady.value;
+    const wrote = writes.value;
+    if (writes.value === "fleet" && ready) {
+      await apply.mutateAsync({
+        id: value.rule_id,
+        target: value.target,
+        keys,
+        path: "fleet",
+        fleet: ready.choice,
+        expected: ready.token,
+      });
+    } else if (writes.value === "pipeline") {
+      await apply.mutateAsync({ id: value.rule_id, target: value.target, keys, path: "pipeline" });
+    } else {
+      await track.mutateAsync({ id: value.rule_id, target: value.target, path: path.value });
+    }
     analytics.track("telemetry_advisor_rule_tracked", {
       kind: value.target.kind,
-      path: path.value,
+      path: writes.value === "manual" ? path.value : writes.value,
     });
-    toast({ message: t("telemetryAdvisor.rule.tracked"), variant: "success" });
+    const message =
+      wrote === "fleet"
+        ? t("telemetryAdvisor.rule.draftSaved")
+        : wrote === "pipeline"
+          ? t("telemetryAdvisor.rule.pipelineSaved")
+          : t("telemetryAdvisor.rule.tracked");
+    toast({ message, variant: "success" });
     dropRequest.open = false;
   } catch (error) {
     toast({

@@ -17,15 +17,18 @@
 
 use sea_orm::{
     ActiveValue::Set, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QueryOrder,
-    SqlErr,
+    SqlErr, sea_query::Expr,
 };
 
 pub use super::entity::advisor_rules::Model;
+/// Written before the Advisor saves a draft or a pipeline, confirmed after.
+pub const PENDING: &str = "pending";
+pub const REGISTERED: &str = "registered";
 use super::entity::advisor_rules::{ActiveModel, Column, Entity};
 use crate::errors::{DbError, Error};
 
-/// A rule as the user registers it; the Fleet and pipeline columns stay empty until 1b.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// A rule as registered: by "I've applied it", or pending while the Advisor writes its change.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct NewRule {
     pub id: String,
     pub stream_type: String,
@@ -38,6 +41,11 @@ pub struct NewRule {
     pub state: String,
     pub reported_by_user: bool,
     pub registered_by: String,
+    pub fleet_config_id: Option<String>,
+    /// The published version the Fleet edit was made on; only later versions can carry it.
+    pub fleet_base_version: Option<i64>,
+    pub fleet_pipeline: Option<String>,
+    pub pipeline_id: Option<String>,
 }
 
 pub async fn list<C: ConnectionTrait>(conn: &C, org: &str) -> Result<Vec<Model>, Error> {
@@ -97,15 +105,15 @@ pub async fn add<C: ConnectionTrait>(
         field: Set(rule.field),
         target_hash: Set(rule.target_hash),
         path: Set(rule.path),
-        fleet_config_id: Set(None),
-        fleet_base_version: Set(None),
-        fleet_pipeline: Set(None),
+        fleet_config_id: Set(rule.fleet_config_id),
+        fleet_base_version: Set(rule.fleet_base_version),
+        fleet_pipeline: Set(rule.fleet_pipeline),
         fleet_exporter: Set(None),
-        pipeline_id: Set(None),
+        pipeline_id: Set(rule.pipeline_id),
+        registered_at: Set((rule.state != PENDING).then_some(now)),
         state: Set(rule.state),
         reported_by_user: Set(rule.reported_by_user),
         registered_by: Set(Some(rule.registered_by)),
-        registered_at: Set(Some(now)),
         created_at: Set(now),
     };
     Entity::insert(row)
@@ -116,6 +124,38 @@ pub async fn add<C: ConnectionTrait>(
         .one(conn)
         .await?
         .ok_or_else(|| Error::DbError(DbError::SeaORMError("rule vanished after insert".into())))
+}
+
+/// Marks a pending rule registered once its change is saved; `false` when it is gone.
+pub async fn confirm<C: ConnectionTrait>(
+    conn: &C,
+    org: &str,
+    id: &str,
+    now: i64,
+) -> Result<bool, Error> {
+    let result = Entity::update_many()
+        .col_expr(Column::State, Expr::value(REGISTERED))
+        .col_expr(Column::RegisteredAt, Expr::value(now))
+        .filter(Column::Org.eq(org))
+        .filter(Column::Id.eq(id))
+        .filter(Column::State.eq(PENDING))
+        .exec(conn)
+        .await?;
+    Ok(result.rows_affected > 0)
+}
+
+/// The rules whose change lives in one Advisor pipeline.
+pub async fn list_by_pipeline<C: ConnectionTrait>(
+    conn: &C,
+    org: &str,
+    pipeline_id: &str,
+) -> Result<Vec<Model>, Error> {
+    Ok(Entity::find()
+        .filter(Column::Org.eq(org))
+        .filter(Column::PipelineId.eq(pipeline_id))
+        .order_by_asc(Column::CreatedAt)
+        .all(conn)
+        .await?)
 }
 
 /// Stops tracking; `false` when the org holds no such rule.
@@ -169,6 +209,7 @@ mod tests {
             state: "registered".into(),
             reported_by_user: true,
             registered_by: "u@acme".into(),
+            ..Default::default()
         }
     }
 
@@ -202,6 +243,37 @@ mod tests {
             .unwrap();
         assert_eq!(found.map(|r| r.id).as_deref(), Some("r1"));
         assert!(get(&db, "globex", "r1").await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn a_pending_rule_is_confirmed_once_and_listed_by_its_pipeline() {
+        let db = db().await;
+        let pending = NewRule {
+            state: PENDING.into(),
+            reported_by_user: false,
+            pipeline_id: Some("p1".into()),
+            ..rule("r1", "h1")
+        };
+        let row = add(&db, "acme", pending, 10).await.unwrap();
+        assert_eq!((row.state.as_str(), row.registered_at), (PENDING, None));
+        assert!(!confirm(&db, "globex", "r1", 11).await.unwrap());
+        assert!(confirm(&db, "acme", "r1", 11).await.unwrap());
+        assert!(
+            !confirm(&db, "acme", "r1", 12).await.unwrap(),
+            "already registered"
+        );
+        let row = get(&db, "acme", "r1").await.unwrap().unwrap();
+        assert_eq!(
+            (row.state.as_str(), row.registered_at),
+            (REGISTERED, Some(11))
+        );
+        let ids: Vec<String> = list_by_pipeline(&db, "acme", "p1")
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|r| r.id)
+            .collect();
+        assert_eq!(ids, vec!["r1"]);
     }
 
     #[tokio::test]

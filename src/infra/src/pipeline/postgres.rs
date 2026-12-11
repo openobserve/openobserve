@@ -186,11 +186,11 @@ INSERT INTO pipeline (id, version, enabled, name, description, org, source_type,
         Ok(())
     }
 
-    async fn update(&self, pipeline: &Pipeline) -> Result<()> {
+    async fn update(&self, pipeline: &Pipeline, expected_version: Option<i32>) -> Result<bool> {
         let pool = CLIENT_RW.clone();
         let mut tx = pool.begin().await?;
 
-        if let Err(e) = match &pipeline.source {
+        let result = match &pipeline.source {
             PipelineSource::Realtime(stream_params) => {
                 let (source_type, stream_org, stream_name, stream_type): (&str, &str, &str, &str) = (
                     "realtime",
@@ -206,7 +206,7 @@ INSERT INTO pipeline (id, version, enabled, name, description, org, source_type,
                     r#"
 UPDATE pipeline
     SET version = $1, enabled = $2, name = $3, description = $4, org = $5, source_type = $6, stream_org = $7, stream_name = $8, stream_type = $9, kind = $10, nodes = $11, edges = $12
-    WHERE id = $13;
+    WHERE id = $13 AND ($14::INT IS NULL OR version = $14);
                     "#,
                 )
                 .bind(pipeline.version)
@@ -222,6 +222,7 @@ UPDATE pipeline
                 .bind(json::to_string(&pipeline.nodes).expect("Serializing pipeline nodes error"))
                 .bind(json::to_string(&pipeline.edges).expect("Serializing pipeline edges error"))
                 .bind(&pipeline.id)
+                .bind(expected_version)
                 .execute(&mut *tx)
                 .await
             }
@@ -241,7 +242,7 @@ UPDATE pipeline
                     r#"
 UPDATE pipeline
     SET version = $1, enabled = $2, name = $3, description = $4, org = $5, source_type = $6, derived_stream = $7, kind = $8, nodes = $9, edges = $10
-    WHERE id = $11;
+    WHERE id = $11 AND ($12::INT IS NULL OR version = $12);
                     "#,
                 )
                 .bind(pipeline.version)
@@ -255,21 +256,26 @@ UPDATE pipeline
                 .bind(json::to_string(&pipeline.nodes).expect("Serializing pipeline nodes error"))
                 .bind(json::to_string(&pipeline.edges).expect("Serializing pipeline edges error"))
                 .bind(&pipeline.id)
+                .bind(expected_version)
                 .execute(&mut *tx)
                 .await
             }
-        } {
-            if let Err(e) = tx.rollback().await {
-                log::error!("[POSTGRES] rollback push pipeline error: {e}");
+        };
+        let updated = match result {
+            Ok(done) => done.rows_affected() > 0,
+            Err(e) => {
+                if let Err(e) = tx.rollback().await {
+                    log::error!("[POSTGRES] rollback push pipeline error: {e}");
+                }
+                return Err(e.into());
             }
-            return Err(e.into());
-        }
+        };
 
         if let Err(e) = tx.commit().await {
             log::error!("[POSTGRES] commit push pipeline error: {e}");
             return Err(e.into());
         }
-        Ok(())
+        Ok(updated)
     }
 
     async fn get_by_stream(&self, stream_params: &StreamParams) -> Result<Vec<Pipeline>> {

@@ -27,9 +27,28 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <OText v-if="rule.condition_text || rule.field" variant="mono" as="p">{{
         rule.condition_text ?? rule.field
       }}</OText>
+      <div
+        v-if="view?.fleet"
+        class="flex flex-col gap-2"
+        data-test="telemetry-advisor-effect-fleet"
+      >
+        <div class="flex items-center gap-2">
+          <OTag variant="default-soft" data-test="telemetry-advisor-effect-fleet-state">{{
+            t(`telemetryAdvisor.effect.fleet.${view.fleet.state}`)
+          }}</OTag>
+          <OText variant="meta">{{
+            t("telemetryAdvisor.effect.fleet.where", {
+              config: raw(view.fleet.config_id),
+              pipeline: raw(view.fleet.pipeline ?? ""),
+            })
+          }}</OText>
+        </div>
+        <OText variant="body" as="p">{{ fleetLine }}</OText>
+      </div>
       <OBanner v-if="effectQuery.isError.value" variant="error" dense>
         {{ raw(serverMessage(effectQuery.error.value) ?? "") }}
       </OBanner>
+      <template v-else-if="!measures" />
       <OBanner v-else-if="failed" variant="error" dense data-test="telemetry-advisor-effect-error">
         {{ raw(before.error.value || after.error.value) }}
       </OBanner>
@@ -44,7 +63,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           }}</OTag>
         </div>
         <OText variant="body" as="p">{{
-          t(`telemetryAdvisor.effect.explain.${effect.state}`)
+          effect.state === "too_early" && view?.fleet
+            ? t("telemetryAdvisor.effect.tooEarlyRollout")
+            : t(`telemetryAdvisor.effect.explain.${effect.state}`)
         }}</OText>
         <OBanner v-if="before.partial.value || after.partial.value" variant="warning" dense>
           {{ t("telemetryAdvisor.live.partial") }}
@@ -123,11 +144,24 @@ const effectQuery = useQuery(() =>
   }),
 );
 const view = computed(() => effectQuery.data.value ?? null);
+/** A Fleet rule changes nothing until a fleet runs it, so only then is the data compared. */
+const measures = computed(() => {
+  const state = view.value?.fleet?.state;
+  return !state || state === "rolling_out" || state === "rolled_out";
+});
+const fleetLine = computed(() => {
+  const fleet = view.value?.fleet;
+  if (!fleet) return raw("");
+  return t(`telemetryAdvisor.effect.fleet.explain.${fleet.state}`, {
+    version: fleet.version ?? 0,
+    time: raw(fleet.started_at ? formatOrgTime(fleet.started_at / 1000) : "—"),
+  });
+});
 
 watch(
   [view, () => props.open],
   ([next, open]) => {
-    if (!next || !open) return;
+    if (!next || !open || !measures.value) return;
     const streamType = props.rule.stream_type;
     for (const [search, query] of [
       [before, next.before],
@@ -171,9 +205,12 @@ const subTitle = computed(() => raw(props.rule.stream_name));
 const periodLine = computed(() => {
   const next = view.value;
   if (!next) return raw("");
-  return t("telemetryAdvisor.effect.period", {
-    registered: raw(formatOrgTime(next.before.end_time / 1000)),
-    since: raw(formatOrgTime(next.after.start_time / 1000)),
-  });
+  return t(
+    next.fleet ? "telemetryAdvisor.effect.periodRollout" : "telemetryAdvisor.effect.period",
+    {
+      registered: raw(formatOrgTime(next.before.end_time / 1000)),
+      since: raw(formatOrgTime(next.after.start_time / 1000)),
+    },
+  );
 });
 </script>

@@ -23,7 +23,7 @@ use axum::{
 use common::meta::http::HttpResponse as MetaHttpResponse;
 use config::meta::{
     telemetry_advisor::{RunResponse, UpdateAdvisorConfig},
-    telemetry_advisor_rules::{PreviewRequest, TrackRequest},
+    telemetry_advisor_rules::{ApplyRequest, FleetDiffRequest, PreviewRequest, TrackRequest},
 };
 use infra::table::entity::{
     advisor_configs::Model as AdvisorConfig, advisor_ignores::Model as AdvisorIgnore,
@@ -36,7 +36,9 @@ use openobserve_core::{
             AnalyseView, FieldParams, FieldsView, FindingParams, FindingView, IgnoreRequest, Page,
             StreamParams, StreamView, SummaryView, UsageView, ValueFieldsView,
         },
-        rules::{EffectView, PreviewView, RuleView},
+        rules::{
+            EffectView, FleetDiffView, FleetTargetsQuery, FleetTargetsView, PreviewView, RuleView,
+        },
     },
 };
 use serde::Serialize;
@@ -45,7 +47,11 @@ use {
     axum::response::IntoResponse,
     config::meta::{stream::StreamType, telemetry_advisor::ANALYSED_STREAM_TYPES},
     o2_enterprise::enterprise::telemetry_advisor::{self, TelemetryAdvisorError},
-    openobserve_core::telemetry_advisor::{read::ReadError, rule_service, service},
+    openobserve_core::telemetry_advisor::{
+        read::ReadError,
+        rule_apply::{self, Rights},
+        rule_service, service,
+    },
 };
 
 #[cfg(feature = "enterprise")]
@@ -850,6 +856,150 @@ pub async fn get_advisor_rule_effect(
     }
 }
 
+#[utoipa::path(
+    get,
+    path = "/{org_id}/advisor/rules/fleet-targets",
+    context_path = "/api",
+    tag = "Telemetry Advisor",
+    operation_id = "ListTelemetryAdvisorFleetTargets",
+    summary = "Fleet configurations that send a rule's data",
+    description = "Lists the Fleet configurations with a collector pipeline that sends the rule's data to the stream, each pipeline classed exclusive, shared (also exports elsewhere) or unresolved (its stream header is a variable). A configuration with another user's open draft is listed as blocked. Needs read on Fleet configurations.",
+    security(("Authorization" = [])),
+    params(("org_id" = String, Path, description = "Organization name"), FleetTargetsQuery),
+    responses(
+        (status = 200, description = "Success", content_type = "application/json", body = FleetTargetsView),
+        (status = 404, description = "Disabled, or a stream the caller cannot read", content_type = "application/json", body = Object),
+        (status = 403, description = "Forbidden, or not an enterprise build", content_type = "application/json", body = Object),
+    ),
+    extensions(
+        ("x-o2-mcp" = json!({"enabled": false})),
+        ("x-o2-ratelimit" = json!({"module": "Telemetry Advisor", "operation": "get"}))
+    )
+)]
+pub async fn list_advisor_fleet_targets(
+    Path(org_id): Path<String>,
+    Query(query): Query<FleetTargetsQuery>,
+    Headers(user): Headers<UserEmail>,
+) -> Response {
+    #[cfg(feature = "enterprise")]
+    {
+        if let Some(disabled) = deployment_disabled() {
+            return disabled;
+        }
+        let rights = rights(&org_id, &user.user_id).await;
+        read_response(rule_apply::fleet_targets(&org_id, &user.user_id, query, rights).await)
+    }
+    #[cfg(not(feature = "enterprise"))]
+    {
+        drop((org_id, query, user));
+        not_enterprise()
+    }
+}
+
+#[utoipa::path(
+    post,
+    path = "/{org_id}/advisor/rules/fleet-diff",
+    context_path = "/api",
+    tag = "Telemetry Advisor",
+    operation_id = "DiffTelemetryAdvisorFleetEdit",
+    summary = "The Fleet edit a rule would save",
+    description = "Returns the diff of the rule's processor added to one configuration pipeline, made on the caller's open draft or the latest published version, and the token an apply must carry. `refused` says why the snippet is the way instead. Writes nothing.",
+    security(("Authorization" = [])),
+    params(("org_id" = String, Path, description = "Organization name")),
+    request_body(content = FleetDiffRequest, description = "The rule and the configuration pipeline", content_type = "application/json"),
+    responses(
+        (status = 200, description = "Success", content_type = "application/json", body = FleetDiffView),
+        (status = 400, description = "A rule the Advisor cannot make", content_type = "application/json", body = Object),
+        (status = 404, description = "Disabled, or a stream the caller cannot read", content_type = "application/json", body = Object),
+        (status = 409, description = "Another user has an open draft of the configuration", content_type = "application/json", body = Object),
+        (status = 403, description = "Forbidden, or not an enterprise build", content_type = "application/json", body = Object),
+    ),
+    extensions(
+        ("x-o2-mcp" = json!({"enabled": false})),
+        ("x-o2-ratelimit" = json!({"module": "Telemetry Advisor", "operation": "get"}))
+    )
+)]
+pub async fn diff_advisor_fleet_edit(
+    Path(org_id): Path<String>,
+    Headers(user): Headers<UserEmail>,
+    Json(request): Json<FleetDiffRequest>,
+) -> Response {
+    #[cfg(feature = "enterprise")]
+    {
+        if let Some(disabled) = deployment_disabled() {
+            return disabled;
+        }
+        let rights = rights(&org_id, &user.user_id).await;
+        read_response(rule_apply::fleet_diff(&org_id, &user.user_id, request, rights).await)
+    }
+    #[cfg(not(feature = "enterprise"))]
+    {
+        drop((org_id, user, request));
+        not_enterprise()
+    }
+}
+
+#[utoipa::path(
+    post,
+    path = "/{org_id}/advisor/rules/apply",
+    context_path = "/api",
+    tag = "Telemetry Advisor",
+    operation_id = "ApplyTelemetryAdvisorRule",
+    summary = "Write a rule's change and track it",
+    description = "Registers the rule as pending, then saves its processor as a Fleet draft or creates or extends the Advisor's own realtime pipeline, then confirms the rule. The caller needs the permission of the feature written to. 409 on a tracked target, another user's draft, a draft or a pipeline that changed since it was read.",
+    security(("Authorization" = [])),
+    params(("org_id" = String, Path, description = "Organization name")),
+    request_body(content = ApplyRequest, description = "The rule, the path and, for Fleet, the configuration and the diff token", content_type = "application/json"),
+    responses(
+        (status = 200, description = "Success", content_type = "application/json", body = RuleView),
+        (status = 400, description = "A rule or a path the Advisor cannot write", content_type = "application/json", body = Object),
+        (status = 404, description = "Disabled, or a stream the caller cannot read", content_type = "application/json", body = Object),
+        (status = 409, description = "Already tracked, or the configuration or pipeline changed", content_type = "application/json", body = Object),
+        (status = 403, description = "Forbidden, or not an enterprise build", content_type = "application/json", body = Object),
+    ),
+    extensions(
+        ("x-o2-mcp" = json!({"enabled": false})),
+        ("x-o2-ratelimit" = json!({"module": "Telemetry Advisor", "operation": "create"}))
+    )
+)]
+pub async fn apply_advisor_rule(
+    Path(org_id): Path<String>,
+    Headers(user): Headers<UserEmail>,
+    Json(request): Json<ApplyRequest>,
+) -> Response {
+    #[cfg(feature = "enterprise")]
+    {
+        if let Some(disabled) = deployment_disabled() {
+            return disabled;
+        }
+        let rights = rights(&org_id, &user.user_id).await;
+        read_response(rule_apply::apply(&org_id, &user.user_id, request, rights).await)
+    }
+    #[cfg(not(feature = "enterprise"))]
+    {
+        drop((org_id, user, request));
+        not_enterprise()
+    }
+}
+
+/// The grants on the features the Advisor writes to; it never writes past them.
+#[cfg(feature = "enterprise")]
+async fn rights(org_id: &str, user_id: &str) -> Rights {
+    use crate::request::alert_grants::org_wide_allows;
+    let (fleet_read, fleet_write, pipeline_create, pipeline_update) = tokio::join!(
+        org_wide_allows(org_id, user_id, "fleet_configs", "GET"),
+        org_wide_allows(org_id, user_id, "fleet_configs", "PUT"),
+        org_wide_allows(org_id, user_id, "pipelines", "POST"),
+        org_wide_allows(org_id, user_id, "pipelines", "PUT"),
+    );
+    Rights {
+        fleet_read,
+        fleet_write,
+        pipeline_create,
+        pipeline_update,
+    }
+}
+
 #[cfg(feature = "enterprise")]
 fn deployment_disabled() -> Option<Response> {
     (!telemetry_advisor::is_enabled()).then(|| MetaHttpResponse::not_found(DISABLED_MESSAGE))
@@ -893,6 +1043,7 @@ fn read_error(error: ReadError) -> Response {
         ReadError::Invalid(_) => 400,
         ReadError::NotFound(_) => 404,
         ReadError::Conflict(_) => 409,
+        ReadError::Forbidden(_) => 403,
         ReadError::Other(_) => 500,
     };
     if status >= 500 {
@@ -965,6 +1116,17 @@ mod tests {
             list_advisor_ignores(org(), user()).await,
             restore_advisor_finding(Path(("acme".into(), "i1".into())), user()).await,
             list_advisor_rules(org(), user()).await,
+            list_advisor_fleet_targets(
+                org(),
+                Query(FleetTargetsQuery {
+                    kind: config::meta::telemetry_advisor_rules::RuleKind::Rows,
+                    stream_type: config::meta::stream::StreamType::Logs,
+                    stream_name: "app".into(),
+                    id: "r1".into(),
+                }),
+                user(),
+            )
+            .await,
             stop_tracking_advisor_rule(Path(("acme".into(), "r1".into())), user()).await,
             get_advisor_rule_effect(Path(("acme".into(), "r1".into())), user()).await,
         ];

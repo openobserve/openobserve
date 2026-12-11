@@ -19,8 +19,15 @@ use std::collections::BTreeMap;
 
 use config::{
     meta::{
-        alerts::ConditionGroup,
-        telemetry_advisor_rules::{RuleKind, RuleTarget, ValidTarget, describe, kept_condition},
+        alerts::{ConditionGroup, ConditionItem},
+        pipeline::{
+            Pipeline, PipelineKind,
+            components::{ConditionParams, Edge, Node, NodeData, PipelineSource},
+        },
+        stream::{StreamParams, StreamType},
+        telemetry_advisor_rules::{
+            DraftToken, RuleKind, RuleTarget, ValidTarget, describe, kept_condition,
+        },
     },
     utils::{
         sql::quote_identifier,
@@ -30,6 +37,8 @@ use config::{
 use infra::table::advisor_rules::Model as Rule;
 use serde::Serialize;
 
+/// The name of the realtime pipeline the Advisor creates for one stream's `rows` rules.
+pub const ADVISOR_PIPELINE_PREFIX: &str = "advisor-drop-";
 /// The preview counts this many days back, the span the sample and the effect view use.
 pub const PREVIEW_DAYS: i64 = 7;
 /// The effect view compares the week before registering with the last day.
@@ -106,6 +115,79 @@ pub struct PipelineView {
     pub kept_text: Option<String>,
     pub vrl: Option<String>,
     pub not_offered: Option<String>,
+    /// What the Advisor would write itself; absent when only the manual path is open.
+    pub auto: Option<PipelinePlan>,
+    /// Why the Advisor does not write the pipeline itself.
+    pub auto_blocked: Option<String>,
+}
+
+/// `create` a pipeline for the stream, or `extend` the Advisor's own.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+pub struct PipelinePlan {
+    pub action: String,
+    pub pipeline_id: Option<String>,
+    pub pipeline_name: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+pub struct FleetTargetView {
+    pub pipeline: String,
+    /// `exclusive`, `shared` or `unresolved`.
+    pub class: String,
+    pub exporters: Vec<String>,
+    pub others: Vec<String>,
+    pub has_processor: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+pub struct FleetConfigView {
+    pub config_id: String,
+    pub description: String,
+    pub latest_version: i64,
+    /// `draft` when the caller's own open draft is the base, else `version`.
+    pub base: String,
+    /// Why the Advisor will not edit it, such as another user's open draft.
+    pub blocked: Option<String>,
+    pub targets: Vec<FleetTargetView>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+pub struct FleetTargetsView {
+    pub available: bool,
+    pub reason: Option<String>,
+    pub configs: Vec<FleetConfigView>,
+}
+
+/// The edited configuration and its diff; `refused` says why the snippet is the way instead.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+pub struct FleetDiffView {
+    pub config_id: String,
+    pub pipeline: String,
+    pub base: String,
+    pub token: DraftToken,
+    pub diff: Option<String>,
+    pub refused: Option<String>,
+}
+
+#[derive(Clone, Debug, serde::Deserialize, utoipa::IntoParams)]
+pub struct FleetTargetsQuery {
+    pub kind: RuleKind,
+    pub stream_type: StreamType,
+    pub stream_name: String,
+    /// The preview's rule id, to mark pipelines that already run its processor.
+    pub id: String,
+}
+
+/// A Fleet rule's place between draft and rollout.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+pub struct FleetEffectView {
+    pub config_id: String,
+    pub pipeline: Option<String>,
+    /// `draft_in_fleet`, `draft_discarded`, `published_not_rolled_out`, `rolling_out` or
+    /// `rolled_out`.
+    pub state: String,
+    pub version: Option<i64>,
+    pub started_at: Option<i64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, utoipa::ToSchema)]
@@ -179,6 +261,7 @@ pub struct PreviewView {
 #[derive(Clone, Debug, PartialEq, Serialize, utoipa::ToSchema)]
 pub struct EffectView {
     pub rule: RuleView,
+    pub fleet: Option<FleetEffectView>,
     pub before: CountQuery,
     pub after: CountQuery,
     pub stored: StoredFigures,
@@ -253,6 +336,81 @@ pub fn pipeline_view(valid: &ValidTarget) -> PipelineView {
             ..Default::default()
         },
     }
+}
+
+/// Source stream, one condition, the same stream: the only shape the Advisor writes or extends.
+pub fn advisor_pipeline(id: &str, org: &str, stream: &str, condition: ConditionGroup) -> Pipeline {
+    let params = || NodeData::Stream(StreamParams::new(org, stream, StreamType::Logs));
+    let nodes = vec![
+        Node::new("advisor-source".into(), params(), 0.0, 0.0, "input".into()),
+        Node::new(
+            "advisor-keep".into(),
+            NodeData::Condition(ConditionParams::V2 {
+                conditions: condition,
+            }),
+            0.0,
+            150.0,
+            "default".into(),
+        ),
+        Node::new(
+            "advisor-destination".into(),
+            params(),
+            0.0,
+            300.0,
+            "output".into(),
+        ),
+    ];
+    let edges = vec![
+        Edge::new("advisor-source".into(), "advisor-keep".into()),
+        Edge::new("advisor-keep".into(), "advisor-destination".into()),
+    ];
+    Pipeline {
+        id: id.to_string(),
+        version: 0,
+        enabled: true,
+        org: org.to_string(),
+        name: format!("{ADVISOR_PIPELINE_PREFIX}{stream}"),
+        description:
+            "Created by the Telemetry Advisor: keeps the records its drop rules do not drop."
+                .to_string(),
+        source: PipelineSource::default(),
+        kind: PipelineKind::User,
+        nodes,
+        edges,
+    }
+}
+
+/// The condition of a pipeline that still has the Advisor's shape; `None` once a user changed it.
+pub fn advisor_condition(pipeline: &Pipeline, org: &str, stream: &str) -> Option<ConditionGroup> {
+    let is_stream = |node: &Node| {
+        matches!(&node.data, NodeData::Stream(p)
+            if p.stream_name == stream && p.stream_type == StreamType::Logs
+                && (p.org_id.is_empty() || p.org_id == org))
+    };
+    let [source, keep, destination] = pipeline.nodes.as_slice() else {
+        return None;
+    };
+    let NodeData::Condition(ConditionParams::V2 { conditions }) = &keep.data else {
+        return None;
+    };
+    let wired = |from: &Node, to: &Node| {
+        pipeline
+            .edges
+            .iter()
+            .any(|e| e.source == from.id && e.target == to.id)
+    };
+    let groups_only = conditions
+        .conditions
+        .iter()
+        .all(|c| matches!(c, ConditionItem::Group { .. }));
+    (pipeline.edges.len() == 2
+        && is_stream(source)
+        && is_stream(destination)
+        && !keep.is_disabled
+        && wired(source, keep)
+        && wired(keep, destination)
+        && groups_only)
+        .then(|| conditions.clone())
 }
 
 /// A rule id names a collector processor, so it is the 27 letters and digits of a KSUID.
@@ -433,5 +591,43 @@ mod tests {
         assert!(is_rule_id(&config::ider::uuid()));
         assert!(!is_rule_id("r1"));
         assert!(!is_rule_id("abcdefghijklmnopqrstuvwxy-1"));
+    }
+
+    #[test]
+    fn the_advisor_pipeline_keeps_what_no_rule_drops_and_is_recognised_until_changed() {
+        use config::meta::telemetry_advisor_rules::advisor_pipeline_condition;
+        let debug = rows(vec![term("level", Operator::EqualTo, json!("debug"))]);
+        let timeout = rows(vec![term("body", Operator::Contains, json!("timeout"))]);
+        let one = advisor_pipeline_condition(None, kept_condition(&debug).unwrap());
+        let two = advisor_pipeline_condition(Some(&one), kept_condition(&timeout).unwrap());
+        let mut pipeline = advisor_pipeline("p1", "acme", "app", two.clone());
+        pipeline.validate().unwrap();
+        assert_eq!(pipeline.name, "advisor-drop-app");
+        assert_eq!(
+            advisor_condition(&pipeline, "acme", "app"),
+            Some(two.clone())
+        );
+        for (record, kept) in [
+            (json!({}), true),
+            (json!({"level": "info", "body": "ok"}), true),
+            (json!({"level": "debug", "body": "ok"}), false),
+            (json!({"level": "info", "body": "a timeout"}), false),
+            (json!({"body": "a timeout"}), false),
+        ] {
+            assert_eq!(two.evaluate(&record_of(record.clone())), kept, "{record}");
+        }
+        assert_eq!(advisor_condition(&pipeline, "acme", "other"), None);
+        pipeline.nodes[1].is_disabled = true;
+        assert_eq!(advisor_condition(&pipeline, "acme", "app"), None);
+        pipeline.nodes[1].is_disabled = false;
+        pipeline.edges.push(Edge::new(
+            "advisor-source".into(),
+            "advisor-destination".into(),
+        ));
+        assert_eq!(advisor_condition(&pipeline, "acme", "app"), None);
+    }
+
+    fn record_of(value: Value) -> Map<String, Value> {
+        value.as_object().unwrap().clone()
     }
 }

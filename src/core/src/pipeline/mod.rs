@@ -478,7 +478,7 @@ pub async fn update_pipeline_checked(
     // update the pipeline version
     pipeline.version += 1;
 
-    pipeline::update(&pipeline, prev_source_stream).await?;
+    pipeline::update_checked(&pipeline, prev_source_stream, existing_pipeline.version).await?;
 
     write_trigger(Some(&existing_pipeline), &pipeline, validated_source).await
 }

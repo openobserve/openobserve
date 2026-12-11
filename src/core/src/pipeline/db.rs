@@ -234,6 +234,24 @@ pub async fn update(
     Ok(())
 }
 
+/// [`update`] only while the stored row still has `expected_version`, so a concurrent edit is
+/// refused instead of overwritten.
+pub async fn update_checked(
+    pipeline: &Pipeline,
+    prev_source_stream: Option<StreamParams>,
+    expected_version: i32,
+) -> Result<(), PipelineError> {
+    if !infra_pipeline::update_if_version(pipeline, expected_version).await? {
+        return Err(PipelineError::Modified(pipeline.id.clone()));
+    }
+    if prev_source_stream.is_some() {
+        update_cache(PipelineTableEvent::Remove(&pipeline.id)).await;
+    }
+    PIPELINE_REFS.upsert(PipelineRef::from(pipeline));
+    update_cache(PipelineTableEvent::Add(pipeline)).await;
+    Ok(())
+}
+
 /// Returns all streams with existing pipelines.
 pub async fn list_streams_with_pipeline(org: &str) -> Result<Vec<StreamParams>, PipelineError> {
     Ok(db_pipeline::list_streams_with_pipeline(org).await?)
