@@ -2635,8 +2635,8 @@ export default defineComponent({
         onBeforeShow();
         onShow();
       } else {
-        // The dismissal's own blur would commit a focused time field only after this handler.
-        const typedCommitted = props.autoApply && commitFocusedTimeField();
+        // The dismissal's own blur would commit a focused time field after this handler's restore.
+        const typedCommitted = commitFocusedTimeField();
         rangeInputBlocksApply.value = false;
         rangeInputValid.value = false;
         selectionSeq++;

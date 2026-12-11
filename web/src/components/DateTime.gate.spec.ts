@@ -227,7 +227,8 @@ describe("DateTime validity gate", () => {
       input.focus();
       const blur = input.blur.bind(input);
       input.blur = () => {
-        input.dispatchEvent(new Event("change", { bubbles: true }));
+        if (document.activeElement === input)
+          input.dispatchEvent(new Event("change", { bubbles: true }));
         blur();
       };
       await typeTime(testId, text, false);
@@ -255,6 +256,47 @@ describe("DateTime validity gate", () => {
         expect(changes(wrapper!).filter((c) => c.startTime === micros(at))).toHaveLength(1);
       },
     );
+
+    it.each([
+      [
+        "Escape",
+        (input: HTMLInputElement) =>
+          input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })),
+      ],
+      ["a click outside", () => closePanel()],
+    ])(
+      "drops a short time typed into Start when %s closes a picker with an Apply button",
+      async (_, dismiss) => {
+        await reopenOverApplied();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        await typeWithoutCommit("datetime-start-time", "13:00");
+        const input = timeInput("datetime-start-time");
+
+        dismiss(input);
+        // A browser moves focus off the field only after the close handler has run.
+        input.blur();
+        await flushPromises();
+        expect(wrapper!.vm.menuOpen).toBe(false);
+
+        await openMenu(wrapper!);
+        expect(timeInput("datetime-start-time").value).toBe("16:04:51");
+        applyButton().click();
+        await flushPromises();
+        expect(lastChange(wrapper!).startTime).toBe(micros("2026-10-07T16:04:51Z"));
+      },
+    );
+
+    it("applies a short time typed into Start when Apply is pressed", async () => {
+      await reopenOverApplied();
+      await typeWithoutCommit("datetime-start-time", "13:00");
+      // Pressing the button takes focus from the field first.
+      timeInput("datetime-start-time").blur();
+      applyButton().click();
+      await flushPromises();
+
+      expect(wrapper!.vm.menuOpen).toBe(false);
+      expect(lastChange(wrapper!).startTime).toBe(micros("2026-10-07T13:00:00Z"));
+    });
 
     it("drops a refused entry's block when the panel opens again", async () => {
       await reopenOverApplied();
