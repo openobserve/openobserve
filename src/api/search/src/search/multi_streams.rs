@@ -30,10 +30,7 @@ use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
 use search_service::{
     input::SearchInput,
-    streaming::{
-        collect::{self, FailOn},
-        stream_multi_search,
-    },
+    streaming::{collect::FailOn, stream_multi_search},
 };
 use tracing::Instrument;
 use usage_reporting::http_report_metrics;
@@ -190,7 +187,7 @@ pub async fn search_multi(
         Ok(multi) => {
             let (inputs, per_query, post_vrl) =
                 (multi.inputs, multi.per_query_response, multi.post_vrl);
-            let search = collect::search_multi(inputs, per_query, post_vrl, FailOn::Cancel);
+            let search = search_service::search_multi(inputs, per_query, post_vrl, FailOn::Cancel);
             match search.instrument(http_span).await {
                 Ok(res) => Json(res).into_response(),
                 Err(e) => {
@@ -514,7 +511,7 @@ pub async fn search_multi_stream(
         Err(refusal) => return refusal.response,
     };
     log::debug!(
-        "[HTTP2_STREAM_MULTI trace_id {}] Received HTTP/2 multi-stream request for org_id: {}",
+        "[SEARCH_STREAM_MULTI trace_id {}] Received multi-stream request for org_id: {}",
         ctx.trace_id,
         ctx.org_id
     );
@@ -535,7 +532,7 @@ pub async fn search_multi_stream(
     // Only a run that reached every query's end is audited, as a success. The SSE guard cancels
     // by the parent trace_id, which prefix-matches every `{trace_id}-q{n}`.
     let run = |tx| stream_multi_search(inputs, tx, post_vrl).map(|end| end.map(|_| Ok(())));
-    serve_stream_search(ctx, run, http_span, |_| {})
+    serve_stream_search(ctx, ("_search_multi_stream", None), run, http_span, |_| {})
 }
 
 /// Splits a multi search into its queries and decodes and authorizes every one before any runs.
