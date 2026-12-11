@@ -416,6 +416,7 @@ impl AppCall {
         (status = 401, description = "`proof_invalid`, or `proof_clock_skew` with `server_time`", content_type = "application/json", body = PairingError),
         (status = 410, description = "`code_unusable`", content_type = "application/json", body = PairingError),
         (status = 429, description = "Too many calls from this address or for this code", content_type = "application/json", body = Object),
+        (status = 503, description = "`push_off`: push is off, so the app cannot sign in; nothing is read", content_type = "application/json", body = PairingError),
     ),
     extensions(
         ("x-o2-mcp" = json!({"enabled": false}))
@@ -424,6 +425,9 @@ impl AppCall {
 pub async fn pair(ip: Option<Extension<RealIp>>, req: Request) -> Response {
     #[cfg(feature = "enterprise")]
     {
+        if !o2_enterprise::enterprise::oncall::push::push_on() {
+            return coded(StatusCode::SERVICE_UNAVAILABLE, "push_off");
+        }
         pair_call(ip.map(|Extension(ip)| ip), req, &audit_app_route).await
     }
     #[cfg(not(feature = "enterprise"))]
@@ -478,6 +482,7 @@ pub async fn sign_out(req: Request) -> Response {
         (status = 401, description = "`invalid_credentials`, `proof_invalid`, or `proof_clock_skew` with `server_time`", content_type = "application/json", body = PairingError),
         (status = 403, description = "`native_login_disabled` or `password_reset_required`", content_type = "application/json", body = PairingError),
         (status = 429, description = "Too many calls from this address, or the account is locked out", content_type = "application/json", body = Object),
+        (status = 503, description = "`push_off`: push is off, so the app cannot sign in; nothing is read", content_type = "application/json", body = PairingError),
     ),
     extensions(
         ("x-o2-mcp" = json!({"enabled": false}))
@@ -486,6 +491,9 @@ pub async fn sign_out(req: Request) -> Response {
 pub async fn login(ip: Option<Extension<RealIp>>, req: Request) -> Response {
     #[cfg(feature = "enterprise")]
     {
+        if !o2_enterprise::enterprise::oncall::push::push_on() {
+            return coded(StatusCode::SERVICE_UNAVAILABLE, "push_off");
+        }
         login_call(ip.map(|Extension(ip)| ip), req, &audit_app_route).await
     }
     #[cfg(not(feature = "enterprise"))]
@@ -2663,6 +2671,27 @@ pub(crate) mod tests {
                 ("mobile/v1/session", id, "i_1"),
             ]
         );
+    }
+
+    /// Merge gate: while push is off, pair and login answer 503 `push_off` before reading the body.
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn test_pair_and_login_answer_push_off_before_reading_the_body() {
+        assert!(!o2_enterprise::enterprise::oncall::push::push_on());
+        let unread = || {
+            Request::builder()
+                .method("POST")
+                .body(Body::from("not json"))
+                .unwrap()
+        };
+        for res in [pair(None, unread()).await, login(None, unread()).await] {
+            assert_eq!(res.status(), StatusCode::SERVICE_UNAVAILABLE);
+            let body = axum::body::to_bytes(res.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(body, serde_json::json!({"error": "push_off"}));
+        }
     }
 
     #[cfg(not(feature = "enterprise"))]

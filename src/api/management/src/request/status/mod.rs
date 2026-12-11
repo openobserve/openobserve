@@ -298,6 +298,8 @@ struct ConfigResponse<'a> {
     /// The clamped operator refresh floor; the share form shows each range's floor from it.
     public_dashboard_min_refresh_secs: u32,
     oncall_enabled: bool,
+    /// Whether the mobile app can be paged here; the web shows no mobile-app element while false.
+    oncall_push_on: bool,
     /// Not `SMTP_CLIENT.is_some()`: same value, and building it here panics on a bad host.
     smtp_enabled: bool,
     /// Per org: an incident-only alert reaches a person, so on-call is on and the org has a team.
@@ -692,6 +694,8 @@ pub async fn zo_config(
         o2cfg.oncall.enabled && check_features(&[Feature::Oncall])
     );
     let incidents_page_oncall = enterprise_value!(false, incidents_page_oncall(&org_id).await);
+    let oncall_push_on =
+        enterprise_value!(false, o2_enterprise::enterprise::oncall::push::push_on());
     let slack_disabled_reason = enterprise_value!(
         Some(DisabledReason::Edition),
         o2_enterprise::enterprise::slack::disabled_reason(&org_id)
@@ -884,6 +888,7 @@ pub async fn zo_config(
         public_dashboards_enabled: cfg.public_dashboards.enabled,
         public_dashboard_min_refresh_secs: cfg.public_dashboards.min_refresh_secs,
         oncall_enabled,
+        oncall_push_on,
         smtp_enabled: cfg.smtp.smtp_enabled,
         incidents_page_oncall,
         slack_enabled: slack_disabled_reason.is_none(),
@@ -3440,6 +3445,19 @@ mod tests {
             let gate = o2_enterprise::enterprise::oncall::incidents_page_oncall();
             assert_eq!(paging(org).await, serde_json::json!(gate));
         }
+    }
+
+    /// Merge gate: the web reads whether push is on from the config; off without a relay.
+    #[tokio::test]
+    async fn test_zo_config_says_push_is_off_without_a_relay() {
+        let response = zo_config(Path("default".to_string()), None)
+            .await
+            .into_response();
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(json["oncall_push_on"], serde_json::json!(false));
     }
 
     #[tokio::test]

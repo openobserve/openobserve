@@ -18,7 +18,7 @@
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-use super::{policy::Channel, subject::SubjectRef};
+use super::{policy::Channel, push::PushedDevice, subject::SubjectRef};
 
 /// The run a record's ladder starts on. A record written before handoffs
 /// restarted the ladder carries no run at all and is on this one, so `None` and
@@ -346,6 +346,9 @@ pub struct ResponseEvent {
     /// Per destination, the template a shared-path send rendered with; empty for other sends.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub templates: Vec<SentTemplate>,
+    /// Per device, what a push send's devices answered; empty for other sends.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub devices: Vec<PushedDevice>,
 }
 
 /// One destination's template on a delivery, as the send log line names it.
@@ -376,6 +379,7 @@ impl ResponseEvent {
             channel: None,
             delivered: None,
             templates: Vec::new(),
+            devices: Vec::new(),
         }
     }
 
@@ -2312,5 +2316,28 @@ mod tests {
                 "finding nobody is an answer, not a fault: {note}"
             );
         }
+    }
+
+    /// A3 Q3: an event without devices omits the key, and one written before the field decodes.
+    #[test]
+    fn test_devices_are_omitted_when_empty_and_default_when_absent() {
+        let plain = ResponseEvent::new(ResponseEventKind::Delivery, 1, "o2-engine", "paged ana");
+        let json = serde_json::to_string(&plain).unwrap();
+        assert!(!json.contains("devices"), "{json}");
+        assert_eq!(serde_json::from_str::<ResponseEvent>(&json).unwrap(), plain);
+
+        let pushed = ResponseEvent {
+            devices: vec![PushedDevice {
+                registration_id: "d_1".into(),
+                device_name: "Pixel 8".into(),
+                status: "accepted".into(),
+            }],
+            ..plain
+        };
+        let json = serde_json::to_string(&pushed).unwrap();
+        assert_eq!(
+            serde_json::from_str::<ResponseEvent>(&json).unwrap(),
+            pushed
+        );
     }
 }

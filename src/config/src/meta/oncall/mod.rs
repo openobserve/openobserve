@@ -23,6 +23,7 @@ pub mod device;
 pub mod pairing;
 pub mod policy;
 pub mod preset;
+pub mod push;
 pub mod rca;
 pub mod rca_run;
 pub mod response;
@@ -71,6 +72,7 @@ pub use preset::{
     RESTRICTED_PRIORITY, RegionGroup, build as build_preset, catalogue as preset_catalogue,
     resolve_anchor as preset_anchor,
 };
+pub use push::{PushedDevice, collect_devices, push_reachable, record_device};
 pub use rca::{
     BundleItem, BundleRole, EvidenceBundle, MAX_BUNDLE_ITEMS, MAX_OFFERED_ACTIONS, OfferedAction,
     RcaContext,

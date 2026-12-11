@@ -159,14 +159,13 @@ pub fn channel_plan(channels: &[Channel]) -> ChannelPlan {
     }
 }
 
-/// One person's channels: Email always, Sms and Voice with a pageable phone and an account, Slack
-/// with an account (the org's active install) and the person's active link, Push with an
-/// account. [pure]
+/// The rung's channels this person can be paged on now. [pure][no-fail]
 pub fn personal_channels(
     channels: &[Channel],
     pageable: bool,
     account: bool,
     slack_linked: bool,
+    push_reachable: bool,
 ) -> Vec<Channel> {
     channels
         .iter()
@@ -175,7 +174,7 @@ pub fn personal_channels(
             Channel::Email => true,
             Channel::Sms | Channel::Voice => pageable && account,
             Channel::Slack => account && slack_linked,
-            Channel::Push => account,
+            Channel::Push => account && push_reachable,
             Channel::Webhook | Channel::Unknown => false,
         })
         .collect()
@@ -898,7 +897,7 @@ mod tests {
             channel_plan(&[Channel::Email, c]),
             channel_plan(&[Channel::Email])
         );
-        assert!(personal_channels(&[c], true, true, true).is_empty());
+        assert!(personal_channels(&[c], true, true, true, true).is_empty());
     }
 
     #[test]
@@ -1448,7 +1447,7 @@ mod tests {
         ];
         for (ticked, pageable, account, want) in cases {
             assert_eq!(
-                &personal_channels(ticked, *pageable, *account, true),
+                &personal_channels(ticked, *pageable, *account, true, true),
                 want,
                 "ticked {ticked:?}, pageable {pageable}, account {account}"
             );
@@ -1470,9 +1469,31 @@ mod tests {
         ];
         for (install, link, want) in cases {
             assert_eq!(
-                personal_channels(&ticked, false, install, link),
+                personal_channels(&ticked, false, install, link, false),
                 want,
                 "install {install}, link {link}"
+            );
+        }
+    }
+
+    /// A3-R1: Push stays only with the notifier's account and a push-reachable person.
+    #[test]
+    fn test_personal_channels_keep_push_only_with_an_account_and_a_reachable_device() {
+        let ticked = [Channel::Email, Channel::Push];
+        let with_push = vec![Channel::Email, Channel::Push];
+        let email = vec![Channel::Email];
+        // (account, push reachable, expected)
+        let cases = [
+            (true, true, with_push),
+            (true, false, email.clone()),
+            (false, true, email.clone()),
+            (false, false, email),
+        ];
+        for (account, reachable, want) in cases {
+            assert_eq!(
+                personal_channels(&ticked, false, account, false, reachable),
+                want,
+                "account {account}, reachable {reachable}"
             );
         }
     }
