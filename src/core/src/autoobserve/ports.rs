@@ -27,7 +27,7 @@ use config::{
     cluster::LOCAL_NODE,
     ider,
     meta::{
-        search::{Query, Request},
+        search::{AgentOptions, AgentSearchMode, Request},
         stream::{
             PartitionTimeLevel, StreamParams, StreamPartition, StreamSettings, StreamStats,
             StreamType,
@@ -49,7 +49,7 @@ use o2_enterprise::enterprise::autoobserve::{
     },
     stream_silence::PRESENCE_RETENTION_DAYS,
 };
-use search_service::input::SearchInput;
+use search_service::{grpc_search::grpc_search, input::SearchInput};
 use serde_json::Value;
 
 /// The stream types the engine reads; the rest are internal bookkeeping.
@@ -613,15 +613,13 @@ async fn search_streamed(
     size: i64,
     timeout: Duration,
 ) -> Result<SearchPage, InfraError> {
-    let req = engine_request(sql, range, (0, size), timeout);
-    let resp = search_service::grpc_search::grpc_search_partitioned(
-        trace_id,
-        org,
-        stream_type,
-        &req,
-        timeout.as_secs().max(1),
-    )
-    .await?;
+    let req = engine_request(sql, range, (0, size), timeout).with_agent_options(AgentOptions {
+        mode: AgentSearchMode::Partition,
+        ..Default::default()
+    });
+    let resp = grpc_search(SearchInput::internal(trace_id, org, stream_type, req))
+        .await?
+        .into_response()?;
     if resp.is_partial {
         return Err(InfraError::Message(format!(
             "partial streamed search: {}",
@@ -636,22 +634,12 @@ async fn search_streamed(
 
 /// Every engine read is region-local, and the querier stops it at the caller's budget.
 fn engine_request(sql: &str, range: (i64, i64), page: (i64, i64), timeout: Duration) -> Request {
-    Request {
-        query: Query {
-            sql: sql.to_string(),
-            start_time: range.0,
-            end_time: range.1,
-            from: page.0,
-            size: page.1,
-            ..Default::default()
-        },
-        regions: vec!["local".to_string()],
-        clusters: vec!["local".to_string()],
+    Request::new(sql, range.0, range.1)
+        .with_from(page.0)
+        .with_size(page.1)
         // Zero means the querier's own `query_timeout`, far past any engine budget.
-        timeout: timeout.as_secs().max(1) as i64,
-        use_cache: false,
-        ..Default::default()
-    }
+        .with_timeout(timeout.as_secs().max(1) as i64)
+        .with_regions(vec!["local".to_string()], vec!["local".to_string()])
 }
 
 /// Only a 400 fails the same way on every retry; 408, 409 and 429 are worth retrying.
@@ -831,7 +819,6 @@ mod tests {
         assert_eq!(req.clusters, vec!["local".to_string()]);
         assert_eq!(req.timeout, MAX_HOOK_TIMEOUT.as_secs() as i64);
         assert!(req.timeout > 0);
-        assert!(!req.use_cache);
         assert_eq!(
             (
                 req.query.sql.as_str(),

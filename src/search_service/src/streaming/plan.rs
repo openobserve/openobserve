@@ -26,6 +26,7 @@ use super::apply_range_warning;
 use crate::{
     input::{SearchInput, SearchMode},
     query_range::apply_range_limit,
+    raw_streams::resolve_input,
     vrl::SearchVrl,
 };
 
@@ -48,19 +49,7 @@ impl SearchPlan {
 
         let (stream_names, row_cap) = parse_sql(input).await?;
 
-        // A fold keeps only the last streaming aggs chunk, so earlier slices need not merge.
-        if input.mode == SearchMode::FoldedPartitions {
-            input.req.query.streaming_slice_only = true;
-        }
-
-        crate::raw_streams::resolve_request(
-            &input.trace_id,
-            &input.org_id,
-            input.stream_type,
-            input.user_id.as_deref(),
-            &mut input.req,
-        )
-        .await;
+        resolve_input(input).await;
 
         let is_histogram_eligible = is_eligible_for_histogram(&input.req.query.sql).ok();
         crate::sql::Sql::normalize_query(&mut input.req.query)?;

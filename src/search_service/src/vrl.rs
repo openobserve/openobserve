@@ -101,6 +101,11 @@ pub(crate) fn compile(vrl: &str, org_id: &str) -> Result<VRLResultResolver, Stri
     })
 }
 
+/// Whether the VRL is marked `#ResultArray#SkipVRL#`, so it runs on the whole result, not per row.
+pub fn is_result_array_skip_vrl(vrl_fn: &str) -> bool {
+    RESULT_ARRAY_SKIP_VRL.is_match(vrl_fn)
+}
+
 /// Runs a `#ResultArray#` VRL over a chunk's hits as one array; a failure keeps the hits and is
 /// reported in the chunk's function errors.
 pub(crate) fn apply_result_array_vrl(
@@ -195,7 +200,10 @@ pub(crate) fn flatten_vrl_result(value: json::Value) -> Option<json::Value> {
 mod tests {
     use config::{meta::search::Response, utils::json};
 
-    use super::{SearchVrl, apply_result_array_vrl, apply_rows, compile, flatten_vrl_result};
+    use super::{
+        SearchVrl, apply_result_array_vrl, apply_rows, compile, flatten_vrl_result,
+        is_result_array_skip_vrl,
+    };
 
     fn run(vrl: &str, hits: Vec<json::Value>) -> Response {
         let mut res = Response {
@@ -323,5 +331,13 @@ mod tests {
         cut_short.is_partial = false;
         array.apply(&mut cut_short, "t");
         assert!(cut_short.hits.is_empty());
+    }
+
+    #[test]
+    fn test_is_result_array_skip_vrl() {
+        assert!(is_result_array_skip_vrl(
+            "#ResultArray#SkipVRL#\n. = array!(.)"
+        ));
+        assert!(!is_result_array_skip_vrl("just a normal query"));
     }
 }

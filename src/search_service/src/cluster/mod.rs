@@ -13,7 +13,6 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-pub mod cacher;
 pub mod flight;
 pub mod http;
 
@@ -26,7 +25,6 @@ use config::{
         search,
         self_reporting::usage::{RequestStats, UsageType},
         sql::resolve_stream_names,
-        stream::StreamType,
     },
     utils::time::now_micros,
 };
@@ -42,6 +40,7 @@ use usage_reporting::report_request_usage_stats;
 use crate::{
     LeaderInfo, SEARCH_SERVER,
     datafusion::physical_plan::streaming_aggs_exec,
+    input::{CacheMode, SearchInput},
     inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
     partition,
     sql::Sql,
@@ -79,15 +78,24 @@ impl UsageReport<'_> {
     }
 }
 
+/// The streaming aggregation a partition search belongs to; only the engine sets it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct StreamingAggs<'a> {
+    pub(crate) id: &'a str,
+    /// The caller drops this slice's output, so a cache hit reads nothing.
+    pub(crate) slice_only: bool,
+}
+
 #[tracing::instrument(name = "service:search:enter", skip_all)]
 pub(crate) async fn search(
+    input: &SearchInput,
     trace_id: &str,
-    org_id: &str,
-    stream_type: StreamType,
-    user_id: Option<String>,
     in_req: &search::Request,
+    streaming: Option<StreamingAggs<'_>>,
     usage: UsageReport<'_>,
 ) -> Result<search::Response, Error> {
+    let (org_id, stream_type) = (input.org_id.as_str(), input.stream_type);
+    let user_id = input.user_id.clone();
     let start = std::time::Instant::now();
     let started_at = now_micros();
 
@@ -128,19 +136,21 @@ pub(crate) async fn search(
         Some((query.start_time, query.end_time)),
         in_req.search_type.map(|v| v.to_string()),
         in_req.query.histogram_interval,
-        in_req.clear_cache,
+        input.cache == CacheMode::Refresh,
     );
-    if in_req.query.streaming_output && !in_req.query.track_total_hits {
-        request.set_streaming_output(true, in_req.query.streaming_id.clone());
-        request.streaming_slice_only = in_req.query.streaming_slice_only;
+    if let Some(streaming) = &streaming
+        && !in_req.query.track_total_hits
+    {
+        request.set_streaming_output(true, Some(streaming.id.to_string()));
+        request.streaming_slice_only = streaming.slice_only;
     }
     if let Some(v) = in_req.local_mode {
         request.set_local_mode(Some(v));
     }
-    request.set_use_cache(in_req.use_cache);
+    request.set_use_cache(input.cache == CacheMode::Use);
     request.set_use_index(in_req.use_index);
     request.set_analyze_profile(in_req.query.analyze_profile);
-    let raw_streams = match &in_req.raw_streams {
+    let raw_streams = match &input.raw_streams {
         Some(raw_streams) => raw_streams.clone(),
         None => {
             crate::raw_streams::resolve_and_audit(
@@ -281,8 +291,8 @@ pub(crate) async fn search(
             Ok(res)
         }
         Err(e) => {
-            if let Some(streaming_id) = in_req.query.streaming_id.as_ref() {
-                streaming_aggs_exec::registry::remove_cache(streaming_id)
+            if let Some(streaming) = &streaming {
+                streaming_aggs_exec::registry::remove_cache(streaming.id)
             }
             Err(e)
         }

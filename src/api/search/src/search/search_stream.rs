@@ -112,6 +112,8 @@ impl<E: StreamError> futures::Stream for GuardedEvents<E> {
     params(
         ("org_id" = String, Path, description = "Organization name"),
         ("is_ui_histogram" = bool, Query, description = "Whether to return histogram data for UI"),
+        ("use_cache" = Option<bool>, Query, description = "Read and write the search caches (default: true)"),
+        ("clear_cache" = Option<bool>, Query, description = "Drop the cached results of this query and search again (default: false)"),
     ),
     request_body(content = String, description = "Search query", content_type = "application/json", example = json!({
         "sql": "select * from logs LIMIT 10",

@@ -28,8 +28,9 @@ import type {
 import { applySubs, applySubsMasked } from "../subs";
 import { DBM_CONTRIB_VERSION } from "./dbmShared";
 
+// The next pin must include o2-datasource's `--log-path=none` and mysql/sqlserver `--sslmode`, which the cards already render.
 const SCRIPT_BASE =
-  "https://raw.githubusercontent.com/openobserve/o2-datasource/d23d6b7cfb34b6c09f2583318063da82c84eafa3/databases";
+  "https://raw.githubusercontent.com/openobserve/o2-datasource/f021d0382e448cabdf5b201f68cd45a10261f179/databases";
 
 /** The installer's `--db` values. */
 export type InstallerDb = "postgres" | "mysql" | "mariadb" | "sqlserver" | "mongodb" | "redis";
@@ -59,8 +60,12 @@ export interface DbQuickInstallOptions {
   dbmDefault?: boolean;
   /** The log file the DBM config tails for deadlocks (`--log-path`); its id (default `logpath`) is shared with the manual DBM step. */
   dbmLogPath?: { id?: string; default: string; labelKey: I18nKey; helpKey: I18nKey };
+  /** Renders `--log-path=none` with `--dbm`: the server log is not on the collector host (managed tabs). */
+  noLogTail?: boolean;
   /** Host shown before the user types (default `localhost`); a managed tab shows its endpoint shape instead. */
   hostDefault?: string;
+  /** Postgres only: the installer's `--sslmode`; omitted, the script connects with `require`. */
+  sslmode?: "disable" | "require" | "verify-full";
 }
 
 const SERVICE_INPUT = "serviceName";
@@ -71,11 +76,18 @@ const installCommand = (opts: DbQuickInstallOptions, withDbm: boolean) => {
     .map((i) => `{flag:${i.id}}`)
     .join("");
   const dbmFlags = withDbm
-    ? ` \\\n  --dbm${opts.dbmLogPath !== undefined ? `{flag:${opts.dbmLogPath.id ?? "logpath"}}` : ""}`
+    ? ` \\\n  --dbm${
+        opts.dbmLogPath !== undefined
+          ? `{flag:${opts.dbmLogPath.id ?? "logpath"}}`
+          : opts.noLogTail
+            ? " \\\n  --log-path=none"
+            : ""
+      }`
     : "";
+  const sslFlag = opts.sslmode ? ` \\\n  --sslmode=${opts.sslmode}` : "";
   return `curl -fsSLo o2-db-install.sh ${SCRIPT_BASE}/install.sh && \\
 O2_ACCESS_KEY={token} sudo --preserve-env=O2_ACCESS_KEY bash o2-db-install.sh \\
-  --db=${opts.db}${userFlags} \\
+  --db=${opts.db}${userFlags}${sslFlag} \\
   --o2-url={url} \\
   --org-id={org}${dbmFlags}`;
 };

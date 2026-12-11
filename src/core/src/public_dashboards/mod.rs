@@ -72,7 +72,7 @@ use infra::{
 };
 use materialize::{Capture, Class, Engine, PanelRun, Run};
 use sea_orm::{ConnectionTrait, DatabaseConnection, TransactionTrait};
-use search_service::input::SearchInput;
+use search_service::input::{CacheMode, SearchInput};
 use sqlparser::{
     ast::{Expr, LimitClause, Statement, Value, ValueWithSpan},
     dialect::PostgreSqlDialect,
@@ -92,6 +92,8 @@ const HEATMAP_MAX_COLUMNS: f64 = 120.0;
 const HEATMAP_MIN_STEP_SECS: f64 = 15.0;
 /// A lost compare-and-set re-reads and re-applies the edit at most this many times.
 const EDIT_ATTEMPTS: usize = 5;
+/// Every SQL panel and variable search reads through the cache, as the live panel does.
+const SQL_CACHE: CacheMode = CacheMode::Use;
 /// Refusal for a dashboard the build can't render; the admin API maps it to 400.
 pub const OLDER_FORMAT_ERROR: &str =
     "This dashboard uses an older format. Open it and save it once, then publish.";
@@ -256,14 +258,12 @@ impl PanelSearch for SearchEngine {
         info: Option<DashboardInfo>,
     ) -> Result<search::Response, String> {
         // Anonymous viewers run as the publisher, so they never get the publisher's raw reads.
-        let req = search::Request {
-            raw_streams: Some(search::RawStreams::default()),
-            ..req.clone()
-        };
         search_service::search(
-            SearchInput::new(trace_id, org, stream_type, req)
+            SearchInput::new(trace_id, org, stream_type, req.clone())
+                .with_cache(SQL_CACHE)
                 .with_user_id(Some(user))
-                .with_dashboard_info(info),
+                .with_dashboard_info(info)
+                .with_raw_streams(search::RawStreams::default()),
         )
         .await
         .map_err(|e| e.to_string())
@@ -2188,7 +2188,7 @@ fn promql_request(
 /// decodes it.
 fn skips_vrl_in_search(vrl: &str) -> bool {
     let decoded = config::utils::base64::decode_url(vrl).unwrap_or_else(|_| vrl.to_string());
-    search_service::cache::is_result_array_skip_vrl(&decoded)
+    search_service::streaming::is_result_array_skip_vrl(&decoded)
 }
 
 /// A VRL compile error as the search reports it: a diagnostic that opens with a newline.
@@ -2207,27 +2207,19 @@ fn sql_request(
     end: i64,
     vrl: Option<&str>,
 ) -> search::Request {
-    search::Request {
-        query: search::Query {
-            sql,
-            start_time: start,
-            end_time: end,
-            // Same as the live panel loader; the server caps it at ZO_QUERY_DEFAULT_LIMIT.
-            size: -1,
-            track_total_hits: false,
-            // Stored as plain text; search() expects it decoded, unlike the HTTP API.
-            query_fn: vrl
-                .map(str::trim)
-                .filter(|f| !f.is_empty())
-                .map(str::to_string),
-            ..Default::default()
-        },
-        use_cache: true,
-        timeout: ctx.timeout(),
-        search_type: Some(search::SearchEventType::PublicDashboard),
-        search_event_context: Some(ctx.event_context(Some(panel_id))),
-        ..Default::default()
-    }
+    // Stored as plain text; search() expects it decoded, unlike the HTTP API.
+    let query_fn = vrl
+        .map(str::trim)
+        .filter(|f| !f.is_empty())
+        .map(str::to_string);
+
+    search::Request::new(sql, start, end)
+        // Same as the live panel loader; the server caps it at ZO_QUERY_DEFAULT_LIMIT.
+        .with_size(-1)
+        .with_timeout(ctx.timeout())
+        .with_search_type(search::SearchEventType::PublicDashboard)
+        .with_search_event_context(Some(ctx.event_context(Some(panel_id))))
+        .with_query_fn(query_fn)
 }
 
 /// Fills each missing variable as the live picker would, through the panels' path and identity.
@@ -2302,21 +2294,11 @@ async fn fill_defaults(ctx: &Ctx<'_>, frozen: BTreeMap<String, serde_json::Value
 }
 
 async fn run_values(ctx: &Ctx<'_>, q: &ValuesQuery) -> Result<Vec<String>, String> {
-    let req = search::Request {
-        query: search::Query {
-            sql: q.sql.clone(),
-            start_time: ctx.start,
-            end_time: ctx.end,
-            size: q.size,
-            track_total_hits: false,
-            ..Default::default()
-        },
-        use_cache: true,
-        timeout: ctx.timeout(),
-        search_type: Some(search::SearchEventType::PublicDashboard),
-        search_event_context: Some(ctx.event_context(None)),
-        ..Default::default()
-    };
+    let req = search::Request::new(q.sql.clone(), ctx.start, ctx.end)
+        .with_size(q.size)
+        .with_timeout(ctx.timeout())
+        .with_search_type(search::SearchEventType::PublicDashboard)
+        .with_search_event_context(Some(ctx.event_context(None)));
     let resp = ctx
         .search
         .sql(
@@ -2341,7 +2323,7 @@ async fn run_values(ctx: &Ctx<'_>, q: &ValuesQuery) -> Result<Vec<String>, Strin
         .collect())
 }
 
-/// Publishes the build's estimate from the search partition call before any panel runs.
+/// Publishes the build's estimate from the panels' scan sizes before any panel runs.
 async fn publish_estimate(
     ctx: &Ctx<'_>,
     vars: &QueryVars,
@@ -2359,31 +2341,17 @@ async fn publish_estimate(
             if ctx.family.is_cancelled() {
                 return;
             }
-            let req = search::SearchPartitionRequest {
-                sql: panel_vars.substitute(tmpl, "sql", ctx.start, ctx.end),
-                start_time: ctx.start,
-                end_time: ctx.end,
-                encoding: Default::default(),
-                regions: vec![],
-                clusters: vec![],
-                query_fn: None,
-                streaming_output: false,
-                histogram_interval: 0,
-                search_type: Some(search::SearchEventType::PublicDashboard),
-                timezone: None,
-                raw_streams: Some(search::RawStreams::default()),
-            };
-            if let Ok(resp) = search_service::search_partition(
+            let sql = panel_vars.substitute(tmpl, "sql", ctx.start, ctx.end);
+            if let Ok(bytes) = search_service::estimate_scan_size(
                 &ctx.family.child(),
                 &ctx.link.org_id,
-                Some(&ctx.identity),
                 q.fields.stream_type,
-                &req,
-                true,
+                &sql,
+                (ctx.start, ctx.end),
             )
             .await
             {
-                size += resp.original_size;
+                size += bytes;
             }
         }
     }
@@ -3237,7 +3205,7 @@ mod tests {
         assert_eq!(req.query.query_fn.as_deref(), Some("del(.email)"));
         assert_eq!((req.query.start_time, req.query.end_time), (10, 20));
         assert_eq!(req.query.size, -1);
-        assert!(req.use_cache);
+        assert_eq!(SQL_CACHE, CacheMode::Use);
         assert_eq!(req.timeout, 60);
         assert_eq!(
             req.search_type,

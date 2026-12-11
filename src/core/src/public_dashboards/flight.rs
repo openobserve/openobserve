@@ -95,7 +95,7 @@ impl Flight {
         self.waiters.load(Ordering::SeqCst)
     }
 
-    /// Publishes the build's estimate from the search partition call.
+    /// Publishes the build's estimate from the panels' scan sizes.
     pub fn set_estimate(&self, secs: u64) {
         self.estimate_secs.store(secs, Ordering::Relaxed);
     }
