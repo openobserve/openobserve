@@ -166,7 +166,10 @@ impl<'a> PartitionedSearch<'a> {
                 .fetch_partition(part, &part_trace_id, &part_req, folded && !last)
                 .await?;
 
-            self.cut_to_page(&mut res)?;
+            if let Err(e) = self.cut_to_page(&mut res) {
+                self.drop_streaming_aggs();
+                return Err(e);
+            }
             if let Some(started_at) = cache_hit_at {
                 self.report_cache_hit(&part_trace_id, &part_req, &res, started_at)
                     .await;
@@ -200,10 +203,7 @@ impl<'a> PartitionedSearch<'a> {
             }
         }
 
-        if let Some(streaming_id) = &self.streaming_id {
-            streaming_aggs_exec::registry::remove_cache(streaming_id)
-        }
-
+        self.drop_streaming_aggs();
         Ok(())
     }
 
@@ -341,6 +341,12 @@ impl<'a> PartitionedSearch<'a> {
             res.total = res.hits.len();
         }
         Ok(())
+    }
+
+    fn drop_streaming_aggs(&self) {
+        if let Some(streaming_id) = &self.streaming_id {
+            streaming_aggs_exec::registry::remove_cache(streaming_id)
+        }
     }
 
     /// Finishes a chunk over `window`, counts it for the summary log and sends it; false once the

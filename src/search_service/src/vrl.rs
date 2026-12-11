@@ -66,12 +66,8 @@ impl SearchVrl {
             return Ok(());
         }
 
-        // A chunk the search cut short holds only some of the rows the VRL reads as a whole.
-        if res.is_partial {
-            return Ok(());
-        }
-
-        // A row VRL also sees only the first stream as `%stream_name`.
+        // Runs on a chunk cut short too: its caller keeps partial rows, so they must be in its
+        // shape. A row VRL also sees only the first stream as `%stream_name`.
         let stream = self.stream_names.first().map_or("", String::as_str);
         apply_result_array_vrl(res, &self.vrl, &self.org_id, stream, trace_id)
     }
@@ -319,7 +315,7 @@ mod tests {
     }
 
     #[test]
-    fn a_search_vrl_reads_base64_or_plain_and_skips_an_array_vrl_on_a_cut_short_chunk() {
+    fn a_search_vrl_reads_base64_or_plain_and_runs_an_array_vrl_on_a_cut_short_chunk() {
         assert!(SearchVrl::new(Some("  "), "default", vec![]).is_none());
         assert!(SearchVrl::new(None, "default", vec![]).is_none());
 
@@ -338,9 +334,6 @@ mod tests {
             is_partial: true,
             ..Default::default()
         };
-        array.apply(&mut cut_short, "t").unwrap();
-        assert_eq!(cut_short.hits.len(), 1);
-        cut_short.is_partial = false;
         array.apply(&mut cut_short, "t").unwrap();
         assert!(cut_short.hits.is_empty());
     }
