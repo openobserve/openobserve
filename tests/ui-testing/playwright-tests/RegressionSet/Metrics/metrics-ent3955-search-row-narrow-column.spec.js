@@ -76,7 +76,7 @@ test.describe('Metrics Explorer search row in a narrow column (o2-enterprise#395
       await expectRowFits(page, `${width}px viewport`);
     }
 
-    // CI cannot dock the Autobot panel, so narrow the explorer column the way the panel does.
+    // CI cannot dock the AI side panel, so narrow the explorer column the way the panel does.
     await page.setViewportSize({ width: 1440, height: 900 });
     for (const rowContent of PANEL_ROWS) {
       await page.evaluate((w) => {
