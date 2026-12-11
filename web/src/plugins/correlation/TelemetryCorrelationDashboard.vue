@@ -1782,6 +1782,7 @@ const PANEL_CACHE_DURATION = 5 * 60 * 1000; // 5 minutes cache duration
 let streamChangeDebounceTimeout: any = null; // Debounce timeout for batching multiple hide/unhide operations
 const STREAM_CHANGE_DEBOUNCE_MS = 300; // 300ms debounce delay
 let wasEmptyBeforeChange = false; // Track if we're transitioning from empty state
+let suppressNextStreamReload = false; // Set when a full reload is already scheduled (e.g. chip click)
 // The selection a scope switch set while scheduling its own reload; the watcher skips only that one.
 let reloadedSelection: StreamInfo[] | null = null;
 
@@ -2331,13 +2332,14 @@ const streamsForActivePill = computed<StreamInfo[]>(() => {
   );
 });
 
-// Gated to Log detail, whose Pods and Nodes tabs list metrics the defaults may not name.
-const fallsBackToListed = computed(() => props.sourceType === "logs" && isNestedGroupMode.value);
+// Only the logs surfaces (Log detail, also in the dashboard drawer, and the results dialog) get
+// the listed-metrics fallback, the empty-tab note and the exact-selection reload guard.
+const logsPodNodeTabs = computed(() => props.sourceType === "logs" && isNestedGroupMode.value);
 const defaultMetricSelection = (): StreamInfo[] => {
   autoHiddenStreams.clear();
   const alerts = scopedMetricStreams.value.filter(isAlertStream);
   const picked = withoutNoDataStreams(streamsForActivePill.value);
-  if (picked.some((s) => !isAlertStream(s)) || !fallsBackToListed.value) {
+  if (picked.some((s) => !isAlertStream(s)) || !logsPodNodeTabs.value) {
     return getUniqueStreams([...alerts, ...picked]);
   }
   // In the sidebar's order, so the ticks sit at the top of the list. Skipped streams stay
@@ -2480,7 +2482,7 @@ const EMPTY_SCOPE_TITLE: Record<string, I18nKey> = {
 // Pods and Nodes split the streams between them, so a tab with none points to the other one.
 const emptyScope = computed(() => {
   const titleKey = EMPTY_SCOPE_TITLE[activeOuterTab.value];
-  if (!isNestedGroupMode.value || !titleKey) return null;
+  if (!logsPodNodeTabs.value || !titleKey) return null;
   if (scopedMetricStreams.value.length > 0) return null;
   const other = groupDefs.value.find((g) => g.children && g.id !== activeOuterTab.value);
   return other ? { titleKey, otherLabelKey: other.labelKey } : null;
@@ -3065,7 +3067,7 @@ const applyNoDataResult = (found: Set<string>) => {
   const alerts = new Set(uniqueMetricStreams.value.filter(isAlertStream).map((s) => s.stream_name));
   const names = new Set([...found].filter((name) => !alerts.has(name)));
   noDataStreamNames.value = names;
-  if (fallsBackToListed.value && !userChangedSelection.value) return refreshDefaultSelection();
+  if (logsPodNodeTabs.value && !userChangedSelection.value) return refreshDefaultSelection();
   const restored = [...autoHiddenStreams.values()].filter((s) => !names.has(s.stream_name));
   for (const s of restored) autoHiddenStreams.delete(s.stream_name);
   const kept = withoutNoDataStreams(selectedMetricStreams.value);
@@ -4257,6 +4259,7 @@ watch(
       // without this the last-deselected metric's chart would linger.
       if (currentStreams.length === 0) {
         clearMetricDashboards();
+        suppressNextStreamReload = false;
         return;
       }
 
@@ -4274,6 +4277,11 @@ watch(
       // If no dashboard or transitioning from empty, do full reload
       if (!dashboardData.value || wasEmptyBeforeChange || currentPanels.length === 0) {
         wasEmptyBeforeChange = false;
+        // Skip if a full reload is already scheduled (e.g. by onChipClick → applyDimensionChanges)
+        if (suppressNextStreamReload) {
+          suppressNextStreamReload = false;
+          return;
+        }
         if (isOpen.value && currentStreams.length > 0) {
           dashboardData.value = null;
           loadDashboard();
@@ -4309,7 +4317,10 @@ watch(
       }
 
       if (isOpen.value && currentStreams.length > 0) {
-        if (panelsToRemove.length > 0) {
+        if (suppressNextStreamReload) {
+          // A full reload is already scheduled (e.g. by onChipClick → applyDimensionChanges)
+          suppressNextStreamReload = false;
+        } else if (panelsToRemove.length > 0) {
           // If panels need to be removed, do full reload
           dashboardData.value = null;
           nextTick(() => {
@@ -4335,8 +4346,9 @@ watch(
     // Apply the same logic as onChipClick for subject selection
     if (newSubject) {
       pinSubject(newSubject, oldSubject);
+      if (!logsPodNodeTabs.value) suppressNextStreamReload = true;
       applyActivePill();
-      reloadedSelection = selectedMetricStreams.value;
+      if (logsPodNodeTabs.value) reloadedSelection = selectedMetricStreams.value;
       dashboardData.value = null;
       applyDimensionChanges();
     }

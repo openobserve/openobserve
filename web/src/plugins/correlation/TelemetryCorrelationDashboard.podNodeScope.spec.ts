@@ -323,4 +323,35 @@ describe("correlated metrics across the Pods and Nodes tabs", () => {
     expect(wrapper!.text()).not.toContain("No results found.");
     expect(wrapper!.text()).not.toContain("0 of 0 selected");
   });
+
+  describe.each(["traces", "incidents"])("on the %s surface", (sourceType) => {
+    const renderOn = (metricStreams: object[]) =>
+      render(metricStreams, { sourceType, sourceStream: undefined });
+
+    it("keeps the generic empty states on a Nodes tab with no node metrics", async () => {
+      renderOn([POD_SIDE]);
+      await settle();
+      await pickScope("nodes");
+
+      expect(wrapper!.find('[data-test="telemetry-correlation-empty-scope"]').exists()).toBe(false);
+      expect(wrapper!.text()).toContain("No results found");
+      expect(wrapper!.text()).toContain("No Metrics Selected");
+    });
+
+    // Off the logs surfaces the guard outlives a switch that left the selection unchanged,
+    // so the next tick draws nothing.
+    it("keeps the switch's reload guard for the next change", async () => {
+      noData = new Set([NODE_SIDE.stream_name]);
+      renderOn([POD_SIDE, NODE_SIDE]);
+      await settle();
+      expect(selected()).toEqual([]);
+
+      await pickScope("nodes");
+      wrapper!.vm.toggleMetricStream(NODE_SIDE);
+      await settle();
+
+      expect(selected()).toEqual(["k8s_node_cpu_usage"]);
+      expect(chartedStreams()).toEqual([]);
+    });
+  });
 });
