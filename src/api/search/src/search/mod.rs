@@ -723,7 +723,6 @@ fn values_request_from_url(
         end_time: int("end_time"),
         filter: query.get("filter").filter(|v| !v.is_empty()).cloned(),
         timeout: int("timeout"),
-        use_cache: false,
         clear_cache: get_clear_cache_from_request(query),
         stream_name: stream_name.to_string(),
         stream_type,

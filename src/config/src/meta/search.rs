@@ -1447,8 +1447,6 @@ pub struct ValuesRequest {
     #[serde(default)]
     pub timeout: Option<i64>,
     #[serde(default)]
-    pub use_cache: bool,
-    #[serde(default)]
     pub clear_cache: bool,
     pub stream_name: String,
     pub stream_type: StreamType,
@@ -2927,7 +2925,6 @@ mod tests {
             end_time: Some(200),
             filter: Some("filter_expr".to_string()),
             timeout: Some(30),
-            use_cache: true,
             stream_name: "test_stream".to_string(),
             stream_type: StreamType::Logs,
             sql: "SELECT * FROM test".to_string(),
@@ -2944,7 +2941,6 @@ mod tests {
         assert_eq!(request.end_time, Some(200));
         assert_eq!(request.filter, Some("filter_expr".to_string()));
         assert_eq!(request.timeout, Some(30));
-        assert!(request.use_cache);
         assert_eq!(request.stream_name, "test_stream");
         assert_eq!(request.stream_type, StreamType::Logs);
         assert_eq!(request.sql, "SELECT * FROM test");
