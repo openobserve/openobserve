@@ -124,6 +124,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             </OTag>
           </span>
         </template>
+        <template #cell-drop="{ row }">
+          <OButton
+            variant="ghost"
+            size="sm"
+            :data-test="`telemetry-advisor-fields-drop-${row.name}`"
+            @click="dropField(row.name)"
+          >
+            {{ t("telemetryAdvisor.actions.drop") }}
+          </OButton>
+        </template>
         <template #cell-index="{ row }">
           <span v-if="row.index_kinds.length">{{ row.index_kinds.join(", ") }}</span>
           <span v-else class="text-text-muted">{{ raw("—") }}</span>
@@ -174,6 +184,7 @@ import { advisorFieldsQuery } from "@/services/telemetry_advisor.queries";
 import { useStreamSample } from "@/composables/telemetryAdvisor/useStreamSample";
 import AdvisorAboutButton from "./AdvisorAboutButton.vue";
 import AdvisorNotAnalysed from "./AdvisorNotAnalysed.vue";
+import { openDrop } from "./advisorRule";
 import { formatShare } from "./advisorFormat";
 import { useAdvisorSort } from "./useAdvisorSort";
 
@@ -326,8 +337,15 @@ const columns = computed<OTableColumnDef<FieldView>[]>(() => {
       meta: { ...num, headerTooltip: t("telemetryAdvisor.columns.selectedHelp") },
     });
   }
+  // A field rule needs the sample's figures, so an unsampled stream offers no Drop.
+  if (!labels.value && fieldsView.value?.sampled) {
+    cols.push({ id: "drop", header: raw(""), size: 90, meta: { align: "right" } });
+  }
   return cols;
 });
+
+const dropField = (field: string) =>
+  openDrop({ kind: "field", stream_type: "logs", stream_name: props.stream, field });
 
 const periodLine = computed(() => {
   const view = fieldsView.value;

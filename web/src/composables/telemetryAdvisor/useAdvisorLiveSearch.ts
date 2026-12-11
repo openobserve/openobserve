@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { onScopeDispose, ref, shallowRef } from "vue";
+import { computed, onScopeDispose, ref, shallowRef } from "vue";
 import useHttpStreaming from "@/composables/useStreamingSearch";
 import { b64EncodeUnicode, generateTraceContext } from "@/utils/zincutils";
 import {
@@ -41,6 +41,14 @@ export interface LiveSearch {
   keep: number;
 }
 
+/** One aggregate search the Advisor runs on `_search_stream` between two times. */
+export interface AdvisorSearch {
+  streamType: "logs" | "metrics" | "traces";
+  sql: string;
+  startTime: number;
+  endTime: number;
+}
+
 export const valuesSearch = (stream: string, field: string): LiveSearch => ({
   streamType: "logs",
   stream,
@@ -57,10 +65,10 @@ export const traceVolumeSearch = (stream: string): LiveSearch => ({
   keep: TOP_SERVICES,
 });
 
-/** Runs one Advisor live search at a time; a new run or leaving the page cancels the last. */
-export function useAdvisorLiveSearch(org: () => string) {
+/** Runs one Advisor aggregate search at a time; a new run or leaving the page cancels the last. */
+export function useAdvisorSearch(org: () => string) {
   const { fetchQueryDataWithHttpStream, cancelStreamQueryBasedOnRequestId } = useHttpStreaming();
-  const groups = shallowRef<LiveGroup[]>([]);
+  const hits = shallowRef<Record<string, unknown>[]>([]);
   const state = ref<LiveState>("idle");
   const partial = ref(false);
   const error = ref("");
@@ -72,23 +80,22 @@ export function useAdvisorLiveSearch(org: () => string) {
     running = "";
   };
 
-  const run = (search: LiveSearch) => {
+  const run = (search: AdvisorSearch) => {
     cancel();
     const traceId = generateTraceContext()?.traceId ?? "";
     running = traceId;
-    groups.value = [];
+    hits.value = [];
     partial.value = false;
     error.value = "";
     state.value = "running";
     const mine = () => running === traceId;
-    const end = Date.now() * 1000;
     fetchQueryDataWithHttpStream(
       {
         queryReq: {
           query: {
-            sql: b64EncodeUnicode(groupSql(search.stream, search.column, search.errors)),
-            start_time: end - DAY_MICROS,
-            end_time: end,
+            sql: b64EncodeUnicode(search.sql),
+            start_time: search.startTime,
+            end_time: search.endTime,
             from: 0,
             size: READ_CAP,
           },
@@ -108,9 +115,8 @@ export function useAdvisorLiveSearch(org: () => string) {
           if (results?.is_partial) partial.value = true;
           if (response.type !== "search_response_hits") return;
           // Every aggregate page holds all groups so far, so the newest one replaces the last.
-          const hits = results?.hits ?? [];
-          if (hits.length >= READ_CAP) partial.value = true;
-          groups.value = keepTop(toGroups(hits), search.keep);
+          hits.value = results?.hits ?? [];
+          if (hits.value.length >= READ_CAP) partial.value = true;
         },
         error: (_request, response) => {
           if (!mine()) return;
@@ -129,5 +135,30 @@ export function useAdvisorLiveSearch(org: () => string) {
   };
 
   onScopeDispose(cancel);
-  return { groups, state, partial, error, run, cancel };
+  return { hits, state, partial, error, run, cancel };
+}
+
+/** A value or service ranking over the last 24 hours, kept to its largest groups. */
+export function useAdvisorLiveSearch(org: () => string) {
+  const search = useAdvisorSearch(org);
+  const keep = ref(TOP_VALUES);
+  const groups = computed(() => keepTop(toGroups(search.hits.value), keep.value));
+  const run = (live: LiveSearch) => {
+    keep.value = live.keep;
+    const end = Date.now() * 1000;
+    search.run({
+      streamType: live.streamType,
+      sql: groupSql(live.stream, live.column, live.errors),
+      startTime: end - DAY_MICROS,
+      endTime: end,
+    });
+  };
+  return {
+    groups,
+    state: search.state,
+    partial: search.partial,
+    error: search.error,
+    run,
+    cancel: search.cancel,
+  };
 }

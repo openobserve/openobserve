@@ -14,7 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 /// usize indicates the number of parts to skip based on their actual paths.
-const QUERIER_ROUTES: [(&str, usize); 55] = [
+const QUERIER_ROUTES: [(&str, usize); 56] = [
     ("config", 0),               // /config (unauthenticated bootstrap)
     ("config", 2),               // /api/{org_id}/config (authenticated full)
     ("resources/_search", 2),    // /api/{org_id}/resources/_search
@@ -74,6 +74,7 @@ const QUERIER_ROUTES: [(&str, usize); 55] = [
     ("advisor/summary", 2),                   // /api/{org_id}/advisor/summary
     ("advisor/findings", 2),                  // /api/{org_id}/advisor/findings
     ("advisor/streams", 2),                   // /api/{org_id}/advisor/streams/...
+    ("advisor/rules", 2),                     // /api/{org_id}/advisor/rules/...
     ("alerts/auto_investigate/decisions", 3), // /api/v2/{org_id}/alerts/auto_investigate/decisions
 ];
 /// Entries that match their whole remaining path, so `overview_x/...` stays unrouted.
@@ -324,6 +325,8 @@ mod tests {
         assert!(is_querier_route(
             "/api/org1/advisor/streams?stream_type=logs"
         ));
+        assert!(is_querier_route("/api/org1/advisor/rules/preview"));
+        assert!(is_querier_route("/api/org1/advisor/rules/r1/effect"));
         assert!(!is_querier_route("/api/org1/advisor/config"));
         assert!(!is_querier_route(
             "/api/org1/billings/data_usage/2026-12-01"
