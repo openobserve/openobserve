@@ -22,7 +22,6 @@ use config::{
     metrics::QUERY_PARQUET_CACHE_RATIO,
     utils::{
         arrow::record_batches_to_json_rows,
-        flatten,
         json::{self, get_int_value},
     },
 };
@@ -53,7 +52,6 @@ pub async fn search(
     let meta = Sql::new_from_req(&req, &query).await?;
     let sql = Arc::new(meta);
 
-    let use_query_fn = query.uses_zo_fn;
     let ret = search_inner(
         req,
         query_tracker,
@@ -92,11 +90,6 @@ pub async fn search(
         // The engine runs the request's VRL on each chunk, after the sort and before the page cut.
         let rows = json_rows.into_iter().filter(|v| !v.is_empty());
         for row in rows.map(json::Value::Object) {
-            let row = if use_query_fn {
-                flatten::flatten(row).map_err(|e| Error::Message(e.to_string()))?
-            } else {
-                row
-            };
             result.add_hit(row);
         }
     }

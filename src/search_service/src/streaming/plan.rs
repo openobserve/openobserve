@@ -21,7 +21,6 @@ use config::{
     },
     utils::sql::is_eligible_for_histogram,
 };
-use transform::get_all_transform_keys;
 
 use super::apply_range_warning;
 use crate::{
@@ -53,10 +52,6 @@ impl SearchPlan {
         if input.mode == SearchMode::FoldedPartitions {
             input.req.query.streaming_slice_only = true;
         }
-
-        let transforms = get_all_transform_keys(&input.org_id).await;
-        let sql = &input.req.query.sql;
-        input.req.query.uses_zo_fn |= transforms.iter().any(|f| sql.contains(&format!("{f}(")));
 
         crate::raw_streams::resolve_request(
             &input.trace_id,

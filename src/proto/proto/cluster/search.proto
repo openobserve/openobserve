@@ -86,7 +86,8 @@ message SearchQuery {
     bool     track_total_hits = 9;
     reserved 10;  // was query_type (table/metrics response modes, removed)
     reserved "query_type";
-    bool          uses_zo_fn = 12;
+    reserved 12;  // was uses_zo_fn (flattened hits when the SQL called a saved function)
+    reserved "uses_zo_fn";
     string          query_fn = 13;
     reserved 14;  // was skip_wal (never read; see feature_query_skip_wal)
     reserved "skip_wal";

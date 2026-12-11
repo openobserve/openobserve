@@ -81,7 +81,6 @@ impl RowsCacheKey {
             req.regions,
             req.clusters,
             req.local_mode,
-            query.uses_zo_fn,
             redaction_digest,
         ]);
         let hash = sum64(&body.to_string());
@@ -540,9 +539,6 @@ mod tests {
         req.local_mode = Some(true);
         assert_ne!(key(&req, StreamType::Logs).unwrap(), plain);
         req.local_mode = None;
-        req.query.uses_zo_fn = true;
-        assert_ne!(key(&req, StreamType::Logs).unwrap(), plain);
-        req.query.uses_zo_fn = false;
 
         let (mut regions, mut clusters) = (req.clone(), req.clone());
         regions.regions = vec!["a".to_string()];

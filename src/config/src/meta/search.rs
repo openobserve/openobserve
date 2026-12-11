@@ -247,9 +247,6 @@ pub struct Query {
     /// Turns the query into a `count(*)` of matching rows; also skips the cache and streaming.
     #[serde(default)]
     pub track_total_hits: bool,
-    /// Set when the SQL calls a saved VRL function, which makes the result hits get flattened.
-    #[serde(default)]
-    pub uses_zo_fn: bool,
     /// Base64-encoded VRL program applied to the result hits.
     #[serde(default)]
     pub query_fn: Option<String>,
@@ -288,7 +285,6 @@ impl Default for Query {
             end_time: 0,
             quick_mode: false,
             track_total_hits: false,
-            uses_zo_fn: false,
             query_fn: None,
             streaming_output: false,
             streaming_id: None,
@@ -1040,7 +1036,6 @@ impl TryFrom<Query> for cluster_rpc::SearchQuery {
             start_time: query.start_time,
             end_time: query.end_time,
             track_total_hits: query.track_total_hits,
-            uses_zo_fn: query.uses_zo_fn,
             query_fn: query.query_fn.unwrap_or_default(),
             histogram_interval: query.histogram_interval,
             timezone: query.timezone,
@@ -1351,8 +1346,6 @@ pub struct MultiStreamRequest {
     #[serde(default)]
     pub track_total_hits: bool,
     #[serde(default)]
-    pub uses_zo_fn: bool,
-    #[serde(default)]
     pub query_fn: Option<String>,
     /// Set to false to skip the inverted index for every query.
     #[serde(default = "default_use_index")]
@@ -1447,7 +1440,6 @@ impl MultiStreamRequest {
                     end_time: query.end_time.unwrap_or(self.end_time),
                     quick_mode: self.quick_mode,
                     track_total_hits: self.track_total_hits,
-                    uses_zo_fn: self.uses_zo_fn,
                     query_fn,
                     ..Default::default()
                 },
@@ -2231,7 +2223,6 @@ mod tests {
         assert_eq!(query.end_time, 0);
         assert!(!query.quick_mode);
         assert!(!query.track_total_hits);
-        assert!(!query.uses_zo_fn);
         assert!(query.query_fn.is_none());
         assert!(!query.streaming_output);
         assert!(query.streaming_id.is_none());
@@ -2685,7 +2676,6 @@ mod tests {
             start_time: 100,
             end_time: 200,
             track_total_hits: true,
-            uses_zo_fn: true,
             query_fn: Some("test_fn".to_string()),
             histogram_interval: 3600,
             ..Default::default()
@@ -2699,7 +2689,6 @@ mod tests {
         assert_eq!(cluster_query.start_time, 100);
         assert_eq!(cluster_query.end_time, 200);
         assert!(cluster_query.track_total_hits);
-        assert!(cluster_query.uses_zo_fn);
         assert_eq!(cluster_query.query_fn, "test_fn");
         assert_eq!(cluster_query.histogram_interval, 3600);
     }
@@ -2938,7 +2927,6 @@ mod tests {
             end_time: 250,
             quick_mode: true,
             track_total_hits: true,
-            uses_zo_fn: true,
             query_fn: Some("global_fn".to_string()),
             use_index: false,
             regions: vec!["region1".to_string()],
@@ -2961,7 +2949,6 @@ mod tests {
         assert_eq!(first_req.query.size, 25);
         assert!(first_req.query.quick_mode);
         assert!(first_req.query.track_total_hits);
-        assert!(first_req.query.uses_zo_fn);
         assert_eq!(first_req.encoding, RequestEncoding::Base64);
         assert_eq!(first_req.timeout, 30);
         assert_eq!(first_req.regions, vec!["region1".to_string()]);
@@ -2994,7 +2981,6 @@ mod tests {
             end_time: 1,
             quick_mode: false,
             track_total_hits: false,
-            uses_zo_fn: false,
             query_fn: Some(base64::encode_url("#ResultArray#\n.")),
             use_index: true,
             regions: vec![],
