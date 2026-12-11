@@ -22,7 +22,9 @@ const resetAggregationFunctionMock = vi.fn();
 const getStreamMock = vi.fn();
 const getPromSeriesMock = vi.fn();
 
-vi.mock("vuex", () => ({
+// Partial, since the dashboard utils reach @/stores, which calls createStore on load.
+vi.mock("vuex", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("vuex")>()),
   useStore: () => ({
     state: {
       selectedOrganization: { identifier: "org-1" },

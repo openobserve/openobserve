@@ -1394,9 +1394,103 @@ describe("PanelSchemaRenderer", () => {
       expect(item("view-logs").exists()).toBe(false);
     });
 
-    it("a metric panel opens no point menu", async () => {
-      await clickPoint({ panelSchema: breakdownPanel({ type: "metric" }) });
+    it("a metric panel's value opens View logs over the panel's whole range", async () => {
+      asBuild("oss");
+      await clickPoint({ panelSchema: { ...defaultProps.panelSchema, type: "metric" } });
+      expect(item("view-logs").exists()).toBe(true);
+      expect(wrapper.find('[data-test="point-menu-item-view-logs-detail"]').text()).toContain(
+        "Whole range",
+      );
+    });
+
+    it("a PromQL metric panel opens no point menu", async () => {
+      await clickPoint({
+        panelSchema: { ...defaultProps.panelSchema, type: "metric", queryType: "promql" },
+      });
       expect(item("view-logs").exists()).toBe(false);
+    });
+
+    describe("a metric value's hover zone", () => {
+      const cell = (left: number) => ({
+        _queryIndex: 0,
+        _metricText: "42",
+        _metricLayout: { left, top: 0, width: 200, height: 100, cx: left + 100, cy: 50 },
+      });
+      const sqlRows = [[{ count: 42 }]];
+      const promqlResult = [{ resultType: "vector", result: [{ metric: {}, value: [0, "42"] }] }];
+      // A real contextmenu event on the zone, so the template binding is what is tested.
+      const rightClickZone = async (
+        props: Record<string, unknown> = {},
+        panel: Record<string, unknown> = {},
+        rows: unknown[] = sqlRows,
+      ) => {
+        mockLoadedData(rows, [{}]);
+        await mountPanel({
+          panelSchema: { ...defaultProps.panelSchema, type: "metric", ...panel },
+          ...props,
+        });
+        wrapper.vm.panelData = { chartType: "metric", options: { series: [cell(0), cell(200)] } };
+        await nextTick();
+        const zones = wrapper.findAll('[data-test="dashboard-metric-zone"]');
+        expect(zones).toHaveLength(2);
+        const event = new MouseEvent("contextmenu", {
+          bubbles: true,
+          cancelable: true,
+          clientX: 12,
+          clientY: 34,
+        });
+        zones[1].element.dispatchEvent(event);
+        await flushPromises();
+        return event;
+      };
+      const keepsBrowserMenu = (event: MouseEvent) => {
+        expect(event.defaultPrevented).toBe(false);
+        expect(wrapper.vm.pointExplore).toBeNull();
+        expect(wrapper.vm.contextMenuVisible).toBe(false);
+      };
+
+      it("covers the value, so its right-click opens the point menu for that cell", async () => {
+        asBuild("oss");
+        const event = await rightClickZone();
+        expect(event.defaultPrevented).toBe(true);
+        await vi.waitFor(() => expect(item("view-logs").exists()).toBe(true));
+        expect(wrapper.vm.contextMenuPosition).toEqual({ x: 12, y: 34 });
+        expect(wrapper.vm.pointExplore?.target).toMatchObject({ stream: "logs", filters: [] });
+      });
+
+      it("keeps the browser's own menu where the point menu is off", async () => {
+        keepsBrowserMenu(await rightClickZone({ allowPointExplore: false }));
+      });
+
+      it("keeps the browser's own menu on a PromQL value, which has no point rows", async () => {
+        asBuild("oss");
+        keepsBrowserMenu(await rightClickZone({}, { queryType: "promql" }, promqlResult));
+      });
+
+      it("keeps the browser's own menu where no row applies to the stream type", async () => {
+        asBuild("oss");
+        const query = defaultProps.panelSchema.queries[0];
+        const fields = { ...query.fields, stream: "geo", stream_type: "enrichment_tables" };
+        keepsBrowserMenu(await rightClickZone({}, { queries: [{ ...query, fields }] }));
+      });
+    });
+
+    it("a JOIN panel shows View logs disabled with the reason, not hidden", async () => {
+      asBuild("oss");
+      const query = breakdownPanel().queries[0];
+      await clickPoint({
+        panelSchema: breakdownPanel({ queries: [{ ...query, joins: [{ stream: "users" }] }] }),
+      });
+      await vi.waitFor(() => expect(item("view-logs").exists()).toBe(true));
+      expect(item("view-logs").attributes("aria-disabled")).toBe("true");
+      expect(wrapper.find('[data-test="point-menu-item-view-logs-reason"]').text()).toContain(
+        "Joined streams can't be scoped to one stream's logs",
+      );
+      expect(wrapper.find('[data-test="point-menu-item-view-logs-unavailable"]').exists()).toBe(
+        true,
+      );
+      expect(wrapper.find('[data-test="point-menu-item-view-logs-lock"]').exists()).toBe(false);
+      expect(wrapper.find('[data-test="point-menu-item-view-logs-pending"]').exists()).toBe(false);
     });
   });
 
@@ -1503,7 +1597,7 @@ describe("PanelSchemaRenderer", () => {
     });
   });
 
-  // A shared link carries the names into the logs drawer, whose SQL takes them as written.
+  // A shared link carries the names into the logs drawer, which quotes them in its SQL.
   describe("Cell drawer restored from the URL", () => {
     const restoreFrom = async (names: { field: string; stream: string }) => {
       const router = createRouter({
@@ -1545,8 +1639,12 @@ describe("PanelSchemaRenderer", () => {
     it.each([
       ["the field", { field: "level' OR '1'='1", stream: "default" }],
       ["the stream", { field: "level", stream: "default-logs" }],
-    ])("leaves the drawer closed when %s is not a plain name", async (_case, names) => {
-      expect((await restoreFrom(names)).open).toBe(false);
+    ])("reopens the drawer when %s is not a plain name", async (_case, names) => {
+      expect(await restoreFrom(names)).toMatchObject({ open: true, ...names });
+    });
+
+    it("leaves the drawer closed for a stream name that would close its quotes", async () => {
+      expect((await restoreFrom({ field: "level", stream: 'default"logs' })).open).toBe(false);
     });
   });
 
