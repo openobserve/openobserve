@@ -22,6 +22,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use super::rca_steering::SteerKind;
+use crate::meta::audit::ChangeAction;
 
 /// The `Reopened` reason of a manual status change; an unacknowledge writes another one.
 pub const MANUAL_REOPEN_REASON: &str = "Manually reopened";
@@ -711,6 +712,23 @@ impl IncidentCorrelationOutcome {
             | Self::ExistingAlertRepeated { service_name, .. }
             | Self::SeverityEscalated { service_name, .. }
             | Self::FiredAfterReopen { service_name, .. } => service_name,
+        }
+    }
+
+    /// The change this correlation made to its incident, naming the firing as `alert`.
+    pub fn change(&self, alert: &str) -> Option<(ChangeAction, String)> {
+        match self {
+            Self::NewIncidentCreated { .. } => {
+                Some((ChangeAction::Create, format!("alert {alert} fired")))
+            }
+            Self::NewAlertTypeJoined { .. } => {
+                Some((ChangeAction::Update, format!("alert {alert} joined")))
+            }
+            Self::SeverityEscalated { .. } => Some((
+                ChangeAction::Update,
+                format!("alert {alert} fired at a higher severity"),
+            )),
+            Self::ExistingAlertRepeated { .. } | Self::FiredAfterReopen { .. } => None,
         }
     }
 

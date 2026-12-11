@@ -24,6 +24,7 @@ use config::{
             incidents::{AlertKind, IncidentEvent, IncidentEventType},
             rca_runs::{AutoRunOpts, RunSummaryFields, RunTrigger},
         },
+        audit::audit_ctx,
         oncall::{ResolutionCause, Response, SubjectType},
     },
     utils::time::now_micros,
@@ -93,7 +94,8 @@ impl InvestigationPort for IncidentInvestigation {
         let records = catalogue(&request.org).await;
         let finding = finding_incident(&subject, &request.org, &records);
         // The act's timeout drops this future; spawned, the incident work still runs to its end.
-        let outcome = tokio::spawn(async move { open_finding_incident(&finding).await }).await??;
+        let outcome =
+            audit_ctx::spawn(async move { open_finding_incident(&finding).await }).await??;
         Ok(outcome.incident_id().to_string())
     }
 
@@ -106,7 +108,7 @@ impl InvestigationPort for IncidentInvestigation {
         let (at, back) = (recovery.signal_at, recovery.recovered_at);
         // The pull's budget drops this future; spawned, a resolve already begun still finishes.
         let resolve = async move { resolve_finding_firing(&org, &subject, at, back).await };
-        Ok(tokio::spawn(resolve).await??)
+        Ok(audit_ctx::spawn(resolve).await??)
     }
 
     /// Two reads for all of a pass's recoveries, so paging off costs no query per stream.

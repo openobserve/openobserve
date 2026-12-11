@@ -55,8 +55,9 @@ impl audit::AuditPublisher for CoreAuditPublisher {
     async fn publish(
         &self,
         request: proto::cluster_rpc::IngestionRequest,
+        pending: audit::Pending,
     ) -> Result<proto::cluster_rpc::IngestionResponse, anyhow::Error> {
-        audit_reporting::publish(request).await
+        audit_reporting::publish(request, pending).await
     }
 
     async fn wait_for_pending(&self) {

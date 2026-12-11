@@ -70,6 +70,14 @@ pub const SCHEMA_KEY: &str = "/schema/";
 /// Every metric the service-graph writer derives from trace spans starts with this.
 pub const SERVICE_GRAPH_METRICS_PREFIX: &str = "traces_service_graph_";
 
+/// What a merge did to the stored schema; every ingester merges, so only a change is news.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MergeChange {
+    Unchanged,
+    Created,
+    Updated,
+}
+
 pub async fn init() -> Result<()> {
     history::init().await?;
     Ok(())
@@ -644,6 +652,18 @@ pub async fn merge(
     schema: &Schema,
     min_ts: Option<i64>,
 ) -> Result<Option<(Schema, Vec<Field>)>> {
+    let merged = merge_with_change(org_id, stream_name, stream_type, schema, min_ts).await?;
+    Ok(merged.map(|(schema, delta, _)| (schema, delta)))
+}
+
+/// [merge], also saying whether it created or changed the stored schema.
+pub async fn merge_with_change(
+    org_id: &str,
+    stream_name: &str,
+    stream_type: StreamType,
+    schema: &Schema,
+    min_ts: Option<i64>,
+) -> Result<Option<(Schema, Vec<Field>, MergeChange)>> {
     let stream_name = stream_name.trim();
     if stream_name.is_empty() {
         return Ok(None);
@@ -690,7 +710,12 @@ pub async fn merge(
                                 }
                                 inferred_schema.with_metadata(schema_metadata)
                             };
-                            tx.send(Some((inferred_schema.clone(), vec![]))).unwrap();
+                            tx.send(Some((
+                                inferred_schema.clone(),
+                                vec![],
+                                MergeChange::Created,
+                            )))
+                            .unwrap();
                             inferred_schema
                         }])
                         .unwrap()
@@ -715,8 +740,12 @@ pub async fn merge(
                         get_merge_schema_changes(latest_schema, &inferred_schema);
 
                     if !is_schema_changed {
-                        tx.send(Some((latest_schema.clone(), field_datatype_delta)))
-                            .unwrap();
+                        tx.send(Some((
+                            latest_schema.clone(),
+                            field_datatype_delta,
+                            MergeChange::Unchanged,
+                        )))
+                        .unwrap();
                         return Ok(None); // no change, return
                     }
                     let metadata = latest_schema.metadata().clone();
@@ -740,7 +769,12 @@ pub async fn merge(
                         let mut new_metadata = latest_schema.metadata().clone();
                         new_metadata.insert("start_dt".to_string(), start_dt.to_string());
                         let new_schema = vec![final_schema.clone().with_metadata(new_metadata)];
-                        tx.send(Some((final_schema, field_datatype_delta))).unwrap();
+                        tx.send(Some((
+                            final_schema,
+                            field_datatype_delta,
+                            MergeChange::Updated,
+                        )))
+                        .unwrap();
                         Ok(Some((
                             Some(json::to_vec(&prev_schema).unwrap().into()),
                             Some((
@@ -751,8 +785,12 @@ pub async fn merge(
                         )))
                     } else {
                         // just update the latest schema
-                        tx.send(Some((final_schema.clone(), field_datatype_delta)))
-                            .unwrap();
+                        tx.send(Some((
+                            final_schema.clone(),
+                            field_datatype_delta,
+                            MergeChange::Updated,
+                        )))
+                        .unwrap();
                         Ok(Some((
                             Some(json::to_vec(&vec![final_schema]).unwrap().into()),
                             None,

@@ -11145,6 +11145,7 @@ dependencies = [
  "anyhow",
  "arrow-schema",
  "async-trait",
+ "audit",
  "common",
  "config",
  "dashmap",
@@ -12357,6 +12358,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "arrow-schema",
+ "audit",
  "axum",
  "chrono",
  "common",
