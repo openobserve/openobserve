@@ -30,7 +30,7 @@ use config::{
         function::decode_query_fn,
         search::{
             AgentSearchMode, Request, ResultSchemaResponse, SearchEventType,
-            SearchHistoryHitResponse, SearchHistoryRequest, ValuesRequest,
+            SearchHistoryHitResponse, SearchHistoryRequest, ValuesRequest, default_use_cache,
         },
         self_reporting::usage::{RequestStats, USAGE_STREAM, UsageType},
         sql::extract_where,
@@ -51,9 +51,12 @@ use search::{
     datafusion::logical_plan::projections::get_result_schema,
     sql::visitor::pickup_where::pickup_where,
 };
-use search_service::{input::SearchInput, query_range::get_max_query_range, search_by_partitions};
+use search_service::{
+    input::{CacheMode, SearchInput},
+    query_range::get_max_query_range,
+    search_by_partitions,
+};
 use tracing::{Instrument, Span};
-use transform as functions;
 use usage_reporting::{http_report_metrics, report_request_usage_stats};
 #[cfg(feature = "enterprise")]
 use utils::check_stream_permissions;
@@ -97,6 +100,8 @@ pub mod utils;
         ("org_id" = String, Path, description = "Organization name"),
         ("type" = Option<String>, Query, description = "Stream type. one of: logs, metrics, traces. Defaults to logs."),
         ("is_ui_histogram" = Option<bool>, Query, description = "Whether to return histogram data for UI (default: false)"),
+        ("use_cache" = Option<bool>, Query, description = "Read and write the search caches (default: true)"),
+        ("clear_cache" = Option<bool>, Query, description = "Drop the cached results of this query and search again (default: false)"),
         ("validate" = Option<bool>, Query, description = "Validate query fields against stream schema and User-Defined Schema (UDS). When enabled, returns error if queried fields are not in schema or not allowed by UDS (default: false)"),
     ),
     request_body(content = inline(Request), description = "Search query", content_type = "application/json", example = json!({
@@ -560,7 +565,7 @@ async fn build_search_request_per_field(
     };
 
     let decoded_sql = base64::decode_url(&req.sql).unwrap_or_default();
-    let mut query = config::meta::search::Query {
+    let query = config::meta::search::Query {
         sql: decoded_sql.clone(),
         size: req
             .size
@@ -578,16 +583,10 @@ async fn build_search_request_per_field(
             format!("WHERE {predicate}")
         }
         None if decoded_sql.is_empty() => String::new(),
-        None => {
-            query.uses_zo_fn = functions::get_all_transform_keys(org_id)
-                .await
-                .iter()
-                .any(|fn_name| decoded_sql.contains(&format!("{fn_name}(")));
-            match pickup_where(&decoded_sql).map_err(Error::other)? {
-                Some(v) => format!("WHERE {v}"),
-                None => String::new(),
-            }
-        }
+        None => match pickup_where(&decoded_sql).map_err(Error::other)? {
+            Some(v) => format!("WHERE {v}"),
+            None => String::new(),
+        },
     };
 
     let req = config::meta::search::Request {
@@ -596,9 +595,6 @@ async fn build_search_request_per_field(
         clusters: req.clusters.clone(),
         timeout: req.timeout.unwrap_or(0),
         search_type: Some(SearchEventType::Values),
-        use_cache: req.use_cache,
-        use_index: true,
-        clear_cache: req.clear_cache,
         ..Default::default()
     };
 
@@ -633,13 +629,17 @@ async fn build_search_request_per_field(
 /// rows `from` skips at the front of each field's result.
 pub(crate) async fn prepare_values(
     ctx: &SearchCtx,
-    mut values_req: ValuesRequest,
+    values_req: ValuesRequest,
 ) -> Result<(Vec<(SearchInput, String)>, usize), Refusal> {
     if let Some(refusal) = protected_values_refusal(&values_req.stream_name, &ctx.trace_id) {
         return Err(refusal);
     }
 
-    values_req.use_cache = get_use_cache_from_request(&ctx.url_query);
+    // The URL's `use_cache` wins over the body's; `clear_cache` comes from the body.
+    let cache = CacheMode::from_flags(
+        get_use_cache_from_request(&ctx.url_query),
+        values_req.clear_cache,
+    );
     let keyword = match values_req.keyword.trim() {
         "" => ctx.url_query.get("keyword").map_or("", |v| v.trim()),
         keyword => keyword,
@@ -652,9 +652,8 @@ pub(crate) async fn prepare_values(
             .map_err(|e| Refusal::bad_request(&e.to_string()))?;
 
     // Checked on the fields' shared FROM and WHERE, also when the stream has none of the fields.
-    let clear_cache = base
-        .clear_cache
-        .then_some(std::slice::from_ref(&values_req.stream_name));
+    let clear_cache =
+        (cache == CacheMode::Refresh).then_some(std::slice::from_ref(&values_req.stream_name));
     let query_fn = values_req.vrl_fn.as_deref();
     let resource = StreamPermissionResourceType::Search;
     context::authorize(
@@ -675,7 +674,7 @@ pub(crate) async fn prepare_values(
 
     let searches = reqs
         .into_iter()
-        .map(|(req, field)| (ctx.search_input(req), field))
+        .map(|(req, field)| (ctx.search_input(req, cache), field))
         .collect();
     Ok((searches, from as usize))
 }
@@ -724,7 +723,6 @@ fn values_request_from_url(
         end_time: int("end_time"),
         filter: query.get("filter").filter(|v| !v.is_empty()).cloned(),
         timeout: int("timeout"),
-        use_cache: false,
         clear_cache: get_clear_cache_from_request(query),
         stream_name: stream_name.to_string(),
         stream_type,
@@ -1153,6 +1151,7 @@ pub async fn search_history(
         stream_type,
         search_query_req.clone(),
     )
+    .with_cache(CacheMode::from_flags(default_use_cache(), false))
     .with_user_id(user_id.as_deref());
     let search_res = search_service::search(input).instrument(http_span).await;
 
@@ -1303,7 +1302,7 @@ pub async fn result_schema(
         Err(refusal) => return refusal.response,
     };
 
-    let clear_cache = req.clear_cache.then_some(stream_names.as_slice());
+    let clear_cache = (ctx.cache == CacheMode::Refresh).then_some(stream_names.as_slice());
     let query_fn = req.query.query_fn.as_deref();
     let resource = StreamPermissionResourceType::Search;
     if let Err(refusal) = context::authorize(

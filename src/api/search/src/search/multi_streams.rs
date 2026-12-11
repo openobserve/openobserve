@@ -29,7 +29,7 @@ use hashbrown::HashMap;
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
 use search_service::{
-    input::SearchInput,
+    input::{CacheMode, SearchInput},
     streaming::{collect::FailOn, stream_multi_search},
 };
 use tracing::Instrument;
@@ -43,9 +43,7 @@ use crate::{
     common::{
         meta::http::HttpResponse as MetaHttpResponse,
         utils::http::{
-            client_search_type, get_clear_cache_from_request,
-            get_search_event_context_from_request, get_search_type_from_request,
-            get_use_cache_from_request,
+            client_search_type, get_search_event_context_from_request, get_search_type_from_request,
         },
     },
     search::{
@@ -418,7 +416,6 @@ fn parse_simple_multi_stream_request(
         end_time: simple_req.query.end_time,
         quick_mode: simple_req.query.quick_mode,
         track_total_hits: simple_req.query.track_total_hits,
-        uses_zo_fn: simple_req.query.query_fn.is_some(),
         query_fn: simple_req.query.query_fn,
         use_index: simple_req.use_index,
         regions: vec![],
@@ -483,9 +480,7 @@ fn around_multi_sqls(
             "end_time": 1759297197133000i64,
             "from": 0,
             "size": 50,
-            "quick_mode": true,
-            "streaming_output": false,
-            "streaming_id": null
+            "quick_mode": true
         })
     ),
     responses(
@@ -559,11 +554,7 @@ async fn prepare_multi(
         return Err(Refusal::bad_request("Failed to parse multi search request"));
     }
 
-    let clear_cache = get_clear_cache_from_request(&ctx.url_query);
-    let use_cache = get_use_cache_from_request(&ctx.url_query) && !clear_cache;
     for req in queries.iter_mut() {
-        req.use_cache = use_cache;
-        req.clear_cache = clear_cache;
         req.search_type = search_type;
         req.search_event_context = search_event_context.clone();
         req.decode()
@@ -585,7 +576,7 @@ async fn prepare_multi(
             .into_iter()
             .chain(req.query.query_fn.as_deref())
             .collect::<Vec<_>>();
-        let clear_cache = req.clear_cache.then_some(stream_names.as_slice());
+        let clear_cache = (ctx.cache == CacheMode::Refresh).then_some(stream_names.as_slice());
         let resource = StreamPermissionResourceType::Search;
         context::authorize(ctx, resource, &req.query.sql, &query_fns, clear_cache).await?;
 
@@ -605,7 +596,7 @@ async fn prepare_multi(
     Ok(MultiSearch {
         inputs: queries
             .into_iter()
-            .map(|req| ctx.search_input(req))
+            .map(|req| ctx.search_input(req, ctx.cache))
             .collect(),
         post_vrl,
         per_query_response: multi_req.per_query_response,
@@ -678,7 +669,6 @@ mod tests {
             end_time: Utc::now().timestamp_micros(),
             quick_mode: false,
             track_total_hits: false,
-            uses_zo_fn: false,
             query_fn: None,
             use_index: true,
             regions: vec![],
@@ -711,7 +701,6 @@ mod tests {
             end_time: Utc::now().timestamp_micros() - 3_600_000_000,
             quick_mode: false,
             track_total_hits: false,
-            uses_zo_fn: false,
             query_fn: None,
             use_index: true,
             regions: vec![],
@@ -737,7 +726,6 @@ mod tests {
             end_time: Utc::now().timestamp_micros(),
             quick_mode: false,
             track_total_hits: false,
-            uses_zo_fn: false,
             query_fn: None,
             use_index: true,
             regions: vec![],
@@ -768,7 +756,6 @@ mod tests {
             end_time: Utc::now().timestamp_micros(),
             quick_mode: false,
             track_total_hits: false,
-            uses_zo_fn: false,
             query_fn: Some("base64_encoded_vrl_function".to_string()),
             use_index: true,
             regions: vec![],
@@ -800,7 +787,6 @@ mod tests {
             end_time: Utc::now().timestamp_micros(),
             quick_mode: false,
             track_total_hits: false,
-            uses_zo_fn: false,
             query_fn: None,
             use_index: true,
             regions: vec![],
@@ -840,7 +826,6 @@ mod tests {
             end_time: Utc::now().timestamp_micros(),
             quick_mode: false,
             track_total_hits: false,
-            uses_zo_fn: false,
             query_fn: None,
             use_index: true,
             regions: vec![],
@@ -873,7 +858,6 @@ mod tests {
             end_time: Utc::now().timestamp_micros(),
             quick_mode: false,
             track_total_hits: false,
-            uses_zo_fn: false,
             query_fn: None,
             use_index: true,
             regions: vec![],
@@ -937,7 +921,6 @@ mod tests {
             end_time: 4000,
             quick_mode: false,
             track_total_hits: false,
-            uses_zo_fn: false,
             query_fn: Some("dG9wX2xldmVsX3ZybA==".to_string()), // "top_level_vrl" base64
             use_index: true,
             regions: vec![],
@@ -976,7 +959,6 @@ mod tests {
             end_time: 2000,
             quick_mode: false,
             track_total_hits: false,
-            uses_zo_fn: false,
             query_fn: Some("dG9wX2xldmVsX3ZybA==".to_string()), // "top_level_vrl"
             use_index: true,
             regions: vec![],
@@ -1037,7 +1019,6 @@ mod tests {
             end_time: 2000,
             quick_mode: false,
             track_total_hits: false,
-            uses_zo_fn: false,
             query_fn: Some(encoded),
             use_index: true,
             regions: vec![],
@@ -1100,7 +1081,6 @@ mod tests {
             end_time: 2000,
             quick_mode: false,
             track_total_hits: false,
-            uses_zo_fn: false,
             query_fn: Some(encoded),
             use_index: true,
             regions: vec![],
@@ -1163,7 +1143,6 @@ mod tests {
             end_time: 2000,
             quick_mode: false,
             track_total_hits: false,
-            uses_zo_fn: false,
             query_fn: Some(encoded),
             use_index: true,
             regions: vec![],

@@ -17,6 +17,8 @@
 
 use config::meta::{search, stream::StreamType};
 
+use crate::input::SearchInput;
+
 /// The audit `http_path` of an unredacted read; `target` names the stream.
 #[cfg(feature = "enterprise")]
 const RAW_READ_AUDIT_PATH: &str = "search/unredacted";
@@ -84,19 +86,20 @@ impl RawAccess for OpenFgaAccess<'_> {
     }
 }
 
-/// Fills `req.raw_streams` unless a caller already did, and audits the raw reads it grants.
-pub async fn resolve_request(
-    trace_id: &str,
-    org_id: &str,
-    stream_type: StreamType,
-    user_id: Option<&str>,
-    req: &mut search::Request,
-) {
-    if req.raw_streams.is_some() {
+/// Fills `input.raw_streams` unless a caller already did, and audits the raw reads it grants.
+pub(crate) async fn resolve_input(input: &mut SearchInput) {
+    if input.raw_streams.is_some() {
         return;
     }
-    let raw = resolve_and_audit(trace_id, org_id, stream_type, user_id, &req.query.sql).await;
-    req.raw_streams = Some(raw);
+    let raw = resolve_and_audit(
+        &input.trace_id,
+        &input.org_id,
+        input.stream_type,
+        input.user_id.as_deref(),
+        &input.req.query.sql,
+    )
+    .await;
+    input.raw_streams = Some(raw);
 }
 
 /// [`resolve`] for a request that returns data, so each raw stream it reads is audited.
@@ -409,22 +412,21 @@ mod tests {
 
     #[tokio::test]
     async fn a_request_without_a_user_is_redacted() {
-        let mut req = search::Request::default();
-        req.query.sql = "SELECT * FROM app".to_string();
-        resolve_request("t", "org", StreamType::Logs, None, &mut req).await;
-        assert_eq!(req.raw_streams, Some(search::RawStreams::default()));
+        let req = search::Request::new("SELECT * FROM app", 0, 1);
+        let mut input = SearchInput::new("t", "org", StreamType::Logs, req);
+        resolve_input(&mut input).await;
+        assert_eq!(input.raw_streams, Some(search::RawStreams::default()));
     }
 
     #[tokio::test]
     async fn a_resolved_request_is_never_resolved_again() {
         let mut given = search::RawStreams::default();
         given.insert(StreamType::Logs, "app");
-        let mut req = search::Request {
-            raw_streams: Some(given.clone()),
-            ..Default::default()
-        };
-        resolve_request("t", "org", StreamType::Logs, Some("root@x"), &mut req).await;
-        assert_eq!(req.raw_streams, Some(given));
+        let mut input = SearchInput::new("t", "org", StreamType::Logs, search::Request::default())
+            .with_user_id(Some("root@x"))
+            .with_raw_streams(given.clone());
+        resolve_input(&mut input).await;
+        assert_eq!(input.raw_streams, Some(given));
     }
 
     #[cfg(feature = "enterprise")]
