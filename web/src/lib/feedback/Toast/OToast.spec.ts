@@ -276,6 +276,18 @@ describe("OToast long message", () => {
     expect(toggle()?.textContent).toContain("Show details");
   });
 
+  it.each(["success", "warning", "info", "loading", "default"] as const)(
+    "leaves a long %s message whole, with no clamp and no Show details",
+    async (variant) => {
+      mockOverflow(true);
+      mountToast({ id: "1", open: true, variant, message: compilerDump as any });
+      await vueNextTick();
+      expect(clamp()).toBeNull();
+      expect(message()?.textContent?.trim()).toBe(compilerDump);
+      expect(toggle()).toBeNull();
+    },
+  );
+
   it("offers no toggle when the message fits", async () => {
     mockOverflow(false);
     mountToast({ id: "1", open: true, variant: "error", message: "Stream not found" as any });

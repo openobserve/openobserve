@@ -113,7 +113,7 @@ const isTopPosition = computed(() => props.position.startsWith("top-"));
 
 const detailsExpanded = ref(false);
 
-// Messages are often raw backend output; past two lines the rest folds into a copyable block.
+// Error messages are often raw backend output; past two lines the rest folds into a copyable block.
 const messageRef = ref<{ $el: HTMLElement } | null>(null);
 const messageClamped = ref(false);
 const fullMessageOpen = ref(false);
@@ -253,9 +253,15 @@ onUnmounted(() => {
             ]"
             data-test="o-toast-message"
           >
-            <OTruncatedText ref="messageRef" as="div" :lines="2" :tooltip="false">{{
-              message
-            }}</OTruncatedText>
+            <OTruncatedText
+              v-if="variant === 'error'"
+              ref="messageRef"
+              as="div"
+              :lines="2"
+              :tooltip="false"
+              >{{ message }}</OTruncatedText
+            >
+            <template v-else>{{ message }}</template>
           </ToastDescription>
 
           <!-- Action button — plain <button>, NOT wrapped in ToastAction.
