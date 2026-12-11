@@ -87,9 +87,9 @@ const histogramStart = (
 const timestampStart = (
   micros: number | string,
   viewerZone: string,
-  gapMs: number,
+  timeGap: number,
 ): BucketStart => {
-  const ms = new Date(micros).getTime() / 1000 + gapMs;
+  const ms = (new Date(micros).getTime() + timeGap) / 1000;
   return { chart: toZonedTime(ms, viewerZone), wallMs: ms };
 };
 

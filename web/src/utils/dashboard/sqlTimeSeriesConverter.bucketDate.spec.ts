@@ -291,15 +291,15 @@ describe("time tooltip and crosshair label follow the bucket size", () => {
     expect(crosshairLabel(options, 1)).toBe("2026-12-02 09:05:51");
   });
 
-  it("shifts raw timestamps by the time-shift gap, which is in milliseconds", () => {
-    const options = convert(
-      applyAutoSQLTimeSeries,
-      panel(false, rawTimestampField, RAW_SQL),
-      RAW_EVENT_MICROS,
-      "UTC",
-      { queries: [{ timeRangeGap: { seconds: 3_600_000 } }] },
-    );
-    expect(tooltipHeader(options, 1)).toBe("2026-12-02 10:05:51");
+  it.each([
+    ["builder", applyAutoSQLTimeSeries, panel(false, rawTimestampField, RAW_SQL)],
+    ["custom SQL", applyCustomSQLTimeSeries, panel(true, customField, RAW_SQL)],
+  ] as const)("%s: places a time-shifted raw timestamp where main does", (_, apply, schema) => {
+    const gap = 3_600_000;
+    const options = convert(apply, schema, RAW_EVENT_MICROS, "UTC", {
+      queries: [{ timeRangeGap: { seconds: gap } }],
+    });
+    expect(options.series[0].data[1][0].getTime()).toBe((RAW_EVENT_MICROS[1] + gap) / 1000);
   });
 
   it.each([
