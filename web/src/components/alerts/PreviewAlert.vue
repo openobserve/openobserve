@@ -1668,12 +1668,15 @@ const withdrawVerdict = () => {
 // Every path that builds the chart assigns chartData from the current query, so its results count again.
 watch(chartData, () => (chartIsStale = false), { flush: "sync" });
 
-// Each run first reports an empty message, which clears the previous run's failure.
+// Each run first reports an empty message, which clears the previous run's failure. A superseded
+// query's report leaves the current state alone, but the host still hears every failure.
 const onPanelError = (detail: { message?: string } | null) => {
-  queryFailed.value = !!detail?.message;
-  if (!detail?.message) return;
-  evaluationStatus.value = null;
-  emit("query-error", detail.message);
+  const message = detail?.message;
+  if (!chartIsStale) {
+    queryFailed.value = !!message;
+    if (message) evaluationStatus.value = null;
+  }
+  if (message) emit("query-error", message);
 };
 
 // Watch for changes to props and refresh chart data automatically

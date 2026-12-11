@@ -3036,6 +3036,22 @@ describe("PreviewAlert - verdict belongs to the current query", () => {
     expect(w.vm.queryFailed).toBe(false);
     w.unmount();
   });
+
+  it("ignores a failure the old query reports after the text changed", async () => {
+    const w = await mountSql();
+    await w.setProps({ query: "SELECT count(*) AS c FROM \"default\" WHERE level = 'warn'" });
+
+    await emitPanelError(w, "Search stream not found: where");
+    expect(w.vm.queryFailed).toBe(false);
+    expect(w.emitted("query-error")).toEqual([["Search stream not found: where"]]);
+
+    w.vm.refreshData();
+    await flushPromises();
+    await emitResultMetadata(w, [[{ total: 1, is_partial: false }]]);
+    expect(w.vm.queryFailed).toBe(false);
+    expect(w.vm.evaluationStatus?.wouldTrigger).toBe(false);
+    w.unmount();
+  });
 });
 
 describe("PreviewAlert metric unit", () => {
