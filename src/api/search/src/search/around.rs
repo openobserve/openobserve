@@ -28,7 +28,7 @@ use search::sql::rewriter::{
     add_new_filter::add_new_filters_with_and_operator,
     add_ordering_term::check_or_add_order_by_timestamp,
 };
-use search_service as SearchService;
+use search_service::input::SearchInput;
 use tracing::{Instrument, Span};
 use usage_reporting::{http_report_metrics, report_request_usage_stats};
 
@@ -115,10 +115,11 @@ pub(crate) async fn around(
     fw_req.query.size = fw_size;
     fw_req.query.start_time = around_start_time;
     fw_req.query.end_time = around_key;
-    let resp_forward =
-        SearchService::search(trace_id, org_id, stream_type, user_id.clone(), &fw_req)
-            .instrument(http_span.clone())
-            .await?;
+    let input = SearchInput::internal(trace_id, org_id, stream_type, fw_req)
+        .with_user_id(user_id.as_deref());
+    let resp_forward = search_service::search(input)
+        .instrument(http_span.clone())
+        .await?;
 
     // search backward
     let mut req = base_req;
@@ -127,9 +128,9 @@ pub(crate) async fn around(
     req.query.size = bw_size;
     req.query.start_time = around_key;
     req.query.end_time = around_end_time;
-    let resp_backward = SearchService::search(trace_id, org_id, stream_type, user_id.clone(), &req)
-        .instrument(http_span)
-        .await?;
+    let input = SearchInput::internal(trace_id, org_id, stream_type, req.clone())
+        .with_user_id(user_id.as_deref());
+    let resp_backward = search_service::search(input).instrument(http_span).await?;
 
     let resp = merge_around((&resp_forward, &resp_backward), around_size);
 
@@ -200,6 +201,16 @@ fn merge_around(
     resp.took_detail = resp_forward.took_detail.clone();
     resp.took_detail.add(&resp_backward.took_detail);
     resp.cached_ratio = (resp_forward.cached_ratio + resp_backward.cached_ratio) / 2;
+    resp.is_partial = resp_forward.is_partial || resp_backward.is_partial;
+    for err in resp_backward
+        .function_error
+        .iter()
+        .chain(&resp_forward.function_error)
+    {
+        if !resp.function_error.contains(err) {
+            resp.function_error.push(err.clone());
+        }
+    }
     resp
 }
 
@@ -280,6 +291,21 @@ mod tests {
         assert_eq!(order, [5, 4, 3, 2]);
         assert_eq!(resp.total, 4);
         assert_eq!(resp.size, 4);
+    }
+
+    #[test]
+    fn test_merge_around_keeps_both_halves_errors_and_partial_flag() {
+        let half = |errs: &[&str]| config::meta::search::Response {
+            is_partial: errs.contains(&"partial"),
+            function_error: errs.iter().map(|e| e.to_string()).collect(),
+            ..Default::default()
+        };
+        let resp = merge_around(
+            (&half(&["vrl failed", "partial"]), &half(&["vrl failed"])),
+            4,
+        );
+        assert_eq!(resp.function_error, ["vrl failed", "partial"]);
+        assert!(resp.is_partial);
     }
 
     #[test]

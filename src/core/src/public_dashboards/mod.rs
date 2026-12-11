@@ -72,7 +72,7 @@ use infra::{
 };
 use materialize::{Capture, Class, Engine, PanelRun, Run};
 use sea_orm::{ConnectionTrait, DatabaseConnection, TransactionTrait};
-use search_service::{input::SearchInput, streaming::collect};
+use search_service::input::SearchInput;
 use sqlparser::{
     ast::{Expr, LimitClause, Statement, Value, ValueWithSpan},
     dialect::PostgreSqlDialect,
@@ -260,7 +260,7 @@ impl PanelSearch for SearchEngine {
             raw_streams: Some(search::RawStreams::default()),
             ..req.clone()
         };
-        collect::search(
+        search_service::search(
             SearchInput::new(trace_id, org, stream_type, req)
                 .with_user_id(Some(user))
                 .with_dashboard_info(info),
@@ -2188,7 +2188,7 @@ fn promql_request(
 /// decodes it.
 fn skips_vrl_in_search(vrl: &str) -> bool {
     let decoded = config::utils::base64::decode_url(vrl).unwrap_or_else(|_| vrl.to_string());
-    search_service::cache::is_result_array_skip_vrl(&decoded)
+    search_service::streaming::is_result_array_skip_vrl(&decoded)
 }
 
 /// A VRL compile error as the search reports it: a diagnostic that opens with a newline.
@@ -2341,7 +2341,7 @@ async fn run_values(ctx: &Ctx<'_>, q: &ValuesQuery) -> Result<Vec<String>, Strin
         .collect())
 }
 
-/// Publishes the build's estimate from the search partition call before any panel runs.
+/// Publishes the build's estimate from the panels' scan sizes before any panel runs.
 async fn publish_estimate(
     ctx: &Ctx<'_>,
     vars: &QueryVars,
@@ -2359,31 +2359,17 @@ async fn publish_estimate(
             if ctx.family.is_cancelled() {
                 return;
             }
-            let req = search::SearchPartitionRequest {
-                sql: panel_vars.substitute(tmpl, "sql", ctx.start, ctx.end),
-                start_time: ctx.start,
-                end_time: ctx.end,
-                encoding: Default::default(),
-                regions: vec![],
-                clusters: vec![],
-                query_fn: None,
-                streaming_output: false,
-                histogram_interval: 0,
-                search_type: Some(search::SearchEventType::PublicDashboard),
-                timezone: None,
-                raw_streams: Some(search::RawStreams::default()),
-            };
-            if let Ok(resp) = search_service::search_partition(
+            let sql = panel_vars.substitute(tmpl, "sql", ctx.start, ctx.end);
+            if let Ok(bytes) = search_service::estimate_scan_size(
                 &ctx.family.child(),
                 &ctx.link.org_id,
-                Some(&ctx.identity),
                 q.fields.stream_type,
-                &req,
-                true,
+                &sql,
+                (ctx.start, ctx.end),
             )
             .await
             {
-                size += resp.original_size;
+                size += bytes;
             }
         }
     }

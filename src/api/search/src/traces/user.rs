@@ -23,10 +23,7 @@ use config::{
 use hashbrown::HashMap;
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
-use search_service::{
-    input::{RangeLimit, SearchInput},
-    streaming::collect,
-};
+use search_service::input::{RangeLimit, SearchInput};
 use serde::Serialize;
 use tracing::{Instrument, Span};
 
@@ -99,7 +96,7 @@ pub async fn get_latest_users(
     #[cfg(feature = "enterprise")]
     {
         // the request's SQL or filter may read streams other than the one it names
-        if let Err(e) = search_service::check_org_search_allowed(&org_id) {
+        if let Err(e) = search_service::gate::check_org_search_allowed(&org_id) {
             return MetaHttpResponse::too_many_requests(e.to_string());
         }
     }
@@ -215,7 +212,7 @@ pub async fn get_latest_users(
         ..Default::default()
     };
 
-    let resp_search = match collect::search(
+    let resp_search = match search_service::search(
         SearchInput::new(&trace_id, &org_id, stream_type, req.clone())
             .with_user_id(user_id_opt.as_deref())
             .with_range_limit(RangeLimit::Skip),
@@ -291,7 +288,7 @@ pub async fn get_latest_users(
     req.query.size = all_trace_ids.len() as i64;
 
     let mut trace_details: HashMap<String, TraceDetail> = HashMap::new();
-    let resp = match collect::search(
+    let resp = match search_service::search(
         SearchInput::new(&trace_id, &org_id, stream_type, req)
             .with_user_id(user_id_opt.as_deref())
             .with_range_limit(RangeLimit::Skip),

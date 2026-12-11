@@ -549,6 +549,24 @@ const useEnterpriseRoutes = () => {
         },
       },
       {
+        path: "advisor",
+        name: "telemetryAdvisor",
+        component: () => import("@/views/TelemetryAdvisor.vue"),
+        meta: { titleKey: "menu.telemetryAdvisor", allowOnEmptyData: true },
+        beforeEnter(to: any, from: any, next: any) {
+          routeGuard(to, from, next);
+        },
+      },
+      {
+        path: "advisor/settings",
+        name: "telemetryAdvisorSettings",
+        component: () => import("@/components/telemetry_advisor/AdvisorSettings.vue"),
+        meta: { titleKey: "telemetryAdvisor.settings.title", allowOnEmptyData: true },
+        beforeEnter(to: any, from: any, next: any) {
+          routeGuard(to, from, next);
+        },
+      },
+      {
         path: "fleet",
         name: "fleet",
         component: () => import("@/views/FleetManager.vue"),

@@ -17,7 +17,6 @@
 //! billings API endpoints.
 
 use o2_enterprise::enterprise::cloud::billings as cloud_billings;
-pub use openobserve_core::org_usage::{GetOrgUsageResponseBody, OrgUserData};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -72,11 +71,7 @@ pub struct NewUserAttribution {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
-
-    use cloud_billings::{
-        CustomerBilling, MeteringProvider, SubscriptionType, org_usage::OrgUsageQueryResult,
-    };
+    use cloud_billings::{CustomerBilling, MeteringProvider, SubscriptionType};
 
     use super::*;
 
@@ -127,127 +122,5 @@ mod tests {
         let azure: ListSubscriptionResponseBody =
             billing_with_provider(MeteringProvider::Azure).into();
         assert_eq!(azure.provider.as_deref(), Some("azure"));
-    }
-
-    #[test]
-    fn test_convert_to_unit_gb_to_mb() {
-        let mut body = GetOrgUsageResponseBody {
-            data: vec![OrgUserData {
-                event: "ingestion".to_string(),
-                value: 2.0,
-                unit: "GB".to_string(),
-                cost: None,
-            }],
-            range: "30d".to_string(),
-            start_time: 0,
-            end_time: 0,
-        };
-
-        body.convert_to_unit("MB");
-
-        assert_eq!(body.data[0].unit, "MB");
-        assert!((body.data[0].value - 2048.0).abs() < f64::EPSILON);
-    }
-
-    #[test]
-    fn test_convert_to_unit_mb_to_gb() {
-        let mut body = GetOrgUsageResponseBody {
-            data: vec![OrgUserData {
-                event: "ingestion".to_string(),
-                value: 1024.0,
-                unit: "MB".to_string(),
-                cost: None,
-            }],
-            range: "30d".to_string(),
-            start_time: 0,
-            end_time: 0,
-        };
-
-        body.convert_to_unit("GB");
-
-        assert_eq!(body.data[0].unit, "GB");
-        assert!((body.data[0].value - 1.0).abs() < f64::EPSILON);
-    }
-
-    #[test]
-    fn test_convert_to_unit_is_case_insensitive() {
-        let mut body = GetOrgUsageResponseBody {
-            data: vec![OrgUserData {
-                event: "ingestion".to_string(),
-                value: 1.0,
-                unit: "gb".to_string(),
-                cost: None,
-            }],
-            range: "30d".to_string(),
-            start_time: 0,
-            end_time: 0,
-        };
-
-        body.convert_to_unit("mb");
-
-        assert_eq!(body.data[0].unit, "MB");
-        assert!((body.data[0].value - 1024.0).abs() < f64::EPSILON);
-    }
-
-    #[test]
-    fn test_convert_to_unit_no_op_when_units_match() {
-        let mut body = GetOrgUsageResponseBody {
-            data: vec![OrgUserData {
-                event: "ingestion".to_string(),
-                value: 5.5,
-                unit: "GB".to_string(),
-                cost: None,
-            }],
-            range: "7d".to_string(),
-            start_time: 0,
-            end_time: 0,
-        };
-
-        body.convert_to_unit("GB");
-
-        assert_eq!(body.data[0].unit, "GB");
-        assert!((body.data[0].value - 5.5).abs() < f64::EPSILON);
-    }
-
-    #[test]
-    fn test_convert_to_unit_unknown_pair_is_ignored() {
-        let mut body = GetOrgUsageResponseBody {
-            data: vec![OrgUserData {
-                event: "ingestion".to_string(),
-                value: 100.0,
-                unit: "Bytes".to_string(),
-                cost: None,
-            }],
-            range: "1d".to_string(),
-            start_time: 0,
-            end_time: 0,
-        };
-
-        body.convert_to_unit("MB");
-
-        // No conversion path defined for Bytes → MB; record stays untouched.
-        assert_eq!(body.data[0].unit, "Bytes");
-        assert!((body.data[0].value - 100.0).abs() < f64::EPSILON);
-    }
-
-    #[test]
-    fn test_org_user_data_from_query_result() {
-        // OrgUsageQueryResult only derives Deserialize, so build it from JSON.
-        // UsageEvent uses default (PascalCase) serde, not snake_case.
-        let json = serde_json::json!({
-            "event": "Ingestion",
-            "unit": "GB",
-            "size": 12.5,
-            "start_time":0,
-            "end_time":0
-        });
-        let q: OrgUsageQueryResult = serde_json::from_value(json).unwrap();
-
-        let data: OrgUserData = OrgUserData::from_query_result(q, &HashMap::new());
-
-        assert!((data.value - 12.5).abs() < f64::EPSILON);
-        assert_eq!(data.unit, "GB");
-        assert_eq!(data.event, "Ingestion");
-        assert_eq!(data.cost, None);
     }
 }
