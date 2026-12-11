@@ -53,6 +53,7 @@ use super::{
     },
     query::{SLICE_ALIAS, SliQueryPlan, VALUE_ALIAS, group_key, plan},
 };
+use crate::search::grpc_search::grpc_search;
 
 /// What one pass did, for logging and for the `triggers` usage record.
 #[derive(Debug, Clone, PartialEq)]
@@ -824,15 +825,9 @@ async fn search(
         ..Default::default()
     };
     let trace_id = config::ider::generate_trace_id();
-    let resp = crate::search::grpc_search::grpc_search(
-        &trace_id,
-        org,
-        stream_type,
-        None,
-        &req,
-        Some(config::meta::cluster::RoleGroup::Background),
-    )
-    .await?;
+    let resp = grpc_search(&trace_id, org, stream_type, None, &req)
+        .await
+        .and_then(|output| output.into_response())?;
     // A partial response would silently under-count, which reads as a dip in
     // the SLI rather than as the outage it is. Fail the pass instead: coverage
     // falls, and the freeze that follows is correct.
