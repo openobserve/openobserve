@@ -144,7 +144,7 @@ export const usePanelPromQLExecutor = (ctx: {
     const step = String(query).trim();
     // A variable left empty sets no step, as an empty field does.
     if (!step || step === "0") return null;
-    // A Step Value without variables is the server's to parse, as before.
+    // The server parses a literal Step Value; only a substituted one can hold a list or a bad name.
     if (ONE_DURATION.test(step) || placeholderNamesIn(text).length === 0) {
       return { step, variables: metadata };
     }
