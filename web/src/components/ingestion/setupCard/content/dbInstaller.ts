@@ -28,9 +28,9 @@ import type {
 import { applySubs, applySubsMasked } from "../subs";
 import { DBM_CONTRIB_VERSION } from "./dbmShared";
 
-// The next pin must include o2-datasource's `--log-path=none` and mysql/sqlserver `--sslmode`, which the cards already render.
+// Pinned to o2-datasource#49, which adds `--log-path=none` and `--sslmode` for mysql, mariadb and sqlserver.
 const SCRIPT_BASE =
-  "https://raw.githubusercontent.com/openobserve/o2-datasource/f021d0382e448cabdf5b201f68cd45a10261f179/databases";
+  "https://raw.githubusercontent.com/openobserve/o2-datasource/48b61cf1c54590e9c43988c826a8925221d47811/databases";
 
 /** The installer's `--db` values. */
 export type InstallerDb = "postgres" | "mysql" | "mariadb" | "sqlserver" | "mongodb" | "redis";
