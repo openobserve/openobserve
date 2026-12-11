@@ -74,7 +74,6 @@ struct PendingMigrations {
     llm_workbench: bool,
     workflow_folders: bool,
     synthetic_environments: bool,
-    synthetic_environment_ids: bool,
     prompts: bool,
     prompt_folders: bool,
     query_history: bool,
@@ -261,6 +260,18 @@ pub async fn init() -> Result<(), anyhow::Error> {
     // The version is saved only after cleanup, so a failed sweep is retried on the next start.
     if let Some((store_id, model_id)) = &retired_store_model
         && let Err(e) = delete_retired_secret_store_tuples(store_id, model_id).await
+    {
+        dist_lock::unlock(&locker)
+            .await
+            .expect("Failed to release lock");
+        return Err(e);
+    }
+
+    // Environment grants move from name to id before 0.0.76 is saved, so a failed move denies
+    // nobody for good: the next start sees the old version and retries.
+    if let Some(existing) = existing_meta.as_ref()
+        && moves_environment_grants(&existing.version, &db::ofga::embedded_model_version().await)
+        && let Err(e) = move_environment_grants(&existing.store_id).await
     {
         dist_lock::unlock(&locker)
             .await
@@ -523,16 +534,6 @@ async fn run_folder_and_data_migrations(pending: &PendingMigrations) {
             }
         }
     }
-    if pending.synthetic_environment_ids {
-        match migrations::migrate_synthetic_environment_ids().await {
-            Ok(_) => {
-                log::info!("[OFGA:Local] Synthetics environment grants moved to environment ids");
-            }
-            Err(e) => {
-                log::error!("[OFGA:Local] Error moving synthetics environment grants to ids: {e}");
-            }
-        }
-    }
     if pending.stream_names {
         match migrations::migrate_stream_names().await {
             Ok(_) => {
@@ -685,6 +686,26 @@ fn holds_retired_secret_store_types(existing: &str) -> bool {
     let at_least = |v| version_compare::compare_to(existing, v, version_compare::Cmp::Ge);
     let below = version_compare::compare_to(existing, "0.0.74", version_compare::Cmp::Lt);
     at_least("0.0.71").unwrap_or(false) && below.unwrap_or(false)
+}
+
+/// From 0.0.76 environment grants sit on `synthetic_environment:<id>`. A store older than 0.0.48
+/// has no environment type, so it holds nothing to move.
+fn moves_environment_grants(existing: &str, latest: &str) -> bool {
+    let cmp = |a: &str, b, op| version_compare::compare_to(a, b, op).unwrap_or(false);
+    cmp(latest, "0.0.76", version_compare::Cmp::Ge)
+        && cmp(existing, "0.0.48", version_compare::Cmp::Ge)
+        && cmp(existing, "0.0.76", version_compare::Cmp::Lt)
+}
+
+/// Runs against the existing store before the new model is written; re-runnable.
+async fn move_environment_grants(store_id: &str) -> Result<(), anyhow::Error> {
+    if store_id.is_empty() {
+        return Ok(());
+    }
+    o2_openfga::config::OFGA_STORE_ID.insert("store_id".to_owned(), store_id.to_owned());
+    migrations::migrate_synthetic_environment_ids()
+        .await
+        .map_err(|e| anyhow::anyhow!("moving synthetics environment grants to ids failed: {e}"))
 }
 
 /// Runs against the existing store before the new model is written; re-runnable.
@@ -926,13 +947,6 @@ fn pending_migrations(latest: &str, existing: &str) -> PendingMigrations {
         pending.report_parent_repair = true;
     }
 
-    // 0.0.76: environment grants move from `synthetic_environment:<name>` to `:<id>`.
-    let v0_0_76 = version_compare::Version::from("0.0.76").unwrap();
-    if meta_version >= v0_0_76 && existing_model_version < v0_0_76 {
-        log::info!("[OFGA:Local] synthetics environment id migration needed");
-        pending.synthetic_environment_ids = true;
-    }
-
     pending
 }
 
@@ -941,13 +955,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_synthetic_environment_ids_move_once_below_0_0_76() {
-        assert!(pending_migrations("0.0.76", "0.0.75").synthetic_environment_ids);
-        assert!(pending_migrations("0.0.76", "0.0.40").synthetic_environment_ids);
-        assert!(!pending_migrations("0.0.76", "0.0.76").synthetic_environment_ids);
-        // A 0.0.75 model never moves grants the code that reads them by id has not shipped with.
-        assert!(!pending_migrations("0.0.75", "0.0.70").synthetic_environment_ids);
-        assert!(all_org_ownership_keys(&pending_migrations("0.0.76", "0.0.75")).is_empty());
+    fn test_environment_grants_move_once_when_the_model_reaches_0_0_76() {
+        assert!(moves_environment_grants("0.0.75", "0.0.76"));
+        assert!(moves_environment_grants("0.0.48", "0.0.77"));
+        assert!(!moves_environment_grants("0.0.76", "0.0.76"));
+        assert!(!moves_environment_grants("0.0.47", "0.0.76"));
+        // A 0.0.75 model never moves grants before the code that reads them by id ships.
+        assert!(!moves_environment_grants("0.0.70", "0.0.75"));
     }
 
     #[test]

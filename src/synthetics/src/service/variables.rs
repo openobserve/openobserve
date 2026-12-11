@@ -303,9 +303,10 @@ pub async fn create_environment(
     Ok(environment_view(record))
 }
 
+/// `source_id` is the id the caller authorized, so a concurrent rename cannot swap the source.
 pub async fn duplicate_environment(
     org_id: &str,
-    source: &str,
+    source_id: &str,
     new_name: &str,
     created_by: &str,
 ) -> anyhow::Result<SyntheticsEnvironmentView> {
@@ -316,10 +317,10 @@ pub async fn duplicate_environment(
     validate_environment_request(&request).map_err(|e| anyhow::anyhow!(e))?;
 
     let conn = get_orm_client_rw().await;
-    let source = synthetics_environments::get_by_name(conn, org_id, source)
+    let source = synthetics_environments::get_by_id(conn, org_id, source_id)
         .await
         .map_err(infra_message)?
-        .ok_or_else(|| anyhow::anyhow!("environment '{source}' not found"))?;
+        .ok_or_else(|| anyhow::anyhow!("environment '{source_id}' not found"))?;
 
     let rows: Vec<_> = synthetics_variables::list(conn, org_id)
         .await
@@ -369,11 +370,11 @@ pub async fn duplicate_environment(
 
 pub async fn update_environment(
     org_id: &str,
-    name: &str,
+    id: &str,
     req: SyntheticsEnvironmentRequest,
 ) -> anyhow::Result<Option<SyntheticsEnvironmentView>> {
     let conn = get_orm_client_rw().await;
-    let Some(mut record) = synthetics_environments::get_by_name(conn, org_id, name)
+    let Some(mut record) = synthetics_environments::get_by_id(conn, org_id, id)
         .await
         .map_err(infra_message)?
     else {
@@ -402,9 +403,10 @@ pub async fn update_environment(
 }
 
 /// Deletes an environment and every plain variable scoped to it.
-pub async fn delete_environment(org_id: &str, name: &str, force: bool) -> anyhow::Result<bool> {
+/// `id` is the environment the caller authorized; a rename racing the call cannot redirect it.
+pub async fn delete_environment(org_id: &str, id: &str, force: bool) -> anyhow::Result<bool> {
     let conn = get_orm_client_rw().await;
-    let Some(record) = synthetics_environments::get_by_name(conn, org_id, name)
+    let Some(record) = synthetics_environments::get_by_id(conn, org_id, id)
         .await
         .map_err(infra_message)?
     else {
@@ -474,7 +476,7 @@ where
 /// One environment's variables, or `None` when the environment does not exist.
 pub async fn list_environment_variables<F, Fut>(
     org_id: &str,
-    env_name: &str,
+    env_id: &str,
     readable_checks: F,
 ) -> anyhow::Result<Option<Vec<SyntheticsVariableView>>>
 where
@@ -482,7 +484,7 @@ where
     Fut: Future<Output = HashSet<String>>,
 {
     let conn = get_orm_client_ro().await;
-    let Some(env) = synthetics_environments::get_by_name(conn, org_id, env_name)
+    let Some(env) = synthetics_environments::get_by_id(conn, org_id, env_id)
         .await
         .map_err(infra_message)?
     else {
