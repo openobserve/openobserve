@@ -1,7 +1,7 @@
 <!-- Copyright 2026 OpenObserve Inc. -->
 
 <script setup lang="ts">
-import { computed, onMounted, ref, useId, watch } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 
 import OButton from "@/lib/core/Button/OButton.vue";
 import OInput from "@/lib/forms/Input/OInput.vue";
@@ -33,7 +33,6 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18nTyped();
-const previewLabelId = useId();
 let autoExpressionApplied = false;
 const advancedOpen = ref(false);
 
@@ -103,29 +102,22 @@ onMounted(maybeApplyDefault);
 
 <template>
   <section class="flex flex-col gap-3" data-test="alerts-composite-expression-builder">
-    <!-- The preview waits for an expression and carries a caption, or it reads as a second input. Its
-         live region stays while empty, for screen readers only, so the preview's arrival is announced. -->
+    <!-- The preview waits for an expression, or it reads as a second input. Its live region stays
+         while empty, for screen readers only, so the preview's arrival is announced. -->
     <div
-      :class="effectiveExpression.trim() ? 'flex flex-col gap-1' : 'sr-only'"
+      :class="{ 'sr-only': !effectiveExpression.trim() }"
       aria-live="polite"
       data-test="alerts-composite-expression-live-region"
     >
-      <template v-if="effectiveExpression.trim()">
-        <span :id="previewLabelId" class="text-text-secondary text-xs">
-          {{ t("alerts.composite.expressionPreview") }}
-        </span>
-        <div
-          class="border-border-default bg-surface-subtle rounded-default flex min-h-12 flex-wrap items-center gap-1.5 border p-3"
-          data-test="alerts-composite-expression-live"
-          role="group"
-          :aria-labelledby="previewLabelId"
-        >
-          <CompositeExpressionPills
-            :expression="effectiveExpression"
-            :children="selectedChildren"
-          />
-        </div>
-      </template>
+      <div
+        v-if="effectiveExpression.trim()"
+        class="border-border-default bg-surface-subtle rounded-default flex min-h-12 flex-wrap items-center gap-1.5 border p-3"
+        data-test="alerts-composite-expression-live"
+        role="group"
+        :aria-label="t('alerts.composite.expressionPreview')"
+      >
+        <CompositeExpressionPills :expression="effectiveExpression" :children="selectedChildren" />
+      </div>
     </div>
 
     <!-- Lettered expression — the editable, human-readable form. -->

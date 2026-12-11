@@ -127,12 +127,13 @@ describe("CompositeExpressionBuilder", () => {
     expect(filled.find('[data-test="alerts-composite-expression-live"]').exists()).toBe(true);
   });
 
-  it("names the rendered expression a preview, so it does not read as a second field", () => {
+  it("names the rendered expression a preview for screen readers, with no visible caption", () => {
     const wrapper = mountBuilder("{id-a} && {id-b}");
     const live = wrapper.find('[data-test="alerts-composite-expression-live"]');
-    const caption = wrapper.find(`#${live.attributes("aria-labelledby")}`);
 
-    expect(caption.text()).toBe("Expression preview");
+    expect(live.attributes("role")).toBe("group");
+    expect(live.attributes("aria-label")).toBe("Expression preview");
+    expect(wrapper.text()).not.toContain("Expression preview");
   });
 
   it("calls the alerts it combines sub-alerts", () => {
