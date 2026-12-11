@@ -41,8 +41,9 @@ use {
 use crate as SearchService;
 use crate::{
     input::{RangeLimit, SearchInput},
+    search, search_by_partitions, search_multi,
     searcher::Searcher,
-    streaming::collect::{self, FailOn, search_by_partitions},
+    streaming::collect::FailOn,
 };
 
 #[tonic::async_trait]
@@ -84,7 +85,7 @@ impl Search for Searcher {
         } else if req.use_partition {
             search_by_partitions(input).await
         } else {
-            collect::search(input).await
+            search(input).await
         };
 
         let ret = ret.map(|mut ret| {
@@ -126,7 +127,7 @@ impl Search for Searcher {
 
         let stream_type = StreamType::from(req.stream_type.as_str());
         let raw_streams = search::RawStreams::from(req.raw_streams);
-        let trace_id = SearchService::leader_trace_id(&req.trace_id);
+        let trace_id = SearchService::cluster::leader_trace_id(&req.trace_id);
         // A multi-window alert's `#ResultArray#` VRL compares its windows, so it sees them all at
         // once; the response keeps the rows flat unless the caller asked for one array per query.
         let per_query_response = request.per_query_response;
@@ -145,8 +146,7 @@ impl Search for Searcher {
             );
         }
 
-        let ret =
-            collect::search_multi(inputs, per_query_response, post_vrl, FailOn::FirstQuery).await;
+        let ret = search_multi(inputs, per_query_response, post_vrl, FailOn::FirstQuery).await;
         search_reply(req.trace_id, ret)
     }
 
@@ -269,7 +269,7 @@ impl Search for Searcher {
         use crate as SearchService;
 
         let req = req.into_inner();
-        let res = SearchService::cancel_query(&req.org_id, &req.trace_id)
+        let res = SearchService::query_manager::cancel_query(&req.org_id, &req.trace_id)
             .await
             .map_err(|e| {
                 log::error!("failed to cancel query: {e}");
