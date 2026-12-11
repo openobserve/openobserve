@@ -56,6 +56,13 @@ const mountBanner = async () => {
   await router.isReady();
   const wrapper = mount(AnnouncementBanner, { global: { plugins: [store, router] } });
   await flushPromises();
+  // The bar is an async component, so it shows a few ticks after the banners arrive.
+  if (banners.value.length)
+    await vi.waitFor(() =>
+      expect(
+        wrapper.find(".announcement-message, [data-test^='announcement-banner-body-']").exists(),
+      ).toBe(true),
+    );
   return { wrapper, router };
 };
 
@@ -95,6 +102,21 @@ describe("AnnouncementBanner", () => {
     const cta = wrapper.get('[data-test="announcement-banner-cta-downtime:dt-1:1-0"]');
     expect(cta.attributes("href")).toBe("https://status.example.com/incident");
     expect(cta.attributes("target")).toBe("_blank");
+  });
+
+  it("renders a plain banner's markdown once the bar loads", async () => {
+    banners.value = [
+      {
+        id: "notice-1",
+        message: raw("Read **this** first."),
+        variant: "info",
+        dismissible: false,
+        ctas: [],
+      },
+    ];
+    const { wrapper } = await mountBanner();
+
+    expect(wrapper.get(".announcement-message").html()).toContain("<strong>this</strong>");
   });
 
   it("stacks the countdown under the message on a phone", async () => {

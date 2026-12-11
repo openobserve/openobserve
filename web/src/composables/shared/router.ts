@@ -270,7 +270,8 @@ function assistantRoute() {
 import useIngestionRoutes from "./useIngestionRoutes";
 import useEnterpriseRoutes from "./useEnterpriseRoutes";
 import useManagementRoutes from "./useManagementRoutes";
-import Login from "@/views/Login.vue";
+// Lazy, so a signed-in session does not download the sign-in form and its validation libraries.
+const Login = () => import("@/views/Login.vue");
 
 const Home = () => import("@/views/HomeView.vue");
 const ImportDashboard = () => import("@/views/Dashboards/ImportDashboard.vue");

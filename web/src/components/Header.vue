@@ -515,7 +515,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script lang="ts">
-import { defineAsyncComponent, defineComponent, PropType, computed, nextTick, ref } from "vue";
+import {
+  defineAsyncComponent,
+  defineComponent,
+  PropType,
+  computed,
+  nextTick,
+  onMounted,
+  ref,
+} from "vue";
 import { useRouter } from "vue-router";
 import { raw, useI18nTyped } from "@/types/i18n";
 import { useTheme } from "@/composables/useTheme";
@@ -540,9 +548,9 @@ import { readSlackOrgConfig } from "@/utils/slackSettings";
 import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
 import SampleDataHeaderChip from "@/components/sampleData/SampleDataHeaderChip.vue";
 import StarterPackCatalogGate from "@/components/starterPacks/StarterPackCatalogGate.vue";
-import StarterPackHeaderChip from "@/components/starterPacks/StarterPackHeaderChip.vue";
 import { STARTER_PACKS_ENABLED } from "@/constants/starterPacks";
 import { hasSavedMatches } from "@/composables/starterPacks/useBrowserMatches";
+
 import { packCatalogOrg, packCatalogState } from "@/composables/starterPacks/usePackCatalog";
 import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
 import ODropdownSeparator from "@/lib/overlay/Dropdown/ODropdownSeparator.vue";
@@ -552,6 +560,10 @@ import { getImageURL } from "@/utils/zincutils";
 import { featureLockedPath, menuState } from "@/utils/featureGate";
 import { useFeatureNames } from "@/composables/useFeatureLock";
 import { chartColor } from "@/utils/chartTheme";
+
+// Async: the chip shows only once the pack catalog arrives, so the header chunk does not carry its setup code.
+const loadStarterPackChip = () => import("@/components/starterPacks/StarterPackHeaderChip.vue");
+const StarterPackHeaderChip = defineAsyncComponent(loadStarterPackChip);
 
 export default defineComponent({
   name: "HeaderComponent",
@@ -654,6 +666,16 @@ export default defineComponent({
     "signout",
   ],
   setup(props, { emit }) {
+    // Home imports the same pack code even when the chip is off, so fetch it once the first screen is idle and a Home click does not wait.
+    onMounted(() => {
+      if ((navigator as any).connection?.saveData) return;
+      const warm = () => void loadStarterPackChip().catch(() => {});
+      if (typeof window.requestIdleCallback === "function") {
+        window.requestIdleCallback(warm, { timeout: 3000 });
+      } else {
+        setTimeout(warm, 1500);
+      }
+    });
     const securityAccess = useSecurityAccess();
     const { t } = useI18nTyped();
     const { featureName } = useFeatureNames();

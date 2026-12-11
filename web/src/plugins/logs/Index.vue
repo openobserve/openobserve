@@ -23,15 +23,35 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     data-test="logs-page-container"
   >
     <h1 class="sr-only">{{ t("menu.search") }}</h1>
+    <OEmptyState
+      v-if="firstDataArrival && firstDataPanelFailed"
+      class="mx-2.5 mt-2.5 shrink-0"
+      size="block"
+      preset="load-error"
+      data-test="logs-first-data-load-error"
+      @action="firstDataPanelFailed = false"
+    />
     <FirstDataPanel
-      v-if="firstDataArrival"
+      v-else-if="firstDataArrival"
       signal="logs"
       variant="full"
       :arrived="firstDataArrival"
       class="mx-2.5 mt-2.5 shrink-0"
       @dismiss="firstDataArrival = null"
     />
-    <AnomalyOriginBanner class="mx-2.5 mt-2.5 shrink-0" data-test="logs-anomaly-origin-banner" />
+    <OEmptyState
+      v-if="openedFromAnomaly && anomalyBannerFailed"
+      class="mx-2.5 mt-2.5 shrink-0"
+      size="block"
+      preset="load-error"
+      data-test="logs-anomaly-origin-load-error"
+      @action="anomalyBannerFailed = false"
+    />
+    <AnomalyOriginBanner
+      v-else-if="openedFromAnomaly"
+      class="mx-2.5 mt-2.5 shrink-0"
+      data-test="logs-anomaly-origin-banner"
+    />
     <div id="secondLevel" class="h-full max-h-full min-h-0 flex-1 overflow-hidden">
       <OSplitter
         class="h-full max-h-full overflow-hidden"
@@ -165,7 +185,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         @show-in-context="onPermalinkShowInContext"
                         @go-to-page="onSharedPageGo"
                       />
+                      <OEmptyState
+                        v-if="firstDataPanelFailed"
+                        size="block"
+                        preset="load-error"
+                        data-test="logs-first-data-load-error"
+                        @action="firstDataPanelFailed = false"
+                      />
                       <FirstDataPanel
+                        v-else
                         v-slot="{ layout, statusLine }"
                         signal="logs"
                         variant="full"
@@ -516,6 +544,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               @configure="onConfigureFreeTextStream"
             />
             <VisualizeLogsQuery
+              v-if="visualizeMounted"
               v-show="!searchObj.data.freeTextBlocked"
               class="min-h-0 flex-1"
               :visualizeChartData="visualizeChartData"
@@ -839,6 +868,7 @@ import {
   onMounted,
   onBeforeUnmount,
   onUnmounted,
+  onErrorCaptured,
 } from "vue";
 import { useStore } from "vuex";
 import { useRouter } from "vue-router";
@@ -918,8 +948,7 @@ import { logsReapplyRequest, requestLogsReapply } from "@/utils/queryHistory/log
 import { useLogsHistoryRestore } from "@/composables/useLogs/useLogsHistoryRestore";
 import { takeRecentLanding } from "@/utils/queryHistory/routes";
 import LogsNoDataState from "@/plugins/logs/LogsNoDataState.vue";
-import FirstDataPanel from "@/components/ingestion/FirstDataPanel.vue";
-import AnomalyOriginBanner from "@/components/alerts/AnomalyOriginBanner.vue";
+import { parseAnomalyLink } from "@/utils/alerts/anomalyLinkParams";
 import type { FirstEventResult } from "@/composables/firstEvent/useFirstEventWatch";
 import LogsNoStreamState from "@/plugins/logs/LogsNoStreamState.vue";
 import LogsErrorState from "@/plugins/logs/LogsErrorState.vue";
@@ -1027,6 +1056,15 @@ import {
   type DrillDownValueCustomSelection,
   type DrillDownValueSelection,
 } from "@/plugins/logs/drilldown/drilldownValueSelection";
+
+// Shows only for an org with no logs yet or when first data arrives; it carries code highlighting and setup cards.
+const FirstDataPanel = defineAsyncComponent(
+  () => import("@/components/ingestion/FirstDataPanel.vue"),
+);
+// Shows only on a page opened from an anomaly link.
+const AnomalyOriginBanner = defineAsyncComponent(
+  () => import("@/components/alerts/AnomalyOriginBanner.vue"),
+);
 
 export default defineComponent({
   name: "PageSearch",
@@ -1400,7 +1438,25 @@ export default defineComponent({
       useNotifications();
 
     provide("dashboardPanelDataPageKey", "logs");
+    // A part chunk that failed to load (offline, or removed by a deploy) shows the load error with Retry, not a blank gap.
+    const firstDataPanelFailed = ref(false);
+    const anomalyBannerFailed = ref(false);
+    onErrorCaptured((_err, instance) => {
+      const type = instance?.$.type;
+      if (type === FirstDataPanel) firstDataPanelFailed.value = true;
+      if (type === AnomalyOriginBanner) anomalyBannerFailed.value = true;
+    });
+    const openedFromAnomaly = computed(() => !!parseAnomalyLink(router.currentRoute.value.query));
     const visualizeChartData = ref({});
+    // The Visualize view mounts on first entry (a deep link enters at once), then stays mounted so its chart is kept.
+    const visualizeMounted = ref(false);
+    watch(
+      () => searchObj.meta.logsVisualizeToggle,
+      (toggle) => {
+        if (toggle === "visualize") visualizeMounted.value = true;
+      },
+      { immediate: true },
+    );
     const {
       dashboardPanelData,
       validatePanel,
@@ -5145,6 +5201,8 @@ export default defineComponent({
       handleActivation,
       runQueryFn,
       firstDataArrival,
+      firstDataPanelFailed,
+      anomalyBannerFailed,
       onFirstDataDetected,
       refreshData,
       setQuery,
@@ -5208,6 +5266,8 @@ export default defineComponent({
       handleQuickModeChange,
       handleRunQueryFn,
       visualizeChartData,
+      visualizeMounted,
+      openedFromAnomaly,
       handleChartApiError,
       onVisualizeLoadEndedWithoutFetch,
       visualizeErrorData,

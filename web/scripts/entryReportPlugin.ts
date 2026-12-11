@@ -27,6 +27,8 @@ function localeNamespaces(id: string): Record<string, string> | null {
   const [file, query = ""] = id.split("?");
   if (!file.endsWith("/src/locales/languages/en-US.json")) return null;
   const params = new URLSearchParams(query);
+  // `?split` keeps only part of each namespace (localeSplitPlugin.ts): report it as one module.
+  if (params.has("split")) return null;
   const messages = JSON.parse(readFileSync(file, "utf8"));
   const block = params.get("block");
   const without = (params.get("without") ?? "").split(",");

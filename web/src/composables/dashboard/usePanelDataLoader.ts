@@ -49,10 +49,7 @@ import useStreams from "@/composables/useStreams";
 import { gt } from "@/types/i18n";
 import { getEnrichmentTableRange } from "@/utils/dashboard/streamLifetime";
 
-import {
-  isSkippedByPanelRefresh,
-  settlePanelRefresh,
-} from "@/utils/dashboard/convertCustomChartData";
+import { isSkippedByPanelRefresh, settlePanelRefresh } from "@/utils/dashboard/customChartRun";
 import { usePanelVariableSubstitution } from "./usePanelVariableSubstitution";
 import { usePanelSearchHandlers } from "./usePanelSearchHandlers";
 import { DASHBOARD_FRESH_PANEL_TIME } from "./dashboardFreshPanelTime";

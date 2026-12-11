@@ -403,7 +403,7 @@ import {
 } from "@/utils/dashboard/panelConfigDefaults";
 import { parseCalendarToken } from "@/utils/dashboard/calendarPeriods";
 import { getVariableSuggestions } from "@/utils/dashboard/variableSuggestions";
-import { panelRefreshTargets } from "@/utils/dashboard/convertCustomChartData";
+import { panelRefreshTargets } from "@/utils/dashboard/customChartRun";
 import { createDashboardsContextProvider, contextRegistry } from "@/composables/contextProviders";
 import { useVariablesManager } from "@/composables/dashboard/useVariablesManager";
 import { PanelEditor } from "@/components/dashboards/PanelEditor";

@@ -191,7 +191,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <OverviewTab @send-to-ai-chat="onSendToAiChat" />
           </div>
           <div v-else class="-mx-2.5 min-h-0 flex-1 overflow-hidden">
-            <UsageTab />
+            <OEmptyState
+              v-if="tabLoadFailed"
+              size="block"
+              preset="load-error"
+              data-test="home-tab-load-error"
+              @action="tabLoadFailed = false"
+            />
+            <UsageTab v-else />
           </div>
         </FirstDataPanel>
 
@@ -217,12 +224,26 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
           <!-- Usage tab -->
           <div v-if="activeHomeTab === 'usage'" class="-mx-2.5 min-h-0 flex-1 overflow-hidden">
-            <UsageTab />
+            <OEmptyState
+              v-if="tabLoadFailed"
+              size="block"
+              preset="load-error"
+              data-test="home-tab-load-error"
+              @action="tabLoadFailed = false"
+            />
+            <UsageTab v-else />
           </div>
 
           <!-- Pinned dashboard tab -->
           <div v-else-if="activeHomeTab.startsWith('dash:')" class="min-h-0 flex-1 overflow-hidden">
             <HomeViewSkeleton v-if="pinnedTabPending" />
+            <OEmptyState
+              v-else-if="tabLoadFailed"
+              size="block"
+              preset="load-error"
+              data-test="home-tab-load-error"
+              @action="tabLoadFailed = false"
+            />
             <PinnedDashboardTab
               v-else
               :key="activeHomeTab"
@@ -252,6 +273,7 @@ import {
   onMounted,
   onUnmounted,
   shallowRef,
+  onErrorCaptured,
   type PropType,
 } from "vue";
 import { useI18nTyped } from "@/types/i18n";
@@ -259,7 +281,6 @@ import { useStore } from "vuex";
 import { useRoute, useRouter } from "vue-router";
 import config from "../aws-exports";
 import OverviewTab from "@/views/OverviewTab.vue";
-import UsageTab from "@/views/UsageTab.vue";
 import LicenseDeniedState from "@/components/common/LicenseDeniedState.vue";
 import { menuState } from "@/utils/featureGate";
 import type { AiChatHandoff } from "@/plugins/traces/utils/traceAiPayload";
@@ -269,7 +290,6 @@ import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import useBreakpoint from "@/composables/useBreakpoint";
-import PinnedDashboardTab from "@/views/PinnedDashboardTab.vue";
 import { useHomeDashboard } from "@/composables/useHomeDashboard";
 import { useLicenseLock } from "@/composables/useFeatureLock";
 import { toast } from "@/lib/feedback/Toast/useToast";
@@ -282,6 +302,19 @@ import { useOrgHasUserData } from "@/composables/useOrgHasUserData";
 import HomeNoDataState from "@/views/HomeNoDataState.vue";
 import SampleDataHomeBanner from "@/components/sampleData/SampleDataHomeBanner.vue";
 import HomeViewSkeleton from "@/components/shared/HomeViewSkeleton.vue";
+import { warmSharedPanelCode } from "@/views/home/useWarmSharedPanelCode";
+
+// Only the Usage and pinned tabs draw charts, so their chart code loads when one of them opens.
+const UsageTab = defineAsyncComponent({
+  loader: () => import("@/views/UsageTab.vue"),
+  loadingComponent: HomeViewSkeleton,
+  delay: 0,
+});
+const PinnedDashboardTab = defineAsyncComponent({
+  loader: () => import("@/views/PinnedDashboardTab.vue"),
+  loadingComponent: HomeViewSkeleton,
+  delay: 0,
+});
 import TrialPeriod from "@/enterprise/components/billings/TrialPeriod.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import analytics from "@/services/product_analytics";
@@ -655,6 +688,14 @@ export default defineComponent({
     // The saved tab a link held back, applied if the link turns out to name a tab this Home never gets.
     let heldPrefActive: string | null = null;
 
+    // A tab chunk that failed to load (offline, or removed by a deploy) shows the load error, not a skeleton that never ends.
+    const tabLoadFailed = ref(false);
+    onErrorCaptured((_err, instance) => {
+      const type = instance?.$.type;
+      if (type === UsageTab || type === PinnedDashboardTab) tabLoadFailed.value = true;
+    });
+    watch(activeHomeTab, () => (tabLoadFailed.value = false));
+
     watch(activeHomeTab, (val) => {
       const auto = autoTab === val;
       autoTab = null;
@@ -895,6 +936,7 @@ export default defineComponent({
       syncAssistantFocus();
       document.addEventListener("focusin", syncAssistantFocus);
       document.addEventListener("focusout", syncAssistantFocus);
+      warmSharedPanelCode();
     });
     onUnmounted(() => {
       document.removeEventListener("focusin", syncAssistantFocus);
@@ -926,6 +968,7 @@ export default defineComponent({
     };
 
     return {
+      tabLoadFailed,
       threadId,
       threadAskedOnHome,
       threadHandoff,

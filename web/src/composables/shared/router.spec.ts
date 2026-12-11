@@ -3518,4 +3518,34 @@ describe("useRoutes lazy loading", () => {
       });
     walk([...parentRoutes, ...homeChildRoutes]);
   });
+
+  it("loads the sign-in page only when a sign-in route opens", async () => {
+    const { parentRoutes } = useRoutes();
+    for (const path of ["/login", "/cb", "/logout"]) {
+      const component = parentRoutes.find((r: any) => r.path === path).component;
+      expect(typeof component, path).toBe("function");
+      expect((await component()).default, path).toBe(Login);
+    }
+  });
+
+  it("hands a failed sign-in page chunk to the router error handler", async () => {
+    const login = useRoutes().parentRoutes.find((r: any) => r.path === "/login");
+    vi.doMock("@/views/Login.vue", () => {
+      throw new Error("Failed to fetch dynamically imported module");
+    });
+    try {
+      const router = createRouter({
+        history: createMemoryHistory(),
+        routes: [{ path: "/", component: { template: "<div />" } }, login],
+      });
+      const onError = vi.fn();
+      router.onError(onError);
+      await router.push("/");
+      await router.push("/login").catch(() => {});
+      expect(onError).toHaveBeenCalledTimes(1);
+      expect(router.currentRoute.value.path).toBe("/");
+    } finally {
+      vi.doMock("@/views/Login.vue", () => ({ default: Login }));
+    }
+  });
 });

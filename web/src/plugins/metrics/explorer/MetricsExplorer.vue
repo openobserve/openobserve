@@ -822,6 +822,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       @add-filter="onBreakdownAddFilter"
     />
 
+    <OEmptyState
+      v-else-if="mode === 'visualize' && visualizeLoadFailed"
+      class="min-h-0 flex-1"
+      size="block"
+      preset="load-error"
+      data-test="metrics-visualize-load-error"
+      @action="visualizeLoadFailed = false"
+    />
+
     <!-- VISUALIZE mode — the query-driven workspace. Mounts the constrained
          pageType="metrics" PanelEditor (same engine as the metrics editor route),
          where the user writes PromQL and builds a chart. Keyed on mode so it
@@ -854,6 +863,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <!-- Convert to dashboard: adds every pinned metric as its own panel. Reuses
          the metrics AddToDashboard dialog in its multi-panel mode. -->
     <AddToDashboard
+      v-if="convertDialogMounted"
       v-model:open="convertDialogOpen"
       :dashboard-panel-data="{ data: {} }"
       :panels="convertPanels"
@@ -862,7 +872,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script lang="ts">
-import { computed, defineComponent, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import {
+  computed,
+  defineAsyncComponent,
+  defineComponent,
+  onBeforeUnmount,
+  onErrorCaptured,
+  nextTick,
+  onMounted,
+  ref,
+  watch,
+} from "vue";
 import type { AcceptableValue } from "reka-ui";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import useNotifications from "@/composables/useNotifications";
@@ -911,8 +931,6 @@ import useBreakpoint from "@/composables/useBreakpoint";
 
 import ShareButton from "@/components/common/ShareButton.vue";
 import MetricCard from "./MetricCard.vue";
-import MetricsVisualize from "./MetricsVisualize.vue";
-import AddToDashboard from "../AddToDashboard.vue";
 import PrefixFilterPanel from "./PrefixFilterPanel.vue";
 import LabelFilterBar from "./LabelFilterBar.vue";
 import FunctionConfigDialog from "./FunctionConfigDialog.vue";
@@ -963,6 +981,15 @@ import { operandStreamsOf, type MetricCard as MetricCardModel } from "@/utils/me
 import analytics from "@/services/product_analytics";
 import { useShortcuts } from "@/lib/vue-shortcut-manager";
 import { isInputFocused } from "@/utils/keyboardShortcuts";
+
+// Visualize mode only: keeps the panel editor off the Explore first load.
+const MetricsVisualize = defineAsyncComponent({
+  loader: () => import("./MetricsVisualize.vue"),
+  loadingComponent: PanelChartPlaceholder,
+  delay: 0,
+});
+// Mounted on first open: the folder picker and its icon set stay off the first load.
+const AddToDashboard = defineAsyncComponent(() => import("../AddToDashboard.vue"));
 
 /**
  * Card min width; drives the responsive column count.
@@ -2107,6 +2134,7 @@ export default defineComponent({
     // re-derives against the dashboard's own range.
     const convertPanels = ref<any[]>([]);
     const convertDialogOpen = ref(false);
+    const convertDialogMounted = ref(false);
 
     const openConvertToDashboard = () => {
       const byName = new Map(grid.cards.value.map((c) => [c.name, c]));
@@ -2128,6 +2156,7 @@ export default defineComponent({
       }
       if (!panels.length) return;
       convertPanels.value = panels;
+      convertDialogMounted.value = true;
       convertDialogOpen.value = true;
     };
 
@@ -2191,6 +2220,8 @@ export default defineComponent({
     let writtenBlob = "";
     const syncVisualizeUrl = () => {
       if (route.name !== "metrics") return;
+      // While the lazy pane loads, the ref holds its placeholder; a deep link's blob must stay.
+      if (mode.value === "visualize" && !visualizeRef.value?.dashboardPanelData) return;
       const blob = mode.value === "visualize" ? visualizeBlob.value : "";
       if (String(blob) === String(route.query.metrics_data ?? "")) return;
       writtenBlob = blob;
@@ -2203,7 +2234,11 @@ export default defineComponent({
     };
     const debouncedSyncVisualizeUrl = debounce(syncVisualizeUrl, 300);
     watch(
-      () => [mode.value, mode.value === "visualize" ? visualizeBlob.value : ""],
+      () => [
+        mode.value,
+        mode.value === "visualize" ? visualizeBlob.value : "",
+        !!visualizeRef.value?.dashboardPanelData,
+      ],
       debouncedSyncVisualizeUrl,
     );
 
@@ -2504,7 +2539,7 @@ export default defineComponent({
       // re-derives its own window from `selectedDate` inside runQuery, so there
       // is nothing to refresh here but the chart itself.
       if (mode.value === "visualize") {
-        visualizeRef.value?.runQuery?.();
+        callVisualize("refresh", (pane) => pane.runQuery?.());
         return;
       }
 
@@ -2539,10 +2574,53 @@ export default defineComponent({
     /** The auto-refresh timer. Keeps the no-data set; see onRefresh. */
     const onRefreshTick = () => onRefresh({ manual: false });
 
+    // Pane calls made while its chunk loads (Run, Refresh, a history pick) are kept, the latest of each kind in order, and replayed when the pane is ready.
+    type PaneCall = (pane: NonNullable<typeof visualizeRef.value>) => unknown;
+    const queuedVisualize = new Map<"run" | "refresh" | "history", PaneCall>();
+    const callVisualize = (kind: "run" | "refresh" | "history", call: PaneCall) => {
+      if (visualizeRef.value?.onUserRun) {
+        call(visualizeRef.value);
+        return;
+      }
+      if (mode.value !== "visualize") return;
+      // A seeded pane runs its query on mount, so queueing a run would run it twice.
+      if (kind !== "history" && visualizeSeed.value) return;
+      queuedVisualize.delete(kind);
+      queuedVisualize.set(kind, call);
+    };
+    watch(
+      () => visualizeRef.value?.onUserRun,
+      async (onUserRun) => {
+        if (!onUserRun || !queuedVisualize.size) return;
+        const calls = [...queuedVisualize.values()];
+        queuedVisualize.clear();
+        // Same two ticks the pane waits on mount before its panel editor can run.
+        await nextTick();
+        await nextTick();
+        const pane = visualizeRef.value;
+        if (pane?.onUserRun) calls.forEach((call) => call(pane));
+      },
+      { flush: "post" },
+    );
+    const runVisualize = (...extra: true[]) =>
+      callVisualize("run", (pane) => pane.onUserRun?.(selectedDate.value, ...extra));
+    // A failed pane chunk (offline, or removed by a deploy) shows the load error instead of an endless placeholder and drops the queued calls.
+    const visualizeLoadFailed = ref(false);
+    onErrorCaptured((_err, instance) => {
+      if (instance?.$.type !== MetricsVisualize) return;
+      visualizeLoadFailed.value = true;
+      queuedVisualize.clear();
+    });
+    watch(mode, (m) => {
+      if (m !== "visualize") queuedVisualize.clear();
+      visualizeLoadFailed.value = false;
+    });
+    // A re-seeded remount in the same mode loads the pane again.
+    watch(visualizeMount, () => (visualizeLoadFailed.value = false));
+
     /** An explicit Run in Visualize — the only Visualize run that writes history. */
-    const onVisualizeRun = () => visualizeRef.value?.onUserRun?.(selectedDate.value);
-    const onVisualizeRunWithoutCache = () =>
-      visualizeRef.value?.onUserRun?.(selectedDate.value, true);
+    const onVisualizeRun = () => runVisualize();
+    const onVisualizeRunWithoutCache = () => runVisualize(true);
 
     const historyDrawerRef = ref<InstanceType<typeof QueryHistoryDrawer> | null>(null);
     // One editor takes one query, so multi-query rows stay out of its clock rows.
@@ -2558,7 +2636,9 @@ export default defineComponent({
       timeRange: SelectedDate;
       run?: boolean;
     }) => {
-      visualizeRef.value?.applyPanelData?.(entry.metricsData, entry.timeRange, entry.run !== false);
+      callVisualize("history", (pane) =>
+        pane.applyPanelData?.(entry.metricsData, entry.timeRange, entry.run !== false),
+      );
       track("metrics_explorer_history_loaded");
     };
 
@@ -2792,6 +2872,7 @@ export default defineComponent({
       panelRateWindowFor,
       convertPanels,
       convertDialogOpen,
+      convertDialogMounted,
       onSelect,
       detailMetric,
       detailTab,
@@ -2823,6 +2904,7 @@ export default defineComponent({
       onVisualizeSeedConsumed,
       visualizeMount,
       visualizeRef,
+      visualizeLoadFailed,
       isVisualizePending,
       visualizeRunTooltip,
       isAutoRunAvailable,

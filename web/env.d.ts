@@ -23,6 +23,28 @@ declare module "*en-US.json?without=serviceVersions,autoresolve,starterPacks,aiT
   >;
   export default messages;
 }
+// en-US.json keys the first screen names; the rest merge in as their section chunks load (scripts/localeSplitPlugin.ts).
+declare module "*en-US.json?split" {
+  const messages: Omit<
+    typeof import("./src/locales/languages/en-US.json"),
+    | "serviceVersions"
+    | "autoresolve"
+    | "starterPacks"
+    | "aiToolset"
+    | "aiMemory"
+    | "alertCalibration"
+    | "statusPages"
+    | "slackApp"
+    | "deviceSources"
+    | "cicdSources"
+    | "correlation"
+  >;
+  export default messages;
+}
+declare module "virtual:locale-section-loaders" {
+  const loaders: Record<string, (() => Promise<unknown>) | undefined>;
+  export default loaders;
+}
 declare module "*en-US.json?block=serviceVersions" {
   const block: (typeof import("./src/locales/languages/en-US.json"))["serviceVersions"];
   export default block;

@@ -26,6 +26,16 @@ import mockOverview from "@/test/unit/mockData/overview";
 // own state; the factories below stay data-free to survive vi.mock hoisting.
 
 const upgradeDialogOpen = vi.hoisted(() => vi.fn());
+// Shared so the failed-chunk test can put the stub back after its throwing mock.
+const panelStub = vi.hoisted(() => () => ({
+  __esModule: true,
+  default: {
+    name: "ServiceGraphNodeSidePanel",
+    props: ["selectedNode", "graphData", "timeRange", "visible", "streamFilter"],
+    emits: ["close", "view-traces"],
+    template: '<div data-test="overview-service-panel-stub" />',
+  },
+}));
 vi.mock("@/composables/useEnterpriseUpgradeDialog", () => ({
   useEnterpriseUpgradeDialog: () => ({ open: upgradeDialogOpen }),
 }));
@@ -101,14 +111,7 @@ vi.mock("@/lib/core/RefreshButton/ORefreshButton.vue", () => ({
     template: '<button data-test="overview-refresh-btn-stub" @click="$emit(\'click\')" />',
   },
 }));
-vi.mock("@/plugins/traces/ServiceGraphNodeSidePanel.vue", () => ({
-  default: {
-    name: "ServiceGraphNodeSidePanel",
-    props: ["selectedNode", "graphData", "timeRange", "visible", "streamFilter"],
-    emits: ["close", "view-traces"],
-    template: '<div data-test="overview-service-panel-stub" />',
-  },
-}));
+vi.mock("@/plugins/traces/ServiceGraphNodeSidePanel.vue", panelStub);
 // __esModule lets defineAsyncComponent unwrap `default`; without it the drawer never resolves to the stub
 vi.mock("@/components/alerts/AlertHistoryDrawer.vue", () => ({
   __esModule: true,
@@ -1055,6 +1058,7 @@ describe("OverviewTab", () => {
       wrapper = mountOverviewTab();
       await flushPromises();
       await wrapper.find('[data-test="overview-service-card-checkout"]').trigger("click");
+      await flushPromises();
       const panel = () => wrapper.findComponent({ name: "ServiceGraphNodeSidePanel" });
       expect(panel().props("selectedNode")).toMatchObject({ id: "checkout", error_rate: 0.5 });
 
@@ -1069,6 +1073,42 @@ describe("OverviewTab", () => {
       });
     });
 
+    it("reports a failed service panel chunk to the app error handler and keeps the cards working", async () => {
+      // A fresh module graph, so this OverviewTab has not cached the panel an earlier test loaded.
+      vi.resetModules();
+      vi.doMock("@/plugins/traces/ServiceGraphNodeSidePanel.vue", () => {
+        throw new Error("chunk gone");
+      });
+      try {
+        (await import("@/aws-exports")).default.isEnterprise = "true";
+        const { default: freshGraph } = await import("@/services/service_graph");
+        vi.mocked(freshGraph.getCurrentTopology).mockResolvedValue({
+          data: { nodes: [{ id: "checkout", label: "checkout", error_rate: 2 }], edges: [] },
+        } as never);
+        const { default: FreshOverview } = await import("./OverviewTab.vue");
+        const errorHandler = vi.fn();
+        wrapper = mount(FreshOverview, {
+          global: { plugins: [i18n, store, router], config: { errorHandler } },
+        });
+        await flushPromises();
+        const card = '[data-test="overview-service-card-checkout"]';
+        await wrapper.find(card).trigger("click");
+        await flushPromises();
+        await vi.dynamicImportSettled();
+        await flushPromises();
+        expect(errorHandler).toHaveBeenCalledWith(
+          expect.anything(),
+          expect.anything(),
+          expect.stringContaining("async component loader"),
+        );
+        expect(wrapper.find('[data-test="overview-service-panel-stub"]').exists()).toBe(false);
+        expect(wrapper.find(card).exists()).toBe(true);
+      } finally {
+        vi.doMock("@/plugins/traces/ServiceGraphNodeSidePanel.vue", panelStub);
+        vi.resetModules();
+      }
+    });
+
     it("should close the service panel when a refresh no longer returns its service", async () => {
       vi.mocked(serviceGraphService.getCurrentTopology).mockResolvedValue({
         data: { nodes: [{ id: "checkout", label: "checkout", error_rate: 2 }], edges: [] },
@@ -1076,6 +1116,7 @@ describe("OverviewTab", () => {
       wrapper = mountOverviewTab();
       await flushPromises();
       await wrapper.find('[data-test="overview-service-card-checkout"]').trigger("click");
+      await flushPromises();
       expect(wrapper.findComponent({ name: "ServiceGraphNodeSidePanel" }).exists()).toBe(true);
 
       vi.mocked(serviceGraphService.getCurrentTopology).mockResolvedValue({

@@ -21,11 +21,7 @@ import { convertPivotTableData } from "@/utils/dashboard/convertPivotTableData";
 import { convertGeoMapData } from "@/utils/dashboard/convertGeoMapData";
 import { convertMapsData } from "@/utils/dashboard/convertMapsData";
 import { convertSankeyData } from "./convertSankeyData";
-import {
-  prepareCustomChartRun,
-  validateUserCode,
-  type CustomChartContext,
-} from "./convertCustomChartData";
+import type { CustomChartContext } from "./customChartRun";
 import { convertStateTimelineData } from "./convertStateTimelineData";
 import { applyCartesianOptions } from "./cartesianOptions";
 import { applyPanelTypeOptions } from "./panelTypeOptions";
@@ -349,6 +345,8 @@ export const convertPanelData = async (
       };
     }
     case "custom_chart": {
+      // The JS parser loads only for custom chart panels.
+      const { prepareCustomChartRun, validateUserCode } = await import("./convertCustomChartData");
       const validationError = validateUserCode(panelSchema.customChartContent ?? "");
       if (validationError) {
         throw new Error(gt("dashboard.utils.unsafeCodeDetected", { error: validationError }));

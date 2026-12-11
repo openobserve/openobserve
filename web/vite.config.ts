@@ -46,6 +46,7 @@ import fs from "fs-extra";
 import { visualizer } from "rollup-plugin-visualizer";
 import "dotenv/config";
 import { entryReportPlugin } from "./scripts/entryReportPlugin";
+import { localeSplitPlugin } from "./scripts/localeSplitPlugin";
 
 import istanbul from "vite-plugin-istanbul";
 import monacoEditorPlugin from "vite-plugin-monaco-editor";
@@ -99,6 +100,22 @@ const fontLicensePlugin = {
     });
   },
 };
+
+// Whole en-US blocks main.ts loads before the first render; locales/index.ts imports them by name.
+const LAZY_LOCALE_BLOCKS = [
+  "serviceVersions",
+  "autoresolve",
+  "starterPacks",
+  "aiToolset",
+  "aiMemory",
+  "alertCalibration",
+  "statusPages",
+  "slackApp",
+  "deviceSources",
+  "cicdSources",
+  "dbmSources",
+  "correlation",
+];
 
 // `en-US.json?without=a,b` is the file without those top-level keys and `en-US.json?block=a` is key `a`
 // alone, so a block can leave the entry chunk while en-US.json stays the one translation source.
@@ -230,6 +247,7 @@ export default defineConfig(({ mode }) => {
     plugins: [
       vue(),
       localeBlocksPlugin,
+      localeSplitPlugin({ preloaded: LAZY_LOCALE_BLOCKS, inject: !isTesting }),
       fontLicensePlugin,
       process.env.ENTRY_REPORT === "true" && entryReportPlugin(__dirname),
       debugFilterPlugin,

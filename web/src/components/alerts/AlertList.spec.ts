@@ -33,6 +33,13 @@ vi.mock("@/lib/feedback/Toast/useToast", async (importOriginal) => {
   return { ...actual, toast: vi.fn((...args: unknown[]) => actual.toast(...args)) };
 });
 
+// Passthrough that records whether the list loaded the assistant follow module.
+const rcaFollowLoads = vi.hoisted(() => ({ count: 0 }));
+vi.mock("@/components/ai-assistant/shell/rcaFollow", async (importOriginal) => {
+  rcaFollowLoads.count += 1;
+  return await importOriginal();
+});
+
 // Passthrough spy: the real live region still speaks, and specs can count what was said.
 vi.mock("@/lib/feedback/RegionStatus/announcer", async (importOriginal) => {
   const actual: any = await importOriginal();
@@ -522,6 +529,13 @@ describe("AlertList - basic rendering", () => {
     const wrapper = await mountAlertList();
     await waitData(wrapper);
     expect(wrapper.find(".app-page-header h1").text()).toBe("Alerts");
+  });
+
+  it("renders the list without loading the assistant follow module", async () => {
+    const wrapper = await mountAlertList();
+    await waitData(wrapper);
+    expect(wrapper.find(".app-page-header h1").text()).toBe("Alerts");
+    expect(rcaFollowLoads.count).toBe(0);
   });
 });
 
