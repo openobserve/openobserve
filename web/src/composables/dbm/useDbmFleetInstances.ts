@@ -104,7 +104,9 @@ export function useDbmFleetInstances(): DbmFleetInstancesReturn {
         refetchType: "none",
       });
     }
-    hits.value = await loadDbmFleetInstances(req);
+    const result = await loadDbmFleetInstances(req);
+    // A superseded window's answer can land last; it must not overwrite the current one.
+    if (lastRequest === req) hits.value = result;
   };
   const rerun = () => {
     if (lastRequest) void load(lastRequest, true);
