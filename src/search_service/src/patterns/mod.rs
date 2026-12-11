@@ -19,7 +19,7 @@ mod slices;
 
 use config::{
     meta::{
-        search::{Query, Request, Response},
+        search::{Query, RawStreams, Request, Response},
         stream::StreamType,
     },
     utils::json,
@@ -30,6 +30,7 @@ use infra::errors::Error;
 use crate::{
     input::{RangeLimit, SearchInput},
     query_range::get_max_query_range,
+    raw_streams::resolve_and_audit,
     streaming,
 };
 
@@ -42,6 +43,8 @@ struct SliceSearch<'a> {
     trace_id: &'a str,
     org_id: &'a str,
     user_id: &'a str,
+    /// Resolved and audited once for the whole extraction.
+    raw_streams: RawStreams,
 }
 
 /// Mines log patterns from a time-spread sample of `req`'s window; None when there is nothing
@@ -54,8 +57,6 @@ pub async fn extract(
     stream_names: &[String],
 ) -> Result<Option<json::Value>, Error> {
     let config = mine::pattern_config(trace_id, org_id, stream_names, req.query.size).await;
-    // A slice belongs to one extraction, so neither it nor the extraction is cached.
-    (req.use_cache, req.clear_cache) = (false, false);
     // The miner reads the rows as searched; a result-array VRL would reshape every slice.
     if req.query.query_fn.as_deref().is_some_and(|v| {
         streaming::is_result_array_skip_vrl(
@@ -70,12 +71,12 @@ pub async fn extract(
         req.query.histogram_interval = interval;
     }
     crate::sql::Sql::normalize_query(&mut req.query)?;
-    crate::raw_streams::resolve_request(
+    let raw_streams = resolve_and_audit(
         trace_id,
         org_id,
         StreamType::Logs,
         Some(user_id),
-        &mut req,
+        &req.query.sql,
     )
     .await;
 
@@ -99,6 +100,7 @@ pub async fn extract(
         trace_id,
         org_id,
         user_id,
+        raw_streams,
     };
     let window = (req.query.start_time, req.query.end_time);
     let sample =
@@ -139,11 +141,13 @@ async fn run_slices(
     let searches = reqs.into_iter().enumerate().map(|(i, req)| {
         let trace_id = format!("{}-{label}{i}", ctx.trace_id);
         let (org_id, user_id) = (ctx.org_id.to_string(), ctx.user_id.to_string());
+        let raw_streams = ctx.raw_streams.clone();
         tokio::spawn(async move {
             crate::search(
                 SearchInput::new(&trace_id, &org_id, StreamType::Logs, req)
                     .with_user_id(Some(user_id.as_str()))
-                    .with_range_limit(RangeLimit::Skip),
+                    .with_range_limit(RangeLimit::Skip)
+                    .with_raw_streams(raw_streams),
             )
             .await
         })

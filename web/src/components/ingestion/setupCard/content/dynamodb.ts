@@ -22,6 +22,7 @@ import { raw, type TranslateFn } from "@/types/i18n";
 
 import { getImageURL } from "@/utils/zincutils";
 import type { CardSubstitutions, RichCardContent } from "../types";
+import { dbCardCoverage } from "./dbmCard";
 import { applySubs, applySubsMasked } from "../subs";
 
 // The HTTP-endpoint destination values for the Kinesis Firehose delivery stream.
@@ -38,6 +39,16 @@ export default function dynamodbCard(subs: CardSubstitutions, t: TranslateFn): R
       tone: "#4053D6",
       metaBadges: [t("common.logs")],
     },
+    coverage: dbCardCoverage(t, {
+      engine: raw("DynamoDB"),
+      metrics: { state: "no", whyKey: "dbmSources.dynamodb.whyNoMetrics" },
+      logs: {
+        labelKey: "dbmSources.dynamodb.coverageLogs",
+        state: "yes",
+        whyKey: "dbmSources.dynamodb.whyLogs",
+      },
+      appQueries: false,
+    }),
     steps: [
       {
         id: "firehose-endpoint",

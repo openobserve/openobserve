@@ -21,6 +21,8 @@ import type { MetricStream } from "@/utils/metrics/metricFamily";
 import {
   buildDbmLoadPanelSchema,
   buildDbmMetricsSections,
+  dbmLoadNoDataText,
+  dbmMetricPrefixOf,
   dbmMetricSystemOf,
   dbmPromqlSelector,
   filterDbmMetricPanels,
@@ -378,5 +380,424 @@ describe("buildDbmLoadPanelSchema", () => {
     // One scan feeds both the session counts and the poll denominator — a
     // second WHERE would mean the self-join (and its 2x scan) crept back.
     expect(q.split("o2_dbm_instance = 'db-1'")).toHaveLength(2);
+  });
+});
+
+const MSSQL_STREAMS: MetricStream[] = [
+  stream("sqlserver_user_connection_count", "gauge"),
+  stream("sqlserver_page_buffer_cache_hit_ratio", "gauge", { unit: "%" }),
+  stream("sqlserver_batch_request_rate", "gauge", { unit: "{requests}/s" }),
+  stream("sqlserver_batch_sql_compilation_rate", "gauge"),
+  stream("sqlserver_batch_sql_recompilation_rate", "gauge"),
+  stream("sqlserver_lock_wait_rate", "gauge"),
+  stream("sqlserver_page_life_expectancy", "gauge", { unit: "s" }),
+];
+
+const MONGO_STREAMS: MetricStream[] = [
+  stream("mongodb_connection_count", "gauge"),
+  stream("mongodb_cache_operations", "counter"),
+  stream("mongodb_operation_count", "counter"),
+  stream("mongodb_operation_time", "counter", { unit: "ms" }),
+  stream("mongodb_memory_usage", "gauge", { unit: "By" }),
+  stream("mongodb_document_operation_count", "gauge"),
+  stream("mongodb_network_io_receive", "gauge", { unit: "By" }),
+  stream("mongodb_network_io_transmit", "gauge", { unit: "By" }),
+  stream("mongodb_cursor_count", "gauge"),
+  stream("mongodb_global_lock_time", "counter", { unit: "ms" }),
+];
+
+const ALL_ENGINES = [...FLEET, ...MSSQL_STREAMS, ...MONGO_STREAMS];
+
+const panelByKey = (sections: ReturnType<typeof buildDbmMetricsSections>, key: string) =>
+  allPanels(sections).find((p) => p.key === key)!;
+
+const queriesOf = (sections: ReturnType<typeof buildDbmMetricsSections>, key: string) =>
+  panelByKey(sections, key).schema.queries.map((q: { query: string }) => q.query);
+
+describe("SQL Server and MongoDB streams", () => {
+  it("map to their engines and prefixes", () => {
+    expect(dbmMetricSystemOf("sqlserver_lock_wait_rate")).toBe("mssql");
+    expect(dbmMetricSystemOf("mongodb_operation_count")).toBe("mongodb");
+    expect(dbmMetricPrefixOf("mssql")).toBe("sqlserver_");
+    expect(dbmMetricPrefixOf("mongodb")).toBe("mongodb_");
+    expect(dbmMetricPrefixOf("mariadb")).toBe("mysql_");
+    expect(dbmMetricPrefixOf("redis")).toBeNull();
+  });
+
+  it("scope by the identity columns the instance-health join uses", () => {
+    expect(dbmPromqlSelector("sqlserver_lock_wait_rate", { instance: "mssql-docker" })).toBe(
+      'host_name=~"(\\\\[)?mssql-docker(\\\\])?(:[0-9]+)?"',
+    );
+    expect(
+      dbmPromqlSelector("mongodb_operation_count", { instance: "d3-mongo-rs", namespace: "admin" }),
+    ).toBe('server_address=~"(\\\\[)?d3-mongo-rs(\\\\])?(:[0-9]+)?"');
+  });
+});
+
+describe("buildDbmMetricsSections — SQL Server", () => {
+  const sections = buildDbmMetricsSections(MSSQL_STREAMS, { system: "mssql" }, t);
+
+  it("features connections and the published hit percentage as-is", () => {
+    expect(sections.featured.map((p) => p.key)).toEqual([
+      "mssql:connections",
+      "mssql:cacheHitRatio",
+    ]);
+    expect(queriesOf(sections, "mssql:connections")).toEqual([
+      "max by (host_name) (sqlserver_user_connection_count{})",
+    ]);
+    const ratio = panelByKey(sections, "mssql:cacheHitRatio");
+    expect(ratio.schema.queries[0].query).toBe(
+      "max by (host_name) (sqlserver_page_buffer_cache_hit_ratio{})",
+    );
+    expect(ratio.schema.config.unit).toBe("percent");
+  });
+
+  it("charts the curated panels in order, rating the cumulative *_rate counters", () => {
+    expect(sections.groups.map((g) => g.system)).toEqual(["mssql"]);
+    expect(sections.groups[0].panels.map((p) => p.key)).toEqual([
+      "mssql:batchRequests",
+      "mssql:compilations",
+      "mssql:lockWaits",
+      "mssql:pageLifeExpectancy",
+    ]);
+    expect(queriesOf(sections, "mssql:batchRequests")).toEqual([
+      "sum by (host_name) (rate(sqlserver_batch_request_rate{}[$__rate_interval]))",
+    ]);
+    expect(queriesOf(sections, "mssql:compilations")).toEqual([
+      "sum(rate(sqlserver_batch_sql_compilation_rate{}[$__rate_interval]))",
+      "sum(rate(sqlserver_batch_sql_recompilation_rate{}[$__rate_interval]))",
+    ]);
+    expect(queriesOf(sections, "mssql:pageLifeExpectancy")).toEqual([
+      "min by (host_name) (sqlserver_page_life_expectancy{})",
+    ]);
+    expect(panelByKey(sections, "mssql:batchRequests").schema.config.unit).toBe("req-per-sec");
+    expect(panelByKey(sections, "mssql:pageLifeExpectancy").schema.config.unit).toBe("seconds");
+    expect(
+      panelByKey(sections, "mssql:compilations").schema.queries.map(
+        (q: { config: { promql_legend: string } }) => q.config.promql_legend,
+      ),
+    ).toEqual(["dbm.metrics.legends.compilations", "dbm.metrics.legends.recompilations"]);
+  });
+
+  it("splices the instance into every selector and names the missing data", () => {
+    const scoped = buildDbmMetricsSections(
+      MSSQL_STREAMS,
+      { system: "mssql", instance: "mssql-docker" },
+      t,
+    );
+    for (const panel of allPanels(scoped)) {
+      for (const q of panel.schema.queries) expect(q.query).toContain('host_name=~"');
+      expect(panel.schema.config.no_data_text).toContain("dbm.metrics.noSeries.instance");
+      expect(panel.schema.config.no_data_text).toContain("mssql-docker");
+    }
+    expect(panelByKey(scoped, "mssql:lockWaits").schema.config.no_data_text).toContain(
+      "sqlserver_lock_wait_rate",
+    );
+  });
+
+  it("skips a curated panel whose stream the org does not ship", () => {
+    const partial = MSSQL_STREAMS.filter(
+      (s) => s.name !== "sqlserver_batch_sql_recompilation_rate",
+    );
+    const keys = allPanels(buildDbmMetricsSections(partial, { system: "mssql" }, t)).map(
+      (p) => p.key,
+    );
+    expect(keys).not.toContain("mssql:compilations");
+    // The surviving half still charts, through the seeded remainder.
+    expect(keys).toContain("sqlserver_batch_sql_compilation_rate");
+  });
+});
+
+describe("buildDbmMetricsSections — MongoDB", () => {
+  const sections = buildDbmMetricsSections(MONGO_STREAMS, { system: "mongodb" }, t);
+
+  it("features current vs available connections and the disjoint hit ratio", () => {
+    expect(sections.featured.map((p) => p.key)).toEqual([
+      "mongodb:connections",
+      "mongodb:cacheHitRatio",
+    ]);
+    const conn = panelByKey(sections, "mongodb:connections").schema.queries;
+    expect(conn.map((q: { query: string }) => q.query)).toEqual([
+      'max by (server_address) (mongodb_connection_count{type="current"})',
+      'max by (server_address) (mongodb_connection_count{type="available"})',
+    ]);
+    expect(conn[1].config.promql_legend).toBe("dbm.metrics.legends.available");
+    const ratio = queriesOf(sections, "mongodb:cacheHitRatio")[0];
+    expect(ratio).toContain('mongodb_cache_operations{type="hit"}');
+    expect(ratio).toContain('mongodb_cache_operations{type="miss"}');
+    expect(ratio).toMatch(/\/ \(.*\+.*\)$/);
+  });
+
+  it("rates every counter, deduplicates per-namespace repeats, and labels units", () => {
+    expect(sections.groups[0].panels.map((p) => p.key)).toEqual([
+      "mongodb:operations",
+      "mongodb:operationLatency",
+      "mongodb:cacheOperations",
+      "mongodb:memory",
+      "mongodb:documentOperations",
+      "mongodb:network",
+      "mongodb_global_lock_time",
+      "mongodb_cursor_count",
+    ]);
+    expect(queriesOf(sections, "mongodb:operations")).toEqual([
+      "sum by (operation) (rate(mongodb_operation_count{}[5m]))",
+    ]);
+    expect(queriesOf(sections, "mongodb:operationLatency")[0]).toBe(
+      "sum by (operation) (rate(mongodb_operation_time{}[5m])) / " +
+        "sum by (operation) (rate(mongodb_operation_count{}[5m]))",
+    );
+    expect(queriesOf(sections, "mongodb:memory")[0]).toContain(
+      "max by (server_address, type) (mongodb_memory_usage{})",
+    );
+    expect(queriesOf(sections, "mongodb:documentOperations")[0]).toContain(
+      "max by (server_address, operation) (rate(mongodb_document_operation_count{}",
+    );
+    expect(queriesOf(sections, "mongodb:network")).toEqual([
+      "sum(rate(mongodb_network_io_receive{}[5m]))",
+      "sum(rate(mongodb_network_io_transmit{}[5m]))",
+    ]);
+    const unit = (key: string) => panelByKey(sections, key).schema.config.unit;
+    expect(unit("mongodb:operations")).toBe("ops-per-sec");
+    expect(unit("mongodb:operationLatency")).toBe("milliseconds");
+    expect(unit("mongodb:memory")).toBe("bytes");
+    expect(unit("mongodb:network")).toBe("bytes-per-sec");
+    expect(panelByKey(sections, "mongodb:network").schema.config.no_data_text).toContain(
+      "dbm.metrics.noSeries.any",
+    );
+  });
+
+  it("rates over a window the once-a-minute scrape can fill", () => {
+    for (const panel of allPanels(sections)) {
+      for (const q of panel.schema.queries) expect(q.query).not.toContain("$__rate_interval");
+    }
+    expect(queriesOf(sections, "mongodb:cacheHitRatio")[0]).toContain(
+      'rate(mongodb_cache_operations{type="hit"}[5m])',
+    );
+  });
+
+  it("scopes by server_address and never by namespace", () => {
+    const scoped = buildDbmMetricsSections(
+      MONGO_STREAMS,
+      { system: "mongodb", instance: "d3-mongo-rs", namespace: "admin" },
+      t,
+    );
+    for (const q of queriesOf(scoped, "mongodb:operations")) {
+      expect(q).toContain('server_address=~"');
+      expect(q).not.toContain("db_namespace");
+    }
+  });
+});
+
+describe("buildDbmMetricsSections — engine isolation", () => {
+  const engineOf = (key: string) => key.split(":")[0].split("_")[0];
+
+  it("shows only the scoped engine's panels", () => {
+    for (const [system, prefix] of [
+      ["mssql", "sqlserver"],
+      ["mongodb", "mongodb"],
+      ["mysql", "mysql"],
+    ] as const) {
+      const sections = buildDbmMetricsSections(ALL_ENGINES, { system }, t);
+      expect(allPanels(sections).length).toBeGreaterThan(0);
+      for (const g of sections.groups) expect(g.system).toBe(system);
+      for (const panel of allPanels(sections)) {
+        expect([system, prefix]).toContain(engineOf(panel.key));
+      }
+    }
+  });
+
+  it("leaves the PostgreSQL and MySQL panels exactly as before", () => {
+    const before = buildDbmMetricsSections(FLEET, {}, t);
+    const after = buildDbmMetricsSections(ALL_ENGINES, {}, t);
+    const legacy = (s: ReturnType<typeof buildDbmMetricsSections>) =>
+      allPanels(s).filter((p) => /^(postgresql|mysql)/.test(p.key));
+    expect(legacy(after)).toEqual(legacy(before));
+    for (const panel of legacy(after)) expect(panel.schema.config.no_data_text).toBeUndefined();
+    expect(after.groups.map((g) => g.system)).toEqual(["postgresql", "mssql", "mongodb"]);
+  });
+});
+
+describe("dbmLoadNoDataText", () => {
+  it("names the activity stream for the new engines only", () => {
+    expect(dbmLoadNoDataText({ system: "mongodb", instance: "d3-mongo-rs" }, t)).toContain(
+      "_o2_dbm_server",
+    );
+    expect(dbmLoadNoDataText({ system: "mssql" }, t)).toContain("dbm.metrics.noSeries.any");
+    expect(dbmLoadNoDataText({ system: "postgresql" }, t)).toBeUndefined();
+    expect(dbmLoadNoDataText({ system: "mysql" }, t)).toBeUndefined();
+    expect(dbmLoadNoDataText({}, t)).toBeUndefined();
+    const schema = buildDbmLoadPanelSchema({ system: "mongodb" }, { noDataText: "x" });
+    expect(schema.config.no_data_text).toBe("x");
+    expect(buildDbmLoadPanelSchema({}).config.no_data_text).toBeUndefined();
+  });
+});
+
+const ORACLE_STREAMS: MetricStream[] = [
+  stream("oracledb_processes_usage", "gauge"),
+  stream("oracledb_processes_limit", "gauge"),
+  stream("oracledb_logical_reads", "counter"),
+  stream("oracledb_physical_reads", "counter"),
+  stream("oracledb_enqueue_deadlocks", "counter"),
+  stream("oracledb_executions", "counter"),
+  stream("oracledb_user_commits", "counter"),
+  stream("oracledb_user_rollbacks", "counter"),
+  stream("oracledb_parse_calls", "counter"),
+  stream("oracledb_hard_parses", "counter"),
+  stream("oracledb_sessions_usage", "gauge"),
+  stream("oracledb_pga_memory", "counter", { unit: "By" }),
+  stream("oracledb_tablespace_size_usage", "gauge", { unit: "By" }),
+  stream("oracledb_cpu_time", "counter", { unit: "s" }),
+];
+
+const CLICKHOUSE_STREAMS: MetricStream[] = [
+  stream("clickhousemetrics_tcpconnection", "gauge"),
+  stream("clickhousemetrics_httpconnection", "gauge"),
+  stream("clickhouseprofileevents_markcachehits", "counter"),
+  stream("clickhouseprofileevents_markcachemisses", "counter"),
+  stream("clickhouseprofileevents_query", "counter"),
+  stream("clickhouseprofileevents_failedquery", "counter"),
+  stream("clickhousemetrics_query", "gauge"),
+  stream("clickhouseprofileevents_selectedrows", "counter"),
+  stream("clickhouseprofileevents_insertedrows", "counter"),
+  stream("clickhousemetrics_memorytracking", "gauge"),
+  stream("clickhouseasyncmetrics_maxpartcountforpartition", "gauge"),
+  stream("clickhouseprofileevents_delayedinserts", "counter"),
+  stream("clickhouseprofileevents_rejectedinserts", "counter"),
+  stream("clickhousemetrics_merge", "gauge"),
+  stream("clickhouseasyncmetrics_replicasmaxabsolutedelay", "gauge"),
+  stream("clickhouseasyncmetrics_uptime", "gauge"),
+  stream("clickhouseerrormetric_timeout_exceeded", "counter"),
+];
+
+describe("Oracle and ClickHouse streams", () => {
+  it("map to their engines and prefixes", () => {
+    expect(dbmMetricSystemOf("oracledb_executions")).toBe("oracle");
+    expect(dbmMetricSystemOf("clickhouseasyncmetrics_uptime")).toBe("clickhouse");
+    expect(dbmMetricPrefixOf("oracle")).toBe("oracledb_");
+    expect(dbmMetricPrefixOf("clickhouse")).toBe("clickhouse");
+  });
+
+  it("scope by the identity columns the instance-health join uses", () => {
+    expect(dbmPromqlSelector("oracledb_executions", { instance: "d4-oracle" })).toBe(
+      'host_name=~"(\\\\[)?d4-oracle(\\\\])?(:[0-9]+)?"',
+    );
+    expect(dbmPromqlSelector("clickhousemetrics_query", { instance: "d4-ch" })).toBe(
+      'service_instance_id=~"(\\\\[)?d4-ch(\\\\])?(:[0-9]+)?"',
+    );
+  });
+});
+
+describe("buildDbmMetricsSections — Oracle", () => {
+  const sections = buildDbmMetricsSections(ORACLE_STREAMS, { system: "oracle" }, t);
+
+  it("features processes against their limit, the overlapping hit ratio and deadlocks", () => {
+    expect(sections.featured.map((p) => p.key)).toEqual([
+      "oracle:connections",
+      "oracle:cacheHitRatio",
+      "oracle:deadlocks",
+    ]);
+    expect(queriesOf(sections, "oracle:connections")).toEqual([
+      "max by (host_name) (oracledb_processes_usage{})",
+      "max by (host_name) (oracledb_processes_limit{})",
+    ]);
+    expect(panelByKey(sections, "oracle:deadlocks").schema.queries[0].config.promql_legend).toBe(
+      "{host_name}",
+    );
+    expect(featuredQuery(sections, "oracle:cacheHitRatio")).toBe(
+      "1 - sum(rate(oracledb_physical_reads{}[$__rate_interval])) / " +
+        "sum(rate(oracledb_logical_reads{}[$__rate_interval]))",
+    );
+  });
+
+  it("charts the curated panels in order, then seeds the remainder", () => {
+    expect(sections.groups.map((g) => g.system)).toEqual(["oracle"]);
+    const keys = sections.groups[0].panels.map((p) => p.key);
+    expect(keys.slice(0, 7)).toEqual([
+      "oracle:executions",
+      "oracle:transactions",
+      "oracle:parses",
+      "oracle:reads",
+      "oracle:sessions",
+      "oracle:pgaMemory",
+      "oracle:tablespaceUsage",
+    ]);
+    expect(keys.slice(7)).toEqual(["oracledb_cpu_time"]);
+    expect(queriesOf(sections, "oracle:sessions")).toEqual([
+      "sum by (session_status) (oracledb_sessions_usage{})",
+    ]);
+  });
+});
+
+describe("buildDbmMetricsSections — ClickHouse", () => {
+  const sections = buildDbmMetricsSections(CLICKHOUSE_STREAMS, { system: "clickhouse" }, t);
+
+  it("features native + HTTP connections as one series and the mark cache ratio", () => {
+    expect(sections.featured.map((p) => p.key)).toEqual([
+      "clickhouse:connections",
+      "clickhouse:cacheHitRatio",
+    ]);
+    expect(queriesOf(sections, "clickhouse:connections")).toEqual([
+      "max by (service_instance_id) (clickhousemetrics_tcpconnection{}) + " +
+        "max by (service_instance_id) (clickhousemetrics_httpconnection{})",
+    ]);
+    expect(featuredQuery(sections, "clickhouse:cacheHitRatio")).toContain(
+      "clickhouseprofileevents_markcachehits",
+    );
+  });
+
+  it("charts only the curated panels, never one per exported stream", () => {
+    expect(sections.groups[0].panels.map((p) => p.key)).toEqual([
+      "clickhouse:queries",
+      "clickhouse:runningQueries",
+      "clickhouse:rows",
+      "clickhouse:memory",
+      "clickhouse:maxParts",
+      "clickhouse:insertThrottling",
+      "clickhouse:merges",
+      "clickhouse:replicaDelay",
+    ]);
+  });
+
+  it("scopes every query to the instance", () => {
+    const scoped = buildDbmMetricsSections(
+      CLICKHOUSE_STREAMS,
+      { system: "clickhouse", instance: "d4-ch" },
+      t,
+    );
+    for (const panel of allPanels(scoped)) {
+      for (const q of panel.schema.queries) expect(q.query).toContain('service_instance_id=~"');
+    }
+  });
+});
+
+describe("buildDbmMetricsSections — every engine together", () => {
+  const EVERY = [...ALL_ENGINES, ...ORACLE_STREAMS, ...CLICKHOUSE_STREAMS];
+
+  it("keeps the earlier engines' panels unchanged", () => {
+    const before = buildDbmMetricsSections(ALL_ENGINES, {}, t);
+    const after = buildDbmMetricsSections(EVERY, {}, t);
+    const earlier = (s: ReturnType<typeof buildDbmMetricsSections>) =>
+      allPanels(s).filter((p) => !/^(oracle|clickhouse)/.test(p.key));
+    expect(earlier(after)).toEqual(earlier(before));
+    expect(after.groups.map((g) => g.system)).toEqual([
+      "postgresql",
+      "mssql",
+      "mongodb",
+      "oracle",
+      "clickhouse",
+    ]);
+  });
+
+  it("shows only the scoped engine's panels", () => {
+    for (const [system, prefix] of [
+      ["oracle", "oracledb"],
+      ["clickhouse", "clickhouse"],
+    ] as const) {
+      const sections = buildDbmMetricsSections(EVERY, { system }, t);
+      for (const g of sections.groups) expect(g.system).toBe(system);
+      for (const panel of allPanels(sections)) {
+        expect([system, prefix]).toContain(panel.key.split(":")[0].split("_")[0]);
+      }
+    }
   });
 });
