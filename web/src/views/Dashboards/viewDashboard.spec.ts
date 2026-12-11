@@ -303,10 +303,11 @@ import { useHomeDashboard } from "@/composables/useHomeDashboard";
 import { gt } from "@/types/i18n";
 import ShareButton from "@/components/common/ShareButton.vue";
 import { dashboardSaveConflictState } from "@/composables/dashboard/dashboardSaveConflictState";
-import { getDashboard, findDashboardFolderId } from "@/utils/commons.ts";
+import { getDashboard, findDashboardFolderId, getFoldersList } from "@/utils/commons.ts";
 import { setPickerTimezoneSource } from "@/utils/dashboard/calendarPeriods";
 import { getManager } from "@/lib/vue-shortcut-manager";
 import { DASHBOARD_FRESH_PANEL_TIME } from "@/composables/dashboard/dashboardFreshPanelTime";
+import { contextRegistry } from "@/composables/contextProviders";
 
 vi.mock("@/services/product_analytics", () => ({ default: { track: vi.fn() } }));
 
@@ -2875,6 +2876,22 @@ describe("ViewDashboard", () => {
       expect(wrapper.vm.selectedTabId).toBe("tab-2");
       expect(urlWrites().length).toBeGreaterThan(0);
       urlWrites().forEach((query) => expect(query.panelId).toBe("p-second-tab"));
+    });
+
+    it("gives the AI assistant the dashboard view context while the linked View Panel is open", async () => {
+      // The file-wide folder-list mock is no promise, which stops onMounted before it registers the provider.
+      vi.mocked(getFoldersList).mockResolvedValueOnce([] as any);
+      await openLink({ panelId: "p-second-tab" });
+
+      expect(mockMountedRoute.value?.query.panelId).toBe("p-second-tab");
+      const context = await contextRegistry.getActiveContext();
+      expect(context).toMatchObject({
+        user_intent: "view dashboard",
+        dashboardName: "Test Dashboard",
+        tabId: "tab-2",
+        tabName: "Tab 2",
+      });
+      expect(context).not.toHaveProperty("panelName");
     });
 
     it("keeps panelId through the URL rewrite a link makes before its dashboard loads", async () => {
