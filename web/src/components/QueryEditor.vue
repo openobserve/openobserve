@@ -326,16 +326,14 @@ const chatMessages = ref<ChatMessage[]>([]);
 // Computed: AI input field class based on theme
 const aiInputFieldClass = computed(() => "h-7! flex-1 my-px");
 
-// AI features require an enterprise/cloud build with ai_enabled; an
-// already-entitled org that's turned ai_enabled off (an admin preference,
-// not an upsell target) still never sees the bar. A NOT-entitled build shows
-// the toggle locked instead, regardless of ai_enabled — that flag has no
-// real meaning on a build that can't reach the feature anyway.
+// An entitled org that turned ai_enabled off never sees the bar; a build that
+// offers the feature but isn't entitled shows the toggle locked.
 const aiAccess = computed(() =>
   checkFeatureAccess("aiAssistant", buildFeatureGateContext(store.state.zoConfig)),
 );
 const aiFeatureVisible = computed(
-  () => !aiAccess.value.allowed || Boolean(store.state.zoConfig.ai_enabled),
+  () =>
+    aiAccess.value.visible && (!aiAccess.value.allowed || Boolean(store.state.zoConfig.ai_enabled)),
 );
 const aiFeatureEnabled = computed(() => aiFeatureVisible.value && aiAccess.value.allowed);
 

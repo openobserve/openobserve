@@ -18,18 +18,15 @@ use std::sync::Arc;
 use ::datafusion::arrow::record_batch::RecordBatch;
 use config::{
     datafusion::request::Request,
-    meta::{function::VRLResultResolver, search, sql::TableReferenceExt},
+    meta::search,
     metrics::QUERY_PARQUET_CACHE_RATIO,
     utils::{
         arrow::record_batches_to_json_rows,
-        flatten,
         json::{self, get_int_value},
     },
 };
 use infra::errors::{Error, ErrorCodes, Result};
-use itertools::Itertools;
 use proto::cluster_rpc::SearchQuery;
-use vector_enrichment::TableRegistry;
 
 use crate::{
     QueryTracker,
@@ -55,11 +52,6 @@ pub async fn search(
     let meta = Sql::new_from_req(&req, &query).await?;
     let sql = Arc::new(meta);
 
-    // set this value to null & use it later on results ,
-    // this being to avoid performance impact of query fn being applied during query
-    // execution
-    let use_query_fn = query.uses_zo_fn;
-    let query_fn = query.query_fn.clone();
     let ret = search_inner(
         req,
         query_tracker,
@@ -95,121 +87,10 @@ pub async fn search(
             json_rows.truncate(default_query_limit);
         }
 
-        let sources: Vec<json::Value> = if query_fn.is_empty() {
-            json_rows
-                .into_iter()
-                .filter(|v| !v.is_empty())
-                .map(json::Value::Object)
-                .collect()
-        } else {
-            // compile vrl function & apply the same before returning the response
-            let input_fn = query_fn.trim();
-
-            let apply_over_hits = config::meta::function::RESULT_ARRAY.is_match(input_fn);
-            let mut runtime = transform::init_vrl_runtime();
-            let program = match transform::compile_vrl_function(&query_fn, &sql.org_id) {
-                Ok(program) => {
-                    let registry = program.config.get_custom::<TableRegistry>().unwrap();
-                    registry.finish_load();
-                    Some(program)
-                }
-                Err(err) => {
-                    log::error!("[trace_id {trace_id}] search->vrl: compile err: {err:?}");
-                    result.function_error = vec![err.to_string()];
-                    None
-                }
-            };
-            let stream_names = sql
-                .stream_names
-                .iter()
-                .map(|s| s.stream_name())
-                .collect_vec();
-            match program {
-                Some(program) => {
-                    let mut vrl_errors = transform::VrlRunErrors::default();
-                    let out = if apply_over_hits {
-                        let rows: Vec<json::Value> = json_rows
-                            .into_iter()
-                            .filter(|v| !v.is_empty())
-                            .map(json::Value::Object)
-                            .collect();
-                        let row_count = rows.len();
-                        let (ret_val, err) = transform::apply_vrl_fn_checked(
-                            &mut runtime,
-                            &VRLResultResolver {
-                                program: program.program.clone(),
-                                fields: program.fields.clone(),
-                            },
-                            json::Value::Array(rows),
-                            &sql.org_id,
-                            &stream_names,
-                        );
-                        vrl_errors.record_rows(row_count, err);
-
-                        ret_val
-                            .as_array()
-                            .ok_or_else(|| Error::Message("Expected array".to_string()))?
-                            .iter()
-                            .filter_map(|v| {
-                                if !v.is_null() && v.is_object() {
-                                    flatten::flatten(v.clone()).ok()
-                                } else {
-                                    None
-                                }
-                            })
-                            .collect::<Vec<_>>()
-                    } else {
-                        json_rows
-                            .into_iter()
-                            .filter(|v| !v.is_empty())
-                            .filter_map(|hit| {
-                                let (ret_val, err) = transform::apply_vrl_row_checked(
-                                    &mut runtime,
-                                    &VRLResultResolver {
-                                        program: program.program.clone(),
-                                        fields: program.fields.clone(),
-                                    },
-                                    json::Value::Object(hit),
-                                    &sql.org_id,
-                                    &stream_names,
-                                );
-                                vrl_errors.record(err);
-                                if !ret_val.is_null() && ret_val.is_object() {
-                                    flatten::flatten(ret_val).ok()
-                                } else {
-                                    None
-                                }
-                            })
-                            .collect::<Vec<_>>()
-                    };
-                    if let Some(msg) = vrl_errors.message() {
-                        log::error!("[trace_id {trace_id}] Error applying vrl function: {msg}");
-                        result.function_error.push(msg);
-                    }
-                    out
-                }
-                None => json_rows
-                    .into_iter()
-                    .filter(|v| !v.is_empty())
-                    .map(json::Value::Object)
-                    .collect(),
-            }
-        };
-
-        if use_query_fn {
-            for source in sources {
-                if source.is_object() {
-                    result.add_hit(
-                        flatten::flatten(source).map_err(|e| Error::Message(e.to_string()))?,
-                    );
-                } else {
-                    result.add_hit(source);
-                }
-            }
-        } else {
-            for source in sources {
-                result.add_hit(source);
-            }
+        // The engine runs the request's VRL on each chunk, after the sort and before the page cut.
+        let rows = json_rows.into_iter().filter(|v| !v.is_empty());
+        for row in rows.map(json::Value::Object) {
+            result.add_hit(row);
         }
     }
 

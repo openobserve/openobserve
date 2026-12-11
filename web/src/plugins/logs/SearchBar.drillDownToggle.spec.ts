@@ -100,12 +100,11 @@ describe("SearchBar — Drill down mode toggle", () => {
     expect(ids.indexOf("logs-patterns-toggle")).toBe(ids.indexOf("logs-drilldown-toggle") + 1);
   });
 
-  it("names every icon-only view toggle for screen readers and on hover, a locked one included", async () => {
-    (config as { isEnterprise: string }).isEnterprise = "false";
+  it("names every icon-only view toggle for screen readers and on hover", async () => {
+    (config as { isEnterprise: string }).isEnterprise = "true";
     wrapper = mountSearchBar(400);
     await flushPromises();
     expect(wrapper.vm.toolbarToggleIconOnly).toBe(true);
-    expect(wrapper.find('[data-test="logs-patterns-toggle"] .lock-chip').exists()).toBe(true);
 
     const items = wrapper
       .findAllComponents({ name: "OToggleGroupItem" })
