@@ -1242,9 +1242,12 @@ export default defineComponent({
         () => String(alertForm.activeFolderId.value || "default"),
         () => !alertForm.beingUpdated.value && !alertForm.anomalyEditMode.value,
       ],
-      async ([org, folder, creating]) => {
+      async ([org, folder]) => {
         const read = ++folderNamesRead;
-        if (!creating) return;
+        // An edit is known only once the form has loaded the alert it opened with.
+        await alertForm.formReady;
+        if (read !== folderNamesRead) return;
+        if (alertForm.beingUpdated.value || alertForm.anomalyEditMode.value) return;
         // The Alerts page caches this read, so coming from it costs no request.
         const rows: any[] = await queryClient
           .fetchQuery(alertsListQuery(org, folder, undefined, undefined, { silentForbidden: true }))

@@ -278,6 +278,34 @@ describe("AddAlert (OForm owner)", () => {
       expect(folderReads).toHaveLength(1);
     });
 
+    it("does not read the folder's alerts to name an alert being edited", async () => {
+      wrapper = mountAlert({
+        isUpdated: true,
+        modelValue: {
+          name: "saved_alert",
+          stream_type: "logs",
+          stream_name: "_rundata",
+          is_real_time: false,
+          query_condition: { type: "custom", conditions: [], sql: "", promql: "" },
+          trigger_condition: {
+            period: 10,
+            operator: ">=",
+            frequency: 10,
+            threshold: 3,
+            silence: 10,
+            frequency_type: "minutes",
+            timezone: "UTC",
+          },
+          destinations: ["dest1"],
+          enabled: true,
+        },
+      });
+      await flushPromises();
+
+      expect(wrapper.vm.form.state.values.name).toBe("saved_alert");
+      expect(alertsService.listByFolderId).not.toHaveBeenCalled();
+    });
+
     it.each([
       ["before a stream gives it one", false, "", "Click to rename this alert"],
       [
