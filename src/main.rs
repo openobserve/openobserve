@@ -63,11 +63,9 @@ pub static malloc_conf: &[u8] = b"prof:true,prof_active:true,lg_prof_sample:16\0
 #[unsafe(export_name = "malloc_conf")]
 pub static malloc_conf: &[u8] = b"prof:true,prof_active:true,lg_prof_sample:16\0";
 
-async fn flush_reporting() {
+async fn flush_audit() {
     #[cfg(feature = "enterprise")]
     audit::flush().await;
-
-    usage_reporting::flush().await;
 }
 
 fn main() -> Result<(), anyhow::Error> {
@@ -294,6 +292,8 @@ async fn run() -> Result<(), anyhow::Error> {
             db::service_versions::wait_for_active_flushes().await;
             job_stopped_tx.send(()).ok();
 
+            // local usage rows must land in the WAL before it is flushed
+            usage_reporting::flush(usage_reporting::SHUTDOWN_FLUSH_DEADLINE).await;
             // flush WAL cache to disk
             _ = ingester::flush_all().await;
             #[cfg(feature = "enterprise")]
@@ -475,8 +475,7 @@ async fn run() -> Result<(), anyhow::Error> {
         log::info!("Tracer provider shutdown result: {result:?}");
     }
 
-    // flush usage report
-    flush_reporting().await;
+    flush_audit().await;
 
     // flush service discovery
     #[cfg(feature = "enterprise")]
