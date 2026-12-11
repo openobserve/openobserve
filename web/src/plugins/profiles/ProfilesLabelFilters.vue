@@ -15,21 +15,21 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
-  <div class="flex min-w-0 flex-wrap items-center gap-2" data-test="profiles-label-filters">
-    <span class="flex items-center text-sm whitespace-nowrap">
-      {{ t("panel.labelFilters") }}
-    </span>
-    <div class="min-w-0 flex-1">
-      <FilterBuilder
-        profile="profiles"
-        :model-value="filters"
-        :fields="fields"
-        :load-values="loadValues"
-        :placeholder="t('metrics.labelFilterEditor.addLabelFilter')"
-        data-test="profiles-filter-builder"
-        @update:model-value="(next) => emit('update:filters', next as ProfileFilter[])"
-      />
-    </div>
+  <div
+    class="min-w-0"
+    role="group"
+    :aria-label="t('panel.labelFilters')"
+    data-test="profiles-label-filters"
+  >
+    <FilterBuilder
+      profile="profiles"
+      :model-value="filters"
+      :fields="fields"
+      :load-values="loadValues"
+      :placeholder="t('metrics.labelFilterEditor.addLabelFilter')"
+      data-test="profiles-filter-builder"
+      @update:model-value="(next) => emit('update:filters', next as ProfileFilter[])"
+    />
   </div>
 </template>
 

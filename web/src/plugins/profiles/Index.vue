@@ -15,676 +15,678 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
-  <OPageLayout
-    class="bg-card-glass-bg"
-    data-test="profiles-page"
-    :title="t('profiles.title')"
-    :subtitle="t('profiles.subtitle')"
-    icon="memory"
-    title-data-test="profiles-page-title"
-    title-overflow="visible"
-    bleed
-  >
-    <template #title>
-      <span class="inline-flex items-center gap-2">
-        {{ t("profiles.title") }}
-        <BetaBadge />
-      </span>
-    </template>
-    <template #actions>
-      <!-- Applies a picked window at once, as on Logs and Traces: Run query is the apply step. -->
-      <DateTimePickerDashboard
-        ref="datePickerRef"
-        :model-value="dateState"
-        :auto-apply-dashboard="true"
-        @update:model-value="pickInput('date', $event)"
-        :hide-range-shift="isMobile"
-        class="h-8"
-        data-test="profiles-date-picker"
+  <div class="flex h-full min-h-0 w-full flex-col" data-test="profiles-page">
+    <h1 class="sr-only" data-test="profiles-page-title">{{ t("profiles.title") }}</h1>
+    <div
+      class="border-border-default flex shrink-0 flex-wrap items-center gap-2 gap-y-1 border-b p-1.5 max-md:gap-x-1"
+      data-test="profiles-toolbar"
+    >
+      <BetaBadge />
+      <OToggleGroup
+        :model-value="activeView"
+        mobile-dropdown
+        data-test="profiles-view"
+        @update:model-value="setView"
+      >
+        <OToggleGroupItem
+          value="top"
+          size="sm"
+          icon-left="table-chart"
+          data-test="profiles-view-top"
+        >
+          {{ t("profiles.viewTop") }}
+        </OToggleGroupItem>
+        <OToggleGroupItem value="flame" size="sm" icon-left="flame" data-test="profiles-view-flame">
+          {{ t("profiles.viewFlame") }}
+        </OToggleGroupItem>
+        <OToggleGroupItem
+          value="tree"
+          size="sm"
+          icon-left="account-tree"
+          data-test="profiles-view-tree"
+        >
+          {{ t("profiles.viewTree") }}
+        </OToggleGroupItem>
+        <OToggleGroupItem
+          value="sandwich"
+          size="sm"
+          icon-left="swap-vert"
+          data-test="profiles-view-sandwich"
+        >
+          {{ t("profiles.viewSandwich") }}
+        </OToggleGroupItem>
+        <OToggleGroupItem
+          value="compare"
+          size="sm"
+          icon-left="compare-arrows"
+          data-test="profiles-view-compare"
+        >
+          {{ t("profiles.viewCompare") }}
+        </OToggleGroupItem>
+      </OToggleGroup>
+      <OSelect
+        :model-value="selectedProfileType"
+        @update:model-value="pickSelect('profileType', $event)"
+        :aria-label="t('profiles.profileType')"
+        :placeholder="t('profiles.profileType')"
+        :options="profileTypeSelectOptions"
+        size="sm"
+        width="sm"
+        class="max-md:w-full"
+        data-test="profiles-type-select"
       />
-      <!-- Run, Cancel and the Auto Run switch, as on RUM Performance and Dashboards (shared useAutoRunToggle). -->
-      <span class="inline-flex" data-test="profiles-run-wrap">
-        <OButtonGroup>
-          <!-- All labels share one grid cell, so the button keeps the widest label's width in every language. -->
-          <OButton
-            :variant="queryLoading ? 'cancel-query' : runPending ? 'warning' : 'primary'"
-            size="sm-toolbar"
-            :disabled="!queryLoading && !canQuery"
-            focusable-unavailable
-            description-id="profiles-run-reason"
-            :data-run-pending="runPending && !queryLoading ? 'true' : undefined"
-            :data-test="queryLoading ? 'profiles-cancel-query' : 'profiles-run-query'"
-            :class="[isAutoRunAvailable ? 'border-y-0! border-s-0! border-e!' : 'border-0!']"
-            @click="queryLoading ? cancelQuery() : runQuery(true)"
-          >
-            <span class="grid">
-              <span
-                class="invisible col-start-1 row-start-1 flex items-center gap-1"
-                aria-hidden="true"
-              >
-                <OIcon name="autorenew" size="xs" />{{ t("profiles.runQuery") }}
+      <OSelect
+        :model-value="selectedStream"
+        @update:model-value="pickSelect('stream', $event)"
+        :aria-label="t('profiles.stream')"
+        :placeholder="t('profiles.stream')"
+        :options="streamOptions"
+        :disabled="!streamOptions.length"
+        size="sm"
+        width="sm"
+        class="max-md:w-[calc(50%-0.1875rem)]"
+        data-test="profiles-stream-select"
+      />
+      <OSelect
+        :model-value="selectedService"
+        @update:model-value="pickSelect('service', $event)"
+        :aria-label="t('profiles.service')"
+        :placeholder="t('profiles.service')"
+        :options="serviceOptions"
+        size="sm"
+        width="sm"
+        class="max-md:w-[calc(50%-0.1875rem)]"
+        data-test="profiles-service-select"
+      />
+      <div class="ms-auto flex items-center gap-2">
+        <!-- Applies a picked window at once, as on Logs and Traces: Run query is the apply step. -->
+        <DateTimePickerDashboard
+          ref="datePickerRef"
+          :model-value="dateState"
+          :auto-apply-dashboard="true"
+          @update:model-value="pickInput('date', $event)"
+          :hide-range-shift="isMobile"
+          class="h-8"
+          data-test="profiles-date-picker"
+        />
+        <!-- Run, Cancel and the Auto Run switch, as on RUM Performance and Dashboards (shared useAutoRunToggle). -->
+        <span class="inline-flex" data-test="profiles-run-wrap">
+          <OButtonGroup>
+            <!-- All labels share one grid cell, so the button keeps the widest label's width in every language. -->
+            <OButton
+              :variant="queryLoading ? 'cancel-query' : runPending ? 'warning' : 'primary'"
+              size="sm-toolbar"
+              :disabled="!queryLoading && !canQuery"
+              focusable-unavailable
+              description-id="profiles-run-reason"
+              :data-run-pending="runPending && !queryLoading ? 'true' : undefined"
+              :data-test="queryLoading ? 'profiles-cancel-query' : 'profiles-run-query'"
+              :class="[isAutoRunAvailable ? 'border-y-0! border-s-0! border-e!' : 'border-0!']"
+              @click="queryLoading ? cancelQuery() : runQuery(true)"
+            >
+              <span class="grid">
+                <span
+                  class="invisible col-start-1 row-start-1 flex items-center gap-1"
+                  aria-hidden="true"
+                >
+                  <OIcon name="autorenew" size="xs" />{{ t("profiles.runQuery") }}
+                </span>
+                <span class="invisible col-start-1 row-start-1" aria-hidden="true">{{
+                  t("search.cancel")
+                }}</span>
+                <span class="col-start-1 row-start-1 flex items-center justify-center gap-1">
+                  <OIcon v-if="!queryLoading && isAutoRunOn" name="autorenew" size="xs" />
+                  {{ queryLoading ? t("search.cancel") : t("profiles.runQuery") }}
+                </span>
               </span>
-              <span class="invisible col-start-1 row-start-1" aria-hidden="true">{{
-                t("search.cancel")
-              }}</span>
-              <span class="col-start-1 row-start-1 flex items-center justify-center gap-1">
-                <OIcon v-if="!queryLoading && isAutoRunOn" name="autorenew" size="xs" />
-                {{ queryLoading ? t("search.cancel") : t("profiles.runQuery") }}
-              </span>
-            </span>
-            <OTooltip
-              v-if="!queryLoading && (!canQuery || runPending || isAutoRunOn)"
-              :content="runButtonTooltip"
-            />
-          </OButton>
-          <ODropdown
-            v-if="isAutoRunAvailable"
-            v-model:open="runOptionsOpen"
-            align="end"
-            side="bottom"
-          >
-            <template #trigger>
-              <OButton
-                :variant="queryLoading ? 'cancel-query' : runPending ? 'warning' : 'primary'"
-                size="sm-toolbar"
-                icon-left="arrow-drop-down"
-                class="px-1"
-                :disabled="!queryLoading && !canQuery"
-                :aria-label="t('profiles.runOptions')"
-                data-test="profiles-run-options"
+              <OTooltip
+                v-if="!queryLoading && (!canQuery || runPending || isAutoRunOn)"
+                :content="runButtonTooltip"
               />
-            </template>
-            <ODropdownItem data-test="profiles-auto-run-toggle" @select="toggleAutoRun">
-              <template #icon-left>
-                <OIcon
-                  :name="isAutoRunOn ? 'autorenew' : 'sync-disabled'"
-                  size="sm"
-                  :class="isAutoRunOn ? 'text-accent' : ''"
+            </OButton>
+            <ODropdown
+              v-if="isAutoRunAvailable"
+              v-model:open="runOptionsOpen"
+              align="end"
+              side="bottom"
+            >
+              <template #trigger>
+                <OButton
+                  :variant="queryLoading ? 'cancel-query' : runPending ? 'warning' : 'primary'"
+                  size="sm-toolbar"
+                  icon-left="arrow-drop-down"
+                  class="px-1"
+                  :disabled="!queryLoading && !canQuery"
+                  :aria-label="t('profiles.runOptions')"
+                  data-test="profiles-run-options"
                 />
               </template>
-              <span>
-                <div class="font-medium">
-                  {{ isAutoRunOn ? t("search.turnOffLiveMode") : t("search.turnOnLiveMode") }}
-                </div>
-                <div class="text-text-secondary text-xs">
-                  {{ t("search.liveModeTooltip") }}
-                </div>
-              </span>
-            </ODropdownItem>
-          </ODropdown>
-        </OButtonGroup>
-        <span
-          v-if="!queryLoading && !canQuery"
-          id="profiles-run-reason"
-          class="sr-only"
-          data-test="profiles-run-reason"
-          >{{ runButtonTooltip }}</span
-        >
-      </span>
-      <ShareButton
-        :url="shareUrl"
-        variant="outline"
-        size="icon-toolbar"
-        :disabled="!hasProfileData"
-        class="h-8"
-        data-test="profiles-share-btn"
-      />
-    </template>
-
-    <template #subnav>
-      <OContent class="flex flex-nowrap items-center gap-1.5 py-1.5 max-lg:flex-wrap">
-        <div
-          class="max-w-36 min-w-0 flex-1 max-lg:min-w-32 max-md:max-w-none max-md:basis-[calc(50%-0.1875rem)]"
-        >
-          <OSelect
-            :model-value="selectedStream"
-            @update:model-value="pickSelect('stream', $event)"
-            :label="t('profiles.stream')"
-            label-position="inside"
-            :options="streamOptions"
-            :disabled="!streamOptions.length"
-            class="w-full"
-            data-test="profiles-stream-select"
-          />
-        </div>
-        <div
-          class="max-w-36 min-w-0 flex-1 max-lg:min-w-32 max-md:max-w-none max-md:basis-[calc(50%-0.1875rem)]"
-        >
-          <OSelect
-            :model-value="selectedService"
-            @update:model-value="pickSelect('service', $event)"
-            :label="t('profiles.service')"
-            label-position="inside"
-            :options="serviceOptions"
-            class="w-full"
-            data-test="profiles-service-select"
-          />
-        </div>
-        <div
-          class="max-w-44 min-w-0 flex-1 max-lg:min-w-32 max-md:max-w-none max-md:basis-[calc(50%-0.1875rem)]"
-        >
-          <OSelect
-            :model-value="selectedProfileType"
-            @update:model-value="pickSelect('profileType', $event)"
-            :label="t('profiles.profileType')"
-            label-position="inside"
-            :options="profileTypeSelectOptions"
-            class="w-full"
-            data-test="profiles-type-select"
-          />
-        </div>
-      </OContent>
-
-      <OContent class="border-border-default border-t py-1.5">
-        <ProfilesLabelFilters
-          :filters="appliedFilters"
-          :labels="labelNames"
-          :load-values="loadTagValues"
-          @update:filters="setFilters"
-        />
-      </OContent>
-    </template>
-
-    <div
-      ref="resultsScrollEl"
-      class="min-h-0 flex-1 overflow-y-auto md:flex md:flex-col md:overflow-hidden"
-      :class="!hasProfileData && streamOptions.length ? 'flex flex-col' : ''"
-    >
-      <!-- Same states as the Metrics explorer: a load error with Retry, and a no-data state that links to setup. -->
-      <div
-        v-if="errorMessage && !hasProfileData"
-        class="flex min-h-0 flex-1 flex-col items-center justify-center p-3"
-      >
-        <OEmptyState
-          size="block"
-          preset="load-error"
-          :description="raw(errorMessage)"
-          data-test="profiles-error"
-          @action="retry"
-        />
-      </div>
-
-      <div
-        v-else-if="streamsLoaded && !streamOptions.length"
-        class="flex min-h-0 flex-1 flex-col items-center justify-center p-3"
-      >
-        <OEmptyState
-          size="block"
-          preset="no-streams"
-          :title="t('profiles.noStreams')"
-          :actions="noStreamsActions"
-          data-test="profiles-no-stream"
-          @action="openProfilesIngestion"
-        />
-      </div>
-
-      <!-- As on Logs: a cancelled query with nothing on screen is not "no data". -->
-      <div
-        v-else-if="!hasProfileData && !showSkeleton && queryCancelled"
-        class="flex min-h-0 flex-1 flex-col items-center justify-center p-3"
-        data-test="profiles-search-cancelled"
-      >
-        <OEmptyState preset="search-cancelled" size="block" @action="runQuery(true)" />
-      </div>
-
-      <div
-        v-else-if="!hasProfileData && !showSkeleton"
-        class="flex min-h-0 flex-1 flex-col items-center justify-center p-3"
-        data-test="profiles-no-results"
-      >
-        <OEmptyState preset="no-profiles" size="block" :hide-action="true" />
-      </div>
-
-      <OContent v-else class="flex flex-col gap-2.5 py-2.5 md:min-h-0 md:flex-1">
-        <!-- A failed re-run keeps the last results and says so. -->
-        <OBanner
-          v-if="errorMessage"
-          variant="error"
-          dense
-          inline-actions
-          class="shrink-0"
-          data-test="profiles-error-banner"
-        >
-          {{ errorMessage }}
-          <template #actions>
-            <OButton variant="outline" size="sm" data-test="profiles-error-retry" @click="retry">{{
-              t("emptyState.loadError.action")
-            }}</OButton>
-          </template>
-        </OBanner>
-        <section
-          v-show="!resultsExpanded"
-          class="bg-surface-panel border-border-default rounded-default shrink-0 border"
-          data-test="profiles-series-card"
-        >
-          <header
-            class="border-border-default flex flex-wrap items-center gap-x-2 gap-y-1 border-b px-3 py-1.5 text-sm"
-          >
-            <span class="font-semibold">{{ timeSeriesTitle }}</span>
-            <div
-              v-if="seriesLines.length > 1"
-              class="flex min-w-0 flex-wrap items-center gap-1"
-              data-test="profiles-breakdown-legend"
-            >
-              <OButton
-                v-for="line in seriesLines"
-                :key="line.key"
-                variant="ghost"
-                size="xs"
-                :disabled="line.others"
-                :data-test="`profiles-breakdown-chip-${line.key}`"
-                @click="filterToBreakdownValue(line)"
-              >
-                <span
-                  class="me-1 inline-block size-2 shrink-0 rounded-full"
-                  :style="{ backgroundColor: line.color }"
-                  aria-hidden="true"
-                />{{ line.label }}
-                <OTooltip
-                  v-if="!line.others"
-                  :content="
-                    t('profiles.breakdownFilter', { key: breakdownLabel ?? '', value: line.label })
-                  "
-                />
-              </OButton>
-            </div>
-            <div class="ms-auto flex shrink-0 items-center gap-1.5">
-              <label for="profiles-breakdown" class="text-text-secondary text-xs font-semibold">{{
-                t("profiles.breakdown")
-              }}</label>
-              <OSelect
-                id="profiles-breakdown"
-                :aria-label="t('profiles.breakdown')"
-                :model-value="breakdownLabel ?? BREAKDOWN_NONE"
-                :options="breakdownOptions"
-                size="xs"
-                width="sm"
-                :disabled="!lastRun"
-                data-test="profiles-breakdown-select"
-                @update:model-value="setBreakdown"
-              />
-            </div>
-          </header>
-          <div class="h-36 p-3">
-            <OSkeleton
-              v-if="showSkeleton || seriesLoading"
-              type="rect"
-              class="rounded-default h-full w-full"
-              data-test="profiles-series-skeleton"
-            />
-            <ChartRenderer
-              v-else-if="seriesLines.some((line) => line.points.length)"
-              :data="seriesChartData"
-              class="h-full w-full"
-              @updated:data-zoom="onRangeSelect"
-            />
-            <div
-              v-else
-              class="text-text-secondary flex h-full items-center justify-center text-sm"
-              data-test="profiles-no-series"
-            >
-              {{ t("profiles.noSeries") }}
-            </div>
-          </div>
-        </section>
-
-        <section
-          class="bg-surface-panel border-border-default rounded-default overflow-hidden border md:flex md:min-h-0 md:flex-1 md:flex-col"
-        >
-          <header
-            class="border-border-default flex shrink-0 flex-wrap items-center justify-between gap-2 border-b px-3 py-2 max-md:flex-nowrap"
-          >
-            <OToggleGroup
-              :model-value="activeView"
-              mobile-dropdown
-              data-test="profiles-view"
-              @update:model-value="setView"
-            >
-              <OToggleGroupItem
-                value="top"
-                size="sm"
-                icon-left="table-chart"
-                data-test="profiles-view-top"
-              >
-                {{ t("profiles.viewTop") }}
-              </OToggleGroupItem>
-              <OToggleGroupItem
-                value="flame"
-                size="sm"
-                icon-left="flame"
-                data-test="profiles-view-flame"
-              >
-                {{ t("profiles.viewFlame") }}
-              </OToggleGroupItem>
-              <OToggleGroupItem
-                value="tree"
-                size="sm"
-                icon-left="account-tree"
-                data-test="profiles-view-tree"
-              >
-                {{ t("profiles.viewTree") }}
-              </OToggleGroupItem>
-              <OToggleGroupItem
-                value="sandwich"
-                size="sm"
-                icon-left="swap-vert"
-                data-test="profiles-view-sandwich"
-              >
-                {{ t("profiles.viewSandwich") }}
-              </OToggleGroupItem>
-              <OToggleGroupItem
-                value="compare"
-                size="sm"
-                icon-left="compare-arrows"
-                data-test="profiles-view-compare"
-              >
-                {{ t("profiles.viewCompare") }}
-              </OToggleGroupItem>
-            </OToggleGroup>
-            <div class="min-w-0 flex-1">
-              <OSearchInput
-                v-model="searchQuery"
-                :placeholder="t('profiles.searchFunctions')"
-                data-test="profiles-search-functions"
-              />
-            </div>
-            <span
-              v-if="searchSummary && activeView !== 'compare'"
-              class="text-text-secondary min-w-0 truncate text-xs tabular-nums"
-              data-test="profiles-search-summary"
-              >{{ searchSummary }}</span
-            >
-            <!-- Same expand toggle as the Logs query editor: the results take the chart's space too. -->
-            <OButton
-              :icon-left="resultsExpanded ? 'fullscreen-exit' : 'fullscreen'"
-              variant="ghost"
-              size="icon-toolbar"
-              class="shrink-0"
-              :aria-label="resultsExpanded ? t('search.collapse') : t('search.expand')"
-              data-test="profiles-results-expand"
-              @click="resultsExpanded = !resultsExpanded"
-            >
-              <OTooltip :content="resultsExpanded ? t('search.collapse') : t('search.expand')" />
-            </OButton>
-          </header>
-          <OBanner
-            v-if="sampledPercent"
-            variant="info"
-            icon="info"
-            dense
-            bar
-            class="shrink-0"
-            data-test="profiles-partial-result"
-          >
-            {{ t("profiles.partialResult", { percent: sampledPercent }) }}
-          </OBanner>
-          <!-- Views on the left, Function details beside them (below them on phones). -->
-          <div class="md:flex md:min-h-0 md:flex-1">
-            <div class="relative md:contents">
-              <div
-                ref="viewBodyEl"
-                class="max-md:overflow-x-auto md:flex md:min-h-0 md:min-w-0 md:flex-1 md:flex-col"
-                data-test="profiles-view-body"
-                @scroll.capture.passive="updateScrollFade"
-              >
-                <OTable
-                  v-if="activeView === 'top'"
-                  :data="topRows"
-                  :loading="showSkeleton"
-                  :loading-reset-key="selectedProfileType"
-                  :columns="profileColumns"
-                  :default-columns="false"
-                  row-key="name"
-                  sorting="client"
-                  sort-by="self"
-                  sort-order="desc"
-                  pagination="none"
-                  virtual-scroll
-                  :overscan="isMobile ? 100 : 20"
-                  :scroll-el="isMobile ? resultsScrollEl : null"
-                  :scroll-margin="0"
-                  :show-global-filter="false"
-                  :frame="false"
-                  :fill-height="!isMobile"
-                  class="md:min-h-0 md:flex-1"
-                  :row-height="28"
-                  :enable-column-resize="true"
-                  data-test="profiles-top-table"
-                >
-                  <template #cell-name="{ row, index }">
-                    <span class="flex min-w-0 items-center gap-1">
-                      <ProfilesFunctionMenu
-                        :name="row.name"
-                        :data-test="`profiles-top-row-${index}`"
-                        @copy="copyFunctionName"
-                        @search="searchForFunction"
-                        @show="showInFlameGraph(row.name)"
-                        @sandwich="showSandwich"
-                        @details="showDetails"
-                      />
-                      <span
-                        class="text-text-body min-w-0 truncate font-mono text-xs"
-                        v-html="highlightName(row.name)"
-                      />
-                    </span>
-                  </template>
-                  <template
-                    v-for="cell in VALUE_CELLS"
-                    :key="cell.id"
-                    #[`cell-${cell.id}`]="{ row }"
-                  >
-                    <ODataBarCell
-                      v-if="cell.bar"
-                      :value="shareOf(row[cell.field])"
-                      :max="100"
-                      :display="formatPercent(row[cell.field], mergeResult?.total ?? 0)"
-                      class="text-text-body font-mono text-xs"
-                      :class="{ 'pt-1.5': shareOf(row[cell.field]) > 0 }"
-                    />
-                    <span v-else class="text-text-body font-mono text-xs">{{
-                      formatTableValue(row[cell.field])
-                    }}</span>
-                  </template>
-                </OTable>
-
-                <div
-                  v-else-if="activeView === 'flame'"
-                  class="overflow-auto p-3 md:min-h-0 md:flex-1"
-                >
-                  <!-- Same skeleton idea as the tables: bars that narrow as they go down, like a flame graph. -->
-                  <div
-                    v-if="showSkeleton"
-                    class="flex flex-col gap-1.5"
-                    data-test="profiles-flame-skeleton"
-                  >
-                    <OSkeleton
-                      v-for="width in FLAME_SKELETON_WIDTHS"
-                      :key="width"
-                      type="rect"
-                      class="rounded-default h-6"
-                      :class="width"
-                    />
-                  </div>
-                  <CommonFlameGraph
-                    v-else
-                    ref="flameGraphRef"
-                    :root="mergeResult?.root ?? null"
-                    @focus="flameFocus = $event"
-                    :summary-label="t('profiles.total')"
-                    :summary-value="formatTableValue(mergeResult?.total ?? 0)"
-                    v-bind="flameGraphProps"
-                    v-on="flameGraphEvents"
+              <ODropdownItem data-test="profiles-auto-run-toggle" @select="toggleAutoRun">
+                <template #icon-left>
+                  <OIcon
+                    :name="isAutoRunOn ? 'autorenew' : 'sync-disabled'"
+                    size="sm"
+                    :class="isAutoRunOn ? 'text-accent' : ''"
                   />
-                </div>
+                </template>
+                <span>
+                  <div class="font-medium">
+                    {{ isAutoRunOn ? t("search.turnOffLiveMode") : t("search.turnOnLiveMode") }}
+                  </div>
+                  <div class="text-text-secondary text-xs">
+                    {{ t("search.liveModeTooltip") }}
+                  </div>
+                </span>
+              </ODropdownItem>
+            </ODropdown>
+          </OButtonGroup>
+          <span
+            v-if="!queryLoading && !canQuery"
+            id="profiles-run-reason"
+            class="sr-only"
+            data-test="profiles-run-reason"
+            >{{ runButtonTooltip }}</span
+          >
+        </span>
+        <ShareButton
+          :url="shareUrl"
+          variant="outline"
+          size="icon-toolbar"
+          :disabled="!hasProfileData"
+          class="h-8"
+          data-test="profiles-share-btn"
+        />
+      </div>
+    </div>
+    <div
+      class="border-border-default shrink-0 border-b px-1.5 py-1.5"
+      data-test="profiles-filter-row"
+    >
+      <ProfilesLabelFilters
+        :filters="appliedFilters"
+        :labels="labelNames"
+        :load-values="loadTagValues"
+        @update:filters="setFilters"
+      />
+    </div>
+    <div class="flex min-h-0 flex-1">
+      <ProfilesLabelRail
+        v-if="streamOptions.length"
+        :labels="labelNames"
+        :loading="initializing || metaLoading"
+        :failed="metaFailed"
+        :filters="appliedFilters"
+        :load-values="fetchTagValues"
+        :scope-key="labelRailScope"
+        @pick="pickLabelValue"
+      />
+      <div
+        ref="resultsScrollEl"
+        class="min-h-0 min-w-0 flex-1 overflow-y-auto md:flex md:flex-col md:overflow-hidden"
+        :class="!hasProfileData && streamOptions.length ? 'flex flex-col' : ''"
+      >
+        <!-- Same states as the Metrics explorer: a load error with Retry, and a no-data state that links to setup. -->
+        <div
+          v-if="errorMessage && !hasProfileData"
+          class="flex min-h-0 flex-1 flex-col items-center justify-center p-3"
+        >
+          <OEmptyState
+            size="block"
+            preset="load-error"
+            :description="raw(errorMessage)"
+            data-test="profiles-error"
+            @action="retry"
+          />
+        </div>
 
-                <!-- Sandwich: who calls the function (root at the bottom) above what it calls. -->
-                <div
-                  v-else-if="activeView === 'sandwich'"
-                  class="flex flex-col gap-3 overflow-auto p-3 md:min-h-0 md:flex-1"
-                  data-test="profiles-sandwich"
+        <div
+          v-else-if="streamsLoaded && !streamOptions.length"
+          class="flex min-h-0 flex-1 flex-col items-center justify-center p-3"
+        >
+          <OEmptyState
+            size="block"
+            preset="no-streams"
+            :title="t('profiles.noStreams')"
+            :actions="noStreamsActions"
+            data-test="profiles-no-stream"
+            @action="openProfilesIngestion"
+          />
+        </div>
+
+        <!-- As on Logs: a cancelled query with nothing on screen is not "no data". -->
+        <div
+          v-else-if="!hasProfileData && !showSkeleton && queryCancelled"
+          class="flex min-h-0 flex-1 flex-col items-center justify-center p-3"
+          data-test="profiles-search-cancelled"
+        >
+          <OEmptyState preset="search-cancelled" size="block" @action="runQuery(true)" />
+        </div>
+
+        <div
+          v-else-if="!hasProfileData && !showSkeleton"
+          class="flex min-h-0 flex-1 flex-col items-center justify-center p-3"
+          data-test="profiles-no-results"
+        >
+          <OEmptyState preset="no-profiles" size="block" :hide-action="true" />
+        </div>
+
+        <div v-else class="flex min-h-0 flex-1 flex-col max-md:overflow-y-auto">
+          <!-- A failed re-run keeps the last results and says so. -->
+          <OBanner
+            v-if="errorMessage"
+            variant="error"
+            dense
+            inline-actions
+            class="shrink-0"
+            data-test="profiles-error-banner"
+          >
+            {{ errorMessage }}
+            <template #actions>
+              <OButton
+                variant="outline"
+                size="sm"
+                data-test="profiles-error-retry"
+                @click="retry"
+                >{{ t("emptyState.loadError.action") }}</OButton
+              >
+            </template>
+          </OBanner>
+          <section
+            v-show="!resultsExpanded"
+            class="border-border-default shrink-0 border-b"
+            data-test="profiles-series-card"
+          >
+            <header class="flex flex-wrap items-center gap-x-2 gap-y-1 px-1.5 py-1.5 text-sm">
+              <span class="text-text-secondary text-xs font-semibold">{{ seriesStripUnit }}</span>
+              <template v-if="mergeResult">
+                <span class="text-text-secondary text-xs tabular-nums" data-test="profiles-total">{{
+                  t("profiles.totalValue", { value: formatTableValue(mergeResult.total) })
+                }}</span>
+                <span class="text-text-secondary text-xs tabular-nums" data-test="profiles-took">{{
+                  t("profiles.tookMs", { ms: mergeResult.took })
+                }}</span>
+              </template>
+              <div
+                v-if="seriesLines.length > 1"
+                class="flex min-w-0 flex-wrap items-center gap-1"
+                data-test="profiles-breakdown-legend"
+              >
+                <OButton
+                  v-for="line in seriesLines"
+                  :key="line.key"
+                  variant="ghost"
+                  size="xs"
+                  :disabled="line.others"
+                  :data-test="`profiles-breakdown-chip-${line.key}`"
+                  @click="filterToBreakdownValue(line)"
                 >
-                  <div class="flex flex-wrap items-center gap-2">
-                    <div class="max-w-120 min-w-0 flex-1 max-md:min-w-full">
-                      <OSelect
-                        :model-value="sandwichName"
-                        :label="t('profiles.function')"
-                        label-position="inside"
-                        :options="functionOptions"
-                        searchable
-                        class="w-full"
-                        data-test="profiles-sandwich-function"
-                        @update:model-value="sandwichFunction = $event ? String($event) : null"
+                  <span
+                    class="me-1 inline-block size-2 shrink-0 rounded-full"
+                    :style="{ backgroundColor: line.color }"
+                    aria-hidden="true"
+                  />{{ line.label }}
+                  <OTooltip
+                    v-if="!line.others"
+                    :content="
+                      t('profiles.breakdownFilter', {
+                        key: breakdownLabel ?? '',
+                        value: line.label,
+                      })
+                    "
+                  />
+                </OButton>
+              </div>
+              <div class="ms-auto flex shrink-0 items-center gap-1.5">
+                <label for="profiles-breakdown" class="text-text-secondary text-xs font-semibold">{{
+                  t("profiles.breakdown")
+                }}</label>
+                <OSelect
+                  id="profiles-breakdown"
+                  :aria-label="t('profiles.breakdown')"
+                  :model-value="breakdownLabel ?? BREAKDOWN_NONE"
+                  :options="breakdownOptions"
+                  size="xs"
+                  width="sm"
+                  :disabled="!lastRun"
+                  data-test="profiles-breakdown-select"
+                  @update:model-value="setBreakdown"
+                />
+              </div>
+            </header>
+            <div class="h-36">
+              <OSkeleton
+                v-if="showSkeleton || seriesLoading"
+                type="rect"
+                class="rounded-default h-full w-full"
+                data-test="profiles-series-skeleton"
+              />
+              <ChartRenderer
+                v-else-if="seriesLines.some((line) => line.points.length)"
+                :data="seriesChartData"
+                class="h-full w-full"
+                @updated:data-zoom="onRangeSelect"
+              />
+              <div
+                v-else
+                class="text-text-secondary flex h-full items-center justify-center text-sm"
+                data-test="profiles-no-series"
+              >
+                {{ t("profiles.noSeries") }}
+              </div>
+            </div>
+          </section>
+
+          <section class="md:flex md:min-h-0 md:flex-1 md:flex-col">
+            <header
+              class="border-border-default flex shrink-0 flex-wrap items-center justify-between gap-2 border-b p-1.5 max-md:flex-nowrap"
+            >
+              <div class="min-w-0 flex-1">
+                <OSearchInput
+                  v-model="searchQuery"
+                  :placeholder="t('profiles.searchFunctions')"
+                  data-test="profiles-search-functions"
+                />
+              </div>
+              <span
+                v-if="searchSummary && activeView !== 'compare'"
+                class="text-text-secondary min-w-0 truncate text-xs tabular-nums"
+                data-test="profiles-search-summary"
+                >{{ searchSummary }}</span
+              >
+              <!-- Same expand toggle as the Logs query editor: the results take the chart's space too. -->
+              <OButton
+                :icon-left="resultsExpanded ? 'fullscreen-exit' : 'fullscreen'"
+                variant="ghost"
+                size="icon-toolbar"
+                class="shrink-0"
+                :aria-label="resultsExpanded ? t('search.collapse') : t('search.expand')"
+                data-test="profiles-results-expand"
+                @click="resultsExpanded = !resultsExpanded"
+              >
+                <OTooltip :content="resultsExpanded ? t('search.collapse') : t('search.expand')" />
+              </OButton>
+            </header>
+            <OBanner
+              v-if="sampledPercent"
+              variant="info"
+              icon="info"
+              dense
+              bar
+              class="shrink-0"
+              data-test="profiles-partial-result"
+            >
+              {{ t("profiles.partialResult", { percent: sampledPercent }) }}
+            </OBanner>
+            <div class="md:flex md:min-h-0 md:flex-1">
+              <div class="relative md:contents">
+                <div
+                  ref="viewBodyEl"
+                  class="max-md:overflow-x-auto md:flex md:min-h-0 md:min-w-0 md:flex-1 md:flex-col"
+                  data-test="profiles-view-body"
+                  @scroll.capture.passive="updateScrollFade"
+                >
+                  <OTable
+                    v-if="activeView === 'top'"
+                    :data="topRows"
+                    :loading="showSkeleton"
+                    :loading-reset-key="selectedProfileType"
+                    :columns="profileColumns"
+                    :default-columns="false"
+                    row-key="name"
+                    sorting="client"
+                    sort-by="self"
+                    sort-order="desc"
+                    pagination="none"
+                    virtual-scroll
+                    :overscan="isMobile ? 100 : 20"
+                    :scroll-el="isMobile ? resultsScrollEl : null"
+                    :scroll-margin="0"
+                    :show-global-filter="false"
+                    :frame="false"
+                    :fill-height="!isMobile"
+                    class="md:min-h-0 md:flex-1"
+                    :row-height="28"
+                    :enable-column-resize="true"
+                    data-test="profiles-top-table"
+                  >
+                    <template #cell-name="{ row, index }">
+                      <span class="flex min-w-0 items-center gap-1">
+                        <ProfilesFunctionMenu
+                          :name="row.name"
+                          :data-test="`profiles-top-row-${index}`"
+                          @copy="copyFunctionName"
+                          @search="searchForFunction"
+                          @show="showInFlameGraph(row.name)"
+                          @sandwich="showSandwich"
+                          @details="showDetails"
+                        />
+                        <span
+                          class="text-text-body min-w-0 truncate font-mono text-xs"
+                          v-html="highlightName(row.name)"
+                        />
+                      </span>
+                    </template>
+                    <template
+                      v-for="cell in VALUE_CELLS"
+                      :key="cell.id"
+                      #[`cell-${cell.id}`]="{ row }"
+                    >
+                      <ODataBarCell
+                        v-if="cell.bar"
+                        :value="shareOf(row[cell.field])"
+                        :max="100"
+                        :display="formatPercent(row[cell.field], mergeResult?.total ?? 0)"
+                        class="text-text-body font-mono text-xs"
+                        :class="{ 'pt-1.5': shareOf(row[cell.field]) > 0 }"
+                      />
+                      <span v-else class="text-text-body font-mono text-xs">{{
+                        formatTableValue(row[cell.field])
+                      }}</span>
+                    </template>
+                  </OTable>
+
+                  <div
+                    v-else-if="activeView === 'flame'"
+                    class="overflow-auto p-3 md:min-h-0 md:flex-1"
+                  >
+                    <!-- Same skeleton idea as the tables: bars that narrow as they go down, like a flame graph. -->
+                    <div
+                      v-if="showSkeleton"
+                      class="flex flex-col gap-1.5"
+                      data-test="profiles-flame-skeleton"
+                    >
+                      <OSkeleton
+                        v-for="width in FLAME_SKELETON_WIDTHS"
+                        :key="width"
+                        type="rect"
+                        class="rounded-default h-6"
+                        :class="width"
                       />
                     </div>
-                    <span
-                      v-if="sandwichCoverage"
-                      class="text-text-secondary text-xs"
-                      data-test="profiles-sandwich-coverage"
-                      >{{ t("profiles.treeCoverage", { percent: sandwichCoverage }) }}</span
-                    >
-                  </div>
-                  <div
-                    v-if="showSkeleton"
-                    class="flex flex-col gap-1.5"
-                    data-test="profiles-sandwich-skeleton"
-                  >
-                    <OSkeleton
-                      v-for="width in FLAME_SKELETON_WIDTHS"
-                      :key="width"
-                      type="rect"
-                      class="rounded-default h-6"
-                      :class="width"
-                    />
-                  </div>
-                  <section v-if="!showSkeleton" data-test="profiles-sandwich-callers">
                     <CommonFlameGraph
-                      :key="`callers-${sandwichName}`"
-                      :root="sandwichCallers"
-                      :summary-label="t('profiles.callers')"
-                      :summary-value="formatTableValue(sandwichCallers?.total ?? 0)"
-                      v-bind="flameGraphProps"
-                      initial-root-at-bottom
-                      v-on="flameGraphEvents"
-                    />
-                  </section>
-                  <section v-if="!showSkeleton" data-test="profiles-sandwich-callees">
-                    <CommonFlameGraph
-                      :key="`callees-${sandwichName}`"
-                      :root="sandwichCallees"
-                      :summary-label="t('profiles.callees')"
-                      :summary-value="formatTableValue(sandwichCallees?.total ?? 0)"
+                      v-else
+                      ref="flameGraphRef"
+                      :root="mergeResult?.root ?? null"
+                      @focus="flameFocus = $event"
+                      :summary-label="t('profiles.total')"
+                      :summary-value="formatTableValue(mergeResult?.total ?? 0)"
                       v-bind="flameGraphProps"
                       v-on="flameGraphEvents"
                     />
-                  </section>
-                </div>
+                  </div>
 
-                <ProfilesCompare
-                  v-else-if="activeView === 'compare' && lastRun && orgIdentifier"
-                  v-model:state="compareState"
-                  :org-identifier="orgIdentifier"
-                  :stream="lastRun.query.stream"
-                  :payload="lastRun.payload"
-                  :labels="compareLabels"
-                  :search-query="searchQuery"
-                  :unit-label="tableUnitLabel"
-                  :value-formatter="formatTableValue"
-                  @search="searchForFunction"
-                />
-                <OTable
-                  v-else-if="activeView === 'tree'"
-                  v-model:expanded-ids="expandedStackIds"
-                  :data="stackTree"
-                  :loading="showSkeleton"
-                  :loading-reset-key="selectedProfileType"
-                  :columns="profileColumns"
-                  :default-columns="false"
-                  row-key="id"
-                  tree
-                  tree-column-id="name"
-                  sorting="none"
-                  pagination="none"
-                  :show-global-filter="false"
-                  :frame="false"
-                  :fill-height="!isMobile"
-                  class="md:min-h-0 md:flex-1"
-                  :row-height="28"
-                  :enable-column-resize="true"
-                  data-test="profiles-stack-table"
-                >
-                  <template #cell-name="{ row, index }">
-                    <span class="flex min-w-0 items-center gap-1">
-                      <ProfilesFunctionMenu
-                        :name="row.name"
-                        focusable
-                        :data-test="`profiles-tree-row-${index}`"
-                        @copy="copyFunctionName"
-                        @search="searchForFunction"
-                        @show="focusInFlameGraph(row.id)"
-                        @sandwich="showSandwich"
-                        @details="showDetails"
-                      />
-                      <span
-                        class="text-text-body min-w-0 truncate font-mono text-xs"
-                        v-html="highlightName(row.name)"
-                      />
-                      <span
-                        v-if="row.childCount"
-                        class="text-text-secondary shrink-0 text-xs whitespace-nowrap"
-                        :data-test="`profiles-tree-row-${index}-counts`"
-                        >{{ t("profiles.childCount", { count: row.childCount }, row.childCount) }} ·
-                        {{ t("profiles.nodeCount", { count: row.nodeCount }, row.nodeCount) }}</span
-                      >
-                    </span>
-                  </template>
-                  <template
-                    v-for="cell in VALUE_CELLS"
-                    :key="cell.id"
-                    #[`cell-${cell.id}`]="{ row }"
+                  <!-- Sandwich: who calls the function (root at the bottom) above what it calls. -->
+                  <div
+                    v-else-if="activeView === 'sandwich'"
+                    class="flex flex-col gap-3 overflow-auto p-3 md:min-h-0 md:flex-1"
+                    data-test="profiles-sandwich"
                   >
-                    <ODataBarCell
-                      v-if="cell.bar"
-                      :value="shareOf(row[cell.field])"
-                      :max="100"
-                      :display="formatPercent(row[cell.field], mergeResult?.total ?? 0)"
-                      class="text-text-body font-mono text-xs"
-                      :class="{ 'pt-1.5': shareOf(row[cell.field]) > 0 }"
-                    />
-                    <span v-else class="text-text-body font-mono text-xs">{{
-                      formatTableValue(row[cell.field])
-                    }}</span>
-                  </template>
-                </OTable>
+                    <div class="flex flex-wrap items-center gap-2">
+                      <div class="max-w-120 min-w-0 flex-1 max-md:min-w-full">
+                        <OSelect
+                          :model-value="sandwichName"
+                          :label="t('profiles.function')"
+                          label-position="inside"
+                          :options="functionOptions"
+                          searchable
+                          class="w-full"
+                          data-test="profiles-sandwich-function"
+                          @update:model-value="sandwichFunction = $event ? String($event) : null"
+                        />
+                      </div>
+                      <span
+                        v-if="sandwichCoverage"
+                        class="text-text-secondary text-xs"
+                        data-test="profiles-sandwich-coverage"
+                        >{{ t("profiles.treeCoverage", { percent: sandwichCoverage }) }}</span
+                      >
+                    </div>
+                    <div
+                      v-if="showSkeleton"
+                      class="flex flex-col gap-1.5"
+                      data-test="profiles-sandwich-skeleton"
+                    >
+                      <OSkeleton
+                        v-for="width in FLAME_SKELETON_WIDTHS"
+                        :key="width"
+                        type="rect"
+                        class="rounded-default h-6"
+                        :class="width"
+                      />
+                    </div>
+                    <section v-if="!showSkeleton" data-test="profiles-sandwich-callers">
+                      <CommonFlameGraph
+                        :key="`callers-${sandwichName}`"
+                        :root="sandwichCallers"
+                        :summary-label="t('profiles.callers')"
+                        :summary-value="formatTableValue(sandwichCallers?.total ?? 0)"
+                        v-bind="flameGraphProps"
+                        initial-root-at-bottom
+                        v-on="flameGraphEvents"
+                      />
+                    </section>
+                    <section v-if="!showSkeleton" data-test="profiles-sandwich-callees">
+                      <CommonFlameGraph
+                        :key="`callees-${sandwichName}`"
+                        :root="sandwichCallees"
+                        :summary-label="t('profiles.callees')"
+                        :summary-value="formatTableValue(sandwichCallees?.total ?? 0)"
+                        v-bind="flameGraphProps"
+                        v-on="flameGraphEvents"
+                      />
+                    </section>
+                  </div>
+
+                  <ProfilesCompare
+                    v-else-if="activeView === 'compare' && lastRun && orgIdentifier"
+                    v-model:state="compareState"
+                    :org-identifier="orgIdentifier"
+                    :stream="lastRun.query.stream"
+                    :payload="lastRun.payload"
+                    :labels="compareLabels"
+                    :search-query="searchQuery"
+                    :unit-label="tableUnitLabel"
+                    :value-formatter="formatTableValue"
+                    @search="searchForFunction"
+                  />
+                  <OTable
+                    v-else-if="activeView === 'tree'"
+                    v-model:expanded-ids="expandedStackIds"
+                    :data="stackTree"
+                    :loading="showSkeleton"
+                    :loading-reset-key="selectedProfileType"
+                    :columns="profileColumns"
+                    :default-columns="false"
+                    row-key="id"
+                    tree
+                    tree-column-id="name"
+                    sorting="none"
+                    pagination="none"
+                    :show-global-filter="false"
+                    :frame="false"
+                    :fill-height="!isMobile"
+                    class="md:min-h-0 md:flex-1"
+                    :row-height="28"
+                    :enable-column-resize="true"
+                    data-test="profiles-stack-table"
+                  >
+                    <template #cell-name="{ row, index }">
+                      <span class="flex min-w-0 items-center gap-1">
+                        <ProfilesFunctionMenu
+                          :name="row.name"
+                          focusable
+                          :data-test="`profiles-tree-row-${index}`"
+                          @copy="copyFunctionName"
+                          @search="searchForFunction"
+                          @show="focusInFlameGraph(row.id)"
+                          @sandwich="showSandwich"
+                          @details="showDetails"
+                        />
+                        <span
+                          class="text-text-body min-w-0 truncate font-mono text-xs"
+                          v-html="highlightName(row.name)"
+                        />
+                        <span
+                          v-if="row.childCount"
+                          class="text-text-secondary shrink-0 text-xs whitespace-nowrap"
+                          :data-test="`profiles-tree-row-${index}-counts`"
+                          >{{ t("profiles.childCount", { count: row.childCount }, row.childCount) }}
+                          ·
+                          {{
+                            t("profiles.nodeCount", { count: row.nodeCount }, row.nodeCount)
+                          }}</span
+                        >
+                      </span>
+                    </template>
+                    <template
+                      v-for="cell in VALUE_CELLS"
+                      :key="cell.id"
+                      #[`cell-${cell.id}`]="{ row }"
+                    >
+                      <ODataBarCell
+                        v-if="cell.bar"
+                        :value="shareOf(row[cell.field])"
+                        :max="100"
+                        :display="formatPercent(row[cell.field], mergeResult?.total ?? 0)"
+                        class="text-text-body font-mono text-xs"
+                        :class="{ 'pt-1.5': shareOf(row[cell.field]) > 0 }"
+                      />
+                      <span v-else class="text-text-body font-mono text-xs">{{
+                        formatTableValue(row[cell.field])
+                      }}</span>
+                    </template>
+                  </OTable>
+                </div>
+                <div
+                  v-if="(activeView === 'top' || activeView === 'tree') && showScrollFade"
+                  class="from-text-secondary/30 pointer-events-none absolute inset-y-0 end-0 w-6 to-transparent md:hidden ltr:bg-linear-to-l rtl:bg-linear-to-r"
+                  data-test="profiles-scroll-fade"
+                />
               </div>
-              <div
-                v-if="(activeView === 'top' || activeView === 'tree') && showScrollFade"
-                class="from-text-secondary/30 pointer-events-none absolute inset-y-0 end-0 w-6 to-transparent md:hidden ltr:bg-linear-to-l rtl:bg-linear-to-r"
-                data-test="profiles-scroll-fade"
+              <ProfilesFunctionDetails
+                v-if="detailsRow && activeView !== 'compare'"
+                :name="detailsRow.name"
+                :self="detailsRow.self"
+                :total="detailsRow.total"
+                :grand-total="mergeResult?.total ?? 0"
+                :call-paths="detailsCallPaths"
+                :coverage="detailsCoverage"
+                :folded="detailsFolded"
+                :callers="detailsCallers"
+                :callees="detailsCallees"
+                :value-formatter="formatTableValue"
+                class="border-border-default max-md:border-t md:w-80 md:shrink-0 md:border-s"
+                @close="detailsName = null"
+                @copy="copyFunctionName"
+                @sandwich="showSandwich"
+                @show="showInFlameGraph"
               />
             </div>
-            <ProfilesFunctionDetails
-              v-if="detailsRow && activeView !== 'compare'"
-              :name="detailsRow.name"
-              :self="detailsRow.self"
-              :total="detailsRow.total"
-              :grand-total="mergeResult?.total ?? 0"
-              :call-paths="detailsCallPaths"
-              :coverage="detailsCoverage"
-              :folded="detailsFolded"
-              :callers="detailsCallers"
-              :callees="detailsCallees"
-              :value-formatter="formatTableValue"
-              class="border-border-default max-md:border-t md:w-80 md:shrink-0 md:border-s"
-              @close="detailsName = null"
-              @copy="copyFunctionName"
-              @sandwich="showSandwich"
-              @show="showInFlameGraph"
-            />
-          </div>
-        </section>
-      </OContent>
+          </section>
+        </div>
+      </div>
     </div>
-  </OPageLayout>
+  </div>
 </template>
 
 <script setup lang="ts">
@@ -703,14 +705,12 @@ import { useThemeRevision } from "@/composables/useTheme";
 import { useRoute, useRouter, type LocationQuery } from "vue-router";
 import type { EmptyStateAction } from "@/lib/core/EmptyState/presets";
 import DateTimePickerDashboard from "@/components/DateTimePickerDashboard.vue";
-import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OButtonGroup from "@/lib/core/Button/OButtonGroup.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
 import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
 import { useAutoRunToggle } from "@/composables/dashboard/useAutoRunToggle";
-import OContent from "@/lib/core/Content/OContent.vue";
 import OToggleGroup from "@/lib/core/ToggleGroup/OToggleGroup.vue";
 import OToggleGroupItem from "@/lib/core/ToggleGroup/OToggleGroupItem.vue";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
@@ -727,6 +727,7 @@ import CommonFlameGraph from "@/components/common/FlameGraphView.vue";
 import ShareButton from "@/components/common/ShareButton.vue";
 import BetaBadge from "@/components/common/BetaBadge.vue";
 import ProfilesLabelFilters from "./ProfilesLabelFilters.vue";
+import ProfilesLabelRail from "./ProfilesLabelRail.vue";
 import ProfilesFunctionMenu from "./ProfilesFunctionMenu.vue";
 import ProfilesFunctionDetails from "./ProfilesFunctionDetails.vue";
 import ProfilesCompare, { type CompareState } from "./ProfilesCompare.vue";
@@ -949,6 +950,8 @@ const errorMessage = ref("");
 const streamsLoaded = ref(false);
 // True while initPage loads streams, meta and the first query, so no empty state flashes in between.
 const initializing = ref(false);
+const metaLoading = ref(false);
+const metaFailed = ref(false);
 // While a query runs, every view shows a skeleton in place of the old results, as Logs does.
 const showSkeleton = computed(() => queryLoading.value || initializing.value);
 const FLAME_SKELETON_WIDTHS = ["w-full", "w-11/12", "w-3/4", "w-7/12", "w-5/12", "w-1/4"];
@@ -1365,10 +1368,10 @@ const profileTypeLabel = (profileType: ProfileTypeMeta) => {
   return raw(`${friendly ? t(friendly) : type} (${seriesUnitLabel(type, unit)})`);
 };
 
-const timeSeriesTitle = computed(() =>
+const seriesStripUnit = computed(() =>
   isCpuMetric.value
     ? t("profiles.cpuUsage", { cpu: raw("CPU"), unit: raw("cores") })
-    : t("profiles.timeSeriesTitle"),
+    : seriesUnitLabel(currentType.value, currentUnit.value),
 );
 
 const tableUnitLabel = computed(() => {
@@ -1631,6 +1634,25 @@ const setLabelFilter = (key: string, value: string, index = -1) => {
   appliedFilters.value = next;
 };
 
+const pickLabelValue = async (label: string, value: string) => {
+  setLabelFilter(label, value);
+  await runOrMarkPending();
+};
+
+// A re-run of a relative window changes the data without changing any other scope input.
+const queryRunCount = ref(0);
+
+const labelRailScope = computed(() =>
+  JSON.stringify([
+    selectedStream.value,
+    selectedService.value,
+    selectedProfileType.value,
+    dateState.value,
+    appliedFilters.value,
+    queryRunCount.value,
+  ]),
+);
+
 /** A click on a Breakdown legend chip filters the page to that value. */
 const filterToBreakdownValue = async (line: SeriesLine) => {
   if (line.others || !breakdownLabel.value) return;
@@ -1653,13 +1675,14 @@ const setFilters = async (next: ProfileFilter[]) => {
   await runOrMarkPending();
 };
 
-/** A label's values for the filter builder; a filter on that label must not narrow its own list. */
-const loadTagValues = async (tag: string, search: string): Promise<string[]> => {
+/** A label's values; a filter on that label must not narrow its own list. Rejects on failure so the rail never caches it as "No values". */
+const fetchTagValues = async (tag: string, search: string): Promise<string[]> => {
   const org = orgIdentifier.value;
   const stream = selectedStream.value;
   const range = resolveTimeRange();
   const profileType = currentProfileType.value;
-  if (!org || !stream || !tag || !range) return [];
+  if (!org || !stream || !tag || !range)
+    throw new Error("tag values need an org, stream, label and range");
   const requestSeq = tagValuesRequestSeq;
   const body = {
     service_name: selectedService.value || undefined,
@@ -1681,13 +1704,17 @@ const loadTagValues = async (tag: string, search: string): Promise<string[]> => 
     tagValuesCache.set(key, request);
     request.catch(() => tagValuesCache.delete(key));
   }
+  const values = await request;
+  if (requestSeq !== tagValuesRequestSeq) throw new Error("tag values request superseded");
+  const needle = search.trim().toLowerCase();
+  return needle ? values.filter((value) => value.toLowerCase().includes(needle)) : values;
+};
+
+/** The filter builder gets an empty list on any failure, as the Metrics label filter does; the results stay. */
+const loadTagValues = async (tag: string, search: string): Promise<string[]> => {
   try {
-    const values = await request;
-    if (requestSeq !== tagValuesRequestSeq) return [];
-    const needle = search.trim().toLowerCase();
-    return needle ? values.filter((value) => value.toLowerCase().includes(needle)) : values;
+    return await fetchTagValues(tag, search);
   } catch {
-    // As the Metrics label filter does: the value list stays empty, and the results stay.
     return [];
   }
 };
@@ -1753,6 +1780,8 @@ const loadMeta = async () => {
   const requestSeq = ++metaRequestSeq;
   const run = initRunSeq;
   const isStale = () => requestSeq !== metaRequestSeq || isStaleRun(run, org);
+  metaLoading.value = true;
+  metaFailed.value = false;
   // The server scopes only profile_types to service_name; services always lists every service.
   const fetchMeta = (service: string | null) =>
     profilesService.meta(org, stream, {
@@ -1796,7 +1825,10 @@ const loadMeta = async () => {
     }
   } catch (error) {
     if (isStale()) return;
+    metaFailed.value = true;
     errorMessage.value = buildErrorMessage(error);
+  } finally {
+    if (requestSeq === metaRequestSeq) metaLoading.value = false;
   }
 };
 
@@ -1840,6 +1872,7 @@ const runQuery = async (userRun = false) => {
   const range = resolveTimeRange();
   const payload = queryPayload(range);
   if (!org || !stream || !payload || !range) return;
+  queryRunCount.value += 1;
   // Only the run started with the link's inputs may keep its focus, even if it is superseded or fails.
   const keepFocus = keepSeededFocus;
   keepSeededFocus = false;

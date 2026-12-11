@@ -2170,7 +2170,6 @@
   },
   "profiles": {
     "title": "Profielen",
-    "subtitle": "Volg CPU-, geheugen- en lockgebruik per functie",
     "stream": "Stream",
     "dataSource": "Gegevensbron",
     "service": "Service",
@@ -2182,7 +2181,6 @@
     "runQuery": "Query uitvoeren",
     "runOptions": "Uitvoeropties",
     "runNeedsProfileType": "Pick a stream and a profile type with data in this time range",
-    "timeSeriesTitle": "Profielwaarden in de tijd",
     "breakdown": "Uitsplitsing",
     "breakdownNone": "Geen",
     "breakdownOthers": "Overige",

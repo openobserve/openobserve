@@ -2170,7 +2170,6 @@
   },
   "profiles": {
     "title": "Profils",
-    "subtitle": "Suivez l'utilisation du CPU, de la mémoire et des verrous par fonction",
     "stream": "Flux",
     "dataSource": "Source de données",
     "service": "Service",
@@ -2182,7 +2181,6 @@
     "runQuery": "Exécuter la requête",
     "runOptions": "Options d'exécution",
     "runNeedsProfileType": "Choisissez un flux et un type de profil contenant des données sur cette période",
-    "timeSeriesTitle": "Valeurs de profil dans le temps",
     "breakdown": "Répartition",
     "breakdownNone": "Aucun",
     "breakdownOthers": "Autres",

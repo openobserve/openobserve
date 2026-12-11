@@ -2170,7 +2170,6 @@
   },
   "profiles": {
     "title": "性能分析",
-    "subtitle": "按函数跟踪 CPU、内存和锁的使用情况",
     "stream": "数据流",
     "dataSource": "数据源",
     "service": "服务",
@@ -2182,7 +2181,6 @@
     "runQuery": "运行查询",
     "runOptions": "运行选项",
     "runNeedsProfileType": "Pick a stream and a profile type with data in this time range",
-    "timeSeriesTitle": "性能值时间序列",
     "breakdown": "细分",
     "breakdownNone": "无",
     "breakdownOthers": "其他",

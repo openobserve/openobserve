@@ -2170,7 +2170,6 @@
   },
   "profiles": {
     "title": "Perfis",
-    "subtitle": "Acompanhe o uso de CPU, memória e bloqueios por função",
     "stream": "Stream",
     "dataSource": "Fonte de dados",
     "service": "Serviço",
@@ -2182,7 +2181,6 @@
     "runQuery": "Executar consulta",
     "runOptions": "Opções de execução",
     "runNeedsProfileType": "Pick a stream and a profile type with data in this time range",
-    "timeSeriesTitle": "Valores de perfil ao longo do tempo",
     "breakdown": "Desagregação",
     "breakdownNone": "Nenhum",
     "breakdownOthers": "Outros",

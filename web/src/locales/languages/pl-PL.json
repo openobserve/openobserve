@@ -2170,7 +2170,6 @@
   },
   "profiles": {
     "title": "Profile",
-    "subtitle": "Śledź użycie CPU, pamięci i blokad według funkcji",
     "stream": "Strumień",
     "dataSource": "Źródło danych",
     "service": "Usługa",
@@ -2182,7 +2181,6 @@
     "runQuery": "Uruchom zapytanie",
     "runOptions": "Opcje uruchamiania",
     "runNeedsProfileType": "Pick a stream and a profile type with data in this time range",
-    "timeSeriesTitle": "Wartości profilu w czasie",
     "breakdown": "Podział",
     "breakdownNone": "Brak",
     "breakdownOthers": "Pozostałe",
