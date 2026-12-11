@@ -495,13 +495,18 @@ async fn write_rows(rows: &[json::Value], stream: StreamParams) -> WriteOutcome 
     }
 }
 
-/// An `Err` returns before any write; `write_failed` may follow a partial WAL write.
+/// An `Err` returns before any write: only a resource breaker passes, the rest are permanent.
+/// `write_failed` may follow a partial WAL write.
 fn classify_local(
     result: infra::errors::Result<ingestion::IngestionResponse>,
     rows: usize,
 ) -> WriteOutcome {
     match result {
-        Err(e) => WriteOutcome::Retry(e.to_string()),
+        Err(e @ infra::errors::Error::ResourceError(_)) => WriteOutcome::Retry(e.to_string()),
+        Err(e) => WriteOutcome::Refused {
+            rows,
+            reason: e.to_string(),
+        },
         Ok(resp) if resp.write_failed => WriteOutcome::Ambiguous(WRITE_FAILED_MESSAGE.to_string()),
         Ok(resp) if resp.code == 503 => {
             WriteOutcome::Retry(resp.error.unwrap_or_else(|| "503".to_string()))
@@ -520,7 +525,7 @@ fn classify_local(
     }
 }
 
-/// The ingester answers a strict request with 500 for a failed write and 207 for refused rows.
+/// A strict reply: 500 for a failed write, 207 for refused rows, the error code before a write.
 fn classify_grpc(
     result: Result<cluster_rpc::IngestionResponse, IngestCallError>,
     rows: usize,
@@ -529,7 +534,7 @@ fn classify_grpc(
         Ok(resp) => resp,
         Err(IngestCallError::NoIngester(e)) => return WriteOutcome::Retry(e),
         Err(IngestCallError::Status { status, .. }) => {
-            return classify_grpc_status(status.code(), status.to_string(), rows);
+            return classify_grpc_status(&status, rows);
         }
     };
     match resp.status_code {
@@ -548,10 +553,16 @@ fn classify_grpc(
     }
 }
 
-/// The RPC was sent, so a transport `Unavailable` may follow a write: only refusals are certain.
-fn classify_grpc_status(code: tonic::Code, message: String, rows: usize) -> WriteOutcome {
+/// A failed connect sent nothing; once sent, a transport `Unavailable` may follow a write.
+fn classify_grpc_status(status: &tonic::Status, rows: usize) -> WriteOutcome {
     use tonic::Code;
-    match code {
+    let message = status.to_string();
+    // tonic wraps every failed connect, a cached channel's reconnect too, in `ConnectError`.
+    let mut sources = std::iter::successors(std::error::Error::source(status), |e| e.source());
+    if sources.any(|e| e.is::<tonic::ConnectError>()) {
+        return WriteOutcome::Retry(message);
+    }
+    match status.code() {
         Code::InvalidArgument
         | Code::NotFound
         | Code::AlreadyExists
@@ -785,6 +796,13 @@ mod tests {
                 ("ambiguous", 0),
             ),
             (
+                "grpc connect refused, nothing sent",
+                status(tonic::Status::from_error(Box::new(tonic::ConnectError(
+                    Box::new(std::io::Error::from(std::io::ErrorKind::ConnectionRefused)),
+                )))),
+                ("retry", 0),
+            ),
+            (
                 "grpc deadline",
                 status(tonic::Status::deadline_exceeded("")),
                 ("ambiguous", 0),
@@ -795,8 +813,13 @@ mod tests {
                 ("retry", 0),
             ),
             (
-                "local error before the write",
+                "local refusal before the write",
                 local(Err(blocked)),
+                ("refused", 4),
+            ),
+            (
+                "local resource breaker",
+                local(Err(infra::errors::Error::ResourceError(String::new()))),
                 ("retry", 0),
             ),
             (
@@ -812,8 +835,8 @@ mod tests {
         }
     }
 
-    /// Plans the writes it is given and fails the first attempt at one destination.
-    struct FailOnce {
+    /// Plans the writes it is given and fails the first two attempts at one destination.
+    struct FailTwice {
         writes: fn() -> Vec<PendingWrite>,
         fails: Destination,
         attempts: std::sync::Mutex<HashMap<String, usize>>,
@@ -821,7 +844,7 @@ mod tests {
     }
 
     #[async_trait::async_trait]
-    impl BatchPublisher for FailOnce {
+    impl BatchPublisher for FailTwice {
         async fn plan(&self, _worker_id: usize, _batch: Vec<ReportingData>) -> Vec<PendingWrite> {
             (self.writes)()
         }
@@ -834,7 +857,7 @@ mod tests {
                 *n += 1;
                 *n
             };
-            if write.destination == self.fails && attempt == 1 {
+            if write.destination == self.fails && attempt <= 2 {
                 return WriteOutcome::Retry("ingester unavailable".to_string());
             }
             *self.written.lock().unwrap().entry(key).or_default() += write.rows.len();
@@ -855,7 +878,7 @@ mod tests {
             json::json!({"org_id": "b", "num_records": 2}),
         ];
         let copies = HashSet::from(["a".to_string()]);
-        split_usages(rows, "local", &copies, &HashMap::new())
+        split_usages(rows, "both", &copies, &HashMap::new())
     }
 
     fn trigger_writes() -> Vec<PendingWrite> {
@@ -875,26 +898,19 @@ mod tests {
             &'a str,
             fn() -> Vec<PendingWrite>,
             &'a Destination,
-            [(&'a Destination, usize); 2],
+            &'a [(&'a Destination, usize)],
         );
-        let cases: [Case; 3] = [
-            (
-                "_meta",
-                usage_writes,
-                &meta_usage,
-                [(&meta_usage, 2), (&a_usage, 1)],
-            ),
-            (
-                "per-org copy",
-                usage_writes,
-                &a_usage,
-                [(&meta_usage, 2), (&a_usage, 1)],
-            ),
+        let remote = Destination::Remote;
+        let usage_rows = [(&remote, 2), (&meta_usage, 2), (&a_usage, 1)];
+        let cases: [Case; 4] = [
+            ("_meta", usage_writes, &meta_usage, &usage_rows),
+            ("per-org copy", usage_writes, &a_usage, &usage_rows),
+            ("remote", usage_writes, &remote, &usage_rows),
             (
                 "trigger",
                 trigger_writes,
                 &a_triggers,
-                [(&meta_triggers, 2), (&a_triggers, 1)],
+                &[(&meta_triggers, 2), (&a_triggers, 1)],
             ),
         ];
         for (name, writes, fails, expected) in cases {
@@ -902,7 +918,7 @@ mod tests {
             // Room for the batch alone: the retry takes its bytes from the batch's reservation.
             let quota = Arc::new(ByteQuota::new(2 * marker().estimated_bytes()));
             let buffer = Arc::new(ReportingBuffer::new(1, quota));
-            let stub = Arc::new(FailOnce {
+            let stub = Arc::new(FailTwice {
                 writes,
                 fails: fails.clone(),
                 attempts: Default::default(),
@@ -920,7 +936,7 @@ mod tests {
             assert_eq!(*stub.written.lock().unwrap(), written, "{name}");
             let attempts: HashMap<String, usize> = expected
                 .iter()
-                .map(|(d, _)| (format(d), if *d == fails { 2 } else { 1 }))
+                .map(|(d, _)| (format(d), if *d == fails { 3 } else { 1 }))
                 .collect();
             assert_eq!(*stub.attempts.lock().unwrap(), attempts, "{name}");
             assert!(
@@ -940,99 +956,6 @@ mod tests {
             let outcome = write_destination(remote.expect(mode)).await;
             assert_eq!(class(outcome), ("refused", 2), "{mode}");
         }
-    }
-
-    #[cfg(feature = "enterprise")]
-    #[tokio::test]
-    async fn remote_503_twice_then_ok_writes_each_row_once() {
-        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
-
-        use tokio::{io::AsyncWriteExt, net::TcpListener};
-
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        let accepted = Arc::new(AtomicUsize::new(0));
-        let counted = accepted.clone();
-        tokio::spawn(async move {
-            for status in [503, 503, 200] {
-                let Ok((mut sock, _)) = listener.accept().await else {
-                    return;
-                };
-                let body = read_body(&mut sock).await;
-                if status == 200 {
-                    let rows = json::from_slice::<Vec<json::Value>>(&body).map_or(0, |r| r.len());
-                    counted.fetch_add(rows, SeqCst);
-                }
-                let resp = format!(
-                    "HTTP/1.1 {status} STUB\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
-                );
-                let _ = sock.write_all(resp.as_bytes()).await;
-            }
-        });
-
-        // Enterprise reports in `both` mode, which sends this copy beside the `_meta` write.
-        let rows = ["a", "b", "c"]
-            .map(|org| json::json!({"org_id": org}))
-            .to_vec();
-        let writes = split_usages(rows, "both", &HashSet::new(), &HashMap::new());
-        let remote = writes
-            .iter()
-            .find(|w| w.destination == Destination::Remote)
-            .unwrap();
-        let target = RemoteTarget {
-            url: format!("http://{addr}/api/_meta/usage/_json")
-                .parse()
-                .unwrap(),
-            auth: "Basic dXNlcjpwYXNz".to_string(),
-        };
-        let mut outcomes = Vec::new();
-        for _ in 0..3 {
-            outcomes.push(send_remote(&HTTP, &target, &remote.rows).await);
-        }
-        assert!(
-            matches!(
-                outcomes.as_slice(),
-                [
-                    WriteOutcome::Retry(_),
-                    WriteOutcome::Retry(_),
-                    WriteOutcome::Written
-                ]
-            ),
-            "{outcomes:?}"
-        );
-        assert_eq!(accepted.load(SeqCst), 3);
-    }
-
-    #[cfg(feature = "enterprise")]
-    async fn read_body(sock: &mut tokio::net::TcpStream) -> Vec<u8> {
-        use tokio::io::AsyncReadExt;
-
-        let mut buf = Vec::new();
-        let mut chunk = [0u8; 4096];
-        let (end, len) = loop {
-            let n = sock.read(&mut chunk).await.unwrap_or(0);
-            if n == 0 {
-                return Vec::new();
-            }
-            buf.extend_from_slice(&chunk[..n]);
-            if let Some(end) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
-                let headers = String::from_utf8_lossy(&buf[..end]).to_lowercase();
-                let len = headers
-                    .lines()
-                    .find_map(|l| l.strip_prefix("content-length:"))
-                    .and_then(|v| v.trim().parse::<usize>().ok())
-                    .unwrap_or(0);
-                break (end + 4, len);
-            }
-        };
-        while buf.len() < end + len {
-            let n = sock.read(&mut chunk).await.unwrap_or(0);
-            if n == 0 {
-                break;
-            }
-            buf.extend_from_slice(&chunk[..n]);
-        }
-        buf[end..].to_vec()
     }
 
     #[test]

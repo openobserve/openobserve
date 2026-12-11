@@ -50,6 +50,8 @@ use tokio::{
 pub const SHUTDOWN_FLUSH_DEADLINE: Duration = Duration::from_secs(15);
 const RETRY_FIRST: Duration = Duration::from_secs(1);
 const RETRY_CAP: Duration = Duration::from_secs(60);
+/// About ten minutes of backoff; a write still refused after that is counted, not kept.
+const MAX_RETRIES: u32 = 15;
 
 static BATCH_PUBLISHER: OnceLock<Arc<dyn BatchPublisher>> = OnceLock::new();
 static QUOTA: Lazy<Arc<ByteQuota>> = Lazy::new(|| {
@@ -396,21 +398,23 @@ impl Reporter {
             self.schedule_retry(write);
             return;
         }
-        if !self.settle(&write) {
-            return;
-        }
-        let (kind, destination, rows) = (write.kind, write.destination.label(), write.rows.len());
-        let stats = self.buffer.stats();
-        stats.dropped(kind, destination, DropReason::MemoryQuota, rows as u64);
-        count_dropped_usage_rows(&write);
-        log::error!(
-            "[SELF-REPORTING] {rows} {} rows for {destination} dropped: no memory left to hold them for a retry",
-            kind.as_str()
+        self.drop_write(
+            &write,
+            DropReason::MemoryQuota,
+            "no memory left to hold them for a retry",
         );
     }
 
     /// Leaves the in-flight count under the retry lock, so shutdown counts the rows exactly once.
     fn schedule_retry(&self, mut write: PendingWrite) {
+        if write.attempts >= MAX_RETRIES {
+            self.drop_write(
+                &write,
+                DropReason::Refused,
+                "still refused after every retry",
+            );
+            return;
+        }
         write.attempts += 1;
         write.due = Instant::now() + backoff(write.attempts);
         let mut list = lock(&self.retry);
@@ -421,6 +425,21 @@ impl Reporter {
             self.buffer.retry_rows_changed(write.kind, rows as i64);
             list.push(write);
         }
+    }
+
+    /// Counts the write's rows as dropped, unless shutdown already counted them in flight.
+    fn drop_write(&self, write: &PendingWrite, reason: DropReason, why: &str) {
+        if !self.settle(write) {
+            return;
+        }
+        let (kind, destination, rows) = (write.kind, write.destination.label(), write.rows.len());
+        let stats = self.buffer.stats();
+        stats.dropped(kind, destination, reason, rows as u64);
+        count_dropped_usage_rows(write);
+        log::error!(
+            "[SELF-REPORTING] {rows} {} rows for {destination} dropped: {why}",
+            kind.as_str()
+        );
     }
 
     /// Takes the write's rows out of the in-flight count; `false` once shutdown counted them.
@@ -949,6 +968,8 @@ mod tests {
         RetryStalls,
         /// Like `Ambiguous`, and the first health write fails.
         AmbiguousHealthFailsFirst,
+        /// Every write asks for a retry.
+        AlwaysRetry,
     }
 
     /// Plans one write per batch and records what reached each destination.
@@ -1037,6 +1058,10 @@ mod tests {
                         return WriteOutcome::Retry("unavailable".to_string());
                     }
                     std::future::pending::<()>().await;
+                }
+                Mode::AlwaysRetry => {
+                    self.calls.fetch_add(1, Ordering::Relaxed);
+                    return WriteOutcome::Retry("unavailable".to_string());
                 }
                 Mode::SlowRetryFirst => {
                     if self.calls.fetch_add(1, Ordering::Relaxed) == 0 {
@@ -1130,6 +1155,18 @@ mod tests {
             reporter.next_due().is_none(),
             "the due retry waited for the buffer to empty"
         );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_write_still_refused_after_every_retry_is_counted() {
+        let stub = Stub::new(Mode::AlwaysRetry);
+        let buffer = buffer(1);
+        let reporter = Reporter::start(buffer.clone(), stub.clone(), 1, Duration::from_secs(60));
+        buffer.push(trigger_row()).unwrap();
+        time::sleep(Duration::from_secs(3600)).await;
+        assert_eq!(stub.calls.load(Ordering::Relaxed), MAX_RETRIES as usize + 1);
+        assert_eq!(buffer.stats().take().refused, 1);
+        assert!(reporter.next_due().is_none());
     }
 
     #[tokio::test(start_paused = true)]

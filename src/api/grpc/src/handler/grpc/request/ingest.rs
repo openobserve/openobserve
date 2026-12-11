@@ -310,10 +310,7 @@ impl Ingest for Ingester {
 
         let reply = match resp {
             Ok(_) => metrics_reply.unwrap_or_else(ok_reply),
-            Err(err) => IngestionResponse {
-                status_code: 500,
-                message: err.to_string(),
-            },
+            Err(err) => error_reply(strict, &err),
         };
 
         // metrics
@@ -326,6 +323,18 @@ impl Ingest for Ingester {
             .inc();
 
         Ok(Response::new(reply))
+    }
+}
+
+/// A strict caller gets the error's HTTP code, so it resends only a transient refusal (503).
+fn error_reply(strict: bool, err: &Error) -> IngestionResponse {
+    IngestionResponse {
+        status_code: if strict {
+            i32::from(err.http_status())
+        } else {
+            500
+        },
+        message: err.to_string(),
     }
 }
 
@@ -641,6 +650,13 @@ mod tests {
             assert_eq!(code(&clean), 200);
         }
         assert!(writer_logs_reply(None, false, &failed).is_none());
+        for (strict, err, code) in [
+            (true, Error::ResourceError(String::new()), 503),
+            (true, Error::IngestionError(String::new()), 400),
+            (false, Error::ResourceError(String::new()), 500),
+        ] {
+            assert_eq!(error_reply(strict, &err).status_code, code, "{err:?}");
+        }
     }
 
     async fn meta_store() {
