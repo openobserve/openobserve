@@ -171,12 +171,13 @@ pub async fn search_multi(
 ) -> Response {
     let start = std::time::Instant::now();
     let http_span = context::http_span!("/api/{org_id}/_search_multi", org_id = org_id.clone());
-    let ctx = match SearchCtx::from_request(org_id, user_email, &headers, &http_span, query).await {
+    let ctx = SearchCtx::from_request(org_id, user_email, &headers, &http_span, query).await;
+    let mut ctx = match ctx {
         Ok(ctx) => ctx,
         Err(refusal) => return refusal.response,
     };
 
-    let res = match prepare_multi(&ctx, multi_req).await {
+    let res = match prepare_multi(&mut ctx, multi_req).await {
         Ok(multi) => {
             let (inputs, per_query, post_vrl) =
                 (multi.inputs, multi.per_query_response, multi.post_vrl);
@@ -496,7 +497,8 @@ pub async fn search_multi_stream(
     body: Bytes,
 ) -> Response {
     let http_span = context::http_span!("/api/{org_id}/_search_multi_stream");
-    let ctx = match SearchCtx::from_request(org_id, user_email, &headers, &http_span, query).await {
+    let ctx = SearchCtx::from_request(org_id, user_email, &headers, &http_span, query).await;
+    let mut ctx = match ctx {
         Ok(ctx) => ctx.with_audit("_search_multi_stream", &body),
         Err(refusal) => return refusal.response,
     };
@@ -509,7 +511,7 @@ pub async fn search_multi_stream(
     let multi_req = json::from_slice::<search::MultiStreamRequest>(&body)
         .or_else(|_| parse_simple_multi_stream_request(&body));
     let prepared = match multi_req {
-        Ok(multi_req) => prepare_multi(&ctx, multi_req).await,
+        Ok(multi_req) => prepare_multi(&mut ctx, multi_req).await,
         Err(e) => Err(Refusal::error(e, &ctx.trace_id)),
     };
     let MultiSearch {
@@ -527,9 +529,12 @@ pub async fn search_multi_stream(
 
 /// Splits a multi search into its queries and checks every one before any runs.
 async fn prepare_multi(
-    ctx: &SearchCtx,
+    ctx: &mut SearchCtx,
     multi_req: search::MultiStreamRequest,
 ) -> Result<MultiSearch, Refusal> {
+    // `check` converts a UI histogram for one query only; a multi search runs its SQL as sent.
+    ctx.url_query.remove("is_ui_histogram");
+
     if let Some(Err(e)) = multi_req.search_type.map(client_search_type) {
         return Err(Refusal::bad_request(&e.to_string()));
     }
@@ -591,7 +596,7 @@ mod tests {
     use openobserve_api_common::extractors::Headers;
     use openobserve_core::auth::UserEmail;
 
-    use super::{around_multi, parse_simple_multi_stream_request};
+    use super::{SearchCtx, around_multi, parse_simple_multi_stream_request};
 
     #[test]
     fn test_parse_simple_multi_stream_request_use_index() {
@@ -623,6 +628,29 @@ mod tests {
             decode < check,
             "base64 SQL must be decoded before it is parsed for permissions"
         );
+    }
+
+    // The cloud build checks the org's trial period first, which answers before the check.
+    #[cfg(not(feature = "cloud"))]
+    #[tokio::test]
+    async fn multi_search_runs_its_sql_as_sent_under_the_ui_histogram_flag() {
+        let sql = r#"SELECT * FROM "default" WHERE level = 'error'"#;
+        let body = serde_json::json!({"sql": [sql], "start_time": 1, "end_time": 2});
+        let multi_req: MultiStreamRequest = serde_json::from_value(body).unwrap();
+        let url = HashMap::from([("is_ui_histogram".to_string(), "true".to_string())]);
+        let user = UserEmail {
+            user_id: "user@example.com".to_string(),
+        };
+        let span = tracing::Span::none();
+        let mut ctx = SearchCtx::from_request("org".into(), user, &HeaderMap::new(), &span, url)
+            .await
+            .unwrap_or_else(|_| panic!("context"));
+
+        let multi = super::prepare_multi(&mut ctx, multi_req)
+            .await
+            .unwrap_or_else(|_| panic!("refused"));
+
+        assert_eq!(multi.inputs[0].req.query.sql, sql);
     }
 
     #[test]

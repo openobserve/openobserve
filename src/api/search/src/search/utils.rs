@@ -83,9 +83,10 @@ pub async fn enrich_field_error(
     }
 }
 
-pub async fn validate_query_fields(
+/// Refuses a field `sql` reads that is not in the schema, or the UDS, of one of `stream_names`.
+pub async fn validate_query_fields<S: AsRef<str>>(
     org_id: &str,
-    stream_name: &str,
+    stream_names: &[S],
     stream_type: StreamType,
     sql: &str,
 ) -> Result<(), Error> {
@@ -95,6 +96,20 @@ pub async fn validate_query_fields(
     };
     let sql = Sql::new(&search_query, org_id, stream_type, None).await?;
 
+    for stream_name in stream_names {
+        validate_stream_fields(org_id, stream_name.as_ref(), stream_type, &sql).await?;
+    }
+
+    Ok(())
+}
+
+/// Checks the fields `sql` reads from `stream_name` against that stream's schema and UDS.
+async fn validate_stream_fields(
+    org_id: &str,
+    stream_name: &str,
+    stream_type: StreamType,
+    sql: &Sql,
+) -> Result<(), Error> {
     // A bare stream name can refer to multiple types within the same query.
     let mut targets: Vec<_> = sql
         .stream_names
@@ -380,10 +395,10 @@ JOIN "test1" AS b"#;
         // Validate both streams:
         // - stream_name_a (oly) should pass (continent is in UDS)
         // - stream_name_b (test1) should fail (continent is NOT in UDS)
-        let result_a = validate_query_fields(org_id, stream_name_a, stream_type, sql).await;
+        let result_a = validate_query_fields(org_id, &[stream_name_a], stream_type, sql).await;
         assert!(result_a.is_ok(), "Expected oly validation to pass");
 
-        let result = validate_query_fields(org_id, stream_name_b, stream_type, sql).await;
+        let result = validate_query_fields(org_id, &[stream_name_b], stream_type, sql).await;
 
         // Cleanup
         {
@@ -437,7 +452,7 @@ JOIN "test1" AS b"#;
 
         let result = validate_query_fields(
             "test_org_uds_hint",
-            "app",
+            &["app"],
             StreamType::Logs,
             r#"SELECT hidden FROM "app""#,
         )
@@ -475,8 +490,8 @@ JOIN "test1" AS b"#;
         }
 
         let sql = r#"SELECT a.ip, b.country FROM "app" AS a JOIN "enrichment_tables"."geo" AS b ON a.ip = b.addr"#;
-        let logs_res = validate_query_fields(org_id, "app", StreamType::Logs, sql).await;
-        let enrich_res = validate_query_fields(org_id, "geo", StreamType::Logs, sql).await;
+        let logs_res = validate_query_fields(org_id, &["app"], StreamType::Logs, sql).await;
+        let enrich_res = validate_query_fields(org_id, &["geo"], StreamType::Logs, sql).await;
 
         {
             let mut w = STREAM_SCHEMAS_LATEST.write().await;
@@ -543,10 +558,10 @@ JOIN "test1" AS b"#;
             }
         }
 
-        let invalid = validate_query_fields(&org_id, "app", StreamType::Logs, sql).await;
+        let invalid = validate_query_fields(&org_id, &["app"], StreamType::Logs, sql).await;
         let valid = validate_query_fields(
             &org_id,
-            "app",
+            &["app"],
             StreamType::Logs,
             &sql.replace("secret", "id"),
         )
@@ -723,7 +738,7 @@ mod validate_query_edge_cases {
             .await;
 
             let sql = r#"SELECT continent FROM "oly""#;
-            let result = validate_query_fields(&ctx.org_id, "oly", ctx.stream_type, sql).await;
+            let result = validate_query_fields(&ctx.org_id, &["oly"], ctx.stream_type, sql).await;
 
             ctx.cleanup().await;
 
@@ -738,7 +753,7 @@ mod validate_query_edge_cases {
                 init_test_context("basic_old_uds", uds_without_continent(), uds_empty()).await;
 
             let sql = r#"SELECT continent FROM "oly""#;
-            let result = validate_query_fields(&ctx.org_id, "oly", ctx.stream_type, sql).await;
+            let result = validate_query_fields(&ctx.org_id, &["oly"], ctx.stream_type, sql).await;
 
             ctx.cleanup().await;
 
@@ -760,7 +775,7 @@ mod validate_query_edge_cases {
             .await;
 
             let sql = r#"SELECT continent FROM "oly""#;
-            let result = validate_query_fields(&ctx.org_id, "oly", ctx.stream_type, sql).await;
+            let result = validate_query_fields(&ctx.org_id, &["oly"], ctx.stream_type, sql).await;
 
             ctx.cleanup().await;
 
@@ -786,9 +801,10 @@ mod validate_query_edge_cases {
 FROM "oly" AS a
 JOIN "test1" AS b ON a._timestamp = b._timestamp"#;
 
-            let result_oly = validate_query_fields(&ctx.org_id, "oly", ctx.stream_type, sql).await;
+            let result_oly =
+                validate_query_fields(&ctx.org_id, &["oly"], ctx.stream_type, sql).await;
             let result_test1 =
-                validate_query_fields(&ctx.org_id, "test1", ctx.stream_type, sql).await;
+                validate_query_fields(&ctx.org_id, &["test1"], ctx.stream_type, sql).await;
 
             ctx.cleanup().await;
 
@@ -816,9 +832,10 @@ JOIN "test1" AS b ON a._timestamp = b._timestamp"#;
 FROM "oly" AS a
 JOIN "test1" AS b ON a._timestamp = b._timestamp"#;
 
-            let result_oly = validate_query_fields(&ctx.org_id, "oly", ctx.stream_type, sql).await;
+            let result_oly =
+                validate_query_fields(&ctx.org_id, &["oly"], ctx.stream_type, sql).await;
             let result_test1 =
-                validate_query_fields(&ctx.org_id, "test1", ctx.stream_type, sql).await;
+                validate_query_fields(&ctx.org_id, &["test1"], ctx.stream_type, sql).await;
 
             ctx.cleanup().await;
 
@@ -831,6 +848,45 @@ JOIN "test1" AS b ON a._timestamp = b._timestamp"#;
                 result_test1.is_ok(),
                 "Should pass for test1 (no UDS restrictions)"
             );
+        }
+
+        // The cloud build checks the org's trial period first, which answers before validation.
+        #[cfg(not(feature = "cloud"))]
+        #[tokio::test]
+        async fn test_multi_search_validates_the_second_stream_of_a_join() {
+            use axum::extract::{Json, Path, Query};
+            use openobserve_api_common::extractors::Headers;
+            use openobserve_core::auth::UserEmail;
+
+            let ctx = init_test_context(
+                "multi_second_stream_uds",
+                uds_empty(),             // oly: no UDS
+                uds_without_continent(), // test1: UDS WITHOUT continent
+            )
+            .await;
+
+            let sql = r#"SELECT a.continent, b.continent AS c2 FROM "oly" AS a JOIN "test1" AS b ON a._timestamp = b._timestamp"#;
+            let body = serde_json::json!({"sql": [{"sql": sql}], "start_time": 1, "end_time": 2});
+            let req = serde_json::from_value(body).unwrap();
+            let url = hashbrown::HashMap::from([("validate".to_string(), "true".to_string())]);
+            let resp = crate::search::multi_streams::search_multi(
+                Path(ctx.org_id.clone()),
+                Query(url),
+                Headers(UserEmail {
+                    user_id: "user@example.com".to_string(),
+                }),
+                axum::http::HeaderMap::new(),
+                Json(req),
+            )
+            .await;
+            let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+                .await
+                .unwrap();
+
+            ctx.cleanup().await;
+
+            let body = String::from_utf8_lossy(&body);
+            assert!(body.contains("\"code\":20004"), "{body}");
         }
 
         #[tokio::test]
@@ -846,9 +902,10 @@ JOIN "test1" AS b ON a._timestamp = b._timestamp"#;
 FROM "oly" AS a
 JOIN "test1" AS b ON a._timestamp = b._timestamp"#;
 
-            let result_oly = validate_query_fields(&ctx.org_id, "oly", ctx.stream_type, sql).await;
+            let result_oly =
+                validate_query_fields(&ctx.org_id, &["oly"], ctx.stream_type, sql).await;
             let result_test1 =
-                validate_query_fields(&ctx.org_id, "test1", ctx.stream_type, sql).await;
+                validate_query_fields(&ctx.org_id, &["test1"], ctx.stream_type, sql).await;
 
             ctx.cleanup().await;
 
@@ -872,7 +929,8 @@ JOIN "test1" AS b ON a._timestamp = b._timestamp"#;
 FROM "oly" AS a
 JOIN "test1" AS b ON a._timestamp = b._timestamp"#;
 
-            let result_oly = validate_query_fields(&ctx.org_id, "oly", ctx.stream_type, sql).await;
+            let result_oly =
+                validate_query_fields(&ctx.org_id, &["oly"], ctx.stream_type, sql).await;
 
             ctx.cleanup().await;
 
@@ -899,7 +957,7 @@ WHERE a.continent IN (
     SELECT b.continent FROM "test1" AS b
 )"#;
 
-            let result = validate_query_fields(&ctx.org_id, "oly", ctx.stream_type, sql).await;
+            let result = validate_query_fields(&ctx.org_id, &["oly"], ctx.stream_type, sql).await;
 
             ctx.cleanup().await;
 
@@ -924,7 +982,7 @@ WHERE a.continent IN (
     (SELECT COUNT(*) FROM "test1" WHERE continent = a.continent) as match_count
 FROM "oly" AS a"#;
 
-            let result = validate_query_fields(&ctx.org_id, "oly", ctx.stream_type, sql).await;
+            let result = validate_query_fields(&ctx.org_id, &["oly"], ctx.stream_type, sql).await;
 
             ctx.cleanup().await;
 
@@ -956,7 +1014,7 @@ SELECT continent, COUNT(*) as cnt
 FROM oly_data
 GROUP BY continent"#;
 
-            let result = validate_query_fields(&ctx.org_id, "oly", ctx.stream_type, sql).await;
+            let result = validate_query_fields(&ctx.org_id, &["oly"], ctx.stream_type, sql).await;
 
             ctx.cleanup().await;
 
@@ -986,9 +1044,10 @@ SELECT a.continent, b.continent
 FROM oly_continents AS a
 JOIN test1_continents AS b ON a._timestamp = b._timestamp"#;
 
-            let result_oly = validate_query_fields(&ctx.org_id, "oly", ctx.stream_type, sql).await;
+            let result_oly =
+                validate_query_fields(&ctx.org_id, &["oly"], ctx.stream_type, sql).await;
             let result_test1 =
-                validate_query_fields(&ctx.org_id, "test1", ctx.stream_type, sql).await;
+                validate_query_fields(&ctx.org_id, &["test1"], ctx.stream_type, sql).await;
 
             ctx.cleanup().await;
 
@@ -1020,9 +1079,10 @@ JOIN test1_continents AS b ON a._timestamp = b._timestamp"#;
 UNION
 SELECT continent FROM "test1""#;
 
-            let result_oly = validate_query_fields(&ctx.org_id, "oly", ctx.stream_type, sql).await;
+            let result_oly =
+                validate_query_fields(&ctx.org_id, &["oly"], ctx.stream_type, sql).await;
             let result_test1 =
-                validate_query_fields(&ctx.org_id, "test1", ctx.stream_type, sql).await;
+                validate_query_fields(&ctx.org_id, &["test1"], ctx.stream_type, sql).await;
 
             ctx.cleanup().await;
 
@@ -1050,7 +1110,8 @@ SELECT continent FROM "test1""#;
 UNION ALL
 SELECT continent FROM "test1" WHERE continent = 'Asia'"#;
 
-            let result_oly = validate_query_fields(&ctx.org_id, "oly", ctx.stream_type, sql).await;
+            let result_oly =
+                validate_query_fields(&ctx.org_id, &["oly"], ctx.stream_type, sql).await;
 
             ctx.cleanup().await;
 
@@ -1084,7 +1145,7 @@ SELECT
 FROM base_data AS a
 JOIN "test1" AS b ON a._timestamp = b._timestamp"#;
 
-            let result = validate_query_fields(&ctx.org_id, "oly", ctx.stream_type, sql).await;
+            let result = validate_query_fields(&ctx.org_id, &["oly"], ctx.stream_type, sql).await;
 
             ctx.cleanup().await;
 
@@ -1175,7 +1236,7 @@ k8s_events_agg AS (
 SELECT k8s_cluster, k8s_namespace_name, event_name, body_type
 FROM k8s_events_agg"#;
 
-        let result = validate_query_fields(org_id, "default", st, sql).await;
+        let result = validate_query_fields(org_id, &["default"], st, sql).await;
 
         {
             let mut w = STREAM_SCHEMAS_LATEST.write().await;
