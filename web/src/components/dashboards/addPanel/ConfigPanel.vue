@@ -3996,13 +3996,17 @@ export default defineComponent({
     ];
     const tooltipSortOptions = withDefault(sortChoices, resolveTooltipSort({}));
     const tooltipTimeFormatModel = choiceModel("tooltip_time_format", TOOLTIP_TIME_FORMAT_VALUES);
-    // Default follows the bucket width: a daily bucket reads its date, a minute bucket drops the seconds.
-    const tooltipTimeFormatOptions: { label: I18nText; value: string }[] = [
-      { label: defaultFromData(t), value: TOGGLE_AUTO },
+    const tooltipTimeFormatChoices: { label: I18nText; value: string }[] = [
       { label: t("dashboard.tooltipTimeFormatDate"), value: "date" },
       { label: t("dashboard.tooltipTimeFormatTime"), value: "time" },
       { label: t("dashboard.tooltipTimeFormatDateTime"), value: "date_time" },
     ];
+    // A SQL default follows the bucket width; a PromQL sample keeps its exact time, since range functions look back.
+    const tooltipTimeFormatOptions = computed(() =>
+      unref(promqlMode)
+        ? withDefault(tooltipTimeFormatChoices, "date_time")
+        : [{ label: defaultFromData(t), value: TOGGLE_AUTO }, ...tooltipTimeFormatChoices],
+    );
     const sortOrderModel = choiceModel("sort_order", ["none", "asc", "desc"]);
     const sortOrderOptions = withDefault(sortChoices, DEFAULT_SORT_ORDER);
     const yAxisScaleModel = choiceModel("y_axis_scale", ["linear", "log"]);

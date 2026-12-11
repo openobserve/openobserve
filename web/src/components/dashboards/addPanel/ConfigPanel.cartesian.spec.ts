@@ -299,6 +299,17 @@ describe("ConfigPanel cartesian settings", { timeout: 30_000 }, () => {
     ]);
   });
 
+  it("names the full date and time as a PromQL panel's default tooltip time", async () => {
+    mountPanel("line", {}, true);
+    await flushPromises();
+    expect(optionLabels("dashboard-config-tooltip_time_format")).toEqual([
+      "Default (Date and time)",
+      "Date only",
+      "Time only",
+      "Date and time",
+    ]);
+  });
+
   it.each([
     ["a SQL line over a time x axis", "line", false, {}, true],
     ["a SQL bar over a time x axis", "bar", false, {}, true],
