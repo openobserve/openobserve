@@ -50,7 +50,12 @@ export const CLOUD_FEATURES = [
   { name: 'Multitenancy', slug: 'multitenancy', beta: false, ha: false, expectedPath: '/docs/user-guide/account-administration/identity-and-access-management/organizations/' },
   { name: 'Dynamic Schema', slug: 'dynamic_schema', beta: false, ha: false, expectedPath: '/docs/' },
   { name: 'Multilingual GUI', slug: 'multilang_gui', beta: false, ha: false, expectedPath: '/docs/user-guide/account-administration/profile/language/' },
-  ...ENTERPRISE_FEATURES.map((feature) => ({ ...feature, ha: false })),
+  // With the assistant available (as on Cloud) its card routes to Home's AI tab instead of the docs.
+  ...ENTERPRISE_FEATURES.map((feature) =>
+    feature.slug === 'ai_assistant'
+      ? { ...feature, ha: false, expectedPath: undefined, inAppUrl: /[?&]home_tab=ai(&|$)/ }
+      : { ...feature, ha: false },
+  ),
   CLOUD_ONLY_FEATURE,
 ];
 
@@ -250,6 +255,17 @@ export class EditionFeaturesPage {
     return this.clickAndCapturePopupUrl(this.getFeatureItem(name, cloudLayout));
   }
 
+  // The card navigates inside the app and closes the dialog, so reopen it for the cards after it.
+  async expectFeatureOpensInApp({ name, inAppUrl }, cloudLayout = false) {
+    const item = this.getFeatureItem(name, cloudLayout);
+    await item.scrollIntoViewIfNeeded();
+    await item.click();
+    await expect(this.dialog, `"${name}" should close the dialog when it opens in the app`).toBeHidden({ timeout: 10000 });
+    await expect(this.page, `"${name}" should open its in-app page`).toHaveURL(inAppUrl, { timeout: 15000 });
+    testLogger.info('Feature opened in app', { feature: name, url: this.page.url() });
+    await this.openDialog();
+  }
+
   // Soft link assertions, so one broken link reports alongside the rest.
   async validateEditionDialog({ buttonLabel, features, cloudLayout = false, featuresTitle, hero, heroLinkButtons }) {
     testLogger.step(`Verifying header button label: ${buttonLabel}`);
@@ -272,6 +288,10 @@ export class EditionFeaturesPage {
 
     testLogger.step('Verifying documentation link navigation for every feature');
     for (const feature of features) {
+      if (feature.inAppUrl) {
+        await this.expectFeatureOpensInApp(feature, cloudLayout);
+        continue;
+      }
       const finalUrl = await this.captureFeatureLinkUrl(feature.name, cloudLayout);
       testLogger.info(`Feature link resolved`, { feature: feature.name, slug: feature.slug, finalUrl });
       expect
