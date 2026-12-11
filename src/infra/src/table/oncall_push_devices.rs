@@ -51,6 +51,19 @@ pub async fn delete_install(
     delete_install_in(get_orm_client_rw().await, user_email, install_id).await
 }
 
+/// Writes the caller's own registration, replacing its install's row under another id. [strong]
+pub async fn upsert_own(device: &PushDevice) -> Result<(), errors::Error> {
+    put_replica_in(get_orm_client_rw().await, device).await
+}
+
+/// Deletes `user_email`'s rows in `org_id`; returns their install ids, oldest first. [strong]
+pub async fn delete_for_user_in_org(
+    org_id: &str,
+    user_email: &str,
+) -> Result<Vec<String>, errors::Error> {
+    delete_for_user_in_org_in(get_orm_client_rw().await, org_id, user_email).await
+}
+
 pub async fn delete_by_org<C: ConnectionTrait>(db: &C, org_id: &str) -> Result<u64, errors::Error> {
     Ok(oncall_push_devices::Entity::delete_many()
         .filter(oncall_push_devices::Column::OrgId.eq(org_id))
@@ -115,6 +128,27 @@ async fn delete_install_in<C: TransactionTrait>(
         .await?;
     txn.commit().await?;
     Ok(orgs)
+}
+
+async fn delete_for_user_in_org_in<C: TransactionTrait>(
+    db: &C,
+    org_id: &str,
+    user_email: &str,
+) -> Result<Vec<String>, errors::Error> {
+    let email = user_email.to_lowercase();
+    let txn = db.begin().await?;
+    let installs = list_for_in(&txn, org_id, &email)
+        .await?
+        .into_iter()
+        .map(|d| d.install_id)
+        .collect();
+    oncall_push_devices::Entity::delete_many()
+        .filter(oncall_push_devices::Column::OrgId.eq(org_id))
+        .filter(oncall_push_devices::Column::UserEmail.eq(&email))
+        .exec(&txn)
+        .await?;
+    txn.commit().await?;
+    Ok(installs)
 }
 
 async fn put_replica_in<C: TransactionTrait>(
@@ -312,6 +346,62 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(ids(&db, "acme", "ana@o2.ai").await, vec!["d_9"]);
+    }
+
+    /// A2b-R12: a leaver's rows in that org go, each install named once; others stay.
+    #[tokio::test]
+    async fn test_delete_for_user_in_org_removes_only_that_org_and_names_each_install() {
+        let db = db().await;
+        for d in [
+            device("d_1", "acme", "ana@o2.ai", "i_1"),
+            device("d_2", "acme", "ana@o2.ai", "i_2"),
+            device("d_3", "beta", "ana@o2.ai", "i_1"),
+            device("d_4", "acme", "bo@o2.ai", "i_1"),
+        ] {
+            put_replica_in(&db, &d).await.unwrap();
+        }
+
+        let gone = delete_for_user_in_org_in(&db, "acme", "ANA@o2.ai")
+            .await
+            .unwrap();
+
+        assert_eq!(gone, vec!["i_1", "i_2"]);
+        assert!(ids(&db, "acme", "ana@o2.ai").await.is_empty());
+        assert_eq!(ids(&db, "beta", "ana@o2.ai").await, vec!["d_3"]);
+        assert_eq!(ids(&db, "acme", "bo@o2.ai").await, vec!["d_4"]);
+        assert!(
+            delete_for_user_in_org_in(&db, "acme", "ana@o2.ai")
+                .await
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    /// [strong] tag: a failed delete keeps every row of the leaver.
+    #[tokio::test]
+    async fn test_a_failed_delete_for_user_in_org_changes_nothing() {
+        let db = db().await;
+        for d in [
+            device("d_1", "acme", "ana@o2.ai", "i_1"),
+            device("d_2", "acme", "ana@o2.ai", "i_2"),
+        ] {
+            put_replica_in(&db, &d).await.unwrap();
+        }
+        db.execute(sea_orm::Statement::from_string(
+            db.get_database_backend(),
+            "CREATE TRIGGER fail_delete BEFORE DELETE ON oncall_push_devices \
+             BEGIN SELECT RAISE(ABORT, 'forced'); END",
+        ))
+        .await
+        .unwrap();
+
+        assert!(
+            delete_for_user_in_org_in(&db, "acme", "ana@o2.ai")
+                .await
+                .is_err()
+        );
+
+        assert_eq!(ids(&db, "acme", "ana@o2.ai").await, vec!["d_1", "d_2"]);
     }
 
     /// The replacement and the upsert are one transaction: a failed write keeps the old row.

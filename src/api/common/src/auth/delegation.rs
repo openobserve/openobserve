@@ -525,6 +525,7 @@ pub async fn validate_delegated(
             jti: claims.jti,
             scope: claims.scope,
         }),
+        mobile: None,
     })
 }
 
@@ -726,6 +727,7 @@ where
         token_name: None,
         delegation: None,
         mcp: Some(caller),
+        mobile: None,
     };
     // On `/mcp` the grant check already asked, and passed, this question for this member.
     if tool.is_none() && openobserve_core::mcp_oauth::grant_check_asked(org, auth_info) {
@@ -1707,6 +1709,7 @@ mod tests {
             token_name: None,
             delegation: None,
             mcp: None,
+            mobile: None,
         };
         let route = AuthExtractor {
             bypass_check: false,

@@ -249,6 +249,27 @@ pub(crate) async fn process_msg(msg: OncallMessage, payload: &[u8]) -> Result<()
             // Deleting a device that is already gone is a no-op, so a redelivery is harmless.
             table::oncall_push_devices::delete(&org_id, &user_email, &install_id).await?;
         }
+        OncallMessage::MobileSessionRevoke {
+            user_email,
+            install_id,
+        } => revoke_mobile_session(&user_email, install_id.as_deref()).await?,
+    }
+    Ok(())
+}
+
+/// Ends this region's session of the install, or all of the person's. [strong]
+async fn revoke_mobile_session(user_email: &str, install_id: Option<&str>) -> Result<()> {
+    log::debug!(
+        "[SUPER_CLUSTER:oncall] Revoke mobile session user={user_email} install={install_id:?}"
+    );
+    let now = config::utils::time::now_micros();
+    match install_id {
+        Some(install_id) => {
+            table::mobile_sessions::revoke_install(user_email, install_id, now).await?;
+        }
+        None => {
+            table::mobile_sessions::revoke_all_for_user(user_email, now).await?;
+        }
     }
     Ok(())
 }
@@ -351,6 +372,100 @@ mod tests {
             true,
             MessageType::OncallTable,
         )
+    }
+
+    /// Seeds a live app session of `owner` on `install`; its access token names both.
+    async fn seed_session(owner: &str, install: &str) {
+        use config::meta::oncall::pairing::{MobileSession, SessionDevice};
+
+        let now = config::utils::time::now_micros();
+        let device = SessionDevice {
+            install_id: install.into(),
+            device_name: "Pixel 8".into(),
+            platform: 2,
+            device_public_key: "k".into(),
+        };
+        let session = MobileSession::issue(
+            &config::ider::ksuid(),
+            owner,
+            &device,
+            &format!("o2m.{owner}.{install}"),
+            &format!("o2mr.{owner}.{install}"),
+            now,
+        );
+        table::mobile_sessions::issue_for_login(&session, now)
+            .await
+            .unwrap();
+    }
+
+    async fn session_revoked(owner: &str, install: &str) -> bool {
+        let hash = config::meta::oncall::pairing::hash_secret(&format!("o2m.{owner}.{install}"));
+        table::mobile_sessions::get_by_access_hash(&hash)
+            .await
+            .unwrap()
+            .expect("the seeded session")
+            .revoked_at
+            .is_some()
+    }
+
+    /// [strong] tag: a failed revoke is an error the queue redelivers, and the session stays.
+    #[tokio::test]
+    async fn a_failed_mobile_session_revoke_changes_nothing() {
+        use infra::db::fail_writes_for_test as fail;
+
+        meta_store().await;
+        let owner = format!("ana_{}@o2.ai", config::ider::uuid()).to_lowercase();
+        seed_session(&owner, "i_1").await;
+        let payload =
+            format!(r#"{{"MobileSessionRevoke":{{"user_email":"{owner}","install_id":"i_1"}}}}"#);
+
+        fail("UPDATE", "mobile_sessions", "user_email", &owner, true).await;
+        let got = process(oncall_msg(
+            &format!("/oncall/-/sessions/{owner}/i_1"),
+            &payload,
+        ))
+        .await;
+        fail("UPDATE", "mobile_sessions", "user_email", &owner, false).await;
+
+        assert!(got.is_err());
+        assert!(!session_revoked(&owner, "i_1").await);
+    }
+
+    /// A2b-R11: a revoke ends the matching session, or all of them; a redelivery is harmless.
+    #[tokio::test]
+    async fn a_mobile_session_revoke_ends_the_matching_local_session() {
+        meta_store().await;
+        let owner = format!("ana_{}@o2.ai", config::ider::uuid());
+        for install in ["i_1", "i_2"] {
+            seed_session(&owner, install).await;
+        }
+        let revoke = |install: &str| {
+            let install = match install {
+                "" => "null".to_string(),
+                id => format!(r#""{id}""#),
+            };
+            let payload = format!(
+                r#"{{"MobileSessionRevoke":{{"user_email":"{owner}","install_id":{install}}}}}"#
+            );
+            oncall_msg(&format!("/oncall/-/sessions/{owner}/x"), &payload)
+        };
+
+        process(revoke("i_9")).await.unwrap();
+        assert!(!session_revoked(&owner, "i_1").await && !session_revoked(&owner, "i_2").await);
+
+        process(revoke("i_1")).await.unwrap();
+        assert!(session_revoked(&owner, "i_1").await);
+        assert!(
+            !session_revoked(&owner, "i_2").await,
+            "another install stays"
+        );
+
+        process(revoke("")).await.unwrap();
+        assert!(
+            session_revoked(&owner, "i_2").await,
+            "no install ends every session"
+        );
+        process(revoke("")).await.unwrap();
     }
 
     #[tokio::test]

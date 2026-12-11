@@ -215,7 +215,8 @@ pub type RwBTreeMap<K, V> = tokio::sync::RwLock<BTreeMap<K, V>>;
 // 199: create oncall_push_devices.
 // 200: create mobile_pairing_codes.
 // 201: create mobile_sessions.
-pub const DB_SCHEMA_VERSION: u64 = 201;
+// 202: index mobile_sessions.prev_refresh_hash uniquely.
+pub const DB_SCHEMA_VERSION: u64 = 202;
 pub const DB_SCHEMA_KEY: &str = "/db_schema_version/";
 
 // global version variables

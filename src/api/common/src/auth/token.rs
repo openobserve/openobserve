@@ -235,6 +235,7 @@ async fn authorize_dex_identity(
                 token_name: None,
                 mcp: None,
                 delegation: None,
+                mobile: None,
             })
         }
         Some(user) => {
@@ -261,6 +262,7 @@ async fn authorize_dex_identity(
                     token_name: None,
                     mcp: None,
                     delegation: None,
+                    mobile: None,
                 }),
                 Ok(false) => Err(AuthError::RoleRefused {
                     user_email,
