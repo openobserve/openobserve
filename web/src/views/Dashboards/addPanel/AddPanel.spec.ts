@@ -1296,7 +1296,7 @@ describe("AddPanel.vue", () => {
           },
         ],
       });
-      // As the server returns it: the v8 Join has no stream type, only the SQL names it.
+      // As a save from before the server kept the join's stream type returns it: only the SQL names it.
       const saved = {
         id: "p1",
         title: "Joined",

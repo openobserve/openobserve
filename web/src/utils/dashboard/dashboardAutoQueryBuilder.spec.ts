@@ -2887,7 +2887,7 @@ describe("joins across stream types (#9945)", () => {
   it("reads a cross-type join's type back from the saved SQL", () => {
     const query = logsQuery(cpuJoin({ streamType: "metrics" }));
     query.query = chartSql(query);
-    // What the server returns: its v8 Join has no stream type, so the key is gone.
+    // A panel saved before the server kept the join's stream type: only the SQL names it.
     delete query.joins[0].streamType;
 
     restoreJoinStreamTypes(query);

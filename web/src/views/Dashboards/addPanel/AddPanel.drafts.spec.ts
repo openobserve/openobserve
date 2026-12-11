@@ -580,7 +580,7 @@ describe("AddPanel drafts and Save and keep editing", () => {
       expect(q('[data-test="dashboard-panel-draft-changed-on-server"]')).toBeNull();
     });
 
-    it("does not warn over a join stream type the server does not keep (#9945)", async () => {
+    it("does not warn over a join stream type an older save does not hold (#9945)", async () => {
       const withJoin = (join: Record<string, unknown>) => {
         const panel: any = serverPanel();
         panel.queries[0].joins = [

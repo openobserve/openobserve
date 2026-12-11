@@ -984,7 +984,7 @@ export default defineComponent({
       return copy;
     };
 
-    // The server keeps no join stream type (the editor reads it back from the SQL), so drafts compare without it.
+    // A join saved before the server kept its stream type gets it back from the SQL only here, so drafts compare without it.
     const comparablePanel = (panel: any) => {
       const copy = withoutGridLayout(panel);
       copy.queries?.forEach((query: any) =>

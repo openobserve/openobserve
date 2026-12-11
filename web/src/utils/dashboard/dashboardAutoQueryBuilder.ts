@@ -254,7 +254,7 @@ export function streamTypeOfAlias(query: any, streamAlias?: string | null): stri
   return joinStreamTypeOf(join, query?.fields?.stream_type);
 }
 
-/** Gives each join of a saved builder query the stream type its SQL names; the server's v8 Join keeps none. */
+/** Gives a join saved without `streamType` (before the server kept it) the stream type its SQL names. */
 export function restoreJoinStreamTypes(query: any): void {
   if (!query?.query || query.customQuery) return;
   const schemas = Object.keys(SCHEMA_STREAM_TYPE).join("|");
