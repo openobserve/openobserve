@@ -1802,7 +1802,7 @@ describe("Logs Index", async () => {
       expect(run.attributes("disabled")).toBeUndefined();
     });
 
-    it("leaves the search bar enabled while the stream list is still loading", async () => {
+    it("leaves the search bar enabled while the picked stream's fields load", async () => {
       await setStreams([]);
       wrapper.vm.searchObj.loadingStream = true;
       await flushPromises();
