@@ -1120,6 +1120,10 @@ pub struct SearchRequest {
     /// run the partitioned search on the receiving querier
     #[prost(bool, tag = "7")]
     pub use_partition: bool,
+    #[prost(bool, tag = "8")]
+    pub use_cache: bool,
+    #[prost(bool, tag = "9")]
+    pub clear_cache: bool,
 }
 #[derive(serde::Serialize)]
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]

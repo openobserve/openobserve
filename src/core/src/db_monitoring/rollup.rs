@@ -42,11 +42,16 @@ use std::{
     sync::LazyLock,
 };
 
-use config::{cluster::LOCAL_NODE, get_config, meta::stream::StreamType, utils::time::now_micros};
+use config::{
+    cluster::LOCAL_NODE,
+    get_config,
+    meta::{search::Request, stream::StreamType},
+    utils::time::now_micros,
+};
 use dashmap::DashMap;
 use futures::StreamExt;
 use infra::cluster::get_node_by_uuid;
-use search_service::grpc_search::grpc_search;
+use search_service::{grpc_search::grpc_search, input::SearchInput};
 use serde_json::{Value, json};
 
 use crate::traces::service_graph::v4::{
@@ -1081,29 +1086,12 @@ pub fn dbm_search_request(
     end_time: i64,
     size: i64,
     timeout: i64,
-    use_cache: bool,
-) -> config::meta::search::Request {
-    config::meta::search::Request {
-        query: config::meta::search::Query {
-            sql,
-            size,
-            start_time,
-            end_time,
-            ..Default::default()
-        },
-        encoding: config::meta::search::RequestEncoding::Empty,
-        regions: vec![],
-        clusters: vec![],
-        timeout,
-        search_type: None,
-        search_event_context: None,
-        use_cache,
-        use_index: true,
-        clear_cache: false,
-        local_mode: Some(false),
-        agent_options: None,
-        raw_streams: None,
-    }
+) -> Request {
+    // `local_mode` is part of the rows cache key, so `Some(false)` keeps cached entries valid.
+    Request::new(sql, start_time, end_time)
+        .with_size(size)
+        .with_timeout(timeout)
+        .with_local_mode(false)
 }
 
 /// The rollup writer's search: it runs on a scheduler node, so a Background querier leads it.
@@ -1113,11 +1101,16 @@ async fn run_rollup_search(
     start_time: i64,
     end_time: i64,
 ) -> Result<Vec<Value>, anyhow::Error> {
-    let req = dbm_search_request(sql, start_time, end_time, SEARCH_SIZE as i64, 300, false);
+    let req = dbm_search_request(sql, start_time, end_time, SEARCH_SIZE as i64, 300);
     let trace_id = config::ider::generate();
-    let resp = grpc_search(&trace_id, org_id, StreamType::Traces, None, &req)
-        .await
-        .and_then(|output| output.into_response())?;
+    let resp = grpc_search(SearchInput::internal(
+        &trace_id,
+        org_id,
+        StreamType::Traces,
+        req,
+    ))
+    .await
+    .and_then(|output| output.into_response())?;
 
     // A torn read here would persist an under-counted aggregate that every later read trusts.
     super::hits_or_partial_error(resp, "db_monitoring rollup")

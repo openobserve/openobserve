@@ -24,7 +24,7 @@ use config::{
             AggFunction, AlertConditionParams, Condition, ConditionList, Operator, QueryCondition,
             QueryType, TriggerCondition, TriggerEvalResults, grouping::GroupObservation,
         },
-        search::{SearchEventContext, SearchEventType, SqlQuery},
+        search::{Request, SearchEventContext, SearchEventType, SqlQuery},
         sql::{TableReferenceExt, resolve_stream_names_with_type},
         stream::StreamType,
     },
@@ -39,7 +39,10 @@ use tracing::Instrument;
 use usage_reporting::http_report_metrics;
 
 use crate::{
-    search::grpc_search::{grpc_search, grpc_search_multi},
+    search::{
+        grpc_search::{grpc_search, grpc_search_multi},
+        input::SearchInput,
+    },
     service::setup_tracing_with_trace_id,
 };
 
@@ -553,7 +556,6 @@ impl QueryConditionExt for QueryCondition {
                 end_time: 0,   // ignored
                 quick_mode: false,
                 track_total_hits: false,
-                uses_zo_fn: false,
                 query_fn: self.vrl_function.clone(),
                 use_index: true,
                 per_query_response: false, // Will return results in single array
@@ -579,33 +581,16 @@ impl QueryConditionExt for QueryCondition {
                 None
             };
             // fire the query
-            let req = config::meta::search::Request {
-                query: config::meta::search::Query {
-                    sql: sql.clone(),
-                    size,
-                    start_time: start_time.unwrap(),
-                    end_time,
-                    query_fn: encode_query_fn,
-                    ..Default::default()
-                },
-                encoding: config::meta::search::RequestEncoding::Empty,
-                regions: vec![],
-                clusters: vec![],
-                timeout: 0,
-                search_type,
-                search_event_context,
-                use_cache: false,
-                use_index: true,
-                clear_cache: false,
-                local_mode: None,
-                agent_options: None,
-                raw_streams: None,
-            };
+            let req = Request::new(sql.clone(), start_time.unwrap(), end_time)
+                .with_size(size)
+                .with_search_type(search_type)
+                .with_search_event_context(search_event_context)
+                .with_query_fn(encode_query_fn);
             log::debug!(
                 "evaluate_scheduled trace_id: {trace_id}, begin to call SearchService::search, {req:?}"
             );
             // SearchService::search(&trace_id, org_id, stream_type, None, &req).await
-            grpc_search(&trace_id, org_id, stream_type, None, &req)
+            grpc_search(SearchInput::internal(&trace_id, org_id, stream_type, req))
                 .instrument(eval_span)
                 .await
                 .and_then(|output| output.into_response())
@@ -891,30 +876,13 @@ async fn run_alert_count_query(
     search_type: Option<SearchEventType>,
     search_event_context: Option<SearchEventContext>,
 ) -> Result<(f64, i64), anyhow::Error> {
-    let req = config::meta::search::Request {
-        query: config::meta::search::Query {
-            sql: config::meta::alerts::level::count_query_sql(sql),
-            // COUNT(*) over a subquery yields exactly one row.
-            size: 1,
-            start_time,
-            end_time,
-            query_fn: None, // guard upstream: hybrid excludes VRL alerts
-            ..Default::default()
-        },
-        encoding: config::meta::search::RequestEncoding::Empty,
-        regions: vec![],
-        clusters: vec![],
-        timeout: 0,
-        search_type,
-        search_event_context,
-        use_cache: false,
-        use_index: true,
-        clear_cache: false,
-        local_mode: None,
-        agent_options: None,
-        raw_streams: None,
-    };
-    let resp = grpc_search(trace_id, org_id, stream_type, None, &req)
+    let sql = config::meta::alerts::level::count_query_sql(sql);
+    // COUNT(*) over a subquery yields exactly one row; hybrid alerts exclude VRL upstream.
+    let req = Request::new(sql, start_time, end_time)
+        .with_size(1)
+        .with_search_type(search_type)
+        .with_search_event_context(search_event_context);
+    let resp = grpc_search(SearchInput::internal(trace_id, org_id, stream_type, req))
         .await
         .and_then(|output| output.into_response())?;
     alert_count(resp)

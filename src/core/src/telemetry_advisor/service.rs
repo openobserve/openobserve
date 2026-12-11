@@ -207,6 +207,7 @@ pub async fn stream_fields(
         .schema()
         .fields()
         .iter()
+        .filter(|f| !is_internal_column(stream_type, f.name()))
         .map(|f| (f.name().to_string(), f.data_type().to_string()))
         .collect();
     let settings = infra::schema::get_settings(org, stream, stream_type)
@@ -612,6 +613,12 @@ async fn readable(
     .await
 }
 
+/// A metric's series hash, sample value and exemplars are not labels.
+fn is_internal_column(stream_type: StreamType, name: &str) -> bool {
+    use config::meta::promql::{EXEMPLARS_LABEL, HASH_LABEL, VALUE_LABEL};
+    stream_type == StreamType::Metrics && [HASH_LABEL, VALUE_LABEL, EXEMPLARS_LABEL].contains(&name)
+}
+
 fn stream_set(rows: &[Value]) -> StreamSet {
     rows.iter()
         .filter_map(|row| {
@@ -650,5 +657,15 @@ mod tests {
         });
         assert!(task.await.is_err());
         assert!(Analysing::start(key()).is_some());
+    }
+
+    #[test]
+    fn only_a_metric_drops_its_internal_columns() {
+        for name in ["__hash__", "value", "exemplars"] {
+            assert!(is_internal_column(StreamType::Metrics, name), "{name}");
+            assert!(!is_internal_column(StreamType::Logs, name), "{name}");
+        }
+        assert!(!is_internal_column(StreamType::Metrics, "__name__"));
+        assert!(!is_internal_column(StreamType::Metrics, "host"));
     }
 }
