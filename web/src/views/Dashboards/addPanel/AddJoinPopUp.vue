@@ -513,8 +513,8 @@ export default defineComponent({
         if (streamType === currentStreamType.value) delete modelValueModel.value.streamType;
         else modelValueModel.value.streamType = streamType;
       }
-      if (names.length && !names.includes(props.modelValue.stream)) {
-        modelValueModel.value.stream = names[0];
+      if (!names.includes(props.modelValue.stream)) {
+        modelValueModel.value.stream = names[0] ?? "";
       }
     }
 

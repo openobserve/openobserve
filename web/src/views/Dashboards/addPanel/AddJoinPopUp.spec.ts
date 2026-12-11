@@ -538,6 +538,31 @@ describe("AddJoinPopUp — the joined stream's type (#9945)", () => {
     expect(wrapper.props().modelValue.stream).toBe("stream1");
   });
 
+  it("clears the stream when the picked type has no streams", async () => {
+    wrapper = mountJoin({});
+    await flushPromises();
+
+    await pickType("enrichment_tables");
+
+    expect(listedStreams()).toEqual([]);
+    expect(wrapper.props().modelValue).toMatchObject({
+      stream: "",
+      streamType: "enrichment_tables",
+    });
+  });
+
+  it("clears the stream when the picked type's list fails to load", async () => {
+    wrapper = mountJoin({});
+    await flushPromises();
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+    getStreamsMock.mockRejectedValueOnce(new Error("offline"));
+
+    await pickType("traces");
+    quiet.mockRestore();
+
+    expect(wrapper.props().modelValue).toMatchObject({ stream: "", streamType: "traces" });
+  });
+
   it("fetches a type picked while the first list is still loading", async () => {
     const land = holdStreamLists();
     wrapper = mountJoin({});
