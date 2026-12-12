@@ -110,6 +110,8 @@ pub struct RunSummary {
     pub draw_failed: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub draw_left: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pattern_days: Option<u32>,
 }
 
 /// The columns every per-stream fact and finding row starts with.
@@ -177,6 +179,10 @@ pub enum RefRole {
     /// `match_all()` on the stream; readers count it as a filter on the stream's full-text fields.
     MatchAll,
     TextPattern,
+    /// Only patterns in a WHERE clause that can use match_all.
+    MatchAllCandidate,
+    /// One marker per processed day, including days without a pattern filter.
+    PatternCoverage,
 }
 
 /// Searches of one day that used a field in one role; a reader takes each day's latest row set.
@@ -490,6 +496,7 @@ mod tests {
                 draw_sampled: Some(1),
                 draw_failed: Some(0),
                 draw_left: Some(2),
+                pattern_days: Some(1),
             }),
             serde_json::to_value(RowHead::default()),
             serde_json::to_value(StreamVolume::default()),
@@ -636,8 +643,10 @@ mod tests {
 
     #[test]
     fn text_pattern_advice_round_trips_through_the_wire_values() {
-        let role: RefRole = serde_json::from_str(r#""text_pattern""#).unwrap();
-        assert_eq!(serde_json::to_value(role).unwrap(), "text_pattern");
+        for name in ["text_pattern", "match_all_candidate", "pattern_coverage"] {
+            let role: RefRole = serde_json::from_value(name.into()).unwrap();
+            assert_eq!(serde_json::to_value(role).unwrap(), name);
+        }
         for name in [
             "index_add_full_text",
             "query_use_str_match",
@@ -680,10 +689,12 @@ mod tests {
             draw_sampled: None,
             draw_failed: None,
             draw_left: None,
+            pattern_days: None,
         };
         let value = serde_json::to_value(&row).unwrap();
         assert_eq!(value["kind"], "run_summary");
         assert_eq!(value["region"], "us-east");
         assert!(value.get("error").is_none());
+        assert!(value.get("pattern_days").is_none());
     }
 }

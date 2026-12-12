@@ -40768,6 +40768,7 @@
       "gateAge": "Not judged unused yet: the stream is younger than the {window}-day window."
     },
     "period": {
+      "patternCoverage": "Text patterns cover {covered} of the last {days} days",
       "queries": "Queries: last {days} days",
       "sizes": "{queries} · Sizes: {files} files sampled from the last 7 days, {time}",
       "values": "Rows: last 24 hours, queried when you open a field",

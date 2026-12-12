@@ -40242,6 +40242,7 @@
       "gateAge": "Jeszcze nie oceniono jako nieużywany: strumień jest młodszy niż okno {window} dni."
     },
     "period": {
+      "patternCoverage": "Analiza wzorców tekstowych obejmuje {covered} z ostatnich {days} dni",
       "queries": "Zapytania: ostatnie {days} dni",
       "sizes": "{queries} · Rozmiary: próbkowano {files} plików z ostatnich 7 dni, {time}",
       "values": "Wiersze: ostatnie 24 godziny, odpytywane po otwarciu pola",

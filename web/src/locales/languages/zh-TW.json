@@ -40237,6 +40237,7 @@
       "gateAge": "尚未判定為未使用：此串流的存在時間未滿 {window} 天。"
     },
     "period": {
+      "patternCoverage": "最近 {days} 天中，文字模式統計涵蓋了 {covered} 天",
       "queries": "查詢：最近 {days} 天",
       "sizes": "{queries} · 大小：取樣自最近 7 天的 {files} 個檔案，{time}",
       "values": "資料列：最近 24 小時，開啟欄位時查詢",

@@ -38,7 +38,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     >
       <template #toolbar>
         <OText variant="meta" as="p" class="min-h-8.5 min-w-0 flex-1 content-center">{{
-          t("telemetryAdvisor.period.queries", { days: windowDays })
+          patternDays != null && patternDays < windowDays
+            ? t("telemetryAdvisor.period.patternCoverage", {
+                covered: patternDays,
+                days: windowDays,
+              })
+            : t("telemetryAdvisor.period.queries", { days: windowDays })
         }}</OText>
       </template>
       <template #toolbar-trailing>
@@ -107,6 +112,7 @@ const props = defineProps<{
   streamType: AdvisorStreamType;
   stream: string;
   windowDays: number;
+  patternDays?: number | null;
 }>();
 
 const PAGE_SIZES = [20, 50, 100];

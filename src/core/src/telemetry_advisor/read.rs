@@ -81,6 +81,8 @@ pub struct LastRun {
     pub draw_failed: Option<u64>,
     #[serde(default)]
     pub draw_left: Option<u64>,
+    #[serde(default)]
+    pub pattern_days: Option<u32>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, utoipa::ToSchema)]

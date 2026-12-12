@@ -323,6 +323,7 @@ async fn run(
         draw_sampled: draw.map(|d| d.draw_sampled),
         draw_failed: draw.map(|d| d.draw_failed),
         draw_left: draw.map(|d| d.draw_left),
+        pattern_days: stages.as_ref().ok().map(|report| report.pattern_days),
     };
     write_run_summary(&GrpcTransport, &token, &summary).await?;
     seed_retention(&trigger.org).await;

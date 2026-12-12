@@ -40242,6 +40242,7 @@
       "gateAge": "尚未判定为未使用：该数据流的存续时间短于 {window} 天窗口。"
     },
     "period": {
+      "patternCoverage": "最近 {days} 天中，文本模式统计覆盖了 {covered} 天",
       "queries": "查询：最近 {days} 天",
       "sizes": "{queries} · 大小：从最近 7 天采样的 {files} 个文件，{time}",
       "values": "行数：最近 24 小时，打开字段时查询",

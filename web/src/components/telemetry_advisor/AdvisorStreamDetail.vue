@@ -136,6 +136,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :stream-type="streamType"
         :stream="stream"
         :window-days="windowDays"
+        :pattern-days="summaryQuery.data.value?.last_run?.pattern_days"
       />
       <AdvisorStreamSensitive v-else-if="sub === 'sensitive'" :stream="stream" />
       <AdvisorServicesTab

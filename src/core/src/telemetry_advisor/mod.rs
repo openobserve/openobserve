@@ -24,14 +24,16 @@ pub mod sensitive_patterns;
 pub mod service;
 
 use config::{
-    QUERY_WITH_NO_LIMIT, ider,
+    QUERY_WITH_NO_LIMIT,
+    cluster::LOCAL_NODE,
+    ider,
     meta::{
         search::{Request, SearchEventType},
         stream::StreamType,
         telemetry_advisor::{FACTS_STREAM, RETENTION_DAYS, RunSummary, STREAMS},
     },
 };
-use search_service::input::SearchInput;
+use search_service::{grpc_search::grpc_search, input::SearchInput};
 use serde_json::Value;
 
 use crate::ingestion::feature_writer::{self, FeatureWriter, WriterToken, WriterTransport};
@@ -71,7 +73,11 @@ pub async fn read_rows(
     let request = read_request(sql, start_time, end_time);
     let trace_id = ider::generate_trace_id();
     let input = SearchInput::internal(&trace_id, org_id, StreamType::Logs, request);
-    let response = search_service::search(input).await?;
+    let response = if LOCAL_NODE.is_querier() {
+        search_service::search(input).await?
+    } else {
+        grpc_search(input).await?.into_response()?
+    };
     if response.is_partial {
         anyhow::bail!("partial result: {}", response.function_error.join(", "));
     }
@@ -137,6 +143,7 @@ mod tests {
             draw_sampled: None,
             draw_failed: None,
             draw_left: None,
+            pattern_days: Some(1),
         }
     }
 
@@ -158,6 +165,7 @@ mod tests {
             serde_json::from_slice(&body.data.as_ref().unwrap().data).unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0]["kind"], "run_summary");
+        assert_eq!(rows[0]["pattern_days"], 1);
         assert_eq!(rows[0]["run_id"], "run1");
         assert_eq!(rows[0]["region"], "us-east");
         assert_eq!(rows[0]["error"], "stage failed");

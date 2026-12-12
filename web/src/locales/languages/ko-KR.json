@@ -40242,6 +40242,7 @@
       "gateAge": "아직 미사용으로 판정되지 않음: 스트림이 {window}일 기간보다 짧습니다."
     },
     "period": {
+      "patternCoverage": "최근 {days}일 중 {covered}일의 텍스트 패턴을 집계했습니다",
       "queries": "쿼리: 최근 {days}일",
       "sizes": "{queries} · 크기: 최근 7일에서 샘플링한 {files}개 파일, {time}",
       "values": "행: 최근 24시간, 필드를 열 때 쿼리됨",

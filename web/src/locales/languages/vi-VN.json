@@ -40242,6 +40242,7 @@
       "gateAge": "Chưa được xét là không dùng: stream chưa đủ cửa sổ {window} ngày."
     },
     "period": {
+      "patternCoverage": "Đã phân tích mẫu văn bản cho {covered} trong {days} ngày qua",
       "queries": "Truy vấn: {days} ngày qua",
       "sizes": "{queries} · Kích thước: {files} tệp được lấy mẫu từ 7 ngày qua, {time}",
       "values": "Số dòng: 24 giờ qua, được truy vấn khi bạn mở một trường",

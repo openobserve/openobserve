@@ -41,6 +41,35 @@ vi.mock("@/services/telemetry_advisor", async (importOriginal) => {
 });
 
 describe("AdvisorIndexTab", () => {
+  it("reports partial pattern coverage even when no suggestions are on the page", async () => {
+    findings.mockResolvedValue({ data: { items: [], total: 0, page: 1, page_size: 20 } });
+    const queryClient = new QueryClient();
+    const wrapper = shallowMount(AdvisorIndexTab, {
+      props: { streamType: "logs", stream: "app", windowDays: 30, patternDays: 1 },
+      global: {
+        plugins: [i18n, [VueQueryPlugin, { queryClient }]],
+        stubs: {
+          OTable: { template: '<div><slot name="toolbar" /></div>' },
+          OText: { template: "<p><slot /></p>" },
+        },
+      },
+    });
+    try {
+      await flushPromises();
+      expect(wrapper.text()).toContain("Text patterns cover 1 of the last 30 days");
+      await wrapper.setProps({ patternDays: 0 });
+      expect(wrapper.text()).toContain("Text patterns cover 0 of the last 30 days");
+      await wrapper.setProps({ patternDays: 30 });
+      expect(wrapper.text()).toContain("Queries: last 30 days");
+      await wrapper.setProps({ patternDays: undefined });
+      expect(wrapper.text()).toContain("Queries: last 30 days");
+    } finally {
+      wrapper.unmount();
+      queryClient.clear();
+      findings.mockReset();
+    }
+  });
+
   it("requests a bounded later page of index advice when the table changes page", async () => {
     const last = {
       kind: "query_use_match_all",

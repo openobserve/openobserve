@@ -78,6 +78,7 @@ export interface LastRun {
   draw_sampled?: number | null;
   draw_failed?: number | null;
   draw_left?: number | null;
+  pattern_days?: number | null;
 }
 
 export interface AdvisorSummary {
