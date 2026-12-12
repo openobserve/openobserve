@@ -178,9 +178,12 @@ pub enum RefRole {
     NotRead,
     /// `match_all()` on the stream; readers count it as a filter on the stream's full-text fields.
     MatchAll,
-    TextPattern,
-    /// Only patterns in a WHERE clause that can use match_all.
-    MatchAllCandidate,
+    LikeSubstring,
+    IlikeSubstring,
+    /// Count LIKE and ILIKE together so a search using both counts only once.
+    FullTextTerm,
+    /// ILIKE on an indexable term in a WHERE clause that permits match_all.
+    MatchAllTerm,
     /// One marker per processed day, including days without a pattern filter.
     PatternCoverage,
 }
@@ -643,7 +646,13 @@ mod tests {
 
     #[test]
     fn text_pattern_advice_round_trips_through_the_wire_values() {
-        for name in ["text_pattern", "match_all_candidate", "pattern_coverage"] {
+        for name in [
+            "like_substring",
+            "ilike_substring",
+            "full_text_term",
+            "match_all_term",
+            "pattern_coverage",
+        ] {
             let role: RefRole = serde_json::from_value(name.into()).unwrap();
             assert_eq!(serde_json::to_value(role).unwrap(), name);
         }

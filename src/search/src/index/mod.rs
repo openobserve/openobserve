@@ -22,10 +22,11 @@ use std::{
 };
 
 pub use condition::Condition;
+pub(crate) use config::meta::inverted_index::{like_contains_term, like_substring};
 use datafusion::{arrow::datatypes::SchemaRef, physical_plan::PhysicalExpr};
 use hashbrown::HashSet;
 use physical::conjunction;
-pub(crate) use physical::{like_contains_pattern, like_contains_term, like_substring};
+pub(crate) use physical::like_contains_pattern;
 use tantivy::{
     query::{BooleanQuery, Occur, Query},
     schema::{Field, Schema},
