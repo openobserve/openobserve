@@ -25,8 +25,10 @@ use config::{
 use super::apply_range_warning;
 use crate::{
     input::{SearchInput, SearchMode},
+    partition::ts_order::get_ts_col_order_by,
     query_range::apply_range_limit,
     raw_streams::resolve_input,
+    sql::Sql,
     vrl::SearchVrl,
 };
 
@@ -36,6 +38,8 @@ pub(crate) struct ResolvedSearch {
     pub(crate) vrl: Option<SearchVrl>,
     /// The row count a folded search is cut back to.
     pub(crate) row_cap: Option<usize>,
+    /// The histogram column whose buckets come newest first when the SQL has no ORDER BY.
+    pub(crate) histogram_col: Option<String>,
 }
 
 impl ResolvedSearch {
@@ -47,7 +51,7 @@ impl ResolvedSearch {
         let range_warning = apply_range_limit(input, &range_streams).await;
         let window = (input.req.query.start_time, input.req.query.end_time);
 
-        let (stream_names, row_cap) = parse_sql(input).await?;
+        let (stream_names, row_cap, histogram_col) = parse_sql(input).await?;
 
         resolve_input(input).await;
 
@@ -64,6 +68,7 @@ impl ResolvedSearch {
                 clamp: range_warning.map(|warning| (warning, window)),
             },
             row_cap,
+            histogram_col,
         })
     }
 }
@@ -87,10 +92,10 @@ impl ChunkFinish {
 }
 
 /// Parses the SQL once: fills in the search type, size and histogram interval, and returns the
-/// stream names and a folded search's row cap.
+/// stream names, a folded search's row cap and the histogram column to order by.
 async fn parse_sql(
     input: &mut SearchInput,
-) -> Result<(Vec<String>, Option<usize>), infra::errors::Error> {
+) -> Result<(Vec<String>, Option<usize>, Option<String>), infra::errors::Error> {
     let req: &mut Request = &mut input.req;
     let search_type = *req.search_type.get_or_insert(SearchEventType::Other);
     let sql = crate::sql::Sql::new(
@@ -127,14 +132,70 @@ async fn parse_sql(
     }
 
     let stream_names = sql.stream_names.iter().map(|s| s.stream_name()).collect();
-    Ok((stream_names, row_cap))
+    Ok((stream_names, row_cap, unordered_histogram_col(&sql)))
+}
+
+/// The column a histogram without ORDER BY buckets into, so its rows default to newest first.
+fn unordered_histogram_col(sql: &Sql) -> Option<String> {
+    if sql.histogram_interval.is_none() || !sql.order_by.is_empty() {
+        return None;
+    }
+    get_ts_col_order_by(sql).map(|(col, _)| col)
 }
 
 #[cfg(test)]
 mod tests {
-    use config::meta::search::Response;
+    use arrow_schema::{DataType, Field, Schema};
+    use config::meta::{
+        search::{Query, Response},
+        stream::StreamType,
+    };
+    use infra::schema::{STREAM_SCHEMAS_LATEST, SchemaCache};
+    use proto::cluster_rpc::SearchQuery;
 
-    use super::ChunkFinish;
+    use super::{ChunkFinish, Sql, unordered_histogram_col};
+
+    #[tokio::test]
+    async fn only_a_histogram_without_order_by_names_its_bucket_column() {
+        let schema = Schema::new(vec![
+            Field::new("_timestamp", DataType::Int64, false),
+            Field::new("code", DataType::Int64, true),
+        ]);
+        STREAM_SCHEMAS_LATEST.write().await.insert(
+            "hist_order_org/logs/t".to_string(),
+            SchemaCache::new(schema),
+        );
+        let cases = [
+            (
+                "SELECT histogram(_timestamp, '1 day') AS ts, count(*) AS c FROM t GROUP BY ts",
+                Some("ts"),
+            ),
+            (
+                "SELECT histogram(_timestamp, '1 day') AS ts, count(*) AS c FROM t GROUP BY ts ORDER BY ts ASC",
+                None,
+            ),
+            (
+                "SELECT histogram(_timestamp) AS ts, count(*) AS c FROM t GROUP BY ts ORDER BY c DESC",
+                None,
+            ),
+            ("SELECT code, count(*) AS c FROM t GROUP BY code", None),
+            ("SELECT * FROM t", None),
+        ];
+        for (sql, want) in cases {
+            let query: SearchQuery = Query {
+                sql: sql.to_string(),
+                start_time: 1_640_995_200_000_000,
+                end_time: 1_641_081_600_000_000,
+                ..Default::default()
+            }
+            .try_into()
+            .unwrap();
+            let sql_ctx = Sql::new(&query, "hist_order_org", StreamType::Logs, None)
+                .await
+                .unwrap();
+            assert_eq!(unordered_histogram_col(&sql_ctx).as_deref(), want, "{sql}");
+        }
+    }
 
     #[test]
     fn apply_sets_the_histogram_flag_and_the_clamp() {

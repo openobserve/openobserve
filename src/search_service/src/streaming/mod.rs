@@ -73,6 +73,7 @@ struct PartitionedSearch<'a> {
     pagination: Pagination,
     progress: TimeProgress,
     row_cap: Option<usize>,
+    histogram_col: Option<String>,
     /// Set once the partitions run as streaming aggs; every chunk then carries it.
     streaming_id: Option<String>,
     /// Set when the row cache cut the partitions.
@@ -93,6 +94,7 @@ impl<'a> PartitionedSearch<'a> {
             pagination: Pagination::new(&input.req),
             progress: TimeProgress::new((input.req.query.start_time, input.req.query.end_time)),
             row_cap: resolved.row_cap,
+            histogram_col: resolved.histogram_col,
             streaming_id: None,
             rows_cache: None,
             scan_size: 0,
@@ -282,7 +284,11 @@ impl<'a> PartitionedSearch<'a> {
         // Sorted first, so the cut rows are the ones the chunk order puts last. The VRL sees only
         // the rows this partition fetched, so the rows it drops are refilled by later partitions
         // alone.
-        sort_unordered_chunk(res, self.input.fallback_order_by_col.as_deref());
+        sort_unordered_chunk(
+            res,
+            self.input.fallback_order_by_col.as_deref(),
+            self.histogram_col.as_deref(),
+        );
         self.run_vrl(res)?;
         self.pagination.skip(res, streaming_aggs);
         if !streaming_aggs {
@@ -505,6 +511,7 @@ mod tests {
             },
             vrl,
             row_cap,
+            histogram_col: None,
         }
     }
 
