@@ -561,17 +561,36 @@ describe("OTableBodyCell hover toolbar while scrolling", () => {
     render();
     await flushPromises();
     fakeTimers();
-    firstCell().dispatchEvent(new MouseEvent("mouseenter", { clientX: 10, clientY: 10 }));
-    vi.advanceTimersByTime(100);
-    document
-      .querySelector('[data-test="o2-table-scroll-container"]')!
-      .dispatchEvent(new Event("scroll"));
+    const [first, second] = document.querySelectorAll<HTMLElement>("tbody tr td:first-child");
+    first.dispatchEvent(new MouseEvent("mouseenter", { clientX: 10, clientY: 10 }));
+    first.dispatchEvent(new MouseEvent("mouseleave", { clientX: 10, clientY: 10 }));
+    // The browser repeats the last position when the rows move and the pointer does not.
+    second.dispatchEvent(new MouseEvent("mouseenter", { clientX: 10, clientY: 10 }));
+    second.dispatchEvent(new MouseEvent("mousemove", { clientX: 10, clientY: 10 }));
     vi.advanceTimersByTime(500);
     await flushPromises();
     expect(toolbar()).toBeNull();
 
-    // Once the scroll stops, the next pointer move over the cell arms the delay again.
-    firstCell().dispatchEvent(new MouseEvent("mousemove", { clientX: 12, clientY: 10 }));
+    second.dispatchEvent(new MouseEvent("mousemove", { clientX: 12, clientY: 10 }));
+    vi.advanceTimersByTime(150);
+    await flushPromises();
+    expect(toolbar()).not.toBeNull();
+  });
+
+  it("does not open when the table scrolls during the delay, until the pointer moves", async () => {
+    render();
+    await flushPromises();
+    fakeTimers();
+    const td = firstCell();
+    const rect = vi.spyOn(td, "getBoundingClientRect");
+    rect.mockReturnValue(new DOMRect(0, 100, 50, 20));
+    td.dispatchEvent(new MouseEvent("mouseenter", { clientX: 10, clientY: 110 }));
+    rect.mockReturnValue(new DOMRect(0, 95, 50, 20));
+    vi.advanceTimersByTime(500);
+    await flushPromises();
+    expect(toolbar()).toBeNull();
+
+    td.dispatchEvent(new MouseEvent("mousemove", { clientX: 12, clientY: 110 }));
     vi.advanceTimersByTime(150);
     await flushPromises();
     expect(toolbar()).not.toBeNull();

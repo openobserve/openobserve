@@ -1963,7 +1963,9 @@ describe("OTable", () => {
         0,
       );
 
-      await wrapper.find('[data-test="o2-table-cell-name"]').trigger("mouseenter");
+      await wrapper
+        .find('[data-test="o2-table-cell-name"]')
+        .trigger("mouseenter", { clientX: 200, clientY: 10 });
       vi.advanceTimersByTime(250);
       await nextTick();
       expect(document.querySelectorAll('[data-test^="o2-table-cell-hover-actions-"]').length).toBe(
