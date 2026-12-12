@@ -139,6 +139,8 @@ const countLines = computed(() => {
     }
   }
   if (props.kind === "stream") plural("streamQueries", d.stream_queries);
+  if (d.queries_truncated) lines.push(t("telemetryAdvisor.rule.queriesTruncated"));
+  if (d.query_texts_missing) lines.push(t("telemetryAdvisor.rule.queryTextsMissing"));
   if (d.not_checked.length) {
     lines.push(t("telemetryAdvisor.rule.notChecked", { kinds: raw(d.not_checked.join(", ")) }));
   }

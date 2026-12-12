@@ -23,8 +23,8 @@ use sha2::{Digest, Sha256};
 
 use super::{
     alerts::{
-        ConditionGroup, ConditionItem, ConditionItemCondition, LogicalOperator, Operator,
-        condition_ops::validate_condition_value,
+        Condition, ConditionGroup, ConditionItem, ConditionItemCondition, ConditionList,
+        LogicalOperator, Operator, condition_ops::validate_condition_value,
     },
     stream::StreamType,
     telemetry_advisor::{ANALYSED_STREAM_TYPES, is_product_owned_stream},
@@ -306,20 +306,67 @@ pub fn processor_id(kind: RuleKind, rule_id: &str) -> String {
     }
 }
 
-/// The Advisor pipeline keeps a record only when every rule keeps it: one group per rule, ANDed.
+/// The Advisor pipeline keeps a record when no rule matches it: `NOT` of each rule, ANDed. The
+/// evaluator itself negates, so a value of another type is kept exactly as the rule skips it.
 pub fn advisor_pipeline_condition(
-    existing: Option<&ConditionGroup>,
-    kept: ConditionGroup,
-) -> ConditionGroup {
-    let mut conditions = existing.map(|g| g.conditions.clone()).unwrap_or_default();
-    conditions.push(ConditionItem::Group {
-        logical_operator: LogicalOperator::And,
-        conditions: kept.conditions,
+    existing: Option<&ConditionList>,
+    valid: &ValidTarget,
+) -> Option<ConditionList> {
+    let terms: Vec<ConditionList> = valid
+        .terms()
+        .into_iter()
+        .map(|t| {
+            ConditionList::EndCondition(Condition {
+                column: t.column.clone(),
+                operator: t.operator,
+                value: t.value.clone(),
+                ignore_case: false,
+                case_insensitive: t.case_insensitive,
+            })
+        })
+        .collect();
+    if terms.is_empty() {
+        return None;
+    }
+    let mut rules = match existing {
+        Some(ConditionList::AndNode { and }) => and.clone(),
+        _ => Vec::new(),
+    };
+    rules.push(ConditionList::NotNode {
+        not: Box::new(ConditionList::AndNode { and: terms }),
     });
-    ConditionGroup {
-        filter_type: "group".to_string(),
-        logical_operator: LogicalOperator::And,
-        conditions,
+    Some(ConditionList::AndNode { and: rules })
+}
+
+/// The Advisor pipeline's condition as one line, `NOT (a) AND NOT (b)`.
+pub fn describe_list(list: &ConditionList) -> String {
+    match list {
+        ConditionList::AndNode { and } => and
+            .iter()
+            .map(describe_list)
+            .collect::<Vec<_>>()
+            .join(" AND "),
+        ConditionList::OrNode { or } => format!(
+            "({})",
+            or.iter()
+                .map(describe_list)
+                .collect::<Vec<_>>()
+                .join(" OR ")
+        ),
+        ConditionList::NotNode { not } => format!("NOT ({})", describe_list(not)),
+        ConditionList::EndCondition(c) => describe_term(&ConditionItemCondition {
+            column: c.column.clone(),
+            operator: c.operator,
+            value: c.value.clone(),
+            ignore_case: None,
+            case_insensitive: c.case_insensitive,
+            logical_operator: LogicalOperator::And,
+        }),
+        ConditionList::LegacyConditions(cs) => cs
+            .iter()
+            .map(|c| describe_list(&ConditionList::EndCondition(c.clone())))
+            .collect::<Vec<_>>()
+            .join(" AND "),
     }
 }
 

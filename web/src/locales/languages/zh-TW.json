@@ -40414,6 +40414,7 @@
       "volume": "捨棄的內容",
       "countLine": "過去 7 天的 {total} 列中有 {matched} 列符合（{share}）：每天約 {perDay} 列和 {bytes}。",
       "countLineNoBytes": "過去 7 天的 {total} 列中有 {matched} 列符合（{share}）：每天約 {perDay} 列。",
+      "countLinePartial": "目前已讀取的 {total} 列中有 {matched} 列符合。計數被中途截斷，因此不顯示每日數據。",
       "streamLine": "每天 {bytes} 和 {rows} 列。 | 每天 {bytes} 和 {rows} 列。",
       "fieldLine": "每天約 {bytes}，占該串流已儲存位元組的 {share}；{empty} 的列為空。",
       "fieldNoSize": "最新取樣中沒有此欄位的大小。",
@@ -40447,6 +40448,8 @@
         }
       },
       "notChecked": "未檢查：{kinds}",
+      "queriesTruncated": "只檢查了最常見的搜尋，較少見的搜尋未檢查。",
+      "queryTextsMissing": "未檢查搜尋：用量資料中沒有搜尋文字。",
       "pathTitle": "在哪裡捨棄",
       "atSender": "在傳送端",
       "inPipeline": "在 Pipeline 中",
@@ -40504,14 +40507,17 @@
         "not_in_effect": "未生效",
         "unknown": "未知",
         "no_baseline": "無可測量內容",
-        "too_early": "為時過早"
+        "too_early": "為時過早",
+        "incomplete": "不完整"
       },
       "explain": {
         "in_effect": "規則捨棄的資料已不再到達。",
         "not_in_effect": "規則捨棄的資料仍在到達。請檢查變更是否已到達每個傳送端，以及推測的金鑰。",
         "unknown": "沒有任何資料到達，但整個串流也已停止，因此無法區分傳送端故障和規則正常運作。",
         "no_baseline": "在規則註冊前的一週內，沒有規則捨棄的資料到達。",
-        "too_early": "規則註冊還不到一小時。請稍後再開啟。"
+        "too_early": "規則註冊還不到一小時。請稍後再開啟。",
+        "incomplete": "有計數被中途截斷，因此無法判斷規則的效果。請稍後再開啟。",
+        "unknownStream": "該 stream 已停止，但傳送端故障也會造成同樣的結果。待該變更的 Fleet 發布完成後，才視為已生效。"
       },
       "quantity": {
         "rows": "每天符合的列數：之前 {before}，之後 {after}",

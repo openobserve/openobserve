@@ -40419,6 +40419,7 @@
       "volume": "Ce qui est supprimé",
       "countLine": "{matched} lignes sur {total} au cours des 7 derniers jours correspondent ({share}) : environ {perDay} lignes et {bytes} par jour.",
       "countLineNoBytes": "{matched} lignes sur {total} au cours des 7 derniers jours correspondent ({share}) : environ {perDay} lignes par jour.",
+      "countLinePartial": "{matched} lignes sur {total} lues jusqu'ici correspondent. Le comptage a été interrompu, aucun chiffre journalier n'est donc affiché.",
       "streamLine": "{bytes} et {rows} ligne par jour. | {bytes} et {rows} lignes par jour.",
       "fieldLine": "Environ {bytes} par jour, soit {share} des octets stockés du flux ; vide dans {empty} des lignes.",
       "fieldNoSize": "Le dernier échantillon n'indique aucune taille pour ce champ.",
@@ -40452,6 +40453,8 @@
         }
       },
       "notChecked": "Non vérifié : {kinds}",
+      "queriesTruncated": "Seules les recherches les plus fréquentes ont été vérifiées ; les plus rares ne l'ont pas été.",
+      "queryTextsMissing": "Les recherches n'ont pas été vérifiées : les données d'utilisation ne contiennent pas le texte des recherches.",
       "pathTitle": "Où la supprimer",
       "atSender": "Chez l'émetteur",
       "inPipeline": "Dans un pipeline",
@@ -40509,14 +40512,17 @@
         "not_in_effect": "Non effective",
         "unknown": "Inconnu",
         "no_baseline": "Rien à mesurer",
-        "too_early": "Trop tôt"
+        "too_early": "Trop tôt",
+        "incomplete": "Incomplet"
       },
       "explain": {
         "in_effect": "Ce que la règle supprime a cessé d'arriver.",
         "not_in_effect": "Ce que la règle supprime arrive toujours. Vérifiez que la modification a atteint tous les émetteurs, ainsi que les clés devinées.",
         "unknown": "Rien n'arrive, mais le flux entier s'est lui aussi arrêté ; une panne de l'émetteur ne peut donc pas être distinguée d'une règle qui fonctionne.",
         "no_baseline": "Rien de ce que la règle supprime n'est arrivé la semaine précédant son enregistrement.",
-        "too_early": "La règle a été enregistrée il y a moins d'une heure. Rouvrez-la plus tard."
+        "too_early": "La règle a été enregistrée il y a moins d'une heure. Rouvrez-la plus tard.",
+        "incomplete": "Un comptage a été interrompu, l'effet de la règle ne peut donc pas être évalué. Rouvrez-la plus tard.",
+        "unknownStream": "Le stream s'est arrêté, ce que provoque aussi un émetteur en panne. Il sera considéré comme en vigueur une fois un déploiement Fleet de la modification terminé."
       },
       "quantity": {
         "rows": "Lignes correspondantes par jour : {before} avant, {after} depuis",

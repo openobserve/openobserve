@@ -21,8 +21,7 @@ use config::{
         stream::{StreamParams, StreamType},
         telemetry_advisor_rules::{
             ApplyRequest, DraftToken, FleetChoice, FleetDiffRequest, RuleKind, RulePath,
-            RuleTarget, ValidTarget, advisor_pipeline_condition, kept_condition, processor_id,
-            validate_target,
+            RuleTarget, ValidTarget, advisor_pipeline_condition, processor_id, validate_target,
         },
     },
     utils::time::now_micros,
@@ -33,7 +32,7 @@ use infra::{
     table::{
         advisor_rules::{self, NewRule, PENDING},
         entity::fleet_configs::Model as FleetConfig,
-        fleet_configs, fleet_rollouts, fleets,
+        fleet_configs, fleet_rollouts,
     },
 };
 use o2_enterprise::enterprise::{
@@ -43,8 +42,8 @@ use o2_enterprise::enterprise::{
         settings::get_settings_with,
     },
     telemetry_advisor::{
-        FleetFacts, FleetState, TargetClass, TargetSignal, add_processor, fleet_state,
-        runs_processor, stream_targets, unified_diff,
+        FleetFacts, FleetState, TargetClass, TargetSignal, add_processor, delivered_at,
+        fleet_state, runs_processor, stream_targets, unified_diff,
     },
 };
 
@@ -54,7 +53,7 @@ use super::{
     rules::{
         ADVISOR_PIPELINE_PREFIX, FleetConfigView, FleetDiffView, FleetEffectView, FleetTargetView,
         FleetTargetsQuery, FleetTargetsView, PipelinePlan, RuleView, advisor_condition,
-        advisor_pipeline, is_rule_id,
+        advisor_pipeline, advisor_pipeline_id, is_rule_id,
     },
     service::require_readable,
 };
@@ -71,7 +70,7 @@ pub struct Rights {
 /// What the Advisor can write for the stream's `rows` rules: a new pipeline or its own.
 pub enum PipelineSlot {
     Create,
-    Extend(Pipeline),
+    Extend(Box<Pipeline>),
     Blocked(String),
 }
 
@@ -164,17 +163,20 @@ pub async fn fleet_diff(
         &request.fleet,
     )
     .await?;
+    let (diff, refused) = match edit.edited {
+        Ok(edited) => match unified_diff(&edit.text, &edited) {
+            Some(diff) => (Some(diff), None),
+            None => (None, Some("the change is too large to show".to_string())),
+        },
+        Err(reason) => (None, Some(reason)),
+    };
     Ok(FleetDiffView {
         config_id: request.fleet.config_id,
         pipeline: request.fleet.pipeline,
         base: edit.base,
         token: edit.token,
-        diff: edit
-            .edited
-            .as_ref()
-            .ok()
-            .map(|e| unified_diff(&edit.text, e)),
-        refused: edit.edited.err(),
+        diff,
+        refused,
     })
 }
 
@@ -223,8 +225,14 @@ pub async fn pipeline_slot(org: &str, stream: &str) -> Result<PipelineSlot, Read
     let ours = !advisor_rules::list_by_pipeline(get_orm_client_ro().await, org, &pipeline.id)
         .await?
         .is_empty();
+    if ours && !pipeline.enabled {
+        return Ok(PipelineSlot::Blocked(format!(
+            "the Advisor's pipeline {} is paused; resume it in Pipelines, or add the condition by hand",
+            pipeline.name
+        )));
+    }
     if ours && advisor_condition(&pipeline, org, stream).is_some() {
-        return Ok(PipelineSlot::Extend(pipeline));
+        return Ok(PipelineSlot::Extend(Box::new(pipeline)));
     }
     Ok(PipelineSlot::Blocked(if ours {
         format!(
@@ -289,11 +297,10 @@ pub async fn fleet_effect(
             versions_carrying.push(version.version);
         }
     }
-    let desired = fleets::list_with(conn, org)
+    let rollouts = fleet_rollouts::events_for_config_with(conn, org, &config_id)
         .await?
         .into_iter()
-        .filter(|f| f.config_id.as_deref() == Some(config_id.as_str()))
-        .filter_map(|f| f.config_version)
+        .map(|(version, status, events)| (version, status, delivered_at(&events)))
         .collect();
     let facts = FleetFacts {
         draft_carries: config
@@ -301,8 +308,7 @@ pub async fn fleet_effect(
             .as_deref()
             .is_some_and(|d| runs_processor(d, &processor)),
         versions_carrying,
-        rollouts: fleet_rollouts::list_for_config_with(conn, org, &config_id).await?,
-        desired,
+        rollouts,
     };
     let (state, version, started_at) = match fleet_state(&facts) {
         FleetState::DraftInFleet => ("draft_in_fleet", None, None),
@@ -317,7 +323,7 @@ pub async fn fleet_effect(
         FleetState::RolledOut {
             version,
             started_at,
-        } => ("rolled_out", Some(version), started_at),
+        } => ("rolled_out", Some(version), Some(started_at)),
     };
     Ok(Some(FleetEffectView {
         config_id,
@@ -388,16 +394,12 @@ async fn apply_pipeline(
     rights: Rights,
 ) -> Result<RuleView, ReadError> {
     let stream = valid.target.stream_name.as_str();
-    let kept = match valid.target.kind {
-        RuleKind::Rows => kept_condition(valid),
-        _ => None,
-    }
-    .ok_or_else(|| {
-        ReadError::Invalid(
+    if valid.target.kind != RuleKind::Rows {
+        return Err(ReadError::Invalid(
             "the Advisor writes a pipeline for rows rules only; a field is dropped with del(.field) by hand"
                 .to_string(),
-        )
-    })?;
+        ));
+    }
     match pipeline_slot(org, stream).await? {
         PipelineSlot::Blocked(reason) => Err(ReadError::Invalid(reason)),
         PipelineSlot::Create => {
@@ -406,14 +408,14 @@ async fn apply_pipeline(
                     "creating a pipeline needs the pipelines create permission".to_string(),
                 ));
             }
-            let pipeline_id = config::ider::uuid();
+            let pipeline_id = advisor_pipeline_id(org, stream);
             let rule = new_rule(valid, id, RulePath::Pipeline, user, |rule| {
                 rule.pipeline_id = Some(pipeline_id.clone());
             })?;
             add_pending(org, rule).await?;
-            let condition = advisor_pipeline_condition(None, kept);
+            let condition = advisor_pipeline_condition(None, valid).ok_or_else(not_droppable)?;
             let pipeline = advisor_pipeline(&pipeline_id, org, stream, condition);
-            match crate::pipeline::save_user_pipeline(pipeline).await {
+            match crate::pipeline::create_user_pipeline(pipeline).await {
                 Ok(()) => confirm(org, id).await,
                 Err(e) => {
                     drop_pending(org, id).await;
@@ -432,15 +434,16 @@ async fn apply_pipeline(
                 rule.pipeline_id = Some(pipeline.id.clone());
             })?;
             add_pending(org, rule).await?;
-            let condition = advisor_pipeline_condition(existing.as_ref(), kept);
+            let condition =
+                advisor_pipeline_condition(existing.as_ref(), valid).ok_or_else(not_droppable)?;
             if let Some(node) = pipeline.nodes.get_mut(1) {
                 node.data = config::meta::pipeline::components::NodeData::Condition(
-                    config::meta::pipeline::components::ConditionParams::V2 {
+                    config::meta::pipeline::components::ConditionParams::V1 {
                         conditions: condition,
                     },
                 );
             }
-            match crate::pipeline::update_user_pipeline(org, pipeline).await {
+            match crate::pipeline::update_user_pipeline(org, *pipeline).await {
                 Ok(()) => confirm(org, id).await,
                 Err(e) => {
                     drop_pending(org, id).await;
@@ -687,6 +690,10 @@ fn pipeline_error(e: crate::pipeline::db::PipelineError) -> ReadError {
         }
         other => ReadError::Other(anyhow::anyhow!(other.to_string())),
     }
+}
+
+fn not_droppable() -> ReadError {
+    ReadError::Invalid("the rule has no condition a pipeline can drop by".to_string())
 }
 
 fn fleet_unavailable(allowed: bool) -> Option<String> {

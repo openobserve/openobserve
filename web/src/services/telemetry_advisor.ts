@@ -346,6 +346,8 @@ export interface PipelineView {
   not_offered: string | null;
   auto: PipelinePlan | null;
   auto_blocked: string | null;
+  /** The condition of the pipeline the Advisor writes, when it writes one. */
+  auto_text: string | null;
 }
 
 export type FleetTargetClass = "exclusive" | "shared" | "unresolved";
@@ -422,6 +424,8 @@ export interface DependencyView {
   unfiltered_queries: number;
   disjoint_queries: number;
   unparsed_queries: number;
+  queries_truncated: boolean;
+  query_texts_missing: boolean;
   field_queries: Partial<Record<"filter" | "group" | "select", number>>;
   stream_queries: number;
   not_checked: string[];

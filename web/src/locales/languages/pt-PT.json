@@ -40419,6 +40419,7 @@
       "volume": "O que descarta",
       "countLine": "{matched} de {total} linhas dos últimos 7 dias correspondem ({share}): cerca de {perDay} linhas e {bytes} por dia.",
       "countLineNoBytes": "{matched} de {total} linhas dos últimos 7 dias correspondem ({share}): cerca de {perDay} linhas por dia.",
+      "countLinePartial": "{matched} de {total} linhas lidas até agora correspondem. A contagem foi interrompida, por isso não é mostrado um valor diário.",
       "streamLine": "{bytes} e {rows} linha por dia. | {bytes} e {rows} linhas por dia.",
       "fieldLine": "Cerca de {bytes} por dia, {share} dos bytes armazenados da stream; vazio em {empty} das linhas.",
       "fieldNoSize": "A amostra mais recente não tem tamanho para este campo.",
@@ -40452,6 +40453,8 @@
         }
       },
       "notChecked": "Não verificado: {kinds}",
+      "queriesTruncated": "Só foram verificadas as pesquisas mais frequentes; as mais raras não.",
+      "queryTextsMissing": "As pesquisas não foram verificadas: os dados de utilização não contêm o texto da pesquisa.",
       "pathTitle": "Onde descartar",
       "atSender": "No emissor",
       "inPipeline": "Numa pipeline",
@@ -40509,14 +40512,17 @@
         "not_in_effect": "Não está em vigor",
         "unknown": "Desconhecido",
         "no_baseline": "Nada para medir",
-        "too_early": "Demasiado cedo"
+        "too_early": "Demasiado cedo",
+        "incomplete": "Incompleto"
       },
       "explain": {
         "in_effect": "O que a regra descarta deixou de chegar.",
         "not_in_effect": "O que a regra descarta continua a chegar. Verifique se a alteração chegou a todos os emissores e as chaves deduzidas.",
         "unknown": "Não chega nada, mas toda a stream também parou, pelo que uma falha do emissor não se distingue de uma regra a funcionar.",
         "no_baseline": "Nada do que a regra descarta chegou na semana anterior ao seu registo.",
-        "too_early": "A regra foi registada há menos de uma hora. Abra-a novamente mais tarde."
+        "too_early": "A regra foi registada há menos de uma hora. Abra-a novamente mais tarde.",
+        "incomplete": "Uma contagem foi interrompida, por isso o efeito da regra não pode ser avaliado. Abra-a novamente mais tarde.",
+        "unknownStream": "O stream parou, o que um emissor avariado também provoca. Conta como em vigor quando terminar uma implementação Fleet da alteração."
       },
       "quantity": {
         "rows": "Linhas correspondentes por dia: {before} antes, {after} desde então",

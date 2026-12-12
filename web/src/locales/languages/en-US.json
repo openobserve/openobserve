@@ -40423,6 +40423,7 @@
       "volume": "What it drops",
       "countLine": "{matched} of {total} rows in the last 7 days match ({share}): about {perDay} rows and {bytes} a day.",
       "countLineNoBytes": "{matched} of {total} rows in the last 7 days match ({share}): about {perDay} rows a day.",
+      "countLinePartial": "{matched} of {total} rows read so far match. The count was cut short, so no daily figure is shown.",
       "streamLine": "{bytes} and {rows} row a day. | {bytes} and {rows} rows a day.",
       "fieldLine": "About {bytes} a day, {share} of the stream's stored bytes; empty in {empty} of rows.",
       "fieldNoSize": "The latest sample has no size for this field.",
@@ -40456,6 +40457,8 @@
         }
       },
       "notChecked": "Not checked: {kinds}",
+      "queriesTruncated": "Only the most frequent searches were checked; rarer ones were not.",
+      "queryTextsMissing": "Searches were not checked: the usage data has no search text.",
       "pathTitle": "Where to drop it",
       "atSender": "At the sender",
       "inPipeline": "In a pipeline",
@@ -40513,14 +40516,17 @@
         "not_in_effect": "Not in effect",
         "unknown": "Unknown",
         "no_baseline": "Nothing to measure",
-        "too_early": "Too early"
+        "too_early": "Too early",
+        "incomplete": "Incomplete"
       },
       "explain": {
         "in_effect": "What the rule drops has stopped arriving.",
         "not_in_effect": "What the rule drops still arrives. Check that the change reached every sender, and the guessed keys.",
         "unknown": "Nothing arrives, but the whole stream has stopped too, so a sender outage cannot be told apart from a working rule.",
         "no_baseline": "Nothing the rule drops arrived in the week before it was registered.",
-        "too_early": "The rule was registered less than an hour ago. Open it again later."
+        "too_early": "The rule was registered less than an hour ago. Open it again later.",
+        "incomplete": "A count was cut short, so the rule's effect cannot be judged. Open it again later.",
+        "unknownStream": "The stream has stopped, which a broken sender also causes. It counts as in effect once a Fleet rollout of the change has finished."
       },
       "quantity": {
         "rows": "Matching rows a day: {before} before, {after} since",

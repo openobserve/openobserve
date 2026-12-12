@@ -59,6 +59,9 @@ use super::{
 };
 use crate::alerts::ConditionGroupExt;
 
+/// A pending rule older than this was left by a crashed apply and may be stopped.
+const PENDING_STALE_MICROS: i64 = 10 * 60 * 1_000_000;
+
 pub async fn preview(
     org: &str,
     user: &str,
@@ -189,10 +192,18 @@ pub async fn list_rules(org: &str, user: &str) -> Result<Vec<RuleView>, ReadErro
 /// Stops tracking; the change at the sender or in the pipeline stays.
 pub async fn stop_tracking(org: &str, user: &str, id: &str) -> Result<(), ReadError> {
     let rule = tracked(org, user, id).await?;
-    if !advisor_rules::delete(get_orm_client_rw().await, org, &rule.id).await? {
-        return Err(not_found(id));
+    let pending_since = now_micros() - PENDING_STALE_MICROS;
+    if advisor_rules::delete_settled(get_orm_client_rw().await, org, &rule.id, pending_since)
+        .await?
+    {
+        return Ok(());
     }
-    Ok(())
+    if rule.state == advisor_rules::PENDING {
+        return Err(ReadError::Conflict(
+            "the rule is still being applied; try again in a moment".to_string(),
+        ));
+    }
+    Err(not_found(id))
 }
 
 pub async fn effect(org: &str, user: &str, id: &str) -> Result<EffectView, ReadError> {
@@ -487,6 +498,7 @@ async fn query_view(
         .await
         .map_err(anyhow::Error::from)?;
     if !usage.contains_field("request_body") {
+        view.query_texts_missing = true;
         return Ok(());
     }
     let own = if usage.contains_field("search_type") {
@@ -495,10 +507,11 @@ async fn query_view(
         String::new()
     };
     let sql = format!(
-        "SELECT request_body AS text, COUNT(*) AS queries FROM \"{USAGE_STREAM}\" WHERE org_id = '{}' AND event = 'Search' AND stream_type = '{}' AND str_match(stream_name, '{}'){own} GROUP BY request_body ORDER BY queries DESC LIMIT {DEPENDENCY_TEXTS}",
+        "SELECT request_body AS text, COUNT(*) AS queries FROM \"{USAGE_STREAM}\" WHERE org_id = '{}' AND event = 'Search' AND stream_type = '{}' AND str_match(stream_name, '{}'){own} GROUP BY request_body ORDER BY queries DESC LIMIT {}",
         quote(org),
         target.stream_type.as_str(),
-        quote(&target.stream_name)
+        quote(&target.stream_name),
+        DEPENDENCY_TEXTS + 1
     );
     let rows = crate::self_reporting::search::get_usage_as(
         sql,
@@ -508,8 +521,10 @@ async fn query_view(
         SearchEventType::TelemetryAdvisor,
     )
     .await?;
+    view.queries_truncated = rows.len() > DEPENDENCY_TEXTS;
     let texts: Vec<(String, u64)> = rows
         .iter()
+        .take(DEPENDENCY_TEXTS)
         .filter_map(|row| {
             Some((
                 row["text"].as_str()?.to_string(),

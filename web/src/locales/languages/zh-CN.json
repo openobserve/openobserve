@@ -40419,6 +40419,7 @@
       "volume": "丢弃的内容",
       "countLine": "过去 7 天的 {total} 行中有 {matched} 行匹配（{share}）：每天约 {perDay} 行和 {bytes}。",
       "countLineNoBytes": "过去 7 天的 {total} 行中有 {matched} 行匹配（{share}）：每天约 {perDay} 行。",
+      "countLinePartial": "目前已读取的 {total} 行中有 {matched} 行匹配。计数被中途截断，因此不显示每日数据。",
       "streamLine": "每天 {bytes} 和 {rows} 行。 | 每天 {bytes} 和 {rows} 行。",
       "fieldLine": "每天约 {bytes}，占该数据流已存储字节的 {share}；{empty} 的行为空。",
       "fieldNoSize": "最新样本中没有此字段的大小。",
@@ -40452,6 +40453,8 @@
         }
       },
       "notChecked": "未检查：{kinds}",
+      "queriesTruncated": "只检查了最常见的搜索，较少见的搜索未检查。",
+      "queryTextsMissing": "未检查搜索：用量数据中没有搜索文本。",
       "pathTitle": "在哪里丢弃",
       "atSender": "在发送端",
       "inPipeline": "在 Pipeline 中",
@@ -40509,14 +40512,17 @@
         "not_in_effect": "未生效",
         "unknown": "未知",
         "no_baseline": "无可测量内容",
-        "too_early": "为时过早"
+        "too_early": "为时过早",
+        "incomplete": "不完整"
       },
       "explain": {
         "in_effect": "规则丢弃的数据已不再到达。",
         "not_in_effect": "规则丢弃的数据仍在到达。请检查更改是否已到达每个发送端，以及推测的密钥。",
         "unknown": "没有任何数据到达，但整个数据流也已停止，因此无法区分发送端故障和规则正常工作。",
         "no_baseline": "在规则注册前的一周内，没有规则丢弃的数据到达。",
-        "too_early": "规则注册还不到一小时。请稍后再打开。"
+        "too_early": "规则注册还不到一小时。请稍后再打开。",
+        "incomplete": "有计数被中途截断，因此无法判断规则的效果。请稍后再打开。",
+        "unknownStream": "该 stream 已停止，但发送端故障也会造成同样的结果。待该变更的 Fleet 发布完成后，才视为已生效。"
       },
       "quantity": {
         "rows": "每天匹配的行数：之前 {before}，之后 {after}",

@@ -40419,6 +40419,7 @@
       "volume": "Qué descarta",
       "countLine": "{matched} de {total} filas de los últimos 7 días coinciden ({share}): unas {perDay} filas y {bytes} al día.",
       "countLineNoBytes": "{matched} de {total} filas de los últimos 7 días coinciden ({share}): unas {perDay} filas al día.",
+      "countLinePartial": "{matched} de {total} filas leídas hasta ahora coinciden. El recuento se interrumpió, así que no se muestra una cifra diaria.",
       "streamLine": "{bytes} y {rows} fila al día. | {bytes} y {rows} filas al día.",
       "fieldLine": "Unos {bytes} al día, el {share} de los bytes almacenados del stream; vacío en {empty} de las filas.",
       "fieldNoSize": "La última muestra no tiene tamaño para este campo.",
@@ -40452,6 +40453,8 @@
         }
       },
       "notChecked": "Sin comprobar: {kinds}",
+      "queriesTruncated": "Solo se comprobaron las búsquedas más frecuentes; las menos frecuentes no.",
+      "queryTextsMissing": "No se comprobaron las búsquedas: los datos de uso no contienen el texto de la búsqueda.",
       "pathTitle": "Dónde descartarlo",
       "atSender": "En el emisor",
       "inPipeline": "En un pipeline",
@@ -40509,14 +40512,17 @@
         "not_in_effect": "No está en vigor",
         "unknown": "Desconocido",
         "no_baseline": "Nada que medir",
-        "too_early": "Demasiado pronto"
+        "too_early": "Demasiado pronto",
+        "incomplete": "Incompleto"
       },
       "explain": {
         "in_effect": "Lo que descarta la regla ha dejado de llegar.",
         "not_in_effect": "Lo que descarta la regla sigue llegando. Compruebe que el cambio llegó a todos los emisores y las claves deducidas.",
         "unknown": "No llega nada, pero todo el stream también se ha detenido, así que una caída del emisor no se distingue de una regla que funciona.",
         "no_baseline": "No llegó nada de lo que descarta la regla en la semana anterior a su registro.",
-        "too_early": "La regla se registró hace menos de una hora. Ábrala de nuevo más tarde."
+        "too_early": "La regla se registró hace menos de una hora. Ábrala de nuevo más tarde.",
+        "incomplete": "Un recuento se interrumpió, así que no se puede valorar el efecto de la regla. Vuelva a abrirla más tarde.",
+        "unknownStream": "El stream se ha detenido, algo que también provoca un emisor averiado. Contará como en vigor cuando termine un despliegue de Fleet con el cambio."
       },
       "quantity": {
         "rows": "Filas coincidentes al día: {before} antes, {after} desde entonces",

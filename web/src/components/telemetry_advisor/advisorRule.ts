@@ -175,7 +175,8 @@ export function bytesPerUnit(kind: RuleKind, stored: StoredFigures): number | nu
   return stored.rows_per_day > 0 ? stored.bytes_per_day / stored.rows_per_day : null;
 }
 
-export type EffectState = "in_effect" | "not_in_effect" | "unknown" | "no_baseline" | "too_early";
+export type EffectState =
+  "in_effect" | "not_in_effect" | "unknown" | "no_baseline" | "too_early" | "incomplete";
 
 export interface Measured {
   total: number;
@@ -197,12 +198,19 @@ export interface Effect {
 const perDay = (n: number, start: number, end: number) =>
   end > start ? (n * DAY_MICROS) / (end - start) : 0;
 
+/** What the counts cannot tell: whether a search was cut short, and whether Fleet rolled the change out. */
+export interface Evidence {
+  partial?: boolean;
+  rolledOut?: boolean;
+}
+
 /** The state of a 1a rule from its two counts; a whole stream gone silent is not a rule at work. */
 export function effectOf(
   kind: RuleKind,
   before: Measured,
   after: Measured,
   unitBytes: number | null,
+  evidence: Evidence = {},
 ): Effect {
   const beforePerDay = perDay(before.quantity, before.startTime, before.endTime);
   const afterPerDay = perDay(after.quantity, after.startTime, after.endTime);
@@ -213,15 +221,16 @@ export function effectOf(
     savedBytesPerDay: null,
     others: null,
   };
+  if (evidence.partial) return { ...base, state: "incomplete" };
   if (after.endTime - after.startTime < HOUR_MICROS) return { ...base, state: "too_early" };
   if (beforePerDay <= 0) return { ...base, state: "no_baseline" };
   const gone = afterPerDay <= beforePerDay * NEAR_ZERO;
   if (!gone) return base;
   const totalBefore = perDay(before.total, before.startTime, before.endTime);
   const totalAfter = perDay(after.total, after.startTime, after.endTime);
-  if (kind !== "stream" && totalAfter <= totalBefore * NEAR_ZERO) {
-    return { ...base, state: "unknown" };
-  }
+  // A metric stream that stops looks the same as a sender that broke, unless Fleet shows the change.
+  const silent = kind === "stream" ? !evidence.rolledOut : totalAfter <= totalBefore * NEAR_ZERO;
+  if (silent) return { ...base, state: "unknown" };
   const effect: Effect = {
     ...base,
     state: "in_effect",

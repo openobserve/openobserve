@@ -40419,6 +40419,7 @@
       "volume": "Wat er wordt verwijderd",
       "countLine": "{matched} van {total} rijen in de afgelopen 7 dagen komen overeen ({share}): ongeveer {perDay} rijen en {bytes} per dag.",
       "countLineNoBytes": "{matched} van {total} rijen in de afgelopen 7 dagen komen overeen ({share}): ongeveer {perDay} rijen per dag.",
+      "countLinePartial": "{matched} van {total} tot nu toe gelezen rijen komen overeen. De telling is afgebroken, dus er wordt geen dagcijfer getoond.",
       "streamLine": "{bytes} en {rows} rij per dag. | {bytes} en {rows} rijen per dag.",
       "fieldLine": "Ongeveer {bytes} per dag, {share} van de opgeslagen bytes van de stream; leeg in {empty} van de rijen.",
       "fieldNoSize": "De laatste sample heeft geen grootte voor dit veld.",
@@ -40452,6 +40453,8 @@
         }
       },
       "notChecked": "Niet gecontroleerd: {kinds}",
+      "queriesTruncated": "Alleen de meest voorkomende zoekopdrachten zijn gecontroleerd; zeldzamere niet.",
+      "queryTextsMissing": "Zoekopdrachten zijn niet gecontroleerd: de gebruiksgegevens bevatten geen zoektekst.",
       "pathTitle": "Waar te verwijderen",
       "atSender": "Bij de verzender",
       "inPipeline": "In een pipeline",
@@ -40509,14 +40512,17 @@
         "not_in_effect": "Niet van kracht",
         "unknown": "Onbekend",
         "no_baseline": "Niets om te meten",
-        "too_early": "Te vroeg"
+        "too_early": "Te vroeg",
+        "incomplete": "Onvolledig"
       },
       "explain": {
         "in_effect": "Wat de regel verwijdert, komt niet meer binnen.",
         "not_in_effect": "Wat de regel verwijdert, komt nog steeds binnen. Controleer of de wijziging elke verzender heeft bereikt, en de geraden sleutels.",
         "unknown": "Er komt niets binnen, maar de hele stream is ook gestopt, dus een uitval van de verzender is niet te onderscheiden van een werkende regel.",
         "no_baseline": "In de week voordat de regel werd geregistreerd, kwam niets binnen van wat de regel verwijdert.",
-        "too_early": "De regel is minder dan een uur geleden geregistreerd. Open hem later opnieuw."
+        "too_early": "De regel is minder dan een uur geleden geregistreerd. Open hem later opnieuw.",
+        "incomplete": "Een telling is afgebroken, dus het effect van de regel kan niet worden beoordeeld. Open hem later opnieuw.",
+        "unknownStream": "De stream is gestopt, wat een defecte zender ook veroorzaakt. Hij telt als actief zodra een Fleet-uitrol van de wijziging klaar is."
       },
       "quantity": {
         "rows": "Overeenkomende rijen per dag: {before} ervoor, {after} sindsdien",

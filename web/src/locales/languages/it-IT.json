@@ -40419,6 +40419,7 @@
       "volume": "Cosa scarta",
       "countLine": "{matched} righe su {total} negli ultimi 7 giorni corrispondono ({share}): circa {perDay} righe e {bytes} al giorno.",
       "countLineNoBytes": "{matched} righe su {total} negli ultimi 7 giorni corrispondono ({share}): circa {perDay} righe al giorno.",
+      "countLinePartial": "{matched} righe su {total} lette finora corrispondono. Il conteggio è stato interrotto, quindi non viene mostrato un valore giornaliero.",
       "streamLine": "{bytes} e {rows} riga al giorno. | {bytes} e {rows} righe al giorno.",
       "fieldLine": "Circa {bytes} al giorno, il {share} dei byte archiviati dello stream; vuoto nel {empty} delle righe.",
       "fieldNoSize": "L'ultimo campione non ha una dimensione per questo campo.",
@@ -40452,6 +40453,8 @@
         }
       },
       "notChecked": "Non verificato: {kinds}",
+      "queriesTruncated": "Sono state controllate solo le ricerche più frequenti; quelle più rare no.",
+      "queryTextsMissing": "Le ricerche non sono state controllate: i dati di utilizzo non contengono il testo delle ricerche.",
       "pathTitle": "Dove scartarla",
       "atSender": "Al mittente",
       "inPipeline": "In una pipeline",
@@ -40509,14 +40512,17 @@
         "not_in_effect": "Non in vigore",
         "unknown": "Sconosciuto",
         "no_baseline": "Niente da misurare",
-        "too_early": "Troppo presto"
+        "too_early": "Troppo presto",
+        "incomplete": "Incompleto"
       },
       "explain": {
         "in_effect": "Ciò che la regola scarta ha smesso di arrivare.",
         "not_in_effect": "Ciò che la regola scarta arriva ancora. Verifica che la modifica abbia raggiunto ogni mittente e le chiavi dedotte.",
         "unknown": "Non arriva nulla, ma anche l'intero stream si è fermato, quindi un'interruzione del mittente non è distinguibile da una regola funzionante.",
         "no_baseline": "Nella settimana precedente alla registrazione della regola non è arrivato nulla di ciò che scarta.",
-        "too_early": "La regola è stata registrata meno di un'ora fa. Riaprila più tardi."
+        "too_early": "La regola è stata registrata meno di un'ora fa. Riaprila più tardi.",
+        "incomplete": "Un conteggio è stato interrotto, quindi l'effetto della regola non può essere valutato. Riaprila più tardi.",
+        "unknownStream": "Lo stream si è fermato, cosa che causa anche un mittente guasto. Sarà considerato in vigore quando un rollout Fleet della modifica sarà terminato."
       },
       "quantity": {
         "rows": "Righe corrispondenti al giorno: {before} prima, {after} da allora",

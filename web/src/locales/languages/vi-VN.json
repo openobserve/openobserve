@@ -40419,6 +40419,7 @@
       "volume": "Những gì bị loại bỏ",
       "countLine": "{matched} trên {total} dòng trong 7 ngày qua khớp ({share}): khoảng {perDay} dòng và {bytes} mỗi ngày.",
       "countLineNoBytes": "{matched} trên {total} dòng trong 7 ngày qua khớp ({share}): khoảng {perDay} dòng mỗi ngày.",
+      "countLinePartial": "{matched} trên {total} dòng đã đọc khớp. Việc đếm bị cắt ngang nên không hiển thị số liệu theo ngày.",
       "streamLine": "{bytes} và {rows} dòng mỗi ngày. | {bytes} và {rows} dòng mỗi ngày.",
       "fieldLine": "Khoảng {bytes} mỗi ngày, chiếm {share} số byte đã lưu của stream; trống ở {empty} số dòng.",
       "fieldNoSize": "Mẫu mới nhất không có kích thước cho trường này.",
@@ -40452,6 +40453,8 @@
         }
       },
       "notChecked": "Chưa kiểm tra: {kinds}",
+      "queriesTruncated": "Chỉ kiểm tra các truy vấn tìm kiếm thường gặp nhất; các truy vấn hiếm hơn thì không.",
+      "queryTextsMissing": "Chưa kiểm tra các truy vấn tìm kiếm: dữ liệu sử dụng không có văn bản truy vấn.",
       "pathTitle": "Nơi loại bỏ",
       "atSender": "Tại bên gửi",
       "inPipeline": "Trong một pipeline",
@@ -40509,14 +40512,17 @@
         "not_in_effect": "Không có hiệu lực",
         "unknown": "Không xác định",
         "no_baseline": "Không có gì để đo",
-        "too_early": "Quá sớm"
+        "too_early": "Quá sớm",
+        "incomplete": "Chưa đầy đủ"
       },
       "explain": {
         "in_effect": "Dữ liệu mà quy tắc loại bỏ đã ngừng đến.",
         "not_in_effect": "Dữ liệu mà quy tắc loại bỏ vẫn đang đến. Hãy kiểm tra thay đổi đã đến mọi bên gửi chưa và các khóa được đoán.",
         "unknown": "Không có gì đến, nhưng toàn bộ stream cũng đã ngừng, nên không thể phân biệt sự cố bên gửi với một quy tắc đang hoạt động.",
         "no_baseline": "Không có dữ liệu nào mà quy tắc loại bỏ đến trong tuần trước khi quy tắc được đăng ký.",
-        "too_early": "Quy tắc được đăng ký cách đây chưa đầy một giờ. Hãy mở lại sau."
+        "too_early": "Quy tắc được đăng ký cách đây chưa đầy một giờ. Hãy mở lại sau.",
+        "incomplete": "Một lần đếm bị cắt ngang nên không thể đánh giá tác dụng của quy tắc. Hãy mở lại sau.",
+        "unknownStream": "Stream đã dừng, điều mà một bên gửi bị hỏng cũng gây ra. Quy tắc được coi là có hiệu lực khi đợt triển khai Fleet của thay đổi hoàn tất."
       },
       "quantity": {
         "rows": "Số dòng khớp mỗi ngày: {before} trước, {after} kể từ đó",

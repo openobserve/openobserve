@@ -149,7 +149,22 @@ describe("effect state", () => {
 
   it("does not claim a working rule when the whole stream went quiet", () => {
     expect(effectOf("field", week(7000, 7000), day(0, 0), unit).state).toBe("unknown");
-    expect(effectOf("stream", week(7000, 7000), day(0, 0), unit).state).toBe("in_effect");
+  });
+
+  it("judges a silent metric stream only when Fleet rolled the change out", () => {
+    const silent = effectOf("stream", week(7000, 7000), day(0, 0), unit);
+    expect(silent.state).toBe("unknown");
+    expect(silent.savedBytesPerDay).toBeNull();
+    const rolledOut = { rolledOut: true };
+    expect(effectOf("stream", week(7000, 7000), day(0, 0), unit, rolledOut).state).toBe(
+      "in_effect",
+    );
+  });
+
+  it("does not judge a rule from a count that was cut short", () => {
+    const effect = effectOf("rows", week(7000, 700), day(900, 0), unit, { partial: true });
+    expect(effect.state).toBe("incomplete");
+    expect(effect.savedBytesPerDay).toBeNull();
   });
 
   it("is not in effect while the quantity is still there", () => {

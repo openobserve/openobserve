@@ -40419,6 +40419,7 @@
       "volume": "Was verworfen wird",
       "countLine": "{matched} von {total} Zeilen der letzten 7 Tage stimmen überein ({share}): etwa {perDay} Zeilen und {bytes} pro Tag.",
       "countLineNoBytes": "{matched} von {total} Zeilen der letzten 7 Tage stimmen überein ({share}): etwa {perDay} Zeilen pro Tag.",
+      "countLinePartial": "{matched} von {total} bisher gelesenen Zeilen passen. Die Zählung wurde abgebrochen, daher wird kein Tageswert angezeigt.",
       "streamLine": "{bytes} und {rows} Zeile pro Tag. | {bytes} und {rows} Zeilen pro Tag.",
       "fieldLine": "Etwa {bytes} pro Tag, {share} der gespeicherten Bytes des Streams; in {empty} der Zeilen leer.",
       "fieldNoSize": "Die neueste Stichprobe enthält keine Größe für dieses Feld.",
@@ -40452,6 +40453,8 @@
         }
       },
       "notChecked": "Nicht geprüft: {kinds}",
+      "queriesTruncated": "Nur die häufigsten Suchen wurden geprüft, seltenere nicht.",
+      "queryTextsMissing": "Suchen wurden nicht geprüft: Die Nutzungsdaten enthalten keinen Suchtext.",
       "pathTitle": "Wo verwerfen",
       "atSender": "Beim Sender",
       "inPipeline": "In einer Pipeline",
@@ -40509,14 +40512,17 @@
         "not_in_effect": "Nicht wirksam",
         "unknown": "Unbekannt",
         "no_baseline": "Nichts zu messen",
-        "too_early": "Zu früh"
+        "too_early": "Zu früh",
+        "incomplete": "Unvollständig"
       },
       "explain": {
         "in_effect": "Was die Regel verwirft, kommt nicht mehr an.",
         "not_in_effect": "Was die Regel verwirft, kommt weiterhin an. Prüfen Sie, ob die Änderung jeden Sender erreicht hat, und die abgeleiteten Schlüssel.",
         "unknown": "Es kommt nichts an, aber der gesamte Stream ist ebenfalls verstummt; ein Ausfall des Senders lässt sich daher nicht von einer funktionierenden Regel unterscheiden.",
         "no_baseline": "In der Woche vor der Registrierung der Regel kam nichts an, was sie verwirft.",
-        "too_early": "Die Regel wurde vor weniger als einer Stunde registriert. Öffnen Sie sie später erneut."
+        "too_early": "Die Regel wurde vor weniger als einer Stunde registriert. Öffnen Sie sie später erneut.",
+        "incomplete": "Eine Zählung wurde abgebrochen, daher lässt sich die Wirkung der Regel nicht beurteilen. Öffnen Sie sie später erneut.",
+        "unknownStream": "Der Stream ist verstummt, was auch ein defekter Sender bewirkt. Er gilt als wirksam, sobald ein Fleet-Rollout der Änderung abgeschlossen ist."
       },
       "quantity": {
         "rows": "Passende Zeilen pro Tag: {before} vorher, {after} seitdem",

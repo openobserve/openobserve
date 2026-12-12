@@ -40419,6 +40419,7 @@
       "volume": "Neyi bıraktığı",
       "countLine": "Son 7 gündeki {total} satırın {matched} tanesi eşleşiyor ({share}): günde yaklaşık {perDay} satır ve {bytes}.",
       "countLineNoBytes": "Son 7 gündeki {total} satırın {matched} tanesi eşleşiyor ({share}): günde yaklaşık {perDay} satır.",
+      "countLinePartial": "Şimdiye kadar okunan {total} satırdan {matched} tanesi eşleşiyor. Sayım yarıda kesildi, bu yüzden günlük değer gösterilmiyor.",
       "streamLine": "Günde {bytes} ve {rows} satır. | Günde {bytes} ve {rows} satır.",
       "fieldLine": "Günde yaklaşık {bytes}, akışın depolanan baytlarının {share} kadarı; satırların {empty} kadarında boş.",
       "fieldNoSize": "En son örnekte bu alan için boyut yok.",
@@ -40452,6 +40453,8 @@
         }
       },
       "notChecked": "Denetlenmedi: {kinds}",
+      "queriesTruncated": "Yalnızca en sık yapılan aramalar denetlendi; daha seyrek olanlar denetlenmedi.",
+      "queryTextsMissing": "Aramalar denetlenmedi: kullanım verilerinde arama metni yok.",
       "pathTitle": "Nerede bırakılacağı",
       "atSender": "Gönderen tarafında",
       "inPipeline": "Bir pipeline'da",
@@ -40509,14 +40512,17 @@
         "not_in_effect": "Etkili değil",
         "unknown": "Bilinmiyor",
         "no_baseline": "Ölçülecek bir şey yok",
-        "too_early": "Çok erken"
+        "too_early": "Çok erken",
+        "incomplete": "Eksik"
       },
       "explain": {
         "in_effect": "Kuralın bıraktığı veri artık gelmiyor.",
         "not_in_effect": "Kuralın bıraktığı veri hâlâ geliyor. Değişikliğin her göndericiye ulaştığını ve tahmin edilen anahtarları kontrol edin.",
         "unknown": "Hiçbir şey gelmiyor, ancak akışın tamamı da durmuş; bu yüzden bir gönderici kesintisi çalışan bir kuraldan ayırt edilemiyor.",
         "no_baseline": "Kuralın bıraktığı verinin hiçbiri, kural kaydedilmeden önceki haftada gelmedi.",
-        "too_early": "Kural bir saatten kısa süre önce kaydedildi. Daha sonra yeniden açın."
+        "too_early": "Kural bir saatten kısa süre önce kaydedildi. Daha sonra yeniden açın.",
+        "incomplete": "Bir sayım yarıda kesildi, bu yüzden kuralın etkisi değerlendirilemiyor. Daha sonra yeniden açın.",
+        "unknownStream": "Akış durdu; bozuk bir gönderici de buna yol açar. Değişikliğin Fleet dağıtımı tamamlandığında yürürlükte sayılır."
       },
       "quantity": {
         "rows": "Günlük eşleşen satırlar: önce {before}, sonra {after}",

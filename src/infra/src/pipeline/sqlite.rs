@@ -101,11 +101,11 @@ CREATE TABLE IF NOT EXISTS pipeline
         Ok(())
     }
 
-    async fn put(&self, pipeline: &Pipeline) -> Result<()> {
+    async fn put(&self, pipeline: &Pipeline) -> Result<bool> {
         let client = CLIENT_RW.clone();
         let mut tx = client.begin().await?;
 
-        if let Err(e) = match &pipeline.source {
+        let result = match &pipeline.source {
             PipelineSource::Realtime(stream_params) => {
                 let (source_type, stream_org, stream_name, stream_type): (&str, &str, &str, &str) = (
                     "realtime",
@@ -171,12 +171,16 @@ INSERT INTO pipeline (id, version, enabled, name, description, org, source_type,
                 .execute(&mut *tx)
                 .await
             }
-        } {
-            if let Err(e) = tx.rollback().await {
-                log::error!("[SQLITE] rollback push pipeline error: {e}");
+        };
+        let inserted = match result {
+            Ok(done) => done.rows_affected() > 0,
+            Err(e) => {
+                if let Err(e) = tx.rollback().await {
+                    log::error!("[SQLITE] rollback push pipeline error: {e}");
+                }
+                return Err(e.into());
             }
-            return Err(e.into());
-        }
+        };
 
         if let Err(e) = tx.commit().await {
             log::error!("[SQLITE] commit push pipeline error: {e}");
@@ -185,7 +189,7 @@ INSERT INTO pipeline (id, version, enabled, name, description, org, source_type,
 
         // release lock
         drop(client);
-        Ok(())
+        Ok(inserted)
     }
 
     async fn update(&self, pipeline: &Pipeline, expected_version: Option<i32>) -> Result<bool> {

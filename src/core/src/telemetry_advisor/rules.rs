@@ -19,14 +19,15 @@ use std::collections::BTreeMap;
 
 use config::{
     meta::{
-        alerts::{ConditionGroup, ConditionItem},
+        alerts::{ConditionGroup, ConditionList},
         pipeline::{
             Pipeline, PipelineKind,
             components::{ConditionParams, Edge, Node, NodeData, PipelineSource},
         },
         stream::{StreamParams, StreamType},
         telemetry_advisor_rules::{
-            DraftToken, RuleKind, RuleTarget, ValidTarget, describe, kept_condition,
+            DraftToken, RuleKind, RuleTarget, ValidTarget, advisor_pipeline_condition, describe,
+            describe_list, kept_condition,
         },
     },
     utils::{
@@ -119,6 +120,8 @@ pub struct PipelineView {
     pub auto: Option<PipelinePlan>,
     /// Why the Advisor does not write the pipeline itself.
     pub auto_blocked: Option<String>,
+    /// The condition the Advisor's own pipeline gets for this rule, `NOT (rule)`.
+    pub auto_text: Option<String>,
 }
 
 /// `create` a pipeline for the stream, or `extend` the Advisor's own.
@@ -221,6 +224,10 @@ pub struct DependencyView {
     pub unfiltered_queries: u64,
     pub disjoint_queries: u64,
     pub unparsed_queries: u64,
+    /// `rows`: only the most frequent search texts were checked.
+    pub queries_truncated: bool,
+    /// `rows`: usage carries no search texts, so searches were not checked.
+    pub query_texts_missing: bool,
     /// `field`: searches in the window by role, `filter`, `group` and `select`.
     pub field_queries: BTreeMap<String, u64>,
     /// `stream`: searches of the stream in the window.
@@ -317,6 +324,7 @@ pub fn pipeline_view(valid: &ValidTarget) -> PipelineView {
             PipelineView {
                 kept_text: kept.as_ref().map(describe),
                 kept_condition: kept,
+                auto_text: advisor_pipeline_condition(None, valid).as_ref().map(describe_list),
                 ..Default::default()
             }
         }
@@ -338,14 +346,23 @@ pub fn pipeline_view(valid: &ValidTarget) -> PipelineView {
     }
 }
 
+/// One id per stream, so two first rules applied at once collide on the key instead of making two
+/// pipelines.
+pub fn advisor_pipeline_id(org: &str, stream: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(format!("{org}\n{stream}"));
+    let hex: String = digest.iter().take(16).map(|b| format!("{b:02x}")).collect();
+    format!("{ADVISOR_PIPELINE_PREFIX}{hex}")
+}
+
 /// Source stream, one condition, the same stream: the only shape the Advisor writes or extends.
-pub fn advisor_pipeline(id: &str, org: &str, stream: &str, condition: ConditionGroup) -> Pipeline {
+pub fn advisor_pipeline(id: &str, org: &str, stream: &str, condition: ConditionList) -> Pipeline {
     let params = || NodeData::Stream(StreamParams::new(org, stream, StreamType::Logs));
     let nodes = vec![
         Node::new("advisor-source".into(), params(), 0.0, 0.0, "input".into()),
         Node::new(
             "advisor-keep".into(),
-            NodeData::Condition(ConditionParams::V2 {
+            NodeData::Condition(ConditionParams::V1 {
                 conditions: condition,
             }),
             0.0,
@@ -381,7 +398,7 @@ pub fn advisor_pipeline(id: &str, org: &str, stream: &str, condition: ConditionG
 }
 
 /// The condition of a pipeline that still has the Advisor's shape; `None` once a user changed it.
-pub fn advisor_condition(pipeline: &Pipeline, org: &str, stream: &str) -> Option<ConditionGroup> {
+pub fn advisor_condition(pipeline: &Pipeline, org: &str, stream: &str) -> Option<ConditionList> {
     let is_stream = |node: &Node| {
         matches!(&node.data, NodeData::Stream(p)
             if p.stream_name == stream && p.stream_type == StreamType::Logs
@@ -390,7 +407,7 @@ pub fn advisor_condition(pipeline: &Pipeline, org: &str, stream: &str) -> Option
     let [source, keep, destination] = pipeline.nodes.as_slice() else {
         return None;
     };
-    let NodeData::Condition(ConditionParams::V2 { conditions }) = &keep.data else {
+    let NodeData::Condition(ConditionParams::V1 { conditions }) = &keep.data else {
         return None;
     };
     let wired = |from: &Node, to: &Node| {
@@ -399,10 +416,8 @@ pub fn advisor_condition(pipeline: &Pipeline, org: &str, stream: &str) -> Option
             .iter()
             .any(|e| e.source == from.id && e.target == to.id)
     };
-    let groups_only = conditions
-        .conditions
-        .iter()
-        .all(|c| matches!(c, ConditionItem::Group { .. }));
+    let groups_only = matches!(conditions, ConditionList::AndNode { and }
+        if and.iter().all(|c| matches!(c, ConditionList::NotNode { .. })));
     (pipeline.edges.len() == 2
         && is_stream(source)
         && is_stream(destination)
@@ -595,12 +610,19 @@ mod tests {
 
     #[test]
     fn the_advisor_pipeline_keeps_what_no_rule_drops_and_is_recognised_until_changed() {
-        use config::meta::telemetry_advisor_rules::advisor_pipeline_condition;
+        use crate::alerts::ConditionExt;
         let debug = rows(vec![term("level", Operator::EqualTo, json!("debug"))]);
         let timeout = rows(vec![term("body", Operator::Contains, json!("timeout"))]);
-        let one = advisor_pipeline_condition(None, kept_condition(&debug).unwrap());
-        let two = advisor_pipeline_condition(Some(&one), kept_condition(&timeout).unwrap());
-        let mut pipeline = advisor_pipeline("p1", "acme", "app", two.clone());
+        let one = advisor_pipeline_condition(None, &debug).unwrap();
+        let two = advisor_pipeline_condition(Some(&one), &timeout).unwrap();
+        assert_eq!(
+            describe_list(&two),
+            "NOT (level = 'debug') AND NOT (body contains 'timeout')"
+        );
+        let id = advisor_pipeline_id("acme", "app");
+        assert_eq!(id, advisor_pipeline_id("acme", "app"));
+        assert_ne!(id, advisor_pipeline_id("acme", "app2"));
+        let mut pipeline = advisor_pipeline(&id, "acme", "app", two.clone());
         pipeline.validate().unwrap();
         assert_eq!(pipeline.name, "advisor-drop-app");
         assert_eq!(
@@ -613,6 +635,7 @@ mod tests {
             (json!({"level": "debug", "body": "ok"}), false),
             (json!({"level": "info", "body": "a timeout"}), false),
             (json!({"body": "a timeout"}), false),
+            (json!({"level": 7, "body": 200}), true),
         ] {
             assert_eq!(two.evaluate(&record_of(record.clone())), kept, "{record}");
         }
@@ -625,6 +648,20 @@ mod tests {
             "advisor-destination".into(),
         ));
         assert_eq!(advisor_condition(&pipeline, "acme", "app"), None);
+    }
+
+    #[test]
+    fn a_value_of_another_type_is_kept_as_the_rule_skips_it() {
+        use crate::alerts::ConditionExt;
+        let rule = rows(vec![term("body", Operator::Contains, json!("timeout"))]);
+        let drops = rule.target.condition.clone().unwrap();
+        let keeps = advisor_pipeline_condition(None, &rule).unwrap();
+        let record = record_of(json!({"body": 200}));
+        assert!(!drops.evaluate(&record));
+        assert!(
+            keeps.evaluate(&record),
+            "the rule skips it, so the pipeline keeps it"
+        );
     }
 
     fn record_of(value: Value) -> Map<String, Value> {

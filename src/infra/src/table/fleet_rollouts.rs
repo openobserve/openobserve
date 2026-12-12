@@ -165,6 +165,24 @@ pub async fn list_for_config_with<C: ConnectionTrait>(
         .await?)
 }
 
+/// `(to_version, status, events)` of every rollout of one config, newest first.
+pub async fn events_for_config_with<C: ConnectionTrait>(
+    conn: &C,
+    org_id: &str,
+    config_id: &str,
+) -> Result<Vec<(i64, String, String)>, Error> {
+    Ok(Entity::find()
+        .select_only()
+        .columns([Column::ToVersion, Column::Status, Column::Events])
+        .filter(Column::OrgId.eq(org_id))
+        .filter(Column::ConfigId.eq(config_id))
+        .order_by_desc(Column::StartedAt)
+        .order_by_desc(Column::Id)
+        .into_tuple()
+        .all(conn)
+        .await?)
+}
+
 /// The fence: bumps `rev` only if nobody moved the row since `rev` was read; 0 lost the race.
 pub async fn guard_with<C: ConnectionTrait>(
     conn: &C,
@@ -440,6 +458,13 @@ mod tests {
             vec![
                 (1, "in_progress".to_string(), 20),
                 (1, "completed".to_string(), 10)
+            ]
+        );
+        assert_eq!(
+            events_for_config_with(&db, "o1", "edge").await.unwrap(),
+            vec![
+                (1, "in_progress".to_string(), "[]".to_string()),
+                (1, "completed".to_string(), "[]".to_string())
             ]
         );
     }

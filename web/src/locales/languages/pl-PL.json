@@ -40419,6 +40419,7 @@
       "volume": "Co odrzuca",
       "countLine": "{matched} z {total} wierszy z ostatnich 7 dni pasuje ({share}): około {perDay} wierszy i {bytes} dziennie.",
       "countLineNoBytes": "{matched} z {total} wierszy z ostatnich 7 dni pasuje ({share}): około {perDay} wierszy dziennie.",
+      "countLinePartial": "{matched} z {total} dotąd odczytanych wierszy pasuje. Liczenie przerwano, więc nie pokazano wartości dziennej.",
       "streamLine": "{bytes} i {rows} wiersz dziennie. | {bytes} i {rows} wierszy dziennie.",
       "fieldLine": "Około {bytes} dziennie, {share} zapisanych bajtów strumienia; puste w {empty} wierszy.",
       "fieldNoSize": "Najnowsza próbka nie zawiera rozmiaru tego pola.",
@@ -40452,6 +40453,8 @@
         }
       },
       "notChecked": "Niesprawdzone: {kinds}",
+      "queriesTruncated": "Sprawdzono tylko najczęstsze wyszukiwania; rzadszych nie.",
+      "queryTextsMissing": "Wyszukiwań nie sprawdzono: dane użycia nie zawierają tekstu wyszukiwania.",
       "pathTitle": "Gdzie to odrzucić",
       "atSender": "U nadawcy",
       "inPipeline": "W potoku",
@@ -40509,14 +40512,17 @@
         "not_in_effect": "Nie obowiązuje",
         "unknown": "Nieznany",
         "no_baseline": "Nie ma czego mierzyć",
-        "too_early": "Za wcześnie"
+        "too_early": "Za wcześnie",
+        "incomplete": "Niepełne"
       },
       "explain": {
         "in_effect": "To, co odrzuca reguła, przestało napływać.",
         "not_in_effect": "To, co odrzuca reguła, nadal napływa. Sprawdź, czy zmiana dotarła do każdego nadawcy, oraz odgadnięte klucze.",
         "unknown": "Nic nie napływa, ale cały strumień również ucichł, więc awarii nadawcy nie da się odróżnić od działającej reguły.",
         "no_baseline": "W tygodniu przed zarejestrowaniem reguły nie napłynęło nic z tego, co odrzuca.",
-        "too_early": "Reguła została zarejestrowana mniej niż godzinę temu. Otwórz ją ponownie później."
+        "too_early": "Reguła została zarejestrowana mniej niż godzinę temu. Otwórz ją ponownie później.",
+        "incomplete": "Liczenie przerwano, więc nie da się ocenić działania reguły. Otwórz ją ponownie później.",
+        "unknownStream": "Stream ustał, co powoduje też awaria nadawcy. Zostanie uznany za działający, gdy zakończy się wdrożenie Fleet tej zmiany."
       },
       "quantity": {
         "rows": "Pasujące wiersze dziennie: {before} przed, {after} od tego czasu",
