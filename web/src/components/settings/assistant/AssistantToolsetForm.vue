@@ -578,7 +578,13 @@ import {
   toolsetFormOfDraft,
   type ToolsetDraft,
 } from "./assistantToolsetDraft";
-import { agentNameOf, type ToolsetRow } from "./assistantToolsets";
+import {
+  agentNameOf,
+  presetAuthOptions,
+  presetOAuthClientCredentials,
+  presetOAuthCode,
+  type ToolsetRow,
+} from "./assistantToolsets";
 import { pushToolsetForm, replaceToolsetForm } from "./toolsetFormHistory";
 import { useAssistantSettingsPage } from "./useAssistantSettingsPage";
 import { useToolsetOAuthConnect } from "./useToolsetOAuthConnect";
@@ -608,14 +614,6 @@ const DRAFT_FIELD_LABELS = {
   token_url: "aiToolset.tokenUrl",
   client_secret: "aiToolset.clientSecret",
 } as const satisfies Record<string, I18nKey>;
-// The server's preset has no logo field, so known ones are mapped by id.
-const PRESET_LOGOS: Record<string, string> = {
-  datadog: "datadog",
-  dynatrace: "dynatrace",
-  github: "github",
-  grafana: "grafana",
-  kubernetes: "kubernetes",
-};
 
 const props = withDefaults(
   defineProps<{

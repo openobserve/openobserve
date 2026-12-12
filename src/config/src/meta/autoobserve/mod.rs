@@ -26,6 +26,11 @@ pub const AUTOOBSERVE_STREAM_PREFIX: &str = "_o2_autoobserve_";
 
 /// Whether a user-supplied kv key could land in the reserved namespace, however it is encoded.
 pub fn is_reserved_kv_key(key: &str) -> bool {
+    kv_key_in_namespace(key, KV_PREFIX)
+}
+
+/// Whether a user-supplied kv key could land under `prefix`, however it is encoded or cased.
+pub fn kv_key_in_namespace(key: &str, prefix: &str) -> bool {
     let mut decoded = key.to_string();
     // Each decode that changes the key shortens it, so this ends.
     while let Ok(next) = urlencoding::decode(&decoded) {
@@ -35,8 +40,8 @@ pub fn is_reserved_kv_key(key: &str) -> bool {
         decoded = next.into_owned();
     }
     let rest = decoded.trim_start_matches(|c: char| c == '/' || c.is_whitespace());
-    rest.get(..KV_PREFIX.len())
-        .is_some_and(|head| head.eq_ignore_ascii_case(KV_PREFIX))
+    rest.get(..prefix.len())
+        .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
 }
 
 pub fn suggestion_key(id: &str) -> String {

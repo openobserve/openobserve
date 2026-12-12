@@ -35,7 +35,7 @@ use config::{
 };
 use infra::table::{
     ai_memory::ToolsetDelete,
-    org_ai_toolsets::{HealthOutcome, OrgToolset, STATE_FAILING},
+    org_ai_toolsets::{Edit, HealthOutcome, OrgToolset, STATE_FAILING},
 };
 use o2_enterprise::enterprise::{
     ai::{
@@ -612,10 +612,14 @@ pub(crate) async fn create_toolset(
     if let Err(refusal) = admit_url(kind, body.data.as_ref()).await {
         return refusal;
     }
+    if let Err(refusal) = admit_app(kind, body.data.as_ref()).await {
+        return refusal;
+    }
     if kind == ToolsetKind::Mcp
         && let Some(data) = body.data.as_mut()
     {
         drop_write_header_names(data);
+        oauth_code::keep_locked_auth(None, data);
     }
 
     let data_str = body
@@ -1300,6 +1304,36 @@ pub async fn resync(
 // OAuth authorization code
 // ---------------------------------------------------------------------------
 
+/// `POST .../oauth/start`: where to send the admin's browser to authorize the vendor app.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct OAuthStartResponse {
+    pub authorize_url: String,
+}
+
+/// `POST .../oauth/exchange`: the vendor's callback `code` and the `state` `start` issued.
+#[derive(Deserialize, ToSchema)]
+pub struct OAuthExchangeRequest {
+    pub code: String,
+    pub state: String,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct OAuthExchangeResponse {
+    /// The vendor account the agent now acts as, when the vendor names one.
+    pub connected_as: Option<String>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct OAuthDisconnectResponse {}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct OAuthRedirectUri {
+    pub redirect_uri: String,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SharedAppDeleteResponse {}
+
 #[utoipa::path(
     post,
     path = "/{org_id}/ai/toolsets/{id}/oauth/start",
@@ -1781,11 +1815,26 @@ async fn write_update(
             origin_region: None,
             ..existing
         };
-        match infra::table::org_ai_toolsets::update_if_unchanged(updated.clone(), read_updated_at)
-            .await
-        {
-            Ok(true) => return Ok(updated),
-            Ok(false) => continue,
+        // Under the row lock, so a token renewal between the read and this write is not lost.
+        let written = infra::table::org_ai_toolsets::edit_locked(org_id, id, |locked| {
+            if locked.updated_at != read_updated_at {
+                return Edit::Keep(None);
+            }
+            let next = OrgToolset {
+                data: with_locked_connection(locked, updated.data),
+                ..updated
+            };
+            Edit::Write(Box::new(next.clone()), Some(next))
+        })
+        .await;
+        match written {
+            Ok(Some(Some(saved))) => return Ok(saved),
+            Ok(Some(None)) => continue,
+            Ok(None) => {
+                return Err(MetaHttpResponse::not_found(format!(
+                    "toolset '{id}' not found"
+                )));
+            }
             Err(e) => return Err(MetaHttpResponse::internal_error(e)),
         }
     }
@@ -1794,20 +1843,18 @@ async fn write_update(
     )))
 }
 
-async fn saved_row(
-    primary: &sea_orm::DatabaseConnection,
-    org_id: &str,
-    id: &str,
-    written: OrgToolset,
-) -> OrgToolset {
-    match infra::table::org_ai_toolsets::get_with(primary, org_id, id).await {
-        Ok(Some(stored)) => stored,
-        Ok(None) => written,
-        Err(e) => {
-            log::warn!("[org_id:{org_id}] toolset {id} not re-read after its save: {e}");
-            written
-        }
-    }
+/// `data` with the locked row's server-owned connection fields when it is the same connection.
+fn with_locked_connection(locked: &OrgToolset, data: Option<String>) -> Option<String> {
+    let raw = data?;
+    let Ok(mut next) = serde_json::from_str::<serde_json::Value>(&raw) else {
+        return Some(raw);
+    };
+    let locked = locked
+        .data
+        .as_deref()
+        .and_then(|d| serde_json::from_str::<serde_json::Value>(d).ok());
+    oauth_code::keep_locked_auth(locked.as_ref(), &mut next);
+    Some(next.to_string())
 }
 
 /// Flags toolsets whose normalized name another row of the org shares; the agent is sent neither.
@@ -1938,10 +1985,7 @@ async fn run_discovery(
         None => None,
     };
     let (mut entry, auth) = discover_entry(stored.as_ref(), body)?;
-    if let McpAuth::OauthClientCredentials(oauth_client) = &auth {
-        // Past the cache: this is the form's connection test.
-        entry.authorize(&tokens().fresh(oauth_client).await?);
-    }
+    authorize_discovery(&mut entry, &auth, stored.as_ref()).await?;
     let client = get_agent_client().ok_or_else(|| {
         DiscoverFailure::from(DiscoverError::Unavailable(
             "the agent client is not initialized".to_string(),
@@ -2518,6 +2562,47 @@ mod tests {
         serde_json::from_str(&update.data.unwrap()).unwrap()
     }
 
+    fn a_member() -> Headers<UserEmail> {
+        Headers(UserEmail {
+            user_id: "member@acme.test".to_string(),
+        })
+    }
+
+    fn shared_input() -> SharedAppInput {
+        serde_json::from_value(json!({"client_id": "c", "client_secret": "s"})).unwrap()
+    }
+
+    #[tokio::test]
+    async fn the_shared_app_admin_routes_are_not_found_outside_meta_and_refuse_a_member() {
+        let org = || Path("acme".to_string());
+        let slack = || Path(("acme".to_string(), "slack".to_string()));
+        let settings = || {
+            Json(SharedAppsSettings {
+                allow_org_override: false,
+            })
+        };
+        let outside = [
+            shared_apps(org(), a_member()).await,
+            save_shared_app(slack(), a_member(), Json(shared_input())).await,
+            delete_shared_app(slack(), a_member()).await,
+            shared_apps_settings(org(), a_member(), settings()).await,
+        ];
+        for resp in outside {
+            assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+        }
+        let meta = || Path(config::META_ORG_ID.to_string());
+        let in_meta = || Path((config::META_ORG_ID.to_string(), "slack".to_string()));
+        let inside = [
+            shared_apps(meta(), a_member()).await,
+            save_shared_app(in_meta(), a_member(), Json(shared_input())).await,
+            delete_shared_app(in_meta(), a_member()).await,
+            shared_apps_settings(meta(), a_member(), settings()).await,
+        ];
+        for resp in inside {
+            assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+        }
+    }
+
     #[tokio::test]
     async fn create_rejects_a_name_that_is_not_already_normalized() {
         for name in [
@@ -2758,7 +2843,21 @@ mod tests {
             .collect();
         assert_eq!(
             ids,
-            ["datadog", "dynatrace", "github", "grafana", "kubernetes"]
+            [
+                "datadog",
+                "dynatrace",
+                "grafana",
+                "github",
+                "gitlab",
+                "linear",
+                "jira",
+                "confluence",
+                "argocd",
+                "slack",
+                "pagerduty",
+                "servicenow",
+                "kubernetes"
+            ]
         );
         assert_eq!(body["presets"][1]["tool_classes"][0]["tool"], "execute-dql");
         for preset in body["presets"].as_array().unwrap() {
@@ -3322,6 +3421,32 @@ mod tests {
             McpAuth::OauthClientCredentials(client) => client,
             McpAuth::Headers | McpAuth::OauthAuthorizationCode(_) => panic!("an OAuth client"),
         }
+    }
+
+    #[test]
+    fn an_update_keeps_the_locked_row_s_connection_only_for_the_same_connection() {
+        let auth = |client_id: &str, token: Option<&str>| {
+            let mut auth = json!({
+                "type": "oauth_authorization_code",
+                "authorize_url": "https://v.example.com/a", "token_url": "https://v.example.com/t",
+                "client_id": client_id, "client_secret": "s"
+            });
+            if let Some(token) = token {
+                auth["access_token"] = token.into();
+                auth["connected_as"] = "bot".into();
+            }
+            json!({"url": "https://mcp.example.com/mcp", "auth": auth})
+        };
+        let locked = row("mcp", auth("c", Some("renewed")));
+        let kept = with_locked_connection(&locked, Some(auth("c", None).to_string())).unwrap();
+        let kept: serde_json::Value = serde_json::from_str(&kept).unwrap();
+        assert_eq!(kept["auth"]["access_token"], "renewed");
+        assert_eq!(kept["auth"]["connected_as"], "bot");
+        let forged =
+            with_locked_connection(&locked, Some(auth("other", Some("forged")).to_string()));
+        let forged: serde_json::Value = serde_json::from_str(&forged.unwrap()).unwrap();
+        assert!(forged["auth"].get("access_token").is_none(), "{forged}");
+        assert_eq!(with_locked_connection(&locked, None), None);
     }
 
     #[test]
@@ -3934,5 +4059,138 @@ mod tests {
         for resp in responses {
             assert_eq!(resp.status(), StatusCode::FORBIDDEN);
         }
+    }
+
+    #[test]
+    fn a_viewer_sees_only_the_authorize_url_s_origin() {
+        let mut toolset = ToolsetResponse::from_toolset(stored_oauth());
+        toolset.data.as_mut().unwrap()["auth"]["authorize_url"] =
+            json!("https://vendor.example.com/authorize?client_key=q-secret");
+        hide_mcp_url(&mut toolset);
+        let auth = &toolset.data.unwrap()["auth"];
+        assert_eq!(auth["authorize_url"], "https://vendor.example.com");
+    }
+
+    #[tokio::test]
+    async fn an_oauth_failure_is_the_toolset_error_shape_with_a_fixed_status() {
+        for (error, status, code, message) in [
+            (
+                CodeError::NotFound,
+                StatusCode::NOT_FOUND,
+                "not_found",
+                "the toolset's connection is not available",
+            ),
+            (
+                CodeError::NotAuthorizationCode,
+                StatusCode::BAD_REQUEST,
+                "not_oauth",
+                "the toolset's connection is not available",
+            ),
+            (
+                CodeError::InvalidState,
+                StatusCode::BAD_REQUEST,
+                "invalid_state",
+                "the authorization session is invalid or expired",
+            ),
+            (
+                CodeError::Changed,
+                StatusCode::CONFLICT,
+                "connection_changed",
+                "the connection settings changed; save them and connect again",
+            ),
+            (
+                CodeError::Token(TokenError::TimedOut),
+                StatusCode::BAD_REQUEST,
+                "token_request_failed",
+                "the token request timed out",
+            ),
+            (
+                CodeError::Store("secret detail".into()),
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "internal_error",
+                "the connection could not be read",
+            ),
+        ] {
+            let response = oauth_failure("acme", "t1", error);
+            assert_eq!(response.status(), status, "{code}");
+            assert_eq!(
+                body_of(response).await,
+                json!({"code": code, "message": message})
+            );
+        }
+    }
+
+    #[test]
+    fn the_credential_type_names_the_authorization_code_variant() {
+        let auth: McpAuth = serde_json::from_value(json!({
+            "type": "oauth_authorization_code",
+            "authorize_url": "https://v.example.com/a", "token_url": "https://v.example.com/t",
+            "client_id": "c", "client_secret": "s"
+        }))
+        .unwrap();
+        let shown = serde_json::to_value(ToolsetCredentialType::from(&auth)).unwrap();
+        assert_eq!(shown, "oauth_authorization_code");
+    }
+
+    #[tokio::test]
+    async fn discovery_refuses_an_unsaved_authorization_code_config() {
+        let body = DiscoverRequest {
+            url: Some("https://mcp.example.com/mcp".into()),
+            auth: Some(json!({
+                "type": "oauth_authorization_code",
+                "authorize_url": "https://v.example.com/a", "token_url": "https://v.example.com/t",
+                "client_id": "c", "client_secret": "s"
+            })),
+            ..Default::default()
+        };
+        let (mut entry, auth) = discover_entry(None, body).unwrap();
+        assert!(matches!(auth, McpAuth::OauthAuthorizationCode(_)));
+        let refused = authorize_discovery(&mut entry, &auth, None)
+            .await
+            .unwrap_err();
+        assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+        assert_eq!(refused.code, "discovery_failed");
+        assert!(refused.message.contains("connect it"));
+        assert!(
+            !entry
+                .headers
+                .keys()
+                .any(|h| h.eq_ignore_ascii_case("authorization"))
+        );
+    }
+
+    #[tokio::test]
+    async fn discovery_never_sends_a_stored_token_to_an_overridden_url() {
+        let auth = json!({
+            "type": "oauth_authorization_code",
+            "authorize_url": "https://v.example.com/a", "token_url": "https://v.example.com/t",
+            "client_id": "c", "client_secret": "s", "access_token": "tok-stored"
+        });
+        let mut row = stored_oauth();
+        row.data =
+            Some(json!({"url": "https://mcp.example.com/mcp", "auth": auth.clone()}).to_string());
+        let mut overridden = auth;
+        overridden["access_token"] = "***".into();
+        overridden["client_secret"] = "s".into();
+        let body = DiscoverRequest {
+            id: Some(row.id.clone()),
+            overrides: Some(
+                json!({"url": "https://elsewhere.example.com/mcp", "auth": overridden}),
+            ),
+            ..Default::default()
+        };
+        let (mut entry, auth) = discover_entry(Some(&row), body).unwrap();
+        assert_eq!(entry.url, "https://elsewhere.example.com/mcp");
+        let refused = authorize_discovery(&mut entry, &auth, Some(&row))
+            .await
+            .unwrap_err();
+        assert_eq!(refused.code, "discovery_failed");
+        assert!(refused.message.contains("connection settings changed"));
+        assert!(
+            !entry
+                .headers
+                .keys()
+                .any(|h| h.eq_ignore_ascii_case("authorization"))
+        );
     }
 }

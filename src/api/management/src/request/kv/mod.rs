@@ -20,7 +20,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 #[cfg(feature = "enterprise")]
-use config::meta::autoobserve::is_reserved_kv_key;
+use config::meta::autoobserve::{is_reserved_kv_key, kv_key_in_namespace};
 use hashbrown::HashMap;
 
 use crate::{common::meta::http::HttpResponse as MetaHttpResponse, service::kv};
@@ -56,7 +56,7 @@ use crate::{common::meta::http::HttpResponse as MetaHttpResponse, service::kv};
 )]
 pub async fn get(Path((org_id, key)): Path<(String, String)>) -> Response {
     #[cfg(feature = "enterprise")]
-    if is_reserved_kv_key(&key) {
+    if is_reserved(&key) {
         return reserved_key_refused();
     }
     match kv::get(&org_id, &key).await {
@@ -108,7 +108,7 @@ pub async fn get(Path((org_id, key)): Path<(String, String)>) -> Response {
 pub async fn set(Path((org_id, key)): Path<(String, String)>, body: Bytes) -> Response {
     let key = key.trim();
     #[cfg(feature = "enterprise")]
-    if is_reserved_kv_key(key) {
+    if is_reserved(key) {
         return reserved_key_refused();
     }
     match kv::set(&org_id, key, body).await {
@@ -161,7 +161,7 @@ pub async fn set(Path((org_id, key)): Path<(String, String)>, body: Bytes) -> Re
 )]
 pub async fn delete(Path((org_id, key)): Path<(String, String)>) -> Response {
     #[cfg(feature = "enterprise")]
-    if is_reserved_kv_key(&key) {
+    if is_reserved(&key) {
         return reserved_key_refused();
     }
     match kv::delete(&org_id, &key).await {
@@ -230,11 +230,17 @@ fn reserved_key_refused() -> Response {
     )
 }
 
+/// AutoObserve rows hold alert marks; `ai_toolsets/` rows hold the installation's sealed OAuth
+/// apps.
+#[cfg(feature = "enterprise")]
+fn is_reserved(key: &str) -> bool {
+    is_reserved_kv_key(key)
+        || kv_key_in_namespace(key, config::prebuilt_ai_toolsets::SHARED_APPS_KV_NAMESPACE)
+}
+
 #[cfg(feature = "enterprise")]
 fn listable(keys: Vec<String>) -> Vec<String> {
-    keys.into_iter()
-        .filter(|key| !is_reserved_kv_key(key))
-        .collect()
+    keys.into_iter().filter(|key| !is_reserved(key)).collect()
 }
 
 #[cfg(not(feature = "enterprise"))]
@@ -381,6 +387,34 @@ mod tests {
 
     #[cfg(feature = "enterprise")]
     #[tokio::test]
+    async fn encoded_cased_and_padded_reserved_keys_are_forbidden() {
+        let org = setup().await;
+        let target = "_o2_ao/mark/x";
+        kv_store::set(&org, target, b"mark").await.unwrap();
+        for uri_key in [
+            "_o2_ao%2Fmark%2Fx",
+            "%5Fo2%5Fao%2Fmark%2Fx",
+            "%5fo2_ao%2fmark%2fx",
+            "_O2_AO%2Fmark%2Fx",
+            "%2F_o2_ao%2Fmark%2Fx",
+            "%2F%2F_o2_ao%2Fmark%2Fx",
+            "%20_o2_ao%2Fmark%2Fx%20",
+            "%09%2F%20_o2_ao%2Fmark%2Fx",
+            "_o2_ao%252Fmark%252Fx",
+            "%255Fo2_ao%25252Fmark",
+        ] {
+            let uri = format!("/{org}/kv/{uri_key}");
+            let (status, body) = send("POST", &uri, "forged").await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "POST {uri_key}");
+            assert!(body.contains("reserved"), "POST {uri_key}: {body}");
+            assert_eq!(send("DELETE", &uri, "").await.0, StatusCode::FORBIDDEN);
+        }
+        assert_eq!(stored(&org, target).await.as_deref(), Some(&b"mark"[..]));
+        assert_eq!(kv_store::list(&org, "").await.unwrap(), vec![target]);
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
     async fn the_installation_s_toolset_app_keys_are_reserved() {
         let org = setup().await;
         let target = "ai_toolsets/shared_app/slack";
@@ -407,33 +441,5 @@ mod tests {
             );
         }
         assert_eq!(stored(&org, target).await.as_deref(), Some(&b"sealed"[..]));
-    }
-
-    #[cfg(feature = "enterprise")]
-    #[tokio::test]
-    async fn encoded_cased_and_padded_reserved_keys_are_forbidden() {
-        let org = setup().await;
-        let target = "_o2_ao/mark/x";
-        kv_store::set(&org, target, b"mark").await.unwrap();
-        for uri_key in [
-            "_o2_ao%2Fmark%2Fx",
-            "%5Fo2%5Fao%2Fmark%2Fx",
-            "%5fo2_ao%2fmark%2fx",
-            "_O2_AO%2Fmark%2Fx",
-            "%2F_o2_ao%2Fmark%2Fx",
-            "%2F%2F_o2_ao%2Fmark%2Fx",
-            "%20_o2_ao%2Fmark%2Fx%20",
-            "%09%2F%20_o2_ao%2Fmark%2Fx",
-            "_o2_ao%252Fmark%252Fx",
-            "%255Fo2_ao%25252Fmark",
-        ] {
-            let uri = format!("/{org}/kv/{uri_key}");
-            let (status, body) = send("POST", &uri, "forged").await;
-            assert_eq!(status, StatusCode::FORBIDDEN, "POST {uri_key}");
-            assert!(body.contains("reserved"), "POST {uri_key}: {body}");
-            assert_eq!(send("DELETE", &uri, "").await.0, StatusCode::FORBIDDEN);
-        }
-        assert_eq!(stored(&org, target).await.as_deref(), Some(&b"mark"[..]));
-        assert_eq!(kv_store::list(&org, "").await.unwrap(), vec![target]);
     }
 }

@@ -560,6 +560,29 @@ impl Resolve for AlwaysBlockedResolver {
     }
 }
 
+/// [`SsrfDnsResolver`] for a destination that gets credentials; no allowlist admits what
+/// [`AlwaysBlockedResolver`] refuses.
+#[derive(Debug, Clone, Copy, Default)]
+struct FlooredDestinationResolver;
+
+impl Resolve for FlooredDestinationResolver {
+    fn resolve(&self, name: Name) -> Resolving {
+        Box::pin(async move {
+            let host = name.as_str();
+            let addrs = SsrfDnsResolver::resolve_checked(host, &ALLOWLIST, &PROXY_HOSTS).await?;
+            let is_proxy = PROXY_HOSTS.iter().any(|p| p.eq_ignore_ascii_case(host));
+            if !is_proxy
+                && !crate::get_config().common.skip_ssrf_checks
+                && let Some(blocked) = addrs.iter().find(|sa| is_always_blocked_ip(&sa.ip()))
+            {
+                return Err(SsrfRefusal(format!("{host} resolves to {}", blocked.ip())).into());
+            }
+            let iter: Addrs = Box::new(addrs.into_iter());
+            Ok(iter)
+        })
+    }
+}
+
 /// Build a reqwest client that is hardened against SSRF on redirect chains
 /// and on DNS resolution. Use this anywhere the URL is derived from user input
 /// and the response is read back; it ignores the operator allowlist.

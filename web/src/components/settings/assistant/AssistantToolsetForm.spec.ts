@@ -118,6 +118,8 @@ const OAUTH = {
 };
 
 const isEnterprise = config.isEnterprise;
+// A create form opens on the type step; this query opens the custom MCP fields directly.
+const MCP_CREATE = { action: "add", kind: "mcp" };
 
 async function settle() {
   await flushPromises();
@@ -125,9 +127,13 @@ async function settle() {
   await flushPromises();
 }
 
-async function mountForm(props: Record<string, unknown>, zoConfig: Record<string, unknown> = {}) {
+async function mountForm(
+  props: Record<string, unknown>,
+  zoConfig: Record<string, unknown> = {},
+  query: Record<string, string> = {},
+) {
   const h = settingsHarness(zoConfig);
-  await h.router.push("/settings/ai_toolsets");
+  await h.router.push({ path: "/settings/ai_toolsets", query });
   const w = mount(AssistantToolsetForm, {
     props: { existing: [], mergeSecrets: true, ...props },
     global: { plugins: h.plugins },
