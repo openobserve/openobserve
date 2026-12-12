@@ -1198,6 +1198,105 @@ describe("Logs Index", async () => {
     }
   });
 
+  describe("search by field", () => {
+    const request = {
+      streams: ["app", "nginx"],
+      conditions: [{ field: "status", op: "eq" as const, value: "500", numeric: true }],
+    };
+
+    beforeEach(() => {
+      (analytics as any).track = vi.fn();
+      streamChangeCalls.length = 0;
+      wrapper.vm.searchObj.meta.sqlMode = false;
+      wrapper.vm.searchObj.meta.logsVisualizeToggle = "logs";
+      wrapper.vm.searchObj.data.stream.addToFilter = "";
+      wrapper.vm.searchObj.data.query = "";
+      wrapper.vm.searchObj.data.editorValue = "";
+    });
+
+    let querySelection: unknown;
+    beforeEach(() => {
+      querySelection = store.state.zoConfig.query_on_stream_selection;
+    });
+    afterEach(() => {
+      store.state.zoConfig.query_on_stream_selection = querySelection;
+      wrapper.vm.searchObj.meta.sqlMode = false;
+      wrapper.vm.searchObj.meta.sqlModeManualTrigger = false;
+      wrapper.vm.searchObj.loading = false;
+      wrapper.vm.searchObj.data.stream.selectedStream = [];
+      wrapper.vm.searchObj.data.queryResults = { hits: [] };
+      wrapper.vm.searchObj.data.query = "";
+      wrapper.vm.searchObj.data.editorValue = "";
+    });
+
+    it("selects the streams, adds the conditions as a filter and runs once", async () => {
+      const searchBar = { handleRunQueryFn: vi.fn(), setSqlMode: vi.fn() };
+      wrapper.vm.searchBarRef = searchBar as any;
+
+      await wrapper.vm.onSearchField(request);
+
+      expect(wrapper.vm.searchObj.data.stream.selectedStream).toEqual(["app", "nginx"]);
+      expect(streamChangeCalls).toEqual([["", { origin: "selector" }]]);
+      expect(wrapper.vm.searchObj.data.query).toContain("status = 500");
+      expect(searchBar.setSqlMode).not.toHaveBeenCalled();
+      expect(searchBar.handleRunQueryFn).toHaveBeenCalledTimes(1);
+    });
+
+    it("runs the SQL view's query verbatim in SQL mode", async () => {
+      store.state.zoConfig.query_on_stream_selection = true;
+      const searchBar = {
+        handleRunQueryFn: vi.fn(),
+        setSqlMode: vi.fn((on: boolean) => {
+          wrapper.vm.searchObj.meta.sqlMode = on;
+        }),
+      };
+      wrapper.vm.searchBarRef = searchBar as any;
+      const sql = `SELECT *\nFROM "app"\nWHERE status = 500`;
+
+      await wrapper.vm.onSearchField({ ...request, streams: ["app"], sql });
+
+      expect(searchBar.setSqlMode).toHaveBeenCalledWith(true);
+      expect(streamChangeCalls).toEqual([[sql, { origin: "selector" }]]);
+      expect(wrapper.vm.searchObj.data.query).not.toContain("status = 500");
+      expect(searchBar.handleRunQueryFn).toHaveBeenCalledTimes(1);
+    });
+
+    it("falls back to a filter when the page refuses SQL mode", async () => {
+      const searchBar = { handleRunQueryFn: vi.fn(), setSqlMode: vi.fn() };
+      wrapper.vm.searchBarRef = searchBar as any;
+
+      await wrapper.vm.onSearchField({ ...request, sql: 'SELECT * FROM "app"' });
+
+      expect(streamChangeCalls).toEqual([["", { origin: "selector" }]]);
+      expect(wrapper.vm.searchObj.data.query).toContain("status = 500");
+      expect(searchBar.handleRunQueryFn).toHaveBeenCalledTimes(1);
+    });
+
+    it("tracks the run only after it ends without an error", async () => {
+      wrapper.vm.searchBarRef = { handleRunQueryFn: vi.fn(), setSqlMode: vi.fn() } as any;
+      wrapper.vm.searchObj.data.errorMsg = "";
+
+      await wrapper.vm.onSearchField(request);
+      expect((analytics as any).track).not.toHaveBeenCalledWith(
+        "logs_field_search_run",
+        expect.anything(),
+      );
+
+      wrapper.vm.searchObj.data.queryResults = { hits: [{ status: 500 }] };
+      wrapper.vm.searchObj.loading = true;
+      await flushPromises();
+      wrapper.vm.searchObj.loading = false;
+      await flushPromises();
+
+      expect((analytics as any).track).toHaveBeenCalledWith("logs_field_search_run", {
+        mode: "builder",
+        has_results: true,
+        conditions: 1,
+        streams: 2,
+      });
+    });
+  });
+
   describe("paging analytics", () => {
     beforeEach(() => {
       (analytics as any).track = vi.fn();
