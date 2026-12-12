@@ -11632,8 +11632,7 @@
     "viewInTarget": "Visualizar em {target}",
     "viewTarget": "Visualizar {target}",
     "welcome": {
-      "taglineHighlight": "@:{'brand.askAutobot'}",
-      "tryOneOfThese": "Ou experimente um destes"
+      "taglineHighlight": "@:{'brand.askAutobot'}"
     },
     "capabilities": {
       "query": {
@@ -11656,13 +11655,6 @@
         "description": "Alertas e pipelines VRL no momento da ingestão.",
         "prompt": "Ajude-me a criar um alerta ou pipeline"
       }
-    },
-    "suggestions": {
-      "vrlParseJson": "Escreva VRL para analisar o JSON dos meus logs do nginx",
-      "regexRedact": "Gere um padrão regex para ocultar e-mails",
-      "mapStreamSchema": "Mapear o esquema do meu stream \"default\"",
-      "promqlCpu": "Escreva PromQL para pods que usam > 80% de CPU",
-      "lastAlertFired": "Porque é que o meu último alerta foi disparado?"
     },
     "placeholderRotation": {
       "one": "Mostre-me os erros da última hora...",
@@ -39130,8 +39122,6 @@
         "replace": "Substituir"
       },
       "starter": {
-        "otherToolToO2": "Converter uma consulta de outra ferramenta em SQL do OpenObserve",
-        "mapStreamSchema": "Mapear o esquema de `{stream}`",
         "alerts": {
           "1": "Que alertas dispararam mais nas últimas 24 horas?",
           "2": "Esboçar um alerta para erros em `{stream}`",
@@ -39308,8 +39298,7 @@
       "copyQuery": "Copiar consulta",
       "seriesCount": "{count} séries",
       "meta": "{range} · {series}",
-      "name": "{title}, {series}",
-      "legend": "Séries"
+      "name": "{title}, {series}"
     },
     "steer": {
       "sent": "Enviado · o agente lê-o no próximo passo",

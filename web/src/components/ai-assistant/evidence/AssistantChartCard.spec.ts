@@ -22,12 +22,13 @@ import { fakeEvidence } from "../__tests__/fakeEvidence";
 import AssistantChartCard from "./AssistantChartCard.vue";
 import type { ChartSeries } from "./chartSeries";
 
-vi.mock("@/components/dashboards/panels/ChartRenderer.vue", () => ({
+vi.mock("@/components/dashboards/PanelSchemaRenderer.vue", () => ({
   __esModule: true,
   default: {
-    name: "ChartRendererStub",
-    props: ["data", "label"],
-    template: '<div data-test="chart-stub" :data-series="data.options.series?.length" />',
+    name: "PanelSchemaRendererStub",
+    props: ["panelSchema", "injectedPromqlData", "selectedTimeObj", "variablesData"],
+    template:
+      '<div data-test="chart-stub" :data-title="panelSchema.title" :data-series="panelSchema.queries[0].fields.y.map((y) => y.label).join(\'|\')" :data-rows="injectedPromqlData.data[0].length" />',
   },
 }));
 
@@ -72,17 +73,19 @@ function mountCard(props: Record<string, unknown> = {}, live = true) {
 describe("AssistantChartCard", () => {
   afterEach(() => (document.body.innerHTML = ""));
 
-  it("draws the series from the answer and lists each with its newest value, the lead marked", async () => {
+  it("hands the answer's series to the dashboard renderer as injected data, never a query", async () => {
     const { wrapper } = mountCard();
     await flushPromises();
     expect(wrapper.get('[data-test="assistant-chart-title"]').text()).toBe("p95");
     expect(wrapper.get('[data-test="assistant-chart-meta"]').text()).toContain("2 series");
-    const items = wrapper.findAll('[data-test="assistant-chart-legend-item"]');
-    expect(items.map((item) => item.text())).toEqual(["checkout1,240", "inventory412"]);
-    expect(items[0].attributes("data-lead")).toBe("");
     await vi.dynamicImportSettled();
     await flushPromises();
-    expect(wrapper.get('[data-test="chart-stub"]').attributes("data-series")).toBe("2");
+    const stub = wrapper.get('[data-test="chart-stub"]');
+    expect(stub.attributes("data-series")).toBe("checkout|inventory");
+    expect(stub.attributes("data-rows")).toBe("2");
+    expect(stub.attributes("data-title")).toBe(
+      wrapper.get('[data-test="assistant-chart-card"]').attributes("aria-label"),
+    );
   });
 
   it("shows the PromQL in the foot and opens it in Metrics", async () => {

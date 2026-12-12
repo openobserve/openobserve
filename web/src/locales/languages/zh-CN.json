@@ -11632,8 +11632,7 @@
     "viewInTarget": "在 {target} 中查看",
     "viewTarget": "查看 {target}",
     "welcome": {
-      "taglineHighlight": "@:{'brand.askAutobot'}",
-      "tryOneOfThese": "或者试试其中一个"
+      "taglineHighlight": "@:{'brand.askAutobot'}"
     },
     "capabilities": {
       "query": {
@@ -11656,13 +11655,6 @@
         "description": "告警和数据摄取时的 VRL 流水线。",
         "prompt": "帮我创建告警或流水线"
       }
-    },
-    "suggestions": {
-      "vrlParseJson": "编写 VRL 来解析我的 nginx 日志中的 JSON",
-      "regexRedact": "生成用于编辑电子邮件的正则表达式模式",
-      "mapStreamSchema": "映射我的 “默认” 数据流架构",
-      "promqlCpu": "使用 > 80% 的 CPU 为 pod 编写 PromQL",
-      "lastAlertFired": "为什么我上一个告警会触发？"
     },
     "placeholderRotation": {
       "one": "让我看看过去一小时的错误...",
@@ -39130,8 +39122,6 @@
         "replace": "替换"
       },
       "starter": {
-        "otherToolToO2": "将其他工具的查询转换为 OpenObserve SQL",
-        "mapStreamSchema": "映射 `{stream}` 的字段结构",
         "alerts": {
           "1": "过去 24 小时内哪些告警触发最多？",
           "2": "为 `{stream}` 中的错误起草一条告警",
@@ -39308,8 +39298,7 @@
       "copyQuery": "复制查询",
       "seriesCount": "{count} 个序列",
       "meta": "{range} · {series}",
-      "name": "{title}, {series}",
-      "legend": "序列"
+      "name": "{title}, {series}"
     },
     "steer": {
       "sent": "已发送 · 智能体会在下一步读取",

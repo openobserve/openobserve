@@ -31,6 +31,12 @@ export function provideAssistantSurface(): void {
 export const TOUCH_TARGET_CLASS =
   "max-md:min-h-11 max-md:min-w-11 pointer-coarse:min-h-11 pointer-coarse:min-w-11";
 
+// Label/value grids share one look; the label column fits its text up to 7rem, then wraps.
+export const KV_GRID_CLASS =
+  "m-0 grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-3 gap-y-1 text-xs";
+export const KV_LABEL_CLASS = "text-text-secondary max-w-28 wrap-anywhere";
+export const KV_VALUE_CLASS = "m-0 min-w-0 wrap-anywhere";
+
 export type AssistantSignal = "working" | "attention" | "failed" | "unread";
 
 export type AssistantSignalShape = "ring" | "dot-count" | "glyph" | "dot";

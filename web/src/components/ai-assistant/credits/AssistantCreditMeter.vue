@@ -69,6 +69,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :variant="tag.variant"
       :label="t(tag.key)"
       size="sm"
+      shape="rounded"
       data-test="assistant-credit-meter-mode"
     />
     <AssistantCreditManage

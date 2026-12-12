@@ -35,7 +35,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   >
     <component
       :is="variant === 'chip' ? 'span' : 'div'"
-      class="flex min-w-0 flex-1 items-center gap-2"
+      :class="['flex min-w-0 flex-1 items-center', variant === 'chip' ? 'gap-1' : 'gap-2']"
     >
       <span
         :class="[

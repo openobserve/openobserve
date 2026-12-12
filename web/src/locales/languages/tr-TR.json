@@ -11632,8 +11632,7 @@
     "viewInTarget": "{target} içinde görüntüle",
     "viewTarget": "{target} görüntüle",
     "welcome": {
-      "taglineHighlight": "@:{'brand.askAutobot'}",
-      "tryOneOfThese": "Veya bunlardan birini deneyin"
+      "taglineHighlight": "@:{'brand.askAutobot'}"
     },
     "capabilities": {
       "query": {
@@ -11656,13 +11655,6 @@
         "description": "Uyarılar ve alım zamanı VRL işlem hatları.",
         "prompt": "Uyarı veya işlem hattı oluşturmama yardım et"
       }
-    },
-    "suggestions": {
-      "vrlParseJson": "Nginx günlüklerimden JSON'u ayrıştırmak için VRL yazın",
-      "regexRedact": "E-postaları düzenlemek için bir regex kalıbı oluşturun",
-      "mapStreamSchema": "\"default\" akış şemamı eşle",
-      "promqlCpu": "> %80 CPU kullanan bölmeler için PromQL yazın",
-      "lastAlertFired": "Son uyarım neden tetiklendi?"
     },
     "placeholderRotation": {
       "one": "Bana son saatteki hataları göster...",
@@ -39130,8 +39122,6 @@
         "replace": "Değiştir"
       },
       "starter": {
-        "otherToolToO2": "Başka bir araçtaki sorguyu OpenObserve SQL'e dönüştürün",
-        "mapStreamSchema": "`{stream}` akışının şemasını eşle",
         "alerts": {
           "1": "Son 24 saatte en çok hangi uyarılar tetiklendi?",
           "2": "`{stream}` içindeki hatalar için bir uyarı taslağı oluştur",
@@ -39308,8 +39298,7 @@
       "copyQuery": "Sorguyu kopyala",
       "seriesCount": "{count} seri",
       "meta": "{range} · {series}",
-      "name": "{title}, {series}",
-      "legend": "Seriler"
+      "name": "{title}, {series}"
     },
     "steer": {
       "sent": "Gönderildi · ajan bir sonraki adımda okur",

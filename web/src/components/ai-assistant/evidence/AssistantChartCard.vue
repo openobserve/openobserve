@@ -22,42 +22,29 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     class="rounded-surface border-border-default bg-surface-base flex min-w-0 flex-col overflow-hidden border"
     data-test="assistant-chart-card"
   >
-    <div class="flex min-w-0 items-center gap-2 px-3 pt-2.5 pb-1">
+    <PanelBar class="gap-2">
       <OIcon :name="assistantGlyph.chart" size="sm" class="text-text-secondary shrink-0" />
-      <OTruncatedText
-        v-if="title"
-        class="text-text-heading min-w-0 text-sm font-semibold"
-        data-test="assistant-chart-title"
-        >{{ title }}</OTruncatedText
-      >
-      <OText variant="meta" nowrap data-test="assistant-chart-meta">{{ metaLine }}</OText>
+      <OTruncatedText v-if="title" class="min-w-0" data-test="assistant-chart-title">{{
+        title
+      }}</OTruncatedText>
+      <OText variant="meta" nowrap class="font-normal" data-test="assistant-chart-meta">{{
+        metaLine
+      }}</OText>
+    </PanelBar>
+    <div class="h-52 min-w-0" data-test="assistant-chart-plot">
+      <PanelSchemaRenderer
+        v-if="panelSchema && injectedData"
+        :panel-schema="panelSchema"
+        :selected-time-obj="NO_TIME"
+        :variables-data="NO_VARIABLES"
+        :injected-promql-data="injectedData"
+        :allow-drilldown="false"
+        :allow-point-explore="false"
+        :allow-annotations-add="false"
+        :allow-annotations-a-p-i="false"
+        :allow-alert-creation="false"
+      />
     </div>
-    <div class="h-48 min-w-0 px-1" data-test="assistant-chart-plot">
-      <!-- Static series from the answer: the schema renderer would re-run a query, so the raw renderer is the escape hatch -->
-      <ChartRenderer :data="{ options }" :label="groupName" />
-    </div>
-    <ul
-      class="flex min-w-0 flex-wrap gap-x-4 gap-y-1 px-3 pb-2.5 text-xs"
-      :aria-label="t('assistant.chart.legend')"
-      data-test="assistant-chart-legend"
-    >
-      <li
-        v-for="(entry, index) in legend"
-        :key="`${index}:${entry.name}`"
-        class="flex min-w-0 items-center gap-1.5"
-        data-test="assistant-chart-legend-item"
-        :data-lead="index === lead ? '' : undefined"
-      >
-        <span
-          aria-hidden="true"
-          :class="['h-0.5 w-3 shrink-0', index === lead ? 'bg-accent' : 'bg-border-strong']"
-        />
-        <OTruncatedText class="text-text-secondary max-w-60 min-w-0">{{
-          raw(entry.name)
-        }}</OTruncatedText>
-        <span class="text-text-heading font-medium tabular-nums">{{ entry.value }}</span>
-      </li>
-    </ul>
     <div
       v-if="query"
       class="border-border-subtle bg-surface-subtle flex min-w-0 items-center gap-2 border-t py-1.5 ps-3 pe-1.5"
@@ -147,10 +134,10 @@ export interface AssistantChartCardProps {
 
 <script setup lang="ts">
 import { computed, defineAsyncComponent, inject } from "vue";
-import { useStore } from "vuex";
 
 import AssistantIconButton from "@/components/ai-assistant/common/AssistantIconButton.vue";
 import { assistantGlyph } from "@/components/ai-assistant/common/glyphs";
+import PanelBar from "@/components/common/PanelBar.vue";
 import { assistantEvidenceHostKey, type AssistantAction } from "@/composables/assistant/pure";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OCode from "@/lib/core/Code/OCode.vue";
@@ -162,21 +149,18 @@ import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import { explorerOf } from "@/utils/assistant/explorerRoutes";
 import { copyToClipboard } from "@/utils/clipboard";
-import { formatOrgTime } from "@/utils/formatters";
 
-import {
-  chartOption,
-  latestValues,
-  leadSeries,
-  metricOf,
-  promqlMetric,
-  valueText,
-} from "./chartSeries";
+import { chartInjectedData, chartPanelSchema } from "./chartPanelSchema";
+import { metricOf, promqlMetric } from "./chartSeries";
 import { explorerLabel, languageLabel, rangeText } from "./evidenceText";
 
-const ChartRenderer = defineAsyncComponent(
-  () => import("@/components/dashboards/panels/ChartRenderer.vue"),
+// ECharts must stay out of the entry bundle, which reaches the assistant shell.
+const PanelSchemaRenderer = defineAsyncComponent(
+  () => import("@/components/dashboards/PanelSchemaRenderer.vue"),
 );
+
+const NO_TIME = { start_time: null, end_time: null };
+const NO_VARIABLES = {};
 
 const props = withDefaults(defineProps<AssistantChartCardProps>(), {
   sid: null,
@@ -185,22 +169,12 @@ const props = withDefaults(defineProps<AssistantChartCardProps>(), {
 });
 
 const { t } = useI18nTyped();
-const store = useStore();
 const evidence = props.readonly ? null : inject(assistantEvidenceHostKey, null);
 
 const live = computed(() => !!evidence && !!props.sid && !!props.query);
 const explorer = computed(() => (props.query ? explorerOf(props.query) : "logs"));
 const openLabel = computed(() =>
   t("assistant.query.open", { explorer: explorerLabel(explorer.value, t) }),
-);
-const lead = computed(() => (props.chart ? leadSeries(props.chart) : 0));
-const legend = computed(() =>
-  props.chart
-    ? latestValues(props.chart).map((entry) => ({
-        name: entry.name,
-        value: valueText(entry.value),
-      }))
-    : [],
 );
 const title = computed<I18nText | null>(() => {
   const query = props.query;
@@ -224,26 +198,12 @@ const groupName = computed<I18nText>(() =>
     : metaLine.value,
 );
 
-const options = computed(() => {
-  // The theme flips the token values; reading it makes the colours re-resolve.
-  void store?.state?.theme;
-  if (!props.chart) return {};
-  return chartOption(
-    props.chart,
-    {
-      lead: token("--color-accent"),
-      rest: token("--color-border-strong"),
-      axis: token("--color-text-secondary"),
-      grid: token("--color-border-subtle"),
-    },
-    (ms) => formatOrgTime(ms),
-  );
-});
-
-function token(name: string): string {
-  if (typeof document === "undefined") return "";
-  return getComputedStyle(document.body).getPropertyValue(name).trim();
-}
+const panelSchema = computed(() =>
+  props.chart ? chartPanelSchema(props.chart, groupName.value) : null,
+);
+const injectedData = computed(() =>
+  props.chart ? chartInjectedData(props.chart, props.query) : null,
+);
 
 function dispatch(action: AssistantAction) {
   if (!props.sid || !evidence) return Promise.resolve({ ok: false as const });

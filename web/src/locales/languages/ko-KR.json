@@ -11632,8 +11632,7 @@
     "viewInTarget": "{target}에서 보기",
     "viewTarget": "{target} 보기",
     "welcome": {
-      "taglineHighlight": "@:{'brand.askAutobot'}",
-      "tryOneOfThese": "또는 다음 중 하나를 시도해 보십시오."
+      "taglineHighlight": "@:{'brand.askAutobot'}"
     },
     "capabilities": {
       "query": {
@@ -11656,13 +11655,6 @@
         "description": "알림 및 수집 시점 VRL 파이프라인.",
         "prompt": "알림 또는 파이프라인 생성을 도와주세요"
       }
-    },
-    "suggestions": {
-      "vrlParseJson": "내 nginx 로그에서 JSON을 구문 분석하기 위해 VRL을 작성하세요",
-      "regexRedact": "이메일을 교정하기 위한 정규식 패턴 생성",
-      "mapStreamSchema": "내 \"default\" 스트림 스키마 매핑",
-      "promqlCpu": "80% 이상의 CPU를 사용하는 파드용 PromQL을 작성하십시오.",
-      "lastAlertFired": "내 마지막 알림은 왜 발생했나요?"
     },
     "placeholderRotation": {
       "one": "지난 한 시간 동안 발생한 오류를 보여주세요...",
@@ -39130,8 +39122,6 @@
         "replace": "바꾸기"
       },
       "starter": {
-        "otherToolToO2": "다른 도구의 쿼리를 OpenObserve SQL로 변환",
-        "mapStreamSchema": "`{stream}`의 스키마 매핑하기",
         "alerts": {
           "1": "지난 24시간 동안 어떤 알림이 가장 많이 발생했나요?",
           "2": "`{stream}`의 오류에 대한 알림 초안을 작성해 주세요",
@@ -39308,8 +39298,7 @@
       "copyQuery": "쿼리 복사",
       "seriesCount": "{count}개 시리즈",
       "meta": "{range} · {series}",
-      "name": "{title}, {series}",
-      "legend": "시리즈"
+      "name": "{title}, {series}"
     },
     "steer": {
       "sent": "전송됨 · 에이전트가 다음 단계에서 읽습니다",

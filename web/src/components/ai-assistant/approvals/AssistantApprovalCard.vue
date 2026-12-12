@@ -104,32 +104,26 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       >
         {{ dashboardFolderLine }}
       </OText>
-      <dl
-        v-if="summary"
-        class="m-0 grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-4 gap-y-1"
-        data-test="assistant-approval-summary"
-      >
-        <dt class="text-text-secondary text-xs">{{ t("assistant.approval.summary.what") }}</dt>
-        <dd
-          class="text-text-body m-0 min-w-0 text-xs break-words"
-          data-test="assistant-approval-summary-what"
-        >
+      <dl v-if="summary" :class="KV_GRID_CLASS" data-test="assistant-approval-summary">
+        <dt :class="KV_LABEL_CLASS">{{ t("assistant.approval.summary.what") }}</dt>
+        <dd :class="[KV_VALUE_CLASS, 'text-text-body']" data-test="assistant-approval-summary-what">
           {{ summary.what }}
         </dd>
         <template v-if="summary.now">
-          <dt class="text-text-secondary text-xs">{{ t("assistant.approval.summary.now") }}</dt>
+          <dt :class="KV_LABEL_CLASS">{{ t("assistant.approval.summary.now") }}</dt>
           <dd
-            class="text-text-body m-0 min-w-0 text-xs break-words"
+            :class="[KV_VALUE_CLASS, 'text-text-body']"
             data-test="assistant-approval-summary-now"
           >
             {{ summary.now }}
           </dd>
         </template>
         <template v-if="impact.length">
-          <dt class="text-text-secondary text-xs">{{ t("assistant.approval.summary.after") }}</dt>
+          <dt :class="KV_LABEL_CLASS">{{ t("assistant.approval.summary.after") }}</dt>
           <dd
             :class="[
-              'm-0 flex min-w-0 flex-col text-xs break-words',
+              KV_VALUE_CLASS,
+              'flex flex-col',
               card.destructive ? 'text-status-error-text' : 'text-text-body',
             ]"
             data-test="assistant-approval-summary-after"
@@ -377,7 +371,12 @@ import { useRouter } from "vue-router";
 import { useStore } from "vuex";
 
 import { assistantGlyph } from "@/components/ai-assistant/common/glyphs";
-import { TOUCH_TARGET_CLASS } from "@/components/ai-assistant/common/assistantUi";
+import {
+  KV_GRID_CLASS,
+  KV_LABEL_CLASS,
+  KV_VALUE_CLASS,
+  TOUCH_TARGET_CLASS,
+} from "@/components/ai-assistant/common/assistantUi";
 import { stripClaimMarkers } from "@/components/ai-assistant/transcript/markdownCore";
 import {
   registerAssistantFocusTarget,

@@ -11627,8 +11627,7 @@
     "viewInTarget": "在 {target} 中檢視",
     "viewTarget": "檢視 {target}",
     "welcome": {
-      "taglineHighlight": "@:{'brand.askAutobot'}",
-      "tryOneOfThese": "或試試以下其中一項"
+      "taglineHighlight": "@:{'brand.askAutobot'}"
     },
     "capabilities": {
       "query": {
@@ -11651,13 +11650,6 @@
         "description": "警示與擷取時 VRL 管線。",
         "prompt": "幫我建立警示或管線"
       }
-    },
-    "suggestions": {
-      "vrlParseJson": "撰寫 VRL 以解析我的 nginx 日誌中的 JSON",
-      "regexRedact": "產生用於遮蔽電子郵件的 regex 模式",
-      "mapStreamSchema": "對應我的「default」串流結構描述",
-      "promqlCpu": "為 CPU 使用率 > 80% 的 Pod 撰寫 PromQL",
-      "lastAlertFired": "為什麼我的上一個警示會觸發？"
     },
     "placeholderRotation": {
       "one": "顯示過去一小時的錯誤…",
@@ -39125,8 +39117,6 @@
         "replace": "取代"
       },
       "starter": {
-        "otherToolToO2": "將其他工具的查詢轉換為 OpenObserve SQL",
-        "mapStreamSchema": "對應 `{stream}` 的結構描述",
         "alerts": {
           "1": "過去 24 小時內最常觸發的警示有哪些？",
           "2": "為 `{stream}` 中的錯誤草擬警示",
@@ -39303,8 +39293,7 @@
       "copyQuery": "複製查詢",
       "seriesCount": "{count} 個序列",
       "meta": "{range} · {series}",
-      "name": "{title}, {series}",
-      "legend": "序列"
+      "name": "{title}, {series}"
     },
     "steer": {
       "sent": "已傳送 · 代理程式會在下一步讀取",

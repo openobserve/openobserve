@@ -11632,8 +11632,7 @@
     "viewInTarget": "In {target} ansehen",
     "viewTarget": "{target} anzeigen",
     "welcome": {
-      "taglineHighlight": "@:{'brand.askAutobot'}",
-      "tryOneOfThese": "Oder probieren Sie eines davon aus"
+      "taglineHighlight": "@:{'brand.askAutobot'}"
     },
     "capabilities": {
       "query": {
@@ -11656,13 +11655,6 @@
         "description": "Alarme und VRL-Pipelines zur Erfassungszeit.",
         "prompt": "Hilf mir, einen Alarm oder eine Pipeline zu erstellen"
       }
-    },
-    "suggestions": {
-      "vrlParseJson": "Schreiben Sie VRL, um JSON aus meinen Nginx-Logs zu analysieren",
-      "regexRedact": "Generieren Sie ein Regex-Muster, um E-Mails zu redigieren",
-      "mapStreamSchema": "Mein \"default\"-Stream-Schema zuordnen",
-      "promqlCpu": "Schreiben Sie PromQL für Pods mit > 80% CPU",
-      "lastAlertFired": "Warum wurde mein letzter Alarm ausgelöst?"
     },
     "placeholderRotation": {
       "one": "Zeige mir Fehler der letzten Stunde...",
@@ -39130,8 +39122,6 @@
         "replace": "Ersetzen"
       },
       "starter": {
-        "otherToolToO2": "Abfrage aus einem anderen Tool in OpenObserve SQL umwandeln",
-        "mapStreamSchema": "Schema von `{stream}` zuordnen",
         "alerts": {
           "1": "Welche Alarme wurden in den letzten 24 Stunden am häufigsten ausgelöst?",
           "2": "Entwirf einen Alarm für Fehler in `{stream}`",
@@ -39308,8 +39298,7 @@
       "copyQuery": "Abfrage kopieren",
       "seriesCount": "{count} Serien",
       "meta": "{range} · {series}",
-      "name": "{title}, {series}",
-      "legend": "Serien"
+      "name": "{title}, {series}"
     },
     "steer": {
       "sent": "Gesendet · der Agent liest sie beim nächsten Schritt",
