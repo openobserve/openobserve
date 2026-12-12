@@ -30,6 +30,7 @@ pub struct Model {
     pub created_at: i64,
     pub updated_at: i64,
     pub splunk_token: Option<String>,
+    pub deleted_at: Option<i64>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
@@ -55,6 +56,7 @@ mod tests {
             created_at: 1000,
             updated_at: 2000,
             splunk_token: Some("7b3d9f2c-4a11-4e55-9c8b-2f6a01c34d90".to_string()),
+            deleted_at: None,
         };
         assert_eq!(m.id, "test-id");
         assert_eq!(m.org_id, "org-1");
@@ -77,6 +79,7 @@ mod tests {
             created_at: 1000,
             updated_at: 2000,
             splunk_token: None,
+            deleted_at: None,
         };
         assert!(!m.is_default);
         assert!(!m.enabled);

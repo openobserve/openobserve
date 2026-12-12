@@ -59,6 +59,7 @@ mod flatten_compactor;
 mod fleet_inventory;
 #[cfg(feature = "enterprise")]
 mod incidents;
+mod ingestion_token_reaper;
 mod leader;
 #[cfg(feature = "enterprise")]
 mod llm_experiment_cleanup;
@@ -1650,6 +1651,7 @@ pub async fn init() -> Result<(), anyhow::Error> {
     #[cfg(feature = "enterprise")]
     alert_transitions_reaper::run();
     query_history_reaper::run();
+    ingestion_token_reaper::run();
     public_dashboards_outbox::run();
     ai_actions_reaper::run();
     #[cfg(feature = "enterprise")]

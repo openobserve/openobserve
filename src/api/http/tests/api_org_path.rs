@@ -98,6 +98,7 @@ async fn seed() {
         created_at: 0,
         updated_at: 0,
         splunk_token: Some(None),
+        deleted_at: Some(None),
     })
     .await
     .unwrap();

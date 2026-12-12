@@ -446,6 +446,9 @@ pub struct OrgIngestionToken {
     pub created_at: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub splunk_token: Option<String>,
+    /// When the token was deleted, in µs; it can be restored for 30 days after that.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deleted_at: Option<i64>,
 }
 
 #[derive(Serialize, ToSchema)]

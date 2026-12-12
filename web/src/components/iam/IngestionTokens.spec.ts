@@ -292,7 +292,7 @@ describe("IngestionTokens — analytics", () => {
 const OTableRowsStub = {
   name: "OTable",
   props: ["data", "rowActions"],
-  template: `<div><div v-for="row in data" :key="row.name" :data-test="'row-' + row.name"><slot name="cell-name" :row="row" /><slot name="cell-token" :row="row" /><slot name="cell-splunk_token" :row="row" /><template v-for="action in rowActions" :key="action.id"><i v-if="!action.visible || action.visible(row)" :data-test="action.dataTest(row)" /></template></div></div>`,
+  template: `<div><div v-for="row in data" :key="row.name" :data-test="'row-' + row.name"><slot name="cell-name" :row="row" /><slot name="cell-token" :row="row" /><slot name="cell-splunk_token" :row="row" /><slot name="cell-status" :row="row" /><template v-for="action in rowActions" :key="action.id"><i v-if="!action.visible || action.visible(row)" :data-test="action.dataTest(row)" /></template></div></div>`,
 };
 
 function mountRows(rows: Record<string, unknown>[], table: unknown = OTableRowsStub) {
@@ -461,6 +461,64 @@ describe("IngestionTokens — system tokens", () => {
     await flushPromises();
     const names = (store.state.organizationData.orgTokens as { name: string }[]).map((t) => t.name);
     expect(names).toEqual([USER.name]);
+    wrapper.unmount();
+  });
+
+  it("offers Delete on user tokens and a user-made _o2_ row, and only Restore on a deleted one", async () => {
+    const DEFAULT = { ...USER, name: "default", created_by: "system" };
+    const DELETED = { ...USER, name: "old-collector", enabled: false, deleted_at: 1 };
+    const wrapper = mountRows([USER, DEFAULT, SYSTEM, LEGACY, DELETED]);
+    await flushPromises();
+    for (const row of [USER, DEFAULT, SYSTEM, LEGACY]) {
+      expect(hasButton(wrapper, row.name, "delete")).toBe(row === USER || row === LEGACY);
+      expect(hasButton(wrapper, row.name, "restore")).toBe(false);
+    }
+    expect(
+      ["restore", "delete", "toggle", "splunk"].map((kind) =>
+        hasButton(wrapper, DELETED.name, kind),
+      ),
+    ).toEqual([true, false, false, false]);
+    expect(
+      rowOf(wrapper, DELETED.name)
+        .find(`[data-test="ingestion-token-${DELETED.name}-deleted"]`)
+        .exists(),
+    ).toBe(true);
+    wrapper.unmount();
+  });
+
+  it("restores a deleted token through the restore route", async () => {
+    vi.mocked(organizationsService.restore_org_ingestion_token).mockResolvedValue({
+      data: {},
+    } as any);
+    const wrapper = mountRows([{ ...USER, enabled: false, deleted_at: 1 }]);
+    await flushPromises();
+    await (wrapper.vm as any).restoreToken(USER.name);
+    expect(organizationsService.restore_org_ingestion_token).toHaveBeenCalledWith(
+      store.state.selectedOrganization.identifier,
+      USER.name,
+    );
+    expect(analytics.track).toHaveBeenCalledWith("ingestion_token_restored");
+    wrapper.unmount();
+  });
+
+  it("deletes only after a destructive confirmation that names the token", async () => {
+    vi.mocked(organizationsService.delete_org_ingestion_token).mockResolvedValue({
+      data: {},
+    } as any);
+    const wrapper = mountRows([USER]);
+    await flushPromises();
+    const pending = (wrapper.vm as any).deleteToken(USER.name);
+    await flushPromises();
+    const dialog = useConfirmDialog().currentDialog.value;
+    expect([dialog?.messageName, dialog?.confirmVariant]).toEqual([USER.name, "destructive"]);
+    expect(organizationsService.delete_org_ingestion_token).not.toHaveBeenCalled();
+    useConfirmDialog().handleConfirm();
+    await pending;
+    expect(organizationsService.delete_org_ingestion_token).toHaveBeenCalledWith(
+      store.state.selectedOrganization.identifier,
+      USER.name,
+    );
+    expect(analytics.track).toHaveBeenCalledWith("ingestion_token_deleted");
     wrapper.unmount();
   });
 });

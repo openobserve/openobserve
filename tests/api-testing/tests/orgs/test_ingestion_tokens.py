@@ -8,11 +8,10 @@ test_serviceaccounts.py.
 
 .. note::
 
-    **No DELETE endpoint exists for ingestion tokens.** Tokens created during
-    test runs cannot be cleaned up (the API returns 405). The ``temp_token``
-    fixture logs each created token for traceability. Each test uses a unique
-    name (``unique_name("tkn")``) to avoid cross-test collisions. This is a
-    known limitation of the ingestion-tokens API, not a test framework gap.
+    A deleted token stays restorable for 30 days, and its name stays taken until
+    it is removed for good, so each test uses a unique name
+    (``unique_name("tkn")``) to avoid cross-test collisions. The ``temp_token``
+    fixture deletes its token afterwards.
 """
 from __future__ import annotations
 
@@ -54,10 +53,7 @@ def _token_client(org_id: str, token: str) -> OpenObserveClient:
 
 @pytest.fixture
 def temp_token(client: OpenObserveClient) -> Generator[dict, None, None]:
-    """Create an ingestion token with a unique name; yield full token dict.
-
-    There is no DELETE endpoint for tokens, so cleanup only logs.
-    """
+    """Create an ingestion token with a unique name; yield full token dict, then delete it."""
     name = unique_name("tkn")
     resp = client.post("ingestion-tokens", json=_token_payload(name))
     assert resp.status_code == HTTPStatus.OK, \
@@ -72,8 +68,7 @@ def temp_token(client: OpenObserveClient) -> Generator[dict, None, None]:
 
     yield token_data
 
-    # No DELETE endpoint — tokens cannot be removed. Log for traceability.
-    logger.info("temp_token %s cannot be deleted (no DELETE endpoint)", name)
+    client.delete(f"ingestion-tokens/{name}")
 
 
 # ---------------------------------------------------------------------------
@@ -274,14 +269,20 @@ def test_toggle_nonexistent_token_returns_404(client: OpenObserveClient):
 
 
 # ---------------------------------------------------------------------------
-# 5. DELETE — not supported
+# 5. DELETE and restore
 # ---------------------------------------------------------------------------
 
 
-def test_delete_token_returns_405(client: OpenObserveClient, temp_token: dict):
-    resp = client.delete(f"ingestion-tokens/{temp_token['name']}")
-    assert resp.status_code == HTTPStatus.METHOD_NOT_ALLOWED, \
-        f"expected 405, got {resp.status_code}: {resp.text}"
+def test_delete_then_restore_token(client: OpenObserveClient, temp_token: dict):
+    name = temp_token["name"]
+    resp = client.delete(f"ingestion-tokens/{name}")
+    assert resp.status_code == HTTPStatus.OK, \
+        f"expected 200, got {resp.status_code}: {resp.text}"
+    listed = {t["name"]: t for t in client.get("ingestion-tokens").json()["data"]}
+    assert listed[name].get("deleted_at"), f"expected deleted_at: {listed[name]}"
+    resp = client.post(f"ingestion-tokens/{name}/restore")
+    assert resp.status_code == HTTPStatus.OK, \
+        f"expected 200, got {resp.status_code}: {resp.text}"
 
 
 # ---------------------------------------------------------------------------

@@ -4060,6 +4060,7 @@ mod tests {
                 created_at: now,
                 updated_at: now,
                 splunk_token: None,
+                deleted_at: None,
             },
         )
         .await

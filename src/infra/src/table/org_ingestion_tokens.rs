@@ -84,6 +84,7 @@ pub async fn find_default_enabled(
     let record = Entity::find()
         .filter(Column::OrgId.eq(org_id))
         .filter(Column::Enabled.eq(true))
+        .filter(Column::DeletedAt.is_null())
         .order_by(Column::IsDefault, Order::Desc)
         .order_by(Column::CreatedAt, Order::Desc)
         .all(client)
@@ -113,6 +114,10 @@ pub struct OrgIngestionTokenRecord {
     /// never heard of this field must not wipe a GUID a new region generated.
     #[serde(default, deserialize_with = "deserialize_some")]
     pub splunk_token: Option<Option<String>>,
+    /// When the token was deleted, in µs. Absent on the wire leaves the column alone, like
+    /// `splunk_token`, so a region that predates the field cannot clear it.
+    #[serde(default, deserialize_with = "deserialize_some")]
+    pub deleted_at: Option<Option<i64>>,
 }
 
 impl From<Model> for OrgIngestionTokenRecord {
@@ -129,6 +134,7 @@ impl From<Model> for OrgIngestionTokenRecord {
             created_at: model.created_at,
             updated_at: model.updated_at,
             splunk_token: Some(model.splunk_token),
+            deleted_at: Some(model.deleted_at),
         }
     }
 }
@@ -159,6 +165,7 @@ pub struct OrgIngestionTokenListRecord {
     pub created_by: String,
     pub created_at: i64,
     pub splunk_token: Option<String>,
+    pub deleted_at: Option<i64>,
 }
 
 /// Distinguishes an absent JSON field (`None`) from an explicit `null` (`Some(None)`).
@@ -283,6 +290,7 @@ pub async fn find_enabled_token_global(
     let record = Entity::find()
         .filter(Column::Token.eq(token))
         .filter(Column::Enabled.eq(true))
+        .filter(Column::DeletedAt.is_null())
         .one(client)
         .await
         .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))?;
@@ -304,6 +312,7 @@ pub async fn add(record: &OrgIngestionTokenRecord) -> Result<(), errors::Error> 
         created_at: Set(now),
         updated_at: Set(now),
         splunk_token: Set(record.splunk_token.clone().flatten()),
+        deleted_at: Set(record.deleted_at.flatten()),
     };
 
     let client = get_orm_client_rw().await;
@@ -343,6 +352,7 @@ pub async fn upsert(record: &OrgIngestionTokenRecord) -> Result<(), errors::Erro
         created_at: Set(record.created_at),
         updated_at: Set(record.updated_at),
         splunk_token: NotSet,
+        deleted_at: NotSet,
     };
     let mut update_columns = vec![
         Column::OrgId,
@@ -359,6 +369,10 @@ pub async fn upsert(record: &OrgIngestionTokenRecord) -> Result<(), errors::Erro
         model.splunk_token = Set(splunk_token);
         update_columns.push(Column::SplunkToken);
     }
+    if let Some(deleted_at) = record.deleted_at {
+        model.deleted_at = Set(deleted_at);
+        update_columns.push(Column::DeletedAt);
+    }
 
     let client = get_orm_client_rw().await;
     Entity::insert(model)
@@ -374,7 +388,7 @@ pub async fn upsert(record: &OrgIngestionTokenRecord) -> Result<(), errors::Erro
     Ok(())
 }
 
-/// Find a token by org_id and token value. Only returns enabled tokens.
+/// Find a token by org_id and token value. Only returns enabled tokens that are not deleted.
 pub async fn find_enabled_token(
     org_id: &str,
     token: &str,
@@ -384,6 +398,8 @@ pub async fn find_enabled_token(
         .filter(Column::OrgId.eq(org_id))
         .filter(Column::Token.eq(token))
         .filter(Column::Enabled.eq(true))
+        // A race with PATCH, or an older region's replay, can leave a deleted row enabled.
+        .filter(Column::DeletedAt.is_null())
         .one(client)
         .await
         .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))?;
@@ -430,6 +446,7 @@ pub async fn list_by_org(org_id: &str) -> Result<Vec<OrgIngestionTokenListRecord
         .column(Column::CreatedBy)
         .column(Column::CreatedAt)
         .column(Column::SplunkToken)
+        .column(Column::DeletedAt)
         .into_model::<OrgIngestionTokenListRecord>()
         .all(client)
         .await
@@ -504,6 +521,26 @@ pub async fn delete_by_org(org_id: &str) -> Result<Vec<(String, Option<String>)>
     Ok(removed)
 }
 
+/// Delete one named token if it is still deleted before `cutoff`; returns its (token,
+/// splunk_token) if a row went.
+pub async fn purge_by_name(
+    org_id: &str,
+    name: &str,
+    cutoff: i64,
+) -> Result<Option<(String, Option<String>)>, errors::Error> {
+    let client = get_orm_client_rw().await;
+    let delete = Entity::delete_many()
+        .filter(Column::OrgId.eq(org_id))
+        .filter(Column::Name.eq(name))
+        .filter(Column::DeletedAt.lt(cutoff));
+    let removed = super::delete_returning(client, delete, &[Column::Token, Column::SplunkToken])
+        .await
+        .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))?;
+    invalidate_default_cache(org_id);
+    // The (org_id, name) unique index leaves at most one row.
+    Ok(removed.into_iter().next())
+}
+
 /// Delete a single token row by org_id and token value.
 ///
 /// Used by super-cluster sync to remove a token (e.g. the old value after a
@@ -552,11 +589,62 @@ pub async fn set_enabled(org_id: &str, name: &str, enabled: bool) -> Result<(), 
     Ok(())
 }
 
+/// Mark a token deleted and disable it; a token already deleted keeps its first `deleted_at`.
+pub async fn soft_delete(org_id: &str, name: &str) -> Result<(), errors::Error> {
+    let now = chrono::Utc::now().timestamp_micros();
+    let client = get_orm_client_rw().await;
+    Entity::update_many()
+        .col_expr(Column::DeletedAt, Expr::value(now))
+        .col_expr(Column::Enabled, Expr::value(false))
+        .col_expr(Column::UpdatedAt, Expr::value(now))
+        .filter(Column::OrgId.eq(org_id))
+        .filter(Column::Name.eq(name))
+        .filter(Column::DeletedAt.is_null())
+        .exec(client)
+        .await
+        .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))?;
+    invalidate_default_cache(org_id);
+    Ok(())
+}
+
+/// Clear a deleted token's mark and enable it again.
+pub async fn restore(org_id: &str, name: &str) -> Result<(), errors::Error> {
+    let now = chrono::Utc::now().timestamp_micros();
+    let client = get_orm_client_rw().await;
+    Entity::update_many()
+        .col_expr(Column::DeletedAt, Expr::value(None::<i64>))
+        .col_expr(Column::Enabled, Expr::value(true))
+        .col_expr(Column::UpdatedAt, Expr::value(now))
+        .filter(Column::OrgId.eq(org_id))
+        .filter(Column::Name.eq(name))
+        .filter(Column::DeletedAt.is_not_null())
+        .exec(client)
+        .await
+        .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))?;
+    invalidate_default_cache(org_id);
+    Ok(())
+}
+
+/// Every token deleted before `cutoff`, as (org_id, name).
+pub async fn list_deleted_before(cutoff: i64) -> Result<Vec<(String, String)>, errors::Error> {
+    let client = get_orm_client_ro().await;
+    Entity::find()
+        .filter(Column::DeletedAt.lt(cutoff))
+        .select_only()
+        .column(Column::OrgId)
+        .column(Column::Name)
+        .into_tuple::<(String, String)>()
+        .all(client)
+        .await
+        .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))
+}
+
 /// List all enabled tokens that may authenticate (for cache bootstrapping), as (org, token, name).
 pub async fn list_all_enabled() -> Result<Vec<(String, String, String)>, errors::Error> {
     let client = get_orm_client_ro().await;
     let records = Entity::find()
         .filter(Column::Enabled.eq(true))
+        .filter(Column::DeletedAt.is_null())
         .select_only()
         .column(Column::OrgId)
         .column(Column::Token)
@@ -620,6 +708,7 @@ mod tests {
             created_at: 1000,
             updated_at: 2000,
             splunk_token: Some("7b3d9f2c-4a11-4e55-9c8b-2f6a01c34d90".to_string()),
+            deleted_at: None,
         };
         let record = OrgIngestionTokenRecord::from(model);
         assert_eq!(record.id, "id-1");
@@ -636,6 +725,7 @@ mod tests {
             "is_default":false,"enabled":true,"created_by":"a","created_at":1,"updated_at":2}"#;
         let record: OrgIngestionTokenRecord = serde_json::from_str(wire).unwrap();
         assert_eq!(record.splunk_token, None);
+        assert_eq!(record.deleted_at, None);
     }
 
     #[test]
@@ -675,6 +765,7 @@ mod tests {
             created_at: 1,
             updated_at: 2,
             splunk_token: None,
+            deleted_at: None,
         };
         assert!(absent.splunk_token.is_none());
         let cleared = OrgIngestionTokenRecord {
@@ -698,6 +789,7 @@ mod tests {
             created_at: 1,
             updated_at: 2,
             splunk_token: Some(Some("guid".to_string())),
+            deleted_at: Some(None),
         };
         let encoded = serde_json::to_string(&record).unwrap();
         assert!(encoded.contains("\"splunk_token\":\"guid\""));
@@ -727,6 +819,7 @@ mod tests {
             created_at: 5000,
             updated_at: 6000,
             splunk_token: None,
+            deleted_at: None,
         };
         let record = OrgIngestionTokenRecord::from(model);
         assert_eq!(record.id, "id-2");
@@ -754,6 +847,7 @@ mod tests {
             created_at: 1,
             updated_at: 1,
             splunk_token: Some(splunk.map(str::to_string)),
+            deleted_at: Some(None),
         };
         let guid = format!("{org}_guid");
         for row in [
@@ -796,6 +890,7 @@ mod tests {
                 created_at: at,
                 updated_at: at,
                 splunk_token: Some(None),
+                deleted_at: Some(None),
             };
         add(&record("_o2_alert_calibration", false, true, 1))
             .await
@@ -832,6 +927,7 @@ mod tests {
             created_at: 1,
             updated_at: 1,
             splunk_token: Some(None),
+            deleted_at: Some(None),
         };
         let foreign = record("_o2_alert_calibration", "admin@demo-org");
         let system = record("_o2_autoobserve", WRITER_TOKEN_CREATOR);
