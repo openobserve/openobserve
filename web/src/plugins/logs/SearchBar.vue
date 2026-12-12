@@ -872,7 +872,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <OSwitch
             v-model="searchObj.meta.showTransformEditor"
             :aria-label="t('search.functionEditorLabel')"
-            :size="toolbarToggleIconOnly ? 'sm' : 'md'"
+            size="md"
             @click.stop
           />
           <span class="text-accent shrink-0 font-mono text-sm font-bold italic">fx</span>
