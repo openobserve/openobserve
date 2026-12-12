@@ -239,6 +239,7 @@ const makeSearchObj = () =>
           string,
           { text: string; values: string[]; exclude: boolean }
         >,
+        refusedSqlPicks: 0,
         fieldsInAll: {} as Record<string, string>,
         functions: [],
         filters: [] as any[],
@@ -4336,6 +4337,24 @@ describe("SearchBar", () => {
         await flushPromises();
       };
       const toastMessages = () => toastMock.mock.calls.map((call: any[]) => call[0]?.message);
+
+      it("counts a refused tick, so the field list unticks it, for each SQL shape it cannot edit", async () => {
+        const shapes = [
+          `SELECT * FROM "default" a JOIN "default" b ON a.trace_id = b.trace_id`,
+          `WITH s AS (SELECT * FROM "default") SELECT * FROM s`,
+          `SELECT * FROM "default" a, "default" b`,
+          `SELECT * FROM (SELECT trace_id FROM "default") t`,
+        ];
+        for (const [index, typed] of shapes.entries()) {
+          await mountTyped(typed);
+          searchObjInstance.data.stream.refusedSqlPicks = 0;
+          await tick("service_name", ["api"]);
+          expect(searchObjInstance.data.editorValue).toBe(typed);
+          expect(searchObjInstance.data.stream.refusedSqlPicks, `shape ${index}`).toBe(1);
+          expect(searchObjInstance.data.stream.sqlFieldConditions.service_name).toBeUndefined();
+          wrapper.unmount();
+        }
+      });
 
       it("writes one condition per field that it owns, and a later tick updates only that one", async () => {
         const typed = `SELECT * FROM "default" WHERE a = 1 ORDER BY start_time DESC`;

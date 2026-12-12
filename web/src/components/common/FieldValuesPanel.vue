@@ -52,7 +52,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       class="filter-mode-bar border-card-glass-border pe-page-edge flex items-center justify-between border-b py-1 ps-[calc(var(--spacing-page-edge)+0.375rem)]"
       data-test="field-values-panel-filter-mode-bar"
     >
-      <div class="flex items-center gap-1">
+      <div class="flex min-w-0 items-center gap-1">
         <span
           v-if="selectedValues.length > 0"
           class="selection-count text-3xs text-accent font-medium"
@@ -60,6 +60,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         >
           {{ selectedValues.length }} {{ t("search.selectedLabel") }}
         </span>
+        <span
+          v-else-if="statusText"
+          class="selection-hint text-3xs min-w-0 truncate"
+          :class="status === 'refreshing' ? 'text-text-secondary' : 'text-status-warning-text'"
+          :title="statusText"
+          data-test="field-values-panel-status-text"
+          >{{ statusText }}</span
+        >
         <span v-else class="selection-hint text-3xs text-text-secondary">{{
           t("search.selectToFilter")
         }}</span>
@@ -126,8 +134,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <div
       ref="valuesListRef"
       class="max-h-64 overflow-y-auto transition-opacity"
-      :class="refreshing ? 'opacity-60' : ''"
-      :aria-busy="refreshing || undefined"
+      :class="refreshing || status ? 'opacity-60' : ''"
+      :aria-busy="refreshing || status === 'refreshing' || undefined"
       data-test="field-values-panel-scroll"
       @scroll.passive="resumeAutoLoad"
     >
@@ -238,7 +246,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </div>
 
       <div
-        v-if="fieldValues?.errMsg && displayValues.length && !loadMoreBusy"
+        v-if="fieldValues?.errMsg && displayValues.length && !loadMoreBusy && status !== 'failed'"
         class="text-status-error-text pe-page-edge flex items-center justify-between gap-2 py-1 ps-[calc(var(--spacing-page-edge)+0.375rem)] text-xs"
         role="alert"
         data-test="field-values-panel-load-error"
@@ -284,6 +292,7 @@ import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import OSearchInput from "@/lib/forms/SearchInput/OSearchInput.vue";
 import OCheckbox from "@/lib/forms/Checkbox/OCheckbox.vue";
 import { valueKeyLabel } from "@/components/common/fieldPanel/valueFilterExpression";
+import type { FieldValuesStatus } from "@/components/common/fieldPanel/fieldPanel.types";
 
 type FilterMode = "include" | "exclude";
 
@@ -308,6 +317,8 @@ interface Props {
   info?: { text: I18nText; testId?: string } | null;
   /** Bumped when the page refused a pick and left its query alone, so the ticks are read from the query again. */
   refusedPicks?: number;
+  /** The counts are from an earlier run, being recounted, or failed to recount; the header row holds the refresh. */
+  status?: FieldValuesStatus | null;
 }
 
 const { t } = useI18nTyped();
@@ -411,6 +422,13 @@ const displayValues = computed(() => {
 
   return [];
 });
+
+const STATUS_TEXT = {
+  stale: "search.countsFromEarlierRun",
+  refreshing: "search.updatingCounts",
+  failed: "search.countsUpdateFailed",
+} as const;
+const statusText = computed(() => (props.status ? t(STATUS_TEXT[props.status]) : ""));
 
 // A refetch keeps the old values until the new ones land, so they are marked busy instead of emptied.
 const refreshing = computed(() => !!props.fieldValues?.isLoading && displayValues.value.length > 0);

@@ -184,6 +184,7 @@ interface SearchObj {
       hasParentColumn: boolean;
       sqlFieldFilter: { field: string; values: string[]; exclude: boolean } | null;
       sqlFieldConditions: Record<string, { text: string; values: string[]; exclude: boolean }>;
+      refusedSqlPicks: number;
     };
   };
 }
@@ -219,6 +220,7 @@ const makeSearchObj = (): SearchObj =>
         hasParentColumn: false,
         sqlFieldFilter: null,
         sqlFieldConditions: {},
+        refusedSqlPicks: 0,
       },
     },
   });
@@ -848,6 +850,158 @@ describe("useTracesFieldSource", () => {
     });
   });
 
+  describe("counts from an earlier run", () => {
+    const run = (harness: Harness) => {
+      harness.source.noteRun();
+      harness.source.markStaleFields();
+    };
+    const statusOf = (name: string) =>
+      harness.source.valuesStatus!(fieldByName(harness.source, name));
+    const settle = async (name: string, errMsg = "") => {
+      Object.assign(harness.source.fieldValues.value[name], { isLoading: false, errMsg });
+      await flush();
+    };
+    const openTwo = () => {
+      harness = mountSource();
+      run(harness);
+      harness.source.openField(fieldByName(harness.source, "zebra"));
+      harness.source.openField(fieldByName(harness.source, "k8s_pod"));
+      harness.source.fieldValues.value.zebra.isLoading = false;
+      harness.source.fieldValues.value.k8s_pod.isLoading = false;
+      vi.clearAllMocks();
+    };
+
+    it("sends no field request on an edit or a run, and marks each open field after the run", () => {
+      openTwo();
+      harness.searchObj.data.editorValue = "service_name = 'api'";
+      harness.searchObj.meta.scope = "root";
+      expect(statusOf("zebra")).toBeNull();
+      run(harness);
+      expect(valuesMock.fetchFieldValues).not.toHaveBeenCalled();
+      expect(statusOf("zebra")).toBe("stale");
+      expect(statusOf("k8s_pod")).toBe("stale");
+    });
+
+    it("keeps an edit that was never run from marking or moving the open fields", () => {
+      openTwo();
+      harness.searchObj.data.editorValue = "service_name = 'api'";
+      harness.source.markStaleFields();
+      expect(statusOf("zebra")).toBeNull();
+      harness.source.openField(fieldByName(harness.source, "service_name"));
+      expect(lastSql()).toBe(`SELECT * FROM "default"`);
+      expect(statusOf("service_name")).toBeNull();
+    });
+
+    it("leaves a field alone when only its own condition changed", () => {
+      openTwo();
+      harness.searchObj.data.editorValue = "zebra = 'a'";
+      run(harness);
+      expect(statusOf("zebra")).toBeNull();
+      expect(statusOf("k8s_pod")).toBe("stale");
+    });
+
+    it("marks a Scope change alone", () => {
+      openTwo();
+      harness.searchObj.meta.searchMode = "spans";
+      harness.searchObj.data.stream.hasParentColumn = true;
+      harness.searchObj.meta.scope = "entrypoint";
+      run(harness);
+      expect(valuesMock.fetchFieldValues).not.toHaveBeenCalled();
+      expect(statusOf("zebra")).toBe("stale");
+    });
+
+    it("treats a re-run of the same relative period as the same query", () => {
+      harness = mountSource();
+      Object.assign(harness.searchObj.data.datetime, {
+        type: "relative",
+        relativeTimePeriod: "1h",
+      });
+      run(harness);
+      harness.source.openField(fieldByName(harness.source, "zebra"));
+      Object.assign(harness.searchObj.data.datetime, { startTime: 500, endTime: 600 });
+      run(harness);
+      expect(statusOf("zebra")).toBeNull();
+      Object.assign(harness.searchObj.data.datetime, { relativeTimePeriod: "6h" });
+      run(harness);
+      expect(statusOf("zebra")).toBe("stale");
+    });
+
+    it("marks an absolute range change, and not a run that changed nothing", () => {
+      openTwo();
+      run(harness);
+      expect(statusOf("zebra")).toBeNull();
+      harness.searchObj.data.datetime = { startTime: 300, endTime: 400 };
+      run(harness);
+      expect(statusOf("zebra")).toBe("stale");
+    });
+
+    it("recounts only the clicked field, once, for the last run's query and range", async () => {
+      openTwo();
+      harness.searchObj.data.editorValue = "service_name = 'api'";
+      harness.searchObj.data.datetime = { startTime: 300, endTime: 400 };
+      run(harness);
+      harness.searchObj.data.editorValue = "service_name = 'not run'";
+      harness.source.refreshValues!("zebra");
+      expect(valuesMock.fetchFieldValues).toHaveBeenCalledTimes(1);
+      expect(lastRequest()).toMatchObject({ fields: ["zebra"], start_time: 300, end_time: 400 });
+      expect(lastSql()).toBe(`SELECT * FROM "default" WHERE service_name = 'api'`);
+      expect(statusOf("zebra")).toBe("refreshing");
+      expect(statusOf("k8s_pod")).toBe("stale");
+      await settle("zebra");
+      expect(statusOf("zebra")).toBeNull();
+      expect(statusOf("k8s_pod")).toBe("stale");
+    });
+
+    it("keeps a failed recount's old counts, query and mark until a run matches them", async () => {
+      openTwo();
+      const old = [{ key: "a", count: 3 }];
+      harness.source.fieldValues.value.zebra.values = old;
+      harness.searchObj.data.editorValue = "service_name = 'api'";
+      run(harness);
+      harness.source.refreshValues!("zebra");
+      await settle("zebra", "Failed to fetch field values");
+      expect(statusOf("zebra")).toBe("failed");
+      expect(harness.source.fieldValues.value.zebra.values).toEqual(old);
+      harness.source.loadMoreValues("zebra");
+      expect(lastSql()).toBe(`SELECT * FROM "default"`);
+      run(harness);
+      expect(statusOf("zebra")).toBe("failed");
+      harness.searchObj.data.editorValue = "";
+      run(harness);
+      expect(statusOf("zebra")).toBeNull();
+      harness.searchObj.data.editorValue = "service_name = 'api'";
+      run(harness);
+      expect(statusOf("zebra")).toBe("stale");
+      harness.source.refreshValues!("zebra");
+      expect(statusOf("zebra")).toBe("refreshing");
+      await settle("zebra");
+      expect(statusOf("zebra")).toBeNull();
+    });
+
+    it("opens a closed field for the last run, with no mark", () => {
+      openTwo();
+      harness.searchObj.meta.searchMode = "spans";
+      harness.searchObj.data.stream.hasParentColumn = true;
+      harness.searchObj.meta.scope = "entrypoint";
+      run(harness);
+      harness.source.closeField("zebra");
+      harness.source.openField(fieldByName(harness.source, "zebra"));
+      expect(lastSql()).toContain("CAST(span_kind AS VARCHAR) IN ('2','5')");
+      expect(statusOf("zebra")).toBeNull();
+    });
+
+    it("clears the mark when a stream switch refetches the open fields", () => {
+      openTwo();
+      harness.searchObj.data.editorValue = "service_name = 'api'";
+      run(harness);
+      harness.searchObj.data.stream.selectedStream = { label: "other", value: "other" };
+      harness.source.refreshOpenFieldValues();
+      expect(statusOf("zebra")).toBeNull();
+      harness.source.markStaleFields();
+      expect(statusOf("zebra")).toBeNull();
+    });
+  });
+
   describe("intents", () => {
     it("writes a filter expression to the page", () => {
       harness = mountSource();
@@ -940,6 +1094,36 @@ describe("useTracesFieldSource", () => {
         exclude: true,
       });
       expect(harness.searchObj.data.stream.addToFilter).toBe("");
+    });
+
+    it("says the counts cover the whole stream when the values request cannot apply the filter", () => {
+      const caption = () =>
+        harness.source.valuesCaption?.(fieldByName(harness.source, "service_name"));
+      const spans = "Counts are spans with this value, in the current range";
+      const whole = "Counts ignore your filters and cover the whole stream in the current range";
+      sqlSource(`SELECT * FROM "default" WHERE k8s_ns = '1'`);
+      expect(caption()?.text).toBe(spans);
+      for (const sql of [
+        `SELECT a.trace_id FROM "default" a JOIN "default" b ON a.trace_id = b.trace_id`,
+        `WITH s AS (SELECT * FROM "default") SELECT * FROM s`,
+        `SELECT * FROM (SELECT * FROM "default" WHERE k8s_ns = '1') t WHERE service_name = 'a'`,
+        `SELECT * FROM "default" WHERE trace_id IN (SELECT trace_id FROM "default" WHERE k8s_ns = '1')`,
+      ]) {
+        harness.searchObj.data.editorValue = sql;
+        expect(caption()?.text, sql).toBe(whole);
+      }
+      harness.searchObj.meta.sqlMode = false;
+      harness.searchObj.data.editorValue = `trace_id IN (SELECT trace_id FROM "default")`;
+      expect(caption()?.text).toBe(whole);
+      harness.searchObj.data.editorValue = "k8s_ns = '1'";
+      expect(caption()?.text).toBe(spans);
+    });
+
+    it("tells the panel each time the search bar refuses a tick", () => {
+      sqlSource(`SELECT * FROM "default" a JOIN "default" b ON a.trace_id = b.trace_id`);
+      expect(harness.source.refusedPicks?.value).toBe(0);
+      harness.searchObj.data.stream.refusedSqlPicks += 1;
+      expect(harness.source.refusedPicks?.value).toBe(1);
     });
 
     it("ticks values only from the conditions the panel wrote into the SQL", () => {

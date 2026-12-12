@@ -327,6 +327,40 @@ describe("applyFilterTerm", () => {
       expect(applyFilterTerm("a='9'", "a='1' or b='2'")).toBe("(a='1' or b='2') and a='9'");
     });
 
+    const twoServices = "service_name='web-frontend' OR service_name='payment-service'";
+    const ticked = "(service_name = 'payment-service' OR service_name = 'cart-service')";
+
+    it("replaces a bare OR made only of the ticked field's conditions", () => {
+      expect(applyFilterTerm(ticked, twoServices)).toBe(ticked);
+      expect(applyFilterTerm("service_name = 'payment-service'", twoServices)).toBe(
+        "service_name = 'payment-service'",
+      );
+      expect(
+        applyFilterTerm(
+          ticked,
+          `(service_name='a' or service_name='b') and service_name!='c' or service_name='d'`,
+        ),
+      ).toBe(ticked);
+    });
+
+    it("still ANDs a field's tick onto an OR that names another field", () => {
+      expect(applyFilterTerm(ticked, `${twoServices} OR k8s_ns='prod'`)).toBe(
+        `(${twoServices} OR k8s_ns='prod') and ${ticked}`,
+      );
+    });
+
+    it("leaves Include and Exclude, which append, ANDing onto the OR as before", () => {
+      expect(applyFilterTerm("service_name = 'cart-service'", twoServices, "append")).toBe(
+        `(${twoServices}) and service_name = 'cart-service'`,
+      );
+      expect(applyFilterTerm("service_name != 'cart-service'", twoServices, "append")).toBe(
+        `(${twoServices}) and service_name != 'cart-service'`,
+      );
+      expect(applyFilterTerm("service_name = 'b'", "service_name = 'a'", "append")).toBe(
+        "service_name = 'a' and service_name = 'b'",
+      );
+    });
+
     it("leaves a bracketed OR as one condition", () => {
       expect(applyFilterTerm("c='3'", "(a='1' or b='2')")).toBe("(a='1' or b='2') and c='3'");
     });

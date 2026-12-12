@@ -8125,6 +8125,19 @@ describe("Index.vue (Main Traces Page)", () => {
         expect(b64DecodeUnicode(request.queryReq.query.sql)).toContain(`WHERE ${ROOT}`);
       });
 
+      it("records the picked scope's run for the field counts instead of fetching them", async () => {
+        await mountScoped("all");
+        const refresh = vi.spyOn(wrapper.vm.fieldSource, "refreshOpenFieldValues");
+        const marked: string[] = [];
+        vi.spyOn(wrapper.vm.fieldSource, "noteRun").mockImplementation(() =>
+          marked.push(mockSearchObj.meta.scope),
+        );
+        wrapper.findComponent(SearchResultStub).vm.$emit("update:scope", "root");
+        await flushPromises();
+        expect(refresh).not.toHaveBeenCalled();
+        expect(marked).toEqual(["root"]);
+      });
+
       it("waits for the stream schema before a Root or Entry landing search", async () => {
         const base = mockStreamList.list.find((st: any) => st.name === "default")!;
         const expected = {

@@ -98,7 +98,9 @@
           :filter-blocked="!!filterBlockedReason"
           :group-by="source.groupByOffered?.(asPanelField(row)) ?? false"
           :grouped="isGrouped(row)"
+          :values-status="valuesStatusFor(row)"
           @add-filter="source.addFilter"
+          @refresh-values="(name: string) => source.refreshValues?.(name)"
           @group-by="(name: string) => source.groupBy?.(name)"
           @toggle-column="(field: PanelField) => source.toggleColumn?.(field)"
           @toggle-interesting="(field: PanelField) => source.toggleInteresting?.(field)"
@@ -124,6 +126,7 @@
             :active-include-values="activeIncludeValues[keyOf(row)] ?? []"
             :active-exclude-values="activeExcludeValues[keyOf(row)] ?? []"
             :refused-picks="source.refusedPicks?.value ?? 0"
+            :status="valuesStatusFor(row)"
             @set-value-filters="
               (_name: string, include: string[], exclude: string[]) =>
                 source.addValueFilters(keyOf(row), include, exclude)
@@ -443,6 +446,10 @@ function captionFor(row: FieldItem) {
   const reason = blockedReasonFor(row);
   if (reason) return { text: reason, testId: "stream-field-panel-values-blocked-reason" };
   return props.source.valuesCaption?.(asPanelField(row)) ?? null;
+}
+
+function valuesStatusFor(row: FieldItem) {
+  return props.source.valuesStatus?.(asPanelField(row)) ?? null;
 }
 
 function valuesFor(row: FieldItem) {
