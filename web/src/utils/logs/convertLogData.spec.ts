@@ -128,6 +128,23 @@ describe("convertLogData.ts", () => {
       expect(options.tooltip.confine).toBe(false);
     });
 
+    it("places the tooltip beside the pointer, its top on the chart top, never above the chart", () => {
+      const { options } = convertLogData([1640995200000], [10], {
+        title: "",
+        unparsed_x_data: [],
+        timezone: "UTC",
+        itemStyle: null,
+      });
+      const size = { contentSize: [200, 70], viewSize: [1000, 100] };
+      expect(options.tooltip.position([300, 40], null, null, null, size)).toEqual([312, 0]);
+      // Near the right edge it flips to the left of the pointer.
+      expect(options.tooltip.position([950, 40], null, null, null, size)).toEqual([738, 0]);
+      // Wider than the room on both sides: overflows on the roomier side, never under the pointer.
+      const wide = { contentSize: [900, 70], viewSize: [1000, 100] };
+      expect(options.tooltip.position([400, 40], null, null, null, wide)).toEqual([412, 0]);
+      expect(options.tooltip.position([600, 40], null, null, null, wide)).toEqual([-312, 0]);
+    });
+
     it("sets xAxis type to time", () => {
       const { options } = convertLogData([1640995200000], [10], {
         title: "",
@@ -703,6 +720,14 @@ describe("convertLogData.ts", () => {
           { axisValueLabel: "2022-01-01", marker: "●", seriesName: "Info", value: [ts1, 5] },
         ]);
         expect(result).toContain("2022-01-01");
+      });
+
+      it("places the tooltip beside the pointer, its top on the chart top, away from the page numbers", () => {
+        const bd = makeBreakdown([["info", [1]]]);
+        const { options } = convertStackedLogData([ts1], bd, baseParams, false);
+        const size = { contentSize: [200, 70], viewSize: [1000, 100] };
+        expect(options.tooltip.position([300, 40], null, null, null, size)).toEqual([312, 0]);
+        expect(options.tooltip.enterable).toBe(true);
       });
 
       it("caps the tooltip width to the viewport so a long value cannot push it off screen", () => {
