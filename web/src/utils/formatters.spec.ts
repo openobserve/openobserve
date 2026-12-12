@@ -500,14 +500,30 @@ describe("formatDuration", () => {
     expect(formatDuration(90_000)).toBe("1.50 min");
   });
 
+  it("formats exactly 60s in minutes instead of 60.00 sec", () => {
+    expect(formatDuration(60_000)).toBe("1.00 min");
+  });
+
   it("formats durations > 3600s in hours", () => {
     expect(formatDuration(3_700_000)).toBe("1.03 hr");
+  });
+
+  it("formats exactly one hour in hours instead of 60.00 min", () => {
+    expect(formatDuration(3_600_000)).toBe("1.00 hr");
   });
 
   it("formats durations > 86400s in days and hours", () => {
     const result = formatDuration(90_000_000);
     expect(result).toContain("days");
     expect(result).toContain("hr");
+  });
+
+  it("shows only the leftover hours after whole days", () => {
+    expect(formatDuration(90_000_000)).toBe("1.04 days 1.00 hr");
+  });
+
+  it("formats exactly one day with zero leftover hours", () => {
+    expect(formatDuration(86_400_000)).toBe("1.00 days 0.00 hr");
   });
 });
 
