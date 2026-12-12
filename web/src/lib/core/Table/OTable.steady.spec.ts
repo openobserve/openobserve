@@ -275,7 +275,9 @@ describe("OTable kept rows while refetching", () => {
   it("hides cell hover actions while dimmed and brings them back for the hovered cell", async () => {
     mountTable({}, { "cell-hover-actions": '<span class="hover-act">A</span>' });
     await wrapper.find('[data-test="o2-table-cell-id"]').trigger("mouseenter");
-    await advance(0);
+    await advance(149);
+    expect(document.querySelectorAll(HOVER_TOOLBAR).length).toBe(0);
+    await advance(1);
     expect(document.querySelectorAll(HOVER_TOOLBAR).length).toBe(1);
     await startRefetch();
     expect(document.querySelectorAll(HOVER_TOOLBAR).length).toBe(0);

@@ -344,6 +344,7 @@ const cellActionsCtx = inject(OTableCellActionsKey, null);
 const cellDeactivated = ref(false);
 onDeactivated(() => {
   cellDeactivated.value = true;
+  cancelCellActionsOpen();
   if (cellActionsCtx?.activeCellKey.value === props.cell.id) cellActionsCtx.setActiveCell(null);
 });
 onActivated(() => {
@@ -391,18 +392,78 @@ const cellActionsArrowClass = computed(() =>
 // after the bar is clamped to the window.
 const cellActionsArrowStyle = computed(() => ({ left: `${cellActionsArrowX.value}px` }));
 
+// Long enough that passing over a cell does not flash the bar.
+const CELL_ACTIONS_DELAY_MS = 150;
+let cellActionsTimer: ReturnType<typeof setTimeout> | null = null;
+// The cell whose bar an action closed; it stays closed until the pointer leaves.
+let closedCellId: string | null = null;
+function cancelCellActionsOpen() {
+  if (cellActionsTimer) clearTimeout(cellActionsTimer);
+  cellActionsTimer = null;
+}
+onBeforeUnmount(cancelCellActionsOpen);
+// A scroll slides cells under a still pointer; only a pointer that really moved opens the bar.
 function onCellActionsEnter(event: MouseEvent) {
-  if (!hasCellActions.value) return;
+  if (!hasCellActions.value || !cellActionsCtx?.pointerMoved(event)) return;
+  if (isCellActionActive.value) cellActionsCtx.setActiveCell(props.cell.id);
+  else scheduleCellActions(event);
+}
+// A scroll can put a new row under the pointer without a mouseenter, so a move opens the bar too.
+function onCellActionsMove(event: MouseEvent) {
+  if (!hasCellActions.value || !cellActionsCtx?.pointerMoved(event)) return;
+  if (!isCellActionActive.value) scheduleCellActions(event);
+}
+function scheduleCellActions(event: MouseEvent) {
   cellActionsPointerX.value = event.clientX ?? 0;
+  const id = props.cell.id;
+  if (cellActionsTimer || closedCellId === id) return;
+  const top = cellEl.value?.getBoundingClientRect().top;
+  cellActionsTimer = setTimeout(() => {
+    cellActionsTimer = null;
+    // A scroll during the wait moved this cell or reused it for another row.
+    if (id === props.cell.id && top === cellEl.value?.getBoundingClientRect().top) {
+      openCellActions();
+    }
+  }, CELL_ACTIONS_DELAY_MS);
+}
+function openCellActions() {
   cellActionsX.value = cellActionsPointerX.value;
   // Pre-placed so the toolbar doesn't flash at the window origin before measurement.
-  cellActionsY.value = cellEl.value?.getBoundingClientRect().top ?? event.clientY ?? 0;
+  cellActionsY.value = cellEl.value?.getBoundingClientRect().top ?? 0;
   cellActionsBelow.value = false;
   openedByKeyboard = false;
   cellActionsBeside.value = false;
   cellActionsCtx?.setActiveCell(props.cell.id);
 }
+// The toolbar is teleported to <body>, so a wheel over it would never reach the table's scroller.
+function onCellActionsWheel(event: WheelEvent) {
+  if (event.ctrlKey) return;
+  cellActionsCtx?.pointerMoved(event);
+  const el = cellActionsCtx?.scrollEl();
+  // Shift+wheel on a vertical-only mouse means scroll sideways.
+  const sideways = event.shiftKey && event.deltaX === 0;
+  const dx = sideways ? event.deltaY : event.deltaX;
+  const dy = sideways ? 0 : event.deltaY;
+  const canScroll = (delta: number, pos: number, view: number, size: number) =>
+    delta < 0 ? pos > 0 : delta > 0 && Math.ceil(pos + view) < size;
+  if (
+    !el ||
+    !(
+      canScroll(dy, el.scrollTop, el.clientHeight, el.scrollHeight) ||
+      canScroll(dx, el.scrollLeft, el.clientWidth, el.scrollWidth)
+    )
+  ) {
+    // At the table's edge the wheel belongs to the page; drop the bar so the next one reaches it.
+    cellActionsCtx?.setActiveCell(null);
+    return;
+  }
+  event.preventDefault();
+  const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? el.clientHeight : 1;
+  el.scrollBy({ left: dx * unit, top: dy * unit });
+}
 function onCellActionsLeave() {
+  cancelCellActionsOpen();
+  closedCellId = null;
   // Keyboard focus inside the cell or its toolbar keeps it open when the pointer drifts away.
   if (focusToolbarOn.value && focusWithin(document.activeElement)) return;
   if (hasCellActions.value) cellActionsCtx?.setActiveCell(null);
@@ -530,6 +591,7 @@ function placeCellActionsBeside(bar: DOMRect, cellRect: DOMRect) {
 // The slot's `close`: an action that takes the user elsewhere drops the toolbar, like Escape does.
 function closeCellActions() {
   if (focusToolbarOn.value && focusWithin(document.activeElement)) focusCell(false);
+  closedCellId = props.cell.id;
   cellActionsCtx?.setActiveCell(null);
 }
 
@@ -764,6 +826,7 @@ function leaveTable(event: KeyboardEvent): void {
     @contextmenu="handleContextMenu"
     @mouseenter="onCellEnter"
     @mouseleave="onCellLeave"
+    @mousemove="onCellActionsMove"
     @focusin="onCellFocusIn"
     @focusout="onCellFocusOut"
     @keydown="onCellKeydown"
@@ -910,6 +973,7 @@ function leaveTable(event: KeyboardEvent): void {
         :data-test="`o2-table-cell-hover-actions-${cell.column.id}`"
         @mouseenter="onCellActionsHoverEnter"
         @mouseleave="onCellActionsLeave"
+        @wheel="onCellActionsWheel"
         @keydown="onToolbarKeydown"
         @focusout="onCellFocusOut"
       >

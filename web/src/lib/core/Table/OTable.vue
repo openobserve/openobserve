@@ -452,6 +452,13 @@ function setActiveCell(key: string | null): void {
 onBeforeUnmount(() => {
   if (cellActionTimer) clearTimeout(cellActionTimer);
 });
+let lastPointer = "";
+function pointerMoved(event: MouseEvent): boolean {
+  const at = `${event.clientX},${event.clientY}`;
+  const moved = at !== lastPointer;
+  lastPointer = at;
+  return moved;
+}
 const focusFallback = ref<string | null>(null);
 let focusRefreshQueued = false;
 function focusCtxRefresh(table: Element | null): void {
@@ -474,6 +481,8 @@ provide(OTableFocusToolbarKey, {
 provide(OTableCellActionsKey, {
   activeCellKey,
   setActiveCell,
+  pointerMoved,
+  scrollEl: () => props.scrollEl ?? scrollContainerRef.value,
   enabled: computed(() => !!slots["cell-hover-actions"]),
   inRow: computed(() => !!props.cellActionsInRow),
 });

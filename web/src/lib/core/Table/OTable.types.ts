@@ -78,6 +78,10 @@ export const ROW_TONE_CLASS: Record<RowTone, string> = {
 export interface OTableCellActionsContext {
   activeCellKey: Readonly<Ref<string | null>>;
   setActiveCell: (key: string | null) => void;
+  /** False when a scroll slid the cell under a still pointer: the event repeats the last position. */
+  pointerMoved: (event: MouseEvent) => boolean;
+  /** The element that scrolls the rows, so a wheel over the teleported toolbar can scroll it. */
+  scrollEl: () => HTMLElement | null;
   enabled: ComputedRef<boolean>;
   /** `cellActionsInRow`: with no room above a cell the toolbar goes beside it, not over the next row. */
   inRow: ComputedRef<boolean>;
