@@ -251,6 +251,28 @@ describe("OTagInput", () => {
       // At least one emission must have happened
       expect(wrapper.emitted("update:modelValue")).toBeTruthy();
     });
+
+    it("keeps every pasted value in one emit, deduplicated against existing tags", async () => {
+      wrapper = buildWrapper({ modelValue: ["a.com"] });
+
+      const input = wrapper.find('[data-test="tag-input-field"]');
+      await input.setValue("b.com, a.com, c.com,b.com,d");
+
+      expect(wrapper.emitted("update:modelValue")).toEqual([[["a.com", "b.com", "c.com"]]]);
+      expect((input.element as HTMLInputElement).value).toBe("d");
+    });
+  });
+
+  describe("error prop", () => {
+    it("draws the error border only while error is set", async () => {
+      wrapper = buildWrapper({ modelValue: [] });
+      const box = wrapper.find('[data-test="tag-input-wrapper"]');
+      expect(box.classes()).not.toContain("border-input-border-error");
+
+      await wrapper.setProps({ error: true });
+      expect(box.classes()).toContain("border-input-border-error");
+      expect(box.classes()).not.toContain("focus-within:border-theme-accent");
+    });
   });
 
   // ── Removing tags ─────────────────────────────────────────────────────────
