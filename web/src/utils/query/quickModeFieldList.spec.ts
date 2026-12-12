@@ -15,6 +15,8 @@
 
 import { describe, it, expect } from "vitest";
 import {
+  armSelectList,
+  fieldNamesOfStream,
   quickModeHiddenFieldCount,
   hasSubquery,
   replaceSelectFieldList,
@@ -77,6 +79,16 @@ limit 10`;
     });
   });
 
+  describe("doubled quotes in a quoted identifier are part of it", () => {
+    it("masks the whole identifier and resolves its unescaped name", () => {
+      const sql = 'select a from "x ""(""select"" y" where b = 1';
+      expect(hasSubquery(sql)).toBe(false);
+      expect(replaceSelectFieldList(sql, (table) => `[${table}]`)).toBe(
+        'SELECT [x "("select" y] FROM "x ""(""select"" y" where b = 1',
+      );
+    });
+  });
+
   describe("string literals are never rewritten", () => {
     it("does not touch SQL text stored in a quoted value", () => {
       const sql = `SELECT * FROM "logs" WHERE msg = 'select id from users'`;
@@ -122,6 +134,41 @@ limit 10`;
       expect(out).toBe('SELECT x,y FROM "s1" UNION ALL BY NAME SELECT x,y FROM "s2"');
     });
 
+    it("gives each stream of a UNION the field list its table resolves to", () => {
+      const lists: Record<string, string> = { s1: "a,x", "k8s-logs": "b" };
+      const out = replaceSelectFieldList(
+        'SELECT * FROM "s1" UNION ALL BY NAME SELECT * FROM "k8s-logs" WHERE b = 1',
+        (table) => lists[table],
+      );
+      expect(out).toBe(
+        'SELECT a,x FROM "s1" UNION ALL BY NAME SELECT b FROM "k8s-logs" WHERE b = 1',
+      );
+    });
+
+    it("hands the resolver bare and quoted table names unquoted", () => {
+      const tables: string[] = [];
+      replaceSelectFieldList(
+        'select a from logs union all select a from "my ""odd"" one"',
+        (table) => {
+          tables.push(table);
+          return "x";
+        },
+      );
+      expect(tables).toEqual(["logs", 'my "odd" one']);
+    });
+
+    it("hands the resolver the table after a comment that follows FROM", () => {
+      const tables: string[] = [];
+      replaceSelectFieldList(
+        'SELECT * FROM /* c */ "foo" UNION ALL BY NAME SELECT * FROM -- x\n bar',
+        (table) => {
+          tables.push(table);
+          return "x";
+        },
+      );
+      expect(tables).toEqual(["foo", "bar"]);
+    });
+
     it("treats a field list containing $& literally", () => {
       expect(replaceSelectFieldList("select a from logs", "$&,b")).toBe("SELECT $&,b FROM logs");
     });
@@ -135,6 +182,29 @@ limit 10`;
     it("returns an empty query unchanged", () => {
       expect(replaceSelectFieldList("", "x,y")).toBe("");
     });
+  });
+});
+
+describe("armSelectList", () => {
+  it.each([
+    [["_timestamp", "foo_only", "bar_only"], ["_timestamp", "foo_only"], "_timestamp,foo_only"],
+    [["bar_only"], ["_timestamp", "foo_only"], "*"],
+    [[], ["_timestamp", "foo_only"], "*"],
+    [["k8s-pod"], ["k8s-pod"], '"k8s-pod"'],
+  ])("selects %j from a stream holding %j as %s", (interesting, own, expected) => {
+    expect(armSelectList(interesting, new Set(own))).toBe(expected);
+  });
+});
+
+describe("fieldNamesOfStream", () => {
+  it("keeps only the rows that list the stream", () => {
+    const rows = [
+      { name: "Common fields", streams: [] },
+      { name: "shared", streams: ["foo", "bar"] },
+      { name: "foo_only", streams: ["foo"] },
+      { name: "unknown" },
+    ];
+    expect([...fieldNamesOfStream(rows, "bar")]).toEqual(["shared"]);
   });
 });
 

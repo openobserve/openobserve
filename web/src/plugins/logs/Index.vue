@@ -872,7 +872,11 @@ import {
   extractWhereClause,
 } from "@/utils/query/sqlUtils";
 import { buildColumnIdentifierAst, quoteSqlIdentifierIfNeeded } from "@/utils/query/sqlIdentifiers";
-import { replaceSelectFieldList } from "@/utils/query/quickModeFieldList";
+import {
+  armSelectList,
+  fieldNamesOfStream,
+  replaceSelectFieldList,
+} from "@/utils/query/quickModeFieldList";
 import { hasLineComment } from "@/utils/query/sqlComments";
 import { quoteIdent } from "@/utils/security/sql";
 import useNotifications from "@/composables/useNotifications";
@@ -2308,6 +2312,19 @@ export default defineComponent({
             if (skipped.length) showInfoNotification(searchObj.data.missingStreamMessage);
             let arms = 0;
 
+            const fieldRows = searchObj.data.stream?.selectedStreamFields ?? [];
+            if (fieldRows.length > 0) {
+              pruneInterestingFields(searchObj.data.stream.interestingFieldList, fieldRows);
+            }
+            const quickFields = searchObj.meta.quickMode
+              ? searchObj.data.stream.interestingFieldList
+              : [];
+            // An arm that names a field its stream lacks fails the whole UNION; one stream owns every row.
+            const armFields = (stream: string): Set<string> =>
+              streams.length > 1
+                ? fieldNamesOfStream(fieldRows, stream)
+                : new Set(fieldRows.map((row: { name: string }) => row.name));
+
             streams.forEach((stream: string, index: number) => {
               if (skipped.includes(stream)) return;
               // BY NAME merges differing columns; ALL keeps events duplicated across streams.
@@ -2323,45 +2340,9 @@ export default defineComponent({
                 : rewrite
                   ? `WHERE ${rewrite}`
                   : whereClause;
-              searchObj.data.query += `SELECT [FIELD_LIST]${selectFields} FROM "${stream}" ${armWhere}`;
+              const fieldList = armSelectList(quickFields, armFields(stream));
+              searchObj.data.query += `SELECT ${fieldList}${selectFields} FROM "${stream}" ${armWhere}`;
             });
-
-            if (
-              !searchObj.data.stream?.selectedStreamFields?.length &&
-              searchObj.data?.stream?.selectedStream?.[0]
-            ) {
-              const streamData: any = getStream(
-                searchObj.data.stream.selectedStream[0],
-                searchObj.data.stream.streamType || "logs",
-                true,
-              );
-              if (streamData.schema) searchObj.data.stream.selectedStreamFields = streamData.schema;
-            }
-
-            if (searchObj.data.stream?.selectedStreamFields?.length > 0) {
-              pruneInterestingFields(
-                searchObj.data.stream.interestingFieldList,
-                searchObj.data.stream.selectedStreamFields,
-              );
-
-              if (
-                searchObj.data.stream.interestingFieldList.length > 0 &&
-                searchObj.meta.quickMode
-              ) {
-                searchObj.data.query = searchObj.data.query.replace(
-                  /\[FIELD_LIST\]/g,
-                  searchObj.data.stream.interestingFieldList
-                    .map((field: string) => quoteSqlIdentifierIfNeeded(field))
-                    .join(","),
-                );
-              } else {
-                searchObj.data.query = searchObj.data.query.replace(/\[FIELD_LIST\]/g, "*");
-              }
-            } else {
-              // Schema not yet loaded — fall back to SELECT * to avoid leaving
-              // the [FIELD_LIST] placeholder literal in the query
-              searchObj.data.query = searchObj.data.query.replace(/\[FIELD_LIST\]/g, "*");
-            }
           }
 
           searchObj.data.editorValue = searchObj.data.query;
@@ -3285,7 +3266,6 @@ export default defineComponent({
 
     const handleQuickModeChange = () => {
       if (searchObj.meta.quickMode == true) {
-        let field_list: string = "*";
         // Guarded: pruning before the fields load would wipe the user's interesting fields.
         if (searchObj.data.stream.selectedStreamFields?.length > 0) {
           pruneInterestingFields(
@@ -3293,13 +3273,16 @@ export default defineComponent({
             searchObj.data.stream.selectedStreamFields,
           );
         }
-        if (searchObj.data.stream.interestingFieldList.length > 0) {
-          field_list = searchObj.data.stream.interestingFieldList
-            .map((field: string) => quoteSqlIdentifierIfNeeded(field))
-            .join(",");
-        }
         if (searchObj.meta.sqlMode == true) {
-          searchObj.data.query = replaceSelectFieldList(searchObj.data.query, field_list);
+          const rows = searchObj.data.stream.selectedStreamFields;
+          const interesting = searchObj.data.stream.interestingFieldList;
+          // An arm that names a field its stream lacks fails the whole UNION, so each arm gets its own list.
+          const fieldList =
+            searchObj.data.stream.selectedStream.length > 1
+              ? (stream: string) => armSelectList(interesting, fieldNamesOfStream(rows, stream))
+              : interesting.map((field: string) => quoteSqlIdentifierIfNeeded(field)).join(",") ||
+                "*";
+          searchObj.data.query = replaceSelectFieldList(searchObj.data.query, fieldList);
           setQuery(searchObj.meta.quickMode);
         }
       }
