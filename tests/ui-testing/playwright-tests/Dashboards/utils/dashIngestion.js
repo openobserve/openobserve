@@ -87,9 +87,7 @@ export const ingestion = async (page, streamName = "e2e_automate") => {
     throw new Error("Required environment variables are not set");
   }
 
-  // Every beforeEach re-posts this fixture, but the rows are identical and the org is
-  // shared, so repeats add nothing observable while costing ~90 s of each test's
-  // 180 s budget on cloud — enough on its own to time out the longer specs.
+  // Skip repeat posts within the max age: each costs ~90 s of a test's 180 s cloud budget.
   const ingestKey = `${getOrgIdentifier()}:${streamName}`;
   const ingestedAt = ingestedStreams.get(ingestKey);
   if (ingestedAt && Date.now() - ingestedAt < INGESTED_STREAM_MAX_AGE_MS) {

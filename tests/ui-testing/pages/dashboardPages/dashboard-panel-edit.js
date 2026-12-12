@@ -293,19 +293,6 @@ export default class DashboardPanel {
     );
   }
 
-  // A late layout resize can still close the open menu, so re-open it from the chart until the item click navigates.
-  async selectAlertThresholdItem(item) {
-    const { chartCanvas, position } = await this.getChartRightClickTarget();
-    await expect(async () => {
-      if (!(await item.isVisible())) {
-        await chartCanvas.click({ button: "right", position });
-      }
-      await expect(item).toBeVisible({ timeout: 2000 });
-      await item.dispatchEvent("click");
-      await this.page.waitForURL(/alerts\/add/, { timeout: 5000 });
-    }).toPass({ timeout: 15000 });
-  }
-
   // Verify alert context menu is visible
   async expectAlertContextMenuVisible() {
     await expect(this.alertContextMenu).toBeVisible({ timeout: 10000 });
@@ -329,7 +316,8 @@ export default class DashboardPanel {
   // places the menu under overlays that intercept pointer events from click({ force: true }).
   // dispatchEvent('click') dispatches directly on the element through Playwright's locator path.
   async selectAlertAboveThreshold() {
-    await this.selectAlertThresholdItem(this.alertContextMenuAbove);
+    await this.alertContextMenuAbove.waitFor({ state: "visible" });
+    await this.alertContextMenuAbove.dispatchEvent("click");
   }
 
   // Select "below threshold" from alert context menu
@@ -337,7 +325,8 @@ export default class DashboardPanel {
   // places the menu under overlays that intercept pointer events from click({ force: true }).
   // dispatchEvent('click') dispatches directly on the element through Playwright's locator path.
   async selectAlertBelowThreshold() {
-    await this.selectAlertThresholdItem(this.alertContextMenuBelow);
+    await this.alertContextMenuBelow.waitFor({ state: "visible" });
+    await this.alertContextMenuBelow.dispatchEvent("click");
   }
 
   //open Query inspector
