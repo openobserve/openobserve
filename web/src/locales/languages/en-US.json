@@ -19112,6 +19112,7 @@
       "runsInSpans": "SQL runs in the Spans view",
       "backToTraces": "Back to Traces",
       "sqlKept": "Your SQL is kept. Turn SQL on to get it back.",
+      "sqlReplaced": "Replaced your SQL with the SELECT from the Traces view",
       "statementInTraces": {
         "title": "The Traces view takes a filter, not a SELECT",
         "subqueryTitle": "The Traces view cannot run a subquery",
@@ -19123,8 +19124,6 @@
       "openingTrace": "Opening trace",
       "firstTraces": "First {count} trace | First {count} traces",
       "firstRows": "First {count} row | First {count} rows",
-      "conditionAdded": "Added {condition} to the WHERE",
-      "conditionRemoved": "Removed the {field} condition from the WHERE",
       "editWhereToRemove": "Edit the WHERE to remove the {field} condition",
       "undo": "Undo",
       "inAllColumn": "in {column}",

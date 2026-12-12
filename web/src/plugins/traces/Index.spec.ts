@@ -6328,6 +6328,45 @@ describe("Index.vue (Main Traces Page)", () => {
       localStorage.removeItem("oo_toggle_auto_run");
     });
 
+    it("leaves SQL mode for a stream picked in Command K, whose link brings no SQL", async () => {
+      const appRouter = makeRouter();
+      await mountOn(appRouter);
+      await appRouter.replace({ path: "/traces", query: { tab: "spans", stream: "default" } });
+      await vi.waitFor(() => expect(mockSearchObj.loadingStream).toBe(false));
+      mockSearchObj.meta.sqlMode = true;
+      mockSearchObj.data.editorValue = `SELECT * FROM "default"`;
+      await flushPromises();
+
+      await appRouter.push({ name: "traces", query: { stream: "test-stream" } });
+      await flushPromises();
+
+      expect(mockSearchObj.data.stream.selectedStream.value).toBe("test-stream");
+      expect(mockSearchObj.meta.sqlMode).toBe(false);
+      expect(mockSearchObj.data.editorValue).toBe("");
+    });
+
+    it.each([
+      ["runs the new stream's search when auto-run applies", undefined, true],
+      ["leaves the new stream for Run when auto-run is off", "false", false],
+    ])("a Command K stream pick %s", async (_case, autoRun, runs) => {
+      store.state.zoConfig = { ...store.state.zoConfig, auto_query_enabled: true };
+      if (autoRun) localStorage.setItem("oo_toggle_auto_run", autoRun);
+      const appRouter = makeRouter();
+      await mountOn(appRouter);
+      await appRouter.replace({ path: "/traces", query: { tab: "spans", stream: "default" } });
+      await vi.waitFor(() => expect(mockSearchObj.loadingStream).toBe(false));
+      await flushPromises();
+      mockFetchQueryDataWithHttpStream.mockClear();
+
+      await appRouter.push({ name: "traces", query: { stream: "test-stream" } });
+      await flushPromises();
+
+      expect(mockSearchObj.data.stream.selectedStream.value).toBe("test-stream");
+      expect(mockFetchQueryDataWithHttpStream.mock.calls.length > 0).toBe(runs);
+      delete store.state.zoConfig.auto_query_enabled;
+      localStorage.removeItem("oo_toggle_auto_run");
+    });
+
     it("does not strip run-query over a pending navigation", async () => {
       const appRouter = makeRouter();
       mockGetStreams.mockClear();
@@ -7007,6 +7046,28 @@ describe("Index.vue (Main Traces Page)", () => {
           expect.objectContaining({ trace_id: tracesRequest.traceId }),
         );
         expect(mockSearchObj.loading).toBe(false);
+      });
+
+      it.each([
+        ["Open in Spans view", () => wrapper.vm.onOpenStatementInSpans()],
+        ["a Spans click", () => wrapper.vm.onSearchModeChange("spans")],
+      ])("%s hands the stored SQL a typed SELECT replaced to the Undo offer", async (_n, open) => {
+        await leaveForTraces(grouped);
+        const owned = { service_name: { text: "service_name = 'api'", values: ["api"] } };
+        mockSearchObj.data.stream.sqlFieldConditions = owned;
+        const typed = `SELECT * FROM "default" WHERE service_name = 'frontend'`;
+        mockSearchObj.data.editorValue = typed;
+        const offerSqlBack = vi.fn();
+        wrapper.vm.searchBarRef = { offerSqlBack, setEditorValue: vi.fn() };
+        open();
+        await redraw();
+        expect(mockSearchObj.meta.sqlMode).toBe(true);
+        expect(mockSearchObj.data.editorValue).toBe(typed);
+        expect(offerSqlBack).toHaveBeenCalledWith(
+          expect.objectContaining({ sql: grouped, conditions: owned }),
+        );
+        expect(mockSearchObj.data.stream.sqlFieldConditions).toEqual({});
+        expect(mockFetchQueryDataWithHttpStream).not.toHaveBeenCalled();
       });
 
       it("the SQL switch opens Spans with SQL on and the stored text, and runs nothing until Run", async () => {
