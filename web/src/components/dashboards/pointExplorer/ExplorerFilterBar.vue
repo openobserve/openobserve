@@ -142,7 +142,6 @@ defineExpose({ cancelPendingRun });
           :data-test="`${dataTestPrefix}-filter-builder`"
           @update:query="onChipsChange"
           @submit="runNow"
-          @exit="toggle"
         />
       </div>
       <!-- Traces edit the bare WHERE in filter mode, as the Traces page does; logs and metrics
