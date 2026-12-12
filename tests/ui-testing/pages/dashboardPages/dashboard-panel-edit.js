@@ -244,6 +244,7 @@ export default class DashboardPanel {
   // Retries because ECharts needs time after data load to register contextmenu handlers
   async rightClickChartForAlert(maxRetries = 3) {
     const { chartCanvas, position } = await this.getChartRightClickTarget();
+    await this.waitForLayoutQuiet();
 
     for (let attempt = 0; attempt < maxRetries; attempt++) {
       await chartCanvas.click({ button: "right", position });
@@ -274,6 +275,37 @@ export default class DashboardPanel {
     return { chartCanvas, position };
   }
 
+  // AlertContextMenu closes on any window resize or scroll, and the post-save grid rebuild dispatches several resizes.
+  async waitForLayoutQuiet(quietMs = 1000, timeout = 15000) {
+    await this.page.evaluate(() => {
+      window.__e2eLastLayoutEvent = performance.now();
+      if (window.__e2eLayoutListener) return;
+      window.__e2eLayoutListener = () => {
+        window.__e2eLastLayoutEvent = performance.now();
+      };
+      window.addEventListener("resize", window.__e2eLayoutListener);
+      window.addEventListener("scroll", window.__e2eLayoutListener, true);
+    });
+    await this.page.waitForFunction(
+      (ms) => performance.now() - window.__e2eLastLayoutEvent >= ms,
+      quietMs,
+      { timeout, polling: 100 }
+    );
+  }
+
+  // A late layout resize can still close the open menu, so re-open it from the chart until the item click navigates.
+  async selectAlertThresholdItem(item) {
+    const { chartCanvas, position } = await this.getChartRightClickTarget();
+    await expect(async () => {
+      if (!(await item.isVisible())) {
+        await chartCanvas.click({ button: "right", position });
+      }
+      await expect(item).toBeVisible({ timeout: 2000 });
+      await item.dispatchEvent("click");
+      await this.page.waitForURL(/alerts\/add/, { timeout: 5000 });
+    }).toPass({ timeout: 15000 });
+  }
+
   // Verify alert context menu is visible
   async expectAlertContextMenuVisible() {
     await expect(this.alertContextMenu).toBeVisible({ timeout: 10000 });
@@ -297,8 +329,7 @@ export default class DashboardPanel {
   // places the menu under overlays that intercept pointer events from click({ force: true }).
   // dispatchEvent('click') dispatches directly on the element through Playwright's locator path.
   async selectAlertAboveThreshold() {
-    await this.alertContextMenuAbove.waitFor({ state: "visible" });
-    await this.alertContextMenuAbove.dispatchEvent("click");
+    await this.selectAlertThresholdItem(this.alertContextMenuAbove);
   }
 
   // Select "below threshold" from alert context menu
@@ -306,8 +337,7 @@ export default class DashboardPanel {
   // places the menu under overlays that intercept pointer events from click({ force: true }).
   // dispatchEvent('click') dispatches directly on the element through Playwright's locator path.
   async selectAlertBelowThreshold() {
-    await this.alertContextMenuBelow.waitFor({ state: "visible" });
-    await this.alertContextMenuBelow.dispatchEvent("click");
+    await this.selectAlertThresholdItem(this.alertContextMenuBelow);
   }
 
   //open Query inspector
