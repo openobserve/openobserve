@@ -796,6 +796,12 @@ describe("Apply & Search merge round trip", () => {
 // ---------------------------------------------------------------------------
 
 describe("buildFilterTerm", () => {
+  it("keeps a quoted field name, which a later term on that field replaces", () => {
+    const term = buildFilterTerm(`"order"`, "o2");
+    expect(term).toBe(`"order" = 'o2'`);
+    expect(applyFilterTerm(buildFilterTerm(`"order"`, "o3"), term)).toBe(`"order" = 'o3'`);
+  });
+
   describe("equality operator (default)", () => {
     it("should build an equality term for a plain string value", () => {
       expect(buildFilterTerm("service_name", "frontend")).toBe("service_name = 'frontend'");

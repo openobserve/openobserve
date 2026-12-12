@@ -865,6 +865,7 @@ import {
   withFieldUnits,
 } from "@/utils/traces/tracesSql";
 import { allFieldRef, withAllFieldInserts } from "@/utils/traces/tracesAllFields";
+import { quoteSqlIdentifierIfNeeded } from "@/utils/query/sqlIdentifiers";
 import { offsetRange, tracesSqlGuards } from "@/utils/traces/tracesSqlErrors";
 import { looksLikeSqlStatement, staysSqlStatement } from "@/utils/query/freeTextFilter";
 import { nlSqlToTracesFilter } from "@/plugins/traces/utils/nlSqlToTracesFilter";
@@ -1345,7 +1346,17 @@ export default defineComponent({
         field === "span_kind"
           ? values.map((v) => SPAN_KIND_LABEL_TO_KEY[v.toLowerCase()] ?? v)
           : values;
-      const next = fieldValuesCondition(ref ?? field, written, exclude);
+      const fieldType =
+        searchObj.data.stream.fieldsInAll?.[field] ??
+        (searchObj.data.stream.selectedStreamFields ?? []).find(
+          (f: { name: string; dataType?: string }) => f.name === field,
+        )?.dataType;
+      const next = fieldValuesCondition(
+        ref ?? quoteSqlIdentifierIfNeeded(field),
+        written,
+        exclude,
+        fieldType,
+      );
       let after = previous ? replaceOwnCondition(before, previous.text, next) : null;
       if (after === null && next) after = insertWhereCondition(before, next);
       if (after === null) {

@@ -16,6 +16,7 @@
 import { defaultFieldChartKind, type FieldChartKind } from "@/utils/fieldChartKind";
 import { SPAN_KIND_MAP } from "@/utils/traces/constants";
 import { selectionOverlaps } from "@/utils/logs/drillDownUrl";
+import { isNumericType } from "@/utils/query/fieldValueKeys";
 import type {
   DrillDownAnalysisInput,
   DrillDownRange,
@@ -25,6 +26,8 @@ import type {
   DrillDownStreamField,
   DrillDownUnit,
 } from "./types";
+
+export { isNumericType };
 
 export const TOPK_K = 20;
 /** Values a logs panel query returns per side; a panel shows only the top few, so more would only slow it. */
@@ -104,9 +107,6 @@ export const quoteIdent = (name: string): string => `"${name.replace(/"/g, '""')
 export const quoteLiteral = (value: string): string => `'${value.replace(/'/g, "''")}'`;
 
 const sqlNumber = (value: number): string => (Number.isFinite(value) ? String(value) : "0");
-
-export const isNumericType = (type: string | undefined): boolean =>
-  typeof type === "string" && /^(u?int|float|double|decimal)/i.test(type.trim());
 
 const isStringType = (type: string | undefined): boolean =>
   typeof type === "string" && /^(utf8|largeutf8|utf8view|string|varchar|text)$/i.test(type.trim());
