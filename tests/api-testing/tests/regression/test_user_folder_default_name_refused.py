@@ -3,7 +3,8 @@
 The built-in folder (`folderId` `default`) is created lazily, on an org's first use of each folder type. A user
 folder named `default` made before that took the name in the case-sensitive unique index on (org, type, name), so
 creating the built-in one failed from then on. `save_folder` trims the name first; `update_folder` does not.
-The match is exact, so `Default` is a different name and stays allowed.
+The reserved-name match is exact, but since #17658 a name another folder holds in any letter case is taken
+(o2-enterprise#3566), so `Default` is refused once the built-in folder exists and allowed before.
 
 OSS has no org delete, so the fresh org stays behind; every folder made in it is deleted.
 """
@@ -60,10 +61,28 @@ def _assert_taken(resp, what: str) -> None:
     assert resp.json()["message"] == TAKEN, f"#16472 {what}: {resp.text[:300]}"
 
 
-def _user_folders_named_default(client: OpenObserveClient, org: str, kind: str) -> list[dict]:
+def _list(client: OpenObserveClient, org: str, kind: str) -> list[dict]:
     resp = client.get(f"folders/{kind}", prefix="api/v2/", org=org)
     assert resp.status_code == 200, f"list {kind}: {resp.status_code} {resp.text[:300]}"
-    return [f for f in resp.json()["list"] if f["name"] == "default" and f["folderId"] != "default"]
+    return resp.json()["list"]
+
+
+def _user_folders_named_default(client: OpenObserveClient, org: str, kind: str) -> list[dict]:
+    return [f for f in _list(client, org, kind) if f["name"] == "default" and f["folderId"] != "default"]
+
+
+def _has_builtin_default(client: OpenObserveClient, org: str, kind: str) -> bool:
+    return any(f["folderId"] == "default" for f in _list(client, org, kind))
+
+
+def _create_ok(client: OpenObserveClient, org: str, kind: str, name: str, created: list[tuple[str, str]]) -> None:
+    resp = _create(client, org, kind, name)
+    assert resp.status_code == 200, f"create {kind} {name!r}: {resp.status_code} {resp.text[:300]}"
+    body = resp.json()
+    created.append((kind, body["folderId"]))
+    assert body["name"] == name, body
+    assert body["folderId"] != "default", body
+    assert _folder(client, org, kind, body["folderId"])["name"] == name
 
 
 @pytest.mark.parametrize("kind", FOLDER_TYPES)
@@ -77,15 +96,21 @@ def test_create_with_the_default_name_is_refused(
         _assert_taken(resp, f"create {kind} {name!r}")
     assert _user_folders_named_default(client, fresh_org, kind) == [], f"#16472 a refused {kind} create was stored"
 
-    # Only the exact name clashes in the case-sensitive index, so other names still work.
-    for name in ["Default", unique_name("pytest_folder")]:
-        resp = _create(client, fresh_org, kind, name)
-        assert resp.status_code == 200, f"create {kind} {name!r}: {resp.status_code} {resp.text[:300]}"
-        body = resp.json()
-        created.append((kind, body["folderId"]))
-        assert body["name"] == name, body
-        assert body["folderId"] != "default", body
-        assert _folder(client, fresh_org, kind, body["folderId"])["name"] == name
+    # Listing synthetics folders mints the built-in one; the other kinds mint it on their first item.
+    if _has_builtin_default(client, fresh_org, kind):
+        resp = _create(client, fresh_org, kind, "Default")
+        if resp.status_code == 200:
+            created.append((kind, resp.json()["folderId"]))
+        _assert_taken(resp, f"create {kind} 'Default' beside the built-in default folder")
+    else:
+        _create_ok(client, fresh_org, kind, "Default", created)
+
+    name = unique_name("pytest_folder")
+    _create_ok(client, fresh_org, kind, name, created)
+    resp = _create(client, fresh_org, kind, name.upper())
+    if resp.status_code == 200:
+        created.append((kind, resp.json()["folderId"]))
+    _assert_taken(resp, f"create {kind} {name.upper()!r} beside {name!r}")
 
 
 @pytest.mark.parametrize("kind", FOLDER_TYPES)
