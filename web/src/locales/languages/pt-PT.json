@@ -40242,6 +40242,7 @@
       "gateAge": "Ainda não avaliado como não utilizado: o stream é mais recente do que a janela de {window} dias."
     },
     "period": {
+      "patternCoverage": "Os padrões de texto abrangem {covered} dos últimos {days} dias",
       "queries": "Consultas: últimos {days} dias",
       "sizes": "{queries} · Tamanhos: {files} ficheiros amostrados dos últimos 7 dias, {time}",
       "values": "Linhas: últimas 24 horas, consultadas quando abre um campo",

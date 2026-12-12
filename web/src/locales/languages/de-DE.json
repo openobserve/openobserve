@@ -40242,6 +40242,7 @@
       "gateAge": "Noch nicht als ungenutzt eingestuft: Der Stream ist jünger als das {window}-Tage-Fenster."
     },
     "period": {
+      "patternCoverage": "Textmuster decken {covered} der letzten {days} Tage ab",
       "queries": "Abfragen: letzte {days} Tage",
       "sizes": "{queries} · Größen: {files} Dateien aus den letzten 7 Tagen beprobt, {time}",
       "values": "Zeilen: letzte 24 Stunden, abgefragt beim Öffnen eines Felds",

@@ -66,10 +66,9 @@ pub(crate) async fn process(msg: Message) -> Result<()> {
 }
 
 async fn push(msg: Message) -> Result<()> {
-    let mut trigger: Trigger = json::from_slice(&msg.value.unwrap())?;
-    if trigger.module == TriggerModule::Alert {
-        trigger_modify_module_key(&mut trigger).await?;
-    }
+    let Some(trigger) = writable_trigger(&msg).await? else {
+        return Ok(());
+    };
     if let Err(e) = scheduler::push(trigger.clone()).await {
         log::error!(
             "[SUPER_CLUSTER:sync] Failed to push scheduler: {}/{:?}/{}, error: {}",
@@ -84,10 +83,9 @@ async fn push(msg: Message) -> Result<()> {
 }
 
 async fn update(msg: Message) -> Result<()> {
-    let mut trigger: Trigger = json::from_slice(&msg.value.unwrap())?;
-    if trigger.module == TriggerModule::Alert {
-        trigger_modify_module_key(&mut trigger).await?;
-    }
+    let Some(trigger) = writable_trigger(&msg).await? else {
+        return Ok(());
+    };
     // check if the scheduled job exists
     if scheduler::get(&trigger.org, trigger.module.clone(), &trigger.module_key)
         .await
@@ -208,9 +206,7 @@ async fn update(msg: Message) -> Result<()> {
                 );
             }
         }
-        TriggerModule::QueryRecommendations => {
-            todo!("We will get here eventually")
-        }
+        TriggerModule::QueryRecommendations => {}
         // D21: rollouts are region-local, like the collectors and connections they act on.
         TriggerModule::FleetRollout => {
             log::debug!(
@@ -363,10 +359,9 @@ async fn update(msg: Message) -> Result<()> {
 }
 
 async fn update_status(msg: Message) -> Result<()> {
-    let mut trigger: Trigger = json::from_slice(&msg.value.unwrap())?;
-    if trigger.module == TriggerModule::Alert {
-        trigger_modify_module_key(&mut trigger).await?;
-    }
+    let Some(trigger) = writable_trigger(&msg).await? else {
+        return Ok(());
+    };
     if let Err(e) = scheduler::update_status(
         &trigger.org,
         trigger.module.clone(),
@@ -446,6 +441,15 @@ async fn delete(msg: Message) -> Result<()> {
     Ok(())
 }
 
+async fn writable_trigger(msg: &Message) -> Result<Option<Trigger>> {
+    let mut trigger: Trigger = crate::payload(msg)?;
+    if trigger.module == TriggerModule::QueryRecommendations {
+        return Ok(None);
+    }
+    trigger_modify_module_key(&mut trigger).await?;
+    Ok(Some(trigger))
+}
+
 async fn trigger_modify_module_key(trigger: &mut Trigger) -> Result<()> {
     if trigger.module != TriggerModule::Alert {
         return Ok(());
@@ -483,6 +487,30 @@ async fn alert_id_key(org: &str, module_key: &str) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn legacy_recommendations_messages_do_not_create_or_rearm_jobs() {
+        let trigger = Trigger {
+            org: config::META_ORG_ID.to_string(),
+            module: TriggerModule::QueryRecommendations,
+            module_key: "QueryRecommendations".to_string(),
+            ..Default::default()
+        };
+        for message_type in [
+            MessageType::SchedulerPush,
+            MessageType::SchedulerUpdate,
+            MessageType::SchedulerUpdateStatus,
+        ] {
+            let msg = Message::new(
+                "/scheduler/".to_string(),
+                Some(json::to_vec(&trigger).unwrap().into()),
+                None,
+                false,
+                message_type,
+            );
+            process(msg).await.unwrap();
+        }
+    }
 
     fn stamp_message(value: Option<Vec<u8>>) -> Message {
         Message::new(

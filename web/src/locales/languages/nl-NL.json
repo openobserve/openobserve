@@ -40242,6 +40242,7 @@
       "gateAge": "Nog niet als ongebruikt beoordeeld: de stream is jonger dan het venster van {window} dagen."
     },
     "period": {
+      "patternCoverage": "Tekstpatronen zijn geanalyseerd voor {covered} van de afgelopen {days} dagen",
       "queries": "Query's: laatste {days} dagen",
       "sizes": "{queries} · Groottes: {files} bestanden gesampled uit de laatste 7 dagen, {time}",
       "values": "Rijen: laatste 24 uur, opgevraagd wanneer je een veld opent",

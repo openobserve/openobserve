@@ -35,6 +35,7 @@ pub enum TriggerModule {
     #[default]
     Alert,
     DerivedStream,
+    // Existing rows and replicated messages still use slot 3.
     QueryRecommendations,
     Backfill,
     AnomalyDetection,

@@ -119,7 +119,20 @@ pub async fn findings(
     let Some(run) = last_run(org).await? else {
         return Ok(paged(Vec::new(), &params.paging()));
     };
-    let rows = run_rows(org, &run, FINDINGS_STREAM, "").await?;
+    let mut filter = params
+        .stream_type
+        .zip(params.stream_name.as_deref())
+        .map_or_else(String::new, |(ty, name)| stream_filter(ty, name));
+    if let Some(group) = params.group {
+        let kinds = group
+            .kinds()
+            .iter()
+            .map(|kind| format!("'{}'", kind.as_str()))
+            .collect::<Vec<_>>()
+            .join(", ");
+        filter.push_str(&format!(" AND kind IN ({kinds})"));
+    }
+    let rows = run_rows(org, &run, FINDINGS_STREAM, &filter).await?;
     let readable = readable(org, user, stream_set(&rows)).await?;
     let views = finding_views(&rows, &ignores(org).await?, &readable);
     Ok(paged(select_findings(views, params), &params.paging()))

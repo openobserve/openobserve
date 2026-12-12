@@ -40242,6 +40242,7 @@
       "gateAge": "Pas encore considéré comme inutilisé : le flux est plus récent que la fenêtre de {window} jours."
     },
     "period": {
+      "patternCoverage": "Les motifs de texte couvrent {covered} des {days} derniers jours",
       "queries": "Requêtes : {days} derniers jours",
       "sizes": "{queries} · Tailles : {files} fichiers échantillonnés sur les 7 derniers jours, {time}",
       "values": "Lignes : dernières 24 heures, interrogées lorsque vous ouvrez un champ",

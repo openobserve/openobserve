@@ -40242,6 +40242,7 @@
       "gateAge": "Aún no se ha determinado que esté sin uso: el stream es más reciente que la ventana de {window} días."
     },
     "period": {
+      "patternCoverage": "Los patrones de texto cubren {covered} de los últimos {days} días",
       "queries": "Consultas: últimos {days} días",
       "sizes": "{queries} · Tamaños: {files} archivos muestreados de los últimos 7 días, {time}",
       "values": "Filas: últimas 24 horas; se consultan al abrir un campo",
