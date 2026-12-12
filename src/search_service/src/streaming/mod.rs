@@ -107,6 +107,9 @@ impl<'a> PartitionedSearch<'a> {
     async fn run_whole_window(&mut self) -> Result<(), infra::errors::Error> {
         let input = self.input;
         let mut res = self.search_once(&input.trace_id, &input.req, false).await?;
+        if let Some(col) = self.histogram_col.as_deref() {
+            sort_unordered_chunk(&mut res, None, Some(col));
+        }
         self.run_vrl(&mut res)?;
 
         let window = (input.req.query.start_time, input.req.query.end_time);
