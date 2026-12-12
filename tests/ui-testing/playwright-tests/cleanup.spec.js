@@ -427,9 +427,6 @@ test.describe("Pre-Test Cleanup", () => {
         /^incident_e2e_/,                              // Incident e2e test streams (incident_e2e_*)
         /ellipsis_testing/,                            // Bug #7468 ellipsis test streams (long stream names)
         /^e2e_test_cpu_usage$/,                        // Pipeline regression test metrics stream (Issue #9901)
-        /^e2e_test_traces$/,                           // Pipeline regression test traces stream (Issue #9901)
-        /^e2e_traces_pipeline_test$/,                  // Pipeline test traces stream
-        /^e2e_traces_\d+_[a-z0-9]+$/,                  // Dynamic traces streams (e2e_traces_<timestamp>_<suffix>)
         /^backfill_source_\d+$/,                       // Backfill source streams (backfill_source_<number>)
         /^backfill_dest_\d+$/,                         // Backfill dest streams (backfill_dest_<number>)
         /^e2e_backfill_dest_\d+$/,                     // e2e_backfill_dest_<timestamp> (pipeline-backfill.spec.js)
@@ -450,6 +447,8 @@ test.describe("Pre-Test Cleanup", () => {
         /^trace_genai_parts_/,         // trace_genai_parts_* (GenAI v5 parts rendering test streams)
         /^e2e_prof_trace_/,            // Profiles/profiles-navigation-entry.spec.js linked-span traces stream
         /^e2e_jk_traces_/,             // Traces/traces-jk-navigation.spec.js seed stream (suffixed per worker)
+        /^e2e_test_traces$/,           // Pipeline regression test traces stream (Issue #9901)
+        /^e2e_traces_pipeline_test$/,  // Pipeline test traces stream
       ],
       ['default'],                     // protect the default traces stream
       { streamType: 'traces' }
@@ -538,6 +537,22 @@ test.describe("Pre-Test Cleanup", () => {
     await pm.apiCleanup.cleanupFleetArtifacts(['fl_auto_'], ['fl-auto-']);
 
     testLogger.info('Pre-test cleanup completed successfully');
+  });
+
+  test('Clean up per-run e2e_traces streams via API', {
+    tag: ['@cleanup', '@all']
+  }, async ({ page }) => {
+    // A shared org can hold a backlog of 1000+ of these, one DELETE each, which outlasts the default test timeout.
+    test.setTimeout(15 * 60 * 1000);
+    const pm = new PageManager(page);
+    // Each name is unique per run and never re-ingested, so the per-stream deletion wait is not needed.
+    await pm.apiCleanup.cleanupStreams(
+      [
+        /^e2e_traces_\d+_[a-z0-9]+$/,  // Dynamic traces streams (e2e_traces_<timestamp>_<suffix>)
+      ],
+      ['default'],
+      { streamType: 'traces', waitForDeletion: false }
+    );
   });
 });
 
