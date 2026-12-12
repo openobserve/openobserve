@@ -20,9 +20,9 @@
 //! org's per-org DEK via [`cipher::get_dek`].
 
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, EntityTrait, Order, QueryFilter,
-    QueryOrder, QuerySelect, Set, SqlErr, TransactionTrait,
-    sea_query::{Expr, OnConflict},
+    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseBackend, EntityTrait,
+    IntoActiveModel, Order, QueryFilter, QueryOrder, QuerySelect, Set, SqlErr, TransactionTrait,
+    sea_query::{Expr, LockType, OnConflict},
 };
 use svix_ksuid::{Ksuid, KsuidLike};
 
@@ -94,6 +94,14 @@ pub struct ToolsetHealth {
 
 /// How long a tombstone is kept; each write and re-sync drops older ones.
 pub const TOMBSTONE_KEEP_MICROS: i64 = 30 * 24 * 3600 * 1_000_000;
+
+/// What an [`edit_locked`] closure decides about the locked row.
+pub enum Edit<R> {
+    Keep(R),
+    /// Stores the row's name, kind, description, data, `updated_at`, `region_only` and origin
+    /// region.
+    Write(Box<OrgToolset>, R),
+}
 
 /// A deleted toolset's key, kept 30 days so a re-sync can't bring it back.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -362,6 +370,18 @@ pub async fn update_if_unchanged(
         read_updated_at,
     )
     .await
+}
+
+/// Reads the toolset under its row lock, lets `edit` judge it, and stores what it writes in the
+/// same transaction; `None` when the row is gone.
+pub async fn edit_locked<R>(
+    org: &str,
+    id: &str,
+    edit: impl FnOnce(&OrgToolset) -> Edit<R>,
+) -> Result<Option<R>, errors::Error> {
+    // Fetched before the transaction: SQLite's only connection is held while it is open.
+    let dek = cipher::get_dek(org).await?;
+    edit_locked_with(get_orm_client_rw().await, &dek, org, id, edit).await
 }
 
 /// `(id, name, enabled)` of every toolset of `org`, newest first; `data` is never decrypted.
@@ -699,6 +719,50 @@ async fn add_checked_with<C: TransactionTrait>(
     Ok(None)
 }
 
+async fn edit_locked_with<C: TransactionTrait, R>(
+    conn: &C,
+    dek: &[u8],
+    org: &str,
+    id: &str,
+    edit: impl FnOnce(&OrgToolset) -> Edit<R>,
+) -> Result<Option<R>, errors::Error> {
+    let txn = conn.begin().await?;
+    let mut query = Entity::find()
+        .filter(Column::Org.eq(org))
+        .filter(Column::Id.eq(id));
+    if txn.get_database_backend() == DatabaseBackend::Postgres {
+        query = query.lock(LockType::Update);
+    }
+    let Some(row) = query.one(&txn).await? else {
+        txn.rollback().await?;
+        return Ok(None);
+    };
+    let current = model_to_toolset(row.clone(), dek)?;
+    let (next, done) = match edit(&current) {
+        Edit::Keep(done) => {
+            txn.rollback().await?;
+            return Ok(Some(done));
+        }
+        Edit::Write(next, done) => (*next, done),
+    };
+    let data = next
+        .data
+        .as_deref()
+        .map(|plain| encrypt_data(dek, plain))
+        .transpose()?;
+    let mut update = row.into_active_model();
+    update.name = Set(next.name);
+    update.kind = Set(next.kind);
+    update.description = Set(next.description);
+    update.data = Set(data);
+    update.updated_at = Set(next.updated_at);
+    update.region_only = Set(next.region_only);
+    update.origin_region = Set(next.origin_region);
+    update.update(&txn).await?;
+    txn.commit().await?;
+    Ok(Some(done))
+}
+
 async fn write_if_unchanged<C: ConnectionTrait>(
     conn: &C,
     entry: &OrgToolset,
@@ -930,6 +994,50 @@ mod tests {
         assert_eq!(row.description.as_deref(), Some("rotated"));
         assert_eq!(row.updated_at, 2);
         assert_eq!(row.name, "datadog-prod");
+    }
+
+    #[tokio::test]
+    async fn edit_locked_writes_what_the_edit_decides_and_keeps_the_rest() {
+        let db = db().await;
+        let dek = random_bytes(64);
+        let mut stored = entry("before", 5);
+        stored.data = Some(r#"{"auth":{"access_token":"a"}}"#.to_string());
+        let encrypted = encrypt_data(&dek, stored.data.as_deref().unwrap()).unwrap();
+        insert_with(&db, stored, Some(encrypted)).await.unwrap();
+
+        let kept = edit_locked_with(&db, &dek, "org", "t1", |row| Edit::Keep(row.data.clone()));
+        let kept = kept.await.unwrap().unwrap();
+        assert_eq!(kept.as_deref(), Some(r#"{"auth":{"access_token":"a"}}"#));
+
+        let written = edit_locked_with(&db, &dek, "org", "t1", |row| {
+            let mut next = row.clone();
+            next.data = Some(r#"{"auth":{"access_token":"b"}}"#.to_string());
+            Edit::Write(Box::new(next), row.updated_at)
+        });
+        assert_eq!(written.await.unwrap(), Some(5));
+        let row = Entity::find_by_id("t1").one(&db).await.unwrap().unwrap();
+        let shown = model_to_toolset(row, &dek).unwrap();
+        assert_eq!(
+            shown.data.as_deref(),
+            Some(r#"{"auth":{"access_token":"b"}}"#)
+        );
+        assert_eq!(
+            (shown.updated_at, shown.description.as_deref()),
+            (5, Some("before"))
+        );
+        assert_ne!(
+            Entity::find_by_id("t1")
+                .one(&db)
+                .await
+                .unwrap()
+                .unwrap()
+                .data,
+            shown.data,
+            "stored encrypted"
+        );
+
+        let gone = edit_locked_with(&db, &dek, "org", "missing", |_| Edit::Keep(()));
+        assert!(gone.await.unwrap().is_none());
     }
 
     #[tokio::test]

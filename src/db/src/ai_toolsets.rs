@@ -18,9 +18,8 @@
 
 use infra::{
     errors::Result,
-    secret_store::toolset::{Edit, edit_locked},
     table::org_ai_toolsets::{
-        self as table, ListFilter, OrgToolset, TOMBSTONE_KEEP_MICROS, Tombstone,
+        self as table, Edit, ListFilter, OrgToolset, TOMBSTONE_KEEP_MICROS, Tombstone, edit_locked,
     },
 };
 use o2_enterprise::enterprise::{
@@ -512,7 +511,7 @@ mod tests {
         let id = stored(&org).await.unwrap().id;
         for round in 0..12 {
             let token = format!("tok-round-{round}");
-            let refresh = infra::secret_store::toolset::edit_locked(&org, &id, |locked| {
+            let refresh = infra::table::org_ai_toolsets::edit_locked(&org, &id, |locked| {
                 let mut data: serde_json::Value =
                     serde_json::from_str(locked.data.as_deref().unwrap()).unwrap();
                 data["auth"]["access_token"] = token.clone().into();
