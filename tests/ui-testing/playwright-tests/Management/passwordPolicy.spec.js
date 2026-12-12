@@ -111,4 +111,37 @@ test.describe('Password Policy testcases', { tag: '@enterprise' }, () => {
 
     testLogger.info('Lockout preview and duration controls enabled on threshold');
   });
+
+  // Never saves: a tightened policy is sticky and would lock out other users of the org.
+  test('leaving with an unsaved edit asks first, and Discard reverts the edit (ENT#2870)', {
+    tag: ['@password-policy', '@regression', '@P2', '@all'],
+  }, async ({ page }) => {
+    testLogger.info('Unsaved-change leave guard and Discard on the password policy form');
+    const policy = pm.passwordPolicyPage;
+    const original = await policy.getMinLengthValue();
+    const edited = Number(original) + 1;
+
+    await policy.fillMinLength(edited);
+    await policy.expectUnsavedChanges(1);
+    await policy.clickGeneralSettingsTab();
+    await policy.expectLeaveDialog(1);
+    await expect(page).toHaveURL(/password_policy/);
+
+    await policy.keepEditing();
+    await expect(page).toHaveURL(/password_policy/);
+    await policy.expectMinLengthValue(edited);
+
+    await policy.clickDiscard();
+    await policy.expectMinLengthValue(original);
+    await policy.expectNoUnsavedChanges();
+
+    await policy.fillMinLength(edited);
+    await policy.clickGeneralSettingsTab();
+    await policy.expectLeaveDialog(1);
+    await policy.discardAndLeave();
+    await expect(page).toHaveURL(/\/settings\/general/);
+
+    await policy.clickPasswordPolicyTab();
+    await policy.expectMinLengthValue(original);
+  });
 });
