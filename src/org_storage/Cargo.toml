@@ -24,6 +24,8 @@ enterprise = [
     "dep:object_store",
     "dep:serde_json",
     "dep:tokio",
+    "dep:serde",
+    "dep:reqwest"
 ]
 
 [dependencies]
@@ -40,3 +42,5 @@ log = { workspace = true, optional = true }
 object_store = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
 tokio = { workspace = true, optional = true }
+serde = { workspace = true, optional = true }
+reqwest = { workspace = true, optional = true }

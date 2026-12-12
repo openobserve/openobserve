@@ -192,8 +192,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   </div>
                 </template>
 
-                <!-- GcpCredentials Fields -->
-                <template v-if="selectedProvider === 'GcpCredentials'">
+                <!-- GcpServiceAccount Fields -->
+                <template v-if="selectedProvider === 'GcpServiceAccount'">
+                  <OBanner variant="info" icon="info" class="mb-3">
+                    <template v-if="isCloud">
+                      {{ t("storage_settings.gcpSaCloudInfo", { product: raw("OpenObserve") }) }}
+                    </template>
+                    <template v-else>
+                      {{ t("storage_settings.gcpSaSelfHostedInfo") }}
+                    </template>
+                  </OBanner>
                   <div class="flex flex-col gap-y-3">
                     <OFormInput
                       data-test="storage-settings-bucket-name-input"
@@ -204,19 +212,19 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       :disabled="isEditMode"
                     />
                     <OFormInput
-                      data-test="storage-settings-access-key-input"
-                      name="access_key"
-                      :label="t('settings.orgStorageEditor.accessKeyLabel')"
+                      data-test="storage-settings-project-name-input"
+                      name="project_name"
+                      :label="t('settings.orgStorageEditor.projectNameLabel')"
                       required
                       width="lg"
+                      :disabled="isEditMode"
                     />
                     <OFormInput
-                      v-if="!isCloud"
-                      data-test="storage-settings-server-url-input"
-                      name="server_url"
-                      :label="t('settings.orgStorageEditor.serverUrlLabel')"
+                      data-test="storage-settings-service-account-name-input"
+                      name="service_account_name"
+                      :label="t('settings.orgStorageEditor.serviceAccountNameLabel')"
+                      required
                       width="lg"
-                      :disabled="isEditMode"
                     />
                   </div>
                 </template>
@@ -371,6 +379,8 @@ function blankFormValues(provider: string): OrgStorageEditorForm {
     secret_key: "",
     role_arn: "",
     external_id: "",
+    project_name: "",
+    service_account_name: "",
   };
 }
 
@@ -414,14 +424,11 @@ const providerDefinitions: Array<{
     value: "AzureCredentials",
     image: getImageURL("images/org_storage/azure.png"),
   },
-  // for now we do not support gcp specifically, use the  aws route to use gcp
-  // keeping this for future use or remove later
-  // {
-  //   label: "GCP Credentials",
-  //   value: "GcpCredentials",
-  //   icon: "cloud",
-  //   image: getImageURL("images/org_storage/gcp.png"),
-  // },
+  {
+    label: t("settings.orgStorageSettings.googleCloudStorage"),
+    value: "GcpServiceAccount",
+    image: getImageURL("images/org_storage/gcp.png"),
+  },
   {
     label: t("settings.orgStorageSettings.awsRoleArn"),
     value: "AwsRoleArn",
@@ -455,10 +462,10 @@ function buildDataPayload(value: OrgStorageEditorForm) {
       data.storage_account = value.storage_account;
       data.secret_key = value.secret_key;
       break;
-    case "GcpCredentials":
+    case "GcpServiceAccount":
       data.bucket_name = value.bucket_name;
-      data.server_url = isCloud.value ? "" : value.server_url;
-      data.access_key = value.access_key;
+      data.project_name = value.project_name;
+      data.service_account_name = value.service_account_name;
       break;
     case "AwsRoleArn":
       data.bucket_name = value.bucket_name;
@@ -531,8 +538,9 @@ onMounted(async () => {
         const parsed = res.data.data || {};
         // Prefill the form once the (async) config arrives. Non-credential
         // fields are disabled in the form; credentials must be entered fresh —
-        // never prefill with masked values. external_id is a credential but not
-        // masked, so it IS prefilled.
+        // never prefill with masked values. role_arn, external_id and
+        // service_account_name are credentials get_redacted_config leaves
+        // unmasked, so they ARE prefilled.
         storageForm.value?.form?.reset({
           selectedProvider: res.data.provider,
           bucket_name: parsed.bucket_name || "",
@@ -540,9 +548,11 @@ onMounted(async () => {
           region: parsed.region || "",
           access_key: "",
           secret_key: "",
-          role_arn: "",
+          role_arn: parsed.role_arn || "",
           external_id: parsed.external_id || "",
           storage_account: parsed.storage_account || "",
+          project_name: parsed.project_name || "",
+          service_account_name: parsed.service_account_name || "",
         });
       }
     } catch {
