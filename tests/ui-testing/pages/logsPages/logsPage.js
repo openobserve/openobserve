@@ -10579,6 +10579,14 @@ export class LogsPage {
         ).toBeVisible({ timeout: 20000 });
     }
 
+    /** A named row in the Build tab field list is visible (e.g. a custom-query alias once extraction finishes). */
+    async expectBuildFieldRowVisible(name, timeout = 15000) {
+        await expect(
+            this.page.locator(`[data-test="logs-build-query-page"] [data-test="o-field-list-row-${name}"]`).first()
+        ).toBeVisible({ timeout });
+        testLogger.info(`Build field row visible: ${name}`);
+    }
+
     async openBuildStreamDropdown() {
         const dropdown = this.page.locator(this.buildStreamDropdown);
         await dropdown.waitFor({ state: 'visible', timeout: 20000 });
