@@ -17,7 +17,13 @@ import { describe, expect, it } from "vitest";
 
 import { buildCondition } from "@/utils/dashboard/dashboardAutoQueryBuilder";
 
-import { addLabelGroupToSQlQuery, parseWhereClauseToFilterChecked } from "./sqlUtils";
+import {
+  addLabelGroupToSQlQuery,
+  extractFields,
+  extractGroupByAliases,
+  isTimeField,
+  parseWhereClauseToFilterChecked,
+} from "./sqlUtils";
 
 describe("parseWhereClauseToFilterChecked with the real SQL parser", () => {
   it.each([
@@ -169,5 +175,41 @@ describe("addLabelGroupToSQlQuery with the real SQL parser", () => {
 
   it("leaves the query alone for an empty group", async () => {
     expect(await addLabelGroupToSQlQuery(base, { conditions: [] })).toBe(base);
+  });
+});
+
+describe("extractGroupByAliases with the real SQL parser", () => {
+  const groupByAliases = async (sql: string) => {
+    const { default: Parser } = await import("@openobserve/node-sql-parser/build/datafusionsql");
+    const ast = new Parser.Parser().astify(sql);
+    return extractGroupByAliases(ast, extractFields(ast, "_timestamp"));
+  };
+
+  it.each([
+    [
+      'SELECT k8s_pod_name as "x_axis_1", max(value) as "y_axis_1", k8s_namespace_name as "breakdown_1" FROM "container_cpu_usage" GROUP BY x_axis_1, breakdown_1',
+      ["x_axis_1", "breakdown_1"],
+    ],
+    ['SELECT k8s_pod_name AS pod, max(value) AS v FROM "s" GROUP BY k8s_pod_name', ["pod"]],
+    ['SELECT k8s_pod_name, ns, max(value) AS v FROM "s" GROUP BY 2, 1', ["ns", "k8s_pod_name"]],
+    ['SELECT max(value) AS v FROM "s"', []],
+    ['SELECT max(value) AS v FROM "s" GROUP BY unselected', []],
+  ])("%s -> %j", async (sql, aliases) => {
+    expect(await groupByAliases(sql)).toEqual(aliases);
+  });
+});
+
+describe("isTimeField with the real SQL parser", () => {
+  it.each([
+    ["histogram(_timestamp) AS t", true],
+    ["date_bin(interval '1 minute', _timestamp) AS t", true],
+    ["date_trunc('hour', _timestamp) AS t", true],
+    ["_timestamp", true],
+    ["host", false],
+    ["lower(host) AS h", false],
+  ])("%s -> %s", async (column, isTime) => {
+    const { default: Parser } = await import("@openobserve/node-sql-parser/build/datafusionsql");
+    const ast = new Parser.Parser().astify(`SELECT ${column} FROM "s"`);
+    expect(isTimeField(extractFields(ast, "_timestamp")[0], "_timestamp")).toBe(isTime);
   });
 });

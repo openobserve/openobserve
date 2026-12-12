@@ -257,6 +257,32 @@ describe("promqlSeedFor — which metric was the current query seeded for?", () 
     // A contract that only makes sense on a heatmap must not ride along onto a table.
     expect(seed.config.heatmap_mode).toBeUndefined();
   });
+
+  it.each(["hostmap", "state-timeline", "area"])(
+    "keeps a %s panel on its type when a second metric is picked",
+    (type) => {
+      const panel = editorPanel(type, "", "http_requests_total");
+      applyPromqlSeed(panel, "http_requests_total");
+      expect(panel.data.type).toBe(type);
+
+      panel.data.queries[0].fields.stream = "lat_seconds_bucket";
+      applyPromqlSeed(panel, "lat_seconds_bucket", { previousStream: "http_requests_total" });
+
+      expect(panel.data.type).toBe(type);
+      expect(panel.data.config).not.toHaveProperty("heatmap_mode");
+    },
+  );
+
+  it("still re-types a panel whose type the seed chose on a fresh panel", () => {
+    const panel = editorPanel("bar", "", "http_requests_total");
+    applyPromqlSeed(panel, "http_requests_total");
+    expect(panel.data.type).toBe("line");
+
+    panel.data.queries[0].fields.stream = "lat_seconds_bucket";
+    applyPromqlSeed(panel, "lat_seconds_bucket", { previousStream: "http_requests_total" });
+
+    expect(panel.data.type).toBe("heatmap");
+  });
 });
 
 describe("isAutoSeededSlot — may the slot be re-seeded?", () => {

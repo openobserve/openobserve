@@ -361,6 +361,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         @funnel-notice-update="handleFunnelNoticeUpdate"
                         @flame-graph-notice-update="handleFlameGraphNoticeUpdate"
                         @boxplot-notice-update="handleBoxplotNoticeUpdate"
+                        @hostmap-notice-update="handleHostmapNoticeUpdate"
                         @limit-number-of-series-warning-message-update="
                           handleLimitNumberOfSeriesWarningMessage
                         "
@@ -725,6 +726,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                           @funnel-notice-update="handleFunnelNoticeUpdate"
                           @flame-graph-notice-update="handleFlameGraphNoticeUpdate"
                           @boxplot-notice-update="handleBoxplotNoticeUpdate"
+                          @hostmap-notice-update="handleHostmapNoticeUpdate"
                           @limit-number-of-series-warning-message-update="
                             handleLimitNumberOfSeriesWarningMessage
                           "
@@ -1025,6 +1027,7 @@ const {
   handleFunnelNoticeUpdate,
   handleFlameGraphNoticeUpdate,
   handleBoxplotNoticeUpdate,
+  handleHostmapNoticeUpdate,
   metaDataValue,
   seriesDataUpdate,
   collapseFieldList: baseCollapseFieldList,

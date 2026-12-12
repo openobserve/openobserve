@@ -64,7 +64,7 @@ const truncate = (message: string): string =>
  * string is not one (already a plain message, or malformed JSON — in which case
  * the raw string is still better than nothing).
  */
-function unwrapErrorCode(text: string): Omit<SearchError, "traceId"> | null {
+export function unwrapErrorCode(text: string): Omit<SearchError, "traceId"> | null {
   const marker = text.indexOf(ERROR_CODE_MARKER);
   if (marker === -1) return null;
 

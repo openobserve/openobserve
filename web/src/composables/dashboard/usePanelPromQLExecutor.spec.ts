@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 import { ref } from "vue";
 import { usePanelPromQLExecutor } from "./usePanelPromQLExecutor";
 import { HEATMAP_MAX_COLUMNS } from "@/utils/dashboard/heatmapDefaults";
+import { HOSTMAP_MAX_POINTS } from "@/utils/dashboard/convertHostmapData";
 import { createPromQLChunkProcessor } from "./promqlChunkProcessor";
 
 // ─── module mocks ─────────────────────────────────────────────────────────────
@@ -479,6 +480,36 @@ describe("the heatmap column cap", () => {
   });
 });
 
+describe("the host map sample cap", () => {
+  const stepFor = async (rangeUs: number, config: Record<string, string> = {}) => {
+    const panelSchema = makePanelSchema();
+    Object.assign(panelSchema.value, { type: "hostmap" });
+    panelSchema.value.queries[0].config = config;
+    const { ctx, fetchQueryDataWithHttpStream } = makeCtx({ panelSchema });
+    const { executePromQL } = usePanelPromQLExecutor(ctx);
+    await executePromQL(1_700_000_000_000_000, 1_700_000_000_000_000 + rangeUs, null);
+    return fetchQueryDataWithHttpStream.mock.calls[0][0].queryReq.step;
+  };
+
+  it.each([
+    ["15m", 900_000_000],
+    ["24h", 86_400_000_000],
+    ["7d", 604_800_000_000],
+  ])("asks for at most HOSTMAP_MAX_POINTS samples per series over %s", async (_label, rangeUs) => {
+    const stepSeconds = Number(String(await stepFor(rangeUs)).replace(/s$/, ""));
+    expect(stepSeconds).toBeGreaterThan(0);
+    expect(rangeUs / 1_000_000 / stepSeconds).toBeLessThanOrEqual(HOSTMAP_MAX_POINTS);
+  });
+
+  it("sends a 30s step for the reported 15m window instead of the server's 3s default", async () => {
+    expect(await stepFor(900_000_000)).toBe("30s");
+  });
+
+  it("an explicit step_value still wins", async () => {
+    expect(await stepFor(900_000_000, { step_value: "60s" })).toBe("60s");
+  });
+});
+
 describe("streaming PromQL errors reach the user as sentences", () => {
   /**
    * The backend returns its internal envelope rather than a sentence. The axios
@@ -515,6 +546,37 @@ describe("streaming PromQL errors reach the user as sentences", () => {
     });
     expect(detail.message).toBe("stream not found");
     expect(detail.code).toBe(404);
+  });
+
+  it("shows error_detail instead of the generic server message", async () => {
+    const cause =
+      "Error, encoded message length too large: found 19015707 bytes, the limit is: 16777216 bytes";
+    const detail = await errorFrom({
+      content: { code: 500, message: "Server Internal Error", error_detail: cause },
+    });
+    expect(detail.message).toBe(cause);
+    expect(detail.code).toBe(500);
+  });
+
+  it("keeps a specific message over error_detail", async () => {
+    const detail = await errorFrom({
+      content: { message: ENVELOPE, error_detail: "grpc load task timeout" },
+    });
+    expect(detail.message).toBe("Search query timed out");
+  });
+
+  it("unwraps an ErrorCode envelope inside error_detail", async () => {
+    const detail = await errorFrom({
+      content: { code: 500, message: "Server Internal Error", error_detail: ENVELOPE },
+    });
+    expect(detail.message).toBe("Search query timed out");
+  });
+
+  it("truncates a long error_detail", async () => {
+    const detail = await errorFrom({
+      content: { code: 500, message: "Server Internal Error", error_detail: "x".repeat(400) },
+    });
+    expect(detail.message).toBe(`${"x".repeat(300)} ...`);
   });
 });
 

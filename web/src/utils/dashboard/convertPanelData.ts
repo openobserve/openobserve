@@ -348,7 +348,14 @@ export const convertPanelData = async (
     case "hostmap": {
       return {
         chartType: panelSchema.type,
-        ...convertHostmapData(panelSchema, data, store, metadata, chartPanelRef),
+        ...convertHostmapData(
+          panelSchema,
+          data,
+          store,
+          metadata,
+          chartPanelRef,
+          resultMetaData?.value ?? resultMetaData,
+        ),
       };
     }
     case "custom_chart": {

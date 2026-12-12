@@ -17,6 +17,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   isUnsupportedPanelChoice,
   keepLoadedPanelChoices,
+  panelAxisLabels,
   panelConfigRangeError,
   unsupportedChoiceEdits,
   validateConditions,
@@ -386,6 +387,88 @@ describe("validateSQLPanelFields — host map field rules", () => {
       breakdown: [field("dc"), field("rack"), field("host")],
     });
     expect(errors).toEqual(["Host map can group by at most 2 fields"]);
+  });
+});
+
+describe("validatePanel on a host map", () => {
+  const field = (alias: string) => ({
+    alias,
+    column: alias,
+    label: alias,
+    type: "raw",
+    rawQuery: alias,
+  });
+  const run = (fields: Record<string, ReturnType<typeof field>[]>, customQuery: boolean) => {
+    const errors: string[] = [];
+    validatePanel(
+      gt,
+      {
+        data: {
+          type: "hostmap",
+          queryType: "sql",
+          config: {},
+          queries: [
+            {
+              customQuery,
+              query: "SELECT 1",
+              fields: { x: [], y: [], breakdown: [], z: [], ...fields },
+            },
+          ],
+        },
+        layout: { currentQueryIndex: 0 },
+      },
+      errors,
+      true,
+      [],
+      "dashboard",
+      { state: { zoConfig: {} } },
+      () => true,
+    );
+    return errors;
+  };
+
+  it.each([false, true])("asks for the Entity by name (custom query: %s)", (customQuery) => {
+    expect(run({ y: [field("y_axis_1")] }, customQuery)).toEqual(["Add one field for the Entity"]);
+  });
+
+  it("asks for the Value by name", () => {
+    expect(run({ x: [field("x_axis_1")] }, true)).toEqual(["Add one field for the Value"]);
+  });
+
+  it("accepts a custom query with an entity, a value and two groups", () => {
+    expect(
+      run(
+        {
+          x: [field("x_axis_1")],
+          y: [field("y_axis_1")],
+          breakdown: [field("breakdown_1"), field("breakdown_2")],
+        },
+        true,
+      ),
+    ).toEqual([]);
+  });
+
+  it.each([
+    ["hostmap", "Entity", "Value"],
+    ["table", "First Column", "Other Columns"],
+    ["h-bar", "Y-Axis", "X-Axis"],
+    ["line", "X-Axis", "Y-Axis"],
+  ])("names the %s field slots as the editor does", (chartType, x, y) => {
+    expect(panelAxisLabels(gt, chartType)).toEqual({ x, y });
+  });
+
+  it("still skips field mapping for other custom query charts", () => {
+    const errors: string[] = [];
+    validateSQLPanelFields(
+      gt,
+      { type: "bar", queryType: "sql", queries: [{ customQuery: true, fields: { x: [], y: [] } }] },
+      0,
+      "X",
+      "Y",
+      errors,
+      true,
+    );
+    expect(errors).toEqual([]);
   });
 });
 

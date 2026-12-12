@@ -21,8 +21,9 @@ import { computeStepSeconds } from "@/utils/metrics/metricDefaults";
 import { promqlSeriesCap } from "@/utils/dashboard/convertStateTimelineData";
 import { isRowTimeline } from "@/utils/dashboard/chartTypeGroups";
 import { HEATMAP_MAX_COLUMNS } from "@/utils/dashboard/heatmapDefaults";
-import { parseSearchError } from "@/utils/query/searchError";
-import { gt } from "@/types/i18n";
+import { HOSTMAP_MAX_POINTS } from "@/utils/dashboard/convertHostmapData";
+import { parseSearchError, unwrapErrorCode, type SearchError } from "@/utils/query/searchError";
+import { gt, raw, type I18nText } from "@/types/i18n";
 import { convertOffsetToSeconds } from "@/utils/dashboard/dateTimeUtils";
 import { firedMatcher } from "@/plugins/correlation/alertSignal";
 import {
@@ -46,6 +47,32 @@ const fixedTimeRangeGap = (offSet: string, endTime: number) => {
   const ms = (FIXED_OFFSET_MS[offSet?.slice(-1)] ?? 0) * parseInt(offSet?.slice(0, -1));
   if (!(ms > 0)) return null;
   return { seconds: ms, periodAsStr: convertOffsetToSeconds(offSet, endTime).periodAsStr };
+};
+
+const MAX_ERROR_DETAIL_LENGTH = 300;
+
+const GENERIC_SERVER_ERROR = /^(server internal error|internal server error)\.?$/i;
+
+// A generic "Server Internal Error" hides the cause (e.g. the response size limit), which `error_detail` carries.
+export const promqlErrorMessage = (
+  err: unknown,
+  parsed: SearchError,
+  fallback: I18nText,
+): I18nText => {
+  if (parsed.message !== fallback && !GENERIC_SERVER_ERROR.test(parsed.message.trim())) {
+    return parsed.message;
+  }
+  type ErrorBody = { error_detail?: unknown };
+  const error = err as { content?: ErrorBody; response?: { data?: ErrorBody } } | null;
+  const body = error?.content ?? error?.response?.data ?? (error as ErrorBody | null);
+  const text = typeof body?.error_detail === "string" ? body.error_detail.trim() : "";
+  const detail = unwrapErrorCode(text)?.message || text;
+  if (!detail) return parsed.message;
+  return raw(
+    detail.length > MAX_ERROR_DETAIL_LENGTH
+      ? `${detail.slice(0, MAX_ERROR_DETAIL_LENGTH)} ...`
+      : detail,
+  );
 };
 
 type QueryPlan = { query: string; skip: boolean; error?: string };
@@ -257,9 +284,14 @@ export const usePanelPromQLExecutor = (ctx: {
             // ECharts fall over. So a heatmap without an explicit step gets one
             // that bounds the columns (applies to EVERY heatmap). An explicit
             // `step_value` still wins.
-            const isHeatmap = panelSchema.value?.type === "heatmap";
-            const heatmapStepValue =
-              isHeatmap && !queryStepValue && !panelStepValue
+            // A host map keeps one value per series; thousands of series at ~300 points overrun the server's response size limit.
+            const maxPointsByType: Record<string, number> = {
+              heatmap: HEATMAP_MAX_COLUMNS,
+              hostmap: HOSTMAP_MAX_POINTS,
+            };
+            const maxPoints = maxPointsByType[panelSchema.value?.type];
+            const boundedStepValue =
+              maxPoints && !queryStepValue && !panelStepValue
                 ? `${computeStepSeconds(
                     // MICROSECONDS. `selectedTimeObj` carries Dates built from the
                     // microsecond epoch the pickers emit, so the `.getTime()` values
@@ -267,7 +299,7 @@ export const usePanelPromQLExecutor = (ctx: {
                     // matching `__range_seconds` conversion in
                     // usePanelVariableSubstitution. Divide by 1e6 to get seconds.
                     (endISOTimestamp - startISOTimestamp) / 1_000_000,
-                    HEATMAP_MAX_COLUMNS,
+                    maxPoints,
                   )}s`
                 : undefined;
 
@@ -314,7 +346,7 @@ export const usePanelPromQLExecutor = (ctx: {
                     ? queryStepValue
                     : panelStepValue
                       ? panelStepValue
-                      : (heatmapStepValue ?? "0"),
+                      : (boundedStepValue ?? "0"),
                   // A state timeline needs samples over time, so it ignores a stored instant setting.
                   query_type: isRowTimeline(panelSchema.value?.type)
                     ? "range"
@@ -404,10 +436,11 @@ export const usePanelPromQLExecutor = (ctx: {
                 // parseSearchError unwraps the backend's internal error envelope
                 // ("Error during planning: ErrorCode# {...}") into a readable
                 // sentence; the raw `content.message` would show the envelope.
-                const parsed = parseSearchError(err, gt("search.unknownError"));
+                const fallback = gt("search.unknownError");
+                const parsed = parseSearchError(err, fallback);
 
                 state.errorDetail = {
-                  message: parsed.message,
+                  message: promqlErrorMessage(err, parsed, fallback),
                   code: parsed.code ?? "",
                 };
 

@@ -22,6 +22,7 @@ import {
   convertHostmapData,
   dropEmptyGroupLevels,
   fitHostmapLabel,
+  fitSiblingLabels,
   flattenHostmapTree,
   hostmapDrilldownSeries,
   hostmapEntityColumn,
@@ -34,6 +35,7 @@ import {
   naturalCompare,
   promqlHostmapEntities,
   reduceHostmapValues,
+  sharedAffixes,
   sqlHostmapEntities,
   toHostmapNumber,
   type HostmapEntity,
@@ -525,6 +527,63 @@ describe("convertHostmapData", () => {
     expect(result.extras.seriesLimit.displayCapMessage).toBe("Showing 10 of 30 cells.");
   });
 
+  it("says at least when the cap-plus-one row the request asks for arrives", () => {
+    const fleet = Array.from({ length: 11 }, (_, i) => sqlRow(`gpu${i}`, "", "", i));
+    const result = convertHostmapData(
+      sqlPanel({}, 0),
+      [fleet],
+      store({ max_dashboard_hostmap_cells: 10 }),
+    );
+    expect(cellsOf(result)).toHaveLength(10);
+    expect(result.extras.seriesLimit.displayCapMessage).toBe("Showing 10 of at least 11 cells.");
+  });
+
+  it("says the rows stopped when the server capped them below the cell cap", () => {
+    const fleet = Array.from({ length: 3000 }, (_, i) => sqlRow(`host${i}`, "", "", i));
+    const result = convertHostmapData(sqlPanel({}, 0), [fleet], store(), undefined, undefined, [
+      [{ is_partial: true, function_error: ["Warn: results are capped to meet default limit"] }],
+    ]);
+    expect(cellsOf(result)).toHaveLength(3000);
+    expect(result.extras.seriesLimit.displayCapMessage).toBe(
+      "Results stopped at 3,000 rows; some hosts may be missing.",
+    );
+  });
+
+  it("says the rows stopped, not a host count, when several rows reduce into each host", () => {
+    const samples = Array.from({ length: 11 }, (_, i) =>
+      sqlRow(`gpu${i % 3}`, "", "", i, { _timestamp: i }),
+    );
+    const result = convertHostmapData(
+      sqlPanel({}, 0),
+      [samples],
+      store({ max_dashboard_hostmap_cells: 10 }),
+    );
+    expect(cellsOf(result)).toHaveLength(3);
+    expect(result.extras.seriesLimit.displayCapMessage).toBe(
+      "Results stopped at 11 rows; some hosts may be missing.",
+    );
+  });
+
+  it("treats rows under a larger server default limit as complete", () => {
+    const fleet = Array.from({ length: 11 }, (_, i) => sqlRow(`gpu${i}`, "", "", i));
+    const result = convertHostmapData(
+      sqlPanel({}, 0),
+      [fleet],
+      store({ max_dashboard_hostmap_cells: 10, query_default_limit: 20 }),
+    );
+    expect(result.extras.seriesLimit.displayCapMessage).toBe("Showing 10 of 11 cells.");
+  });
+
+  it("keeps a PromQL map that loaded every series free of the at least notice", () => {
+    const result = convertHostmapData(
+      promqlPanel({ hostmap_entity_label: "gpu" }),
+      [{ result: Array.from({ length: 3 }, (_, i) => series({ gpu: `g${i}` }, [[1, "1"]])) }],
+      store({ max_dashboard_hostmap_cells: 2 }),
+      { seriesLimiting: { uniqueSeriesSeen: 3, metricsStored: 3 } },
+    );
+    expect(result.extras.seriesLimit.displayCapMessage).toBe("Showing 2 of 3 cells.");
+  });
+
   it("converts 5,000 cells without a notice and with a hit-testable cell per entity", () => {
     const fleet = Array.from({ length: HOSTMAP_MAX_CELLS }, (_, i) =>
       sqlRow(`gpu${i % 8}`, `rack-${Math.floor(i / 512)}`, `host-${Math.floor(i / 8)}`, i % 97),
@@ -823,5 +882,132 @@ describe("hostmap PromQL series limit", () => {
     );
     expect(cellsOf(result)).toHaveLength(512);
     expect(result.extras.seriesLimit).toBeUndefined();
+  });
+});
+
+describe("hostmap sibling labels and unmapped text", () => {
+  const nodes = [
+    "ip-10-1-101-137.us-east-2.compute.internal",
+    "ip-10-1-102-209.us-east-2.compute.internal",
+  ];
+
+  it("strips the start and end sibling names share, cut back to whole tokens", () => {
+    const affixes = sharedAffixes(nodes);
+    expect(affixes).toEqual({ prefix: 8, suffix: ".us-east-2.compute.internal".length });
+    expect(sharedAffixes(["only-one"])).toEqual({ prefix: 0, suffix: 0 });
+    expect(sharedAffixes(["node", "node-2"])).toEqual({ prefix: 0, suffix: 0 });
+  });
+
+  it("keeps the part sibling group names differ in when a 140px header cuts them", () => {
+    const affixes = sharedAffixes(nodes);
+    const [a, b] = nodes.map((name) => fitHostmapLabel(name, 140, undefined, affixes).text);
+    expect(a).not.toBe(b);
+    expect(a).toBe("…101-137…");
+    expect(b).toBe("…102-209…");
+    // Without sibling context both collapse to the same cut.
+    expect(fitHostmapLabel(nodes[0], 116).text).toBe(fitHostmapLabel(nodes[1], 116).text);
+  });
+
+  it("leaves a name whole when it fits, and cuts the distinguishing part when even that is too wide", () => {
+    const affixes = sharedAffixes(nodes);
+    expect(fitHostmapLabel(nodes[0], 400, undefined, affixes).text).toBe(nodes[0]);
+    const tight = fitHostmapLabel(nodes[0], 40, undefined, affixes).text;
+    expect(tight.startsWith("…")).toBe(true);
+    expect(tight.endsWith("…")).toBe(true);
+    expect(tight.length).toBeLessThanOrEqual(Math.floor(40 / (9 * 0.6)));
+  });
+
+  it("titles sibling node frames apart in a narrow panel", () => {
+    const rows = nodes.flatMap((node) =>
+      ["a", "b"].map((pod) => sqlRow(`${node}-${pod}`, node, "", 1)),
+    );
+    const result = convertHostmapData(sqlPanel({}, 1), [rows], store());
+    expect(result.extras.hostmapNotice).toBeNull();
+    const render = result.options.series[1].renderItem;
+    const titles = [0, 1].map(
+      (dataIndex) => render({ dataIndex }, api(300, 200)).children[2].style.text,
+    );
+    expect(titles[0]).not.toBe(titles[1]);
+    expect(titles[0]).toMatch(/^….*137…$/);
+    const tooltip = result.options.tooltip.formatter({ seriesIndex: 1, dataIndex: 0 });
+    expect(tooltip).toContain(nodes[0]);
+  });
+
+  const mixed = [
+    "aks-nodepool1-12345678-vmss00004p9qh",
+    "gke-pool-a-c4fm",
+    ...nodes,
+    "ip-10-1-103-11.us-east-2.compute.internal",
+  ];
+  const ipNodes = mixed.filter((name) => name.startsWith("ip-"));
+
+  it.each([46, 60, 80, 100, 116])(
+    "tells mixed-pool siblings apart at a %ipx label width",
+    (width) => {
+      const fits = fitSiblingLabels(mixed, width);
+      const ipLabels = ipNodes.map((name) => fits.get(name)?.text);
+      expect(new Set(ipLabels).size).toBe(ipNodes.length);
+      // A label that collided with nothing keeps its plain fit.
+      expect(fits.get("gke-pool-a-c4fm")).toEqual(fitHostmapLabel("gke-pool-a-c4fm", width));
+    },
+  );
+
+  it("titles mixed-pool node frames apart at 70 to 140px headers", () => {
+    const rows = mixed.map((node) => sqlRow(`${node}-pod`, node, "", 1));
+    const result = convertHostmapData(sqlPanel({}, 1), [rows], store());
+    const render = result.options.series[1].renderItem;
+    [140, 280, 420, 700].forEach((panelWidth) => {
+      const frames = mixed.map((_, dataIndex) => render({ dataIndex }, api(panelWidth, 400)));
+      const ipTitles = frames
+        .map((frame) => frame.children[2].style.text)
+        .filter((_: string, index: number) => mixed[index].startsWith("ip-"));
+      expect(new Set(ipTitles).size).toBe(ipNodes.length);
+    });
+  });
+
+  it("tells mixed-pool cell names apart within one group", () => {
+    const rows = mixed.map((node) => sqlRow(node, "", "", 1));
+    const result = convertHostmapData(sqlPanel({ hostmap_cell_label: "name" }, 0), [rows], store());
+    const render = result.options.series[0].renderItem;
+    const labels = mixed.map(
+      (_, dataIndex) => render({ dataIndex }, api(400, 120)).children?.[1].style.text,
+    );
+    const ipLabels = labels.filter((_, index) => mixed[index].startsWith("ip-"));
+    expect(ipLabels.every((label) => typeof label === "string")).toBe(true);
+    expect(new Set(ipLabels).size).toBe(ipNodes.length);
+  });
+
+  it("lists unmapped text apart from no data, drawn solid, with a notice counting it", () => {
+    const panel = sqlPanel({ mappings: [{ type: "value", value: "ok", color: "#00aa00" }] }, 0);
+    const result = convertHostmapData(
+      panel,
+      [
+        [
+          sqlRow("a", "", "", "ok"),
+          sqlRow("b", "", "", "lost"),
+          sqlRow("c", "", "", "gone"),
+          sqlRow("d", "", "", null),
+        ],
+      ],
+      store(),
+    );
+    expect(result.options.legend.data.slice(-2)).toEqual(["Unmapped text", "No data"]);
+    const render = result.options.series[0].renderItem;
+    expect(render({ dataIndex: 1 }, api()).style.lineDash).toBeUndefined();
+    expect(render({ dataIndex: 3 }, api()).style.lineDash).toEqual([2, 2]);
+    expect(result.extras.hostmapNotice).toEqual({ unmappedText: 2 });
+    expect(result.extras.seriesLimit).toBeUndefined();
+  });
+
+  it("drops the No data entry when every uncoloured cell is unmapped text", () => {
+    const panel = sqlPanel({ mappings: [{ type: "value", value: "ok", color: "#00aa00" }] }, 0);
+    const result = convertHostmapData(
+      panel,
+      [[sqlRow("a", "", "", "ok"), sqlRow("b", "", "", "lost")]],
+      store(),
+    );
+    expect(result.options.legend.data).toContain("Unmapped text");
+    expect(result.options.legend.data).not.toContain("No data");
+    expect(result.extras.hostmapNotice).toEqual({ unmappedText: 1 });
   });
 });

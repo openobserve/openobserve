@@ -8,9 +8,13 @@ import {
 import { ALERT_PREFILL_VERSION, type AlertPrefill } from "@/ts/interfaces/alertPrefill";
 
 const mockRouterPush = vi.fn();
+const mockFrom = "/dashboards/view?dashboard=d1&tab=t1";
 vi.mock("vue-router", async (importOriginal) => {
   const actual = (await importOriginal()) as any;
-  return { ...actual, useRouter: () => ({ push: mockRouterPush }) };
+  return {
+    ...actual,
+    useRouter: () => ({ push: mockRouterPush, currentRoute: { value: { fullPath: mockFrom } } }),
+  };
 });
 
 const mockStore = { state: { selectedOrganization: { identifier: "acme" } } };
@@ -74,6 +78,19 @@ describe("useAlertCreation", () => {
     expect(openAlertCreation(prefill({ streamName: "" }))).toBe(false);
     expect(mockRouterPush).not.toHaveBeenCalled();
     expect(sessionStorage.getItem(ALERT_PREFILL_KEY)).toBeNull();
+  });
+
+  it("records where a panel alert started, so Cancel can return there", () => {
+    const { openAlertCreation } = useAlertCreation();
+    openAlertCreation(prefill({ source: "panel" }));
+    expect(readAlertPrefill()?.returnTo).toBe(mockFrom);
+    expect(mockRouterPush.mock.calls[0][0].query.returnTo).toBeUndefined();
+  });
+
+  it("records no return path for a source that lands on the alert list", () => {
+    const { openAlertCreation } = useAlertCreation();
+    openAlertCreation(prefill());
+    expect(readAlertPrefill()?.returnTo).toBeUndefined();
   });
 
   const withAlerts = (state: string) => ({

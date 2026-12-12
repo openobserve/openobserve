@@ -67,6 +67,14 @@ export const readAlertPrefill = (): AlertPrefill | null => {
   }
 };
 
+/** The stored prefill's return path; a value that is not an in-app path (e.g. `//host`) is ignored. */
+export const readAlertReturnTo = (): string | null => {
+  const returnTo = readAlertPrefill()?.returnTo;
+  return typeof returnTo === "string" && returnTo.startsWith("/") && !returnTo.startsWith("//")
+    ? returnTo
+    : null;
+};
+
 export const clearAlertPrefill = (): void => {
   try {
     sessionStorage.removeItem(ALERT_PREFILL_KEY);

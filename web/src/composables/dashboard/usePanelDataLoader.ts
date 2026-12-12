@@ -43,7 +43,7 @@ import { useAnnotations } from "./useAnnotations";
 import { deployMarkerScope } from "./deployMarkerScope";
 import useHttpStreamingSearch from "../useStreamingSearch";
 import { checkIfConfigChangeRequiredApiCallOrNot } from "@/utils/dashboard/checkConfigChangeApiCall";
-import { usePanelPromQLExecutor } from "./usePanelPromQLExecutor";
+import { promqlErrorMessage, usePanelPromQLExecutor } from "./usePanelPromQLExecutor";
 import { usePanelSQLExecutor } from "./usePanelSQLExecutor";
 import useStreams from "@/composables/useStreams";
 import { gt } from "@/types/i18n";
@@ -671,10 +671,11 @@ export const usePanelDataLoader = (
         // ("Error during planning: ErrorCode# {...}") rather than a sentence.
         // parseSearchError digs the readable message out and truncates it, and
         // guarantees a non-empty message.
-        const parsed = parseSearchError(error);
+        const fallback = gt("search.queryFailed");
+        const parsed = parseSearchError(error, fallback);
 
         state.errorDetail = {
-          message: parsed.message,
+          message: promqlErrorMessage(error, parsed, fallback),
           // `parseSearchError` already folds the HTTP status into `code`.
           code: parsed.code ?? "",
         };
