@@ -39,6 +39,7 @@ const fake = vi.hoisted(() => ({
   flows: {} as Record<string, any>,
   matchers: {} as Record<string, any>,
   hasUserData: null as any,
+  hasUserStream: null as any,
   noResources: null as any,
   browser: {
     saveBuiltIn: vi.fn(),
@@ -53,7 +54,11 @@ vi.mock("@/composables/starterPacks/useStarterPackMatcher", () => ({
     fake.matchers[pack.id],
 }));
 vi.mock("@/composables/useOrgHasUserData", () => ({
-  useOrgHasUserData: () => ({ hasUserData: fake.hasUserData, isFetching: ref(false) }),
+  useOrgHasUserData: () => ({
+    hasUserData: fake.hasUserData,
+    hasUserStream: fake.hasUserStream,
+    isFetching: ref(false),
+  }),
 }));
 vi.mock("@/composables/useOrgResources", () => ({
   useOrgHasNoResources: () => ({ noResources: fake.noResources }),
@@ -114,6 +119,7 @@ describe("StarterPackHomeSection", () => {
     fake.flows = { kubernetes: fakeFlow(), hosts: fakeFlow({ pack: HOSTS_PACK }) };
     fake.matchers = { kubernetes: matcherDouble(), hosts: matcherDouble() };
     fake.hasUserData = ref(true);
+    fake.hasUserStream = ref(true);
     fake.noResources = ref(true);
     fake.browser.saveBuiltIn.mockClear();
   });
@@ -456,12 +462,42 @@ describe("StarterPackHomeSection", () => {
 
   it("shows nothing while the org has no data of its own", async () => {
     fake.hasUserData = ref(false);
+    fake.hasUserStream = ref(false);
     const wrapper = await render();
     expect(has(wrapper, "home-pack-label")).toBe(false);
     expect(has(wrapper, "home-pack-list-row-kubernetes")).toBe(false);
     expect(has(wrapper, "home-pack-card-skeleton")).toBe(false);
     expect(has(wrapper, "home-pack-empty")).toBe(false);
     expect(has(wrapper, "home-pack-find-other")).toBe(false);
+    expect(homeOf(wrapper).offerShown.value).toBe(false);
+  });
+
+  it("offers the packs while the org's own streams are listed but their stats are pending", async () => {
+    fake.hasUserData = ref(undefined);
+    const wrapper = await render();
+    expect(has(wrapper, "home-pack-label")).toBe(true);
+    expect(has(wrapper, "home-pack-list-row-kubernetes")).toBe(true);
+    expect(homeOf(wrapper).offerShown.value).toBe(true);
+  });
+
+  it.each([
+    ["no stream of its own is listed", false, false],
+    ["the stream lists have not answered", undefined, undefined],
+  ])("shows nothing while %s", async (_what, hasUserData, hasUserStream) => {
+    fake.hasUserData = ref(hasUserData);
+    fake.hasUserStream = ref(hasUserStream);
+    const wrapper = await render();
+    expect(has(wrapper, "home-pack-label")).toBe(false);
+    expect(has(wrapper, "home-pack-list-row-kubernetes")).toBe(false);
+    expect(homeOf(wrapper).offerShown.value).toBe(false);
+  });
+
+  it("shows nothing in an org with resources while its stream stats are pending", async () => {
+    fake.hasUserData = ref(undefined);
+    fake.noResources = ref(false);
+    const wrapper = await render();
+    expect(has(wrapper, "home-pack-label")).toBe(false);
+    expect(has(wrapper, "home-pack-list-row-kubernetes")).toBe(false);
     expect(homeOf(wrapper).offerShown.value).toBe(false);
   });
 
@@ -558,6 +594,7 @@ describe("StarterPackHomeSection", () => {
 
   it("says only that access is missing to a member refused every read of the org", async () => {
     fake.hasUserData = ref(undefined);
+    fake.hasUserStream = ref(undefined);
     fake.noResources = ref(false);
     fake.flows.kubernetes.forbidden.value = true;
     const wrapper = await render();

@@ -113,7 +113,7 @@ pub(crate) async fn read_query_endpoints_response(
         namespace: q.namespace.clone(),
         ..Default::default()
     };
-    // Carried into the search — see `run_dbm_search`.
+    // Carried into the search — see `run_trace_search`.
     // The search-layer spelling of the caller: the `run_*_search` helpers
     // take an `Option`, while the auth gates take the plain `&str` param.
     let search_user = Some(user_id);
@@ -123,7 +123,7 @@ pub(crate) async fn read_query_endpoints_response(
         &scope.span_sql_preds_for("dbspan."),
         limit,
     );
-    match rollup::run_dbm_search(org_id, search_user, sql, start_time, end_time, true).await {
+    match run_trace_search(org_id, search_user, sql, start_time, end_time, true).await {
         Ok(hits) => MetaHttpResponse::json(json!({ "hits": hits })),
         Err(e) => {
             log::error!("[DbMonitoring] endpoints query failed for {org_id}/{stream}: {e}");

@@ -104,6 +104,8 @@ mod tests {
             Some(ProtectedReader::AutoResolve)
         );
         for name in [
+            crate::meta::telemetry_advisor::FACTS_STREAM,
+            crate::meta::telemetry_advisor::FINDINGS_STREAM,
             "_o2_service_graph",
             "default",
             "_o2_alert_calibration_digests_x",

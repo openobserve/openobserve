@@ -693,6 +693,7 @@ describe("convertPanelData", () => {
         mockAnnotations,
         false,
         undefined,
+        false,
       );
     });
 
@@ -922,6 +923,7 @@ describe("convertPanelData", () => {
         mockAnnotations,
         true,
         undefined,
+        false,
       );
     });
 
@@ -995,6 +997,7 @@ describe("convertPanelData", () => {
         expect.anything(),
         false,
         undefined,
+        false,
       );
     });
 

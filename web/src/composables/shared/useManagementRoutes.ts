@@ -1,6 +1,6 @@
 import config from "@/aws-exports";
 import { routeGuard } from "@/utils/zincutils";
-import { withFeatureGate } from "@/utils/enterpriseFeatures";
+import { isOssBuild, notFoundLocation, withFeatureGate } from "@/utils/enterpriseFeatures";
 import { withLicenseFeature } from "@/utils/featureGate";
 import { oncallRouteGuard } from "./oncallRouteGuard";
 import { slackRouteGuard } from "./slackRouteGuard";
@@ -109,15 +109,15 @@ const useManagementRoutes = () => {
     }),
   });
 
-  // Shared stand-in page for any enterprise/cloud-only route this build
-  // doesn't unlock — every `withFeatureGate` redirect lands here.
+  // Stand-in for a feature this build offers but doesn't unlock; an OSS build hides these, so old links 404.
   routes.push({
     path: "enterprise-locked",
     name: "enterpriseFeatureLocked",
     component: () => import("@/components/EnterpriseFeatureLocked.vue"),
     meta: { titleKey: "enterpriseFeature.lockedTitle" },
     beforeEnter(to: any, from: any, next: any) {
-      routeGuard(to, from, next);
+      if (isOssBuild()) next(notFoundLocation(to));
+      else routeGuard(to, from, next);
     },
   });
 
@@ -306,6 +306,13 @@ const useManagementRoutes = () => {
           component: () => import("@/components/settings/License.vue"),
           beforeEnter: withFeatureGate("license", routeGuard),
         },
+      ],
+    );
+  }
+  // Announcements has no locked OSS page: its API exists only in enterprise.
+  if (config.isEnterprise == "true") {
+    routes[0].children.push(
+      ...[
         {
           path: "secrets",
           name: "secrets",
@@ -314,24 +321,10 @@ const useManagementRoutes = () => {
             keepAlive: true,
             titleKey: "secrets.title",
           },
-          beforeEnter: withFeatureGate("secrets", routeGuard),
-        },
-        {
-          path: "secret_store_status",
-          name: "secretStoreStatus",
-          component: () => import("@/views/Secrets/SecretStoreStatusPage.vue"),
-          meta: {
-            titleKey: "secrets.rootStatus.title",
+          beforeEnter(to: any, from: any, next: any) {
+            routeGuard(to, from, next);
           },
-          beforeEnter: withFeatureGate("secrets", routeGuard),
         },
-      ],
-    );
-  }
-  // Announcements has no locked OSS page: its API exists only in enterprise.
-  if (config.isEnterprise == "true") {
-    routes[0].children.push(
-      ...[
         {
           path: "announcements",
           name: "announcementBanners",

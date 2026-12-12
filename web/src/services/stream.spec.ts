@@ -251,6 +251,171 @@ describe("stream service", () => {
     });
   });
 
+  describe("path segments", () => {
+    const hostile = "../../../config/logout?";
+
+    it("keeps a traversal stream name inside /api/{org}/streams/ for schema", async () => {
+      mockHttpInstance.get.mockResolvedValue({ data: {} });
+
+      await stream.schema("default", hostile, "logs");
+
+      expect(mockHttpInstance.get).toHaveBeenCalledWith(
+        "/api/default/streams/..%2F..%2F..%2Fconfig%2Flogout%3F/schema?type=logs",
+      );
+    });
+
+    it("encodes the org identifier too", async () => {
+      mockHttpInstance.get.mockResolvedValue({ data: {} });
+
+      await stream.schema("../x", "logs_stream", "logs");
+
+      expect(mockHttpInstance.get).toHaveBeenCalledWith(
+        "/api/..%2Fx/streams/logs_stream/schema?type=logs",
+      );
+    });
+
+    it("encodes the stream name for settings, create, delete and delete_fields", async () => {
+      mockHttpInstance.put.mockResolvedValue({ data: {} });
+      mockHttpInstance.post.mockResolvedValue({ data: {} });
+      mockHttpInstance.delete.mockResolvedValue({ data: {} });
+
+      await stream.updateSettings("default", hostile, "logs", {});
+      await stream.createStream("default", hostile, "logs", {});
+      await stream.delete("default", hostile, "logs");
+      await stream.deleteFields("default", hostile, "logs", [] as any);
+
+      const encoded = "..%2F..%2F..%2Fconfig%2Flogout%3F";
+      expect(mockHttpInstance.put.mock.calls[0][0]).toBe(
+        `/api/default/streams/${encoded}/settings?type=logs`,
+      );
+      expect(mockHttpInstance.post.mock.calls[0][0]).toBe(
+        `/api/default/streams/${encoded}?type=logs`,
+      );
+      expect(mockHttpInstance.delete.mock.calls[0][0]).toBe(
+        `/api/default/streams/${encoded}?type=logs&delete_all=true`,
+      );
+      expect(mockHttpInstance.put.mock.calls[1][0]).toBe(
+        `/api/default/streams/${encoded}/delete_fields?type=logs`,
+      );
+    });
+
+    it("encodes the stream name for field values", async () => {
+      mockHttpInstance.get.mockResolvedValue({ data: {} });
+
+      await stream.fieldValues({
+        org_identifier: "default",
+        stream_name: hostile,
+        fields: ["a"],
+        size: 10,
+        start_time: 1,
+        end_time: 2,
+      });
+
+      expect(mockHttpInstance.get.mock.calls[0][0]).toMatch(
+        /^\/api\/default\/\.\.%2F\.\.%2F\.\.%2Fconfig%2Flogout%3F\/_values\?/,
+      );
+    });
+
+    it.each([
+      [".", "%252E"],
+      ["..", "%252E%252E"],
+    ])("sends the dot segment %j as an inert name, not a path step", async (name, sent) => {
+      mockHttpInstance.get.mockResolvedValue({ data: {} });
+
+      await stream.schema("default", name, "logs");
+      await stream.schema(name, "s", "logs");
+
+      expect(mockHttpInstance.get.mock.calls[0][0]).toBe(
+        `/api/default/streams/${sent}/schema?type=logs`,
+      );
+      expect(mockHttpInstance.get.mock.calls[1][0]).toBe(`/api/${sent}/streams/s/schema?type=logs`);
+    });
+
+    it("keeps dots inside a longer name unchanged", async () => {
+      mockHttpInstance.get.mockResolvedValue({ data: {} });
+
+      await stream.schema("default", "app.v2", "logs");
+
+      expect(mockHttpInstance.get).toHaveBeenCalledWith(
+        "/api/default/streams/app.v2/schema?type=logs",
+      );
+    });
+
+    it.each(["../../../config/logout?", "a/../../b", "%2e%2e"])(
+      "resolves the schema URL for %j to a path under /api/default/streams/",
+      async (name) => {
+        mockHttpInstance.get.mockResolvedValue({ data: {} });
+
+        await stream.schema("default", name, "logs");
+
+        const { pathname } = new URL(mockHttpInstance.get.mock.calls[0][0], "http://host");
+        expect(pathname.startsWith("/api/default/streams/")).toBe(true);
+        expect(pathname.endsWith("/schema")).toBe(true);
+      },
+    );
+
+    it("encodes the org of a stream list request", async () => {
+      mockHttpInstance.get.mockResolvedValue({ data: {} });
+
+      await stream.nameList("../x", "logs", false);
+
+      expect(mockHttpInstance.get.mock.calls[0][0]).toBe("/api/..%2Fx/streams?type=logs");
+    });
+
+    it("encodes the org and label of a label-values request", async () => {
+      mockHttpInstance.get.mockResolvedValue({ data: {} });
+
+      await stream.labelValues({
+        org_identifier: "../x",
+        stream_name: "s",
+        start_time: 1,
+        end_time: 2,
+        label: "a/b",
+      });
+
+      expect(mockHttpInstance.get.mock.calls[0][0]).toMatch(
+        /^\/api\/\.\.%2Fx\/prometheus\/api\/v1\/label\/a%2Fb\/values\?/,
+      );
+    });
+
+    it("keeps a colon in a stream name literal, which the permission check reads from the raw path", async () => {
+      mockHttpInstance.get.mockResolvedValue({ data: {} });
+      mockHttpInstance.put.mockResolvedValue({ data: {} });
+      mockHttpInstance.delete.mockResolvedValue({ data: {} });
+
+      await stream.schema("default", "job:http_requests:rate5m", "metrics");
+      await stream.updateSettings("default", "job:http_requests:rate5m", "metrics", {});
+      await stream.delete("default", "job:http_requests:rate5m", "metrics");
+
+      expect(mockHttpInstance.get.mock.calls[0][0]).toBe(
+        "/api/default/streams/job:http_requests:rate5m/schema?type=metrics",
+      );
+      expect(mockHttpInstance.put.mock.calls[0][0]).toBe(
+        "/api/default/streams/job:http_requests:rate5m/settings?type=metrics",
+      );
+      expect(mockHttpInstance.delete.mock.calls[0][0]).toBe(
+        "/api/default/streams/job:http_requests:rate5m?type=metrics&delete_all=true",
+      );
+    });
+
+    it("encodes the stream name for trace field values", async () => {
+      mockHttpInstance.get.mockResolvedValue({ data: {} });
+
+      await stream.tracesFieldValues({
+        org_identifier: "default",
+        stream_name: hostile,
+        fields: ["a"],
+        size: 10,
+        start_time: 1,
+        end_time: 2,
+      });
+
+      expect(mockHttpInstance.get.mock.calls[0][0]).toMatch(
+        /^\/api\/default\/\.\.%2F\.\.%2F\.\.%2Fconfig%2Flogout%3F\/_values\?/,
+      );
+    });
+  });
+
   describe("updateSettings", () => {
     it("should make PUT request to update stream settings with type", async () => {
       const params = {

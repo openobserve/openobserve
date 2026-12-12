@@ -14,20 +14,15 @@ You should have received a copy of the GNU Affero General Public License
 along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
-<script setup lang="ts">
-import CredentialCodeBlock from "@/components/ingestion/CredentialCodeBlock.vue";
-import IngestionContent from "@/components/ingestion/IngestionContent.vue";
-import IngestionDocLink from "@/components/ingestion/IngestionDocLink.vue";
-import useIngestion from "@/composables/useIngestion";
-const name = "ansible";
-const { devopsContent, devopsDocURLs } = useIngestion();
-const content = devopsContent.replace("[STREAM_NAME]", name.replace(" ", "_").toLowerCase());
-const docURL = devopsDocURLs[name];
-</script>
-
 <template>
-  <IngestionContent>
-    <CredentialCodeBlock slug="ansible" :content="content" />
-    <IngestionDocLink :href="docURL" />
-  </IngestionContent>
+  <DataSourceSetupCard slug="ansible" />
 </template>
+
+<script setup lang="ts">
+import DataSourceSetupCard from "@/components/ingestion/setupCard/DataSourceSetupCard.vue";
+
+defineProps<{
+  currOrgIdentifier?: string;
+  currUserEmail?: string;
+}>();
+</script>

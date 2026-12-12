@@ -187,7 +187,7 @@ pub(super) async fn place_for_record(
     if !(2..=MAX_PLACES).contains(&places.len()) {
         return None;
     }
-    search_service::check_org_search_allowed(org_id).ok()?;
+    search_service::gate::check_org_search_allowed(org_id).ok()?;
     let mut places: Vec<Place> = places
         .into_iter()
         .map(|place| Place {

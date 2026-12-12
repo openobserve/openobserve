@@ -530,6 +530,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   v-show="!showTableSkeleton"
                   ref="searchTableRef"
                   focus-toolbar
+                  cell-actions-in-row
                   :columns="tableColumns"
                   :data="tableRows"
                   :wrap="searchObj.meta.toggleSourceWrap"
@@ -611,7 +612,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
                   <!-- Per-cell hover actions: AI button on the timestamp cell; copy /
                  add-search-term on closable field cells. -->
-                  <template #cell-hover-actions="{ row, column, value, active, menu }">
+                  <template #cell-hover-actions="{ row, column, value, active, menu, close }">
                     <ODropdown v-if="menu">
                       <template #trigger>
                         <OButton
@@ -638,8 +639,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         <ToolbarAddToChat
                           v-if="assistantDoorsShown"
                           data-test="logs-search-result-ai-btn"
+                          :label="t('assistant.entry.addLogRow')"
                           :door="() => logRowDoor(row)"
                           :user-org-key="userOrgKey"
+                          @add-to-chat="close"
                         />
                       </template>
                       <CellActions
@@ -653,6 +656,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         :hide-ai="column.id === 'source'"
                         copy-in-place
                         @add-search-term="addSearchTerm"
+                        @add-to-chat="close"
                       />
                     </template>
                   </template>
@@ -1085,6 +1089,7 @@ import { useSettledValue } from "@/composables/useSettledValue";
 import { STALE_DIM, STALE_DIM_DELAY_MS } from "@/lib/styles/motion";
 import { isFilterableLogField } from "@/utils/logs/streamNameColumn";
 import useBreakpoint from "@/composables/useBreakpoint";
+import { logsRowHeightFor } from "@/utils/logs/logsTableLayout";
 import {
   buildPatternVolumeContext,
   fetchWindowTotal,
@@ -1210,6 +1215,13 @@ export default defineComponent({
             (_field) => _field !== (this.store?.state?.zoConfig?.timestamp_column || "_timestamp"),
           );
           this.updatedLocalLogFilterField();
+          // Rebuild so the fill-remaining flag moves to the new last column; the moved one gets its resize handle back.
+          const shown = new Set(this.searchObj.data.resultGrid.columns.map((c: any) => c.id));
+          this.updateGridColumns();
+          // The rebuild re-adds a closed _stream_name; a reorder must not bring a column back.
+          this.searchObj.data.resultGrid.columns = this.searchObj.data.resultGrid.columns.filter(
+            (c: any) => shown.has(c.id),
+          );
         }
       }
     },
@@ -1271,12 +1283,17 @@ export default defineComponent({
       // `name`. resultGrid.columns holds column objects, so match on id there and
       // fall back to id for the selectedFields (string) lookup.
       const field = col.name ?? col.id;
-      const RGIndex = this.searchObj.data.resultGrid.columns.findIndex((c: any) => c.id === col.id);
-      if (RGIndex !== -1) this.searchObj.data.resultGrid.columns.splice(RGIndex, 1);
-
       const SFIndex = selectedFields.indexOf(field);
 
-      if (SFIndex !== -1) selectedFields.splice(SFIndex, 1);
+      if (SFIndex !== -1) {
+        selectedFields.splice(SFIndex, 1);
+      } else {
+        // A system column (e.g. _stream_name) is not in selectedFields, so a rebuild would bring it back.
+        const RGIndex = this.searchObj.data.resultGrid.columns.findIndex(
+          (c: any) => c.id === col.id,
+        );
+        if (RGIndex !== -1) this.searchObj.data.resultGrid.columns.splice(RGIndex, 1);
+      }
 
       this.searchObj.data.stream.selectedFields = selectedFields.filter(
         (_field) => _field !== (this.store?.state?.zoConfig?.timestamp_column || "_timestamp"),
@@ -1284,6 +1301,8 @@ export default defineComponent({
 
       this.searchObj.organizationIdentifier = this.store.state.selectedOrganization.identifier;
       this.updatedLocalLogFilterField();
+      // Rebuild after persisting, so the table skips the half-removed state the debounced rebuild used to leave.
+      if (SFIndex !== -1) this.updateGridColumns();
     },
     onChartUpdate({ start, end }: { start: any; end: any }) {
       this.searchObj.meta.showDetailTab = false;
@@ -3084,7 +3103,7 @@ export default defineComponent({
     const doorBoundOrg = computed(() => loadedOrg.value);
     const coarsePointer =
       typeof window !== "undefined" && !!window.matchMedia?.("(pointer: coarse)")?.matches;
-    const logsRowHeight = computed(() => (coarsePointer || isMobile.value ? 44 : 20));
+    const logsRowHeight = computed(() => logsRowHeightFor(coarsePointer || isMobile.value));
     const doorBase = (row?: Record<string, unknown>) => () =>
       logsDoorBase(searchObj, store.state, row);
 
@@ -3424,6 +3443,7 @@ export default defineComponent({
       tableColumns,
       tableRows,
       reorderSelectedFields,
+      updateGridColumns,
       getPaginations,
       refreshPagination,
       refreshJobPagination,
@@ -3532,40 +3552,11 @@ export default defineComponent({
 });
 </script>
 
+<style scoped src="./logsTableCells.css">
+/* keep(lib-override:otable-logs-cells): log-cell rules shared by every logs table */
+</style>
+
 <style scoped>
-/* keep(lib-override:logs-cell-font): the monospace log-cell font. Body cells are
-   rendered by OTableBodyCell, so the rule must reach them through :deep(), and it
-   is scoped to the DATA cells so the expanded row keeps its own typography. */
-.logs-results-otable :deep(td[data-test^="o2-table-cell-"]) {
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  /* Cap the line box so a single log line can't grow the row height. */
-  line-height: 1.125rem;
-}
-
-/* The default expand button sets a floor under every log row height
-   regardless of :row-height, which costs a line per screen. Sized to fill its
-   cell rather than shrunk to the glyph, so the whole cell is clickable — a
-   glyph-sized target is easy to miss near its edges. */
-.logs-results-otable :deep([data-test^="o2-table-expand-"]) {
-  height: 1.25rem !important;
-  /* Definite width matching the w-4 expand cell — NOT 100%: a percent-width
-     child inside the auto-layout table is circular, and Chromium resolves it
-     by inflating the table to its 500000-pixel cap, pushing all data off-screen. */
-  width: 1rem !important;
-  min-height: 0 !important;
-}
-.logs-results-otable :deep([data-test^="o2-table-expand-"] svg) {
-  width: 0.875rem !important;
-  height: 0.875rem !important;
-}
-
-/* The shared expanded-row fill reads as a grey slab against the dense log rows,
-   which is not how the logs grid looked before. Keep the normal cell surface. */
-.logs-results-otable :deep([data-test^="o2-table-expanded-row-"]) {
-  background-color: var(--color-table-cell-bg);
-}
-
 /* keep(generated-content): pin-breakdown tooltip. The rows are built from data
    via v-for with per-row inline colours, and the whole tooltip is
    <Teleport to="body">; Vue still stamps the scope id onto teleported nodes, so

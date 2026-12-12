@@ -20,6 +20,7 @@ import { addSpacesToOperators } from "@/utils/queryUtils";
 import { quoteSqlIdentifierIfNeeded } from "@/utils/query/sqlIdentifiers";
 import { maxParenDepth, SQL_PARSE_MAX_DEPTH } from "@/utils/query/sqlComplexity";
 import { maskedSpanEnd, stripCommentLines } from "@/utils/query/sqlComments";
+import { skipLeadingBrackets, unwrapStatement } from "@/utils/query/sqlBrackets";
 
 export { stripCommentLines };
 
@@ -88,6 +89,9 @@ const MATCH_ALL_CALL = /^match_all\(\s*'(?:[^']|'')*'\s*\)$/i;
 const NUMERIC_LITERAL = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i;
 
 const NO_FIELDS: ReadonlySet<string> = new Set();
+
+const KEYWORD_PREFIX =
+  /^\s*(?:s|se|sel|sele|selec|w|wi|wit|e|ex|exp|expl|expla|explai|explain)(?![\w$])([\s\S]*)$/i;
 
 const PREDICATE_OPERATORS = new Set([
   "=",
@@ -384,22 +388,38 @@ export function quoteFreeTextPhrase(raw: string): string {
 }
 
 export function isAuthoredStatement(raw: string): boolean {
-  const word = leadingWord(raw);
+  const text = unwrapStatement(raw);
+  const word = leadingWord(text);
   if (word === "select" || word === "with") return true;
   if (word !== "explain") return false;
   // A bare "explain" is a field name; only a plan keyword after it makes a statement.
-  const start = skipTrivia(raw, 0, false);
+  const start = skipTrivia(text, 0, false);
   return (
-    start !== null && /^explain\s+(?:analyze|verbose|format|select|with)\b/i.test(raw.slice(start))
+    start !== null && /^explain\s+(?:analyze|verbose|format|select|with)\b/i.test(text.slice(start))
   );
 }
 
 export function looksLikeSqlStatement(raw: string, lookup?: StreamLookup): boolean {
   if (!isAuthoredStatement(raw)) return false;
   if (!lookup) return true;
-  const stream = fromStreamName(raw);
+  const text = unwrapStatement(raw);
+  const stream = fromStreamName(text);
   if (stream === null || !lookup.hasStream(stream)) return false;
-  return !isSentenceShaped(raw, lookup.fieldsOf(stream));
+  return !isSentenceShaped(text, lookup.fieldsOf(stream));
+}
+
+// A bare keyword prefix, or one still followed by a FROM, is a keyword being typed; `w = 1` is a filter.
+export function isKeywordBeingTyped(text: string): boolean {
+  const rest = KEYWORD_PREFIX.exec(text)?.[1];
+  if (rest === undefined) return false;
+  return !rest.trim() || /\bfrom\b/i.test(rest.replace(/'(?:[^']|'')*'/g, "''"));
+}
+
+// While SQL Mode is on, a statement inside leading brackets keeps it on even before the `)` is typed.
+export function staysSqlStatement(text: string): boolean {
+  const body = skipLeadingBrackets(text);
+  if (!body.trim()) return /^\s*\(/.test(text);
+  return isAuthoredStatement(body) || isKeywordBeingTyped(body);
 }
 
 export function tokenLimitsFromConfig(

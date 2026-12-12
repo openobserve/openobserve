@@ -14,6 +14,7 @@ PG_TYPES = {
     "Json": {"json", "jsonb"},
     "serde_json::Value": {"json", "jsonb"},
     "String": {"text", "character varying", "character"},
+    "Ciphertext": {"text", "character varying", "character"},
     "i64": {"bigint"},
     "i32": {"integer"},
     "i16": {"smallint"},

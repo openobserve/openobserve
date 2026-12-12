@@ -62,6 +62,7 @@ import { useExplorerCorrelation } from "@/composables/dashboard/useExplorerCorre
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import {
   filtersWhere,
+  logsDrawerAccepts,
   type FieldFilter,
   type ExplorerMode,
 } from "@/utils/dashboard/chartPointExplore";
@@ -146,13 +147,10 @@ const cellDoor = (verb: "explain" | "add_to_chat") => ({
     }),
 });
 
-const SQL_IDENT = /^[A-Za-z_][A-Za-z0-9_.]*$/;
 const activeFilters = computed<FieldFilter[]>(
   () => props.filters ?? [{ field: props.field, value: props.value }],
 );
-const paramsValid = computed(
-  () => SQL_IDENT.test(props.stream) && activeFilters.value.every((f) => SQL_IDENT.test(f.field)),
-);
+const paramsValid = computed(() => logsDrawerAccepts(props.stream, activeFilters.value));
 
 // Editable time range (µs); searches read these refs, not the fixed props.
 const rangeStart = ref(props.startTime);
@@ -207,7 +205,6 @@ function isResultExpanded(i: number) {
   return resultExpandedIdx.value.has(i);
 }
 
-// ── Filter bar and SQL mode ───────────────────────────────────────────────────
 // Clicked predicates AND-combined with the panel's own filter to match its scoped data.
 const defaultWhere = () => filtersWhere(props.baseWhere, activeFilters.value);
 function whereClause(): string {
@@ -463,7 +460,13 @@ async function loadSurrounding(ev: Record<string, any>) {
   surroundLoading.value = false;
 }
 
+// Each opened event starts a new run; an older run's late answers belong to an event no longer shown.
+let insightsRun = 0;
 async function loadInsights(ev: Record<string, any>) {
+  const run = ++insightsRun;
+  // The previous event's surrounding events would land while this one is shown.
+  cancelSearch("surround");
+  surroundLoading.value = false;
   insightsLoading.value = true;
   timeline.value = [];
   insightPatterns.value = [];
@@ -498,6 +501,8 @@ async function loadInsights(ev: Record<string, any>) {
       },
     }),
   ]);
+  // A null histogram was cancelled by a newer run or by closing; neither may load surrounding events.
+  if (run !== insightsRun || (histR.status === "fulfilled" && histR.value === null)) return;
 
   if (histR.status === "fulfilled") {
     // zo_key is UTC ISO-8601 without a zone suffix; append "Z" so it isn't parsed as local.
@@ -648,9 +653,11 @@ function fmtRelTime(tsMicros: number, refMicros: number): string {
 }
 
 // ── Search ────────────────────────────────────────────────────────────────────
-const { streamSearch, countMatches: countIn } = useExplorerSqlSearch(
-  () => props.streamType ?? "logs",
-);
+const {
+  streamSearch,
+  countMatches: countIn,
+  cancelSearch,
+} = useExplorerSqlSearch(() => props.streamType ?? "logs");
 
 const countMatches = (sql: string) =>
   countIn(sql, { start_time: rangeStart.value, end_time: rangeEnd.value });

@@ -25,6 +25,7 @@ import type { EmptyStateAction } from "@/lib/core/EmptyState/presets";
 import type { IconName } from "@/lib/core/Icon/OIcon.icons";
 import ORefreshButton from "@/lib/core/RefreshButton/ORefreshButton.vue";
 import OText from "@/lib/core/Typography/OText.vue";
+import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import OSpinner from "@/lib/feedback/Spinner/OSpinner.vue";
 import OSwitch from "@/lib/forms/Switch/OSwitch.vue";
 import OToggleGroup from "@/lib/core/ToggleGroup/OToggleGroup.vue";
@@ -32,7 +33,7 @@ import OToggleGroupItem from "@/lib/core/ToggleGroup/OToggleGroupItem.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import { queryClient } from "@/composables/query/queryClient";
 import { k8sInstantQuery } from "@/services/kubernetes.queries";
-import DependencyMap, { type MapEdge, type MapNode } from "./DependencyMap.vue";
+import DependencyMap, { type MapEdge, type MapLegendItem, type MapNode } from "./DependencyMap.vue";
 import K8sListHeader from "./K8sListHeader.vue";
 import { useEscapeToClose } from "./useEscapeToClose";
 import { detailKindOf } from "./kubernetesEvents";
@@ -49,8 +50,11 @@ import {
   type CollapseMode,
 } from "./dependencyCollapse";
 import {
+  FAILED_STREAM,
   FLOW_STREAM,
   buildGraph,
+  dropFailures,
+  failedQuery,
   filterFlows,
   flowQuery,
   flowTotalsQuery,
@@ -60,6 +64,8 @@ import {
   layoutGraph,
   namespaceColors,
   pairFlows,
+  withFailures,
+  type FailedReason,
   type FlowEdge,
   type FlowEnd,
 } from "./dependencyGraph";
@@ -87,8 +93,11 @@ const router = useRouter();
 
 const series = shallowRef<Series[]>([]);
 const totals = shallowRef<Series[]>([]);
+const failedSeries = shallowRef<Series[]>([]);
 const loading = ref(false);
 const loadError = ref(false);
+// The failed-connections query alone failed; the bytes map is still drawn.
+const failedError = ref(false);
 const forbidden = ref(false);
 const loaded = ref(false);
 const lastUpdatedAt = ref<number | null>(null);
@@ -98,6 +107,7 @@ const expandedNamespaces = ref<Set<string>>(new Set());
 const COLLAPSE_MODES: CollapseMode[] = ["auto", "expanded", "collapsed"];
 
 const hasFlows = computed(() => props.hasStream(FLOW_STREAM));
+const hasFailed = computed(() => props.hasStream(FAILED_STREAM));
 
 const windowS = computed(() => flowWindowSeconds(props.range.start, props.range.end));
 
@@ -117,6 +127,7 @@ async function load() {
   if (scopeKey !== loadedFor) {
     series.value = [];
     totals.value = [];
+    failedSeries.value = [];
     loaded.value = false;
     selectedEdgeId.value = null;
     expandedNamespaces.value = new Set();
@@ -128,19 +139,30 @@ async function load() {
   }
   loading.value = true;
   loadError.value = false;
+  failedError.value = false;
   forbidden.value = false;
   try {
     const instant = (id: string, text: string) =>
       queryClient.fetchQuery(
         k8sInstantQuery(props.orgId, id, text, props.range.end, props.range.relative),
       );
-    const [out, outTotals] = await Promise.all([
+    // Failures are an overlay: their query failing leaves the bytes map, flagged, rather than an error state.
+    const failures = hasFailed.value
+      ? instant("FAILED", failedQuery(props.cluster, windowS.value)).then(
+          (rows) => ({ rows, error: false }),
+          () => ({ rows: [] as Series[], error: true }),
+        )
+      : Promise.resolve({ rows: [] as Series[], error: false });
+    const [out, outTotals, failed] = await Promise.all([
       instant("FLOW", flowQuery(props.cluster, windowS.value)),
       instant("FLOW_TOTALS", flowTotalsQuery(props.cluster, windowS.value)),
+      failures,
     ]);
     if (gen !== generation) return;
     series.value = out;
     totals.value = outTotals;
+    failedSeries.value = failed.rows;
+    failedError.value = failed.error;
     loaded.value = true;
     loadedFor = scopeKey;
     lastUpdatedAt.value = Date.now();
@@ -161,22 +183,29 @@ watch(
     props.range.end,
     props.refreshNonce,
     hasFlows.value,
+    hasFailed.value,
     props.clusterPending,
   ],
   load,
   { immediate: true },
 );
 
-const allEdges = computed(() => pairFlows(series.value, totals.value));
+// Failures stay in whatever the switch says, so colours and the empty states never depend on it; the switch is
+// applied with the other switches below, which also means turning it off needs no refetch.
+const allEdges = computed(() =>
+  withFailures(pairFlows(series.value, totals.value), failedSeries.value),
+);
 
 const scope = computed(() => ({
   namespaces: props.state.namespaces,
   search: props.state.search,
 }));
 
+const switchedFailures = computed(() => dropFailures(allEdges.value, props.state.failed));
+
 const edges = computed(() =>
   dropQuiet(
-    filterFlows(allEdges.value, {
+    filterFlows(switchedFailures.value, {
       ...scope.value,
       showSystem: props.state.system,
       showNodeTraffic: props.state.nodeTraffic,
@@ -199,6 +228,16 @@ const collapsedEdges = computed(() => collapseNamespaces(edges.value, collapseSt
 const graph = computed(() => buildGraph(collapsedEdges.value));
 
 const capped = computed(() => graph.value.edges.length < collapsedEdges.value.length);
+
+// Failing edges are kept ahead of the busiest, so "busiest" alone would misname what was dropped.
+const cappedText = computed(() =>
+  t(
+    graph.value.edges.some((e) => failedCount(e) > 0)
+      ? "infra.k8s2.depsCappedFailing"
+      : "infra.k8s2.depsCapped",
+    { shown: graph.value.edges.length, total: collapsedEdges.value.length },
+  ),
+);
 
 const hasGroups = computed(() => graph.value.nodes.some((n) => isBoundary(n.end)));
 
@@ -292,8 +331,15 @@ const arrowOf = (edge: FlowEdge) => (edge.directed ? "→" : "↔");
 const fullLabel = (end: FlowEnd) =>
   end.kind === "workload" && !isBoundary(end) ? `${end.namespace}/${end.name}` : endLabel(end);
 
-const edgeText = (edge: FlowEdge) =>
-  `${fullLabel(edge.source)} ${arrowOf(edge)} ${fullLabel(edge.target)}`;
+// Whole numbers already, made so once in withFailures, so the lines, the list and the map label always add up.
+const failedCount = (edge: FlowEdge) => edge.failed;
+
+const edgeText = (edge: FlowEdge) => {
+  const text = `${fullLabel(edge.source)} ${arrowOf(edge)} ${fullLabel(edge.target)}`;
+  const count = failedCount(edge);
+  if (count === 0) return text;
+  return `${text} · ${t("infra.k8s2.depsFailedShort", { count }, count)}`;
+};
 
 const ways = (edge: FlowEdge): I18nText[] => [
   t("infra.k8s2.depsEdgeWay", {
@@ -315,8 +361,67 @@ const split = (edge: FlowEdge) =>
     unknown: pct(edge.unknown, edge.total),
   });
 
-// A chart colour per namespace; nodes and the outside world are neutral and told apart by their icons.
+// OBI's reasons carry a hyphen, which an i18n key cannot.
+const REASON_LABEL: Record<FailedReason, I18nKey> = {
+  "timed-out": "infra.k8s2.depsReason.timedOut",
+  unknown: "infra.k8s2.depsReason.unknown",
+  refused: "infra.k8s2.depsReason.refused",
+  "host-unreachable": "infra.k8s2.depsReason.hostUnreachable",
+  "net-unreachable": "infra.k8s2.depsReason.netUnreachable",
+  other: "infra.k8s2.depsReason.other",
+};
+
+// "other" is the collector's catch-all, so there is nothing to say about it.
+const REASON_HINT: Partial<Record<FailedReason, I18nKey>> = {
+  "timed-out": "infra.k8s2.depsReasonHint.timedOut",
+  unknown: "infra.k8s2.depsReasonHint.unknown",
+  refused: "infra.k8s2.depsReasonHint.refused",
+  "host-unreachable": "infra.k8s2.depsReasonHint.hostUnreachable",
+  "net-unreachable": "infra.k8s2.depsReasonHint.netUnreachable",
+};
+
+// One line per direction the attempts ran, naming the failing client, whatever the byte-based arrow says.
+const failedLines = (edge: FlowEdge): I18nText[] => {
+  const window = windowText.value;
+  const line = (count: number, from: FlowEnd, to: FlowEnd) => {
+    const ends = { from: endLabel(from), to: endLabel(to) };
+    return t("infra.k8s2.depsEdgeFailed", { count, ...ends, window }, count);
+  };
+  const out: I18nText[] = [];
+  if (edge.failedForward > 0) out.push(line(edge.failedForward, edge.source, edge.target));
+  if (edge.failedBackward > 0) out.push(line(edge.failedBackward, edge.target, edge.source));
+  return out;
+};
+
+// Most common first, so the hint explains the reason that matters most.
+const failedReasons = (edge: FlowEdge) =>
+  (Object.entries(edge.failedBy) as [FailedReason, number][])
+    .filter(([, count]) => count > 0)
+    .sort((x, y) => y[1] - x[1] || x[0].localeCompare(y[0]));
+
+const failedBy = (edge: FlowEdge) =>
+  t("infra.k8s2.depsEdgeFailedBy", {
+    list: failedReasons(edge)
+      .map(([reason, count]) => `${t(REASON_LABEL[reason])} ${count}`)
+      .join(" · "),
+  });
+
+const failedHint = (edge: FlowEdge): I18nText | null => {
+  const key = REASON_HINT[failedReasons(edge)[0]?.[0] ?? "other"];
+  return key ? t(key) : null;
+};
+
+// A failure-only edge has no rate to label; one with bytes keeps its rate.
+const edgeLabel = (edge: FlowEdge): string => {
+  const count = failedCount(edge);
+  if (edge.total > 0 || count === 0) return formatRate(edge.total);
+  return t("infra.k8s2.depsFailedOnly", { count }, count);
+};
+
+// A chart colour per namespace; nodes and the outside world are neutral and told apart by their icons. A failed
+// connection takes the status colour the map's dashed edges use.
 const NEUTRAL = "var(--color-grey-500)";
+const FAILED_COLOR = "var(--color-status-negative)";
 
 // Over every namespace in the flows before any filter or switch, so those never recolour one, while namespaces
 // with no traffic do not take colours from those that have it.
@@ -362,19 +467,25 @@ const mapEdges = computed<MapEdge[]>(() =>
     target: e.target.id,
     directed: e.directed,
     total: e.total,
+    failed: failedCount(e),
+    label: edgeLabel(e),
     waypoints: layout.value.waypoints.get(e.id) ?? [],
   })),
 );
 
-const legend = computed(() =>
-  [
+const legend = computed<MapLegendItem[]>(() => {
+  const items: MapLegendItem[] = [
     ...new Set(
       graph.value.nodes.filter((n) => n.end.kind === "workload").map((n) => n.end.namespace),
     ),
   ]
     .sort((a, b) => a.localeCompare(b))
-    .map((label) => ({ label, color: colors.value.get(label) ?? NEUTRAL })),
-);
+    .map((label) => ({ label, color: colors.value.get(label) ?? NEUTRAL }));
+  if (graph.value.edges.some((e) => failedCount(e) > 0)) {
+    items.push({ label: t("infra.k8s2.depsLegendFailed"), color: FAILED_COLOR, dashed: true });
+  }
+  return items;
+});
 
 const ariaLabel = computed(() =>
   t("infra.k8s2.depsAria", { count: graph.value.edges.length }, graph.value.edges.length),
@@ -490,12 +601,12 @@ const switchedEdges = computed(() => {
     showNodeTraffic: props.state.nodeTraffic,
   };
   const shown = dropQuiet(
-    filterFlows(allEdges.value, { ...switches, namespaces: [] }),
+    filterFlows(switchedFailures.value, { ...switches, namespaces: [] }),
     props.state.lowTraffic,
   );
   if (!props.state.namespaces.length) return shown;
   const picked = dropQuiet(
-    filterFlows(allEdges.value, { ...switches, namespaces: props.state.namespaces }),
+    filterFlows(switchedFailures.value, { ...switches, namespaces: props.state.namespaces }),
     props.state.lowTraffic,
   );
   return [...new Map([...shown, ...picked].map((e) => [e.id, e])).values()];
@@ -566,6 +677,18 @@ function clearFilters() {
         data-test="k8s2-deps-show-low-traffic"
         @update:model-value="(lowTraffic: unknown) => emit('update', { lowTraffic: !!lowTraffic })"
       />
+      <OSwitch
+        v-if="hasFailed"
+        :model-value="state.failed"
+        size="sm"
+        data-test="k8s2-deps-show-failed"
+        @update:model-value="(failed: unknown) => emit('update', { failed: !!failed })"
+      >
+        <template #label>
+          {{ t("infra.k8s2.depsShowFailed") }}
+          <OTooltip v-if="failedError" :content="t('infra.k8s2.depsFailedLoadError')" side="top" />
+        </template>
+      </OSwitch>
       <div class="flex items-center gap-2" data-test="k8s2-deps-collapse">
         <OText tag="span" class="text-text-secondary text-xs">
           {{ t("infra.k8s2.depsCollapseMode") }}
@@ -612,7 +735,12 @@ function clearFilters() {
           :aria-label="t('infra.k8s2.depsCaptionMore')"
           data-test="k8s2-deps-caption-more"
         >
-          <OTooltip :content="t('infra.k8s2.depsCaptionMore')" max-width="20rem" />
+          <OTooltip max-width="20rem">
+            <template #content>
+              {{ t("infra.k8s2.depsCaptionMore") }}
+              <template v-if="!hasFailed">{{ t("infra.k8s2.depsFailedMissing") }}</template>
+            </template>
+          </OTooltip>
         </OButton>
       </div>
     </div>
@@ -659,7 +787,7 @@ function clearFilters() {
       :action-label="t('infra.k8s2.depsShowAll')"
       :secondary-action-label="filtersSet ? t('emptyState.filtered.action') : undefined"
       data-test="k8s2-deps-empty"
-      @action="emit('update', { system: true, nodeTraffic: true, lowTraffic: true })"
+      @action="emit('update', { system: true, nodeTraffic: true, lowTraffic: true, failed: true })"
       @secondary-action="clearFilters"
     />
     <OEmptyState
@@ -685,9 +813,7 @@ function clearFilters() {
         class="text-text-secondary text-xs"
         data-test="k8s2-deps-capped"
       >
-        {{
-          t("infra.k8s2.depsCapped", { shown: graph.edges.length, total: collapsedEdges.length })
-        }}
+        {{ cappedText }}
       </OText>
       <div
         v-if="hasGroups || expandedList.length"
@@ -761,28 +887,33 @@ function clearFilters() {
           tabindex="-1"
           data-test="k8s2-deps-edge"
         >
+          <!-- Each name keeps its own width and only shrinks, cut, when the row runs out of room. -->
           <div class="flex items-center gap-1">
             <OButton
+              class="min-w-0 shrink"
               variant="ghost-primary"
               size="xs"
               :disabled="!canOpen(selectedEdge.source)"
               data-test="k8s2-deps-edge-source"
               @click="openEnd(selectedEdge.source)"
             >
-              {{ raw(endLabel(selectedEdge.source)) }}
+              <OTruncatedText as="span">{{ raw(endLabel(selectedEdge.source)) }}</OTruncatedText>
             </OButton>
-            <OText tag="span" class="text-text-secondary">{{ raw(arrowOf(selectedEdge)) }}</OText>
+            <OText tag="span" class="text-text-secondary shrink-0">
+              {{ raw(arrowOf(selectedEdge)) }}
+            </OText>
             <OButton
+              class="min-w-0 shrink"
               variant="ghost-primary"
               size="xs"
               :disabled="!canOpen(selectedEdge.target)"
               data-test="k8s2-deps-edge-target"
               @click="openEnd(selectedEdge.target)"
             >
-              {{ raw(endLabel(selectedEdge.target)) }}
+              <OTruncatedText as="span">{{ raw(endLabel(selectedEdge.target)) }}</OTruncatedText>
             </OButton>
             <OButton
-              class="ms-auto"
+              class="ms-auto shrink-0"
               variant="ghost"
               size="icon-sm"
               icon-left="close"
@@ -791,18 +922,48 @@ function clearFilters() {
               @click="closeEdge"
             />
           </div>
-          <OText
-            v-for="(way, i) in ways(selectedEdge)"
-            :key="i"
-            tag="span"
-            class="text-sm"
-            data-test="k8s2-deps-edge-way"
-          >
-            {{ way }}
-          </OText>
-          <OText tag="span" class="text-text-secondary text-xs" data-test="k8s2-deps-edge-split">
-            {{ split(selectedEdge) }}
-          </OText>
+          <!-- A failure-only edge has no bytes to tell about. -->
+          <template v-if="selectedEdge.total > 0">
+            <OText
+              v-for="(way, i) in ways(selectedEdge)"
+              :key="i"
+              tag="span"
+              class="text-sm"
+              data-test="k8s2-deps-edge-way"
+            >
+              {{ way }}
+            </OText>
+            <OText tag="span" class="text-text-secondary text-xs" data-test="k8s2-deps-edge-split">
+              {{ split(selectedEdge) }}
+            </OText>
+          </template>
+          <template v-if="failedCount(selectedEdge) > 0">
+            <OText
+              v-for="(line, i) in failedLines(selectedEdge)"
+              :key="i"
+              tag="span"
+              class="text-status-negative text-sm"
+              data-test="k8s2-deps-edge-failed"
+            >
+              {{ line }}
+            </OText>
+            <OText
+              v-if="failedReasons(selectedEdge).length"
+              tag="span"
+              class="text-text-secondary text-xs"
+              data-test="k8s2-deps-edge-failed-by"
+            >
+              {{ failedBy(selectedEdge) }}
+            </OText>
+            <OText
+              v-if="failedHint(selectedEdge)"
+              tag="span"
+              class="text-text-secondary text-xs"
+              data-test="k8s2-deps-edge-failed-hint"
+            >
+              {{ failedHint(selectedEdge) }}
+            </OText>
+          </template>
           <OText
             v-if="!selectedEdge.directed"
             tag="span"

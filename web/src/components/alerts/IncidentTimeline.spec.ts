@@ -112,6 +112,45 @@ describe("IncidentTimeline - fetchEvents", () => {
     expect(w.vm.events).toHaveLength(2);
   });
 
+  it("folds each analysis run into one badge with its step count, steps open on demand", async () => {
+    const at = (min: number) => 1700000000000000 + min * 60_000_000;
+    const ai = (type: string, min: number, user_id?: string) =>
+      makeEvent({ type, timestamp: at(min), data: { user_id } });
+    (incidentsService.getEvents as any).mockResolvedValue({
+      data: {
+        events: [
+          makeEvent({ timestamp: at(0) }),
+          ai("ai_analysis_begin", 1),
+          ai("ai_analysis_complete", 3),
+          ai("ai_analysis_begin", 10),
+          ai("ai_analysis_steered", 11, "ana"),
+          ai("ai_analysis_complete", 12),
+          ai("ai_analysis_begin", 20),
+          ai("ai_analysis_begin", 30),
+        ],
+      },
+    });
+    const w = await mountComp({ formatTime: (us: number) => `t${(us - at(0)) / 60_000_000}` });
+    await flushPromises();
+    const runs = w.findAll('[data-test="activity-run"]');
+    const head = (i: number) =>
+      ["badge", "text", "time"].map((p) => runs[i].get(`[data-test="activity-run-${p}"]`).text());
+    expect([0, 1, 2, 3].map(head)).toEqual([
+      [`${en.brand.autoInvestigate} · 2 steps`, "Analyzed the incident", "t1 → t3"],
+      [`${en.brand.autoInvestigate} · 3 steps`, "Analyzed the incident again", "t10 → t12"],
+      // A run a later begin replaced is over, even with no end event of its own.
+      [`${en.brand.autoInvestigate} · 1 step`, "Replaced by a newer analysis", "t20"],
+      [`${en.brand.autoInvestigate} · 1 step`, "Analyzing the incident", "t30"],
+    ]);
+    expect(w.find('[data-test="activity-run-steps"]').exists()).toBe(false);
+    await runs[1].get('[data-test="activity-run-toggle"]').trigger("click");
+    const steps = runs[1].findAll('[data-test="activity-run-steps"] li').map((s) => s.text());
+    expect(steps).toHaveLength(3);
+    // A person's steer stays visible, with their name, inside the run.
+    expect(steps[1]).toContain("ana");
+    expect(steps[1]).toContain("steered");
+  });
+
   it("sets events to empty array on API error", async () => {
     (incidentsService.getEvents as any).mockRejectedValue(new Error("fail"));
     const w = await mountComp();

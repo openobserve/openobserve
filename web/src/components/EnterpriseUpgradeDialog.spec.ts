@@ -54,6 +54,14 @@ vi.mock("vue-router", () => ({
   useRouter: () => ({ push: mockRouterPush }),
 }));
 
+// Whether the user has the assistant; the composable's own rule is pinned in its spec.
+const autobot = vi.hoisted(() => ({ available: false }));
+vi.mock("@/composables/useAutobotAvailable", async () => {
+  const { computed, reactive } = await import("vue");
+  const state = reactive(autobot);
+  return { useAutobotAvailable: () => computed(() => state.available) };
+});
+
 // Mock toast (exercised by navigateToLicense error path).
 const mockNotify = vi.fn();
 vi.mock("@/lib/feedback/Toast/useToast", () => ({
@@ -62,6 +70,7 @@ vi.mock("@/lib/feedback/Toast/useToast", () => ({
 
 import config from "@/aws-exports";
 import EnterpriseUpgradeDialog from "@/components/EnterpriseUpgradeDialog.vue";
+import enUS from "@/locales/languages/en-US.json";
 
 // ── Shared store fixture ──────────────────────────────────────────────────────
 
@@ -172,6 +181,7 @@ beforeEach(() => {
   (config as any).isEnterprise = "false";
 
   mockStore = buildStore();
+  autobot.available = false;
   mockGetLicense.mockReset();
   mockRouterPush.mockReset();
   mockNotify.mockReset();
@@ -516,6 +526,49 @@ describe("EnterpriseUpgradeDialog", () => {
       const items = wrapper.findAll('[data-test="enterprise-upgrade-feature-item"]');
       items[0].trigger("click");
       expect(openSpy).toHaveBeenCalledWith("https://o2.ws/sso", "_blank");
+    });
+
+    const autobotCard = (wrapper: ReturnType<typeof createWrapper>) =>
+      wrapper
+        .findAll('[data-test="enterprise-upgrade-feature-item"]')
+        .find((item) =>
+          item
+            .get('[data-test="enterprise-upgrade-feature-name"]')
+            .text()
+            .startsWith(enUS.brand.autobot),
+        )!;
+
+    it("opens Home's assistant tab in the app from the assistant card when the user has it", async () => {
+      (config as any).isEnterprise = "true";
+      mockStore = buildStore({
+        zoConfig: { license_expiry: 1893456000 },
+        selectedOrganization: { identifier: "acme" },
+      });
+      autobot.available = true;
+      const wrapper = createWrapper();
+      const card = autobotCard(wrapper);
+      expect(card.find('[data-test="enterprise-upgrade-feature-external-link"]').exists()).toBe(
+        false,
+      );
+      openSpy.mockClear();
+      await card.trigger("click");
+      expect(openSpy).not.toHaveBeenCalled();
+      expect(mockRouterPush).toHaveBeenCalledWith({
+        name: "home",
+        query: { org_identifier: "acme", home_tab: "ai" },
+      });
+      expect(wrapper.emitted("update:modelValue")?.at(-1)).toEqual([false]);
+    });
+
+    it("keeps the assistant card on its docs link when the user does not have the assistant", async () => {
+      const wrapper = createWrapper();
+      const card = autobotCard(wrapper);
+      expect(card.find('[data-test="enterprise-upgrade-feature-external-link"]').exists()).toBe(
+        true,
+      );
+      await card.trigger("click");
+      expect(openSpy).toHaveBeenCalledWith("https://o2.ws/ai_assistant", "_blank");
+      expect(mockRouterPush).not.toHaveBeenCalled();
     });
 
     it("getProgressColor returns red for >= 80, orange for 60-79, green for < 60", () => {

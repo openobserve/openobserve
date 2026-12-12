@@ -5,7 +5,7 @@ declare const __COMMIT_HASH__: string;
 declare const __BUILD_TIME__: number;
 
 // en-US.json minus the lazily loaded blocks, and each such block (locale-blocks plugin in vite.config.ts).
-declare module "*en-US.json?without=serviceVersions,autoresolve,starterPacks,aiToolset,aiMemory,alertCalibration,statusPages,secrets,slackApp,deviceSources,correlation" {
+declare module "*en-US.json?without=serviceVersions,autoresolve,starterPacks,aiToolset,aiMemory,alertCalibration,statusPages,slackApp,deviceSources,cicdSources,dbmSources,correlation,telemetryAdvisor,secrets" {
   const messages: Omit<
     typeof import("./src/locales/languages/en-US.json"),
     | "serviceVersions"
@@ -15,10 +15,13 @@ declare module "*en-US.json?without=serviceVersions,autoresolve,starterPacks,aiT
     | "aiMemory"
     | "alertCalibration"
     | "statusPages"
-    | "secrets"
     | "slackApp"
     | "deviceSources"
+    | "cicdSources"
+    | "dbmSources"
     | "correlation"
+    | "telemetryAdvisor"
+    | "secrets"
   >;
   export default messages;
 }
@@ -50,10 +53,6 @@ declare module "*en-US.json?block=statusPages" {
   const block: (typeof import("./src/locales/languages/en-US.json"))["statusPages"];
   export default block;
 }
-declare module "*en-US.json?block=secrets" {
-  const block: (typeof import("./src/locales/languages/en-US.json"))["secrets"];
-  export default block;
-}
 declare module "*en-US.json?block=slackApp" {
   const block: (typeof import("./src/locales/languages/en-US.json"))["slackApp"];
   export default block;
@@ -62,8 +61,24 @@ declare module "*en-US.json?block=deviceSources" {
   const block: (typeof import("./src/locales/languages/en-US.json"))["deviceSources"];
   export default block;
 }
+declare module "*en-US.json?block=cicdSources" {
+  const block: (typeof import("./src/locales/languages/en-US.json"))["cicdSources"];
+  export default block;
+}
+declare module "*en-US.json?block=dbmSources" {
+  const block: (typeof import("./src/locales/languages/en-US.json"))["dbmSources"];
+  export default block;
+}
 declare module "*en-US.json?block=correlation" {
   const block: (typeof import("./src/locales/languages/en-US.json"))["correlation"];
+  export default block;
+}
+declare module "*en-US.json?block=telemetryAdvisor" {
+  const block: (typeof import("./src/locales/languages/en-US.json"))["telemetryAdvisor"];
+  export default block;
+}
+declare module "*en-US.json?block=secrets" {
+  const block: (typeof import("./src/locales/languages/en-US.json"))["secrets"];
   export default block;
 }
 

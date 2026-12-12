@@ -1178,16 +1178,18 @@ describe("lifecycle seams", () => {
     expect(rebind).toHaveBeenCalledWith("k2");
   });
 
-  it("clears the user's session keys and recall, posts signed_out and resets on sign-out", async () => {
+  it("clears the user's session keys, recall and recent @ picks, posts signed_out and resets on sign-out", async () => {
     const post = vi.fn();
     const { store } = makeStore({ hints: { ...inertAssistantDeps().hints, post } });
     const sid = newSession(store);
     store.setDraft(sid, { text: "secret" });
     await store.send(sid);
+    localStorage.setItem("o2.assistant.mentions:k1", "[]");
     store.open({ kind: "sidebar" }, { focus: "none" });
     await expect(store.onSignOut()).resolves.toBe("proceed");
     expect(Object.keys(sessionStorage).filter((k) => k.includes(":k1"))).toEqual([]);
     expect(localStorage.getItem("o2.assistant.recall:k1")).toBeNull();
+    expect(localStorage.getItem("o2.assistant.mentions:k1")).toBeNull();
     expect(localStorage.getItem("ai-chat-query-history:k1")).toBeNull();
     expect(post).toHaveBeenCalledWith(expect.objectContaining({ type: "signed_out" }));
     expect(store.state.sessions).toEqual({});
@@ -1427,6 +1429,27 @@ describe("floating windows (WP-32)", () => {
     width.value = 900;
     store.fitWindowsToViewport();
     expect(store.windowOf(b)?.state).toBe("open");
+  });
+
+  it("opens a minimised chat picked from a window's list in that window, never in a second one", async () => {
+    const { store } = makeStore();
+    const parked = floated(store);
+    store.minimiseWindow(parked, "button");
+    const own = floated(store);
+    const spot = { ...store.windowOf(own)!.geometry, dxRem: 9 };
+    store.setWindowGeometry(own, spot);
+    await store.openInWindow(own, { sid: parked });
+    expect(store.state.shell.windows).toEqual([{ sid: parked, state: "open", geometry: spot }]);
+    expect(store.state.shell.trayOrder).toEqual([]);
+    expect(store.focusRequest.value).toMatchObject({ window: parked });
+  });
+
+  it("raises a chat picked from a window's list where another window already shows it", async () => {
+    const { store } = makeStore();
+    const [a, b] = [floated(store), floated(store)];
+    await store.openInWindow(b, { sid: a });
+    expect(openSids(store).sort()).toEqual([a, b].sort());
+    expect(store.focusRequest.value).toMatchObject({ window: a });
   });
 
   it("pins a window and swaps a chat with content out to the tray at the same geometry", () => {

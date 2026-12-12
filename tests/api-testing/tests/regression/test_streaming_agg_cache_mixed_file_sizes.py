@@ -50,13 +50,16 @@ def test_streaming_agg_cache_files_of_two_sizes_do_not_double_count(client: Open
         "GROUP BY ts, grp ORDER BY cnt DESC"
     )
 
+    # The probe runs uncached under its own alias so it neither reads nor seeds the cache under test.
+    probe_sql = sql.replace("count(*) AS cnt", "count(*) AS probe_cnt").replace("ORDER BY cnt", "ORDER BY probe_cnt")
+
     def planned_as_streaming_aggs() -> bool:
-        resp = client.post(
-            "_search_partition",
-            params={"type": "logs"},
-            json={"sql": sql, "start_time": base, "end_time": base + day, "streaming_output": True},
-        )
-        return resp.status_code == 200 and resp.json().get("streaming_aggs") is True
+        body = {"query": {"sql": probe_sql, "start_time": base, "end_time": base + day, "from": 0, "size": -1}}
+        params = {"type": "logs", "search_type": "ui", "use_cache": "false"}
+        resp = client.post("_search_stream", params=params, json=body)
+        if resp.status_code != 200:
+            return False
+        return any(d.get("streaming_aggs") for e, d in read_sse_frames(resp) if e == "search_response_metadata")
 
     wait_until(
         planned_as_streaming_aggs,

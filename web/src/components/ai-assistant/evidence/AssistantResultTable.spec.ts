@@ -87,4 +87,79 @@ describe("AssistantResultTable", () => {
     expect(wrapper.text()).toContain("121 errors");
     expect(wrapper.text()).toContain("checkout");
   });
+
+  it("#17506-27: shows server times in the org zone and, when asked, whole counts grouped as the prose does", async () => {
+    const mountRows = (groupCounts: boolean) =>
+      mount(AssistantResultTable, {
+        props: {
+          rows: [
+            {
+              _timestamp: "2026-11-30T19:00:00",
+              count: "276008",
+              avg: "1234.5",
+              id: "9007199254740993",
+            },
+            { _timestamp: "2026-11-30T20:00:00Z", count: "12", avg: "2", id: "1" },
+          ],
+          label: raw("Results"),
+          dataTest: "result-table",
+          groupCounts,
+        },
+        attachTo: document.body,
+      });
+    const cells = (wrapper: ReturnType<typeof mountRows>) =>
+      wrapper.findAll("tbody tr").map((tr) => tr.findAll("td").map((td) => td.text()));
+    const grouped = mountRows(true);
+    await flushPromises();
+    expect(cells(grouped)).toEqual([
+      ["2026-11-30 19:00 UTC", "276,008", "1234.5", "9007199254740993"],
+      ["2026-11-30 20:00 UTC", "12", "2", "1"],
+    ]);
+    const asSent = mountRows(false);
+    await flushPromises();
+    expect(cells(asSent)[0]).toEqual([
+      "2026-11-30 19:00 UTC",
+      "276008",
+      "1234.5",
+      "9007199254740993",
+    ]);
+  });
+
+  it("#17506-27: leaves a number that names something ungrouped, a year, port, code or id", async () => {
+    const wrapper = mount(AssistantResultTable, {
+      props: {
+        rows: [
+          {
+            year: "2026",
+            port: "8080",
+            code: "10002",
+            http_status: "500",
+            user_id: "10002",
+            userId: "1234567",
+            httpStatus: "404",
+            paid: "10002",
+            requests: "10002",
+          },
+        ],
+        label: raw("Results"),
+        dataTest: "result-table",
+        groupCounts: true,
+      },
+      attachTo: document.body,
+    });
+    await flushPromises();
+    const cells = wrapper.findAll("tbody td").map((td) => td.text());
+    expect(cells).toEqual([
+      "2026",
+      "8080",
+      "10002",
+      "500",
+      "10002",
+      "1234567",
+      "404",
+      "10,002",
+      "10,002",
+    ]);
+    wrapper.unmount();
+  });
 });

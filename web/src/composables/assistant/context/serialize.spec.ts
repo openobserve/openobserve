@@ -526,6 +526,18 @@ describe("the request", () => {
       turn(PAGE_CONTEXTS.logs, { rcaChatMode: true }),
     );
     expect(plain).not.toHaveProperty("mode");
+    // An Ask's pinned incident follows the same rule as the page's.
+    const asked = session();
+    asked.pinnedContext = { incident_id: "INC-7" };
+    const pinnedOn = serialize(
+      asked,
+      snapshot(),
+      CLIENT,
+      turn(PAGE_CONTEXTS.logs, { rcaChatMode: true }),
+    );
+    expect([pinnedOn.mode, pinnedOn.context.incident_id]).toEqual(["chat", "INC-7"]);
+    const pinnedOff = serialize(asked, snapshot(), CLIENT, turn(PAGE_CONTEXTS.logs));
+    expect(pinnedOff.context).not.toHaveProperty("incident_id");
   });
 
   it("never sends agent_type, nor a field the agent does not read (constraint 41)", () => {
@@ -879,6 +891,28 @@ describe("the request", () => {
     expect((local as { transcript?: unknown }).transcript).toEqual([
       { role: "user", content: "before" },
     ]);
+  });
+
+  it("sends a door's title with the chat's first question only, so the server names the chat by it", () => {
+    const current = session();
+    current.title = raw("Dashboard · Checkout");
+    current.titleSource = "object";
+    current.messages.push({ role: "user", content: raw("explain") });
+    expect(serialize(current, snapshot(), CLIENT, turn(null)).title).toBe("Dashboard · Checkout");
+    expect(
+      serialize(current, snapshot(), CLIENT, turn(null, { persisted: false })).title,
+    ).toBeUndefined();
+    current.messages.push(
+      { role: "assistant", content: raw("It shows checkout latency.") },
+      { role: "user", content: raw("and now?") },
+    );
+    expect(
+      serialize(current, snapshot(), CLIENT, turn(null, { userIndex: 2 })).title,
+    ).toBeUndefined();
+    const typed = session();
+    typed.title = raw("why?");
+    typed.messages.push({ role: "user", content: raw("why?") });
+    expect(serialize(typed, snapshot(), CLIENT, turn(null)).title).toBeUndefined();
   });
 
   it("keeps an earlier paste in a browser-only transcript, since the paste was a chip", () => {

@@ -1,10 +1,10 @@
 """A full-text query keeps its hits after the rows move from the WAL to object storage (ENT#536).
 
 The first `match_all` is answered from the ingester WAL and cached; once the files were uploaded
-with their tantivy index, the same query returned 0. `_search_partition` counts only rows in the
-file list, so the test waits until it reports every row before querying again, cached and uncached.
-The `tantivy_after_wal_flush` shard keeps WAL files 10s and pushes every 2s; against a server on the
-600s default, set FTS_FLUSH_WAIT_SECS=900.
+with their tantivy index, the same query returned 0. No search API tells WAL rows from uploaded ones,
+so the test flushes the memtable, waits FTS_FLUSH_WAIT_SECS for the upload, and queries again, cached
+and uncached. The `tantivy_after_wal_flush` shard keeps WAL files 10s and pushes every 2s; against a
+server on the 600s default, set FTS_FLUSH_WAIT_SECS=900.
 """
 
 from __future__ import annotations
@@ -18,14 +18,7 @@ from support.wait import wait_until
 
 ROWS = 50
 TOKEN = "ovnbtok536"
-FLUSH_WAIT_SECS = int(os.environ.get("FTS_FLUSH_WAIT_SECS", "180"))
-
-
-def _uploaded_records(client: OpenObserveClient, stream: str, start: int, end: int) -> int:
-    body = {"sql": f'SELECT count(*) FROM "{stream}"', "start_time": start, "end_time": end, "streaming_output": True}
-    resp = client.post("_search_partition", params={"type": "logs"}, json=body)
-    assert resp.status_code == 200, f"_search_partition: {resp.status_code} {resp.text[:300]}"
-    return resp.json().get("records", 0)
+FLUSH_WAIT_SECS = int(os.environ.get("FTS_FLUSH_WAIT_SECS", "30"))
 
 
 def _match_all_count(client: OpenObserveClient, stream: str, start: int, end: int, use_cache: bool = True) -> int:
@@ -61,12 +54,9 @@ def test_match_all_returns_the_same_hits_before_and_after_the_wal_flush(client: 
             interval=2,
             msg=f"match_all over WAL never returned {ROWS}",
         )
-        wait_until(
-            lambda: _uploaded_records(client, stream, start, end) >= ROWS,
-            timeout=FLUSH_WAIT_SECS,
-            interval=5,
-            msg=f"{stream} never left the WAL; set FTS_FLUSH_WAIT_SECS past the server's ZO_MAX_FILE_RETENTION_TIME",
-        )
+        flush = client.put("node/flush", prefix="")
+        assert flush.status_code == 200, f"node/flush: {flush.status_code} {flush.text}"
+        time.sleep(FLUSH_WAIT_SECS)
         assert _match_all_count(client, stream, start, end) == ROWS, (
             "ENT#536: match_all lost its hits once the files moved to object storage"
         )

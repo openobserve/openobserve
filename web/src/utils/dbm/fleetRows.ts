@@ -51,8 +51,9 @@
 import type { DbTotalsRow } from "@/services/db_monitoring";
 
 import {
+  findMetricKey,
   instanceIdentityKey,
-  metricSystemFor,
+  normalizeInstanceHost,
   metricsForSet,
   resolveRowMetrics,
   splitIdentityKey,
@@ -122,6 +123,13 @@ export const dedupeServerInstanceRefs = (
   ];
 };
 
+/** One non-client instance: the engine and name its row shows, and its readings if any. */
+interface DiscoveredInstance {
+  system: string;
+  instance: string;
+  set: DbmInstanceMetricSet | null;
+}
+
 export type DbmFleetRow = Partial<DbTotalsRow> & {
   db_system: string;
   db_instance: string;
@@ -185,15 +193,15 @@ export const unionFleetRows = (
   // be applied to the discovered instances here or the page shows MySQL rows
   // under a chip that says Postgres.
   const engine = context.system?.trim().toLowerCase() || null;
+  const metricKeys = [...metricsByKey.keys()];
   const claimed = new Set<string>();
   const clientRows: DbmFleetRow[] = rows.map((row) => {
     const key = instanceIdentityKey(row.db_system, row.db_instance);
     if (key) claimed.add(key);
-    // The metric-alias key too: a MariaDB client row's readings live under the
-    // mysql identity (see `metricSystemFor`), and without this claim the same
-    // host comes back as a second, trafficless "mysql" row.
-    const aliasKey = instanceIdentityKey(metricSystemFor(row.db_system), row.db_instance);
-    if (aliasKey) claimed.add(aliasKey);
+    // The receiver key this row's readings live under — aliased, so a MariaDB
+    // client row claims its mysql endpoint and no trafficless twin appears.
+    const metricKey = findMetricKey(row.db_system, row.db_instance, metricKeys);
+    if (metricKey && metricKey !== "ambiguous") claimed.add(metricKey);
     return {
       ...row,
       // Namespace included, so per-schema input rows on one instance never share an id.
@@ -208,9 +216,22 @@ export const unionFleetRows = (
   // Both non-client vantages, folded onto one identity key so an instance
   // they both report appears exactly once — with the metric set when the
   // metrics read has one, and `null` when only a `_o2_dbm_server` row names it.
-  const discovered = new Map<string, DbmInstanceMetricSet | null>();
+  // Receiver instances are keyed by endpoint, port included: two servers on one host are two rows.
+  const discovered = new Map<string, DiscoveredInstance>();
+  const hostsByEngine = new Map<string, number>();
   for (const instance of fleetInstances(metricsByKey)) {
-    discovered.set(instance.key, instance.metrics);
+    const hostKey = instanceIdentityKey(instance.db_system, instance.db_instance) ?? instance.key;
+    hostsByEngine.set(hostKey, (hostsByEngine.get(hostKey) ?? 0) + 1);
+  }
+  for (const instance of fleetInstances(metricsByKey)) {
+    const hostKey = instanceIdentityKey(instance.db_system, instance.db_instance) ?? instance.key;
+    const shared = (hostsByEngine.get(hostKey) ?? 0) > 1;
+    discovered.set(instance.key, {
+      system: instance.db_system,
+      // The bare host reads as before; the port is kept only where it tells two servers apart.
+      instance: shared ? instance.db_instance : (normalizeInstanceHost(instance.db_instance) ?? ""),
+      set: instance.metrics,
+    });
   }
   // Engines the server vantage names WITHOUT an instance — the statement-log
   // feed's rows carry no `db_instance`. They degrade to one engine-only row
@@ -220,7 +241,19 @@ export const unionFleetRows = (
   for (const server of context.serverInstances ?? []) {
     const key = instanceIdentityKey(server.db_system, server.db_instance);
     if (key) {
-      if (!discovered.has(key)) discovered.set(key, null);
+      const metricKey = findMetricKey(server.db_system, server.db_instance, metricKeys);
+      // A port-less name over several endpoints on one host: those rows already stand for it.
+      if (metricKey === "ambiguous") continue;
+      const entry = metricKey ? discovered.get(metricKey) : undefined;
+      if (entry) {
+        // The receiver cannot tell MariaDB from MySQL, so the server vantage's engine names the row.
+        entry.system = (server.db_system ?? "").trim().toLowerCase();
+        continue;
+      }
+      if (!discovered.has(key)) {
+        const parts = splitIdentityKey(key);
+        if (parts) discovered.set(key, { system: parts.system, instance: parts.host, set: null });
+      }
       continue;
     }
     const engineName = (server.db_system ?? "").trim().toLowerCase();
@@ -230,22 +263,20 @@ export const unionFleetRows = (
   const trafficless: DbmFleetRow[] = [];
   for (const key of [...discovered.keys()].sort((a, b) => a.localeCompare(b))) {
     if (claimed.has(key)) continue;
-    const parts = splitIdentityKey(key);
-    if (!parts) continue;
-    if (engine && parts.system !== engine) continue;
-    const set = discovered.get(key);
+    const found = discovered.get(key)!;
+    if (engine && found.system !== engine) continue;
     trafficless.push({
-      db_system: parts.system,
-      db_instance: parts.host,
+      db_system: found.system,
+      db_instance: found.instance,
       rowKey: fleetRowKey(key),
       trafficless: true,
       // A server-known instance states no metric figure the metrics read never
       // made: it goes through the same resolver a client row does, so its cell
       // says WHY there is nothing — no-data or unmatched — instead of carrying
       // a number from a vantage that never measured one.
-      metrics: set
-        ? metricsForSet(parts.system, set)
-        : resolveRowMetrics(parts.system, parts.host, metricsByKey, context),
+      metrics: found.set
+        ? metricsForSet(found.system, found.set)
+        : resolveRowMetrics(found.system, found.instance, metricsByKey, context),
     });
   }
 
@@ -255,7 +286,7 @@ export const unionFleetRows = (
   // engine identity and nothing else: no instance, no figures.
   const knownEngines = new Set([
     ...rows.map((row) => (row.db_system ?? "").trim().toLowerCase()),
-    ...[...discovered.keys()].map((key) => splitIdentityKey(key)?.system ?? ""),
+    ...[...discovered.values()].map((found) => found.system),
   ]);
   for (const engineName of [...engineOnlyRefs].sort((a, b) => a.localeCompare(b))) {
     if (knownEngines.has(engineName)) continue;

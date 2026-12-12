@@ -28,7 +28,7 @@ use super::{super::models::*, *};
 /// — and that inference is why `readable` exists. `_o2_db_stats` is read
 /// ORG-SCOPED, so its rows name every trace stream in the org regardless of the
 /// caller's role. Feeding one straight to the backfill runs raw-span
-/// aggregations against a stream the caller may not read: `run_dbm_search`
+/// aggregations against a stream the caller may not read: `run_trace_search`
 /// carries `user_id` for attribution and range limits but explicitly does not
 /// authorize, and `involved_streams` catches it only afterwards — so the 403
 /// discards the rows while the work has already run and its duration is
@@ -65,7 +65,7 @@ pub(crate) fn fingerprint_pred(fingerprint: &str) -> String {
 
 /// History backfill: flat single-fingerprint aggregate over raw spans for ONE
 /// window — bounded by the fingerprint predicate, by the per-window request
-/// payload range the caller passes to [`rollup::run_dbm_search`], and by the
+/// payload range the caller passes to [`run_trace_search`], and by the
 /// K-window request cap ([`HISTORY_BACKFILL_MAX_WINDOWS`]).
 ///
 /// The window is NOT in this string: each backfill point runs its own search
@@ -204,7 +204,7 @@ pub(crate) async fn read_query_history_response(
     //
     // It is caller-supplied and it is what the backfill loop below aggregates
     // over — up to `HISTORY_BACKFILL_MAX_WINDOWS` raw-span queries through
-    // `rollup::run_dbm_search` with `user_id: None`. The `involved_streams` gate
+    // `run_trace_search` with `user_id: None`. The `involved_streams` gate
     // further down catches the same param, but only AFTER that loop has already
     // executed: the 403 discards the aggregates, so nothing leaks, but the work
     // ran on another team's stream and its duration is observable. Same reasoning
@@ -381,7 +381,7 @@ pub(crate) async fn read_query_history_response(
         let mut point = json!({ "timestamp": window_end, "below_top_n": true });
         if let Some(stream) = backfill_stream_ref {
             let sql = build_backfill_sql(stream, fingerprint);
-            match rollup::run_dbm_search(
+            match run_trace_search(
                 org,
                 search_user,
                 sql,
@@ -462,7 +462,7 @@ pub(crate) async fn read_query_history_response(
             &filters.span_sql_preds_for("dbspan."),
             endpoints_limit,
         );
-        Some(rollup::run_dbm_search(org, search_user, sql, start_time, end_time, true).await)
+        Some(run_trace_search(org, search_user, sql, start_time, end_time, true).await)
     };
 
     let (backfill_points, collected, endpoints) =
@@ -617,7 +617,7 @@ mod tests {
     /// `trace_stream_name` — and `_o2_db_stats` is read ORG-SCOPED, so those rows
     /// name every trace stream in the org, not the caller's. The inferred name
     /// then feeds up to `HISTORY_BACKFILL_MAX_WINDOWS` raw-span aggregations
-    /// through `rollup::run_dbm_search`, whose `user_id` explicitly does NOT
+    /// through `run_trace_search`, whose `user_id` explicitly does NOT
     /// authorize (see its doc). `involved_streams` catches it only afterwards, so
     /// the work ran against another team's stream and its duration is observable
     /// — the same defect the explicit-param case above already fixed, on the
@@ -737,7 +737,7 @@ mod tests {
             .find("can_read_stream(")
             .expect("history must gate an explicit stream param on can_read_stream");
         let backfill = handler
-            .find("rollup::run_dbm_search(")
+            .find("run_trace_search(")
             .expect("history must run the backfill aggregation");
         assert!(
             gate < backfill,

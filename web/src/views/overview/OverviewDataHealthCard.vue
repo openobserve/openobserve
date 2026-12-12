@@ -26,10 +26,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <li
         v-for="row in rows"
         :key="row.key"
-        class="border-border-default flex items-center border-t"
+        class="group/row border-border-default flex items-center border-t"
       >
         <OverviewDataHealthRow class="min-w-0 flex-1" :row="row" @open="emit('open', $event)" />
-        <span v-if="askVisible" class="flex w-9 shrink-0 justify-center">
+        <span v-if="askVisible" :class="['flex w-9 shrink-0 justify-center', ASK_ON_HOVER.row]">
           <OverviewAskAiButton
             kind="health"
             :item-key="row.key"
@@ -50,7 +50,7 @@ import type { OrgOverview, OverviewSection } from "@/ts/interfaces/overview";
 import OverviewDataHealthRow, { type HealthRow } from "./OverviewDataHealthRow.vue";
 import OverviewAskAiButton from "./OverviewAskAiButton.vue";
 import OverviewSectionCard from "./OverviewSectionCard.vue";
-import type { OverviewAskAiTarget, OverviewAskAiTopic } from "./overviewAskAi";
+import { ASK_ON_HOVER, type OverviewAskAiTarget, type OverviewAskAiTopic } from "./overviewAskAi";
 import { useOverviewAskAi } from "./useOverviewAskAi";
 import {
   sectionView,

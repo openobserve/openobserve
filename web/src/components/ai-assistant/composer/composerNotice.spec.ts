@@ -15,7 +15,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import { raw } from "@/types/i18n";
+import { gt, raw } from "@/types/i18n";
 
 import {
   NOTICE_PRIORITY,
@@ -25,6 +25,7 @@ import {
   lineCount,
   micHelpUrl,
   pickNotice,
+  promptLengthNotice,
   sentenceNotice,
   stripText,
   type ComposerNotice,
@@ -162,5 +163,43 @@ describe("composerNotice: the strip's one line (K5)", () => {
   it("counts pasted lines for the Pasted N lines title", () => {
     expect(lineCount("a\nb\r\nc")).toBe(3);
     expect(lineCount("")).toBe(0);
+  });
+});
+
+describe("promptLengthNotice: the draft against the server's limit (#3955)", () => {
+  const MAX = 200_000;
+  const at = (length: number) => promptLengthNotice(length, MAX, gt);
+
+  it("says nothing until the draft nears the limit", () => {
+    expect(at(0)).toBeNull();
+    expect(at(33_000)).toBeNull();
+    expect(at(179_999)).toBeNull();
+  });
+
+  it("counts quietly near the limit, below the notices that offer an action", () => {
+    expect(at(180_000)).toMatchObject({
+      id: "count",
+      tone: "info",
+      title: "180,000 of 200,000 characters",
+      links: [],
+    });
+    expect(at(199_999)?.title).toBe("199,999 of 200,000 characters");
+    const rank = (id: (typeof NOTICE_PRIORITY)[number]) => NOTICE_PRIORITY.indexOf(id);
+    expect(rank("count")).toBeGreaterThan(rank("edit"));
+    expect(rank("count")).toBeGreaterThan(rank("paste"));
+    expect(rank("count")).toBeLessThan(rank("thread"));
+  });
+
+  it("says the limit is reached at it, and how far over and what to do past it", () => {
+    expect(at(MAX)).toMatchObject({
+      id: "cap",
+      tone: "info",
+      title: "Message limit reached · 200,000 characters",
+    });
+    const over = at(MAX + 5_012);
+    expect(over).toMatchObject({ id: "cap", tone: "warning" });
+    expect(over?.sentence).toBe("5,012 characters too long. Shorten it to send.");
+    expect(at(MAX + 1)?.sentence).toBe("1 character too long. Shorten it to send.");
+    expect(stripText(pickNotice([over])!)).toBe("5,012 characters too long.");
   });
 });

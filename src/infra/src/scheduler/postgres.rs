@@ -36,6 +36,7 @@ WITH jobs_to_pull AS (
     SELECT id
     FROM scheduled_jobs
     WHERE status = $6 AND next_run_at <= $7 AND NOT (is_realtime = $8 AND is_silenced = $9)
+      AND NOT (is_realtime AND module = $11)
     ORDER BY next_run_at, id
     LIMIT $10
     FOR UPDATE SKIP LOCKED
@@ -57,7 +58,7 @@ WITH jobs_to_pull AS (
     SELECT id
     FROM scheduled_jobs
     WHERE status = $6 AND next_run_at <= $7 AND NOT (is_realtime = $8 AND is_silenced = $9)
-      AND module = $10
+      AND module = $10 AND NOT (is_realtime AND module = $12)
     ORDER BY next_run_at, id
     LIMIT $11
     FOR UPDATE SKIP LOCKED
@@ -909,6 +910,8 @@ INSERT INTO scheduled_jobs (org, module, module_key, is_realtime, is_silenced, s
             q = q.bind(m);
         }
         q = q.bind(concurrency);
+        // Realtime alerts end their silence by time, so the scheduler never wakes them.
+        q = q.bind(TriggerModule::Alert);
         let jobs: Vec<Trigger> = match q.fetch_all(&mut *tx).await {
             Ok(jobs) => jobs,
             Err(e) => {
@@ -1240,6 +1243,7 @@ mod tests {
                 .bind(false)
                 .bind(TriggerModule::OncallSlackSync)
                 .bind(10_i64)
+                .bind(TriggerModule::Alert)
                 .fetch_all(&self.0)
                 .await
                 .unwrap()

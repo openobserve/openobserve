@@ -269,6 +269,8 @@ describe("ViewPanel", () => {
               "variablesData",
               "width",
               "searchType",
+              "allowPointExplore",
+              "autoTooltipTimeFormat",
             ],
             emits: [
               "error",
@@ -441,6 +443,27 @@ describe("ViewPanel", () => {
       expect(wrapper.find('[data-test="panel-notice-chip-function-error"]').exists()).toBe(true);
     });
 
+    it("passes the renderer's flame graph notice to the header chips", async () => {
+      wrapper = createWrapper({}, { PanelErrorButtons });
+      wrapper.vm.chartData = mockDashboardPanelData.data;
+      await flushPromises();
+      const notice = {
+        skippedRows: 3,
+        stackField: "stack",
+        valueField: "samples",
+        drawnRows: 6,
+        largestFirst: true,
+        ignoredQueries: 0,
+        queryIndex: 0,
+        capped: false,
+      };
+      wrapper
+        .findComponent('[data-test="dashboard-viewpanel-panel-schema-renderer"]')
+        .vm.$emit("flame-graph-notice-update", notice);
+      await flushPromises();
+      expect(wrapper.findComponent(PanelErrorButtons).props("flameGraphNotice")).toEqual(notice);
+    });
+
     it("closes the view and opens the editor on the fix for Edit function and Use Top N", async () => {
       wrapper = createWrapper({}, { PanelErrorButtons });
       await flushPromises();
@@ -458,6 +481,22 @@ describe("ViewPanel", () => {
       buttons.vm.$emit("edit-panel", "use-top-n");
       expect(mockRouter.push).toHaveBeenLastCalledWith(
         expect.objectContaining({ query: expect.objectContaining({ focus: "top-n" }) }),
+      );
+    });
+
+    // The dashboard drops a link's panelId when this view closes; only a push started after that replace wins.
+    it("emits the close before it pushes the editor route", async () => {
+      const onClosePanel = vi.fn();
+      wrapper = createWrapper({ onClosePanel }, { PanelErrorButtons });
+      await flushPromises();
+      mockRouter.push.mockClear();
+
+      wrapper.findComponent(PanelErrorButtons).vm.$emit("edit-panel", "edit-function");
+
+      expect(onClosePanel).toHaveBeenCalledTimes(1);
+      expect(mockRouter.push).toHaveBeenCalledTimes(1);
+      expect(onClosePanel.mock.invocationCallOrder[0]).toBeLessThan(
+        mockRouter.push.mock.invocationCallOrder[0],
       );
     });
 
@@ -1033,6 +1072,31 @@ describe("ViewPanel", () => {
 
       expect(wrapper.vm.showLegendsDialog).toBe(false);
       expect(popup.props("open")).toBe(false);
+    });
+  });
+
+  describe("point menu", () => {
+    const renderer = () =>
+      wrapper.findComponent('[data-test="dashboard-viewpanel-panel-schema-renderer"]');
+
+    it.each([
+      [undefined, false],
+      [true, true],
+    ])("allowPointExplore %s gives the chart's point menu %s", async (allow, expected) => {
+      wrapper = createWrapper(allow === undefined ? {} : { allowPointExplore: allow });
+      wrapper.vm.chartData = mockDashboardPanelData.data;
+      await wrapper.vm.$nextTick();
+      expect(renderer().props("allowPointExplore")).toBe(expected);
+    });
+
+    it.each([
+      [undefined, false],
+      [true, true],
+    ])("autoTooltipTimeFormat %s reaches the chart as %s", async (auto, expected) => {
+      wrapper = createWrapper(auto === undefined ? {} : { autoTooltipTimeFormat: auto });
+      wrapper.vm.chartData = mockDashboardPanelData.data;
+      await wrapper.vm.$nextTick();
+      expect(renderer().props("autoTooltipTimeFormat")).toBe(expected);
     });
   });
 

@@ -50,7 +50,6 @@ const AUTH_STATE_FILE = path.join(__dirname, '..', 'utils', 'auth', 'user.json')
 const {
   isOnCallAvailable,
   createTeam,
-  addTeamMembers,
   whoIsOnCall,
   createOwnershipRule,
   seedOnCallStream,
@@ -130,8 +129,7 @@ test.describe('On-call page lifecycle', {
   async function seedRoutedAlert(page, testInfo, tag, alertOverrides = {}) {
     const prefix = uniqueName(`${workerPrefix(testInfo)}_${tag}`);
     const emails = await createOrgUsers(page, prefix, 3);
-    const team = await createTeam(page, { name: `${prefix}_team` });
-    await addTeamMembers(page, team.id, emails);
+    const team = await createTeam(page, { name: `${prefix}_team`, members: emails });
 
     const service = `${prefix}_svc`;
     const stream = prefix.toLowerCase();

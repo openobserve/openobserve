@@ -255,7 +255,7 @@ describe("insightCopy: Not working next step and actions (test 5)", () => {
     });
   });
 
-  it("offers Dismiss… for a calibration finding of the alert's own id", () => {
+  it("offers Dismiss for a calibration finding of the alert's own id", () => {
     expect(parts(notWorking()).dismissable).toMatchObject({ finding_id: ID, scope_key: "a2" });
   });
 });
@@ -289,7 +289,7 @@ describe("insightCopy: chip colour and words (test 6)", () => {
 });
 
 describe("insightCopy: coverage kinds read the same on the rail and the card (test 7)", () => {
-  it("shares the headline and why with the rail, words each check plainly, and offers no Dismiss…", () => {
+  it("shares the headline and why with the rail, words each check plainly, and offers no Dismiss", () => {
     const s = gap("coverage_gap", { traffic_per_hour: 31_000 });
     const [request] = toRequests(gt, zone, [s], NOW_MS);
     const p = parts(s);
@@ -301,7 +301,7 @@ describe("insightCopy: coverage kinds read the same on the rail and the card (te
     expect(p.dismissable).toBeNull();
   });
 
-  it("gives a fallback alert row the CTA of its typed action and no Dismiss… (test 14)", () => {
+  it("gives a fallback alert row the CTA of its typed action and no Dismiss (test 14)", () => {
     const blind: AutoObserveSuggestion = {
       ...gap("blind_guardrail", {
         monitor_name: "checkout-errors",

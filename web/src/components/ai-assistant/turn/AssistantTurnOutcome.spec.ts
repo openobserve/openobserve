@@ -442,6 +442,15 @@ describe("AssistantTurnOutcome", () => {
     ).toHaveLength(0);
   });
 
+  it("says a stop from another tab or login as a stop, in the local Stop's plain line (#3955)", async () => {
+    const stopped = mountOutcome({ kind: "stopped", steps: 2, partial: true, elsewhere: true });
+    expect(title(stopped)).toBe("Stopped from another session");
+    expect(stopped.find('[data-test="assistant-turn-outcome-row"]').exists()).toBe(false);
+    expect(stopped.text()).not.toMatch(/failed|another tab/i);
+    await buttons(stopped)[0].trigger("click");
+    expect(stopped.emitted("action")).toEqual([["continue"]]);
+  });
+
   it.each([
     ["retry", "Retry"],
     ["sign_in", "Sign in"],

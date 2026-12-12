@@ -589,8 +589,9 @@ describe("DetailTable Component", () => {
       template: '<i :data-test="dataTest" />',
     };
     const sparkleStub = {
+      props: ["label"],
       emits: ["sendToAiChat"],
-      template: "<button @click=\"$emit('sendToAiChat')\" />",
+      template: '<button :aria-label="label" @click="$emit(\'sendToAiChat\')" />',
     };
     const mountTable = async () => {
       const w = mount(DetailTable, {
@@ -620,6 +621,7 @@ describe("DetailTable Component", () => {
     it("has main's sparkle once in the header and no explain door", async () => {
       const w = await mountTable();
       expect(w.findAll(headerBtn)).toHaveLength(1);
+      expect(w.get(headerBtn).attributes("aria-label")).toBe("Add log row to chat");
       expect(w.find('[data-test="ai-entry-log-record-explain"]').exists()).toBe(false);
       w.unmount();
     });
@@ -1385,6 +1387,19 @@ describe("DetailTable Component", () => {
       await flushPromises();
       expect(wrapper.vm.tab).toBe("json");
       expect(wrapper.emitted("update:tab")?.flat()).not.toContain("correlated-logs");
+    });
+
+    it("adds no correlated tabs on OSS", async () => {
+      const originalIsEnterprise = config.isEnterprise;
+      (config as any).isEnterprise = "false";
+      onTestFinished(() => {
+        (config as any).isEnterprise = originalIsEnterprise;
+      });
+      await mountFooter({ initialTab: "json" });
+      const names = wrapper.vm.tabOrder.map((t: any) => t.name);
+      expect(names).toEqual(expect.arrayContaining(["json", "table"]));
+      expect(names.some((n: string) => n.startsWith("correlated-"))).toBe(false);
+      expect(wrapper.find('[data-test="correlated-logs-tab"]').exists()).toBe(false);
     });
   });
 });

@@ -28,6 +28,7 @@ import {
   type AlertPrefillWarning,
 } from "@/ts/interfaces/alertPrefill";
 import { resolveCalendarPeriod } from "@/utils/dashboard/calendarPeriods";
+import type { I18nKey, I18nText, TranslateFn } from "@/types/i18n";
 
 /**
  * Upper bound on the rolling window we will hand the alert form. A user looking
@@ -56,11 +57,31 @@ const UNRESOLVED_QUERY_MARKERS = [
 export const clampPeriodMinutes = (minutes: number): number =>
   Math.min(MAX_PERIOD_MINUTES, Math.max(MIN_PERIOD_MINUTES, Math.round(minutes)));
 
+/** Panel types with no row count to alert on, each with the label the chart picker shows. */
+export const PANEL_TYPE_LABEL_KEYS: Record<string, I18nKey> = {
+  markdown: "dashboard.chartSelection.markdown",
+  html: "dashboard.chartSelection.html",
+  geomap: "dashboard.geomapLabel",
+  sankey: "dashboard.chartSelection.sankey",
+  "node-graph": "dashboard.chartSelection.nodeGraph",
+  "flame-graph": "dashboard.chartSelection.flameGraph",
+};
+
 export const warn = (
   key: string,
   level: AlertPrefillWarning["level"] = "warning",
   params?: Record<string, string | number>,
 ): AlertPrefillWarning => ({ key, level, ...(params ? { params } : {}) });
+
+/** A prefill warning's text; the stored panel type id is shown as its chart label, in the reader's language. */
+export const prefillWarningText = (warning: AlertPrefillWarning, t: TranslateFn): I18nText => {
+  const params: Record<string, unknown> = { ...warning.params };
+  const type = params.type;
+  if (typeof type === "string" && Object.hasOwn(PANEL_TYPE_LABEL_KEYS, type)) {
+    params.type = t(PANEL_TYPE_LABEL_KEYS[type]);
+  }
+  return t(`alerts.prefill.warnings.${warning.key}`, params);
+};
 
 /**
  * Relative-period suffixes as the time picker emits them ("15m", "2h", "7d").

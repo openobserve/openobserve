@@ -60,16 +60,24 @@ export type SyntheticsVariableForm = z.infer<ReturnType<typeof makeSyntheticsVar
 /** Environment names become OpenFGA object ids, so `_` is reserved for its wildcards. */
 export const ENVIRONMENT_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
 
-export const makeSyntheticsEnvironmentFormSchema = (t: (_key: string) => string) =>
-  z.object({
-    name: z
-      .string()
-      .trim()
-      .min(1, t("synthetics.environments.nameRequired"))
-      .max(64, t("synthetics.environments.nameTooLong"))
-      .regex(ENVIRONMENT_NAME_RE, t("synthetics.environments.nameInvalid")),
+/**
+ * An edit keeps the stored name, which the server may have set: a same-name race between
+ * regions renames the loser to `<name>.<id>`. So only a create checks the name rule.
+ */
+export const makeSyntheticsEnvironmentFormSchema = (
+  t: (_key: string) => string,
+  isEdit = false,
+) => {
+  const name = z
+    .string()
+    .trim()
+    .min(1, t("synthetics.environments.nameRequired"))
+    .max(64, t("synthetics.environments.nameTooLong"));
+  return z.object({
+    name: isEdit ? name : name.regex(ENVIRONMENT_NAME_RE, t("synthetics.environments.nameInvalid")),
     description: z.string().max(4096).optional().default(""),
   });
+};
 
 export type SyntheticsEnvironmentForm = z.infer<
   ReturnType<typeof makeSyntheticsEnvironmentFormSchema>

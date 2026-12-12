@@ -26,13 +26,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <!-- Under the dialog layer (5999 and up), so an open dialog's buttons are never covered -->
       <!-- At rest only the tab takes the pointer, so the page under the closed panel stays usable -->
       <!-- It rises over a bottom action bar under it, so a page's Cancel or pager stays reachable -->
-      <!-- eslint-disable vuejs-accessibility/no-static-element-interactions, local/no-hardcoded-px -- unit conversion of the unitless lift the edge writes -->
+      <!-- eslint-disable vuejs-accessibility/no-static-element-interactions, local/no-hardcoded-px -- unit conversion of the unitless lift and shift the edge writes -->
       <nav
         v-if="pills.length"
         ref="root"
         :aria-label="t('assistant.tray.label')"
         :data-open="open ? '' : undefined"
-        class="group/edge pointer-events-none fixed end-24 bottom-[calc(var(--assistant-edge-lift,0)*1px_+_0.5rem)] z-5200 flex items-end motion-safe:transition-[bottom] motion-safe:duration-200"
+        class="group/edge pointer-events-none fixed end-[calc(6rem_+_var(--assistant-edge-shift,0)*1px)] bottom-[calc(var(--assistant-edge-lift,0)*1px_+_0.5rem)] z-5200 flex items-end motion-safe:transition-[bottom] motion-safe:duration-200"
         data-test="assistant-minimised-edge"
         @focusin="onFocusIn"
         @focusout="onFocusOut"
@@ -176,6 +176,9 @@ const TITLE_MAX_CHARS = 24;
 const LIFT_SETTLE_MS = 150;
 // Wide enough for the tab with its title grown in.
 const TAB_REACH_REM = 16;
+// The resting gap under the tab, as its bottom class draws it.
+const REST_INSET_REM = 0.5;
+const WINDOWS = "[data-assistant-window]";
 </script>
 
 <script setup lang="ts">
@@ -184,7 +187,7 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import AssistantIconButton from "@/components/ai-assistant/common/AssistantIconButton.vue";
 import AssistantStatusDot from "@/components/ai-assistant/common/AssistantStatusDot.vue";
 import { assistantGlyph } from "@/components/ai-assistant/common/glyphs";
-import { useAssistantHistory, type Sid } from "@/composables/assistant";
+import { useAssistantHistory, type FloatingWindow, type Sid } from "@/composables/assistant";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
@@ -192,11 +195,18 @@ import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import { formatRelativeCompact } from "@/utils/formatters";
 
 import { MINIMISED_DOT, minimisedName, urgentOf } from "./minimisedChats";
-import { liftOverBottomBar } from "./minimisedEdgeLift";
+import { liftOverBottomBar, placeTab, type WindowSpan } from "./minimisedEdgeLift";
 import { collapseRow, noteRestoreOrigin, pulseTab, tickCount } from "./minimiseMotion";
 import type { ThreadPill } from "./threadsBar";
 
-const props = defineProps<{ pills: ThreadPill[] }>();
+const props = withDefaults(
+  defineProps<{
+    pills: ThreadPill[];
+    /** The open floating windows; the tab keeps clear of where they are drawn. */
+    windows?: readonly FloatingWindow[];
+  }>(),
+  { windows: () => [] },
+);
 
 const emit = defineEmits<{ restore: [sid: Sid]; close: [sid: Sid] }>();
 
@@ -321,19 +331,52 @@ function restore(sid: Sid, event?: MouseEvent): void {
 
 let liftTimer: ReturnType<typeof setTimeout> | undefined;
 let pageWatch: MutationObserver | null = null;
+let shift = 0;
 
 function measureLift(): void {
   const el = root.value;
   if (!el || typeof document.elementsFromPoint !== "function") return;
-  const right = el.getBoundingClientRect().right;
   const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
-  const lift = liftOverBottomBar(
-    { left: right - TAB_REACH_REM * rem, right },
-    window.innerHeight,
-    (x, y) => document.elementsFromPoint(x, y),
-    el,
+  const rtl = getComputedStyle(el).direction === "rtl";
+  const box = el.getBoundingClientRect();
+  const width = window.innerWidth;
+  const reach = TAB_REACH_REM * rem;
+  const footprint = (end: number) =>
+    rtl ? { left: end, right: end + reach } : { left: width - end - reach, right: width - end };
+  // It steps toward the start past a floating window, so it never sits on a chat.
+  const place = placeTab(
+    {
+      end: (rtl ? box.left : width - box.right) - shift,
+      width: box.width,
+      height: box.height,
+      inset: REST_INSET_REM * rem,
+    },
+    { width, height: window.innerHeight },
+    windowSpans(rtl),
+    (end) =>
+      liftOverBottomBar(
+        footprint(end),
+        window.innerHeight,
+        (x, y) => document.elementsFromPoint(x, y),
+        el,
+      ),
   );
-  el.style.setProperty("--assistant-edge-lift", String(lift));
+  shift = place.shift;
+  el.style.setProperty("--assistant-edge-lift", String(place.lift));
+  el.style.setProperty("--assistant-edge-shift", String(place.shift));
+}
+
+// Read from the windows as drawn, so a clamp or a collapse to the title bar counts.
+function windowSpans(rtl: boolean): WindowSpan[] {
+  const width = window.innerWidth;
+  return [...document.querySelectorAll<HTMLElement>(WINDOWS)]
+    .filter((el) => getComputedStyle(el).visibility !== "hidden")
+    .map((el) => {
+      const { left, right, top, bottom } = el.getBoundingClientRect();
+      return rtl
+        ? { near: left, far: right, top, bottom }
+        : { near: width - right, far: width - left, top, bottom };
+    });
 }
 
 function scheduleLift(): void {
@@ -348,9 +391,13 @@ function stopLiftWatch(): void {
   window.removeEventListener("resize", scheduleLift);
 }
 
+// A moved or resized window changes only its style, which the page watch does not see.
+watch(() => props.windows, scheduleLift, { deep: true });
+
 // Any page, route or footer change can move an action bar under the tab.
 watch(root, (el) => {
   stopLiftWatch();
+  shift = 0;
   if (!el) return;
   measureLift();
   window.addEventListener("resize", scheduleLift);

@@ -87,7 +87,7 @@
                 >{{ option.label }}</OToggleGroupItem
               >
             </OToggleGroup>
-            <div class="min-w-0 flex-1 max-md:min-w-40">
+            <div class="min-w-56 flex-1 max-md:min-w-40">
               <OInput
                 v-model="search"
                 class="w-full"

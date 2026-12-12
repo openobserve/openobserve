@@ -505,9 +505,6 @@ pub async fn create_tables_for_tests(
     crate::table::migration::autoresolve_run_incident_migration_for_test()
         .up(&SchemaManager::new(db))
         .await?;
-    crate::table::migration::autoresolve_step_sent_values_migration_for_test()
-        .up(&SchemaManager::new(db))
-        .await?;
     crate::table::migration::autoresolve_run_declined_by_migration_for_test()
         .up(&SchemaManager::new(db))
         .await

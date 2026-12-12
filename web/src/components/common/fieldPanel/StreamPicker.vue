@@ -15,7 +15,7 @@
     />
     <div class="flex max-w-full items-center gap-2">
       <slot name="before" />
-      <div class="min-w-0 flex-1" data-recent-searches-avoid>
+      <div class="min-w-0 flex-1">
         <!-- A slot-less OTooltip anchors to its previous sibling, so the live region sits before the select. -->
         <span
           v-if="announcement !== undefined"

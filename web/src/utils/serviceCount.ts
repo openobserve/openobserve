@@ -35,7 +35,9 @@ export function serviceIdentityOf(record: NamedRecord) {
 
 /** The name the service registries match by (backend service_key): trimmed, lowercased, one unit suffix off. */
 export function serviceKey(name: string) {
-  return name.toLowerCase().replace(SERVICE_KEY_RE, "$1$2");
+  // Graph node ids and labels come from JSON, so a number or null can reach here despite the type.
+  const text: string = typeof name === "string" ? name : String(name ?? "");
+  return text.toLowerCase().replace(SERVICE_KEY_RE, "$1$2");
 }
 
 /** serviceKey as a SQL expression over a span column, so a search groups every spelling of a service together. */

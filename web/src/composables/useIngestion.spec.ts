@@ -63,8 +63,6 @@ describe("useIngestion Composable Comprehensive Coverage", () => {
       expect(result).toHaveProperty("databaseDocURLs");
       expect(result).toHaveProperty("securityContent");
       expect(result).toHaveProperty("securityDocURLs");
-      expect(result).toHaveProperty("devopsContent");
-      expect(result).toHaveProperty("devopsDocURLs");
       expect(result).toHaveProperty("networkingContent");
       expect(result).toHaveProperty("networkingDocURLs");
       expect(result).toHaveProperty("serverContent");
@@ -171,10 +169,10 @@ describe("useIngestion Composable Comprehensive Coverage", () => {
       expect(docURLs).toHaveProperty("postgres");
       expect(docURLs).toHaveProperty("mongoDB");
       expect(docURLs).toHaveProperty("redis");
-      expect(docURLs).toHaveProperty("couchDB");
-      expect(docURLs).toHaveProperty("elasticsearch");
+      expect(docURLs).not.toHaveProperty("couchDB");
+      expect(docURLs).not.toHaveProperty("elasticsearch");
       expect(docURLs).toHaveProperty("mySQL");
-      expect(docURLs).toHaveProperty("sapHana");
+      expect(docURLs).not.toHaveProperty("sapHana");
       expect(docURLs).toHaveProperty("snowflake");
       expect(docURLs).toHaveProperty("zookeeper");
       expect(docURLs).toHaveProperty("cassandra");
@@ -205,7 +203,7 @@ describe("useIngestion Composable Comprehensive Coverage", () => {
     it("should have correct number of database documentation URLs", () => {
       const result = useIngestion();
       const docURLs = result.databaseDocURLs;
-      expect(Object.keys(docURLs)).toHaveLength(15);
+      expect(Object.keys(docURLs)).toHaveLength(12);
     });
   });
 
@@ -262,39 +260,6 @@ describe("useIngestion Composable Comprehensive Coverage", () => {
       const result = useIngestion();
       const docURLs = result.securityDocURLs;
       expect(Object.keys(docURLs)).toHaveLength(7);
-    });
-  });
-
-  describe("DevOps Content Tests", () => {
-    it("should generate correct devops content structure", () => {
-      const result = useIngestion();
-
-      expect(result.devopsContent).toContain("HTTP Endpoint:");
-      expect(result.devopsContent).toContain("Access Key: [BASIC_PASSCODE]");
-      expect(result.devopsContent).toContain("[STREAM_NAME]/_json");
-    });
-
-    it("should include organization identifier in devops content", () => {
-      const result = useIngestion();
-      expect(result.devopsContent).toContain("test_org_123");
-    });
-  });
-
-  describe("DevOps Doc URLs Tests", () => {
-    it("should contain all required devops documentation URLs", () => {
-      const result = useIngestion();
-      const docURLs = result.devopsDocURLs;
-
-      expect(docURLs).toHaveProperty("jenkins");
-      expect(docURLs).toHaveProperty("ansible");
-      expect(docURLs).toHaveProperty("terraform");
-      expect(docURLs).toHaveProperty("githubactions");
-    });
-
-    it("should have correct number of devops documentation URLs", () => {
-      const result = useIngestion();
-      const docURLs = result.devopsDocURLs;
-      expect(Object.keys(docURLs)).toHaveLength(4);
     });
   });
 
@@ -456,7 +421,7 @@ describe("useIngestion Composable Comprehensive Coverage", () => {
       const docURLs = result.othersDocURLs;
 
       expect(docURLs).toHaveProperty("airflow");
-      expect(docURLs).toHaveProperty("airbyte");
+      expect(docURLs).not.toHaveProperty("airbyte");
       expect(docURLs).toHaveProperty("cribl");
       expect(docURLs).toHaveProperty("vercel");
       expect(docURLs).toHaveProperty("heroku");
@@ -465,7 +430,7 @@ describe("useIngestion Composable Comprehensive Coverage", () => {
     it("should have correct number of others documentation URLs", () => {
       const result = useIngestion();
       const docURLs = result.othersDocURLs;
-      expect(Object.keys(docURLs)).toHaveLength(5);
+      expect(Object.keys(docURLs)).toHaveLength(4);
     });
   });
 
@@ -486,7 +451,6 @@ describe("useIngestion Composable Comprehensive Coverage", () => {
       const expectedEndpoint = "http://localhost:5080/api/test_org_123/";
 
       expect(result.securityContent).toContain(expectedEndpoint);
-      expect(result.devopsContent).toContain(expectedEndpoint);
       expect(result.networkingContent).toContain(expectedEndpoint);
       expect(result.serverContent).toContain(expectedEndpoint);
       expect(result.messageQueuesContent).toContain(expectedEndpoint);
@@ -500,7 +464,6 @@ describe("useIngestion Composable Comprehensive Coverage", () => {
 
       const contents = [
         result.securityContent,
-        result.devopsContent,
         result.networkingContent,
         result.serverContent,
         result.messageQueuesContent,
@@ -524,7 +487,6 @@ describe("useIngestion Composable Comprehensive Coverage", () => {
 
       // Other contents should have HTTP endpoint structure
       expect(result.securityContent).toContain("HTTP Endpoint:");
-      expect(result.devopsContent).toContain("HTTP Endpoint:");
     });
   });
 
@@ -549,7 +511,6 @@ describe("useIngestion Composable Comprehensive Coverage", () => {
       const result = useIngestion();
       expect(typeof result.databaseContent).toBe("string");
       expect(typeof result.securityContent).toBe("string");
-      expect(typeof result.devopsContent).toBe("string");
     });
   });
 
@@ -565,7 +526,6 @@ describe("useIngestion Composable Comprehensive Coverage", () => {
       const result = useIngestion();
       expect(result.databaseContent).toContain("test_org_123");
       expect(result.securityContent).toContain("test_org_123");
-      expect(result.devopsContent).toContain("test_org_123");
     });
 
     it("should produce consistent endpoint URLs across content", () => {
@@ -574,7 +534,6 @@ describe("useIngestion Composable Comprehensive Coverage", () => {
 
       expect(result.databaseContent).toContain(expectedEndpoint);
       expect(result.securityContent).toContain(expectedEndpoint);
-      expect(result.devopsContent).toContain(expectedEndpoint);
     });
   });
 
@@ -587,8 +546,6 @@ describe("useIngestion Composable Comprehensive Coverage", () => {
         "databaseDocURLs",
         "securityContent",
         "securityDocURLs",
-        "devopsContent",
-        "devopsDocURLs",
         "networkingContent",
         "networkingDocURLs",
         "serverContent",
@@ -603,7 +560,7 @@ describe("useIngestion Composable Comprehensive Coverage", () => {
         "webServerContent",
       ];
 
-      expect(Object.keys(result)).toHaveLength(19);
+      expect(Object.keys(result)).toHaveLength(17);
       expectedProperties.forEach((prop) => {
         expect(result).toHaveProperty(prop);
       });
@@ -617,8 +574,6 @@ describe("useIngestion Composable Comprehensive Coverage", () => {
       expect(typeof result.databaseDocURLs).toBe("object");
       expect(typeof result.securityContent).toBe("string");
       expect(typeof result.securityDocURLs).toBe("object");
-      expect(typeof result.devopsContent).toBe("string");
-      expect(typeof result.devopsDocURLs).toBe("object");
       expect(typeof result.networkingContent).toBe("string");
       expect(typeof result.networkingDocURLs).toBe("object");
       expect(typeof result.serverContent).toBe("string");

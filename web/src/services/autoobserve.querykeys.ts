@@ -28,6 +28,8 @@ export const autoobserveKeys = {
     orgKey(org, "autoobserve", "suggestions", "rank", id, kind ?? ""),
   gapSuggestions: (org: string, pageSize: number) =>
     orgKey(org, "autoobserve", "suggestions", "proposed", "coverage_gap", pageSize),
+  /** The kept answers of the home page's draft probes, stored across reloads. */
+  scopeMatches: (org: string) => orgKey(org, "autoobserve", "scopeMatches"),
   incidents: (org: string) => orgKey(org, "autoobserve", "incidents"),
   incidentItem: (org: string, incidentId: string) =>
     orgKey(org, "autoobserve", "incidents", "item", incidentId),

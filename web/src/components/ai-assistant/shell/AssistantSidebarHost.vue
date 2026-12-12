@@ -162,7 +162,7 @@ import { ASSISTANT_MOTION } from "@/components/ai-assistant/common/assistantMoti
 import AssistantStatusDot from "@/components/ai-assistant/common/AssistantStatusDot.vue";
 import AssistantGateState from "@/components/ai-assistant/gate/AssistantGateState.vue";
 import type { AssistantSignal } from "@/components/ai-assistant/common/assistantUi";
-import { isFullThreadRoute, movedToTab } from "@/composables/assistant/pure";
+import { isFullThreadRoute, isHomeAskShown, movedToTab } from "@/composables/assistant/pure";
 import {
   SIDEBAR_MIN_REM,
   TEAR_OFF_REM,
@@ -178,8 +178,10 @@ import {
   useAssistantShortcuts,
   useAssistantStore,
   useDeepLinkDoor,
+  type AssistantSession,
   type WindowGeometry,
 } from "@/composables/assistant";
+import { requestOverviewFocus } from "@/composables/goto/goToRequests";
 import useBreakpoint from "@/composables/useBreakpoint";
 import { useTheme } from "@/composables/useTheme";
 import { pageCardClasses } from "@/layouts/pageCard";
@@ -245,6 +247,7 @@ let reportTimer: ReturnType<typeof setTimeout> | null = null;
 let returnFocusTo: HTMLElement | null = null;
 let tearOff: { pointerId: number; x: number; y: number } | null = null;
 let lastShownSid: string | null = null;
+let yieldedToHomeAsk = false;
 
 useAssistantShortcuts();
 
@@ -287,6 +290,21 @@ function close(reason: "close" | "escape"): void {
   else store.close(reason);
 }
 
+// A page chip comes with the page, not from the user.
+function untouched(session: AssistantSession | null): boolean {
+  if (!session) return true;
+  const { text, chips, images } = session.composer;
+  const added = chips.some((chip) => chip.provenance !== "page");
+  const empty = !text.trim() && !added && !images.length;
+  return !session.messages.length && session.turn.state === "idle" && empty;
+}
+
+function yieldToHomeAsk(): void {
+  yieldedToHomeAsk = true;
+  trackAssistant("ai_container_closed", { reason: "route" });
+  store.close("route");
+}
+
 function onSnap(snap: SheetSnap): void {
   const grew = SNAP_ORDER.indexOf(snap) > SNAP_ORDER.indexOf(store.state.shell.sheetSnap);
   store.setSheetSnap(snap);
@@ -317,7 +335,7 @@ function onOpen(): void {
 }
 
 // Focus goes back to the invoker, else the element focused before the open, else the header button that reopens it (IW-09 AC 3).
-async function onClose(): Promise<void> {
+async function onClose(toHomeAsk: boolean): Promise<void> {
   const tab = movedToTab.value;
   movedToTab.value = null;
   region.value?.announce(
@@ -332,6 +350,11 @@ async function onClose(): Promise<void> {
         }),
   );
   await nextTick();
+  // A panel that gave way to Home's Ask box hands it the focus, as New chat there does.
+  if (toHomeAsk && requestOverviewFocus()) {
+    returnFocusTo = null;
+    return;
+  }
   const invoker = store.state.shell.invoker?.el.deref();
   const reopen = document.querySelector<HTMLElement>(`[data-entry="${HEADER_ENTRY}"]`);
   // An open from a removed control saw `body` as the focused element, which is no place to return to.
@@ -440,9 +463,21 @@ watch(visible, (shown, was) => {
     !lockedPanel.value &&
     !lockedPanelMoved() &&
     placement.placement.value.kind === "hidden";
-  if (!shown && was && closed) void onClose();
+  if (!shown && was && closed) void onClose(yieldedToHomeAsk);
+  yieldedToHomeAsk = false;
   void nextTick(writeInsetEnd);
 });
+
+// Home's Ask box is where a chat starts there; decided on arriving only, so an edit there never closes the panel.
+// A followed run shows over an often empty chat, so the panel keeps it.
+watch(
+  () => isHomeAskShown(route),
+  (shown) => {
+    const sidebar = placement.placement.value.kind === "sidebar";
+    if (shown && sidebar && !followed.value && untouched(activeSession.value)) yieldToHomeAsk();
+  },
+  { immediate: true },
+);
 
 // A followed answer on a phone is read from its start when that start scrolled away; one that fits stays followed.
 watch(

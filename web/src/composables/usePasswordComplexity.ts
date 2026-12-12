@@ -19,6 +19,7 @@ import { useStore } from "vuex";
 import { remediationOrg } from "@/composables/usePasswordReset";
 import passwordPolicy, { type PasswordComplexity } from "@/services/passwordPolicy";
 import { useI18nTyped } from "@/types/i18n";
+import { buildFeatureGateContext, checkFeatureAccess } from "@/utils/enterpriseFeatures";
 import { buildPasswordRequirements, DEFAULT_COMPLEXITY } from "@/utils/passwordComplexity";
 
 // Module scope so the last answer stays visible while a reopen refetches.
@@ -34,6 +35,9 @@ export function usePasswordComplexity() {
 
   // Always refetch: the policy can change in Settings within the same session.
   const load = async () => {
+    // Password policy endpoints are enterprise-only; OSS always enforces DEFAULT_COMPLEXITY.
+    const gate = buildFeatureGateContext(store.state.zoConfig);
+    if (!checkFeatureAccess("passwordPolicy", gate).allowed) return;
     if (inFlight) return inFlight;
 
     loading.value = true;

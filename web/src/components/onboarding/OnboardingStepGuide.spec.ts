@@ -430,7 +430,7 @@ describe("OnboardingStepGuide", () => {
       expect(pg.steps[anchor].id).toBe("verify");
       for (const s of pg.steps.slice(0, anchor + 1)) expect(done(s.id)).toBe("true");
       const after = pg.steps.slice(anchor + 1).map((s) => s.id);
-      expect(after).toContain("dbm-grant");
+      expect(after).toContain("verify-dbm");
       for (const id of after) expect(done(id)).toBe("false");
     });
 

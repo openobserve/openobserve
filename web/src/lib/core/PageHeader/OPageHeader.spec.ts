@@ -102,7 +102,7 @@ async function resizePage(width: number) {
 }
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 // Classes this header adds only for a status; a chipless header must render as it did before.
-const STATUS_ONLY = /@max-4xl\/page:min-w-|\border-last\b|-me-2/;
+const STATUS_ONLY = /\border-last\b|-me-2/;
 
 beforeEach(() => {
   resizeCallbacks = [];
@@ -170,10 +170,10 @@ describe("OPageHeader with a status", () => {
     expect(wrapper!.html()).toContain("md:max-lg:min-w-32");
   });
 
-  it("adds no status class to a chipless header in a narrow page container", async () => {
+  it("floors a chipless title in a narrow page container, with no status class", async () => {
     await mountHeader(false, true, 700);
     expect(wrapper!.html()).not.toMatch(STATUS_ONLY);
-    expect(titleBlock().className).not.toContain("md:@max-4xl/page:min-w-40");
+    expect(titleBlock().className).toContain("md:@max-4xl/page:min-w-40");
   });
 });
 

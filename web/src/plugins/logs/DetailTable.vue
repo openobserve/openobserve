@@ -40,9 +40,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :label="lt.label"
             :icon="lt.icon"
           />
-          <!-- Correlation tabs are present whenever service streams are
-               enabled; shown locked (not hidden) without an enterprise
-               license — see availableTabs. -->
+          <!-- Correlation tabs show when service streams are enabled and the
+               edition offers them; a license denial shows them locked. -->
           <template v-for="tabItem in tabOrder" :key="tabItem.name">
             <OTab
               :data-test="tabItem.dataTest"
@@ -143,6 +142,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <O2AIContextAddBtn
           v-if="assistantDoorsShown"
           data-test="logs-detail-ai-context-btn"
+          :label="t('assistant.entry.addLogRow')"
           @sendToAiChat="addRecordToChat"
         />
         <!-- Lives in the header rather than inside the JSON tab so the action
@@ -1268,7 +1268,7 @@ export default defineComponent({
           dataTest: "log-detail-table-tab",
         },
       ];
-      if (serviceStreamsEnabled.value) {
+      if (serviceStreamsEnabled.value && correlationAccess.value.visible) {
         const locked = !correlationAccess.value.allowed || correlationLicenseLocked.value;
         tabs.push(
           {

@@ -90,7 +90,6 @@ import configService from "@/services/config";
 import DOMPurify from "dompurify";
 import analytics from "@/services/product_analytics";
 import config from "@/aws-exports";
-import { useEnterpriseUpgradeDialog } from "@/composables/useEnterpriseUpgradeDialog";
 import { useConfirmDialog } from "@/composables/useConfirmDialog";
 import { confirmLeave } from "@/lib/forms/SaveBar/useLeaveGuard";
 import { applyThemeColors } from "@/utils/theme";
@@ -577,10 +576,8 @@ describe("General", () => {
     });
   });
 
-  // customBranding is self-hosted-only (cloudOffers: false): OSS sees the
-  // section locked-but-visible (disabled controls + lock), pure Cloud doesn't
-  // see it at all — same split as the other cloudOffers:false gates (e.g.
-  // cipherKeys in settings/index.vue).
+  // customBranding is self-hosted-only (cloudOffers: false): OSS and pure Cloud
+  // do not see the section at all, Enterprise gets the working controls.
   describe("Custom branding gating", () => {
     const originalIsEnterprise = config.isEnterprise;
     const originalIsCloud = config.isCloud;
@@ -590,38 +587,17 @@ describe("General", () => {
       config.isCloud = originalIsCloud;
     });
 
-    it("should keep the branding section visible but locked on OSS", () => {
+    it("should hide the branding section entirely on OSS", () => {
       mockStore.state.zoConfig.meta_org = "test-org";
       config.isEnterprise = "false";
       config.isCloud = "false";
       const wrapper = createWrapper();
 
-      expect(wrapper.find("#enterpriseFeature").exists()).toBe(true);
-      const lockedText = wrapper.find('[data-test="settings_ent_logo_custom_text_locked"]');
-      expect(lockedText.exists()).toBe(true);
-      // Clickable (not disabled) — the wrapping row opens the upgrade dialog
-      // on click instead of the field being an inert disabled control.
-      expect(lockedText.find("input").attributes("disabled")).toBeUndefined();
-      expect(
-        wrapper.find('[data-test="setting_ent_custom_logo_img_file_upload_locked"]').exists(),
-      ).toBe(true);
-      expect(
-        wrapper.find('[data-test="setting_ent_custom_logo_dark_img_file_upload_locked"]').exists(),
-      ).toBe(true);
-      // The functional controls must not render alongside the locked ones.
+      expect(wrapper.find("#enterpriseFeature").exists()).toBe(false);
+      expect(wrapper.find('[data-test="settings_ent_logo_custom_text_locked"]').exists()).toBe(
+        false,
+      );
       expect(wrapper.find('[data-test="settings_ent_logo_custom_text"]').exists()).toBe(false);
-    });
-
-    it("opens the upgrade dialog when a locked branding row is clicked", async () => {
-      mockStore.state.zoConfig.meta_org = "test-org";
-      config.isEnterprise = "false";
-      config.isCloud = "false";
-      const wrapper = createWrapper();
-
-      const { isOpen, close } = useEnterpriseUpgradeDialog();
-      close();
-      await wrapper.find('[data-test="settings_ent_logo_custom_text_locked"]').trigger("click");
-      expect(isOpen.value).toBe(true);
     });
 
     it("should hide the branding section entirely on a pure Cloud build", () => {

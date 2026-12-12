@@ -80,7 +80,13 @@ const answerFromStreams = () =>
   api.fetch.mockImplementation((req: any, handlers: any) => {
     const sql = b64DecodeUnicode(req.queryReq.query.sql) ?? "";
     const blind = sql.includes(`'batchjobs'`);
-    const hits = blind && sql.includes(" WHERE ") ? [] : [{ n: 1 }];
+    // The home page's probe asks one query per stream, a column per service (`m0`).
+    const batch = sql.includes(" AS m0");
+    const hits = batch
+      ? [{ n: 1, m0: blind ? 0 : 1 }]
+      : blind && sql.includes(" WHERE ")
+        ? []
+        : [{ n: 1 }];
     handlers.data(null, { type: "search_response_hits", content: { results: { hits } } });
     handlers.complete();
   });

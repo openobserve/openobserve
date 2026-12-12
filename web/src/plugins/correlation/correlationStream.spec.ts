@@ -26,10 +26,12 @@ const meta = (results: object, streaming_aggs = false) => ({
 });
 const rowsOf = (count: number, tag: number) =>
   Array.from({ length: count }, (_, i) => ({ id: i, snapshot: tag }));
-function answer(events: object[], end: "complete" | "error" | "none" = "complete") {
+function answer(events: object[], end: "complete" | "cut" | "error" | "none" = "complete") {
   stream.mockImplementation(async (payload: unknown, handlers: Handlers) => {
     for (const event of events) handlers.data(payload, event);
     if (end === "complete") handlers.complete(payload, null);
+    // The body ended without the server's completion marker.
+    if (end === "cut") handlers.complete(payload, { type: "end", traceId: "t", partial: true });
     if (end === "error") handlers.error(payload, new Error("boom"));
   });
 }
@@ -86,13 +88,24 @@ describe("streamTraceRows", () => {
     await expect(streamTraceRows(request)).rejects.toThrow("Incomplete");
     answer([meta({ error: "Search stopped" }), hits([{ a: 1 }])]);
     await expect(streamTraceRows(request)).rejects.toThrow("Incomplete");
+    answer([hits([{ a: 1 }])], "cut");
+    await expect(streamTraceRows(request)).rejects.toThrow("Incomplete");
     answer([], "error");
     await expect(streamTraceRows(request)).rejects.toThrow("boom");
   });
 
   it("resolves a kept partial answer with the rows that arrived, but still rejects an error", async () => {
+    const onPartial = vi.fn();
     answer([meta({ is_partial: true }), hits([{ a: 1 }])]);
-    await expect(streamTraceRows({ ...request, keepPartial: true })).resolves.toEqual([{ a: 1 }]);
+    await expect(streamTraceRows({ ...request, keepPartial: true, onPartial })).resolves.toEqual([
+      { a: 1 },
+    ]);
+    expect(onPartial).toHaveBeenCalledTimes(1);
+    answer([hits([{ a: 1 }])], "cut");
+    await expect(streamTraceRows({ ...request, keepPartial: true, onPartial })).resolves.toEqual([
+      { a: 1 },
+    ]);
+    expect(onPartial).toHaveBeenCalledTimes(2);
     answer([meta({ is_partial: true, error: "Search stopped" }), hits([{ a: 1 }])]);
     await expect(streamTraceRows({ ...request, keepPartial: true })).rejects.toThrow("Incomplete");
   });

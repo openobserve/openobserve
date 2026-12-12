@@ -348,8 +348,10 @@ const clear = () => {
   >
     <div
       v-if="kpiItems.length"
-      class="flex min-w-0 items-center max-md:flex-wrap max-md:gap-y-1"
-      :class="chipItems.length ? 'max-md:w-full' : ''"
+      class="flex min-w-0 items-center"
+      :class="
+        chipItems.length ? 'max-md:w-full max-md:flex-wrap max-md:gap-y-1' : 'flex-wrap gap-y-1'
+      "
       data-test="o-stat-strip-kpis"
     >
       <template v-for="(item, index) in kpiItems" :key="item.key">

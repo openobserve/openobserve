@@ -36,7 +36,7 @@ use config::{
     utils::{
         json::{Map, Value, estimate_json_bytes, get_string_value},
         schema_ext::SchemaExt,
-        time::{now_micros, parse_timestamp_micro_from_value},
+        time::parse_timestamp_micro_from_value,
     },
 };
 use db;
@@ -49,12 +49,11 @@ use itertools::Itertools;
 use schema::{get_future_discard_error, get_upto_discard_error, stream_schema_exists};
 
 use crate::{
-    alerts::alert::AlertExt,
     common::meta::stream::SchemaRecords,
     db_monitoring::server_vantage::O2_EVENT_NAME,
     ingestion::{
-        PartitionMemo, TriggerAlertData, evaluate_trigger, newly_enabled_uds_fields,
-        repack_records, resolve_batch_schema, schema_records_to_entries, write_entries,
+        PartitionMemo, TriggerAlertData, newly_enabled_uds_fields, repack_records,
+        resolve_batch_schema, schema_records_to_entries, spawn_realtime_triggers, write_entries,
         write_entries_synced,
     },
 };
@@ -124,6 +123,123 @@ impl DestinationSettings<'_> {
             );
         }
         record
+    }
+}
+
+/// One request's realtime alerts and what they matched, each firing once per request.
+struct RequestAlerts {
+    alerts: Vec<Arc<Alert>>,
+    /// Per alert, its key in this request, built once rather than per record.
+    keys: Vec<String>,
+    matched: Vec<bool>,
+    triggers: TriggerAlertData,
+    mute_split: Option<crate::ingestion::realtime_mute::RealtimeMuteSplit>,
+}
+
+impl RequestAlerts {
+    /// The stream's live realtime alerts, carrying on from what the columnar path matched.
+    async fn load(
+        org_id: &str,
+        stream_name: &str,
+        columnar: Option<&mut columnar::JsonColumnar>,
+    ) -> Self {
+        match columnar {
+            Some(columnar) => columnar
+                .take_alerts()
+                .map(columnar::ColumnarAlerts::into_request)
+                .unwrap_or_else(|| Self::new(org_id, Vec::new())),
+            None => Self::new(org_id, stream_alerts(org_id, stream_name).await),
+        }
+    }
+
+    fn new(org_id: &str, alerts: Vec<Arc<Alert>>) -> Self {
+        let keys = alerts
+            .iter()
+            .map(|alert| {
+                format!(
+                    "{org_id}/{}/{}/{}",
+                    StreamType::Logs,
+                    alert.stream_name,
+                    alert.get_unique_key()
+                )
+            })
+            .collect();
+        // An org with an alert downtime classifies every matching row, so a muted row hides none.
+        let mute_split = (!alerts.is_empty())
+            .then(|| crate::ingestion::realtime_mute::RealtimeMuteSplit::for_org(org_id, 1))
+            .flatten();
+        Self {
+            matched: vec![false; alerts.len()],
+            alerts,
+            keys,
+            triggers: Vec::new(),
+            mute_split,
+        }
+    }
+
+    /// Evaluates one row-path record against each alert still evaluating.
+    async fn evaluate(&mut self, record: &Map<String, Value>) {
+        let evaluating = match &self.mute_split {
+            Some(split) => split.full_alerts() < self.alerts.len(),
+            None => self.triggers.len() < self.alerts.len(),
+        };
+        if !evaluating {
+            return;
+        }
+        for idx in 0..self.alerts.len() {
+            if !self.is_done(idx)
+                && crate::alerts::realtime_matches(&self.alerts[idx].query_condition, record)
+            {
+                self.push(idx, record.clone()).await;
+            }
+        }
+    }
+
+    /// Fires what matched, once the request's records are written.
+    fn spawn(self) {
+        if let Some(split) = self.mute_split {
+            split.spawn();
+        }
+        spawn_realtime_triggers(self.triggers);
+    }
+
+    /// Reads ahead what classifying each alert's rows needs, so [Self::push_prepared] never awaits.
+    async fn prepare_all(&mut self) {
+        if let Some(split) = self.mute_split.as_mut() {
+            for (key, alert) in self.keys.iter().zip(&self.alerts) {
+                split.prepare(key, alert).await;
+            }
+        }
+    }
+
+    fn is_done(&self, idx: usize) -> bool {
+        match &self.mute_split {
+            Some(split) => split.is_full(&self.keys[idx]),
+            None => self.matched[idx],
+        }
+    }
+
+    async fn push(&mut self, idx: usize, row: Map<String, Value>) {
+        if let Some(split) = self.mute_split.as_mut() {
+            split.prepare(&self.keys[idx], &self.alerts[idx]).await;
+        }
+        self.push_prepared(idx, row);
+    }
+
+    /// Files one match of an alert, which [Self::prepare_all] or [Self::push] has prepared.
+    fn push_prepared(&mut self, idx: usize, row: Map<String, Value>) {
+        if self.is_done(idx) {
+            return;
+        }
+        let alert = &self.alerts[idx];
+        match self.mute_split.as_mut() {
+            Some(split) => split.push_prepared(&self.keys[idx], vec![row], None),
+            None => {
+                let mute = crate::ingestion::RealtimeMute::Unchecked;
+                self.triggers.push((alert.clone(), vec![row], mute));
+                self.matched[idx] = true;
+            }
+        }
     }
 }
 
@@ -492,7 +608,7 @@ async fn write_logs(
     stream_name: &str,
     status: &mut IngestionStatus,
     mut json_data: Vec<(i64, Map<String, Value>)>,
-    columnar: Option<columnar::JsonColumnar>,
+    mut columnar: Option<columnar::JsonColumnar>,
     context: WriteLogsContext<'_>,
 ) -> Result<RequestStats> {
     let WriteLogsContext {
@@ -538,29 +654,7 @@ async fn write_logs(
             .await;
     }
 
-    // Start get stream alerts
-    let mut stream_alerts_map: HashMap<String, Vec<Alert>> = HashMap::new();
-    // No realtime alert sees a protected stream, even one saved before alert save refused it.
-    if !config::meta::self_reporting::protected_streams::is_read_protected_stream(stream_name) {
-        crate::ingestion::get_stream_alerts(
-            &[StreamParams {
-                org_id: org_id.to_owned().into(),
-                stream_name: stream_name.to_owned().into(),
-                stream_type: StreamType::Logs,
-            }],
-            &mut stream_alerts_map,
-        )
-        .await;
-    }
-    let cur_stream_alerts =
-        stream_alerts_map.get(&format!("{}/{}/{}", org_id, StreamType::Logs, stream_name));
-    let mut triggers: TriggerAlertData =
-        Vec::with_capacity(cur_stream_alerts.map_or(0, |v| v.len()));
-    let mut evaluated_alerts = HashSet::new();
-    // An org with an alert downtime classifies every matching row, so a muted row hides none.
-    let mut mute_split = cur_stream_alerts
-        .and_then(|_| crate::ingestion::realtime_mute::RealtimeMuteSplit::for_org(org_id, 1));
-    // End get stream alert
+    let mut request_alerts = RequestAlerts::load(org_id, stream_name, columnar.as_mut()).await;
 
     // start check for schema
     let resolved = resolve_batch_schema(
@@ -702,61 +796,7 @@ async fn write_logs(
             }
         }
 
-        // start check for alert trigger
-        if let Some(alerts) = cur_stream_alerts
-            && match &mute_split {
-                Some(split) => split.full_alerts() < alerts.len(),
-                None => triggers.len() < alerts.len(),
-            }
-        {
-            let end_time = now_micros();
-            for alert in alerts {
-                let key = format!(
-                    "{}/{}/{}/{}",
-                    org_id,
-                    StreamType::Logs,
-                    alert.stream_name,
-                    alert.get_unique_key()
-                );
-                // For one alert, only one trigger per request
-                // Trigger for this alert is already added.
-                let done = match &mute_split {
-                    Some(split) => split.is_full(&key),
-                    None => evaluated_alerts.contains(&key),
-                };
-                if done {
-                    continue;
-                }
-                match alert
-                    .evaluate(Some(&record_val), (None, end_time), None)
-                    .await
-                {
-                    Ok(trigger_results) if trigger_results.data.is_some() => {
-                        let rows = trigger_results.data.unwrap();
-                        match mute_split.as_mut() {
-                            Some(split) => split.push(&key, alert, rows, None).await,
-                            None => {
-                                triggers.push((
-                                    alert.clone(),
-                                    rows,
-                                    crate::ingestion::RealtimeMute::Unchecked,
-                                ));
-                                evaluated_alerts.insert(key);
-                            }
-                        }
-                    }
-                    Ok(_) => {
-                        // the data doesn't satisfy the alert condition
-                    }
-                    Err(e) => {
-                        log::error!(
-                            "[LOGS] Error while evaluating realtime alert: org_id: {org_id}, error: {e}"
-                        );
-                    }
-                }
-            }
-        }
-        // end check for alert triggers
+        request_alerts.evaluate(&record_val).await;
 
         let hour_buf =
             partition_memo.buffer(timestamp, &record_val, &schema_key, &mut write_buf, || {
@@ -807,13 +847,7 @@ async fn write_logs(
         .await?
     };
 
-    if let Some(split) = mute_split {
-        tokio::spawn(split.evaluate());
-    }
-    // only one trigger per request
-    if !triggers.is_empty() {
-        tokio::spawn(evaluate_trigger(triggers));
-    }
+    request_alerts.spawn();
 
     Ok(req_stats)
 }
@@ -845,6 +879,20 @@ fn columnar_entries(
         }
     }
     columnar.into_entries(org_id)
+}
+
+/// The stream's live realtime alerts; a protected stream has none, whatever was saved.
+async fn stream_alerts(org_id: &str, stream_name: &str) -> Vec<Arc<Alert>> {
+    if config::meta::self_reporting::protected_streams::is_read_protected_stream(stream_name) {
+        return Vec::new();
+    }
+    let mut stream_alerts_map = HashMap::new();
+    crate::ingestion::get_stream_alerts(
+        &[StreamParams::new(org_id, stream_name, StreamType::Logs)],
+        &mut stream_alerts_map,
+    )
+    .await;
+    stream_alerts_map.into_values().next().unwrap_or_default()
 }
 
 async fn ingestion_log_enabled() -> bool {

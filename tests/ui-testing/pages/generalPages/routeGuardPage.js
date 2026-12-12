@@ -40,11 +40,9 @@ export class RouteGuardPage {
         await expect(this.notFoundHeading.first()).toBeVisible({ timeout: 15000 });
     }
 
-    /** The shared upgrade screen for `featureKey`, showing that feature's own pitch. */
-    async expectEnterpriseLocked(featureKey, pitch) {
-        await expect(this.page).toHaveURL(new RegExp(`/enterprise-locked\\?feature=${featureKey}(&|$)`), { timeout: 15000 });
-        await expect(this.enterpriseLockedPage).toBeVisible({ timeout: 15000 });
-        await expect(this.enterpriseLockedPage).toContainText(pitch);
+    /** A hidden feature must not fall back to the upgrade screen. */
+    async expectEnterpriseLockedAbsent() {
+        await expect(this.enterpriseLockedPage).toHaveCount(0);
     }
 
     currentUrl() {

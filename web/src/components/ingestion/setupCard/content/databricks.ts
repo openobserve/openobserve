@@ -21,6 +21,7 @@ import { raw, type TranslateFn } from "@/types/i18n";
 
 import { getImageURL } from "@/utils/zincutils";
 import type { CardSubstitutions, RichCardContent } from "../types";
+import { dbCardCoverage } from "./dbmCard";
 import { applySubs, applySubsMasked } from "../subs";
 
 const NOTEBOOK_PY = `import requests
@@ -45,6 +46,16 @@ export default function databricksCard(subs: CardSubstitutions, t: TranslateFn):
       tone: "#FF3621",
       metaBadges: [t("common.logs")],
     },
+    coverage: dbCardCoverage(t, {
+      engine: raw("Databricks"),
+      metrics: { state: "no", whyKey: "dbmSources.databricks.whyNoMetrics" },
+      logs: {
+        labelKey: "dbmSources.databricks.coverageLogs",
+        state: "yes",
+        whyKey: "dbmSources.databricks.whyLogs",
+      },
+      appQueries: false,
+    }),
     steps: [
       {
         id: "notebook",

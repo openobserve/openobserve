@@ -18,6 +18,7 @@
 pub mod bloom;
 pub mod cache;
 pub mod client;
+pub mod cloud_auth;
 pub mod cluster;
 pub mod coordinator;
 pub mod db;
@@ -34,7 +35,6 @@ pub mod queue;
 pub mod runtime;
 pub mod scheduler;
 pub mod schema;
-pub mod secret_store;
 pub mod secrets;
 pub mod storage;
 pub mod table;

@@ -494,8 +494,7 @@ export default defineComponent({
     const { isDark } = useTheme();
     const router: any = useRouter();
 
-    // Self-hosted-only (cloudOffers: false) — pure Cloud gets `visible: false`
-    // (hidden, matching today's real behavior), OSS gets locked-but-visible.
+    // Self-hosted-only: Cloud and OSS get `visible: false`, so the section renders only where it is allowed.
     const customBrandingAccess = useLockedAffordance("customBranding");
     const { open: openUpgradeDialog } = useEnterpriseUpgradeDialog();
     function onLockedBrandingClick(event: MouseEvent) {

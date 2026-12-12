@@ -102,3 +102,23 @@ describe("ingestion.setupCard i18n keys (design 4.2 — the 9 new en-US keys)", 
     expect(i18n.global.t("ingestion.setupCard.dashboardReadyTitle")).toBe("Get your dashboard");
   });
 });
+
+describe("Linux and Windows cards name the service the installer creates", () => {
+  it.each([
+    ["linux", linuxCard],
+    ["windows", windowsCard],
+  ])("%s fix box and troubleshooting use otel-collector", (_name, builder: any) => {
+    const card = builder(SUBS, gt);
+    const text = JSON.stringify([card.extras.fixSnippet, card.extras.troubleshooting]);
+    expect(text).toContain("otel-collector");
+    expect(text).not.toContain("openobserve-agent");
+  });
+
+  it("windows reads both logs and stays silent when the service wrote nothing", () => {
+    const snippet = windowsCard(SUBS, gt).extras.fixSnippet;
+    expect(snippet).toContain("-LogName Application,System");
+    expect(snippet).toContain("-ErrorAction SilentlyContinue");
+    expect(snippet).toContain("'Service Control Manager'");
+    expect(snippet).not.toContain("FilterHashtable");
+  });
+});

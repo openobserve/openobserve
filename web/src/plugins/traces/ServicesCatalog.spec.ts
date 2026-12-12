@@ -2460,6 +2460,36 @@ describe("ServicesCatalog", () => {
       expect(selectItem(sql, "max_duration_ns")).toMatch(/^\s*MAX\(CASE WHEN/);
     });
 
+    it("keeps unweighted SQL when the stream has no sampling adjusted count", async () => {
+      const sql = await loadWithSchema(schemaWith("reference_parent_span_id"));
+      expect(sql).not.toContain("o2_sampling_adjusted_count");
+      expect(sql).not.toContain("approx_percentile_cont_with_weight");
+    });
+
+    it("weights requests, errors, mean and percentiles by the sampling adjusted count", async () => {
+      const sql = await loadWithSchema(
+        schemaWith("reference_parent_span_id", "o2_sampling_adjusted_count"),
+      );
+      const weight = "COALESCE(o2_sampling_adjusted_count, 1)";
+      const requests = selectItem(sql, "total_requests");
+      expect(requests).toContain(`COALESCE(SUM(${weight}) FILTER (WHERE`);
+      expect(requests).toContain(KIND_PRED);
+      expect(requests).toMatch(/^\s*CAST\(ROUND\(/);
+      expect(requests).not.toContain("COUNT(*)");
+      const errors = selectItem(sql, "error_count");
+      expect(errors).toContain(`SUM(${weight}) FILTER (WHERE`);
+      expect(errors).toContain("span_status = 'ERROR'");
+      expect(selectItem(sql, "avg_duration_ns")).toContain(
+        `SUM(CAST(duration AS DOUBLE) * ${weight})`,
+      );
+      for (const alias of ["p50_latency_ns", "p95_latency_ns", "p99_latency_ns"]) {
+        expect(selectItem(sql, alias)).toContain(`approx_percentile_cont_with_weight(CASE WHEN`);
+        expect(selectItem(sql, alias)).toContain(`THEN duration END, ${weight},`);
+      }
+      expect(selectItem(sql, "max_duration_ns")).toMatch(/^\s*MAX\(CASE WHEN/);
+      expect(sql.replace(/FILTER \(WHERE/g, "")).not.toContain("WHERE");
+    });
+
     it("still renders a service with zero request spans, at 0 requests and 0% errors", async () => {
       mockFetchQueryDataWithHttpStream.mockImplementation((_req: any, callbacks: any) => {
         callbacks.data(null, {

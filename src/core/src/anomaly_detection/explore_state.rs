@@ -17,7 +17,11 @@
 
 use std::collections::HashSet;
 
-use config::meta::stream::StreamType;
+use config::meta::{
+    search::{Request, SearchEventType},
+    stream::StreamType,
+};
+use search_service::input::SearchInput;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -599,22 +603,12 @@ async fn search_hits(
     range: (i64, i64),
     size: i64,
 ) -> anyhow::Result<Vec<serde_json::Value>> {
-    let req = config::meta::search::Request {
-        query: config::meta::search::Query {
-            sql: sql.to_string(),
-            from: 0,
-            size,
-            start_time: range.0,
-            end_time: range.1,
-            ..Default::default()
-        },
-        search_type: Some(config::meta::search::SearchEventType::Other),
-        use_cache: false,
-        local_mode: None,
-        ..Default::default()
-    };
+    let req = Request::new(sql, range.0, range.1)
+        .with_size(size)
+        .with_search_type(SearchEventType::Other);
     let trace_id = config::ider::generate_trace_id();
-    let resp = search_service::search(&trace_id, org_id, StreamType::Logs, None, &req)
+    let input = SearchInput::internal(&trace_id, org_id, StreamType::Logs, req);
+    let resp = search_service::search(input)
         .await
         .map_err(|e| anyhow::anyhow!("reading {ANOMALY_STREAM} failed: {e}"))?;
     complete_hits(resp)

@@ -33,4 +33,6 @@ export const aiToolsetKeys = {
     orgKey(org, "settings", "aiToolsets", "sharedAppsAvailable"),
   mcps: (org: string, permission: ToolsetPermission) =>
     orgKey(org, "settings", "aiToolsets", "mcps", permission),
+  permitted: (org: string, permission: ToolsetPermission) =>
+    orgKey(org, "settings", "aiToolsets", "permitted", permission),
 };

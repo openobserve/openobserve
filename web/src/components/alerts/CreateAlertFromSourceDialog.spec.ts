@@ -159,6 +159,19 @@ describe("CreateAlertFromSourceDialog", () => {
     );
   });
 
+  it("names an unsupported panel type by its chart label in the banner", () => {
+    wrapper = mountDialog(
+      prefill({
+        warnings: [
+          { key: "unsupportedPanelType", level: "warning", params: { type: "flame-graph" } },
+        ],
+      }),
+    );
+    expect(wrapper.find('[data-test="create-alert-warning-unsupportedPanelType"]').text()).toBe(
+      "Flame graph panels have no row count to alert on; check the query before saving.",
+    );
+  });
+
   it("disables Continue when the prefill is blocked", () => {
     wrapper = mountDialog(prefill({ warnings: [{ key: "noStream", level: "blocking" }] }));
     expect(wrapper.findComponent(ODialogStub).props("primaryButtonDisabled")).toBe(true);

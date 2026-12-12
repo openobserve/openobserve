@@ -15,10 +15,11 @@
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { markFullConfigLoaded } from "@/composables/useFullConfigLoad";
-import { mount } from "@vue/test-utils";
+import { flushPromises, mount } from "@vue/test-utils";
 import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
 import config from "@/aws-exports";
+import OPopover from "@/lib/overlay/Popover/OPopover.vue";
 import AiMemoryPanel from "./AiMemoryPanel.vue";
 
 const mountPanel = () =>
@@ -66,6 +67,40 @@ describe("AiMemoryPanel", () => {
   it("renders nothing in an edition without toolsets", () => {
     config.isEnterprise = "false";
     expect(mountPanel().find('[data-test="ai-memory-panel-btn"]').exists()).toBe(false);
+  });
+
+  it("opens on its own body, not on a control whose tooltip would take the first Escape (#37)", async () => {
+    store.state.zoConfig.features = { ...features, ai_toolsets: "enabled" };
+    store.state.zoConfig.is_org_admin = true;
+    const anchor = document.createElement("div");
+    document.body.append(anchor);
+    const wrapper = mount(AiMemoryPanel, {
+      props: { anchor, open: true },
+      attachTo: document.body,
+      global: {
+        plugins: [i18n, store],
+        provide: { store },
+        stubs: { AiMemoryEditor: { template: '<div><slot name="actions" /></div>' } },
+      },
+    });
+    await flushPromises();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const body = document.querySelector<HTMLElement>('[data-test="ai-memory-panel"]')!;
+    expect(document.activeElement).toBe(body);
+    expect(document.querySelector('[data-test="ai-memory-panel-link"]')).not.toBeNull();
+    body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await flushPromises();
+    expect(wrapper.emitted("update:open")).toEqual([[false]]);
+    wrapper.unmount();
+    anchor.remove();
+  });
+
+  it("hands its focus return to the host, which knows the control that opened it (#37)", () => {
+    store.state.zoConfig.features = { ...features, ai_toolsets: "enabled" };
+    const wrapper = mountPanel();
+    const event = new Event("focus", { cancelable: true });
+    wrapper.findComponent(OPopover).vm.$emit("close-auto-focus", event);
+    expect(wrapper.emitted("close-auto-focus")).toEqual([[event]]);
   });
 
   it("renders nothing when the license locks or hides toolsets", () => {

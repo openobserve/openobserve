@@ -15,11 +15,16 @@
 
 import config from "@/aws-exports";
 import { routeGuard } from "@/utils/zincutils";
+import type { RouteLocation } from "vue-router";
+// eslint-disable-next-line no-restricted-imports -- the pure barrel's side-effect imports would land in the entry chunk
+import { AI_HOME_TAB, HOME_TAB_QUERY_KEY } from "@/composables/assistant/fullThreadRoute";
 import { featureState, withLicenseFeature } from "@/utils/featureGate";
 import store from "@/stores";
 import {
   withFeatureGate as withFeatureGateBase,
   buildFeatureGateContext,
+  checkFeatureAccess,
+  featureLockedLocation,
 } from "@/utils/enterpriseFeatures";
 import { oncallRouteGuard } from "./oncallRouteGuard";
 import { autoObserveAllowed, type ConfigSource } from "@/components/autoobserve/autoObserveGate";
@@ -147,6 +152,8 @@ const useEnterpriseRoutes = () => {
       name: "iam",
       component: IdentityAccessManagement,
       meta: { allowOnEmptyData: true },
+      // IAM has no landing of its own; redirecting here avoids a second navigation after the page mounts.
+      redirect: (to: any) => ({ name: "users", query: to.query }),
       beforeEnter(to: any, from: any, next: any) {
         routeGuard(to, from, next);
       },
@@ -415,9 +422,16 @@ const useEnterpriseRoutes = () => {
     withLicenseFeature("ai_assistant", {
       path: "investigate",
       name: "autoInvestigate",
-      component: () => import("@/views/AutoInvestigatePage.vue"),
+      // Investigations start from Home with the SRE agent picked; the user can switch agents there.
+      // A redirecting route never runs `beforeEnter`, so the edition gate is applied here.
+      redirect: (to: RouteLocation) =>
+        checkFeatureAccess("aiAssistant", buildFeatureGateContext()).allowed
+          ? {
+              name: "home",
+              query: { ...to.query, [HOME_TAB_QUERY_KEY]: AI_HOME_TAB, agent: "sre" },
+            }
+          : featureLockedLocation("aiAssistant", to),
       meta: { titleKey: "menu.autoInvestigate" },
-      beforeEnter: routeGuard,
     }),
   );
 
@@ -536,6 +550,24 @@ const useEnterpriseRoutes = () => {
         name: "fleetConfigEditor",
         component: () => import("@/views/FleetConfigEditor.vue"),
         meta: { titleKey: "fleet.editor.pageTitle", allowOnEmptyData: true },
+        beforeEnter(to: any, from: any, next: any) {
+          routeGuard(to, from, next);
+        },
+      },
+      {
+        path: "advisor",
+        name: "telemetryAdvisor",
+        component: () => import("@/views/TelemetryAdvisor.vue"),
+        meta: { titleKey: "menu.telemetryAdvisor", allowOnEmptyData: true },
+        beforeEnter(to: any, from: any, next: any) {
+          routeGuard(to, from, next);
+        },
+      },
+      {
+        path: "advisor/settings",
+        name: "telemetryAdvisorSettings",
+        component: () => import("@/components/telemetry_advisor/AdvisorSettings.vue"),
+        meta: { titleKey: "telemetryAdvisor.settings.title", allowOnEmptyData: true },
         beforeEnter(to: any, from: any, next: any) {
           routeGuard(to, from, next);
         },

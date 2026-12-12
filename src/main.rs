@@ -19,15 +19,10 @@
 
 #[cfg(feature = "tokio-console")]
 use std::net::SocketAddr;
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use common::{infra::cluster, meta};
-use config::{
-    META_ORG_ID, get_config, memory,
-    meta::triggers::{Trigger, TriggerModule, TriggerStatus},
-    utils::size::bytes_to_human_readable,
-};
-use db::{self, scheduler::TriggerModule::QueryRecommendations};
+use config::{get_config, memory, utils::size::bytes_to_human_readable};
 use infra::runtime::{
     THREAD_STACK_SIZE, create_grpc_runtime, create_job_runtime, create_main_runtime,
 };
@@ -63,11 +58,9 @@ pub static malloc_conf: &[u8] = b"prof:true,prof_active:true,lg_prof_sample:16\0
 #[unsafe(export_name = "malloc_conf")]
 pub static malloc_conf: &[u8] = b"prof:true,prof_active:true,lg_prof_sample:16\0";
 
-async fn flush_reporting() {
+async fn flush_audit() {
     #[cfg(feature = "enterprise")]
     audit::flush().await;
-
-    usage_reporting::flush().await;
 }
 
 fn main() -> Result<(), anyhow::Error> {
@@ -139,6 +132,14 @@ async fn run() -> Result<(), anyhow::Error> {
 
     log::info!("Starting OpenObserve {}", config::VERSION);
     log::info!(
+        "TLS key exchange: {}",
+        if cfg.common.tls_post_quantum_enabled {
+            "post-quantum hybrid"
+        } else {
+            "classical only"
+        }
+    );
+    log::info!(
         "System info: CPU cores {}, MEM total {}, Disk total {}, free {}",
         cfg.limit.real_cpu_num,
         bytes_to_human_readable(cfg.limit.mem_total as f64),
@@ -153,13 +154,6 @@ async fn run() -> Result<(), anyhow::Error> {
     log::info!("{}", budget.report());
     for warning in budget.warnings() {
         log::warn!("{warning}");
-    }
-
-    // install ring as the default crypto provider if TLS is enabled
-    if cfg.http.tls_enabled || cfg.grpc.tls_enabled {
-        rustls::crypto::ring::default_provider()
-            .install_default()
-            .expect("Failed to install rustls crypto provider");
     }
 
     // init backend jobs
@@ -215,17 +209,12 @@ async fn run() -> Result<(), anyhow::Error> {
             );
             #[cfg(not(feature = "enterprise"))]
             let master_key: Option<String> = None;
-            let cfg = config::get_config();
-            if let Err(e) = infra::table::cipher::boot_with_wraps(
-                master_key.as_deref(),
-                cfg.common.cipher_migrate_wraps,
-                infra::table::cipher::WrapFloor::parse(&cfg.common.cipher_wrap_floor)
-                    .expect("O2_CIPHER_WRAP_FLOOR was validated at startup"),
-            )
-            .await
-            {
+            if let Err(e) = infra::table::cipher::boot(master_key.as_deref()).await {
                 job_init_tx.send(false).ok();
                 panic!("cipher master key boot failed: {e}");
+            }
+            if let Err(e) = infra::db::remove_old_secret_store_keys().await {
+                log::warn!("removing old secret store coordinator keys failed: {e}");
             }
 
             if let Err(e) = bootstrap::init().await {
@@ -298,6 +287,8 @@ async fn run() -> Result<(), anyhow::Error> {
             db::service_versions::wait_for_active_flushes().await;
             job_stopped_tx.send(()).ok();
 
+            // local usage rows must land in the WAL before it is flushed
+            usage_reporting::flush(usage_reporting::SHUTDOWN_FLUSH_DEADLINE).await;
             // flush WAL cache to disk
             _ = ingester::flush_all().await;
             #[cfg(feature = "enterprise")]
@@ -408,48 +399,6 @@ async fn run() -> Result<(), anyhow::Error> {
         return Err(anyhow::anyhow!("set node schedulable failed"));
     }
 
-    // Check for query recommendations trigger and create one
-    match db::scheduler::list(Some(QueryRecommendations)).await {
-        Ok(list) if list.len() == 1 => {}
-        _ => {
-            let _ = db::scheduler::delete(
-                META_ORG_ID,
-                TriggerModule::QueryRecommendations,
-                "QueryRecommendations",
-            )
-            .await
-            .inspect_err(|e| {
-                log::error!("Error while purging recommendations triggers. e={:?}", e);
-            });
-            let now = SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .expect("Time went backwards")
-                .as_micros() as i64;
-            // Get the next minute on the clock (e.g., if now is 10:37:25am, next_minute is
-            // 10:38:00am)
-            let minute_micros = 60 * 1_000_000; // 60 seconds in microseconds
-            let next_minute = (now / minute_micros + 1) * minute_micros;
-            let trigger = Trigger {
-                org: META_ORG_ID.to_string(),
-                module: TriggerModule::QueryRecommendations,
-                module_key: "QueryRecommendations".to_string(),
-                next_run_at: next_minute,
-                status: TriggerStatus::Waiting,
-                start_time: Some(next_minute),
-                end_time: None,
-                retries: 3,
-                ..Default::default()
-            };
-            let _ = db::scheduler::push(trigger).await.inspect_err(|e| {
-                log::error!(
-                    "Failed to setup the initial trigger for recommendations. e={:?}",
-                    e
-                )
-            });
-            log::info!("[QUERY_RECOMMENDATIONS] Setup the initial trigger.");
-        }
-    };
-
     // init http server
     if let Err(e) = openobserve_api_http::server::run(web::ui_routes).await {
         log::error!("HTTP server runs failed: {e}");
@@ -479,8 +428,7 @@ async fn run() -> Result<(), anyhow::Error> {
         log::info!("Tracer provider shutdown result: {result:?}");
     }
 
-    // flush usage report
-    flush_reporting().await;
+    flush_audit().await;
 
     // flush service discovery
     #[cfg(feature = "enterprise")]
@@ -503,8 +451,6 @@ async fn run() -> Result<(), anyhow::Error> {
         if let Err(e) = db::service_versions::shutdown().await {
             log::error!("Failed to flush service version registry: {}", e);
         }
-
-        o2_enterprise::enterprise::secret_store::shutdown().await;
     }
 
     let db = infra::db::get_db().await;
@@ -539,11 +485,6 @@ async fn init_enterprise() -> Result<(), anyhow::Error> {
         o2_enterprise::enterprise::super_cluster::kv::init().await?;
         super_cluster_queue::init().await?;
     }
-
-    // Respell targets register before the store init spawns the respell job.
-    openobserve_core::alerts::destinations::register_respell_targets();
-    // After the super-cluster init: the store mode reads the same setting.
-    o2_enterprise::enterprise::secret_store::init();
 
     // Initialize enterprise AI components (agent and evaluation clients).
     if let Err(e) = o2_enterprise::enterprise::ai::init_ai_components() {

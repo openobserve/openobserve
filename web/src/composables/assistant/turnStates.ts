@@ -28,7 +28,7 @@ export type TurnState =
   | { state: "awaiting_consent" }
   | { state: "reconnecting"; attempt: number }
   | { state: "stopping" }
-  | { state: "stopped"; steps: number; partial: boolean }
+  | { state: "stopped"; steps: number; partial: boolean; elsewhere?: boolean }
   | { state: "failed"; error: AssistantError }
   | { state: "refused"; error: AssistantError }
   | { state: "done"; saved: "server" | "local" | "not_saved" };

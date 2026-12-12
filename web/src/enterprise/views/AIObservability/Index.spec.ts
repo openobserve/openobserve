@@ -174,61 +174,42 @@ beforeEach(() => {
 });
 
 describe("AIObservabilityShell — OSS builds (isEnterprise and isCloud both false)", () => {
-  // Configure is the exception: Settings listed those pages only with evaluations on, OSS included.
-  it("shows every other group and item — nothing is hidden", async () => {
+  const OSS_ITEM_KEYS = ["llmInsights", "sessions", "costUsage"];
+
+  it("lists only the Monitor sections OSS serves", async () => {
     const wrapper = await mountShell();
-    expect(groupsOf(wrapper).map((g) => g.label)).toEqual(ALL_GROUP_LABELS);
-    expect(itemsOf(wrapper).map((i) => i.key)).toEqual(ALL_ITEM_KEYS);
+    expect(groupsOf(wrapper).map((g) => g.label)).toEqual(["aiObservability.sections.monitor"]);
+    expect(itemsOf(wrapper).map((i) => i.key)).toEqual(OSS_ITEM_KEYS);
   });
 
   it("leaves the sections OSS serves for real unlocked", async () => {
     const wrapper = await mountShell();
-    for (const key of ["llmInsights", "sessions", "costUsage"]) {
+    for (const key of OSS_ITEM_KEYS) {
       expect(item(wrapper, key).locked, key).toBeFalsy();
     }
   });
 
-  it("locks every other item with a message, instead of hiding it", async () => {
+  it("drops every Enterprise-only item, the footer and the Tools menu instead of locking them", async () => {
     const wrapper = await mountShell();
-    for (const key of [
-      "agents",
-      "evaluations",
-      "scorers",
-      "prompts",
-      "experiments",
-      "discovery",
-      "queues",
-      "datasets",
-    ]) {
-      expect(item(wrapper, key).locked, `${key} should be locked on a true OSS build`).toBe(true);
-      expect(item(wrapper, key).lockedMessage, `${key} should carry a lockedMessage`).toBeTruthy();
+    const keys = itemsOf(wrapper).map((i) => i.key);
+    for (const key of ALL_ITEM_KEYS.filter((k) => !OSS_ITEM_KEYS.includes(k))) {
+      expect(keys, key).not.toContain(key);
     }
+    expect(itemsOf(wrapper).some((i) => i.locked)).toBe(false);
+    expect(configureItemsOf(wrapper)).toEqual([]);
+    expect((wrapper.vm as any).$.setupState.footerItem).toBeUndefined();
   });
 
   it("points each tabbed item at its first tab's route", async () => {
     const wrapper = await mountShell();
     expect(item(wrapper, "llmInsights").to.name).toBe("aiLLMInsights");
     expect(item(wrapper, "costUsage").to.name).toBe("aiUsers");
-    expect(item(wrapper, "agents").to.name).toBe("aiAgentGraph");
-    expect(item(wrapper, "prompts").to.name).toBe("aiPrompts");
-    expect(item(wrapper, "experiments").to.name).toBe("aiExperiments");
-    expect(item(wrapper, "evaluations").to).toEqual({
-      name: "aiEvaluations",
-      query: { org_identifier: "test-org", tab: "quality" },
-    });
-    expect(item(wrapper, "scorers").to).toEqual({
-      name: "aiEvaluations",
-      query: { org_identifier: "test-org", tab: "scorers" },
-    });
   });
 
-  it("sends a locked tab to the enterprise features page, not its route", async () => {
-    mockRoute.name = "aiEvaluations";
-    mockRoute.query = { tab: "quality" };
+  it("keeps the OSS sections when online evaluations are off, since that flag does not apply here", async () => {
+    mockState.zoConfig = { online_evals_enabled: false };
     const wrapper = await mountShell();
-    expect(wrapper.find('[data-tab="jobs"]').attributes("data-suffix")).toBe("lock");
-    wrapper.findComponent(OTabsStub).vm.$emit("change", "jobs");
-    expect(mockPush).toHaveBeenCalledWith({ name: "enterpriseFeatures" });
+    expect(itemsOf(wrapper).map((i) => i.key)).toEqual(OSS_ITEM_KEYS);
   });
 });
 
@@ -408,12 +389,6 @@ describe("AIObservabilityShell — enterprise/cloud builds with online evaluatio
     expect(wrapper.find('[data-rail-item="prompts"]').exists()).toBe(true);
     expect(wrapper.find('[data-rail-item="experiments"]').exists()).toBe(false);
     expect(wrapper.find('[data-test="ai-section-tabs"]').exists()).toBe(false);
-  });
-
-  it("keeps every section, locked, on OSS — the edition gate applies there, not the flag", async () => {
-    mockIsEnterprise = "false";
-    const wrapper = await mountShell();
-    expect(itemsOf(wrapper).map((i) => i.key)).toEqual(ALL_ITEM_KEYS);
   });
 });
 

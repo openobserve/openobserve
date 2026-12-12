@@ -49,6 +49,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 {{ t("oncall.deletedTeam") }}
               </OTag>
               <router-link
+                target="_blank"
+                rel="noopener"
                 v-else-if="fallbackRouted && teamId"
                 class="text-accent font-medium"
                 :to="{
@@ -79,14 +81,45 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <!-- What routing considered and passed over on the way. Absent from
                  the card until now, and it is the half that answers "why NOT
                  the team I expected". -->
-            <span
-              v-for="(note, index) in routingNotes"
-              :key="index"
-              class="text-text-secondary max-w-full text-xs wrap-anywhere"
-              :data-test="`oncall-about-routing-note-${index}`"
+            <OButton
+              v-if="routingNotes.length"
+              variant="ghost-muted"
+              size="xs"
+              class="-ms-1.5"
+              :icon-right="showRoutingNotes ? 'expand-less' : 'expand-more'"
+              :aria-expanded="showRoutingNotes"
+              data-test="oncall-about-routing-notes-toggle"
+              @click="showRoutingNotes = !showRoutingNotes"
             >
-              {{ raw(note) }}
-            </span>
+              {{
+                noteLabels.length
+                  ? t("oncall.routingShowLabels", { count: noteLabels.length })
+                  : t("oncall.routingShowDetails")
+              }}
+            </OButton>
+            <template v-if="showRoutingNotes">
+              <span
+                v-if="noteLabels.length"
+                class="flex max-w-full flex-wrap items-center gap-1.5"
+                data-test="oncall-about-routing-note-labels"
+              >
+                <ODimensionChip
+                  v-for="label in noteLabels"
+                  :key="label.name"
+                  :dim-key="label.name"
+                  :value="label.value"
+                  tooltip
+                />
+              </span>
+              <span
+                v-for="(note, index) in otherNotes"
+                :key="index"
+                class="text-text-secondary max-w-full text-xs wrap-anywhere"
+                :data-test="`oncall-about-routing-note-${index}`"
+              >
+                {{ raw(note) }}
+              </span>
+            </template>
           </span>
         </ODescriptionItem>
 
@@ -104,6 +137,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </OTag>
           <OSkeleton v-else-if="!teamName" class="h-4 w-24" data-test="oncall-about-team-pending" />
           <router-link
+            target="_blank"
+            rel="noopener"
             v-else
             class="text-accent"
             :to="{
@@ -137,6 +172,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             data-test="oncall-about-incident-pending"
           />
           <router-link
+            target="_blank"
+            rel="noopener"
             v-else
             class="text-accent min-w-0"
             :to="{
@@ -163,6 +200,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                  straight to the editor rather than a paste into the alert
                  list's search box. -->
             <router-link
+              target="_blank"
+              rel="noopener"
               v-if="alertEditRoute"
               class="text-accent min-w-0 flex-1 font-mono"
               :to="alertEditRoute"
@@ -189,7 +228,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, ref } from "vue";
 import type { RouteLocationRaw } from "vue-router";
 
 import ODimensionChip from "@/lib/core/Badge/ODimensionChip.vue";
@@ -265,6 +304,24 @@ const routingDimensions = computed(() =>
 );
 
 const routingNotes = computed(() => routing.value?.notes ?? []);
+
+const UNCOVERED = "no ownership rule covers ";
+/// A covers-note as chips, or null when a value itself holds `=` and the server's unescaped list can't be split safely.
+function coveredLabels(note: string): { name: string; value: string }[] | null {
+  if (!note.startsWith(UNCOVERED)) return null;
+  const pairs = note
+    .slice(UNCOVERED.length)
+    .split(/,\s(?=[\w.-]+=)/)
+    .map((pair) => {
+      const at = pair.indexOf("=");
+      return { name: pair.slice(0, at).trim(), value: pair.slice(at + 1).trim() };
+    });
+  return pairs.every((pair) => pair.name && !pair.value.includes("=")) ? pairs : null;
+}
+/// The signal's labels the engine listed while looking for an owner, drawn as chips instead of one long string.
+const noteLabels = computed(() => routingNotes.value.flatMap((note) => coveredLabels(note) ?? []));
+const otherNotes = computed(() => routingNotes.value.filter((note) => !coveredLabels(note)));
+const showRoutingNotes = ref(false);
 
 /// Text fallback for a recognised mechanism with no dimensions to draw as
 /// chips.

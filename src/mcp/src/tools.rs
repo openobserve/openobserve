@@ -786,10 +786,14 @@ pub fn find_tool_metadata(name: &str) -> Option<rmcp_openapi::ToolMetadata> {
     TOOL_METADATA_CACHE.get()?.get(name).cloned()
 }
 
-/// A GET, or a search on its search route (SearchSQL runs there).
 pub fn is_read_only(metadata: &rmcp_openapi::ToolMetadata) -> bool {
-    let method = metadata.method.to_ascii_uppercase();
-    method == "GET" || (method == "POST" && metadata.path == SEARCH_PATH)
+    is_read_only_route(&metadata.method, &metadata.path)
+}
+
+/// A GET, or a search on its search route (SearchSQL runs there).
+pub fn is_read_only_route(method: &str, path: &str) -> bool {
+    let method = method.to_ascii_uppercase();
+    method == "GET" || (method == "POST" && path == SEARCH_PATH)
 }
 
 /// Get the summary fields config for a tool (if configured via x-o2-mcp extension)
@@ -819,6 +823,7 @@ pub(crate) fn loopback_client_builder() -> Result<(reqwest::ClientBuilder, url::
     let mut client_builder = reqwest::Client::builder()
         .user_agent(format!("openobserve/{}", config::VERSION))
         .timeout(std::time::Duration::from_secs(30))
+        .no_proxy()
         .redirect(reqwest::redirect::Policy::none());
     if zo_config.http.tls_enabled {
         // Loopback to our own listener, whose cert is issued for the service name, not localhost

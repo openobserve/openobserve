@@ -290,6 +290,21 @@ export function formatTimestampInTimezone(us: number, format: string, timezone: 
   return formatInTimeZone(us / 1000, timezone, normalizeFormat(format));
 }
 
+/** Like formatTimestampInTimezone, but an unknown zone falls back to browser-local time.
+ *  An empty zone is not unknown to date-fns-tz: it still formats as UTC. */
+export function formatTimestampInTimezoneOrLocal(
+  us: number,
+  format: string,
+  timezone: string,
+): string {
+  // The store's zone can arrive unchecked from a URL (`?timezone=`), and this runs during render.
+  try {
+    return formatTimestampInTimezone(us, format, timezone);
+  } catch {
+    return formatTimestamp(us, format);
+  }
+}
+
 /**
  * Format a nanosecond timestamp to a string.
  * Converts nanoseconds to milliseconds internally.

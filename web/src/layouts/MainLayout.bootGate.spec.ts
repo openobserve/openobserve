@@ -45,6 +45,7 @@ vi.mock("@/composables/useHomeDashboard", () => ({
   useHomeDashboard: () => ({ load: loadHomeDashboard }),
 }));
 
+import { liveRegions } from "@/test/unit/helpers/liveRegions";
 import MainLayout from "./MainLayout.vue";
 
 const StubDiv = defineComponent({ setup: () => () => h("div") });
@@ -139,6 +140,14 @@ describe("MainLayout — boot gate", () => {
     await flushPromises();
     expect(pendingShown(wrapper)).toBe(false);
     expect(pageShown(wrapper)).toBe(true);
+  });
+
+  it("says Loading once for the content skeleton, not once per placeholder", async () => {
+    getOrgSettings.mockReturnValue(deferred().promise);
+    ({ wrapper } = await mountLayout());
+    await flushPromises();
+    const pending = wrapper.get('[data-test="main-content-pending"]');
+    expect(liveRegions(pending.element)).toHaveLength(1);
   });
 
   it("ignores a settings answer for an org the user already switched away from", async () => {

@@ -267,13 +267,18 @@ test.describe("Service Account for API access", () => {
         // created without roles/groups.
         await expect(pageManager.iamPage.tokenStep1).toBeVisible({ timeout: 10000 });
 
-        // Both grant actions render on every edition, locked rather than hidden where RBAC is off.
+        // OSS has no RBAC, so the grant actions are absent there; every other edition shows them.
         const roleLink = pageManager.iamPage.tokenAddToRoleLink;
         const groupLink = pageManager.iamPage.tokenAddToGroupLink;
-        await expect(roleLink).toBeVisible({ timeout: 5000 });
-        await expect(groupLink).toBeVisible();
-        await expect(roleLink).toContainText('Assign a role');
-        await expect(groupLink).toContainText('Add to a user group');
+        if ((await pageManager.iamPage.detectBuildType()) === 'opensource') {
+            await expect(roleLink).toHaveCount(0);
+            await expect(groupLink).toHaveCount(0);
+        } else {
+            await expect(roleLink).toBeVisible({ timeout: 5000 });
+            await expect(groupLink).toBeVisible();
+            await expect(roleLink).toContainText('Assign a role');
+            await expect(groupLink).toContainText('Add to a user group');
+        }
 
         // Close the token reveal.
         await pageManager.iamPage.tokenDoneButton.click();

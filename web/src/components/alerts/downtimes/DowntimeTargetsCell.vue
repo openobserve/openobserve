@@ -21,10 +21,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :key="chip.key"
       type="downtimeTarget"
       :value="chip.value"
-      :label="chip.label"
       class="max-w-full min-w-0"
       :data-test="`${dataTest}-${chip.key}`"
-    />
+    >
+      <span class="min-w-0 truncate">{{ chip.label }}</span>
+      <OTooltip :content="chip.label" />
+    </OTag>
     <OTag
       v-if="hiddenChips.length"
       type="countChip"

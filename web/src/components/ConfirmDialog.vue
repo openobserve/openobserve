@@ -26,6 +26,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     :primary-button-variant="shown.okVariant"
     :initial-focus="shown.focusCancel ? 'secondary' : 'primary'"
     :primary-button-disabled="!typedMatches"
+    :nested="nested"
     @click:secondary="onCancel"
     @click:primary="onConfirm"
   >
@@ -90,6 +91,8 @@ export default defineComponent({
     // A destructive confirm starts on Cancel so Enter cannot delete by accident.
     focusCancel: { type: Boolean, default: false },
     confirmText: { type: String },
+    // Opened from a drawer or dialog that already dims the page: no second dim.
+    nested: { type: Boolean, default: false },
   },
   setup(props, { emit }) {
     const { t } = useI18nTyped();

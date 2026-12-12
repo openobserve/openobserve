@@ -38,7 +38,6 @@ vi.mock("@openobserve/browser-rum", () => ({
 import MainLayout from "./MainLayout.vue";
 
 const StubDiv = defineComponent({ setup: () => () => h("div") });
-const RoutedPage = defineComponent({ setup: () => () => h("div", { "data-test": "routed-page" }) });
 const NavbarStub = defineComponent({
   name: "ONavbar",
   props: { linksList: { type: Array, default: () => [] }, loading: Boolean },
@@ -410,6 +409,18 @@ describe("MainLayout — Product Analytics menu entry", () => {
       const profiles = (await railItems()).find((l) => l.name === "profiles");
       expect(profiles).toMatchObject({ link: "/profiles", licenseLocked: true });
       delete store.state.zoConfig.profiling_enabled;
+    });
+
+    it("leaves Incidents and Workflows off the rail of an OSS build, even with their flags on", async () => {
+      config.isEnterprise = "false";
+      store.state.zoConfig.incidents_enabled = true;
+      store.state.zoConfig.workflows_enabled = true;
+      const names = (await railItems()).map((l) => l.name);
+      expect(names).toContain("alertList");
+      expect(names).not.toContain("incidentList");
+      expect(names).not.toContain("workflows");
+      delete store.state.zoConfig.incidents_enabled;
+      delete store.state.zoConfig.workflows_enabled;
     });
 
     it("leaves a hidden or unsent feature off the rail", async () => {

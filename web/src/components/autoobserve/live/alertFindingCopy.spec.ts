@@ -24,7 +24,13 @@ import { say } from "../v2/requestTypes";
 import LiveSuggestions from "./LiveSuggestions.vue";
 import { toRequests, toSuggestionRows } from "./liveAdapter";
 import type { RailSource } from "./liveModel";
-import { alertFindingBody, alertFindingHeadline, analysedText } from "./alertFindingCopy";
+import {
+  alertFindingBody,
+  alertFindingHeadline,
+  analysedText,
+  nameBreaks,
+  quotedNameSegments,
+} from "./alertFindingCopy";
 
 const NOW_MS = 1_800_000_000_000;
 const HOUR_US = 3_600_000_000;
@@ -90,38 +96,38 @@ describe("alert_not_working cards", () => {
     const cases: [Record<string, unknown>, string][] = [
       [
         { pattern: "stream_missing", stream: "logs/checkout" },
-        "checkout-errors reads logs/checkout, which doesn't exist",
+        "“checkout-errors” reads logs/checkout, which doesn't exist",
       ],
       [
         { pattern: "stream_missing" },
-        "checkout-errors keeps failing because its stream doesn't exist",
+        "“checkout-errors” keeps failing because its stream doesn't exist",
       ],
       [
         { pattern: "field_missing", field: "duration_ms" },
-        "checkout-errors filters on duration_ms, a field its stream doesn't have",
+        "“checkout-errors” filters on duration_ms, a field its stream doesn't have",
       ],
       [
         { pattern: "field_missing" },
-        "checkout-errors keeps failing because a field it uses doesn't exist",
+        "“checkout-errors” keeps failing because a field it uses doesn't exist",
       ],
       [
         { pattern: "ignored_matcher", field: "pod" },
-        "checkout-errors matches on pod, a label no series has, so it watches every series",
+        "“checkout-errors” matches on pod, a label no series has, so it watches every series",
       ],
-      [{ pattern: "ignored_matcher" }, "checkout-errors is not working"],
-      [{ pattern: "empty_scope" }, "checkout-errors filters to rows that never arrive"],
+      [{ pattern: "ignored_matcher" }, "“checkout-errors” is not working"],
+      [{ pattern: "empty_scope" }, "“checkout-errors” filters to rows that never arrive"],
       [
         { pattern: "source_inactive", stream: "logs/payments" },
-        "checkout-errors reads logs/payments, which has no recent data",
+        "“checkout-errors” reads logs/payments, which has no recent data",
       ],
-      [{ pattern: "source_inactive" }, "checkout-errors is not working"],
-      [{ pattern: "syntax" }, "checkout-errors has a query that does not parse"],
-      [{ pattern: "resource_timeout" }, "checkout-errors keeps timing out before it finishes"],
-      [{ pattern: "resource_memory" }, "checkout-errors keeps running out of memory"],
-      [{ pattern: "other" }, "checkout-errors keeps failing with an error"],
-      [{ pattern: "future_class" }, "checkout-errors is not working"],
-      [{ pattern: "constructor" }, "checkout-errors is not working"],
-      [{}, "checkout-errors is not working"],
+      [{ pattern: "source_inactive" }, "“checkout-errors” is not working"],
+      [{ pattern: "syntax" }, "“checkout-errors” has a query that does not parse"],
+      [{ pattern: "resource_timeout" }, "“checkout-errors” keeps timing out before it finishes"],
+      [{ pattern: "resource_memory" }, "“checkout-errors” keeps running out of memory"],
+      [{ pattern: "other" }, "“checkout-errors” keeps failing with an error"],
+      [{ pattern: "future_class" }, "“checkout-errors” is not working"],
+      [{ pattern: "constructor" }, "“checkout-errors” is not working"],
+      [{}, "“checkout-errors” is not working"],
     ];
     for (const [evidence, expected] of cases) {
       expect(String(alertFindingHeadline(gt, "en-US", finding("f", evidence)))).toBe(expected);
@@ -166,7 +172,7 @@ describe("alert_not_working cards", () => {
       await toggle.trigger("click");
     }
     const text = wrapper.text();
-    expect(text).toContain("checkout-errors reads logs/checkout, which doesn't exist");
+    expect(text).toContain("“checkout-errors” reads logs/checkout, which doesn't exist");
     expect(text).toContain("From the calibration run 2 hours ago");
     for (const raw of [
       "stream_missing",
@@ -183,9 +189,25 @@ describe("alert_not_working cards", () => {
 
   it("gives the drawer row the same headline and the red Not working chip, with no High tag", () => {
     const [row] = toSuggestionRows(gt, ZONE, [ITEMS[0]]);
-    expect(String(row.headline)).toBe("checkout-errors reads logs/checkout, which doesn't exist");
+    expect(String(row.headline)).toBe("“checkout-errors” reads logs/checkout, which doesn't exist");
     expect(String(row.kind)).toBe("Not working");
     expect(row.kindVariant).toBe("error-soft");
     expect(row.severity).toBeNull();
+  });
+});
+
+describe("quoted alert names in a headline", () => {
+  // A name wraps only after `_` or `.`; hyphens and the rest of a word never split it.
+  it.each([
+    ["“disk_low-space.v2” reads logs/a-b", [["“disk_", "low-space.", "v2”"], " reads logs/a-b"]],
+    ["“checkout-errors” keeps failing", [["“checkout-errors”"], " keeps failing"]],
+    ["Data quality is “very low” here", ["Data quality is “very low” here"]],
+    ["“a_b” can't reach “c.d”", [["“a_", "b”"], " can't reach ", ["“c.", "d”"]]],
+    ["No quotes at all", ["No quotes at all"]],
+  ])("%s", (headline, expected) => {
+    const pieces = quotedNameSegments(gt, headline).map((s) =>
+      s.name ? nameBreaks(s.text) : s.text,
+    );
+    expect(pieces).toEqual(expected);
   });
 });

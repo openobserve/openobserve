@@ -140,9 +140,10 @@ vi.mock("@/aws-exports", () => ({
   default: {},
 }));
 
-vi.mock("lodash-es", () => ({
+vi.mock("lodash-es", async () => ({
   debounce: vi.fn((fn) => fn),
   isEqual: vi.fn(),
+  escapeRegExp: (await vi.importActual<typeof import("lodash-es")>("lodash-es")).escapeRegExp,
 }));
 
 const mockOpenConflict = vi.fn();
@@ -1280,6 +1281,58 @@ describe("AddPanel.vue", () => {
       );
       expect(errors).not.toContain("dashboard.utils.unsupportedConfigValue");
     });
+
+    it("gives a cross-type join back the stream type its saved SQL names (#9945)", async () => {
+      const join = (stream: string, streamAlias: string) => ({
+        stream,
+        streamAlias,
+        joinType: "left",
+        conditions: [
+          {
+            leftField: { streamAlias: "", field: "host" },
+            rightField: { streamAlias, field: "host" },
+            logicalOperator: "AND",
+            operation: "=",
+          },
+        ],
+      });
+      // As a save from before the server kept the join's stream type returns it: only the SQL names it.
+      const saved = {
+        id: "p1",
+        title: "Joined",
+        type: "line",
+        queryType: "sql",
+        config: {},
+        queries: [
+          {
+            query:
+              'SELECT avg(stream_0.value) as "y_axis_1" FROM "app_logs" LEFT JOIN metrics."cpu" AS stream_0 ON app_logs.host = stream_0.host LEFT JOIN "more_logs" AS stream_1 ON app_logs.host = stream_1.host',
+            customQuery: false,
+            fields: { stream: "app_logs", stream_type: "logs" },
+            joins: [join("cpu", "stream_0"), join("more_logs", "stream_1")],
+            config: {},
+          },
+        ],
+      };
+      vi.mocked(getPanel).mockResolvedValue(saved as any);
+      vi.mocked(useRoute).mockReturnValue({
+        query: { dashboard: "d1", panelId: "p1", tab: "t1", folder: "f1" },
+        params: {},
+      } as any);
+      vi.mocked(getDashboard).mockResolvedValue({ title: "d", tabs: [] });
+      wrapper = shallowMount(AddPanel, {
+        global: {
+          plugins: [store, router, i18n],
+          stubs: { PanelEditor: true, DateTimePickerDashboard: true, QueryInspector: true },
+        },
+        props: { metaData: null },
+      });
+      await flushPromises();
+
+      const [cpu, sameType] = wrapper.vm.dashboardPanelData.data.queries[0].joins;
+      expect(cpu.streamType).toBe("metrics");
+      expect(sameType).toEqual(join("more_logs", "stream_1"));
+    });
   });
 
   describe("save conflict", () => {
@@ -1341,6 +1394,43 @@ describe("AddPanel.vue", () => {
           query: expect.objectContaining({ dashboard: "d1" }),
         }),
       );
+    });
+  });
+
+  describe("returning to the dashboard view", () => {
+    afterEach(() => {
+      vi.mocked(useRoute).mockReset();
+    });
+
+    it("leaves the edited panel's panelId behind, since on the view it opens View Panel", async () => {
+      vi.mocked(useRoute).mockReturnValue({
+        query: { dashboard: "d1", panelId: "p1", tab: "t1", folder: "f1", period: "1h" },
+        params: {},
+      } as any);
+      vi.mocked(getDashboard).mockResolvedValue({
+        title: "d",
+        tabs: [{ tabId: "t1", panels: [] }],
+      });
+      vi.mocked(updatePanel).mockResolvedValue(undefined as any);
+      wrapper = shallowMount(AddPanel, {
+        global: {
+          plugins: [store, router, i18n],
+          stubs: { PanelEditor: true, DateTimePickerDashboard: true, QueryInspector: true },
+        },
+        props: { metaData: null },
+      });
+      await nextTick();
+      wrapper.vm.dashboardPanelData.data.id = "p1";
+      wrapper.vm.dashboardPanelData.data.title = "Latency";
+      const routerInstance = vi.mocked(useRouter).mock.results.at(-1)!.value;
+
+      await wrapper.vm.savePanelChangesToDashboard("d1");
+
+      const toView = routerInstance.push.mock.calls.find(
+        ([to]: any[]) => to?.path === "/dashboards/view",
+      )?.[0];
+      expect(toView?.query).toMatchObject({ dashboard: "d1", tab: "t1", period: "1h" });
+      expect(toView?.query).not.toHaveProperty("panelId");
     });
   });
 

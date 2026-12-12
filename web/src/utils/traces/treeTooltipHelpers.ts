@@ -64,14 +64,24 @@ export const pointToBezierDistance = (
 ): number => {
   let min = Infinity;
   const { x1, y1, cpx1, cpy1, cpx2, cpy2, x2, y2 } = shape;
+  let prevX = x1;
+  let prevY = y1;
 
-  for (let i = 0; i <= 20; i++) {
+  // Samples bunch where the control points sit, so measure to the segments between them, not the points.
+  for (let i = 1; i <= 20; i++) {
     const t = i / 20;
     const u = 1 - t;
     const bx = u * u * u * x1 + 3 * u * u * t * cpx1 + 3 * u * t * t * cpx2 + t * t * t * x2;
     const by = u * u * u * y1 + 3 * u * u * t * cpy1 + 3 * u * t * t * cpy2 + t * t * t * y2;
-    const d = Math.hypot(px - bx, py - by);
+    const dx = bx - prevX;
+    const dy = by - prevY;
+    const lenSq = dx * dx + dy * dy;
+    const k =
+      lenSq > 0 ? Math.max(0, Math.min(1, ((px - prevX) * dx + (py - prevY) * dy) / lenSq)) : 0;
+    const d = Math.hypot(px - (prevX + k * dx), py - (prevY + k * dy));
     if (d < min) min = d;
+    prevX = bx;
+    prevY = by;
   }
   return min;
 };
@@ -137,6 +147,11 @@ export const findIncomingEdgeForNode = (
   // Fallback: find any edge to this node
   return edges.find((e: any) => e.to === nodeName) || null;
 };
+
+// ECharts still draws a curve from the invisible multi-root wrapper to each root,
+// at opacity 0; hovering one must not show an edge tooltip.
+export const isHiddenTreeEdge = (edge: { style?: { opacity?: number } }): boolean =>
+  edge.style?.opacity === 0;
 
 /**
  * Calculate total metrics from outgoing edges (for root nodes)

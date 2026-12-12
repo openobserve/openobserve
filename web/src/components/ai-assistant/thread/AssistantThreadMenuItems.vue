@@ -35,30 +35,33 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     >
       {{ t("assistant.thread.copyForAgent") }}
     </ODropdownItem>
-    <slot name="menu-share" />
-    <ODropdownItem
-      :icon-left="pinned ? assistantGlyph.unpin : assistantGlyph.pin"
-      data-test="assistant-thread-menu-pin"
-      @select="emit('pin')"
-    >
-      {{ pinned ? t("assistant.thread.unpin") : t("assistant.thread.pin") }}
-    </ODropdownItem>
-    <ODropdownSub :text-value="t('assistant.thread.download')">
-      <template #icon-left><OIcon :name="assistantGlyph.download" size="sm" /></template>
-      <template #trigger>{{ t("assistant.thread.download") }}</template>
-      <ODropdownItem
-        data-test="assistant-thread-menu-download-markdown"
-        @select="emit('download', 'markdown')"
+    <template v-for="action in actions" :key="action.id">
+      <slot v-if="action.id === 'share'" name="menu-share" />
+      <ODropdownSub
+        v-else-if="action.id === 'download'"
+        :text-value="action.label"
+        data-test="assistant-thread-menu-download"
       >
-        {{ t("assistant.thread.downloadMarkdown") }}
-      </ODropdownItem>
+        <template #icon-left><OIcon :name="action.icon" size="sm" /></template>
+        <template #trigger>{{ action.label }}</template>
+        <ODropdownItem
+          v-for="format in DOWNLOAD_FORMATS"
+          :key="format"
+          :data-test="`assistant-thread-menu-download-${format}`"
+          @select="emit('download', format)"
+        >
+          {{ downloadFormatLabel(format, t) }}
+        </ODropdownItem>
+      </ODropdownSub>
       <ODropdownItem
-        data-test="assistant-thread-menu-download-json"
-        @select="emit('download', 'json')"
+        v-else-if="action.id !== 'delete'"
+        :icon-left="action.icon"
+        :data-test="`assistant-thread-menu-${action.id}`"
+        @select="emit('action', action.id)"
       >
-        {{ t("assistant.thread.downloadJson") }}
+        {{ action.label }}
       </ODropdownItem>
-    </ODropdownSub>
+    </template>
   </template>
   <slot v-if="foldedLayout && layoutDirect" name="menu-layout" />
   <ODropdownSub v-else-if="foldedLayout" :text-value="t('assistant.shell.openAs')">
@@ -70,21 +73,30 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   </ODropdownSub>
   <ODropdownSeparator v-if="hasExtra && (chatActions || foldedLayout)" />
   <slot name="menu-extra" :after-close="afterClose" />
-  <template v-if="chatActions">
+  <template v-if="deleteAction">
     <ODropdownSeparator />
     <ODropdownItem
       variant="destructive"
-      :icon-left="assistantGlyph.remove"
+      :icon-left="deleteAction.icon"
       data-test="assistant-thread-menu-delete"
       @select="emit('remove')"
     >
-      {{ t("assistant.thread.delete") }}
+      {{ deleteAction.label }}
     </ODropdownItem>
   </template>
 </template>
 
 <script setup lang="ts">
+import { computed } from "vue";
+
 import { assistantGlyph } from "@/components/ai-assistant/common/glyphs";
+import {
+  DOWNLOAD_FORMATS,
+  downloadFormatLabel,
+  type ChatAction,
+  type ChatActionId,
+  type DownloadFormat,
+} from "@/components/ai-assistant/history/chatActions";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OText from "@/lib/core/Typography/OText.vue";
@@ -93,10 +105,10 @@ import ODropdownSeparator from "@/lib/overlay/Dropdown/ODropdownSeparator.vue";
 import ODropdownSub from "@/lib/overlay/Dropdown/ODropdownSub.vue";
 import { useI18nTyped } from "@/types/i18n";
 
-defineProps<{
+const props = defineProps<{
   chatActions: boolean;
+  actions: ChatAction[];
   running: boolean;
-  pinned: boolean;
   saveTag: string | null;
   saveTagShown: boolean;
   foldedLayout: boolean;
@@ -107,8 +119,8 @@ defineProps<{
 
 const emit = defineEmits<{
   copyForAgent: [];
-  pin: [];
-  download: [format: "markdown" | "json"];
+  action: [id: ChatActionId];
+  download: [format: DownloadFormat];
   remove: [];
 }>();
 
@@ -119,4 +131,5 @@ defineSlots<{
 }>();
 
 const { t } = useI18nTyped();
+const deleteAction = computed(() => props.actions.find((action) => action.id === "delete"));
 </script>

@@ -17,6 +17,13 @@ import type { AxiosRequestConfig } from "axios";
 import http from "./http";
 import analytics from "./product_analytics";
 
+// A dot-only segment is resolved by the browser even when encoded, so it is double-encoded; ":" stays literal
+// because the auth layer reads the raw path and "%3A" would not match a stream named with a colon.
+const segment = (value: string) =>
+  encodeURIComponent(value)
+    .replace(/%3A/g, ":")
+    .replace(/^\.{1,2}$/, (dots) => dots.replace(/\./g, "%252E"));
+
 const stream = {
   nameList: (
     org_identifier: string,
@@ -28,7 +35,7 @@ const stream = {
     sort: string = "",
     asc: boolean = false,
   ) => {
-    let url = `/api/${org_identifier}/streams`;
+    let url = `/api/${segment(org_identifier)}/streams`;
 
     if (type != "") {
       url += "?type=" + type;
@@ -58,7 +65,7 @@ const stream = {
     type: string,
     requestConfig?: AxiosRequestConfig,
   ) => {
-    let url = `/api/${org_identifier}/streams/${stream_name}/schema`;
+    let url = `/api/${segment(org_identifier)}/streams/${segment(stream_name)}/schema`;
 
     if (type != "") {
       url += "?type=" + type;
@@ -67,7 +74,7 @@ const stream = {
   },
 
   updateSettings: (org_identifier: string, stream_name: string, type: string, data: any) => {
-    let url = `/api/${org_identifier}/streams/${stream_name}/settings`;
+    let url = `/api/${segment(org_identifier)}/streams/${segment(stream_name)}/settings`;
 
     if (type != "") {
       url += "?type=" + type;
@@ -81,7 +88,7 @@ const stream = {
       });
   },
   createStream: (org_identifier: string, stream_name: string, type: string, data: any) => {
-    let url = `/api/${org_identifier}/streams/${stream_name}`;
+    let url = `/api/${segment(org_identifier)}/streams/${segment(stream_name)}`;
 
     if (type != "") {
       url += "?type=" + type;
@@ -111,7 +118,7 @@ const stream = {
     keyword,
   }: any) => {
     const fieldsString = fields.join(",");
-    let url = `/api/${org_identifier}/${stream_name}/_values?fields=${fieldsString}&size=${size}&start_time=${start_time}&end_time=${end_time}`;
+    let url = `/api/${segment(org_identifier)}/${segment(stream_name)}/_values?fields=${fieldsString}&size=${size}&start_time=${start_time}&end_time=${end_time}`;
     if (query_context) url = url + `&sql=${query_context}`;
     if (no_count) url = url + `&no_count=${no_count}`;
     if (query_fn?.trim()) url = url + `&query_fn=${query_fn}`;
@@ -143,7 +150,7 @@ const stream = {
     keyword,
   }: any) => {
     const fieldsString = fields.join(",");
-    let url = `/api/${org_identifier}/${stream_name}/_values?fields=${fieldsString}&size=${size}&start_time=${start_time}&end_time=${end_time}`;
+    let url = `/api/${segment(org_identifier)}/${segment(stream_name)}/_values?fields=${fieldsString}&size=${size}&start_time=${start_time}&end_time=${end_time}`;
     if (filter) url = url + `&filter=${filter}`;
     if (type) url += "&type=" + type;
     if (keyword) url += "&keyword=" + keyword;
@@ -152,7 +159,7 @@ const stream = {
   },
 
   labelValues: ({ org_identifier, stream_name, start_time, end_time, label }: any) => {
-    const url = `/api/${org_identifier}/prometheus/api/v1/label/${label}/values?&match[]=${stream_name}&start=${start_time}&end=${end_time}`;
+    const url = `/api/${segment(org_identifier)}/prometheus/api/v1/label/${segment(label)}/values?&match[]=${stream_name}&start=${start_time}&end=${end_time}`;
     return http().get(url);
   },
 
@@ -163,15 +170,18 @@ const stream = {
     deleteAssociatedAlertsPipelines: boolean = true,
   ) => {
     return http().delete(
-      `/api/${org_identifier}/streams/${stream_name}?type=${stream_type}&delete_all=${deleteAssociatedAlertsPipelines}`,
+      `/api/${segment(org_identifier)}/streams/${segment(stream_name)}?type=${stream_type}&delete_all=${deleteAssociatedAlertsPipelines}`,
     );
   },
 
   deleteFields: (org_identifier: string, stream_name: string, stream_type: string, fields: []) => {
     return http()
-      .put(`/api/${org_identifier}/streams/${stream_name}/delete_fields?type=${stream_type}`, {
-        fields,
-      })
+      .put(
+        `/api/${segment(org_identifier)}/streams/${segment(stream_name)}/delete_fields?type=${stream_type}`,
+        {
+          fields,
+        },
+      )
       .then((res) => {
         analytics.track("stream_fields_deleted", { stream_type, count: fields.length });
         return res;

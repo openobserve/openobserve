@@ -23,6 +23,10 @@ export interface TruncatedTextProps {
   fitParent?: boolean;
   /** The full value for `truncate="middle"`, which cuts it to the measured width; the default slot is not rendered then. */
   text?: string;
+  /** Middle truncation only: terms drawn with `markClass` wherever they show in the text, cut or not. */
+  marks?: readonly string[];
+  /** Classes for a marked term, e.g. a heavier weight. */
+  markClass?: string;
 }
 
 export interface TruncatedTextSlots {

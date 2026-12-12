@@ -107,6 +107,8 @@ pub struct TurnOrigin<'a> {
     pub handoff_from: Option<&'a str>,
     /// The caller named the agent, so a different one is a hand-off.
     pub agent_chosen: bool,
+    /// The title the door that opened the chat gave it, such as a dashboard panel's.
+    pub title: Option<&'a str>,
 }
 
 /// Everything a persisted turn needs once admitted.
@@ -138,6 +140,8 @@ struct NewTurn<'a> {
     agent_type: &'a str,
     handoff_from: Option<&'a str>,
     agent_chosen: bool,
+    /// The door's title; a new chat takes it instead of its prompt's first line.
+    title: Option<&'a str>,
     prompt: &'a str,
     trace_id: &'a str,
 }
@@ -151,30 +155,33 @@ pub fn normalize_uuid(value: &str) -> Option<String> {
     is_uuid(value).then(|| value.to_ascii_lowercase())
 }
 
-/// A new chat's provisional title: the first line of its first prompt, bounded at a word break.
-/// No ellipsis is stored; the UI truncates only what does not fit.
+/// A new chat's provisional title: the first line of its first prompt, cut at a word break and
+/// ended with "…" when longer than [`PROMPT_TITLE_CHARS`], so a cut title never reads as whole.
 pub fn prompt_title(prompt: &str) -> Option<String> {
     let line = prompt.lines().map(str::trim).find(|l| !l.is_empty())?;
     if line.chars().count() <= PROMPT_TITLE_CHARS {
         return Some(line.to_string());
     }
-    let cut: String = line.chars().take(PROMPT_TITLE_CHARS).collect();
+    let cut: String = line.chars().take(PROMPT_TITLE_CHARS - 1).collect();
     let title = match cut.rfind(char::is_whitespace) {
         Some(at) if at > 0 => cut[..at].trim_end(),
         _ => cut.as_str(),
     };
-    Some(title.to_string())
+    Some(format!("{title}…"))
 }
 
 /// A new session's first title: an RCA run's whole rendered prompt or an AutoResolve run's whole
-/// goal, else the bounded first prompt line.
-fn initial_title(agent_type: &str, user_email: &str, prompt: &str) -> Option<String> {
-    let rca_run =
-        agent_type == RCA_AGENT_TYPE && crate::organization::is_system_service_account(user_email);
-    if !rca_run && agent_type != AUTORESOLVE_AGENT_TYPE {
-        return prompt_title(prompt);
+/// goal, else the door's title or the first prompt line, bounded alike.
+fn initial_title(turn: &NewTurn<'_>) -> Option<String> {
+    let rca_run = turn.agent_type == RCA_AGENT_TYPE
+        && crate::organization::is_system_service_account(turn.user_email);
+    if !rca_run && turn.agent_type != AUTORESOLVE_AGENT_TYPE {
+        return turn
+            .title
+            .and_then(prompt_title)
+            .or_else(|| prompt_title(turn.prompt));
     }
-    let prompt = prompt.trim();
+    let prompt = turn.prompt.trim();
     (!prompt.is_empty()).then(|| prompt.to_string())
 }
 
@@ -315,6 +322,7 @@ pub async fn admit_signed_in_turn(
         agent_type,
         handoff_from: origin.handoff_from,
         agent_chosen: origin.agent_chosen,
+        title: origin.title,
         prompt,
         trace_id,
     };
@@ -433,7 +441,7 @@ async fn admit_under_lease(turn: &NewTurn<'_>) -> Result<Model, AdmitError> {
         log::warn!("[AI-CHAT] cannot index the prompt of {session_id}: {e}");
     }
     if row.title_source.is_empty()
-        && let Some(title) = initial_title(turn.agent_type, turn.user_email, turn.prompt)
+        && let Some(title) = initial_title(turn)
         && let Err(e) = ai_chat_sessions::set_prompt_title(org_id, session_id, &title, now).await
     {
         // Cosmetic: the generated title replaces it shortly anyway.
@@ -562,14 +570,17 @@ mod tests {
             Some("why is p99 up?".into())
         );
         assert_eq!(prompt_title("   \n"), None);
+        // #31: a cut title ends with "…", so it never reads as the whole question.
         let long = "x".repeat(200);
         let title = prompt_title(&long).unwrap();
         assert_eq!(title.chars().count(), PROMPT_TITLE_CHARS);
-        assert!(!title.ends_with('…'));
+        assert!(title.ends_with('…'));
         let words = "word ".repeat(40);
         let title = prompt_title(&words).unwrap();
         assert!(title.chars().count() <= PROMPT_TITLE_CHARS);
-        assert!(title.ends_with("word"));
+        assert!(title.ends_with("word…"), "{title}");
+        let whole = "w".repeat(PROMPT_TITLE_CHARS);
+        assert_eq!(prompt_title(&whole).as_deref(), Some(whole.as_str()));
     }
 
     /// A turn id is a hyphenated UUID in either case; anything else is refused.
@@ -601,6 +612,7 @@ mod tests {
             agent_type,
             handoff_from: None,
             agent_chosen: false,
+            title: None,
             prompt,
             trace_id: "trace",
         };
@@ -630,6 +642,7 @@ mod tests {
             agent_type: agent,
             handoff_from,
             agent_chosen,
+            title: None,
             prompt: "why?",
             trace_id: "trace",
         };
@@ -686,6 +699,43 @@ mod tests {
                 (Some("o2-ai"), Some("sre")),
             ]
         );
+    }
+
+    /// #15: a door's title names a new chat instead of its prompt; a later turn's never renames it.
+    #[tokio::test]
+    async fn a_door_s_title_names_a_new_chat_instead_of_its_prompt() {
+        let _db = crate::alerts::rca_runs::tests::db().await;
+        let org_id = format!(
+            "adm_{}",
+            infra::table::rca_runs::new_run_id().to_lowercase()
+        );
+        let session_id = config::ider::ksuid();
+        let first = NewTurn {
+            org_id: &org_id,
+            session_id: &session_id,
+            turn_id: "t-1",
+            owner: "owner-1",
+            user_email: "dana@acme.io",
+            agent_type: "o2-ai",
+            handoff_from: None,
+            agent_chosen: false,
+            title: Some("  Dashboard · Checkout  "),
+            prompt: "Explain the dashboard panel in the attached Panel block.",
+            trace_id: "trace",
+        };
+        admit_under_lease(&first).await.unwrap();
+        let later = NewTurn {
+            turn_id: "t-2",
+            title: Some("Dashboard · Payments"),
+            ..first
+        };
+        admit_under_lease(&later).await.unwrap();
+        let row = ai_chat_sessions::get(&org_id, &session_id)
+            .await
+            .unwrap()
+            .expect("the session row exists");
+        assert_eq!(row.title, "Dashboard · Checkout");
+        assert_eq!(row.title_source, ai_chat_sessions::TITLE_FROM_PROMPT);
     }
 
     #[test]

@@ -110,9 +110,15 @@ export function useOrgHasUserData(org: MaybeRefOrGetter<string>) {
     if (queries.some((q) => (q.data.value ?? []).length > 0)) return true;
     return queries.every((q) => q.isSuccess.value) ? false : undefined;
   });
+  // A listed user stream before its stats arrive: on a cluster the stats can lag the data by 30+ min.
+  const hasUserStream = computed<boolean | undefined>(() => {
+    const users = queries.map((q, i) => userStreams(q.data.value, USER_DATA_STREAM_TYPES[i]));
+    if (users.some((list) => list.length > 0)) return true;
+    return queries.every((q) => q.isSuccess.value) ? false : undefined;
+  });
   // a stale cached answer shows while it refetches; callers that decide once wait for this to clear
   const isFetching = computed(() => queries.some((q) => q.isFetching.value));
-  return { hasUserData, isFetching, hasAnyStream };
+  return { hasUserData, isFetching, hasAnyStream, hasUserStream };
 }
 
 /** `useOrgHasUserData`'s answer, read once outside a component; undefined when a list fails. */

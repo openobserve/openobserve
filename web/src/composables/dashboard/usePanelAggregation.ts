@@ -15,6 +15,7 @@
 
 import { toRaw, watch } from "vue";
 import {
+  NUMERIC_SCHEMA_TYPE,
   STATE_TIMELINE_Y_FUNCTION,
   buildDefaultBuilderFields,
   keepRawValueFields,
@@ -32,6 +33,9 @@ import {
 import { TREEMAP_MAX_LEVELS, TREEMAP_SIZE_FUNCTIONS } from "@/utils/dashboard/convertTreemapData";
 import { dropFunnelConfig } from "@/utils/dashboard/convertFunnelData";
 import { isAdditiveSizeField, SUNBURST_MAX_LEVELS } from "@/utils/dashboard/convertSunburstData";
+import { TEXT_FIELD_TYPES } from "@/utils/dashboard/castSuggestion";
+import { quoteIdentifier } from "@/utils/dashboard/dashboardAutoQueryBuilder";
+import { STACK_FIELD_NAMES, VALUE_FIELD_NAMES } from "@/utils/dashboard/convertFlameGraphPanelData";
 
 // Types that reset their own queries on a switch, so no builder state carries into them.
 const NON_BUILDER_TYPES = ["html", "markdown", "custom_chart", "alert-list"];
@@ -39,9 +43,28 @@ const NON_BUILDER_TYPES = ["html", "markdown", "custom_chart", "alert-list"];
 // Starter SQL seeded in this editor session, per query; saved or typed SQL is never a starter, whatever its shape.
 const seededStarters = new WeakMap<object, string>();
 
-/** The SQL a new flame graph panel starts from: folded stacks and their summed samples. */
-export const defaultFlameGraphPanelQuery = (stream: string): string =>
-  stream ? `SELECT stack, sum(samples) AS value FROM "${stream}" GROUP BY stack` : "";
+interface SchemaField {
+  name?: string;
+  type?: string;
+}
+
+const typeOf = (schema: SchemaField[], name: string): string =>
+  schema.find((field) => field?.name === name)?.type ?? "";
+
+/** The SQL a new flame graph panel starts from, largest stacks first so the server's row cap drops the smallest. */
+export const defaultFlameGraphPanelQuery = (stream: string, schema: SchemaField[] = []): string => {
+  if (!stream) return "";
+  // Only stack-like names are trusted: grouping by another text column, such as a log body, can draw a fake graph.
+  // With none, the `stack` template shows the shape the panel needs.
+  const stack =
+    STACK_FIELD_NAMES.find((name) => TEXT_FIELD_TYPES.has(typeOf(schema, name))) ?? "stack";
+  const valueColumn = VALUE_FIELD_NAMES.find((name) =>
+    NUMERIC_SCHEMA_TYPE.test(typeOf(schema, name)),
+  );
+  const value = valueColumn ? `sum(${quoteIdentifier(valueColumn)})` : "count(*)";
+  const column = quoteIdentifier(stack);
+  return `SELECT ${column}, ${value} AS value FROM ${quoteIdentifier(stream)} GROUP BY ${column} ORDER BY value DESC`;
+};
 
 /** The SQL a new logs panel starts from: the stream's latest rows, or its earliest when ordered oldest first. */
 export const defaultLogsPanelQuery = (
@@ -53,14 +76,22 @@ export const defaultLogsPanelQuery = (
     ? `SELECT * FROM "${stream}" ORDER BY ${timestampColumn} ${order === "oldest" ? "ASC" : "DESC"} LIMIT 100`
     : "";
 
+interface StarterContext {
+  timestampColumn: string;
+  order: LogsOrder;
+  schema: SchemaField[];
+}
+
 // The SQL each custom-SQL panel type starts from, keyed by panel type.
-const STARTER_QUERIES: Record<
-  string,
-  (stream: string, timestampColumn: string, order?: LogsOrder) => string
-> = {
-  "flame-graph": (stream) => defaultFlameGraphPanelQuery(stream),
-  logs: defaultLogsPanelQuery,
+const STARTER_QUERIES: Record<string, (stream: string, context: StarterContext) => string> = {
+  "flame-graph": (stream, { schema }) => defaultFlameGraphPanelQuery(stream, schema),
+  logs: (stream, { timestampColumn, order }) =>
+    defaultLogsPanelQuery(stream, timestampColumn, order),
 };
+
+// groupedFields also holds joined streams and can still describe the previous stream, so match by name.
+const streamSchema = (groupedFields: any[] | undefined, stream: string): SchemaField[] =>
+  (groupedFields ?? []).find((entry: any) => entry?.name === stream)?.schema ?? [];
 
 /** Records the query's current SQL as the starter it was just seeded with. */
 export const markPanelStarterQuery = (query: any) => {
@@ -80,17 +111,31 @@ export const orderLogsStarter = (query: any, order: LogsOrder) => {
   markPanelStarterQuery(query);
 };
 
-/** Rebuilds an untouched starter for the query's current stream, in the panel's stored logs order. */
-export const reseedStarterForStream = (query: any, panel: any, timestampColumn: string) => {
+/** Rebuilds an untouched starter for the query's current stream and its schema, in the panel's stored logs order. */
+export const reseedStarterForStream = (
+  query: any,
+  panel: any,
+  timestampColumn: string,
+  groupedFields?: any[],
+) => {
   const build = STARTER_QUERIES[panel?.type];
   if (!build || !query?.customQuery || !isPanelStarterQuery(query)) return;
   const stored = panel?.config?.logs_order;
   const order: LogsOrder = LOGS_ORDERS.includes(stored) ? stored : DEFAULT_LOGS_ORDER;
-  const next = build(query.fields?.stream ?? "", timestampColumn, order);
+  const stream = query.fields?.stream ?? "";
+  const next = build(stream, {
+    timestampColumn,
+    order,
+    schema: streamSchema(groupedFields, stream),
+  });
   if (next === query.query) return;
   query.query = next;
   markPanelStarterQuery(query);
 };
+
+// A tab added to a panel with no builder has no SQL and no builder fields, so nothing of the user's is lost.
+const isEmptySqlTab = (query: any): boolean =>
+  !(query.query ?? "").trim() && !query.fields?.x?.length && !query.fields?.y?.length;
 
 const BY_SERIES_COLOR_MODES = ["palette-classic-by-series", "palette-classic"];
 
@@ -102,6 +147,9 @@ const applyHostmapColorScale = (dashboardPanelData: any) => {
     config.color = { ...HOSTMAP_DEFAULT_COLOR, fixedColor: [...HOSTMAP_DEFAULT_COLOR.fixedColor] };
   }
 };
+
+const dropTimeBuckets = (x: { functionName?: string | null }[]) =>
+  x.filter((itemX) => itemX.functionName !== "histogram");
 
 export const usePanelAggregation = ({
   dashboardPanelData,
@@ -131,10 +179,21 @@ export const usePanelAggregation = ({
     return query;
   };
 
+  // Callers set the new type before they reset, so the type a switch leaves is caught as it changes.
+  let leftType: unknown;
+  watch(
+    () => dashboardPanelData.data?.type,
+    (_type, previous) => (leftType = previous),
+    { flush: "sync" },
+  );
+
   // An untouched starter is not the user's SQL, so a builder chart takes the query back.
-  const returnStartersToBuilder = () => {
+  const returnStartersToBuilder = (left: unknown) => {
+    // Only a panel with no builder adds empty SQL tabs; on a builder chart an empty editor is the user's.
+    const takesEmptyTabs = isCustomSqlPanel(left);
     dashboardPanelData.data.queries?.forEach((query: any) => {
-      if (!query?.customQuery || !isPanelStarterQuery(query)) return;
+      if (!query?.customQuery) return;
+      if (!isPanelStarterQuery(query) && !(takesEmptyTabs && isEmptySqlTab(query))) return;
       query.customQuery = false;
       query.query = "";
       if (query.fields.x.length || query.fields.y.length) return;
@@ -162,12 +221,14 @@ export const usePanelAggregation = ({
         : null;
     const query = resetToSingleQuery();
     query.customQuery = true;
+    const stream = query.fields.stream ?? "";
     query.query =
       typed ??
-      STARTER_QUERIES[dashboardPanelData.data.type]?.(
-        query.fields.stream ?? "",
-        getTimestampColumn(),
-      ) ??
+      STARTER_QUERIES[dashboardPanelData.data.type]?.(stream, {
+        timestampColumn: getTimestampColumn(),
+        order: DEFAULT_LOGS_ORDER,
+        schema: streamSchema(dashboardPanelData.meta?.streamFields?.groupedFields, stream),
+      }) ??
       "";
     if (!typed) markPanelStarterQuery(query);
     dashboardPanelData.data.queryType = "sql";
@@ -175,16 +236,27 @@ export const usePanelAggregation = ({
     dashboardPanelData.layout.showQueryBar = true;
   };
 
-  // The starter names its stream, so picking another stream must not leave it querying the old one.
+  // The starter names its stream and columns, and a stream's schema loads after it is picked.
   watch(
-    () => (dashboardPanelData.data?.queries ?? []).map((query: any) => query?.fields?.stream),
+    () => [
+      (dashboardPanelData.data?.queries ?? []).map((query: any) => query?.fields?.stream),
+      dashboardPanelData.meta?.streamFields?.groupedFields,
+    ],
     () =>
       dashboardPanelData.data?.queries?.forEach((query: any) =>
-        reseedStarterForStream(query, dashboardPanelData.data, getTimestampColumn()),
+        reseedStarterForStream(
+          query,
+          dashboardPanelData.data,
+          getTimestampColumn(),
+          dashboardPanelData.meta?.streamFields?.groupedFields,
+        ),
       ),
   );
 
   const resetAggregationFunction = () => {
+    const left = leftType;
+    // Picking the current type again changes nothing, so it must not reuse what an earlier switch left.
+    leftType = undefined;
     dropFunnelConfig(dashboardPanelData.data);
     // Skip resetting fields for PromQL mode to preserve the query
     if (dashboardPanelData.data.queryType === "promql") {
@@ -200,7 +272,7 @@ export const usePanelAggregation = ({
     }
 
     const type = dashboardPanelData.data.type;
-    if (!isCustomSqlPanel(type) && !NON_BUILDER_TYPES.includes(type)) returnStartersToBuilder();
+    if (!isCustomSqlPanel(type) && !NON_BUILDER_TYPES.includes(type)) returnStartersToBuilder(left);
 
     switch (type) {
       case "distribution":
@@ -272,9 +344,7 @@ export const usePanelAggregation = ({
       case "hostmap":
         dashboardPanelData.data.queries?.forEach((query: any) => {
           // A time bucket cannot name a cell, so only a plain field stays as the entity.
-          query.fields.x = query.fields.x
-            .filter((itemX: any) => itemX.functionName !== "histogram")
-            .slice(0, 1);
+          query.fields.x = dropTimeBuckets(query.fields.x).slice(0, 1);
           query.fields.y = query.fields.y.slice(0, 1);
           query.fields.y.forEach((itemY: any) => {
             if (itemY.functionName === null && !itemY.isDerived) {
@@ -448,6 +518,8 @@ export const usePanelAggregation = ({
           query.fields.target = null;
           query.fields.value = null;
 
+          // A time bucket is not a useful stage label, so a funnel keeps only a plain stage field.
+          if (type === "funnel") query.fields.x = dropTimeBuckets(query.fields.x);
           // make sure that x axis should not have more than one field
           if (query.fields.x.length > 1) {
             query.fields.x = [query.fields.x[0]];
@@ -475,9 +547,7 @@ export const usePanelAggregation = ({
             }
           });
           // A time bucket is not a useful tile label, so only plain fields stay as levels.
-          query.fields.x = query.fields.x
-            .filter((itemX: { functionName?: string | null }) => itemX.functionName !== "histogram")
-            .slice(0, TREEMAP_MAX_LEVELS);
+          query.fields.x = dropTimeBuckets(query.fields.x).slice(0, TREEMAP_MAX_LEVELS);
           query.fields.y = query.fields.y.slice(0, 1);
           query.fields.z = [];
           query.fields.breakdown = query.fields.breakdown.slice(
@@ -507,9 +577,7 @@ export const usePanelAggregation = ({
             }
           });
           // Each plain x field is a ring, kept up to the cap with room for one breakdown ring; a time bucket makes no useful ring.
-          query.fields.x = query.fields.x
-            .filter((itemX: { functionName?: string | null }) => itemX.functionName !== "histogram")
-            .slice(0, SUNBURST_MAX_LEVELS);
+          query.fields.x = dropTimeBuckets(query.fields.x).slice(0, SUNBURST_MAX_LEVELS);
           query.fields.y = query.fields.y.slice(0, 1);
           query.fields.z = [];
           query.fields.breakdown = query.fields.breakdown.slice(

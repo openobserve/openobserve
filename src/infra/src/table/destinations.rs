@@ -17,9 +17,8 @@ use std::str::FromStr;
 
 use config::{META_ORG_ID, ider, meta::destinations, utils::json};
 use sea_orm::{
-    ActiveModelTrait, ActiveValue::NotSet, ColumnTrait, ConnectionTrait, DatabaseBackend,
-    DatabaseConnection, DatabaseTransaction, EntityTrait, ModelTrait, QueryFilter, QueryOrder,
-    QuerySelect, Set, TryIntoModel,
+    ActiveModelTrait, ActiveValue::NotSet, ColumnTrait, ConnectionTrait, DatabaseConnection,
+    EntityTrait, ModelTrait, QueryFilter, QueryOrder, QuerySelect, Set, TryIntoModel,
 };
 
 use crate::{
@@ -204,27 +203,6 @@ pub async fn delete(org_id: &str, name: &str) -> Result<(), Error> {
     Ok(())
 }
 
-/// Locks and deletes the row, returning its consumer id and module even if this binary cannot
-/// decode it.
-pub async fn delete_in(
-    txn: &DatabaseTransaction,
-    org_id: &str,
-    name: &str,
-) -> Result<Option<(String, String)>, Error> {
-    let mut query = Entity::find()
-        .filter(Column::Org.eq(org_id))
-        .filter(Column::Name.eq(name));
-    if txn.get_database_backend() == DatabaseBackend::Postgres {
-        query = query.lock_exclusive();
-    }
-    let Some(model) = query.one(txn).await? else {
-        return Ok(None);
-    };
-    let found = (model.id.clone(), model.module.clone());
-    model.delete(txn).await?;
-    Ok(Some(found))
-}
-
 /// Deletes all destinations of the org and returns their names.
 pub async fn delete_by_org(org_id: &str) -> Result<Vec<String>, Error> {
     let client = get_orm_client_rw().await;
@@ -246,33 +224,12 @@ pub async fn list_names_by_org(org_id: &str) -> Result<Vec<String>, Error> {
 }
 
 fn stored_type(module: &destinations::Module) -> Result<json::Value, Error> {
-    let mut stored;
-    let (endpoint, fields) = match module {
+    Ok(match module {
         destinations::Module::Alert {
             destination_type, ..
-        } => {
-            stored = json::to_value(destination_type)?;
-            match destination_type {
-                destinations::DestinationType::Http(endpoint) => (endpoint, &mut stored),
-                destinations::DestinationType::SlackApp(target) => match &target.previous_webhook {
-                    Some(endpoint) => (endpoint, &mut stored["previous_webhook"]),
-                    None => return Ok(stored),
-                },
-                destinations::DestinationType::Sns(_) | destinations::DestinationType::Email(_) => {
-                    return Ok(stored);
-                }
-            }
-        }
-        destinations::Module::Pipeline { endpoint } => {
-            stored = json::to_value(endpoint)?;
-            (endpoint, &mut stored)
-        }
-    };
-    // An older reader must reject the whole destination even when only a header carries a ref.
-    if endpoint.uses_store_refs() {
-        fields["url"] = json::json!({"t": endpoint.url});
-    }
-    Ok(stored)
+        } => json::to_value(destination_type)?,
+        destinations::Module::Pipeline { endpoint } => json::to_value(endpoint)?,
+    })
 }
 
 /// Skips rows this binary cannot decode, so a newer destination type never fails the whole list.
@@ -351,24 +308,6 @@ mod tests {
 
     use super::*;
 
-    #[derive(Default, serde::Deserialize, serde::Serialize)]
-    #[serde(default)]
-    struct FrozenEndpoint {
-        url: String,
-        #[serde(default)]
-        method: destinations::HTTPType,
-        #[serde(default)]
-        skip_tls_verify: bool,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        headers: Option<hashbrown::HashMap<String, String>>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        output_format: Option<destinations::HTTPOutputFormat>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        destination_type: Option<String>,
-        #[serde(default)]
-        metadata: hashbrown::HashMap<String, String>,
-    }
-
     #[tokio::test]
     async fn put_in_reads_the_template_on_the_callers_transaction() {
         if std::env::var_os("ZO_META_STORE").is_none() {
@@ -402,114 +341,6 @@ mod tests {
         assert_eq!(row.template_id, Some(template.id.unwrap().to_string()));
         txn.rollback().await.unwrap();
         assert!(!exists_row_on(&db, "myorg", "uses-template").await.unwrap());
-    }
-
-    #[tokio::test]
-    async fn stored_endpoint_fences_every_store_ref_for_older_readers() {
-        if std::env::var_os("ZO_META_STORE").is_none() {
-            return;
-        }
-        if std::env::var_os("O2_DESTINATION_FENCE_TEST").is_none() {
-            let path = concat!(
-                module_path!(),
-                "::stored_endpoint_fences_every_store_ref_for_older_readers"
-            );
-            let (_, test) = path.split_once("::").unwrap();
-            for enabled in ["false", "true"] {
-                let output = std::process::Command::new(std::env::current_exe().unwrap())
-                    .args(["--exact", test, "--nocapture"])
-                    .env("O2_DESTINATION_FENCE_TEST", enabled)
-                    .env("O2_SECRET_STORE_REFS_ENABLED", enabled)
-                    .output()
-                    .unwrap();
-                let stdout = String::from_utf8_lossy(&output.stdout);
-                assert!(
-                    output.status.success() && stdout.contains("1 passed"),
-                    "refs enabled={enabled}: {stdout}\n{}",
-                    String::from_utf8_lossy(&output.stderr)
-                );
-            }
-            return;
-        }
-        let enabled = std::env::var("O2_DESTINATION_FENCE_TEST").unwrap() == "true";
-        assert_eq!(
-            config::get_config().common.secret_store_refs_enabled,
-            enabled
-        );
-        let db = db_with_rows().await;
-        for pipeline in [false, true] {
-            for (field, value, fenced) in [
-                (
-                    "url",
-                    serde_json::json!("https://example.com/{{secrets.PATH}}"),
-                    true,
-                ),
-                (
-                    "headers",
-                    serde_json::json!({"Authorization": "Bearer {{secrets.TOKEN}}"}),
-                    true,
-                ),
-                (
-                    "metadata",
-                    serde_json::json!({"routing_key": "{{secrets.KEY}}"}),
-                    true,
-                ),
-                (
-                    "headers",
-                    serde_json::json!({"Authorization": "literal"}),
-                    false,
-                ),
-            ] {
-                let fenced = fenced && enabled;
-                let mut input = serde_json::json!({"url":"https://example.com"});
-                input[field] = value;
-                let endpoint: destinations::Endpoint = serde_json::from_value(input).unwrap();
-                let module = if pipeline {
-                    destinations::Module::Pipeline {
-                        endpoint: endpoint.clone(),
-                    }
-                } else {
-                    destinations::Module::Alert {
-                        template: None,
-                        destination_type: destinations::DestinationType::Http(endpoint.clone()),
-                    }
-                };
-                let dest = destinations::Destination {
-                    name: "fence".into(),
-                    org_id: "myorg".into(),
-                    module,
-                    id: None,
-                };
-                let txn = db.begin().await.unwrap();
-                put_in(&txn, dest.clone()).await.unwrap();
-                txn.commit().await.unwrap();
-                let stored = get_model_and_template(&db, "myorg", "fence")
-                    .await
-                    .unwrap()
-                    .unwrap()
-                    .0
-                    .r#type;
-                let mut expected = serde_json::to_value(&endpoint).unwrap();
-                if !pipeline {
-                    expected["type"] = serde_json::json!("http");
-                }
-                if fenced {
-                    expected["url"] = serde_json::json!({"t": endpoint.url});
-                }
-                assert_eq!(stored, expected);
-                assert_eq!(
-                    serde_json::from_value::<FrozenEndpoint>(stored).is_err(),
-                    fenced
-                );
-                let read = get_on(&db, "myorg", "fence").await.unwrap().unwrap();
-                assert_eq!(
-                    serde_json::to_value(read.module).unwrap(),
-                    serde_json::to_value(dest.module).unwrap()
-                );
-                let rows = list_models(&db, Some("myorg"), None).await.unwrap();
-                assert!(decode_models(rows).iter().any(|dest| dest.name == "fence"));
-            }
-        }
     }
 
     fn make_model(id: &str, module: &str, type_json: serde_json::Value) -> Model {

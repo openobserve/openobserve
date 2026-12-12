@@ -30,7 +30,6 @@ use openobserve_core::auth::UserEmail;
 use plan::PagePlan;
 use query::{LookupContext, RumQuery};
 pub use query::{RumQueryError, RumQueryErrorKind, RumQueryResult, RumQueryStats};
-use search_service::query_range::get_max_query_range;
 use serde::{Deserialize, Serialize};
 use tokio::time::Instant;
 use tracing::Span;
@@ -208,13 +207,6 @@ pub async fn lookup(
         trace_columns,
         result_columns,
         deadline: started + Duration::from_secs(get_config().limit.query_timeout),
-        max_query_range: get_max_query_range(
-            &[RUM_DATA_STREAM.to_string()],
-            &org_id,
-            &user_id,
-            StreamType::Logs,
-        )
-        .await,
         org_id,
         user_id,
     };
@@ -305,9 +297,10 @@ async fn check_search_allowed(org_id: &str) -> Result<(), Response> {
         Ok(true) => {}
     }
     #[cfg(feature = "enterprise")]
-    if let Err(e) =
-        search_service::check_search_allowed(org_id, Some((RUM_DATA_STREAM, StreamType::Logs)))
-    {
+    if let Err(e) = search_service::gate::check_search_allowed(
+        org_id,
+        Some((RUM_DATA_STREAM, StreamType::Logs)),
+    ) {
         return Err(MetaHttpResponse::too_many_requests(e.to_string()));
     }
     #[cfg(not(feature = "enterprise"))]

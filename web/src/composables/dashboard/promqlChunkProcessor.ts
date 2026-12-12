@@ -27,6 +27,8 @@ export interface PromQLChunkProcessorOptions {
   enableLogging?: boolean;
   // Label sets that outrank point count, so a shifted window keeps the series its primary shows.
   keepFirst?: () => Record<string, string>[];
+  // Series a panel opts to keep before the rest when the cap cuts, such as an alert's fired ones.
+  prefer?: (metric: Record<string, string>) => boolean;
 }
 
 export interface ProcessingStats {
@@ -44,7 +46,7 @@ export interface ProcessingStats {
  * Creates a PromQL chunk processor with optimized metric matching and series limiting
  */
 export function createPromQLChunkProcessor(options: PromQLChunkProcessorOptions) {
-  const { maxSeries, enableLogging = true, keepFirst } = options;
+  const { maxSeries, enableLogging = true, keepFirst, prefer } = options;
 
   // Partitions stream oldest-first, so a series born mid-window is absent from the
   // early chunks. Admitting by arrival order spends the cap on whatever existed
@@ -57,7 +59,8 @@ export function createPromQLChunkProcessor(options: PromQLChunkProcessorOptions)
     if (candidates.size <= maxSeries) return [...candidates.values()];
     const first = new Set((keepFirst?.() ?? []).map(getMetricSignature));
     const rank = ([signature, m]: [string, any]) =>
-      (first.has(signature) ? Number.MAX_SAFE_INTEGER : 0) + (m.values?.length ?? 0);
+      (first.has(signature) || prefer?.(m.metric) ? Number.MAX_SAFE_INTEGER : 0) +
+      (m.values?.length ?? 0);
     return [...candidates.entries()]
       .sort((a, b) => rank(b) - rank(a))
       .slice(0, maxSeries)

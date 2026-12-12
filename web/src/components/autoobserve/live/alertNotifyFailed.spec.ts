@@ -81,7 +81,7 @@ describe("alert_notify_failed suggestions (C15)", () => {
     const [row] = toSuggestionRows(gt, ZONE, [notifyFailed()], NOW_MS);
     expect(row.kind).toBe("Notification failed");
     expect(row.kindVariant).toBe("error-soft");
-    expect(row.headline).toBe("checkout-errors fired, and 3 of 5 notifications failed.");
+    expect(row.headline).toBe("“checkout-errors” fired, and 3 of 5 notifications failed.");
     expect(String(row.note)).toContain("Check its destination.");
     expect(row.where).toBe("Folder ops");
     expect(row.insight.cta?.label).toBe("Review alert");
@@ -96,11 +96,11 @@ describe("alert_notify_failed suggestions (C15)", () => {
   it("says one notification in the singular, and drops the counts when the server has none", () => {
     const one = notifyFailed({ delivery_failures: 1, delivery_attempts: 1 });
     expect(toSuggestionRows(gt, ZONE, [one], NOW_MS)[0].headline).toBe(
-      "checkout-errors fired, and 1 of 1 notification failed.",
+      "“checkout-errors” fired, and 1 of 1 notification failed.",
     );
     const none = notifyFailed({ delivery_failures: undefined, delivery_attempts: undefined });
     expect(toSuggestionRows(gt, ZONE, [none], NOW_MS)[0].headline).toBe(
-      "checkout-errors fired, and its notifications failed.",
+      "“checkout-errors” fired, and its notifications failed.",
     );
   });
 
@@ -113,7 +113,7 @@ describe("alert_notify_failed suggestions (C15)", () => {
       tone: "failure",
     });
     expect(request.insight.headline).toBe(
-      "checkout-errors fired, and 3 of 5 notifications failed.",
+      "“checkout-errors” fired, and 3 of 5 notifications failed.",
     );
     expect(request.insight.next).toBe("Check its destination.");
     expect(request.insight.dismissable).not.toBeNull();

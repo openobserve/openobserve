@@ -197,7 +197,7 @@ const onNativeCopy = () => {
   >
     <div
       v-if="toolbar"
-      class="o2-code-toolbar border-border-default flex items-center justify-between border-b py-1 ps-3 pe-1.5"
+      class="o2-code-toolbar border-border-default flex flex-wrap items-center justify-between gap-x-2 border-b py-1 ps-3 pe-1.5"
     >
       <span
         v-if="chrome === 'terminal'"
@@ -224,7 +224,7 @@ const onNativeCopy = () => {
       <span v-else class="o2-code-lang font-mono text-xs" :class="langLabelClass">{{
         lang || t("common.plainText")
       }}</span>
-      <div class="flex items-center gap-1">
+      <div class="ms-auto flex items-center gap-1">
         <OButton
           v-if="tokenName"
           :data-test="`${dataTest}-token-link`"

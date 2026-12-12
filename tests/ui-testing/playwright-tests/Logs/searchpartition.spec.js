@@ -49,59 +49,17 @@ test.describe("Search Partition Tests", () => {
   }, async ({ page }) => {
     testLogger.info('Testing search partition and histogram query functionality');
     
-    const isStreamingEnabled = process.env["ZO_STREAMING_ENABLED"] === "true";
     const histogramQuery = `SELECT histogram(_timestamp) as "x_axis_1", count(distinct(kubernetes_container_name)) as "y_axis_1" FROM "e2e_automate" GROUP BY x_axis_1 ORDER BY x_axis_1 ASC`;
     
     // Setup and execute query
     await pm.logsPage.executeHistogramQuery(histogramQuery);
 
-    if (!isStreamingEnabled) {
-      testLogger.info('Testing non-streaming mode partition verification');
+    await pm.logsPage.toggleHistogramAndExecute();
+    testLogger.info('Testing streaming mode response verification');
 
-      // Set up response listeners BEFORE the action that triggers them
-      const orgName = getOrgIdentifier() || 'default';
-      const searchPartitionPromise = pm.page.waitForResponse(
-        response =>
-          response.url().includes(`/api/${orgName}/_search_partition`) &&
-          response.request().method() === 'POST',
-        { timeout: 90000 }
-      );
+    await pm.logsPage.clickRunQueryButtonAndVerifyStreamingResponse();
 
-      await pm.logsPage.toggleHistogramAndExecute();
-
-      // Verify search partition response (listener was set up before action)
-      const searchPartitionResponse = await searchPartitionPromise;
-      const searchPartitionData = await searchPartitionResponse.json();
-      expect(searchPartitionData).toHaveProperty('partitions');
-      expect(searchPartitionData).toHaveProperty('histogram_interval');
-      expect(searchPartitionData).toHaveProperty('order_by', 'asc');
-
-      const searchCalls = await pm.logsPage.captureSearchCalls();
-      
-      expect(searchCalls.length).toBe(searchPartitionData.partitions.length);
-
-      // Verify each partition has a matching search call
-      for (const partition of searchPartitionData.partitions) {
-        const matchingCall = searchCalls.find(call => 
-          call.start_time === partition[0] && 
-          call.end_time === partition[1]
-        );
-        expect(matchingCall).toBeTruthy();
-        expect(matchingCall.sql).toContain('SELECT histogram(_timestamp');
-      }
-      
-      testLogger.info('Search partition verification completed successfully', {
-        partitions: searchPartitionData.partitions.length,
-        searchCalls: searchCalls.length
-      });
-    } else {
-      await pm.logsPage.toggleHistogramAndExecute();
-      testLogger.info('Testing streaming mode response verification');
-
-      await pm.logsPage.clickRunQueryButtonAndVerifyStreamingResponse();
-      
-      testLogger.info('Streaming mode verification completed');
-    }
+    testLogger.info('Streaming mode verification completed');
 
     // Verify histogram state
     await pm.logsPage.verifyHistogramState();

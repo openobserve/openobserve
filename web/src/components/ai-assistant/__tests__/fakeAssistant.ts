@@ -197,7 +197,10 @@ export function fakeRouter(extra: RouteRecordRaw[] = []) {
 
 export function fakeVuex() {
   return createStore({
-    state: { selectedOrganization: { identifier: "default", label: "default" } },
+    state: {
+      selectedOrganization: { identifier: "default", label: "default" },
+      userInfo: { email: "owner@example.com" },
+    },
   });
 }
 

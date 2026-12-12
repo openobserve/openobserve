@@ -108,4 +108,20 @@ describe("SeriesFormatControls series style", () => {
     await w.find('[data-test="dashboard-series-format-transform"]').trigger("click");
     expect((w.emitted("update")!.at(-1)![0] as any).style.transform).toBeNull();
   });
+
+  it("counts a query-numbered series as matched by the name it had before its number", () => {
+    wrapper = mount(SeriesFormatControls, {
+      attachTo: document.body,
+      props: {
+        override: emptySeriesOverrideDraft("name", "count"),
+        chartType: "line",
+        seriesNames: ["count", "count (Query 2)"],
+        seriesMatchNames: { "count (Query 2)": "count" },
+      },
+      global: { plugins: [i18n, store] },
+    });
+    const line = wrapper.find('[data-test="dashboard-series-format-match-line"]');
+    expect(line.attributes("data-state")).toBe("some");
+    expect(line.text()).toContain("Matches 2 of 2: count, count (Query 2)");
+  });
 });

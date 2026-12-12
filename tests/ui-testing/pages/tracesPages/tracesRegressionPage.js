@@ -375,8 +375,13 @@ export class TracesRegressionPage {
       .waitForRequest((r) => (decodedSqlOf(r)?.sql || "").includes(text), {
         timeout,
       })
-      .then(() => true)
-      .catch(() => false);
+      .then(
+        () => true,
+        (error) => {
+          if (error.name !== "TimeoutError") throw error;
+          return false;
+        },
+      );
   }
 
   /** Resolves to the status of the next values/search response that asks about `field`, or null if none within `timeout`. */

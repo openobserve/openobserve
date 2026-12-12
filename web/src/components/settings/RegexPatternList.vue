@@ -31,6 +31,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             size="sm"
             @click="importRegexPattern"
             data-test="regex-pattern-list-import"
+            icon-left="file-import"
             >{{ t("regex_patterns.import") }}</OButton
           >
         </template>

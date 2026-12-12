@@ -29,6 +29,8 @@ import store from "@/stores";
 import { featureState, withLicenseFeature } from "@/utils/featureGate";
 import {
   featureLockedLocation,
+  isOssBuild,
+  notFoundLocation,
   withFeatureGate,
   type FeatureKey,
 } from "@/utils/enterpriseFeatures";
@@ -427,6 +429,7 @@ const useRoutes = () => {
       meta: {
         keepAlive: true,
         titleKey: "menu.search",
+        prefetch: [() => import("@/plugins/logs/SearchResult.vue")],
         allowOnEmptyData: true,
         licenseFeatureFromStreamType: true,
       },
@@ -794,7 +797,7 @@ const useRoutes = () => {
         ]
       : []),
     {
-      // Every build: locked nav entries land here, including on OSS where the feature has no route.
+      // Locked license entries land here; an OSS build hides them, so a stale link 404s.
       path: "feature-locked/:feature",
       name: "featureLocked",
       component: () => import("@/components/common/FeatureLocked.vue"),
@@ -803,7 +806,8 @@ const useRoutes = () => {
         allowOnEmptyData: true,
       },
       beforeEnter(to: any, from: any, next: any) {
-        routeGuard(to, from, next);
+        if (isOssBuild()) next(notFoundLocation(to));
+        else routeGuard(to, from, next);
       },
     },
     {
@@ -1174,7 +1178,7 @@ const useRoutes = () => {
       // Moved out of /settings/alert_sources, which redirects here.
       //
       // Enterprise/cloud-only (unlike destinations/templates): the route stays
-      // registered, but OSS builds land on the upgrade screen.
+      // registered, but OSS builds land on not-found.
       path: "alert-sources",
       name: "alertSources",
       component: () => import("@/components/alerts/ExternalAlertSourcesList.vue"),
@@ -1691,6 +1695,7 @@ const useRoutes = () => {
     assistantRoute(),
     {
       path: "/:catchAll(.*)*",
+      name: "notFound",
       component: Error404,
       meta: {
         keepAlive: true,

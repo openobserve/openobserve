@@ -164,7 +164,7 @@ describe("DowntimeList row actions", () => {
     };
   });
 
-  it("keeps five action slots on every row, disabling the ones that do not apply", async () => {
+  it("keeps five action slots on every row, leaving a finished row's Extend and End now empty", async () => {
     const wrapper = await mountList();
     for (const r of ROWS) {
       const slots = cell(wrapper, r.id).element.children;
@@ -174,13 +174,14 @@ describe("DowntimeList row actions", () => {
       cell(wrapper, "active").find('[data-test="downtime-list-active-extend"]').attributes(),
     ).not.toHaveProperty("disabled");
     expect(
-      cell(wrapper, "ended").get('[data-test="downtime-list-ended-extend"]').attributes("disabled"),
-    ).toBeDefined();
-    expect(
-      cell(wrapper, "ended")
-        .get('[data-test="downtime-list-ended-end-now"]')
-        .attributes("disabled"),
-    ).toBeDefined();
+      cell(wrapper, "active").get('[data-test="downtime-list-active-end-now"]').attributes(),
+    ).not.toHaveProperty("disabled");
+    expect(cell(wrapper, "ended").find('[data-test="downtime-list-ended-extend"]').exists()).toBe(
+      false,
+    );
+    expect(cell(wrapper, "ended").find('[data-test="downtime-list-ended-end-now"]').exists()).toBe(
+      false,
+    );
     expect(
       cell(wrapper, "scheduled").find('[data-test="downtime-list-scheduled-cancel"]').exists(),
     ).toBe(true);

@@ -120,6 +120,8 @@ export interface JoinConfig {
   streamAlias: string;
   joinType: "inner" | "left" | "right";
   conditions: JoinCondition[];
+  /** Absent when the joined stream has the panel's own stream type. */
+  streamType?: string;
 }
 
 export interface Query {

@@ -18,6 +18,7 @@ import { gt } from "@/types/i18n";
 import { nextTick, reactive } from "vue";
 import { useCorrelatedLogs } from "./useCorrelatedLogs";
 import type { CorrelatedLogsProps } from "./useCorrelatedLogs";
+import { correlatedScope } from "@/plugins/correlation/alertSignal";
 
 // Mock dependencies
 vi.mock("@/utils/commons", () => ({
@@ -309,6 +310,37 @@ describe("useCorrelatedLogs", () => {
 
       // logStreamsCount reflects the number of correlated streams
       expect(composable.logStreamsCount.value).toBe(2);
+    });
+
+    it("keeps each alert's condition to its own log stream", async () => {
+      const [plain] = props.logStreams;
+      const alerted = (level: string, i: number) => ({
+        ...plain,
+        stream_name: `alerted-${i}`,
+        filters: { ...plain.filters, level },
+        alerts: [{ id: `a${i}`, name: `A${i}`, query_type: "sql" }],
+        alert_condition: `level = '${level}'`,
+      });
+      const logStreams = [alerted("error", 1), alerted("warn", 2), plain];
+      const composable = useCorrelatedLogs(
+        {
+          ...props,
+          logStreams,
+          matchedDimensions: correlatedScope(logStreams) ?? {},
+          additionalDimensions: {},
+        },
+        gt,
+      );
+
+      await composable.fetchCorrelatedLogs();
+
+      const [error, warn, other] =
+        mockFetchQueryDataWithHttpStream.mock.calls[0][0].queryReq.query.sql;
+      expect(error).toContain("AND (level = 'error')");
+      expect(error).not.toContain("warn");
+      expect(warn).toContain("AND (level = 'warn')");
+      expect(warn).not.toContain("error");
+      expect(other).not.toContain("level");
     });
   });
 

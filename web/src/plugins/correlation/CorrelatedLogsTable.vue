@@ -168,6 +168,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :context-chips="unifiedChips"
       :semantic-groups="chipSemanticGroups"
       :place-scope="placeScope"
+      :indent="props.indentHeader"
       overflow-mode="responsive"
       :overflow-threshold="4"
     >
@@ -194,24 +195,26 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <!-- Actual Table (when data is loaded) -->
           <OTable
             v-if="hasResults"
-            :key="`page-${currentPage}`"
+            :key="tableKey"
             :data="pagedResults"
             :columns="tableColumns"
             :wrap="wrapTableCells"
+            :row-height="rowHeight"
             :cell-overflow-tooltip="false"
             :loading="isLoading"
             :row-key="correlatedRowKey"
             :default-columns="false"
             :show-global-filter="false"
             pagination="none"
+            sorting="none"
             :enable-column-reorder="true"
             :enable-column-resize="true"
             :get-row-status-color="getCorrelatedRowStatusColor"
             expansion="multiple"
             :expand-on-row-click="expandOnRowClick"
             :expanded-ids="correlatedExpandedIds"
-            class="overflow-y-auto!"
-            data-test="logs-tenstack-table"
+            class="logs-results-otable overflow-y-auto!"
+            data-test="correlated-logs-table-results"
             @close-column="handleCloseColumn"
             @column-order-change="handleColumnOrderChange"
             @update:expandedIds="onCorrelatedExpandedIdsChange"
@@ -233,6 +236,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <template v-if="active && column.id === correlatedTimestampCol">
                 <O2AIContextAddBtn
                   v-if="assistantDoorsShown"
+                  :label="t('assistant.entry.addLogRow')"
                   class="size-6!"
                   :imageHeight="'14'"
                   :imageWidth="'14'"
@@ -254,6 +258,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <template #expansion="{ row }">
               <JsonPreview
                 :value="row"
+                class="px-2 py-1.5"
                 mode="expanded"
                 :stream-name="jsonPreviewStreamName"
                 :highlight-query="highlightQuery"
@@ -389,6 +394,13 @@ import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import OCheckbox from "@/lib/forms/Checkbox/OCheckbox.vue";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { canvasFont } from "@/utils/fonts";
+import useBreakpoint from "@/composables/useBreakpoint";
+import {
+  LOGS_FIELD_COL_MAX_WIDTH,
+  LOGS_TIMESTAMP_COL_WIDTH,
+  logsRowHeightFor,
+} from "@/utils/logs/logsTableLayout";
+import { buildStreamNameColumn } from "@/utils/logs/streamNameColumn";
 
 // Props
 const props = defineProps<CorrelatedLogsProps>();
@@ -437,7 +449,13 @@ const jsonPreviewStreamName = computed(() => {
   return "";
 });
 
-const TIMESTAMP_COL_WIDTH = 225;
+// useCorrelatedLogs tags every hit with the stream it came from under this field.
+const CORRELATED_STREAM_FIELD = "stream_name";
+
+const { isMobile } = useBreakpoint();
+const coarsePointer =
+  typeof window !== "undefined" && !!window.matchMedia?.("(pointer: coarse)")?.matches;
+const rowHeight = computed(() => logsRowHeightFor(coarsePointer || isMobile.value));
 
 // Component state
 const wrapTableCells = ref(false);
@@ -674,6 +692,7 @@ const availableFields = computed(() => {
   searchResults.value.forEach((row) => {
     Object.keys(row).forEach((key) => fieldSet.add(key));
   });
+  fieldSet.delete(CORRELATED_STREAM_FIELD);
 
   return Array.from(fieldSet).sort((a, b) => {
     // Prioritize _timestamp first
@@ -783,42 +802,24 @@ const visibleFields = computed(() => {
   return orderedFields.value.filter((field) => visibleColumns.value.has(field));
 });
 
-// Compute per-column max cap based on container width and number of visible columns.
-// totalCols includes timestamp (+1). With only 2 columns (timestamp + 1 other) the
-// other column can use all remaining width; with 3+ we reserve 20px for the scrollbar.
-const columnMaxCap = computed(() => {
-  const totalCols = visibleFields.value.length + 1;
-  return totalCols <= 2
-    ? Math.max(0, containerWidth.value - TIMESTAMP_COL_WIDTH)
-    : Math.max(0, containerWidth.value - TIMESTAMP_COL_WIDTH - 30);
-});
+const isMultiStream = computed(
+  () => new Set((searchResults.value || []).map((row) => row?.[CORRELATED_STREAM_FIELD])).size > 1,
+);
 
-const DEFAULT_LONG_TEXT_FIELDS: string[] = [];
+// Widest a measured field column may grow: the width beside the timestamp, less a scrollbar.
+const columnMaxCap = computed(() =>
+  Math.max(0, containerWidth.value - LOGS_TIMESTAMP_COL_WIDTH - 30),
+);
 
-// Measures a field's content width and returns the capped size plus whether the
-// raw measurement exceeded maxCap (used to build the dynamic long-text list).
-const getColumnWidth = (field: string, maxCap: number): { width: number; exceededCap: boolean } => {
-  if (field === "_timestamp" || field === "source") {
-    return { width: 150, exceededCap: false };
-  }
-
-  if (!canvasContext) {
-    return { width: 150, exceededCap: false };
-  }
+// Header and cell fonts must match what OTable draws (text-xs medium sans, mono cells).
+const getColumnWidth = (field: string, maxCap: number): number => {
+  if (!canvasContext) return 150;
 
   try {
-    // Font of table header — must match what actually renders, or the measured
-    // width is wrong and cells truncate/overflow. Rem, not px: this text is
-    // painted by the DOM, so it scales with the root font-size and the
-    // measurement has to scale with it. The px exemptions on the dashboard's
-    // canvas measurements are the opposite case — those measure text ECharts
-    // paints at a fixed numeric fontSize.
-    canvasContext.font = canvasFont("0.875rem", "sans", "bold");
+    canvasContext.font = canvasFont("0.75rem", "sans", "500");
     let max = canvasContext.measureText(field).width + 16;
 
-    // Font of the table content
     canvasContext.font = canvasFont("0.75rem", "mono");
-
     const hits = searchResults.value || [];
     for (let i = 0; i < Math.min(5, hits.length); i++) {
       const cellValue = hits[i]?.[field];
@@ -828,159 +829,112 @@ const getColumnWidth = (field: string, maxCap: number): { width: number; exceede
       }
     }
 
-    max += 24; // padding
-    const exceededCap = max > maxCap;
-    return { width: exceededCap ? maxCap : Math.max(150, max), exceededCap };
+    max += 24;
+    return Math.max(150, Math.min(maxCap, LOGS_FIELD_COL_MAX_WIDTH, max));
   } catch {
-    return { width: 150, exceededCap: false };
+    return 150;
   }
 };
 
-// Single computed that measures all visible fields in one canvas pass.
-// Also builds the dynamic long-text list: any field whose raw measured width
-// exceeds maxCap is added to the set (on top of the static defaults).
-const memoizedData = computed(() => {
+const columnWidths = computed(() => {
   const widthMap: Record<string, number> = {};
-  const longText = new Set<string>(DEFAULT_LONG_TEXT_FIELDS);
-
-  if (!searchResults.value || searchResults.value.length === 0) {
-    return { widthMap, longTextFields: Array.from(longText) };
-  }
+  if (!searchResults.value || searchResults.value.length === 0) return widthMap;
 
   const maxCap = columnMaxCap.value;
   visibleFields.value.forEach((field) => {
-    const { width, exceededCap } = getColumnWidth(field, maxCap);
-    widthMap[field] = width;
-    if (exceededCap) longText.add(field);
+    widthMap[field] = getColumnWidth(field, maxCap);
   });
-
-  return { widthMap, longTextFields: Array.from(longText) };
+  return widthMap;
 });
 
-const memoizedColumnWidths = computed(() => memoizedData.value.widthMap);
-
-// Dynamic long-text fields: static defaults + any field whose content exceeded maxCap
-const longTextFields = computed(() => memoizedData.value.longTextFields);
-
-// Simple helper that uses memoized widths
-const getColumnWidthHelper = (field: string): number => {
-  return (
-    memoizedColumnWidths.value[field] ||
-    (longTextFields.value.includes(field) ? Math.min(400, columnMaxCap.value) : 150)
-  );
-};
-
-// Generate table columns dynamically from visible fields in custom order
-const tableColumns = computed<OTableColumnDef<any>[]>(() => {
-  // Use the computed visibleFields
-  const fields = visibleFields.value;
-
-  // Check if only timestamp is visible - if so, add source column
-  const hasOnlyTimestamp = fields.length === 1 && fields[0] === "_timestamp";
-
-  const columns = fields.map((field) => {
-    // Special handling for timestamp column
-    if (field === "_timestamp") {
-      return {
-        name: field,
-        id: field,
-        accessorKey: field,
-        label: raw("timestamp") + ` (${store.state.timezone})`,
-        header: raw(`timestamp (${store.state.timezone})`),
-        align: "left",
-        sortable: true,
-        enableResizing: false,
-        accessorFn: (row: any) => {
-          const value = row[field];
-          if (typeof value === "number") {
-            return formatTimestamp(value);
-          }
-          return value !== null && value !== undefined ? String(value) : "";
-        },
-        cell: (info: any) => info.getValue(),
-        prop: (row: any) => {
-          const value = row[field];
-          if (typeof value === "number") {
-            return formatTimestamp(value);
-          }
-          return value !== null && value !== undefined ? String(value) : "";
-        },
-        size: TIMESTAMP_COL_WIDTH,
-        meta: {
-          closable: false,
-          showWrap: false,
-          wrapContent: false,
-        },
-      };
+const timestampColumn = (field: string) => ({
+  name: field,
+  id: field,
+  accessorKey: field,
+  label: raw("timestamp") + ` (${store.state.timezone})`,
+  header: raw(`timestamp (${store.state.timezone})`),
+  align: "left",
+  enableResizing: false,
+  accessorFn: (row: any) => {
+    const value = row[field];
+    if (typeof value === "number") {
+      return formatTimestamp(value);
     }
+    return value !== null && value !== undefined ? String(value) : "";
+  },
+  cell: (info: any) => info.getValue(),
+  prop: (row: any) => {
+    const value = row[field];
+    if (typeof value === "number") {
+      return formatTimestamp(value);
+    }
+    return value !== null && value !== undefined ? String(value) : "";
+  },
+  size: LOGS_TIMESTAMP_COL_WIDTH,
+  meta: {
+    closable: false,
+    showWrap: false,
+    wrapContent: false,
+  },
+});
 
-    // Regular field columns
-    return {
-      name: field,
-      id: field,
-      accessorKey: field,
-      header: raw(field),
-      align: "left",
-      sortable: true,
-      enableResizing: true,
-      accessorFn: (row: any) => {
-        return byString(row, field);
-      },
-      cell: (info: any) => info.getValue(),
-      size: getColumnWidthHelper(field),
-      maxSize: containerWidth.value,
-      meta: {
-        closable: true,
-        showWrap: true,
-        wrapContent: false,
-      },
-    };
+const fieldColumn = (field: string) => ({
+  name: field,
+  id: field,
+  accessorKey: field,
+  header: raw(field),
+  align: "left",
+  enableResizing: true,
+  accessorFn: (row: any) => {
+    return byString(row, field);
+  },
+  cell: (info: any) => info.getValue(),
+  size: columnWidths.value[field] || 150,
+  maxSize: containerWidth.value,
+  meta: {
+    closable: true,
+    showWrap: true,
+    wrapContent: false,
+  },
+});
+
+// The log body is always shown and takes the width the other columns leave.
+const sourceColumn = () => ({
+  name: "source",
+  id: "source",
+  accessorFn: (row: any) => JSON.stringify(row),
+  cell: (info: any) => info.getValue(),
+  header: raw("_source"),
+  enableResizing: false,
+  meta: {
+    closable: false,
+    showWrap: false,
+    wrapContent: false,
+    autoWidth: true,
+  },
+});
+
+// A new field set remounts the table, so a header drag cannot leave the source column mid-row.
+const tableKey = computed(
+  () => `page-${currentPage.value}-${[...visibleFields.value].sort().join(",")}`,
+);
+
+const tableColumns = computed<OTableColumnDef<any>[]>(() => {
+  const columns: any[] = [];
+  visibleFields.value.forEach((field) => {
+    columns.push(field === "_timestamp" ? timestampColumn(field) : fieldColumn(field));
   });
-
-  // Add source column when only timestamp is visible
-  if (hasOnlyTimestamp) {
-    columns.push({
-      name: "source",
-      id: "source",
-      accessorFn: (row: any) => JSON.stringify(row),
-      cell: (info: any) => info.getValue(),
-      header: raw("_source"),
-      sortable: true,
-      enableResizing: false,
-      meta: {
-        closable: false,
-        showWrap: false,
-        wrapContent: false,
-      },
-    } as any);
+  if (isMultiStream.value) {
+    const timestampIndex = columns.findIndex((col) => col.id === "_timestamp");
+    columns.splice(timestampIndex + 1, 0, {
+      ...buildStreamNameColumn(CORRELATED_STREAM_FIELD),
+      meta: { closable: false, showWrap: false, wrapContent: false },
+    });
   }
-
-  // Last-column fill: if total column widths leave unused horizontal space and the
-  // last column is a long-text field, expand it to fill the remaining width.
-  const totalWidth = columns.reduce((sum, col: any) => sum + (col.size ?? 150), 0);
-  const lastCol = columns[columns.length - 1] as any;
-  if (
-    totalWidth < containerWidth.value &&
-    lastCol &&
-    longTextFields.value.includes(lastCol.name as string)
-  ) {
-    lastCol.size = Math.min(
-      columnMaxCap.value,
-      Math.max(150, (lastCol.size ?? 150) + (containerWidth.value - totalWidth)),
-    );
-  }
-
-  // Always leave 12px clearance on the last resizable column so the resize
-  // handle stays visible and grabbable.
-  const lastResizableCol = [...columns].reverse().find((col: any) => col.enableResizing) as any;
-  if (lastResizableCol) {
-    lastResizableCol.size = Math.max(150, (lastResizableCol.size ?? 150) - 12);
-  }
-
+  columns.push(sourceColumn());
   return columns;
 });
 
-// Determine if we're showing default columns (only timestamp + source)
 /**
  * Format timestamp (microsecond precision) to human-readable format
  */
@@ -1130,9 +1084,12 @@ const handleColumnOrderChange = (newOrder: string[]) => {
     return;
   }
 
+  // Only real fields are stored; the stream and source columns are placed by tableColumns.
+  const fieldOrder = newOrder.filter((id) => id !== "source" && id !== CORRELATED_STREAM_FIELD);
+
   // Check if order actually changed to prevent recursive updates
   const currentOrder = JSON.stringify(columnOrder.value);
-  const newOrderStr = JSON.stringify(newOrder);
+  const newOrderStr = JSON.stringify(fieldOrder);
 
   if (currentOrder === newOrderStr) {
     return;
@@ -1144,7 +1101,7 @@ const handleColumnOrderChange = (newOrder: string[]) => {
 
   try {
     // Update columnOrder to match the new order from the table
-    columnOrder.value = [...newOrder];
+    columnOrder.value = [...fieldOrder];
 
     // Manually save
     saveColumnState();
@@ -1427,6 +1384,10 @@ const unifiedChips = computed<DimensionChip[]>(() =>
   ),
 );
 </script>
+
+<style scoped src="../logs/logsTableCells.css">
+/* keep(lib-override:otable-logs-cells): log-cell rules shared by every logs table */
+</style>
 
 <style scoped>
 /* keep(keyframes): scoped rewrites the animation name, so @keyframes and its consumer must stay together */

@@ -1523,7 +1523,6 @@ mod tests {
                     created_at: Set(0),
                     updated_at: Set(0),
                     deleted_at: Set(None),
-                    org_incarnation: Set(config::ider::ksuid()),
                     trial_ends_at: Set(0),
                 }
                 .insert(&db)

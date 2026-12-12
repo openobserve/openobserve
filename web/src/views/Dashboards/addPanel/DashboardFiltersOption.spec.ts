@@ -309,6 +309,26 @@ describe("DashboardFiltersOption", () => {
     );
   });
 
+  it("loads a joined stream's values with that stream's own type (#9945)", async () => {
+    panelData.data.queries[0].joins.push({
+      stream: "cpu",
+      streamAlias: "m",
+      streamType: "metrics",
+    });
+    panelData.meta.streamFields.groupedFields.push({
+      name: "cpu",
+      stream_alias: "m",
+      schema: [{ name: "host", type: "Utf8" }],
+    });
+    await mountOption();
+    await builder().props("loadValues")!("m.host", "");
+    expect(requestFieldValues).toHaveBeenCalledWith(
+      { org: expect.any(String), streamType: "metrics", streamName: "cpu" },
+      "host",
+      expect.anything(),
+    );
+  });
+
   it("an Escape that closes the field list stays inside the builder", async () => {
     await mountOption();
     const input = wrapper!.find('[data-test="dashboard-filter-builder-input"]');

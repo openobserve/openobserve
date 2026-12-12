@@ -15,27 +15,31 @@
 
 import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it } from "vitest";
-import { defineComponent, h } from "vue";
+import { computed, defineComponent, h, provide } from "vue";
 
+import type { StepFacts } from "@/composables/assistant/pure";
 import { raw } from "@/types/i18n";
 
 import AssistantInlineClaims from "./AssistantInlineClaims.vue";
+import { claimSourcesKey, type ClaimSource } from "./evidenceText";
 
 function mountClaims(html: string, count: number) {
   const claims = Array.from({ length: count }, (_, index) => `c${index}`);
   const numbers = new Map(claims.map((id, index) => [id, index + 1]));
-  const Host = defineComponent(
-    () => () =>
-      h("div", [
-        h("p", { innerHTML: html }),
-        h(AssistantInlineClaims, {
-          claims,
-          numbers,
-          available: () => true,
-          label: (callId: string) => raw(`Citation ${callId}`),
-        }),
-      ]),
+  const sources = new Map<string, ClaimSource>(
+    claims.map((id, index) => [
+      id,
+      { n: index + 1, id: `s-${index + 1}`, step: {} as StepFacts, title: raw(`Query ${id}`) },
+    ]),
   );
+  const Host = defineComponent(() => {
+    provide(
+      claimSourcesKey,
+      computed(() => sources),
+    );
+    return () =>
+      h("div", [h("p", { innerHTML: html }), h(AssistantInlineClaims, { claims, numbers })]);
+  });
   return mount(Host, { attachTo: document.body });
 }
 
@@ -44,15 +48,16 @@ const slot = (index: number) => `<span data-claim="${index}"></span>`;
 describe("AssistantInlineClaims", () => {
   afterEach(() => (document.body.innerHTML = ""));
 
-  it("collapses three or more side-by-side consecutive numbers into one range chip", async () => {
+  it("collapses three or more side-by-side consecutive numbers into one range mark", async () => {
     const wrapper = mountClaims(`Total ${slot(0)}${slot(1)} ${slot(2)}. Also ${slot(3)}`, 4);
     await flushPromises();
     const chips = wrapper.findAll('[data-test^="assistant-claim-"]');
     expect(chips.map((chip) => chip.text())).toEqual(["1–3", "4"]);
-    expect(chips[0].attributes("aria-label")).toBe("Citations 1 to 3");
+    expect(chips[0].attributes("aria-label")).toBe("Sources 1 to 3");
+    expect(chips[1].attributes("aria-label")).toBe("Source 4: Query c3");
   });
 
-  it("keeps a pair, or numbers with words between them, as separate chips", async () => {
+  it("keeps a pair, or numbers with words between them, as separate marks", async () => {
     const wrapper = mountClaims(`A ${slot(0)}${slot(1)} and ${slot(2)}`, 3);
     await flushPromises();
     const chips = wrapper.findAll('[data-test^="assistant-claim-"]');

@@ -1402,9 +1402,28 @@ pub(super) mod tests {
         pub(in super::super) authz_calls: AtomicUsize,
         pub(in super::super) delay_ms: AtomicU64,
         panic: AtomicBool,
+        /// Signalled once a build has captured its inputs and begun.
+        started: tokio::sync::Notify,
+        gated: AtomicBool,
+        release: tokio::sync::Semaphore,
     }
 
     impl Fake {
+        pub(in super::super) async fn build_started(&self) {
+            tokio::time::timeout(Duration::from_secs(60), self.started.notified())
+                .await
+                .expect("no build started within 60s");
+        }
+
+        pub(in super::super) fn hold_builds(&self) {
+            self.gated.store(true, Ordering::SeqCst);
+        }
+
+        pub(in super::super) fn release_builds(&self) {
+            self.gated.store(false, Ordering::SeqCst);
+            self.release.add_permits(1);
+        }
+
         fn refused_to(&self, user: &str) -> BTreeSet<String> {
             let mut out = self.denied.lock().unwrap().clone();
             if let Some(own) = self.denied_to.lock().unwrap().get(user) {
@@ -1439,8 +1458,16 @@ pub(super) mod tests {
             let n = self.builds.fetch_add(1, Ordering::SeqCst) + 1;
             let by = cap.link.published_by.clone();
             self.built_as.lock().unwrap().push(by.clone());
+            let gated = self.gated.load(Ordering::SeqCst);
+            self.started.notify_one();
             let delay = self.delay_ms.load(Ordering::SeqCst);
-            if delay > 0 {
+            if gated {
+                let released =
+                    tokio::time::timeout(Duration::from_secs(60), self.release.acquire())
+                        .await
+                        .expect("the gated build was not released within 60s");
+                released.expect("the release gate closed").forget();
+            } else if delay > 0 {
                 tokio::time::sleep(Duration::from_millis(delay)).await;
             }
             assert!(!self.panic.load(Ordering::SeqCst), "the fake build panics");
@@ -1680,6 +1707,9 @@ pub(super) mod tests {
             authz_calls: AtomicUsize::new(0),
             delay_ms: AtomicU64::new(0),
             panic: AtomicBool::new(false),
+            started: tokio::sync::Notify::new(),
+            gated: AtomicBool::new(false),
+            release: tokio::sync::Semaphore::new(0),
         }))
     }
 
@@ -1694,6 +1724,17 @@ pub(super) mod tests {
 
     pub(in super::super) fn flights(max: u32, per_org: u32) -> &'static Flights {
         Box::leak(Box::new(Flights::new(max, per_org)))
+    }
+
+    /// Waits until a follower waits on `key`'s flight; the leader counts as one waiter.
+    pub(in super::super) async fn wait_for_follower(flights: &Flights, key: &str) {
+        tokio::time::timeout(Duration::from_secs(60), async {
+            while flights.get(key).is_none_or(|f| f.waiters() < 2) {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("no follower joined the flight within 60s");
     }
 
     pub(in super::super) fn rel(secs: i64) -> TimeRange {
@@ -2203,7 +2244,7 @@ pub(super) mod tests {
     async fn a_reader_that_joins_a_build_started_before_a_settings_change_gets_no_data() {
         let (link, dash) = (abs_link(), dashboard(&[("p1", "s1")]));
         let engine = fake(&link, &dash);
-        engine.delay_ms.store(300, Ordering::SeqCst);
+        engine.hold_builds();
         let flights = flights(8, 1);
         let now = now_micros();
         let first = {
@@ -2213,9 +2254,18 @@ pub(super) mod tests {
             )
         };
         // The leader captured the old rev; a redaction change lands while it runs.
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        engine.build_started().await;
         engine.settings_rev.store(now + 1, Ordering::SeqCst);
-        let joined = read_at(engine, flights, &link, &dash, abs_range(), now).await;
+        let joined = {
+            let (link, dash) = (link.clone(), dash.clone());
+            tokio::spawn(
+                async move { read_at(engine, flights, &link, &dash, abs_range(), now).await },
+            )
+        };
+        let key = store::key(&link.org_id, &link.id, &abs_range().key());
+        wait_for_follower(flights, &key).await;
+        engine.release_builds();
+        let joined = joined.await.unwrap();
         assert!(!matches!(joined, Served::Data { .. }), "{joined:?}");
         assert_eq!(engine.builds.load(Ordering::SeqCst), 1);
         first.await.unwrap();

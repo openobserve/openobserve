@@ -13,7 +13,9 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-// Only the enterprise handler calls it; OSS builds compile it for its tests.
+// Only the enterprise handler calls these; OSS builds compile them for their tests.
+#[cfg_attr(not(feature = "enterprise"), allow(dead_code))]
+mod alert_streams;
 #[cfg_attr(not(feature = "enterprise"), allow(dead_code))]
 mod has_data;
 
@@ -339,6 +341,16 @@ pub async fn correlate_streams(
             identity_config.tracked_alias_ids
         );
         let semantic_groups = db::system_settings::get_semantic_field_groups(&org_id).await;
+        let alert_entries = match req.incident_id.as_deref() {
+            Some(id) => {
+                let user = &user_email.user_id;
+                match alert_streams::incident_entries(&org_id, user, id, &semantic_groups).await {
+                    Ok(entries) => entries,
+                    Err(refused) => return refused,
+                }
+            }
+            None => Vec::new(),
+        };
 
         // Enhanced debug logging for correlation troubleshooting
         log::debug!(
@@ -366,6 +378,7 @@ pub async fn correlate_streams(
             &semantic_groups,
         )
         .await
+        .map(|found| alert_streams::with_alert_streams(found, alert_entries))
         {
             Ok(Some((mut response, places))) => {
                 log::debug!(
@@ -473,6 +486,9 @@ pub struct CorrelationRequest {
     /// With `check_data`, only these metric streams are checked; every one when absent
     #[serde(default)]
     pub check_streams: Option<Vec<String>>,
+    /// The incident whose alerts' streams the answer lists first, each scoped like its alert
+    #[serde(default)]
+    pub incident_id: Option<String>,
 }
 
 #[cfg(feature = "enterprise")]
@@ -973,6 +989,7 @@ pub(crate) mod tests {
             end_time: None,
             check_data: false,
             check_streams: None,
+            incident_id: None,
         };
 
         let json = serde_json::to_string(&req).unwrap();

@@ -1,6 +1,7 @@
 // Copyright 2026 OpenObserve Inc.
 
 // Request bodies captured from plugins/logs/IndexList.vue (openFilterCreator, searchFieldValues, loadMoreFieldValues) before its deletion; the logs adapter must send these unchanged.
+// They carry no VRL: a values search counts the stored rows, which the page's VRL never touches.
 export const LOGS_FIELD_VALUES_PARITY = {
   quickSingle: [
     {
@@ -9,7 +10,6 @@ export const LOGS_FIELD_VALUES_PARITY = {
       no_count: false,
       regions: ["us-east"],
       clusters: ["c1"],
-      vrl_fn: "",
       start_time: 1700000000000000,
       end_time: 1700003600000000,
       timeout: 30000,
@@ -26,7 +26,6 @@ export const LOGS_FIELD_VALUES_PARITY = {
       no_count: false,
       regions: ["us-east"],
       clusters: ["c1"],
-      vrl_fn: "LmEgPSAx",
       start_time: 1700000000000000,
       end_time: 1700003600000000,
       timeout: 30000,
@@ -43,7 +42,6 @@ export const LOGS_FIELD_VALUES_PARITY = {
       no_count: false,
       regions: ["us-east"],
       clusters: ["c1"],
-      vrl_fn: "",
       start_time: 1700000000000000,
       end_time: 1700003600000000,
       timeout: 30000,
@@ -60,7 +58,6 @@ export const LOGS_FIELD_VALUES_PARITY = {
       no_count: false,
       regions: ["us-east"],
       clusters: ["c1"],
-      vrl_fn: "",
       start_time: 1700000000000000,
       end_time: 1700003600000000,
       timeout: 30000,
@@ -75,7 +72,6 @@ export const LOGS_FIELD_VALUES_PARITY = {
       no_count: false,
       regions: ["us-east"],
       clusters: ["c1"],
-      vrl_fn: "",
       start_time: 1700000000000000,
       end_time: 1700003600000000,
       timeout: 30000,
@@ -92,7 +88,6 @@ export const LOGS_FIELD_VALUES_PARITY = {
       no_count: false,
       regions: ["us-east"],
       clusters: ["c1"],
-      vrl_fn: "",
       start_time: 1700000000000000,
       end_time: 1700003600000000,
       timeout: 30000,
@@ -107,7 +102,6 @@ export const LOGS_FIELD_VALUES_PARITY = {
       no_count: false,
       regions: ["us-east"],
       clusters: ["c1"],
-      vrl_fn: "",
       start_time: 1700000000000000,
       end_time: 1700003600000000,
       timeout: 30000,
@@ -124,7 +118,6 @@ export const LOGS_FIELD_VALUES_PARITY = {
       no_count: false,
       regions: ["us-east"],
       clusters: ["c1"],
-      vrl_fn: "",
       start_time: 1699999700000000,
       end_time: 1700003900000000,
       timeout: 30000,
@@ -141,7 +134,6 @@ export const LOGS_FIELD_VALUES_PARITY = {
       no_count: false,
       regions: ["us-east"],
       clusters: ["c1"],
-      vrl_fn: "",
       start_time: 1700000000000000,
       end_time: 1700003600000000,
       timeout: 30000,
@@ -159,7 +151,6 @@ export const LOGS_FIELD_VALUES_PARITY = {
       no_count: false,
       regions: ["us-east"],
       clusters: ["c1"],
-      vrl_fn: "",
       start_time: 1700000000000000,
       end_time: 1700003600000000,
       timeout: 30000,

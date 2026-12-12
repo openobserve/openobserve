@@ -298,7 +298,7 @@ describe("LiveSuggestions rail: a monitor that notifies no one (demo bug 4)", ()
     expect(card.find("article > span").classes()).toContain("bg-badge-amber-soft-text");
     expect(card.find("article > span").classes()).not.toContain("bg-status-error-text");
     expect(card.text()).toContain("Notifies no one");
-    expect(card.text()).toContain("svc-y-errors can't reach ops-pager");
+    expect(card.text()).toContain("“svc-y-errors” can't reach ops-pager");
     expect(card.text()).toContain(
       "ops-pager takes tickets, not alerts. Add a webhook or email next to it; ops-pager stays.",
     );
@@ -516,7 +516,7 @@ describe("LiveSuggestions rail: a Not working alert acts (tests 10-14)", () => {
     expect(card.find(block("cta")).exists()).toBe(true);
   });
 
-  it("gives an AutoObserve alert row the CTA and no Dismiss… (test 14, M-D)", async () => {
+  it("gives an AutoObserve alert row the CTA and no Dismiss (test 14, M-D)", async () => {
     const card = mountItems([
       {
         ...suggestion("blind-a7"),

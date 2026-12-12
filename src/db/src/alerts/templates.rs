@@ -90,8 +90,6 @@ pub enum TemplateError {
     InUseForKind { kind: String, by: String },
     #[error("Template is in use by {0}")]
     DeleteWithBinding(String),
-    #[error("ref_not_allowed_in_field: template text cannot hold a secret or variable reference")]
-    RefNotAllowedInField,
 }
 
 pub async fn get(org_id: &str, name: &str) -> Result<Template, TemplateError> {
@@ -705,7 +703,7 @@ mod tests {
         alert.template = Some(name.to_string());
         ALERTS.write().await.insert(
             format!("tpl_scope_other/{name}"),
-            (Folder::default(), alert),
+            (Folder::default(), std::sync::Arc::new(alert)),
         );
         assert!(check_not_in_use(META_ORG_ID, name).await.is_ok());
         assert!(matches!(

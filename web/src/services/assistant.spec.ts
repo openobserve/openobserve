@@ -515,6 +515,42 @@ describe("undo", () => {
   });
 });
 
+describe("answerFeedback", () => {
+  it("posts the vote with the chat's session header and answers whether it was stored", async () => {
+    const post = vi.fn(async () => ({ data: { stored: true, ok: true } }));
+    (http as any).mockReturnValue({ post });
+    const body = {
+      rating: "down" as const,
+      feedback_type: "thumbs_down" as const,
+      comment: "wrong_data",
+      turn_id: "t-1",
+      session_id: "s-1",
+    };
+    await expect(assistant.answerFeedback("org 1", body)).resolves.toEqual({
+      stored: true,
+      ok: true,
+    });
+    expect(post).toHaveBeenCalledWith("/api/org%201/ai/feedback", body, {
+      ...managed,
+      headers: { "x-o2-assistant-session-id": "s-1" },
+    });
+  });
+});
+
+describe("parseChatDetail feedback", () => {
+  const turns = (feedback: unknown) =>
+    parseChatDetail({ session_id: "s1", turns: [{ turn_id: "t1", frames: [], feedback }] }).turns;
+
+  it("keeps the reader's vote on a stored turn and drops one it cannot read", () => {
+    expect(turns({ rating: "down", comment: "too_slow", by: "a@b", at: 5 })?.[0].feedback).toEqual({
+      rating: "down",
+      comment: "too_slow",
+    });
+    expect(turns({ rating: "meh" })?.[0].feedback).toBeUndefined();
+    expect(turns(undefined)?.[0].feedback).toBeUndefined();
+  });
+});
+
 describe("parseChatDetail approvals", () => {
   const detail = (approvals: unknown) => parseChatDetail({ session_id: "s1", approvals });
 

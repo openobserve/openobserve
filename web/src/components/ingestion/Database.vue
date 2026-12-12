@@ -126,6 +126,18 @@ export default defineComponent({
         contentClass: "tab_content",
       },
       {
+        name: "documentdb",
+        to: {
+          name: "documentdb",
+          query: {
+            org_identifier: store.state.selectedOrganization.identifier,
+          },
+        },
+        icon: "img:" + getImageURL("images/ingestion/documentdb.svg"),
+        label: raw("Amazon DocumentDB"),
+        contentClass: "tab_content",
+      },
+      {
         name: "redis",
         to: {
           name: "redis",
@@ -197,6 +209,18 @@ export default defineComponent({
         },
         icon: "img:" + getImageURL("images/ingestion/oracle.svg"),
         label: raw("Oracle"),
+        contentClass: "tab_content",
+      },
+      {
+        name: "clickhouse",
+        to: {
+          name: "clickhouse",
+          query: {
+            org_identifier: store.state.selectedOrganization.identifier,
+          },
+        },
+        icon: "img:" + getImageURL("images/ingestion/clickhouse.svg"),
+        label: raw("ClickHouse"),
         contentClass: "tab_content",
       },
       // {

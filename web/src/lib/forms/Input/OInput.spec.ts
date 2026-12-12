@@ -20,12 +20,6 @@ describe("OInput", () => {
   it("renders a text input by default", () => {
     wrapper = mount(OInput);
     expect(wrapper.find("input").attributes("type")).toBe("text");
-    expect(wrapper.find("input").attributes("spellcheck")).toBeUndefined();
-  });
-
-  it("passes spellcheck through to the input", () => {
-    wrapper = mount(OInput, { props: { spellcheck: "false" } });
-    expect(wrapper.find("input").attributes("spellcheck")).toBe("false");
   });
 
   it("renders a textarea when type is textarea", () => {

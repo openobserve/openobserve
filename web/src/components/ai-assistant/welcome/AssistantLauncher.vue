@@ -24,7 +24,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     data-dd-privacy="mask"
     :data-state="state"
   >
-    <div ref="field" class="relative min-w-0">
+    <div
+      ref="field"
+      class="relative min-w-0"
+      data-assistant-keep-clear
+      @input.capture="noteInputType"
+    >
       <AssistantMentionMenu
         ref="mention"
         :open="mentionAt !== null"
@@ -35,7 +40,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         hide-agents
         :class="['md:z-30', mentionBelow && 'md:top-full! md:bottom-auto! md:mt-1! md:mb-0!']"
         @select="pickMention"
-        @close="closeMention"
+        @close="endMention"
       />
       <AssistantComposerFrame
         ref="input"
@@ -59,9 +64,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           }),
         }"
         :listening="voice.listening.value"
+        :mentions="mentionChips"
         data-test="assistant-launcher-input"
         @update:model-value="onInput"
         @keydown="onKeydown"
+        @blur="showCard(pointerToken)"
+        @compositionstart="onCompositionStart"
+        @compositionend="onCompositionEnd"
+        @token-hover="onTokenHover"
       >
         <template v-if="notice || trayChips.length > 0" #strip>
           <div
@@ -153,9 +163,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 :label="t('assistant.welcome.launcher.ask')"
                 :icon="assistantGlyph.send"
                 :disabled="!canSend"
-                :disabled-reason="
-                  fieldLoading ? undefined : (fixedOff ?? t('assistant.welcome.launcher.askEmpty'))
-                "
+                :disabled-reason="askBlockedReason"
                 :class="SEND_ACTION_CLASS"
                 data-test="assistant-launcher-ask"
                 @click="ask()"
@@ -164,6 +172,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </AssistantComposerBottomRow>
         </template>
       </AssistantComposerFrame>
+      <AssistantChipPopover
+        v-if="card && cardChip"
+        :chip="cardChip"
+        :open="true"
+        :anchor="card.anchor"
+        :open-label="openTargetOf(cardChip)?.label ?? null"
+        passive
+        @update:open="(open) => !open && closeCard()"
+        @open-source="openChip(cardChip)"
+        @remove="removeToken(cardChip)"
+        @card-pointer="onCardPointer"
+      />
       <OFile
         v-if="mentionsOn"
         ref="file"
@@ -212,7 +232,7 @@ export function launcherState(gate: string): "loading" | "gate" | "ready" | null
 </script>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, useId, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useId, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useStore } from "vuex";
 
@@ -222,23 +242,44 @@ import { assistantGlyph } from "@/components/ai-assistant/common/glyphs";
 import AssistantChipTray, {
   useChipCollapse,
 } from "@/components/ai-assistant/context/AssistantChipTray.vue";
+import AssistantChipPopover from "@/components/ai-assistant/context/AssistantChipPopover.vue";
 import AssistantHiddenChipRow from "@/components/ai-assistant/context/AssistantHiddenChipRow.vue";
 import AssistantContextChip from "@/components/ai-assistant/context/AssistantContextChip.vue";
 import AssistantMentionMenu, {
   type MentionOption,
 } from "@/components/ai-assistant/context/AssistantMentionMenu.vue";
 import {
+  carryMentions,
+  inlineMentionIds,
+  insertMention,
+  mentionRanges,
+  placeTokens,
+  recordLoss,
+  selectTokenToDelete,
+  takeLoss,
+  tokenAround,
+  heldEndedMention,
+  typedMention,
+  withoutTokens,
+  type MentionLoss,
+  type TypedMention,
+} from "@/components/ai-assistant/context/mentionTokens";
+import { explorerLabel } from "@/components/ai-assistant/evidence/evidenceText";
+import {
   MAX_FLOATING_CHATS,
   MAX_IMAGES,
   MAX_PROMPT_CHARS,
+  approvalTargetRoute,
   focusWhenReady,
   openAssistant,
   openTabWithoutOpener,
+  pushRecentMention,
   useAssistantCapability,
   useAssistantName,
   useAssistantStore,
+  type RouteTarget,
 } from "@/composables/assistant";
-import { agentName, agentReason } from "@/composables/assistant/pure";
+import { agentIdOf, agentName, agentReason, chipOpenQuery } from "@/composables/assistant/pure";
 import { onOverviewFocusRequest } from "@/composables/goto/goToRequests";
 import useBreakpoint from "@/composables/useBreakpoint";
 import { toast } from "@/lib/feedback/Toast/useToast";
@@ -247,6 +288,7 @@ import type { FileRejection, FileValue } from "@/lib/forms/File/OFile.types";
 import { trackAssistant } from "@/services/assistantAnalytics";
 import { MAX_IMAGE_SIZE_BYTES, type ImageAttachment } from "@/ts/interfaces/chat";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
+import { explorerOf, explorerTarget } from "@/utils/assistant/explorerRoutes";
 import { getUUIDv7 } from "@/utils/uuid";
 
 import AssistantComposerBottomRow, {
@@ -256,11 +298,14 @@ import AssistantComposerBottomRow, {
 import AssistantComposerStrip from "@/components/ai-assistant/composer/AssistantComposerStrip.vue";
 import {
   micHelpUrl,
+  promptLengthNotice,
   sentenceNotice,
   type ComposerNotice,
   type NoticeAction,
 } from "@/components/ai-assistant/composer/composerNotice";
-import AssistantComposerFrame from "@/components/ai-assistant/composer/AssistantComposerFrame.vue";
+import AssistantComposerFrame, {
+  type ComposerTokenHover,
+} from "@/components/ai-assistant/composer/AssistantComposerFrame.vue";
 import {
   announceComposer,
   composerUi,
@@ -310,6 +355,14 @@ const mention = ref<InstanceType<typeof AssistantMentionMenu> | null>(null);
 const mentionAt = ref<number | null>(null);
 const mentionQuery = ref("");
 const mentionBelow = ref(false);
+// As in the composer, a query of several words that matched nothing stays shut while those words grow.
+let endedMention: Pick<TypedMention, "at" | "query"> | null = null;
+// The line as an IME composition began; its interim strings only move tokens, its end may unstage one.
+let composeBase: { text: string; chips: ContextChip[] } | null = null;
+// The edits that unstaged a mention since the box last took its text from elsewhere (a fill, an ask).
+let mentionLosses: { text: string; losses: MentionLoss[] } = { text: "", losses: [] };
+// As in the composer, only the browser's own undo stages a lost chip again.
+let undoing = false;
 // The launcher has no chat yet, so its @ picks wait here and go with the line it opens.
 const mentionChips = ref<ContextChip[]>([]);
 // Attached images wait here too, under the composer's caps, and ride with the line into the new chat.
@@ -343,8 +396,12 @@ const chipLayout = computed(() => ({
   narrow: fieldWidth.narrow.value,
   wide: fieldWidth.wide.value,
 }));
+// A mention whose `@label` is in the line shows there as a token, not as a chip.
+const inlineIds = computed(() => inlineMentionIds(text.value, mentionChips.value));
 const trayChips = computed<TrayChip[]>(() => [
-  ...mentionChips.value.map((chip) => ({ id: chip.id, chip })),
+  ...mentionChips.value
+    .filter((chip) => !inlineIds.value.has(chip.id))
+    .map((chip) => ({ id: chip.id, chip })),
   ...images.value.map((image) => ({
     id: image.id ?? image.filename,
     chip: imageChipOf(image),
@@ -376,7 +433,7 @@ const voice = useAssistantVoice({
   field: () => input.value?.textarea ?? null,
   ensureSid: () => LAUNCHER_DRAFT,
   draftOf: () => text.value,
-  writeDraft: (_sid, value) => (text.value = value),
+  writeDraft: (_sid, value) => writeText(value),
   blocked: () => !shown.value || state.value !== "ready",
   tap: () => undefined,
   touch: () => !mdUp.value && coarse.value,
@@ -384,7 +441,13 @@ const voice = useAssistantVoice({
 });
 const shownText = computed(() => voice.shown(text.value));
 const noticeId = `assistant-launcher-notice-${useId()}`;
-const atPromptCap = computed(() => text.value.length >= MAX_PROMPT_CHARS);
+const lengthNotice = computed(() => promptLengthNotice(text.value.length, MAX_PROMPT_CHARS, t));
+const askBlockedReason = computed(() => {
+  if (fieldLoading.value) return undefined;
+  if (fixedOff.value !== null) return fixedOff.value;
+  if (text.value.length > MAX_PROMPT_CHARS) return lengthNotice.value?.sentence;
+  return t("assistant.welcome.launcher.askEmpty");
+});
 
 // The same voice lines the chat composer's strip shows, so dictation reads alike in every host.
 const notice = computed<ComposerNotice | null>(() => {
@@ -407,7 +470,7 @@ const notice = computed<ComposerNotice | null>(() => {
     return { id: "blocked", tone: "warning", title: sentence, sentence, links: [] };
   }
   const line = voice.helperLine.value;
-  if (!line) return atPromptCap.value ? promptCapNotice() : null;
+  if (!line) return lengthNotice.value;
   if (voice.action.value === "how")
     return {
       id: "voice",
@@ -425,14 +488,6 @@ const notice = computed<ComposerNotice | null>(() => {
   return sentenceNotice("voice", line, voice.failure.value ? "warning" : "info", links);
 });
 
-function promptCapNotice(): ComposerNotice {
-  return sentenceNotice(
-    "cap",
-    t("assistant.composer.promptCap", { max: MAX_PROMPT_CHARS.toLocaleString() }),
-    "info",
-  );
-}
-
 function onNoticeAction(action: NoticeAction): void {
   if (action === "voiceCancel") voice.stop("other");
   else if (action === "voiceRetry") voice.retry();
@@ -443,24 +498,76 @@ function onNoticeAction(action: NoticeAction): void {
 }
 
 function onInput(value: string): void {
-  text.value = value;
+  writeText(value, input.value?.textarea?.selectionEnd, undoing);
   voice.noteEdit(input.value?.textarea?.selectionStart ?? value.length);
   void nextTick(detectMention);
+}
+
+function noteInputType(event: Event): void {
+  undoing = (event as InputEvent).inputType === "historyUndo";
+}
+
+// As in the composer, `caret` is where the edit ends, so a token is never moved onto its twin.
+function writeText(value: string, caret?: number, undo = false): void {
+  const base = composeBase ?? { text: text.value, chips: mentionChips.value };
+  const lost = carryText(base, value, caret);
+  if (composeBase === null) settleMentions(base.text, value, lost, undo);
+}
+
+function carryText(
+  base: { text: string; chips: ContextChip[] },
+  value: string,
+  caret?: number,
+): ContextChip[] {
+  const carried = carryMentions(base.text, value, base.chips, caret);
+  text.value = value;
+  mentionChips.value = placeTokens(mentionChips.value, carried.at);
+  return carried.lost;
+}
+
+// As in the composer, a broken token unstages its chip, and an undo back to it stages the chip again.
+function settleMentions(before: string, after: string, lost: ContextChip[], undo: boolean): void {
+  const losses = mentionLosses.text === before ? mentionLosses.losses : [];
+  mentionLosses = { text: after, losses };
+  const back = undo ? takeLoss(losses, after) : [];
+  const gone = new Set(lost.map((chip) => chip.id));
+  mentionChips.value = mentionChips.value.filter((chip) => !gone.has(chip.id));
+  for (const chip of lost)
+    announceComposer(LAUNCHER_DRAFT, t("assistant.context.removed", { label: chip.label }));
+  recordLoss(losses, before, lost);
+  for (const chip of back) {
+    if (mentionChips.value.some((held) => held.id === chip.id) || mixedStream(chip)) continue;
+    mentionChips.value = [...mentionChips.value, chip];
+    announceComposer(LAUNCHER_DRAFT, t("assistant.context.added", { label: chip.label }));
+  }
+}
+
+function onCompositionStart(): void {
+  composeBase = { text: text.value, chips: mentionChips.value };
+}
+
+function onCompositionEnd(): void {
+  const base = composeBase;
+  composeBase = null;
+  if (!base) return;
+  const field = input.value?.textarea;
+  const value = field?.value ?? text.value;
+  settleMentions(base.text, value, carryText(base, value, field?.selectionEnd), false);
 }
 
 // The same `@` rule as the composer: only at a word boundary, so `ops@acme.com` stays text.
 function detectMention(): void {
   const target = input.value?.textarea;
   if (!target || !mentionsOn.value) return closeMention();
-  const before = target.value.slice(0, target.selectionStart ?? 0);
-  const start = Math.max(before.lastIndexOf(" "), before.lastIndexOf("\n")) + 1;
-  const token = before.slice(start);
-  if (!token.startsWith("@") || /\s/.test(token)) return closeMention();
+  const caret = target.selectionStart ?? 0;
+  endedMention = heldEndedMention(target.value, endedMention);
+  const typed = typedMention(target.value, caret, mentionChips.value, endedMention);
+  if (!typed) return closeMention();
   // The menu opens above as in the composer, unless the field sits too near the top to hold it.
   if (mentionAt.value === null)
     mentionBelow.value = target.getBoundingClientRect().top < MENTION_ROOM_PX;
-  mentionAt.value = start;
-  mentionQuery.value = token.slice(1);
+  mentionAt.value = typed.at;
+  mentionQuery.value = typed.query;
 }
 
 function closeMention(): void {
@@ -468,20 +575,32 @@ function closeMention(): void {
   mentionQuery.value = "";
 }
 
+function endMention(): void {
+  if (mentionAt.value !== null) endedMention = { at: mentionAt.value, query: mentionQuery.value };
+  closeMention();
+}
+
 function pickMention(option: MentionOption): void {
   const at = mentionAt.value;
   closeMention();
-  if (at === null || text.value[at] !== "@") return;
+  const caret = input.value?.textarea?.selectionStart ?? text.value.length;
+  // As in the composer, the pick replaces the whole `@` query the caret is still in.
+  const typed = typedMention(text.value, caret, mentionChips.value);
+  if (at === null || !typed || typed.at !== at) return;
   const chip = option.chip;
   if (!chip || mixedStream(chip)) return;
-  if (!mentionChips.value.some((held) => held.id === chip.id))
-    mentionChips.value = [...mentionChips.value, chip];
-  const rest = text.value.slice(at).search(/\s/);
-  const end = rest === -1 ? text.value.length : at + rest;
-  text.value = text.value.slice(0, at) + text.value.slice(end);
+  if (assistant.state.userOrgKey) pushRecentMention(assistant.state.userOrgKey, chip);
+  const end = typed.end;
+  // As in the composer, only a chip this pick stages owns a token; one already held just leaves.
+  const fresh = !mentionChips.value.some((held) => held.id === chip.id);
+  const next = fresh
+    ? insertMention(text.value, at, end, String(chip.label))
+    : { text: text.value.slice(0, at) + text.value.slice(end), caret: at };
+  writeText(next.text, next.caret);
+  if (fresh) mentionChips.value = [...mentionChips.value, { ...chip, tokenAt: at }];
   void nextTick(() => {
     input.value?.focus();
-    input.value?.textarea?.setSelectionRange(at, at);
+    input.value?.textarea?.setSelectionRange(next.caret, next.caret);
   });
 }
 
@@ -509,6 +628,96 @@ async function removeTrayChip(chip: ContextChip): Promise<void> {
   else input.value?.focus();
 }
 
+// As in the chat, the token under the pointer, else the caret's, shows its card; a short grace lets the pointer reach it.
+const card = shallowRef<ComposerTokenHover | null>(null);
+const cardChip = computed(
+  () => mentionChips.value.find((c) => c.id === card.value?.chipId) ?? null,
+);
+let pointerToken: ComposerTokenHover | null = null;
+let cardHovered = false;
+let cardTimer: ReturnType<typeof setTimeout> | null = null;
+
+function showCard(token: ComposerTokenHover | null): void {
+  if (cardTimer) clearTimeout(cardTimer);
+  cardTimer = null;
+  if (token) {
+    card.value = token;
+    return;
+  }
+  cardTimer = setTimeout(() => {
+    if (!cardHovered) card.value = null;
+  }, 250);
+}
+
+function onTokenHover(token: ComposerTokenHover | null): void {
+  pointerToken = token;
+  showCard(token ?? caretToken());
+}
+
+// Leaving the card closes it as leaving its token does, unless the pointer or the caret is on a token again.
+function onCardPointer(over: boolean): void {
+  cardHovered = over;
+  if (!over) showCard(pointerToken ?? caretToken());
+}
+
+function closeCard(): void {
+  card.value = null;
+  cardHovered = false;
+}
+
+function caretToken(): ComposerTokenHover | null {
+  const box = input.value?.textarea;
+  if (!box || document.activeElement !== box || box.selectionStart !== box.selectionEnd)
+    return null;
+  const token = tokenAround(text.value, box.selectionStart ?? 0, mentionChips.value);
+  const anchor = token ? input.value?.tokenAnchor(token.chipId) : null;
+  return token && anchor ? { chipId: token.chipId, anchor } : null;
+}
+
+function onSelection(): void {
+  if (document.activeElement === input.value?.textarea) showCard(pointerToken ?? caretToken());
+}
+onMounted(() => document.addEventListener("selectionchange", onSelection));
+onBeforeUnmount(() => {
+  document.removeEventListener("selectionchange", onSelection);
+  if (cardTimer) clearTimeout(cardTimer);
+});
+
+// The token goes with its chip; the edit is placed at the token, so the tokens after it move back exactly.
+function removeToken(chip: ContextChip): void {
+  const token = mentionRanges(text.value, [chip])[0];
+  closeCard();
+  mentionChips.value = mentionChips.value.filter((held) => held.id !== chip.id);
+  if (token) writeText(withoutTokens(text.value, [chip]), token.start);
+  announceComposer(LAUNCHER_DRAFT, t("assistant.context.removed", { label: chip.label }));
+  input.value?.focus();
+}
+
+// Home has no chat to dispatch through, so a mention's page is worked out here as the chat's tray does.
+function openTargetOf(chip: ContextChip): { label: I18nText; target: RouteTarget } | null {
+  if (chip.kind === "alert" && chip.ref?.route)
+    return { label: t("assistant.link.openUnnamed.alert"), target: chip.ref.route };
+  const query = chipOpenQuery(chip, org.value);
+  if (query) {
+    const explorer = explorerOf(query);
+    const page = explorerLabel(explorer, t);
+    const target = explorerTarget(query, explorer, "");
+    return { label: t("assistant.context.openSource", { page }), target };
+  }
+  const id = chip.ref?.type === "dashboard" ? chip.ref.id : undefined;
+  const folder = chip.ref?.folder;
+  const route = id
+    ? approvalTargetRoute(org.value, { type: "dashboard", id, name: String(chip.label), folder })
+    : null;
+  return route ? { label: t("assistant.link.openUnnamed.dashboard"), target: route } : null;
+}
+
+// Home has no chat to open it beside, so it opens in a new tab and the typed line stays.
+function openChip(chip: ContextChip): void {
+  const target = openTargetOf(chip)?.target;
+  if (target) openTabWithoutOpener(router.resolve(target).href);
+}
+
 function mentionKey(event: KeyboardEvent): boolean {
   if (event.key === "ArrowDown" || event.key === "ArrowUp") {
     event.preventDefault();
@@ -517,8 +726,12 @@ function mentionKey(event: KeyboardEvent): boolean {
   }
   if (event.key === "Enter" || event.key === "Tab") {
     const option = mention.value?.current();
-    // An unmatched `@query` stays as text and is never sent as the question.
+    // An unmatched `@query` stays as text and is never sent; words after it with nothing listed are a sentence.
     if (!option) {
+      if (event.key === "Enter" && /\s/.test(mentionQuery.value)) {
+        endMention();
+        return false;
+      }
       if (event.key === "Enter") event.preventDefault();
       return event.key === "Enter";
     }
@@ -530,7 +743,7 @@ function mentionKey(event: KeyboardEvent): boolean {
   if (event.key === "Escape") {
     event.preventDefault();
     event.stopPropagation();
-    closeMention();
+    endMention();
     return true;
   }
   return false;
@@ -548,11 +761,13 @@ function onPlus(action: ComposerPlusAction): void {
 
 // Add to context types the `@` at the caret, so it opens the same menu typing does.
 function startMention(): void {
-  const at = input.value?.textarea?.selectionStart ?? text.value.length;
+  const typed = input.value?.textarea?.selectionStart ?? text.value.length;
+  // Inside a token, the `@` goes after it, so the token stays whole.
+  const at = tokenAround(text.value, typed, mentionChips.value)?.end ?? typed;
   const before = text.value.slice(0, at);
   const lead = before && !/\s$/.test(before) ? " " : "";
-  text.value = `${before}${lead}@${text.value.slice(at)}`;
   const caret = at + lead.length + 1;
+  writeText(`${before}${lead}@${text.value.slice(at)}`, caret);
   void nextTick(() => {
     input.value?.focus();
     input.value?.textarea?.setSelectionRange(caret, caret);
@@ -622,6 +837,24 @@ watch(
   { immediate: true },
 );
 
+// Arriving with `agent=<id>` (the Reliability investigate menu item) picks that agent once it can answer, then drops the key.
+watch(
+  () => {
+    const wanted = agentIdOf(route.query.agent);
+    return wanted && capability.value.agents?.some((row) => row.id === wanted && row.available)
+      ? wanted
+      : null;
+  },
+  (wanted) => {
+    if (!wanted) return;
+    if (!props.fixedAgent) agent.value = wanted;
+    const query = { ...route.query };
+    delete query.agent;
+    void router.replace({ query }).catch(() => undefined);
+  },
+  { immediate: true },
+);
+
 onBeforeUnmount(() => {
   if (voice.mine.value) voice.stop("other");
 });
@@ -629,6 +862,8 @@ onBeforeUnmount(() => {
 function onKeydown(event: KeyboardEvent): void {
   if (event.isComposing || event.keyCode === 229) return;
   if (mentionAt.value !== null && mentionKey(event)) return;
+  const box = input.value?.textarea;
+  if (box && selectTokenToDelete(event, box, mentionChips.value)) return;
   // Shift+Enter is a new line, as in every composer; Alt+Enter asks in a floating window.
   if (event.key === "Enter" && event.altKey && !event.shiftKey) {
     event.preventDefault();
@@ -657,14 +892,24 @@ function takeDraft(): {
   }
   if (props.fixedAgent && !fixedAvailable.value) return null;
   if (voice.mine.value) voice.stop("send");
+  // Enter reaches here past a held Ask, so a draft over the server's limit stays, with the reason said.
+  const tooLong = text.value.length > MAX_PROMPT_CHARS && lengthNotice.value;
+  if (tooLong) {
+    announceComposer(LAUNCHER_DRAFT, tooLong.sentence);
+    return null;
+  }
   const line = text.value.trim();
+  // The line loses its leading blanks, so each token moves back by as many.
+  const lead = text.value.length - text.value.trimStart().length;
   const attached = images.value;
   // Home's box is the assistant there, so an empty ask only says why instead of leaving the page.
   if (!line && attached.length === 0) {
     announceComposer(LAUNCHER_DRAFT, t("assistant.welcome.launcher.askEmpty"));
     return null;
   }
-  const chips = mentionChips.value;
+  const chips = mentionChips.value.map((chip) =>
+    chip.tokenAt === undefined ? chip : { ...chip, tokenAt: chip.tokenAt - lead },
+  );
   const picked = props.fixedAgent ?? agent.value;
   text.value = "";
   mentionChips.value = [];

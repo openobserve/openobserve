@@ -101,6 +101,7 @@ use crate::{
             eliminate_aggregate::EliminateAggregateRule,
             index_optimizer::LeaderIndexOptimizerRule,
             join_reorder::JoinReorderRule,
+            leader_scan_check::LeaderScanCheckRule,
             remote_scan::generate_remote_scan_rules,
             shared_subplan::SharedSubplanRule,
         },
@@ -269,9 +270,11 @@ pub fn generate_physical_optimizer_rules(
     // *********** custom rules ***********
     rules.push(Arc::new(JoinReorderRule::new()));
 
+    let mut has_remote_scan = false;
     for context in contexts.into_iter() {
         match context {
             PhysicalOptimizerContext::RemoteScan(context) => {
+                has_remote_scan = true;
                 rules.push(generate_remote_scan_rules(req, sql, context));
             }
             PhysicalOptimizerContext::AggregateTopk => {
@@ -294,9 +297,14 @@ pub fn generate_physical_optimizer_rules(
 
     rules.push(Arc::new(LimitPushdown::new()));
 
-    // Must be last: the shared markers are merged only after every copy is fully rewritten.
+    // Must be the last rewrite: the shared markers are merged only after every copy is rewritten.
     if config::get_config().search.feature_shared_cte_enabled {
         rules.push(Arc::new(SharedSubplanRule::new()));
+    }
+
+    // Must be last: it checks the plan every rewrite above produced.
+    if has_remote_scan {
+        rules.push(Arc::new(LeaderScanCheckRule::new(req.trace_id.clone())));
     }
     // ************************************
 
@@ -842,6 +850,7 @@ mod tests {
         if config::get_config().search.feature_shared_cte_enabled {
             expected.push("SharedSubplanRule");
         }
+        expected.push("LeaderScanCheckRule");
         let actual = ctx
             .state()
             .physical_optimizers()

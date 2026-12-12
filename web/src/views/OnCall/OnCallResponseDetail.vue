@@ -47,6 +47,8 @@
               data-test="oncall-response-team-pending"
             />
             <router-link
+              target="_blank"
+              rel="noopener"
               v-else
               class="text-accent min-w-0 hover:underline"
               :to="teamRoute"
@@ -83,8 +85,14 @@
         >
           <span v-if="headerPhraseKind !== 'unknown'" class="shrink-0">{{ raw("·") }}</span>
           <!-- Words, not the list's chip: the title row keeps only state and priority. -->
+          <span
+            v-if="headerKind === 'recordOnly'"
+            class="text-text-secondary min-w-0 truncate"
+            data-test="oncall-response-phrase-record-only"
+            >{{ t("oncall.recordedNobodyPaged") }}</span
+          >
           <OTruncatedText
-            v-if="headerPhraseKind === 'nobodyAnswered'"
+            v-else-if="headerKind === 'nobodyAnswered'"
             class="text-status-error-text min-w-0"
             :tooltip="t('oncall.ladderExhausted')"
             data-test="oncall-response-phrase-exhausted"
@@ -138,12 +146,19 @@
         class="flex-1"
         mobile-arrows
         :breakpoint="0"
+        collapse-labels
         data-test="oncall-response-tabs-strip"
       >
         <OTab
+          name="overview"
+          icon="dashboard"
+          :label="t('oncall.tabOverview')"
+          data-test="oncall-response-tab-overview"
+        />
+        <OTab
           name="activity"
           icon="forum"
-          :label="t('oncall.tabActivity')"
+          :label="activityTabLabel"
           data-test="oncall-response-tab-activity"
         />
         <OTab
@@ -410,7 +425,20 @@
             class="flex min-w-32 shrink-[1000] truncate"
             data-test="oncall-response-phrase"
           >
+            <span
+              v-if="headerKind === 'recordOnly'"
+              class="text-text-secondary truncate text-sm"
+              data-test="oncall-response-phrase-record-only"
+              >{{ t("oncall.recordedNobodyPaged") }}</span
+            >
+            <span
+              v-else-if="headerKind === 'nobodyAnswered' && headerPhraseKind === 'pagesNobody'"
+              class="text-status-error-text truncate text-sm"
+              data-test="oncall-response-phrase-exhausted"
+              >{{ t("oncall.state_exhausted") }}</span
+            >
             <OnCallEscalationCell
+              v-else
               :response-id="response.id"
               :record="response"
               :progress="escalation"
@@ -488,6 +516,8 @@
         >
           {{ t("oncall.liaisonBanner") }}
           <router-link
+            target="_blank"
+            rel="noopener"
             v-if="response.origin_response_id"
             class="text-accent"
             :to="{
@@ -526,17 +556,14 @@
         <OStatStrip
           v-if="topStats.length"
           :items="topStats"
+          :loading="statsPending"
+          :reset-key="response.id"
           class="mb-4"
           data-test="oncall-response-stats"
         />
 
         <div class="grid flex-1 grid-cols-1 gap-4 lg:grid-cols-3">
           <div class="flex flex-col gap-4 lg:col-span-2">
-            <!-- Renders nothing until a verdict event exists (§G.7) — the
-                 default deployment has no agent and must not show an
-                 analysis panel that sits empty forever. -->
-            <OnCallVerdictCard :events="events" />
-
             <!-- Not clipped, or the note box could not stick to the scrolling body's foot. -->
             <OCard
               variant="glass"
@@ -549,6 +576,30 @@
                   v-model="activeDetailTab"
                   class="overflow-visible! lg:flex lg:flex-1 lg:flex-col"
                 >
+                  <OTabPanel name="overview">
+                    <OnCallOverview
+                      :org-id="orgId"
+                      :response="response"
+                      :events="events"
+                      :alert="subjectAlert"
+                      :alert-missing="subjectAlertMissing"
+                      :alert-failed="subjectAlertFailed"
+                      :read-at="lastFetchedAt"
+                      :prior-causes="priorCauses"
+                      :firing-history="firingHistory"
+                      :has-report="!!report"
+                      :incident-title="incidentTitle"
+                      :held-until-micros="escalation?.held_until_micros ?? null"
+                      :triage-runs="triageRuns"
+                      :ai-pending="aiPending"
+                      :incident-alert="incidentAlert"
+                      :incident-alert-id="incidentAlertId"
+                      :incident-alert-loading="incidentAlertLoading"
+                      @open-tab="(tab) => (activeDetailTab = tab)"
+                      @open-response="openResponse"
+                    />
+                  </OTabPanel>
+
                   <OTabPanel name="activity" content-class="lg:flex lg:flex-1 lg:flex-col">
                     <div data-test="oncall-response-activity" class="lg:flex lg:flex-1 lg:flex-col">
                       <div v-if="systemActivityCount" class="flex justify-end pt-2">
@@ -640,11 +691,6 @@
               :acked-by="response.acked_by"
               :loading="onCallPositionsLoading"
               :team-deleted="teamDeleted"
-            />
-
-            <OnCallWhatFired
-              v-if="response.subject.subject_type === 'alert' && subjectAlert"
-              :alert="subjectAlert"
             />
 
             <OnCallAboutPage
@@ -884,7 +930,7 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from "vue";
-import { useRoute, useRouter } from "vue-router";
+import { useRoute, useRouter, type RouteLocationRaw } from "vue-router";
 import { useStore } from "vuex";
 
 import useBreakpoint from "@/composables/useBreakpoint";
@@ -901,7 +947,6 @@ import OnCallDeliveryLedger from "@/components/oncall/OnCallDeliveryLedger.vue";
 import OnCallEscalationCell from "@/components/oncall/OnCallEscalationCell.vue";
 import OnCallPersonName from "@/components/oncall/OnCallPersonName.vue";
 import OnCallReachAlarm from "@/components/oncall/OnCallReachAlarm.vue";
-import OnCallWhatFired from "@/components/oncall/OnCallWhatFired.vue";
 import OnCallWhoIsOn from "@/components/oncall/OnCallWhoIsOn.vue";
 import OCard from "@/lib/core/Card/OCard.vue";
 import OSeparator from "@/lib/core/Separator/OSeparator.vue";
@@ -926,7 +971,13 @@ import OnCallPriorCauses from "@/components/oncall/OnCallPriorCauses.vue";
 import OnCallReportCard from "@/components/oncall/OnCallReportCard.vue";
 import OnCallActivityTimeline from "@/components/oncall/OnCallActivityTimeline.vue";
 import OnCallResolveCauseForm from "@/components/oncall/OnCallResolveCauseForm.vue";
-import OnCallVerdictCard from "@/components/oncall/OnCallVerdictCard.vue";
+import OnCallOverview from "@/components/oncall/OnCallOverview.vue";
+import {
+  firstIncidentAlertId,
+  isRecordOnly,
+  TRIAGE_WINDOW_MICROS,
+  type OverviewAlert,
+} from "@/utils/oncallOverview";
 import OnCallResponseDetailSkeleton from "./OnCallResponseDetailSkeleton.vue";
 import ODialog from "@/lib/overlay/Dialog/ODialog.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
@@ -940,7 +991,9 @@ import OTextarea from "@/lib/forms/Input/OTextarea.vue";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
 import alertsService from "@/services/alerts";
 import { alertKeys } from "@/services/alerts.querykeys";
-import { useMutation } from "@tanstack/vue-query";
+import { alertDetailQuery } from "@/services/alerts.queries";
+import { useMutation, useQuery } from "@tanstack/vue-query";
+import { isEqual } from "lodash-es";
 import { queryClient } from "@/composables/query/queryClient";
 import { readQuery } from "@/composables/query/readQuery";
 import {
@@ -951,6 +1004,7 @@ import {
   confirmRecoveryMutation,
   escalateNowMutation,
   handoffResponseMutation,
+  escalationPreviewQuery,
   oncallTeamQuery,
   oncallTeamsQuery,
   promoteResponseMutation,
@@ -1148,28 +1202,22 @@ const escalatingNow = ref(false);
 const noteBody = ref("");
 /// Engine bookkeeping stays folded until asked for; the default feed is what people and the ladder did.
 const showAllActivity = ref(false);
-/// Activity, deliveries and prior causes as tabs of one card rather than a
-/// card plus two collapsibles — the toggle-all button in the header only
-/// makes sense while activity is the one showing.
-const activeDetailTab = ref("activity");
+/// The page's sections as tabs of one card; which one opens first is picked per page below.
+const activeDetailTab = ref("overview");
+/// The page whose opening tab was already picked, so a refresh never yanks the reader off the tab they chose.
+let tabPickedFor = "";
 const resolveCause = ref<ResolutionCause | "">("");
 const resolveNote = ref("");
 const priorCauses = ref<CauseGroup[]>([]);
 const firingHistory = ref<OnCallResponse[]>([]);
-const priorCausesLoading = ref(false);
+/// True until the first read answers: the reads wait on the team list, so an empty history must not show before them.
+const priorCausesLoading = ref(true);
 const report = ref<OnCallResponseReport | null>(null);
 const reportLoading = ref(false);
-/// Only the fields the page shows; the condition shapes stay opaque because only `alertConditionText` reads them.
-const subjectAlert = ref<{
-  name?: string;
-  stream_name?: string;
-  stream_type?: string;
-  query_condition?: unknown;
-  condition?: unknown;
-  trigger_condition?: unknown;
-} | null>(null);
+const subjectAlert = ref<OverviewAlert | null>(null);
 /// True once the alert lookup answers 404: the page outlived its alert, and the server can no longer release it.
 const subjectAlertMissing = ref(false);
+const subjectAlertFailed = ref(false);
 /// Why the last Unacknowledge left the page held; cleared when another page loads.
 const unackRefusedReason = ref<I18nText | null>(null);
 const unackBlockedReason = computed<I18nText | null>(() =>
@@ -1178,6 +1226,8 @@ const unackBlockedReason = computed<I18nText | null>(() =>
 const escalation = ref<EscalationProgress | null>(null);
 /// False until the progress has answered, so the header makes no paging claim from a missing value.
 const escalationLoaded = ref(false);
+/// True once the progress read has finished either way, so a failed read stops holding back what waits on it.
+const escalationSettled = ref(false);
 /// Who a page to this team reaches right now, and where the pager goes next.
 const onCallPositions = ref<OnCallPosition[]>([]);
 const onCallPositionsLoading = ref(false);
@@ -1201,6 +1251,10 @@ const teamNamesById = ref<Record<string, string>>({});
 const incidentTitle = ref<string | null>(null);
 /// True from the record's arrival until its incident's title answers, so the id never flashes first.
 const incidentLoading = ref(true);
+/// The incident's first alert, so an incident page still shows what fired; null when none could be read.
+const incidentAlert = ref<OverviewAlert | null>(null);
+const incidentAlertId = ref<string | null>(null);
+const incidentAlertLoading = ref(true);
 /// The timeline waits for the policy that numbers its steps, then never goes back to waiting.
 const timelineReady = ref(false);
 
@@ -1279,7 +1333,12 @@ const teamRoute = computed(() => ({
 const openedAtClock = computed(() => {
   const r = response.value;
   if (!r) return "";
-  return formatTimestampInTimezone(r.opened_at, "HH:mm", store.state.timezone);
+  const tz = store.state.timezone;
+  // A bare clock time reads as today, so an older page names its day.
+  const sameDay =
+    formatTimestampInTimezone(r.opened_at, "yyyy-MM-dd", tz) ===
+    formatTimestampInTimezone(nowMicros.value, "yyyy-MM-dd", tz);
+  return formatTimestampInTimezone(r.opened_at, sameDay ? "HH:mm" : "MMM d, HH:mm", tz);
 });
 
 /// Rungs the team's policy defines for this priority, `null` when the policy could not be read.
@@ -1310,6 +1369,24 @@ const headerPhraseKind = computed(() =>
       }).kind
     : "unknown",
 );
+
+const recordOnly = computed(
+  () =>
+    !!response.value &&
+    isRecordOnly({
+      response: response.value,
+      totalRungs: totalRungs.value,
+      firedRungs: escalation.value?.fired.length ?? 0,
+    }),
+);
+
+// A ladder emptied after it ran still owes the "nobody answered" its banner says.
+const headerKind = computed(() => {
+  const kind = headerPhraseKind.value;
+  if (kind !== "pagesNobody") return kind;
+  if (recordOnly.value) return "recordOnly";
+  return exhaustedAtClock.value ? "nobodyAnswered" : kind;
+});
 
 // The same progress decides the header tag; the time is the last step's, which the record's flag lags.
 const exhaustedAtClock = computed(() => {
@@ -1342,6 +1419,13 @@ function teamNameOf(teamId: string): string | null {
   return teamNamesById.value[teamId] ?? null;
 }
 
+/// Whether the page is only recorded is unknown until the policy and progress answer, so an unacknowledged page shows no urgency before then.
+const statsPending = computed(() => {
+  const r = response.value;
+  if (!r || r.acked_at || r.closed_at) return false;
+  return !timelineReady.value || !escalationSettled.value;
+});
+
 /// Only facts the header does not already say: the duration of a closed page rides the title, so it is not repeated here.
 const topStats = computed<StatItem[]>(() => {
   const r = response.value;
@@ -1354,6 +1438,16 @@ const topStats = computed<StatItem[]>(() => {
       value: formatMicrosDuration(r.acked_at - r.opened_at),
       icon: "check-circle",
       tone: "success",
+      dataTest: "oncall-response-stat-ack",
+    });
+  } else if (!r.closed_at && (recordOnly.value || statsPending.value)) {
+    // A page the policy only records owes nobody an acknowledgement, and until the policy answers it may be one.
+    stats.push({
+      key: "ack",
+      label: t("oncall.statOpenFor"),
+      value: formatMicrosDuration(nowMicros.value - r.opened_at),
+      icon: "schedule",
+      tone: "neutral",
       dataTest: "oncall-response-stat-ack",
     });
   } else if (!r.closed_at) {
@@ -1384,6 +1478,40 @@ const topStats = computed<StatItem[]>(() => {
 });
 
 const routingReason = computed(() => routingReasonOf(events.value));
+
+const noteCount = computed(() => events.value.filter((e) => e.kind === "note").length);
+const activityTabLabel = computed(() =>
+  noteCount.value
+    ? t("oncall.tabActivityCount", { count: noteCount.value })
+    : t("oncall.tabActivity"),
+);
+
+// Only a page still young enough to be waiting on triage asks the ladder whether an agent runs at all.
+const triageMayBePending = computed(() => {
+  const r = response.value;
+  return (
+    !!r?.team_id &&
+    isUnresolved(r.state) &&
+    nowMicros.value - r.opened_at < TRIAGE_WINDOW_MICROS &&
+    !events.value.some((event) => event.kind === "ai_verdict")
+  );
+});
+const triagePreview = useQuery(() =>
+  Object.assign(
+    escalationPreviewQuery(orgId.value, response.value?.team_id ?? "", response.value?.priority),
+    { enabled: triageMayBePending.value },
+  ),
+);
+const triageRuns = computed(() => {
+  const l0 = triagePreview.data.value?.l0;
+  return !!l0?.available && l0.mode !== "off";
+});
+// The hold and the ladder's agent both decide the AI state, so it is not called off before either answers.
+const aiPending = computed(
+  () =>
+    !escalationSettled.value ||
+    (triageMayBePending.value && !triagePreview.data.value && !triagePreview.isError.value),
+);
 
 /// Which stream the rule watches — context the record does not carry and the
 /// page had nowhere else to get.
@@ -1446,6 +1574,10 @@ async function fetchResponse(force = false) {
     if (!isCurrent()) return;
     response.value = data?.response ?? null;
     events.value = data?.events ?? [];
+    if (response.value && tabPickedFor !== response.value.id) {
+      tabPickedFor = response.value.id;
+      activeDetailTab.value = "overview";
+    }
     lastFetchedAt.value =
       queryClient.getQueryState(responseQuery(orgId.value, responseId.value).queryKey)
         ?.dataUpdatedAt ?? null;
@@ -1735,22 +1867,36 @@ async function fetchHandoffTargets(isCurrent: ReadGuard) {
 /// deleted must still render — the record is the authority on what happened,
 /// the alert only decorates it.
 // Uncached: the page links to the alert editor, which seeds its form from the cached alert entry.
+// The route watcher clears the alert for a new page; a re-read keeps it, so the Overview chart is not torn down by every action.
 async function fetchSubjectAlert(isCurrent: ReadGuard) {
-  subjectAlert.value = null;
-  subjectAlertMissing.value = false;
-  if (response.value?.subject.subject_type !== "alert") return;
+  if (response.value?.subject.subject_type !== "alert") {
+    subjectAlert.value = null;
+    subjectAlertMissing.value = false;
+    return;
+  }
   const alertId = response.value.subject.source_id;
   if (cachedAlertMissing(alertId, response.value.opened_at)) {
+    subjectAlert.value = null;
     subjectAlertMissing.value = true;
+    subjectAlertFailed.value = false;
     return;
   }
   try {
     const res = await alertsService.get_by_alert_id(orgId.value, alertId);
-    if (isCurrent()) subjectAlert.value = res.data ?? null;
+    if (!isCurrent()) return;
+    const next = res.data ?? null;
+    // Same alert, same object: the Overview's chart and queries only rerun when the rule changed.
+    if (!isEqual(next, subjectAlert.value)) subjectAlert.value = next;
+    subjectAlertMissing.value = false;
+    subjectAlertFailed.value = false;
   } catch (err: unknown) {
     if (!isCurrent()) return;
+    const missing = apiErrorStatus(err) === 404;
+    // A blip on a re-read keeps the alert already shown; only a deleted alert or a first read with nothing to show changes it.
+    if (!missing && subjectAlert.value) return;
     subjectAlert.value = null;
-    subjectAlertMissing.value = apiErrorStatus(err) === 404;
+    subjectAlertMissing.value = missing;
+    subjectAlertFailed.value = !missing;
   }
 }
 
@@ -1768,15 +1914,45 @@ async function fetchIncidentTitle(isCurrent: ReadGuard) {
   if (!incidentId) {
     incidentTitle.value = null;
     incidentLoading.value = false;
+    incidentAlertLoading.value = false;
     return;
   }
+  let alertId: string | null = null;
   try {
     const incident = await readQuery(incidentQuery(orgId.value, incidentId), false);
-    if (isCurrent()) incidentTitle.value = incident?.title ?? null;
+    if (!isCurrent()) return;
+    incidentTitle.value = incident?.title ?? null;
+    alertId = firstIncidentAlertId(incident);
   } catch {
     // The rail falls back to the id; Incidents has its own license feature, so a denial here does not lock this page.
   } finally {
     if (isCurrent()) incidentLoading.value = false;
+  }
+  if (!isCurrent()) return;
+  // An alert page shows its own alert, so the incident's is only read for an incident page.
+  if (response.value?.subject.subject_type === "alert") incidentAlertLoading.value = false;
+  else await fetchIncidentAlert(alertId, isCurrent);
+}
+
+// Shares the alert query: the editor it links to opens in a new tab with its own cache.
+async function fetchIncidentAlert(alertId: string | null, isCurrent: ReadGuard) {
+  try {
+    const next = alertId
+      ? ((await read(
+          alertDetailQuery(orgId.value, alertId, undefined, { silentForbidden: true }),
+          false,
+        )) ?? null)
+      : null;
+    if (!isCurrent()) return;
+    if (!isEqual(next, incidentAlert.value)) incidentAlert.value = next;
+    incidentAlertId.value = next ? alertId : null;
+  } catch {
+    // Without its alert the incident link alone is still a way to what fired.
+    if (!isCurrent()) return;
+    incidentAlert.value = null;
+    incidentAlertId.value = null;
+  } finally {
+    if (isCurrent()) incidentAlertLoading.value = false;
   }
 }
 
@@ -1816,7 +1992,8 @@ async function fetchReport(isCurrent: ReadGuard) {
 // the page in front of them.
 const deliveries = ref<DeliveryRecord[]>([]);
 const deliveriesTotal = ref(0);
-const deliveriesLoading = ref(false);
+/// True until the first read answers, for the same reason as the history above.
+const deliveriesLoading = ref(true);
 
 /// The receipt beside the claim: the timeline says "paged ana", the ledger
 /// says whether the transport took it. A failure leaves the panel empty with
@@ -1971,7 +2148,7 @@ async function escalateNow() {
 /// reader had when they clicked, rather than on the team's front page.
 function openReachability() {
   if (!response.value?.team_id) return;
-  router.push({
+  openInNewTab({
     name: "onCallTeamDetail",
     params: { teamId: response.value.team_id, tab: "members" },
     query: { org_identifier: orgId.value },
@@ -1989,6 +2166,8 @@ async function fetchEscalation(force = false, isCurrent: ReadGuard = readGuard()
     if (!isCurrent()) return;
     escalation.value = null;
     escalationLoaded.value = false;
+  } finally {
+    if (isCurrent()) escalationSettled.value = true;
   }
 }
 
@@ -2024,8 +2203,13 @@ function openPagesList() {
   router.push({ name: "onCallResponses", query: { org_identifier: orgId.value } });
 }
 
+// A responder mid-incident keeps this page; every way out opens beside it.
+function openInNewTab(to: RouteLocationRaw) {
+  window.open(router.resolve(to).href, "_blank", "noopener");
+}
+
 function openResponse(id: string) {
-  router.push({
+  openInNewTab({
     name: "onCallResponseDetail",
     params: { responseId: id },
     query: { org_identifier: orgId.value },
@@ -2100,18 +2284,25 @@ watch(
     events.value = [];
     escalation.value = null;
     escalationLoaded.value = false;
+    escalationSettled.value = false;
     policy.value = null;
     onCallPositions.value = [];
     deliveries.value = [];
     teamName.value = "";
     incidentTitle.value = null;
     incidentLoading.value = true;
+    incidentAlert.value = null;
+    incidentAlertId.value = null;
+    incidentAlertLoading.value = true;
     timelineReady.value = false;
     subjectAlert.value = null;
     subjectAlertMissing.value = false;
+    subjectAlertFailed.value = false;
     unackRefusedReason.value = null;
     priorCauses.value = [];
     firingHistory.value = [];
+    priorCausesLoading.value = true;
+    deliveriesLoading.value = true;
     report.value = null;
     promoteOpen.value = false;
     fetchResponse();

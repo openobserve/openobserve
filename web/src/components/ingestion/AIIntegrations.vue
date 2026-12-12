@@ -213,6 +213,7 @@ import { useStore } from "vuex";
 import { useTheme } from "@/composables/useTheme";
 import { useRouter, useRoute } from "vue-router";
 import { aiCategories } from "./ai/data";
+import { loadAICardContent } from "./ai/content";
 import OTabs from "@/lib/navigation/Tabs/OTabs.vue";
 import OTab from "@/lib/navigation/Tabs/OTab.vue";
 import OSearchInput from "@/lib/forms/SearchInput/OSearchInput.vue";
@@ -240,6 +241,7 @@ export default defineComponent({
     FirstSourcePickGroup,
   },
   setup() {
+    loadAICardContent().catch(() => {});
     const { lgUp } = useBreakpoint();
     const compact = computed(() => !lgUp.value);
     const listDrawerOpen = ref(false);

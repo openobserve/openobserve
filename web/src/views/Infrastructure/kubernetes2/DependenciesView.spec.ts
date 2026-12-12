@@ -21,6 +21,7 @@ import i18n from "@/locales";
 import searchService from "@/services/search";
 import { queryClient } from "@/composables/query/queryClient";
 import { parseUrlState } from "./kubernetesUrlState";
+import { FAILED_STREAM, FLOW_STREAM } from "./dependencyGraph";
 import DependenciesView from "./DependenciesView.vue";
 
 vi.mock("@/services/search", () => ({ default: { metrics_query: vi.fn() } }));
@@ -34,6 +35,16 @@ const MapStub = defineComponent({
   emits: ["open", "select", "toggleFullscreen"],
   setup() {
     return () => h("div", { "data-test": "map-stub" });
+  },
+});
+
+// A tooltip's text is rendered only while it is open, so the stub prints it inline.
+const TooltipStub = defineComponent({
+  name: "OTooltip",
+  props: ["content"],
+  setup(props, { slots }) {
+    return () =>
+      h("span", { "data-test": "tooltip" }, [props.content, slots.content?.(), slots.default?.()]);
   },
 });
 
@@ -70,6 +81,16 @@ const FLOWS = [
   row(["", "Node", "n1"], ["", "Node", "n2"], "unknown", 100),
 ];
 
+// A failedQuery row: attempts from the client `src` to `dst` that failed for `reason`.
+const failure = (src: End, dst: End, reason: string, value: number) => {
+  const { direction: _direction, ...metric } = row(src, dst, "", 0).metric;
+  return { metric: { ...metric, reason }, value: [1, String(value)] };
+};
+
+const CACHE: End = ["backend", "Deployment", "cache"];
+
+const isFailedQuery = (query: string) => decodeURIComponent(query).includes(FAILED_STREAM);
+
 describe("DependenciesView", () => {
   let wrapper: VueWrapper<any>;
 
@@ -83,13 +104,13 @@ describe("DependenciesView", () => {
         range: { start: END - 60 * MIN_US, end: END, relative: true },
         orgId: "org1",
         refreshNonce: 0,
-        hasStream: () => true,
+        hasStream: (name: string) => name === FLOW_STREAM,
         ...props,
       },
       global: {
         plugins: [i18n],
         provide: { [routerKey as symbol]: { push } },
-        stubs: { DependencyMap: MapStub },
+        stubs: { DependencyMap: MapStub, OTooltip: TooltipStub },
       },
     });
     await flushPromises();
@@ -260,7 +281,7 @@ describe("DependenciesView", () => {
     expect(empty.text()).toContain("which the switches above hide");
     await empty.find("button").trigger("click");
     expect(wrapper.emitted("update")).toEqual([
-      [{ system: true, nodeTraffic: true, lowTraffic: true }],
+      [{ system: true, nodeTraffic: true, lowTraffic: true, failed: true }],
     ]);
   });
 
@@ -273,7 +294,7 @@ describe("DependenciesView", () => {
     await show.trigger("click");
     await clear.trigger("click");
     expect(wrapper.emitted("update")).toEqual([
-      [{ system: true, nodeTraffic: true, lowTraffic: true }],
+      [{ system: true, nodeTraffic: true, lowTraffic: true, failed: true }],
       [{ namespaces: [], search: "" }],
     ]);
   });
@@ -553,6 +574,303 @@ describe("DependenciesView", () => {
     await wrapper.setProps({ refreshNonce: 1 });
     await flushPromises();
     expect(metricsQuery).toHaveBeenCalledTimes(4);
+  });
+
+  describe("failed connections", () => {
+    const FAILS = [
+      failure(WEB, API, "timed-out", 3),
+      failure(WEB, API, "refused", 5),
+      failure(API, CACHE, "net-unreachable", 4),
+    ];
+
+    // Flow rows for the flow queries and failure rows for the failed query, as the server would answer each.
+    const answer = (flows: unknown[], fails: unknown[] = FAILS) =>
+      metricsQuery.mockImplementation(async ({ query }: any) => ({
+        data: { data: { result: isFailedQuery(query) ? fails : flows } },
+      }));
+
+    const sentQueries = () =>
+      metricsQuery.mock.calls.map(([q]: any) => decodeURIComponent(q.query));
+    const failedSwitch = () => testId("k8s2-deps-show-failed-btn");
+    const selectEdge = async (match: (e: any) => boolean) => {
+      chart().vm.$emit("select", edges().find(match).id);
+      await flushPromises();
+    };
+    const loadErrorTooltip = () =>
+      wrapper
+        .findAll('[data-test="tooltip"]')
+        .some(
+          (tip) => tip.text() === "Failed connections could not be loaded. Refresh to try again.",
+        );
+
+    it("offers no switch and asks for no failures without the stream, and says how to get it", async () => {
+      await mountView();
+      expect(failedSwitch().exists()).toBe(false);
+      expect(sentQueries().some((q) => q.includes(FAILED_STREAM))).toBe(false);
+      expect(wrapper.find('[data-test="k8s2-deps-caption-more"]').text()).toContain(
+        "openobserve-collector chart 0.10.1",
+      );
+    });
+
+    it("asks for the client side's failed attempts over the window alongside the flows", async () => {
+      answer(FLOWS);
+      await mountView({ hasStream: () => true });
+      expect(failedSwitch().exists()).toBe(true);
+      const failed = sentQueries().find((q) => q.includes(FAILED_STREAM))!;
+      expect(failed).toContain(
+        'obi_stat_tcp_failed_connections{network_tcp_handshake_role="client", reason!="reset", k8s_cluster="prod"}[3600s]',
+      );
+      expect(failed).toContain("sum by (k8s_cluster, ");
+      expect(failed).toContain(", reason) (increase(");
+      expect(wrapper.find('[data-test="k8s2-deps-caption-more"]').text()).not.toContain(
+        "openobserve-collector chart 0.10.1",
+      );
+    });
+
+    it("draws the failures on the bytes edges and adds failure-only edges, dashed in the legend", async () => {
+      answer(FLOWS);
+      await mountView({ hasStream: () => true });
+      expect(edges()).toHaveLength(2);
+      expect(edges()[0]).toMatchObject({ source: WEB_ID, target: API_ID, failed: 8 });
+      expect(edges()[0].label).toMatch(/KB\/s$/);
+      expect(edges()[1]).toMatchObject({
+        source: API_ID,
+        target: "prod/backend/Deployment/cache",
+        directed: true,
+        total: 0,
+        failed: 4,
+        label: "4 failed",
+      });
+      expect(nodes().find((n: any) => n.label === "cache")).toMatchObject({ total: 0 });
+      expect(chart().props("legend").at(-1)).toEqual({
+        label: "Failed connections",
+        color: "var(--color-status-negative)",
+        dashed: true,
+      });
+      const links = wrapper.findAll('[data-test="k8s2-deps-link"]').map((l) => l.text());
+      expect(links).toContain("frontend/web → backend/api · 8 failed");
+      expect(links).toContain("backend/api → backend/cache · 4 failed");
+    });
+
+    it("adds no legend item while no drawn edge failed", async () => {
+      answer(FLOWS, []);
+      await mountView({ hasStream: () => true });
+      expect(
+        chart()
+          .props("legend")
+          .map((l: any) => l.label),
+      ).toEqual(["backend", "frontend"]);
+      expect(wrapper.find('[data-test="k8s2-deps-link"]').text()).toBe(
+        "frontend/web → backend/api",
+      );
+    });
+
+    it("tells the count, the reasons by count and a hint for the top one in the edge panel", async () => {
+      answer(FLOWS);
+      await mountView({ hasStream: () => true });
+      await selectEdge((e) => e.target === API_ID);
+      expect(wrapper.findAll('[data-test="k8s2-deps-edge-way"]')).toHaveLength(2);
+      expect(testId("k8s2-deps-edge-failed").text()).toBe(
+        "8 failed connects web → api in the last 1h",
+      );
+      expect(testId("k8s2-deps-edge-failed-by").text()).toBe("refused 5 · timed out 3");
+      expect(testId("k8s2-deps-edge-failed-hint").text()).toContain("nothing listens on that port");
+      expect(testId("k8s2-deps-edge").attributes("aria-label")).toBe(
+        "frontend/web → backend/api · 8 failed",
+      );
+      // A failure-only edge has no bytes lines.
+      await selectEdge((e) => e.target.endsWith("/cache"));
+      expect(wrapper.findAll('[data-test="k8s2-deps-edge-way"]')).toHaveLength(0);
+      expect(testId("k8s2-deps-edge-split").exists()).toBe(false);
+      expect(testId("k8s2-deps-edge-failed").text()).toBe(
+        "4 failed connects api → cache in the last 1h",
+      );
+      expect(testId("k8s2-deps-edge-failed-hint").text()).toBe(
+        "No route to the destination network.",
+      );
+    });
+
+    it("prints one line per direction the attempts ran, whatever way the bytes point", async () => {
+      answer(FLOWS, [failure(API, WEB, "timed-out", 1), failure(WEB, API, "refused", 2)]);
+      await mountView({ hasStream: () => true });
+      await selectEdge((e) => e.target === API_ID);
+      expect(wrapper.findAll('[data-test="k8s2-deps-edge-failed"]').map((l) => l.text())).toEqual([
+        "2 failed connects web → api in the last 1h",
+        "1 failed connect api → web in the last 1h",
+      ]);
+      expect(testId("k8s2-deps-edge-failed-hint").text()).toContain("nothing listens on that port");
+    });
+
+    it("leaves the panel's failure lines out of an edge that did not fail", async () => {
+      answer(FLOWS, []);
+      await mountView({ hasStream: () => true });
+      await selectEdge(() => true);
+      expect(testId("k8s2-deps-edge").exists()).toBe(true);
+      expect(testId("k8s2-deps-edge-failed").exists()).toBe(false);
+      expect(testId("k8s2-deps-edge-failed-by").exists()).toBe(false);
+    });
+
+    it("hides the failures when the switch is off, without asking again", async () => {
+      answer(FLOWS);
+      await mountView({ hasStream: () => true });
+      expect(metricsQuery).toHaveBeenCalledTimes(3);
+      await failedSwitch().trigger("click");
+      expect(wrapper.emitted("update")).toEqual([[{ failed: false }]]);
+      await wrapper.setProps({ state: parseUrlState({ view: "dependencies", failed: "false" }) });
+      expect(edges()).toHaveLength(1);
+      expect(edges()[0].failed).toBe(0);
+      expect(metricsQuery).toHaveBeenCalledTimes(3);
+      expect(
+        chart()
+          .props("legend")
+          .some((l: any) => l.dashed),
+      ).toBe(false);
+    });
+
+    it("keeps every namespace's colour when the failed switch flips", async () => {
+      answer(FLOWS, [failure(API, ["cache", "Service", "redis"], "unknown", 61)]);
+      await mountView({ hasStream: () => true });
+      const colour = (name: string) => nodes().find((n: any) => n.label === name)?.color;
+      const before = { api: colour("api"), web: colour("web") };
+      expect(colour("redis")).toBeDefined();
+      await wrapper.setProps({ state: parseUrlState({ view: "dependencies", failed: "false" }) });
+      expect(colour("redis")).toBeUndefined();
+      expect({ api: colour("api"), web: colour("web") }).toEqual(before);
+    });
+
+    it("offers to show the failures the switch hides when they are the only connections", async () => {
+      answer([], FAILS);
+      await mountView({
+        hasStream: () => true,
+        state: parseUrlState({ view: "dependencies", failed: "false" }),
+      });
+      expect(testId("k8s2-deps-no-flows").exists()).toBe(false);
+      const empty = testId("k8s2-deps-empty");
+      expect(empty.text()).toContain("which the switches above hide");
+      await empty.find("button").trigger("click");
+      expect(wrapper.emitted("update")).toEqual([
+        [{ system: true, nodeTraffic: true, lowTraffic: true, failed: true }],
+      ]);
+    });
+
+    it("says failing connections come first when the cap keeps one over busier ones", async () => {
+      const many = Array.from({ length: 90 }, (_, i) =>
+        row(["shop", "Deployment", `w${i}`], API, "request", 1000 - i),
+      );
+      answer(many, [failure(["shop", "Deployment", "w89"], API, "refused", 1)]);
+      await mountView({ hasStream: () => true });
+      await setMode("expanded");
+      expect(edges().some((e: any) => e.source.endsWith("/w89") && e.failed === 1)).toBe(true);
+      expect(testId("k8s2-deps-capped").text()).toBe(
+        "Showing 79 of 90 connections: failing ones, then the busiest. Filter by namespace to see the rest.",
+      );
+    });
+
+    it("rounds each direction first, so the lines, the list and the label always add up", async () => {
+      answer(FLOWS, [
+        failure(WEB, API, "timed-out", 1.4),
+        failure(API, WEB, "refused", 1.4),
+        failure(API, CACHE, "refused", 2.6),
+        failure(CACHE, API, "refused", 0.4),
+      ]);
+      await mountView({ hasStream: () => true });
+      expect(edges().find((e: any) => e.target === API_ID).failed).toBe(2);
+      expect(edges().find((e: any) => e.target.endsWith("/cache"))).toMatchObject({
+        failed: 3,
+        label: "3 failed",
+      });
+      const links = wrapper.findAll('[data-test="k8s2-deps-link"]').map((l) => l.text());
+      expect(links).toContain("frontend/web → backend/api · 2 failed");
+      expect(links).toContain("backend/api → backend/cache · 3 failed");
+      await selectEdge((e) => e.target === API_ID);
+      expect(wrapper.findAll('[data-test="k8s2-deps-edge-failed"]').map((l) => l.text())).toEqual([
+        "1 failed connect web → api in the last 1h",
+        "1 failed connect api → web in the last 1h",
+      ]);
+      // The 0.4 attempts cache → api round to nothing, so that direction has no line.
+      await selectEdge((e) => e.target.endsWith("/cache"));
+      expect(wrapper.findAll('[data-test="k8s2-deps-edge-failed"]').map((l) => l.text())).toEqual([
+        "3 failed connects api → cache in the last 1h",
+      ]);
+    });
+
+    it("treats an edge whose attempts round to nothing as not failed", async () => {
+      answer(FLOWS, [failure(WEB, API, "timed-out", 0.3)]);
+      await mountView({ hasStream: () => true });
+      expect(edges()[0]).toMatchObject({ failed: 0 });
+      expect(edges()[0].label).not.toContain("failed");
+      expect(
+        chart()
+          .props("legend")
+          .some((l: any) => l.dashed),
+      ).toBe(false);
+      expect(wrapper.find('[data-test="k8s2-deps-link"]').text()).toBe(
+        "frontend/web → backend/api",
+      );
+      await selectEdge(() => true);
+      expect(testId("k8s2-deps-edge-failed").exists()).toBe(false);
+    });
+
+    it("draws a failure-only edge with equal attempts both ways without an arrow, listing both", async () => {
+      answer(FLOWS, [failure(API, CACHE, "refused", 2), failure(CACHE, API, "refused", 2)]);
+      await mountView({ hasStream: () => true });
+      const tie = edges().find((e: any) => e.target.endsWith("/cache"));
+      expect(tie).toMatchObject({ directed: false, failed: 4, label: "4 failed" });
+      await selectEdge((e) => e.id === tie.id);
+      expect(wrapper.findAll('[data-test="k8s2-deps-edge-failed"]').map((l) => l.text())).toEqual([
+        "2 failed connects api → cache in the last 1h",
+        "2 failed connects cache → api in the last 1h",
+      ]);
+      expect(testId("k8s2-deps-edge-undirected").text()).toContain("both act as client");
+    });
+
+    it("shows a failing edge into a system namespace with the system switch off", async () => {
+      answer(FLOWS, [failure(API, DNS, "timed-out", 2)]);
+      await mountView({ hasStream: () => true });
+      expect(edges().some((e: any) => e.target.endsWith("/coredns") && e.failed === 2)).toBe(true);
+    });
+
+    it("cuts long owner names in the edge panel's header instead of overflowing it", async () => {
+      const long = (prefix: string): End => ["shop", "Deployment", prefix.padEnd(45, "x")];
+      const [src, dst] = [long("o2c-openobserve-collector-gateway-collector"), long("k8s-deps-")];
+      answer([row(src, dst, "request", 100)], []);
+      await mountView({ hasStream: () => true });
+      await selectEdge(() => true);
+      for (const [id, name] of [
+        ["k8s2-deps-edge-source", src[2]],
+        ["k8s2-deps-edge-target", dst[2]],
+      ]) {
+        const button = testId(id);
+        // Content-sized, so a short name keeps its width and only a long one is cut.
+        expect(button.classes()).toEqual(expect.arrayContaining(["min-w-0", "shrink"]));
+        expect(button.classes()).not.toContain("flex-1");
+        const label = button.find('[data-test="o-truncated-text"]');
+        expect(label.classes()).toContain("truncate");
+        expect(label.text()).toBe(name);
+      }
+      expect(testId("k8s2-deps-edge-close").exists()).toBe(true);
+      expect(testId("k8s2-deps-edge-close").classes()).toEqual(
+        expect.arrayContaining(["ms-auto", "shrink-0"]),
+      );
+    });
+
+    it("keeps the bytes map, flagged on the switch, when only the failed query fails", async () => {
+      metricsQuery.mockImplementation(async ({ query }: any) => {
+        if (isFailedQuery(query)) throw new Error("boom");
+        return { data: { data: { result: FLOWS } } } as any;
+      });
+      await mountView({ hasStream: () => true });
+      expect(chart().exists()).toBe(true);
+      expect(testId("k8s2-deps-error").exists()).toBe(false);
+      expect(edges()).toHaveLength(1);
+      expect(edges()[0].failed).toBe(0);
+      expect(failedSwitch().exists()).toBe(true);
+      expect(loadErrorTooltip()).toBe(true);
+      wrapper.unmount();
+      answer(FLOWS);
+      await mountView({ hasStream: () => true });
+      expect(loadErrorTooltip()).toBe(false);
+    });
   });
 
   describe("namespace grouping", () => {

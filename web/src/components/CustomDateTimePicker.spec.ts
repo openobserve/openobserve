@@ -2,6 +2,7 @@ import { describe, it, expect, afterEach } from "vitest";
 import { mount, VueWrapper } from "@vue/test-utils";
 import { createStore } from "vuex";
 import CustomDateTimePicker from "@/components/CustomDateTimePicker.vue";
+import OInput from "@/lib/forms/Input/OInput.vue";
 
 describe("CustomDateTimePicker.vue", () => {
   let wrapper: VueWrapper;
@@ -262,6 +263,38 @@ describe("CustomDateTimePicker.vue", () => {
 
       expect(wrapper.emitted("update:modelValue")).toBeTruthy();
       expect(wrapper.emitted("update:modelValue")?.[0]).toEqual(["5h"]);
+    });
+
+    it("emits the typed custom value with the current unit", async () => {
+      wrapper = createWrapper({ modelValue: "12h" });
+      (wrapper.vm as any).picker.showMenu = true;
+      await wrapper.vm.$nextTick();
+
+      const input = wrapper.findComponent(OInput);
+      input.vm.$emit("update:modelValue", 24);
+      await wrapper.vm.$nextTick();
+
+      expect(wrapper.emitted("update:modelValue")?.at(-1)).toEqual(["24h"]);
+    });
+
+    it.each([0, 1.5, ""])("keeps the saved count on the button when %s is typed", (typed) => {
+      wrapper = createWrapper({ modelValue: "12h" });
+      const vm = wrapper.vm as any;
+
+      vm.picker.data.selectedDate.relative.value = typed;
+
+      expect(vm.getTrimmedDisplayValue()).toBe("Past 12 Hours");
+    });
+
+    it("does not emit an empty or non-positive custom value", () => {
+      wrapper = createWrapper({ modelValue: "12h" });
+      const vm = wrapper.vm as any;
+
+      vm.updateCustomValue("");
+      vm.updateCustomValue(0);
+      vm.updateCustomValue(-3);
+
+      expect(wrapper.emitted("update:modelValue")).toBeFalsy();
     });
   });
 

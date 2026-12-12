@@ -192,6 +192,9 @@ const GRIP = "[data-test='assistant-window-grip']";
 const CONTROLS = "button, a, input, textarea, select, [role='button'], [role='menuitem']";
 
 const CHROME = "[data-assistant-chrome]";
+
+// Home's Ask box sits mid-page where a window cannot always clear it, so a window keeps off its agent, mic and Send.
+const KEEP_CLEAR = "[data-assistant-keep-clear] [data-composer-controls]";
 </script>
 
 <script setup lang="ts">
@@ -475,12 +478,12 @@ function onGripKey(event: KeyboardEvent): void {
   place(next);
 }
 
-// A window keeps its own rect unless that lands on another open window; then it takes the nearest clear spot.
+// A window keeps its own rect unless that lands on another open window or the Ask box's controls; then it takes the nearest clear spot.
 function findRoom(): void {
   const rtl = direction() === -1;
-  const others = [...document.querySelectorAll<HTMLElement>("[data-assistant-window]")].filter(
-    (el) => el !== root.value && el.dataset.assistantWindow !== props.win.sid,
-  );
+  const others = [
+    ...document.querySelectorAll<HTMLElement>(`[data-assistant-window], ${KEEP_CLEAR}`),
+  ].filter((el) => el !== root.value && el.dataset.assistantWindow !== props.win.sid);
   const obstacles = others
     .map((el) => el.getBoundingClientRect())
     .filter((r) => r.width > 0 && r.height > 0)

@@ -275,6 +275,59 @@ describe("ImportAlert Component - Comprehensive Function Tests", () => {
     });
 
     describe("validateAlertInputs", () => {
+      describe("name already in the folder", () => {
+        const nameErrors = async (name: string) => {
+          wrapper.vm.alertErrorsToDisplay = [];
+          await wrapper.vm.validateAlertInputs({ name, stream_type: "invalid" }, 1);
+          return wrapper.vm.alertErrorsToDisplay
+            .flat()
+            .filter((error: any) => error?.field === "alert_name");
+        };
+
+        it("asks for a new name when the folder already has an alert with that name", async () => {
+          wrapper.vm.activeFolderAlerts = ["cpu-high"];
+          const errors = await nameErrors("cpu-high");
+          expect(errors).toHaveLength(1);
+          expect(errors[0].message).toBe("alerts.import.nameExists");
+        });
+
+        it("matches the name the way the server stores it, trimmed", async () => {
+          wrapper.vm.activeFolderAlerts = ["cpu-high"];
+          expect(await nameErrors(" cpu-high ")).toHaveLength(1);
+        });
+
+        it("waits for the folder's names before checking an import", async () => {
+          const mockAlertsService = await import("@/services/alerts");
+          vi.mocked(mockAlertsService.default.create_by_alert_id).mockClear();
+          wrapper.vm.activeFolderAlerts = [];
+          vi.mocked(mockAlertsService.default.listByFolderId).mockResolvedValueOnce({
+            data: { list: [{ name: "cpu-high" }] },
+          } as any);
+
+          await wrapper.vm.importJson({ jsonStr: JSON.stringify([{ name: "cpu-high" }]) });
+
+          expect(mockAlertsService.default.create_by_alert_id).not.toHaveBeenCalled();
+          expect(
+            wrapper.vm.alertErrorsToDisplay.flat().some((e: any) => e?.field === "alert_name"),
+          ).toBe(true);
+        });
+
+        it("accepts a name the folder does not have", async () => {
+          wrapper.vm.activeFolderAlerts = ["cpu-high"];
+          expect(await nameErrors("cpu-low")).toEqual([]);
+        });
+
+        it("counts an alert this run created, so a repeat in the same file is caught", async () => {
+          const mockAlertsService = await import("@/services/alerts");
+          vi.mocked(mockAlertsService.default.create_by_alert_id).mockResolvedValue(true as any);
+          wrapper.vm.activeFolderAlerts = [];
+
+          await wrapper.vm.createAlert({ name: "cpu-high", trigger_condition: {} }, 1, "default");
+
+          expect(await nameErrors("cpu-high")).toHaveLength(1);
+        });
+      });
+
       describe("destinations", () => {
         // Other fields are invalid on purpose: only the destination errors are read.
         const destinationErrors = async (destinations: unknown) => {
@@ -564,26 +617,45 @@ describe("ImportAlert Component - Comprehensive Function Tests", () => {
         );
       });
 
-      it("should use cached alerts if available", async () => {
-        // Set up cache in the store
+      it("refetches a cached folder, so an alert added since is seen", async () => {
+        const mockAlertsService = await import("@/services/alerts");
         wrapper.vm.store.state.organizationData.allAlertsListByNames["cached-folder"] = [
           "cached-alert",
         ];
+        vi.mocked(mockAlertsService.default.listByFolderId).mockResolvedValue({
+          data: { list: [{ name: "cached-alert" }, { name: "new-alert" }] },
+        } as any);
 
         await wrapper.vm.getActiveFolderAlerts("cached-folder");
 
-        // When cached, should use the cached value
-        expect(wrapper.vm.activeFolderAlerts).toEqual(["cached-alert"]);
+        expect(wrapper.vm.activeFolderAlerts).toEqual(["cached-alert", "new-alert"]);
       });
 
-      it("should handle API errors gracefully", async () => {
+      it("clears the names when the list cannot be read, so another folder's names never apply", async () => {
         const mockAlertsService = await import("@/services/alerts");
-        vi.mocked(mockAlertsService.default.listByFolderId).mockRejectedValue(
+        wrapper.vm.activeFolderAlerts = ["from-previous-folder"];
+        vi.mocked(mockAlertsService.default.listByFolderId).mockRejectedValueOnce(
           new Error("API Error"),
         );
 
-        // Use expect().rejects to properly handle async rejections
-        await expect(wrapper.vm.getActiveFolderAlerts("error-folder")).rejects.toThrow("API Error");
+        await wrapper.vm.getActiveFolderAlerts("error-folder");
+
+        expect(wrapper.vm.activeFolderAlerts).toEqual([]);
+      });
+
+      it("keeps the newest folder's names when an older reply lands last", async () => {
+        const mockAlertsService = await import("@/services/alerts");
+        let resolveOld: (v: any) => void = () => {};
+        vi.mocked(mockAlertsService.default.listByFolderId)
+          .mockImplementationOnce(() => new Promise((r) => (resolveOld = r)) as any)
+          .mockResolvedValueOnce({ data: { list: [{ name: "new-folder-alert" }] } } as any);
+
+        const older = wrapper.vm.getActiveFolderAlerts("old-folder");
+        await wrapper.vm.getActiveFolderAlerts("new-folder");
+        resolveOld({ data: { list: [{ name: "old-folder-alert" }] } });
+        await older;
+
+        expect(wrapper.vm.activeFolderAlerts).toEqual(["new-folder-alert"]);
       });
     });
   });
@@ -676,6 +748,21 @@ describe("ImportAlert Component - Comprehensive Function Tests", () => {
       expect(anomalyCreate).toHaveBeenCalledTimes(1);
       return anomalyCreate.mock.calls[0][1];
     };
+
+    it("asks for a new name when the folder already has one, like a regular alert", async () => {
+      const mockAlertsService = await import("@/services/alerts");
+      vi.mocked(mockAlertsService.default.listByFolderId).mockResolvedValueOnce({
+        data: { list: [{ name: "cpu_anomaly" }] },
+      } as any);
+      anomalyCreate.mockClear();
+
+      await wrapper.vm.importJson({ jsonStr: JSON.stringify([exportedAnomaly()]) });
+
+      expect(anomalyCreate).not.toHaveBeenCalled();
+      expect(wrapper.vm.alertErrorsToDisplay.flat()).toEqual([
+        { message: "alerts.import.nameExists", field: "alert_name" },
+      ]);
+    });
 
     it("defaults an absent retrain_interval_days to the backend's 7, not to 0 (Never)", async () => {
       const payload = await submitAnomaly(exportedAnomaly());

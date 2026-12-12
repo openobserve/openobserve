@@ -18,7 +18,7 @@ import { writePanelDraft } from "@/composables/dashboard/usePanelDraft";
 import { writeEditorDraft } from "@/utils/drafts/editorDraftStore";
 import { beginDraftSignOut, cancelDraftSignOut } from "@/utils/drafts/draftSession";
 import { shallowMount, flushPromises } from "@vue/test-utils";
-import { inject, nextTick, reactive, type Ref } from "vue";
+import { inject, nextTick, reactive, ref, type Ref } from "vue";
 import { DASHBOARD_FRESH_ON_OPEN } from "@/composables/dashboard/dashboardFreshOnOpen";
 // Comprehensive service mocks - these prevent real API calls
 vi.mock("@/services/dashboards", async (importOriginal) => {
@@ -136,6 +136,8 @@ const mockExtraRouteQuery: Record<string, string> = {};
 const mockMountedRoute: { value: { query: Record<string, string | undefined> } | null } = {
   value: null,
 };
+// Set by a test whose route must be reactive, so the view's watchers on it run as with the real router.
+const mockReactiveRoute = { value: false };
 
 // Comprehensive Vue composable mocks
 vi.mock("vue-router", () => ({
@@ -182,8 +184,8 @@ vi.mock("vue-router", () => ({
       },
       path: "/dashboard/test-dashboard-1",
     };
-    mockMountedRoute.value = route;
-    return route;
+    mockMountedRoute.value = mockReactiveRoute.value ? reactive(route) : route;
+    return mockMountedRoute.value;
   },
 }));
 
@@ -239,6 +241,7 @@ vi.mock("vue-i18n", async () => {
 // Global notification mock instances
 const mockShowPositiveNotification = vi.fn();
 const mockShowErrorNotification = vi.fn();
+const mockShowWarningNotification = vi.fn();
 const mockShowConflictErrorNotificationWithRefreshBtn = vi.fn();
 
 // Composable mocks
@@ -254,6 +257,7 @@ vi.mock("@/composables/useNotifications", () => ({
   default: () => ({
     showPositiveNotification: mockShowPositiveNotification,
     showErrorNotification: mockShowErrorNotification,
+    showWarningNotification: mockShowWarningNotification,
     showConfictErrorNotificationWithRefreshBtn: mockShowConflictErrorNotificationWithRefreshBtn,
   }),
 }));
@@ -299,10 +303,11 @@ import { useHomeDashboard } from "@/composables/useHomeDashboard";
 import { gt } from "@/types/i18n";
 import ShareButton from "@/components/common/ShareButton.vue";
 import { dashboardSaveConflictState } from "@/composables/dashboard/dashboardSaveConflictState";
-import { getDashboard, findDashboardFolderId } from "@/utils/commons.ts";
+import { getDashboard, findDashboardFolderId, getFoldersList } from "@/utils/commons.ts";
 import { setPickerTimezoneSource } from "@/utils/dashboard/calendarPeriods";
 import { getManager } from "@/lib/vue-shortcut-manager";
 import { DASHBOARD_FRESH_PANEL_TIME } from "@/composables/dashboard/dashboardFreshPanelTime";
+import { contextRegistry } from "@/composables/contextProviders";
 
 vi.mock("@/services/product_analytics", () => ({ default: { track: vi.fn() } }));
 
@@ -791,6 +796,25 @@ describe("ViewDashboard", () => {
       } finally {
         mockRouteFolder.value = "default";
       }
+    });
+
+    it("says a dashboard that is gone was not found, never the raw status, and goes to the list", async () => {
+      vi.mocked(getDashboard).mockRejectedValueOnce({
+        response: { status: 404 },
+        message: "Request failed with status code 404",
+      });
+      wrapper = createWrapper();
+      await flushPromises();
+
+      expect(global.mockShowErrorNotification).toHaveBeenCalledWith(
+        "dashboard.viewDashboard.dashboardNotFound",
+      );
+      expect(global.mockShowErrorNotification).not.toHaveBeenCalledWith(
+        "Request failed with status code 404",
+      );
+      expect(global.mockRouterPush).toHaveBeenCalledWith(
+        expect.objectContaining({ path: "/dashboards" }),
+      );
     });
 
     it("drops a folder lookup that resolves after the view moved to another dashboard", async () => {
@@ -2007,6 +2031,75 @@ describe("ViewDashboard", () => {
     });
   });
 
+  describe("header actions by page width", () => {
+    let pageWidth = 0;
+    const mountHeader = () =>
+      createWrapper({
+        global: {
+          plugins: [i18n, store],
+          renderStubDefaultSlot: true,
+          stubs: {
+            OPageLayout: {
+              template:
+                '<div class="@container/page"><slot name="actions" /><slot name="actions-overflow" /></div>',
+            },
+            ODropdown: { template: '<div><slot name="trigger" /><slot /></div>' },
+          },
+        },
+      });
+    const labelled = (dataTest: string) => wrapper.get(`[data-test="${dataTest}"]`);
+
+    beforeEach(() => {
+      vi.stubGlobal(
+        "ResizeObserver",
+        class {
+          observe() {}
+          unobserve() {}
+          disconnect() {}
+        },
+      );
+      vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (
+        this: HTMLElement,
+      ) {
+        return this.classList.contains("@container/page") ? pageWidth : 0;
+      });
+      onTestFinished(() => {
+        vi.unstubAllGlobals();
+      });
+    });
+
+    // 1440 px with the assistant's side panel open leaves the page 910 px wide.
+    it("drops the action labels on a wide screen whose page column the side panel narrowed", async () => {
+      pageWidth = 910;
+      wrapper = mountHeader();
+      await flushPromises();
+
+      for (const dataTest of [
+        "dashboard-panel-add",
+        "dashboard-refresh-btn",
+        "dashboard-edit-btn",
+        "dashboard-more-options-btn",
+      ]) {
+        expect(labelled(dataTest).attributes("size"), dataTest).toBe("icon-toolbar");
+      }
+      // This spec's t() returns the key, so a label shows up as its key.
+      expect(labelled("dashboard-panel-add").text()).not.toContain("panel.add");
+      expect(labelled("dashboard-more-options-btn").text()).not.toContain("search.menuMore");
+      expect(wrapper.findComponent({ name: "ShareButton" }).props("showLabel")).toBe(false);
+    });
+
+    it("keeps every label while the page column has room for them, as at 1280 px with no panel", async () => {
+      pageWidth = 1182;
+      wrapper = mountHeader();
+      await flushPromises();
+
+      expect(labelled("dashboard-panel-add").attributes("size")).toBe("sm-toolbar");
+      expect(labelled("dashboard-panel-add").text()).toContain("panel.add");
+      expect(labelled("dashboard-more-options-btn").text()).toContain("search.menuMore");
+      expect(wrapper.findComponent({ name: "ShareButton" }).props("showLabel")).toBe(true);
+    });
+  });
+
   describe("layout edit mode", () => {
     const mockSaveExecute = vi.fn();
     const mockSyncGrid = vi.fn();
@@ -2716,6 +2809,227 @@ describe("ViewDashboard", () => {
     });
   });
 
+  describe("a link's panelId", () => {
+    const viewPanelOpenedOn = vi.fn();
+    const RenderDashboardChartsStub = {
+      name: "RenderDashboardCharts",
+      template: "<div />",
+      setup() {
+        const showViewPanel = ref(false);
+        const onViewPanel = (panelId: string) => {
+          // View Panel reads its tab from the URL as it mounts.
+          viewPanelOpenedOn(panelId, mockMountedRoute.value?.query.tab);
+          showViewPanel.value = true;
+        };
+        return { showViewPanel, onViewPanel };
+      },
+    };
+    const dashboardWithTwoTabs = {
+      dashboardId: "test-dashboard-1",
+      title: "Test Dashboard",
+      variables: { list: [] },
+      tabs: [
+        { tabId: "tab-1", name: "Tab 1", panels: [{ id: "p-top", type: "line" }] },
+        { tabId: "tab-2", name: "Tab 2", panels: [{ id: "p-second-tab", type: "line" }] },
+      ],
+    };
+    const urlWrites = () =>
+      global.mockRouterReplace.mock.calls.map((call: any[]) => call[0]?.query ?? {});
+    const charts = () => wrapper.findComponent({ name: "RenderDashboardCharts" }).vm;
+
+    const openLink = async (query: Record<string, string>, dashboard = dashboardWithTwoTabs) => {
+      Object.assign(mockExtraRouteQuery, query);
+      vi.mocked(getDashboard).mockResolvedValueOnce(dashboard);
+      wrapper = createWrapper({
+        global: {
+          plugins: [i18n, store],
+          stubs: {
+            OPageLayout: { template: "<div><slot /></div>" },
+            RenderDashboardCharts: RenderDashboardChartsStub,
+          },
+        },
+      });
+      await flushPromises();
+    };
+
+    beforeEach(() => {
+      mockReactiveRoute.value = true;
+      // The URL follows each replace a tick later, as with the real router.
+      global.mockRouterReplace.mockImplementation(async (to: { query?: any }) => {
+        await Promise.resolve();
+        if (to?.query && mockMountedRoute.value) mockMountedRoute.value.query = to.query;
+      });
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+      mockReactiveRoute.value = false;
+      global.mockRouterReplace.mockReset();
+      global.mockRouterReplace.mockResolvedValue(undefined);
+    });
+
+    it("opens View Panel on the linked panel once the URL shows the tab that holds it", async () => {
+      await openLink({ panelId: "p-second-tab" });
+
+      expect(viewPanelOpenedOn).toHaveBeenCalledTimes(1);
+      expect(viewPanelOpenedOn).toHaveBeenCalledWith("p-second-tab", "tab-2");
+      expect(wrapper.vm.selectedTabId).toBe("tab-2");
+      expect(urlWrites().length).toBeGreaterThan(0);
+      urlWrites().forEach((query) => expect(query.panelId).toBe("p-second-tab"));
+    });
+
+    it("gives the AI assistant the dashboard view context while the linked View Panel is open", async () => {
+      // The file-wide folder-list mock is no promise, which stops onMounted before it registers the provider.
+      vi.mocked(getFoldersList).mockResolvedValueOnce([] as any);
+      await openLink({ panelId: "p-second-tab" });
+
+      expect(mockMountedRoute.value?.query.panelId).toBe("p-second-tab");
+      const context = await contextRegistry.getActiveContext();
+      expect(context).toMatchObject({
+        user_intent: "view dashboard",
+        dashboardName: "Test Dashboard",
+        tabId: "tab-2",
+        tabName: "Tab 2",
+      });
+      expect(context).not.toHaveProperty("panelName");
+    });
+
+    it("keeps panelId through the URL rewrite a link makes before its dashboard loads", async () => {
+      Object.assign(mockExtraRouteQuery, { panelId: "p-top", refresh: "1m" });
+      vi.mocked(getDashboard).mockImplementationOnce(() => new Promise(() => {}));
+      wrapper = createWrapper();
+      await flushPromises();
+
+      expect(urlWrites().length).toBeGreaterThan(0);
+      urlWrites().forEach((query) => expect(query.panelId).toBe("p-top"));
+    });
+
+    it("drops panelId when View Panel closes, and later URL syncs leave it out", async () => {
+      await openLink({ panelId: "p-top" });
+      expect(mockMountedRoute.value?.query.panelId).toBe("p-top");
+      const writesBeforeClose = urlWrites().length;
+
+      charts().showViewPanel = false;
+      await flushPromises();
+      const dropped = urlWrites()[writesBeforeClose];
+      expect(dropped).toMatchObject({ dashboard: "test-dashboard-1", tab: "tab-1" });
+      expect(dropped).not.toHaveProperty("panelId");
+
+      wrapper.vm.refreshInterval = 60;
+      await flushPromises();
+      urlWrites()
+        .slice(writesBeforeClose)
+        .forEach((query) => expect(query).not.toHaveProperty("panelId"));
+    });
+
+    it("keeps relative panel times when View Panel closes and panelId leaves the URL", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date("2026-10-08T12:00:00Z"));
+      const ownHour = {
+        config: {
+          panel_time_enabled: true,
+          panel_time_range: { type: "relative", relativeTimePeriod: "1h" },
+        },
+      };
+      await openLink(
+        { panelId: "p-top" },
+        {
+          ...dashboardWithTwoTabs,
+          tabs: [
+            { tabId: "tab-1", name: "Tab 1", panels: [{ id: "p-top", type: "line", ...ownHour }] },
+          ],
+        },
+      );
+      wrapper.vm.dateTimePicker = { getConsumableDateTime: () => ({}) };
+      wrapper.vm.computeAllPanelTimes(true);
+      const loaded = wrapper.vm.currentTimeObjPerPanel["p-top"];
+      expect(loaded).toBeDefined();
+
+      // A later now gives the relative hour a new range, so any recompute would replace it.
+      vi.setSystemTime(new Date("2026-10-08T12:00:30Z"));
+      charts().showViewPanel = false;
+      await flushPromises();
+
+      expect(mockMountedRoute.value?.query).not.toHaveProperty("panelId");
+      expect(wrapper.vm.currentTimeObjPerPanel["p-top"]).toBe(loaded);
+    });
+
+    it("issues the replace that drops panelId before the push of an edit that closes View Panel", async () => {
+      await openLink({ panelId: "p-top" });
+      const writesBeforeClose = urlWrites().length;
+
+      // ViewPanel's edit action closes the view, then pushes the editor route in the same call.
+      charts().showViewPanel = false;
+      global.mockRouterPush({ path: "/dashboards/add_panel" });
+      await flushPromises();
+
+      const pushedAt = global.mockRouterPush.mock.invocationCallOrder.at(-1);
+      const replacedAt = global.mockRouterReplace.mock.invocationCallOrder;
+      expect(urlWrites()[writesBeforeClose]).not.toHaveProperty("panelId");
+      replacedAt.forEach((order: number) => expect(order).toBeLessThan(pushedAt));
+    });
+
+    it("opens the dashboard as usual, with a warning, when the linked panel is not on it", async () => {
+      await openLink({ panelId: "p-deleted" });
+
+      expect(viewPanelOpenedOn).not.toHaveBeenCalled();
+      expect(mockShowWarningNotification).toHaveBeenCalledWith(
+        "dashboard.viewDashboard.linkedPanelNotFound",
+      );
+      expect(wrapper.vm.selectedTabId).toBe("tab-1");
+      expect(urlWrites().at(-1)).not.toHaveProperty("panelId");
+    });
+
+    it("forgets the linked panel on a drilldown to another dashboard, with no warning there", async () => {
+      await openLink({ panelId: "p-top" });
+      viewPanelOpenedOn.mockClear();
+      vi.mocked(getDashboard).mockResolvedValueOnce({
+        dashboardId: "drilled-dashboard",
+        title: "Drilled",
+        variables: { list: [] },
+        tabs: [{ tabId: "d-1", name: "D 1", panels: [{ id: "p-drilled", type: "line" }] }],
+      });
+
+      // The drilldown navigates while View Panel is still open, without the source panelId.
+      const { panelId: _source, ...drilledQuery } = mockMountedRoute.value!.query;
+      mockMountedRoute.value!.query = { ...drilledQuery, dashboard: "drilled-dashboard" };
+      await flushPromises();
+
+      expect(getDashboard).toHaveBeenLastCalledWith(
+        expect.anything(),
+        "drilled-dashboard",
+        "default",
+      );
+      expect(mockShowWarningNotification).not.toHaveBeenCalled();
+      expect(viewPanelOpenedOn).not.toHaveBeenCalled();
+      expect(mockMountedRoute.value?.query).not.toHaveProperty("panelId");
+    });
+
+    it("leaves panelId out of the URL after a drilldown to another tab", async () => {
+      await openLink({ panelId: "p-top" });
+      const writesBeforeDrilldown = urlWrites().length;
+
+      // A same-dashboard drilldown pushes the target tab without the source panelId.
+      const { panelId: _source, ...drilledQuery } = mockMountedRoute.value!.query;
+      mockMountedRoute.value!.query = { ...drilledQuery, tab: "tab-2" };
+      await flushPromises();
+
+      expect(wrapper.vm.selectedTabId).toBe("tab-2");
+      expect(urlWrites().length).toBeGreaterThan(writesBeforeDrilldown);
+      urlWrites()
+        .slice(writesBeforeDrilldown)
+        .forEach((query) => expect(query).not.toHaveProperty("panelId"));
+      expect(mockMountedRoute.value?.query).not.toHaveProperty("panelId");
+    });
+
+    it("opens no panel and writes no panelId for a link without one", async () => {
+      await openLink({});
+
+      expect(viewPanelOpenedOn).not.toHaveBeenCalled();
+      urlWrites().forEach((query) => expect(query).not.toHaveProperty("panelId"));
+    });
+  });
+
   describe("Export", () => {
     let downloads: HTMLAnchorElement[];
 
@@ -2818,7 +3132,15 @@ describe("ViewDashboard", () => {
             },
             RenderDashboardCharts: {
               name: "RenderDashboardCharts",
-              props: ["viewOnly", "kiosk", "fitToScreen", "showTabs", "readOnlySelectors"],
+              props: [
+                "viewOnly",
+                "kiosk",
+                "fitToScreen",
+                "showTabs",
+                "readOnlySelectors",
+                "allowPointExplore",
+                "autoTooltipTimeFormat",
+              ],
               setup() {
                 return { applyLive: inject<Ref<boolean> | null>("dashboardAutoRun", null) };
               },
@@ -2844,6 +3166,34 @@ describe("ViewDashboard", () => {
       expect(charts.props("kiosk")).toBe(false);
       expect(charts.props("readOnlySelectors")).toBe(false);
       expect(wrapper.findComponent({ name: "OPageLayout" }).props("headerClass")).toBe("shrink-0");
+    });
+
+    it.each([
+      ["the normal view", {}, true],
+      ["TV mode", { kioskMode: true }, false],
+      ["print mode", { printMode: true }, false],
+    ])("%s: the panels' point menu is offered %s", async (_name, state, expected) => {
+      Object.assign(global.mockStoreState, state);
+      onTestFinished(() => {
+        Object.assign(global.mockStoreState, { kioskMode: false, printMode: false });
+      });
+      await mountKiosk();
+      const charts = wrapper.findComponent({ name: "RenderDashboardCharts" });
+      expect(charts.props("allowPointExplore")).toBe(expected);
+    });
+
+    it.each([
+      ["the normal view", {}],
+      ["TV mode", { kioskMode: true }],
+      ["print mode", { printMode: true }],
+    ])("%s: the panels name unset tooltip times by bucket", async (_name, state) => {
+      Object.assign(global.mockStoreState, state);
+      onTestFinished(() => {
+        Object.assign(global.mockStoreState, { kioskMode: false, printMode: false });
+      });
+      await mountKiosk();
+      const charts = wrapper.findComponent({ name: "RenderDashboardCharts" });
+      expect(charts.props("autoTooltipTimeFormat")).toBe(true);
     });
 
     it("opens TV mode with a link that keeps the relative range and adds the chosen options", async () => {

@@ -129,7 +129,9 @@ describe("ToolsetsTab", () => {
   it("loads the list when both licenses are on", async () => {
     const { w } = await mountTab(ROWS, { features: { ai_toolsets: "enabled" } });
     wrapper = w;
-    expect(aiToolsets.list).toHaveBeenCalledTimes(1);
+    // The list, then the update and delete grants.
+    expect(aiToolsets.list).toHaveBeenCalledTimes(3);
+    expect(aiToolsets.list).toHaveBeenCalledWith("acme", { limit: 100000 });
   });
 
   it("hides the health columns and says why on a server without them", async () => {
@@ -277,30 +279,85 @@ describe("ToolsetsTab", () => {
     expect(w.find('[data-test="o2-table-th-actions"]').exists()).toBe(true);
   });
 
-  it("shows a viewer no Edit or Delete and never opens the form, so nothing is discovered", async () => {
+  async function mountWithGrants(
+    grants: { update: unknown[]; delete: unknown[]; canCreate?: boolean },
+    url = "/settings/ai_toolsets",
+  ) {
     const row = { ...ROWS[0], enabled: true, status: { state: "ok" } };
-    vi.mocked(aiToolsets.list).mockImplementation(
-      async (_org, params) =>
-        ({
-          data: { toolsets: params?.permission === "update" ? [] : [row], can_create: false },
-        }) as never,
-    );
+    vi.mocked(aiToolsets.list).mockImplementation(async (_org, params) => {
+      const p = params?.permission;
+      const toolsets = p === "update" ? grants.update : p === "delete" ? grants.delete : [row];
+      return { data: { toolsets, can_create: grants.canCreate ?? false } } as never;
+    });
     const h = settingsHarness({});
-    await h.router.push("/settings/ai_toolsets?action=edit&id=1");
+    await h.router.push(url);
     const w = mount(ToolsetsTab, { global: { plugins: h.plugins }, attachTo: document.body });
-    wrapper = w;
     await settle();
     await vi.waitFor(() => expect(w.find('[data-test="o2-table-row-0"]').exists()).toBe(true));
-    expect(aiToolsets.list).toHaveBeenCalledWith(expect.anything(), {
-      limit: 100000,
-      permission: "update",
-    });
+    return { w, router: h.router, row };
+  }
+
+  it("shows a viewer no Edit or Delete and drops an edit link, so nothing is discovered", async () => {
+    const { w, router } = await mountWithGrants(
+      { update: [], delete: [] },
+      "/settings/ai_toolsets?action=edit&id=1",
+    );
+    wrapper = w;
+    for (const permission of ["update", "delete"])
+      expect(aiToolsets.list).toHaveBeenCalledWith(expect.anything(), {
+        limit: 100000,
+        permission,
+      });
     expect(w.find('[data-test="ai-toolset-pagerduty-edit"]').exists()).toBe(false);
     expect(menuAction(w, "delete").exists()).toBe(false);
     expect(w.find('[data-test="o2-table-th-actions"]').exists()).toBe(false);
     expect(w.find('[data-test="ai-toolset-form"]').exists()).toBe(false);
     expect(aiToolsets.get).not.toHaveBeenCalled();
-    expect(h.router.currentRoute.value.query).toEqual({});
+    expect(router.currentRoute.value.query).toEqual({});
+  });
+
+  it("opens a toolset the caller may only see read-only from its name", async () => {
+    const { w, router, row } = await mountWithGrants({ update: [], delete: [] });
+    wrapper = w;
+    vi.mocked(aiToolsets.get).mockResolvedValue({ data: row } as never);
+    const name = w.get('[data-test="ai-toolset-pagerduty-name"]');
+    expect(name.element.tagName).toBe("BUTTON");
+    await name.trigger("click");
+    await settle();
+    expect(router.currentRoute.value.query).toMatchObject({ action: "view", id: "1" });
+    await vi.waitFor(() =>
+      expect(w.find('[data-test="ai-toolset-view-close-btn"]').exists()).toBe(true),
+    );
+    expect(w.find('[data-test="ai-toolset-save-btn"]').exists()).toBe(false);
+  });
+
+  it("offers Edit, toggle and Test from the update list only", async () => {
+    const { w, row } = await mountWithGrants({ update: [ROWS[0]], delete: [] });
+    wrapper = w;
+    expect(row.id).toBe("1");
+    expect(w.find('[data-test="ai-toolset-pagerduty-edit"]').exists()).toBe(true);
+    expect(w.find('[data-test="ai-toolset-pagerduty-enabled"]').exists()).toBe(true);
+    expect(
+      w.find('[data-test="ai-toolset-pagerduty-test"]').exists() || menuAction(w, "test").exists(),
+    ).toBe(true);
+    expect(w.find('[data-test="ai-toolset-pagerduty-delete"]').exists()).toBe(false);
+    expect(menuAction(w, "delete").exists()).toBe(false);
+  });
+
+  it("offers Delete from the delete list only", async () => {
+    const { w } = await mountWithGrants({ update: [], delete: [ROWS[0]] });
+    wrapper = w;
+    expect(w.find('[data-test="ai-toolset-pagerduty-edit"]').exists()).toBe(false);
+    expect(w.find('[data-test="ai-toolset-pagerduty-enabled"]').exists()).toBe(false);
+    expect(w.find('[data-test="ai-toolset-pagerduty-delete"]').exists()).toBe(true);
+    expect(w.find('[data-test="o2-table-th-actions"]').exists()).toBe(true);
+  });
+
+  it("shows Add from can_create alone, even with no toolset to edit", async () => {
+    const { w } = await mountWithGrants({ update: [], delete: [], canCreate: true });
+    wrapper = w;
+    expect(w.find('[data-test="ai-toolsets-add-btn"]').exists()).toBe(true);
+    expect(w.find('[data-test="ai-toolset-pagerduty-edit"]').exists()).toBe(false);
   });
 
   it("drops a create link the caller may not use, so the page never titles a missing form", async () => {
@@ -319,7 +376,7 @@ describe("ToolsetsTab", () => {
   it("leaves editing to the server's Toolsets permission, then turns read-only on a 403", async () => {
     fake.current = fakeAssistant("available", { isAdmin: false });
     vi.mocked(assistantSettings.setToolsetEnabled).mockRejectedValue({ response: { status: 403 } });
-    const { w } = await mountTab([{ ...ROWS[0], enabled: true, status: { state: "ok" } }]);
+    const { w, router } = await mountTab([{ ...ROWS[0], enabled: true, status: { state: "ok" } }]);
     wrapper = w;
     expect(w.find('[data-test="ai-toolsets-add-btn"]').exists()).toBe(true);
     expect(w.find('[data-test="ai-toolsets-view-only"]').exists()).toBe(false);
@@ -332,8 +389,9 @@ describe("ToolsetsTab", () => {
     expect(w.find('[data-test="ai-toolsets-add-btn"]').exists()).toBe(false);
     expect(w.find('[data-test="o2-table-row-actions"]').exists()).toBe(false);
     const name = w.get('[data-test="ai-toolset-pagerduty-name"]');
-    expect(name.element.tagName).toBe("SPAN");
-    expect(name.text()).toBe("pagerduty");
+    await name.trigger("click");
+    await settle();
+    expect(router.currentRoute.value.query).toMatchObject({ action: "view", id: "1" });
   });
 
   it("opens the edit form from the toolset name, as the Edit row action does", async () => {

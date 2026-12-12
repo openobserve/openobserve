@@ -14,8 +14,14 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { describe, expect, it } from "vitest";
+import { toZonedTime } from "date-fns-tz";
 import {
+  bucketFormat,
+  formatBucketPointer,
+  formatBucketTime,
   formatDate,
+  sharedBucketFormat,
+  type BucketWidth,
   isTimeSeries,
   isTimeStamp,
   convertOffsetToSeconds,
@@ -237,6 +243,253 @@ describe("dateTimeUtils", () => {
       const nyResult = getUTCTimestampFromZonedTimestamp(ts, "America/New_York");
       // Results should differ for different timezones
       expect(utcResult).not.toBe(nyResult);
+    });
+  });
+
+  describe("bucket formats", () => {
+    const HOUR_MS = 3_600_000;
+    const DAY_MS = 86_400_000;
+    const DAYS = ["2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z", "2026-12-03T00:00:00Z"];
+    const HOURS = ["2026-12-07T10:00:00Z", "2026-12-07T11:00:00Z"];
+    // UTC buckets, as a histogram without a zone returns them.
+    const format = (
+      isoStarts: string[],
+      widthMs: BucketWidth,
+      viewerZone: string,
+      offsetMs = 0,
+    ) => {
+      const wallMs = isoStarts.map(Date.parse);
+      const clock = { viewerZone, bucketOffsetMs: offsetMs };
+      return bucketFormat(wallMs, widthMs, clock, wallMs[0] - offsetMs);
+    };
+    const chartTime = (iso: string, viewerZone: string) => toZonedTime(Date.parse(iso), viewerZone);
+
+    it.each([
+      ["daily buckets read their date", DAYS, null, "Asia/Kolkata", DAYS[1], "2026-12-02"],
+      [
+        "a UTC day in New York reads its UTC date, not the evening before",
+        DAYS,
+        null,
+        "America/New_York",
+        DAYS[1],
+        "2026-12-02",
+      ],
+      [
+        "a time inside a daily bucket reads that bucket's date",
+        DAYS,
+        null,
+        "UTC",
+        "2026-12-02T06:15:09Z",
+        "2026-12-02",
+      ],
+      [
+        "a lone midnight of a one-day width reads its date",
+        ["2026-12-07T00:00:00Z"],
+        DAY_MS,
+        "America/New_York",
+        "2026-12-07T00:00:00Z",
+        "2026-12-07",
+      ],
+      [
+        "a lone midnight of a month width reads its date",
+        ["2026-12-01T00:00:00Z"],
+        "months",
+        "America/New_York",
+        "2026-12-01T00:00:00Z",
+        "2026-12-01",
+      ],
+      [
+        "a lone midnight of unknown width keeps its time",
+        ["2026-12-07T00:00:00Z"],
+        null,
+        "UTC",
+        "2026-12-07T00:00:00Z",
+        "2026-12-07 00:00",
+      ],
+      [
+        "midnights of an hourly width keep their time",
+        ["2026-12-07T00:00:00Z", "2026-12-08T00:00:00Z"],
+        HOUR_MS,
+        "UTC",
+        "2026-12-08T00:00:00Z",
+        "2026-12-08 00:00",
+      ],
+      [
+        "a minute bucket reads the viewer's clock",
+        ["2026-12-07T10:00:00Z", "2026-12-07T10:01:00Z"],
+        null,
+        "Asia/Kolkata",
+        "2026-12-07T10:01:00Z",
+        "2026-12-07 15:31",
+      ],
+      [
+        "a half-minute width keeps the seconds of a whole-minute start",
+        ["2026-12-07T10:00:00Z"],
+        30_000,
+        "UTC",
+        "2026-12-07T10:00:00Z",
+        "2026-12-07 10:00:00",
+      ],
+    ] as [string, string[], BucketWidth, string, string, string][])(
+      "%s",
+      (_, starts, widthMs, viewerZone, x, expected) => {
+        expect(
+          formatBucketTime(format(starts, widthMs, viewerZone), chartTime(x, viewerZone)),
+        ).toBe(expected);
+      },
+    );
+
+    it("keeps the full format for an invalid time instead of throwing", () => {
+      const daily = format(DAYS, DAY_MS, "UTC");
+      const invalid = formatDate(new Date(Number.NaN));
+      expect(formatBucketTime(daily, Number.NaN)).toBe(invalid);
+      expect(formatBucketPointer(daily, Number.NaN, false)).toBe(invalid);
+    });
+
+    it.each([
+      [
+        "a snapped pointer reads like the point it sits on",
+        DAYS,
+        null,
+        "2026-12-02T00:00:00Z",
+        true,
+        "2026-12-02",
+      ],
+      [
+        "an unsnapped pointer left of a start names that start",
+        DAYS,
+        DAY_MS,
+        "2026-12-01T23:00:00Z",
+        false,
+        "2026-12-02",
+      ],
+      [
+        "an unsnapped pointer past the midpoint names the next start",
+        DAYS,
+        DAY_MS,
+        "2026-12-02T13:00:00Z",
+        false,
+        "2026-12-03",
+      ],
+      [
+        "an unsnapped pointer names the nearest hour on the viewer's clock",
+        HOURS,
+        HOUR_MS,
+        "2026-12-07T10:20:00Z",
+        false,
+        "2026-12-07 15:30",
+      ],
+      [
+        "starts shifted off midnight round to the shifted grid",
+        ["2026-12-01T01:00:00Z", "2026-12-02T01:00:00Z"],
+        DAY_MS,
+        "2026-12-02T00:00:00Z",
+        false,
+        "2026-12-02 06:30",
+      ],
+      [
+        "an unsnapped pointer keeps its exact time when the width is unknown",
+        DAYS,
+        null,
+        "2026-12-01T23:00:00Z",
+        false,
+        "2026-12-02 04:30:00",
+      ],
+      [
+        "an unsnapped pointer keeps its exact time over month buckets",
+        DAYS,
+        "months",
+        "2026-12-01T23:00:00Z",
+        false,
+        "2026-12-02 04:30:00",
+      ],
+    ] as [string, string[], BucketWidth, string, boolean, string][])(
+      "%s",
+      (_, starts, widthMs, x, snapped, expected) => {
+        const kolkata = format(starts, widthMs, "Asia/Kolkata");
+        expect(formatBucketPointer(kolkata, chartTime(x, "Asia/Kolkata"), snapped)).toBe(expected);
+      },
+    );
+
+    it.each([
+      [
+        "the same daily format",
+        [format(DAYS, DAY_MS, "UTC"), format(DAYS, DAY_MS, "UTC")],
+        "2026-12-02",
+      ],
+      [
+        "a daily and an hourly format",
+        [format(DAYS, DAY_MS, "UTC"), format(HOURS, HOUR_MS, "UTC")],
+        "2026-12-02 00:00:00",
+      ],
+      [
+        "daily formats in different zones",
+        [format(DAYS, DAY_MS, "UTC"), format(DAYS, DAY_MS, "UTC", 19_800_000)],
+        "2026-12-02 00:00:00",
+      ],
+      ["no format", [], "2026-12-02 00:00:00"],
+    ])("a tooltip over %s labels a day bucket %s", (_, formats, expected) => {
+      expect(formatBucketTime(sharedBucketFormat(formats), chartTime(DAYS[1], "UTC"))).toBe(
+        expected,
+      );
+    });
+
+    it("rounds a pointer on the viewer's clock in real time across a DST change", () => {
+      const stepMs = 2 * HOUR_MS;
+      const samples = Array.from(
+        { length: 30 },
+        (_, i) => Date.parse("2026-03-07T05:00:00Z") + i * stepMs,
+      );
+      const inNewYork = (ms: number) => toZonedTime(ms, "America/New_York");
+      const steps = bucketFormat(
+        samples,
+        stepMs,
+        { viewerZone: "America/New_York", bucketOffsetMs: 0 },
+        samples[0],
+      );
+      const pointer = inNewYork(Date.parse("2026-03-08T09:00:00Z") - 60_000);
+      expect(formatBucketPointer(steps, pointer, false)).toBe("2026-03-08 05:00");
+    });
+
+    it("keeps a shared day but drops the grid when the widths differ", () => {
+      const shared = sharedBucketFormat([
+        format(DAYS, DAY_MS, "UTC"),
+        format(DAYS, 7 * DAY_MS, "UTC"),
+      ]);
+      const pointer = chartTime("2026-12-01T23:00:00Z", "UTC");
+      expect(formatBucketTime(shared, chartTime(DAYS[1], "UTC"))).toBe("2026-12-02");
+      expect(formatBucketPointer(shared, pointer, false)).toBe("2026-12-01 23:00:00");
+    });
+
+    describe("the panel's tooltip_time_format", () => {
+      const daily = format(DAYS, DAY_MS, "America/New_York");
+      const hourly = format(HOURS, HOUR_MS, "Asia/Kolkata");
+      const day = chartTime(DAYS[1], "America/New_York");
+      const hour = chartTime(HOURS[1], "Asia/Kolkata");
+
+      it.each([
+        ["unset keeps the bucket's own date", undefined, daily, day, "2026-12-02"],
+        ["an unknown value keeps the bucket's own date", "bogus", daily, day, "2026-12-02"],
+        ["date keeps a daily bucket's own day", "date", daily, day, "2026-12-02"],
+        ["date_time shows the viewer's full time", "date_time", daily, day, "2026-12-01 19:00:00"],
+        ["time shows the time alone", "time", daily, day, "19:00:00"],
+        ["unset drops an hourly bucket's seconds", undefined, hourly, hour, "2026-12-07 16:30"],
+        ["date shows an hourly bucket's date", "date", hourly, hour, "2026-12-07"],
+        ["time keeps an hourly bucket's seconds", "time", hourly, hour, "16:30:00"],
+      ])("%s", (_, choice, bucket, x, expected) => {
+        expect(formatBucketTime(bucket, x, { tooltip_time_format: choice })).toBe(expected);
+      });
+
+      it("formats the crosshair's bucket, and the exact pointer when the grid is unknown", () => {
+        const pointer = chartTime("2026-12-02T09:00:00Z", "America/New_York");
+        const time = { tooltip_time_format: "time" };
+        expect(formatBucketPointer(daily, pointer, false, time)).toBe("19:00:00");
+        expect(formatBucketPointer(daily, pointer, true, time)).toBe("04:00:00");
+        const noGrid = format(DAYS, null, "America/New_York");
+        expect(formatBucketPointer(noGrid, pointer, false, { tooltip_time_format: "date" })).toBe(
+          "2026-12-02",
+        );
+      });
     });
   });
 });

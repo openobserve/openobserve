@@ -33,6 +33,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :data-kiosk="kioskMode ? 'true' : undefined"
     >
       <OPageLayout
+        ref="pageLayoutRef"
         bleed
         :main-panel="false"
         :header-class="
@@ -72,13 +73,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             v-if="!isFullscreen && !isEditingLayout"
             v-show="store.state.printMode !== true"
             variant="outline"
-            :size="isMobile ? 'icon-toolbar' : 'sm-toolbar'"
+            :size="iconOnlyActions ? 'icon-toolbar' : 'sm-toolbar'"
             @click="addPanelData"
             data-test="dashboard-panel-add"
             icon-left="add"
             :aria-label="hasNewPanelDraft ? t('dashboard.panelDraft.addPanelDot') : t('panel.add')"
           >
-            <template v-if="!isMobile">{{ t("panel.add") }}</template>
+            <template v-if="!iconOnlyActions">{{ t("panel.add") }}</template>
             <OTooltip
               :content="hasNewPanelDraft ? t('dashboard.panelDraft.addPanelDot') : t('panel.add')"
               shortcut-id="dashboardAddPanel"
@@ -146,18 +147,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <OTooltip
               v-if="config.isEnterprise == 'true' && arePanelsLoading"
               :content="t('panel.cancel')"
-              :disabled="!isMobile"
+              :disabled="!iconOnlyActions"
             >
               <OButton
                 variant="cancel-query"
-                :size="isMobile ? 'icon-toolbar' : 'sm-toolbar'"
+                :size="iconOnlyActions ? 'icon-toolbar' : 'sm-toolbar'"
                 @click="cancelQuery"
                 :aria-label="t('panel.cancel')"
                 data-test="dashboard-cancel-btn"
-                :icon-left="isMobile ? 'cancel' : undefined"
+                :icon-left="iconOnlyActions ? 'cancel' : undefined"
               >
                 <!-- Both labels share one grid cell: Cancel keeps the Refresh width and still fits a longer translation. -->
-                <span v-if="!isMobile" class="grid items-center justify-items-center">
+                <span v-if="!iconOnlyActions" class="grid items-center justify-items-center">
                   <span
                     class="invisible col-start-1 row-start-1 flex items-center gap-1.5"
                     aria-hidden="true"
@@ -171,7 +172,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <OTooltip v-else :content="refreshTooltip" shortcut-id="dashboardRefresh">
               <OButton
                 :variant="refreshVariant"
-                :size="isMobile ? 'icon-toolbar' : 'sm-toolbar'"
+                :size="iconOnlyActions ? 'icon-toolbar' : 'sm-toolbar'"
                 @click="refreshData()"
                 :disabled="arePanelsLoading"
                 :loading="arePanelsLoading"
@@ -179,7 +180,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 data-test="dashboard-refresh-btn"
                 :icon-left="isAutoRunOn ? 'autorenew' : 'refresh'"
               >
-                <template v-if="!isMobile">{{ t("dashboard.viewDashboard.refresh") }}</template>
+                <template v-if="!iconOnlyActions">{{
+                  t("dashboard.viewDashboard.refresh")
+                }}</template>
               </OButton>
             </OTooltip>
             <ODropdown align="end" side="bottom">
@@ -230,13 +233,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             v-if="!isFullscreen && !isEditingLayout"
             v-show="store.state.printMode !== true"
             variant="outline"
-            :size="isMobile ? 'icon-toolbar' : 'sm-toolbar'"
+            :size="iconOnlyActions ? 'icon-toolbar' : 'sm-toolbar'"
             icon-left="edit"
             :aria-label="t('dashboard.layoutEdit.enter')"
             data-test="dashboard-edit-btn"
             @click="enterLayoutEdit"
           >
-            <template v-if="!isMobile">{{ t("dashboard.layoutEdit.edit") }}</template>
+            <template v-if="!iconOnlyActions">{{ t("dashboard.layoutEdit.edit") }}</template>
             <OTooltip :content="t('dashboard.layoutEdit.enter')" />
           </OButton>
           <template v-if="isEditingLayout">
@@ -330,8 +333,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 :url="dashboardShareURL"
                 @copy:success="onDashboardShared"
                 variant="outline"
-                :size="isMobile ? 'icon-toolbar' : 'sm-toolbar'"
-                :show-label="!isMobile"
+                :size="iconOnlyActions ? 'icon-toolbar' : 'sm-toolbar'"
+                :show-label="!iconOnlyActions"
                 data-test="dashboard-share-btn"
               />
               <ODropdown
@@ -411,7 +414,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 <template #trigger>
                   <OButton
                     variant="outline"
-                    :size="isMobile ? 'icon-toolbar' : 'sm-toolbar'"
+                    :size="iconOnlyActions ? 'icon-toolbar' : 'sm-toolbar'"
                     icon-left="more-horiz"
                     :aria-label="
                       hasSettingsDraft
@@ -420,8 +423,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     "
                     data-test="dashboard-more-options-btn"
                   >
-                    <template v-if="!isMobile">{{ t("search.menuMore") }}</template>
-                    <OTooltip v-if="isMobile" :content="t('common.moreOptions')" />
+                    <template v-if="!iconOnlyActions">{{ t("search.menuMore") }}</template>
+                    <OTooltip v-if="iconOnlyActions" :content="t('common.moreOptions')" />
                     <EditorDraftDot
                       v-if="hasSettingsDraft"
                       corner
@@ -608,6 +611,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :folderName="folderNameFromFolderId"
           :selectedDateForViewPanel="selectedDate"
           :allowAlertCreation="true"
+          :allowPointExplore="!store.state.printMode && !kioskMode"
+          :autoTooltipTimeFormat="true"
           @onDeletePanel="onDeletePanel"
           @onMovePanel="onMovePanel"
           @updated:data-zoom="onDataZoom"
@@ -797,6 +802,7 @@ import { useDraftLabel } from "@/components/common/drafts/useDraftLabel";
 import { useLoading } from "@/composables/useLoading";
 import { isEqual } from "lodash-es";
 import { panelRefreshTargets } from "@/utils/dashboard/convertCustomChartData";
+import { findPanelById } from "@/utils/dashboard/findPanel";
 import { getUUID } from "@/utils/zincutils";
 import { createDashboardsContextProvider, contextRegistry } from "@/composables/contextProviders";
 import {
@@ -855,6 +861,9 @@ import PlaylistHoldingCard from "@/components/dashboards/kiosk/PlaylistHoldingCa
 import { pingBackend } from "@/services/health";
 import { raw } from "@/types/i18n";
 
+// Narrower than this page width, the labelled actions and the title no longer share one row, so the labels go.
+const LABELLED_ACTIONS_REM = 70;
+
 const DashboardJsonEditor = defineAsyncComponent(() => {
   return import("./DashboardJsonEditor.vue");
 });
@@ -904,6 +913,29 @@ export default defineComponent({
   setup() {
     const { t } = useI18nTyped();
     const { isMobile } = useBreakpoint();
+    // The page column, not the viewport, decides: the assistant's side panel narrows it on a wide screen.
+    const pageLayoutRef = ref(null);
+    const pageWidth = ref(Number.POSITIVE_INFINITY);
+    let pageObserver: ResizeObserver | null = null;
+    onMounted(() => {
+      const page = pageLayoutRef.value?.$el?.closest?.('[class~="@container/page"]');
+      if (!page || typeof ResizeObserver === "undefined") return;
+      const measure = () => {
+        // A zero width means the kept-alive page is hidden, not narrow.
+        if (page.clientWidth) pageWidth.value = page.clientWidth;
+      };
+      measure();
+      pageObserver = new ResizeObserver(measure);
+      pageObserver.observe(page);
+    });
+    onUnmounted(() => pageObserver?.disconnect());
+    const iconOnlyActions = computed(
+      () =>
+        isMobile.value ||
+        pageWidth.value <
+          LABELLED_ACTIONS_REM *
+            (parseFloat(getComputedStyle(document.documentElement).fontSize) || 16),
+    );
     const route = useRoute();
     const router = useRouter();
     const store = useStore();
@@ -938,7 +970,8 @@ export default defineComponent({
       error: () => false,
     };
 
-    const { showPositiveNotification, showErrorNotification } = useNotifications();
+    const { showPositiveNotification, showErrorNotification, showWarningNotification } =
+      useNotifications();
     const saveConflict = useDashboardSaveConflict();
 
     // Variables manager will be initialized by RenderDashboardCharts
@@ -1088,6 +1121,11 @@ export default defineComponent({
     const selectedTabId: any = ref(route.query.tab ?? null);
     // provide it to child components
     provide("selectedTabId", selectedTabId);
+
+    // The panel a link's panelId opens in View Panel; the URL keeps panelId only while that view is open.
+    const linkedPanelId = ref<string | null>(
+      route.query.panelId ? String(route.query.panelId) : null,
+    );
 
     const { isAutoRunAvailable, isAutoRunOn, toggleAutoRun } = useAutoRunToggle();
     // A wall screen has no Refresh button to apply a variable change, so kiosk applies it live.
@@ -1298,6 +1336,43 @@ export default defineComponent({
     // A query-only replace resolves against this view and would cancel a pending redirect to the list.
     let isLeavingForList = false;
 
+    const dropLinkedPanel = () => {
+      linkedPanelId.value = null;
+      if (route.query.panelId === undefined) return;
+      const { panelId: _dropped, ...query } = route.query;
+      router.replace({ query });
+    };
+
+    // A panelId this dashboard lacks is dropped with a warning, so the dashboard opens as usual.
+    const resolveLinkedPanel = (dashboard: any) => {
+      if (!linkedPanelId.value) return undefined;
+      const linked = findPanelById(dashboard, linkedPanelId.value, route.query.tab);
+      if (!linked) {
+        showWarningNotification(t("dashboard.viewDashboard.linkedPanelNotFound"));
+        dropLinkedPanel();
+      }
+      return linked;
+    };
+
+    // ViewPanel reads its tab from the URL as it mounts, so the linked panel waits for the URL to show it.
+    watch(
+      () =>
+        !!linkedPanelId.value &&
+        route.query.tab === selectedTabId.value &&
+        !!renderDashboardChartsRef.value,
+      () => renderDashboardChartsRef.value.onViewPanel(linkedPanelId.value),
+      { once: true },
+    );
+
+    // Sync, so an edit that closes View Panel and then navigates starts after this replace and wins.
+    watch(
+      () => renderDashboardChartsRef.value?.showViewPanel,
+      (open, wasOpen) => {
+        if (wasOpen && !open && linkedPanelId.value) dropLinkedPanel();
+      },
+      { flush: "sync" },
+    );
+
     const loadDashboard = async (onlyIfRequired = false) => {
       zonePendingPanels.value = {};
       // check if drilldown or soft-refresh request
@@ -1377,7 +1452,11 @@ export default defineComponent({
         if (missingReason ? playlistReporters.missing(missingReason) : playlistReporters.error()) {
           return;
         }
-        showErrorNotification(error?.message || t("dashboard.viewDashboard.failedToLoadDashboard"));
+        showErrorNotification(
+          missingReason === "notFound"
+            ? t("dashboard.viewDashboard.dashboardNotFound")
+            : error?.message || t("dashboard.viewDashboard.failedToLoadDashboard"),
+        );
         goBackToDashboardList();
         return;
       }
@@ -1394,8 +1473,10 @@ export default defineComponent({
 
       // set selected tab from query params
       const selectedTab = dashboard?.tabs?.find((tab: any) => tab.tabId === route.query.tab);
+      const linkedPanel = resolveLinkedPanel(dashboard);
 
-      selectedTabId.value = selectedTab ? selectedTab.tabId : dashboard?.tabs?.[0]?.tabId;
+      selectedTabId.value =
+        linkedPanel?.tab.tabId ?? (selectedTab ? selectedTab.tabId : dashboard?.tabs?.[0]?.tabId);
 
       // if variables data is null, set it to empty list
       if (!(dashboard?.variables && dashboard?.variables?.list.length)) {
@@ -1894,6 +1975,8 @@ export default defineComponent({
       () => route.query.tab,
       (newTabId) => {
         if (newTabId && newTabId !== selectedTabId.value) {
+          // A drilldown to another tab leaves panelId out; the URL sync must not write it back.
+          if (route.query.panelId === undefined) linkedPanelId.value = null;
           selectedTabId.value = newTabId;
           // Variable re-reading is handled by the var-* watcher below
         }
@@ -1909,6 +1992,8 @@ export default defineComponent({
         if (!oldDashboardId) return;
         if (newDashboardId && newDashboardId !== oldDashboardId) {
           openingUrlRefresh = { value: route.query.refresh };
+          // Only an opening link's panelId opens View Panel; a drilldown carries the old dashboard's.
+          dropLinkedPanel();
           isDashboardLoading.value = true;
           try {
             await loadDashboard();
@@ -2440,6 +2525,7 @@ export default defineComponent({
           print: store.state.printMode,
           searchtype: route.query.searchtype,
           ...cellParams, // Keep cell-explorer deep link intact
+          ...(linkedPanelId.value ? { panelId: linkedPanelId.value } : {}),
           ...(kioskMode.value
             ? { ...pickKioskParams(route.query), ...pickPlaylistParams(route.query) }
             : {}),
@@ -3020,6 +3106,8 @@ export default defineComponent({
 
     return {
       isMobile,
+      pageLayoutRef,
+      iconOnlyActions,
       currentDashboardData,
       dashboardRemountKey,
       toggleFullscreen,

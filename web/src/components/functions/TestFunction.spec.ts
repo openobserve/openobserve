@@ -852,4 +852,20 @@ describe("TestFunction.vue Branch Coverage", () => {
       expect(vm.selectedStream.name).toBe("");
     });
   });
+
+  it("names both Add to chat doors for what they add", () => {
+    const wrapper = mount(TestFunction, {
+      props: defaultProps,
+      global: {
+        plugins: [mockI18n],
+        provide: { store: mockStore },
+        stubs: { "query-editor": true, DateTime: true, FullViewContainer: true },
+      },
+    });
+    const vm = wrapper.vm as any;
+    expect([vm.testDoor("query").label, vm.testDoor("events").label]).toEqual([
+      "Add query to chat",
+      "Add test event to chat",
+    ]);
+  });
 });

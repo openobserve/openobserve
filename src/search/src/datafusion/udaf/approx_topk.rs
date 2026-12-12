@@ -27,7 +27,7 @@ use datafusion::{
     common::{internal_err, not_impl_err, plan_err},
     error::Result,
     logical_expr::{
-        Accumulator, AggregateUDFImpl, ColumnarValue, Signature, TypeSignature, Volatility,
+        Accumulator, AggregateUDFImpl, ColumnarValue, Signature, Volatility,
         function::{AccumulatorArgs, StateFieldsArgs},
         utils::format_state_name,
     },
@@ -35,6 +35,8 @@ use datafusion::{
     scalar::ScalarValue,
 };
 use hashbrown::HashMap;
+
+use super::coerce_topk_args;
 
 const APPROX_TOPK: &str = "approx_topk";
 // Bounds k/cap so pre-allocation can't request an allocation large enough to abort the process.
@@ -54,17 +56,7 @@ pub struct ApproxTopK(Signature);
 
 impl ApproxTopK {
     pub fn new() -> Self {
-        Self(Signature::one_of(
-            vec![
-                // String field with Int64 k
-                TypeSignature::Exact(vec![DataType::Utf8, DataType::Int64]),
-                TypeSignature::Exact(vec![DataType::LargeUtf8, DataType::Int64]),
-                // String field with Int64 k and optional Int64 cap
-                TypeSignature::Exact(vec![DataType::Utf8, DataType::Int64, DataType::Int64]),
-                TypeSignature::Exact(vec![DataType::LargeUtf8, DataType::Int64, DataType::Int64]),
-            ],
-            Volatility::Immutable,
-        ))
+        Self(Signature::user_defined(Volatility::Immutable))
     }
 }
 
@@ -83,9 +75,13 @@ impl AggregateUDFImpl for ApproxTopK {
         &self.0
     }
 
+    fn coerce_types(&self, arg_types: &[DataType]) -> Result<Vec<DataType>> {
+        coerce_topk_args(APPROX_TOPK, 1, arg_types)
+    }
+
     fn return_type(&self, arg_types: &[DataType]) -> Result<DataType> {
         match &arg_types[0] {
-            DataType::Utf8 | DataType::LargeUtf8 => {
+            DataType::Utf8 | DataType::LargeUtf8 | DataType::Utf8View => {
                 // Return array of structs: [{value: string, count: int64}]
                 Ok(DataType::List(Arc::new(Field::new(
                     "item",
@@ -136,7 +132,7 @@ impl AggregateUDFImpl for ApproxTopK {
         let value_data_type = args.exprs[0].data_type(args.schema)?;
 
         match value_data_type {
-            DataType::Utf8 | DataType::LargeUtf8 => {
+            DataType::Utf8 | DataType::LargeUtf8 | DataType::Utf8View => {
                 Ok(Box::new(ApproxTopKAccumulator::new(k, cap)))
             }
             other => {
@@ -319,6 +315,11 @@ impl ApproxTopKAccumulator {
                     .map(|v| v.unwrap_or_default().to_string())
                     .collect())
             }
+            DataType::Utf8View => Ok(values
+                .as_string_view()
+                .iter()
+                .map(|v| v.unwrap_or_default().to_string())
+                .collect()),
             other => {
                 internal_err!("APPROX_TOPK received unexpected type {other:?}")
             }
@@ -448,7 +449,10 @@ impl Accumulator for ApproxTopKAccumulator {
 
 #[cfg(test)]
 mod tests {
-    use arrow::array::StringArray;
+    use arrow::{
+        array::{StringArray, StringViewArray},
+        util::pretty::pretty_format_batches,
+    };
     use datafusion::{
         datasource::MemTable, logical_expr::AggregateUDF, physical_expr::expressions::Literal,
         prelude::SessionContext,
@@ -638,5 +642,46 @@ mod tests {
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].num_columns(), 1);
         assert_eq!(results[0].num_rows(), 1);
+    }
+
+    #[tokio::test]
+    async fn test_approx_topk_reads_each_string_type_without_cast() {
+        let values = ["apple", "banana", "apple", "cherry", "banana", "apple"];
+        let arrays: [ArrayRef; 3] = [
+            Arc::new(StringArray::from(values.to_vec())),
+            Arc::new(LargeStringArray::from(values.to_vec())),
+            Arc::new(StringViewArray::from(values.to_vec())),
+        ];
+
+        for array in arrays {
+            let data_type = array.data_type().clone();
+            let schema = Arc::new(Schema::new(vec![Field::new(
+                "item",
+                data_type.clone(),
+                false,
+            )]));
+            let batch = RecordBatch::try_new(Arc::clone(&schema), vec![array]).unwrap();
+            let ctx = SessionContext::new();
+            ctx.register_table(
+                "t",
+                Arc::new(MemTable::try_new(schema, vec![vec![batch]]).unwrap()),
+            )
+            .unwrap();
+            ctx.register_udaf(AggregateUDF::from(ApproxTopK::new()));
+
+            let sql = "SELECT approx_topk(item, 1) AS top FROM t";
+            let explain = ctx.sql(&format!("EXPLAIN {sql}")).await.unwrap();
+            let plan = pretty_format_batches(&explain.collect().await.unwrap())
+                .unwrap()
+                .to_string();
+            assert!(!plan.contains("CAST"), "{data_type}\n{plan}");
+
+            let results = ctx.sql(sql).await.unwrap().collect().await.unwrap();
+            let out = pretty_format_batches(&results).unwrap().to_string();
+            assert!(
+                out.contains("{value: apple, count: 3}"),
+                "{data_type}\n{out}"
+            );
+        }
     }
 }

@@ -26,16 +26,13 @@ import { gt, raw, type I18nKey, type I18nText } from "@/types/i18n";
 import { formatOrgRange, uiIntlLocale } from "@/utils/formatters";
 import { isUserDataStream, type StreamOwnership } from "@/utils/internalStreams";
 
-import type { AssistantHostAdapter, ObjectKind, Sid, Tri } from "./assistantStore.types";
+import type { AssistantHostAdapter, ObjectKind, Tri } from "./assistantStore.types";
 import { periodText } from "./context/contextChips";
 import type { ContextChip, PageContext } from "./context/types";
 import { useAssistantContext } from "./context/useAssistantContext";
 import { getAssistantRuntime } from "./runtime";
 
 export const STARTER_COUNT = 3;
-
-/** How far down the history the "Continue" starter looks for a chat other than the open one. */
-const RECENT_LOOKUP = 5;
 
 const STREAM_TYPES = ["logs", "metrics", "traces"] as const;
 
@@ -58,10 +55,6 @@ export interface Starter {
   label: I18nText;
   prompt: string;
   chips: ContextChip[];
-  /** `recent` only: opens that chat instead of staging. */
-  chatId?: number;
-  /** `recent` only: the chat's session id, which opens it even when this browser never saved it. */
-  sid?: Sid;
   /** A relative window staged with the prompt, so the answer covers what the prompt names. */
   period?: string;
   /** Listed on Home, so an empty answer over the default window may offer the last 1 h (PO A26). */
@@ -96,8 +89,6 @@ interface StarterDraft {
   promptParams?: Record<string, string>;
   kind: StarterKind;
   chips?: ContextChip[];
-  chatId?: number;
-  sid?: Sid;
   period?: string;
 }
 
@@ -236,9 +227,7 @@ export function useAssistantStarters(input: AssistantStartersInput): {
     const home = page === "home" && !input.host;
     if (home && facts.value.home.noData) return finish(homeIngestDrafts(), home);
     if (streamCount.value === 0) return finish(ingestDrafts(), home);
-    // Home lists the user's chats beside its starters, so a Continue starter would repeat one.
-    const recent = page === "home" ? null : recentDraft();
-    return finish(fill(pageDrafts(page, input.host, facts.value), recent, orgName.value), home);
+    return finish(fill(pageDrafts(page, input.host, facts.value), orgName.value), home);
   });
 
   const scope = computed<AssistantScope>(() => {
@@ -255,22 +244,6 @@ export function useAssistantStarters(input: AssistantStartersInput): {
       canWrite: runtime.capability.capability.value.canWrite,
     };
   });
-
-  // History rows, so a chat from another tab or device can be continued too.
-  function recentDraft(): StarterDraft | null {
-    const active = runtime.store.state.shell.activeSid;
-    const row = runtime.history.rows.value
-      .slice(0, RECENT_LOOKUP)
-      .find((candidate) => candidate.sid !== active);
-    if (!row) return null;
-    return {
-      key: "assistant.welcome.starter.recent",
-      params: { title: row.title },
-      kind: "recent",
-      sid: row.sid,
-      ...(row.chatId !== null && { chatId: row.chatId }),
-    };
-  }
 
   return { starters, loading, scope };
 }
@@ -452,12 +425,12 @@ function draft(
   return { key, kind, chips, ...(params && { params }) };
 }
 
-// Page starters first, then recent, then the generic ones, until three distinct remain.
-function fill(page: StarterDraft[], recent: StarterDraft | null, orgName: string): StarterDraft[] {
+// Page starters first, then the generic ones, until three distinct remain.
+function fill(page: StarterDraft[], orgName: string): StarterDraft[] {
   const picked: StarterDraft[] = [];
   const generic = [learnDraft(), healthDraft(orgName)];
-  for (const candidate of [...page.slice(0, STARTER_COUNT), recent, ...generic]) {
-    if (!candidate || picked.some((p) => p.key === candidate.key)) continue;
+  for (const candidate of [...page.slice(0, STARTER_COUNT), ...generic]) {
+    if (picked.some((p) => p.key === candidate.key)) continue;
     picked.push(candidate);
     if (picked.length === STARTER_COUNT) break;
   }
@@ -471,8 +444,6 @@ function finish(drafts: StarterDraft[], home: boolean): Starter[] {
     label: gt(d.key, d.params ?? {}),
     prompt: englishPrompt(d.key, d.promptParams ?? d.params ?? {}),
     chips: d.chips ?? [],
-    ...(d.chatId !== undefined && { chatId: d.chatId }),
-    ...(d.sid !== undefined && { sid: d.sid }),
     ...(d.period !== undefined && { period: d.period }),
     ...(home && { home: true as const }),
     dataTest: `assistant-starter-${index}`,

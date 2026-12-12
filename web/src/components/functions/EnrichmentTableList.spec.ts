@@ -399,6 +399,13 @@ describe("EnrichmentTableList", () => {
   // ── add/update form ────────────────────────────────────────────────────────
 
   describe("add/update form", () => {
+    it("names the header create button like the empty-state action", async () => {
+      const wrapper = mountComponent();
+      await flushPromises();
+
+      expect(wrapper.find('[data-test="enrichment-tables-add-btn"]').text()).toBe("New table");
+    });
+
     it("clicking add button calls showAddUpdateFn and sets showAddJSTransformDialog to true", async () => {
       const wrapper = mountComponent();
       await flushPromises();

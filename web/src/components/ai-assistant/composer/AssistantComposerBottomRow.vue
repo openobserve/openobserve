@@ -30,6 +30,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     </span>
     <span
       class="ms-auto flex flex-none items-center gap-1"
+      data-composer-controls
       data-test="assistant-composer-bar-right"
     >
       <slot name="agent" />

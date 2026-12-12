@@ -131,7 +131,7 @@ import { useListViewState } from "@/composables/useListViewState";
 import { useStore } from "vuex";
 import { useRouter } from "vue-router";
 import { copyToClipboard } from "@/utils/clipboard";
-import { raw, useI18nTyped } from "@/types/i18n";
+import { useI18nTyped } from "@/types/i18n";
 import { confirmLeave } from "@/lib/forms/SaveBar/useLeaveGuard";
 
 import organizationsService from "@/services/organizations";
@@ -616,22 +616,24 @@ export default defineComponent({
       const switchAction =
         !isUpdated && newIdentifier
           ? {
-              label: this.t("organization.switchToIt"),
+              label: this.t("organization.switchToNamed", { name: newName || newIdentifier }),
               dataTest: "organization-created-toast-switch",
               handler: () => this.switchToCreatedOrganization(newIdentifier, reload),
             }
           : undefined;
-      // The identifier keeps the title unique, so two quick creates (even with one name) never collapse
-      // into one toast that holds the first org's action.
-      const createdTitle =
-        newName && newName !== newIdentifier ? `${newName} (${newIdentifier})` : newIdentifier;
       toast({
         variant: "success",
-        title: switchAction ? raw(createdTitle) : undefined,
+        title: switchAction ? this.t("iam.listOrganizations.organizationCreated") : undefined,
         message: isUpdated
           ? this.t("iam.listOrganizations.organizationUpdated")
-          : this.t("iam.listOrganizations.organizationAdded"),
+          : !newIdentifier
+            ? this.t("iam.listOrganizations.organizationAdded")
+            : this.t("iam.listOrganizations.organizationReady", {
+                name: newName || newIdentifier,
+                identifier: newIdentifier,
+              }),
         action: switchAction,
+        timeout: switchAction ? 10000 : undefined,
       });
     },
     joinOrganization() {

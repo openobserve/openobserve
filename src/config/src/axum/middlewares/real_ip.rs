@@ -265,8 +265,9 @@ mod tests {
         )];
         let proxies_only = [("x-forwarded-for", "10.9.9.9, 10.1.1.1")];
         let unreadable = [("x-forwarded-for", "203.0.113.9, unknown, 10.0.0.2")];
+        let cgnat_client = [("x-forwarded-for", "203.0.113.9, 100.96.1.5")];
         #[rustfmt::skip]
-        let cases: [Case; 10] = [
+        let cases: [Case; 11] = [
             ("public peer", any, dflt, "203.0.113.5", &spoofed, "203.0.113.5"),
             ("private proxy", any, dflt, "10.0.0.9", &spoofed, "198.51.100.1"),
             ("mapped IPv4 proxy", "XRealIp", dflt, "::ffff:10.0.0.9", &spoofed, "198.51.100.2"),
@@ -275,6 +276,7 @@ mod tests {
             ("rightmost non-proxy hop", xff, dflt, "10.0.0.9", &hops, "203.0.113.9"),
             ("every hop a proxy", xff, dflt, "10.0.0.9", &proxies_only, "10.1.1.1"),
             ("unreadable hop", xff, dflt, "10.0.0.9", &unreadable, "10.0.0.9"),
+            ("CGNAT client", xff, dflt, "10.0.0.9", &cgnat_client, "100.96.1.5"),
             ("malformed CIDRs", "XRealIp", malformed, "10.0.0.9", &spoofed, "10.0.0.9"),
             ("valid CIDR beside them", "XRealIp", malformed, "192.0.2.4", &spoofed, "198.51.100.2"),
         ];

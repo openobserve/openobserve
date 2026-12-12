@@ -26,14 +26,22 @@ describe("resolveUrlViewToggle", () => {
     expect(resolveUrlViewToggle("patterns", false)).toBe("logs");
   });
 
-  it.each(["traces", "metrics"])("falls back to logs for patterns on a %s stream", (type) => {
-    expect(resolveUrlViewToggle("patterns", true, type)).toBe("logs");
+  it.each([
+    ["patterns", "traces"],
+    ["patterns", "metrics"],
+    ["visualize", "traces"],
+    ["visualize", "metrics"],
+  ])("falls back to logs for %s on a %s stream", (view, type) => {
+    expect(resolveUrlViewToggle(view, true, type)).toBe("logs");
   });
 
-  it("keeps patterns on a logs stream or when the link names no type", () => {
-    expect(resolveUrlViewToggle("patterns", true, "logs")).toBe("patterns");
-    expect(resolveUrlViewToggle("patterns", true, undefined)).toBe("patterns");
-  });
+  it.each(["patterns", "visualize"])(
+    "keeps %s on a logs stream or when the link names no type",
+    (view) => {
+      expect(resolveUrlViewToggle(view, true, "logs")).toBe(view);
+      expect(resolveUrlViewToggle(view, true, undefined)).toBe(view);
+    },
+  );
 
   it.each(["bogus", "", undefined, null, ["logs", "build"], 3])(
     "falls back to logs for %s",

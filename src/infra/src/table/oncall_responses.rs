@@ -57,12 +57,10 @@ impl TeamPage {
     }
 }
 
-/// Where a new record came from: the owner record an impacted one opened beside, and the user
-/// who triggered it by hand (re-checked at every send). Both `None` for a system firing.
+/// Where a new record came from: the owner record an impacted one opened beside.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Provenance<'a> {
     pub origin_response_id: Option<&'a str>,
-    pub requested_by: Option<&'a str>,
 }
 
 /// A [TeamPage]'s columns, in the order `into_tuple` reads them.
@@ -280,7 +278,7 @@ pub async fn open(
         // Copied at open, so the page keeps pointing where the alert pointed when it fired.
         runbook_url: Set(runbook_for(org_id, subject).await),
         exhausted_at: Set(None),
-        requested_by: Set(provenance.requested_by.map(str::to_string)),
+        requested_by: Set(None),
         updated_at: Set(now_micros()),
     };
     let inserted = model.insert(client).await?;

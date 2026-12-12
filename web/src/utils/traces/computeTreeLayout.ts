@@ -90,8 +90,9 @@ export function computeTreeLayout(
     d: 0,
   }));
   const seen = new Set<string>();
-  while (queue.length) {
-    const { id, d } = queue.shift()!;
+  // Head index instead of shift(): shift is O(n) per pop on large frontiers.
+  for (let head = 0; head < queue.length; head++) {
+    const { id, d } = queue[head];
     if (seen.has(id)) continue;
     seen.add(id);
     depth.set(id, d);

@@ -287,6 +287,15 @@ describe("effects: store, telemetry and engine", () => {
     expect(engine.mock.calls.map(([, effect]) => effect.kind)).toEqual(["cancel", "restore"]);
   });
 
+  it("titles the chat with a generated title as the server stores it, a cut one's ellipsis kept", () => {
+    const { store, sid, runner } = setup();
+    const cut = "Why are there so many 5xx errors in the checkout service after the…";
+    runner.applyEffects(sid, { stream: [{ kind: "animateTitle", title: ` ${cut} ` }], turn: [] });
+    const session = store.state.sessions[sid] as AssistantSession;
+    expect(session.title).toBe(cut);
+    expect(session.titleSource).toBe("generated");
+  });
+
   it("restores the snapshot and removes the optimistic user message on a refusal (constraint 13)", () => {
     const { store, sid, runner, scope } = setup();
     const session = store.state.sessions[sid] as AssistantSession;

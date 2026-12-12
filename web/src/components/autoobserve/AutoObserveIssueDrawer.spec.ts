@@ -20,6 +20,9 @@ import store from "@/test/unit/helpers/store";
 import router from "@/test/unit/helpers/router";
 import AutoObserveIssueDrawer from "./AutoObserveIssueDrawer.vue";
 
+const copy = vi.hoisted(() => vi.fn());
+vi.mock("@/utils/clipboard", () => ({ copyToClipboard: copy }));
+
 describe("AutoObserveIssueDrawer for a live incident", () => {
   const liveItem = {
     finding: {
@@ -55,7 +58,7 @@ describe("AutoObserveIssueDrawer for a live incident", () => {
           ODrawer: {
             props: ["title", "subTitle"],
             template:
-              "<div><h1 data-test='t'>{{ title }}</h1><p data-test='s'>{{ subTitle }}</p><slot name='header-right' /><slot /></div>",
+              "<div><h1 data-test='t'>{{ title }}</h1><p data-test='s'>{{ subTitle }}</p><slot name='header-left' /><slot name='header-right' /><slot /></div>",
           },
           LiveIssueBody: {
             name: "LiveIssueBody",
@@ -67,7 +70,11 @@ describe("AutoObserveIssueDrawer for a live incident", () => {
     });
     await flushPromises();
     expect(wrapper.get("[data-test='t']").text()).toBe("pay_api (logs) stopped sending data");
-    expect(wrapper.get("[data-test='s']").text()).toMatch(/^V5wPnqa6 · /);
+    // The subtitle names the finding, never the raw id; the id is one Copy ID click away.
+    expect(wrapper.get("[data-test='s']").text()).toMatch(/^Stopped sending data · /);
+    expect(wrapper.text()).not.toContain("V5wPnqa6");
+    await wrapper.get("[data-test='autoobserve-issue-copy-id']").trigger("click");
+    expect(copy).toHaveBeenCalledWith("V5wPnqa6c0qfMLxGTdrwcF68Xq8", expect.anything());
     const body = wrapper.findComponent({ name: "LiveIssueBody" });
     expect(body.props("initialTab")).toBe("analysis");
     await wrapper.get("[data-test='autoobserve-issue-open-incident']").trigger("click");

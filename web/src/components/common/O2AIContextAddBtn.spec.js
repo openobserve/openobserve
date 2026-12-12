@@ -34,6 +34,7 @@ describe("O2AIContextAddBtn", () => {
         stubs: {},
       },
       props: {
+        label: "Add field to chat",
         class: "",
         size: "xs",
         style: "",
@@ -57,6 +58,11 @@ describe("O2AIContextAddBtn", () => {
     store.state.zoConfig.ai_enabled = false;
     await wrapper.vm.$nextTick();
     expect(wrapper.find('[data-test="o2-ai-context-add-btn"]').exists()).toBe(false);
+  });
+
+  it("is named by the action its caller passes, not by the assistant's own button", () => {
+    const button = wrapper.find('[data-test="o2-ai-context-add-btn"]');
+    expect(button.attributes("aria-label")).toBe("Add field to chat");
   });
 
   it("emits sendToAiChat event when clicked", async () => {

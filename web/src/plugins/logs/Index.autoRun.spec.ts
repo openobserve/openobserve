@@ -156,6 +156,13 @@ describe("Logs Index — first landing and URL loads (item 2)", { timeout: 30000
     await router.replace({ path: router.currentRoute.value.path, query: {} });
   });
 
+  it("the stream-list skeleton clears once the first load ends, even when no list arrived", async () => {
+    await land({}, { auto_query_enabled: true, query_on_stream_selection: true });
+    wrapper.vm.searchObj.data.streamResults = {};
+    await nextTick();
+    expect(wrapper.vm.streamListPending).toBe(false);
+  });
+
   it("#14759: Auto Run off restores the last stream and runs nothing", async () => {
     localStorage.setItem("oo_toggle_auto_run", "false");
     localStorage.setItem(`oo_logs_selected_stream_logs_${org}`, '["k8s_json"]');

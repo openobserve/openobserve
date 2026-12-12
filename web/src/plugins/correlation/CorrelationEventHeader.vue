@@ -18,7 +18,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   <!-- Source Event Banner -->
   <div
     v-if="sourceEvent && (sourceEvent.timestamp || sourceEvent.message)"
-    class="px-page-edge border-card-glass-border bg-card-glass-bg flex items-start gap-3 border-b border-solid py-2"
+    class="border-card-glass-border bg-card-glass-bg flex items-start gap-3 border-b border-solid py-2"
+    :class="edgePadding"
   >
     <OTag
       v-if="sourceEvent.severity"
@@ -42,7 +43,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   <!-- Chips Row -->
   <div
     v-if="hasChips || $slots['chip-actions']"
-    class="px-page-edge border-card-glass-border flex items-center gap-6 border-b border-solid"
+    class="border-card-glass-border flex items-center gap-6 border-b border-solid"
+    :class="edgePadding"
   >
     <!-- Context chips (Correlated by) — flex-1 so it occupies exactly the space
          left after the shrink-0 subject section (toggles + dynamic badge). Its
@@ -292,12 +294,16 @@ const props = withDefaults(
     droppedDimensions?: DroppedDimension[];
     /** Set when the streams cover more than the record's own place; it brings the note. */
     placeScope?: PlaceScope | null;
+    /** Doubles the side inset for hosts whose table runs edge to edge inside a padded page. */
+    indent?: boolean;
   }>(),
   {
     overflowMode: "threshold",
     overflowThreshold: 4,
   },
 );
+
+const edgePadding = computed(() => (props.indent ? "px-6" : "px-page-edge"));
 
 const emit = defineEmits<{
   "update:activeSubject": [value: string | null];

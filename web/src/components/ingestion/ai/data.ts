@@ -699,7 +699,6 @@ for (const category of realCategories) {
 
 const toCard = (entry: ManifestEntry): AIIntegration => {
   const existing = existingByContentSlug.get(entry.slug);
-  const fmLogos = getAICardLogos(entry.slug);
   return {
     slug: entry.slug,
     name: entry.name,
@@ -707,16 +706,21 @@ const toCard = (entry: ManifestEntry): AIIntegration => {
     docURL: entry.docURL ?? existing?.docURL ?? "",
     keywords: entry.keywords ?? existing?.keywords ?? [],
     contentSlug: entry.slug,
-    // Logo precedence: manifest entry → the card's frontmatter logo → a
-    // hardcoded fallback. (Manifest filename → bundled asset URL, or absolute
-    // URL as-is.) `logo_dark`/`logoDark` is the optional dark-mode variant.
-    // Falling back to the frontmatter means a single `logo:` in the md shows in
-    // both the sidebar menu and the card hero — one authoring spot.
-    logo: resolveAICardLogo(entry.slug, entry.logo) || fmLogos.logo || existing?.logo,
-    logoDark:
-      resolveAICardLogo(entry.slug, entry.logoDark ?? (entry as any).logo_dark) ||
-      fmLogos.logoDark ||
-      existing?.logoDark,
+    // Getters: logos come from the lazily loaded card content, so they resolve once it loads.
+    get logo() {
+      return (
+        resolveAICardLogo(entry.slug, entry.logo) ||
+        getAICardLogos(entry.slug).logo ||
+        existing?.logo
+      );
+    },
+    get logoDark() {
+      return (
+        resolveAICardLogo(entry.slug, entry.logoDark ?? (entry as any).logo_dark) ||
+        getAICardLogos(entry.slug).logoDark ||
+        existing?.logoDark
+      );
+    },
   };
 };
 

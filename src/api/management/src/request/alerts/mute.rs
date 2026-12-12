@@ -304,10 +304,10 @@ mod tests {
         let mut alert = config::meta::alerts::alert::Alert::default();
         alert.id = Some(alert_id);
         alert.name = "checkout errors".to_string();
-        common::infra::config::ALERTS
-            .write()
-            .await
-            .insert(format!("{org}/{alert_id}"), (folder, alert));
+        common::infra::config::ALERTS.write().await.insert(
+            format!("{org}/{alert_id}"),
+            (folder, std::sync::Arc::new(alert)),
+        );
         let alert_id = alert_id.to_string();
         let hour = 3_600_000_000;
         let group = |key: &str| serde_json::json!({ "alert_id": alert_id, "group_key": key });

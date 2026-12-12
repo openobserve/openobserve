@@ -251,6 +251,8 @@ export interface RenderedBlock {
   links: string[];
   /** A completed block shown as text for good: its shape or output was rejected, or it ran out of time twice. */
   plain: boolean;
+  /** The raw text shown until the worker's parse lands, which a screen reader should not read. */
+  pending?: boolean;
 }
 
 /** What the worker reports per job; the scheduler times a job from its `start`. */
@@ -702,7 +704,7 @@ function placeholder(job: Job): RenderedBlock {
   const cached = placeholders.get(job.blockId);
   if (cached?.key === job.key) return cached.block;
   const parts = plainResult(job.blockId, job.text).parts;
-  const block = { blockId: job.blockId, parts, claims: [], links: [], plain: false };
+  const block = { blockId: job.blockId, parts, claims: [], links: [], plain: false, pending: true };
   placeholders.delete(job.blockId);
   placeholders.set(job.blockId, { key: job.key, block });
   if (placeholders.size > MEMO_LIMIT)

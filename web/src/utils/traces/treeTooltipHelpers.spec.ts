@@ -21,6 +21,7 @@ import {
   generateNodeTooltipContent,
   generateEdgeTooltipContent,
   findIncomingEdgeForNode,
+  isHiddenTreeEdge,
   calculateRootNodeMetrics,
   generateTracePatternTooltipContent,
   generatePatternNodeTooltipContent,
@@ -82,6 +83,23 @@ describe("treeTooltipHelpers", () => {
       // Point above the line
       const dist = pointToBezierDistance(50, 10, shape);
       expect(dist).toBeCloseTo(10, 0);
+    });
+
+    it("finds a point on a long edge between the sampled points", () => {
+      const shape = {
+        x1: 0,
+        y1: 344,
+        cpx1: 516.67,
+        cpy1: 344,
+        cpx2: 516.67,
+        cpy2: 344,
+        x2: 1033.34,
+        y2: 344,
+      };
+
+      for (const x of [40, 150, 300, 880, 990]) {
+        expect(pointToBezierDistance(x, 344, shape)).toBeLessThan(1);
+      }
     });
 
     it("should calculate distance to curved bezier", () => {
@@ -215,6 +233,19 @@ describe("treeTooltipHelpers", () => {
       const edge = findIncomingEdgeForNode("non-existent", "any-parent", edges);
 
       expect(edge).toBeNull();
+    });
+  });
+
+  describe("isHiddenTreeEdge", () => {
+    it("treats a curve drawn at opacity 0 as hidden", () => {
+      expect(isHiddenTreeEdge({ style: { opacity: 0 } })).toBe(true);
+    });
+
+    it("keeps visible and dimmed curves hoverable", () => {
+      expect(isHiddenTreeEdge({ style: { opacity: 1 } })).toBe(false);
+      expect(isHiddenTreeEdge({ style: { opacity: 0.08 } })).toBe(false);
+      expect(isHiddenTreeEdge({ style: {} })).toBe(false);
+      expect(isHiddenTreeEdge({})).toBe(false);
     });
   });
 

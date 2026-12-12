@@ -261,6 +261,8 @@ import type { RegionJoinInfo } from "@/utils/dashboard/convertMapsData";
 import type { SankeyNotice } from "@/utils/dashboard/convertSankeyData";
 import type { TreemapNotice } from "@/utils/dashboard/convertTreemapData";
 import type { FunnelNotice } from "@/utils/dashboard/convertFunnelData";
+import type { FlameGraphNotice } from "@/utils/dashboard/convertFlameGraphPanelData";
+import type { BoxplotNotice } from "@/utils/dashboard/convertBoxplotData";
 import {
   buildPanelNotices,
   seriesTotalBoundOf,
@@ -320,6 +322,14 @@ export default defineComponent({
     },
     funnelNotice: {
       type: Object as PropType<FunnelNotice | null>,
+      default: null,
+    },
+    flameGraphNotice: {
+      type: Object as PropType<FlameGraphNotice | null>,
+      default: null,
+    },
+    boxplotNotice: {
+      type: Object as PropType<BoxplotNotice | null>,
       default: null,
     },
     serverPartial: {
@@ -407,6 +417,8 @@ export default defineComponent({
           sankeyNotice: props.sankeyNotice,
           treemapNotice: props.treemapNotice,
           funnelNotice: props.funnelNotice,
+          flameGraphNotice: props.flameGraphNotice,
+          boxplotNotice: props.boxplotNotice,
           serverPartial: props.serverPartial,
           partialReasons: props.serverPartialReasons,
           interrupted: props.isPartialData && !props.isPanelLoading,

@@ -60,6 +60,8 @@ describe("ensureBrowserRum", () => {
     await ensureBrowserRum("acme");
 
     expect(getConfigFull).toHaveBeenCalledWith("acme");
+    // The SDK chunk loads on a later tick; the user is set once it has started.
+    await vi.waitFor(() => expect(rumSdk.setUser).toHaveBeenCalledTimes(1));
     expect(rumInit).toHaveBeenCalledTimes(1);
     expect(logsInit).toHaveBeenCalledTimes(1);
     expect(rumSdk.setUser).toHaveBeenCalledWith({
@@ -73,6 +75,7 @@ describe("ensureBrowserRum", () => {
   it("does not fetch the config again once RUM has started", async () => {
     await ensureBrowserRum("acme");
     await ensureBrowserRum("beta");
+    await vi.waitFor(() => expect(rumInit).toHaveBeenCalledTimes(1));
 
     expect(getConfigFull).toHaveBeenCalledTimes(1);
     expect(rumInit).toHaveBeenCalledTimes(1);

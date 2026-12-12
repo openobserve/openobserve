@@ -84,13 +84,53 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         data-test="assistant-msg-share-link"
         @click="copyLink"
       />
+      <template v-if="turnId && rateable">
+        <OSeparator vertical class="mx-0.5 my-1.5" />
+        <AssistantIconButton
+          :label="t('assistant.message.helpful')"
+          :icon="vote?.vote === 'up' ? assistantGlyph.helpfulOn : assistantGlyph.helpful"
+          :pressed="vote?.vote === 'up'"
+          data-test="assistant-msg-helpful"
+          @click="record({ vote: 'up' })"
+        />
+        <ODropdown align="start">
+          <template #trigger>
+            <AssistantIconButton
+              :label="notHelpfulLabel"
+              :icon="
+                vote?.vote === 'down' ? assistantGlyph.notHelpfulOn : assistantGlyph.notHelpful
+              "
+              data-test="assistant-msg-not-helpful"
+            />
+          </template>
+          <ODropdownGroup :label="t('assistant.message.whatWentWrong')">
+            <ODropdownItem
+              v-for="reason in FEEDBACK_REASONS"
+              :key="reason"
+              class="max-md:min-h-11 pointer-coarse:min-h-11"
+              :data-test="`assistant-msg-not-helpful-${reason}`"
+              @select="record({ vote: 'down', reason })"
+            >
+              {{ t(REASON_KEYS[reason]) }}
+            </ODropdownItem>
+          </ODropdownGroup>
+        </ODropdown>
+      </template>
     </template>
   </div>
 </template>
 
 <script lang="ts">
+import { reactive } from "vue";
+
+import type { AnswerFeedbackReason } from "@/services/assistantAnalytics";
 import type { ChatMessage } from "@/ts/interfaces/chat";
-import type { I18nText } from "@/types/i18n";
+import type { I18nKey, I18nText } from "@/types/i18n";
+
+type AnswerVote = { vote: "up" } | { vote: "down"; reason: AnswerFeedbackReason };
+
+/** A down vote read back from the chat names no reason when it was cast without one. */
+type ShownVote = { vote: "up" } | { vote: "down"; reason: AnswerFeedbackReason | null };
 
 export interface AssistantMessageActionsProps {
   sid: string;
@@ -108,19 +148,44 @@ export interface AssistantMessageActionsProps {
   canRegenerate?: boolean;
   /** A stale answer's Re-run asks again over its range moved to now instead of regenerating it. */
   fresh?: { turnId: string; range: I18nText | null } | null;
+  /** A completed answer takes a thumbs vote; a failed or stopped one does not. */
+  rateable?: boolean;
 }
 
 /** How long a copy button shows its check (EB-09 AC 5). */
 export const COPIED_MS = 2_000;
 /** Long enough to read who can open the link, when no room beside the button takes the bubble. */
 const LINK_TOAST_MS = 3_500;
+
+const FEEDBACK_REASONS: readonly AnswerFeedbackReason[] = [
+  "wrong_data",
+  "wrong_query",
+  "too_slow",
+  "other",
+];
+
+const REASON_KEYS = {
+  wrong_data: "assistant.message.feedbackReason.wrongData",
+  wrong_query: "assistant.message.feedbackReason.wrongQuery",
+  too_slow: "assistant.message.feedbackReason.tooSlow",
+  other: "assistant.message.feedbackReason.other",
+} as const satisfies Record<AnswerFeedbackReason, I18nKey>;
+
+// Votes cast on this page, each standing until the answer carries a stored vote other than the one it replaced.
+const votes = reactive(new Map<string, AnswerVote>());
+const replaced = new Map<string, unknown>();
+// One save per answer at a time, so the server keeps the last vote cast and a lost one falls back to the last it took.
+const saving = new Map<string, Promise<void>>();
+const confirmed = new Map<string, AnswerVote>();
+
 // A narrow window with a mouse keeps the bubble's buttons small; only touch needs the larger target.
 const PROMPT_BUTTON =
   "pointer-fine:max-md:min-h-0! pointer-fine:max-md:min-w-0! text-text-secondary!";
 </script>
 
 <script setup lang="ts">
-import { computed, inject, onBeforeUnmount, ref } from "vue";
+import { useMutation } from "@tanstack/vue-query";
+import { computed, inject, onBeforeUnmount, ref, toRaw } from "vue";
 
 import AssistantIconButton from "@/components/ai-assistant/common/AssistantIconButton.vue";
 import { assistantGlyph } from "@/components/ai-assistant/common/glyphs";
@@ -140,10 +205,16 @@ import {
   useTurnLock,
 } from "@/composables/assistant/pure";
 import { queryClient } from "@/composables/query/queryClient";
+import OSeparator from "@/lib/core/Separator/OSeparator.vue";
 import { confirmCopy } from "@/lib/feedback/Toast/copyConfirm";
 import { toast } from "@/lib/feedback/Toast/useToast";
+import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
+import ODropdownGroup from "@/lib/overlay/Dropdown/ODropdownGroup.vue";
+import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
 import type { ShareView } from "@/services/ai_chat_share";
 import { chatSharesQuery } from "@/services/ai_chat_share.queries";
+import type { AnswerFeedbackBody } from "@/services/assistant";
+import { answerFeedbackMutation } from "@/services/assistant.queries";
 import { trackAssistant } from "@/services/assistantAnalytics";
 import { raw, useI18nTyped } from "@/types/i18n";
 import { copyToClipboard } from "@/utils/clipboard";
@@ -159,6 +230,7 @@ const props = withDefaults(defineProps<AssistantMessageActionsProps>(), {
   prompt: null,
   canRegenerate: true,
   fresh: null,
+  rateable: false,
 });
 
 defineSlots<{ versions?: () => unknown }>();
@@ -171,6 +243,7 @@ const turnLock = useTurnLock(() => props.sid);
 const view = useAssistantSession(() => props.sid);
 const org = () => view.session.value?.org ?? "";
 const branching = useBranchChat(org);
+const feedback = useMutation(() => answerFeedbackMutation(org()));
 
 // A role that cannot chat reads its chats only, so nothing here may start a turn.
 const asks = computed(() => capability.value.gate !== "no_permission");
@@ -188,6 +261,22 @@ const copyName = computed(() =>
   props.variant === "prompt"
     ? t("assistant.message.copyPrompt")
     : t("assistant.message.copyAnswer"),
+);
+
+// Each version of an answer is its own answer to rate.
+// Keyed by user and org too, so a vote never shows to another account or org in this tab.
+const voteKey = computed(
+  () => `${store.state.userOrgKey}:${props.sid}:${props.turnId}:${props.version?.current ?? 1}`,
+);
+const vote = computed<ShownVote | null>(() => {
+  const local = votes.get(voteKey.value);
+  const current = replaced.get(voteKey.value) === toRaw(props.message.feedback);
+  return local && current ? local : storedVote();
+});
+const notHelpfulLabel = computed(() =>
+  vote.value?.vote === "down" && vote.value.reason
+    ? t("assistant.message.notHelpfulBecause", { reason: t(REASON_KEYS[vote.value.reason]) })
+    : t("assistant.message.notHelpful"),
 );
 
 const copied = ref(false);
@@ -261,11 +350,70 @@ function branch(): void {
   });
 }
 
+function storedVote(): ShownVote | null {
+  const stored = props.message.feedback;
+  if (stored?.rating === "up") return { vote: "up" };
+  if (stored?.rating !== "down") return null;
+  const reason = FEEDBACK_REASONS.find((known) => known === stored.comment) ?? null;
+  return { vote: "down", reason };
+}
+
+// Only a changed vote is sent, so a second click on the same thumb or reason records nothing twice.
+async function record(next: AnswerVote): Promise<void> {
+  if (!props.turnId) return;
+  const reasonOf = (entry: ShownVote | null) => (entry?.vote === "down" ? entry.reason : null);
+  if (vote.value?.vote === next.vote && reasonOf(vote.value) === reasonOf(next)) return;
+  const key = voteKey.value;
+  if (!votes.has(key)) replaced.set(key, toRaw(props.message.feedback));
+  votes.set(key, next);
+  const footer = footerOf(props.message);
+  const traceId = footer?.traceId;
+  const body: AnswerFeedbackBody = {
+    rating: next.vote,
+    feedback_type: next.vote === "up" ? "thumbs_up" : "thumbs_down",
+    ...(next.vote === "down" && { comment: next.reason }),
+    // The answer's own server id names the version shown, as Share link and Branch do.
+    turn_id: footer?.serverTurnId ?? props.turnId,
+    session_id: props.sid,
+    ...(traceId && { trace_id: traceId }),
+  };
+  const ids = { sid: props.sid, turnId: props.turnId, traceId };
+  const send = async () => {
+    const reply = await feedback.mutateAsync(body).catch(() => null);
+    // Only a storage error loses the vote; with history off or a turn the chat lacks, nothing could keep it.
+    if (reply && reply.stored_reason !== "unavailable") {
+      confirmed.set(key, next);
+      trackAssistant("ai_answer_feedback", next, ids);
+      return;
+    }
+    // A later vote that replaced this one keeps its own state.
+    if (toRaw(votes.get(key)) !== next) return;
+    const kept = confirmed.get(key);
+    if (kept) votes.set(key, kept);
+    else votes.delete(key);
+    toast({ variant: "error", message: t("assistant.message.feedbackFailed") });
+  };
+  const save = (saving.get(key) ?? Promise.resolve()).then(send);
+  saving.set(key, save);
+  await save;
+  if (saving.get(key) === save) saving.delete(key);
+}
+
+// The edit is captioned with its message's 1-based place among this chat's prompts.
 function editPrompt(): void {
-  store.stage(props.sid, {
-    text: String(props.message.content ?? ""),
-    chips: props.message.chips ?? [],
-    mode: "replace",
+  const { message } = props;
+  const prompts = (store.state.sessions[props.sid]?.messages ?? []).filter(
+    (m) => m.role === "user",
+  );
+  const at = prompts.findIndex(
+    (m) => toRaw(m) === toRaw(message) || (!!message.turnId && m.turnId === message.turnId),
+  );
+  if (at < 0) return;
+  store.startEdit(props.sid, {
+    text: String(message.content ?? ""),
+    chips: message.chips ?? [],
+    images: message.images ?? [],
+    from: at + 1,
   });
   host?.focusComposer();
 }

@@ -18,6 +18,8 @@ import { mount } from "@vue/test-utils";
 import i18n from "@/locales";
 import SearchResultSkeleton from "./SearchResultSkeleton.vue";
 import { searchState } from "@/composables/useLogs/searchState";
+import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
+import { liveRegions } from "@/test/unit/helpers/liveRegions";
 
 describe("SearchResultSkeleton", () => {
   const { searchObj } = searchState();
@@ -29,9 +31,17 @@ describe("SearchResultSkeleton", () => {
 
   const mountSkeleton = () => mount(SearchResultSkeleton, { global: { plugins: [i18n] } });
 
+  it("says Loading once for the results, not once per placeholder (#34)", () => {
+    const wrapper = mountSkeleton();
+    expect(wrapper.findAllComponents(OSkeleton).length).toBeGreaterThan(10);
+    const regions = liveRegions(wrapper.element);
+    expect(regions).toHaveLength(1);
+    expect(regions[0].textContent).toBe("Loading");
+    wrapper.unmount();
+  });
+
   it("reserves the histogram strip when the histogram is on", () => {
     const wrapper = mountSkeleton();
-    expect(wrapper.attributes("aria-busy")).toBe("true");
     expect(wrapper.find('[data-test="logs-search-result-loading-histogram"]').exists()).toBe(true);
     wrapper.unmount();
   });

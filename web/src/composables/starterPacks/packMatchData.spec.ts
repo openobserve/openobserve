@@ -17,6 +17,7 @@ import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { defineComponent } from "vue";
 
+import { queryClient } from "@/composables/query/queryClient";
 import type { AlertLibraryEntry } from "@/types/alertLibrary";
 
 const fake = vi.hoisted(() => ({
@@ -27,6 +28,8 @@ const fake = vi.hoisted(() => ({
   files: {} as Record<string, unknown>,
   schemaReads: [] as Array<{ name: string; force: boolean }>,
   failForced: false,
+  // A read that goes to the server stamps the cache now; otherwise it is served from an old entry.
+  fetchedNow: false,
 }));
 
 vi.mock("@/constants/starterPacks", () => ({ STARTER_PACKS_ENABLED: true }));
@@ -44,8 +47,13 @@ vi.mock("@/composables/query/readQuery", () => ({
     const [, type, name] = options.queryKey;
     if (name) fake.schemaReads.push({ name, force: !!force });
     if (name && force && fake.failForced) throw new Error("schema read failed");
-    if (name) return { schema: (fake.columns[name] ?? []).map((n) => ({ name: n })) };
-    return fake.streams[type] ?? [];
+    if (!name) return fake.streams[type] ?? [];
+    const data = { schema: (fake.columns[name] ?? []).map((n) => ({ name: n })) };
+    if (fake.fetchedNow) {
+      const { queryClient } = await import("@/composables/query/queryClient");
+      queryClient.setQueryData(options.queryKey, data);
+    }
+    return data;
   },
 }));
 vi.mock("@/services/stream.queries", () => ({
@@ -234,12 +242,18 @@ describe("one matcher", () => {
     const clock = { at: Date.now(), next: () => (clock.at += 60 * 60 * 1000) };
     afterEach(() => vi.restoreAllMocks());
 
-    it("re-reads a cached schema once when a pack fails on a field", async () => {
+    it.each([
+      ["re-reads a cached schema once", false, 1],
+      ["does not re-read a schema this match just fetched", true, 0],
+    ])("when a pack fails on a field, %s", async (_c, fetchedNow, forced) => {
       vi.spyOn(Date, "now").mockReturnValue(clock.next());
+      fake.fetchedNow = fetchedNow;
       KUBERNETES_PACK.dashboards = [dashboard([panel("sum by (late) (kube_pod_status_phase)")])];
       const result = await match();
+      fake.fetchedNow = false;
+      queryClient.clear();
       expect(result.ready).toBe(false);
-      expect(fake.schemaReads).toContainEqual({ name: "kube_pod_status_phase", force: true });
+      expect(fake.schemaReads.filter(({ force }) => force)).toHaveLength(forced);
     });
 
     it("does not force the same schema again on the next poll", async () => {
@@ -295,15 +309,21 @@ describe("one matcher", () => {
     });
   });
 
-  it("re-reads a required schema that came back empty", async () => {
-    const { readSchemaColumns } = await import("./packMatchData");
+  it.each([
+    ["re-reads an empty schema cached long ago", "readSchemaColumns", false, [false, true]],
+    ["keeps an empty schema this read just fetched", "readSchemaColumns", true, [false]],
+    ["a preview forces a schema not read in two minutes", "readCurrentColumns", false, [true]],
+    ["a preview serves a schema read a moment ago", "readCurrentColumns", true, [false]],
+  ] as const)("%s", async (_c, reader, fetchedNow, forces) => {
+    const read = (await import("./packMatchData"))[reader];
     fake.columns = {};
+    fake.fetchedNow = fetchedNow;
+    if (reader === "readCurrentColumns" && fetchedNow) await read("org", "metrics", "late");
     fake.schemaReads = [];
-    await readSchemaColumns("org", "metrics", "late");
-    expect(fake.schemaReads).toEqual([
-      { name: "late", force: false },
-      { name: "late", force: true },
-    ]);
+    await read("org", "metrics", "late");
+    fake.fetchedNow = false;
+    queryClient.clear();
+    expect(fake.schemaReads).toEqual(forces.map((force) => ({ name: "late", force })));
   });
 
   it("uses only pack aliases on OSS, without calling semantic groups", async () => {

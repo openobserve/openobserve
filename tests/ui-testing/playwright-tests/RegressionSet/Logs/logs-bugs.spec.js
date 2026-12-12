@@ -1684,8 +1684,6 @@ test.describe("Logs Regression Bug Fixes", () => {
 
     if (timeInput) {
       // Clear existing value and type a decimal.
-      // Use pressSequentially to bypass native input[type=time] validation that
-      // rejects "12.5:00" at the fill() level.
       await timeInput.click();
       await timeInput.fill('');
       await timeInput.pressSequentially('12.5:00');

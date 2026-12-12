@@ -19,6 +19,7 @@ import { format } from "date-fns";
 import { isTimeSeries } from "./dateTimeUtils";
 import { getDataValue } from "./aliasUtils";
 import { detectChunkingDirection } from "./chunkingDirection";
+import { histogramReferenceMs, histogramTimeZone, zoneOffsetMs } from "./histogramTimeZone";
 
 const formatUtc = (date: Date) => format(toZonedTime(date, "UTC"), "yyyy-MM-dd'T'HH:mm:ss");
 
@@ -62,14 +63,6 @@ export const fillMissingValues = (
     return JSON.parse(JSON.stringify(processedData));
   }
 
-  // Extract and process metaDataStartTime
-  const metaDataStartTime = metadata?.queries[0]?.startTime?.toString() ?? 0;
-  const startTime = new Date(parseInt(metaDataStartTime) / 1000);
-
-  // Calculate the binnedDate
-  const origin = new Date(Date.UTC(2001, 0, 1, 0, 0, 0, 0));
-  const binnedDate = dateBin(interval, startTime, origin);
-
   // Identify the time-based key
   const searchQueryDataFirstEntry = processedData[0];
 
@@ -90,6 +83,27 @@ export const fillMissingValues = (
     return JSON.parse(JSON.stringify(processedData));
   }
 
+  // A zoned histogram's keys are clock times shifted by one offset, so the UTC grid moves by the same offset.
+  const bucketZone = histogramTimeZone(
+    timeBasedKey,
+    metadata?.queries?.[0]?.query,
+    panelSchema?.queries?.[0]?.query,
+  );
+  const gridShiftMs =
+    bucketZone === null
+      ? 0
+      : zoneOffsetMs(bucketZone, histogramReferenceMs(metadata?.queries?.[0]));
+  const toGrid = (date: Date) =>
+    gridShiftMs === 0 ? date : new Date(date.getTime() + gridShiftMs);
+
+  // Extract and process metaDataStartTime
+  const metaDataStartTime = metadata?.queries[0]?.startTime?.toString() ?? 0;
+  const startTime = toGrid(new Date(parseInt(metaDataStartTime) / 1000));
+
+  // Calculate the binnedDate
+  const origin = new Date(Date.UTC(2001, 0, 1, 0, 0, 0, 0));
+  const binnedDate = dateBin(interval, startTime, origin);
+
   const xAxisKeysWithoutTimeStamp = xAxisKeys.filter((key: any) => key !== timeBasedKey);
   const breakdownAxisKeysWithoutTimeStamp = breakDownKeys.filter(
     (key: any) => key !== timeBasedKey,
@@ -108,7 +122,7 @@ export const fillMissingValues = (
 
   // Use metadata endTime for the user's selected end time.
   const metaDataEndTime = metadata?.queries[0]?.endTime?.toString() ?? 0;
-  const endTime = new Date(parseInt(metaDataEndTime) / 1000);
+  const endTime = toGrid(new Date(parseInt(metaDataEndTime) / 1000));
   const formattedUserEnd = formatUtc(endTime);
 
   // Detect chunking direction from first resultMetaData entry.
@@ -132,13 +146,15 @@ export const fillMissingValues = (
     binnedFillStart = binnedDate;
     const lastChunkEndTime =
       resultMetaData?.[resultMetaData.length - 1]?.time_offset?.end_time ?? 0;
-    const fillEndTime = lastChunkEndTime ? new Date(lastChunkEndTime / 1000) : endTime;
+    const fillEndTime = lastChunkEndTime ? toGrid(new Date(lastChunkEndTime / 1000)) : endTime;
     endTimeForFill = formatUtc(fillEndTime);
   } else {
     // RTL streaming: fill from earliest chunk's start to user's end
     const resultMetaStartTime =
       resultMetaData?.[resultMetaData.length - 1]?.time_offset?.start_time ?? 0;
-    const fillStartTime = resultMetaStartTime ? new Date(resultMetaStartTime / 1000) : binnedDate;
+    const fillStartTime = resultMetaStartTime
+      ? toGrid(new Date(resultMetaStartTime / 1000))
+      : binnedDate;
     binnedFillStart = dateBin(interval, fillStartTime, origin);
     endTimeForFill = formattedUserEnd;
   }

@@ -37,8 +37,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use config::meta::{cluster::RoleGroup, search as meta_search, stream::StreamType};
+use config::meta::{search::Request, stream::StreamType};
 use parking_lot::Mutex;
+use search_service::{grpc_search::grpc_search, input::SearchInput};
 use tokio::sync::{OnceCell, Semaphore, SemaphorePermit};
 
 use self::payload::ChartPayload;
@@ -245,33 +246,17 @@ async fn fetch_series(org_id: &str, alert_id: &str, lookback_secs: u64) -> Optio
          AND actual_value IS NOT NULL \
          ORDER BY _timestamp ASC"
     );
-    let req = meta_search::Request {
-        query: meta_search::Query {
-            sql,
-            start_time,
-            end_time,
-            from: 0,
-            size: 5000,
-            track_total_hits: false,
-            ..Default::default()
-        },
-        regions: vec![],
-        clusters: vec![],
-        timeout: 0,
-        use_cache: false,
-        ..Default::default()
-    };
+    let req = Request::new(sql, start_time, end_time).with_size(5000);
 
     let trace_id = config::ider::generate_trace_id();
-    let resp = search_service::grpc_search::grpc_search(
+    let resp = grpc_search(SearchInput::internal(
         &trace_id,
         org_id,
         StreamType::Logs,
-        None,
-        &req,
-        Some(RoleGroup::Background),
-    )
+        req,
+    ))
     .await
+    .and_then(|output| output.into_response())
     .ok()?;
 
     let mut points: Vec<(u64, f64)> = resp
@@ -653,33 +638,22 @@ async fn fetch_anomaly_rows(
     if !cols.values {
         return Some(Vec::new());
     }
-    let req = meta_search::Request {
-        query: meta_search::Query {
-            sql: anomaly_series_sql(anomaly_id, model_version, cols),
-            start_time: window_end_us - (lookback_secs as i64) * 1_000_000,
-            end_time: window_end_us,
-            from: 0,
-            size: ANOMALY_SERIES_ROWS,
-            track_total_hits: false,
-            ..Default::default()
-        },
-        regions: vec![],
-        clusters: vec![],
-        timeout: 0,
-        use_cache: false,
-        ..Default::default()
-    };
+    let req = Request::new(
+        anomaly_series_sql(anomaly_id, model_version, cols),
+        window_end_us - (lookback_secs as i64) * 1_000_000,
+        window_end_us,
+    )
+    .with_size(ANOMALY_SERIES_ROWS);
     // The full search path, not a local one: in a super cluster the points live where the job ran.
     let trace_id = config::ider::generate_trace_id();
-    let resp = search_service::grpc_search::grpc_search(
+    let resp = grpc_search(SearchInput::internal(
         &trace_id,
         org_id,
         StreamType::Logs,
-        None,
-        &req,
-        Some(RoleGroup::Background),
-    )
+        req,
+    ))
     .await
+    .and_then(|output| output.into_response())
     .map_err(|e| log::warn!("[ALERT_CHART] {ANOMALY_STREAM} read failed for {anomaly_id}: {e}"))
     .ok()?;
     Some(parse_series_hits(&resp.hits))

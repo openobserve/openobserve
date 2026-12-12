@@ -442,7 +442,7 @@ async fn cached_alerts_by_id() -> HashMap<String, Alert> {
         .read()
         .await
         .values()
-        .filter_map(|(_, alert)| alert.id.map(|id| (id.to_string(), alert.clone())))
+        .filter_map(|(_, alert)| alert.id.map(|id| (id.to_string(), Alert::clone(alert))))
         .collect()
 }
 

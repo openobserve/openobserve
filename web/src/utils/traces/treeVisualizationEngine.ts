@@ -191,7 +191,8 @@ export function createTreeVisualizationEngine() {
       });
     };
 
-    // Handle multiple root nodes - create virtual root if needed
+    // Handle multiple root nodes - create virtual root if needed.
+    // ECharts still draws an edge from it to each root, so hide those (blur state too).
     const echartsData =
       treeData.length > 1
         ? [
@@ -200,8 +201,11 @@ export function createTreeVisualizationEngine() {
               symbolSize: 1,
               itemStyle: { opacity: 0 },
               label: { show: false },
-              lineStyle: { opacity: 0 },
-              children: convertToEChartsFormat(treeData),
+              children: convertToEChartsFormat(treeData).map((root) => ({
+                ...root,
+                lineStyle: { ...root.lineStyle, opacity: 0 },
+                blur: { ...root.blur, lineStyle: { opacity: 0 } },
+              })),
             },
           ]
         : convertToEChartsFormat(treeData);

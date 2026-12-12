@@ -1337,6 +1337,12 @@ pub async fn remove_user_from_org_with(
                 for warning in report.warnings() {
                     log::warn!("[ONCALL] {email_id} left {org_id}: {warning}");
                 }
+                if !report.deleted_teams.is_empty() {
+                    log::warn!(
+                        "[ONCALL] {email_id} left {org_id} as the last member of {}; those teams were deleted",
+                        report.deleted_teams.join(", ")
+                    );
+                }
                 crate::alerts::ack::release_leaver_pages(org_id, &report.released_pages, email_id)
                     .await;
             }

@@ -402,15 +402,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             </p>
           </div>
 
-          <div v-else class="mt-4">
+          <div v-else-if="rbacAccess.visible" class="mt-4">
             <div data-test="service-accounts-list-token-next-step" class="flex items-start gap-2">
               <OIcon name="warning" size="sm" class="text-status-warning-text mt-0.5" />
               <span class="text-text-secondary text-xs">{{ tokenNextStepHint }}</span>
             </div>
 
-            <!-- Always rendered — locked (not hidden) when rbac isn't allowed:
-                 inert links, lock icon instead of the arrow, tooltip explains
-                 why. See rbacAccess / onQuickLinkClick. -->
+            <!-- Locked when rbac is offered but not allowed (inert links, lock icon,
+                 tooltip); absent where the build has no RBAC. See onQuickLinkClick. -->
             <div class="mt-3 flex flex-wrap items-center justify-center gap-3">
               <router-link
                 data-test="service-accounts-list-token-add-to-role"
@@ -761,22 +760,25 @@ export default defineComponent({
         minSize: 160,
         meta: { align: "left", flex: true },
       },
-      // Shown locked (not hidden) in builds/orgs where rbac isn't allowed —
-      // see rbacAccess; the cell itself renders the lock icon + tooltip.
-      {
-        id: "roles",
-        header: t("serviceAccounts.list.col.roles"),
-        accessorKey: "roles",
-        sortable: false,
-        resizable: true,
-        hideable: true,
-        size: 160,
-        minSize: 120,
-        meta: {
-          align: "left",
-          headerTooltip: rbacAccess.value.allowed ? undefined : rbacAccess.value.message,
-        },
-      },
+      // Locked where rbac is offered but not allowed (the cell shows the lock); absent where the build has no RBAC.
+      ...(rbacAccess.value.visible
+        ? [
+            {
+              id: "roles",
+              header: t("serviceAccounts.list.col.roles"),
+              accessorKey: "roles",
+              sortable: false,
+              resizable: true,
+              hideable: true,
+              size: 160,
+              minSize: 120,
+              meta: {
+                align: "left",
+                headerTooltip: rbacAccess.value.allowed ? undefined : rbacAccess.value.message,
+              },
+            } satisfies OTableColumnDef,
+          ]
+        : []),
       {
         id: "token",
         header: t("serviceAccounts.list.col.token"),

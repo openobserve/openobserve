@@ -251,6 +251,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   :dashboardName="dashboardName"
                   :folderName="folderName"
                   :allowAlertCreation="allowAlertCreation"
+                  :allowPointExplore="allowPointExplore"
+                  :autoTooltipTimeFormat="autoTooltipTimeFormat"
                   :showLegendsButton="showLegendsButton"
                   :simplifiedPanelView="simplifiedPanelView"
                   :injectedPanelData="injectedPanelData?.[item.id]"
@@ -337,6 +339,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :initialVariableValues="getMergedVariablesForPanel(viewPanelId)"
             :searchType="searchType"
             :viewOnly="!!viewOnly"
+            :allowPointExplore="allowPointExplore"
+            :autoTooltipTimeFormat="autoTooltipTimeFormat"
             @close-panel="() => (showViewPanel = false)"
             @update:initial-variable-values="updateInitialVariableValues"
           />
@@ -472,6 +476,17 @@ export default defineComponent({
       default: "",
     },
     allowAlertCreation: {
+      type: Boolean,
+      default: false,
+    },
+    /** Offers View logs / traces / metrics on a right-clicked point. Off by default: charts embedded
+     *  in other pages keep the browser's own menu; only the user's own dashboards opt in. */
+    allowPointExplore: {
+      type: Boolean,
+      default: false,
+    },
+    /** Names an unset tooltip time by its bucket. Off by default: only the user's own dashboards opt in. */
+    autoTooltipTimeFormat: {
       type: Boolean,
       default: false,
     },

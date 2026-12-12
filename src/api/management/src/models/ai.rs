@@ -166,6 +166,10 @@ pub struct PromptRequest {
     /// The agent this turn takes the chat over from; needs `agent`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub handoff_from: Option<String>,
+    /// The title the page that opened the chat gave it, such as `Dashboard · Checkout`. Only a
+    /// new chat's first turn uses it, as the chat's title instead of the prompt's first line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
 }
 
 /// The agents a user can name on a turn; the autonomous incident agent is not one of them.

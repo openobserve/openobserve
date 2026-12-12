@@ -55,7 +55,12 @@ import {
   type LiveFailure,
   type LiveStale,
 } from "./liveCopy";
-import { alertFindingBody, alertFindingHeadline, analysedText } from "./alertFindingCopy";
+import {
+  alertFindingBody,
+  alertFindingHeadline,
+  analysedText,
+  quotedName,
+} from "./alertFindingCopy";
 import {
   gapGroupInsight,
   insightCopy,
@@ -568,7 +573,7 @@ const blindParts = (
   s: AutoObserveSuggestion,
 ): Parts => {
   const { key, value } = blindReason(s);
-  const monitor = raw(str(s.evidence.monitor_name));
+  const monitor = quotedName(t, str(s.evidence.monitor_name));
   const detail = raw(str(s.evidence.detail));
   const lastFired = num(s.evidence.last_fired_at);
   return {
@@ -588,7 +593,7 @@ const blindParts = (
 
 const silentParts = (t: TranslateFn, locale: string, s: AutoObserveSuggestion): Parts => {
   const count = num(s.evidence.service_count) ?? 0;
-  const monitor = raw(str(s.evidence.monitor_name));
+  const monitor = quotedName(t, str(s.evidence.monitor_name));
   const services = nameList(s.evidence.services).map(keyLabel);
   const body: Msg = services.length
     ? {

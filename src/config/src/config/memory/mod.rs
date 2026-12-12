@@ -42,13 +42,16 @@ pub enum MemoryConsumer {
     IndexResultCache,
     StreamingAggsCache,
     MemoryQueue,
+    SelfReporting,
     #[cfg(feature = "enterprise")]
     McpClientMetadataCache,
+    #[cfg(feature = "enterprise")]
+    TelemetryAdvisorSample,
 }
 
 impl MemoryConsumer {
     /// In declaration order, so `consumer as usize` indexes it.
-    pub const ALL: [MemoryConsumer; 12 + cfg!(feature = "enterprise") as usize] = [
+    pub const ALL: [MemoryConsumer; 13 + 2 * cfg!(feature = "enterprise") as usize] = [
         MemoryConsumer::MemTable,
         MemoryConsumer::DataFusionPool,
         MemoryConsumer::FileMemoryCache,
@@ -61,8 +64,11 @@ impl MemoryConsumer {
         MemoryConsumer::IndexResultCache,
         MemoryConsumer::StreamingAggsCache,
         MemoryConsumer::MemoryQueue,
+        MemoryConsumer::SelfReporting,
         #[cfg(feature = "enterprise")]
         MemoryConsumer::McpClientMetadataCache,
+        #[cfg(feature = "enterprise")]
+        MemoryConsumer::TelemetryAdvisorSample,
     ];
 
     pub fn spec(self) -> ConsumerSpec {
@@ -150,11 +156,27 @@ impl MemoryConsumer {
                 ratio_env: "ZO_MEMORY_RATIO_MEMORY_QUEUE",
                 ..spec
             },
+            // Every role reports usage and trigger rows; with no quota they would all be dropped.
+            MemoryConsumer::SelfReporting => ConsumerSpec {
+                name: "self_reporting",
+                enabled_on: EnabledOn::AnyNode,
+                required: true,
+                ratio_env: "ZO_MEMORY_RATIO_SELF_REPORTING",
+                ..spec
+            },
             #[cfg(feature = "enterprise")]
             MemoryConsumer::McpClientMetadataCache => ConsumerSpec {
                 name: "mcp_client_metadata_cache",
                 enabled_on: EnabledOn::AnyNode,
                 ratio_env: "ZO_MEMORY_RATIO_MCP_CLIENT_METADATA_CACHE",
+                ..spec
+            },
+            // Scheduled runs sample on scheduler nodes, Analyse on the node that serves it.
+            #[cfg(feature = "enterprise")]
+            MemoryConsumer::TelemetryAdvisorSample => ConsumerSpec {
+                name: "telemetry_advisor_sample",
+                enabled_on: EnabledOn::TelemetryAdvisorSwitch,
+                ratio_env: "ZO_MEMORY_RATIO_TELEMETRY_ADVISOR_SAMPLE",
                 ..spec
             },
         }
@@ -209,9 +231,11 @@ pub enum EnabledOn {
     FileMemoryCacheSwitch,
     /// `ZO_QUEUE_STORE=memory`, which only local mode allows.
     MemoryQueueSwitch,
-    /// Every node serves `/oauth/authorize`, routers included.
-    #[cfg(feature = "enterprise")]
+    /// Every node role, routers included.
     AnyNode,
+    /// `O2_TELEMETRY_ADVISOR_ENABLED`, on the scheduler and querier nodes that sample.
+    #[cfg(feature = "enterprise")]
+    TelemetryAdvisorSwitch,
 }
 
 impl EnabledOn {
@@ -227,8 +251,11 @@ impl EnabledOn {
                 switches.file_cache && (roles.querier || roles.scheduler)
             }
             EnabledOn::MemoryQueueSwitch => switches.memory_queue,
-            #[cfg(feature = "enterprise")]
             EnabledOn::AnyNode => true,
+            #[cfg(feature = "enterprise")]
+            EnabledOn::TelemetryAdvisorSwitch => {
+                switches.telemetry_advisor && (roles.querier || roles.scheduler)
+            }
         }
     }
 }
@@ -238,6 +265,7 @@ impl EnabledOn {
 pub struct Switches {
     pub file_cache: bool,
     pub memory_queue: bool,
+    pub telemetry_advisor: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -710,6 +738,8 @@ mod tests {
     const MERGE_THREADS: usize = 2;
     // The MCP client metadata cache's ratio, registered only where MCP OAuth runs.
     const MCP: u128 = cfg!(feature = "enterprise") as u128;
+    // The self-reporting buffer's default ratio, enabled on every node.
+    const SR: u128 = 5;
     const ROLE_SETS: [&str; 9] = [
         "querier",
         "ingester",
@@ -780,14 +810,14 @@ mod tests {
         let budget = 16 * GB as u128 * 80 / 100;
         let share = |ratio: u128, sum: u128| (budget * ratio / sum) as usize;
         let querier = allocate(&inputs("querier", 16 * GB)).unwrap();
-        assert_eq!(quota(&querier, DataFusionPool), share(80, 103 + MCP));
-        assert_eq!(quota(&querier, LabelCache), share(5, 103 + MCP));
-        assert_eq!(quota(&querier, BloomFooterCache), share(1, 103 + MCP));
+        assert_eq!(quota(&querier, DataFusionPool), share(80, 103 + SR + MCP));
+        assert_eq!(quota(&querier, LabelCache), share(5, 103 + SR + MCP));
+        assert_eq!(quota(&querier, BloomFooterCache), share(1, 103 + SR + MCP));
         assert_eq!(quota(&querier, MemTable), 0);
 
         let ingester = allocate(&inputs("ingester", 16 * GB)).unwrap();
-        assert_eq!(quota(&ingester, MemTable), share(80, 130 + MCP));
-        assert_eq!(quota(&ingester, DataFusionPool), share(50, 130 + MCP));
+        assert_eq!(quota(&ingester, MemTable), share(80, 130 + SR + MCP));
+        assert_eq!(quota(&ingester, DataFusionPool), share(50, 130 + SR + MCP));
     }
 
     #[test]
@@ -802,6 +832,7 @@ mod tests {
                 case.switches = Switches {
                     file_cache: switch,
                     memory_queue: switch,
+                    telemetry_advisor: switch,
                 };
                 let allocation = allocate(&case).unwrap();
                 let total: usize = allocation
@@ -853,6 +884,10 @@ mod tests {
             ("querier,compactor", querier.clone()),
             ("all", all.clone()),
         ];
+        let cases = cases.map(|(role, mut expected)| {
+            expected.push(SelfReporting);
+            (role, expected)
+        });
         #[cfg(feature = "enterprise")]
         let cases = cases.map(|(role, mut expected)| {
             expected.push(McpClientMetadataCache);
@@ -881,6 +916,26 @@ mod tests {
         }
         let off = allocate(&inputs("querier", 16 * GB)).unwrap();
         assert!(!off.item(MemoryConsumer::FileMemoryCache).unwrap().enabled);
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn test_telemetry_advisor_sample_needs_the_advisor_on_and_a_sampling_role() {
+        for (node_role, on, expected) in [
+            ("querier", false, false),
+            ("querier", true, true),
+            ("alertmanager", true, true),
+            ("ingester", true, false),
+        ] {
+            let mut case = inputs(node_role, 16 * GB);
+            case.switches.telemetry_advisor = on;
+            let allocation = allocate(&case).unwrap();
+            assert_eq!(
+                enabled(&allocation).contains(&MemoryConsumer::TelemetryAdvisorSample),
+                expected,
+                "{node_role} {on}"
+            );
+        }
     }
 
     #[test]
@@ -915,7 +970,7 @@ mod tests {
         assert_eq!((label.ratio, label.source), (17, RatioSource::RatioEnv));
         assert_eq!(
             quota(&set, LabelCache),
-            (set.budget() as u128 * 17 / (115 + MCP)) as usize
+            (set.budget() as u128 * 17 / (115 + SR + MCP)) as usize
         );
 
         let off = allocate(&with(base, LabelCache, "0", 0)).unwrap();
@@ -923,7 +978,7 @@ mod tests {
         assert_eq!(quota(&off, LabelCache), 0);
         assert_eq!(
             quota(&off, DataFusionPool),
-            (off.budget() as u128 * 80 / (98 + MCP)) as usize
+            (off.budget() as u128 * 80 / (98 + SR + MCP)) as usize
         );
     }
 
@@ -985,7 +1040,7 @@ mod tests {
         let allocation = allocate(&inputs("compactor", 16 * GB)).unwrap();
         let pool = allocation.item(MemoryConsumer::DataFusionPool).unwrap();
         assert_eq!(pool.pools, MERGE_THREADS);
-        let share = (allocation.budget() as u128 * 80 / (80 + MCP)) as usize;
+        let share = (allocation.budget() as u128 * 80 / (80 + SR + MCP)) as usize;
         assert_eq!(pool.quota, share / MERGE_THREADS);
 
         let mixed = allocate(&inputs("querier,compactor", 16 * GB)).unwrap();
@@ -1037,8 +1092,8 @@ mod tests {
             assert!(line.trim_start().starts_with(consumer.name()), "{line}");
         }
         let (pool, sum) = match MCP {
-            0 => ("6.40 GB  per pool x2", "   80 "),
-            _ => ("6.32 GB  per pool x2", "   81 "),
+            0 => ("6.02 GB  per pool x2", "   85 "),
+            _ => ("5.95 GB  per pool x2", "   86 "),
         };
         let row = |name: &str| *lines.iter().find(|l| l.contains(name)).unwrap();
         assert!(row("memtable").contains(" no "), "{report}");
@@ -1097,8 +1152,11 @@ mod tests {
             (IndexResultCache, 0, 0, Scope::Process, false, ""),
             (StreamingAggsCache, 0, 0, Scope::Process, false, ""),
             (MemoryQueue, 0, 0, Scope::Process, false, ""),
+            (SelfReporting, 0, 0, Scope::Process, true, ""),
             #[cfg(feature = "enterprise")]
             (McpClientMetadataCache, 0, 0, Scope::Process, false, ""),
+            #[cfg(feature = "enterprise")]
+            (TelemetryAdvisorSample, 0, 0, Scope::Process, false, ""),
         ];
         assert_eq!(cases.len(), MemoryConsumer::ALL.len());
         for ((consumer, on_querier, on_ingester, scope, required, legacy_env), listed) in

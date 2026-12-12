@@ -932,6 +932,41 @@ describe("Commons Utility Functions", () => {
       expect(newPanel.layout.x).toBe(20); // x + w of previous panel
       expect(newPanel.layout.y).toBe(0); // same y as previous panel
     });
+
+    it("throws and saves nothing when the tab is not in the dashboard", async () => {
+      const mockDashboard = { tabs: [{ tabId: "tab-1", panels: [] }] };
+      mockStore.state.organizationData.allDashboardData["dash-no-tab"] = mockDashboard;
+      (dashboardService.save as any).mockClear();
+
+      await expect(
+        addPanel(mockStore, "dash-no-tab", { id: "p1" }, "f", "discarded-tab"),
+      ).rejects.toThrow("This tab no longer exists on the dashboard");
+
+      expect(dashboardService.save).not.toHaveBeenCalled();
+      expect(mockDashboard.tabs[0].panels).toHaveLength(0);
+    });
+
+    it("leaves the dashboard's variables untouched when the tab is not in the dashboard", async () => {
+      const kept = { name: "env", scope: "panels", panels: ["current_panel", "src"] };
+      const mockDashboard = { tabs: [{ tabId: "tab-1", panels: [] }], variables: { list: [kept] } };
+      mockStore.state.organizationData.allDashboardData["dash-no-tab-vars"] = mockDashboard;
+
+      await expect(
+        addPanel(
+          mockStore,
+          "dash-no-tab-vars",
+          { id: "p1" },
+          "f",
+          "discarded-tab",
+          { variableNames: ["env"], newPanelId: "p1", sourcePanelId: "src" },
+          [{ name: "region" }],
+        ),
+      ).rejects.toThrow("This tab no longer exists on the dashboard");
+
+      expect(mockDashboard.variables.list).toEqual([
+        { name: "env", scope: "panels", panels: ["current_panel", "src"] },
+      ]);
+    });
   });
 
   describe("getDashboard — reserved _timestamp alias", () => {

@@ -270,7 +270,7 @@ import type { IncidentAlert, IncidentWithAlerts } from "@/services/incidents";
 import { incidentEventsQuery, incidentQuery } from "@/services/incidents.queries";
 import { AUTOOBSERVE_TRIGGER_KIND, findingFacts } from "@/utils/incidents/findingDimensions";
 import { RCA_BADGE_VARIANT } from "@/utils/incidents/rcaCell";
-import { rcaEvidenceTitle } from "@/utils/incidents/rcaSummary";
+import { rcaEvidenceStep } from "@/utils/incidents/rcaSummary";
 import { renderRcaReport } from "@/utils/incidents/rcaReportMarkdown";
 import AutoObserveAnalysis from "../AutoObserveAnalysis.vue";
 import AutoObserveUnfoldGraph from "../AutoObserveUnfoldGraph.vue";
@@ -546,8 +546,7 @@ const subject = computed<AnalysisSubject>(() => {
     },
     evidence: (summary?.evidence ?? []).slice(0, EVIDENCE_CAP).map((e) => ({
       kind: EVIDENCE_KIND[e.target] ?? "log",
-      title: rcaEvidenceTitle(e),
-      detail: raw(e.result_summary),
+      ...rcaEvidenceStep(e),
     })),
     unfold: cards.value,
     nextStep: next.value,

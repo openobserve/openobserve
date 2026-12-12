@@ -216,11 +216,7 @@ export function createEffectsRunner(deps: EffectsDeps): EffectsRunner {
     )
       deps
         .store()
-        .setTitle(
-          sid,
-          raw(withoutEllipsis(effect.title).slice(0, GENERATED_TITLE_MAX)),
-          "generated",
-        );
+        .setTitle(sid, raw(effect.title.trim().slice(0, GENERATED_TITLE_MAX)), "generated");
   };
 
   const runner: EffectsRunner = {
@@ -348,11 +344,6 @@ function stopProps(scope: EffectScope, partial: boolean): AiEventProps["ai_stop"
   return { surface: scope.surface, server_cancel_ms: scope.cancelMs, partial_kept: partial };
 }
 
-// A generated title is the whole name; an ellipsis from the model would read as text cut short.
-function withoutEllipsis(title: string): string {
-  return title.trim().replace(/\s*(…|\.\.\.)$/u, "");
-}
-
 function endedProps(
   session: AssistantSession,
   scope: EffectScope,
@@ -371,8 +362,9 @@ function endedProps(
     ttfb_ms: ttfbOf(session),
     tool_calls: scope.toolCalls,
     tool_errors: scope.toolErrors,
-    tokens_in: meta.usage?.tokensIn ?? null,
-    tokens_out: meta.usage?.tokensOut ?? null,
+    // The server keeps token counts to itself, so the browser never has them to report.
+    tokens_in: null,
+    tokens_out: null,
     credits: null,
     container_at_end: deps.container?.() ?? "home",
     seen: sessionView(session, store.state.shell).visible,

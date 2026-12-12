@@ -210,6 +210,7 @@ const mapEdges = computed<MapEdge[]>(() =>
     target: e.target.id,
     directed: e.directed,
     total: e.total,
+    failed: e.failed,
     waypoints: layout.value.waypoints.get(e.id) ?? [],
   })),
 );

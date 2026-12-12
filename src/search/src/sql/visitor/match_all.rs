@@ -79,7 +79,8 @@ impl VisitorMut for MatchVisitor {
     type Break = ();
 
     fn pre_visit_expr(&mut self, expr: &mut Expr) -> ControlFlow<Self::Break> {
-        if !self.has_match_all && has_match_all(expr) {
+        // The visitor reaches every node, so a subtree walk here is quadratic in deep OR chains.
+        if !self.has_match_all && is_match_all_call(expr) {
             self.has_match_all = true;
         }
         ControlFlow::Continue(())
@@ -142,23 +143,25 @@ impl VisitorMut for MatchVisitor {
 }
 
 pub fn has_match_all(expr: &Expr) -> bool {
-    let mut has_match_all = false;
-    let _ = visit_expressions(expr, |expr| {
-        if let Expr::Function(func) = expr {
-            let name = func.name.to_string().to_lowercase();
-            if (name == MATCH_ALL_UDF_NAME
-                || name == FUZZY_MATCH_ALL_UDF_NAME
-                || name == MATCH_ALL_HASH_UDF_NAME)
-                && let FunctionArguments::List(list) = &func.args
-                && !list.args.is_empty()
-            {
-                has_match_all = true;
-                return ControlFlow::Break(());
-            }
+    visit_expressions(expr, |expr| {
+        if is_match_all_call(expr) {
+            ControlFlow::Break(())
+        } else {
+            ControlFlow::Continue(())
         }
-        ControlFlow::Continue(())
-    });
-    has_match_all
+    })
+    .is_break()
+}
+
+fn is_match_all_call(expr: &Expr) -> bool {
+    let Expr::Function(func) = expr else {
+        return false;
+    };
+    let name = func.name.to_string().to_lowercase();
+    (name == MATCH_ALL_UDF_NAME
+        || name == FUZZY_MATCH_ALL_UDF_NAME
+        || name == MATCH_ALL_HASH_UDF_NAME)
+        && matches!(&func.args, FunctionArguments::List(list) if !list.args.is_empty())
 }
 
 #[cfg(test)]

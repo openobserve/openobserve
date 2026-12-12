@@ -216,49 +216,38 @@ describe("MariaDB Database Monitoring config", () => {
 
 describe("MariaDB setup card honesty copy", () => {
   const card = mariadbCard(SUBS, gt);
+  const note = String(card.steps.find((s) => s.id === "configure")!.note);
+  const coverage = (tab: string) =>
+    Object.fromEntries(card.hostings!.find((h) => h.id === tab)!.coverage!.map((c) => [c.id, c]));
 
-  // The grant note must name the lock view the recipe actually reads:
-  // MariaDB's own information_schema.INNODB_LOCK_WAITS, not
-  // performance_schema.data_lock_waits, which does not exist on MariaDB.
-  it("describes the lock view the recipe actually reads", () => {
-    const grant = card.steps.find((s) => s.id === "dbm-grant")!;
-    const note = grant.variants!.find((v) => v.id === "mariadb")!.note!;
-    expect(note).toContain("information_schema.INNODB_LOCK_WAITS");
-    expect(note).not.toMatch(/needs MariaDB 10\.6/);
+  // The configure step names the lock view the recipe actually reads, and the recipe never reads MySQL 8.0's.
+  it("describes the lock receiver the recipe actually runs", () => {
+    expect(gt(card.steps.find((s) => s.id === "configure")!.descriptionKey!)).toContain(
+      "sqlquery/mariadb_locks",
+    );
+    expect(MARIADB_DBM_CONFIG_YAML).toContain("information_schema.INNODB_LOCK_WAITS");
   });
 
-  // Log tailing cannot work on managed MariaDB, so the RDS caveat is scoped to
-  // deadlocks alone: activity, top queries and plans come from the borrowed
-  // mysqlreceiver, which polls rather than tails and so works there too.
-  it("states the managed-database limit and the tier scope", () => {
-    const note = card.steps.find((s) => s.id === "dbm-configure")!.note!;
-    expect(note).toMatch(/RDS/);
-    expect(note).toMatch(/not available/i);
-    expect(note).toMatch(/blocking chains, activity samples and top queries work there normally/i);
+  // Log tailing cannot work on managed MariaDB, so the RDS caveat is scoped to deadlocks alone.
+  it("states the managed-database limit and keeps every network page on RDS", () => {
+    expect(coverage("rds").deadlocks.state).toBe("no");
+    expect(String(coverage("rds").deadlocks.why)).toMatch(/RDS/);
+    for (const id of ["metrics", "activity", "top-queries", "blocked-queries", "table-health"])
+      expect(coverage("rds")[id].state).toBe("yes");
     expect(note).toMatch(/upstream OpenTelemetry Collector Contrib/i);
-    // Every pill this config can actually fill.
-    const verify = card.steps.find((s) => s.id === "verify-dbm")!;
-    expect(verify.pills).toEqual(["Deadlocks", "Blocked queries", "Activity", "Table health"]);
   });
 
-  // The sample-text gap is the ONE honest limit left, and it is the receiver's
-  // own disclosure (supports_query_sample_text: false), not our guess. Stated
-  // up front so an Activity row with an empty query column reads as a
-  // documented MariaDB limit rather than a broken collector.
-  it("discloses that MariaDB activity rows carry no statement text", () => {
-    const note = card.steps.find((s) => s.id === "dbm-configure")!.note!;
-    expect(note).toMatch(/does not expose the sampled statement text/i);
+  // The receiver cannot sample literal text on MariaDB, so Activity shows the digest; the copy says normalized, not missing.
+  it("says activity rows carry the normalized statement, not the literal one", () => {
+    expect(note).toMatch(/normalized statement/i);
+    expect(gt(coverage("self-hosted").activity.whyKey!)).toMatch(/normalized statement/);
     const verify = card.steps.find((s) => s.id === "verify-dbm")!;
-    expect(verify.descriptionKey).toBe("ingestion.setupCard.dbmVerifyFullNoSampleTextDesc");
+    expect(verify.descriptionKey).toBe("ingestion.setupCard.dbmVerifyFullPlainPlansDesc");
   });
 
-  // The idx_scan gap is a scoped honesty note, not a footnote: MariaDB ships
-  // with performance_schema off, so index USAGE counts are not collected and
-  // the note must say so before the user goes looking for them.
-  it("states the performance_schema index-usage limitation", () => {
-    const note = card.steps.find((s) => s.id === "dbm-configure")!.note!;
-    expect(note).toMatch(/performance_schema/);
-    expect(note).toMatch(/usage/i);
+  it("states that index usage counts are not collected", () => {
+    expect(note).toMatch(/index usage counts are not collected/i);
+    expect(gt(coverage("self-hosted")["table-health"].whyKey!)).toMatch(/usage counts are not/);
   });
 });
 

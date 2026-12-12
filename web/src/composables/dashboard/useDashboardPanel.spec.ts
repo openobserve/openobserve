@@ -22,7 +22,9 @@ const resetAggregationFunctionMock = vi.fn();
 const getStreamMock = vi.fn();
 const getPromSeriesMock = vi.fn();
 
-vi.mock("vuex", () => ({
+// Partial, since the dashboard utils reach @/stores, which calls createStore on load.
+vi.mock("vuex", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("vuex")>()),
   useStore: () => ({
     state: {
       selectedOrganization: { identifier: "org-1" },
@@ -161,6 +163,24 @@ describe("useDashboardPanel", () => {
 
     panel.removeQuery(1);
     expect(panel.dashboardPanelData.data.queries).toHaveLength(1);
+  });
+
+  it.each(["flame-graph", "logs", "custom_chart"])(
+    "adds an editable custom SQL query to a %s panel",
+    (type) => {
+      const panel = useDashboardPanelData(`dashboard-panel-test-add-sql-${type}`);
+      panel.dashboardPanelData.data.type = type;
+      panel.dashboardPanelData.data.queries[0].customQuery = true;
+      panel.addQuery();
+      expect(panel.dashboardPanelData.data.queries[1].customQuery).toBe(true);
+    },
+  );
+
+  it("adds a builder query to a builder chart", () => {
+    const bar = useDashboardPanelData("dashboard-panel-test-add-sql-bar");
+    bar.dashboardPanelData.data.type = "bar";
+    bar.addQuery();
+    expect(bar.dashboardPanelData.data.queries[1].customQuery).toBe(false);
   });
 
   it("resets panel data and seeds default histogram x + count y fields", () => {

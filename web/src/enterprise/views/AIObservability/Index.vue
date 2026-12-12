@@ -118,7 +118,11 @@ import SectionRail from "@/components/common/SectionRail.vue";
 import type { SectionHubGroup, SectionHubItem } from "@/components/common/SectionHub.vue";
 import { navSection } from "./navSection";
 import type { IconName } from "@/lib/core/Icon/OIcon.icons";
-import { buildFeatureGateContext, checkFeatureAccess } from "@/utils/enterpriseFeatures";
+import {
+  buildFeatureGateContext,
+  checkFeatureAccess,
+  type FeatureKey,
+} from "@/utils/enterpriseFeatures";
 import {
   AI_OBSERVABILITY_SECTIONS,
   AI_OBSERVABILITY_TABBED_ITEMS,
@@ -205,20 +209,26 @@ const sectionEntries = computed<SectionEntry[]>(() => {
   const hideEvalSections = hidesOnlineEvalEntries(store.state.zoConfig);
   // Per featureKey, not per section: the four Evaluations tabs share one key.
   const accessByFeatureKey = new Map<string, ReturnType<typeof checkFeatureAccess>>();
+  const accessOf = (featureKey: FeatureKey) => {
+    let access = accessByFeatureKey.get(featureKey);
+    if (!access) {
+      access = checkFeatureAccess(featureKey, featureGateCtx);
+      accessByFeatureKey.set(featureKey, access);
+    }
+    return access;
+  };
   const sections = AI_OBSERVABILITY_SECTIONS.filter(
     (section) =>
       !(hideEvalSections && section.featureKey && ONLINE_EVAL_FEATURE_KEYS[section.featureKey]) &&
-      (!section.requiresConfigFlag || store.state.zoConfig?.[section.requiresConfigFlag] === true),
+      (!section.requiresConfigFlag ||
+        store.state.zoConfig?.[section.requiresConfigFlag] === true) &&
+      (!section.featureKey || accessOf(section.featureKey).visible),
   );
   return sections.map((section) => {
     let locked: boolean | undefined;
     let lockedMessage: I18nText | undefined;
     if (section.featureKey) {
-      let access = accessByFeatureKey.get(section.featureKey);
-      if (!access) {
-        access = checkFeatureAccess(section.featureKey, featureGateCtx);
-        accessByFeatureKey.set(section.featureKey, access);
-      }
+      const access = accessOf(section.featureKey);
       locked = !access.allowed;
       lockedMessage = access.message;
     }

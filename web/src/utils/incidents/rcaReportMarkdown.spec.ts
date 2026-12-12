@@ -129,6 +129,13 @@ describe("rcaReportMarkdown", () => {
     expect(toDom(html).textContent?.split("https://evil.example").length).toBe(2);
   });
 
+  it("renders a bare email once, without its autolinked mailto", () => {
+    const html = renderRcaReport("| Caller |\n|---|\n| ana@example.com (user) |");
+    expect(html).not.toContain("<a");
+    expect(toDom(html).textContent).toContain("ana@example.com (user)");
+    expect(html).not.toContain("mailto:");
+  });
+
   it("keeps hard line breaks and strikethrough", () => {
     const dom = toDom(renderRcaReport("First line  \nsecond line with ~~old cause~~."));
     expect(dom.querySelector("p br")).not.toBeNull();

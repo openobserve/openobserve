@@ -640,12 +640,12 @@ describe("silent_coverage: Notifies no one (demo bug 4)", () => {
   });
 
   it.each([
-    [0, "svc-y-errors would notice a service stopping, but it notifies no one."],
-    [1, "svc-y-errors would notice svc-a stopping, but it notifies no one."],
-    [3, "svc-y-errors would notice svc-a, svc-b, and svc-c stopping, but it notifies no one."],
+    [0, "“svc-y-errors” would notice a service stopping, but it notifies no one."],
+    [1, "“svc-y-errors” would notice svc-a stopping, but it notifies no one."],
+    [3, "“svc-y-errors” would notice svc-a, svc-b, and svc-c stopping, but it notifies no one."],
     [
       12,
-      "svc-y-errors would notice svc-a, svc-b, svc-c, and 9 more stopping, but it notifies no one.",
+      "“svc-y-errors” would notice svc-a, svc-b, svc-c, and 9 more stopping, but it notifies no one.",
     ],
   ])("with %i services says why and what next", (n, why) => {
     const s = withServices(n);
@@ -656,17 +656,17 @@ describe("silent_coverage: Notifies no one (demo bug 4)", () => {
   it.each([
     [
       1,
-      "svc-y-errors can't reach ops-pager",
+      "“svc-y-errors” can't reach ops-pager",
       "ops-pager takes tickets, not alerts. Add a webhook or email next to it; ops-pager stays.",
     ],
     [
       3,
-      "svc-y-errors can't reach ops-pager and 2 more",
+      "“svc-y-errors” can't reach ops-pager and 2 more",
       "ops-pager and 2 more take tickets, not alerts. Add a webhook or email next to them; ops-pager and 2 more stay.",
     ],
     [
       12,
-      "svc-y-errors can't reach ops-pager and 11 more",
+      "“svc-y-errors” can't reach ops-pager and 11 more",
       "ops-pager and 11 more take tickets, not alerts. Add a webhook or email next to them; ops-pager and 11 more stay.",
     ],
   ])("with %i undeliverable destinations names the first and counts the rest", (n, head, why) => {
@@ -685,7 +685,7 @@ describe("silent_coverage: Notifies no one (demo bug 4)", () => {
       undeliverable: [],
       undeliverable_count: 0,
     });
-    expect(card(s).headline).toBe("svc-y-errors watches errors on 1 service but notifies no one");
+    expect(card(s).headline).toBe("“svc-y-errors” watches errors on 1 service but notifies no one");
     expect(card(s).why).toContain("Give it a destination.");
   });
 

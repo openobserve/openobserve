@@ -56,6 +56,24 @@ describe("kubernetesUrlState", () => {
     expect(toQuery(withView(state, "dependencies"), {})).toEqual({ view: "dependencies" });
   });
 
+  it("draws failed connections unless the URL turns them off, on the Dependencies view only", () => {
+    expect(parseUrlState({ view: "dependencies" }).failed).toBe(true);
+    expect(parseUrlState({ view: "dependencies", failed: "true" }).failed).toBe(true);
+    expect(parseUrlState({ view: "dependencies", failed: "false" }).failed).toBe(false);
+    expect(parseUrlState({ view: "pods", failed: "false" }).failed).toBe(false);
+    expect(roundTrip({ view: "dependencies", failed: "false" })).toEqual({
+      view: "dependencies",
+      failed: "false",
+    });
+    expect(roundTrip({ view: "dependencies" })).toEqual({ view: "dependencies" });
+    expect(roundTrip({ view: "pods", failed: "false" })).toEqual({ view: "pods" });
+    expect(isCanonical({ view: "dependencies", failed: "true" })).toBe(false);
+    expect(isCanonical({ view: "dependencies", failed: "false" })).toBe(true);
+    const off = parseUrlState({ view: "dependencies", failed: "false" });
+    expect(withView(off, "dependencies").failed).toBe(true);
+    expect(toQuery(withView(off, "pods"), {})).toEqual({ view: "pods" });
+  });
+
   it("rewrites an unknown view to the Cluster overview", () => {
     expect(parseUrlState({ view: "configmaps" }).view).toBe("cluster");
     expect(isCanonical({ view: "configmaps" })).toBe(false);

@@ -81,6 +81,21 @@ describe("alertPayload", () => {
       },
     );
 
+    it.each([
+      ["  https://wiki.example.com/rb  ", "https://wiki.example.com/rb"],
+      ["", undefined],
+      ["   ", undefined],
+      [null, undefined],
+    ])("sends runbook %j as %j, so a cleared one is removed", (runbook, expected) => {
+      const payload = getAlertPayload(
+        { ...createBaseFormData(), runbook_url: runbook },
+        createBaseContext({ beingUpdated: true }),
+      );
+
+      expect(payload.runbook_url).toBe(expected);
+      expect("runbook_url" in payload).toBe(expected !== undefined);
+    });
+
     it("should transform form data to API payload", () => {
       const formData = createBaseFormData();
       const context = createBaseContext();

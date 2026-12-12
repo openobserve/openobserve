@@ -50,7 +50,6 @@ use tokio_rustls::{
     TlsConnector,
     rustls::{
         ClientConfig, RootCertStore,
-        crypto::ring,
         pki_types::{CertificateDer, ServerName, pem::PemObject},
     },
 };
@@ -248,7 +247,7 @@ async fn https_get(
     roots: &RootCertStore,
     path: &str,
 ) -> Result<(u16, String), String> {
-    let config = ClientConfig::builder_with_provider(Arc::new(ring::default_provider()))
+    let config = ClientConfig::builder_with_provider(openobserve_tls::crypto_provider(true))
         .with_safe_default_protocol_versions()
         .unwrap()
         .with_root_certificates(roots.clone())

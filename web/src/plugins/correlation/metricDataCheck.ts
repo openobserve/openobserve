@@ -33,7 +33,13 @@ export interface MetricProbeTarget {
   where: string;
 }
 
-type WhereScope = Pick<MetricsCorrelationConfig, "userEdits" | "semanticGroups" | "metricSchemas">;
+type WhereScope = Pick<
+  MetricsCorrelationConfig,
+  "userEdits" | "semanticGroups" | "metricSchemas"
+> & {
+  /** The host trusts the served answer while the scope is the served one. */
+  trustServed?: boolean;
+};
 
 const DEFAULT_CONCURRENCY = 4;
 /** The server's own data-check budget (`has_data.rs` BUDGET); the client re-check waits no longer. */
@@ -44,7 +50,7 @@ export function metricProbeTargets(streams: StreamInfo[], scope: WhereScope): Me
   return streams.map((stream) => {
     const where = metricWhereConditions(stream, scope);
     const servedWhere = metricWhereConditions(stream, { semanticGroups: scope.semanticGroups });
-    const has_data = where === servedWhere ? stream.has_data : undefined;
+    const has_data = scope.trustServed || where === servedWhere ? stream.has_data : undefined;
     return { stream: { ...stream, has_data }, where };
   });
 }

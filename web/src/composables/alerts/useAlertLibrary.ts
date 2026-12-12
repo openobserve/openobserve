@@ -17,6 +17,7 @@ import { computed, readonly, ref } from "vue";
 import { useStore } from "vuex";
 
 import config from "@/aws-exports";
+import { buildFeatureGateContext, checkFeatureAccess } from "@/utils/enterpriseFeatures";
 import { featureState } from "@/utils/featureGate";
 import {
   ALERT_LIBRARY_MANIFEST_URL,
@@ -331,6 +332,11 @@ export function streamDataState(
 export function useAnomalyLibraryAccess() {
   const store = useStore();
   return computed<AnomalyLibraryAccess>(() => {
+    const edition = checkFeatureAccess(
+      "anomalyDetection",
+      buildFeatureGateContext(store.state.zoConfig),
+    );
+    if (!edition.visible) return "hidden";
     // Both halves, as in AlertList: an enterprise UI can be pointed at an OSS backend.
     const entitled =
       store.state.zoConfig?.build_type !== "opensource" && config.isEnterprise === "true";

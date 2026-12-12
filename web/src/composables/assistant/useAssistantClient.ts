@@ -248,6 +248,7 @@ function wireBody(req: ClientSendRequest): Record<string, unknown> {
     ...(req.replacesTurnId && { replaces_turn_id: req.replacesTurnId }),
     ...(req.agent && { agent: req.agent }),
     ...(req.handoffFrom && { handoff_from: req.handoffFrom }),
+    ...(req.title && { title: req.title }),
   };
 }
 

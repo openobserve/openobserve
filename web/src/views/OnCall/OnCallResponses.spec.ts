@@ -441,7 +441,33 @@ describe("OnCallResponses", () => {
   it("sections an acknowledged page as handled", async () => {
     const wrapper = await withPages([page({ acked_by: "engineer@example.com" })]);
     expect(sections(wrapper)).toEqual({ handled: 1 });
+    expect(wrapper.find("[data-test='oncall-section-header-handled']").text()).toContain(
+      "Acknowledged",
+    );
   });
+
+  /// The server sorts by priority before age, so a capped walk with resolved pages can drop an older acknowledged P2.
+  it("keeps the open pages a capped walk with resolved pages left out", async () => {
+    const resolved = Array.from({ length: 200 }, (_, i) =>
+      page({ id: `r${i}`, state: "resolved" }, `al_${i}`),
+    );
+    const acked = page(
+      { id: "ack", priority: 2, state: "acknowledged", acked_by: "engineer@example.com" },
+      "al_ack",
+    );
+    service.listTeams.mockResolvedValue(axiosReply([team]));
+    service.listResponses.mockImplementation((params) =>
+      Promise.resolve(axiosReply(params.include_resolved ? resolved : [acked])),
+    );
+    const wrapper = render();
+    await flushPromises();
+
+    expect(service.listResponses).toHaveBeenCalledWith(
+      expect.objectContaining({ include_resolved: false, offset: 0 }),
+    );
+    expect(sections(wrapper)).toEqual({ handled: 1 });
+    expect(wrapper.find('[data-test="oncall-responses-truncated"]').exists()).toBe(true);
+  }, 20_000);
 
   /// Ringing first: whoever opens this list needs the pages nobody has taken
   /// before anything else, whatever order the server answered in.
@@ -1471,9 +1497,14 @@ describe("OnCallResponses", () => {
       const wrapper = render();
       await flushPromises();
 
-      // Three pages is the cap; the fourth is not requested.
-      expect(pagingCalls()).toHaveLength(3);
-      expect(pagingCalls().at(-1)?.[0]).toEqual(expect.objectContaining({ offset: 400 }));
+      // Three pages is the cap; the fourth is not requested, and the open-only walk behind it stops at three too.
+      expect(pagingCalls()).toHaveLength(6);
+      expect(pagingCalls()[2]?.[0]).toEqual(
+        expect.objectContaining({ include_resolved: true, offset: 400 }),
+      );
+      expect(pagingCalls().at(-1)?.[0]).toEqual(
+        expect.objectContaining({ include_resolved: false, offset: 400 }),
+      );
       expect(wrapper.find('[data-test="oncall-responses-truncated"]').exists()).toBe(true);
 
       // Stopping at the cap is a fact about these rows, so it rides in the
@@ -1482,8 +1513,24 @@ describe("OnCallResponses", () => {
       const again = render();
       await flushPromises();
 
-      expect(pagingCalls()).toHaveLength(3);
+      expect(pagingCalls()).toHaveLength(6);
       expect(again.find('[data-test="oncall-responses-truncated"]').exists()).toBe(true);
+    }, 20_000);
+
+    it("keeps the capped rows when the open-only read behind them fails", async () => {
+      const full = Array.from({ length: 200 }, (_, i) => page({ id: `r${i}` }, `al_${i}`));
+      service.listTeams.mockResolvedValue(axiosReply([team]));
+      service.listResponses.mockImplementation((params: { include_resolved?: boolean }) =>
+        params.include_resolved === false
+          ? Promise.reject(new Error("open-only read failed"))
+          : Promise.resolve(axiosReply(full)),
+      );
+
+      const wrapper = render();
+      await flushPromises();
+
+      expect(wrapper.find('[data-test="oncall-responses-error"]').exists()).toBe(false);
+      expect(wrapper.find('[data-test="oncall-responses-truncated"]').exists()).toBe(true);
     }, 20_000);
 
     /// The truncation line never claims a total. `/responses/count` was
@@ -1608,6 +1655,25 @@ describe("OnCallResponses", () => {
       w
         .findAllComponents({ name: "OSelect" })
         .find((c) => c.attributes("data-test") === "oncall-responses-filter-tabs")!;
+
+    it("reads open pages behind a capped walk only once a tab shows them", async () => {
+      Object.assign(seed(), { activeFilter: "resolved" });
+      const full = Array.from({ length: 200 }, (_, i) => page({ id: `r${i}` }, `al_${i}`));
+      service.listTeams.mockResolvedValue(axiosReply([team]));
+      service.listResponses.mockResolvedValue(axiosReply(full));
+      const openOnly = () =>
+        service.listResponses.mock.calls.filter(
+          ([args]) => (args as { include_resolved?: boolean }).include_resolved === false,
+        );
+
+      const wrapper = render();
+      await flushPromises();
+      expect(openOnly()).toHaveLength(0);
+
+      tabs(wrapper).vm.$emit("update:modelValue", "all");
+      await flushPromises();
+      expect(openOnly()).toHaveLength(3);
+    }, 20_000);
 
     /// An open-only tab fetches without resolved pages, so an empty answer must not take away the tabs that widen it.
     it("keeps the filter bar when an open-only tab fetches nothing", async () => {

@@ -225,7 +225,7 @@ pub(crate) async fn read_samples_body(
         futures::stream::iter(db_streams.clone().into_iter().map(|stream| {
             let sql = build_samples_sql(&stream, &preds, limit);
             async move {
-                let rows = rollup::run_dbm_search(org, Some(user_id), sql, start_time, end_time, true).await;
+                let rows = run_trace_search(org, Some(user_id), sql, start_time, end_time, true).await;
                 (stream, rows)
             }
         }))
@@ -528,7 +528,7 @@ mod tests {
             .find("can_read_stream(")
             .expect("samples must gate an explicit stream param on can_read_stream");
         let read = handler
-            .find("rollup::run_dbm_search(")
+            .find("run_trace_search(")
             .expect("samples must run the raw-span read");
         assert!(
             gate < read,

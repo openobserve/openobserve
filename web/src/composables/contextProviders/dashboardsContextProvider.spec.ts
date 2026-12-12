@@ -93,6 +93,34 @@ describe("createDashboardsContextProvider", () => {
     expect(context.panelName).toBe("Test Panel");
   });
 
+  it("keeps the dashboard view context while a linked View Panel holds panelId in the URL", () => {
+    const route = { query: { dashboard: "dash-123", tab: "tab-2", panelId: "panel-456" } };
+    const store = { state: { selectedOrganization: { identifier: "org-456" } } };
+    const currentDashboardData = {
+      data: {
+        title: "Test Dashboard",
+        tabs: [
+          { tabId: "tab-1", name: "Overview" },
+          { tabId: "tab-2", name: "Errors" },
+        ],
+      },
+    };
+
+    const context = createDashboardsContextProvider(
+      route,
+      store,
+      undefined,
+      false,
+      currentDashboardData,
+    ).getContext();
+
+    expect(context.user_intent).toBe("view dashboard");
+    expect(context.dashboardName).toBe("Test Dashboard");
+    expect(context.tabId).toBe("tab-2");
+    expect(context.tabName).toBe("Errors");
+    expect(context).not.toHaveProperty("panelName");
+  });
+
   it("should create context for creating new panel", () => {
     const route = {
       query: {

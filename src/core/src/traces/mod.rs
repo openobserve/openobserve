@@ -58,6 +58,7 @@ pub mod agent_signals;
 pub mod inferred;
 pub mod otel;
 pub mod red_insights;
+pub mod sampling;
 pub mod service_graph;
 pub mod service_identity;
 pub mod session;
@@ -70,7 +71,6 @@ use ::stream::get_stream;
 use config::utils::schema::format_stream_name;
 
 use crate::{
-    alerts::alert::AlertExt,
     common::meta::{
         http::{ERROR_HEADER, HttpResponse as MetaHttpResponse, error_header_value},
         otlp::{otlp_error_response, otlp_export_response, otlp_rejection_response},
@@ -79,7 +79,7 @@ use crate::{
     },
     ingestion::{
         PartitionMemo, TriggerAlertData, check_batch_schema, check_ingestion_allowed,
-        evaluate_trigger, get_thread_id, grpc::get_val, write_file,
+        get_thread_id, grpc::get_val, spawn_realtime_triggers, write_file,
     },
     logs::IngestJsonData,
     traces::{
@@ -93,7 +93,7 @@ const SERVICE: &str = "service";
 const PARENT_SPAN_ID: &str = "reference.parent_span_id";
 const PARENT_TRACE_ID: &str = "reference.parent_trace_id";
 const REF_TYPE: &str = "reference.ref_type";
-const RESERVED_SPAN_FIELDS: [&str; 38] = [
+const RESERVED_SPAN_FIELDS: [&str; 39] = [
     "trace_id",
     "span_id",
     "flags",
@@ -135,6 +135,8 @@ const RESERVED_SPAN_FIELDS: [&str; 38] = [
     config::meta::service_identity::O2_SERVICE_ENV,
     config::meta::service_identity::O2_SERVICE_VERSION,
     config::meta::service_identity::O2_SERVICE_IMAGE,
+    // Only the sampler's own threshold may weight a span in the RED aggregates.
+    sampling::O2_SAMPLING_ADJUSTED_COUNT,
     "events",
     "links",
     TIMESTAMP_COL_NAME,
@@ -426,6 +428,7 @@ fn save_derived_fields_for_uds(
         .iter()
         .chain(inferred::ALL_INFER_FIELDS.iter())
         .chain(SERVICE_IDENTITY_FIELDS.iter())
+        .chain(&[sampling::O2_SAMPLING_ADJUSTED_COUNT])
         .filter(|f| !fields.contains(**f))
         .filter_map(|f| record_val.get(*f).map(|v| (*f, v.clone())))
         .collect()
@@ -987,6 +990,16 @@ pub async fn handle_otlp_request(
                 if let Some(ref status) = span.status {
                     span_att_map.insert(ATTR_STATUS_CODE.into(), status.code.into());
                     span_att_map.insert(ATTR_STATUS_MESSAGE.into(), status.message.clone().into());
+                }
+
+                // A sampled span stands for more than one request; keep its adjusted count.
+                if let Some(weight) =
+                    sampling::adjusted_count(&span.trace_state).and_then(json::Number::from_f64)
+                {
+                    span_att_map.insert(
+                        sampling::O2_SAMPLING_ADJUSTED_COUNT.to_string(),
+                        json::Value::Number(weight),
+                    );
                 }
 
                 let mut events = vec![];
@@ -1937,7 +1950,7 @@ async fn write_traces(
     }
 
     // Start get stream alerts
-    let mut stream_alerts_map: HashMap<String, Vec<Alert>> = HashMap::new();
+    let mut stream_alerts_map: HashMap<String, Vec<Arc<Alert>>> = HashMap::new();
     crate::ingestion::get_stream_alerts(
         &[StreamParams {
             org_id: org_id.to_owned().into(),
@@ -1956,6 +1969,19 @@ async fn write_traces(
     let mut triggers: TriggerAlertData =
         Vec::with_capacity(cur_stream_alerts.map_or(0, |v| v.len()));
     let mut evaluated_alerts = HashSet::new();
+    let alert_keys: Vec<String> = cur_stream_alerts
+        .into_iter()
+        .flatten()
+        .map(|alert| {
+            format!(
+                "{}/{}/{}/{}",
+                org_id,
+                StreamType::Traces,
+                stream_name,
+                alert.get_unique_key()
+            )
+        })
+        .collect();
     // An org with an alert downtime classifies every matching row, so a muted row hides none.
     let mut mute_split = cur_stream_alerts
         .and_then(|_| crate::ingestion::realtime_mute::RealtimeMuteSplit::for_org(org_id, 1));
@@ -2024,31 +2050,20 @@ async fn write_traces(
                 None => triggers.len() < alerts.len(),
             }
         {
-            let alert_end_time = now_micros();
-            for alert in alerts {
-                let key = format!(
-                    "{}/{}/{}/{}",
-                    org_id,
-                    StreamType::Traces,
-                    stream_name,
-                    alert.get_unique_key()
-                );
+            for (alert, key) in alerts.iter().zip(&alert_keys) {
                 // check if alert already evaluated
                 let done = match &mute_split {
-                    Some(split) => split.is_full(&key),
-                    None => evaluated_alerts.contains(&key),
+                    Some(split) => split.is_full(key),
+                    None => evaluated_alerts.contains(key),
                 };
                 if done {
                     continue;
                 }
 
-                if let Ok(Some(data)) = alert
-                    .evaluate(Some(&record_val), (None, alert_end_time), None)
-                    .await
-                    .map(|res| res.data)
-                {
+                if crate::alerts::realtime_matches(&alert.query_condition, &record_val) {
+                    let data = vec![record_val.clone()];
                     match mute_split.as_mut() {
-                        Some(split) => split.push(&key, alert, data, None).await,
+                        Some(split) => split.push(key, alert, data, None).await,
                         None => {
                             triggers.push((
                                 alert.clone(),
@@ -2101,11 +2116,11 @@ async fn write_traces(
     })?;
 
     if let Some(split) = mute_split {
-        tokio::spawn(split.evaluate());
+        split.spawn();
     }
     // only one trigger per request; notification/db work must not block ingestion
     if !triggers.is_empty() {
-        tokio::spawn(evaluate_trigger(triggers));
+        spawn_realtime_triggers(triggers);
     }
 
     Ok(req_stats)
@@ -2635,7 +2650,8 @@ mod tests {
     #[test]
     fn test_reserved_span_fields() {
         let reserved_span_fields = &super::RESERVED_SPAN_FIELDS;
-        assert_eq!(reserved_span_fields.len(), 38);
+        assert_eq!(reserved_span_fields.len(), 39);
+        assert!(reserved_span_fields.contains(&super::sampling::O2_SAMPLING_ADJUSTED_COUNT));
         for field in super::SERVICE_IDENTITY_FIELDS {
             assert!(
                 reserved_span_fields.contains(&field),
@@ -3065,6 +3081,38 @@ mod tests {
                 "literal {field} must be attr_-prefixed"
             );
         }
+    }
+
+    #[test]
+    fn test_span_attribute_key_blocks_sampling_weight_spoofing() {
+        // Only the sampler's tracestate may weight a span; a span attribute of the
+        // same name keeps its data under an attr_ key.
+        let service_att_map = std::collections::HashMap::new();
+        for raw in ["o2_sampling_adjusted_count", "o2.sampling.adjusted.count"] {
+            assert_eq!(attr_key(raw, &service_att_map), format!("attr_{raw}"));
+        }
+    }
+
+    #[test]
+    fn test_uds_save_restore_keeps_sampling_weight() {
+        use std::collections::HashSet;
+
+        use config::utils::json;
+
+        let mut record_val: json::Map<String, json::Value> = json::Map::new();
+        record_val.insert(
+            super::sampling::O2_SAMPLING_ADJUSTED_COUNT.to_string(),
+            json::json!(10.0),
+        );
+        let saved = super::save_derived_fields_for_uds(&record_val, &HashSet::new());
+        record_val.clear(); // simulate refactor_map stripping it
+        super::restore_derived_fields(&mut record_val, saved);
+        assert_eq!(
+            record_val
+                .get(super::sampling::O2_SAMPLING_ADJUSTED_COUNT)
+                .and_then(|v| v.as_f64()),
+            Some(10.0)
+        );
     }
 
     #[test]

@@ -80,6 +80,15 @@ export interface ApprovalDiffRow {
   summary?: boolean;
 }
 
+/** A change in plain words, from the card's own data. */
+export interface ApprovalSummary {
+  what: I18nText;
+  /** The object's state as the card carries it; `null` when it carries none. */
+  now: I18nText | null;
+  /** Every argument reads on the card's face, so Details can stay closed. */
+  complete: boolean;
+}
+
 /** Provided by the shell beside the evidence host. */
 export const assistantApprovalsHostKey: InjectionKey<AssistantApprovalsHost> =
   /* @__PURE__ */ Symbol("assistantApprovalsHost");

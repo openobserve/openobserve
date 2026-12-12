@@ -93,6 +93,7 @@ const state = (over: Partial<K8sUrlState> = {}): K8sUrlState => ({
   system: false,
   nodeTraffic: false,
   lowTraffic: false,
+  failed: true,
   details: null,
   ...over,
 });

@@ -31,6 +31,7 @@ import {
   SNMP_DEVICES_DASHBOARD,
   GNMI_DEVICES_DASHBOARD,
   REDFISH_SERVERS_DASHBOARD,
+  VMWARE_VSPHERE_DASHBOARD,
   type SetupDashboardRef,
 } from "./useSetupDashboardImport";
 
@@ -77,6 +78,13 @@ describe("importSetupDashboard", () => {
     expect(SETUP_DASHBOARD_BY_SLUG.redfish).toBe(REDFISH_SERVERS_DASHBOARD);
     const doc = await REDFISH_SERVERS_DASHBOARD.load();
     expect(doc.title).toBe(REDFISH_SERVERS_DASHBOARD.title);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("maps the vmware card to the bundled VMware vSphere dashboard", async () => {
+    expect(SETUP_DASHBOARD_BY_SLUG.vmware).toBe(VMWARE_VSPHERE_DASHBOARD);
+    const doc = await VMWARE_VSPHERE_DASHBOARD.load();
+    expect(doc.title).toBe(VMWARE_VSPHERE_DASHBOARD.title);
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 

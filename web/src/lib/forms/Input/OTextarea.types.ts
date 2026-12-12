@@ -87,6 +87,9 @@ export interface TextareaSlots {
   header?: () => unknown;
   /** A row inside the border below the text, such as the message's own actions. */
   footer?: () => unknown;
+  /** A layer drawn behind the text in the textarea's own positioned box, such as highlights;
+   *  it must copy the textarea's padding, font and wrapping. */
+  underlay?: () => unknown;
   /**
    * Tooltip content rendered inside an info icon in the label area.
    * Provide a tooltip element as the slot content.

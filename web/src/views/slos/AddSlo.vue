@@ -69,7 +69,9 @@
          content's intrinsic width and the grid overflows the viewport — which
          is the horizontal page scroll. `minmax(0, …)` lets it actually take
          only the remaining space. -->
-    <div class="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_33rem]">
+    <div
+      class="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_33rem] lg:@max-4xl/page:grid-cols-2"
+    >
       <!-- `min-w-0` for the same reason as the track above: a flex item's
            default `min-width: auto` would let a wide child (the query
            editors) push the column past its share. -->

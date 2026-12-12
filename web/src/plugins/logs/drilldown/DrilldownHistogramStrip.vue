@@ -27,7 +27,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         v-if="buckets.length === 0"
         data-test="logs-drilldown-strip-placeholder"
       />
-      <div v-else class="h-full w-full cursor-crosshair" data-test="logs-drilldown-strip-plot">
+      <div
+        v-else
+        ref="plotRef"
+        class="h-full w-full cursor-crosshair"
+        data-test="logs-drilldown-strip-plot"
+      >
         <!-- ChartRenderer escape hatch: the Logs Search histogram converters, so both tabs draw one chart -->
         <ChartRenderer
           ref="chartRef"
@@ -44,11 +49,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onBeforeUnmount, ref } from "vue";
+import { computed, defineAsyncComponent, onBeforeUnmount, ref, watch } from "vue";
 import { useStore } from "vuex";
 import { fromZonedTime, toZonedTime } from "date-fns-tz";
 import { useI18nTyped } from "@/types/i18n";
 import useTheme from "@/composables/useTheme";
+import useBreakpoint from "@/composables/useBreakpoint";
 import LoadingProgress from "@/components/common/LoadingProgress.vue";
 import PanelChartPlaceholder from "@/components/dashboards/PanelChartPlaceholder.vue";
 import { chartColor } from "@/utils/chartTheme";
@@ -85,6 +91,7 @@ const emit = defineEmits<{
 const { t } = useI18nTyped();
 const store = useStore();
 const { isDark } = useTheme();
+const { lgUp } = useBreakpoint();
 
 const span = computed(() => Math.max(1, props.range.end - props.range.start));
 const timezone = computed<string>(() => store.state.timezone || "UTC");
@@ -192,8 +199,17 @@ interface LegendChart {
   off: (event: string, handler: (params: { name?: string }) => void) => void;
 }
 
-const chartRef = ref<{ chart?: LegendChart | null } | null>(null);
+interface StripChart extends LegendChart {
+  getWidth: () => number;
+  getHeight: () => number;
+  resize: () => void;
+}
+
+const chartRef = ref<{ chart?: StripChart | null } | null>(null);
+const plotRef = ref<HTMLElement | null>(null);
 let legendChart: LegendChart | null = null;
+let plotObserver: ResizeObserver | null = null;
+let fitFrame = 0;
 
 // A legend click isolates the value as on Logs Search, and compares it as the Selected side.
 const onLegendSelect = (params: { name?: string }) => {
@@ -208,7 +224,37 @@ const listenToLegend = () => {
   legendChart?.on("legendselectchanged", onLegendSelect);
 };
 
-onBeforeUnmount(() => legendChart?.off("legendselectchanged", onLegendSelect));
+const fitToPlot = () => {
+  fitFrame = 0;
+  const plot = plotRef.value;
+  const chart = chartRef.value?.chart;
+  if (!plot || !chart || plot.clientWidth === 0 || plot.clientHeight === 0) return;
+  if (chart.getWidth() === plot.clientWidth && chart.getHeight() === plot.clientHeight) return;
+  chart.resize();
+};
+
+// Above lg ChartRenderer follows only window resizes, but the field list resizes this pane without one.
+watch(
+  plotRef,
+  (plot) => {
+    plotObserver?.disconnect();
+    plotObserver = null;
+    if (!plot) return;
+    plotObserver = new ResizeObserver(() => {
+      if (!lgUp.value) return;
+      // Deferred so a redraw that changes an observed box never runs inside the callback ("ResizeObserver loop").
+      if (!fitFrame) fitFrame = requestAnimationFrame(fitToPlot);
+    });
+    plotObserver.observe(plot);
+  },
+  { flush: "post" },
+);
+
+onBeforeUnmount(() => {
+  legendChart?.off("legendselectchanged", onLegendSelect);
+  plotObserver?.disconnect();
+  if (fitFrame) cancelAnimationFrame(fitFrame);
+});
 
 // Snaps to whole buckets so the window always covers at least one.
 const snap = (a: number, b: number): DrillDownRange => {

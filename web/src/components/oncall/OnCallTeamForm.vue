@@ -21,6 +21,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     :title="isEdit ? t('oncall.editTeam') : t('oncall.addTeam')"
     :form-id="FORM_ID"
     :primary-button-label="primaryLabel"
+    :primary-button-disabled="!isEdit && !memberCount"
     :secondary-button-label="t('oncall.cancel')"
     data-test="oncall-team-form-drawer"
     @update:open="(v: boolean) => emit('update:open', v)"
@@ -92,9 +93,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             multiple
             searchable
             :label="t('oncall.members')"
-            :help-text="t('oncall.rotationOrderHint')"
+            :help-text="
+              memberCount ? t('oncall.rotationOrderHint') : t('oncall.membersRequiredHint')
+            "
             :options="userOptions"
             :loading="loadingUsers"
+            required
             data-test="oncall-team-form-members"
           />
           <div v-if="userOptions.length" class="flex">
@@ -173,7 +177,6 @@ import { useOnCallPermissions } from "@/composables/useOnCallPermissions";
 import oncallService from "@/services/oncall";
 import {
   createTeamMutation,
-  staffNewTeamMembersMutation,
   staffNewTeamScheduleMutation,
   updateTeamMutation,
 } from "@/services/oncall.queries";
@@ -230,7 +233,6 @@ const createTeamWrite = useMutation(() => createTeamMutation(orgId.value));
 // The empty id is only ever bound on the create path, which never calls this.
 const updateTeamWrite = useMutation(() => updateTeamMutation(orgId.value, props.team?.id ?? ""));
 // The id lands in the variables: it does not exist until the create resolves.
-const staffMembersWrite = useMutation(() => staffNewTeamMembersMutation(orgId.value));
 const staffScheduleWrite = useMutation(() => staffNewTeamScheduleMutation(orgId.value));
 
 /**
@@ -319,8 +321,7 @@ async function fetchOrgUsers() {
   try {
     orgUsers.value = await queryClient.fetchQuery(orgUsersQuery(orgId.value));
   } catch {
-    // The picker degrades to empty and the team is still creatable; people can
-    // be added on the Members tab straight afterwards.
+    // An empty picker leaves Create disabled, since a team needs a member.
     orgUsers.value = [];
   } finally {
     loadingUsers.value = false;
@@ -367,9 +368,10 @@ async function onSubmit(values: OnCallTeamFormValues) {
     if (props.team) {
       await updateTeamWrite.mutateAsync(data);
     } else {
-      const created = await createTeamWrite.mutateAsync(data);
+      const members = values.members ?? [];
+      const created = await createTeamWrite.mutateAsync({ ...data, members });
       teamId = created.data.id;
-      await staffNewTeam(teamId, values);
+      await staffNewTeamSchedule(teamId, members, values);
     }
     toast({
       variant: "success",
@@ -388,24 +390,12 @@ async function onSubmit(values: OnCallTeamFormValues) {
   }
 }
 
-/// Members and the rotation are separate endpoints, so one Create is three
-/// calls. They are reported separately on purpose: the team itself already
-/// exists by the time either can fail, and saying "could not create the team"
-/// would send somebody to create a second one.
-async function staffNewTeam(teamId: string, values: OnCallTeamFormValues) {
-  const emails = values.members ?? [];
-  if (!emails.length) return;
-
-  try {
-    await staffMembersWrite.mutateAsync({ teamId, userEmails: emails });
-  } catch (err: unknown) {
-    toast({
-      variant: "warning",
-      message: raw(serverMessageOf(err)) || t("oncall.teamCreatedWithoutMembers"),
-    });
-    return;
-  }
-
+/// The rotation is its own endpoint, so it is reported apart: the team already exists by the time it can fail.
+async function staffNewTeamSchedule(
+  teamId: string,
+  emails: string[],
+  values: OnCallTeamFormValues,
+) {
   const anchor =
     values.first_handover_date && values.first_handover_time
       ? fromZonedInputValue(

@@ -20,8 +20,10 @@ import {
   MAX_GRAPH_EDGES,
   buildGraph,
   crossings,
+  dropFailures,
   dropQuiet,
   endOf,
+  failedQuery,
   filterFlows,
   flowQuery,
   flowTotalsQuery,
@@ -30,6 +32,7 @@ import {
   layoutGraph,
   namespaceColors,
   pairFlows,
+  withFailures,
   type FlowEdge,
   type FlowFilter,
 } from "./dependencyGraph";
@@ -58,6 +61,21 @@ const flow = (src: End, dst: End, direction: string, value: number, host = "h1")
 const WEB = W("frontend", "web");
 const API = W("backend", "api");
 const DB = W("data", "postgres", "StatefulSet");
+
+// A failedQuery row: attempts from the client `src` to `dst` that failed for `reason`.
+const failure = (src: End, dst: End, reason: string, value: number): Series => ({
+  metric: {
+    k8s_cluster: "prod",
+    k8s_src_namespace: src[0],
+    k8s_src_owner_type: src[1],
+    k8s_src_owner_name: src[2],
+    k8s_dst_namespace: dst[0],
+    k8s_dst_owner_type: dst[1],
+    k8s_dst_owner_name: dst[2],
+    reason,
+  },
+  value,
+});
 
 // The nodes hosting the source and destination pods.
 const onNodes = (s: Series, src: string, dst: string): Series => ({
@@ -120,6 +138,183 @@ describe("flowQuery", () => {
 
   it("scopes to the cluster, escaping its name", () => {
     expect(flowQuery('pr"od', 300)).toContain('{k8s_cluster="pr\\"od", k8s_src_owner_type');
+  });
+});
+
+describe("failedQuery", () => {
+  it("counts the client side's attempts over the window, by reason, leaving out resets", () => {
+    expect(failedQuery(null, 3600)).toBe(
+      "sum by (k8s_cluster, k8s_src_namespace, k8s_src_owner_name, k8s_src_owner_type, " +
+        "k8s_dst_namespace, k8s_dst_owner_name, k8s_dst_owner_type, reason) (" +
+        'increase(obi_stat_tcp_failed_connections{network_tcp_handshake_role="client", ' +
+        'reason!="reset"}[3600s]))',
+    );
+  });
+
+  it("scopes to the cluster, escaping its name", () => {
+    expect(failedQuery('pr"od', 300)).toContain(
+      '{network_tcp_handshake_role="client", reason!="reset", k8s_cluster="pr\\"od"}[300s]',
+    );
+  });
+});
+
+describe("withFailures", () => {
+  const bytes = () => pairFlows([flow(WEB, API, "request", 10), flow(API, WEB, "response", 30)]);
+
+  it("adds the failed attempts and their reasons to the pair's bytes edge", () => {
+    const [edge] = withFailures(bytes(), [
+      failure(WEB, API, "timed-out", 3),
+      failure(WEB, API, "refused", 2.5),
+      failure(WEB, API, "timed-out", 1),
+    ]);
+    expect(names(edge)).toEqual(["web", "api"]);
+    // increase() gives floats; the edge holds whole attempts, rounded per direction and per reason.
+    expect(edge).toMatchObject({ total: 40, directed: true, failed: 7 });
+    expect(edge.failedBy).toEqual({ "timed-out": 4, refused: 3 });
+    expect(edge).toMatchObject({ failedForward: 7, failedBackward: 0 });
+  });
+
+  it("drops a reason that rounds to nothing and keeps the direction's whole count", () => {
+    const [edge] = withFailures(bytes(), [
+      failure(WEB, API, "timed-out", 2.3),
+      failure(WEB, API, "other", 0.3),
+    ]);
+    expect(edge).toMatchObject({ failed: 3, failedForward: 3, failedBackward: 0 });
+    expect(edge.failedBy).toEqual({ "timed-out": 2 });
+  });
+
+  it("leaves a pair whose attempts round to nothing without failures", () => {
+    const edges = bytes();
+    const out = withFailures(edges, [
+      failure(WEB, API, "timed-out", 0.4),
+      failure(API, DB, "refused", 0.3),
+    ]);
+    expect(out).toHaveLength(1);
+    expect(out[0]).toBe(edges[0]);
+  });
+
+  it("decides the arrow of a failure-only edge on the whole counts, so 2.4 against 1.6 is a tie", () => {
+    const [edge] = withFailures(
+      [],
+      [failure(API, DB, "refused", 2.4), failure(DB, API, "refused", 1.6)],
+    );
+    expect(edge).toMatchObject({ directed: false, failed: 4, failedForward: 2, failedBackward: 2 });
+  });
+
+  it("draws a pair with no bytes as a failure-only edge from the client to the server", () => {
+    const edges = withFailures(bytes(), [failure(API, DB, "refused", 4)]);
+    expect(edges).toHaveLength(2);
+    expect(names(edges[1])).toEqual(["api", "postgres"]);
+    expect(edges[1]).toMatchObject({
+      directed: true,
+      forward: 0,
+      backward: 0,
+      request: 0,
+      response: 0,
+      unknown: 0,
+      total: 0,
+      failed: 4,
+      failedBy: { refused: 4 },
+      failedForward: 4,
+      failedBackward: 0,
+    });
+    expect(edges[1].id).toBe(`prod/backend/Deployment/api\nprod/data/StatefulSet/postgres`);
+  });
+
+  it("leaves a failure-only edge with equal attempts both ways undirected, in id order", () => {
+    const [edge] = withFailures(
+      [],
+      [failure(DB, API, "refused", 2), failure(API, DB, "refused", 2)],
+    );
+    expect(names(edge)).toEqual(["api", "postgres"]);
+    expect(edge).toMatchObject({ directed: false, failed: 4, failedForward: 2, failedBackward: 2 });
+  });
+
+  it("points a failure-only edge from the side that failed more attempts, counting both ways", () => {
+    const [edge] = withFailures(
+      [],
+      [failure(API, DB, "refused", 1), failure(DB, API, "refused", 5)],
+    );
+    expect(names(edge)).toEqual(["postgres", "api"]);
+    expect(edge).toMatchObject({ directed: true, failed: 6, failedForward: 5, failedBackward: 1 });
+  });
+
+  it("keeps the bytes edge's direction and counts the failures that ran against it", () => {
+    const [edge] = withFailures(bytes(), [failure(API, WEB, "timed-out", 2)]);
+    expect(names(edge)).toEqual(["web", "api"]);
+    expect(edge).toMatchObject({ directed: true, failed: 2, failedForward: 0, failedBackward: 2 });
+  });
+
+  it("keeps the attempts of each direction apart when both sides failed", () => {
+    const [edge] = withFailures(bytes(), [
+      failure(WEB, API, "timed-out", 10),
+      failure(API, WEB, "refused", 3),
+    ]);
+    expect(edge).toMatchObject({ failed: 13, failedForward: 10, failedBackward: 3 });
+    expect(edge.failedBy).toEqual({ "timed-out": 10, refused: 3 });
+  });
+
+  it("skips attempts inside one end and rows without a count", () => {
+    expect(
+      withFailures(
+        [],
+        [
+          failure(API, API, "timed-out", 5),
+          failure(EXTERNAL, EXTERNAL, "timed-out", 5),
+          failure(WEB, API, "timed-out", 0),
+          failure(WEB, API, "timed-out", -1),
+        ],
+      ),
+    ).toEqual([]);
+  });
+
+  // The rows a kind cluster produced: a client blocked by a NetworkPolicy, and one calling a port nothing listens on.
+  it("keeps a Service destination as its own end, with OBI's reason strings as they come", () => {
+    const checkout = W("shop", "checkout");
+    const edges = withFailures(
+      [],
+      [
+        failure(checkout, W("cache", "redis", "Service"), "unknown", 61),
+        failure(checkout, W("cache", "redis", "Service"), "timed-out", 4),
+        failure(checkout, W("shop", "payments", "Service"), "refused", 52),
+      ],
+    );
+    expect(edges.map((e) => [e.target.ownerType, e.target.name, e.failed])).toEqual([
+      ["Service", "redis", 65],
+      ["Service", "payments", 52],
+    ]);
+    expect(edges[0].failedBy).toEqual({ unknown: 61, "timed-out": 4 });
+    expect(edges[0].target.id).toBe("prod/cache/Service/redis");
+  });
+
+  it("files a reason it does not know under other", () => {
+    const [edge] = withFailures([], [failure(WEB, API, "something_new", 1)]);
+    expect(edge.failedBy).toEqual({ other: 1 });
+  });
+
+  it("leaves the bytes edges it does not touch as they were", () => {
+    const edges = bytes();
+    expect(withFailures(edges, [])[0]).toBe(edges[0]);
+  });
+});
+
+describe("dropFailures", () => {
+  const edges = withFailures(pairFlows([flow(WEB, API, "request", 10)]), [
+    failure(WEB, API, "timed-out", 2),
+    failure(API, DB, "refused", 4),
+  ]);
+
+  it("strips the attempts off bytes edges and drops failure-only edges unless asked to show them", () => {
+    const hidden = dropFailures(edges, false);
+    expect(hidden.map((e) => names(e).join(">"))).toEqual(["web>api"]);
+    expect(hidden[0]).toMatchObject({
+      total: 10,
+      failed: 0,
+      failedBy: {},
+      failedForward: 0,
+      failedBackward: 0,
+    });
+    expect(dropFailures(edges, true)).toBe(edges);
   });
 });
 
@@ -317,6 +512,17 @@ describe("filterFlows", () => {
     expect(pairs({ search: "POSTGRES" })).toEqual(["api>postgres"]);
     expect(pairs({ search: "frontend" })).toEqual(["web>api"]);
   });
+
+  it("shows a failing edge into a system namespace with the switch off, still filtered otherwise", () => {
+    const failing = withFailures(edges, [
+      failure(API, W("kube-system", "coredns"), "timed-out", 2),
+    ]);
+    const shown = (filter: Partial<FlowFilter>) =>
+      filterFlows(failing, { ...ALL, ...filter }).map((e) => names(e).join(">"));
+    expect(shown({ showSystem: false, showNodeTraffic: false })).toContain("api>coredns");
+    expect(shown({ showSystem: false, namespaces: ["data"] })).toEqual(["api>postgres"]);
+    expect(shown({ showSystem: false, search: "web" })).toEqual(["web>api"]);
+  });
 });
 
 describe("buildGraph", () => {
@@ -381,6 +587,17 @@ describe("buildGraph", () => {
   it("puts undirected ends in the first column", () => {
     const graph = buildGraph(pairFlows([flow(API, DB, "unknown", 10)]));
     expect(graph.nodes.map((n) => n.rank)).toEqual([0, 0]);
+  });
+
+  it("keeps a failing edge the caps would otherwise drop, counting only bytes on its ends", () => {
+    const failing = withFailures(chain, [
+      failure(W("batch", "pinger", "CronJob"), DB, "timed-out", 2),
+    ]);
+    const graph = buildGraph(failing, 3);
+    expect(graph.edges.map((e) => names(e).join(">"))).toEqual(["pinger>postgres", "api>postgres"]);
+    expect(graph.nodes.find((n) => n.end.name === "pinger")).toMatchObject({ total: 1 });
+    const only = withFailures([], [failure(WEB, DB, "timed-out", 2)]);
+    expect(buildGraph(only).nodes.map((n) => n.total)).toEqual([0, 0]);
   });
 });
 
@@ -622,5 +839,13 @@ describe("dropQuiet", () => {
     const edges = [{ total: 0.3 }, { total: 1 }, { total: 500 }];
     expect(dropQuiet(edges, false)).toEqual([{ total: 1 }, { total: 500 }]);
     expect(dropQuiet(edges, true)).toEqual(edges);
+  });
+
+  it("keeps a connection that failed however little it carried", () => {
+    const edges = [
+      { total: 0, failed: 3 },
+      { total: 0.3, failed: 0 },
+    ];
+    expect(dropQuiet(edges, false)).toEqual([{ total: 0, failed: 3 }]);
   });
 });

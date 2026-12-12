@@ -15,11 +15,7 @@
 
 import { beforeAll, describe, expect, it } from "vitest";
 import { reactive } from "vue";
-import {
-  createTracesSqlTexts,
-  isKeywordBeingTyped,
-  type TracesSqlTextsHost,
-} from "./tracesSqlTexts";
+import { createTracesSqlTexts, type TracesSqlTextsHost } from "./tracesSqlTexts";
 
 const parser: { value: any } = { value: null };
 
@@ -435,16 +431,4 @@ describe("normalizeTracesView: moving into SQL", () => {
     expect(ctx.host.data.editorValue).toBe(GROUPED);
     expect(ctx.sqlTexts.filter).toBe("a = 1");
   });
-});
-
-describe("isKeywordBeingTyped", () => {
-  it.each(["S", " se ", "Expl", "w", 's * FROM "default"', 'selec * from "default" WHERE a = 1'])(
-    "reads %j as a keyword being typed",
-    (text) => expect(isKeywordBeingTyped(text)).toBe(true),
-  );
-
-  it.each(["w = 1", "exp(duration) > 1", "explain = 'x'", "e = 'from'", '* FROM "default"'])(
-    "reads %j as a filter",
-    (text) => expect(isKeywordBeingTyped(text)).toBe(false),
-  );
 });

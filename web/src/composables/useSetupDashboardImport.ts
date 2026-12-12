@@ -54,12 +54,19 @@ export const REDFISH_SERVERS_DASHBOARD: SetupDashboardRef = {
   load: () => import("@/assets/dashboards/redfish_servers.dashboard.json").then((m) => m.default),
 };
 
+/** Host and VM CPU and memory, datastore usage, inventory counts and ESXi log volume for the VMware card. */
+export const VMWARE_VSPHERE_DASHBOARD: SetupDashboardRef = {
+  title: "VMware vSphere",
+  load: () => import("@/assets/dashboards/vmware_vsphere.dashboard.json").then((m) => m.default),
+};
+
 /** Data-source slugs whose setup card imports a companion dashboard. */
 export const SETUP_DASHBOARD_BY_SLUG: Record<string, SetupDashboardRef> = {
   nvidiaDcgm: NVIDIA_GPU_DASHBOARD,
   snmp: SNMP_DEVICES_DASHBOARD,
   gnmi: GNMI_DEVICES_DASHBOARD,
   redfish: REDFISH_SERVERS_DASHBOARD,
+  vmware: VMWARE_VSPHERE_DASHBOARD,
 };
 
 export type SetupDashboardImportResult =

@@ -13,8 +13,8 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { mount } from "@vue/test-utils";
-import { describe, expect, it } from "vitest";
+import { flushPromises, mount } from "@vue/test-utils";
+import { describe, expect, it, vi } from "vitest";
 
 import OnCallFiringHistory from "@/components/oncall/OnCallFiringHistory.vue";
 import i18n from "@/locales";
@@ -38,6 +38,14 @@ const stubs = {
     </div>`,
   },
 };
+
+vi.mock("@/services/users", () => ({
+  default: {
+    orgUsers: vi.fn().mockResolvedValue({
+      data: { data: [{ email: "ana@corp.com", first_name: "Ana", last_name: "Ruiz" }] },
+    }),
+  },
+}));
 
 function firing(over: Record<string, unknown> = {}) {
   return {
@@ -68,6 +76,22 @@ describe("OnCallFiringHistory", () => {
   it("says so when a firing was never acknowledged", () => {
     const wrapper = render([firing({ acked_by: null })]);
     expect(wrapper.text()).toContain("Never acknowledged");
+  });
+
+  /// The same name the Activity and Deliveries tabs show, with the email one hover away.
+  it("names whoever acknowledged a firing", async () => {
+    const wrapper = render([firing()]);
+    await flushPromises();
+    const person = wrapper.find('[data-test="oncall-firing-history-acked-resp_9"]');
+    expect(person.text()).toBe("Ana Ruiz");
+    expect(person.findComponent({ name: "OTooltip" }).exists()).toBe(true);
+  });
+
+  /// An earlier firing that is still open can yet be answered, so "never" would be a claim about the future.
+  it.each(["triggered", "triaged"])("says a %s firing is not acknowledged yet", (state) => {
+    const wrapper = render([firing({ state, acked_by: null, cause: null })]);
+    const cell = wrapper.find('[data-test="oncall-firing-history-unacked-resp_9"]');
+    expect(cell.text()).toBe("Not acknowledged yet");
   });
 
   it("shows the recorded cause", () => {

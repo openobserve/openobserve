@@ -49,12 +49,17 @@ vi.mock("@/components/common/O2AIContextAddBtn.vue", async (importOriginal) => {
   return {
     default: defineComponent({
       inheritAttrs: false,
+      props: { label: { type: String, default: undefined } },
       emits: ["sendToAiChat"],
-      setup(_, { attrs, emit }) {
+      setup(props, { attrs, emit }) {
         return () =>
           env.on
-            ? h("button", { "data-test": "ai-sparkle-stub", onClick: () => emit("sendToAiChat") })
-            : h(actual, attrs);
+            ? h("button", {
+                "data-test": "ai-sparkle-stub",
+                "aria-label": props.label,
+                onClick: () => emit("sendToAiChat"),
+              })
+            : h(actual, { ...attrs, label: props.label });
       },
     }),
   };
@@ -479,6 +484,25 @@ describe("CellActions AI button (main's sparkle)", () => {
     expect(bar.find('[data-test="log-details-include-field-200"]').exists()).toBe(true);
     expect(bar.find('[data-test="log-details-exclude-field-200"]').exists()).toBe(true);
     expect(bar.findAll('[data-test="ai-sparkle-stub"]')).toHaveLength(1);
+  });
+
+  it("tells the host once the field was added, so its toolbar can close", async () => {
+    const w = mountActions();
+    await w.get('[data-test="ai-sparkle-stub"]').trigger("click");
+    expect(env.add).toHaveBeenCalledTimes(1);
+    expect(w.emitted("addToChat")).toHaveLength(1);
+  });
+
+  it("does not ask its host to close for copy, whose Copied confirmation sits on the button", async () => {
+    const w = mountActions();
+    await w.get('[data-test="logs-cell-actions-copy-btn"]').trigger("click");
+    expect(w.emitted("addToChat")).toBeUndefined();
+  });
+
+  it("names the AI button for what it adds, like every other Add to chat entry point", () => {
+    expect(mountActions().get('[data-test="ai-sparkle-stub"]').attributes("aria-label")).toBe(
+      "Add field to chat",
+    );
   });
 
   it("hides the AI button while the assistant is not configured", () => {

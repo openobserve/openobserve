@@ -48,6 +48,7 @@ describe("CodingAgentSetup", () => {
         defaultStream: "default",
         guideName: "OpenAI",
         passcodeForbidden: false,
+        tokenState: "ready" as const,
         ...props,
       },
       global: {
@@ -106,6 +107,23 @@ describe("CodingAgentSetup", () => {
     wrapper = mountSetup({ passcodeForbidden: true });
     expect(wrapper.find('[data-test="ai-coding-agent-passcode-forbidden"]').exists()).toBe(true);
     expect(wrapper.find('[data-test="ai-coding-agent-env-btn"]').exists()).toBe(false);
+  });
+
+  it.each([
+    ["loading", false],
+    ["unavailable", true],
+  ] as const)("offers no .env while the passcode is %s", (tokenState, banner) => {
+    wrapper = mountSetup({ tokenState });
+    expect(wrapper.find('[data-test="ai-coding-agent-env-btn"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="ai-coding-agent-passcode-unavailable"]').exists()).toBe(
+      banner,
+    );
+  });
+
+  it("offers the .env once the passcode is ready", () => {
+    wrapper = mountSetup({ tokenState: "ready" });
+    expect(wrapper.find('[data-test="ai-coding-agent-env-btn"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="ai-coding-agent-passcode-unavailable"]').exists()).toBe(false);
   });
 
   it("names the coding agents in the prompt step title from code, not the translation", () => {

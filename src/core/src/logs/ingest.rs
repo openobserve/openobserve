@@ -410,7 +410,11 @@ async fn ingest_inner(
 
     let mut columnar = if bulk_columnar.is_some() {
         bulk_columnar
-    } else if matches!(in_req, IngestionRequest::JSON(_)) && !needs_json_records {
+    } else if matches!(
+        in_req,
+        IngestionRequest::JSON(_) | IngestionRequest::Multi(_)
+    ) && !needs_json_records
+    {
         JsonColumnar::plan(org_id, &stream_name, flatten_level, (min_ts, max_ts)).await
     } else {
         None
@@ -432,11 +436,17 @@ async fn ingest_inner(
                 IngestionData::JSON(json_req),
             )
         }
-        IngestionRequest::Multi(req) => (
-            "/api/org/ingest/logs/_multi",
-            UsageType::Multi,
-            IngestionData::Multi(req),
-        ),
+        IngestionRequest::Multi(req) => {
+            let data = if let Some(c) = columnar.as_mut()
+                && c.parse_multi(&req).await
+            {
+                IngestionData::JSON(Vec::new())
+            } else {
+                columnar = None;
+                IngestionData::Multi(req)
+            };
+            ("/api/org/ingest/logs/_multi", UsageType::Multi, data)
+        }
         IngestionRequest::JsonValues(IngestionValueType::Bulk, logs) => (
             "/api/org/ingest/logs/_bulk",
             UsageType::Bulk,
@@ -1819,6 +1829,9 @@ mod tests {
             &user,
             false
         ));
+        for stream in config::meta::telemetry_advisor::STREAMS {
+            assert!(is_blocked_internal_rollup_write(stream, &user, false));
+        }
         // Ordinary streams are unaffected.
         assert!(!is_blocked_internal_rollup_write("default", &user, false));
         assert!(!is_blocked_internal_rollup_write("o2_stuff", &user, false));
@@ -1858,6 +1871,7 @@ mod tests {
             SystemJobType::AutoResolve,
             SystemJobType::AutoObserve,
             SystemJobType::SessionReplay,
+            SystemJobType::TelemetryAdvisor,
         ] {
             let writer = IngestUser::SystemJob(job);
             assert!(is_internal_writer(&writer, false), "{job:?}");
@@ -1866,6 +1880,7 @@ mod tests {
                 AUTORESOLVE_RUNS_STREAM,
                 "_o2_autoobserve_health",
                 "_o2_sessionreplay_resources",
+                config::meta::telemetry_advisor::FACTS_STREAM,
             ] {
                 assert!(!is_blocked_internal_rollup_write(stream, &writer, false));
                 assert!(is_platform_write(false, true, stream, stream), "{stream}");

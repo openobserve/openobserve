@@ -55,6 +55,36 @@ export const ALERT_NAME_UNSUPPORTED_CHARS = /[:#?\s'"%&]+/;
 export const isBlank = (v: unknown): boolean =>
   v === undefined || v === null || (typeof v === "string" && v.trim() === "");
 
+// Rust's `char::is_whitespace` set, so the client trims and refuses exactly what the server does.
+const RUST_WHITESPACE =
+  "\\t\\n\\v\\f\\r \\u0085\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000";
+const EDGE_WHITESPACE = new RegExp(`^[${RUST_WHITESPACE}]+|[${RUST_WHITESPACE}]+$`, "g");
+const ANY_WHITESPACE = new RegExp(`[${RUST_WHITESPACE}]`);
+
+/** The runbook link as the server stores it: trimmed, or "" when blank. */
+export const trimRunbookUrl = (value: unknown): string =>
+  typeof value === "string" ? value.replace(EDGE_WHITESPACE, "") : "";
+
+/** Why the server's `normalize_runbook_url` would refuse this link; null when it is blank or accepted. */
+export const runbookUrlError = (value: unknown, t: Translator): string | null => {
+  const url = trimRunbookUrl(value);
+  if (!url) return null;
+  if ([...url].length > 2048) return t("alerts.validation.runbookUrlTooLong");
+  const at = url.indexOf("://");
+  const scheme = at < 0 ? "" : url.slice(0, at).toLowerCase();
+  if (scheme !== "http" && scheme !== "https") return t("alerts.validation.runbookUrlScheme");
+  if (
+    !url
+      .slice(at + 3)
+      .split(/[/?#]/)[0]
+      .replace(EDGE_WHITESPACE, "")
+  ) {
+    return t("alerts.validation.runbookUrlHost");
+  }
+  if (ANY_WHITESPACE.test(url)) return t("alerts.validation.runbookUrlWhitespace");
+  return null;
+};
+
 // Step-B field schemas (Advanced / CompareWithPast wizard step
 // children). All optional/permissive. The step components bind these exact paths
 // by nested `name=` into THIS orchestrator form.
@@ -84,6 +114,7 @@ export const advancedShape = {
   row_template: z.string().optional(),
   row_template_type: z.string().optional(),
   oncall_team: z.string().optional(),
+  runbook_url: z.string().nullable().optional(),
 } as const;
 
 export const createAdvancedSchema = () => z.looseObject({ ...advancedShape });
@@ -132,6 +163,7 @@ export const makeAddAlertSchema = (t: Translator) =>
       description: z.string().optional(),
       row_template: z.string().optional(),
       row_template_type: z.string().optional(),
+      runbook_url: z.string().nullable().optional(),
       // Required by the composed queryConfigSchema; QueryConfig keeps it fresh.
       _meta: z.looseObject({}).optional(),
     })
@@ -226,6 +258,10 @@ export const makeAddAlertSchema = (t: Translator) =>
           path: ["stream_type"],
           message: t("alerts.validation.streamTypeRequired"),
         });
+      }
+      const runbookError = runbookUrlError(val.runbook_url, t);
+      if (runbookError) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["runbook_url"], message: runbookError });
       }
       // No SLO exemption here any more: SLO alerts are authored on the SLO
       // page, never in this form, so every alert this schema validates does

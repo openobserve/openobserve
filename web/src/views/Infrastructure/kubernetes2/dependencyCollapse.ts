@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import type { FlowEdge, FlowEnd } from "./dependencyGraph";
+import type { FailedReason, FlowEdge, FlowEnd } from "./dependencyGraph";
 
 export type { CollapseMode } from "@/utils/traces/applyGraphCollapse";
 import type { CollapseMode } from "@/utils/traces/applyGraphCollapse";
@@ -53,6 +53,10 @@ interface Merge {
   request: number;
   response: number;
   unknown: number;
+  // Failed attempts a to b and b to a, whatever direction each edge's bytes gave it.
+  failAB: number;
+  failBA: number;
+  failedBy: Partial<Record<FailedReason, number>>;
 }
 
 export function collapseNamespaces(edges: FlowEdge[], state: CollapseState): FlowEdge[] {
@@ -102,7 +106,20 @@ export function collapseNamespaces(edges: FlowEdge[], state: CollapseState): Flo
     const key = `${a.id}\n${b.id}`;
     let m = merges.get(key);
     if (!m) {
-      m = { a, b, ab: 0, ba: 0, aClient: 0, bClient: 0, request: 0, response: 0, unknown: 0 };
+      m = {
+        a,
+        b,
+        ab: 0,
+        ba: 0,
+        aClient: 0,
+        bClient: 0,
+        request: 0,
+        response: 0,
+        unknown: 0,
+        failAB: 0,
+        failBA: 0,
+        failedBy: {},
+      };
       merges.set(key, m);
     }
     const fromA = source.id === a.id;
@@ -111,6 +128,11 @@ export function collapseNamespaces(edges: FlowEdge[], state: CollapseState): Flo
     m.request += e.request;
     m.response += e.response;
     m.unknown += e.unknown;
+    m.failAB += fromA ? e.failedForward : e.failedBackward;
+    m.failBA += fromA ? e.failedBackward : e.failedForward;
+    for (const [reason, count] of Object.entries(e.failedBy) as [FailedReason, number][]) {
+      m.failedBy[reason] = (m.failedBy[reason] ?? 0) + count;
+    }
     // A directed edge's bytes are evidence for its source being the client.
     if (e.directed) {
       if (fromA) m.aClient += e.total;
@@ -121,8 +143,9 @@ export function collapseNamespaces(edges: FlowEdge[], state: CollapseState): Flo
 
   const merged = [...merges.entries()].map(([id, m]): FlowEdge => {
     const total = m.ab + m.ba;
-    const directed = Math.max(m.aClient, m.bClient) > total / 2;
-    const flip = directed && m.bClient > m.aClient;
+    // With no bytes to go by, the side that failed more attempts is the client; a tie names none.
+    const directed = total > 0 ? Math.max(m.aClient, m.bClient) > total / 2 : m.failAB !== m.failBA;
+    const flip = total > 0 ? directed && m.bClient > m.aClient : m.failBA > m.failAB;
     return {
       id,
       source: flip ? m.b : m.a,
@@ -134,6 +157,10 @@ export function collapseNamespaces(edges: FlowEdge[], state: CollapseState): Flo
       response: m.response,
       unknown: m.unknown,
       total,
+      failed: m.failAB + m.failBA,
+      failedBy: m.failedBy,
+      failedForward: flip ? m.failBA : m.failAB,
+      failedBackward: flip ? m.failAB : m.failBA,
     };
   });
   return [...kept, ...merged];

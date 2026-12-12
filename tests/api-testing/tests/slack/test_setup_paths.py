@@ -52,13 +52,10 @@ def world(client: OpenObserveClient, slack_org: str, slack_on: None, self_hosted
 def oncall_team(client: OpenObserveClient, org: str, name: str, timezone: str, members: list[str],
                 primary: dict, secondary: dict) -> str:
     """A real on-call team with a roster and one rotation, through the on-call API."""
-    created = client.post("oncall/teams", json={"name": name, "timezone": timezone}, org=org)
+    created = client.post("oncall/teams", json={"name": name, "timezone": timezone, "members": members}, org=org)
     assert created.status_code == 200, created.text
     team_id = created.json()["id"]
-    for email in members:
-        added = client.post(f"oncall/teams/{team_id}/members", json={"user_email": email}, org=org)
-        assert added.status_code == 200, added.text
-    # Adding members auto-creates the two rotations the policy pages; keep their ids, replace their rules (full save).
+    # Creating with members auto-creates the two rotations the policy pages; keep their ids, replace their rules (full save).
     got = client.get(f"oncall/teams/{team_id}/schedule", org=org)
     assert got.status_code == 200, got.text
     rotations = [rotation(r["id"], r["name"], [primary if r["name"] == "Primary" else secondary])

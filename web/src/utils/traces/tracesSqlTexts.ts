@@ -51,17 +51,7 @@ export interface TracesSqlTextsHost {
 
 // A word on its way to SELECT, WITH or EXPLAIN is a statement being typed, not a filter to keep.
 const STATEMENT_START =
-  /^\s*(?:s|se|sel|sele|selec|w|wi|wit|e|ex|exp|expl|expla|explai|explain(?:\s+\w*)?)?\s*$/i;
-
-const KEYWORD_PREFIX =
-  /^\s*(?:s|se|sel|sele|selec|w|wi|wit|e|ex|exp|expl|expla|explai|explain)(?![\w$])([\s\S]*)$/i;
-
-// A bare keyword prefix, or one still followed by a FROM, is a keyword being typed; `w = 1` is a filter.
-export function isKeywordBeingTyped(text: string): boolean {
-  const rest = KEYWORD_PREFIX.exec(text)?.[1];
-  if (rest === undefined) return false;
-  return !rest.trim() || /\bfrom\b/i.test(rest.replace(/'(?:[^']|'')*'/g, "''"));
-}
+  /^[\s(]*(?:s|se|sel|sele|selec|w|wi|wit|e|ex|exp|expl|expla|explai|explain(?:\s+\w*)?)?\s*$/i;
 
 /** The editor shows one of the Spans SQL text and the shared filter; this keeps the other, and SQL never writes to the filter. */
 export function createTracesSqlTexts(host: TracesSqlTextsHost, parser: { value: any }) {

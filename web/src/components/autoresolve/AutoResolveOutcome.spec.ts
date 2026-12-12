@@ -17,6 +17,7 @@ import { describe, expect, it, beforeEach } from "vitest";
 import { markFullConfigLoaded } from "@/composables/useFullConfigLoad";
 import { mount } from "@vue/test-utils";
 import i18n from "@/locales";
+import en from "@/locales/languages/en-US.json";
 import router from "@/test/unit/helpers/router";
 import store from "@/test/unit/helpers/store";
 import AutoResolveOutcome from "./AutoResolveOutcome.vue";
@@ -64,7 +65,7 @@ describe("AutoResolveOutcome", () => {
     });
 
     const check = w.get('[data-test="autoresolve-unreachable-check-toolsets"]');
-    expect(check.text()).toBe("Check the MCP in AI Toolsets");
+    expect(check.text()).toBe(`Check the MCP in ${en.brand.autobot} Toolsets`);
     expect(check.attributes("href")).toContain("ai_toolsets");
     const again = w.get('[data-test="autoresolve-unreachable-start-new"]');
     expect(again.text()).toBe("Start a new run");

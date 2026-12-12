@@ -25,21 +25,31 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         type="button"
         :class="[CARD_CLASS, GLOW_CLASS[card.id as HomeCardId]]"
         :data-test="`assistant-capability-${card.id}`"
-        @click="emit('select', t(card.prompt), card.agent)"
+        @click="emit('select', t(card.prompt), card.agent, card.id)"
       >
-        <span
-          :class="[
-            'rounded-default inline-flex size-8 shrink-0 items-center justify-center',
-            card.iconBgClass,
-          ]"
-          aria-hidden="true"
-        >
-          <OIcon :name="card.icon" size="sm" :class="card.iconColorClass" />
+        <span class="flex flex-wrap items-center gap-2">
+          <span
+            :class="[
+              'rounded-default inline-flex size-8 shrink-0 items-center justify-center',
+              card.iconBgClass,
+            ]"
+            aria-hidden="true"
+          >
+            <OIcon :name="card.icon" size="sm" :class="card.iconColorClass" />
+          </span>
+          <OBadge
+            v-if="card.id === 'starter'"
+            variant="primary-soft"
+            size="sm"
+            class="max-md:hidden"
+            data-test="assistant-capability-badge"
+            >{{ t("starterPacks.home.bestStart") }}</OBadge
+          >
         </span>
         <span class="flex min-w-0 flex-col gap-0.5">
           <span class="text-text-heading text-sm leading-5 font-medium">{{ t(card.title) }}</span>
           <OTruncatedText
-            :lines="2"
+            :lines="3"
             class="text-text-secondary text-xs leading-4 max-md:hidden"
             data-test="assistant-capability-description"
             >{{ t(card.description) }}</OTruncatedText
@@ -60,8 +70,9 @@ const CARD_CLASS = [
   "max-md:flex-row max-md:items-center max-md:p-2.5",
 ].join(" ");
 
-// Each card glows in its own icon's colour, so the four read as four kinds of help.
+// Each card glows in its own icon's colour, so each reads as its own kind of help.
 const GLOW_CLASS: Record<HomeCardId, string> = {
+  starter: "hover:border-accent/50 hover:shadow-accent/20",
   query: "hover:border-ai-accent/50 hover:shadow-ai-accent/20",
   incident: "hover:border-status-warning-text/50 hover:shadow-status-warning-text/20",
   dashboard: "hover:border-status-success-text/50 hover:shadow-status-success-text/20",
@@ -71,6 +82,7 @@ const GLOW_CLASS: Record<HomeCardId, string> = {
 
 <script setup lang="ts">
 import type { AgentId } from "@/composables/assistant";
+import OBadge from "@/lib/core/Badge/OBadge.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import { useI18nTyped } from "@/types/i18n";
@@ -79,7 +91,9 @@ import { CAPABILITY_CARDS, type CapabilityCard } from "./welcomeContent";
 
 withDefaults(defineProps<{ cards?: CapabilityCard[] }>(), { cards: () => CAPABILITY_CARDS });
 
-const emit = defineEmits<{ (e: "select", prompt: string, agent?: AgentId): void }>();
+const emit = defineEmits<{
+  (e: "select", prompt: string, agent: AgentId | undefined, id: CapabilityCard["id"]): void;
+}>();
 
 const { t } = useI18nTyped();
 </script>

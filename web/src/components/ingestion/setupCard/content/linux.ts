@@ -166,9 +166,9 @@ export default function linuxCard(subs: CardSubstitutions, t: TranslateFn): Rich
       fixTitle: t("ingestion.setupCard.agentServiceFixTitle"),
       fixBody: t("ingestion.setupCard.linuxAgentFixBody"),
       fixLang: "bash",
-      fixSnippet: `sudo systemctl status openobserve-agent
-sudo journalctl -u openobserve-agent -n 50 --no-pager`,
-      troubleshooting: sharedAgentTroubleshooting(t, "`sudo systemctl status openobserve-agent`"),
+      fixSnippet: `sudo systemctl status otel-collector
+sudo journalctl -u otel-collector -n 50 --no-pager`,
+      troubleshooting: sharedAgentTroubleshooting(t, "`sudo systemctl status otel-collector`"),
       uninstall: agentUninstall("linux"),
     },
     docUrl: "https://github.com/openobserve/agents",

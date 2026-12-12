@@ -379,7 +379,7 @@ import {
   switchVisibility,
   type ShareForm,
 } from "./chatShare";
-import { shareCreateRefusal } from "./shareRefusal";
+import { orgPolicyRefused, shareCreateRefusal } from "./shareRefusal";
 import { denyShare } from "./useQuickShare";
 
 type Pending = "create" | "update" | "refresh" | "revoke" | null;
@@ -589,7 +589,7 @@ async function create(): Promise<void> {
     });
     emit("created", share, copied);
   } catch (err) {
-    if (statusOfError(err) === 403) {
+    if (statusOfError(err) === 403 && !orgPolicyRefused(err)) {
       denyShare(props.org);
       toast({ variant: "error", message: t("assistant.share.forbidden") });
       return;

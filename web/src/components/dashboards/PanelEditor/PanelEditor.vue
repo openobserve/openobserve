@@ -342,6 +342,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         :variablesData="resolvedVariablesData"
                         :allowAnnotationsAdd="editMode && pageType === 'dashboard'"
                         :allowAlertCreation="pageType === 'metrics'"
+                        :autoTooltipTimeFormat="pageType === 'dashboard'"
                         :width="6"
                         :shouldRefreshWithoutCache="shouldRefreshWithoutCache"
                         :regionClusterParams="props.regionClusterParams"
@@ -358,6 +359,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         @sankey-notice-update="handleSankeyNoticeUpdate"
                         @treemap-notice-update="handleTreemapNoticeUpdate"
                         @funnel-notice-update="handleFunnelNoticeUpdate"
+                        @flame-graph-notice-update="handleFlameGraphNoticeUpdate"
+                        @boxplot-notice-update="handleBoxplotNoticeUpdate"
                         @limit-number-of-series-warning-message-update="
                           handleLimitNumberOfSeriesWarningMessage
                         "
@@ -518,6 +521,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               :width="6"
               :showLegendsButton="false"
               :searchType="searchType"
+              :autoTooltipTimeFormat="pageType === 'dashboard'"
               @error="handleChartApiError"
               @loading-state-change="handleLoadingStateChange"
             />
@@ -710,6 +714,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                           :searchType="searchType"
                           :searchResponse="props.searchResponse"
                           :is_ui_histogram="props.isUiHistogram"
+                          :autoTooltipTimeFormat="pageType === 'dashboard'"
                           @metadata-update="metaDataValue"
                           @result-metadata-update="onResultMetadataUpdate"
                           @panel-diagnostics-update="handlePanelDiagnosticsUpdate"
@@ -718,6 +723,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                           @sankey-notice-update="handleSankeyNoticeUpdate"
                           @treemap-notice-update="handleTreemapNoticeUpdate"
                           @funnel-notice-update="handleFunnelNoticeUpdate"
+                          @flame-graph-notice-update="handleFlameGraphNoticeUpdate"
+                          @boxplot-notice-update="handleBoxplotNoticeUpdate"
                           @limit-number-of-series-warning-message-update="
                             handleLimitNumberOfSeriesWarningMessage
                           "
@@ -1016,6 +1023,8 @@ const {
   handleSankeyNoticeUpdate,
   handleTreemapNoticeUpdate,
   handleFunnelNoticeUpdate,
+  handleFlameGraphNoticeUpdate,
+  handleBoxplotNoticeUpdate,
   metaDataValue,
   seriesDataUpdate,
   collapseFieldList: baseCollapseFieldList,
@@ -1583,6 +1592,7 @@ defineExpose({
   chartData,
   errorData,
   metaData,
+  resultMetaData: lastResultMetaData,
   seriesData,
   lastTriggeredAt,
 

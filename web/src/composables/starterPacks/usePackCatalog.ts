@@ -171,10 +171,19 @@ const dashboardLoader = (
   bundled: (() => Promise<Record<string, any>>) | undefined,
 ) => {
   if (!galleryPath && !bundled) throw new Error("starter pack dashboard has nothing to load");
+  // Each Home surface asks for the same file: one download, a copy each. A bundled fallback is not kept.
+  let gallery: Promise<Record<string, any>> | null = null;
+  const read = async (path: string) => {
+    gallery ??= readGallery(path).catch((error) => {
+      gallery = null;
+      throw error;
+    });
+    return structuredClone(await gallery);
+  };
   return async () => {
     if (!galleryPath) return bundled!();
     try {
-      return await readGallery(galleryPath);
+      return await read(galleryPath);
     } catch (error) {
       if (!bundled) throw error;
       return bundled();

@@ -76,6 +76,27 @@ pub async fn update_trigger(
     Ok(())
 }
 
+/// Wins or loses a realtime firing for this region, replicating a win to the super cluster.
+/// [weak: replication may fail after a local change; the remote region may fire once]
+pub async fn claim_realtime_trigger(claim: &Trigger, now: i64) -> Result<bool> {
+    let won = infra_scheduler::claim_realtime(claim, now).await?;
+    #[cfg(feature = "enterprise")]
+    if won {
+        replicate_realtime(claim.clone()).await;
+    }
+    Ok(won)
+}
+
+/// Ends this firing's claim in this region only; other regions keep their own window.
+pub async fn release_realtime_trigger(claim: &Trigger, now: i64) -> Result<bool> {
+    infra_scheduler::release_realtime(claim, now).await
+}
+
+/// Whether an alert's job row exists; an error is a failed read, never a missing row.
+pub async fn alert_job_exists(org: &str, module_key: &str) -> Result<bool> {
+    infra_scheduler::alert_job_exists(org, module_key).await
+}
+
 #[allow(clippy::too_many_arguments)]
 #[inline]
 pub async fn update_status(
@@ -187,6 +208,20 @@ pub async fn is_empty() -> bool {
 #[inline]
 pub async fn clear() -> Result<()> {
     infra_scheduler::clear().await
+}
+
+/// The local claim is committed, so a failed replication is logged and never undoes it.
+#[cfg(feature = "enterprise")]
+async fn replicate_realtime(row: Trigger) {
+    if !get_o2_config().super_cluster.enabled {
+        return;
+    }
+    let (org, module_key) = (row.org.clone(), row.module_key.clone());
+    if let Err(e) = super_cluster::queue::scheduler_update(row).await {
+        log::error!(
+            "[SCHEDULER] realtime alert {org}/{module_key} changed here but did not replicate: {e}"
+        );
+    }
 }
 
 #[cfg(test)]

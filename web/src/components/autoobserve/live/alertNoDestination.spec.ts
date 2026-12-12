@@ -84,7 +84,7 @@ describe("alert_no_destination suggestions (C7)", () => {
     const [row] = toSuggestionRows(gt, ZONE, [noDestination()], NOW_MS);
     expect(row.kind).toBe("Notifies no one");
     expect(row.kindVariant).toBe("amber-soft");
-    expect(row.headline).toBe("checkout-errors fired and notifies no one");
+    expect(row.headline).toBe("“checkout-errors” fired and notifies no one");
     expect(String(row.note)).toContain("Choose who gets notified.");
     expect(row.insight.cta?.label).toBe("Review alert");
     expect(row.insight.cta?.target).toMatchObject({ type: "review_alert", findingId: FINDING_ID });
@@ -100,7 +100,7 @@ describe("alert_no_destination suggestions (C7)", () => {
     const [request] = toRequests(gt, ZONE, [noDestination()], NOW_MS);
     expect(request.copy.label).toBe("Notifies no one");
     expect(request.insight.chip.label).toBe("Notifies no one");
-    expect(request.insight.headline).toBe("checkout-errors fired and notifies no one");
+    expect(request.insight.headline).toBe("“checkout-errors” fired and notifies no one");
     expect(request.insight.next).toBe("Choose who gets notified.");
   });
 

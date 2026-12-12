@@ -17,10 +17,7 @@ use std::collections::{BTreeMap, HashSet};
 
 use axum::{Json, extract::Path, response::Response};
 use config::{
-    meta::{
-        search::{Query as SearchQuery, Request as SearchRequest},
-        stream::StreamType,
-    },
+    meta::{search::Request as SearchRequest, stream::StreamType},
     utils::json::Value,
 };
 use futures::{StreamExt, stream};
@@ -47,6 +44,7 @@ use o2_enterprise::enterprise::security::investigate::{
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
 use search_service as SearchService;
+use search_service::input::SearchInput;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -455,7 +453,7 @@ async fn guard(
             "Security investigation needs the Security permission",
         ));
     }
-    if let Err(e) = SearchService::check_org_search_allowed(org_id) {
+    if let Err(e) = SearchService::gate::check_org_search_allowed(org_id) {
         return Err(MetaHttpResponse::too_many_requests(e.to_string()));
     }
     validate_history_range(start_time, end_time).map_err(MetaHttpResponse::bad_request)?;
@@ -494,36 +492,19 @@ async fn run_sql(
     from: i64,
     size: i64,
 ) -> Result<Answer, String> {
-    let req = SearchRequest {
-        query: SearchQuery {
-            sql,
-            start_time,
-            end_time,
-            from,
-            size,
-            track_total_hits: false,
-            ..Default::default()
-        },
-        regions: vec![],
-        clusters: vec![],
-        timeout: 0,
-        use_cache: false,
-        ..Default::default()
-    };
+    let req = SearchRequest::new(sql, start_time, end_time)
+        .with_from(from)
+        .with_size(size);
     let trace_id = config::ider::generate_trace_id();
-    SearchService::search(
-        &trace_id,
-        org_id,
-        StreamType::Logs,
-        Some(user_id.to_string()),
-        &req,
-    )
-    .await
-    .map(|res| Answer {
-        partial: res.is_partial || !res.function_error.is_empty(),
-        hits: res.hits,
-    })
-    .map_err(|e| e.to_string())
+    let input =
+        SearchInput::internal(&trace_id, org_id, StreamType::Logs, req).with_user_id(Some(user_id));
+    search_service::search(input)
+        .await
+        .map(|res| Answer {
+            partial: res.is_partial || !res.function_error.is_empty(),
+            hits: res.hits,
+        })
+        .map_err(|e| e.to_string())
 }
 
 /// Runs `(tag, sql, window)` jobs a few at a time, keeping each answer with its tag.

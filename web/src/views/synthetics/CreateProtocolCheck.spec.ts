@@ -31,9 +31,7 @@ const {
   mockServiceGet,
   mockRouterPush,
   mockToast,
-  secretStore,
 } = vi.hoisted(() => ({
-  secretStore: { ready: false },
   mockServiceGetLocations: vi.fn().mockResolvedValue({
     data: { locations: [] },
   }),
@@ -82,19 +80,6 @@ vi.mock("@/services/alert_destination", async (importOriginal) => {
   });
 });
 
-vi.mock("@/views/Secrets/useSecretConsumer", async (importOriginal) => {
-  const { computed } = await import("vue");
-  return {
-    ...(await importOriginal<typeof import("@/views/Secrets/useSecretConsumer")>()),
-    useSecretPickerShown: () => computed(() => secretStore.ready),
-  };
-});
-
-vi.mock("@/services/secrets", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/services/secrets")>()),
-  default: { picker: vi.fn(), get: vi.fn() },
-}));
-
 vi.mock("@/utils/commons", () => ({
   getFoldersListByType: vi.fn().mockResolvedValue([]),
 }));
@@ -113,7 +98,6 @@ import CreateProtocolCheck from "./CreateProtocolCheck.vue";
 import destinationService from "@/services/alert_destination";
 import { getFoldersListByType } from "@/utils/commons";
 import { queryClient } from "@/composables/query/queryClient";
-import secrets from "@/services/secrets";
 
 // ── Stubs ────────────────────────────────────────────────────────────────
 const baseStubs = {
@@ -321,48 +305,6 @@ describe("CreateProtocolCheck", () => {
       await flushPromises();
 
       expect(mockServiceCreate).toHaveBeenCalled();
-    });
-
-    it("sends secret_binds pinning an unpinned secret ref to the check's host", async () => {
-      secretStore.ready = true;
-      vi.mocked(secrets.picker).mockResolvedValue({
-        data: {
-          items: [
-            {
-              id: "s1",
-              name: "PD_KEY",
-              kind: "secret",
-              pin_mode: "none",
-              private_locations: "off",
-              allowed_here: false,
-              rights: { see: true, use: true, manage: true, manage_access: true },
-            },
-          ],
-        },
-      } as never);
-      vi.mocked(secrets.get).mockResolvedValue({ data: { policy_rev: "rev-3" } } as never);
-      mockServiceGet.mockResolvedValue({
-        data: {
-          url: "https://api.acme.io/v1",
-          http: { headers: [{ name: "Authorization", value: "Bearer {{secrets.PD_KEY}}" }] },
-        },
-      });
-      try {
-        wrapper = mountPage("http", "edit-id-123");
-        await flushPromises();
-        await wrapper.find('[data-test="synthetics-create-save-btn"]').trigger("click");
-        await flushPromises();
-        expect(mockServiceUpdate.mock.calls[0][2].secret_binds).toEqual([
-          {
-            secret_id: "s1",
-            allow_this_consumer: true,
-            pin: ["api.acme.io"],
-            expected_policy_rev: "rev-3",
-          },
-        ]);
-      } finally {
-        secretStore.ready = false;
-      }
     });
 
     it("should call syntheticsService.update on save when editing", async () => {

@@ -47,6 +47,7 @@ Rule of thumb: **Tooltip = hint, Dropdown = action menu, Popover = anything free
 - `width` (number 1–100 → `vw`; overrides `size` width entirely)
 - `maxHeight` (number 1–100 → `vh`; default 90vh)
 - `persistent` (boolean — default `false`; blocks Escape/overlay-click close)
+- `nested` (boolean — default `false`; opened from a drawer/dialog that already dims the page: overlay still blocks and dismisses, no second dim. `ConfirmDialog` forwards it. Render the dialog inside that drawer/dialog's component tree: stacking above it comes from the injected overlay layer, not from this prop, so a sibling would sit under the drawer panel)
 - `title` (string — ignored when `#header` slot used), `subTitle` (string)
 - `showClose` (boolean — default `true`; only when not `persistent`)
 - `formId` (string — makes the primary button `type="submit"` for that form id; enables Enter-to-submit AND auto-loading spinner when a nested OForm is submitting)

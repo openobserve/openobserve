@@ -163,18 +163,39 @@ pub async fn link_subscription(
         );
     }
 
-    // 3. Check if org is free tier (cannot link paid orgs)
-    match organization::is_org_in_free_trial_period(org_id).await {
-        Ok(false) => {
-            return MetaHttpResponse::bad_request(
-                "Only free tier organizations can be linked to AWS Marketplace",
+    // 3. Check if org is already linked to marketplace
+    let pending_link = match aws_mp_db::get_by_org_id(org_id).await {
+        Ok(Some(existing))
+            if existing.marketplace_status == aws_mp_api::MarketplaceStatus::Active =>
+        {
+            return MetaHttpResponse::conflict(
+                "This organization is already linked to AWS Marketplace",
             );
         }
+        Ok(existing) => existing.is_some_and(|e| {
+            e.marketplace_status == aws_mp_api::MarketplaceStatus::PendingActivation
+        }),
         Err(e) => {
-            log::error!("[AWS SAAS] Error checking free trial status: {}", e);
+            log::error!("[AWS SAAS] Database error checking org: {}", e);
             return MetaHttpResponse::internal_error("Failed to check organization status");
         }
-        Ok(true) => {} // Continue - org is in free trial
+    };
+
+    // 4. Check if org is free tier (cannot link paid orgs). A pending link skips it: its row is
+    // free, so an ended trial would hide the retry and stale-pending answers below.
+    if !pending_link {
+        match organization::is_org_in_free_trial_period(org_id).await {
+            Ok(false) => {
+                return MetaHttpResponse::bad_request(
+                    "Only free tier organizations can be linked to AWS Marketplace",
+                );
+            }
+            Err(e) => {
+                log::error!("[AWS SAAS] Error checking free trial status: {}", e);
+                return MetaHttpResponse::internal_error("Failed to check organization status");
+            }
+            Ok(true) => {} // Continue - org is in free trial
+        }
     }
 
     let members = match billing_group::list_billing_group_members_of(org_id).await {
@@ -192,22 +213,6 @@ pub async fn link_subscription(
         return MetaHttpResponse::bad_request(
             "Organizations with billing group members cannot be linked to AWS marketplace",
         );
-    }
-
-    // 4. Check if org is already linked to marketplace
-    match aws_mp_db::get_by_org_id(org_id).await {
-        Ok(Some(existing))
-            if existing.marketplace_status == aws_mp_api::MarketplaceStatus::Active =>
-        {
-            return MetaHttpResponse::conflict(
-                "This organization is already linked to AWS Marketplace",
-            );
-        }
-        Err(e) => {
-            log::error!("[AWS SAAS] Database error checking org: {}", e);
-            return MetaHttpResponse::internal_error("Failed to check organization status");
-        }
-        _ => {} // OK to proceed
     }
 
     // 5. Resolve AWS Marketplace token

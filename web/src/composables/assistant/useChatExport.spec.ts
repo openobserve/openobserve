@@ -56,6 +56,22 @@ const source = (turns: unknown, over: Partial<ExportSource> = {}): ExportSource 
 });
 
 describe("chatMarkdown", () => {
+  it("heads the file with the whole first prompt line when the title is that line cut short (#21)", () => {
+    const line =
+      "Why are checkout errors spiking in the payments service and what changed in the last deploy";
+    const cut = "Why are checkout errors spiking in the payments service and what changed in the";
+    const messages = [
+      { role: "user", content: `${line}\nsecond line` },
+      { role: "assistant", content: "Because." },
+    ];
+    const heading = (over: Partial<ExportSource>) =>
+      chatMarkdown(source([], { messages: messages as never, ...over }), ctx).split("\n\n")[0];
+    expect(heading({ title: cut })).toBe(`# ${line}`);
+    expect(heading({ title: `${cut}…` })).toBe(`# ${line}`);
+    expect(heading({ title: cut, titleSource: "renamed" })).toBe(`# ${cut}`);
+    expect(heading({ title: "Checkout errors" })).toBe("# Checkout errors");
+  });
+
   it("writes the heading, the export line and each turn as You and the assistant", () => {
     const md = chatMarkdown(source(approvedDelete.turns), ctx);
     const lines = md.split("\n\n");

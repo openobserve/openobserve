@@ -509,7 +509,7 @@ mod tests {
         );
         common::infra::config::ALERTS.write().await.insert(
             db::alerts::alert::cache_alert_key(&org, &id.to_string()),
-            (Folder::default(), alert),
+            (Folder::default(), std::sync::Arc::new(alert)),
         );
         let stranger = Headers(UserEmail {
             user_id: format!("{}@example.com", config::ider::ksuid()),

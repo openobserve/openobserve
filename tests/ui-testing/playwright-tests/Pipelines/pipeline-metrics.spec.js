@@ -246,34 +246,30 @@ test.describe("Metrics Pipeline Tests", { tag: ['@all', '@pipelines', '@metrics'
     await pageManager.pipelinesPage.saveCondition();
     await page.waitForTimeout(2000);
 
-    // Add destination stream node using helper
-    await pageManager.pipelinesPage.addDestinationStreamNode('metrics', 'metrics_condition_dest');
+    const destination = `${METRICS_STREAM}_cond_dst`;
+    await pageManager.pipelinesPage.addDestinationStreamNode('metrics', destination);
 
     // Connect nodes via condition
     await pageManager.pipelinesPage.connectNodesViaMiddleNode();
 
     // Save pipeline using helper
     const pipelineName = await pageManager.pipelinesPage.savePipelineWithName('metrics-condition-pipeline');
-
-    // Verify pipeline was created on pipeline page
-    await pageManager.pipelinesPage.openPipelineMenu();
-    await page.waitForTimeout(1000);
-    const pipelineExists = await pageManager.pipelinesPage.verifyPipelineExists(pipelineName);
-    expect(pipelineExists).toBe(true);
-    testLogger.info('Pipeline creation verified', { exists: pipelineExists });
-
-    // Ingest data through the source stream to trigger the pipeline
-    testLogger.info('Ingesting data through source stream to trigger pipeline');
-    await pageManager.pipelinesPage.ingestMetricsData(METRICS_STREAM, 10);
-    await page.waitForTimeout(5000); // Wait for data to flow through pipeline
-
-    // Verify destination stream was created on streams page
-    const destStreamExists = await pageManager.pipelinesPage.verifyMetricsDestinationStreamExists("metrics_condition_dest");
-    expect(destStreamExists).toBe(true);
-    testLogger.info('Destination stream verification completed', { exists: destStreamExists });
-
-    // Cleanup using helper
-    await pageManager.pipelinesPage.cleanupPipelineByName(pipelineName);
+    const seed = new PipelineSeedApi(pageManager.apiCleanup);
+    const pipelineId = await seed.pipelineIdByName(pipelineName);
+    try {
+      // The pipeline joins the ingest path a few seconds after create, so each poll ingests again.
+      let regions = [];
+      await expect.poll(async () => {
+        await pageManager.pipelinesPage.ingestMetricsData(METRICS_STREAM, 3);
+        regions = (await seed.search(`SELECT region FROM "${destination}"`, 'metrics')).map((h) => h.region);
+        return regions.length;
+      }, { timeout: 120000, intervals: [5000] }).toBeGreaterThan(0);
+      // The ingest helper cycles us-east-1, us-west-2 and eu-west-1, so eu rows were offered and must be filtered out.
+      expect(regions.every((r) => r.startsWith('us-')), `routed regions: ${regions}`).toBe(true);
+      expect(regions).not.toContain('eu-west-1');
+    } finally {
+      await seed.cleanup({ pipelines: [pipelineId], streams: [{ name: destination, type: 'metrics' }] });
+    }
 
     testLogger.info('Test completed: Metrics pipeline with condition');
   });

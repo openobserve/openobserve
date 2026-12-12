@@ -40,6 +40,9 @@ import { downloadFile } from "@/utils/dom";
 import { getNumberLocale } from "@/locales/numberFormat";
 import { raw, type I18nText, type TranslateFn } from "@/types/i18n";
 import { ExportCancelledError } from "@/utils/dashboard/tableExport";
+import { categoryAxisLabel } from "@/utils/dashboard/sqlProcessData";
+import { isMissingCell } from "@/utils/dashboard/tableConfigUtils";
+import { guardFormula } from "@/utils/csvFormulaGuard";
 
 const PERIOD_WARNINGS = ["absoluteToRolling", "periodClamped"];
 
@@ -83,13 +86,13 @@ interface TableDownloader {
 }
 
 // Helper function to properly wrap CSV values
-export const wrapCsvValue = (val: any): string => {
+export const wrapCsvValue = (val: unknown): string => {
   if (val === null || val === undefined) {
     return "";
   }
 
   // Convert to string and escape any quotes
-  const str = String(val).replace(/"/g, '""');
+  const str = guardFormula(val).replace(/"/g, '""');
 
   // Wrap in quotes if the value contains comma, quotes, or newlines
   const needsQuotes =
@@ -514,6 +517,58 @@ export function usePanelDownload({
     showErrorNotification(typeof message === "string" && message ? raw(message) : t(fallbackKey));
   };
 
+  // NULL and "" groups export under the labels the chart draws for them, so the two stay apart.
+  const labelMissingGroups = (datasets: unknown): unknown => {
+    if (!Array.isArray(datasets)) return datasets;
+    const groupKeys: string[] = (panelSchema.value?.queries ?? []).flatMap(
+      (query: { fields?: { x?: { alias?: string }[]; breakdown?: { alias?: string }[] } }) =>
+        [...(query?.fields?.x ?? []), ...(query?.fields?.breakdown ?? [])]
+          .map((field) => field?.alias)
+          .filter((alias): alias is string => typeof alias === "string" && alias !== ""),
+    );
+    if (groupKeys.length === 0) return datasets;
+    return datasets.map((dataset: unknown) => {
+      if (!Array.isArray(dataset)) return dataset;
+      // A key no row of this result carries belongs to another query, so its blank is not a NULL group.
+      const keys = groupKeys.filter((key) =>
+        dataset.some((row: Record<string, unknown> | null) => !!row && key in row),
+      );
+      if (keys.length === 0) return dataset;
+      return dataset.map((row: Record<string, unknown>) => {
+        const labelled = { ...row };
+        keys.forEach((key) => {
+          if (isMissingCell(labelled[key])) labelled[key] = categoryAxisLabel(labelled[key]);
+        });
+        return labelled;
+      });
+    });
+  };
+
+  /** The chart's shown queries as CSV, or null when they hold no rows. */
+  const chartCsvString = (): string | null => {
+    const isPromql = panelSchema.value.queryType === "promql";
+    const { columns, rows } = flattenPanelResult(
+      isPromql ? filteredData?.value : labelMissingGroups(filteredData?.value),
+      panelSchema.value.queryType,
+    );
+    if (rows.length === 0) return null;
+
+    const headers = isPromql
+      ? columns.sort((a, b) => {
+          if (a === "timestamp") return -1;
+          if (b === "timestamp") return 1;
+          if (a === "value") return -1;
+          if (b === "value") return 1;
+          return a.localeCompare(b);
+        })
+      : columns.sort();
+
+    return [
+      headers.map(wrapCsvValue).join(","),
+      ...rows.map((row) => headers.map((key) => wrapCsvValue(row[key] ?? "")).join(",")),
+    ].join("\r\n");
+  };
+
   const downloadDataAsCSV = async (title: string) => {
     // if panel type is table then download data as csv
     if (panelSchema.value.type == "table") {
@@ -531,32 +586,11 @@ export function usePanelDownload({
           return;
         }
 
-        const isPromql = panelSchema.value.queryType === "promql";
-        // PromQL reads filteredData so hidden queries stay out of the export.
-        const { columns, rows } = flattenPanelResult(
-          isPromql ? filteredData?.value : data?.value,
-          panelSchema.value.queryType,
-        );
-
-        if (rows.length === 0) {
+        const csvContent = chartCsvString();
+        if (csvContent === null) {
           showErrorNotification(t("dashboard.noDataAvailableToDownload"));
           return;
         }
-
-        const headers = isPromql
-          ? columns.sort((a, b) => {
-              if (a === "timestamp") return -1;
-              if (b === "timestamp") return 1;
-              if (a === "value") return -1;
-              if (b === "value") return 1;
-              return a.localeCompare(b);
-            })
-          : columns.sort();
-
-        const csvContent = [
-          headers.join(","),
-          ...rows.map((row) => headers.map((key) => wrapCsvValue(row[key] ?? "")).join(",")),
-        ].join("\r\n");
 
         const status = downloadFile((title ?? "chart-export") + ".csv", csvContent, "text/csv");
 
@@ -581,10 +615,8 @@ export function usePanelDownload({
           reportTableDownloadError(error, "dashboard.failedToDownloadJson"),
         );
       } else {
-        // Handle non-table charts
-        // Use filteredData for PromQL to exclude hidden queries, otherwise use data
-        const chartData =
-          panelSchema.value.queryType === "promql" ? filteredData.value : data.value;
+        // Hidden queries stay out of the export, as they stay off the chart.
+        const chartData = filteredData?.value;
 
         if (!chartData || !chartData.length) {
           showErrorNotification(t("dashboard.noDataAvailableToDownload"));
@@ -624,59 +656,7 @@ export function usePanelDownload({
 
     if (!data?.value || data?.value?.length === 0) return null;
 
-    if (panelSchema.value.queryType === "promql") {
-      const flattenedData: any[] = [];
-
-      filteredData?.value?.forEach((promData: any) => {
-        if (!promData?.result || !Array.isArray(promData.result)) return;
-
-        promData.result.forEach((series: any) => {
-          const metricLabels = series.metric || {};
-          series.values.forEach((point: any) => {
-            flattenedData.push({
-              timestamp: point[0],
-              value: point[1],
-              ...metricLabels,
-            });
-          });
-        });
-      });
-
-      if (flattenedData.length === 0) return null;
-
-      const allKeys = new Set<string>();
-      flattenedData.forEach((row) => Object.keys(row).forEach((k) => allKeys.add(k)));
-      const keys = Array.from(allKeys).sort((a, b) => {
-        if (a === "timestamp") return -1;
-        if (b === "timestamp") return 1;
-        if (a === "value") return -1;
-        if (b === "value") return 1;
-        return a.localeCompare(b);
-      });
-
-      return [
-        keys.join(","),
-        ...flattenedData.map((row) => keys.map((key) => wrapCsvValue(row[key] ?? "")).join(",")),
-      ].join("\r\n");
-    } else {
-      const flattenedData: any[] = [];
-
-      data?.value?.forEach((dataset: any) => {
-        if (!dataset || !Array.isArray(dataset) || dataset.length === 0) return;
-        dataset.forEach((row: any) => flattenedData.push({ ...row }));
-      });
-
-      if (flattenedData.length === 0) return null;
-
-      const allKeys = new Set<string>();
-      flattenedData.forEach((row) => Object.keys(row).forEach((k) => allKeys.add(k)));
-      const headers = Array.from(allKeys).sort();
-
-      return [
-        headers.join(","),
-        ...flattenedData.map((row) => headers.map((h) => wrapCsvValue(row[h] ?? "")).join(",")),
-      ].join("\r\n");
-    }
+    return chartCsvString();
   };
 
   return {

@@ -17,7 +17,7 @@
 // option opens. Row and segment ids are fixed English slugs: they appear in URLs
 // and must never be derived from translated text.
 
-import { getAICardRaw } from "@/components/ingestion/ai/content";
+import { getAICardRaw, loadAICardContent } from "@/components/ingestion/ai/content";
 import { aiCategories } from "@/components/ingestion/ai/data";
 import { LANGUAGES as K8S_TRACE_LANGUAGES } from "@/components/ingestion/setupCard/content/kubernetes";
 import type { SetupCardPresets } from "@/components/ingestion/setupCard/types";
@@ -204,6 +204,8 @@ const LOGOS_BY_ROUTE: Record<string, string> = {
   loongcollector: "images/ingestion/loongcollector.svg",
   mariadb: "images/ingestion/mysql.svg",
   mongodb: "images/ingestion/mongodb.svg",
+  documentdb: "images/ingestion/documentdb.svg",
+  clickhouse: "images/ingestion/clickhouse.svg",
   mysql: "images/ingestion/mysql.svg",
   nats: "images/ingestion/nats.svg",
   netflow: "images/ingestion/netflow.svg",
@@ -303,6 +305,7 @@ export function buildChoices(
   translate: TranslateFn,
   { profiling = false }: { profiling?: boolean } = {},
 ): OnboardingChoice[] {
+  loadAICardContent().catch(() => {});
   const t = (key: string, named: Record<string, unknown> = {}) =>
     translate(key, { ...NAMES, ...named });
   // Row ids are fixed slugs; the i18n key is the camelCase of the id.
@@ -432,6 +435,8 @@ export function buildChoices(
           guide("SQL Server", "sqlserver", undefined, "sqlServer"),
           guide("Oracle", "oracle", undefined, "oracle"),
           guide("MariaDB", "mariadb", undefined, "mariaDB"),
+          guide("ClickHouse", "clickhouse", undefined, "clickHouse"),
+          guide("Amazon DocumentDB", "documentdb", undefined, "documentDB"),
           guide("Elasticsearch", "elasticsearch"),
           guide("Cassandra", "cassandra", undefined, "cassandra"),
           guide("DynamoDB", "dynamodb", undefined, "dynamoDB"),
@@ -600,7 +605,10 @@ export function buildChoices(
             name: raw(i.name),
             route: i.routeName,
             firstSource: "llm",
-            logo: i.logo,
+            // Getter: the integration logos arrive with the lazily loaded card content.
+            get logo() {
+              return i.logo;
+            },
           })),
         })),
       }),
@@ -731,7 +739,14 @@ export function guidePath(
 // Data sources pages that always open with a title of their own.
 const PAGES_WITH_TITLE = new Set(["AWSConfig", "AzureConfig"]);
 // Data sources pages built on a setup card, whose hero is the title.
-const SETUP_CARD_PAGES = new Set(["ingestFromGpu", "gcpLogs"]);
+const SETUP_CARD_PAGES = new Set([
+  "ingestFromGpu",
+  "gcpLogs",
+  "github-actions",
+  "jenkins",
+  "ansible",
+  "terraform",
+]);
 
 /** What the guides whose own title comes and goes depend on. */
 export interface GuideTitleState {
@@ -747,6 +762,7 @@ export function guideHasTitle(
   guide: Pick<OnboardingGuide, "route" | "cardSlug">,
   org: GuideTitleState,
 ): boolean {
+  loadAICardContent().catch(() => {});
   // A forbidden passcode shows a banner in place of the setup card.
   if (guide.cardSlug || SETUP_CARD_PAGES.has(guide.route)) return !org.passcodeForbidden;
   // The RUM card needs no passcode, but shows only once the org has a RUM token.

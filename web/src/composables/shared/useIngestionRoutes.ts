@@ -52,6 +52,7 @@ const ProfilesOtelCollector = () => import("@/components/ingestion/profiles/Otel
 const RUMWeb = () => import("@/components/ingestion/recommended/FrontendRumConfig.vue");
 const KubernetesConfig = () => import("@/components/ingestion/recommended/KubernetesConfig.vue");
 const GpuConfig = () => import("@/components/ingestion/recommended/GpuConfig.vue");
+const VmwareConfig = () => import("@/components/ingestion/recommended/VmwareConfig.vue");
 const LinuxConfig = () => import("@/components/ingestion/recommended/LinuxConfig.vue");
 const MacOSConfig = () => import("@/components/ingestion/recommended/MacOSConfig.vue");
 const OtelConfig = () => import("@/components/ingestion/recommended/OtelConfig.vue");
@@ -66,6 +67,8 @@ const CouchDB = () => import("@/components/ingestion/databases/CouchDB.vue");
 const Elasticsearch = () => import("@/components/ingestion/databases/Elasticsearch.vue");
 const MySQL = () => import("@/components/ingestion/databases/MySQL.vue");
 const MariaDB = () => import("@/components/ingestion/databases/MariaDB.vue");
+const ClickHouse = () => import("@/components/ingestion/databases/ClickHouse.vue");
+const DocumentDB = () => import("@/components/ingestion/databases/DocumentDB.vue");
 const SAPHana = () => import("@/components/ingestion/databases/SAPHana.vue");
 const Snowflake = () => import("@/components/ingestion/databases/Snowflake.vue");
 const Zookeeper = () => import("@/components/ingestion/databases/Zookeeper.vue");
@@ -86,6 +89,15 @@ const Jenkins = () => import("@/components/ingestion/devops/Jenkins.vue");
 const Ansible = () => import("@/components/ingestion/devops/Ansible.vue");
 const Terraform = () => import("@/components/ingestion/devops/Terraform.vue");
 const GithubActions = () => import("@/components/ingestion/devops/GithubActions.vue");
+const GitLab = () => import("@/components/ingestion/devops/GitLab.vue");
+const CircleCI = () => import("@/components/ingestion/devops/CircleCI.vue");
+const Buildkite = () => import("@/components/ingestion/devops/Buildkite.vue");
+const AzureDevOps = () => import("@/components/ingestion/devops/AzureDevOps.vue");
+const ArgoCD = () => import("@/components/ingestion/devops/ArgoCD.vue");
+const ArgoRollouts = () => import("@/components/ingestion/devops/ArgoRollouts.vue");
+const ArgoWorkflows = () => import("@/components/ingestion/devops/ArgoWorkflows.vue");
+const FluxCD = () => import("@/components/ingestion/devops/FluxCD.vue");
+const Tekton = () => import("@/components/ingestion/devops/Tekton.vue");
 const Networking = () => import("@/components/ingestion/Networking.vue");
 const Netflow = () => import("@/components/ingestion/networking/Netflow.vue");
 const Snmp = () => import("@/components/ingestion/networking/Snmp.vue");
@@ -449,6 +461,14 @@ const useIngestionRoutes = () => {
               },
             },
             {
+              path: "vmware",
+              name: "ingestFromVmware",
+              component: VmwareConfig,
+              beforeEnter(to: any, from: any, next: any) {
+                routeGuard(to, from, next);
+              },
+            },
+            {
               path: "aws",
               name: "AWSConfig",
               component: AWSConfig,
@@ -569,6 +589,22 @@ const useIngestionRoutes = () => {
               path: "mariadb",
               name: "mariadb",
               component: MariaDB,
+              beforeEnter(to: any, from: any, next: any) {
+                routeGuard(to, from, next);
+              },
+            },
+            {
+              path: "clickhouse",
+              name: "clickhouse",
+              component: ClickHouse,
+              beforeEnter(to: any, from: any, next: any) {
+                routeGuard(to, from, next);
+              },
+            },
+            {
+              path: "documentdb",
+              name: "documentdb",
+              component: DocumentDB,
               beforeEnter(to: any, from: any, next: any) {
                 routeGuard(to, from, next);
               },
@@ -741,6 +777,78 @@ const useIngestionRoutes = () => {
               path: "github-actions",
               name: "github-actions",
               component: GithubActions,
+              beforeEnter(to: any, from: any, next: any) {
+                routeGuard(to, from, next);
+              },
+            },
+            {
+              path: "gitlab",
+              name: "gitlab",
+              component: GitLab,
+              beforeEnter(to: any, from: any, next: any) {
+                routeGuard(to, from, next);
+              },
+            },
+            {
+              path: "circleci",
+              name: "circleci",
+              component: CircleCI,
+              beforeEnter(to: any, from: any, next: any) {
+                routeGuard(to, from, next);
+              },
+            },
+            {
+              path: "buildkite",
+              name: "buildkite",
+              component: Buildkite,
+              beforeEnter(to: any, from: any, next: any) {
+                routeGuard(to, from, next);
+              },
+            },
+            {
+              path: "azure-devops",
+              name: "azure-devops",
+              component: AzureDevOps,
+              beforeEnter(to: any, from: any, next: any) {
+                routeGuard(to, from, next);
+              },
+            },
+            {
+              path: "argocd",
+              name: "argocd",
+              component: ArgoCD,
+              beforeEnter(to: any, from: any, next: any) {
+                routeGuard(to, from, next);
+              },
+            },
+            {
+              path: "argo-rollouts",
+              name: "argo-rollouts",
+              component: ArgoRollouts,
+              beforeEnter(to: any, from: any, next: any) {
+                routeGuard(to, from, next);
+              },
+            },
+            {
+              path: "argo-workflows",
+              name: "argo-workflows",
+              component: ArgoWorkflows,
+              beforeEnter(to: any, from: any, next: any) {
+                routeGuard(to, from, next);
+              },
+            },
+            {
+              path: "fluxcd",
+              name: "fluxcd",
+              component: FluxCD,
+              beforeEnter(to: any, from: any, next: any) {
+                routeGuard(to, from, next);
+              },
+            },
+            {
+              path: "tekton",
+              name: "tekton",
+              component: Tekton,
               beforeEnter(to: any, from: any, next: any) {
                 routeGuard(to, from, next);
               },

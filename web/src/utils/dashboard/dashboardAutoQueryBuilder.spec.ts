@@ -22,7 +22,11 @@ import {
   mapChart,
   geoMapChart,
   sankeyChartQuery,
+  restoreJoinStreamTypes,
+  joinStreamTypeOf,
+  streamTypeOfAlias,
 } from "@/utils/dashboard/dashboardAutoQueryBuilder";
+import { rewriteSql } from "@/composables/starterPacks/streamRewriter";
 
 describe("dashboardAutoQueryBuilder", () => {
   describe("buildSQLQueryFromInput", () => {
@@ -2798,5 +2802,155 @@ describe("buildSQLQueryFromInput — cast", () => {
   it("adds the target type argument when a saved panel omits it", () => {
     const result = addMissingArgs({ functionName: "try_cast", args: [fieldArg] });
     expect(result.args[1]).toEqual({ type: "castType", value: "DOUBLE" });
+  });
+});
+
+describe("joins across stream types (#9945)", () => {
+  const field = (alias: string, column: string, functionName: string | null, alias2?: string) => ({
+    alias,
+    column,
+    isDerived: false,
+    functionName,
+    args: [{ type: "field", value: { field: column, ...(alias2 ? { streamAlias: alias2 } : {}) } }],
+  });
+  const cpuJoin = (extra: Record<string, unknown> = {}) => ({
+    stream: "iv_9945_cpu",
+    streamAlias: "stream_0",
+    joinType: "left",
+    conditions: [
+      {
+        leftField: { streamAlias: "", field: "host" },
+        rightField: { streamAlias: "stream_0", field: "host" },
+        logicalOperator: "AND",
+        operation: "=",
+      },
+    ],
+    ...extra,
+  });
+  const logsQuery = (join: any): any => ({
+    query: "",
+    customQuery: false,
+    fields: {
+      stream: "iv_9945_app_logs",
+      stream_type: "logs",
+      x: [field("x_axis_1", "host", null)],
+      y: [field("y_axis_1", "value", "avg", "stream_0")],
+      z: [],
+      breakdown: [],
+      source: field("source", "host", null),
+      target: field("target", "level", null, "stream_0"),
+      value: field("value", "value", "sum", "stream_0"),
+      filter: { filterType: "group", logicalOperator: "AND", conditions: [] },
+    },
+    joins: [join],
+    config: { limit: 0 },
+  });
+  const panelOf = (queryData: any, type = "line") => ({
+    data: { type, queries: [queryData] },
+    layout: { currentQueryIndex: 0 },
+    meta: { streamFields: { groupedFields: [] } },
+  });
+  const chartSql = (queryData: any, chartType = "line") =>
+    buildSQLChartQuery({ queryData, chartType, dashboardPanelData: panelOf(queryData, chartType) });
+
+  const SAME_TYPE_SQL =
+    'SELECT iv_9945_app_logs.host as "x_axis_1", avg(stream_0.value) as "y_axis_1" FROM "iv_9945_app_logs" LEFT JOIN "iv_9945_cpu" AS stream_0 ON iv_9945_app_logs.host = stream_0.host GROUP BY x_axis_1';
+
+  it("writes a join without a stream type exactly as before", () => {
+    expect(chartSql(logsQuery(cpuJoin()))).toBe(SAME_TYPE_SQL);
+  });
+
+  it("writes a join on the panel's own stream type exactly as before", () => {
+    expect(chartSql(logsQuery(cpuJoin({ streamType: "logs" })))).toBe(SAME_TYPE_SQL);
+  });
+
+  it("names a joined stream of another type with that type", () => {
+    expect(chartSql(logsQuery(cpuJoin({ streamType: "metrics" })))).toBe(
+      SAME_TYPE_SQL.replace('JOIN "iv_9945_cpu"', 'JOIN metrics."iv_9945_cpu"'),
+    );
+  });
+
+  it("names a joined enrichment table with the backend's enrich schema", () => {
+    const sql = chartSql(logsQuery(cpuJoin({ streamType: "enrichment_tables" })));
+    expect(sql).toContain('LEFT JOIN enrich."iv_9945_cpu" AS stream_0 ON');
+    expect(sql).toContain('FROM "iv_9945_app_logs"');
+  });
+
+  it("names the type in the box plot and flow chart builders too", () => {
+    const query = logsQuery(cpuJoin({ streamType: "metrics" }));
+    expect(chartSql(query, "boxplot")).toContain('LEFT JOIN metrics."iv_9945_cpu" AS stream_0');
+    expect(sankeyChartQuery(panelOf(query, "sankey"))).toContain(
+      'LEFT JOIN metrics."iv_9945_cpu" AS stream_0',
+    );
+  });
+
+  it("reads a cross-type join's type back from the saved SQL", () => {
+    const query = logsQuery(cpuJoin({ streamType: "metrics" }));
+    query.query = chartSql(query);
+    // A panel saved before the server kept the join's stream type: only the SQL names it.
+    delete query.joins[0].streamType;
+
+    restoreJoinStreamTypes(query);
+
+    expect(query.joins[0].streamType).toBe("metrics");
+    expect(chartSql(query)).toBe(query.query);
+  });
+
+  it("reads an enrichment table join back from its enrich schema", () => {
+    const query = logsQuery(cpuJoin({ streamType: "enrichment_tables" }));
+    query.query = chartSql(query);
+    delete query.joins[0].streamType;
+
+    restoreJoinStreamTypes(query);
+
+    expect(query.joins[0].streamType).toBe("enrichment_tables");
+  });
+
+  it("reads the type back after the SQL parser rewrote the query (starter-pack rename)", async () => {
+    const query = logsQuery(cpuJoin({ streamType: "metrics" }));
+    query.query = await rewriteSql(chartSql(query), [{ from: "iv_9945_app_logs", to: "k8s_logs" }]);
+    expect(query.query).toContain('JOIN "metrics"."iv_9945_cpu" AS "stream_0" ON');
+    delete query.joins[0].streamType;
+
+    restoreJoinStreamTypes(query);
+
+    expect(query.joins[0].streamType).toBe("metrics");
+  });
+
+  it("does not take another join's type for a join of the same stream", () => {
+    const query = logsQuery(cpuJoin({ streamType: "metrics" }));
+    query.joins.push(cpuJoin({ streamAlias: "stream_1" }));
+    query.query = chartSql(query);
+    query.joins.forEach((join: any) => delete join.streamType);
+
+    restoreJoinStreamTypes(query);
+
+    expect(query.joins.map((join: any) => join.streamType)).toEqual(["metrics", undefined]);
+  });
+
+  it("gives a join its own stream type, else the panel's", () => {
+    const query = logsQuery(cpuJoin({ streamType: "metrics" }));
+    query.joins.push(cpuJoin({ streamAlias: "stream_1" }));
+
+    expect(joinStreamTypeOf(query.joins[0], "logs")).toBe("metrics");
+    expect(joinStreamTypeOf(query.joins[1], "logs")).toBe("logs");
+    expect(streamTypeOfAlias(query, "stream_0")).toBe("metrics");
+    expect(streamTypeOfAlias(query, "stream_1")).toBe("logs");
+    expect(streamTypeOfAlias(query, undefined)).toBe("logs");
+    expect(streamTypeOfAlias(query, "")).toBe("logs");
+  });
+
+  it("leaves same-type joins and custom SQL unchanged", () => {
+    const same = logsQuery(cpuJoin());
+    same.query = SAME_TYPE_SQL;
+    const custom = logsQuery(cpuJoin());
+    custom.customQuery = true;
+    custom.query = SAME_TYPE_SQL.replace('JOIN "iv_9945_cpu"', 'JOIN metrics."iv_9945_cpu"');
+
+    restoreJoinStreamTypes(same);
+    restoreJoinStreamTypes(custom);
+
+    expect(same.joins[0]).toEqual(cpuJoin());
+    expect(custom.joins[0]).toEqual(cpuJoin());
   });
 });

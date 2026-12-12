@@ -136,11 +136,7 @@ pub fn context_object(ctx: &NotificationContext) -> Value {
     }
 
     for (key, value) in &ctx.metadata {
-        if !config::get_config().common.secret_store_refs_enabled
-            || !config::meta::secret_store::grammar::has_secret_ref(value)
-        {
-            out.entry(key.clone()).or_insert_with(|| str_or_null(value));
-        }
+        out.entry(key.clone()).or_insert_with(|| str_or_null(value));
     }
 
     if let Some(labels) = &ctx.group_labels {

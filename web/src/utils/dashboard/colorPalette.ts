@@ -442,6 +442,7 @@ export const createDistinctSeriesColor = (
   names: string[],
   colorCfg: ColorConfig | null | undefined,
   theme: string,
+  reserved: string[] = [],
 ): ((name: string) => string | undefined) => {
   if (colorCfg && colorCfg.mode !== "palette-classic-by-series") return () => undefined;
   const mappings = (colorCfg?.colorBySeries ?? []).filter((m) => m?.color);
@@ -449,7 +450,7 @@ export const createDistinctSeriesColor = (
   const colors = getDistinctSeriesColors(
     names.filter((name) => !mapped.has(name)),
     getColorPalette(theme),
-    mappings.map((m) => String(m.color)),
+    [...mappings.map((m) => String(m.color)), ...reserved],
   );
   return (name) => colors.get(name);
 };

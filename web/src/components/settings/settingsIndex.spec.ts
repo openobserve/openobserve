@@ -512,13 +512,12 @@ describe("SettingsIndex.vue", () => {
       expect(findEntry(wrapper)?.visible).toBe(false);
     });
 
-    it("shows locked (not hidden) in an OSS build, even in the meta org", () => {
+    it("is hidden in an OSS build, even in the meta org", () => {
       config.isEnterprise = "false";
       isMetaOrgRef.value = true;
       wrapper = createWrapper();
 
-      expect(findEntry(wrapper)?.visible).toBe(true);
-      expect(findEntry(wrapper)?.locked).toBe(true);
+      expect(findEntry(wrapper)?.visible).toBe(false);
     });
 
     it("sends an enterprise non-meta org back to General", () => {

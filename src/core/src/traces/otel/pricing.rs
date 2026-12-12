@@ -15,12 +15,20 @@
 
 //! Token counting for LLM spans that report a prompt but no usage.
 
-use tiktoken_rs::{get_bpe_from_model, o200k_base};
+use tiktoken_rs::{
+    cl100k_base_singleton, o200k_base_singleton, o200k_harmony_singleton, p50k_base_singleton,
+    p50k_edit_singleton, r50k_base_singleton,
+    tokenizer::{Tokenizer, get_tokenizer},
+};
 
 pub fn calculate_token_count(model_name: &str, prompt: &str) -> i64 {
-    let encoding = match get_bpe_from_model(model_name) {
-        Ok(m) => m,
-        Err(_) => o200k_base().unwrap(),
+    let encoding = match get_tokenizer(model_name).unwrap_or(Tokenizer::O200kBase) {
+        Tokenizer::O200kHarmony => o200k_harmony_singleton(),
+        Tokenizer::O200kBase => o200k_base_singleton(),
+        Tokenizer::Cl100kBase => cl100k_base_singleton(),
+        Tokenizer::R50kBase | Tokenizer::Gpt2 => r50k_base_singleton(),
+        Tokenizer::P50kBase => p50k_base_singleton(),
+        Tokenizer::P50kEdit => p50k_edit_singleton(),
     };
     let tokens = encoding.encode_with_special_tokens(prompt);
     tokens.len() as i64
@@ -28,7 +36,33 @@ pub fn calculate_token_count(model_name: &str, prompt: &str) -> i64 {
 
 #[cfg(test)]
 mod tests {
+    use tiktoken_rs::{get_bpe_from_model, o200k_base};
+
     use super::*;
+
+    #[test]
+    fn test_calculate_token_count_matches_owned_encoders() {
+        let models = [
+            "gpt-oss-20b",
+            "gpt-4o",
+            "gpt-4",
+            "text-davinci-001",
+            "gpt2",
+            "text-davinci-003",
+            "text-davinci-edit-001",
+            "unknown-model-xyz",
+        ];
+        for model in models {
+            let owned = get_bpe_from_model(model).unwrap_or_else(|_| o200k_base().unwrap());
+            for prompt in ["", "Hello! 你好 🌍 世界", "begin<|endoftext|>end"] {
+                assert_eq!(
+                    calculate_token_count(model, prompt),
+                    owned.encode_with_special_tokens(prompt).len() as i64,
+                    "model: {model}, prompt: {prompt:?}",
+                );
+            }
+        }
+    }
 
     #[test]
     fn test_calculate_token_count_known_model() {

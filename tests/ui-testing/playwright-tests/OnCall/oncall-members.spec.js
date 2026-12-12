@@ -40,7 +40,6 @@ const {
   isOnCallAvailable,
   createTeam,
   listTeams,
-  addTeamMembers,
   listTeamMembers,
   getTeamSchedule,
   getTeamPolicy,
@@ -186,8 +185,7 @@ test.describe('On-call team staffing', {
     const joiner = oncallUserEmail(prefix, 'joiner');
     await createOrgUser(page, { email: joiner });
 
-    const team = await createTeam(page, { name: `${prefix}_team` });
-    await addTeamMembers(page, team.id, seeded);
+    const team = await createTeam(page, { name: `${prefix}_team`, members: seeded });
 
     await pm.oncallTeamDetailPage.goto(ORG, team.id, 'members');
     await pm.oncallTeamDetailPage.expectAvailable();
@@ -243,8 +241,7 @@ test.describe('On-call team staffing', {
   }, async ({ page }, testInfo) => {
     const prefix = uniqueName(`${workerPrefix(testInfo)}_strand`);
     const emails = await createOrgUsers(page, prefix, 3);
-    const team = await createTeam(page, { name: `${prefix}_team` });
-    await addTeamMembers(page, team.id, emails);
+    const team = await createTeam(page, { name: `${prefix}_team`, members: emails });
 
     // A follow-the-sun shape: two named rotations that between them do NOT
     // include everybody. Replacing the auto-staffed schedule is what creates
@@ -299,8 +296,7 @@ test.describe('On-call team staffing', {
   }, async ({ page }, testInfo) => {
     const prefix = uniqueName(`${workerPrefix(testInfo)}_w02`);
     const emails = await createOrgUsers(page, prefix, 1);
-    const team = await createTeam(page, { name: `${prefix}_team` });
-    await addTeamMembers(page, team.id, emails);
+    const team = await createTeam(page, { name: `${prefix}_team`, members: emails });
 
     const endpoint = `${baseUrl()}/api/${ORG}/oncall/teams/${team.id}/members`;
     const post = async (payload) => {
@@ -355,8 +351,7 @@ test.describe('On-call team staffing', {
   }, async ({ page }, testInfo) => {
     const name = uniqueName(`${workerPrefix(testInfo)}_holder`);
     const users = await createOrgUsers(page, name, 3);
-    const team = await createTeam(page, { name, timezone: 'UTC' });
-    await addTeamMembers(page, team.id, users);
+    const team = await createTeam(page, { name, timezone: 'UTC', members: users });
     await setTeamSchedule(page, team.id, {
       timezone: 'UTC',
       rotations: [rotation({ id: 'Primary', members: users })],
@@ -420,8 +415,7 @@ test.describe('On-call team staffing', {
   }, async ({ page, browser }, testInfo) => {
     const prefix = uniqueName(`${workerPrefix(testInfo)}_tel_chips`);
     const [me, mate] = await createOrgUsers(page, prefix, 2);
-    const team = await createTeam(page, { name: `${prefix}_team` });
-    await addTeamMembers(page, team.id, [me, mate]);
+    const team = await createTeam(page, { name: `${prefix}_team`, members: [me, mate] });
 
     // A seeded person rather than root, whose reserved-domain address would rightly read red.
     const session = await loginAs(browser, { email: me });

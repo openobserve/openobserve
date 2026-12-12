@@ -30,7 +30,6 @@ const meta = (over: Partial<TurnMeta> = {}): TurnMeta => ({
   firstByteAt: null,
   traceId: null,
   lastSeq: null,
-  usage: null,
   contextUsed: null,
   lastFrameAt: 0,
   ...over,
@@ -247,7 +246,7 @@ describe("AssistantTurnStatus", () => {
 
   it("says another tab answers when this tab does not own the turn, with no timer of its own", () => {
     const wrapper = mountStatus({ state: "responding.writing" }, { owned: false });
-    expect(text(wrapper)).toBe("Answering in another tab");
+    expect(text(wrapper)).toBe("Answering in another session");
     expect(timer(wrapper).exists()).toBe(false);
   });
 

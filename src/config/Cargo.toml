@@ -61,12 +61,12 @@ prometheus.workspace = true
 proto.workspace = true
 psl.workspace = true
 reqwest.workspace = true
+rustls.workspace = true
 regex.workspace = true
 rand.workspace = true
 sea-orm.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-serde_json_canonicalizer.workspace = true
 serde_with = { version = "3", features = ["macros", "json"] }
 sha2.workspace = true
 sha256.workspace = true

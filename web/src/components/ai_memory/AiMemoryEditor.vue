@@ -27,7 +27,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <span class="flex min-w-0 flex-wrap items-center gap-x-2">
         <span v-if="!embedded" class="text-sm font-medium">{{ title }}</span>
         <span
-          v-if="memory && compact && memory.rev && memory.updated_at"
+          v-if="memory && compact && memory.rev && memory.updated_at && memory.content"
           class="text-text-secondary text-xs"
           data-test="ai-memory-saved-at"
         >
@@ -383,6 +383,7 @@ const changes = (v: AiMemoryForm, m: Memory): MemoryUpdate => {
   return body;
 };
 
+// Save stays off until the form would send something, as a pristine save is a no-op.
 const dirty = computed(
   () => !!memory.value && Object.keys(changes(values.value, memory.value)).length > 0,
 );

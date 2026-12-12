@@ -116,7 +116,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         calcMode="spline"
         keySplines="0.42 0 0.58 1; 0.42 0 0.58 1"
       />
-      <circle cx="146" cy="58" r="11" fill="var(--color-error-500)" />
+      <circle cx="146" cy="58" r="11" fill="var(--color-primary-500)" />
       <line
         x1="146"
         y1="53"

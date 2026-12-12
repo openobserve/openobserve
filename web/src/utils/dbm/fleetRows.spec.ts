@@ -583,3 +583,41 @@ describe("unionFleetRows with the MariaDB alias", () => {
     expect(rows.filter((r) => r.trafficless).map((r) => r.db_instance)).toEqual(["my-other"]);
   });
 });
+
+describe("MariaDB on the mysql receiver", () => {
+  const set = (connections: number) => ({
+    connections: { latest: connections, series: [connections], points: [] },
+  });
+
+  it("names the receiver's instance MariaDB when the server vantage says so, exactly once", () => {
+    const metrics = new Map([
+      ["mysql|maria-1", set(7)],
+      ["mysql|my-1", set(3)],
+    ]);
+    const rows = unionFleetRows([], metrics, {
+      serverInstances: [
+        { db_system: "mariadb", db_instance: "maria-1" },
+        { db_system: "mysql", db_instance: "my-1" },
+      ],
+    });
+    expect(rows.map((row) => `${row.db_system}|${row.db_instance}`)).toEqual([
+      "mariadb|maria-1",
+      "mysql|my-1",
+    ]);
+    expect(rows[0].metrics?.saturation.used).toBe(7);
+  });
+
+  it("keeps a metrics-only instance as MySQL, since nothing says otherwise", () => {
+    const rows = unionFleetRows([], new Map([["mysql|maria-1", set(7)]]), {});
+    expect(rows.map((row) => row.db_system)).toEqual(["mysql"]);
+  });
+
+  it("follows the engine filter after relabelling", () => {
+    const metrics = new Map([["mysql|maria-1", set(7)]]);
+    const serverInstances = [{ db_system: "mariadb", db_instance: "maria-1" }];
+    expect(unionFleetRows([], metrics, { system: "mysql", serverInstances })).toEqual([]);
+    expect(
+      unionFleetRows([], metrics, { system: "mariadb", serverInstances }).map((r) => r.db_instance),
+    ).toEqual(["maria-1"]);
+  });
+});

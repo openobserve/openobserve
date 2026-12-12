@@ -67,7 +67,7 @@ struct StreamLookups {
     need_original: HashMap<String, bool>,
     need_all_values: HashMap<String, bool>,
     partitions: HashMap<String, Vec<StreamPartition>>,
-    alerts: HashMap<String, Vec<Alert>>,
+    alerts: HashMap<String, Vec<std::sync::Arc<Alert>>>,
     deleting: HashMap<String, bool>,
     stream_keys: ingest::StreamKeyChecks,
 }

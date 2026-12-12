@@ -16,6 +16,7 @@
 import { maskedSpanEnd, stripCommentLines, stripSqlComments } from "@/utils/query/sqlComments";
 import { maxParenDepth, SQL_PARSE_MAX_DEPTH } from "@/utils/query/sqlComplexity";
 import type { ParsedSQLResult } from "@/ts/interfaces";
+import { unwrapStatement } from "@/utils/query/sqlBrackets";
 
 export type TracesSqlShape = "spans" | "traces" | "rows";
 
@@ -235,7 +236,7 @@ export function parseTracesSql(sql: string, parser: any): ParsedSQLResult & Reco
 
 /** Reads the parts of typed SQL the Traces page needs; the WHERE is sliced from the text, never rebuilt. */
 export function analyzeTracesSql(sql: string, parser: any): TracesSqlInfo {
-  const text = sql ?? "";
+  const text = unwrapStatement(sql ?? "");
   const tokens = tokenize(text);
   const top = tokens.filter((tok) => tok.depth === 0);
   const first = top[0];
@@ -357,7 +358,7 @@ export function deriveSpanSet(
   parser: any,
   options: { isTracesStream?: (name: string) => boolean } = {},
 ): SpanSetResult {
-  const text = statementText(sql ?? "");
+  const text = statementText(unwrapStatement(sql ?? ""));
   const first = tokenize(text)[0];
   if (!isKeyword(first, "select") && !isKeyword(first, "with")) return noSpanSet("unreadable");
   if (parseTracesSql(withoutQualify(text), parser).type !== "select") {
@@ -420,7 +421,11 @@ export function canAddTraceId(info: TracesSqlInfo): boolean {
 
 /** Puts trace_id first in the top-level select list, or returns null for text that is not a SELECT. */
 export function insertTraceIdColumn(sql: string): string | null {
-  const top = tokenize(sql).filter((tok) => tok.depth === 0);
+  const tokens = tokenize(sql);
+  // Brackets around the whole statement put its SELECT one level deeper per pair.
+  const depth =
+    unwrapStatement(sql) === sql ? 0 : (tokens.find((tok) => tok.kind === "word")?.depth ?? 0);
+  const top = tokens.filter((tok) => tok.depth === depth);
   const selectIdx = top.findIndex(
     (tok) => tok.kind === "word" && tok.text.toLowerCase() === "select",
   );

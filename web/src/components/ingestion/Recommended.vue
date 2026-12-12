@@ -181,6 +181,18 @@ export default defineComponent({
         contentClass: "tab_content",
       },
       {
+        name: "ingestFromVmware",
+        to: {
+          name: "ingestFromVmware",
+          query: {
+            org_identifier: store.state.selectedOrganization.identifier,
+          },
+        },
+        icon: "img:" + getImageURL("images/ingestion/vmware.svg"),
+        label: raw("VMware vSphere"),
+        contentClass: "tab_content",
+      },
+      {
         name: "AWSConfig",
         to: {
           name: "AWSConfig",

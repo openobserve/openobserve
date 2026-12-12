@@ -13,6 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+import type { OptionalFolders } from "@/services/common.queries";
 import { outcomeBucket, shouldShowRunOutcome } from "@/utils/alerts/runOutcome";
 import { isSloAlert } from "@/utils/alerts/sloAlertRouting";
 
@@ -103,6 +104,16 @@ export const alertListMax = (config: any): number => {
   if (!Number.isFinite(max) || max < 1) return ALERT_LIST_DEFAULT_MAX;
   return Math.min(Math.floor(max), ALERT_LIST_MAX_LIMIT);
 };
+
+/** True when a loaded folder list lacks the folder: it was deleted or this user may not see it. */
+export const alertListFolderMissing = (
+  folderId: string | undefined,
+  folders?: OptionalFolders,
+): boolean =>
+  !!folderId &&
+  !!folders &&
+  !folders.forbidden &&
+  !folders.folders.some((folder) => folder.folderId === folderId);
 
 const byName = (a: AlertListRow, b: AlertListRow) => a.name.localeCompare(b.name);
 

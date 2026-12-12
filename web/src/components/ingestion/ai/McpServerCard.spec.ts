@@ -380,7 +380,7 @@ describe("McpServerCard with the assistant", () => {
   it("names the assistant and links to its toolsets", async () => {
     const w = await mountOnClientTab(false);
     expect(w.find('[data-test="mcp-server-assistant-parity"]').text()).toBe(
-      `Your agent gets the same tools and permissions as ${en.brand.autobot}. Tools ${en.brand.autobot} itself can use are set up in Settings › AI Toolsets.`,
+      `Your agent gets the same tools and permissions as ${en.brand.autobot}. Tools ${en.brand.autobot} itself can use are set up in Settings › ${en.brand.autobot} Toolsets.`,
     );
     expect(w.find('[data-test="mcp-server-assistant-toolsets-link"]').attributes("href")).toBe(
       "/settings/ai_toolsets?org_identifier=default",
@@ -391,7 +391,7 @@ describe("McpServerCard with the assistant", () => {
     const w = await mountOnClientTab(false, false);
     expect(w.find('[data-test="mcp-server-assistant-toolsets-link"]').exists()).toBe(false);
     expect(w.find('[data-test="mcp-server-assistant-parity"]').text()).toContain(
-      "Settings › AI Toolsets",
+      `Settings › ${en.brand.autobot} Toolsets`,
     );
   });
 

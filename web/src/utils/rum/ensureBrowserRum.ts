@@ -13,11 +13,11 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { openobserveRum } from "@openobserve/browser-rum";
 import { queryClient } from "@/composables/query/queryClient";
 import { configFullQuery } from "@/services/config.queries";
 import store from "@/stores";
 import { initBrowserRum, isBrowserRumStarted, type BrowserRumConfig } from "./initBrowserRum";
+import { callRum } from "./rumSdk";
 
 /** Starts RUM on a signed-in page outside MainLayout from the org's full config; never rejects. */
 export const ensureBrowserRum = async (orgIdentifier: string | undefined): Promise<void> => {
@@ -30,11 +30,13 @@ export const ensureBrowserRum = async (orgIdentifier: string | undefined): Promi
     const userInfo: { email?: string; given_name?: string; family_name?: string } =
       store.state.userInfo;
     // Standalone pages never record replay; only MainLayout and sign-in start it.
-    openobserveRum.setUser({
-      id: userInfo.email,
-      name: userInfo.given_name + " " + userInfo.family_name,
-      email: userInfo.email,
-    });
+    callRum((rum) =>
+      rum.setUser({
+        id: userInfo.email,
+        name: userInfo.given_name + " " + userInfo.family_name,
+        email: userInfo.email,
+      }),
+    );
   } catch (error) {
     console.error("Failed to start RUM:", error);
   }

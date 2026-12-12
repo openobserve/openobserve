@@ -22,12 +22,14 @@ use std::{
     ops::Range,
 };
 
+use config::meta::ratelimit::FALLBACK_MODULE;
 use openobserve_mcp::tools::{McpExtension, enabled_tool_names};
 use regex::Regex;
 use serde_json::Value;
 use utoipa::OpenApi;
 
 use super::openapi::ApiDoc;
+use crate::router::ratelimit::skip_list::SKIP_ROUTES;
 
 const ROUTER_SOURCE: &str = include_str!("../mod.rs");
 const EXCLUDED_ROUTES: &str = include_str!("excluded_routes.txt");
@@ -491,86 +493,6 @@ const BODYLESS_ROUTES: &[(&str, &str, &str)] = &[
 const ALWAYS_FORBIDDEN: &[(&str, &str, &str)] = &[
     ("noncloud", "GET", "/api/invites"),
     ("noncloud", "DELETE", "/api/invites/{token}"),
-    ("oss", "GET", "/api/{org_id}/secrets"),
-    ("oss", "POST", "/api/{org_id}/secrets"),
-    ("oss", "GET", "/api/{org_id}/secrets/status"),
-    ("oss", "GET", "/api/{org_id}/secrets/prescan"),
-    ("oss", "GET", "/api/{org_id}/secrets/_all/grants"),
-    ("oss", "PUT", "/api/{org_id}/secrets/_all/grants"),
-    ("oss", "GET", "/api/{org_id}/secrets/{secret_id}"),
-    ("oss", "PUT", "/api/{org_id}/secrets/{secret_id}"),
-    ("oss", "DELETE", "/api/{org_id}/secrets/{secret_id}"),
-    (
-        "oss",
-        "PUT",
-        "/api/{org_id}/secrets/{secret_id}/values/{env}",
-    ),
-    (
-        "oss",
-        "DELETE",
-        "/api/{org_id}/secrets/{secret_id}/values/{env}",
-    ),
-    ("oss", "PUT", "/api/{org_id}/secrets/{secret_id}/policy"),
-    ("oss", "GET", "/api/{org_id}/secrets/{secret_id}/grants"),
-    ("oss", "PUT", "/api/{org_id}/secrets/{secret_id}/grants"),
-    ("oss", "GET", "/api/{org_id}/secrets/{secret_id}/usage"),
-    ("oss", "POST", "/api/{org_id}/secrets/{secret_id}/restore"),
-    ("oss", "POST", "/api/{org_id}/secrets/{secret_id}/purge"),
-    ("oss", "PUT", "/api/{org_id}/secrets/{secret_id}/rename"),
-    ("oss", "GET", "/api/{org_id}/secrets/backends"),
-    ("oss", "POST", "/api/{org_id}/secrets/backends"),
-    ("oss", "PUT", "/api/{org_id}/secrets/backends/{backend_id}"),
-    (
-        "oss",
-        "DELETE",
-        "/api/{org_id}/secrets/backends/{backend_id}",
-    ),
-    (
-        "oss",
-        "PUT",
-        "/api/{org_id}/secrets/backends/{backend_id}/credential",
-    ),
-    (
-        "oss",
-        "POST",
-        "/api/{org_id}/secrets/backends/{backend_id}/test",
-    ),
-    (
-        "oss",
-        "GET",
-        "/api/{org_id}/secrets/backends/{backend_id}/grants",
-    ),
-    (
-        "oss",
-        "PUT",
-        "/api/{org_id}/secrets/backends/{backend_id}/grants",
-    ),
-    (
-        "oss",
-        "GET",
-        "/api/{org_id}/secrets/backends/{backend_id}/identity",
-    ),
-    (
-        "oss",
-        "POST",
-        "/api/{org_id}/secrets/backends/{backend_id}/identity/rotate",
-    ),
-    (
-        "oss",
-        "GET",
-        "/api/{org_id}/secrets/backends/{backend_id}/trust_template",
-    ),
-    (
-        "oss",
-        "PUT",
-        "/api/{org_id}/secrets/backend_identities/{target_org}/{provider}",
-    ),
-    ("oss", "GET", "/api/{org_id}/secrets/identity_jobs"),
-    (
-        "oss",
-        "POST",
-        "/api/{org_id}/secrets/identities/{target_org}/{provider}/retry",
-    ),
     ("oss", "POST", "/api/{org_id}/settings/logo"),
     ("oss", "DELETE", "/api/{org_id}/settings/logo"),
     ("oss", "POST", "/api/{org_id}/settings/logo/text"),
@@ -584,15 +506,8 @@ const ALWAYS_FORBIDDEN: &[(&str, &str, &str)] = &[
 ];
 
 /// `Option<Json<T>>` bodies and their schema: leaving the body out works, a JSON `null` is a 422.
-const OPTIONAL_BODIES: &[(&str, &str, &str, &str)] = &[
-    ("all", "POST", "/auth/login", "SignInUser"),
-    (
-        "all",
-        "POST",
-        "/api/{org_id}/secrets/identities/{target_org}/{provider}/retry",
-        "RetryIdentityRequest",
-    ),
-];
+const OPTIONAL_BODIES: &[(&str, &str, &str, &str)] =
+    &[("all", "POST", "/auth/login", "SignInUser")];
 
 /// Body fields clients rely on: edition, method, path, request or status, fields, required fields.
 const BODY_FIELDS: &[BodyFieldsRow] = &[
@@ -1719,6 +1634,69 @@ fn ratelimit_exemptions_are_real_and_unlimited() {
             "stale exemption, the route is rate limited: {entry}"
         );
     }
+}
+
+#[test]
+fn skip_list_entries_are_real_routes() {
+    let param = Regex::new(r"\{[^}]+\}").unwrap();
+    let routes: Vec<(String, String)> = parsed_routes()
+        .iter()
+        .map(|route| {
+            let path = param.replace_all(&route.path, "x").into_owned();
+            (route.method.clone(), path)
+        })
+        .collect();
+    for entry in SKIP_ROUTES {
+        let real = |method: &str| {
+            routes.iter().any(|(route_method, path)| {
+                let bound = method.is_empty() || route_method == method || route_method == "ANY";
+                bound
+                    && entry.matches(
+                        if method.is_empty() {
+                            route_method
+                        } else {
+                            method
+                        },
+                        path,
+                    )
+            })
+        };
+        let methods = if entry.methods.is_empty() {
+            &[""][..]
+        } else {
+            entry.methods
+        };
+        for method in methods {
+            assert!(
+                real(method),
+                "stale skip entry, no such route: {method} {}",
+                entry.path
+            );
+        }
+        assert!(
+            !entry.reason.is_empty(),
+            "skip entry without a reason: {}",
+            entry.path
+        );
+    }
+}
+
+#[test]
+fn no_published_operation_claims_the_fallback_module() {
+    let spec = published_spec();
+    let claimed: Vec<String> = published_ops(&spec)
+        .iter()
+        .filter(|published| {
+            published.op["x-o2-ratelimit"]["module"]
+                .as_str()
+                .is_some_and(|module| module.eq_ignore_ascii_case(FALLBACK_MODULE))
+        })
+        .map(|published| format!("{} {}", published.method, published.path))
+        .collect();
+    assert!(
+        claimed.is_empty(),
+        "{FALLBACK_MODULE} is reserved for unpublished routes: {claimed:?}"
+    );
 }
 
 #[test]

@@ -83,13 +83,16 @@ export function messageSnippet(messages: readonly ChatMessage[], needle: string)
   return null;
 }
 
-/** A stored chat's prompts and answer text, the parts a server search matches. */
+/** A stored chat's prompts, steers and answer text, the parts a server search matches. */
 export function turnTexts(turns: readonly StoredTurn[]): string[] {
   return turns.flatMap((turn) => {
+    const steers = turn.frames
+      .filter((frame) => frame?.type === "steer" && typeof frame.text === "string")
+      .map((frame): string => frame.text);
     const answer = turn.frames
       .filter((frame) => frame?.type === "message_delta" || frame?.type === "message")
       .map((frame) => (typeof frame?.content === "string" ? frame.content : ""))
       .join("");
-    return [turn.user?.text ?? "", answer].filter(Boolean);
+    return [turn.user?.text ?? "", ...steers, answer].filter(Boolean);
   });
 }

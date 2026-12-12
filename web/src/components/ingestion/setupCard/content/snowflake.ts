@@ -22,6 +22,7 @@ import { raw, type TranslateFn } from "@/types/i18n";
 
 import { getImageURL } from "@/utils/zincutils";
 import type { CardSubstitutions, RichCardContent } from "../types";
+import { dbCardCoverage } from "./dbmCard";
 import { collectorInstallStep, writeConfigVariants } from "./otelShared";
 
 const SNOWFLAKE_COLLECTOR_VERSION = "0.92.0";
@@ -62,6 +63,11 @@ export default function snowflakeCard(subs: CardSubstitutions, t: TranslateFn): 
       tone: "#29B5E8",
       metaBadges: [t("common.metrics")],
     },
+    coverage: dbCardCoverage(t, {
+      engine: raw("Snowflake"),
+      metrics: { state: "yes", whyKey: "dbmSources.snowflake.whyMetrics" },
+      appQueries: false,
+    }),
     steps: [
       collectorInstallStep(t, SNOWFLAKE_COLLECTOR_VERSION),
       {

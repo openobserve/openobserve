@@ -24,7 +24,21 @@ import {
 } from "./llmAttribution";
 import { llmCallUsageSum } from "./config/llmInsightsPanels";
 
-const noCostStatus = {};
+const USAGE_SPANS = "(gen_ai_usage_cost IS NOT NULL OR gen_ai_usage_total_tokens IS NOT NULL)";
+
+/** Query rows as the search returns them: each carries the whole window's totals. */
+const withTotals = <T extends object>(
+  rows: T[],
+  totals: { n_values: number; cost: number; tokens: number; traces: number; unpriced?: number },
+) =>
+  rows.map((r) => ({
+    ...r,
+    n_values: totals.n_values,
+    total_cost: totals.cost,
+    total_tokens: totals.tokens,
+    total_traces: totals.traces,
+    total_unpriced: totals.unpriced,
+  }));
 
 type Span = { op: string | null; usage: number };
 
@@ -45,10 +59,16 @@ function traceUsageOver(rule: string, column: string, spans: Span[]): number {
 }
 
 describe("cost attribution", () => {
+  // The value may sit on a non-LLM root span, so spans with usage or the value are read, and no others.
   it("attributes a trace's whole cost to the value set on any of its spans", () => {
-    const sql = costByDimensionSql("s", "tenant_id", "gen_ai_agent_name = 'a'", noCostStatus).rows;
+    const sql = costByDimensionSql("s", "tenant_id", "gen_ai_agent_name = 'a'", {});
     expect(sql).toContain("COALESCE(MAX(tenant_id), '') AS v");
-    expect(sql).toContain(`FROM "s" WHERE gen_ai_agent_name = 'a' GROUP BY trace_id`);
+    expect(sql).toContain(
+      `FROM "s" WHERE (${USAGE_SPANS} OR tenant_id IS NOT NULL) AND (gen_ai_agent_name = 'a') GROUP BY trace_id`,
+    );
+    expect(costByDimensionSql("s", "tenant_id", "", {})).toContain(
+      `WHERE (${USAGE_SPANS} OR tenant_id IS NOT NULL) GROUP BY trace_id`,
+    );
   });
 
   // Usage is LLM-call usage, else the usage of every agent span.
@@ -86,7 +106,7 @@ describe("cost attribution", () => {
 
   it("sums each trace's usage with the shared rule in Cost by dims and Users", () => {
     for (const sql of [
-      costByDimensionSql("s", "tenant_id", "gen_ai_agent_name = 'a'", noCostStatus).rows,
+      costByDimensionSql("s", "tenant_id", "gen_ai_agent_name = 'a'", {}),
       usersSql("s", { scope: "gen_ai_agent_name = 'a'", tenantColumn: "tenant_id" }),
     ]) {
       for (const [column, alias] of [
@@ -102,7 +122,7 @@ describe("cost attribution", () => {
 
   // Agent-only usage has no model, so it lands in the unattributed '' row instead of vanishing.
   it("attributes cost per model and trace, agent-only usage unattributed", () => {
-    const sql = costByModelSql("s", "gen_ai_agent_name = 'a'", noCostStatus).rows;
+    const sql = costByModelSql("s", "gen_ai_agent_name = 'a'", {});
     const [models, agentOnly] = sql.split(" UNION ALL ");
     expect(agentOnly).toBeDefined();
     expect(models).toContain("SELECT trace_id, gen_ai_response_model AS v");
@@ -114,41 +134,40 @@ describe("cost attribution", () => {
     expect(agentOnly).toContain("SELECT trace_id, '' AS v");
     expect(agentOnly).toContain(`COALESCE(${llmCallUsageSum("gen_ai_usage_cost")}, 0) = 0`);
     expect(agentOnly).toContain("gen_ai_operation_name = 'invoke_agent' THEN gen_ai_usage_cost");
-    expect(agentOnly).toContain(`FROM "s" WHERE gen_ai_agent_name = 'a' GROUP BY trace_id HAVING`);
+    // Only spans with usage can add to the fallback, so the per-trace group reads no others.
+    expect(agentOnly).toContain(
+      `FROM "s" WHERE ${USAGE_SPANS} AND (gen_ai_agent_name = 'a') GROUP BY trace_id HAVING`,
+    );
+    expect(costByModelSql("s", "", {})).toContain(`WHERE ${USAGE_SPANS} GROUP BY trace_id HAVING`);
     // The per-model LLM-call arm reads no agent span.
     expect(models).not.toContain("invoke_agent");
     expect(sql).toContain("COUNT(DISTINCT trace_id) AS traces");
   });
 
   // The search layer ignores ORDER BY on an expression, so the '' row sorts first via a projected alias.
-  it("fetches the top values plus unattributed, and totals over every value", () => {
-    for (const sql of [
-      costByDimensionSql("s", "user_id", "", noCostStatus),
-      costByModelSql("s", "", noCostStatus),
-    ]) {
-      expect(sql.rows).toMatch(
-        /^SELECT v, cost, tokens, traces, unpriced, CASE WHEN v = '' THEN 0 ELSE 1 END AS unattributed_last FROM \(/,
+  it("fetches the top values plus unattributed in one query, each row carrying the whole-window totals", () => {
+    for (const sql of [costByDimensionSql("s", "user_id", "", {}), costByModelSql("s", "", {})]) {
+      expect(sql.slice(0, sql.indexOf(" FROM ("))).toBe(
+        "SELECT v, cost, tokens, traces, unpriced, CASE WHEN v = '' THEN 0 ELSE 1 END AS unattributed_last, " +
+          "SUM(cost) OVER () AS total_cost, SUM(tokens) OVER () AS total_tokens, " +
+          "SUM(traces) OVER () AS total_traces, SUM(unpriced) OVER () AS total_unpriced, " +
+          "SUM(CASE WHEN v != '' THEN 1 ELSE 0 END) OVER () AS n_values",
       );
-      expect(sql.rows).toMatch(/\) ORDER BY unattributed_last, cost DESC LIMIT 51$/);
-      expect(sql.totals).toMatch(/^SELECT COUNT\(\*\) FILTER \(WHERE v != ''\) AS n_values/);
-      expect(sql.totals).not.toContain("LIMIT");
-      const grouped = sql.rows.slice(
-        sql.rows.indexOf("FROM (") + "FROM (".length,
-        sql.rows.lastIndexOf(") ORDER BY"),
-      );
-      expect(sql.totals).toContain(`FROM (${grouped})`);
+      expect(sql).toMatch(/GROUP BY v\) ORDER BY unattributed_last, cost DESC LIMIT 51$/);
     }
   });
 
   it("keeps unattributed spend visible so the shares add up", () => {
     const out = toAttributionRows(
-      [
-        { v: "acme", cost: 6, tokens: 10, traces: 3 },
-        { v: "", cost: 2, tokens: 4, traces: 1 },
-        { v: "globex", cost: 1, tokens: 2, traces: 1 },
-        { v: "initech", cost: 1, tokens: 2, traces: 1 },
-      ],
-      { n_values: 3, cost: 10, tokens: 18, traces: 6 },
+      withTotals(
+        [
+          { v: "acme", cost: 6, tokens: 10, traces: 3 },
+          { v: "", cost: 2, tokens: 4, traces: 1 },
+          { v: "globex", cost: 1, tokens: 2, traces: 1 },
+          { v: "initech", cost: 1, tokens: 2, traces: 1 },
+        ],
+        { n_values: 3, cost: 10, tokens: 18, traces: 6 },
+      ),
       2,
     );
     expect(out.total).toBe(10);
@@ -161,12 +180,14 @@ describe("cost attribution", () => {
   // 60 values but only the top 2 fetched: total, shares and "N more" cover all of them.
   it("computes the total, shares and the more row from the whole-window totals", () => {
     const out = toAttributionRows(
-      [
-        { v: "acme", cost: 5, tokens: 50, traces: 5 },
-        { v: "globex", cost: 3, tokens: 30, traces: 3 },
-        { v: "", cost: 2, tokens: 20, traces: 2 },
-      ],
-      { n_values: 60, cost: 20, tokens: 200, traces: 30 },
+      withTotals(
+        [
+          { v: "acme", cost: 5, tokens: 50, traces: 5 },
+          { v: "globex", cost: 3, tokens: 30, traces: 3 },
+          { v: "", cost: 2, tokens: 20, traces: 2 },
+        ],
+        { n_values: 60, cost: 20, tokens: 200, traces: 30 },
+      ),
       1,
     );
     expect(out.total).toBe(20);
@@ -174,6 +195,25 @@ describe("cost attribution", () => {
     expect(out.more).toMatchObject({ value: "59", cost: 13, tokens: 130, traces: 23 });
     expect(out.unattributed).toMatchObject({ cost: 2, share: 0.1 });
     expect(out.attributedShare).toBe(0.9);
+  });
+
+  it("totals nothing for an empty window, and lists no value when only unattributed spend came back", () => {
+    expect(toAttributionRows([])).toMatchObject({
+      rows: [],
+      more: null,
+      unattributed: null,
+      total: 0,
+    });
+    const out = toAttributionRows(
+      withTotals([{ v: "", cost: 2, tokens: 20, traces: 2 }], {
+        n_values: 0,
+        cost: 2,
+        tokens: 20,
+        traces: 2,
+      }),
+    );
+    expect(out).toMatchObject({ rows: [], more: null, total: 2, attributedShare: 0 });
+    expect(out.unattributed).toMatchObject({ cost: 2, share: 1 });
   });
 
   it("lists users without a tenant column and escapes the search, ignoring case", () => {
@@ -198,18 +238,24 @@ describe("cost attribution", () => {
       costByDimensionSql("s", "user_id", "", cols),
       costByModelSql("s", "", cols),
     ]) {
-      expect(sql.rows).toContain("gen_ai_usage_cost_status = 'unpriced'");
-      expect(sql.totals).toContain("SUM(unpriced) AS unpriced");
+      expect(sql).toContain("gen_ai_usage_cost_status = 'unpriced'");
+      expect(sql).toContain("SUM(unpriced) OVER () AS total_unpriced");
     }
+    // Without the column each trace's unpriced is the literal 0, summed by alias like any other.
+    const plain = costByDimensionSql("s", "user_id", "", {});
+    expect(plain).not.toContain("cost_status");
+    expect(plain).toContain(", 0 AS unpriced FROM");
   });
 
   it("carries unpriced tokens into the more row from the whole-window totals", () => {
     const out = toAttributionRows(
-      [
-        { v: "a", cost: 1, tokens: 10, traces: 1, unpriced: 4 },
-        { v: "b", cost: 1, tokens: 10, traces: 1, unpriced: 0 },
-      ],
-      { n_values: 2, cost: 2, tokens: 20, traces: 2, unpriced: 6 },
+      withTotals(
+        [
+          { v: "a", cost: 1, tokens: 10, traces: 1, unpriced: 4 },
+          { v: "b", cost: 1, tokens: 10, traces: 1, unpriced: 0 },
+        ],
+        { n_values: 2, cost: 2, tokens: 20, traces: 2, unpriced: 6 },
+      ),
       1,
     );
     expect(out.rows[0].unpriced).toBe(4);

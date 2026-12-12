@@ -2116,7 +2116,7 @@ describe("ChartRenderer motion", () => {
     wrapper.unmount();
   });
 
-  it("zeroes a series' own durations, as on the service graph tree", async () => {
+  it("zeroes a tree's own entrance and keeps a 1 ms update, as on the service graph", async () => {
     const { convertServiceGraphToTree } = await import("@/utils/traces/convertTraceData");
     const { options } = convertServiceGraphToTree(
       {
@@ -2134,7 +2134,7 @@ describe("ChartRenderer motion", () => {
     expect(drawnOptions.length).toBeGreaterThan(0);
     for (const option of drawnOptions) {
       for (const series of option.series as Record<string, unknown>[]) {
-        expect(series).toMatchObject({ animationDuration: 0, animationDurationUpdate: 0 });
+        expect(series).toMatchObject({ animationDuration: 0, animationDurationUpdate: 1 });
       }
     }
     wrapper.unmount();

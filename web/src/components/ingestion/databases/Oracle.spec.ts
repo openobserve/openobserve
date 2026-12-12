@@ -52,7 +52,7 @@ const mockI18n = createI18n({ locale: "en", messages: { en: {} } });
 const SUBS = { url: "https://test.openobserve.ai", org: "test-org", token: "dGVzdEB0b2tlbg==" };
 
 describe("oracleCard builder", () => {
-  it("builds metadata + step flow", () => {
+  it("builds metadata and the hosting tabs", () => {
     const card = oracleCard(SUBS, gt);
     expect(card.provider.name).toBe("Oracle");
     expect(card.detect).toMatchObject({
@@ -60,21 +60,25 @@ describe("oracleCard builder", () => {
       match: "keyword",
       streamName: "oracledb",
     });
-    expect(card.steps.map((s) => s.id)).toEqual([
-      "prepare",
-      "install",
-      "configure",
-      "run",
-      "verify",
+    expect(card.hostings!.map((h) => h.id)).toEqual([
+      "self-hosted",
+      "docker",
+      "kubernetes",
+      "rds",
+      "autonomous",
     ]);
   });
-  it("has the grant SQL and an oracledb receiver config", () => {
+  it("has a least-privilege user and an oracledb receiver config", () => {
     const card = oracleCard(SUBS, gt);
-    expect(card.steps.find((s) => s.id === "prepare")!.code!.raw).toContain("CREATE USER otel");
+    const prepare = card.steps.find((s) => s.id === "prepare-rds")!;
+    expect(prepare.variants!.find((v) => v.id === "sql-client")!.code!.raw).toContain(
+      "CREATE USER {dbUser}",
+    );
     const config = card.steps
       .find((s) => s.id === "configure")!
-      .variants!.find((v) => v.id === "linux-amd64")!.code.raw;
+      .variants!.find((v) => v.id === "linux-amd64")!.code!.raw;
     expect(config).toContain("oracledb:");
+    expect(config).not.toContain("password123");
     expect(config).toContain(`endpoint: ${SUBS.url}/api/${SUBS.org}`);
     expect(config).toContain(`Basic ${SUBS.token}`);
   });

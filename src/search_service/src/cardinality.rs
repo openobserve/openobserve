@@ -15,11 +15,16 @@
 
 use std::sync::LazyLock as Lazy;
 
-use config::{RwHashMap, meta::stream::StreamType, utils::time::now_micros};
+use config::{
+    RwHashMap,
+    ider::generate_trace_id,
+    meta::{search::Request, stream::StreamType},
+    utils::time::now_micros,
+};
 use hashbrown::HashMap;
 use infra::errors::{Error, Result};
 
-use crate as searchService;
+use crate::{self as searchService, input::SearchInput};
 
 /// This module is used to check the cardinality for one or multiple fields in a stream.
 ///
@@ -284,21 +289,17 @@ async fn get_cardinality(
         stream_name
     );
 
-    let req = config::meta::search::Request {
-        query: config::meta::search::Query {
-            sql,
-            start_time: query_time - CACHE_EXPIRATION_MICROS,
-            end_time: query_time,
-            from: 0,
-            size: 10,
-            ..Default::default()
-        },
-        use_cache: false,
-        ..Default::default()
-    };
+    let req = Request::new(sql, query_time - CACHE_EXPIRATION_MICROS, query_time);
+    let input = SearchInput::internal(generate_trace_id(), org_id, stream_type, req);
 
-    let trace_id = config::ider::generate_trace_id();
-    let resp = searchService::search(&trace_id, org_id, stream_type, None, &req).await?;
+    let resp = searchService::cluster::search(
+        &input,
+        &input.trace_id,
+        &input.req,
+        None,
+        searchService::cluster::UsageReport::ByType,
+    )
+    .await?;
 
     let mut results = HashMap::new();
 

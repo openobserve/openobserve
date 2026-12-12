@@ -13,35 +13,51 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use std::fmt;
-
-use error::ErrorData;
-use redaction::RedactionEvidence;
-use tokio::{
-    sync::{mpsc, oneshot},
-    time,
-};
-use usage::{TriggerData, UsageData};
-
 pub mod ai_chat;
 pub mod error;
 pub mod evaluator;
+pub mod health;
 pub mod llm_experiments;
 pub mod llm_scores;
 pub mod protected_streams;
 pub mod redaction;
 pub mod usage;
 
-#[derive(Debug)]
-pub struct ReportingQueue {
-    pub msg_sender: mpsc::Sender<ReportingMessage>,
-}
+use std::{
+    collections::VecDeque,
+    fmt,
+    mem::size_of,
+    sync::{
+        Arc, LazyLock,
+        atomic::{AtomicI64, AtomicU64, AtomicUsize, Ordering},
+    },
+};
+
+use error::ErrorData;
+use parking_lot::Mutex;
+use prometheus::IntGauge;
+use redaction::RedactionEvidence;
+use tokio::{
+    sync::{Notify, mpsc},
+    time::Instant,
+};
+use usage::{TriggerData, UsageData};
+
+use crate::{meta::alerts::auto_investigate::DecisionRow, metrics};
+
+/// Destination label of rows dropped before any write was tried.
+pub const BUFFER_DESTINATION: &str = "buffer";
+/// Destination label of rows a worker still held when shutdown stopped waiting for it.
+pub const IN_FLIGHT_DESTINATION: &str = "in_flight";
+
+/// `queue_type` is "error" for the error buffer and "usage" for every other kind.
+static DEPTH_GAUGES: LazyLock<[IntGauge; 2]> = LazyLock::new(|| {
+    ["usage", "error"].map(|queue| metrics::SELF_REPORTING_QUEUE_DEPTH.with_label_values(&[queue]))
+});
 
 #[derive(Debug)]
 pub enum ReportingMessage {
     Data(ReportingData),
-    Shutdown(oneshot::Sender<()>),
-    Start(oneshot::Sender<()>),
 }
 
 #[derive(Debug)]
@@ -50,282 +66,731 @@ pub enum ReportingData {
     Trigger(Box<TriggerData>),
     Error(Box<ErrorData>),
     Redaction(Box<RedactionEvidence>),
-    AutoInvestigateDecision(Box<crate::meta::alerts::auto_investigate::DecisionRow>),
+    AutoInvestigateDecision(Box<DecisionRow>),
+}
+
+impl ReportingData {
+    pub fn kind(&self) -> RowKind {
+        match self {
+            ReportingData::Usage(_) => RowKind::Usage,
+            ReportingData::Trigger(_) => RowKind::Trigger,
+            ReportingData::Error(_) => RowKind::Error,
+            ReportingData::Redaction(_) => RowKind::Redaction,
+            ReportingData::AutoInvestigateDecision(_) => RowKind::AutoInvestigate,
+        }
+    }
+
+    /// The row's struct size plus every string it owns; an estimate, so pushing never serializes.
+    pub fn estimated_bytes(&self) -> usize {
+        let strs = |s: &[&String]| s.iter().map(|s| s.len()).sum::<usize>();
+        let opts = |s: &[&Option<String>]| {
+            s.iter()
+                .filter_map(|s| s.as_deref())
+                .map(str::len)
+                .sum::<usize>()
+        };
+        let vecs = |v: &[String]| {
+            v.iter()
+                .map(|s| size_of::<String>() + s.len())
+                .sum::<usize>()
+        };
+        size_of::<ReportingData>()
+            + match self {
+                ReportingData::Usage(u) => {
+                    let context = u.search_event_context.as_ref().map_or(0, |c| {
+                        opts(&[
+                            &c.alert_key,
+                            &c.alert_name,
+                            &c.derived_stream_key,
+                            &c.report_key,
+                            &c.dashboard_id,
+                            &c.dashboard_name,
+                            &c.dashboard_folder_id,
+                            &c.dashboard_folder_name,
+                            &c.public_dashboard_link_id,
+                            &c.range_key,
+                            &c.panel_id,
+                        ])
+                    });
+                    let dashboard = u.dashboard_info.as_ref().map_or(0, |d| {
+                        strs(&[
+                            &d.run_id,
+                            &d.panel_id,
+                            &d.panel_name,
+                            &d.tab_id,
+                            &d.tab_name,
+                        ])
+                    });
+                    size_of::<UsageData>()
+                        + strs(&[
+                            &u.event_time_hour,
+                            &u.org_id,
+                            &u.request_body,
+                            &u.unit,
+                            &u.user_email,
+                            &u.stream_name,
+                        ])
+                        + opts(&[
+                            &u.org_name,
+                            &u.trace_id,
+                            &u.function,
+                            &u.work_group,
+                            &u.node_name,
+                            &u.region,
+                        ])
+                        + context
+                        + dashboard
+                }
+                ReportingData::Trigger(t) => {
+                    #[cfg(feature = "enterprise")]
+                    let enterprise = opts(&[&t.severity, &t.siem_groups]);
+                    #[cfg(not(feature = "enterprise"))]
+                    let enterprise = 0;
+                    size_of::<TriggerData>()
+                        + strs(&[&t.org, &t.key])
+                        + opts(&[
+                            &t.error,
+                            &t.success_response,
+                            &t.source_node,
+                            &t.scheduler_trace_id,
+                            &t.rule_value,
+                            &t.threshold_operator,
+                            &t.group_label,
+                            &t.synthetics_error_source,
+                            &t.synthetics_location,
+                            &t.downtime_id,
+                            &t.acked_by,
+                            &t.taken_over_from,
+                            &t.trigger_source,
+                            &t.triggered_by,
+                            &t.attachment_type,
+                        ])
+                        + enterprise
+                }
+                ReportingData::Error(e) => size_of::<ErrorData>() + e.heap_bytes(),
+                ReportingData::Redaction(r) => {
+                    size_of::<RedactionEvidence>()
+                        + strs(&[
+                            &r.kind,
+                            &r.node_name,
+                            &r.org_id,
+                            &r.stream_name,
+                            &r.stream_type,
+                            &r.apply_time,
+                            &r.pattern_hash,
+                        ])
+                        + opts(&[&r.field, &r.policy, &r.fail_posture, &r.reason])
+                        + vecs(&r.pattern_names)
+                        + vecs(&r.pattern_rules)
+                }
+                ReportingData::AutoInvestigateDecision(d) => {
+                    size_of::<DecisionRow>()
+                        + strs(&[
+                            &d.org_id,
+                            &d.alert_id,
+                            &d.group_key,
+                            &d.destination,
+                            &d.node,
+                            &d.entity_type,
+                            &d.decision_kind,
+                        ])
+                        + opts(&[&d.rca_run_id])
+                }
+            }
+    }
+}
+
+/// What a self-reporting row is, as the `kind` metric label.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RowKind {
+    Usage,
+    Trigger,
+    Error,
+    Redaction,
+    AutoInvestigate,
+    Health,
+}
+
+impl RowKind {
+    pub const ALL: [RowKind; 6] = [
+        RowKind::Usage,
+        RowKind::Trigger,
+        RowKind::Error,
+        RowKind::Redaction,
+        RowKind::AutoInvestigate,
+        RowKind::Health,
+    ];
+    pub const COUNT: usize = Self::ALL.len();
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            RowKind::Usage => "usage",
+            RowKind::Trigger => "trigger",
+            RowKind::Error => "error",
+            RowKind::Redaction => "redaction",
+            RowKind::AutoInvestigate => "auto-investigate",
+            RowKind::Health => "health",
+        }
+    }
+
+    fn counted_in_health(self) -> bool {
+        matches!(self, RowKind::Usage | RowKind::Trigger)
+    }
+}
+
+/// Why a row was dropped, as the `reason` metric label.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DropReason {
+    MemoryQuota,
+    Shutdown,
+    Ambiguous,
+    Refused,
+    /// A health row that could not be written; it is never retried.
+    WriteFailed,
+}
+
+impl DropReason {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            DropReason::MemoryQuota => "memory_quota",
+            DropReason::Shutdown => "shutdown",
+            DropReason::Ambiguous => "ambiguous",
+            DropReason::Refused => "refused",
+            DropReason::WriteFailed => "write_failed",
+        }
+    }
 }
 
 /// Error type for enqueue operations with timeout
 #[derive(Debug)]
 pub enum EnqueueError {
-    /// Operation timed out waiting for channel space
+    /// The buffer is past its memory quota, so the row was dropped.
     Timeout,
-    /// Channel send failed (likely channel closed)
+    /// The buffer is closed for shutdown, so the row was dropped.
     SendFailed(mpsc::error::SendError<ReportingMessage>),
 }
 
 impl fmt::Display for EnqueueError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            EnqueueError::Timeout => write!(f, "Enqueue operation timed out"),
-            EnqueueError::SendFailed(e) => write!(f, "Channel send failed: {e}"),
+            EnqueueError::Timeout => write!(f, "reporting buffer is full, row dropped"),
+            EnqueueError::SendFailed(_) => write!(f, "reporting buffer is closed, row dropped"),
         }
     }
 }
 
 impl std::error::Error for EnqueueError {}
 
+/// Why `push` refused a row; the row comes back and is already counted as dropped.
 #[derive(Debug)]
-pub struct ReportingRunner {
-    pub pending: Vec<ReportingData>,
-    pub batch_size: usize,
-    pub timeout: time::Duration,
-    pub last_processed: time::Instant,
+pub enum PushError {
+    Full(ReportingData),
+    Closed(ReportingData),
 }
 
-impl ReportingQueue {
-    pub fn new(msg_sender: mpsc::Sender<ReportingMessage>) -> Self {
-        Self { msg_sender }
+impl PushError {
+    pub fn data(&self) -> &ReportingData {
+        match self {
+            PushError::Full(data) | PushError::Closed(data) => data,
+        }
     }
 
-    /// Enqueue data with blocking wait until space is available.
-    /// This is the original behavior - blocks indefinitely if channel is full.
-    /// WARNING: This can cause indefinite blocking! Consider using try_enqueue()
-    /// or enqueue_with_timeout().
+    fn into_data(self) -> ReportingData {
+        match self {
+            PushError::Full(data) | PushError::Closed(data) => data,
+        }
+    }
+}
+
+/// Bytes the reporting buffers and their retries hold, against one memory quota.
+#[derive(Debug)]
+pub struct ByteQuota {
+    limit: usize,
+    held: AtomicUsize,
+}
+
+impl ByteQuota {
+    pub fn new(limit: usize) -> Self {
+        Self {
+            limit,
+            held: AtomicUsize::new(0),
+        }
+    }
+
+    /// Reserves `bytes` only if held stays within the limit.
+    fn try_reserve(&self, bytes: usize) -> bool {
+        let mut held = self.held.load(Ordering::Acquire);
+        loop {
+            if bytes > self.limit.saturating_sub(held) {
+                return false;
+            }
+            match self.held.compare_exchange_weak(
+                held,
+                held + bytes,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => {
+                    metrics::SELF_REPORTING_BUFFER_BYTES.add(bytes as i64);
+                    return true;
+                }
+                Err(now) => held = now,
+            }
+        }
+    }
+
+    fn release(&self, bytes: usize) {
+        self.held.fetch_sub(bytes, Ordering::AcqRel);
+        metrics::SELF_REPORTING_BUFFER_BYTES.sub(bytes as i64);
+    }
+}
+
+/// Drained rows keep their bytes reserved until their writes are final.
+#[derive(Debug)]
+pub struct HeldBytes {
+    quota: Arc<ByteQuota>,
+    bytes: usize,
+}
+
+impl HeldBytes {
+    /// Moves `bytes` into a new reservation, reserving from the quota only what this one lacks.
+    pub fn carve(&mut self, bytes: usize) -> Option<HeldBytes> {
+        let own = bytes.min(self.bytes);
+        if !self.quota.try_reserve(bytes - own) {
+            return None;
+        }
+        self.bytes -= own;
+        Some(HeldBytes {
+            quota: self.quota.clone(),
+            bytes,
+        })
+    }
+}
+
+impl Drop for HeldBytes {
+    fn drop(&mut self) {
+        self.quota.release(self.bytes);
+    }
+}
+
+/// Row outcomes for the metrics, and the usage and trigger counts of the next health row.
+#[derive(Debug, Default)]
+pub struct ReportingStats {
+    written: AtomicU64,
+    dropped: AtomicU64,
+    ambiguous: AtomicU64,
+    refused: AtomicU64,
+}
+
+impl ReportingStats {
+    pub fn written(&self, kind: RowKind, destination: &str, rows: u64) {
+        count_rows(kind, destination, "written", "", rows);
+        if kind.counted_in_health() {
+            self.written.fetch_add(rows, Ordering::Relaxed);
+        }
+    }
+
+    pub fn retried(&self, kind: RowKind, destination: &str, rows: u64) {
+        count_rows(kind, destination, "retried", "", rows);
+    }
+
+    /// Usage rows are also counted by event, through [`count_dropped_usage`] at the caller.
+    pub fn dropped(&self, kind: RowKind, destination: &str, reason: DropReason, rows: u64) {
+        count_rows(kind, destination, "dropped", reason.as_str(), rows);
+        if kind == RowKind::Trigger {
+            metrics::SELF_REPORTING_DROPPED_TRIGGERS
+                .with_label_values(&["usage"])
+                .inc_by(rows);
+        }
+        if !kind.counted_in_health() {
+            return;
+        }
+        let counter = match reason {
+            DropReason::Ambiguous => &self.ambiguous,
+            DropReason::Refused => &self.refused,
+            DropReason::MemoryQuota | DropReason::Shutdown | DropReason::WriteFailed => {
+                &self.dropped
+            }
+        };
+        counter.fetch_add(rows, Ordering::Relaxed);
+    }
+
+    /// The counts since the last call, which starts the next interval.
+    pub fn take(&self) -> health::IntervalCounts {
+        health::IntervalCounts {
+            written: self.written.swap(0, Ordering::Relaxed),
+            dropped: self.dropped.swap(0, Ordering::Relaxed),
+            ambiguous: self.ambiguous.swap(0, Ordering::Relaxed),
+            refused: self.refused.swap(0, Ordering::Relaxed),
+        }
+    }
+
+    /// Returns counts a health row could not carry, so the next row reports them.
+    pub fn restore(&self, counts: health::IntervalCounts) {
+        self.written.fetch_add(counts.written, Ordering::Relaxed);
+        self.dropped.fetch_add(counts.dropped, Ordering::Relaxed);
+        self.ambiguous
+            .fetch_add(counts.ambiguous, Ordering::Relaxed);
+        self.refused.fetch_add(counts.refused, Ordering::Relaxed);
+    }
+}
+
+/// Rows taken from the buffer in one locked step.
+#[derive(Debug)]
+pub struct DrainedBatch {
+    pub rows: Vec<ReportingData>,
+    pub held: HeldBytes,
+    /// When the oldest row of the batch was pushed.
+    pub since: Instant,
+}
+
+/// Rows waiting for a worker. `push` never blocks; a row past the quota or after close is
+/// dropped and counted.
+#[derive(Debug)]
+pub struct ReportingBuffer {
+    state: Mutex<BufferState>,
+    notify: Notify,
+    quota: Arc<ByteQuota>,
+    stats: ReportingStats,
+    batch_size: usize,
+    retry_rows: [AtomicI64; RowKind::COUNT],
+}
+
+impl ReportingBuffer {
+    pub fn new(batch_size: usize, quota: Arc<ByteQuota>) -> Self {
+        Self {
+            state: Mutex::new(BufferState::default()),
+            notify: Notify::new(),
+            quota,
+            stats: ReportingStats::default(),
+            batch_size: batch_size.max(1),
+            retry_rows: Default::default(),
+        }
+    }
+
+    /// Appends the row and wakes a worker once a full batch is waiting or the quota is full.
+    pub fn push(&self, data: ReportingData) -> Result<(), PushError> {
+        let kind = data.kind();
+        // A plan copies each row at most once, into its org's own stream, so the row pays for
+        // that copy here and taking a batch never needs room.
+        let bytes = 2 * data.estimated_bytes();
+        let mut state = self.state.lock();
+        let refused = if state.closed {
+            Some((DropReason::Shutdown, PushError::Closed(data)))
+        } else if !self.quota.try_reserve(bytes) {
+            Some((DropReason::MemoryQuota, PushError::Full(data)))
+        } else {
+            state.rows.push_back(BufferedRow {
+                data,
+                bytes,
+                since: Instant::now(),
+            });
+            None
+        };
+        if let Some((reason, error)) = refused {
+            let wake = matches!(reason, DropReason::MemoryQuota) && !state.rows.is_empty();
+            state.quota_full |= wake;
+            drop(state);
+            if wake {
+                self.notify.notify_one();
+            }
+            self.count_drop(error.data(), reason);
+            return Err(error);
+        }
+        state.per_kind[kind as usize] += 1;
+        self.set_depth(&state, kind);
+        let full = state.rows.len().is_multiple_of(self.batch_size);
+        drop(state);
+        if full {
+            self.notify.notify_one();
+        }
+        Ok(())
+    }
+
+    /// Enqueue data; never waits, so the error only means the row was dropped.
     pub async fn enqueue(
         &self,
         reporting_data: ReportingData,
     ) -> Result<(), mpsc::error::SendError<ReportingMessage>> {
-        let data_type = match &reporting_data {
-            ReportingData::Usage(_) => "Usage",
-            ReportingData::Trigger(_) => "Trigger",
-            ReportingData::Error(_) => "Error",
-            ReportingData::Redaction(_) => "Redaction",
-            ReportingData::AutoInvestigateDecision(_) => "AutoInvestigateDecision",
-        };
-
-        log::trace!(
-            "[SELF-REPORTING] enqueue: Attempting to queue {} data (blocking indefinitely if full)",
-            data_type
-        );
-
-        let start = time::Instant::now();
-        let result = self
-            .msg_sender
-            .send(ReportingMessage::Data(reporting_data))
-            .await;
-
-        let elapsed = start.elapsed();
-        if elapsed.as_millis() > 100 {
-            log::warn!(
-                "[SELF-REPORTING] enqueue: Queued {} data after {:?} (slow! indicates queue was full and blocked)",
-                data_type,
-                elapsed
-            );
-        } else {
-            log::trace!(
-                "[SELF-REPORTING] enqueue: Queued {} data after {:?}",
-                data_type,
-                elapsed
-            );
-        }
-
-        result
+        self.push(reporting_data)
+            .map_err(|e| mpsc::error::SendError(ReportingMessage::Data(e.into_data())))
     }
 
-    /// Non-blocking enqueue - returns immediately if channel is full.
-    /// Use this for non-critical data that can be dropped under load.
+    /// Non-blocking enqueue: `Full` past the memory quota, `Closed` after shutdown began.
     pub fn try_enqueue(
         &self,
         reporting_data: ReportingData,
     ) -> Result<(), mpsc::error::TrySendError<ReportingMessage>> {
-        let data_type = match &reporting_data {
-            ReportingData::Usage(_) => "Usage",
-            ReportingData::Trigger(_) => "Trigger",
-            ReportingData::Error(_) => "Error",
-            ReportingData::Redaction(_) => "Redaction",
-            ReportingData::AutoInvestigateDecision(_) => "AutoInvestigateDecision",
-        };
-
-        match self
-            .msg_sender
-            .try_send(ReportingMessage::Data(reporting_data))
-        {
-            Ok(()) => {
-                log::debug!(
-                    "[SELF-REPORTING] try_enqueue: Successfully queued {} data",
-                    data_type
-                );
-                Ok(())
+        self.push(reporting_data).map_err(|e| match e {
+            PushError::Full(data) => mpsc::error::TrySendError::Full(ReportingMessage::Data(data)),
+            PushError::Closed(data) => {
+                mpsc::error::TrySendError::Closed(ReportingMessage::Data(data))
             }
-            Err(e @ mpsc::error::TrySendError::Full(_)) => {
-                log::warn!(
-                    "[SELF-REPORTING] try_enqueue: Queue full, dropping {} data. \
-                     Current capacity exhausted, system may be overloaded.",
-                    data_type
-                );
-                Err(e)
-            }
-            Err(e @ mpsc::error::TrySendError::Closed(_)) => {
-                log::error!(
-                    "[SELF-REPORTING] try_enqueue: Channel closed, cannot send {} data",
-                    data_type
-                );
-                Err(e)
-            }
-        }
+        })
     }
 
-    /// Enqueue with timeout - waits up to the specified duration for channel space.
-    /// Returns EnqueueError::Timeout if the operation times out.
-    /// Use this for important data that shouldn't block indefinitely.
+    /// Kept for its callers; `push` never waits, so the timeout is never reached.
     pub async fn enqueue_with_timeout(
         &self,
         reporting_data: ReportingData,
-        timeout_duration: time::Duration,
+        _timeout_duration: std::time::Duration,
     ) -> Result<(), EnqueueError> {
-        let data_type = match &reporting_data {
-            ReportingData::Usage(_) => "Usage",
-            ReportingData::Trigger(_) => "Trigger",
-            ReportingData::Error(_) => "Error",
-            ReportingData::Redaction(_) => "Redaction",
-            ReportingData::AutoInvestigateDecision(_) => "AutoInvestigateDecision",
+        self.push(reporting_data).map_err(|e| match e {
+            PushError::Full(_) => EnqueueError::Timeout,
+            PushError::Closed(data) => {
+                EnqueueError::SendFailed(mpsc::error::SendError(ReportingMessage::Data(data)))
+            }
+        })
+    }
+
+    /// Up to one batch, or `None` when fewer than a full batch wait, `partial` is false and no
+    /// push has found the quota full since the last take.
+    pub fn take_batch(&self, partial: bool) -> Option<DrainedBatch> {
+        let mut state = self.state.lock();
+        let waiting = state.rows.len();
+        if waiting == 0 || (!partial && waiting < self.batch_size && !state.quota_full) {
+            return None;
+        }
+        state.quota_full = false;
+        let rows: Vec<BufferedRow> = state.rows.drain(..waiting.min(self.batch_size)).collect();
+        let mut taken = [0i64; RowKind::COUNT];
+        for row in &rows {
+            taken[row.data.kind() as usize] += 1;
+        }
+        for kind in RowKind::ALL.into_iter().filter(|k| taken[*k as usize] > 0) {
+            state.per_kind[kind as usize] -= taken[kind as usize];
+            state.in_flight[kind as usize] += taken[kind as usize];
+            self.set_depth(&state, kind);
+        }
+        drop(state);
+        let since = rows.first().map_or_else(Instant::now, |row| row.since);
+        let bytes = rows.iter().map(|row| row.bytes).sum();
+        Some(DrainedBatch {
+            rows: rows.into_iter().map(|row| row.data).collect(),
+            held: HeldBytes {
+                quota: self.quota.clone(),
+                bytes,
+            },
+            since,
+        })
+    }
+
+    pub fn full_batch_waiting(&self) -> bool {
+        self.state.lock().rows.len() >= self.batch_size
+    }
+
+    pub fn wake_one(&self) {
+        self.notify.notify_one();
+    }
+
+    pub async fn notified(&self) {
+        self.notify.notified().await;
+    }
+
+    /// Every later push is dropped and counted under `shutdown`.
+    pub fn close(&self) {
+        self.state.lock().closed = true;
+    }
+
+    pub fn is_closed(&self) -> bool {
+        self.state.lock().closed
+    }
+
+    pub fn len(&self) -> usize {
+        self.state.lock().rows.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    pub fn oldest(&self) -> Option<Instant> {
+        self.state.lock().rows.front().map(|row| row.since)
+    }
+
+    pub fn stats(&self) -> &ReportingStats {
+        &self.stats
+    }
+
+    /// Keeps the depth gauge whole: it counts rows on the retry list as well.
+    pub fn retry_rows_changed(&self, kind: RowKind, delta: i64) {
+        let state = self.state.lock();
+        self.retry_rows[kind as usize].fetch_add(delta, Ordering::Relaxed);
+        self.set_depth(&state, kind);
+    }
+
+    /// Reserves bytes for rows kept for a retry; `None` when the quota is full.
+    pub fn hold(&self, bytes: usize) -> Option<HeldBytes> {
+        self.quota.try_reserve(bytes).then(|| HeldBytes {
+            quota: self.quota.clone(),
+            bytes,
+        })
+    }
+
+    pub fn is_cut_off(&self) -> bool {
+        self.state.lock().cut_off
+    }
+
+    /// Moves rows in or out of the in-flight count; `false` once shutdown has counted them.
+    pub fn in_flight(&self, delta: [i64; RowKind::COUNT]) -> bool {
+        let mut state = self.state.lock();
+        if state.cut_off {
+            return false;
+        }
+        for (rows, delta) in state.in_flight.iter_mut().zip(delta) {
+            *rows += delta;
+        }
+        true
+    }
+
+    /// Counts rows workers still hold as ambiguous; their own outcomes are not recorded after.
+    pub fn drop_in_flight(&self) -> usize {
+        let rows = {
+            let mut state = self.state.lock();
+            state.cut_off = true;
+            std::mem::take(&mut state.in_flight)
         };
+        let mut dropped = 0;
+        for kind in RowKind::ALL {
+            let Ok(n @ 1..) = u64::try_from(rows[kind as usize]) else {
+                continue;
+            };
+            let stats = &self.stats;
+            stats.dropped(kind, IN_FLIGHT_DESTINATION, DropReason::Ambiguous, n);
+            if kind == RowKind::Usage {
+                count_dropped_usage("unknown", n);
+            }
+            dropped += n as usize;
+        }
+        dropped
+    }
 
-        log::trace!(
-            "[SELF-REPORTING] enqueue_with_timeout: Attempting to queue {} data with timeout {:?}",
-            data_type,
-            timeout_duration
-        );
+    pub fn retry_rows(&self) -> u64 {
+        self.retry_rows
+            .iter()
+            .map(|n| n.load(Ordering::Relaxed).max(0) as u64)
+            .sum()
+    }
 
-        let start = time::Instant::now();
-        match time::timeout(
-            timeout_duration,
-            self.msg_sender.send(ReportingMessage::Data(reporting_data)),
-        )
-        .await
-        {
-            Ok(Ok(())) => {
-                let elapsed = start.elapsed();
-                if elapsed.as_millis() > 100 {
-                    // Log at DEBUG if it took more than 100ms (indicates queue pressure)
-                    log::debug!(
-                        "[SELF-REPORTING] enqueue_with_timeout: Successfully queued {} data after {:?} \
-                         (slow enqueue indicates queue pressure)",
-                        data_type,
-                        elapsed
-                    );
-                } else {
-                    // Normal fast operations at TRACE level
-                    log::trace!(
-                        "[SELF-REPORTING] enqueue_with_timeout: Successfully queued {} data after {:?}",
-                        data_type,
-                        elapsed
-                    );
-                }
-                Ok(())
+    /// Drops and counts every buffered row; returns how many there were.
+    pub fn drop_all(&self, reason: DropReason) -> usize {
+        let mut dropped = 0;
+        while let Some(batch) = self.take_batch(true) {
+            dropped += batch.rows.len();
+            for row in &batch.rows {
+                self.count_drop(row, reason);
             }
-            Ok(Err(e)) => {
-                log::error!(
-                    "[SELF-REPORTING] enqueue_with_timeout: Channel send failed for {} data: {}",
-                    data_type,
-                    e
-                );
-                Err(EnqueueError::SendFailed(e))
-            }
-            Err(_) => {
-                log::error!(
-                    "[SELF-REPORTING] enqueue_with_timeout: Timeout ({:?}) waiting to queue {} data. \
-                     System is overloaded and cannot process reporting data fast enough.",
-                    timeout_duration,
-                    data_type
-                );
-                Err(EnqueueError::Timeout)
-            }
+            self.in_flight(rows_by_kind(batch.rows.iter().map(|r| (r.kind(), -1))));
+        }
+        dropped
+    }
+
+    fn count_drop(&self, data: &ReportingData, reason: DropReason) {
+        self.stats
+            .dropped(data.kind(), BUFFER_DESTINATION, reason, 1);
+        if let ReportingData::Usage(usage) = data {
+            count_dropped_usage(&usage.event.to_string(), 1);
         }
     }
 
-    pub async fn start(
-        &self,
-        start_sender: oneshot::Sender<()>,
-    ) -> Result<(), mpsc::error::SendError<ReportingMessage>> {
-        self.msg_sender
-            .send(ReportingMessage::Start(start_sender))
-            .await
-    }
-
-    pub async fn shutdown(
-        &self,
-        res_sender: oneshot::Sender<()>,
-    ) -> Result<(), mpsc::error::SendError<ReportingMessage>> {
-        self.msg_sender
-            .send(ReportingMessage::Shutdown(res_sender))
-            .await
+    /// Takes the state guard so gauge writes are ordered with the counts they report.
+    fn set_depth(&self, state: &BufferState, kind: RowKind) {
+        let is_error = kind == RowKind::Error;
+        let depth: i64 = RowKind::ALL
+            .into_iter()
+            .filter(|k| (*k == RowKind::Error) == is_error)
+            .map(|k| {
+                let retrying = self.retry_rows[k as usize].load(Ordering::Relaxed);
+                (state.per_kind[k as usize] + retrying).max(0)
+            })
+            .sum();
+        DEPTH_GAUGES[usize::from(is_error)].set(depth);
     }
 }
 
-impl ReportingRunner {
-    pub fn new(batch_size: usize, timeout: time::Duration) -> Self {
-        Self {
-            pending: vec![],
-            batch_size,
-            timeout,
-            last_processed: time::Instant::now(),
+#[derive(Debug, Default)]
+struct BufferState {
+    rows: VecDeque<BufferedRow>,
+    closed: bool,
+    per_kind: [i64; RowKind::COUNT],
+    /// Rows taken by workers and not yet written, dropped or back on a retry list.
+    in_flight: [i64; RowKind::COUNT],
+    /// Set once shutdown has counted `in_flight`.
+    cut_off: bool,
+    /// A push found the quota full, so a worker takes the waiting rows without a full batch.
+    quota_full: bool,
+}
+
+#[derive(Debug)]
+struct BufferedRow {
+    data: ReportingData,
+    bytes: usize,
+    since: Instant,
+}
+
+/// A rough size of a JSON value in memory, for rows held for a retry.
+pub fn estimated_json_bytes(value: &serde_json::Value) -> usize {
+    size_of::<serde_json::Value>()
+        + match value {
+            serde_json::Value::String(s) => s.len(),
+            serde_json::Value::Array(items) => items.iter().map(estimated_json_bytes).sum(),
+            serde_json::Value::Object(map) => map
+                .iter()
+                .map(|(k, v)| size_of::<String>() + k.len() + estimated_json_bytes(v))
+                .sum(),
+            _ => 0,
         }
-    }
+}
 
-    pub fn push(&mut self, data: ReportingData) {
-        self.pending.push(data);
+/// Row counts per kind, as [`ReportingBuffer::in_flight`] takes them.
+pub fn rows_by_kind(rows: impl IntoIterator<Item = (RowKind, i64)>) -> [i64; RowKind::COUNT] {
+    let mut counts = [0; RowKind::COUNT];
+    for (kind, n) in rows {
+        counts[kind as usize] += n;
     }
+    counts
+}
 
-    pub fn should_process(&self) -> bool {
-        self.pending.len() >= self.batch_size
-            || (!self.pending.is_empty() && self.last_processed.elapsed() >= self.timeout)
-    }
+/// Counts dropped usage rows by event, for the existing usage failure counter.
+pub fn count_dropped_usage(event: &str, rows: u64) {
+    metrics::USAGE_ENQUEUE_FAILURES_TOTAL
+        .with_label_values(&[event])
+        .inc_by(rows);
+}
 
-    pub fn take_batch(&mut self) -> Vec<ReportingData> {
-        self.last_processed = time::Instant::now();
-        std::mem::take(&mut self.pending)
-    }
+fn count_rows(kind: RowKind, destination: &str, outcome: &str, reason: &str, rows: u64) {
+    metrics::SELF_REPORTING_ROWS_TOTAL
+        .with_label_values(&[kind.as_str(), destination, outcome, reason])
+        .inc_by(rows);
 }
 
 #[cfg(test)]
 mod tests {
-    use tokio::time::Duration;
-    use usage::{RunOutcome, TriggerData, TriggerDataType, UsageData, UsageEvent};
+    use usage::{TriggerDataType, UsageEvent};
 
     use super::*;
+    use crate::meta::{search::SearchEventContext, stream::StreamType};
 
-    #[tokio::test]
-    async fn test_reporting_queue_new() {
-        let (tx, _rx) = mpsc::channel(10);
-        let queue = ReportingQueue::new(tx);
-
-        assert!(queue.msg_sender.capacity() >= 10);
-    }
-
-    #[tokio::test]
-    async fn test_reporting_queue_enqueue_usage() {
-        let (tx, mut rx) = mpsc::channel(10);
-        let queue = ReportingQueue::new(tx);
-
-        let usage_data = UsageData {
-            _timestamp: 1234567890,
-            event: UsageEvent::Search,
-            year: 2024,
+    fn usage_row() -> ReportingData {
+        ReportingData::Usage(Box::new(UsageData {
+            _timestamp: 0,
+            event: UsageEvent::SyntheticsBrowserSteps,
+            year: 2026,
             month: 1,
             day: 1,
-            hour: 12,
-            event_time_hour: "2024-01-01T12:00:00Z".to_string(),
-            org_id: "test_org".to_string(),
+            hour: 0,
+            event_time_hour: "2026010100".to_string(),
+            org_id: "org".to_string(),
             org_name: None,
-            request_body: "test_request".to_string(),
-            size: 1.5,
+            request_body: String::new(),
+            size: 1.0,
             unit: "MB".to_string(),
-            user_email: "test@example.com".to_string(),
-            response_time: 0.5,
-            stream_type: crate::meta::stream::StreamType::Logs,
-            num_records: 100,
+            user_email: String::new(),
+            response_time: 0.0,
+            stream_type: StreamType::Logs,
+            num_records: 1,
             dropped_records: 0,
-            stream_name: "test_stream".to_string(),
+            stream_name: "s".to_string(),
             trace_id: None,
             cached_ratio: None,
             scan_files: None,
@@ -343,972 +808,95 @@ mod tests {
             dashboard_info: None,
             peak_memory_usage: None,
             region: None,
-        };
-
-        let result = queue
-            .enqueue(ReportingData::Usage(Box::new(usage_data)))
-            .await;
-        assert!(result.is_ok());
-
-        let received = rx.recv().await;
-        assert!(received.is_some());
-
-        match received.unwrap() {
-            ReportingMessage::Data(ReportingData::Usage(data)) => {
-                assert_eq!(data.event, UsageEvent::Search);
-                assert_eq!(data.org_id, "test_org");
-                assert_eq!(data.stream_name, "test_stream");
-            }
-            _ => panic!("Expected Usage data"),
-        }
+        }))
     }
 
-    #[tokio::test]
-    async fn test_reporting_queue_enqueue_trigger() {
-        let (tx, mut rx) = mpsc::channel(10);
-        let queue = ReportingQueue::new(tx);
-
-        let trigger_data = TriggerData {
-            _timestamp: 1234567890,
-            org: "test_org".to_string(),
+    fn trigger_row() -> ReportingData {
+        ReportingData::Trigger(Box::new(TriggerData {
+            org: "org".to_string(),
             module: TriggerDataType::Alert,
-            key: "test_key".to_string(),
-            next_run_at: 1234567890,
-            is_realtime: true,
-            is_silenced: false,
-            status: RunOutcome::Succeeded,
-            start_time: 1234567890,
-            end_time: 1234567890,
-            retries: 0,
-            skipped_alerts_count: None,
-            error: None,
-            success_response: None,
-            is_partial: None,
-            delay_in_secs: None,
-            evaluation_took_in_secs: None,
-            source_node: None,
-            query_took: None,
-            scheduler_trace_id: None,
-            time_in_queue_ms: None,
-            grouped: None,
-            group_size: None,
-            actual_value: None,
-            rule_value: None,
-            threshold_value: None,
-            threshold_operator: None,
-            level: None,
-            #[cfg(feature = "enterprise")]
-            severity: None,
-            #[cfg(feature = "enterprise")]
-            siem: None,
-            #[cfg(feature = "enterprise")]
-            historical: None,
-            #[cfg(feature = "enterprise")]
-            siem_groups: None,
-            group_label: None,
-            value_is_lower_bound: None,
-            synthetics_error_source: None,
-            synthetics_location: None,
-            downtime_id: None,
-            acked_by: None,
-            ack_action: None,
-            ack_source: None,
-            taken_over_from: None,
-            delivery_attempted: None,
-            repeat_suppressed: None,
-            trigger_source: None,
-            triggered_by: None,
-            recipient_count: None,
-            attachment_type: None,
-            dashboard_count: None,
-            scheduled_for: None,
-        };
-
-        let result = queue
-            .enqueue(ReportingData::Trigger(Box::new(trigger_data)))
-            .await;
-        assert!(result.is_ok());
-
-        let received = rx.recv().await;
-        assert!(received.is_some());
-
-        match received.unwrap() {
-            ReportingMessage::Data(ReportingData::Trigger(data)) => {
-                assert_eq!(data.org, "test_org");
-                assert_eq!(data.module, TriggerDataType::Alert);
-                assert_eq!(data.key, "test_key");
-                assert_eq!(data.status, RunOutcome::Succeeded);
-            }
-            _ => panic!("Expected Trigger data"),
-        }
-    }
-
-    #[tokio::test]
-    async fn test_reporting_queue_enqueue_error() {
-        let (tx, mut rx) = mpsc::channel(10);
-        let queue = ReportingQueue::new(tx);
-
-        let error_data = error::ErrorData {
-            _timestamp: 1234567890,
-            stream_params: crate::meta::stream::StreamParams::default(),
-            error_source: error::ErrorSource::Alert,
-        };
-
-        let result = queue
-            .enqueue(ReportingData::Error(Box::new(error_data)))
-            .await;
-        assert!(result.is_ok());
-
-        let received = rx.recv().await;
-        assert!(received.is_some());
-
-        match received.unwrap() {
-            ReportingMessage::Data(ReportingData::Error(_data)) => {
-                // Error data received successfully
-            }
-            _ => panic!("Expected Error data"),
-        }
-    }
-
-    #[tokio::test]
-    async fn test_reporting_queue_start() {
-        let (tx, mut rx) = mpsc::channel(10);
-        let queue = ReportingQueue::new(tx);
-
-        let (start_tx, start_rx) = oneshot::channel();
-        let result = queue.start(start_tx).await;
-        assert!(result.is_ok());
-
-        let received = rx.recv().await;
-        assert!(received.is_some());
-
-        match received.unwrap() {
-            ReportingMessage::Start(sender) => {
-                let _ = sender.send(());
-                let result = start_rx.await;
-                assert!(result.is_ok());
-            }
-            _ => panic!("Expected Start message"),
-        }
-    }
-
-    #[tokio::test]
-    async fn test_reporting_queue_shutdown() {
-        let (tx, mut rx) = mpsc::channel(10);
-        let queue = ReportingQueue::new(tx);
-
-        let (shutdown_tx, shutdown_rx) = oneshot::channel();
-        let result = queue.shutdown(shutdown_tx).await;
-        assert!(result.is_ok());
-
-        let received = rx.recv().await;
-        assert!(received.is_some());
-
-        match received.unwrap() {
-            ReportingMessage::Shutdown(sender) => {
-                let _ = sender.send(());
-                let result = shutdown_rx.await;
-                assert!(result.is_ok());
-            }
-            _ => panic!("Expected Shutdown message"),
-        }
+            key: "k".to_string(),
+            ..Default::default()
+        }))
     }
 
     #[test]
-    fn test_reporting_runner_new() {
-        let batch_size = 100;
-        let timeout = Duration::from_secs(30);
-        let runner = ReportingRunner::new(batch_size, timeout);
-
-        assert_eq!(runner.batch_size, batch_size);
-        assert_eq!(runner.timeout, timeout);
-        assert!(runner.pending.is_empty());
-        assert!(runner.last_processed.elapsed() < Duration::from_millis(100));
-    }
-
-    #[test]
-    fn test_reporting_runner_push() {
-        let mut runner = ReportingRunner::new(10, Duration::from_secs(30));
-
-        let usage_data = UsageData {
-            _timestamp: 1234567890,
-            event: UsageEvent::Search,
-            year: 2024,
-            month: 1,
-            day: 1,
-            hour: 12,
-            event_time_hour: "2024-01-01T12:00:00Z".to_string(),
-            org_id: "test_org".to_string(),
-            org_name: None,
-            request_body: "test_request".to_string(),
-            size: 1.5,
-            unit: "MB".to_string(),
-            user_email: "test@example.com".to_string(),
-            response_time: 0.5,
-            stream_type: crate::meta::stream::StreamType::Logs,
-            num_records: 100,
-            dropped_records: 0,
-            stream_name: "test_stream".to_string(),
-            trace_id: None,
-            cached_ratio: None,
-            scan_files: None,
-            compressed_size: None,
-            min_ts: None,
-            max_ts: None,
-            search_type: None,
-            search_event_context: None,
-            took_wait_in_queue: None,
-            result_cache_ratio: None,
-            function: None,
-            is_partial: false,
-            work_group: None,
-            node_name: None,
-            dashboard_info: None,
-            peak_memory_usage: None,
-            region: None,
+    fn push_never_blocks_and_counts_quota_drops() {
+        let usage_failures = || {
+            metrics::USAGE_ENQUEUE_FAILURES_TOTAL
+                .with_label_values(&[UsageEvent::SyntheticsBrowserSteps.to_string().as_str()])
+                .get()
         };
+        let trigger_drops = || {
+            metrics::SELF_REPORTING_DROPPED_TRIGGERS
+                .with_label_values(&["usage"])
+                .get()
+        };
+        type Case = (fn() -> ReportingData, fn() -> u64);
+        let cases: [Case; 2] = [(usage_row, usage_failures), (trigger_row, trigger_drops)];
+        for (row, legacy_counter) in cases {
+            let bytes = row().estimated_bytes();
+            // Each row holds its own and its copy's bytes, so equal rows stop at half the quota.
+            let quota = Arc::new(ByteQuota::new(4 * bytes));
+            let buffer = ReportingBuffer::new(10, quota.clone());
+            let before = legacy_counter();
+            assert!(buffer.push(row()).is_ok() && buffer.push(row()).is_ok());
+            assert!(matches!(buffer.push(row()), Err(PushError::Full(_))));
+            assert_eq!(buffer.len(), 2);
+            assert_eq!(legacy_counter() - before, 1, "{:?}", row().kind());
+            assert_eq!(buffer.stats().take().dropped, 1);
 
-        runner.push(ReportingData::Usage(Box::new(usage_data)));
-        assert_eq!(runner.pending.len(), 1);
+            // The refused push lets a worker take the partial batch; its rows keep their bytes.
+            let batch = buffer.take_batch(false).unwrap();
+            assert_eq!(quota.held.load(Ordering::Acquire), quota.limit);
+            assert!(buffer.push(row()).is_err());
+            drop(batch);
+            assert!(buffer.push(row()).is_ok());
 
-        match &runner.pending[0] {
-            ReportingData::Usage(data) => {
-                assert_eq!(data.event, UsageEvent::Search);
-                assert_eq!(data.org_id, "test_org");
-            }
-            _ => panic!("Expected Usage data"),
-        }
-    }
-
-    #[test]
-    fn test_reporting_runner_should_process_batch_size() {
-        let mut runner = ReportingRunner::new(3, Duration::from_secs(30));
-
-        // Should not process when below batch size
-        assert!(!runner.should_process());
-
-        // Add data up to batch size
-        for i in 0..3 {
-            let usage_data = UsageData {
-                _timestamp: 1234567890 + i,
-                event: UsageEvent::Search,
-                year: 2024,
-                month: 1,
-                day: 1,
-                hour: 12,
-                event_time_hour: "2024-01-01T12:00:00Z".to_string(),
-                org_id: "test_org".to_string(),
-                org_name: None,
-                request_body: "test_request".to_string(),
-                size: 1.5,
-                unit: "MB".to_string(),
-                user_email: "test@example.com".to_string(),
-                response_time: 0.5,
-                stream_type: crate::meta::stream::StreamType::Logs,
-                num_records: 100,
-                dropped_records: 0,
-                stream_name: "test_stream".to_string(),
-                trace_id: None,
-                cached_ratio: None,
-                scan_files: None,
-                compressed_size: None,
-                min_ts: None,
-                max_ts: None,
-                search_type: None,
-                search_event_context: None,
-                took_wait_in_queue: None,
-                result_cache_ratio: None,
-                function: None,
-                is_partial: false,
-                work_group: None,
-                node_name: None,
-                dashboard_info: None,
-                peak_memory_usage: None,
-                region: None,
-            };
-            runner.push(ReportingData::Usage(Box::new(usage_data)));
+            buffer.close();
+            assert!(matches!(buffer.push(row()), Err(PushError::Closed(_))));
+            assert_eq!(buffer.stats().take().dropped, 2);
         }
 
-        // Should process when batch size is reached
-        assert!(runner.should_process());
-    }
-
-    #[test]
-    fn test_reporting_runner_should_process_timeout() {
-        let mut runner = ReportingRunner::new(100, Duration::from_millis(100));
-
-        // Add one item
-        let usage_data = UsageData {
-            _timestamp: 1234567890,
-            event: UsageEvent::Search,
-            year: 2024,
-            month: 1,
-            day: 1,
-            hour: 12,
-            event_time_hour: "2024-01-01T12:00:00Z".to_string(),
-            org_id: "test_org".to_string(),
-            org_name: None,
-            request_body: "test_request".to_string(),
-            size: 1.5,
-            unit: "MB".to_string(),
-            user_email: "test@example.com".to_string(),
-            response_time: 0.5,
-            stream_type: crate::meta::stream::StreamType::Logs,
-            num_records: 100,
-            dropped_records: 0,
-            stream_name: "test_stream".to_string(),
-            trace_id: None,
-            cached_ratio: None,
-            scan_files: None,
-            compressed_size: None,
-            min_ts: None,
-            max_ts: None,
-            search_type: None,
-            search_event_context: None,
-            took_wait_in_queue: None,
-            result_cache_ratio: None,
-            function: None,
-            is_partial: false,
-            work_group: None,
-            node_name: None,
-            dashboard_info: None,
-            peak_memory_usage: None,
-            region: None,
+        // A row is charged every string it owns, so one large row cannot pass a small quota.
+        let large = || "x".repeat(8192);
+        let error = || {
+            ReportingData::Error(Box::new(ErrorData {
+                _timestamp: 0,
+                stream_params: Default::default(),
+                error_source: error::ErrorSource::OrgStorage(error::OrgStorageError {
+                    org_id: "org".to_string(),
+                    error: large(),
+                }),
+            }))
         };
-        runner.push(ReportingData::Usage(Box::new(usage_data)));
-
-        // Should not process immediately
-        assert!(!runner.should_process());
-
-        // Wait for timeout
-        std::thread::sleep(Duration::from_millis(150));
-
-        // Should process after timeout
-        assert!(runner.should_process());
-    }
-
-    #[test]
-    fn test_reporting_runner_take_batch() {
-        let mut runner = ReportingRunner::new(10, Duration::from_secs(30));
-
-        // Add some data
-        for i in 0..3 {
-            let usage_data = UsageData {
-                _timestamp: 1234567890 + i,
-                event: UsageEvent::Search,
-                year: 2024,
-                month: 1,
-                day: 1,
-                hour: 12,
-                event_time_hour: "2024-01-01T12:00:00Z".to_string(),
-                org_id: "test_org".to_string(),
-                org_name: None,
-                request_body: "test_request".to_string(),
-                size: 1.5,
-                unit: "MB".to_string(),
-                user_email: "test@example.com".to_string(),
-                response_time: 0.5,
-                stream_type: crate::meta::stream::StreamType::Logs,
-                num_records: 100,
-                dropped_records: 0,
-                stream_name: "test_stream".to_string(),
-                trace_id: None,
-                cached_ratio: None,
-                scan_files: None,
-                compressed_size: None,
-                min_ts: None,
-                max_ts: None,
-                search_type: None,
-                search_event_context: None,
-                took_wait_in_queue: None,
-                result_cache_ratio: None,
-                function: None,
-                is_partial: false,
-                work_group: None,
-                node_name: None,
-                dashboard_info: None,
-                peak_memory_usage: None,
-                region: None,
-            };
-            runner.push(ReportingData::Usage(Box::new(usage_data)));
+        let trigger = ReportingData::Trigger(Box::new(TriggerData {
+            group_label: Some(large()),
+            ..Default::default()
+        }));
+        let mut usage = usage_row();
+        if let ReportingData::Usage(u) = &mut usage {
+            u.search_event_context = Some(SearchEventContext {
+                dashboard_name: Some(large()),
+                ..Default::default()
+            });
+        }
+        for row in [error(), trigger, usage] {
+            let (kind, buffer) = (
+                row.kind(),
+                ReportingBuffer::new(10, Arc::new(ByteQuota::new(4096))),
+            );
+            assert!(
+                matches!(buffer.push(row), Err(PushError::Full(_))),
+                "{kind:?}"
+            );
         }
 
-        assert_eq!(runner.pending.len(), 3);
-
-        let batch = runner.take_batch();
-        assert_eq!(batch.len(), 3);
-        assert!(runner.pending.is_empty());
-
-        // Verify last_processed was updated
-        assert!(runner.last_processed.elapsed() < Duration::from_millis(100));
-    }
-
-    #[test]
-    fn test_reporting_runner_take_batch_empty() {
-        let mut runner = ReportingRunner::new(10, Duration::from_secs(30));
-
-        let batch = runner.take_batch();
-        assert!(batch.is_empty());
-        assert!(runner.pending.is_empty());
-    }
-
-    #[test]
-    fn test_reporting_message_debug() {
-        let usage_data = UsageData {
-            _timestamp: 1234567890,
-            event: UsageEvent::Search,
-            year: 2024,
-            month: 1,
-            day: 1,
-            hour: 12,
-            event_time_hour: "2024-01-01T12:00:00Z".to_string(),
-            org_id: "test_org".to_string(),
-            org_name: None,
-            request_body: "test_request".to_string(),
-            size: 1.5,
-            unit: "MB".to_string(),
-            user_email: "test@example.com".to_string(),
-            response_time: 0.5,
-            stream_type: crate::meta::stream::StreamType::Logs,
-            num_records: 100,
-            dropped_records: 0,
-            stream_name: "test_stream".to_string(),
-            trace_id: None,
-            cached_ratio: None,
-            scan_files: None,
-            compressed_size: None,
-            min_ts: None,
-            max_ts: None,
-            search_type: None,
-            search_event_context: None,
-            took_wait_in_queue: None,
-            result_cache_ratio: None,
-            function: None,
-            is_partial: false,
-            work_group: None,
-            node_name: None,
-            dashboard_info: None,
-            peak_memory_usage: None,
-            region: None,
-        };
-
-        let message = ReportingMessage::Data(ReportingData::Usage(Box::new(usage_data)));
-        let debug_str = format!("{:?}", message);
-        assert!(!debug_str.is_empty());
-        assert!(debug_str.contains("Data"));
-    }
-
-    #[test]
-    fn test_reporting_data_debug() {
-        let usage_data = UsageData {
-            _timestamp: 1234567890,
-            event: UsageEvent::Search,
-            year: 2024,
-            month: 1,
-            day: 1,
-            hour: 12,
-            event_time_hour: "2024-01-01T12:00:00Z".to_string(),
-            org_id: "test_org".to_string(),
-            org_name: None,
-            request_body: "test_request".to_string(),
-            size: 1.5,
-            unit: "MB".to_string(),
-            user_email: "test@example.com".to_string(),
-            response_time: 0.5,
-            stream_type: crate::meta::stream::StreamType::Logs,
-            num_records: 100,
-            dropped_records: 0,
-            stream_name: "test_stream".to_string(),
-            trace_id: None,
-            cached_ratio: None,
-            scan_files: None,
-            compressed_size: None,
-            min_ts: None,
-            max_ts: None,
-            search_type: None,
-            search_event_context: None,
-            took_wait_in_queue: None,
-            result_cache_ratio: None,
-            function: None,
-            is_partial: false,
-            work_group: None,
-            node_name: None,
-            dashboard_info: None,
-            peak_memory_usage: None,
-            region: None,
-        };
-
-        let data = ReportingData::Usage(Box::new(usage_data));
-        let debug_str = format!("{:?}", data);
-        assert!(!debug_str.is_empty());
-        assert!(debug_str.contains("Usage"));
-    }
-
-    #[ignore]
-    #[tokio::test]
-    async fn test_reporting_queue_channel_full() {
-        let (tx, _rx) = mpsc::channel(1);
-        let queue = ReportingQueue::new(tx);
-
-        // Fill the channel
-        let usage_data = UsageData {
-            _timestamp: 1234567890,
-            event: UsageEvent::Search,
-            year: 2024,
-            month: 1,
-            day: 1,
-            hour: 12,
-            event_time_hour: "2024-01-01T12:00:00Z".to_string(),
-            org_id: "test_org".to_string(),
-            org_name: None,
-            request_body: "test_request".to_string(),
-            size: 1.5,
-            unit: "MB".to_string(),
-            user_email: "test@example.com".to_string(),
-            response_time: 0.5,
-            stream_type: crate::meta::stream::StreamType::Logs,
-            num_records: 100,
-            dropped_records: 0,
-            stream_name: "test_stream".to_string(),
-            trace_id: None,
-            cached_ratio: None,
-            scan_files: None,
-            compressed_size: None,
-            min_ts: None,
-            max_ts: None,
-            search_type: None,
-            search_event_context: None,
-            took_wait_in_queue: None,
-            result_cache_ratio: None,
-            function: None,
-            is_partial: false,
-            work_group: None,
-            node_name: None,
-            dashboard_info: None,
-            peak_memory_usage: None,
-            region: None,
-        };
-
-        // First message should succeed
-        let result1 = queue
-            .enqueue(ReportingData::Usage(Box::new(usage_data.clone())))
-            .await;
-        assert!(result1.is_ok());
-
-        // Second message should fail (channel full)
-        let result2 = queue
-            .enqueue(ReportingData::Usage(Box::new(usage_data)))
-            .await;
-        assert!(result2.is_err());
-    }
-
-    #[test]
-    fn test_reporting_runner_mixed_data_types() {
-        let mut runner = ReportingRunner::new(10, Duration::from_secs(30));
-
-        // Add different types of data
-        let usage_data = UsageData {
-            _timestamp: 1234567890,
-            event: UsageEvent::Search,
-            year: 2024,
-            month: 1,
-            day: 1,
-            hour: 12,
-            event_time_hour: "2024-01-01T12:00:00Z".to_string(),
-            org_id: "test_org".to_string(),
-            org_name: None,
-            request_body: "test_request".to_string(),
-            size: 1.5,
-            unit: "MB".to_string(),
-            user_email: "test@example.com".to_string(),
-            response_time: 0.5,
-            stream_type: crate::meta::stream::StreamType::Logs,
-            num_records: 100,
-            dropped_records: 0,
-            stream_name: "test_stream".to_string(),
-            trace_id: None,
-            cached_ratio: None,
-            scan_files: None,
-            compressed_size: None,
-            min_ts: None,
-            max_ts: None,
-            search_type: None,
-            search_event_context: None,
-            took_wait_in_queue: None,
-            result_cache_ratio: None,
-            function: None,
-            is_partial: false,
-            work_group: None,
-            node_name: None,
-            dashboard_info: None,
-            peak_memory_usage: None,
-            region: None,
-        };
-
-        let trigger_data = TriggerData {
-            _timestamp: 1234567890,
-            org: "test_org".to_string(),
-            module: TriggerDataType::Alert,
-            key: "test_key".to_string(),
-            next_run_at: 1234567890,
-            is_realtime: true,
-            is_silenced: false,
-            status: RunOutcome::Succeeded,
-            start_time: 1234567890,
-            end_time: 1234567890,
-            retries: 0,
-            skipped_alerts_count: None,
-            error: None,
-            success_response: None,
-            is_partial: None,
-            delay_in_secs: None,
-            evaluation_took_in_secs: None,
-            source_node: None,
-            query_took: None,
-            scheduler_trace_id: None,
-            time_in_queue_ms: None,
-            grouped: None,
-            group_size: None,
-            actual_value: None,
-            rule_value: None,
-            threshold_value: None,
-            threshold_operator: None,
-            level: None,
-            #[cfg(feature = "enterprise")]
-            severity: None,
-            #[cfg(feature = "enterprise")]
-            siem: None,
-            #[cfg(feature = "enterprise")]
-            historical: None,
-            #[cfg(feature = "enterprise")]
-            siem_groups: None,
-            group_label: None,
-            value_is_lower_bound: None,
-            synthetics_error_source: None,
-            synthetics_location: None,
-            downtime_id: None,
-            acked_by: None,
-            ack_action: None,
-            ack_source: None,
-            taken_over_from: None,
-            delivery_attempted: None,
-            repeat_suppressed: None,
-            trigger_source: None,
-            triggered_by: None,
-            recipient_count: None,
-            attachment_type: None,
-            dashboard_count: None,
-            scheduled_for: None,
-        };
-
-        let error_data = error::ErrorData {
-            _timestamp: 1234567890,
-            stream_params: crate::meta::stream::StreamParams::default(),
-            error_source: error::ErrorSource::Alert,
-        };
-
-        runner.push(ReportingData::Usage(Box::new(usage_data)));
-        runner.push(ReportingData::Trigger(Box::new(trigger_data)));
-        runner.push(ReportingData::Error(Box::new(error_data)));
-        runner.push(ReportingData::Redaction(Box::new(
-            RedactionEvidence::init_for_reflection(),
-        )));
-
-        assert_eq!(runner.pending.len(), 4);
-
-        let batch = runner.take_batch();
-        assert_eq!(batch.len(), 4);
-
-        let mut usage_count = 0;
-        let mut trigger_count = 0;
-        let mut error_count = 0;
-        let mut redaction_count = 0;
-
-        for data in batch {
-            match data {
-                ReportingData::Usage(_) => usage_count += 1,
-                ReportingData::Trigger(_) => trigger_count += 1,
-                ReportingData::Error(_) => error_count += 1,
-                ReportingData::Redaction(_) => redaction_count += 1,
-                ReportingData::AutoInvestigateDecision(_) => panic!("none was pushed"),
-            }
-        }
-
-        assert_eq!(usage_count, 1);
-        assert_eq!(trigger_count, 1);
-        assert_eq!(error_count, 1);
-        assert_eq!(redaction_count, 1);
-    }
-
-    #[tokio::test]
-    async fn test_try_enqueue_when_queue_full() {
-        // Create a channel with capacity of 1
-        let (tx, _rx) = mpsc::channel(1);
-        let queue = ReportingQueue::new(tx);
-
-        let trigger_data1 = TriggerData {
-            _timestamp: 1234567890,
-            org: "test_org".to_string(),
-            module: TriggerDataType::Alert,
-            key: "test_key_1".to_string(),
-            next_run_at: 1234567890,
-            is_realtime: true,
-            is_silenced: false,
-            status: RunOutcome::Succeeded,
-            start_time: 1234567890,
-            end_time: 1234567890,
-            retries: 0,
-            skipped_alerts_count: None,
-            error: None,
-            success_response: None,
-            is_partial: None,
-            delay_in_secs: None,
-            evaluation_took_in_secs: None,
-            source_node: None,
-            query_took: None,
-            scheduler_trace_id: None,
-            time_in_queue_ms: None,
-            grouped: None,
-            group_size: None,
-            actual_value: None,
-            rule_value: None,
-            threshold_value: None,
-            threshold_operator: None,
-            level: None,
-            #[cfg(feature = "enterprise")]
-            severity: None,
-            #[cfg(feature = "enterprise")]
-            siem: None,
-            #[cfg(feature = "enterprise")]
-            historical: None,
-            #[cfg(feature = "enterprise")]
-            siem_groups: None,
-            group_label: None,
-            value_is_lower_bound: None,
-            synthetics_error_source: None,
-            synthetics_location: None,
-            downtime_id: None,
-            acked_by: None,
-            ack_action: None,
-            ack_source: None,
-            taken_over_from: None,
-            delivery_attempted: None,
-            repeat_suppressed: None,
-            trigger_source: None,
-            triggered_by: None,
-            recipient_count: None,
-            attachment_type: None,
-            dashboard_count: None,
-            scheduled_for: None,
-        };
-
-        let trigger_data2 = TriggerData {
-            key: "test_key_2".to_string(),
-            ..trigger_data1.clone()
-        };
-
-        // Fill the queue with first item
-        let result1 = queue.try_enqueue(ReportingData::Trigger(Box::new(trigger_data1)));
-        assert!(result1.is_ok(), "First enqueue should succeed");
-
-        // Try to enqueue second item - should immediately return error (queue full)
-        let result2 = queue.try_enqueue(ReportingData::Trigger(Box::new(trigger_data2)));
-        assert!(
-            result2.is_err(),
-            "Second enqueue should fail with queue full"
-        );
-
-        match result2 {
-            Err(mpsc::error::TrySendError::Full(_)) => {
-                // This is expected
-            }
-            _ => panic!("Expected TrySendError::Full, got {:?}", result2),
-        }
-    }
-
-    #[tokio::test]
-    async fn test_try_enqueue_when_queue_has_space() {
-        let (tx, mut rx) = mpsc::channel(10);
-        let queue = ReportingQueue::new(tx);
-
-        let trigger_data = TriggerData {
-            _timestamp: 1234567890,
-            org: "test_org".to_string(),
-            module: TriggerDataType::Alert,
-            key: "test_key".to_string(),
-            next_run_at: 1234567890,
-            is_realtime: true,
-            is_silenced: false,
-            status: RunOutcome::Succeeded,
-            start_time: 1234567890,
-            end_time: 1234567890,
-            retries: 0,
-            skipped_alerts_count: None,
-            error: None,
-            success_response: None,
-            is_partial: None,
-            delay_in_secs: None,
-            evaluation_took_in_secs: None,
-            source_node: None,
-            query_took: None,
-            scheduler_trace_id: None,
-            time_in_queue_ms: None,
-            grouped: None,
-            group_size: None,
-            actual_value: None,
-            rule_value: None,
-            threshold_value: None,
-            threshold_operator: None,
-            level: None,
-            #[cfg(feature = "enterprise")]
-            severity: None,
-            #[cfg(feature = "enterprise")]
-            siem: None,
-            #[cfg(feature = "enterprise")]
-            historical: None,
-            #[cfg(feature = "enterprise")]
-            siem_groups: None,
-            group_label: None,
-            value_is_lower_bound: None,
-            synthetics_error_source: None,
-            synthetics_location: None,
-            downtime_id: None,
-            acked_by: None,
-            ack_action: None,
-            ack_source: None,
-            taken_over_from: None,
-            delivery_attempted: None,
-            repeat_suppressed: None,
-            trigger_source: None,
-            triggered_by: None,
-            recipient_count: None,
-            attachment_type: None,
-            dashboard_count: None,
-            scheduled_for: None,
-        };
-
-        // Should succeed when queue has space
-        let result = queue.try_enqueue(ReportingData::Trigger(Box::new(trigger_data)));
-        assert!(result.is_ok());
-
-        // Verify message was sent
-        let msg = rx.recv().await;
-        assert!(msg.is_some());
-        match msg.unwrap() {
-            ReportingMessage::Data(ReportingData::Trigger(_)) => {
-                // Expected
-            }
-            _ => panic!("Expected Trigger data"),
-        }
-    }
-
-    #[tokio::test]
-    async fn test_enqueue_with_timeout_success() {
-        let (tx, mut rx) = mpsc::channel(10);
-        let queue = ReportingQueue::new(tx);
-
-        let error_data = error::ErrorData {
-            _timestamp: 1234567890,
-            stream_params: crate::meta::stream::StreamParams::default(),
-            error_source: error::ErrorSource::Alert,
-        };
-
-        // Should succeed within timeout when queue has space
-        let result = queue
-            .enqueue_with_timeout(
-                ReportingData::Error(Box::new(error_data)),
-                Duration::from_secs(1),
-            )
-            .await;
-
-        assert!(result.is_ok(), "Enqueue with timeout should succeed");
-
-        // Verify message was sent
-        let msg = rx.recv().await;
-        assert!(msg.is_some());
-    }
-
-    #[tokio::test]
-    async fn test_enqueue_with_timeout_times_out() {
-        let (tx, _rx) = mpsc::channel(1);
-        let queue = ReportingQueue::new(tx);
-
-        let error_data1 = error::ErrorData {
-            _timestamp: 1234567890,
-            stream_params: crate::meta::stream::StreamParams::default(),
-            error_source: error::ErrorSource::Alert,
-        };
-
-        let error_data2 = error::ErrorData {
-            _timestamp: 1234567891,
-            stream_params: crate::meta::stream::StreamParams::default(),
-            error_source: error::ErrorSource::Pipeline(error::PipelineError {
-                pipeline_id: "test_id".to_string(),
-                pipeline_name: "test_name".to_string(),
-                error: Some("test_error".to_string()),
-                node_errors: std::collections::HashMap::new(),
-            }),
-        };
-
-        // Fill the queue
-        queue
-            .try_enqueue(ReportingData::Error(Box::new(error_data1)))
-            .unwrap();
-
-        // Try to enqueue with short timeout - should timeout
-        let start = std::time::Instant::now();
-        let result = queue
-            .enqueue_with_timeout(
-                ReportingData::Error(Box::new(error_data2)),
-                Duration::from_millis(100),
-            )
-            .await;
-        let elapsed = start.elapsed();
-
-        assert!(result.is_err(), "Should timeout when queue is full");
-        match result {
-            Err(EnqueueError::Timeout) => {
-                // Expected
-            }
-            _ => panic!("Expected EnqueueError::Timeout, got {:?}", result),
-        }
-
-        // Verify timeout was respected (within reasonable margin)
-        assert!(
-            elapsed >= Duration::from_millis(100) && elapsed < Duration::from_millis(200),
-            "Timeout should be respected, got {:?}",
-            elapsed
-        );
-    }
-
-    #[test]
-    fn test_enqueue_error_display() {
-        let timeout_err = EnqueueError::Timeout;
-        assert_eq!(format!("{}", timeout_err), "Enqueue operation timed out");
-
-        let (tx, _rx) = mpsc::channel::<ReportingMessage>(1);
-        drop(_rx); // Close the receiver
-        let send_err = tx.try_send(ReportingMessage::Data(ReportingData::Error(Box::new(
-            error::ErrorData {
-                _timestamp: 123,
-                stream_params: crate::meta::stream::StreamParams::default(),
-                error_source: error::ErrorSource::Alert,
-            },
-        ))));
-
-        match send_err {
-            Err(_e) => {
-                let enqueue_err = EnqueueError::SendFailed(mpsc::error::SendError(
-                    ReportingMessage::Data(ReportingData::Error(Box::new(error::ErrorData {
-                        _timestamp: 123,
-                        stream_params: crate::meta::stream::StreamParams::default(),
-                        error_source: error::ErrorSource::Alert,
-                    }))),
-                ));
-                let display_str = format!("{}", enqueue_err);
-                assert!(display_str.contains("Channel send failed"));
-            }
-            Ok(_) => panic!("Expected send error due to closed channel"),
-        }
+        // A large front row never keeps the smaller rows behind it from being taken.
+        let quota = 2 * (error().estimated_bytes() + 3 * trigger_row().estimated_bytes());
+        let buffer = ReportingBuffer::new(10, Arc::new(ByteQuota::new(quota)));
+        buffer.push(error()).unwrap();
+        (0..3).for_each(|_| buffer.push(trigger_row()).unwrap());
+        assert_eq!(buffer.take_batch(true).unwrap().rows.len(), 4);
     }
 }

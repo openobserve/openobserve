@@ -22,6 +22,8 @@ import {
   chainsFromSamples,
   DEFAULT_BLOCKING_PERSPECTIVE,
   flattenChains,
+  isEngineState,
+  formatSeconds,
   IDLE_BLOCKER_SECONDS,
   isIdleBlocker,
   isNotablyLongestWait,
@@ -177,6 +179,20 @@ describe("flattenChains against the server's NESTED shape", () => {
     expect(rows[1].kind).toBe("waiting");
     expect(rows[1].depth).toBe(1);
     expect(rows[1].waitingOnPid).toBe(143);
+  });
+
+  it("keeps row keys unique across instances sharing a namespace and waiter pid", () => {
+    const mk = (instance: string) => ({
+      ...serverChain,
+      instance,
+      database: "app",
+      root: {
+        ...serverChain.root,
+        children: [{ ...serverChain.root.children[0], pid: 555 }],
+      },
+    });
+    const keys = flattenChains([mk("prod-1"), mk("prod-2")]).map((r) => r.rowKey);
+    expect(new Set(keys).size).toBe(keys.length);
   });
 
   it("does not spin on a cyclic chain the sample caught mid-flight", () => {
@@ -520,5 +536,32 @@ describe("wait events", () => {
       (row) => row.kind === "root",
     );
     expect(root?.waitEvent).toBeNull();
+  });
+});
+
+describe("instance label and engine state", () => {
+  it("labels rows with the instance, not the database", () => {
+    const chain = {
+      root_pid: 1,
+      blocked_count: 1,
+      depth: 1,
+      root: { pid: 1, depth: 0, children: [{ pid: 2, depth: 1, children: [] }] },
+      database: "shop",
+      instance: "pg",
+    };
+    expect(flattenChains([chain]).map((r) => r.db_instance)).toEqual(["pg", "pg"]);
+  });
+
+  it("treats only known MySQL states as states", () => {
+    expect(isEngineState("LOCK WAIT")).toBe(true);
+    expect(isEngineState("RUNNING")).toBe(true);
+    expect(isEngineState("ETL")).toBe(false);
+    expect(isEngineState(null)).toBe(false);
+  });
+
+  it("rolls 59.96s over to minutes and keeps one decimal", () => {
+    expect(formatSeconds(4.8)).toBe("4.8s");
+    expect(formatSeconds(59.96)).toBe("1.0m");
+    expect(formatSeconds(6480)).toBe("108.0m");
   });
 });

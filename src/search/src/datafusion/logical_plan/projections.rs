@@ -704,7 +704,6 @@ mod tests {
             start_time: 0,
             end_time: 0,
             track_total_hits: false,
-            uses_zo_fn: false,
             query_fn: "".to_string(),
             histogram_interval: 5,
             timezone: None,

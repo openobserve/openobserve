@@ -86,6 +86,8 @@ export interface DialogProps {
   primaryButtonDataTest?: string;
   /** Label for the secondary action button (right of neutral, left of primary). Omit to hide. */
   secondaryButtonLabel?: I18nText;
+  /** data-test for the secondary button. @default "o-dialog-secondary-btn" */
+  secondaryButtonDataTest?: string;
   /** Label for the neutral action button (left side). Omit to hide. */
   neutralButtonLabel?: I18nText;
 
@@ -112,6 +114,12 @@ export interface DialogProps {
 
   /** The footer button focused on open when the body has no field; `secondary` keeps Enter off a destructive primary. @default "primary" */
   initialFocus?: DialogInitialFocus;
+
+  /**
+   * Opened from a drawer or dialog that already dims the page: the overlay still blocks
+   * clicks and Escape but adds no second dim. @default false
+   */
+  nested?: boolean;
 }
 
 export interface DialogEmits {

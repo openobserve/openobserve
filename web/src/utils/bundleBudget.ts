@@ -13,7 +13,13 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-export const FORBIDDEN_ENTRY_CHUNKS = ["monaco-editor", "highlight.js", "gridstack", "echarts"];
+export const FORBIDDEN_ENTRY_CHUNKS = [
+  "monaco-editor",
+  "highlight.js",
+  "gridstack",
+  "echarts",
+  "o2cs-o2-rum",
+];
 
 export interface BundleBudgetResult {
   assets: string[];

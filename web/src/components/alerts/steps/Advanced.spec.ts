@@ -32,6 +32,7 @@ import OForm from "@/lib/forms/Form/OForm.vue";
 import OFormInput from "@/lib/forms/Input/OFormInput.vue";
 import OInput from "@/lib/forms/Input/OInput.vue";
 import { createAdvancedSchema } from "@/components/alerts/AddAlert.schema";
+import config from "@/aws-exports";
 import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
 
@@ -244,6 +245,16 @@ describe("Advanced — on-call team picker", () => {
     expect(listTeamsMock).not.toHaveBeenCalled();
   });
 
+  it("gives the Priority select the team picker's width, so 'Not set (pages as P2)' is not cut", async () => {
+    setOnCall(true);
+    const host = mountDescendant();
+    await flushPromises();
+
+    const selects = host.findAllComponents({ name: "OFormSelect" });
+    const widthOf = (name: string) => selects.find((s) => s.props("name") === name)?.props("width");
+    expect(widthOf("priority")).toBe(widthOf("oncall_team"));
+  });
+
   it("renders the team options when on-call is enabled", async () => {
     setOnCall(true);
     listTeamsMock.mockResolvedValueOnce({
@@ -287,13 +298,25 @@ describe("Advanced — on-call team picker", () => {
     const options = (host: any) =>
       host.findComponent({ name: "Step6Advanced" }).vm.oncallTeamOptions;
     let savedConfig: any;
+    const edition = { isEnterprise: config.isEnterprise, isCloud: config.isCloud };
 
     beforeEach(() => {
       savedConfig = store.state.zoConfig;
+      config.isEnterprise = "true";
       lockOnCall();
     });
     afterEach(() => {
       store.state.zoConfig = savedConfig;
+      Object.assign(config, edition);
+    });
+
+    it("shows nothing, not even a lock, on an OSS build", async () => {
+      config.isEnterprise = "false";
+      config.isCloud = "false";
+      const host = mountDescendant();
+      await seedTeam(host, "tm_sre", { tm_sre: "Platform SRE" });
+      expect(host.find('[data-test="alert-oncall-team-select"]').exists()).toBe(false);
+      expect(host.find('[data-test="alert-oncall-team-locked"]').exists()).toBe(false);
     });
 
     it("shows a kept team by name with the lock, and fetches nothing", async () => {
@@ -351,5 +374,59 @@ describe("Advanced — on-call team picker", () => {
 
     expect(host.find('[data-test="alert-oncall-team-select"]').exists()).toBe(true);
     expect(host.findComponent({ name: "Step6Advanced" }).vm.oncallTeamOptions).toEqual([]);
+  });
+});
+
+describe("Advanced — runbook URL", () => {
+  it("writes the link into the PARENT form", async () => {
+    const host = mountDescendant();
+
+    await host
+      .find('[data-test="alert-runbook-url-input"] input')
+      .setValue("https://wiki.example.com/rb");
+    await flushPromises();
+
+    expect(hostForm(host).state.values.runbook_url).toBe("https://wiki.example.com/rb");
+  });
+
+  it("sits directly after the description", () => {
+    const host = mountDescendant();
+    const row = host.find('[data-test="alert-runbook-url-input"]').element.parentElement!;
+    const before = row.previousElementSibling!;
+
+    expect(before.querySelector('textarea[aria-label="Description"]')).not.toBeNull();
+  });
+
+  it("checks the link when the field is left, then clears the message as it is fixed", async () => {
+    const host = mountDescendant();
+    const input = host.find('[data-test="alert-runbook-url-input"] input');
+    const message = () => host.find('[data-test="alert-runbook-url-input"]').text();
+    const schemeError = i18n.global.t("alerts.validation.runbookUrlScheme");
+
+    await input.setValue("wiki.example.com/rb");
+    await flushPromises();
+    expect(message()).not.toContain(schemeError);
+
+    await input.trigger("blur");
+    await flushPromises();
+    expect(message()).toContain(schemeError);
+    expect(hostForm(host).getFieldMeta("runbook_url").errors.length).toBeGreaterThan(0);
+
+    await input.setValue("https://wiki.example.com/rb");
+    await flushPromises();
+    expect(message()).not.toContain(schemeError);
+    expect(hostForm(host).getFieldMeta("runbook_url").errors).toEqual([]);
+
+    await input.setValue("https://wiki example.com");
+    await flushPromises();
+    expect(message()).toContain(i18n.global.t("alerts.validation.runbookUrlWhitespace"));
+  });
+
+  it("is absent on a composite alert, which stores no runbook", async () => {
+    const host = mountDescendant();
+    hostForm(host).setFieldValue("is_real_time", "composite");
+    await flushPromises();
+
+    expect(host.find('[data-test="alert-runbook-url-input"]').exists()).toBe(false);
   });
 });

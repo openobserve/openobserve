@@ -3686,26 +3686,38 @@ ORDER BY c.relname
                 continue;
             }
 
-            // Parse date
-            let Ok(partition_date) = DateTime::parse_from_str(date_str, "%Y%m%d") else {
+            // Only a NaiveDate parses this name: a DateTime would also need a
+            // time of day and an offset, which the name never carries.
+            let Ok(partition_day) = NaiveDate::parse_from_str(date_str, "%Y%m%d") else {
+                log::warn!(
+                    "[POSTGRES] maintenance: partition {partition_name} does not end with a YYYYMMDD date, keeping it"
+                );
                 continue;
             };
-            let partition_date = partition_date.with_timezone(&Utc);
+            let partition_date = Utc.from_utc_datetime(
+                &partition_day
+                    .and_hms_opt(0, 0, 0)
+                    .expect("midnight is a valid time"),
+            );
 
             // Skip partitions newer than cutoff
             if partition_date >= cutoff_date {
                 continue;
             }
 
-            // Check if partition is empty
-            let sql = format!("SELECT 1 FROM {partition_name} LIMIT 1");
-            let has_data: bool = sqlx::query(&sql)
-                .fetch_optional(pool)
-                .await
-                .unwrap_or(None)
-                .is_some();
+            // A failed check must not read as empty, or a partition that still
+            // holds rows would be dropped.
+            let is_empty = match partition_is_empty(pool, &partition_name).await {
+                Ok(is_empty) => is_empty,
+                Err(e) => {
+                    log::warn!(
+                        "[POSTGRES] maintenance: cannot check if {partition_name} is empty, keeping it: {e}"
+                    );
+                    continue;
+                }
+            };
 
-            if !has_data {
+            if is_empty {
                 log::info!("[POSTGRES] maintenance: dropping empty partition {partition_name}");
                 let drop_sql = format!("DROP TABLE IF EXISTS {partition_name}");
                 if let Err(e) = sqlx::query(&drop_sql).execute(pool).await {
@@ -3718,6 +3730,12 @@ ORDER BY c.relname
         }
     }
     Ok(())
+}
+
+async fn partition_is_empty(pool: &sqlx::Pool<Postgres>, partition_name: &str) -> Result<bool> {
+    let sql = format!("SELECT 1 FROM {partition_name} LIMIT 1");
+    let row = sqlx::query(&sql).fetch_optional(pool).await?;
+    Ok(row.is_none())
 }
 
 async fn reindex_non_partitioned_tables(pool: &sqlx::Pool<Postgres>) -> Result<()> {
@@ -6182,5 +6200,103 @@ mod tests {
             .await
             .unwrap();
         admin.close().await;
+    }
+
+    #[tokio::test]
+    #[ignore = "Requires an isolated PostgreSQL database with schema creation permission"]
+    async fn test_drop_empty_partitions_drops_only_expired_empty_partitions() {
+        use chrono::{Duration, Utc};
+
+        let (admin, pool, schema) = mindex_test_schema().await;
+
+        let cfg = get_config();
+        let safety_days = std::cmp::max(
+            cfg.limit.ingest_allowed_upto / 24 + 1,
+            cfg.compact.data_retention_days,
+        );
+        let expired = Utc::now() - Duration::days(safety_days + 1);
+        let older = expired - Duration::days(1);
+        let partition_name =
+            |day: chrono::DateTime<Utc>| format!("file_list_p_{}", day.format("%Y%m%d"));
+        let day_range = |day: chrono::DateTime<Utc>| {
+            (
+                day.format("%Y/%m/%d/00").to_string(),
+                (day + Duration::days(1)).format("%Y/%m/%d/00").to_string(),
+            )
+        };
+
+        sqlx::query(&file_list_partition_ddl("file_list"))
+            .execute(&pool)
+            .await
+            .unwrap();
+        let mut partitions = vec![
+            (partition_name(expired), day_range(expired)),
+            (partition_name(older), day_range(older)),
+            (
+                "file_list_p_not_a_date".to_string(),
+                day_range(older - Duration::days(1)),
+            ),
+            (
+                "file_list_p_20261332".to_string(),
+                day_range(older - Duration::days(2)),
+            ),
+        ];
+        for (name, (from, to)) in partitions.drain(..) {
+            sqlx::query(&format!(
+                "CREATE TABLE {name} PARTITION OF file_list FOR VALUES FROM ('{from}') TO ('{to}')"
+            ))
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        insert_partitioned_test_row(
+            &pool,
+            "file_list",
+            &older.format("%Y/%m/%d/00").to_string(),
+            "org1/stream",
+            "row.parquet",
+        )
+        .await
+        .unwrap();
+
+        drop_empty_partitions(&pool).await.unwrap();
+
+        assert!(
+            !partition_exists(&pool, &partition_name(expired)).await,
+            "an expired empty partition must be dropped"
+        );
+        assert!(
+            partition_exists(&pool, &partition_name(older)).await,
+            "a partition that still holds rows must be kept"
+        );
+        assert!(
+            partition_exists(&pool, "file_list_p_not_a_date").await,
+            "a partition whose name carries no date must be kept"
+        );
+        assert!(
+            partition_exists(&pool, "file_list_p_20261332").await,
+            "a partition named with eight characters that are not a date must be kept"
+        );
+        assert!(
+            partition_is_empty(&pool, "file_list_p_missing")
+                .await
+                .is_err(),
+            "a failed emptiness check must not read as empty"
+        );
+
+        pool.close().await;
+        sqlx::query(&format!("DROP SCHEMA {schema} CASCADE"))
+            .execute(&admin)
+            .await
+            .unwrap();
+        admin.close().await;
+    }
+
+    async fn partition_exists(pool: &PgPool, name: &str) -> bool {
+        sqlx::query_scalar::<_, bool>("SELECT to_regclass($1) IS NOT NULL")
+            .bind(name)
+            .fetch_one(pool)
+            .await
+            .unwrap()
     }
 }

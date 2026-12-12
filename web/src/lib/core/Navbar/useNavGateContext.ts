@@ -54,6 +54,7 @@ const ALL_GATES_OPEN: NavGateContext = {
   downtimesEnabled: true,
   alertCalibrationEnabled: true,
   fleetEnabled: true,
+  telemetryAdvisorEnabled: true,
   autoresolveEnabled: true,
   hiddenMenus: new Set<string>(),
   features: {},
@@ -88,6 +89,7 @@ export function useNavGateContext(): ComputedRef<NavGateContext> {
       // `!== false`: the flag defaults on, and a cold load with `/config` in flight must not hide the entry.
       fleetEnabled: z.fleet_enabled !== false,
       autoresolveEnabled: z.autoresolve_enabled === true,
+      telemetryAdvisorEnabled: z.telemetry_advisor_enabled === true,
       hiddenMenus,
       features: z.features ?? {},
     };

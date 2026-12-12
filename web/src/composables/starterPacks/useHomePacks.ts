@@ -157,12 +157,13 @@ export function useHomePacks(
   { save = true }: { save?: boolean } = {},
 ) {
   const items = packs.map((pack) => useHomePack(org, pack, active));
-  const { hasUserData, isFetching } = useOrgHasUserData(org);
-  const { noResources } = useOrgHasNoResources(org, () => hasUserData.value === true);
+  // Listed streams, not their stats: on a cluster the stats lag the data by 30+ min.
+  const { hasUserStream, isFetching } = useOrgHasUserData(org);
+  const { noResources } = useOrgHasNoResources(org, () => hasUserStream.value === true);
   const browser = useBrowserMatches(org);
 
   // An unknown answer counts as not empty, so a slow or failed check never shows the offer.
-  const orgEmpty = computed(() => hasUserData.value === true && noResources.value);
+  const orgEmpty = computed(() => hasUserStream.value === true && noResources.value);
   const anySetUp = computed(() => items.some((item) => item.view.value === "installed"));
   const offered = computed(() =>
     items.filter((item) => item.view.value === "offer" || item.view.value === "forbidden"),
@@ -184,7 +185,7 @@ export function useHomePacks(
       items.length > 0 &&
       items.every((item) => item.view.value === "forbidden") &&
       !isFetching.value &&
-      hasUserData.value === undefined,
+      hasUserStream.value === undefined,
   );
   const askAdmin = computed(() => noAccess.value || (answered.value && !canCreate.value));
   const offerShown = computed(() => loading.value || showSection.value);

@@ -37,7 +37,7 @@ use anyhow::Result;
 use common::meta::organization::OrgAiSettings;
 use config::{
     meta::{
-        search::{Query, Request as SearchRequest, RequestEncoding, SearchEventType},
+        search::{Request as SearchRequest, SearchEventType},
         self_reporting::ai_chat::{AI_CHAT_EVENTS_STREAM, as_chat_history_reader},
         stream::{StreamParams, StreamSettings, StreamType},
     },
@@ -58,6 +58,7 @@ use o2_enterprise::enterprise::ai::{
     },
     client::{AiAgentClient, AiCaller, get_agent_client},
 };
+use search_service::input::SearchInput;
 use tokio::sync::OnceCell;
 
 // A failed initialization leaves the org's cell empty, so the next write retries it.
@@ -204,6 +205,11 @@ impl ChatStore for StreamChatStore {
                 "[AI-CHAT] turn {turn_id} of {org_id}/{session_id} was no longer running \
                  when it ended as {status}"
             );
+        }
+        // Only the call that closed the record indexes, so a turn's text is added once.
+        if finished && let (Some(start_seq), Some(end_seq)) = (start_seq, end_seq) {
+            let chat = (org_id.to_string(), session_id.to_string());
+            tokio::spawn(index_turn_text(chat, (start_seq, end_seq)));
         }
         Ok(())
     }
@@ -747,6 +753,32 @@ pub async fn org_settings(org_id: &str) -> Result<OrgAiSettings, infra::errors::
         .unwrap_or_default())
 }
 
+/// Best effort: a finished turn's steers and answer join what chat search matches.
+async fn index_turn_text((org_id, session_id): (String, String), (start_seq, end_seq): (i64, i64)) {
+    // A replica can still hold the watermark before this turn's last batch, and nothing re-indexes.
+    let primary = infra::db::get_orm_client_rw().await;
+    let mut row = match ai_chat_sessions::get_with(primary, &org_id, &session_id).await {
+        Ok(Some(row)) if row.status == STATUS_ACTIVE => row,
+        Ok(_) => return,
+        Err(e) => {
+            log::warn!("[AI-CHAT] cannot index the answer of {org_id}/{session_id}: {e}");
+            return;
+        }
+    };
+    // A later turn's events may not be searchable yet, and waiting on them fails the whole read.
+    row.last_committed_seq = row.last_committed_seq.min(end_seq);
+    // Logged and counted by the reader; search then misses only this answer.
+    let Ok(turn) = read_committed_events(&row, start_seq - 1).await else {
+        return;
+    };
+    let projected = projection::project(&turn, &session_id, &Default::default());
+    let turns = projected["turns"].as_array().map(Vec::as_slice);
+    let text = projection::search_text(turns.unwrap_or_default());
+    if let Err(e) = ai_chat_sessions::append_turn_search_text(&org_id, &session_id, &text).await {
+        log::warn!("[AI-CHAT] cannot index the answer of {org_id}/{session_id}: {e}");
+    }
+}
+
 /// The user message a 1.x `message.updated` or a 2.x `message.updated.2` event records.
 fn user_message_id(event: &DurableEvent) -> Option<&str> {
     if let Some(message) = record_v2::record_message(event) {
@@ -921,40 +953,17 @@ async fn search_rows(
     first_at: i64,
     last_at: i64,
 ) -> std::result::Result<Vec<AiChatEventRecord>, ReadError> {
-    let req = SearchRequest {
-        query: Query {
-            sql,
-            // Parts and duplicate rows can push a window past the default row limit.
-            size: config::QUERY_WITH_NO_LIMIT,
-            start_time: first_at,
-            // Inclusive of the last committed batch's timestamp.
-            end_time: last_at + 1,
-            ..Default::default()
-        },
-        encoding: RequestEncoding::Empty,
-        regions: vec![],
-        clusters: vec![],
-        timeout: 0,
-        search_type: Some(SearchEventType::Other),
-        search_event_context: None,
-        // Chat history must reflect the committed watermark exactly, never a cached result.
-        use_cache: false,
-        use_index: true,
-        clear_cache: false,
-        local_mode: None,
-        agent_options: None,
-        raw_streams: None,
-    };
+    // `+ 1` includes the last committed batch; no cache, since chat history must reflect the
+    // committed watermark exactly.
+    let req = SearchRequest::new(sql, first_at, last_at + 1)
+        // Parts and duplicate rows can push a window past the default row limit.
+        .with_size(config::QUERY_WITH_NO_LIMIT)
+        .with_search_type(SearchEventType::Other);
     let trace_id = config::ider::generate_trace_id();
-    let resp = as_chat_history_reader(crate::search::search(
-        &trace_id,
-        org_id,
-        StreamType::Logs,
-        None,
-        &req,
-    ))
-    .await
-    .map_err(|e| ReadError::Search(e.to_string()))?;
+    let input = SearchInput::internal(&trace_id, org_id, StreamType::Logs, req);
+    let resp = as_chat_history_reader(search_service::search(input))
+        .await
+        .map_err(|e| ReadError::Search(e.to_string()))?;
     if resp.is_partial {
         return Err(ReadError::Search(format!(
             "partial response: {}",

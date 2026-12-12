@@ -79,7 +79,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       data-test="oncall-mine-body"
     >
       <OnCallSetupBanner ref="setupRef" class="shrink-0" @license-denied="licenseDenied = $event" />
-      <div class="grid shrink-0 grid-cols-1 items-stretch gap-5 xl:grid-cols-2">
+      <div
+        class="grid shrink-0 grid-cols-1 items-stretch gap-5 xl:grid-cols-2 xl:@max-5xl/page:grid-cols-1"
+      >
         <!-- The shift first: "am I on call, and until when" is the question this page opens on. -->
         <section
           class="rounded-surface bg-surface-base border-border-default table-last-row-flush flex min-w-0 flex-col overflow-hidden border"

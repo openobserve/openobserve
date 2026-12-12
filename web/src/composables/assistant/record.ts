@@ -63,6 +63,8 @@ export interface StoredTurn {
   handoff_from?: string | null;
   /** The stored turn this one regenerated; it shows as that turn's newest answer version. */
   version_of?: string | null;
+  /** The reader's own thumbs vote on this turn's answer; `comment` holds a down vote's reason. */
+  feedback?: { rating: "up" | "down"; comment?: string | null };
   /** Seq range of the turn's events; absent on a turn that stored nothing. */
   first_seq?: number | null;
   last_seq?: number | null;
@@ -275,7 +277,15 @@ function foldTurn(
   if (ctx.phase === "replay") markReplayStatus(turn, own, state);
   else markTurnStatus(shown, own, 0, state, ctx, audience);
   stampTurnAgent(turn, own);
+  stampTurnVote(turn, own);
   messages.push(...own);
+}
+
+function stampTurnVote(turn: StoredTurn, own: ChatMessage[]): void {
+  const answer = own.findLast((message) => message.role === "assistant");
+  const vote = turn.feedback;
+  if (!answer || !vote) return;
+  answer.feedback = { rating: vote.rating, ...(vote.comment && { comment: vote.comment }) };
 }
 
 // An unknown agent id stays unset, so the turn reads as the chat's current agent (MULTI-AGENT-13 AC 3).

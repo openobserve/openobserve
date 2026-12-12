@@ -15,7 +15,10 @@
 
 import { onScopeDispose, type VNode } from "vue";
 import type { Router } from "vue-router";
-import { ENTER_FADE } from "@/lib/styles/motion";
+
+// Half the shared fade: the route view is swapped on every menu click, so the page should land fast.
+export const ENTER_FADE =
+  "motion-safe:animate-in motion-safe:fade-in-40 motion-safe:duration-100 motion-safe:ease-out";
 
 /** Picks the route view's entrance class: a fade on a fresh navigation, none on a kept-alive return or a Back/Forward restore. */
 export function useRouteEnterFade(router: Router, keptViews: readonly string[]) {

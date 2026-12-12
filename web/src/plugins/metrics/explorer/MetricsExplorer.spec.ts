@@ -191,6 +191,7 @@ import analytics from "@/services/product_analytics";
 import { isCancelled } from "@/composables/metrics/useMetricsPreviewQueue";
 import { cardColorForIndex } from "@/utils/metrics/metricPalette";
 import { installFakeIntersectionObserver } from "@/test/unit/helpers/intersectionObserverFake";
+import { TOOLTIP_DELAY_MS } from "@/lib/styles/motion";
 
 const CARD = { name: "http_requests_total", unsupported: false, cardKind: "counterRate" };
 
@@ -287,6 +288,14 @@ describe("MetricsExplorer wiring", () => {
     grid.pagedCards.value = [CARD];
     routerState.query = {};
     visualizePanel = null;
+  });
+
+  it("keeps the filter bar at least the shared toolbar-row height the AI side panel's header uses", () => {
+    const wrapper = mountExplorer();
+
+    expect(wrapper.get('[data-test="metrics-explorer-filter-bar"]').classes()).toContain(
+      "min-h-toolbar-row",
+    );
   });
 
   describe("a label filter must not leave the visible cards on skeletons", () => {
@@ -480,6 +489,74 @@ describe("MetricsExplorer wiring", () => {
 
       expect(grid.hideEmptyPanels.value).toBe(true);
     });
+  });
+
+  describe("the search row fits a column narrowed by a side panel", () => {
+    // A docked side panel narrows this column without changing the viewport, and the labels' widths
+    // change with the locale, so the gates read the row's own width and the field floors at its content.
+    const row = (w: any) => w.find('[data-test="metrics-explorer-search-row"]');
+    const search = (w: any) => w.findComponent('[data-test="metrics-explorer-search"]');
+    const withUtility = (classes: string[], utility: RegExp) =>
+      classes.filter((c) => utility.test(c.split(":").pop() as string));
+
+    it("floors the search at its own content, with a few characters of text beside the toggle", () => {
+      const field = search(mountExplorer());
+      expect(withUtility(field.classes(), /^min-w-/)).toEqual(["min-w-auto"]);
+      const attrs = field.vm.$attrs;
+      expect(attrs["input-attrs"] ?? attrs.inputAttrs).toEqual({ size: 5 });
+    });
+
+    it("drops the scope toggle to icons only when the row is too narrow for any locale's labels", () => {
+      const wrapper = mountExplorer();
+      expect(row(wrapper).classes()).toContain("@container/metrics-toolbar");
+      for (const option of ["hide-empty", "show-all"]) {
+        const label = wrapper.find(`[data-test="metrics-explorer-${option}"] span`);
+        expect(label.classes().sort()).toEqual([
+          "@max-[18rem]/metrics-toolbar:sr-only",
+          "lg:@max-[19.25rem]/metrics-toolbar:sr-only",
+        ]);
+      }
+    });
+
+    it("scrolls a chip strip wider than a narrow row inside its own track", () => {
+      const wrapper = mountExplorer();
+      for (const group of ["usage-filter", "sort"]) {
+        const classes = wrapper.find(`[data-test="metrics-explorer-${group}"]`).classes();
+        expect(classes).toEqual(
+          expect.arrayContaining([
+            "@max-[24rem]/metrics-toolbar:max-w-full",
+            "@max-[24rem]/metrics-toolbar:overflow-x-auto",
+          ]),
+        );
+      }
+    });
+
+    // A native title shows on hover only, so a keyboard user of the icon-only toggle would see no meaning.
+    it.each([
+      ["hide-empty", "metrics.explorer.withDataTitle", "metrics.explorer.withData"],
+      ["show-all", "metrics.explorer.allTitle", "metrics.explorer.all"],
+    ])(
+      "shows the %s description on keyboard focus and keeps the label as its name",
+      async (option, description, label) => {
+        const wrapper = mountExplorer({
+          OToggleGroup: false,
+          OToggleGroupItem: false,
+          OTooltip: false,
+          ShareButton: true,
+        });
+        onTestFinished(() => wrapper.unmount());
+        const item = wrapper.find(`[data-test="metrics-explorer-${option}"]`).element;
+        item.dispatchEvent(new FocusEvent("focus"));
+        await new Promise((r) => setTimeout(r, TOOLTIP_DELAY_MS + 50));
+        await nextTick();
+        const bubbles = document.querySelectorAll('[data-test="o-tooltip-content"]');
+        expect(bubbles).toHaveLength(1);
+        expect(bubbles[0].textContent).toContain(description);
+        expect(item.hasAttribute("title")).toBe(false);
+        expect(item.hasAttribute("aria-label")).toBe(false);
+        expect(item.textContent?.trim()).toBe(label);
+      },
+    );
   });
 
   describe("the toolbar refresh control", () => {

@@ -5,10 +5,13 @@
   <div
     class="home-view-skeleton px-page-edge flex h-full w-full flex-col overflow-hidden pt-2 pb-1"
   >
+    <!-- One status for the whole page; each placeholder would otherwise say Loading on its own -->
+    <span role="status" class="sr-only">{{ t("components.skeleton.loading") }}</span>
     <!-- Streams section header -->
     <div
       data-test="home-view-skeleton-streams-header"
       class="mb-2 flex items-center justify-between"
+      aria-hidden="true"
     >
       <div class="flex items-center gap-2">
         <OSkeleton class="h-8 w-8" />
@@ -20,6 +23,7 @@
     <!-- KPI tile strip (mirrors KpiCardRow / KpiCard) -->
     <div
       class="mb-4 grid grid-cols-[repeat(auto-fit,minmax(12rem,1fr))] gap-2.5 max-lg:flex max-lg:flex-wrap"
+      aria-hidden="true"
     >
       <div
         v-for="n in 5"
@@ -38,6 +42,7 @@
     <!-- Main region: resources rail + two status-chart cards -->
     <div
       class="grid min-h-0 flex-1 grid-cols-1 gap-3 lg:grid-cols-[16rem_minmax(0,1fr)_minmax(0,1fr)]"
+      aria-hidden="true"
     >
       <!-- Resources rail -->
       <div
@@ -101,4 +106,7 @@
 <script setup lang="ts">
 import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import OSeparator from "@/lib/core/Separator/OSeparator.vue";
+import { useI18nTyped } from "@/types/i18n";
+
+const { t } = useI18nTyped();
 </script>

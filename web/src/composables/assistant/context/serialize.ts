@@ -99,7 +99,9 @@ export const serialize: RequestBuilder = (session, snapshot, client, turn) => {
   const context = wireContextOf(page, composer, { org: session.org, window, now });
   // Without an explicit chat mode the server runs the autonomous analysis agent on any `incident_id`.
   const incidentId =
-    turn?.rcaChatMode && (turn.mode ?? "chat") === "chat" ? incidentIdOf(page, composer) : null;
+    turn?.rcaChatMode && (turn.mode ?? "chat") === "chat"
+      ? incidentIdOf(page, composer, session.pinnedContext)
+      : null;
   if (incidentId) context.incident_id = incidentId;
   const queuedSteers = queuedSteersOf(snapshot, typedText);
   if (queuedSteers) context.queued_steers = queuedSteers;
@@ -123,6 +125,8 @@ export const serialize: RequestBuilder = (session, snapshot, client, turn) => {
   };
   if (turn?.persisted) {
     if (turn.replacesTurnId) request.replacesTurnId = turn.replacesTurnId;
+    const title = doorTitleOf(session, turn.userIndex);
+    if (title) request.title = title;
     const seq = session.record.cachedLastSeq;
     return typeof seq === "number" ? { ...request, knownSeq: seq } : request;
   }
@@ -144,6 +148,13 @@ function queuedSteersOf(
     .filter((part) => part.text || part.steer_id);
   if (!parts?.some((part) => part.steer_id)) return null;
   return parts.map((part) => part.text).join("\n\n") === typedText ? parts : null;
+}
+
+/** The title a door gave a new chat, on its first question only; the server keeps it as the chat's. */
+function doorTitleOf(session: AssistantSession, userIndex: number): string | null {
+  if (session.titleSource !== "object" || !session.title) return null;
+  const asked = session.messages.slice(0, userIndex).some((message) => message.role === "user");
+  return asked ? null : String(session.title);
 }
 
 /** The whitelist fields of `context` after removals and the time override; never `agent_type` (constraint 41). */
@@ -196,6 +207,8 @@ export function pinnedWireOf(
   const out = Object.fromEntries(Object.entries(pinned).filter(([key]) => !removed.has(key)));
   if (removed.has("selectedStreams")) delete out.streamType;
   if (userPickedRange) delete out.timeRange;
+  // A pinned incident id goes only with chat mode (`incidentIdOf`), or the server runs the autonomous analysis.
+  delete out.incident_id;
   return out;
 }
 
@@ -309,8 +322,12 @@ function block(name: string, body: string, nonce: string): string {
   return `--- ${name} [${nonce}] ---\n${body}\n--- end [${nonce}] ---`;
 }
 
-function incidentIdOf(page: PageContext | null, composer: WireComposer): string | null {
-  const value = page?.incident_id;
+function incidentIdOf(
+  page: PageContext | null,
+  composer: WireComposer,
+  pinned: Record<string, unknown> | undefined,
+): string | null {
+  const value = pinned?.incident_id ?? page?.incident_id;
   if (typeof value !== "string" || !value || value.length > MAX_INCIDENT_ID) return null;
   const removed = composer.removedPageKeys.some((key) =>
     (fieldRowOf(key)?.fields ?? [key]).includes("incident_id"),

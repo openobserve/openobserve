@@ -69,7 +69,7 @@ vi.mock("@/composables/useIngestion", () => ({
 const rendererStub = {
   name: "SetupCardRenderer",
   props: ["content", "subs", "tokenState"],
-  emits: ["detected", "step-action", "state", "received"],
+  emits: ["detected", "step-action", "state", "received", "hosting-change"],
   template: '<div data-test="renderer-stub" />',
 };
 
@@ -100,6 +100,7 @@ describe("DataSourceSetupCard — host metrics auto-import wiring", () => {
       ],
     });
     vi.spyOn(router, "push");
+    vi.spyOn(router, "replace");
     return mount(DataSourceSetupCard, {
       props: { slug },
       global: {
@@ -234,6 +235,20 @@ describe("DataSourceSetupCard — host metrics auto-import wiring", () => {
     expect(wrapper.emitted("received")).toEqual([[result]]);
     // `detected` stays count-only for the pages that bind it.
     expect(wrapper.emitted("detected")).toBeUndefined();
+  });
+
+  it("writes the picked hosting tab into ?hosting= with replace, keeping the other params", async () => {
+    wrapper = mountCard("postgres");
+    await router.push({ path: "/", query: { org_identifier: "test-org", hosting: "self-hosted" } });
+    router.replace.mockClear();
+    router.push.mockClear();
+    renderer().vm.$emit("hosting-change", "rds");
+    await flushPromises();
+    expect(router.replace).toHaveBeenCalledWith({
+      query: { org_identifier: "test-org", hosting: "rds" },
+    });
+    expect(router.push).not.toHaveBeenCalled();
+    expect(router.currentRoute.value.query).toEqual({ org_identifier: "test-org", hosting: "rds" });
   });
 
   it("toasts hostDashboardImported with the View Hosts action on created", async () => {

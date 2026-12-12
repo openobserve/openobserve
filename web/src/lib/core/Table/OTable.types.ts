@@ -79,6 +79,8 @@ export interface OTableCellActionsContext {
   activeCellKey: Readonly<Ref<string | null>>;
   setActiveCell: (key: string | null) => void;
   enabled: ComputedRef<boolean>;
+  /** `cellActionsInRow`: with no room above a cell the toolbar goes beside it, not over the next row. */
+  inRow: ComputedRef<boolean>;
 }
 
 export const OTableCellActionsKey: InjectionKey<OTableCellActionsContext> =
@@ -645,6 +647,8 @@ export interface OTableProps<TData = any> {
   enableCellCopy?: boolean;
   /** `#cell-hover-actions` also opens on focus with a roving tab stop, and the first cell gets a touch kebab. */
   focusToolbar?: boolean;
+  /** Where the sticky header leaves no room above a cell, its `#cell-hover-actions` sit beside it instead of over the next row. */
+  cellActionsInRow?: boolean;
   /** Fixed row height in px (for virtual scroll accuracy) */
   rowHeight?: number;
 
@@ -755,6 +759,8 @@ export interface OTableSlots<TData = any> {
     active?: boolean;
     /** With `focusToolbar`: rendered once more in the row's first cell as the touch kebab's content. */
     menu?: boolean;
+    /** Closes the toolbar after an action, handing focus inside it back to the cell as Escape does. */
+    close?: () => void;
   }) => any;
   /** Replaces the `rowActions` buttons on the rows `rowActionsSlot` names. */
   "row-actions"?: (props: { row: TData; index: number }) => any;

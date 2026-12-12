@@ -23,7 +23,11 @@ use vrl::{
     prelude::Function,
 };
 
-use crate::{meta::stream::StreamType, stats::MemorySize, utils::json};
+use crate::{
+    meta::stream::StreamType,
+    stats::MemorySize,
+    utils::{base64, json},
+};
 
 // Checks for #ResultArray#
 pub static RESULT_ARRAY: Lazy<Regex> =
@@ -178,9 +182,34 @@ impl MemorySize for VRLResultResolver {
     }
 }
 
+/// Decodes a base64 URL VRL from a search request and terminates it with `terminate_vrl`.
+pub fn decode_query_fn(encoded: &str) -> Option<String> {
+    base64::decode_url(encoded).ok().map(terminate_vrl)
+}
+
+/// A search VRL yields its last expression, so it must end with `.` to return the row.
+pub fn terminate_vrl(vrl: String) -> String {
+    if vrl.trim().ends_with('.') {
+        vrl
+    } else {
+        format!("{vrl} \n .")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_decode_query_fn_terminates_the_vrl() {
+        let encode = crate::utils::base64::encode_url;
+        assert_eq!(decode_query_fn(&encode(".a = 1")).unwrap(), ".a = 1 \n .");
+        assert_eq!(
+            decode_query_fn(&encode(".a = 1\n.  ")).unwrap(),
+            ".a = 1\n.  "
+        );
+        assert_eq!(decode_query_fn("%%%"), None);
+    }
 
     fn transform(function: &str, trans_type: Option<u8>) -> Transform {
         Transform {

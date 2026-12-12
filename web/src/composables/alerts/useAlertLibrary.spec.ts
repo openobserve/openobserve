@@ -461,9 +461,9 @@ describe("useAnomalyLibraryAccess", () => {
     return useAnomalyLibraryAccess().value;
   };
 
-  it("is locked on a build that is not enterprise", () => {
+  it("is hidden on an OSS build, which never lists anomaly entries", () => {
     expect(access("false", { build_type: "enterprise", anomaly_detection_enabled: true })).toBe(
-      "locked",
+      "hidden",
     );
   });
 

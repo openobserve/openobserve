@@ -170,7 +170,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <OTooltip side="bottom" :content="t('onlineEvals.manualEvaluation.titles.trace')" />
             </OButton>
 
-            <template v-if="canAnnotateContext">
+            <template v-if="canAnnotateContext && queuesAccess.visible">
               <TraceAnnotateMenu
                 v-if="queuesAccess.allowed"
                 ref-type="trace"
@@ -197,7 +197,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             </template>
 
             <OButton
-              v-if="canAnnotateContext"
+              v-if="canAnnotateContext && queuesAccess.visible"
               data-test="trace-details-dataset-trace-btn"
               variant="outline"
               size="icon-xs"
@@ -477,7 +477,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               @update:model-value="setShowCriticalPath"
             />
             <OSwitch
-              v-if="activeTab === 'waterfall'"
+              v-if="activeTab === 'waterfall' && correlationAccess.visible"
               :model-value="showLanes"
               :label="t('requestTimeline.logsAndMetrics')"
               size="sm"
@@ -652,7 +652,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           ref="parentContainer"
         >
           <OBanner
-            v-if="isPartialTrace"
+            v-if="isPartialTrace || partialProp"
             variant="warning"
             dense
             class="mx-2 mb-1 shrink-0"
@@ -1395,6 +1395,11 @@ export default defineComponent({
     spanListProp: {
       type: Array as PropType<any[]>,
       default: () => [],
+    },
+    // Embedded: spanListProp came from a partial read.
+    partialProp: {
+      type: Boolean,
+      default: false,
     },
     // Embedded: the span to select on open (e.g. the scored span).
     spanIdProp: {
@@ -2141,6 +2146,8 @@ export default defineComponent({
     // Annotating a trace is the same capability as queuing it into AI
     // Observability's review Queues, so it shares that gate.
     const queuesAccess = useLockedAffordance("queues");
+    // The Logs and metrics lanes ride on the correlation service.
+    const correlationAccess = useLockedAffordance("correlation");
     const { open: openUpgradeDialog } = useEnterpriseUpgradeDialog();
     // Fully resolved — used wherever the OLD hide-entirely boolean fed a
     // downstream prop (e.g. the sidebar's own annotate buttons), which must
@@ -3959,6 +3966,7 @@ export default defineComponent({
       canAnnotate,
       canAnnotateContext,
       queuesAccess,
+      correlationAccess,
       openUpgradeDialog,
       traceEvaluationRange,
       datasetOpen,

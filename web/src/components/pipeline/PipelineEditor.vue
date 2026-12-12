@@ -149,7 +149,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   >
     <template #header-right>
       <OButton
-        v-if="!aiAccess.allowed"
+        v-if="aiAccess.visible && !aiAccess.allowed"
         variant="ai-subtle"
         size="icon-toolbar"
         @click="openUpgradeDialog"
@@ -166,7 +166,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </span>
       </OButton>
       <AiEntryButton
-        v-else
+        v-else-if="aiAccess.allowed"
         appearance="toggle"
         verb="ask"
         entry-kind="editor_toggle"
@@ -252,7 +252,10 @@ import ExternalDestination from "./NodeForm/ExternalDestination.vue";
 import { contextRegistry, createPipelinesContextProvider } from "@/composables/contextProviders";
 import JsonEditor from "../common/JsonEditor.vue";
 import { useAssistantDockToggle } from "@/composables/assistant/pure";
-import { validatePipeline as validatePipelineUtil } from "../../utils/validatePipeline";
+import {
+  normalizeNodeTypes,
+  validatePipeline as validatePipelineUtil,
+} from "../../utils/validatePipeline";
 import { useReo } from "@/services/reodotdev_analytics";
 import { useEditorDraft } from "@/composables/useEditorDraft";
 import EditorDraftDialogs from "@/components/common/drafts/EditorDraftDialogs.vue";
@@ -489,7 +492,7 @@ const AiEntryButton = defineAsyncComponent(
   () => import("@/components/ai-assistant/entry/AiEntryButton.vue"),
 );
 
-// Edition check via the registry; OSS gets the locked button and upgrade dialog.
+// Edition check via the registry; a build without the assistant renders no AI button.
 const aiAccess = useLockedAffordance("aiAssistant");
 const { open: openUpgradeDialog } = useEnterpriseUpgradeDialog();
 
@@ -687,10 +690,8 @@ const pipelinesRoute = () => ({
 const goToPipelines = () => router.push(pipelinesRoute());
 
 onBeforeMount(() => {
-  // Self-hosted-only (cloudOffers: false) — a pure-Cloud build reports
-  // `visible: false` so the node stays entirely absent there, matching
-  // today's real behavior; OSS gets it LOCKED instead of omitted so the
-  // capability is discoverable while building a pipeline.
+  // Self-hosted Enterprise only: a Cloud or OSS build reports `visible: false`
+  // and never gets the node.
   if (pipelineDestinationsAccess.value.visible) {
     nodeTypes.push({
       label: t("pipeline.remoteNode"),
@@ -882,13 +883,7 @@ const getPipeline = (): Promise<boolean> => {
         edge.animated = true;
       });
 
-      _pipeline.nodes.forEach((node: any) => {
-        node.type = node.io_type;
-      });
-
-      _pipeline.nodes.forEach((node: any) => {
-        node.type = node.io_type;
-      });
+      normalizeNodeTypes(_pipeline.nodes);
 
       recordResourceVisit(recentScope, {
         type: "pipeline",
@@ -1246,6 +1241,7 @@ const savePipelineJson = async (json: string) => {
       }
     }
 
+    normalizeNodeTypes(parsedPipeline.nodes ?? []);
     const validationResult = validatePipelineUtil(parsedPipeline, {
       streamList: streamList,
       usedStreamsList: usedStreamsList,

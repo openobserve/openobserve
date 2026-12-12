@@ -151,13 +151,21 @@ export const agentFallbackUsage = (column: string) =>
   `CASE WHEN COALESCE(${llmCallUsageSum(column)}, 0) = 0 ` +
   `THEN COALESCE(${agentUsageSum(column)}, 0) ELSE 0 END`;
 
-/** Agent-only traces judged whole (not per bucket) so they never count twice; `first_ts` because `_timestamp` cannot be aliased. */
+/** Spans that can add to a usage sum: one with none of `columns` set adds nothing to `llmCallUsageSum` or `agentUsageSum`. */
+export const usageSpanFilter = (columns: string[]): string =>
+  `(${columns.map((c) => `${c} IS NOT NULL`).join(" OR ")})`;
+
+/**
+ * Agent-only traces judged whole (not per bucket) so they never count twice; `first_ts` because `_timestamp` cannot be aliased.
+ * Only usage-carrying spans are read, so `first_ts` is the trace's first usage span, not its first span.
+ */
 function agentOnlyTracesSql(columns: Array<[string, string]>, havingColumn: string): string {
   const projected = columns.map(([col, alias]) => `${agentFallbackUsage(col)} as ${alias}`);
+  const usageColumns = [...new Set([...columns.map(([col]) => col), havingColumn])];
   return `
     SELECT trace_id, MIN(_timestamp) as first_ts, ${projected.join(", ")}
     FROM {{stream}}
-    WHERE trace_id IS NOT NULL{{scope}}
+    WHERE trace_id IS NOT NULL AND ${usageSpanFilter(usageColumns)}{{scope}}
     GROUP BY trace_id
     HAVING ${agentFallbackUsage(havingColumn)} > 0`;
 }

@@ -26,6 +26,11 @@ vi.mock("@openobserve/browser-rum", () => ({
     clearAccount: vi.fn(),
   },
 }));
+
+vi.mock("@/utils/rum/rumSdk", async () => {
+  const { openobserveRum } = await import("@openobserve/browser-rum");
+  return { callRum: (call: (rum: unknown) => void) => call(openobserveRum) };
+});
 vi.mock("@/composables/useSearchWebSocket", () => ({ closeSearchSocket: vi.fn() }));
 vi.mock("@/lib/feedback/Toast/useToast", () => ({ dismissAll: vi.fn() }));
 

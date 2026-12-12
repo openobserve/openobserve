@@ -175,10 +175,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <li
           v-for="(value, index) in displayValues"
           :key="value.key"
-          class="group hover:bg-muted/50 pe-page-edge flex items-center ps-[calc(var(--spacing-page-edge)+0.375rem)]"
+          class="hover:bg-muted/50 pe-page-edge flex items-center ps-[calc(var(--spacing-page-edge)+0.375rem)]"
           @focusin="index === displayValues.length - 1 && loadFromFocus()"
         >
-          <!-- A div, not a label: a label would hand clicks on the count to the copy button inside it. -->
           <div
             class="flex min-h-7 min-w-0 flex-1 items-center gap-1 py-0.5"
             :class="showMultiSelect ? 'cursor-pointer' : ''"
@@ -197,7 +196,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               @click.stop
             />
             <!-- The checkbox already names the full value, so the cut text is no second Tab stop. -->
-            <span class="flex min-w-0 flex-1 items-center gap-0.5">
+            <span class="flex min-w-0 flex-1 items-center">
               <OTruncatedText
                 truncate="middle"
                 :text="value.label ?? value.key"
@@ -207,20 +206,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 class="text-field-list-label-text min-w-0 shrink ps-1"
                 data-test="field-values-panel-value-text"
               />
-              <OButton
-                variant="ghost"
-                size="icon-xs"
-                class="size-5! shrink-0 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 group-has-[:focus-visible]:opacity-100 max-md:opacity-100"
-                :aria-label="
-                  copiedKey === value.key ? t('common.copied') : t('common.copyToClipboard')
-                "
-                :data-test="`field-values-panel-copy-${fieldName}-${testToken(value.key)}`"
-                :data-copied="copiedKey === value.key ? 'true' : undefined"
-                @click.stop.prevent="copyValue(value.key, value.label ?? value.key)"
-              >
-                <OIcon :name="copiedKey === value.key ? 'check' : 'content-copy'" size="xs" />
-                <OTooltip :content="t('common.copyToClipboard')" />
-              </OButton>
             </span>
             <span
               v-if="value.count !== null"
@@ -290,8 +275,6 @@ import { useDebounceFn } from "@vueuse/core";
 import EqualIcon from "@/components/icons/EqualIcon.vue";
 import NotEqualIcon from "@/components/icons/NotEqualIcon.vue";
 import { formatLargeNumber } from "@/utils/zincutils";
-import { copyToClipboard } from "@/utils/clipboard";
-import { toast } from "@/lib/feedback/Toast/useToast";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
@@ -479,25 +462,6 @@ const clearSelection = () => {
   selectedValues.value = [];
   emit("remove-field-filter", props.fieldName);
 };
-
-const copiedKey = ref<string | null>(null);
-let copiedTimer: ReturnType<typeof setTimeout> | null = null;
-
-const copyValue = async (key: string, text: string) => {
-  if (!(await copyToClipboard(text, t, { silent: true }))) {
-    toast({ variant: "error", message: t("common.copyError") });
-    return;
-  }
-  copiedKey.value = key;
-  if (copiedTimer) clearTimeout(copiedTimer);
-  copiedTimer = setTimeout(() => {
-    copiedKey.value = null;
-  }, 2000);
-};
-
-onBeforeUnmount(() => {
-  if (copiedTimer) clearTimeout(copiedTimer);
-});
 
 const valuesListRef = ref<HTMLElement | null>(null);
 // Set once a search was sent, so clearing a term that never left the input sends nothing.

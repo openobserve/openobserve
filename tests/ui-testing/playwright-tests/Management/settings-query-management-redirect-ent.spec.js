@@ -22,10 +22,10 @@ test.describe("Settings Query Management Redirect testcases", () => {
     await pm.queryManagementPage.expectGeneralPageTitleVisible();
   });
 
-  test("drills into a user's queries from User Summary on every click, not only the first (enterprise)", {
+  test("expands and collapses a user's queries in place on every click (enterprise)", {
     tag: ['@query-management-drill-through', '@all', '@enterprise', '@P2']
   }, async ({ page }) => {
-    // o2-enterprise#2876: the second drill-through left the User Summary table showing.
+    // o2-enterprise#2876 broke repeat clicks on a user; each click must still toggle its queries in place.
     const email = 'drill.user@example.com';
     const now = Date.now() * 1000;
     const runningQuery = (traceId, userId) => ({
@@ -51,12 +51,12 @@ test.describe("Settings Query Management Redirect testcases", () => {
     await pm.queryManagementPage.navigateToRunningQueries('_meta');
 
     for (const round of [1, 2, 3]) {
-      testLogger.info(`Drill-through round ${round}`);
-      await pm.queryManagementPage.drillIntoUser(email);
-      await pm.queryManagementPage.expectAllQueriesViewFor(email);
+      testLogger.info(`Expand round ${round}`);
+      await pm.queryManagementPage.toggleUserQueries(email);
+      await pm.queryManagementPage.expectUserQueriesExpanded(2);
 
-      await pm.queryManagementPage.selectQueryTypeTab('summary');
-      await expect(pm.queryManagementPage.summaryList).toBeVisible();
+      await pm.queryManagementPage.toggleUserQueries(email);
+      await pm.queryManagementPage.expectUserQueriesCollapsed();
     }
   });
 });

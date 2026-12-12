@@ -35,7 +35,7 @@
 
 const testLogger = require('./test-logger.js');
 const { getAuthHeaders } = require('./cloud-auth.js');
-const { baseUrl, orgId } = require('./oncall-seed.js');
+const { baseUrl, orgId, createTeam, createPagingAlert } = require('./oncall-seed.js');
 const sink = require('./mail-sink.js');
 
 /**
@@ -193,6 +193,19 @@ async function nonAdminRolesAvailable(page) {
 /** Best-effort: teardown must never mask a test result. */
 async function deleteOrgUser(page, email) {
   await call(page, 'delete', `/users/${encodeURIComponent(email)}`).catch(() => null);
+}
+
+/** A team with nobody on it: its only member leaves the org while a disabled alert on `stream` naming the team keeps it. */
+async function createUnstaffedTeam(page, { name, stream, timezone = 'UTC' }) {
+  const [leaver] = await createOrgUsers(page, name, 1);
+  const team = await createTeam(page, { name, timezone, members: [leaver] });
+  await createPagingAlert(page, { name: `${name}_pin`, stream, teamId: team.id, enabled: false });
+  const left = await call(page, 'delete', `/users/${encodeURIComponent(leaver)}`);
+  if (!left.ok) throw new Error(`removing ${leaver} from the org failed: HTTP ${left.status} — ${String(left.text).slice(0, 200)}`);
+  const members = await read(page, `/oncall/teams/${encodeURIComponent(team.id)}/members`);
+  if ((members ?? []).length) throw new Error(`team ${team.id} kept members after its only one left: ${JSON.stringify(members)}`);
+  testLogger.info('Unstaffed on-call team staged', { id: team.id, name });
+  return team;
 }
 
 /**
@@ -712,6 +725,7 @@ module.exports = {
   createOrgUser,
   createOrgUsers,
   deleteOrgUser,
+  createUnstaffedTeam,
   loginAs,
   acknowledgeResponse,
   snoozeResponse,

@@ -609,6 +609,19 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_unmarked_query_passes_the_guard_on_the_advisor_streams() {
+        use config::meta::telemetry_advisor::STREAMS;
+        assert!(protected_stream_refusal(STREAMS, None).is_none());
+        for stream in STREAMS {
+            let code = refused_as(resolve_sql(&format!(r#"SELECT * FROM "{stream}""#)).await);
+            assert!(
+                matches!(code, ErrorCodes::SearchStreamNotFound(ref s) if s == stream),
+                "{code:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn the_chat_reader_cannot_open_the_digest() {
         let code = refused_as(as_chat_history_reader(resolve_sql(DIGEST_SQL)).await);
         assert!(is_digest_refusal(&code), "{code:?}");

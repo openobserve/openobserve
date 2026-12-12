@@ -163,6 +163,22 @@ describe("issueTimeline", () => {
     ]);
   });
 
+  it.each([
+    [[5], "4:50 PM Analysis finished", ""],
+    [[5, 20, 30], "5:15 PM Analysis finished · 3 runs", "4:50 PM, 5:05 PM, and 5:15 PM"],
+    [
+      [5, 10, 15, 20, 30],
+      "5:15 PM Analysis finished · 5 runs",
+      "first at 4:50 PM, last at 5:15 PM",
+    ],
+  ])("folds %j finished analyses into one row at the latest run", (mins, row, detail) => {
+    const events = mins.map((m) => event("ai_analysis_complete", m));
+    const view = issueTimeline(gt, zone, item(), events);
+    const runs = view.entries.filter((e) => String(e.title).startsWith("Analysis finished"));
+    expect(runs.map((e) => `${e.at} ${e.title}`)).toEqual([row]);
+    expect(String(runs[0].detail)).toBe(detail);
+  });
+
   it("caps the list and says how many more wait in Activity", () => {
     const events = Array.from({ length: 12 }, (_, i) => event("Acknowledged", i + 2));
     const view = issueTimeline(gt, zone, item(), events);

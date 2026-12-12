@@ -19,7 +19,7 @@ mod slices;
 
 use config::{
     meta::{
-        search::{Request, Response},
+        search::{Query, RawStreams, Request, Response},
         stream::StreamType,
     },
     utils::json,
@@ -27,7 +27,12 @@ use config::{
 use futures::StreamExt;
 use infra::errors::Error;
 
-use crate::query_range::get_max_query_range;
+use crate::{
+    input::{RangeLimit, SearchInput},
+    query_range::get_max_query_range,
+    raw_streams::resolve_and_audit,
+    streaming,
+};
 
 /// Slices fetched at once: each read is bounded by its own limit, so round trips dominate and
 /// concurrency turns wall time from their sum into their max.
@@ -38,6 +43,8 @@ struct SliceSearch<'a> {
     trace_id: &'a str,
     org_id: &'a str,
     user_id: &'a str,
+    /// Resolved and audited once for the whole extraction.
+    raw_streams: RawStreams,
 }
 
 /// Mines log patterns from a time-spread sample of `req`'s window; None when there is nothing
@@ -50,27 +57,26 @@ pub async fn extract(
     stream_names: &[String],
 ) -> Result<Option<json::Value>, Error> {
     let config = mine::pattern_config(trace_id, org_id, stream_names, req.query.size).await;
-    req.use_cache = false;
     // The miner reads the rows as searched; a result-array VRL would reshape every slice.
     if req.query.query_fn.as_deref().is_some_and(|v| {
-        crate::cache::is_result_array_skip_vrl(
+        streaming::is_result_array_skip_vrl(
             &config::utils::base64::decode_url(v).unwrap_or_else(|_| v.to_string()),
         )
     }) {
         req.query.query_fn = None;
     }
     if req.query.histogram_interval == 0
-        && let Ok(Some(interval)) = crate::streaming::full_range_histogram_interval(&req.query)
+        && let Ok(Some(interval)) = full_range_histogram_interval(&req.query)
     {
         req.query.histogram_interval = interval;
     }
-    crate::Sql::normalize_query(&mut req.query)?;
-    crate::raw_streams::resolve_request(
+    crate::sql::Sql::normalize_query(&mut req.query)?;
+    let raw_streams = resolve_and_audit(
         trace_id,
         org_id,
         StreamType::Logs,
         Some(user_id),
-        &mut req,
+        &req.query.sql,
     )
     .await;
 
@@ -94,6 +100,7 @@ pub async fn extract(
         trace_id,
         org_id,
         user_id,
+        raw_streams,
     };
     let window = (req.query.start_time, req.query.end_time);
     let sample =
@@ -134,18 +141,13 @@ async fn run_slices(
     let searches = reqs.into_iter().enumerate().map(|(i, req)| {
         let trace_id = format!("{}-{label}{i}", ctx.trace_id);
         let (org_id, user_id) = (ctx.org_id.to_string(), ctx.user_id.to_string());
+        let raw_streams = ctx.raw_streams.clone();
         tokio::spawn(async move {
-            // Streaming mode: a slice belongs to one extraction and is never cached on its own.
-            crate::cache::search(
-                &trace_id,
-                &org_id,
-                StreamType::Logs,
-                Some(user_id),
-                &req,
-                String::new(),
-                true,
-                None,
-                false,
+            crate::search(
+                SearchInput::new(&trace_id, &org_id, StreamType::Logs, req)
+                    .with_user_id(Some(user_id.as_str()))
+                    .with_range_limit(RangeLimit::Skip)
+                    .with_raw_streams(raw_streams),
             )
             .await
         })
@@ -173,6 +175,34 @@ fn slice_request(req: &Request, [start, end]: [i64; 2], size: i64, sql: Option<&
     slice_req
 }
 
+/// The adjusted interval of the first `histogram()`, read over the query's whole time range.
+fn full_range_histogram_interval(
+    query: &Query,
+) -> Result<Option<i64>, sqlparser::parser::ParserError> {
+    use sqlparser::{ast::VisitMut, dialect::PostgreSqlDialect, parser::Parser};
+
+    use crate::sql::{
+        histogram::mentions_histogram,
+        visitor::histogram_interval::{
+            HistogramIntervalVisitor, validate_and_adjust_histogram_interval,
+        },
+    };
+
+    if !mentions_histogram(&query.sql) {
+        return Ok(None);
+    }
+    let time_range = (query.start_time, query.end_time);
+    let mut visitor = HistogramIntervalVisitor::new(time_range);
+    for mut stmt in Parser::parse_sql(&PostgreSqlDialect {}, &query.sql)? {
+        if stmt.visit(&mut visitor).is_break() {
+            break;
+        }
+    }
+    Ok(visitor
+        .interval
+        .map(|interval| validate_and_adjust_histogram_interval(interval, time_range)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -195,5 +225,23 @@ mod tests {
                 "requested={requested} max_logs={max_logs}"
             );
         }
+    }
+
+    #[test]
+    fn full_range_histogram_interval_reads_the_first_histogram() {
+        let day = 24 * 3600 * 1_000_000;
+        let query = |sql: &str| Query {
+            sql: sql.to_string(),
+            start_time: 0,
+            end_time: day,
+            ..Default::default()
+        };
+        let interval = |sql: &str| full_range_histogram_interval(&query(sql)).unwrap();
+        assert_eq!(interval("SELECT count(*) FROM t"), None);
+        assert_eq!(
+            interval("SELECT histogram(_timestamp, '10 minute') AS ts FROM t GROUP BY ts"),
+            Some(600)
+        );
+        assert!(full_range_histogram_interval(&query("SELECT histogram( FROM")).is_err());
     }
 }

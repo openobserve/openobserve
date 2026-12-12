@@ -54,10 +54,25 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </template>
 
         <template #cell-acked_by="{ row }">
-          <OUserCell v-if="row.acked_by" :value="row.acked_by" />
-          <span v-else class="text-text-secondary text-sm">{{
-            t("oncall.neverAcknowledged")
-          }}</span>
+          <OnCallPersonName
+            v-if="row.acked_by"
+            class="text-text-body text-sm"
+            truncate
+            :email="row.acked_by"
+            :data-test="`oncall-firing-history-acked-${row.id}`"
+          />
+          <!-- "Never" only once the firing is closed; an open one can still be answered. -->
+          <span
+            v-else
+            class="text-text-secondary text-sm"
+            :data-test="`oncall-firing-history-unacked-${row.id}`"
+          >
+            {{
+              isUnresolved(row.state)
+                ? t("oncall.notAcknowledgedYet")
+                : t("oncall.neverAcknowledged")
+            }}
+          </span>
         </template>
 
         <template #cell-cause="{ row }">
@@ -79,10 +94,11 @@ import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import OTable from "@/lib/core/Table/OTable.vue";
 import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
 import OTimeCell from "@/lib/core/Table/cells/OTimeCell.vue";
-import OUserCell from "@/lib/core/Table/cells/OUserCell.vue";
 import OText from "@/lib/core/Typography/OText.vue";
+import OnCallPersonName from "@/components/oncall/OnCallPersonName.vue";
 import type { OnCallResponse } from "@/ts/interfaces/oncall";
 import { raw, useI18nTyped } from "@/types/i18n";
+import { isUnresolved } from "@/utils/oncall";
 
 defineProps<{ firings: OnCallResponse[]; loading?: boolean }>();
 const emit = defineEmits<{ open: [responseId: string] }>();

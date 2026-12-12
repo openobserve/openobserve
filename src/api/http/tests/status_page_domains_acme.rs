@@ -318,10 +318,10 @@ async fn fetch_head(port: u16) -> Result<String, String> {
 }
 
 async fn connect_host(port: u16) -> Result<tokio_rustls::client::TlsStream<TcpStream>, String> {
-    let provider = Arc::new(tokio_rustls::rustls::crypto::ring::default_provider());
+    let provider = openobserve_tls::crypto_provider(true);
     let config = tokio_rustls::rustls::ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
-        .expect("the ring provider has the default protocol versions")
+        .expect("the aws-lc-rs provider has the default protocol versions")
         .dangerous()
         .with_custom_certificate_verifier(Arc::new(AcceptAny))
         .with_no_client_auth();
@@ -379,7 +379,7 @@ impl tokio_rustls::rustls::client::danger::ServerCertVerifier for AcceptAny {
     }
 
     fn supported_verify_schemes(&self) -> Vec<tokio_rustls::rustls::SignatureScheme> {
-        tokio_rustls::rustls::crypto::ring::default_provider()
+        openobserve_tls::crypto_provider(true)
             .signature_verification_algorithms
             .supported_schemes()
     }
@@ -582,11 +582,11 @@ async fn check_validation_backoff(db: &DatabaseConnection, env: &Env) {
 }
 
 async fn serve_wrong_challenge_certificate(port: u16, host: &str) -> tokio::task::JoinHandle<()> {
-    use tokio_rustls::rustls::{ServerConfig, crypto::ring, pki_types::PrivatePkcs8KeyDer};
+    use tokio_rustls::rustls::{ServerConfig, pki_types::PrivatePkcs8KeyDer};
 
     let rcgen::CertifiedKey { cert, signing_key } =
         rcgen::generate_simple_self_signed(vec![host.to_string()]).unwrap();
-    let mut tls = ServerConfig::builder_with_provider(Arc::new(ring::default_provider()))
+    let mut tls = ServerConfig::builder_with_provider(openobserve_tls::crypto_provider(true))
         .with_safe_default_protocol_versions()
         .unwrap()
         .with_no_client_auth()

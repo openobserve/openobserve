@@ -593,8 +593,7 @@ export const usePanelDataLoader = (
       if (panelSchema.value.queryType == "promql") {
         await executePromQL(startISOTimestamp, endISOTimestamp, runController);
       } else if (panelSchema.value.queries.length > 1) {
-        const pageType = panelSchema.value.queries[0]?.fields?.stream_type;
-        await executeMultiSQL(startISOTimestamp, endISOTimestamp, runController, pageType);
+        await executeMultiSQL(startISOTimestamp, endISOTimestamp, runController);
       } else {
         await executeSQL(startISOTimestamp, endISOTimestamp, runController);
       }
