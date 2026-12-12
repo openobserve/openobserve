@@ -471,32 +471,27 @@ fn single_row_close(
     Some((close, prev.is_some_and(|p| p.episode_id.is_some())))
 }
 
-/// Ends the single-row firing cycle a clear run closes; true when it resolved a delivered episode.
+/// Ends the single-row firing cycle a clear run closes: the cycle's start, and whether the close
+/// resolved a delivered episode.
 async fn close_single_row_cycle(
     alert: &config::meta::alerts::alert::Alert,
     level: Option<config::meta::alerts::level::AlertLevel>,
     now: i64,
-) -> bool {
+) -> Option<(i64, bool)> {
     use config::meta::alerts::state::ROLLUP_GROUP_KEY;
 
     if !closes_single_row_cycle(&alert.query_condition) {
-        return false;
+        return None;
     }
-    let Some(alert_id) = alert.id.as_ref().map(|id| id.to_string()) else {
-        return false;
-    };
+    let alert_id = alert.id.as_ref()?.to_string();
     let prev = match infra::table::alert_states::get(&alert_id, ROLLUP_GROUP_KEY).await {
         Ok(prev) => prev,
         Err(e) => {
             log::warn!("[SCHEDULER] could not read alert state for {alert_id}: {e}");
-            return false;
+            return None;
         }
     };
-    let Some((close, ends_episode)) =
-        single_row_close(prev.as_ref(), level, alert.keep_firing_for, now)
-    else {
-        return false;
-    };
+    let (close, ends_episode) = single_row_close(prev.as_ref(), level, alert.keep_firing_for, now)?;
     crate::alerts::lifecycle::on_cleared(
         &alert.org_id,
         &alert_id,
@@ -506,7 +501,7 @@ async fn close_single_row_cycle(
         crate::alerts::lifecycle::ClearKind::Recovered,
     )
     .await;
-    ends_episode
+    Some((close.firing_started_at, ends_episode))
 }
 
 /// Every state row this alert currently tracks, keyed by `group_key` — the
@@ -4163,8 +4158,14 @@ async fn handle_alert_triggers(
     );
 
     // The clear hook runs before anything reads downtimes for this clear (§6.3).
-    if matched_level.is_none() && close_single_row_cycle(&alert, eval_level, now).await {
-        trigger_data.clear_delivery();
+    if matched_level.is_none()
+        && let Some((firing_started_at, ends_episode)) =
+            close_single_row_cycle(&alert, eval_level, now).await
+    {
+        trigger_data_stream.cleared_firing_started_at = Some(firing_started_at);
+        if ends_episode {
+            trigger_data.clear_delivery();
+        }
     }
 
     // Every clear run: on-call pages BEFORE the send, so an undelivered page leaves it open.
@@ -10267,6 +10268,44 @@ mod tests {
 
         let held = single_row_close(Some(&delivered), Some(AlertLevel::Ok), 600, 5 * MINUTE);
         assert_eq!(held, None, "a keep_firing_for hold has not resolved yet");
+    }
+
+    /// The trigger row's `cleared_firing_started_at` comes from this close and nothing else.
+    #[test]
+    fn only_the_run_that_clears_a_firing_cycle_names_the_cycles_start() {
+        use config::meta::alerts::{
+            level::AlertLevel,
+            recovery::{EpisodeInput, apply_episode},
+            state::apply_outcome,
+        };
+
+        const MINUTE: i64 = 60_000_000;
+        let mut firing = apply_outcome(
+            "alert_1",
+            "",
+            None,
+            RunOutcome::Firing,
+            Some(AlertLevel::Critical),
+            2 * MINUTE,
+        )
+        .state
+        .unwrap();
+        let delivered = EpisodeInput {
+            delivered: true,
+            ..EpisodeInput::undelivered(0)
+        };
+        apply_episode(&mut firing, true, &delivered, 2 * MINUTE, || "ep_1".into());
+        let mut cleared = firing.clone();
+        cleared.firing_started_at = None;
+        let start = |prev: Option<_>, keep_firing_for: i64| {
+            single_row_close(prev, Some(AlertLevel::Ok), keep_firing_for, 5 * MINUTE)
+                .map(|(close, _)| close.firing_started_at)
+        };
+        assert_eq!(start(Some(&firing), 0), firing.firing_started_at);
+        assert!(firing.firing_started_at.is_some());
+        assert_eq!(start(Some(&firing), 600), None, "held by keep_firing_for");
+        assert_eq!(start(Some(&cleared), 0), None, "no cycle was open");
+        assert_eq!(start(None, 0), None, "never fired");
     }
 
     #[cfg(feature = "enterprise")]

@@ -47,6 +47,8 @@ pub struct Memory {
     pub mcp: McpCache,
     #[cfg(feature = "enterprise")]
     pub telemetry_advisor: TelemetryAdvisorSample,
+    #[cfg(feature = "enterprise")]
+    pub autoobserve: AutoObserveListenerCache,
     pub allocation: Allocation,
 }
 
@@ -237,6 +239,17 @@ pub struct TelemetryAdvisorSample {
     pub ratio: u32,
 }
 
+#[cfg(feature = "enterprise")]
+#[derive(Serialize, EnvConfig, Default)]
+pub struct AutoObserveListenerCache {
+    #[env_config(
+        name = "ZO_MEMORY_RATIO_AUTOOBSERVE_LISTENER",
+        default = 2,
+        help = "Share of the memory budget for the AutoObserve listener's caches on scheduler nodes: an integer 0-100. It applies only while O2_AUTOOBSERVE_ENABLED is shadow or on; otherwise the listener gets nothing and the other shares are unchanged."
+    )]
+    pub listener_ratio: u32,
+}
+
 #[expect(
     clippy::disallowed_methods,
     reason = "the budget is where node memory is split"
@@ -283,6 +296,9 @@ fn budget_inputs(cfg: &Config) -> BudgetInputs {
             // The switch is enterprise config, which this crate cannot depend on.
             telemetry_advisor: std::env::var("O2_TELEMETRY_ADVISOR_ENABLED")
                 .is_ok_and(|on| on.trim().eq_ignore_ascii_case("true")),
+            autoobserve_listener: autoobserve_listener_runs(
+                &std::env::var("O2_AUTOOBSERVE_ENABLED").unwrap_or_default(),
+            ),
         },
         merge_threads: cfg.limit.file_merge_thread_num,
         pool_unbounded: matches!(
@@ -291,6 +307,15 @@ fn budget_inputs(cfg: &Config) -> BudgetInputs {
         ),
         settings: MemoryConsumer::ALL.map(|consumer| consumer_setting(memory, consumer, &defaults)),
     }
+}
+
+/// The enterprise listener's run condition, which this crate cannot import: only `shadow` and
+/// `on` run it, and any other value of the switch leaves it off.
+pub(super) fn autoobserve_listener_runs(enabled: &str) -> bool {
+    matches!(
+        enabled.trim().to_ascii_lowercase().as_str(),
+        "shadow" | "on"
+    )
 }
 
 fn consumer_setting(
@@ -328,6 +353,8 @@ fn consumer_setting(
         MemoryConsumer::McpClientMetadataCache => memory.mcp.client_metadata_ratio,
         #[cfg(feature = "enterprise")]
         MemoryConsumer::TelemetryAdvisorSample => memory.telemetry_advisor.ratio,
+        #[cfg(feature = "enterprise")]
+        MemoryConsumer::AutoObserveListener => memory.autoobserve.listener_ratio,
     };
     let ratio = ratio.to_string();
     ConsumerSetting {
@@ -581,6 +608,8 @@ mod tests {
             (McpClientMetadataCache, "1"),
             #[cfg(feature = "enterprise")]
             (TelemetryAdvisorSample, "1"),
+            #[cfg(feature = "enterprise")]
+            (AutoObserveListener, "2"),
         ];
         assert_eq!(cases.len(), MemoryConsumer::ALL.len());
         for (consumer, default) in cases {

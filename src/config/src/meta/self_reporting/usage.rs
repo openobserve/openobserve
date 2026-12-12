@@ -418,6 +418,9 @@ pub struct TriggerData {
     /// The run's own due time; `next_run_at` on the row is already the following run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scheduled_for: Option<i64>,
+    /// Set only on the run that closed a firing cycle: when that cycle began, in microseconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cleared_firing_started_at: Option<i64>,
 }
 
 impl Default for TriggerData {
@@ -476,6 +479,7 @@ impl Default for TriggerData {
             attachment_type: None,
             dashboard_count: None,
             scheduled_for: None,
+            cleared_firing_started_at: None,
         }
     }
 }
@@ -545,6 +549,7 @@ impl TriggerData {
             attachment_type: Some(String::new()),
             dashboard_count: Some(0),
             scheduled_for: Some(0),
+            cleared_firing_started_at: Some(0),
         }
     }
 
@@ -2207,6 +2212,7 @@ mod tests {
             attachment_type: None,
             dashboard_count: None,
             scheduled_for: None,
+            cleared_firing_started_at: None,
         };
 
         let json = serde_json::to_string(&trigger_data).unwrap();

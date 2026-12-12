@@ -20,15 +20,24 @@ pub mod incidents;
 pub mod next_step;
 pub mod ports;
 
-use config::{cluster::LOCAL_NODE, utils::time::now_micros};
-use o2_enterprise::enterprise::autoobserve::{self, job};
+use config::{
+    cluster::LOCAL_NODE,
+    meta::autoobserve::detector_state::{DETECTOR_STATE_STREAM, DetectorStateRow},
+    utils::time::now_micros,
+};
+use o2_enterprise::enterprise::autoobserve::{self, job, ports::StreamSinkPort};
 
 /// Installs the engine with the OSS ports, then makes sure this region has its engine row.
 pub async fn init() -> Result<(), anyhow::Error> {
     if !autoobserve::is_enabled() {
         return Ok(());
     }
+    // Only the listener reads detector-state rows, so they are written only where it runs.
+    if autoobserve::listener::mode().runs_listener() {
+        openobserve_synthetics::alerting::register_state_changed(record_detector_state);
+    }
     let ports = ports::ports();
+    autoobserve::ports::set_dbm_port(std::sync::Arc::new(ports::DbmViews));
     let triggers = ports.triggers.clone();
     autoobserve::init(ports).await?;
     // Made at start-up so the first tick finds it cached; each append looks it up again.
@@ -42,7 +51,33 @@ pub async fn init() -> Result<(), anyhow::Error> {
     {
         log::info!("[autoobserve] created this region's engine row");
     }
+    autoobserve::listener::start();
     Ok(())
+}
+
+/// Spawned, so a slow write never holds up a probe's ack.
+fn record_detector_state(row: DetectorStateRow) {
+    tokio::spawn(async move {
+        let value = match serde_json::to_value(&row) {
+            Ok(value) => value,
+            Err(e) => {
+                log::warn!(
+                    "[autoobserve] detector state {} not encoded: {e}",
+                    row.event_id
+                );
+                return;
+            }
+        };
+        if let Err(e) = ports::MetaSink
+            .append(DETECTOR_STATE_STREAM, vec![value])
+            .await
+        {
+            log::warn!(
+                "[autoobserve] detector state {} not written: {e}",
+                row.event_id
+            );
+        }
+    });
 }
 
 #[cfg(test)]
