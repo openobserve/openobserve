@@ -1,0 +1,192 @@
+// Copyright 2026 OpenObserve Inc.
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+import { describe, expect, it } from "vitest";
+import type { StoredFigures } from "@/services/telemetry_advisor";
+import {
+  bytesPerUnit,
+  countSummary,
+  dropTargetOf,
+  effectOf,
+  fromCondition,
+  isComplete,
+  toCondition,
+  valueTarget,
+  type Measured,
+} from "./advisorRule";
+
+const DAY = 86_400_000_000;
+const HOUR = 3_600_000_000;
+const week = (total: number, quantity: number): Measured => ({
+  total,
+  quantity,
+  startTime: 0,
+  endTime: 7 * DAY,
+});
+const day = (total: number, quantity: number): Measured => ({
+  total,
+  quantity,
+  startTime: 10 * DAY,
+  endTime: 11 * DAY,
+});
+
+describe("rule conditions", () => {
+  it("writes terms in the pipeline condition format, lists split on commas", () => {
+    const group = toCondition([
+      { column: " level ", operator: "in", value: "debug, trace,," },
+      { column: "code", operator: "is_null", value: "ignored" },
+    ]);
+    expect(group).toEqual({
+      filterType: "group",
+      logicalOperator: "AND",
+      conditions: [
+        {
+          filterType: "condition",
+          column: "level",
+          operator: "in",
+          value: ["debug", "trace"],
+          logicalOperator: "AND",
+        },
+        {
+          filterType: "condition",
+          column: "code",
+          operator: "is_null",
+          value: "",
+          logicalOperator: "AND",
+        },
+      ],
+    });
+    expect(fromCondition(group)).toEqual([
+      { column: "level", operator: "in", value: "debug, trace" },
+      { column: "code", operator: "is_null", value: "" },
+    ]);
+  });
+
+  it("needs a field, and a value unless the operator takes none", () => {
+    expect(isComplete({ column: "level", operator: "=", value: "" })).toBe(false);
+    expect(isComplete({ column: "level", operator: "is_null", value: "" })).toBe(true);
+    expect(isComplete({ column: " ", operator: "is_null", value: "" })).toBe(false);
+  });
+
+  it("drops a value, or the rows without the field for the empty value", () => {
+    expect(valueTarget("app", "level", "debug").condition?.conditions[0]).toMatchObject({
+      operator: "=",
+      value: "debug",
+    });
+    expect(valueTarget("app", "level", null).condition?.conditions[0]).toMatchObject({
+      operator: "is_null",
+    });
+  });
+});
+
+describe("drop from a judgment", () => {
+  const finding = { stream_name: "s", field: "", ignore: null };
+  it("offers a stream rule for an unused metric and a field rule for an unused log field", () => {
+    expect(dropTargetOf({ ...finding, kind: "unused_stream", stream_type: "metrics" })).toEqual({
+      kind: "stream",
+      stream_type: "metrics",
+      stream_name: "s",
+    });
+    expect(
+      dropTargetOf({ ...finding, kind: "unused_field", stream_type: "logs", field: "f" }),
+    ).toMatchObject({ kind: "field", field: "f" });
+  });
+  it("offers nothing a sender cannot stop, nor for an ignored judgment", () => {
+    expect(dropTargetOf({ ...finding, kind: "unused_stream", stream_type: "logs" })).toBeNull();
+    expect(dropTargetOf({ ...finding, kind: "index_add", stream_type: "logs" })).toBeNull();
+    const ignore = { id: "i", reason: null, created_by: "u", created_at: 1 };
+    expect(
+      dropTargetOf({ ...finding, kind: "unused_stream", stream_type: "metrics", ignore }),
+    ).toBeNull();
+  });
+});
+
+describe("preview count", () => {
+  it("sums rows a partition split and averages over the span", () => {
+    const summary = countSummary(
+      [
+        { day: 2 * DAY, total: 100, matched: 10 },
+        { day: DAY, total: 50, matched: 5 },
+        { day: 2 * DAY, total: 50, matched: 5 },
+      ],
+      7,
+    );
+    expect(summary.perDay).toEqual([
+      { day: DAY, total: 50, matched: 5 },
+      { day: 2 * DAY, total: 150, matched: 15 },
+    ]);
+    expect(summary.share).toBe(0.1);
+    expect(summary.matchedPerDay).toBeCloseTo(20 / 7);
+  });
+});
+
+describe("effect state", () => {
+  const unit = 100;
+
+  it("is in effect when the quantity is gone and the stream still flows", () => {
+    const effect = effectOf("rows", week(7000, 700), day(900, 0), unit);
+    expect(effect.state).toBe("in_effect");
+    expect(effect.savedBytesPerDay).toBe(100 * unit);
+    expect(effect.others).toEqual({ before: 900, after: 900, dropped: false });
+  });
+
+  it("flags other rows that fell with the rule", () => {
+    const effect = effectOf("rows", week(7000, 700), day(300, 0), unit);
+    expect(effect.others?.dropped).toBe(true);
+  });
+
+  it("does not claim a working rule when the whole stream went quiet", () => {
+    expect(effectOf("field", week(7000, 7000), day(0, 0), unit).state).toBe("unknown");
+  });
+
+  it("judges a silent metric stream only when Fleet rolled the change out", () => {
+    const silent = effectOf("stream", week(7000, 7000), day(0, 0), unit);
+    expect(silent.state).toBe("unknown");
+    expect(silent.savedBytesPerDay).toBeNull();
+    const rolledOut = { rolledOut: true };
+    expect(effectOf("stream", week(7000, 7000), day(0, 0), unit, rolledOut).state).toBe(
+      "in_effect",
+    );
+  });
+
+  it("does not judge a rule from a count that was cut short", () => {
+    const effect = effectOf("rows", week(7000, 700), day(900, 0), unit, { partial: true });
+    expect(effect.state).toBe("incomplete");
+    expect(effect.savedBytesPerDay).toBeNull();
+  });
+
+  it("is not in effect while the quantity is still there", () => {
+    const effect = effectOf("rows", week(7000, 700), day(1000, 90), unit);
+    expect(effect.state).toBe("not_in_effect");
+    expect(effect.savedBytesPerDay).toBeNull();
+  });
+
+  it("needs a week before with something to drop, and an hour after", () => {
+    expect(effectOf("rows", week(7000, 0), day(1000, 0), unit).state).toBe("no_baseline");
+    const soon: Measured = { total: 1, quantity: 0, startTime: 0, endTime: HOUR / 2 };
+    expect(effectOf("rows", week(7000, 700), soon, unit).state).toBe("too_early");
+  });
+
+  it("sizes a row by the stream average and a field by its average value", () => {
+    const stored = {
+      bytes_per_day: 1000,
+      rows_per_day: 10,
+      field_avg_value_bytes: 7,
+    } as StoredFigures;
+    expect(bytesPerUnit("rows", stored)).toBe(100);
+    expect(bytesPerUnit("field", stored)).toBe(7);
+    expect(bytesPerUnit("stream", { ...stored, rows_per_day: 0 })).toBeNull();
+  });
+});

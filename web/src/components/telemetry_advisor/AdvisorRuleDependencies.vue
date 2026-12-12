@@ -1,0 +1,149 @@
+<!-- Copyright 2026 OpenObserve Inc.
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program.  If not, see <http://www.gnu.org/licenses/>.
+-->
+
+<template>
+  <section class="flex flex-col gap-2" data-test="telemetry-advisor-rule-dependencies">
+    <OText variant="label" as="h3">{{
+      t("telemetryAdvisor.rule.dependencies", { days: dependencies.window_days })
+    }}</OText>
+    <OBanner
+      v-if="affected"
+      variant="warning"
+      dense
+      data-test="telemetry-advisor-rule-dependencies-warning"
+    >
+      {{ t("telemetryAdvisor.rule.dependenciesWarning") }}
+    </OBanner>
+    <OText v-else variant="body" as="p" data-test="telemetry-advisor-rule-dependencies-none">
+      {{ t("telemetryAdvisor.rule.dependenciesNone") }}
+    </OText>
+
+    <OTable
+      v-if="dependencies.objects.length"
+      :data="dependencies.objects"
+      :columns="columns"
+      row-key="object_id"
+      :fill-height="false"
+      pagination="none"
+      :show-global-filter="false"
+      data-test="telemetry-advisor-rule-objects"
+    >
+      <template #cell-kind="{ row }">
+        <OTag variant="default-soft">{{ row.object_kind }}</OTag>
+      </template>
+      <template #cell-reason="{ row }">
+        {{ t(`telemetryAdvisor.rule.reason.${row.reason}`) }}
+      </template>
+    </OTable>
+
+    <div v-if="dependencies.queries.length" class="flex flex-col gap-2">
+      <OText variant="meta" as="p">{{ t("telemetryAdvisor.rule.queriesAffected") }}</OText>
+      <div
+        v-for="query in dependencies.queries"
+        :key="query.text"
+        class="flex items-start gap-2"
+        data-test="telemetry-advisor-rule-query"
+      >
+        <OCode block class="min-w-0 flex-1">{{ query.text }}</OCode>
+        <OText variant="meta" class="shrink-0 pt-1">{{
+          t("telemetryAdvisor.rule.searches", { count: query.queries }, query.queries)
+        }}</OText>
+      </div>
+    </div>
+
+    <ul class="text-text-secondary flex list-disc flex-col gap-1 ps-5 text-sm">
+      <li v-for="line in countLines" :key="line">{{ line }}</li>
+    </ul>
+  </section>
+</template>
+
+<script setup lang="ts">
+import { computed } from "vue";
+import OText from "@/lib/core/Typography/OText.vue";
+import OTag from "@/lib/core/Badge/OTag.vue";
+import OCode from "@/lib/core/Code/OCode.vue";
+import OBanner from "@/lib/feedback/Banner/OBanner.vue";
+import OTable from "@/lib/core/Table/OTable.vue";
+import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
+import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
+import type { DependencyView, RuleKind } from "@/services/telemetry_advisor";
+
+const props = defineProps<{ dependencies: DependencyView; kind: RuleKind }>();
+
+const { t } = useI18nTyped();
+type ObjectRow = DependencyView["objects"][number];
+type CountKey =
+  | "hiddenObjects"
+  | "collapsedObjects"
+  | "hiddenQueries"
+  | "unfilteredQueries"
+  | "disjointQueries"
+  | "unparsedQueries"
+  | "streamQueries"
+  | "field.filter"
+  | "field.group"
+  | "field.select";
+
+const columns = computed<OTableColumnDef<ObjectRow>[]>(() => [
+  { id: "kind", header: t("telemetryAdvisor.columns.kind"), size: 140 },
+  { id: "name", header: t("telemetryAdvisor.columns.name"), accessorKey: "object_name", size: 240 },
+  { id: "reason", header: t("telemetryAdvisor.rule.why"), size: 220 },
+]);
+
+const fieldQueries = computed(() =>
+  Object.values(props.dependencies.field_queries).reduce((sum, n) => sum + (n ?? 0), 0),
+);
+const affected = computed(() => {
+  const d = props.dependencies;
+  return (
+    d.objects.length > 0 ||
+    d.hidden_objects > 0 ||
+    d.collapsed_objects > 0 ||
+    d.queries.length > 0 ||
+    d.hidden_queries > 0 ||
+    d.unfiltered_queries > 0 ||
+    d.unparsed_queries > 0 ||
+    fieldQueries.value > 0 ||
+    d.stream_queries > 0
+  );
+});
+
+const countLines = computed(() => {
+  const d = props.dependencies;
+  const lines: I18nText[] = [];
+  const plural = (key: CountKey, count: number) => {
+    if (count > 0) lines.push(t(`telemetryAdvisor.rule.counts.${key}`, { count }, count));
+  };
+  plural("hiddenObjects", d.hidden_objects);
+  plural("collapsedObjects", d.collapsed_objects);
+  plural("hiddenQueries", d.hidden_queries);
+  plural("unfilteredQueries", d.unfiltered_queries);
+  plural("disjointQueries", d.disjoint_queries);
+  plural("unparsedQueries", d.unparsed_queries);
+  if (props.kind === "field") {
+    for (const role of ["filter", "group", "select"] as const) {
+      plural(`field.${role}`, d.field_queries[role] ?? 0);
+    }
+  }
+  if (props.kind === "stream") plural("streamQueries", d.stream_queries);
+  if (d.queries_truncated) lines.push(t("telemetryAdvisor.rule.queriesTruncated"));
+  if (d.query_texts_missing) lines.push(t("telemetryAdvisor.rule.queryTextsMissing"));
+  if (d.not_checked.length) {
+    lines.push(t("telemetryAdvisor.rule.notChecked", { kinds: raw(d.not_checked.join(", ")) }));
+  }
+  return lines;
+});
+</script>

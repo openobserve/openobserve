@@ -13,12 +13,180 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-//! Telemetry Advisor rules; only org cleanup touches them until their routes exist.
+//! Telemetry Advisor rules: drops a user applied and the Advisor tracks, one per target.
 
-use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter};
+use sea_orm::{
+    ActiveValue::Set, ColumnTrait, Condition, ConnectionTrait, DbErr, EntityTrait, QueryFilter,
+    QueryOrder, SqlErr, sea_query::Expr,
+};
 
-use super::entity::advisor_rules::{Column, Entity};
-use crate::errors::Error;
+pub use super::entity::advisor_rules::Model;
+/// Written before the Advisor saves a draft or a pipeline, confirmed after.
+pub const PENDING: &str = "pending";
+pub const REGISTERED: &str = "registered";
+use super::entity::advisor_rules::{ActiveModel, Column, Entity};
+use crate::errors::{DbError, Error};
+
+/// A rule as registered: by "I've applied it", or pending while the Advisor writes its change.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct NewRule {
+    pub id: String,
+    pub stream_type: String,
+    pub stream_name: String,
+    pub kind: String,
+    pub condition: Option<String>,
+    pub field: Option<String>,
+    pub target_hash: String,
+    pub path: String,
+    pub state: String,
+    pub reported_by_user: bool,
+    pub registered_by: String,
+    pub fleet_config_id: Option<String>,
+    /// The published version the Fleet edit was made on; only later versions can carry it.
+    pub fleet_base_version: Option<i64>,
+    pub fleet_pipeline: Option<String>,
+    pub pipeline_id: Option<String>,
+}
+
+pub async fn list<C: ConnectionTrait>(conn: &C, org: &str) -> Result<Vec<Model>, Error> {
+    Ok(Entity::find()
+        .filter(Column::Org.eq(org))
+        .order_by_desc(Column::CreatedAt)
+        .order_by_asc(Column::Id)
+        .all(conn)
+        .await?)
+}
+
+pub async fn get<C: ConnectionTrait>(
+    conn: &C,
+    org: &str,
+    id: &str,
+) -> Result<Option<Model>, Error> {
+    Ok(Entity::find_by_id(id)
+        .filter(Column::Org.eq(org))
+        .one(conn)
+        .await?)
+}
+
+/// The tracked rule with the same target, if any.
+pub async fn find_target<C: ConnectionTrait>(
+    conn: &C,
+    org: &str,
+    stream_type: &str,
+    stream_name: &str,
+    kind: &str,
+    target_hash: &str,
+) -> Result<Option<Model>, Error> {
+    Ok(Entity::find()
+        .filter(Column::Org.eq(org))
+        .filter(Column::StreamType.eq(stream_type))
+        .filter(Column::StreamName.eq(stream_name))
+        .filter(Column::Kind.eq(kind))
+        .filter(Column::TargetHash.eq(target_hash))
+        .one(conn)
+        .await?)
+}
+
+/// A rule whose id or target is already tracked fails with `DbError::UniqueViolation`.
+pub async fn add<C: ConnectionTrait>(
+    conn: &C,
+    org: &str,
+    rule: NewRule,
+    now: i64,
+) -> Result<Model, Error> {
+    let id = rule.id.clone();
+    let row = ActiveModel {
+        id: Set(rule.id),
+        org: Set(org.to_string()),
+        stream_type: Set(rule.stream_type),
+        stream_name: Set(rule.stream_name),
+        kind: Set(rule.kind),
+        condition: Set(rule.condition),
+        field: Set(rule.field),
+        target_hash: Set(rule.target_hash),
+        path: Set(rule.path),
+        fleet_config_id: Set(rule.fleet_config_id),
+        fleet_base_version: Set(rule.fleet_base_version),
+        fleet_pipeline: Set(rule.fleet_pipeline),
+        fleet_exporter: Set(None),
+        pipeline_id: Set(rule.pipeline_id),
+        registered_at: Set((rule.state != PENDING).then_some(now)),
+        state: Set(rule.state),
+        reported_by_user: Set(rule.reported_by_user),
+        registered_by: Set(Some(rule.registered_by)),
+        created_at: Set(now),
+    };
+    Entity::insert(row)
+        .exec_without_returning(conn)
+        .await
+        .map_err(unique_violation)?;
+    Entity::find_by_id(id)
+        .one(conn)
+        .await?
+        .ok_or_else(|| Error::DbError(DbError::SeaORMError("rule vanished after insert".into())))
+}
+
+/// Marks a pending rule registered once its change is saved; `false` when it is gone.
+pub async fn confirm<C: ConnectionTrait>(
+    conn: &C,
+    org: &str,
+    id: &str,
+    now: i64,
+) -> Result<bool, Error> {
+    let result = Entity::update_many()
+        .col_expr(Column::State, Expr::value(REGISTERED))
+        .col_expr(Column::RegisteredAt, Expr::value(now))
+        .filter(Column::Org.eq(org))
+        .filter(Column::Id.eq(id))
+        .filter(Column::State.eq(PENDING))
+        .exec(conn)
+        .await?;
+    Ok(result.rows_affected > 0)
+}
+
+/// The rules whose change lives in one Advisor pipeline.
+pub async fn list_by_pipeline<C: ConnectionTrait>(
+    conn: &C,
+    org: &str,
+    pipeline_id: &str,
+) -> Result<Vec<Model>, Error> {
+    Ok(Entity::find()
+        .filter(Column::Org.eq(org))
+        .filter(Column::PipelineId.eq(pipeline_id))
+        .order_by_asc(Column::CreatedAt)
+        .all(conn)
+        .await?)
+}
+
+/// Stops tracking; `false` when the org holds no such rule.
+pub async fn delete<C: ConnectionTrait>(conn: &C, org: &str, id: &str) -> Result<bool, Error> {
+    let result = Entity::delete_many()
+        .filter(Column::Org.eq(org))
+        .filter(Column::Id.eq(id))
+        .exec(conn)
+        .await?;
+    Ok(result.rows_affected > 0)
+}
+
+/// Deletes a rule unless it is pending and was created at or after `pending_since`.
+pub async fn delete_settled<C: ConnectionTrait>(
+    conn: &C,
+    org: &str,
+    id: &str,
+    pending_since: i64,
+) -> Result<bool, Error> {
+    let result = Entity::delete_many()
+        .filter(Column::Org.eq(org))
+        .filter(Column::Id.eq(id))
+        .filter(
+            Condition::any()
+                .add(Column::State.ne(PENDING))
+                .add(Column::CreatedAt.lt(pending_since)),
+        )
+        .exec(conn)
+        .await?;
+    Ok(result.rows_affected > 0)
+}
 
 pub async fn delete_by_org<C: ConnectionTrait>(conn: &C, org: &str) -> Result<(), Error> {
     Entity::delete_many()
@@ -26,4 +194,132 @@ pub async fn delete_by_org<C: ConnectionTrait>(conn: &C, org: &str) -> Result<()
         .exec(conn)
         .await?;
     Ok(())
+}
+
+fn unique_violation(e: DbErr) -> Error {
+    match e.sql_err() {
+        Some(SqlErr::UniqueConstraintViolation(_)) => Error::DbError(DbError::UniqueViolation),
+        _ => e.into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use sea_orm::{Database, DatabaseConnection};
+
+    use super::*;
+    use crate::table::migration::create_advisor_tables_for_test;
+
+    async fn db() -> DatabaseConnection {
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        create_advisor_tables_for_test(&db).await.unwrap();
+        db
+    }
+
+    fn rule(id: &str, hash: &str) -> NewRule {
+        NewRule {
+            id: id.into(),
+            stream_type: "logs".into(),
+            stream_name: "app".into(),
+            kind: "rows".into(),
+            condition: Some("{}".into()),
+            field: None,
+            target_hash: hash.into(),
+            path: "collector_manual".into(),
+            state: "registered".into(),
+            reported_by_user: true,
+            registered_by: "u@acme".into(),
+            ..Default::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn a_target_is_tracked_once_per_org() {
+        let db = db().await;
+        let row = add(&db, "acme", rule("r1", "h1"), 10).await.unwrap();
+        assert_eq!((row.registered_at, row.created_at), (Some(10), 10));
+        assert_eq!(row.registered_by.as_deref(), Some("u@acme"));
+        let again = add(&db, "acme", rule("r2", "h1"), 11).await;
+        assert!(matches!(
+            again,
+            Err(Error::DbError(DbError::UniqueViolation))
+        ));
+        let same_id = add(&db, "globex", rule("r1", "h9"), 11).await;
+        assert!(matches!(
+            same_id,
+            Err(Error::DbError(DbError::UniqueViolation))
+        ));
+        add(&db, "acme", rule("r3", "h2"), 12).await.unwrap();
+        add(&db, "globex", rule("r4", "h1"), 13).await.unwrap();
+        let ids: Vec<String> = list(&db, "acme")
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|r| r.id)
+            .collect();
+        assert_eq!(ids, vec!["r3", "r1"]);
+        let found = find_target(&db, "acme", "logs", "app", "rows", "h1")
+            .await
+            .unwrap();
+        assert_eq!(found.map(|r| r.id).as_deref(), Some("r1"));
+        assert!(get(&db, "globex", "r1").await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn a_pending_rule_is_confirmed_once_and_listed_by_its_pipeline() {
+        let db = db().await;
+        let pending = NewRule {
+            state: PENDING.into(),
+            reported_by_user: false,
+            pipeline_id: Some("p1".into()),
+            ..rule("r1", "h1")
+        };
+        let row = add(&db, "acme", pending, 10).await.unwrap();
+        assert_eq!((row.state.as_str(), row.registered_at), (PENDING, None));
+        assert!(!confirm(&db, "globex", "r1", 11).await.unwrap());
+        assert!(confirm(&db, "acme", "r1", 11).await.unwrap());
+        assert!(
+            !confirm(&db, "acme", "r1", 12).await.unwrap(),
+            "already registered"
+        );
+        let row = get(&db, "acme", "r1").await.unwrap().unwrap();
+        assert_eq!(
+            (row.state.as_str(), row.registered_at),
+            (REGISTERED, Some(11))
+        );
+        let ids: Vec<String> = list_by_pipeline(&db, "acme", "p1")
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|r| r.id)
+            .collect();
+        assert_eq!(ids, vec!["r1"]);
+    }
+
+    #[tokio::test]
+    async fn stop_tracking_frees_the_target() {
+        let db = db().await;
+        add(&db, "acme", rule("r1", "h1"), 10).await.unwrap();
+        assert!(!delete(&db, "globex", "r1").await.unwrap());
+        assert!(delete(&db, "acme", "r1").await.unwrap());
+        assert!(!delete(&db, "acme", "r1").await.unwrap());
+        add(&db, "acme", rule("r2", "h1"), 11).await.unwrap();
+        delete_by_org(&db, "acme").await.unwrap();
+        assert!(list(&db, "acme").await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_rule_being_applied_is_not_stopped_until_it_is_stale() {
+        let db = db().await;
+        let pending = NewRule {
+            state: PENDING.into(),
+            ..rule("r1", "h1")
+        };
+        add(&db, "acme", pending, 10).await.unwrap();
+        add(&db, "acme", rule("r2", "h2"), 10).await.unwrap();
+        assert!(!delete_settled(&db, "acme", "r1", 10).await.unwrap());
+        assert!(delete_settled(&db, "acme", "r2", 10).await.unwrap());
+        assert!(delete_settled(&db, "acme", "r1", 11).await.unwrap());
+        assert!(list(&db, "acme").await.unwrap().is_empty());
+    }
 }

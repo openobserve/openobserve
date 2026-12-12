@@ -416,6 +416,9 @@ pub enum ReadError {
     NotFound(String),
     #[error("{0}")]
     Conflict(String),
+    /// The caller lacks the permission of the feature the Advisor would write to.
+    #[error("{0}")]
+    Forbidden(String),
     #[cfg(feature = "enterprise")]
     #[error(transparent)]
     Authz(#[from] crate::authz::list::AuthzUnavailable),

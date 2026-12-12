@@ -40125,7 +40125,8 @@
       "metrics": "Metriken",
       "traces": "Traces",
       "sensitive": "Sensibel",
-      "ignored": "Ignoriert"
+      "ignored": "Ignoriert",
+      "applied": "Angewendet"
     },
     "sub": {
       "usage": "Nutzung",
@@ -40158,7 +40159,8 @@
       "restore": "Wiederherstellen",
       "shortenRetention": "Aufbewahrung verkürzen",
       "streamSettings": "Stream-Einstellungen",
-      "openLogs": "In Logs öffnen"
+      "openLogs": "In Logs öffnen",
+      "drop": "Verwerfen…"
     },
     "off": {
       "title": "Sehen Sie, wohin Ihr Telemetrievolumen fließt",
@@ -40387,6 +40389,191 @@
       "storedNote": "Ergebnisse werden in den eigenen Streams dieser Organisation gespeichert. Der Advisor sendet keine Benachrichtigung und ändert von sich aus nichts.",
       "rulesHeading": "Wie Befunde entschieden werden",
       "rulesNote": "Diese Regeln sind für jede Organisation gleich. Wenn ein Befund nicht zu Ihrem Fall passt, ignorieren Sie diesen Befund."
+    },
+    "rule": {
+      "where": "Wo",
+      "and": "und",
+      "field": "Feld",
+      "value": "Wert",
+      "listValue": "Werte, durch Kommas getrennt",
+      "removeTerm": "Diesen Term entfernen",
+      "addTerm": "Term hinzufügen",
+      "operators": {
+        "in": "ist einer von",
+        "not_in": "ist keiner von",
+        "contains": "enthält",
+        "not_contains": "enthält nicht",
+        "re_match": "entspricht Regex",
+        "re_not_match": "entspricht nicht Regex",
+        "is_null": "ist null",
+        "is_not_null": "ist nicht null",
+        "is_empty": "ist leer",
+        "is_not_empty": "ist nicht leer"
+      },
+      "title": {
+        "rows": "Zeilen verwerfen",
+        "field": "Ein Feld verwerfen",
+        "stream": "Eine Metrik verwerfen"
+      },
+      "condition": "Bedingung",
+      "runAgain": "Erneut in der Vorschau ansehen",
+      "applied": "Ich habe es angewendet",
+      "existing": "Diese Regel wird bereits verfolgt: {by} hat sie am {time} registriert.",
+      "openApplied": "Angewendet öffnen",
+      "volume": "Was verworfen wird",
+      "countLine": "{matched} von {total} Zeilen der letzten 7 Tage stimmen überein ({share}): etwa {perDay} Zeilen und {bytes} pro Tag.",
+      "countLineNoBytes": "{matched} von {total} Zeilen der letzten 7 Tage stimmen überein ({share}): etwa {perDay} Zeilen pro Tag.",
+      "countLinePartial": "{matched} von {total} bisher gelesenen Zeilen passen. Die Zählung wurde abgebrochen, daher wird kein Tageswert angezeigt.",
+      "streamLine": "{bytes} und {rows} Zeile pro Tag. | {bytes} und {rows} Zeilen pro Tag.",
+      "fieldLine": "Etwa {bytes} pro Tag, {share} der gespeicherten Bytes des Streams; in {empty} der Zeilen leer.",
+      "fieldNoSize": "Die neueste Stichprobe enthält keine Größe für dieses Feld.",
+      "periodCount": "Jetzt gezählt über die letzten {days} Tage, mit Ihren Berechtigungen. Die Bytes basieren auf der durchschnittlichen Zeilengröße des Streams.",
+      "periodSample": "Feldgröße geschätzt aus der Stichprobe von {time}.",
+      "periodVolume": "Stream-Volumen zum Stand des Laufs von {time}.",
+      "dependencies": "Was weniger Daten sehen würde (letzte {days} Tage)",
+      "dependenciesWarning": "Gespeicherte Objekte oder Abfragen lesen, was diese Regel verwirft. Sie sehen weniger Daten, sobald sie angewendet ist.",
+      "dependenciesNone": "Kein geprüftes gespeichertes Objekt und keine Abfrage liest, was diese Regel verwirft.",
+      "why": "Warum",
+      "reason": {
+        "names_field": "Verwendet ein Feld der Regel",
+        "reads_stream": "Liest diesen Stream",
+        "unknown_fields": "Liest den Stream; Felder unbekannt",
+        "unparsed": "Abfrage konnte nicht geparst werden"
+      },
+      "queriesAffected": "Abfragen, die nach einem Regelfeld mit einem verworfenen Wert filtern",
+      "searches": "{count} Abfrage | {count} Abfragen",
+      "counts": {
+        "hiddenObjects": "{count} gespeichertes Objekt, das Sie nicht öffnen können | {count} gespeicherte Objekte, die Sie nicht öffnen können",
+        "collapsedObjects": "{count} gespeichertes Objekt liest den Stream ohne Regelfeld und verliert die passenden Zeilen | {count} gespeicherte Objekte lesen den Stream ohne Regelfeld und verlieren die passenden Zeilen",
+        "hiddenQueries": "{count} betroffene Abfrage liest einen Stream, den Sie nicht lesen können | {count} betroffene Abfragen lesen Streams, die Sie nicht lesen können",
+        "unfilteredQueries": "{count} Abfrage liest den Stream ohne Regelfeld und verliert die passenden Zeilen | {count} Abfragen lesen den Stream ohne Regelfeld und verlieren die passenden Zeilen",
+        "disjointQueries": "{count} Abfrage filtert nach Werten, die die Regel behält | {count} Abfragen filtern nach Werten, die die Regel behält",
+        "unparsedQueries": "{count} Abfrage konnte nicht geparst werden | {count} Abfragen konnten nicht geparst werden",
+        "streamQueries": "{count} Abfrage hat diesen Stream gelesen | {count} Abfragen haben diesen Stream gelesen",
+        "field": {
+          "filter": "{count} Filterverweis auf das Feld | {count} Filterverweise auf das Feld",
+          "group": "{count} Abfrage nach dem Feld gruppiert oder aggregiert | {count} Abfragen nach dem Feld gruppiert oder aggregiert",
+          "select": "{count} Abfrage hat das Feld ausgewählt | {count} Abfragen haben das Feld ausgewählt"
+        }
+      },
+      "notChecked": "Nicht geprüft: {kinds}",
+      "queriesTruncated": "Nur die häufigsten Suchen wurden geprüft, seltenere nicht.",
+      "queryTextsMissing": "Suchen wurden nicht geprüft: Die Nutzungsdaten enthalten keinen Suchtext.",
+      "pathTitle": "Wo verwerfen",
+      "atSender": "Beim Sender",
+      "inPipeline": "In einer Pipeline",
+      "senderNote": "Spart Übertragung und abgerechnete Ingestion. Fügen Sie den Block beim Sender hinzu, kommen Sie dann zurück und klicken Sie auf Ich habe es angewendet.",
+      "keys": "Sender-Schlüssel, aus den gespeicherten Namen abgeleitet",
+      "updateSnippet": "Snippet aktualisieren",
+      "pipelineNote": "Fügen Sie der Realtime-Pipeline des Streams einen Bedingungsknoten hinzu, der die Datensätze behält, die dieser Bedingung entsprechen, und klicken Sie dann auf Ich habe es angewendet. Die Ingestion wird weiterhin abgerechnet.",
+      "vrlNote": "Fügen Sie diese Funktion der Realtime-Pipeline des Streams hinzu und klicken Sie dann auf Ich habe es angewendet. Die Ingestion wird weiterhin abgerechnet.",
+      "writeCondition": "Zeilen nach Bedingung verwerfen",
+      "writeConditionHelp": "Schreiben Sie eine eigene Bedingung; die Vorschau zählt die passenden Zeilen.",
+      "tracked": "Die Regel wird unter Angewendet verfolgt",
+      "trackFailed": "Regel konnte nicht registriert werden: {message}",
+      "saveDraft": "Als Fleet-Entwurf speichern",
+      "createPipeline": "Pipeline erstellen",
+      "extendPipeline": "Zur Pipeline hinzufügen",
+      "otherSenders": "Für einen Sender, den Fleet nicht verwaltet, fügen Sie denselben Block von Hand hinzu.",
+      "pipelineCreate": "Der Advisor erstellt die Realtime-Pipeline {name}: dieser Stream, die Bedingung unten, zurück in den Stream. Sie belegt den einzigen Pipeline-Platz des Streams.",
+      "pipelineExtend": "Der Advisor fügt die Bedingung unten zu seiner Pipeline {name} hinzu.",
+      "pipelineAutoNote": "Die Pipeline behält die Datensätze, die dieser Bedingung entsprechen; die Aufnahme wird weiterhin berechnet.",
+      "draftSaved": "Als Fleet-Entwurf gespeichert und unter Angewendet verfolgt. In Fleet veröffentlichen und ausrollen.",
+      "pipelineSaved": "Die Pipeline ist gespeichert und die Regel wird unter Angewendet verfolgt"
+    },
+    "applied": {
+      "count": "{count} verfolgte Regel | {count} verfolgte Regeln",
+      "kind": {
+        "rows": "Zeilen",
+        "field": "Feld",
+        "stream": "Metrik"
+      },
+      "wholeStream": "Die ganze Metrik",
+      "path": {
+        "collector_manual": "Beim Sender",
+        "pipeline_manual": "In einer Pipeline",
+        "fleet": "Fleet-Entwurf",
+        "pipeline": "Advisor-Pipeline"
+      },
+      "drops": "Verwirft",
+      "where": "Angewendet",
+      "registeredBy": "Registriert von",
+      "registeredAt": "Registriert am",
+      "empty": "Keine verfolgten Regeln",
+      "emptyHelp": "Eine Regel erscheint hier, nachdem Sie sie angewendet und auf Ich habe es angewendet geklickt haben.",
+      "effect": "Wirkung",
+      "stop": "Nicht mehr verfolgen",
+      "stopTitle": "Diese Regel nicht mehr verfolgen?",
+      "stopMessage": "Der Advisor vergisst die Regel. Die Änderung beim Sender oder in der Pipeline bleibt bestehen; machen Sie sie dort rückgängig.",
+      "stopped": "Die Regel wird nicht mehr verfolgt",
+      "stopFailed": "Verfolgung konnte nicht beendet werden: {message}",
+      "pending": "Ausstehend"
+    },
+    "effect": {
+      "title": "Wirkung der Regel",
+      "state": {
+        "in_effect": "Wirksam",
+        "not_in_effect": "Nicht wirksam",
+        "unknown": "Unbekannt",
+        "no_baseline": "Nichts zu messen",
+        "too_early": "Zu früh",
+        "incomplete": "Unvollständig"
+      },
+      "explain": {
+        "in_effect": "Was die Regel verwirft, kommt nicht mehr an.",
+        "not_in_effect": "Was die Regel verwirft, kommt weiterhin an. Prüfen Sie, ob die Änderung jeden Sender erreicht hat, und die abgeleiteten Schlüssel.",
+        "unknown": "Es kommt nichts an, aber der gesamte Stream ist ebenfalls verstummt; ein Ausfall des Senders lässt sich daher nicht von einer funktionierenden Regel unterscheiden.",
+        "no_baseline": "In der Woche vor der Registrierung der Regel kam nichts an, was sie verwirft.",
+        "too_early": "Die Regel wurde vor weniger als einer Stunde registriert. Öffnen Sie sie später erneut.",
+        "incomplete": "Eine Zählung wurde abgebrochen, daher lässt sich die Wirkung der Regel nicht beurteilen. Öffnen Sie sie später erneut.",
+        "unknownStream": "Der Stream ist verstummt, was auch ein defekter Sender bewirkt. Er gilt als wirksam, sobald ein Fleet-Rollout der Änderung abgeschlossen ist."
+      },
+      "quantity": {
+        "rows": "Passende Zeilen pro Tag: {before} vorher, {after} seitdem",
+        "field": "Zeilen mit dem Feld pro Tag: {before} vorher, {after} seitdem",
+        "stream": "Zeilen pro Tag: {before} vorher, {after} seitdem"
+      },
+      "saved": "Etwa {bytes} pro Tag gespart",
+      "others": "Andere Zeilen pro Tag: {before} vorher, {after} seitdem",
+      "collateral": "Zeilen, die nicht zur Regel passen, sind um mehr als die Hälfte gesunken. Prüfen Sie, ob die Änderung nur verwirft, was sie soll.",
+      "period": "Vorher: die 7 Tage bis {registered}, als die Regel registriert wurde. Seitdem: ab {since}.",
+      "undo": {
+        "collector_manual": "Entfernen Sie zum Rückgängigmachen den Block aus der Konfiguration des Senders.",
+        "pipeline_manual": "Entfernen Sie zum Rückgängigmachen die Bedingung oder Funktion aus der Pipeline des Streams.",
+        "fleet": "Zum Rückgängigmachen die vorherige Version der Konfiguration in Fleet veröffentlichen.",
+        "pipeline": "Zum Rückgängigmachen die Bedingung aus der Pipeline des Advisors entfernen oder die Pipeline deaktivieren."
+      },
+      "fleet": {
+        "draft_in_fleet": "Entwurf in Fleet",
+        "draft_discarded": "Entwurf verworfen",
+        "published_not_rolled_out": "Veröffentlicht, nicht ausgerollt",
+        "rolling_out": "Wird ausgerollt",
+        "rolled_out": "Ausgerollt",
+        "where": "{config} · {pipeline}",
+        "explain": {
+          "draft_in_fleet": "Die Änderung steht im Entwurf der Konfiguration. Veröffentlichen Sie sie in Fleet.",
+          "draft_discarded": "Weder der Entwurf noch eine spätere Version enthält die Änderung; sie wurde verworfen oder entfernt.",
+          "published_not_rolled_out": "Version {version} enthält die Änderung; noch kein Fleet führt sie aus.",
+          "rolling_out": "Version {version} wird seit {time} ausgerollt.",
+          "rolled_out": "Version {version} läuft seit {time} auf einem Fleet."
+        }
+      },
+      "tooEarlyRollout": "Der Rollout hat vor weniger als einer Stunde begonnen. Öffnen Sie ihn später erneut.",
+      "periodRollout": "Vorher: die 7 Tage bis {registered}, als der Rollout begann. Seitdem: ab {since}."
+    },
+    "fleet": {
+      "title": "Fleet",
+      "none": "Keine Fleet-Konfiguration sendet diese Daten an OpenObserve.",
+      "pick": "Konfiguration und Pipeline auswählen",
+      "option": "{config}: {pipeline}",
+      "blocked": "{config}: {reason}",
+      "present": "{config}: {pipeline} führt diese Regel bereits aus",
+      "shared": "{config}: {pipeline} exportiert auch nach {others} und wird deshalb nicht angeboten",
+      "confirmUnresolved": "Diese Pipeline sendet an {stream}",
+      "refused": "Es wird kein Entwurf angeboten: {reason}. Verwenden Sie den Block unten.",
+      "onDraft": "Bearbeitet Ihren offenen Entwurf der Konfiguration.",
+      "onVersion": "Bearbeitet Version {version}, die neueste veröffentlichte.",
+      "draftNote": "Nur als Entwurf gespeichert. In Fleet prüfen, veröffentlichen und ausrollen."
     }
   }
 }

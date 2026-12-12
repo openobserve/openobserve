@@ -38,6 +38,14 @@ GET /api/{org_id}/advisor/findings | backend of the Telemetry Advisor UI, not a 
 GET /api/{org_id}/advisor/ignores | backend of the Telemetry Advisor UI, not a public API
 POST /api/{org_id}/advisor/ignores | backend of the Telemetry Advisor UI, not a public API
 DELETE /api/{org_id}/advisor/ignores/{ignore_id} | backend of the Telemetry Advisor UI, not a public API
+GET /api/{org_id}/advisor/rules | backend of the Telemetry Advisor UI, not a public API
+POST /api/{org_id}/advisor/rules | backend of the Telemetry Advisor UI, not a public API
+POST /api/{org_id}/advisor/rules/apply | backend of the Telemetry Advisor UI, not a public API
+POST /api/{org_id}/advisor/rules/fleet-diff | backend of the Telemetry Advisor UI, not a public API
+GET /api/{org_id}/advisor/rules/fleet-targets | backend of the Telemetry Advisor UI, not a public API
+POST /api/{org_id}/advisor/rules/preview | backend of the Telemetry Advisor UI, not a public API
+DELETE /api/{org_id}/advisor/rules/{rule_id} | backend of the Telemetry Advisor UI, not a public API
+GET /api/{org_id}/advisor/rules/{rule_id}/effect | backend of the Telemetry Advisor UI, not a public API
 POST /api/{org_id}/advisor/run | backend of the Telemetry Advisor UI, not a public API
 GET /api/{org_id}/advisor/streams | backend of the Telemetry Advisor UI, not a public API
 POST /api/{org_id}/advisor/streams/{stream_type}/{stream_name}/analyse | backend of the Telemetry Advisor UI, not a public API

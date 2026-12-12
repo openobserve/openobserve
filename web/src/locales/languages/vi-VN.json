@@ -40125,7 +40125,8 @@
       "metrics": "Chỉ số",
       "traces": "Trace",
       "sensitive": "Nhạy cảm",
-      "ignored": "Đã bỏ qua"
+      "ignored": "Đã bỏ qua",
+      "applied": "Đã áp dụng"
     },
     "sub": {
       "usage": "Mức sử dụng",
@@ -40158,7 +40159,8 @@
       "restore": "Khôi phục",
       "shortenRetention": "Rút ngắn thời gian lưu trữ",
       "streamSettings": "Cài đặt stream",
-      "openLogs": "Mở trong Nhật ký"
+      "openLogs": "Mở trong Nhật ký",
+      "drop": "Loại bỏ…"
     },
     "off": {
       "title": "Xem khối lượng telemetry của bạn phân bổ ở đâu",
@@ -40387,6 +40389,191 @@
       "storedNote": "Kết quả được lưu trong các stream riêng của tổ chức này. Advisor không gửi thông báo và không tự thay đổi bất cứ điều gì.",
       "rulesHeading": "Cách xác định các phát hiện",
       "rulesNote": "Các quy tắc này giống nhau cho mọi tổ chức. Nếu một phát hiện không phù hợp với trường hợp của bạn, hãy bỏ qua phát hiện đó."
+    },
+    "rule": {
+      "where": "Trong đó",
+      "and": "và",
+      "field": "Trường",
+      "value": "Giá trị",
+      "listValue": "Các giá trị, phân tách bằng dấu phẩy",
+      "removeTerm": "Xóa điều kiện này",
+      "addTerm": "Thêm một điều kiện",
+      "operators": {
+        "in": "là một trong",
+        "not_in": "không là bất kỳ giá trị nào trong",
+        "contains": "chứa",
+        "not_contains": "không chứa",
+        "re_match": "khớp regex",
+        "re_not_match": "không khớp regex",
+        "is_null": "là null",
+        "is_not_null": "không phải null",
+        "is_empty": "trống",
+        "is_not_empty": "không trống"
+      },
+      "title": {
+        "rows": "Loại bỏ các dòng",
+        "field": "Loại bỏ một trường",
+        "stream": "Loại bỏ một chỉ số"
+      },
+      "condition": "Điều kiện",
+      "runAgain": "Xem trước lại",
+      "applied": "Tôi đã áp dụng",
+      "existing": "Quy tắc này đã được theo dõi: {by} đã đăng ký lúc {time}.",
+      "openApplied": "Mở Đã áp dụng",
+      "volume": "Những gì bị loại bỏ",
+      "countLine": "{matched} trên {total} dòng trong 7 ngày qua khớp ({share}): khoảng {perDay} dòng và {bytes} mỗi ngày.",
+      "countLineNoBytes": "{matched} trên {total} dòng trong 7 ngày qua khớp ({share}): khoảng {perDay} dòng mỗi ngày.",
+      "countLinePartial": "{matched} trên {total} dòng đã đọc khớp. Việc đếm bị cắt ngang nên không hiển thị số liệu theo ngày.",
+      "streamLine": "{bytes} và {rows} dòng mỗi ngày. | {bytes} và {rows} dòng mỗi ngày.",
+      "fieldLine": "Khoảng {bytes} mỗi ngày, chiếm {share} số byte đã lưu của stream; trống ở {empty} số dòng.",
+      "fieldNoSize": "Mẫu mới nhất không có kích thước cho trường này.",
+      "periodCount": "Được đếm ngay bây giờ trong {days} ngày qua, theo quyền của bạn. Số byte dùng kích thước dòng trung bình của stream.",
+      "periodSample": "Kích thước trường được ước tính từ mẫu lúc {time}.",
+      "periodVolume": "Khối lượng stream tính đến lần chạy lúc {time}.",
+      "dependencies": "Những gì sẽ thấy ít dữ liệu hơn ({days} ngày qua)",
+      "dependenciesWarning": "Các đối tượng đã lưu hoặc truy vấn đang đọc dữ liệu mà quy tắc này loại bỏ. Chúng sẽ thấy ít dữ liệu hơn khi quy tắc được áp dụng.",
+      "dependenciesNone": "Không có đối tượng đã lưu hay truy vấn nào được kiểm tra đọc dữ liệu mà quy tắc này loại bỏ.",
+      "why": "Lý do",
+      "reason": {
+        "names_field": "Dùng một trường của quy tắc",
+        "reads_stream": "Đọc stream này",
+        "unknown_fields": "Đọc stream; không rõ các trường",
+        "unparsed": "Không thể phân tích truy vấn"
+      },
+      "queriesAffected": "Các truy vấn lọc theo một trường của quy tắc với giá trị mà quy tắc loại bỏ",
+      "searches": "{count} truy vấn | {count} truy vấn",
+      "counts": {
+        "hiddenObjects": "{count} đối tượng đã lưu mà bạn không thể mở | {count} đối tượng đã lưu mà bạn không thể mở",
+        "collapsedObjects": "{count} đối tượng đã lưu đọc stream mà không có trường của quy tắc và mất các dòng khớp | {count} đối tượng đã lưu đọc stream mà không có trường của quy tắc và mất các dòng khớp",
+        "hiddenQueries": "{count} truy vấn bị ảnh hưởng đọc một stream mà bạn không thể đọc | {count} truy vấn bị ảnh hưởng đọc các stream mà bạn không thể đọc",
+        "unfilteredQueries": "{count} truy vấn đọc stream mà không có trường của quy tắc và mất các dòng khớp | {count} truy vấn đọc stream mà không có trường của quy tắc và mất các dòng khớp",
+        "disjointQueries": "{count} truy vấn lọc theo các giá trị mà quy tắc giữ lại | {count} truy vấn lọc theo các giá trị mà quy tắc giữ lại",
+        "unparsedQueries": "{count} truy vấn không thể phân tích | {count} truy vấn không thể phân tích",
+        "streamQueries": "{count} truy vấn đã đọc stream này | {count} truy vấn đã đọc stream này",
+        "field": {
+          "filter": "{count} tham chiếu bộ lọc tới trường | {count} tham chiếu bộ lọc tới trường",
+          "group": "{count} truy vấn nhóm hoặc tổng hợp theo trường | {count} truy vấn nhóm hoặc tổng hợp theo trường",
+          "select": "{count} truy vấn đã chọn trường | {count} truy vấn đã chọn trường"
+        }
+      },
+      "notChecked": "Chưa kiểm tra: {kinds}",
+      "queriesTruncated": "Chỉ kiểm tra các truy vấn tìm kiếm thường gặp nhất; các truy vấn hiếm hơn thì không.",
+      "queryTextsMissing": "Chưa kiểm tra các truy vấn tìm kiếm: dữ liệu sử dụng không có văn bản truy vấn.",
+      "pathTitle": "Nơi loại bỏ",
+      "atSender": "Tại bên gửi",
+      "inPipeline": "Trong một pipeline",
+      "senderNote": "Tiết kiệm băng thông truyền và lượng ingest bị tính phí. Thêm khối này vào bên gửi, sau đó quay lại và nhấp Tôi đã áp dụng.",
+      "keys": "Các khóa của bên gửi, được đoán từ tên đã lưu",
+      "updateSnippet": "Cập nhật đoạn mã",
+      "pipelineNote": "Thêm một nút điều kiện vào pipeline thời gian thực của stream để giữ lại các bản ghi khớp với điều kiện này, rồi nhấp Tôi đã áp dụng. Ingest vẫn bị tính phí.",
+      "vrlNote": "Thêm hàm này vào pipeline thời gian thực của stream, rồi nhấp Tôi đã áp dụng. Ingest vẫn bị tính phí.",
+      "writeCondition": "Loại bỏ các dòng theo điều kiện",
+      "writeConditionHelp": "Viết điều kiện của riêng bạn; bản xem trước đếm các dòng khớp.",
+      "tracked": "Quy tắc được theo dõi trong Đã áp dụng",
+      "trackFailed": "Không thể đăng ký quy tắc: {message}",
+      "saveDraft": "Lưu thành bản nháp Fleet",
+      "createPipeline": "Tạo pipeline",
+      "extendPipeline": "Thêm vào pipeline",
+      "otherSenders": "Với bộ gửi mà Fleet không quản lý, hãy thêm cùng khối này theo cách thủ công.",
+      "pipelineCreate": "Advisor tạo pipeline thời gian thực {name}: stream này, điều kiện bên dưới, rồi quay lại stream. Pipeline này chiếm khe pipeline duy nhất của stream.",
+      "pipelineExtend": "Advisor thêm điều kiện bên dưới vào pipeline {name} của mình.",
+      "pipelineAutoNote": "Pipeline giữ lại các bản ghi khớp với điều kiện này; việc nhập dữ liệu vẫn được tính.",
+      "draftSaved": "Đã lưu thành bản nháp Fleet và được theo dõi trong Đã áp dụng. Hãy xuất bản và triển khai trong Fleet.",
+      "pipelineSaved": "Đã lưu pipeline và quy tắc được theo dõi trong Đã áp dụng"
+    },
+    "applied": {
+      "count": "{count} quy tắc được theo dõi | {count} quy tắc được theo dõi",
+      "kind": {
+        "rows": "Dòng",
+        "field": "Trường",
+        "stream": "Chỉ số"
+      },
+      "wholeStream": "Toàn bộ chỉ số",
+      "path": {
+        "collector_manual": "Tại bên gửi",
+        "pipeline_manual": "Trong một pipeline",
+        "fleet": "Bản nháp Fleet",
+        "pipeline": "Pipeline của Advisor"
+      },
+      "drops": "Loại bỏ",
+      "where": "Đã áp dụng",
+      "registeredBy": "Đăng ký bởi",
+      "registeredAt": "Đăng ký lúc",
+      "empty": "Không có quy tắc nào được theo dõi",
+      "emptyHelp": "Một quy tắc xuất hiện ở đây sau khi bạn áp dụng và nhấp Tôi đã áp dụng.",
+      "effect": "Hiệu quả",
+      "stop": "Ngừng theo dõi",
+      "stopTitle": "Ngừng theo dõi quy tắc này?",
+      "stopMessage": "Advisor sẽ quên quy tắc. Thay đổi ở bên gửi hoặc trong pipeline vẫn giữ nguyên; hãy hoàn tác ở đó.",
+      "stopped": "Đã ngừng theo dõi quy tắc",
+      "stopFailed": "Không thể ngừng theo dõi: {message}",
+      "pending": "Đang chờ"
+    },
+    "effect": {
+      "title": "Hiệu quả của quy tắc",
+      "state": {
+        "in_effect": "Đang có hiệu lực",
+        "not_in_effect": "Không có hiệu lực",
+        "unknown": "Không xác định",
+        "no_baseline": "Không có gì để đo",
+        "too_early": "Quá sớm",
+        "incomplete": "Chưa đầy đủ"
+      },
+      "explain": {
+        "in_effect": "Dữ liệu mà quy tắc loại bỏ đã ngừng đến.",
+        "not_in_effect": "Dữ liệu mà quy tắc loại bỏ vẫn đang đến. Hãy kiểm tra thay đổi đã đến mọi bên gửi chưa và các khóa được đoán.",
+        "unknown": "Không có gì đến, nhưng toàn bộ stream cũng đã ngừng, nên không thể phân biệt sự cố bên gửi với một quy tắc đang hoạt động.",
+        "no_baseline": "Không có dữ liệu nào mà quy tắc loại bỏ đến trong tuần trước khi quy tắc được đăng ký.",
+        "too_early": "Quy tắc được đăng ký cách đây chưa đầy một giờ. Hãy mở lại sau.",
+        "incomplete": "Một lần đếm bị cắt ngang nên không thể đánh giá tác dụng của quy tắc. Hãy mở lại sau.",
+        "unknownStream": "Stream đã dừng, điều mà một bên gửi bị hỏng cũng gây ra. Quy tắc được coi là có hiệu lực khi đợt triển khai Fleet của thay đổi hoàn tất."
+      },
+      "quantity": {
+        "rows": "Số dòng khớp mỗi ngày: {before} trước, {after} kể từ đó",
+        "field": "Số dòng chứa trường mỗi ngày: {before} trước, {after} kể từ đó",
+        "stream": "Số dòng mỗi ngày: {before} trước, {after} kể từ đó"
+      },
+      "saved": "Tiết kiệm khoảng {bytes} mỗi ngày",
+      "others": "Số dòng khác mỗi ngày: {before} trước, {after} kể từ đó",
+      "collateral": "Số dòng không khớp quy tắc đã giảm hơn một nửa. Hãy kiểm tra thay đổi chỉ loại bỏ đúng những gì cần loại bỏ.",
+      "period": "Trước: 7 ngày tính đến {registered}, khi quy tắc được đăng ký. Kể từ đó: từ {since}.",
+      "undo": {
+        "collector_manual": "Để hoàn tác, hãy xóa khối khỏi cấu hình của bên gửi.",
+        "pipeline_manual": "Để hoàn tác, hãy xóa điều kiện hoặc hàm khỏi pipeline của stream.",
+        "fleet": "Để hoàn tác, hãy xuất bản phiên bản trước của cấu hình trong Fleet.",
+        "pipeline": "Để hoàn tác, hãy xóa điều kiện khỏi pipeline của Advisor, hoặc tắt pipeline."
+      },
+      "fleet": {
+        "draft_in_fleet": "Bản nháp trong Fleet",
+        "draft_discarded": "Đã hủy bản nháp",
+        "published_not_rolled_out": "Đã xuất bản, chưa triển khai",
+        "rolling_out": "Đang triển khai",
+        "rolled_out": "Đã triển khai",
+        "where": "{config} · {pipeline}",
+        "explain": {
+          "draft_in_fleet": "Thay đổi nằm trong bản nháp của cấu hình. Hãy xuất bản trong Fleet.",
+          "draft_discarded": "Cả bản nháp lẫn phiên bản sau đó đều không có thay đổi; nó đã bị hủy hoặc gỡ bỏ.",
+          "published_not_rolled_out": "Phiên bản {version} có thay đổi; chưa có fleet nào chạy nó.",
+          "rolling_out": "Phiên bản {version} đang được triển khai từ {time}.",
+          "rolled_out": "Phiên bản {version} chạy trên một fleet từ {time}."
+        }
+      },
+      "tooEarlyRollout": "Quá trình triển khai bắt đầu chưa đến một giờ. Hãy mở lại sau.",
+      "periodRollout": "Trước: 7 ngày tới {registered}, khi bắt đầu triển khai. Từ đó: từ {since}."
+    },
+    "fleet": {
+      "title": "Fleet",
+      "none": "Không có cấu hình Fleet nào gửi dữ liệu này đến OpenObserve.",
+      "pick": "Chọn một cấu hình và pipeline",
+      "option": "{config}: {pipeline}",
+      "blocked": "{config}: {reason}",
+      "present": "{config}: {pipeline} đã chạy quy tắc này",
+      "shared": "{config}: {pipeline} cũng xuất sang {others}, nên không được đề xuất",
+      "confirmUnresolved": "Pipeline này gửi đến {stream}",
+      "refused": "Không có bản nháp nào được đề xuất: {reason}. Hãy dùng khối bên dưới.",
+      "onDraft": "Chỉnh sửa bản nháp đang mở của cấu hình.",
+      "onVersion": "Chỉnh sửa phiên bản {version}, phiên bản đã xuất bản mới nhất.",
+      "draftNote": "Chỉ lưu dưới dạng bản nháp. Hãy xem lại, xuất bản và triển khai trong Fleet."
     }
   }
 }

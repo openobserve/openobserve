@@ -215,6 +215,17 @@ pub async fn set(pipeline: &Pipeline) -> Result<(), PipelineError> {
     Ok(())
 }
 
+/// Inserts a new pipeline only: a racing call that created the same id first wins, and this one
+/// fails as modified.
+pub async fn create(pipeline: &Pipeline) -> Result<(), PipelineError> {
+    if !infra_pipeline::create(pipeline).await? {
+        return Err(PipelineError::Modified(pipeline.id.clone()));
+    }
+    PIPELINE_REFS.upsert(PipelineRef::from(pipeline));
+    update_cache(PipelineTableEvent::Add(pipeline)).await;
+    Ok(())
+}
+
 /// Updates a pipeline entry with the sane values.
 ///
 /// Pipeline validation should be handled by the caller.
@@ -231,6 +242,24 @@ pub async fn update(
     PIPELINE_REFS.upsert(PipelineRef::from(pipeline));
     update_cache(PipelineTableEvent::Add(pipeline)).await;
 
+    Ok(())
+}
+
+/// [`update`] only while the stored row still has `expected_version`, so a concurrent edit is
+/// refused instead of overwritten.
+pub async fn update_checked(
+    pipeline: &Pipeline,
+    prev_source_stream: Option<StreamParams>,
+    expected_version: i32,
+) -> Result<(), PipelineError> {
+    if !infra_pipeline::update_if_version(pipeline, expected_version).await? {
+        return Err(PipelineError::Modified(pipeline.id.clone()));
+    }
+    if prev_source_stream.is_some() {
+        update_cache(PipelineTableEvent::Remove(&pipeline.id)).await;
+    }
+    PIPELINE_REFS.upsert(PipelineRef::from(pipeline));
+    update_cache(PipelineTableEvent::Add(pipeline)).await;
     Ok(())
 }
 
