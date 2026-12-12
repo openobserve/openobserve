@@ -20,9 +20,13 @@ use config::{
     utils::json::Value,
 };
 
-/// Sorts a chunk the SQL leaves unordered: by the caller's fallback column, else by the first
-/// string column, else by the first numeric column.
-pub(crate) fn sort_unordered_chunk(res: &mut Response, fallback_order_by_col: Option<&str>) {
+/// Sorts a chunk the SQL leaves unordered: by the caller's fallback column, else newest first by
+/// the histogram column, else by the first string column, else by the first numeric column.
+pub(crate) fn sort_unordered_chunk(
+    res: &mut Response,
+    fallback_order_by_col: Option<&str>,
+    histogram_col: Option<&str>,
+) {
     if res.order_by.is_some() {
         return;
     }
@@ -30,14 +34,29 @@ pub(crate) fn sort_unordered_chunk(res: &mut Response, fallback_order_by_col: Op
         return;
     };
 
-    let fallback = fallback_order_by_col
-        .and_then(|col| row.keys().find(|k| k.eq_ignore_ascii_case(col)))
-        .cloned();
+    let column_named = |name: Option<&str>| {
+        name.and_then(|name| row.keys().find(|k| k.eq_ignore_ascii_case(name)))
+            .cloned()
+    };
+    let fallback = column_named(fallback_order_by_col);
+    let histogram = column_named(histogram_col);
     if let Some(col) = fallback {
         let is_string = row.get(&col).is_none_or(|v| !v.is_number());
         sort_by_column(res, &col, is_string);
         res.order_by = Some(OrderBy::Desc);
         res.order_by_metadata.push((col, OrderBy::Desc));
+        return;
+    }
+    if let Some(col) = histogram {
+        let is_string = row.get(&col).is_none_or(|v| !v.is_number());
+        res.hits.sort_by(|a, b| {
+            let ord = if is_string {
+                compare_string_values(a, b, &col)
+            } else {
+                compare_numeric_values(a, b, &col)
+            };
+            ord.reverse()
+        });
         return;
     }
 
@@ -129,7 +148,7 @@ mod tests {
         };
 
         let mut result = response.clone();
-        sort_unordered_chunk(&mut result, None);
+        sort_unordered_chunk(&mut result, None, None);
 
         // Should return unchanged response for empty hits
         assert_eq!(result.hits.len(), 0);
@@ -141,7 +160,7 @@ mod tests {
         response.order_by = Some(OrderBy::Desc);
 
         let mut result = response.clone();
-        sort_unordered_chunk(&mut result, Some("timestamp"));
+        sort_unordered_chunk(&mut result, Some("timestamp"), None);
 
         // Should respect SQL ORDER BY and ignore fallback
         assert_eq!(result.order_by, Some(OrderBy::Desc));
@@ -154,7 +173,7 @@ mod tests {
         response.order_by = None;
 
         let mut result = response.clone();
-        sort_unordered_chunk(&mut result, Some("timestamp"));
+        sort_unordered_chunk(&mut result, Some("timestamp"), None);
 
         // Should use fallback column with descending order
         assert_eq!(result.order_by, Some(OrderBy::Desc));
@@ -169,7 +188,7 @@ mod tests {
         response.order_by = None;
 
         let mut result = response.clone();
-        sort_unordered_chunk(&mut result, None);
+        sort_unordered_chunk(&mut result, None, None);
 
         // Should auto-determine sort column (first non-numeric column)
         // In this case, "level" should be chosen as it's a string
@@ -180,7 +199,7 @@ mod tests {
     #[test]
     fn test_order_search_results_sorts_by_fallback_then_auto_column() {
         let mut by_time = create_test_response();
-        sort_unordered_chunk(&mut by_time, Some("timestamp"));
+        sort_unordered_chunk(&mut by_time, Some("timestamp"), None);
         let times: Vec<_> = by_time
             .hits
             .iter()
@@ -189,7 +208,7 @@ mod tests {
         assert_eq!(times, vec![json!(2000), json!(1500), json!(1000)]);
 
         let mut auto = create_test_response();
-        sort_unordered_chunk(&mut auto, None);
+        sort_unordered_chunk(&mut auto, None, None);
         let levels: Vec<_> = auto.hits.iter().map(|h| h["level"].clone()).collect();
         assert_eq!(levels, vec![json!("error"), json!("info"), json!("warn")]);
     }
@@ -350,7 +369,7 @@ mod tests {
         };
 
         let mut result = response.clone();
-        sort_unordered_chunk(&mut result, Some("timestamp"));
+        sort_unordered_chunk(&mut result, Some("timestamp"), None);
 
         // Should use fallback column and sort by timestamp descending
         assert_eq!(result.order_by, Some(OrderBy::Desc));
@@ -371,7 +390,7 @@ mod tests {
     #[test]
     fn a_fallback_column_matches_ignoring_case() {
         let mut res = create_test_response();
-        sort_unordered_chunk(&mut res, Some("TIMESTAMP"));
+        sort_unordered_chunk(&mut res, Some("TIMESTAMP"), None);
         assert_eq!(
             res.order_by_metadata,
             vec![("timestamp".to_string(), OrderBy::Desc)]
@@ -382,7 +401,7 @@ mod tests {
     #[test]
     fn a_missing_fallback_column_sorts_by_the_first_string_column() {
         let mut res = create_test_response();
-        sort_unordered_chunk(&mut res, Some("nonexistent"));
+        sort_unordered_chunk(&mut res, Some("nonexistent"), None);
         assert_eq!(res.order_by, None);
         let levels: Vec<_> = res.hits.iter().map(|h| h["level"].clone()).collect();
         assert_eq!(levels, vec![json!("error"), json!("info"), json!("warn")]);
@@ -398,8 +417,67 @@ mod tests {
             ],
             ..Default::default()
         };
-        sort_unordered_chunk(&mut res, None);
+        sort_unordered_chunk(&mut res, None, None);
         let counts: Vec<_> = res.hits.iter().map(|h| h["count"].clone()).collect();
         assert_eq!(counts, vec![json!(9), json!(7), json!(5)]);
+    }
+
+    fn histogram_rows() -> Response {
+        Response {
+            hits: vec![
+                json!({"c": 19, "ts": "2026-12-10T00:00:00", "zone": "b"}),
+                json!({"c": 2, "ts": "2026-12-12T00:00:00", "zone": "c"}),
+                json!({"c": 21, "ts": "2026-12-11T00:00:00", "zone": "a"}),
+            ],
+            ..Default::default()
+        }
+    }
+
+    fn buckets(res: &Response) -> Vec<&str> {
+        res.hits.iter().map(|h| h["ts"].as_str().unwrap()).collect()
+    }
+
+    #[test]
+    fn a_histogram_column_sorts_its_buckets_newest_first() {
+        let mut res = histogram_rows();
+        sort_unordered_chunk(&mut res, None, Some("TS"));
+        let newest_first = vec![
+            "2026-12-12T00:00:00",
+            "2026-12-11T00:00:00",
+            "2026-12-10T00:00:00",
+        ];
+        assert_eq!(buckets(&res), newest_first);
+        assert_eq!(res.order_by, None);
+        assert!(res.order_by_metadata.is_empty());
+
+        let mut numeric = Response {
+            hits: vec![json!({"k": 1}), json!({"k": 3}), json!({"k": 2})],
+            ..Default::default()
+        };
+        sort_unordered_chunk(&mut numeric, None, Some("k"));
+        let keys: Vec<_> = numeric.hits.iter().map(|h| h["k"].clone()).collect();
+        assert_eq!(keys, vec![json!(3), json!(2), json!(1)]);
+    }
+
+    #[test]
+    fn the_sql_order_and_the_fallback_column_win_over_the_histogram_column() {
+        let mut sql_ordered = histogram_rows();
+        sql_ordered.order_by = Some(OrderBy::Asc);
+        sort_unordered_chunk(&mut sql_ordered, None, Some("ts"));
+        assert_eq!(buckets(&sql_ordered), buckets(&histogram_rows()));
+
+        let mut fallback = histogram_rows();
+        sort_unordered_chunk(&mut fallback, Some("zone"), Some("ts"));
+        let zones: Vec<_> = fallback.hits.iter().map(|h| h["zone"].clone()).collect();
+        assert_eq!(zones, vec![json!("a"), json!("b"), json!("c")]);
+
+        let mut missing = histogram_rows();
+        sort_unordered_chunk(&mut missing, None, Some("nonexistent"));
+        let oldest_first = vec![
+            "2026-12-10T00:00:00",
+            "2026-12-11T00:00:00",
+            "2026-12-12T00:00:00",
+        ];
+        assert_eq!(buckets(&missing), oldest_first);
     }
 }
