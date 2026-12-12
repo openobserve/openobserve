@@ -11,12 +11,14 @@ from support.client import OpenObserveClient
 OVERFLOWING_PAGE = 461168601842738791
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=requests.exceptions.ConnectionError,
-    reason="https://github.com/openobserve/openobserve/issues/16691",
-)
-def test_overflowing_runs_page_is_answered_not_dropped(client: OpenObserveClient, make_synthetic):
+def test_overflowing_runs_page_is_answered_not_dropped(client: OpenObserveClient, make_synthetic, request):
+    # The OSS CI binary is a debug build, so the overflow panics; the ENT CI profile has no overflow checks.
+    if client.build_type() == "opensource":
+        request.applymarker(pytest.mark.xfail(
+            strict=True,
+            raises=requests.exceptions.ConnectionError,
+            reason="https://github.com/openobserve/openobserve/issues/16691",
+        ))
     check_id = make_synthetic("tcp")["id"]
 
     resp = client.synthetics.runs(check_id, page=OVERFLOWING_PAGE)
