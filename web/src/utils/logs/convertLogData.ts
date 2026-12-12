@@ -9,6 +9,23 @@ import { resolveSeverityFieldValue } from "@/utils/logs/statusParser";
 import { BREAKDOWN_EMPTY_LABEL, BREAKDOWN_EMPTY_VALUE } from "@/utils/logs/constants";
 import { getDefaultTheme } from "@/constants/themes";
 
+// The page numbers sit just above the histogram: keep the tooltip beside the pointer, its top on the chart top, so it never covers them.
+export const histogramTooltipPosition = (
+  point: number[],
+  _params: unknown,
+  _dom: unknown,
+  _rect: unknown,
+  size: { contentSize: number[]; viewSize: number[] },
+): number[] => {
+  const [width] = size.contentSize;
+  const right = point[0] + 12;
+  const left = point[0] - 12 - width;
+  if (right + width <= size.viewSize[0]) return [right, 0];
+  if (left >= 0) return [left, 0];
+  // Fits neither side: overflow on the roomier side, never under the pointer (the tooltip is enterable).
+  return [point[0] > size.viewSize[0] - point[0] ? left : right, 0];
+};
+
 export const convertLogData = (
   x: any,
   y: any,
@@ -46,6 +63,7 @@ export const convertLogData = (
       // overflow. confine:false lets it extend past the chart bounds.
       appendToBody: true,
       confine: false,
+      position: histogramTooltipPosition,
       textStyle: {
         fontSize: 12,
       },
@@ -274,6 +292,7 @@ export const convertStackedLogData = (
         appendToBody: true,
         confine: false,
         enterable: true,
+        position: histogramTooltipPosition,
         // Cap the ECharts tooltip container at 20vh and let it scroll
         // vertically when a high-cardinality breakdown overflows.
         // !important is required because ECharts writes inline styles.
