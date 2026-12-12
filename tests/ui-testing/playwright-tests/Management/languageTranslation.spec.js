@@ -42,7 +42,6 @@ for (const { code, name, tag } of languages) {
 
     await pm.languagePage.navigateToHome();
     const result = await pm.languagePage.testLanguageTranslation(pm, code, true);
-    await pm.languagePage.resetToEnglish(pm);
 
     // Log result with status
     const statusMsg = result.status === 'ideal' ? 'PASS (ideal)'

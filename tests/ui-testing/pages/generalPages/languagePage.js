@@ -6,6 +6,11 @@
  */
 
 const testLogger = require('../../playwright-tests/utils/test-logger.js');
+const { reauthenticateAlpha1 } = require('../../playwright-tests/utils/reauth-alpha1.js');
+
+const LOGIN_URL = /\/dex\/|\/web\/login/;
+const LANGUAGE_COOKIE = 'vue3-typescript-admin-languageKey';
+const SESSION_LOST = 'Session lost mid-crawl';
 
 class LanguagePage {
   // ============================================================================
@@ -245,7 +250,7 @@ class LanguagePage {
    * @param {string} url
    * @param {number} settleMs bounded max settle after DOMContentLoaded
    */
-  async _navigateForScrape(url, settleMs = 2500) {
+  async _navigateForScrape(url, settleMs = 2500, isRetry = false) {
     try {
       await this.page.goto(url, { waitUntil: 'domcontentloaded' });
     } catch (error) {
@@ -255,6 +260,37 @@ class LanguagePage {
       await this.page.waitForURL((u) => u.pathname === target.pathname && u.search === target.search, { waitUntil: 'domcontentloaded' });
     }
     await this.page.waitForLoadState('networkidle', { timeout: settleMs }).catch(() => {});
+    if (!(await this._landedOnLogin())) return;
+
+    if (isRetry || !(await this._reauthKeepingLanguage())) {
+      throw new Error(`${SESSION_LOST}: ${url} landed on ${this.page.url()}`);
+    }
+    await this._navigateForScrape(url, settleMs, true);
+  }
+
+  /** The SPA redirects to login only after it boots, so race the logged-in nav rail against a login URL. */
+  async _landedOnLogin(timeout = 15000) {
+    const onReady = this.page.locator('[data-test="navbar-main-nav"]').first()
+      .waitFor({ state: 'visible', timeout })
+      .then(() => false, () => LOGIN_URL.test(this.page.url()));
+    const onLogin = this.page.waitForURL(LOGIN_URL, { timeout, waitUntil: 'commit' })
+      .then(() => true, () => new Promise(() => {}));
+    return Promise.race([onReady, onLogin]);
+  }
+
+  /** Re-login in this context; the language cookie is lifted out so the shared auth/user.json is saved without it. */
+  async _reauthKeepingLanguage() {
+    const context = this.page.context();
+    const languageCookies = (await context.cookies()).filter((c) => c.name === LANGUAGE_COOKIE);
+    testLogger.warn(`[languagePage] session lost at ${this.page.url()}; re-authenticating once`);
+    await context.clearCookies({ name: LANGUAGE_COOKIE });
+    const recovered = await reauthenticateAlpha1(this.page);
+    if (languageCookies.length) await context.addCookies(languageCookies);
+    return recovered;
+  }
+
+  _isSessionLostError(error) {
+    return String(error?.message).startsWith(SESSION_LOST);
   }
 
   // ============================================================================
@@ -370,15 +406,6 @@ class LanguagePage {
   async navigateToHome() {
     const homeUrl = `/web/?org_identifier=${process.env["ORGNAME"]}`;
     await this._navigateForScrape(homeUrl, 5000);
-  }
-
-  /**
-   * Reset language to English
-   * @param {Object} pm - PageManager instance
-   */
-  async resetToEnglish(pm) {
-    await this.navigateToHome();
-    await pm.homePage.changeLanguage('en-us');
   }
 
   /**
@@ -668,7 +695,7 @@ class LanguagePage {
         }
       } catch (e) {
         // Rethrow fatal browser-crash errors — never mask a dead page/context.
-        if (this._isFatalClosedError(e)) throw e;
+        if (this._isFatalClosedError(e) || this._isSessionLostError(e)) throw e;
         testLogger.warn(`Could not test sub-page ${subPage.name}: ${e.message}`);
       }
     }

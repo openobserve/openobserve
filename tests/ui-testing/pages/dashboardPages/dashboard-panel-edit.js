@@ -244,6 +244,7 @@ export default class DashboardPanel {
   // Retries because ECharts needs time after data load to register contextmenu handlers
   async rightClickChartForAlert(maxRetries = 3) {
     const { chartCanvas, position } = await this.getChartRightClickTarget();
+    await this.waitForLayoutQuiet();
 
     for (let attempt = 0; attempt < maxRetries; attempt++) {
       await chartCanvas.click({ button: "right", position });
@@ -272,6 +273,24 @@ export default class DashboardPanel {
       ? { x: Math.floor(box.width / 2), y: Math.floor(box.height / 2) }
       : { x: 200, y: 100 };
     return { chartCanvas, position };
+  }
+
+  // AlertContextMenu closes on any window resize or scroll, and the post-save grid rebuild dispatches several resizes.
+  async waitForLayoutQuiet(quietMs = 1000, timeout = 15000) {
+    await this.page.evaluate(() => {
+      window.__e2eLastLayoutEvent = performance.now();
+      if (window.__e2eLayoutListener) return;
+      window.__e2eLayoutListener = () => {
+        window.__e2eLastLayoutEvent = performance.now();
+      };
+      window.addEventListener("resize", window.__e2eLayoutListener);
+      window.addEventListener("scroll", window.__e2eLayoutListener, true);
+    });
+    await this.page.waitForFunction(
+      (ms) => performance.now() - window.__e2eLastLayoutEvent >= ms,
+      quietMs,
+      { timeout, polling: 100 }
+    );
   }
 
   // Verify alert context menu is visible
