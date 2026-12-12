@@ -167,6 +167,56 @@ describe("OnCallPolicyEditor", () => {
     ]);
   });
 
+  /// MP-3: Mobile app never pages without Email; the box shows only while the loaded policy has it.
+  describe("the Mobile app tick", () => {
+    const withPush = {
+      ...policy,
+      rungs: [policy.rungs[0], { ...policy.rungs[1], channels: ["email", "push"] }],
+    } as OnCallPolicy;
+    const renderWith = (p: OnCallPolicy) =>
+      mount(OnCallPolicyEditor, {
+        props: { teamId: "team_1", policy: p, open: true, rotations: ROTATIONS },
+        global: { plugins: [i18n, store], stubs },
+      });
+    const box = (wrapper: ReturnType<typeof renderWith>, channel: string) =>
+      wrapper.findComponent(`[data-test="oncall-policy-channel-1-${channel}"]`);
+
+    it("is hidden for a policy without push", async () => {
+      const wrapper = renderWith(policy);
+      await flushPromises();
+      expect(box(wrapper, "push").exists()).toBe(false);
+    });
+
+    it("sits after Email when any priority of the loaded policy has push", async () => {
+      const wrapper = renderWith(withPush);
+      await flushPromises();
+      const ticks = wrapper
+        .findAll('[data-test^="oncall-policy-channel-1-"]')
+        .map((el) => el.attributes("data-test"));
+      expect(ticks.slice(0, 2)).toEqual([
+        "oncall-policy-channel-1-email",
+        "oncall-policy-channel-1-push",
+      ]);
+      expect(box(wrapper, "push").text()).toBe("Mobile app");
+    });
+
+    it("ticks and locks Email with the reason", async () => {
+      const wrapper = renderWith(withPush);
+      await flushPromises();
+      box(wrapper, "email").vm.$emit("update:modelValue", false);
+      box(wrapper, "push").vm.$emit("update:modelValue", true);
+      await flushPromises();
+
+      const email = wrapper.find('[data-test="oncall-policy-channel-1-email"] input');
+      expect((email.element as HTMLInputElement).checked).toBe(true);
+      expect(email.attributes("disabled")).toBeDefined();
+      expect(wrapper.find('[data-test="oncall-policy-email-locked"]').exists()).toBe(false);
+      expect(wrapper.find('[data-test="oncall-policy-email-locked-push"]').text()).toBe(
+        "Email stays on with the mobile app: people without the app on a phone still get the email.",
+      );
+    });
+  });
+
   /// DM-2: Slack is offered only while the org has Slack on, and never pages without Email.
   describe("the Slack tick", () => {
     const tick = async (wrapper: ReturnType<typeof render>, channel: string, on: boolean) => {
@@ -289,7 +339,7 @@ describe("OnCallPolicyEditor", () => {
 
       await tick(wrapper, "email", false);
       expect(error(wrapper).text()).toBe(
-        "Texts and calls need Email too: people without a phone would get nothing.",
+        "Texts, calls, Slack and the mobile app need Email too: people they cannot reach would get nothing.",
       );
 
       await wrapper.find('[data-test="oncall-policy-save"]').trigger("click");

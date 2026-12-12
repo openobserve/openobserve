@@ -81,6 +81,8 @@ export type Channel =
   | "slack"
   | "sms"
   | "voice"
+  /** A notification to the person's OpenObserve mobile app, shown as "Mobile app". */
+  | "push"
   /** An existing alert Destination — Slack, Teams, or any HTTP endpoint. */
   | "webhook"
   /** A channel from a newer release; shown so the row survives, never delivered. */

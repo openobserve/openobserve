@@ -357,7 +357,7 @@ mod tests {
         wire["rungs"][0]["channels"]
             .as_array_mut()
             .unwrap()
-            .push("push".into());
+            .push("pager".into());
         let put = serde_json::json!({"PolicyPut": {"policy": wire}}).to_string();
         process(oncall_msg(&format!("/oncall/{org}/policy/team_1"), &put))
             .await
@@ -373,7 +373,7 @@ mod tests {
             .await
             .unwrap()
             .expect("the policy row");
-        assert!(row.rungs.contains("\"push\""), "stored {}", row.rungs);
+        assert!(row.rungs.contains("\"pager\""), "stored {}", row.rungs);
 
         let response_id = format!("resp_{}", config::ider::uuid());
         let event = ResponseEvent::new(ResponseEventKind::Delivery, 5, "o2-engine", "")
@@ -381,7 +381,7 @@ mod tests {
             .in_run(1)
             .delivered_to("ana@o2.ai", Channel::Email, true);
         let mut wire = serde_json::to_value(&event).unwrap();
-        wire["channel"] = "push".into();
+        wire["channel"] = "pager".into();
         let put =
             serde_json::json!({"ResponseEventPut": {"response_id": response_id, "event": wire}})
                 .to_string();
