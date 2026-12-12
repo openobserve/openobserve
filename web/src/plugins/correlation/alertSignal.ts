@@ -114,6 +114,13 @@ const withMatchers = (query: string, scope: [string, string][]): string => {
   return query.slice(0, close) + sep + matchers + query.slice(close);
 };
 
+/** The label lists of a query, whose names are labels rather than metric selectors. */
+const LABEL_LIST = /\b(?:by|without|on|ignoring)\s*\([^)]*\)/gi;
+
+/** The query with quoted values and label lists blanked at the same offsets, so only selectors remain. */
+const inSelectors = (query: string): string =>
+  unquoted(query).replace(LABEL_LIST, (list) => " ".repeat(list.length));
+
 /**
  * The alert's PromQL narrowed to the stream's scope inside its one selector's braces; with any
  * other selector shape the query runs unscoped.
@@ -123,8 +130,8 @@ export function scopedPromql(
   stream: StreamInfo,
 ): { query: string; chips: ScopeChip[] } {
   const name = escapeRegExp(stream.stream_name);
-  // A brace or the stream's name inside a quoted label value is not part of any selector.
-  const bare = unquoted(query);
+  // A brace, the stream's name inside a quoted label value, or a grouping label is not a selector.
+  const bare = inSelectors(query);
   const uses = bare.match(new RegExp(`(?<![\\w:])${name}(?![\\w:])`, "g"))?.length ?? 0;
   const braces = bare.match(/\{[^{}]*\}/g)?.length ?? 0;
   const braced = new RegExp(`(?<![\\w:])${name}\\s*\\{`).test(bare);
