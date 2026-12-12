@@ -3,7 +3,7 @@
 The built-in folder (`folderId` `default`) is created lazily, on an org's first use of each folder type. A user
 folder named `default` made before that took the name in the case-sensitive unique index on (org, type, name), so
 creating the built-in one failed from then on. `save_folder` trims the name first; `update_folder` does not.
-The reserved-name match is exact, but since #17658 a name another folder holds in any letter case is taken
+The reserved-name match is exact, but a name another folder holds in any letter case is taken
 (o2-enterprise#3566), so `Default` is refused once the built-in folder exists and allowed before.
 
 OSS has no org delete, so the fresh org stays behind; every folder made in it is deleted.
@@ -97,7 +97,10 @@ def test_create_with_the_default_name_is_refused(
     assert _user_folders_named_default(client, fresh_org, kind) == [], f"#16472 a refused {kind} create was stored"
 
     # Listing synthetics folders mints the built-in one; the other kinds mint it on their first item.
-    if _has_builtin_default(client, fresh_org, kind):
+    has_builtin = _has_builtin_default(client, fresh_org, kind)
+    if kind == "synthetics":
+        assert has_builtin, "listing synthetics folders did not create the built-in default folder"
+    if has_builtin:
         resp = _create(client, fresh_org, kind, "Default")
         if resp.status_code == 200:
             created.append((kind, resp.json()["folderId"]))
