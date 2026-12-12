@@ -574,9 +574,12 @@ test.describe("Logs Query Builder — FieldList button visibility", () => {
 
         await setupQueryAndSwitchToBuild(pm, page, 'SELECT kubernetes_container_name, kubernetes_host FROM "e2e_automate"');
         await pm.logsPage.clickCustomQueryType();
+        // Custom mode empties the field list and refills it only after async field extraction.
+        await pm.logsPage.expectBuildFieldRowVisible('x_axis_1');
 
         await pm.logsPage.searchFieldInBuilder('axis');
 
+        await expect.poll(() => pm.logsPage.getAddXButtonCount()).toBeGreaterThan(0);
         const buttonCount = await pm.logsPage.getAddXButtonCount();
         testLogger.info(`Custom mode + search: ${buttonCount} +X buttons`);
 
