@@ -62,15 +62,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             t(`telemetryAdvisor.effect.state.${effect.state}`)
           }}</OTag>
         </div>
-        <OText variant="body" as="p">{{
-          effect.state === "too_early" && view?.fleet
-            ? t("telemetryAdvisor.effect.tooEarlyRollout")
-            : t(`telemetryAdvisor.effect.explain.${effect.state}`)
-        }}</OText>
-        <OBanner v-if="before.partial.value || after.partial.value" variant="warning" dense>
-          {{ t("telemetryAdvisor.live.partial") }}
-        </OBanner>
+        <OText variant="body" as="p">{{ explainLine }}</OText>
         <ul
+          v-if="effect.state !== 'incomplete'"
           class="flex list-disc flex-col gap-1 ps-5 text-sm"
           data-test="telemetry-advisor-effect-figures"
         >
@@ -187,7 +181,22 @@ const effect = computed(() => {
     measured(before.hits.value, next.before.start_time, next.before.end_time),
     measured(after.hits.value, next.after.start_time, next.after.end_time),
     bytesPerUnit(props.rule.kind, next.stored),
+    {
+      partial: before.partial.value || after.partial.value,
+      rolledOut: next.fleet?.state === "rolled_out",
+    },
   );
+});
+
+const explainLine = computed(() => {
+  const state = effect.value?.state;
+  if (!state) return raw("");
+  if (state === "too_early" && view.value?.fleet)
+    return t("telemetryAdvisor.effect.tooEarlyRollout");
+  if (state === "unknown" && props.rule.kind === "stream") {
+    return t("telemetryAdvisor.effect.explain.unknownStream");
+  }
+  return t(`telemetryAdvisor.effect.explain.${state}`);
 });
 
 const stateVariant = computed(() => {

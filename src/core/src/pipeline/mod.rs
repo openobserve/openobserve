@@ -324,8 +324,23 @@ pub async fn save_pipeline(pipeline: Pipeline) -> Result<(), PipelineError> {
 /// [`save_pipeline`], running `check` after every check of its own and before any write.
 #[tracing::instrument(skip(pipeline, check))]
 pub async fn save_pipeline_checked(
+    pipeline: Pipeline,
+    check: Option<&dyn WriteCheck<Pipeline>>,
+) -> Result<(), PipelineError> {
+    save_pipeline_with(pipeline, check, false).await
+}
+
+/// A new user pipeline only: one whose id exists, or appears meanwhile, fails as modified.
+#[tracing::instrument(skip(pipeline))]
+pub async fn create_user_pipeline(mut pipeline: Pipeline) -> Result<(), PipelineError> {
+    pipeline.kind = PipelineKind::User;
+    save_pipeline_with(pipeline, None, true).await
+}
+
+async fn save_pipeline_with(
     mut pipeline: Pipeline,
     check: Option<&dyn WriteCheck<Pipeline>>,
+    create_only: bool,
 ) -> Result<(), PipelineError> {
     // check if id is missing
     if pipeline.id.is_empty() {
@@ -376,7 +391,15 @@ pub async fn save_pipeline_checked(
         .map_err(trigger_write_error)?;
     }
 
-    if let Err(e) = pipeline::set(&pipeline).await {
+    if create_only && stored.is_some() {
+        return Err(PipelineError::Modified(pipeline.id));
+    }
+    let written = if create_only {
+        pipeline::create(&pipeline).await
+    } else {
+        pipeline::set(&pipeline).await
+    };
+    if let Err(e) = written {
         log::error!("Failed to save pipeline: {e}");
         return Err(e);
     }
@@ -622,7 +645,10 @@ pub async fn enable_pipeline(
         }
     }
 
-    pipeline::update(&pipeline, None).await?;
+    // A toggle is an edit too: a writer holding the version read before it must not undo it.
+    let expected = pipeline.version;
+    pipeline.version += 1;
+    pipeline::update_checked(&pipeline, None, expected).await?;
     Ok(())
 }
 

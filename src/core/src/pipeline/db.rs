@@ -215,6 +215,17 @@ pub async fn set(pipeline: &Pipeline) -> Result<(), PipelineError> {
     Ok(())
 }
 
+/// Inserts a new pipeline only: a racing call that created the same id first wins, and this one
+/// fails as modified.
+pub async fn create(pipeline: &Pipeline) -> Result<(), PipelineError> {
+    if !infra_pipeline::create(pipeline).await? {
+        return Err(PipelineError::Modified(pipeline.id.clone()));
+    }
+    PIPELINE_REFS.upsert(PipelineRef::from(pipeline));
+    update_cache(PipelineTableEvent::Add(pipeline)).await;
+    Ok(())
+}
+
 /// Updates a pipeline entry with the sane values.
 ///
 /// Pipeline validation should be handled by the caller.

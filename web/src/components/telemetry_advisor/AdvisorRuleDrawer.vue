@@ -243,7 +243,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   : t("telemetryAdvisor.rule.pipelineNote")
               }}</OText>
               <OCodeBlock
-                :code="preview.pipeline.kept_text"
+                :code="
+                  preview.pipeline.auto
+                    ? (preview.pipeline.auto_text ?? preview.pipeline.kept_text)
+                    : preview.pipeline.kept_text
+                "
                 lang="sql"
                 copyable
                 data-test="telemetry-advisor-rule-kept"
@@ -410,8 +414,17 @@ const applyKeys = () => {
 };
 
 const summary = computed(() => countSummary(count.hits.value, PREVIEW_DAYS));
+const countComplete = computed(
+  () => count.state.value === "done" && !count.partial.value && count.hits.value.length > 0,
+);
 const countLine = computed(() => {
   const value = summary.value;
+  if (count.partial.value) {
+    return t("telemetryAdvisor.rule.countLinePartial", {
+      matched: raw(formatCount(value.matched)),
+      total: raw(formatCount(value.total)),
+    });
+  }
   const unit =
     preview.value && target.value ? bytesPerUnit(target.value.kind, preview.value.stored) : null;
   const params = {
@@ -486,7 +499,13 @@ const pathOffers = computed(() => {
     : !value.pipeline.not_offered;
 });
 const canTrack = computed(
-  () => !!preview.value && !preview.value.existing && !conditionChanged.value && pathOffers.value,
+  () =>
+    !!preview.value &&
+    !preview.value.existing &&
+    !conditionChanged.value &&
+    pathOffers.value &&
+    (target.value?.kind !== "rows" || countComplete.value) &&
+    !(path.value === "collector_manual" && keysChanged.value),
 );
 
 const openApplied = () => {

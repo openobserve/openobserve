@@ -16,8 +16,8 @@
 //! Telemetry Advisor rules: drops a user applied and the Advisor tracks, one per target.
 
 use sea_orm::{
-    ActiveValue::Set, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QueryOrder,
-    SqlErr, sea_query::Expr,
+    ActiveValue::Set, ColumnTrait, Condition, ConnectionTrait, DbErr, EntityTrait, QueryFilter,
+    QueryOrder, SqlErr, sea_query::Expr,
 };
 
 pub use super::entity::advisor_rules::Model;
@@ -168,6 +168,26 @@ pub async fn delete<C: ConnectionTrait>(conn: &C, org: &str, id: &str) -> Result
     Ok(result.rows_affected > 0)
 }
 
+/// Deletes a rule unless it is pending and was created at or after `pending_since`.
+pub async fn delete_settled<C: ConnectionTrait>(
+    conn: &C,
+    org: &str,
+    id: &str,
+    pending_since: i64,
+) -> Result<bool, Error> {
+    let result = Entity::delete_many()
+        .filter(Column::Org.eq(org))
+        .filter(Column::Id.eq(id))
+        .filter(
+            Condition::any()
+                .add(Column::State.ne(PENDING))
+                .add(Column::CreatedAt.lt(pending_since)),
+        )
+        .exec(conn)
+        .await?;
+    Ok(result.rows_affected > 0)
+}
+
 pub async fn delete_by_org<C: ConnectionTrait>(conn: &C, org: &str) -> Result<(), Error> {
     Entity::delete_many()
         .filter(Column::Org.eq(org))
@@ -285,6 +305,21 @@ mod tests {
         assert!(!delete(&db, "acme", "r1").await.unwrap());
         add(&db, "acme", rule("r2", "h1"), 11).await.unwrap();
         delete_by_org(&db, "acme").await.unwrap();
+        assert!(list(&db, "acme").await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_rule_being_applied_is_not_stopped_until_it_is_stale() {
+        let db = db().await;
+        let pending = NewRule {
+            state: PENDING.into(),
+            ..rule("r1", "h1")
+        };
+        add(&db, "acme", pending, 10).await.unwrap();
+        add(&db, "acme", rule("r2", "h2"), 10).await.unwrap();
+        assert!(!delete_settled(&db, "acme", "r1", 10).await.unwrap());
+        assert!(delete_settled(&db, "acme", "r2", 10).await.unwrap());
+        assert!(delete_settled(&db, "acme", "r1", 11).await.unwrap());
         assert!(list(&db, "acme").await.unwrap().is_empty());
     }
 }
