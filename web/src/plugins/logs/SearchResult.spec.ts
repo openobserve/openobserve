@@ -987,6 +987,24 @@ describe("SearchResult Component", () => {
       expect(fillerIds()).toEqual(["severity"]);
     });
 
+    it("keeps a closed stream-name column closed after a drag", () => {
+      setupColumns(["severity", "host"]);
+      const { data } = wrapper.vm.searchObj;
+      data.stream.selectedStream = ["app", "web"];
+      data.queryResults.hits = [
+        { _timestamp: 1, severity: "", host: "h1", _stream_name: "app" },
+        { _timestamp: 2, severity: "", host: "h2", _stream_name: "web" },
+      ];
+      wrapper.vm.updateGridColumns();
+      expect(columnIds()).toContain("_stream_name");
+      wrapper.vm.closeColumn({ id: "_stream_name" });
+
+      wrapper.vm.handleColumnOrderUpdate(["_timestamp", "host", "severity"]);
+
+      expect(columnIds()).toEqual(["_timestamp", "host", "severity"]);
+      expect(fillerIds()).toEqual(["severity"]);
+    });
+
     it("goes straight to the final columns when the last column is removed", () => {
       setupColumns(["severity", "service_name"]);
 

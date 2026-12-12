@@ -1216,7 +1216,12 @@ export default defineComponent({
           );
           this.updatedLocalLogFilterField();
           // Rebuild so the fill-remaining flag moves to the new last column; the moved one gets its resize handle back.
+          const shown = new Set(this.searchObj.data.resultGrid.columns.map((c: any) => c.id));
           this.updateGridColumns();
+          // The rebuild re-adds a closed _stream_name; a reorder must not bring a column back.
+          this.searchObj.data.resultGrid.columns = this.searchObj.data.resultGrid.columns.filter(
+            (c: any) => shown.has(c.id),
+          );
         }
       }
     },
