@@ -950,6 +950,37 @@ export class HomePage {
         await this.homeRefreshButton.click();
     }
 
+    /** The Alerts card's count boxes: critical, warning, incidents (enterprise) and failing. */
+    async clickOverviewAlertsBox(key) {
+        const box = this.page.locator(`[data-test="overview-alerts-box-${key}"]`);
+        await expect(box, `${key} box on the Overview alerts card`).toBeVisible({ timeout: 40000 });
+        await box.click();
+    }
+
+    async clickOverviewAlertsViewAll() {
+        const link = this.page.locator('[data-test="overview-alerts-view-all"]');
+        await expect(link).toBeVisible({ timeout: 40000 });
+        await link.click();
+    }
+
+    async expectNoNeedsAttentionLine() {
+        await expect(this.homeOverviewPanel).toBeVisible({ timeout: 40000 });
+        await expect(this.homeOverviewPanel).not.toContainText('Needs attention');
+    }
+
+    async expectOverviewSectionForbidden(section) {
+        const denied = this.page.locator(`[data-test="overview-${section}-forbidden"]`);
+        await expect(denied, `${section} card shows no access`).toBeVisible({ timeout: 30000 });
+        await expect(denied).toContainText("You don't have access");
+    }
+
+    async expectNoOverviewErrorStates() {
+        await expect(this.page.locator('[data-test^="overview-"][data-test$="-error"]')).toHaveCount(0);
+        await expect(this.page.locator('[data-test="overview-load-error-empty-state"]')).toHaveCount(0);
+        await expect(this.page.locator('[data-test="overview-no-access-empty-state"]')).toHaveCount(0);
+        await expect(this.page.getByText('Something went wrong')).toHaveCount(0);
+    }
+
     async openPinnedDashboardTab(title) {
         await this.homePageMenu.click();
         await this.page.getByRole('tab', { name: title }).click();
