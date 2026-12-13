@@ -13,9 +13,6 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-//! The `incident_links` job: each pass links the incidents opened in the last hour to the
-//! incidents they may share a failure with, org by org.
-
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     future::Future,
@@ -153,8 +150,6 @@ where
     result
 }
 
-/// One org's pass: reads the cohort and its candidates, judges every pair along the
-/// remembered calls, and writes the rows that changed.
 async fn run_org(org: &str, now: i64) -> anyhow::Result<Summary> {
     let cohort = alert_incident_links::opened_since(org, now - COHORT_WINDOW, COHORT_MAX).await?;
     let Some(oldest) = cohort.iter().map(|i| i.first_alert_at).min() else {
