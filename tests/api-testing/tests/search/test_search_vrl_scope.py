@@ -28,7 +28,7 @@ def vrl_stream(client: OpenObserveClient) -> Generator[tuple[str, int], None, No
     stream = unique_name("pt_vrl_scope")
     now = int(time.time()) * 1_000_000
     rows = [{"_timestamp": now - (i + 1) * 1_000_000, "seq": i, "kind": f"k{i % 3}"} for i in range(5)]
-    rows += [{"_timestamp": now - (i + 1) * 1_800_000_000, "seq": 5 + i, "kind": f"k{(5 + i) % 3}"} for i in range(20)]
+    rows += [{"_timestamp": now - (i + 1) * 600_000_000, "seq": 5 + i, "kind": f"k{(5 + i) % 3}"} for i in range(20)]
     client.streams.ingest_json(stream, rows)
     wait_until(lambda: len(_stream_hits(client, stream, now, 100)) == ROWS, timeout=30, msg="rows not stored")
     yield stream, now

@@ -23,7 +23,7 @@ def paged_stream(client: OpenObserveClient) -> Generator[tuple[str, int], None, 
     stream = unique_name("pt_unlimited_page")
     now = int(time.time()) * 1_000_000
     rows = [{"_timestamp": now - (i + 1) * 1_000_000, "seq": i} for i in range(NEWEST)]
-    rows += [{"_timestamp": now - (i + 1) * 1_800_000_000, "seq": NEWEST + i} for i in range(OLDER)]
+    rows += [{"_timestamp": now - (i + 1) * 600_000_000, "seq": NEWEST + i} for i in range(OLDER)]
     client.streams.ingest_json(stream, rows)
     wait_until(lambda: len(_page(client, stream, now, 0, 100)) == NEWEST + OLDER, timeout=30, msg="rows not stored")
     yield stream, now

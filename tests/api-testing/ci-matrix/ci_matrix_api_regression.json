@@ -54,6 +54,13 @@
       "category": "api_integration_tests"
     },
     {
+      "label": "rows_cache_restart",
+      "_comment": "openobserve#17655: a row cell is cached only once older than ZO_INGEST_ALLOWED_UPTO, so the test spawns its own server from the repo's debug binary and restarts it with a 1 h window.",
+      "target": "tests/regression/test_rows_cache_time_cells.py",
+      "server_env": "",
+      "category": "api_integration_tests"
+    },
+    {
       "label": "promql_mixed_case_name",
       "_comment": "openobserve#13926 only reproduces when stream names keep their case.",
       "target": "tests/regression/test_promql_mixed_case_metric_name.py",
