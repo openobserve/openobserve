@@ -3201,6 +3201,18 @@ describe("ServiceGraphNodeSidePanel dependencies", () => {
     expect(chip("callees").text()).toContain("2 callees →");
   });
 
+  it("lets the facts row wrap at a narrower panel, so the identity chip keeps its own line", async () => {
+    const facts = () => wrapper.get('[data-test="service-graph-node-panel-facts"]').classes();
+    wrapper = mountPanel({ selectedNode: cart, graphData: cartGraph });
+    await flushPromises();
+    expect(facts()).toContain("flex-nowrap");
+    expect(facts()).not.toContain("flex-wrap");
+
+    await wrapper.setProps({ width: 36 });
+    expect(facts()).toContain("flex-wrap");
+    expect(facts()).not.toContain("flex-nowrap");
+  });
+
   it("names the peer when a direction has exactly one edge, and drops an empty direction", async () => {
     wrapper = mountPanel({
       selectedNode: cart,

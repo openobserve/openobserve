@@ -116,7 +116,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <!-- Own line, held from first paint: the title can't squeeze the chips, and chips that land later move nothing. -->
       <div
         v-if="(versionsEnabled && !isInferred) || dependencies.length || noDependencies"
-        class="px-page-edge flex min-h-8 min-w-0 flex-nowrap items-center gap-2 overflow-hidden pb-2"
+        class="px-page-edge flex min-h-8 min-w-0 items-center gap-2 overflow-hidden pb-2"
+        :class="width < 60 ? 'flex-wrap' : 'flex-nowrap'"
         data-test="service-graph-node-panel-facts"
       >
         <div
@@ -162,7 +163,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             data-test="svcver-panel-identity-loading"
           />
         </div>
-        <span v-if="identityShown && graphKnown" class="flex h-4 shrink-0" aria-hidden="true"
+        <span
+          v-if="identityShown && graphKnown"
+          class="h-4 shrink-0"
+          :class="width < 60 ? 'hidden' : 'flex'"
+          aria-hidden="true"
           ><OSeparator vertical
         /></span>
         <div
