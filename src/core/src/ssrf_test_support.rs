@@ -129,6 +129,7 @@ pub(crate) async fn truncated_server() -> String {
 }
 
 /// Base URL of a local server that answers 200 and keeps each raw request head, bytes unchanged.
+#[cfg(not(feature = "enterprise"))]
 pub(crate) async fn capture_server() -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
     use tokio::io::AsyncWriteExt;
     let heads = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
