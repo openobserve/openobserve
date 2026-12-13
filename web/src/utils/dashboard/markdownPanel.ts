@@ -15,30 +15,37 @@
 
 import { marked } from "marked";
 import { sanitizeMarkdownPanel } from "@/utils/dashboard/markdownPanelSanitizer";
-import { DATA_VARIABLE_TYPES, guardPanelResources } from "@/utils/dashboard/panelResourceGuard";
+import {
+  guardPanelResources,
+  maskDataVariables,
+  referencesDataVariable,
+} from "@/utils/dashboard/panelResourceGuard";
 import {
   escapeHtmlValue,
   processVariableContent,
 } from "@/utils/dashboard/variables/variablesUtils";
 
-/** Render panel Markdown to sanitized HTML; variable values go in after parsing, as escaped text, so they never add markup. */
+/** Render panel Markdown to a sanitized fragment to mount as is; variable values go in after parsing, as escaped text, so they never add markup. */
 export const renderMarkdownPanel = (
   content: string,
   variablesData: any,
   context?: { tabId?: string; panelId?: string },
   options?: { allLabel?: string },
-): string => {
-  let template: Node = document.createDocumentFragment();
-  sanitizeMarkdownPanel(
-    toHtml(content, variablesData, context, options?.allLabel, DATA_VARIABLE_TYPES),
-    (fragment) => {
-      template = fragment.cloneNode(true);
-    },
-  );
-  return sanitizeMarkdownPanel(
+): DocumentFragment => {
+  const fragment = sanitizeMarkdownPanel(
     toHtml(content, variablesData, context, options?.allLabel),
-    (fragment) => guardPanelResources(fragment, template),
   );
+  if (referencesDataVariable(content, variablesData)) {
+    const template = toHtml(
+      content,
+      variablesData,
+      context,
+      options?.allLabel,
+      maskDataVariables(),
+    );
+    guardPanelResources(fragment, sanitizeMarkdownPanel(template));
+  }
+  return fragment;
 };
 
 const toHtml = (
@@ -46,13 +53,13 @@ const toHtml = (
   variablesData: unknown,
   context: { tabId?: string; panelId?: string } | undefined,
   allLabel: string | undefined,
-  skipTypes?: string[],
+  mask?: { types: string[]; token: string },
 ): string => {
   const nonce = Math.random().toString(36).slice(2);
   const values: string[] = [];
   const withTokens = processVariableContent(content, variablesData, context, {
     allLabel,
-    skipTypes,
+    mask,
     escapeValue: (value) => {
       values.push(escapeHtmlValue(value));
       return `o2var${nonce}x${values.length - 1}x`;

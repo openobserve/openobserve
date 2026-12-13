@@ -876,7 +876,7 @@ describe("Variables Utils", () => {
     });
   });
 
-  describe("processVariableContent skipTypes", () => {
+  describe("processVariableContent mask", () => {
     const data = {
       values: [
         { name: "q", type: "query_values", value: "alice" },
@@ -886,8 +886,8 @@ describe("Variables Utils", () => {
       ],
     };
 
-    it("prints a fixed token for skipped types in every format and fills the rest", () => {
-      const options = { skipTypes: ["query_values"] };
+    it("prints the token for masked types in every format and fills the rest", () => {
+      const options = { mask: { types: ["query_values"], token: "T" } };
       expect(
         processVariableContent(
           "$q ${q:percentencode} ${q:queryparam} $c",
@@ -895,13 +895,18 @@ describe("Variables Utils", () => {
           undefined,
           options,
         ),
-      ).toBe("o2qv o2qv o2qv logo");
+      ).toBe("T T T logo");
     });
 
-    it("skips a name when any scope's variable has a skipped type", () => {
+    it("masks a name when any scope's variable has a masked type", () => {
       expect(
-        processVariableContent("$s", data, { panelId: "p1" }, { skipTypes: ["query_values"] }),
-      ).toBe("o2qv");
+        processVariableContent(
+          "$s",
+          data,
+          { panelId: "p1" },
+          { mask: { types: ["query_values"], token: "T" } },
+        ),
+      ).toBe("T");
     });
   });
 

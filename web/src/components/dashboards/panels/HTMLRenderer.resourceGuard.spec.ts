@@ -90,37 +90,40 @@ describe("HTMLRenderer resource guard", () => {
     expect(out.querySelector("#o")?.getAttribute("src")).toBe("/web/x?v=alice@corp.example");
   });
 
-  it("drops a data-derived srcset and keeps a static one", async () => {
+  it("drops off-origin srcset and sizes once the panel shows a value, keeping a static src", async () => {
     const out = await render(
       '<img id="d" srcset="https://x.example/p?v=${e} 1x">' +
-        '<img id="s" srcset="https://cdn.example/a.png 1x">',
+        '<img id="s" src="https://cdn.example/a.png" srcset="https://cdn.example/a.png 1x" sizes="9px">',
     );
 
     expect(out.querySelector("#d")?.hasAttribute("srcset")).toBe(false);
-    expect(out.querySelector("#s")?.getAttribute("srcset")).toBe("https://cdn.example/a.png 1x");
+    expect(out.querySelector("#s")?.hasAttribute("srcset")).toBe(false);
+    expect(out.querySelector("#s")?.hasAttribute("sizes")).toBe(false);
+    expect(out.querySelector("#s")?.getAttribute("src")).toBe("https://cdn.example/a.png");
   });
 
-  it("empties a data-derived CSS url() and keeps a static one", async () => {
+  it("empties every off-origin CSS url() once the panel shows a value", async () => {
     const out = await render(
       '<div id="d" style="background:url(https://x.example/?v=${e})"></div>' +
-        '<div id="s" style="background:url(https://cdn.example/s.png)"></div>',
+        '<div id="s" style="background:url(https://cdn.example/s.png)"></div>' +
+        '<div id="o" style="background:url(/web/s.png?v=${e})"></div>',
     );
 
     expect(out.querySelector("#d")?.getAttribute("style")).toBe("background:url()");
-    expect(out.querySelector("#s")?.getAttribute("style")).toBe(
-      "background:url(https://cdn.example/s.png)",
+    expect(out.querySelector("#s")?.getAttribute("style")).toBe("background:url()");
+    expect(out.querySelector("#o")?.getAttribute("style")).toBe(
+      "background:url(/web/s.png?v=alice@corp.example)",
     );
   });
 
-  it("refuses a data-derived iframe with the blocked-embed notice and keeps a static one", async () => {
+  it("refuses every off-origin iframe with the blocked-embed notice once a value shows", async () => {
     const out = await render(
       '<iframe id="d" src="https://x.example/?v=${e}"></iframe>' +
         '<iframe id="s" src="https://embed.example/"></iframe>',
     );
 
-    expect(out.querySelector("#d")).toBeNull();
-    expect(out.querySelector("#s")?.getAttribute("src")).toBe("https://embed.example/");
-    expect(out.querySelectorAll('[data-test="html-renderer-blocked-embed"]')).toHaveLength(1);
+    expect(out.querySelector("iframe")).toBeNull();
+    expect(out.querySelectorAll('[data-test="html-renderer-blocked-embed"]')).toHaveLength(2);
   });
 
   it("keeps a data-derived link but strips ping", async () => {
@@ -131,17 +134,43 @@ describe("HTMLRenderer resource guard", () => {
     );
     expect(out.querySelector("a")?.hasAttribute("ping")).toBe(false);
   });
-  it("refuses a static off-origin iframe whose other attributes carry a value", async () => {
+  it("refuses an off-origin iframe sized through an ancestor's custom property", async () => {
     const out = await render(
-      '<iframe id="n" src="https://other.example/f" name="${e}"></iframe>' +
-        '<iframe id="w" src="https://other.example/f" width="${h}"></iframe>' +
-        '<iframe id="s" src="https://other.example/f" name="static"></iframe>',
+      '<div style="--v:${h}"><iframe style="width:calc(var(--v) * 1px)" src="https://other.example/w"></iframe></div>',
     );
 
-    expect(out.querySelector("#n")).toBeNull();
-    expect(out.querySelector("#w")).toBeNull();
-    expect(out.querySelector("#s")?.getAttribute("src")).toBe("https://other.example/f");
-    expect(out.querySelectorAll('[data-test="html-renderer-blocked-embed"]')).toHaveLength(2);
+    expect(out.querySelector("iframe")).toBeNull();
+    expect(out.querySelectorAll('[data-test="html-renderer-blocked-embed"]')).toHaveLength(1);
+  });
+
+  it("empties a CSS load under an ancestor whose style or name holds a value", async () => {
+    const out = await render(
+      '<div style="display:${h}"><div id="b" style="height:5px;background-image:url(https://other.example/bit)"></div></div>' +
+        '<details name="${h}" open><summary>a</summary></details>' +
+        '<details name="g"><summary>b</summary><div id="d" style="background:url(https://other.example/d)"></div></details>',
+    );
+
+    expect(out.querySelector("#b")?.getAttribute("style")).toBe(
+      "height:5px;background-image:url()",
+    );
+    expect(out.querySelector("#d")?.getAttribute("style")).toBe("background:url()");
+  });
+
+  it("removes off-origin media that plays next to a value shown as text", async () => {
+    const out = await render(
+      '<p>${e}</p><video autoplay muted loop src="https://other.example/v.mp4" poster="https://other.example/p.png"></video>',
+    );
+
+    expect(out.querySelector("video")?.hasAttribute("src")).toBe(false);
+    expect(out.querySelector("video")?.hasAttribute("poster")).toBe(false);
+  });
+
+  it("treats a value equal to a fixed placeholder as shown", async () => {
+    const out = await render('<img src="https://x.example/${e}">', {
+      values: [{ name: "e", type: "query_values", value: "o2qv" }],
+    });
+
+    expect(out.querySelector("img")?.hasAttribute("src")).toBe(false);
   });
 
   it("drops a static off-origin image whose other attributes carry a value", async () => {
@@ -200,6 +229,7 @@ describe("HTMLRenderer resource guard", () => {
     const out = await render(
       '<a id="h" href="https://${h}.other.example/">h</a>' +
         '<a id="q" href="https://other.example/t?id=${e:percentencode}">q</a>' +
+        '<a id="p" href="https://other.example/${h}/x">p</a>' +
         '<svg><a id="sv" href="https://${h}.other.example/"><text>s</text></a></svg>',
     );
 
@@ -208,17 +238,19 @@ describe("HTMLRenderer resource guard", () => {
     expect(out.querySelector("#q")?.getAttribute("href")).toBe(
       "https://other.example/t?id=alice%40corp.example",
     );
+    expect(out.querySelector("#p")?.getAttribute("href")).toBe("https://other.example/db-1/x");
   });
 
-  it("keeps a static off-origin image and iframe next to a value shown as text", async () => {
+  it("keeps a static image but refuses an iframe in a row next to a value shown as text", async () => {
     const out = await render(
-      '<p id="t">${e} ${m}</p><img id="i" src="https://cdn.example/a.png">' +
-        '<iframe id="f" src="https://embed.example/"></iframe>',
+      '<div style="display:flex"><p id="t">${e} ${m}</p><img id="i" src="https://cdn.example/a.png">' +
+        '<iframe id="f" style="flex:1" src="https://embed.example/"></iframe></div>',
     );
 
     expect(out.querySelector("#t")?.textContent).toBe("alice@corp.example a b,c/d");
     expect(out.querySelector("#i")?.getAttribute("src")).toBe("https://cdn.example/a.png");
-    expect(out.querySelector("#f")?.getAttribute("src")).toBe("https://embed.example/");
+    expect(out.querySelector("#f")).toBeNull();
+    expect(out.querySelectorAll('[data-test="html-renderer-blocked-embed"]')).toHaveLength(1);
   });
 
   it("drops a multi-select value in an off-origin URL and keeps it in a same-origin one", async () => {
@@ -239,6 +271,18 @@ describe("HTMLRenderer resource guard", () => {
     const out = await render(html, { values: [] });
     const expected = document.createElement("div");
     expected.append(sanitizeHtmlPanel(html, `#${out.id}`));
+
+    expect(out.innerHTML).toBe(expected.innerHTML);
+  });
+
+  it("renders a panel with only non-data variables exactly as the sanitizer does", async () => {
+    const html =
+      '<p>${c}</p><img src="https://cdn.example/${c}.png" loading="lazy">' +
+      '<iframe src="https://embed.example/${c}"></iframe>' +
+      '<div style="background:url(https://cdn.example/${c}.png)">x</div>';
+    const out = await render(html, { values: [{ name: "c", type: "custom", value: "logo" }] });
+    const expected = document.createElement("div");
+    expected.append(sanitizeHtmlPanel(html.replaceAll("${c}", "logo"), `#${out.id}`));
 
     expect(out.innerHTML).toBe(expected.innerHTML);
   });
