@@ -15,7 +15,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
-  <div class="scroll h-full w-full overflow-auto" data-test="html-renderer-scroll-container">
+  <div
+    class="scroll h-full w-full overflow-auto [anchor-scope:all]"
+    data-test="html-renderer-scroll-container"
+  >
     <div
       ref="contentRef"
       class="min-h-full shrink-0"
@@ -56,7 +59,7 @@ import {
   sanitizeHtmlPanel,
 } from "@/utils/dashboard/htmlPanelSanitizer";
 import {
-  DATA_DASHBOARD_KEY,
+  GUARDED_DASHBOARD_KEY,
   fillMasked,
   guardPanelResources,
   randomHex,
@@ -94,7 +97,7 @@ export default defineComponent({
     const { t } = useI18nTyped();
     const contentRef = ref<HTMLElement | null>(null);
     const refusedEmbeds = shallowRef<RefusedEmbed[]>([]);
-    const dataDashboard = inject(DATA_DASHBOARD_KEY, null);
+    const guardedDashboard = inject(GUARDED_DASHBOARD_KEY, null);
     const scopeId = `${PANEL_SCOPE_PREFIX}${randomHex()}`;
 
     const fillVariables = (mask?: DataVariableMask) =>
@@ -116,7 +119,7 @@ export default defineComponent({
       const prefix = `#${scopeId}`;
       const fragment = sanitizeHtmlPanel(processedContent.value ?? "", prefix, refuse(false));
       // a style rule can read page state and toggle this panel's own loads, so a styled panel is guarded too
-      const guardAll = dataDashboard?.value === true || hasAuthorStyle(fragment);
+      const guardAll = guardedDashboard?.value === true || hasAuthorStyle(fragment);
       if (guardAll || referencesDataVariable(props.htmlContent, props.variablesData)) {
         const { masked, usesData } = fillMasked(fillVariables);
         if (guardAll || usesData)
@@ -127,7 +130,7 @@ export default defineComponent({
     };
 
     onMounted(renderContent);
-    watch([processedContent, () => dataDashboard?.value], renderContent, { flush: "post" });
+    watch([processedContent, () => guardedDashboard?.value], renderContent, { flush: "post" });
 
     return {
       t,

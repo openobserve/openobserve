@@ -18,8 +18,8 @@ import type { InjectionKey, Ref } from "vue";
 /** Variable types whose values come from a search run as the viewer, not from the panel author. */
 export const DATA_VARIABLE_TYPES = ["query_values"];
 
-/** True while the shown dashboard defines a data variable. */
-export const DATA_DASHBOARD_KEY: InjectionKey<Ref<boolean>> = Symbol("dataDashboard");
+/** True while the shown dashboard needs every HTML and Markdown panel guarded. */
+export const GUARDED_DASHBOARD_KEY: InjectionKey<Ref<boolean>> = Symbol("guardedDashboard");
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -36,6 +36,8 @@ const CSS_NEWLINE = /^[\n\r\f]$/;
 const CSS_WHITESPACE = /^[ \t\n\r\f]$/;
 
 // same-origin routes that fetch or redirect to a URL named in the request
+const STYLE_TAG = /<style/i;
+
 const SERVER_FETCH_PATH = /(^|\/)(proxy\/|oauth\/authorize(?![\w-]))/i;
 
 /** Mask for `processVariableContent`: data variables print `token`, and each substitution calls `onUse`. */
@@ -45,7 +47,13 @@ type CssToken = { start: number; end: number; value: string; quoted: boolean };
 
 type VariablesData = { values?: { name?: string; type?: string }[] } | null | undefined;
 
-type DashboardDefinition = { variables?: { list?: { type?: string }[] } } | null | undefined;
+type DashboardDefinition =
+  | {
+      variables?: { list?: { type?: string }[] };
+      tabs?: { panels?: { type?: string; htmlContent?: string }[] }[];
+    }
+  | null
+  | undefined;
 
 /** Random hex no panel author can predict. */
 export const randomHex = (): string =>
@@ -62,10 +70,15 @@ export const referencesDataVariable = (content: string, variablesData: Variables
       content.includes(variable.name),
   );
 
-/** The app shows a data variable's value outside any panel (selector, titles), and panel CSS can match page-wide, so every panel is guarded. */
-export const dashboardShowsDataValues = (dashboard: DashboardDefinition): boolean =>
+/** True when the dashboard defines a data variable, whose value the app shows outside any panel, or any HTML panel has a style block, whose names and rules are page-global. */
+export const dashboardGuardsPanels = (dashboard: DashboardDefinition): boolean =>
   (dashboard?.variables?.list ?? []).some((variable) =>
     DATA_VARIABLE_TYPES.includes(variable?.type ?? ""),
+  ) ||
+  (dashboard?.tabs ?? []).some((tab) =>
+    (tab?.panels ?? []).some(
+      (panel) => panel?.type === "html" && STYLE_TAG.test(panel?.htmlContent ?? ""),
+    ),
   );
 
 /** Runs `fill` with data variables masked by a token random per call, so no real value can equal it; `usesData` is true once any data placeholder was substituted, whatever its value. */

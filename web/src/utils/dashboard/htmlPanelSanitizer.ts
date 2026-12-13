@@ -34,7 +34,11 @@ const NAMED_ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quo
 /** Each HTML panel's CSS is scoped to an id with this prefix and a random suffix; authored ids and classes may not use it. */
 export const PANEL_SCOPE_PREFIX = "o2-html-panel-";
 
-type ScopableRule = CSSRule & { selectorText?: string; cssRules?: CSSRuleList };
+type ScopableRule = CSSRule & {
+  selectorText?: string;
+  cssRules?: CSSRuleList;
+  deleteRule?: (index: number) => void;
+};
 
 // A private instance keeps the iframe hook out of every other sanitize call in the app.
 export const htmlPanelPurifier = DOMPurify(window);
@@ -123,6 +127,8 @@ const prefixSelectors = (rules: CSSRuleList, prefix: string): void => {
             : `${prefix} ${trimmed}`;
         })
         .join(", ");
+      // a nested selector is not prefixed, and & or :has() can make it match outside the panel
+      for (let i = (rule.cssRules?.length ?? 0) - 1; i >= 0; i--) rule.deleteRule?.(i);
     } else if (rule?.cssRules) {
       // any grouping rule (@media, @supports, @layer, @container, ...) would otherwise apply page-wide
       prefixSelectors(rule.cssRules, prefix);

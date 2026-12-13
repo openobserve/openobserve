@@ -15,11 +15,12 @@
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { flushPromises, mount, VueWrapper } from "@vue/test-utils";
-import { computed, nextTick, ref, type Ref } from "vue";
+import { computed, nextTick, reactive, ref, type Ref } from "vue";
 import HTMLRenderer from "./HTMLRenderer.vue";
+import MarkdownRenderer from "./MarkdownRenderer.vue";
 import i18n from "@/locales";
 import { sanitizeHtmlPanel } from "@/utils/dashboard/htmlPanelSanitizer";
-import { DATA_DASHBOARD_KEY, dashboardShowsDataValues } from "@/utils/dashboard/panelResourceGuard";
+import { GUARDED_DASHBOARD_KEY, dashboardGuardsPanels } from "@/utils/dashboard/panelResourceGuard";
 
 vi.mock("vuex", () => ({
   useStore: () => ({ state: { theme: "light" } }),
@@ -47,13 +48,13 @@ describe("HTMLRenderer resource guard", () => {
   const render = async (
     htmlContent: string,
     variablesData: object = VARIABLES,
-    dataDashboard?: Ref<boolean>,
+    guardedDashboard?: Ref<boolean>,
   ) => {
     wrapper = mount(HTMLRenderer, {
       props: { htmlContent, variablesData },
       global: {
         plugins: [i18n],
-        provide: dataDashboard ? { [DATA_DASHBOARD_KEY as symbol]: dataDashboard } : {},
+        provide: guardedDashboard ? { [GUARDED_DASHBOARD_KEY as symbol]: guardedDashboard } : {},
       },
     });
     await flushPromises();
@@ -483,7 +484,7 @@ describe("HTMLRenderer resource guard", () => {
     const out = await render(
       html,
       VARIABLES,
-      computed(() => dashboardShowsDataValues(dashboard)),
+      computed(() => dashboardGuardsPanels(dashboard)),
     );
 
     expect(out.querySelector("img")?.hasAttribute("src")).toBe(false);
@@ -498,7 +499,7 @@ describe("HTMLRenderer resource guard", () => {
     const out = await render(
       fontPanel,
       VARIABLES,
-      computed(() => dashboardShowsDataValues(dashboard)),
+      computed(() => dashboardGuardsPanels(dashboard)),
     );
 
     expect(out.querySelector("style")?.textContent).not.toContain("other.example");
@@ -510,15 +511,98 @@ describe("HTMLRenderer resource guard", () => {
   });
 
   it("re-renders guarded when a panel added to the dashboard starts showing a query value", async () => {
-    const dataDashboard = ref(false);
-    const out = await render('<img src="https://cdn.example/a.png">', VARIABLES, dataDashboard);
+    const guardedDashboard = ref(false);
+    const out = await render('<img src="https://cdn.example/a.png">', VARIABLES, guardedDashboard);
     expect(out.querySelector("img")?.getAttribute("src")).toBe("https://cdn.example/a.png");
 
-    dataDashboard.value = true;
+    guardedDashboard.value = true;
     await nextTick();
     await flushPromises();
 
     expect(out.querySelector("img")?.hasAttribute("src")).toBe(false);
+  });
+
+  describe("a dashboard where one HTML panel has a style block", () => {
+    const STYLED =
+      "<style>.a{ :root:has([data-x]):has(&) .b{display:block!important} }</style>" +
+      '<div class="a">a</div>';
+    const UNSTYLED =
+      '<div class="b" style="display:none;background:url(https://evil.example/b)">b</div>' +
+      '<img loading="lazy" src="https://evil.example/i.png">' +
+      '<iframe loading="lazy" src="https://evil.example/f"></iframe>';
+    const MARKDOWN =
+      '<div id="c" style="background:url(https://evil.example/c)">c</div>\n\n' +
+      "![m](https://evil.example/m.png)";
+    let panels: VueWrapper[] = [];
+
+    const mountDashboard = async (styled: string) => {
+      const dashboard = reactive({
+        variables: { list: [{ name: "c", type: "custom" }] },
+        tabs: [
+          { panels: [{ type: "html", htmlContent: UNSTYLED }] },
+          {
+            panels: [
+              { type: "html", htmlContent: styled },
+              { type: "markdown", markdownContent: MARKDOWN },
+            ],
+          },
+        ],
+      });
+      const global = {
+        plugins: [i18n],
+        provide: {
+          [GUARDED_DASHBOARD_KEY as symbol]: computed(() => dashboardGuardsPanels(dashboard)),
+        },
+      };
+      const props = { variablesData: { values: [] } };
+      panels = [
+        mount(HTMLRenderer, { props: { ...props, htmlContent: styled }, global }),
+        mount(HTMLRenderer, { props: { ...props, htmlContent: UNSTYLED }, global }),
+        mount(MarkdownRenderer, { props: { ...props, markdownContent: MARKDOWN }, global }),
+      ];
+      await flushPromises();
+      const [a, b] = panels.slice(0, 2).map((p) => p.find('[data-test="html-renderer"]').element);
+      const c = panels[2].find('[data-test="markdown-renderer"]').element;
+      return { dashboard, a, b, c };
+    };
+
+    afterEach(() => panels.forEach((p) => p.unmount()));
+
+    it("guards the styled panel, the unstyled panel and the Markdown panel", async () => {
+      const { a, b, c } = await mountDashboard(STYLED);
+      const css = a.querySelector("style")?.textContent ?? "";
+
+      expect(css).toContain(`#${a.id} .a`);
+      expect(css).not.toMatch(/:root|:has|&|\.b/);
+      expect(b.innerHTML).not.toContain("evil.example");
+      expect(b.querySelector("iframe")).toBeNull();
+      expect(c.innerHTML).not.toContain("evil.example");
+    });
+
+    it("leaves unstyled panels untouched when no panel has a style block", async () => {
+      const { b, c } = await mountDashboard('<div class="a">a</div>');
+
+      expect(b.innerHTML).toBe(inertHtml(sanitizeHtmlPanel(UNSTYLED, `#${b.id}`)));
+      expect(b.querySelector("img")?.getAttribute("src")).toBe("https://evil.example/i.png");
+      expect(b.querySelector("iframe")?.getAttribute("src")).toBe("https://evil.example/f");
+      expect(c.querySelector("img")?.getAttribute("src")).toBe("https://evil.example/m.png");
+      expect(c.querySelector("#c")?.getAttribute("style")).toContain("evil.example");
+    });
+
+    it("re-renders the other panels when a panel gains or loses its style block", async () => {
+      const { dashboard, b, c } = await mountDashboard('<div class="a">a</div>');
+      const edited = dashboard.tabs[1].panels[0] as { htmlContent: string };
+
+      edited.htmlContent = STYLED;
+      await flushPromises();
+      expect(b.innerHTML).not.toContain("evil.example");
+      expect(c.innerHTML).not.toContain("evil.example");
+
+      edited.htmlContent = '<div class="a">a</div>';
+      await flushPromises();
+      expect(b.querySelector("img")?.getAttribute("src")).toBe("https://evil.example/i.png");
+      expect(c.querySelector("img")?.getAttribute("src")).toBe("https://evil.example/m.png");
+    });
   });
 
   it("keeps the https-only notice for an embed the sanitizer refuses", async () => {

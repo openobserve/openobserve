@@ -15,7 +15,7 @@
 
 import { describe, expect, it, vi } from "vitest";
 import {
-  dashboardShowsDataValues,
+  dashboardGuardsPanels,
   fillMasked,
   guardPanelResources,
 } from "@/utils/dashboard/panelResourceGuard";
@@ -46,7 +46,7 @@ describe("fillMasked", () => {
   });
 });
 
-describe("dashboardShowsDataValues", () => {
+describe("dashboardGuardsPanels", () => {
   const VARIABLES = {
     list: [
       { name: "region", type: "query_values" },
@@ -55,13 +55,46 @@ describe("dashboardShowsDataValues", () => {
   };
 
   it("is true when the dashboard defines a query_values variable, even one no panel references", () => {
-    expect(dashboardShowsDataValues({ variables: VARIABLES })).toBe(true);
+    expect(dashboardGuardsPanels({ variables: VARIABLES })).toBe(true);
   });
 
   it("is false without a query_values variable", () => {
-    expect(dashboardShowsDataValues({ variables: { list: [{ type: "custom" }] } })).toBe(false);
-    expect(dashboardShowsDataValues({})).toBe(false);
-    expect(dashboardShowsDataValues(undefined)).toBe(false);
+    expect(dashboardGuardsPanels({ variables: { list: [{ type: "custom" }] } })).toBe(false);
+    expect(dashboardGuardsPanels({})).toBe(false);
+    expect(dashboardGuardsPanels(undefined)).toBe(false);
+  });
+
+  const withPanels = (...panels: Record<string, string>[]) => ({
+    variables: { list: [{ type: "custom" }] },
+    tabs: [{ panels: [{ type: "html", htmlContent: "<p>plain</p>" }] }, { panels }],
+  });
+
+  it("is true when an HTML panel on any tab has a style block, in any case or inside SVG", () => {
+    expect(
+      dashboardGuardsPanels(withPanels({ type: "html", htmlContent: "<style>p{}</style>" })),
+    ).toBe(true);
+    expect(
+      dashboardGuardsPanels(withPanels({ type: "html", htmlContent: "<STYLE>p{}</STYLE>" })),
+    ).toBe(true);
+    expect(
+      dashboardGuardsPanels(
+        withPanels({ type: "html", htmlContent: "<svg><style>.s{fill:red}</style></svg>" }),
+      ),
+    ).toBe(true);
+  });
+
+  it("is false when no HTML panel has a style block, since Markdown panels drop style", () => {
+    expect(
+      dashboardGuardsPanels(
+        withPanels(
+          { type: "html", htmlContent: '<div style="color:red">inline only</div>' },
+          { type: "line" },
+          { type: "html" },
+          { type: "markdown", markdownContent: "<style>p{}</style>" },
+        ),
+      ),
+    ).toBe(false);
+    expect(dashboardGuardsPanels({ tabs: [{}, { panels: [] }] })).toBe(false);
   });
 });
 
