@@ -22,9 +22,12 @@
 //!
 //! Idempotency: Checks for existing incidents before creation to prevent duplicates.
 
-use infra::{errors::Result, table::alert_incidents};
+use infra::{
+    errors::Result,
+    table::{alert_incident_links, alert_incidents},
+};
 use o2_enterprise::enterprise::super_cluster::queue::{
-    IncidentMessage, IncidentUnmuteMessage, Message,
+    IncidentLinkMessage, IncidentMessage, IncidentUnmuteMessage, Message,
 };
 
 pub(crate) async fn process(msg: Message) -> Result<()> {
@@ -40,6 +43,16 @@ pub(crate) async fn process_membership(msg: Message) -> Result<()> {
         infra::errors::Error::Message(format!("[INCIDENTS] Failed to deserialize membership: {e}"))
     })?;
     o2_enterprise::enterprise::alerts::incident_membership::apply_replicated(msg).await
+}
+
+/// Applies the link only when newer than the stored row, so a redelivered or late message
+/// changes nothing; neither incident need exist yet.
+pub(crate) async fn process_link(msg: Message) -> Result<()> {
+    let IncidentLinkMessage { link } = msg.try_into().map_err(|e| {
+        infra::errors::Error::Message(format!("[INCIDENTS] Failed to deserialize link: {e}"))
+    })?;
+    alert_incident_links::apply_newer(link).await?;
+    Ok(())
 }
 
 pub(crate) async fn process_unmute(msg: Message) -> Result<()> {
@@ -175,9 +188,10 @@ pub(crate) async fn process_msg(msg: IncidentMessage) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use infra::table::entity::{
-        alert_incident_alerts, alert_incidents as incident_rows, alert_pair_verdicts, alert_states,
-        incident_events,
+        alert_incident_alerts, alert_incident_links as link_rows, alert_incidents as incident_rows,
+        alert_pair_verdicts, alert_states, incident_events,
     };
+    use o2_enterprise::enterprise::super_cluster::queue::MessageType;
     use sea_orm::{ConnectionTrait, Schema};
 
     use super::*;
@@ -200,6 +214,7 @@ mod tests {
                     schema.create_table_from_entity(alert_incident_alerts::Entity),
                     schema.create_table_from_entity(incident_events::Entity),
                     schema.create_table_from_entity(alert_pair_verdicts::Entity),
+                    schema.create_table_from_entity(link_rows::Entity),
                     schema.create_table_from_entity(alert_states::Entity),
                 ] {
                     conn.execute(backend.build(table.if_not_exists()))
@@ -443,5 +458,50 @@ mod tests {
             vec![(ONSET, Some(RECOVERED)), (LATER, Some(RECOVERED))],
             "without an onset every open firing of the alert resolves, as before"
         );
+    }
+
+    fn link_message(org: &str, direction: &str, updated_at: i64) -> Message {
+        let link = link_rows::Model {
+            org_id: org.to_string(),
+            incident_a: "inc-a".to_string(),
+            incident_b: "inc-b".to_string(),
+            direction: direction.to_string(),
+            path: "[]".to_string(),
+            created_at: 1,
+            updated_at,
+        };
+        let payload = config::utils::json::to_vec(&IncidentLinkMessage { link }).unwrap();
+        Message::new(
+            format!("/incidents/{org}/inc-a"),
+            Some(payload.into()),
+            None,
+            true,
+            MessageType::IncidentLink,
+        )
+    }
+
+    #[tokio::test]
+    async fn a_redelivered_or_out_of_order_link_changes_nothing_and_needs_no_incident() {
+        meta_store().await;
+        let org = format!("links_{}", config::ider::ksuid());
+        // delivered newest first, then the older one and a redelivery of the newest
+        for (direction, at) in [("a_to_b", 30), ("none", 10), ("a_to_b", 30)] {
+            process_link(link_message(&org, direction, at))
+                .await
+                .unwrap();
+        }
+        let held = alert_incident_links::get(&org, "inc-b", "inc-a")
+            .await
+            .unwrap();
+        let held = held.expect("the link landed without either incident");
+        assert_eq!((held.direction.as_str(), held.updated_at), ("a_to_b", 30));
+
+        process_link(link_message(&org, "withdrawn", 40))
+            .await
+            .unwrap();
+        let held = alert_incident_links::get(&org, "inc-a", "inc-b")
+            .await
+            .unwrap();
+        assert_eq!(held.unwrap().direction, "withdrawn");
     }
 }
