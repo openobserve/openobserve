@@ -19975,7 +19975,6 @@
       "empty": "Brak spanów pasujących do tego filtra w wybranym zakresie czasu",
       "loadFailed": "Nie udało się wczytać grup"
     },
-    "nlNeedsSql": "To pytanie wymaga SQL; otwórz je w Logach",
     "scope": {
       "label": "Zakres",
       "all": "Wszystkie spany",

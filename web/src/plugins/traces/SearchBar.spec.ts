@@ -2174,16 +2174,71 @@ describe("SearchBar", () => {
       searchObjInstance.meta.sqlMode = false;
     });
 
-    it("keeps the user's text and says the question needs SQL when no filter fits", async () => {
+    it("writes the generated SQL itself when no filter fits, and Spans turns SQL Mode on", async () => {
       nlFilterMock.mockReturnValue(null);
+      searchObjInstance.meta.searchMode = "spans";
+      searchObjInstance.meta.sqlMode = false;
+      searchObjInstance.data.stream.streamLists = [{ label: "default", value: "default" }] as any;
       wrapper = mountSearchBar();
       await flushPromises();
       const sql = "SELECT service_name, count(*) FROM default GROUP BY service_name";
-      expect(editor().props("transformGeneratedQuery")(sql)).toBeNull();
-      expect(toastMock).toHaveBeenCalledWith({
-        message: "traces.nlNeedsSql",
-        variant: "warning",
-      });
+      const written = editor().props("transformGeneratedQuery")(sql);
+      expect(written).toBe(sql);
+      expect(toastMock).not.toHaveBeenCalled();
+
+      editor().vm.$emit("update:query", written);
+      await flushPromises();
+      expect(searchObjInstance.meta.sqlMode).toBe(true);
+      expect(searchObjInstance.data.editorValue).toBe(sql);
+      expect(wrapper.emitted("searchdata")).toBeUndefined();
+    });
+
+    it("turns SQL Mode on for generated SQL whose stream the page does not list, keeping the filter", async () => {
+      nlFilterMock.mockReturnValue(null);
+      searchObjInstance.meta.searchMode = "spans";
+      searchObjInstance.meta.sqlMode = false;
+      searchObjInstance.data.stream.streamLists = [{ label: "default", value: "default" }] as any;
+      wrapper = mountSearchBar();
+      await flushPromises();
+      editor().vm.$emit("update:query", "service_name = 'cart'");
+      const sql =
+        "SELECT extract(hour FROM _timestamp) AS h, count(*) FROM default GROUP BY extract(hour FROM _timestamp)";
+      editor().vm.$emit("update:query", editor().props("transformGeneratedQuery")(sql));
+      await flushPromises();
+      expect(searchObjInstance.meta.sqlMode).toBe(true);
+      expect(searchObjInstance.data.editorValue).toBe(sql);
+      wrapper.vm.setSqlMode(false);
+      expect(searchObjInstance.data.editorValue).toBe("service_name = 'cart'");
+    });
+
+    it("gives back a filter that came from a link and never ran when SQL Mode turns off", async () => {
+      nlFilterMock.mockReturnValue(null);
+      searchObjInstance.meta.searchMode = "spans";
+      searchObjInstance.meta.sqlMode = false;
+      wrapper = mountSearchBar();
+      await flushPromises();
+      editor().vm.$emit("update:query", "duration > 10");
+      searchObjInstance.data.editorValue = "service_name = 'cart'";
+      editor().props("transformGeneratedQuery")("SELECT count(*) FROM default");
+      wrapper.vm.setSqlMode(false);
+      expect(searchObjInstance.data.editorValue).toBe("service_name = 'cart'");
+    });
+
+    it("leaves SQL Mode off in the Traces view when the generated SQL needs it", async () => {
+      nlFilterMock.mockReturnValue(null);
+      searchObjInstance.meta.searchMode = "traces";
+      searchObjInstance.meta.sqlMode = false;
+      searchObjInstance.data.stream.streamLists = [{ label: "default", value: "default" }] as any;
+      wrapper = mountSearchBar();
+      await flushPromises();
+      const sql = "SELECT service_name, count(*) FROM default GROUP BY service_name";
+      const written = editor().props("transformGeneratedQuery")(sql);
+      expect(written).toBe(sql);
+
+      editor().vm.$emit("update:query", written);
+      await flushPromises();
+      expect(searchObjInstance.meta.sqlMode).toBe(false);
+      expect(toastMock).not.toHaveBeenCalled();
     });
 
     it("keeps the builder toggle beside the AI button in both modes, and hides it in AI mode", async () => {

@@ -19975,7 +19975,6 @@
       "empty": "Aucun span ne correspond à ce filtre dans la plage de temps sélectionnée",
       "loadFailed": "Impossible de charger les groupes"
     },
-    "nlNeedsSql": "Cette question nécessite du SQL ; ouvrez-la dans Logs",
     "scope": {
       "label": "Portée",
       "all": "Tous les spans",

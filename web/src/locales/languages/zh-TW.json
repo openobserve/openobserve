@@ -19970,7 +19970,6 @@
       "empty": "所選時間範圍內沒有符合此篩選條件的 Span",
       "loadFailed": "無法載入群組"
     },
-    "nlNeedsSql": "此問題需要 SQL；請在日誌中開啟",
     "scope": {
       "label": "範圍",
       "all": "所有 Span",

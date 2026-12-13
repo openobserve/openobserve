@@ -19975,7 +19975,6 @@
       "empty": "所选时间范围内没有 Span 匹配此过滤器",
       "loadFailed": "无法加载分组"
     },
-    "nlNeedsSql": "此问题需要用 SQL，请在日志中打开",
     "scope": {
       "label": "范围",
       "all": "所有 Span",
