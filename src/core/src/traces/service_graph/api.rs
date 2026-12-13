@@ -132,8 +132,10 @@ struct RememberedContext {
     flush_secs: i64,
     env_scoped: bool,
     node_only_services: bool,
-    /// A narrowed read sees one neighbourhood, so it cannot tell a quiet stream.
+    /// A node outside it, read only through edges, gets no state.
     around: Option<Vec<String>>,
+    /// Live nodes outside the neighbourhood; one the history brings back keeps its live record.
+    pruned: Vec<ServiceNode>,
 }
 
 /// GetCurrentTopology
@@ -578,7 +580,7 @@ async fn topology_v4(
 
     let (input, mut meta, source) = fetch_topology(org_id, filter, start_time, end_time).await?;
     let node_only_services = input.node_only_services;
-    let (mut nodes, mut edges) = build_live(input, around.as_deref());
+    let (mut nodes, mut edges, pruned) = build_live(input, around.as_deref());
     if query.remembered == Some(true) {
         let flush_secs = super::v4::Settings::from_config().flush_secs as i64;
         let read = if edges.len() > REMEMBERED_MAX_LIVE_EDGES {
@@ -595,6 +597,7 @@ async fn topology_v4(
                     env_scoped: filter.agent_env.is_some(),
                     node_only_services,
                     around: around.clone(),
+                    pruned,
                 };
                 meta.quiet_streams = apply_remembered(&read, &ctx, &mut nodes, &mut edges);
                 RememberedStatus::Ok
@@ -651,22 +654,27 @@ fn take_verdict(memory: &mut ItemMemory, verdict: Option<&ItemMemory>) {
 }
 
 /// The live graph of the whole window, pruned to the neighbourhood of `around`, so a node's
-/// health is the one the full graph shows.
+/// health is the one the full graph shows; the nodes pruned away come last.
 #[cfg(feature = "enterprise")]
 fn build_live(
     input: TopologyInput,
     around: Option<&[String]>,
-) -> (Vec<ServiceNode>, Vec<ServiceEdge>) {
+) -> (Vec<ServiceNode>, Vec<ServiceEdge>, Vec<ServiceNode>) {
     let (mut nodes, mut edges) = o2_enterprise::enterprise::service_graph::build_topology_v4(input);
-    if let Some(names) = around {
-        prune_to_services(&mut nodes, &mut edges, names);
-    }
-    (nodes, edges)
+    let pruned = around.map_or_else(Vec::new, |names| {
+        prune_to_services(&mut nodes, &mut edges, names)
+    });
+    (nodes, edges, pruned)
 }
 
-/// Keeps the edges touching `names` and the nodes of those and of the edges' endpoints.
+/// Keeps the edges touching `names` and the nodes of those and of the edges' endpoints; returns
+/// the nodes it drops.
 #[cfg(feature = "enterprise")]
-fn prune_to_services(nodes: &mut Vec<ServiceNode>, edges: &mut Vec<ServiceEdge>, names: &[String]) {
+fn prune_to_services(
+    nodes: &mut Vec<ServiceNode>,
+    edges: &mut Vec<ServiceEdge>,
+    names: &[String],
+) -> Vec<ServiceNode> {
     let wanted: HashSet<&str> = names.iter().map(String::as_str).collect();
     edges.retain(|e| {
         wanted.contains(e.to.as_str()) || e.from.as_deref().is_some_and(|f| wanted.contains(f))
@@ -676,7 +684,11 @@ fn prune_to_services(nodes: &mut Vec<ServiceNode>, edges: &mut Vec<ServiceEdge>,
         .flat_map(|e| [e.from.as_deref(), Some(e.to.as_str())])
         .flatten()
         .collect();
-    nodes.retain(|n| wanted.contains(n.id.as_str()) || endpoints.contains(n.id.as_str()));
+    let (kept, pruned) = std::mem::take(nodes)
+        .into_iter()
+        .partition(|n| wanted.contains(n.id.as_str()) || endpoints.contains(n.id.as_str()));
+    *nodes = kept;
+    pruned
 }
 
 /// Adds what the live graph lacks and the state of every node and edge; returns the quiet streams.
@@ -707,10 +719,15 @@ fn apply_remembered(
         remembered: true,
         ..Default::default()
     };
-    nodes.extend(new_nodes.into_iter().map(|n| ServiceNode {
-        memory: remembered.clone(),
-        ..n
-    }));
+    nodes.extend(new_nodes.into_iter().map(
+        |n| match ctx.pruned.iter().find(|live| live.id == n.id) {
+            Some(live) => live.clone(),
+            None => ServiceNode {
+                memory: remembered.clone(),
+                ..n
+            },
+        },
+    ));
     edges.extend(new_edges.into_iter().map(|e| ServiceEdge {
         memory: remembered.clone(),
         ..e
@@ -2274,6 +2291,7 @@ mod tests {
                 env_scoped: false,
                 node_only_services,
                 around: None,
+                pruned: vec![],
             }
         }
 
@@ -2397,14 +2415,66 @@ mod tests {
                 node_only_services: false,
                 ..Default::default()
             };
-            let (whole, _) = build_live(input.clone(), None);
+            let (whole, ..) = build_live(input.clone(), None);
             let health = |nodes: &[ServiceNode]| nodes.iter().find(|n| n.id == "b").unwrap().errors;
             assert_eq!(health(&whole), 100);
-            let (nodes, edges) = build_live(input, Some(&["a".to_string()]));
+            let (nodes, edges, pruned) = build_live(input, Some(&["a".to_string()]));
             assert_eq!(health(&nodes), 100, "x's failing calls still count for b");
             let ids: Vec<_> = nodes.iter().map(|n| n.id.as_str()).collect();
             assert_eq!(ids, ["a", "b"]);
             assert_eq!(edges.len(), 1);
+            let dropped: Vec<_> = pruned.iter().map(|n| n.id.as_str()).collect();
+            assert_eq!(dropped, ["c", "p", "q", "x"]);
+        }
+
+        #[test]
+        fn test_a_node_the_history_brings_back_keeps_its_live_record() {
+            let input = TopologyInput {
+                edges: vec![
+                    MetricEdge {
+                        client: "x".to_string(),
+                        server: "b".to_string(),
+                        requests: 40.0,
+                        errors: 4.0,
+                        ..Default::default()
+                    },
+                    MetricEdge {
+                        client: "b".to_string(),
+                        server: "c".to_string(),
+                        requests: 40.0,
+                        ..Default::default()
+                    },
+                ],
+                nodes: vec![MetricNode {
+                    server: "b".to_string(),
+                    requests_server: 40.0,
+                    ..Default::default()
+                }],
+                node_only_services: true,
+                ..Default::default()
+            };
+            let around = vec!["a".to_string()];
+            let (mut nodes, mut edges, pruned) = build_live(input, Some(&around));
+            assert!(nodes.is_empty() && edges.is_empty());
+            let live_b = pruned.iter().find(|n| n.id == "b").unwrap().clone();
+            assert!(live_b.requests > 0);
+            let grid = Grid::ending_at(end());
+            let read = read(vec![edge("a", "b", "", silent_tail(&grid))], vec![]);
+            let ctx = RememberedContext {
+                around: Some(around),
+                pruned,
+                ..ctx(true)
+            };
+            apply_remembered(&read, &ctx, &mut nodes, &mut edges);
+            let b = nodes.iter().find(|n| n.id == "b").unwrap();
+            assert!(!b.memory.remembered);
+            assert_eq!(
+                (b.requests, b.errors, b.error_rate),
+                (live_b.requests, live_b.errors, live_b.error_rate)
+            );
+            let a = nodes.iter().find(|n| n.id == "a").unwrap();
+            assert!(a.memory.remembered);
+            assert!(edges.iter().all(|e| e.memory.remembered));
         }
 
         #[test]
