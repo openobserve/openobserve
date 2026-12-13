@@ -173,7 +173,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <div
           v-if="graphKnown"
           role="group"
-          class="flex shrink-0 flex-nowrap items-center gap-1.5"
+          class="flex items-center gap-1.5"
+          :class="width < 60 ? 'max-w-full min-w-0 flex-wrap' : 'shrink-0 flex-nowrap'"
           :aria-label="t('assistant.entry.dependencies')"
           data-test="service-graph-node-panel-dependencies"
         >

@@ -3213,6 +3213,19 @@ describe("ServiceGraphNodeSidePanel dependencies", () => {
     expect(facts()).not.toContain("flex-nowrap");
   });
 
+  it("lets the dependency chips wrap at a narrower panel, so none is clipped", async () => {
+    const group = () =>
+      wrapper.get('[data-test="service-graph-node-panel-dependencies"]').classes();
+    wrapper = mountPanel({ selectedNode: cart, graphData: cartGraph });
+    await flushPromises();
+    expect(group()).toContain("flex-nowrap");
+    expect(group()).not.toContain("flex-wrap");
+
+    await wrapper.setProps({ width: 36 });
+    expect(group()).toContain("flex-wrap");
+    expect(group()).not.toContain("flex-nowrap");
+  });
+
   it("names the peer when a direction has exactly one edge, and drops an empty direction", async () => {
     wrapper = mountPanel({
       selectedNode: cart,
