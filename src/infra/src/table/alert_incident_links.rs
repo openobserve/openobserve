@@ -445,6 +445,22 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_older_local_write_leaves_a_newer_replicated_row_alone() {
+        let db = links_db().await;
+        put_with(&db, link("a", "b", "b_to_a", 50)).await.unwrap();
+        assert!(
+            !apply_newer_with(&db, link("a", "b", "none", 40))
+                .await
+                .unwrap()
+        );
+        let rows = stored(&db).await;
+        assert_eq!(
+            (rows[0].direction.as_str(), rows[0].updated_at),
+            ("b_to_a", 50)
+        );
+    }
+
+    #[tokio::test]
     async fn a_replicated_link_needs_neither_incident_to_exist() {
         let db = links_db().await;
         assert!(

@@ -170,7 +170,7 @@ async fn run_org(org: &str, now: i64) -> anyhow::Result<Summary> {
     let written = write_published(
         changed,
         async |row| publish(row).await,
-        async |row| Ok(alert_incident_links::put(row).await?),
+        async |row| Ok(alert_incident_links::apply_newer(row).await?),
     )
     .await?;
     Ok(Summary {
@@ -179,11 +179,12 @@ async fn run_org(org: &str, now: i64) -> anyhow::Result<Summary> {
     })
 }
 
-/// A row whose publish fails is not written, so the next pass finds it changed and retries.
+/// A row whose publish fails is not written, so the next pass finds it changed and retries. `put`
+/// says whether the row was newer than the stored one.
 async fn write_published(
     rows: Vec<link_rows::Model>,
     publish: impl AsyncFn(&link_rows::Model) -> anyhow::Result<()>,
-    put: impl AsyncFn(link_rows::Model) -> anyhow::Result<()>,
+    put: impl AsyncFn(link_rows::Model) -> anyhow::Result<bool>,
 ) -> anyhow::Result<usize> {
     let mut written = 0;
     for row in rows {
@@ -191,8 +192,9 @@ async fn write_published(
             log::error!("[SUPER_CLUSTER] Failed to publish an incident link: {e}");
             continue;
         }
-        put(row).await?;
-        written += 1;
+        if put(row).await? {
+            written += 1;
+        }
     }
     Ok(written)
 }
@@ -557,7 +559,7 @@ mod tests {
             },
             async |row| {
                 put.lock().unwrap().push(row.incident_a);
-                Ok(())
+                Ok(true)
             },
         )
         .await
@@ -576,12 +578,24 @@ mod tests {
             async |_| Ok(()),
             async |_| {
                 *put.lock().unwrap() += 1;
-                Ok(())
+                Ok(true)
             },
         )
         .await
         .unwrap();
         assert_eq!((written, put.into_inner().unwrap()), (1, 1));
+    }
+
+    #[tokio::test]
+    async fn a_row_older_than_the_stored_one_is_not_counted_as_written() {
+        let written = write_published(
+            vec![link_row("a", "b", "none", "[]")],
+            async |_| Ok(()),
+            async |_| Ok(false),
+        )
+        .await
+        .unwrap();
+        assert_eq!(written, 0);
     }
 
     #[tokio::test]
