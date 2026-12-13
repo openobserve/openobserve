@@ -228,13 +228,17 @@ async fn judge(
     now: i64,
 ) -> anyhow::Result<BTreeMap<Pair, Option<PairLink>>> {
     let by_id: HashMap<&str, &LinkIncident> = pool.iter().map(|i| (i.id.as_str(), i)).collect();
-    let services: Vec<String> = pairs
-        .iter()
-        .flat_map(|(a, b)| [a, b])
-        .filter_map(|id| by_id.get(id.as_str())?.service.clone())
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect();
+    let Askable {
+        mut known,
+        services,
+        skipped,
+    } = askable(pairs, &by_id);
+    if !skipped.is_empty() {
+        log::warn!("[INCIDENT_LINKS] {org}: services {skipped:?} cannot be named in a query");
+    }
+    if known.is_empty() {
+        return Ok(BTreeMap::new());
+    }
     let end = now.min(latest_cohort_onset + EVIDENCE_PAD);
     let flush_secs = v4::Settings::from_config().flush_secs as i64;
     let filter = v4::read::ReadFilter::default();
@@ -247,18 +251,47 @@ async fn judge(
     let failed = whole(failed, "failed-call")?;
     let hub_edges = whole(graph_edges_fetched(org, now).await?, "hub")?;
     let mut linker = Linker::new(&read, failed, hub_edges, flush_secs);
-    let mut known: Vec<_> = pairs
-        .iter()
-        .filter_map(|pair| {
-            let (x, y) = (by_id.get(pair.0.as_str())?, by_id.get(pair.1.as_str())?);
-            Some((pair, *x, *y))
-        })
-        .collect();
     known.sort_by_cached_key(|(_, x, y)| linker.states_key(x, y));
     Ok(known
         .into_iter()
         .map(|(pair, x, y)| (pair.clone(), linker.link(x, y)))
         .collect())
+}
+
+/// The pairs a pass can judge, the services to read for them, and the services a metrics
+/// selector cannot name, whose pairs stay as they are.
+struct Askable<'a> {
+    known: Vec<(&'a Pair, &'a LinkIncident, &'a LinkIncident)>,
+    services: Vec<String>,
+    skipped: Vec<String>,
+}
+
+fn askable<'a>(pairs: &'a BTreeSet<Pair>, by_id: &HashMap<&str, &'a LinkIncident>) -> Askable<'a> {
+    let mut skipped = BTreeSet::new();
+    let mut services = BTreeSet::new();
+    let mut known = Vec::new();
+    for pair in pairs {
+        let (Some(x), Some(y)) = (by_id.get(pair.0.as_str()), by_id.get(pair.1.as_str())) else {
+            continue;
+        };
+        let named: Vec<&str> = [x, y].iter().filter_map(|i| i.service.as_deref()).collect();
+        let unnamable: Vec<&str> = named
+            .iter()
+            .copied()
+            .filter(|s| !v4::read::is_quotable(s))
+            .collect();
+        if unnamable.is_empty() {
+            services.extend(named.into_iter().map(str::to_string));
+            known.push((pair, *x, *y));
+        } else {
+            skipped.extend(unnamable.into_iter().map(str::to_string));
+        }
+    }
+    Askable {
+        known,
+        services: services.into_iter().collect(),
+        skipped: skipped.into_iter().collect(),
+    }
 }
 
 /// A partial read fails the pass, so the org's stored verdicts stay as they are.
@@ -438,6 +471,24 @@ mod tests {
 
     fn desired(entries: Vec<(Pair, Option<PairLink>)>) -> BTreeMap<Pair, Option<PairLink>> {
         entries.into_iter().collect()
+    }
+
+    #[test]
+    fn a_service_no_selector_can_name_leaves_out_only_its_own_pairs() {
+        let pool = [
+            incident("a", "checkout", 5),
+            incident("b", "bad\tname", 5),
+            incident("c", "payments", 5),
+            incident("d", "ledger", 5),
+        ];
+        let by_id: HashMap<&str, &LinkIncident> =
+            pool.iter().map(|i| (i.id.as_str(), i)).collect();
+        let pairs = BTreeSet::from([pair("a", "b"), pair("c", "d"), pair("b", "c")]);
+        let askable = askable(&pairs, &by_id);
+        let kept: Vec<&Pair> = askable.known.iter().map(|(p, ..)| *p).collect();
+        assert_eq!(kept, [&pair("c", "d")]);
+        assert_eq!(askable.services, ["ledger", "payments"]);
+        assert_eq!(askable.skipped, ["bad\tname"]);
     }
 
     #[test]

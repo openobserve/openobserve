@@ -250,6 +250,11 @@ pub fn callers_from(rows: &[InstantValue], server: &str) -> Vec<String> {
     callers
 }
 
+/// Whether a metrics selector can name a service; a value with a control character cannot.
+pub fn is_quotable(value: &str) -> bool {
+    escape_label_value(value).is_ok()
+}
+
 /// Runs one instant query; the internal call carries no user, so no stream-level RBAC applies.
 pub async fn instant(
     org: &str,
