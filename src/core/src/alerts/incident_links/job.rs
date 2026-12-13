@@ -232,7 +232,7 @@ async fn judge(
         "the remembered read may be partial: {:?}",
         read.warnings
     );
-    let failed = v4::read::fetch_failed(org, &filter, Some(&services), &read.value.grid).await?;
+    let failed = v4::read::fetch_failed(org, &filter, Some(&services), &read.value).await?;
     anyhow::ensure!(
         failed.warnings.is_empty(),
         "the failed-call read may be partial: {:?}",

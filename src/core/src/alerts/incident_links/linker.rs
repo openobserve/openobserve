@@ -316,6 +316,7 @@ mod tests {
             grid: grid(),
             edges,
             nodes,
+            v4_only: true,
             coverage: streams
                 .into_iter()
                 .map(|s| (s, vec![true; grid().len]))

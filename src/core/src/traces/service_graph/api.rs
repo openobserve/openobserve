@@ -129,6 +129,8 @@ struct RememberedContext {
     flush_secs: i64,
     env_scoped: bool,
     node_only_services: bool,
+    /// A narrowed read sees one neighbourhood, so it cannot tell a quiet stream.
+    narrowed: bool,
 }
 
 /// GetCurrentTopology
@@ -219,7 +221,15 @@ pub async fn get_current_topology(
     };
     if let Some(listed) = listed {
         let nodes: HashSet<&str> = data.nodes.iter().map(|n| n.id.as_str()).collect();
-        let built = overlay(org_id, listed, &nodes, viewer_streams.as_deref()).await;
+        let only_near = overlay_scope(&query);
+        let built = overlay(
+            org_id,
+            listed,
+            &nodes,
+            viewer_streams.as_deref(),
+            only_near.as_deref(),
+        )
+        .await;
         match built {
             Ok(overlay) => data.incidents = Some(overlay),
             Err(e) => {
@@ -516,6 +526,15 @@ fn incidents_refusal(allowed: bool) -> Option<HttpResponse> {
     (!allowed).then(|| MetaHttpResponse::forbidden("Unauthorized Access"))
 }
 
+/// The services the overlay's not-on-graph list is limited to: an explicit `around` read on its
+/// own, not widened by the listed incidents.
+#[cfg(feature = "enterprise")]
+fn overlay_scope(query: &ServiceGraphQuery) -> Option<Vec<String>> {
+    query
+        .around_services()
+        .filter(|_| query.around_incidents != Some(true))
+}
+
 /// The services `around` names and, with `around_incidents`, the listed incidents; none when
 /// the reads are not narrowed.
 #[cfg(feature = "enterprise")]
@@ -574,6 +593,7 @@ async fn topology_v4(
                     flush_secs,
                     env_scoped: filter.agent_env.is_some(),
                     node_only_services,
+                    narrowed: around.is_some(),
                 };
                 meta.quiet_streams = apply_remembered(&read, &ctx, &mut nodes, &mut edges);
                 RememberedStatus::Ok
@@ -683,6 +703,9 @@ fn apply_remembered(
     }
     nodes.sort_by(|a, b| a.id.cmp(&b.id));
     edges.sort_by(|a, b| (&a.from, &a.to).cmp(&(&b.from, &b.to)));
+    if ctx.narrowed {
+        return vec![];
+    }
     states.quiet_streams
 }
 
@@ -2123,6 +2146,18 @@ mod tests {
         }
 
         #[test]
+        fn test_an_explicit_around_alone_limits_the_not_on_graph_list() {
+            let scoped = query("/x?incidents=true&around=ledger,payments");
+            assert_eq!(
+                overlay_scope(&scoped),
+                Some(vec!["ledger".to_string(), "payments".to_string()])
+            );
+            let with_flag = query("/x?incidents=true&around_incidents=true&around=ledger");
+            assert_eq!(overlay_scope(&with_flag), None);
+            assert_eq!(overlay_scope(&query("/x?incidents=true")), None);
+        }
+
+        #[test]
         fn test_no_incident_names_a_service_leaves_an_empty_narrowing() {
             let listed = listed(&[None, None]);
             let asked = query("/x?incidents=true&around_incidents=true");
@@ -2178,6 +2213,7 @@ mod tests {
                 grid,
                 edges,
                 nodes,
+                v4_only: true,
                 coverage: [(STREAM.to_string(), vec![true; grid.len])].into(),
             }
         }
@@ -2214,6 +2250,7 @@ mod tests {
                 flush_secs: 60,
                 env_scoped: false,
                 node_only_services,
+                narrowed: false,
             }
         }
 
@@ -2299,6 +2336,15 @@ mod tests {
             let (mut nodes, mut edges) = live_graph();
             let quiet = apply_remembered(&read, &ctx(true), &mut nodes, &mut edges);
             assert_eq!(quiet, vec![STREAM.to_string()]);
+            let narrowed = RememberedContext {
+                narrowed: true,
+                ..ctx(true)
+            };
+            let quiet = apply_remembered(&read, &narrowed, &mut nodes, &mut edges);
+            assert!(
+                quiet.is_empty(),
+                "a neighbourhood's total is not the stream's"
+            );
         }
 
         #[test]

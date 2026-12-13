@@ -131,6 +131,8 @@ pub struct RememberedRead {
     pub grid: Grid,
     pub edges: Vec<EdgeSeries>,
     pub nodes: Vec<NodeSeries>,
+    /// False when the org had no v4 output and the collector series were read.
+    pub v4_only: bool,
     /// Per trace stream, whether each slice was processed by the rollup.
     pub coverage: BTreeMap<String, Vec<bool>>,
 }
@@ -142,8 +144,6 @@ pub struct RememberedStates {
     /// By `(client, server)`; entry edges are never drawn, so they have no state.
     pub edges: BTreeMap<(String, String), ItemMemory>,
     pub edge_keys: BTreeMap<EdgeKey, ItemMemory>,
-    /// By `(trace_stream, server)`.
-    pub node_keys: BTreeMap<(String, String), ItemMemory>,
     pub quiet_streams: Vec<String>,
 }
 
@@ -378,10 +378,6 @@ pub fn compute_states(
             .edge_keys
             .insert(e.key.clone(), judge.edge_memory(&[i]));
     }
-    for (i, n) in read.nodes.iter().enumerate() {
-        let key = (n.trace_stream.clone(), n.server.clone());
-        states.node_keys.insert(key, judge.node_memory(&[i]));
-    }
     for (pair, idx) in &groups.pairs {
         states.edges.insert(pair.clone(), judge.edge_memory(idx));
     }
@@ -607,6 +603,7 @@ mod tests {
             grid,
             edges,
             nodes,
+            v4_only: true,
             coverage: BTreeMap::from([(STREAM.to_string(), vec![true; grid.len])]),
         }
     }
@@ -1145,10 +1142,8 @@ mod tests {
             .insert("other".to_string(), vec![true; grid.len]);
         let s = states(&read);
         assert_eq!(s.nodes["svc"].state, None);
-        assert_eq!(
-            s.node_keys[&(STREAM.to_string(), "svc".to_string())].state,
-            Some(GraphState::Silent)
-        );
+        read.nodes.retain(|n| n.trace_stream == STREAM);
+        assert_eq!(states(&read).nodes["svc"].state, Some(GraphState::Silent));
     }
 
     #[test]

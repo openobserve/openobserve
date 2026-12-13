@@ -322,16 +322,15 @@ pub async fn fetch_remembered(
     fetch_remembered_with(filter, services, end, flush_secs, run).await
 }
 
-/// Failed calls per slice on `grid`, read like the call totals of [fetch_remembered].
+/// Failed calls per slice on the grid of `read`, read like its call totals.
 pub async fn fetch_failed(
     org: &str,
     filter: &ReadFilter,
     services: Option<&[String]>,
-    grid: &Grid,
+    read: &RememberedRead,
 ) -> Result<Fetched<Vec<EdgeSeries>>, anyhow::Error> {
-    let queries = q_edge_slices(M_REQUEST_FAILED_TOTAL, filter, services, true)
-        .map_err(anyhow::Error::msg)?;
-    let rows = run_all(&queries, |q: String| async move {
+    let grid = &read.grid;
+    let run = |q: String| async move {
         range(
             org,
             &q,
@@ -341,8 +340,24 @@ pub async fn fetch_failed(
             Some(false),
         )
         .await
-    })
-    .await?;
+    };
+    fetch_failed_with(filter, services, read.v4_only, grid, run).await
+}
+
+async fn fetch_failed_with<F, Fut>(
+    filter: &ReadFilter,
+    services: Option<&[String]>,
+    v4_only: bool,
+    grid: &Grid,
+    run: F,
+) -> Result<Fetched<Vec<EdgeSeries>>, anyhow::Error>
+where
+    F: Fn(String) -> Fut,
+    Fut: Future<Output = Result<Fetched<Vec<RangeValue>>, anyhow::Error>>,
+{
+    let queries = q_edge_slices(M_REQUEST_FAILED_TOTAL, filter, services, v4_only)
+        .map_err(anyhow::Error::msg)?;
+    let rows = run_all(&queries, run).await?;
     Ok(Fetched {
         value: edge_series_from(&rows.value, grid, filter.agent_env.as_deref()),
         warnings: rows.warnings,
@@ -390,6 +405,7 @@ where
             grid,
             edges: edge_series,
             nodes: node_series_from(&nodes.value, &grid),
+            v4_only,
             coverage: coverage_from(&coverage.value, &grid, flush_secs),
         },
         warnings,
@@ -2980,6 +2996,19 @@ mod tests {
         assert_eq!(read.edges.len(), 1);
         assert_eq!(read.edges[0].key.trace_stream, "");
         assert!(read.coverage.is_empty());
+        assert!(!read.v4_only);
+
+        for v4_only in [read.v4_only, true] {
+            let failed_canned = Canned::default();
+            fetch_failed_with(&filter(None, None), None, v4_only, &read.grid, |q| {
+                failed_canned.answer(q)
+            })
+            .await
+            .unwrap();
+            let asked = failed_canned.asked();
+            assert!(asked[0].contains(M_REQUEST_FAILED_TOTAL));
+            assert_eq!(asked[0].contains(V4_ONLY), v4_only);
+        }
 
         // a viewer limited to some streams never reads the unlabelled series
         let canned = Canned {

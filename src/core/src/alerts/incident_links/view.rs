@@ -53,15 +53,21 @@ pub fn services_of(listed: &Listed) -> Vec<String> {
 }
 
 /// The overlay for a graph whose nodes are `nodes`: the incidents on a node, the links among
-/// them that `readable` allows, and the rest with why they are not on the graph.
+/// them that `readable` allows, and the rest with why they are not on the graph. With
+/// `only_near`, the rest is only the incidents on those services, and none is counted as more.
 pub async fn overlay(
     org: &str,
     listed: Listed,
     nodes: &HashSet<&str>,
     readable: Option<&[String]>,
+    only_near: Option<&[String]>,
 ) -> anyhow::Result<IncidentOverlay> {
-    let more = listed.total.saturating_sub(listed.rows.len() as u64);
-    let (incidents, not_on_graph) = place(&listed.rows, nodes);
+    let mut more = listed.total.saturating_sub(listed.rows.len() as u64);
+    let (incidents, mut not_on_graph) = place(&listed.rows, nodes);
+    if let Some(near) = only_near {
+        more = 0;
+        keep_near(&mut not_on_graph, near);
+    }
     let ids: Vec<String> = incidents.iter().map(|i| i.id.clone()).collect();
     let stored = alert_incident_links::among(org, &ids).await?;
     Ok(IncidentOverlay {
@@ -171,6 +177,15 @@ pub fn map_incident(row: &IncidentSummary) -> Option<MapIncident> {
     })
 }
 
+fn keep_near(apart: &mut Vec<NotOnGraph>, near: &[String]) {
+    apart.retain(|a| {
+        a.incident
+            .service
+            .as_deref()
+            .is_some_and(|s| near.iter().any(|n| n == s))
+    });
+}
+
 fn service_of(row: &IncidentSummary) -> Option<String> {
     row.group_values
         .get("service")
@@ -263,6 +278,23 @@ mod tests {
                 ("none", NotOnGraphReason::NoService)
             ]
         );
+    }
+
+    #[test]
+    fn only_incidents_on_the_named_services_stay_not_on_the_graph() {
+        let nodes: HashSet<&str> = ["checkout"].into();
+        let rows = [
+            row("near", Some("payments"), 30),
+            row("far", Some("ledger"), 20),
+            row("none", None, 10),
+        ];
+        let (_, mut apart) = place(&rows, &nodes);
+        keep_near(
+            &mut apart,
+            &["payments".to_string(), "checkout".to_string()],
+        );
+        let ids: Vec<_> = apart.iter().map(|a| a.incident.id.as_str()).collect();
+        assert_eq!(ids, ["near"]);
     }
 
     #[test]

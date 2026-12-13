@@ -297,6 +297,7 @@ fn open_scope<'a>(
                 grid: read.grid,
                 edges: vec![],
                 nodes: vec![],
+                v4_only: read.v4_only,
                 coverage: read
                     .coverage
                     .get(stream)
@@ -383,6 +384,7 @@ mod tests {
             grid: grid(),
             edges,
             nodes,
+            v4_only: true,
             coverage: BTreeMap::from([(STREAM.to_string(), vec![true; grid().len])]),
         };
         split_scopes(&read, failed)
@@ -711,6 +713,7 @@ mod tests {
             grid: grid(),
             edges: vec![series("a", "b", steady(5.0)), in_prod, elsewhere],
             nodes: vec![node("b", steady(5.0))],
+            v4_only: true,
             coverage: BTreeMap::from([(STREAM.to_string(), vec![true; grid().len])]),
         };
         let scopes = split_scopes(&read, vec![]);
@@ -755,6 +758,7 @@ mod tests {
             grid: grid(),
             edges: vec![edge],
             nodes: vec![],
+            v4_only: true,
             coverage: BTreeMap::from([(STREAM.to_string(), vec![true; grid().len])]),
         };
         split_scopes(&read, vec![])
