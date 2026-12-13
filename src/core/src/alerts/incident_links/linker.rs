@@ -116,7 +116,10 @@ impl Linker {
         let picked = self.graph.pick(&self.facts(x), &self.facts(y));
         let (found, hub) = match picked.map(|(scope, _)| scope.clone()) {
             Ok(scope) => self.in_scope(&scope, (sx, sy), (window_start, at)),
-            Err(_) => self.across_scopes((sx, sy), at),
+            Err(_) => {
+                let env = x.environment.as_deref().or(y.environment.as_deref());
+                self.across_scopes((sx, sy), env, at)
+            }
         };
         if found.is_empty() {
             return None;
@@ -185,12 +188,20 @@ impl Linker {
         (found, hub)
     }
 
-    /// No one scope holds both services: any edge between them in any scope makes the pair
-    /// possibly related at most, so none is judged; a hub in any of those scopes counts.
-    fn across_scopes(&self, (a, b): (&str, &str), at: i64) -> (Vec<Found>, bool) {
+    /// No one scope holds both services: any edge between them in a scope of the pair's
+    /// environment makes it possibly related at most, so none is judged; a hub there counts.
+    fn across_scopes(
+        &self,
+        (a, b): (&str, &str),
+        env: Option<&str>,
+        at: i64,
+    ) -> (Vec<Found>, bool) {
         let mut found = Vec::new();
         let mut hub = false;
         for (key, scope) in &self.scopes {
+            if env.is_some_and(|env| env != scope.env) {
+                continue;
+            }
             let last = scope.read.grid.floor_index(at);
             for edge in scope.edges_between(a, b, last) {
                 found.push(Found {
@@ -454,6 +465,22 @@ mod tests {
         assert_eq!(found.path.len(), 1);
         assert_eq!(found.path[0].agent_env, "prod");
         payments.environment = Some("stage".to_string());
+        assert!(l.link(&checkout, &payments).is_none());
+    }
+
+    #[test]
+    fn a_prod_pair_is_not_linked_through_staging_traffic() {
+        let mut prod = edge(STREAM, "checkout", "ledger", steady(100.0));
+        prod.key.agent_env = "prod".to_string();
+        let mut stage = edge(STREAM, "checkout", "payments", steady(100.0));
+        stage.key.agent_env = "stage".to_string();
+        let mut l = linker(vec![prod, stage], vec![], vec![], vec![]);
+        let (mut checkout, mut payments) = checkout_and_payments();
+        assert!(l.link(&checkout, &payments).is_some());
+        checkout.environment = Some("prod".to_string());
+        payments.environment = Some("prod".to_string());
+        assert!(l.link(&checkout, &payments).is_none());
+        checkout.environment = None;
         assert!(l.link(&checkout, &payments).is_none());
     }
 
