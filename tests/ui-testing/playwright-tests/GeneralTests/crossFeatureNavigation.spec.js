@@ -7,6 +7,8 @@ const { NavRailPage, NAV_ROUTES, TILE_LANDING } = require('../../pages/generalPa
 
 const TAGS = ['@crossFeatureNav', '@navigation', '@all'];
 const CORE_TILES = ['/', '/logs', '/metrics', '/traces', '/alerts', '/dashboards', '/streams', '/settings'];
+const WALK_PARTS = 3;
+const FLYOUT_PARTS = 2;
 const GROUPS = ['reliability', 'data', 'dashboards', 'infra', 'experience', 'settings'];
 const tileLink = (dataTest) => dataTest.replace(/^menu-link-/, '').replace(/-item$/, '');
 
@@ -34,12 +36,15 @@ test.describe('Cross-feature navigation', () => {
     return key ? NAV_ROUTES[key] : null;
   }
 
-  async function walkTiles(order) {
+  async function walkTiles(order, part) {
     const links = (await rail.railTiles()).map((t) => tileLink(t.dataTest));
     for (const core of CORE_TILES) expect(links, `core tile ${core} present`).toContain(core);
     const ordered = order === 'reverse' ? [...links].reverse() : links;
+    const size = Math.ceil(ordered.length / WALK_PARTS);
+    const slice = ordered.slice(part * size, (part + 1) * size);
+    test.skip(slice.length === 0, 'no rail tiles in this part');
     let visited = 0;
-    for (const link of ordered) {
+    for (const link of slice) {
       await test.step(`rail tile ${link}`, async () => {
         await rail.clickTile(link);
         const route = link === '/infra/databases' ? await resolveInfra() : routeForTile(link);
@@ -48,7 +53,7 @@ test.describe('Cross-feature navigation', () => {
         visited++;
       });
     }
-    expect(visited).toBeGreaterThanOrEqual(CORE_TILES.length);
+    expect(visited, `tiles visited in part ${part + 1}`).toBe(slice.length);
   }
 
   async function resolveInfra() {
@@ -56,39 +61,35 @@ test.describe('Cross-feature navigation', () => {
     return routeForTile('/infra/databases');
   }
 
-  test('Home cards open the matching feature page', { tag: [...TAGS, '@P0'] }, async () => {
-    test.setTimeout(240000);
-    const cases = [
-      { tab: 'overview', card: 'logs', route: 'logs' },
-      { tab: 'overview', card: 'metrics', route: 'metrics' },
-      { tab: 'overview', card: 'traces', route: 'traces' },
-      { tab: 'overview', card: 'streams', route: 'logstreams', emptyRoute: 'ingestion' },
-      { tab: 'overview', card: 'alerts', route: 'alertList', emptyRoute: 'addAlert' },
-      { tab: 'overview', card: 'dataHealth', route: 'pipelines' },
-      { tab: 'usage', card: 'usageDashboards', route: 'dashboards' },
-      { tab: 'usage', card: 'usageFunctions', route: 'functionList' },
-    ];
-    for (const c of cases) {
-      await test.step(`Home ${c.tab} card ${c.card} -> ${c.route}`, async () => {
+  const HOME_CASES = [
+    { tab: 'overview', card: 'logs', route: 'logs' },
+    { tab: 'overview', card: 'metrics', route: 'metrics' },
+    { tab: 'overview', card: 'traces', route: 'traces' },
+    { tab: 'overview', card: 'streams', route: 'logstreams', emptyRoute: 'ingestion' },
+    { tab: 'overview', card: 'alerts', route: 'alertList', emptyRoute: 'addAlert' },
+    { tab: 'overview', card: 'dataHealth', route: 'pipelines' },
+    { tab: 'usage', card: 'usageDashboards', route: 'dashboards' },
+    { tab: 'usage', card: 'usageFunctions', route: 'functionList' },
+  ];
+  for (const c of HOME_CASES) {
+    test(`Home ${c.tab} card ${c.card} opens ${c.route}`, { tag: [...TAGS, '@P0'] }, async () => {
+      test.setTimeout(180000);
+      await rail.gotoWithRetry('/');
+      await rail.openHomeTab(c.tab);
+      const empty = await rail.clickHomeCard(c.card);
+      await landed(NAV_ROUTES[empty ? c.emptyRoute : c.route], c.card);
+    });
+  }
+
+  for (const order of ['forward', 'reverse']) {
+    for (let part = 0; part < WALK_PARTS; part++) {
+      test(`Rail tile walk ${order} part ${part + 1} of ${WALK_PARTS} lands on every tile page`, { tag: [...TAGS, '@P0'] }, async () => {
+        test.setTimeout(180000);
         await rail.gotoWithRetry('/');
-        await rail.openHomeTab(c.tab);
-        const empty = await rail.clickHomeCard(c.card);
-        await landed(NAV_ROUTES[empty ? c.emptyRoute : c.route], c.card);
+        await walkTiles(order, part);
       });
     }
-  });
-
-  test('Rail tile walk forward lands on every tile page', { tag: [...TAGS, '@P0'] }, async () => {
-    test.setTimeout(300000);
-    await rail.gotoWithRetry('/');
-    await walkTiles('forward');
-  });
-
-  test('Rail tile walk in reverse lands on every tile page', { tag: [...TAGS, '@P0'] }, async () => {
-    test.setTimeout(300000);
-    await rail.gotoWithRetry('/');
-    await walkTiles('reverse');
-  });
+  }
 
   test('Streams Explore opens Logs with the stream carried over', { tag: [...TAGS, '@P0'] }, async ({ page }) => {
     await rail.gotoWithRetry('/streams');
@@ -139,46 +140,49 @@ test.describe('Cross-feature navigation', () => {
   });
 
   for (const group of GROUPS) {
-    test(`Flyout walk: every ${group} child lands on its page`, { tag: [...TAGS, '@P1'] }, async () => {
-      test.setTimeout(300000);
-      await rail.gotoWithRetry('/');
-      const children = await rail.flyoutChildren(group);
-      expect(children.length, `${group} flyout has rows`).toBeGreaterThan(0);
-      let visited = 0;
-      for (const child of children) {
-        const route = NAV_ROUTES[child] || Object.values(NAV_ROUTES).find((r) => r.group === group && r.child === child);
-        if (!route || route.ent) {
-          testLogger.info('Flyout child left to the table or the ENT spec', { group, child });
-          continue;
+    for (let part = 0; part < FLYOUT_PARTS; part++) {
+      test(`Flyout walk: every ${group} child lands on its page, part ${part + 1} of ${FLYOUT_PARTS}`, { tag: [...TAGS, '@P1'] }, async () => {
+        test.setTimeout(180000);
+        await rail.gotoWithRetry('/');
+        const children = await rail.flyoutChildren(group);
+        expect(children.length, `${group} flyout has rows`).toBeGreaterThan(0);
+        const size = Math.ceil(children.length / FLYOUT_PARTS);
+        const slice = children.slice(part * size, (part + 1) * size);
+        test.skip(slice.length === 0, 'no flyout rows in this part');
+        let visited = 0;
+        for (const child of slice) {
+          const route = NAV_ROUTES[child] || Object.values(NAV_ROUTES).find((r) => r.group === group && r.child === child);
+          if (!route || route.ent) {
+            testLogger.info('Flyout child left to the table or the ENT spec', { group, child });
+            continue;
+          }
+          await test.step(`${group} -> ${child}`, async () => {
+            await rail.openFlyoutAndClick(group, child);
+            await landed(route, `${group}/${child}`);
+            await rail.expectChildActive(group, child);
+            visited++;
+          });
         }
-        await test.step(`${group} -> ${child}`, async () => {
-          await rail.openFlyoutAndClick(group, child);
-          await landed(route, `${group}/${child}`);
-          await rail.expectChildActive(group, child);
-          visited++;
-        });
-      }
-      expect(visited, `${group} children visited`).toBeGreaterThan(0);
-    });
-  }
-
-  test('Flyout child to a flyout child in another group', { tag: [...TAGS, '@P1'] }, async () => {
-    test.setTimeout(240000);
-    const hops = [
-      ['reliability', 'alertList', 'data', 'pipelines'],
-      ['data', 'functionList', 'dashboards', 'reports'],
-      ['dashboards', 'reports', 'settings', 'iam'],
-    ];
-    await rail.gotoWithRetry('/');
-    for (const [g1, c1, g2, c2] of hops) {
-      await test.step(`${g1}/${c1} -> ${g2}/${c2}`, async () => {
-        await rail.openFlyoutAndClick(g1, c1);
-        await landed(NAV_ROUTES[c1], `${g1}/${c1}`);
-        await rail.openFlyoutAndClick(g2, c2);
-        await landed(NAV_ROUTES[c2], `${g2}/${c2}`);
+        if (part === 0) expect(visited, `${group} children visited`).toBeGreaterThan(0);
       });
     }
-  });
+  }
+
+  const FLYOUT_HOPS = [
+    ['reliability', 'alertList', 'data', 'pipelines'],
+    ['data', 'functionList', 'dashboards', 'reports'],
+    ['dashboards', 'reports', 'settings', 'iam'],
+  ];
+  for (const [g1, c1, g2, c2] of FLYOUT_HOPS) {
+    test(`Flyout child to a flyout child in another group: ${g1}/${c1} to ${g2}/${c2}`, { tag: [...TAGS, '@P1'] }, async () => {
+      test.setTimeout(180000);
+      await rail.gotoWithRetry('/');
+      await rail.openFlyoutAndClick(g1, c1);
+      await landed(NAV_ROUTES[c1], `${g1}/${c1}`);
+      await rail.openFlyoutAndClick(g2, c2);
+      await landed(NAV_ROUTES[c2], `${g2}/${c2}`);
+    });
+  }
 
   test('Traces flyout tabs set the tab param and Back returns to the previous tab', { tag: [...TAGS, '@P1'] }, async ({ page }) => {
     test.setTimeout(240000);

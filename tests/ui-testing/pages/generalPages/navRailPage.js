@@ -325,15 +325,21 @@ export class NavRailPage {
     await this.page.waitForTimeout(400);
   }
 
-  // A loaded shared env can stall a navigation past 30s, so the cross-feature specs retry once.
+  // A loaded shared env can serve a blank shell, so reload once if the rail has not drawn.
   async gotoWithRetry(path = '/') {
+    const active = this.nav.locator('.nav-menu-item--active').first();
     await this.page.goto(this.url(path), { waitUntil: 'domcontentloaded' }).catch(() =>
       this.page.goto(this.url(path), { waitUntil: 'domcontentloaded' }),
     );
-    await this.nav.locator('.nav-menu-item--active').first().waitFor({ state: 'attached', timeout: 60000 });
+    const drawn = await active.waitFor({ state: 'attached', timeout: 20000 }).then(() => true, () => false);
+    if (!drawn) {
+      await this.page.reload({ waitUntil: 'domcontentloaded' });
+      await active.waitFor({ state: 'attached', timeout: 60000 }).catch((e) => {
+        throw new Error(`rail not drawn for ${path} after one reload: ${e.message}`);
+      });
+    }
     await this.waitUrlStable(500);
   }
-
 
   pathOf(url = this.page.url()) {
     return new URL(url).pathname.replace(/^\/web/, '') || '/';
