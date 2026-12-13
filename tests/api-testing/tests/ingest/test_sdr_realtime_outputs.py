@@ -144,6 +144,9 @@ def _alert_payload(name, stream, condition, destination):
         },
         "destinations": [destination],
         "enabled": True,
+        # Without a row template `{rows}` renders as an empty string.
+        "row_template": "email={email} level={level}",
+        "row_template_type": "String",
     }
 
 
@@ -216,6 +219,9 @@ def _build(session, base_url, cleanup):
         assert resp.status_code == 200, f"seed {stream}: {resp.status_code} {resp.text}"
     for stream in (names["alert_src"], names["pipeline_src"], names["copy"]):
         _keep_original_and_all_values(session, base_url, stream)
+        # A stream that keeps `_original` but has no `_o2_id` column yet refuses a WHERE query.
+        resp = session.post(_api(base_url, f"{stream}/_json"), json=[{"level": "seed", "email": "seed@corp.com"}])
+        assert resp.status_code == 200, f"reseed {stream}: {resp.status_code} {resp.text}"
 
     resp = session.post(
         _api(base_url, "re_patterns"),
