@@ -562,7 +562,10 @@ mod tests {
         )
         .await
         .unwrap();
-        assert_eq!((written, put.into_inner().unwrap()), (1, vec!["c".to_string()]));
+        assert_eq!(
+            (written, put.into_inner().unwrap()),
+            (1, vec!["c".to_string()])
+        );
     }
 
     #[tokio::test]

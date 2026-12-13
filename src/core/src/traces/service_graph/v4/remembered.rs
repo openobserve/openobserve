@@ -1160,7 +1160,13 @@ mod tests {
         with_series
             .nodes
             .push(node_series(STREAM, "db", steady(&grid, 20.0)));
-        let s = compute_states(&with_series, with_series.grid.end(), 60, false, Some(&around));
+        let s = compute_states(
+            &with_series,
+            with_series.grid.end(),
+            60,
+            false,
+            Some(&around),
+        );
         assert!(s.nodes.contains_key("db"));
     }
 
