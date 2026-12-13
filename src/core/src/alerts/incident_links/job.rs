@@ -1,0 +1,600 @@
+// Copyright 2026 OpenObserve Inc.
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+//! The `incident_links` job: each pass links the incidents opened in the last hour to the
+//! incidents they may share a failure with, org by org.
+
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
+    future::Future,
+};
+
+use config::meta::alerts::incident_links::LinkDirection;
+use infra::{
+    dist_lock::{self, TryLock},
+    table::{
+        alert_incident_links::{self, IncidentSummary, WITHDRAWN},
+        entity::alert_incident_links as link_rows,
+    },
+};
+use o2_enterprise::enterprise::{
+    alerts::incident_membership::MembershipProvider,
+    super_cluster::queue::{IncidentLinkMessage, incident_link},
+};
+
+use super::{
+    linker::{Linker, PairLink},
+    rules::{LinkIncident, MICROS_PER_MINUTE, candidates},
+};
+use crate::{alerts::membership_provider::ServerProvider, traces::service_graph::v4};
+
+/// An incident is linked in the passes of its first hour.
+const COHORT_WINDOW: i64 = 60 * MICROS_PER_MINUTE;
+const COHORT_MAX: u64 = 200;
+/// Candidates open up to four hours before the oldest of the cohort.
+const CANDIDATE_LOOKBACK: i64 = 240 * MICROS_PER_MINUTE;
+/// Incidents read as candidates besides the unresolved ones.
+const POOL_MAX: u64 = 2_000;
+const EVIDENCE_PAD: i64 = 30 * MICROS_PER_MINUTE;
+
+type Pair = (String, String);
+
+/// How a pass over one org ended.
+#[derive(Debug, PartialEq, Eq)]
+enum Ran<T> {
+    Done(T),
+    /// Another node holds the org's lock; the next tick tries again.
+    Held,
+    /// Another region took the scheduler claim while this node waited.
+    ClaimMoved,
+}
+
+enum Lock<L> {
+    Acquired(L),
+    Held,
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Summary {
+    pairs: usize,
+    written: usize,
+}
+
+/// Links the recent incidents of every org. `owns_claim` is read under each org's lock,
+/// because another region can take the claim mid-pass; the election is advisory, so two
+/// regions that start together can both run.
+pub async fn run_links<F, Fut>(owns_claim: F) -> anyhow::Result<()>
+where
+    F: Fn() -> Fut,
+    Fut: Future<Output = bool>,
+{
+    if !o2_enterprise::enterprise::license::check_features(&[
+        config::meta::feature::Feature::Incidents,
+    ]) {
+        return Ok(());
+    }
+    let orgs = crate::organization::list_all_orgs(None).await?;
+    for org in orgs.into_iter().map(|o| o.identifier) {
+        let now = config::utils::time::now_micros();
+        match has_cohort(&org, now).await {
+            Ok(false) => continue,
+            Ok(true) => {}
+            Err(e) => {
+                log::error!("[INCIDENT_LINKS] cohort of {org} unreadable: {e}");
+                continue;
+            }
+        }
+        match run_org_locked(&org, now, &owns_claim).await {
+            Ok(Ran::Done(summary)) => log::debug!("[INCIDENT_LINKS] {org}: {summary:?}"),
+            Ok(Ran::Held) => log::debug!("[INCIDENT_LINKS] {org} is held by another node"),
+            Ok(Ran::ClaimMoved) => {
+                log::info!(
+                    "[INCIDENT_LINKS] this cluster no longer holds the job claim, ending the pass"
+                );
+                break;
+            }
+            Err(e) => log::error!("[INCIDENT_LINKS] {org} failed: {e}"),
+        }
+    }
+    Ok(())
+}
+
+async fn has_cohort(org: &str, now: i64) -> anyhow::Result<bool> {
+    let newest = alert_incident_links::opened_since(org, now - COHORT_WINDOW, 1).await?;
+    Ok(!newest.is_empty())
+}
+
+async fn run_org_locked<F, Fut>(org: &str, now: i64, owns_claim: &F) -> anyhow::Result<Ran<Summary>>
+where
+    F: Fn() -> Fut,
+    Fut: Future<Output = bool>,
+{
+    under_lock(
+        async {
+            Ok(
+                match dist_lock::try_lock(&format!("/incident_links/{org}")).await? {
+                    TryLock::Acquired(locker) => Lock::Acquired(locker),
+                    TryLock::Held => Lock::Held,
+                },
+            )
+        },
+        async |locker| Ok(dist_lock::unlock(&locker).await?),
+        owns_claim,
+        || run_org(org, now),
+    )
+    .await
+}
+
+/// The claim is read after the lock, so a node that waited for the lock does not run an org
+/// whose region lost it.
+async fn under_lock<L, T, F, Fut, R, RFut>(
+    acquire: impl Future<Output = anyhow::Result<Lock<L>>>,
+    release: impl AsyncFnOnce(L) -> anyhow::Result<()>,
+    owns_claim: &F,
+    run: R,
+) -> anyhow::Result<Ran<T>>
+where
+    F: Fn() -> Fut,
+    Fut: Future<Output = bool>,
+    R: FnOnce() -> RFut,
+    RFut: Future<Output = anyhow::Result<T>>,
+{
+    let Lock::Acquired(locker) = acquire.await? else {
+        return Ok(Ran::Held);
+    };
+    let result = if owns_claim().await {
+        run().await.map(Ran::Done)
+    } else {
+        Ok(Ran::ClaimMoved)
+    };
+    release(locker).await?;
+    result
+}
+
+/// One org's pass: reads the cohort and its candidates, judges every pair along the
+/// remembered calls, and writes the rows that changed.
+async fn run_org(org: &str, now: i64) -> anyhow::Result<Summary> {
+    let cohort = alert_incident_links::opened_since(org, now - COHORT_WINDOW, COHORT_MAX).await?;
+    let Some(oldest) = cohort.iter().map(|i| i.first_alert_at).min() else {
+        return Ok(Summary::default());
+    };
+    let cohort_ids: Vec<String> = cohort.iter().map(|i| i.id.clone()).collect();
+    let stored = alert_incident_links::of_incidents(org, &cohort_ids).await?;
+    let mut rows = alert_incident_links::unresolved_ops(org).await?;
+    rows.extend(
+        alert_incident_links::opened_since(org, oldest - CANDIDATE_LOOKBACK, POOL_MAX).await?,
+    );
+    rows.extend(cohort);
+    let known: HashSet<&str> = rows.iter().map(|i| i.id.as_str()).collect();
+    let partners: Vec<String> = stored
+        .iter()
+        .flat_map(|l| [&l.incident_a, &l.incident_b])
+        .filter(|id| !known.contains(id.as_str()))
+        .cloned()
+        .collect();
+    rows.extend(alert_incident_links::ops_by_ids(org, &partners).await?);
+    let pool = distinct(rows);
+
+    let pairs = tried_pairs(&cohort_ids, &pool, &stored, now);
+    if pairs.is_empty() {
+        return Ok(Summary::default());
+    }
+    let newest = latest_onset(&pool, &cohort_ids);
+    let desired = judge(org, &pool, &pairs, newest, now).await?;
+    let held: HashMap<Pair, link_rows::Model> = stored
+        .into_iter()
+        .map(|l| ((l.incident_a.clone(), l.incident_b.clone()), l))
+        .collect();
+    let changed = changes(org, &desired, &held, now);
+    for row in &changed {
+        alert_incident_links::put(row.clone()).await?;
+        publish(row).await;
+    }
+    Ok(Summary {
+        pairs: pairs.len(),
+        written: changed.len(),
+    })
+}
+
+/// Reads the calls of the services these pairs touch and judges each pair.
+async fn judge(
+    org: &str,
+    pool: &[LinkIncident],
+    pairs: &BTreeSet<Pair>,
+    latest_cohort_onset: i64,
+    now: i64,
+) -> anyhow::Result<BTreeMap<Pair, Option<PairLink>>> {
+    let by_id: HashMap<&str, &LinkIncident> = pool.iter().map(|i| (i.id.as_str(), i)).collect();
+    let services: Vec<String> = pairs
+        .iter()
+        .flat_map(|(a, b)| [a, b])
+        .filter_map(|id| by_id.get(id.as_str())?.service.clone())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let end = now.min(latest_cohort_onset + EVIDENCE_PAD);
+    let flush_secs = v4::Settings::from_config().flush_secs as i64;
+    let filter = v4::read::ReadFilter::default();
+    let read = v4::read::fetch_remembered(org, &filter, Some(&services), end, flush_secs).await?;
+    anyhow::ensure!(
+        read.warnings.is_empty(),
+        "the remembered read may be partial: {:?}",
+        read.warnings
+    );
+    let failed = v4::read::fetch_failed(org, &filter, Some(&services), &read.value.grid).await?;
+    anyhow::ensure!(
+        failed.warnings.is_empty(),
+        "the failed-call read may be partial: {:?}",
+        failed.warnings
+    );
+    let hub_edges = ServerProvider.graph_edges(org, now).await?;
+    let mut linker = Linker::new(&read.value, failed.value, hub_edges, flush_secs);
+    Ok(pairs
+        .iter()
+        .filter_map(|pair| {
+            let (x, y) = (by_id.get(pair.0.as_str())?, by_id.get(pair.1.as_str())?);
+            Some((pair.clone(), linker.link(x, y)))
+        })
+        .collect())
+}
+
+fn latest_onset(pool: &[LinkIncident], cohort_ids: &[String]) -> i64 {
+    pool.iter()
+        .filter(|i| cohort_ids.contains(&i.id))
+        .map(|i| i.onset)
+        .max()
+        .unwrap_or_default()
+}
+
+fn distinct(rows: Vec<IncidentSummary>) -> Vec<LinkIncident> {
+    let mut seen = HashSet::new();
+    rows.iter()
+        .filter(|r| seen.insert(r.id.clone()))
+        .map(LinkIncident::new)
+        .collect()
+}
+
+/// Every pair the cohort tries: each cohort incident against its candidates, and against the
+/// incidents it is linked to, whatever their state; a pair of two cohort incidents once.
+fn tried_pairs(
+    cohort_ids: &[String],
+    pool: &[LinkIncident],
+    stored: &[link_rows::Model],
+    now: i64,
+) -> BTreeSet<Pair> {
+    let mut pairs = BTreeSet::new();
+    for n in pool.iter().filter(|i| cohort_ids.contains(&i.id)) {
+        let linked: HashSet<String> = stored
+            .iter()
+            .filter(|l| l.direction != WITHDRAWN)
+            .filter_map(|l| match (l.incident_a == n.id, l.incident_b == n.id) {
+                (true, _) => Some(l.incident_b.clone()),
+                (_, true) => Some(l.incident_a.clone()),
+                _ => None,
+            })
+            .collect();
+        for m in candidates(n, pool, &linked, now) {
+            pairs.insert(alert_incident_links::pair_key(&n.id, &m.id));
+        }
+    }
+    pairs
+}
+
+/// The rows a pass writes: a link that is new or differs from the stored one, and a stored
+/// link the rules no longer give as withdrawn; unchanged links are left alone.
+fn changes(
+    org: &str,
+    desired: &BTreeMap<Pair, Option<PairLink>>,
+    held: &HashMap<Pair, link_rows::Model>,
+    now: i64,
+) -> Vec<link_rows::Model> {
+    let mut changed = Vec::new();
+    for (pair, want) in desired {
+        let stored = held.get(pair);
+        match (want, stored) {
+            (Some(link), _) => {
+                let row = row_of(org, pair, link, stored, now);
+                let same =
+                    stored.is_some_and(|s| (&s.direction, &s.path) == (&row.direction, &row.path));
+                if !same {
+                    changed.push(row);
+                }
+            }
+            (None, Some(s)) if s.direction != WITHDRAWN => changed.push(link_rows::Model {
+                direction: WITHDRAWN.to_string(),
+                updated_at: now,
+                ..s.clone()
+            }),
+            (None, _) => {}
+        }
+    }
+    changed
+}
+
+fn row_of(
+    org: &str,
+    (a, b): &Pair,
+    link: &PairLink,
+    stored: Option<&link_rows::Model>,
+    now: i64,
+) -> link_rows::Model {
+    let direction = match &link.cause {
+        Some(cause) if cause == a => LinkDirection::AToB,
+        Some(_) => LinkDirection::BToA,
+        None => LinkDirection::None,
+    };
+    link_rows::Model {
+        org_id: org.to_string(),
+        incident_a: a.clone(),
+        incident_b: b.clone(),
+        direction: direction.as_str().to_string(),
+        path: serde_json::to_string(&link.path).unwrap_or_else(|_| "[]".to_string()),
+        created_at: stored.map_or(now, |s| s.created_at),
+        updated_at: now,
+    }
+}
+
+/// Only the scheduler region computes links; the others take them from the queue.
+async fn publish(row: &link_rows::Model) {
+    let replicates = o2_enterprise::enterprise::common::config::get_config()
+        .super_cluster
+        .enabled
+        && !config::get_config().common.local_mode;
+    if !replicates {
+        return;
+    }
+    let msg = IncidentLinkMessage { link: row.clone() };
+    if let Err(e) = incident_link(&msg).await {
+        log::error!("[SUPER_CLUSTER] Failed to publish an incident link: {e}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use config::meta::alerts::incident_links::LinkPathEdge;
+
+    use super::*;
+
+    const NOW: i64 = 1_800_000_000_000_000;
+    const MIN: i64 = MICROS_PER_MINUTE;
+
+    fn incident(id: &str, service: &str, ago_min: i64) -> LinkIncident {
+        LinkIncident {
+            id: id.to_string(),
+            onset: NOW - ago_min * MIN,
+            unresolved: true,
+            resolved_at: None,
+            service: Some(service.to_string()),
+            cluster: None,
+            namespace: None,
+            environment: None,
+        }
+    }
+
+    fn link_row(a: &str, b: &str, direction: &str, path: &str) -> link_rows::Model {
+        link_rows::Model {
+            org_id: "acme".to_string(),
+            incident_a: a.to_string(),
+            incident_b: b.to_string(),
+            direction: direction.to_string(),
+            path: path.to_string(),
+            created_at: 7,
+            updated_at: 8,
+        }
+    }
+
+    fn edge() -> LinkPathEdge {
+        LinkPathEdge {
+            client: "checkout".to_string(),
+            server: "payments".to_string(),
+            trace_stream: "default".to_string(),
+            agent_env: String::new(),
+            evidence: vec![],
+        }
+    }
+
+    fn found(cause: Option<&str>) -> Option<PairLink> {
+        Some(PairLink {
+            cause: cause.map(str::to_string),
+            path: vec![edge()],
+        })
+    }
+
+    fn pair(a: &str, b: &str) -> Pair {
+        (a.to_string(), b.to_string())
+    }
+
+    fn desired(entries: Vec<(Pair, Option<PairLink>)>) -> BTreeMap<Pair, Option<PairLink>> {
+        entries.into_iter().collect()
+    }
+
+    #[test]
+    fn a_new_link_is_written_with_its_direction_from_the_smaller_id() {
+        let want = desired(vec![
+            (pair("a", "b"), found(Some("a"))),
+            (pair("c", "d"), found(Some("d"))),
+            (pair("e", "f"), found(None)),
+        ]);
+        let rows = changes("acme", &want, &HashMap::new(), NOW);
+        let got: Vec<(&str, &str, i64, i64)> = rows
+            .iter()
+            .map(|r| {
+                (
+                    r.incident_a.as_str(),
+                    r.direction.as_str(),
+                    r.created_at,
+                    r.updated_at,
+                )
+            })
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("a", "a_to_b", NOW, NOW),
+                ("c", "b_to_a", NOW, NOW),
+                ("e", "none", NOW, NOW)
+            ]
+        );
+        assert_eq!(rows[0].path, serde_json::to_string(&vec![edge()]).unwrap());
+    }
+
+    #[test]
+    fn a_link_that_did_not_change_is_not_written() {
+        let path = serde_json::to_string(&vec![edge()]).unwrap();
+        let held = HashMap::from([(pair("a", "b"), link_row("a", "b", "a_to_b", &path))]);
+        let same = desired(vec![(pair("a", "b"), found(Some("a")))]);
+        assert!(changes("acme", &same, &held, NOW).is_empty());
+    }
+
+    #[test]
+    fn a_changed_link_keeps_its_creation_time_and_takes_a_new_update_time() {
+        let path = serde_json::to_string(&vec![edge()]).unwrap();
+        let held = HashMap::from([(pair("a", "b"), link_row("a", "b", "none", &path))]);
+        let upgraded = desired(vec![(pair("a", "b"), found(Some("b")))]);
+        let rows = changes("acme", &upgraded, &held, NOW);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(
+            (
+                rows[0].direction.as_str(),
+                rows[0].created_at,
+                rows[0].updated_at
+            ),
+            ("b_to_a", 7, NOW)
+        );
+    }
+
+    #[test]
+    fn a_dropped_link_becomes_withdrawn_once() {
+        let held = HashMap::from([
+            (pair("a", "b"), link_row("a", "b", "a_to_b", "[]")),
+            (pair("c", "d"), link_row("c", "d", WITHDRAWN, "[]")),
+        ]);
+        let none = desired(vec![
+            (pair("a", "b"), None),
+            (pair("c", "d"), None),
+            (pair("e", "f"), None),
+        ]);
+        let rows = changes("acme", &none, &held, NOW);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(
+            (
+                rows[0].incident_a.as_str(),
+                rows[0].direction.as_str(),
+                rows[0].updated_at
+            ),
+            ("a", WITHDRAWN, NOW)
+        );
+    }
+
+    #[test]
+    fn a_withdrawn_link_that_the_rules_give_again_is_written_again() {
+        let held = HashMap::from([(pair("a", "b"), link_row("a", "b", WITHDRAWN, "[]"))]);
+        let again = desired(vec![(pair("a", "b"), found(None))]);
+        let rows = changes("acme", &again, &held, NOW);
+        assert_eq!(rows[0].direction, "none");
+    }
+
+    #[test]
+    fn the_cohort_tries_each_pair_once_and_every_link_it_holds() {
+        let pool = vec![
+            incident("a", "checkout", 10),
+            incident("b", "payments", 20),
+            incident("z", "db", 30),
+            {
+                let mut closed = incident("closed", "ledger", 400);
+                closed.unresolved = false;
+                closed.resolved_at = Some(NOW - 300 * MIN);
+                closed
+            },
+        ];
+        let cohort = vec!["a".to_string(), "b".to_string()];
+        let stored = vec![
+            link_row("a", "closed", "none", "[]"),
+            link_row("a", "z", WITHDRAWN, "[]"),
+        ];
+        let pairs = tried_pairs(&cohort, &pool, &stored, NOW);
+        let want: BTreeSet<Pair> = [
+            pair("a", "b"),
+            pair("a", "z"),
+            pair("b", "z"),
+            pair("a", "closed"),
+        ]
+        .into();
+        assert_eq!(pairs, want);
+    }
+
+    #[test]
+    fn rows_are_read_once_per_incident() {
+        let row = |id: &str| IncidentSummary {
+            id: id.to_string(),
+            status: "open".to_string(),
+            severity: "P2".to_string(),
+            title: None,
+            group_values: serde_json::json!({"service": "s"}),
+            first_alert_at: 1,
+            last_alert_at: 2,
+            resolved_at: None,
+        };
+        let pool = distinct(vec![row("a"), row("b"), row("a")]);
+        assert_eq!(
+            pool.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(),
+            ["a", "b"]
+        );
+    }
+
+    async fn run_under_lock(lock: Lock<u8>, claim: bool) -> (Ran<&'static str>, usize, usize) {
+        let released = AtomicUsize::new(0);
+        let ran = AtomicUsize::new(0);
+        let claim_read = || async move { claim };
+        let result = under_lock(
+            async { Ok(lock) },
+            async |_| {
+                released.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            },
+            &claim_read,
+            || async {
+                ran.fetch_add(1, Ordering::SeqCst);
+                Ok("done")
+            },
+        )
+        .await
+        .unwrap();
+        (
+            result,
+            ran.load(Ordering::SeqCst),
+            released.load(Ordering::SeqCst),
+        )
+    }
+
+    #[tokio::test]
+    async fn a_node_skips_an_org_another_node_holds() {
+        assert_eq!(run_under_lock(Lock::Held, true).await, (Ran::Held, 0, 0));
+    }
+
+    #[tokio::test]
+    async fn a_node_whose_region_lost_the_claim_while_it_waited_does_not_run() {
+        let (result, ran, released) = run_under_lock(Lock::Acquired(1), false).await;
+        assert_eq!((result, ran, released), (Ran::ClaimMoved, 0, 1));
+    }
+
+    #[tokio::test]
+    async fn the_claimant_runs_the_org_and_releases_the_lock() {
+        let (result, ran, released) = run_under_lock(Lock::Acquired(1), true).await;
+        assert_eq!((result, ran, released), (Ran::Done("done"), 1, 1));
+    }
+}

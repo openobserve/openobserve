@@ -16,5 +16,8 @@
 //! Links between incidents on services one call apart, drawn from the remembered call graph.
 
 mod evidence;
+mod job;
 mod linker;
 mod rules;
+
+pub use job::run_links;

@@ -58,6 +58,8 @@ mod flatten_compactor;
 #[cfg(feature = "enterprise")]
 mod fleet_inventory;
 #[cfg(feature = "enterprise")]
+mod incident_links;
+#[cfg(feature = "enterprise")]
 mod incidents;
 mod leader;
 #[cfg(feature = "enterprise")]
@@ -1114,6 +1116,8 @@ pub async fn init() -> Result<(), anyhow::Error> {
     tokio::task::spawn(ai_factory::run());
     #[cfg(feature = "enterprise")]
     tokio::task::spawn(incidents::run());
+    #[cfg(feature = "enterprise")]
+    tokio::task::spawn(incident_links::run());
     // Register enterprise callbacks before durable consumers and scheduler startup.
     // HTTP/background work can land on querier, ingester, or scheduler nodes,
     // so callbacks must be available everywhere before consumers start.
