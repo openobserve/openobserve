@@ -48,7 +48,7 @@ use promql::{
 };
 use promql_parser::parser;
 use proto::cluster_rpc;
-use search::datafusion::physical_optimizer::sdr_redact::redaction_digest;
+use search::datafusion::physical_optimizer::sdr_redact::{is_unresolved_digest, redaction_digest};
 use search_service::{LeaderInfo, SEARCH_SERVER};
 use tracing::{Instrument, info_span};
 #[cfg(feature = "enterprise")]
@@ -654,7 +654,7 @@ fn usage_stream_name(ast: &parser::Expr) -> String {
 }
 
 /// The text the result cache keys `query` on; `None` skips the cache, when a selector without a
-/// metric name may read a protected stream that the key cannot name.
+/// metric name may read a protected stream or the redaction state cannot be read.
 async fn redaction_keyed_query(org_id: &str, query: &str, ast: &parser::Expr) -> Option<String> {
     let mut visitor = MetricNameVisitor::new();
     if walk_expr(&mut visitor, ast).is_err() {
@@ -665,6 +665,9 @@ async fn redaction_keyed_query(org_id: &str, query: &str, ast: &parser::Expr) ->
     }
     let streams = metrics_tables(visitor.into_names());
     let digest = redaction_digest(org_id, StreamType::Metrics, &streams, None);
+    if digest.as_deref().is_some_and(is_unresolved_digest) {
+        return None;
+    }
     Some(cache::keyed_query(query, digest.as_deref()))
 }
 

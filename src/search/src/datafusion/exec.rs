@@ -372,8 +372,8 @@ pub async fn metrics_session_context(
         .await
 }
 
-/// Registers the metrics files as `table_name`, declaring `sort_order` on the table. A
-/// non-empty `redaction` maps each protected column to its redact function.
+/// Registers the metrics files as `table_name`, declaring `sort_order` on the table. `redaction`
+/// is `Some` for a protected stream, even with no string column, so raw-copy columns are nulled.
 pub async fn register_metrics_table(
     ctx: &SessionContext,
     session: &SearchSession,
@@ -381,7 +381,7 @@ pub async fn register_metrics_table(
     table_name: &str,
     files: Vec<FileKey>,
     sort_order: FileSortOrder,
-    redaction: &HashMap<String, Arc<ScalarUDF>>,
+    redaction: Option<&HashMap<String, Arc<ScalarUDF>>>,
 ) -> Result<()> {
     let tables = TableBuilder::new()
         .sort_order(sort_order)
@@ -389,10 +389,9 @@ pub async fn register_metrics_table(
         .build(session.clone(), files, schema.clone())
         .await?;
     let table: Arc<dyn TableProvider> = Arc::new(NewUnionTable::new(schema, tables));
-    let table: Arc<dyn TableProvider> = if redaction.is_empty() {
-        table
-    } else {
-        Arc::new(RedactedTable::new(table, redaction.clone()))
+    let table: Arc<dyn TableProvider> = match redaction {
+        Some(redaction) => Arc::new(RedactedTable::new(table, redaction.clone())),
+        None => table,
     };
     ctx.register_table(table_name, table)?;
     Ok(())
@@ -1088,7 +1087,7 @@ mod tests {
                 "test_table",
                 files,
                 FileSortOrder::None,
-                &HashMap::new(),
+                None,
             )
             .await?;
 

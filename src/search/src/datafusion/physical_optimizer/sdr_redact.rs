@@ -63,6 +63,8 @@ use crate::datafusion::udf::fulltext::match_all::{FUZZY_MATCH_ALL_UDF_NAME, MATC
 
 /// Columns that copy raw data wholesale, so on a protected stream they are never returned.
 pub const RAW_COPY_COLUMNS: [&str; 2] = [ORIGINAL_DATA_COL_NAME, ALL_VALUES_COL_NAME];
+const DIGEST_UNAVAILABLE: &str = "sdr=unavailable";
+const DIGEST_UNBUILT: &str = "=unbuilt";
 
 /// Moves the redact projection above row-wise operators that read no redacted column, so
 /// only the rows they keep are redacted. It never passes an aggregate, join or window.
@@ -164,7 +166,7 @@ pub fn redaction_digest(
     raw_streams: Option<&RawStreams>,
 ) -> Option<String> {
     let Some(manager) = PATTERN_MANAGER.get() else {
-        return Some("sdr=unavailable".to_string());
+        return Some(DIGEST_UNAVAILABLE.to_string());
     };
     let parts: Vec<String> = streams
         .iter()
@@ -177,7 +179,7 @@ pub fn redaction_digest(
             match manager.search_protection(org_id, stype, &name) {
                 Ok(Some(protection)) => Some(format!("{stype}/{name}={}", protection.digest)),
                 Ok(None) => None,
-                Err(_) => Some(format!("{stype}/{name}=unbuilt")),
+                Err(_) => Some(format!("{stype}/{name}{DIGEST_UNBUILT}")),
             }
         })
         .collect();
@@ -193,6 +195,12 @@ pub fn redaction_digest(
     _raw_streams: Option<&RawStreams>,
 ) -> Option<String> {
     None
+}
+
+/// True when `digest` stands in for a redaction state that could not be read. It names no
+/// policy, so a cache keyed on it would outlive the policy that filled it.
+pub fn is_unresolved_digest(digest: &str) -> bool {
+    digest == DIGEST_UNAVAILABLE || digest.split(';').any(|part| part.ends_with(DIGEST_UNBUILT))
 }
 
 /// Filters the scan may evaluate: one reading a redacted column would run on the raw value,
@@ -483,6 +491,16 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_protected_table_without_string_fields_still_hides_raw_copies() {
+        let ctx = SessionContext::new();
+        let inner = MemTable::try_new(test_schema(), vec![vec![test_batch()]]).unwrap();
+        let table = RedactedTable::new(Arc::new(inner), HashMap::new());
+        ctx.register_table("t", Arc::new(table)).unwrap();
+        let output = run(&ctx, "SELECT _original FROM t").await;
+        assert!(!leaks(&output), "{output}");
+    }
+
+    #[tokio::test]
     async fn test_encoded_output_holds_only_the_redacted_text() {
         let ctx = redacted_ctx();
         let batches = ctx
@@ -620,6 +638,18 @@ mod tests {
             line_of(&plan, SDR_REDACT_UDF_NAME) > line_of(&plan, "AggregateExec"),
             "{plan}"
         );
+    }
+
+    #[test]
+    fn test_placeholder_digests_are_unresolved() {
+        assert!(is_unresolved_digest(DIGEST_UNAVAILABLE));
+        assert!(is_unresolved_digest(&format!(
+            "sdr=metrics/a=d1;metrics/b{DIGEST_UNBUILT}"
+        )));
+        assert!(is_unresolved_digest(&format!(
+            "sdr=metrics/a{DIGEST_UNBUILT}"
+        )));
+        assert!(!is_unresolved_digest("sdr=metrics/a=d1;metrics/b=d2"));
     }
 
     #[cfg(feature = "enterprise")]

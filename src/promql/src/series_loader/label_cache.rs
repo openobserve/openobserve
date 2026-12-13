@@ -74,7 +74,8 @@ static LABEL_CACHE: Lazy<LabelCache> = Lazy::new(|| {
 /// The series a query still has to recover from a label scan after the cache
 /// was consulted, and the cache decisions that follow from them.
 pub(super) struct CacheMisses {
-    ctx_fp: u64,
+    /// `None` when the cache is skipped for this stream.
+    ctx_fp: Option<u64>,
     series_count: usize,
     /// per-partition hashes that missed the cache
     per_partition: Vec<Vec<u64>>,
@@ -82,7 +83,7 @@ pub(super) struct CacheMisses {
 }
 
 impl CacheMisses {
-    fn new(ctx_fp: u64, series_count: usize, per_partition: Vec<Vec<u64>>) -> Self {
+    fn new(ctx_fp: Option<u64>, series_count: usize, per_partition: Vec<Vec<u64>>) -> Self {
         Self {
             ctx_fp,
             series_count,
@@ -118,6 +119,7 @@ impl CacheMisses {
         trace_id: &str,
         label_col_count: usize,
     ) -> Option<Arc<dyn LoadedLabelsObserver>> {
+        let ctx_fp = self.ctx_fp?;
         // stored labels exclude the hash column
         let admitted = LABEL_CACHE.admit(label_col_count.saturating_sub(1), self.count);
         if !admitted {
@@ -126,11 +128,7 @@ impl CacheMisses {
                 self.count,
             );
         }
-        admitted.then(|| {
-            Arc::new(CacheWriter {
-                ctx_fp: self.ctx_fp,
-            }) as Arc<dyn LoadedLabelsObserver>
-        })
+        admitted.then(|| Arc::new(CacheWriter { ctx_fp }) as Arc<dyn LoadedLabelsObserver>)
     }
 
     /// Per-partition membership sets for the scan, or `None` (attach every
@@ -145,8 +143,10 @@ impl CacheMisses {
     }
 }
 
-/// Fingerprint of the query context a cached label set belongs to.
-fn context_fingerprint(org_id: &str, stream_name: &str, label_cols: &[String]) -> u64 {
+/// Fingerprint of the query context a cached label set belongs to; `None` skips the cache when
+/// the stream's redaction state cannot be read.
+fn context_fingerprint(org_id: &str, stream_name: &str, label_cols: &[String]) -> Option<u64> {
+    let redaction = redaction_digest(org_id, stream_name).ok()?;
     let mut key = String::with_capacity(64);
     key.push_str(org_id);
     key.push('\u{0}');
@@ -155,7 +155,32 @@ fn context_fingerprint(org_id: &str, stream_name: &str, label_cols: &[String]) -
         key.push('\u{0}');
         key.push_str(col);
     }
-    key_sum64(&key)
+    if let Some(digest) = redaction {
+        key.push('\u{1e}');
+        key.push_str(&digest);
+    }
+    Some(key_sum64(&key))
+}
+
+/// A protected stream keys its labels on its pattern digest, so labels stored before a pattern
+/// change never answer after it. An unset manager means no storage scan ran here yet.
+#[cfg(feature = "enterprise")]
+fn redaction_digest(org_id: &str, stream_name: &str) -> Result<Option<String>, ()> {
+    use config::meta::stream::StreamType;
+    use o2_enterprise::enterprise::re_patterns::PATTERN_MANAGER;
+
+    let Some(manager) = PATTERN_MANAGER.get() else {
+        return Ok(None);
+    };
+    manager
+        .search_protection(org_id, StreamType::Metrics, stream_name)
+        .map(|protection| protection.map(|p| p.digest))
+        .map_err(|_| ())
+}
+
+#[cfg(not(feature = "enterprise"))]
+fn redaction_digest(_org_id: &str, _stream_name: &str) -> Result<Option<String>, ()> {
+    Ok(None)
 }
 
 struct CacheWriter {
@@ -184,15 +209,17 @@ pub(super) fn attach_cached_labels(
         .map(|partition| {
             partition
                 .iter_mut()
-                .filter_map(|(hash, range_val)| match LABEL_CACHE.get(ctx_fp, *hash) {
-                    Some(labels) => {
-                        // Materialize outside the shard lock; this clones only
-                        // the Arc pointers held by the cached label set.
-                        range_val.labels =
-                            with_hash_label(labels.to_vec(), *hash, include_hash_label);
-                        None
+                .filter_map(|(hash, range_val)| {
+                    match ctx_fp.and_then(|ctx_fp| LABEL_CACHE.get(ctx_fp, *hash)) {
+                        Some(labels) => {
+                            // Materialize outside the shard lock; this clones only
+                            // the Arc pointers held by the cached label set.
+                            range_val.labels =
+                                with_hash_label(labels.to_vec(), *hash, include_hash_label);
+                            None
+                        }
+                        None => Some(*hash),
                     }
-                    None => Some(*hash),
                 })
                 .collect()
         })
@@ -409,12 +436,13 @@ mod tests {
         let fp3 = context_fingerprint("org", "stream", &[col_a]);
         assert_ne!(fp1, fp2);
         assert_eq!(fp1, fp3);
+        assert_eq!(fp1, Some(key_sum64("org\u{0}stream\u{0}a")));
     }
 
     #[test]
     fn test_attach_cached_labels_returns_partitioned_selection() {
         let table = "attach_cached_labels_returns_partitioned_selection";
-        let ctx_fp = context_fingerprint("org", table, &[]);
+        let ctx_fp = context_fingerprint("org", table, &[]).unwrap();
         let cached = Arc::new(vec![Arc::new(Label {
             name: "instance".to_string(),
             value: "cached".to_string(),
@@ -447,6 +475,7 @@ mod tests {
     fn test_write_observer_caches_only_source_labels() {
         let ctx_fp = context_fingerprint("org", "write_observer_caches_source_labels", &[]);
         let misses = CacheMisses::new(ctx_fp, 1, vec![vec![11]]);
+        let ctx_fp = ctx_fp.unwrap();
         let observer = misses.write_observer("test", 2).unwrap();
         let labels = vec![Arc::new(Label {
             name: "instance".to_string(),

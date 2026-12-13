@@ -70,8 +70,8 @@ struct StorageScan<'a> {
     files: Vec<FileKey>,
     scan_stats: ScanStats,
     sort_order: FileSortOrder,
-    /// The redact function of each protected column; empty for an unprotected stream.
-    redaction: StdHashMap<String, Arc<ScalarUDF>>,
+    /// The redact function of each protected string column; `None` for an unprotected stream.
+    redaction: Option<StdHashMap<String, Arc<ScalarUDF>>>,
 }
 
 impl StorageScan<'_> {
@@ -119,8 +119,7 @@ impl StorageScan<'_> {
         cache_metrics_index_files(trace_id, self.org_id, &self.files).await;
 
         let index_matchers = index_matchers(matchers, &self.redacted_columns());
-        // keep_filters=false only when the pruner proved its selections exact
-        let keep_filters = match metrics_index::search(
+        let index_exact = match metrics_index::search(
             trace_id,
             &mut self.files,
             self.schema.as_ref(),
@@ -131,16 +130,17 @@ impl StorageScan<'_> {
         {
             Ok(Some((took_ms, exact))) => {
                 self.scan_stats.idx_took = took_ms as i64;
-                !exact
+                exact
             }
-            Ok(None) => true,
+            Ok(None) => false,
             Err(error) => {
                 log::warn!(
                     "[trace_id {trace_id}] promql->search->storage: metrics-index row selection failed; continuing the source scan: {error}"
                 );
-                true
+                false
             }
-        } || index_matchers.is_some();
+        };
+        let keep_filters = keeps_filters(index_exact, index_matchers.is_some());
 
         if self.files.is_empty() {
             return Ok(None);
@@ -163,7 +163,7 @@ impl StorageScan<'_> {
             self.stream_name,
             self.files,
             self.sort_order,
-            &self.redaction,
+            self.redaction.as_ref(),
         )
         .await?;
         Ok(Some(ScanContext {
@@ -236,11 +236,10 @@ impl StorageScan<'_> {
     }
 
     fn redacted_columns(&self) -> StdHashSet<String> {
-        if self.redaction.is_empty() {
-            StdHashSet::new()
-        } else {
-            sdr_redact::redacted_columns(&self.redaction)
-        }
+        self.redaction
+            .as_ref()
+            .map(sdr_redact::redacted_columns)
+            .unwrap_or_default()
     }
 }
 
@@ -355,7 +354,7 @@ pub(crate) async fn create_context(
         files,
         scan_stats,
         sort_order,
-        redaction: redaction.udfs().clone(),
+        redaction: redaction.is_protected().then(|| redaction.udfs().clone()),
     };
     match source {
         StorageScanSource::Blocks => scan.blocks().await.map(Some),
@@ -448,6 +447,11 @@ fn index_matchers(matchers: &Matchers, redacted: &StdHashSet<String>) -> Option<
             matchers.or_matchers.clone()
         },
     })
+}
+
+/// The evaluator may drop the matchers only when the index answered every one of them exactly.
+fn keeps_filters(index_exact: bool, matchers_held_back: bool) -> bool {
+    !index_exact || matchers_held_back
 }
 
 /// Partition values hold raw label values, so a redacted label never prunes the file list.
@@ -686,7 +690,7 @@ mod tests {
                     ScanSource::Table => FileSortOrder::None,
                     _ => FileSortOrder::HashTimestampAsc,
                 },
-                redaction: StdHashMap::new(),
+                redaction: None,
             };
             assert!(scan.table(&Matchers::empty(), source).await?.is_none());
         }
@@ -813,7 +817,10 @@ mod tests {
             } else {
                 FileSortOrder::None
             },
-            redaction: StdHashMap::from([("user_email".to_string(), redact_email_udf())]),
+            redaction: Some(StdHashMap::from([(
+                "user_email".to_string(),
+                redact_email_udf(),
+            )])),
         }
     }
 
@@ -909,6 +916,13 @@ mod tests {
         either.or_matchers = vec![vec![email], vec![job]];
         let held = index_matchers(&either, &redacted).expect("the email matcher is held back");
         assert!(held.or_matchers.is_empty());
+
+        assert!(!keeps_filters(true, false));
+        assert!(
+            keeps_filters(true, true),
+            "an exact index over held-back matchers"
+        );
+        assert!(keeps_filters(false, false));
 
         let filters = vec![
             (
