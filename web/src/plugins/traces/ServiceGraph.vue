@@ -275,7 +275,7 @@
                 :stream-filter="selectedStreamFilter"
                 :agent-scope="agentScope"
                 :container-el="graphContainerRef"
-                :width="incidentOverlay ? 36 : 60"
+                :width="sidePanelWidth"
                 :traces-navigable="tracesNavigable"
                 @close="handleCloseSidePanel"
                 @view-traces="$emit('view-traces', $event)"
@@ -333,6 +333,7 @@ import {
 } from "vue";
 import { useStore } from "vuex";
 import useTheme from "@/composables/useTheme";
+import useBreakpoint from "@/composables/useBreakpoint";
 import { raw, useI18nTyped } from "@/types/i18n";
 import ChartRenderer from "@/components/dashboards/panels/ChartRenderer.vue";
 import ServiceGraphSidePanel from "./ServiceGraphNodeSidePanel.vue";
@@ -550,6 +551,7 @@ export default defineComponent({
     const store = useStore();
     const { isDark } = useTheme();
     const { t } = useI18nTyped();
+    const { xl2Up } = useBreakpoint();
     const { getStreams } = useStreams(t);
     const { searchObj } = useTraces();
     // The panel forwards `view-traces` always, so only a parent's own listener makes the action live.
@@ -641,6 +643,8 @@ export default defineComponent({
 
     // The incidents block of the last response; null unless this view asks for incidents.
     const incidentOverlay = shallowRef<IncidentOverlay | null>(null);
+    // Below 2xl a 36% panel is too narrow for its header, so it takes the Traces width.
+    const sidePanelWidth = computed(() => (incidentOverlay.value && xl2Up.value ? 36 : 60));
     const topologyMeta = ref<TopologyMeta | undefined>();
     const notes = computed(() =>
       topologyNotes(topologyMeta.value).map((note) =>
@@ -2223,6 +2227,7 @@ export default defineComponent({
       refresh,
       notes,
       incidentOverlay,
+      sidePanelWidth,
       formatNumber,
       applyFilters,
       onStreamFilterChange,

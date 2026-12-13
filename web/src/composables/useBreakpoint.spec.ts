@@ -70,6 +70,14 @@ describe("useBreakpoint", () => {
     expect(bp.lgUp.value).toBe(false);
   });
 
+  it("should report xl2Up from the 2xl breakpoint (>= 1536px)", async () => {
+    mockMatchMedia(1535);
+    expect((await load())().xl2Up.value).toBe(false);
+    vi.resetModules();
+    mockMatchMedia(1536);
+    expect((await load())().xl2Up.value).toBe(true);
+  });
+
   it("should not throw when matchMedia() returns a falsy value", async () => {
     // Reproduces vi.resetAllMocks() in a consuming spec's beforeEach: it strips
     // the global matchMedia stub's implementation, so calling it returns

@@ -95,6 +95,16 @@ vi.mock("@/composables/useStreams", () => ({
   default: () => ({ getStreams: mockGetStreams }),
 }));
 
+const breakpoint = vi.hoisted(() => ({ xl2Up: null as { value: boolean } | null }));
+vi.mock("@/composables/useBreakpoint", async (importOriginal) => {
+  const { ref } = await import("vue");
+  const actual = await importOriginal<typeof import("@/composables/useBreakpoint")>();
+  breakpoint.xl2Up = ref(true);
+  return {
+    default: () => ({ ...actual.default(), xl2Up: breakpoint.xl2Up }),
+  };
+});
+
 vi.mock("@/composables/useTraces", () => ({
   default: () => ({ searchObj: mockSearchObj }),
 }));
@@ -3287,6 +3297,48 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
           "payments>web",
           "web>payments",
         ]);
+      });
+
+      describe("the node panel's width", () => {
+        const panelWidth = async (withOverlay: boolean, xl2Up: boolean) => {
+          breakpoint.xl2Up!.value = xl2Up;
+          respondWith(withOverlay ? { ...rememberedResponse, incidents } : rememberedResponse);
+          wrapper = createWrapper(
+            {},
+            {
+              vizType: "graph",
+              layoutType: "layered",
+              ...(withOverlay ? { incidents: true } : {}),
+            },
+          );
+          await flushPromises();
+          wrapper.vm.handleNodeClick({
+            dataType: "node",
+            data: wrapper.vm.graphData.nodes[0],
+          });
+          await flushPromises();
+          return wrapper.findComponent({ name: "ServiceGraphSidePanel" }).props("width");
+        };
+
+        afterEach(() => {
+          breakpoint.xl2Up!.value = true;
+        });
+
+        it("is 36 with the overlay at or above 2xl", async () => {
+          expect(await panelWidth(true, true)).toBe(36);
+        });
+
+        it("is 60 with the overlay below 2xl", async () => {
+          expect(await panelWidth(true, false)).toBe(60);
+        });
+
+        it("is 60 without the overlay at or above 2xl", async () => {
+          expect(await panelWidth(false, true)).toBe(60);
+        });
+
+        it("is 60 without the overlay below 2xl", async () => {
+          expect(await panelWidth(false, false)).toBe(60);
+        });
       });
 
       it("takes the badges and arrows of a node folded into a group to the group", async () => {

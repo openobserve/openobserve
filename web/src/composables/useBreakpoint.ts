@@ -15,13 +15,15 @@
 
 import { computed, ref } from "vue";
 
-// Must mirror Tailwind's default `md`/`lg` screens so JS-driven layout switches with the CSS variants.
+// Must mirror Tailwind's default `md`/`lg`/`2xl` screens so JS-driven layout switches with the CSS variants.
 const MD_QUERY = "(min-width: 48rem)";
 const LG_QUERY = "(min-width: 64rem)";
+const XL2_QUERY = "(min-width: 96rem)";
 
-// Module-level singletons: one pair of app-lifetime matchMedia listeners shared by every consumer.
+// Module-level singletons: app-lifetime matchMedia listeners shared by every consumer.
 const mdUp = ref(true);
 const lgUp = ref(true);
+const xl2Up = ref(true);
 let initialized = false;
 
 const track = (query: string, target: typeof mdUp) => {
@@ -46,6 +48,7 @@ const ensureInit = () => {
   initialized = true;
   track(MD_QUERY, mdUp);
   track(LG_QUERY, lgUp);
+  track(XL2_QUERY, xl2Up);
 };
 
 /** Reactive viewport breakpoints for JS-driven layout only; pure styling belongs in Tailwind variants. */
@@ -57,6 +60,7 @@ const useBreakpoint = () => {
     isDesktop: computed(() => lgUp.value),
     mdUp: computed(() => mdUp.value),
     lgUp: computed(() => lgUp.value),
+    xl2Up: computed(() => xl2Up.value),
   };
 };
 
