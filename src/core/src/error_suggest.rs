@@ -144,8 +144,14 @@ pub fn rebuild_field_not_found(inner: &str, schema_fields: &[String]) -> Option<
 /// wrapped in backticks and/or qualified (`table.field`).
 fn parse_field_not_found(inner: &str) -> Option<(String, Vec<String>)> {
     let rest = inner.split("No field named ").nth(1)?;
-    // The name ends at ". ", not the first dot: an alias-qualified `a.field` has one inside.
-    let field_raw = rest.split(". ").next()?.trim().trim_end_matches('.');
+    // The name ends at ".\n" or ". ", not the first dot: `a.field` has a dot inside.
+    let field_raw = rest
+        .split('\n')
+        .next()?
+        .split(". ")
+        .next()?
+        .trim()
+        .trim_end_matches('.');
     let field = normalize_ident(field_raw);
     if field.is_empty() {
         return None;
@@ -267,6 +273,21 @@ mod tests {
         )
         .unwrap();
         assert_eq!(field, "operaton_name");
+    }
+
+    #[test]
+    fn parses_missing_field_followed_by_a_newline() {
+        let (field, valid) = parse_field_not_found(
+            "No field named no_such_col.\nValid fields are t.value, t._timestamp.",
+        )
+        .unwrap();
+        assert_eq!(field, "no_such_col");
+        assert_eq!(valid, vec!["value", "_timestamp"]);
+        let (field, _) = parse_field_not_found(
+            "No field named a.servce_name.\nValid fields are a.service_name.",
+        )
+        .unwrap();
+        assert_eq!(field, "servce_name");
     }
 
     #[test]
