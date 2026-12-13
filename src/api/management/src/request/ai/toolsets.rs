@@ -1494,7 +1494,7 @@ fn secret_refused(error: SecretError) -> Response {
         .into_response()
 }
 
-fn secret_status(error: SecretError) -> StatusCode {
+pub(crate) fn secret_status(error: SecretError) -> StatusCode {
     match error {
         SecretError::UseDenied | SecretError::StoreDisabled => StatusCode::FORBIDDEN,
         SecretError::FetchFailedDenied
