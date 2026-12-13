@@ -54,33 +54,13 @@ describe("dashboardShowsDataValues", () => {
     ],
   };
 
-  it("is true when an HTML or Markdown panel in any tab references a query_values variable", () => {
-    expect(
-      dashboardShowsDataValues({
-        variables: VARIABLES,
-        tabs: [
-          { panels: [{ type: "html", htmlContent: "<p>${c}</p>" }] },
-          { panels: [{ type: "markdown", markdownContent: "# ${region}" }] },
-        ],
-      }),
-    ).toBe(true);
+  it("is true when the dashboard defines a query_values variable, even one no panel references", () => {
+    expect(dashboardShowsDataValues({ variables: VARIABLES })).toBe(true);
   });
 
-  it("is false when only other panel types or non-data variables are referenced", () => {
-    expect(
-      dashboardShowsDataValues({
-        variables: VARIABLES,
-        tabs: [
-          {
-            panels: [
-              { type: "line", htmlContent: "${region}" },
-              { type: "html", htmlContent: "<p>${c}</p>" },
-              { type: "markdown" },
-            ],
-          },
-        ],
-      }),
-    ).toBe(false);
+  it("is false without a query_values variable", () => {
+    expect(dashboardShowsDataValues({ variables: { list: [{ type: "custom" }] } })).toBe(false);
+    expect(dashboardShowsDataValues({})).toBe(false);
     expect(dashboardShowsDataValues(undefined)).toBe(false);
   });
 });

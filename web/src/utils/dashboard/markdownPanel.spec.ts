@@ -132,6 +132,17 @@ describe("renderMarkdownPanel", () => {
     expect(out.querySelector("area")?.getAttribute("target")).toBe("_blank");
   });
 
+  it("loads nothing off-origin from an author style block, HTML or SVG, without variables", () => {
+    const md =
+      '<style>.q:is(:root:has([data-test-selected-value^="a"]) *){background:url(https://other.example/q)}' +
+      "@font-face{font-family:Geist;src:url(https://other.example/f.woff);unicode-range:U+61}</style>\n\n" +
+      '<svg><style>.s{fill:url("https://other.example/s#f")}</style></svg>\n\n# Hi';
+    const container = mount(renderMarkdownPanel(md, { values: [] }));
+
+    expect(container.querySelector("style")).toBeNull();
+    expect(container.innerHTML).not.toContain("other.example");
+  });
+
   it("drops style elements wherever they appear", () => {
     for (const md of [
       "<style>body{display:none}</style>\n\n# Hi",

@@ -325,7 +325,6 @@ describe("HTMLRenderer resource guard", () => {
 
   it("renders a panel without variables exactly as the sanitizer does, compared in an inert document", async () => {
     const html =
-      "<style>.a{background:url(https://cdn.example/b.png)}</style>" +
       '<div class="a" style="background:url(https://cdn.example/c.png)">x</div>' +
       '<img src="https://cdn.example/a.png" loading="lazy" srcset="https://cdn.example/a2.png 2x">' +
       '<iframe src="https://embed.example/" name="n"></iframe><a href="https://other.example/">l</a>';
@@ -354,18 +353,50 @@ describe("HTMLRenderer resource guard", () => {
     expect(out.innerHTML).toBe(inertHtml(sanitizeHtmlPanel(html, `#${out.id}`)));
   });
 
+  it("empties off-origin URLs in style blocks of a panel on a dashboard without data variables", async () => {
+    const html =
+      '<style>.q:is(:root:has([data-test-selected-value^="a"]) *){background:url(https://other.example/q)}' +
+      "@font-face{font-family:Geist;src:url(https://other.example/f.woff);unicode-range:U+61}</style>" +
+      '<svg><style>.s{fill:url("https://other.example/s#f")}</style></svg><p class="q">x</p>';
+    const out = await render(html, { values: [] }, ref(false));
+
+    expect(out.querySelectorAll("style")).toHaveLength(2);
+    for (const style of Array.from(out.querySelectorAll("style"))) {
+      expect(style.textContent).not.toContain("other.example");
+    }
+  });
+
+  it("keeps inline-style, image and iframe loads and same-origin style URLs on a dashboard without data variables", async () => {
+    const html =
+      "<style>.a{background:url(/web/a.png)}</style>" +
+      '<div id="d" style="background:url(https://cdn.example/c.png)">x</div>' +
+      '<img src="https://cdn.example/a.png"><iframe src="https://embed.example/"></iframe>';
+    const out = await render(html, { values: [] }, ref(false));
+
+    expect(out.querySelector("style")?.textContent).toContain("/web/a.png");
+    expect(out.querySelector("#d")?.getAttribute("style")).toContain("https://cdn.example/c.png");
+    expect(out.querySelector("img")?.getAttribute("src")).toBe("https://cdn.example/a.png");
+    expect(out.querySelector("iframe")?.getAttribute("src")).toBe("https://embed.example/");
+  });
+
+  it("guards every panel on a dashboard that defines a query_values variable no panel references", async () => {
+    const html = '<img src="https://cdn.example/a.png"><p>${c}</p>';
+    const dashboard = { variables: { list: [{ name: "e", type: "query_values" }] } };
+    const out = await render(
+      html,
+      VARIABLES,
+      computed(() => dashboardShowsDataValues(dashboard)),
+    );
+
+    expect(out.querySelector("img")?.hasAttribute("src")).toBe(false);
+  });
+
   it("guards a panel without data variables once another panel on its dashboard shows a query value", async () => {
     const fontPanel =
       "<style>@font-face{font-family:F;src:url(https://other.example/a.woff);unicode-range:U+61}" +
       "@keyframes kb{to{background-image:url(https://other.example/b.png)}}</style>" +
       '<img id="i" src="https://cdn.example/logo.png"><iframe src="https://embed.example/"></iframe>';
-    const dashboard = {
-      variables: { list: [{ name: "e", type: "query_values" }] },
-      tabs: [
-        { panels: [{ type: "html", htmlContent: '<p style="font-family:F">${e}</p>' }] },
-        { panels: [{ type: "html", htmlContent: fontPanel }] },
-      ],
-    };
+    const dashboard = { variables: { list: [{ name: "e", type: "query_values" }] } };
     const out = await render(
       fontPanel,
       VARIABLES,

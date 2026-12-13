@@ -18,7 +18,7 @@ import type { InjectionKey, Ref } from "vue";
 /** Variable types whose values come from a search run as the viewer, not from the panel author. */
 export const DATA_VARIABLE_TYPES = ["query_values"];
 
-/** True while any HTML or Markdown panel of the shown dashboard can print a data variable. */
+/** True while the shown dashboard defines a data variable. */
 export const DATA_DASHBOARD_KEY: InjectionKey<Ref<boolean>> = Symbol("dataDashboard");
 
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -45,15 +45,7 @@ type CssToken = { start: number; end: number; value: string; quoted: boolean };
 
 type VariablesData = { values?: { name?: string; type?: string }[] } | null | undefined;
 
-type DashboardPanel = { type?: string; htmlContent?: string; markdownContent?: string };
-
-type DashboardDefinition =
-  | {
-      variables?: { list?: { name?: string; type?: string }[] };
-      tabs?: { panels?: DashboardPanel[] }[];
-    }
-  | null
-  | undefined;
+type DashboardDefinition = { variables?: { list?: { type?: string }[] } } | null | undefined;
 
 /** Random hex no panel author can predict. */
 export const randomHex = (): string =>
@@ -70,13 +62,11 @@ export const referencesDataVariable = (content: string, variablesData: Variables
       content.includes(variable.name),
   );
 
-/** Panel CSS such as @font-face is page-wide, so once one panel can print a data value every panel of the dashboard is guarded. */
-export const dashboardShowsDataValues = (dashboard: DashboardDefinition): boolean => {
-  const variables = { values: dashboard?.variables?.list };
-  return (dashboard?.tabs ?? []).some((tab) =>
-    (tab?.panels ?? []).some((panel) => referencesDataVariable(panelText(panel), variables)),
+/** The app shows a data variable's value outside any panel (selector, titles), and panel CSS can match page-wide, so every panel is guarded. */
+export const dashboardShowsDataValues = (dashboard: DashboardDefinition): boolean =>
+  (dashboard?.variables?.list ?? []).some((variable) =>
+    DATA_VARIABLE_TYPES.includes(variable?.type ?? ""),
   );
-};
 
 /** Runs `fill` with data variables masked by a token random per call, so no real value can equal it; `usesData` is true once any data placeholder was substituted, whatever its value. */
 export const fillMasked = (
@@ -105,11 +95,6 @@ export const guardPanelResources = (
     ),
   );
   filled.querySelectorAll("*").forEach((el) => guardElement(el, linkHosts, onRefusedEmbed));
-};
-
-const panelText = (panel: DashboardPanel | null | undefined): string => {
-  if (panel?.type === "html") return panel.htmlContent ?? "";
-  return panel?.type === "markdown" ? (panel.markdownContent ?? "") : "";
 };
 
 const guardElement = (
@@ -211,8 +196,8 @@ const srcsetUrls = (srcset: string): string[] => {
   return urls;
 };
 
-// every CSS string counts as a URL, since @import, image-set() and url() all load from one
-const guardCss = (css: string): string => {
+/** Empty every off-origin URL in CSS text; every CSS string counts, since @import, image-set() and url() all load from one. */
+export const guardCss = (css: string): string => {
   let out = "";
   let last = 0;
   for (const token of findCssUrls(css)) {
