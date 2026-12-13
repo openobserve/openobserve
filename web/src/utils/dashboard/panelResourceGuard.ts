@@ -30,76 +30,137 @@ const CSS_NEWLINE = /^[\n\r\f]$/;
 
 const CSS_WHITESPACE = /^[ \t\n\r\f]$/;
 
-type KeepUrl = (url: string) => boolean;
-
 type CssToken = { start: number; end: number; value: string; quoted: boolean };
 
-/** Absolute off-origin URLs in the places that load without a click (src, srcset, CSS url(), ...). */
-export const collectResourceUrls = (root: ParentNode): Set<string> => {
-  const urls = new Set<string>();
-  visitResourceUrls(root, (url) => {
-    urls.add(url);
-    return true;
-  });
-  return urls;
-};
+type Twin = Element | null;
 
-/** Drop every auto-loading off-origin URL not in `allowed`; a refused iframe becomes an empty slot for `onRefusedEmbed`. */
-export const stripUnlistedResourceUrls = (
-  root: ParentNode,
-  allowed: Set<string>,
+/** Drop each off-origin load in `filled` whose element differs from its twin at the same position in `template`, the panel with data variables unfilled; a refused iframe becomes an empty slot for `onRefusedEmbed`. */
+export const guardPanelResources = (
+  filled: DocumentFragment,
+  template: Node,
   onRefusedEmbed?: (slot: HTMLElement) => void,
 ): void => {
-  visitResourceUrls(root, (url) => allowed.has(url), onRefusedEmbed);
+  const { pairs, differs } = pairByPosition(filled, template);
+  if (differs) {
+    // author selectors can match a shown value, which makes CSS loads and frame layout depend on it
+    const cssMatchesData = filled.querySelector("style") !== null;
+    pairs.forEach((twin, el) => guardElement(el, twin, cssMatchesData, onRefusedEmbed));
+    // lazy loading starts when layout, which a shown value can move, reaches the element
+    filled.querySelectorAll("[loading]").forEach((el) => el.removeAttribute("loading"));
+  }
   // ping sends a request on click to a target the user never sees
-  root.querySelectorAll("[ping]").forEach((el) => el.removeAttribute("ping"));
+  filled.querySelectorAll("[ping]").forEach((el) => el.removeAttribute("ping"));
 };
 
-const visitResourceUrls = (
-  root: ParentNode,
-  keep: KeepUrl,
+// a value that changed the markup shape leaves every element below the change without a twin
+const pairByPosition = (
+  filled: Node,
+  template: Node,
+): { pairs: Map<Element, Twin>; differs: boolean } => {
+  const pairs = new Map<Element, Twin>();
+  let differs = false;
+  const pending: [Node, Node | null][] = [[filled, template]];
+  for (let next = pending.pop(); next; next = pending.pop()) {
+    const [parent, twinParent] = next;
+    const nodes = Array.from(parent.childNodes);
+    const twins = twinParent ? Array.from(twinParent.childNodes) : [];
+    const aligned =
+      twins.length === nodes.length && nodes.every((node, i) => sameShape(node, twins[i]));
+    differs ||= !aligned;
+    nodes.forEach((node, i) => {
+      const twin = aligned ? twins[i] : null;
+      if (isElement(node)) {
+        const twinElement = twin !== null && isElement(twin) ? twin : null;
+        pairs.set(node, twinElement);
+        differs ||= !sameAttributes(node, twinElement);
+      } else {
+        differs ||= twin?.nodeValue !== node.nodeValue;
+      }
+      pending.push([node, twin]);
+    });
+  }
+  return { pairs, differs };
+};
+
+const isElement = (node: Node): node is Element => node.nodeType === Node.ELEMENT_NODE;
+
+const sameShape = (a: Node, b: Node): boolean =>
+  a.nodeType === b.nodeType &&
+  (!isElement(a) ||
+    (isElement(b) && a.localName === b.localName && a.namespaceURI === b.namespaceURI));
+
+const sameAttributes = (el: Element, twin: Twin): boolean =>
+  twin !== null &&
+  el.attributes.length === twin.attributes.length &&
+  Array.from(el.attributes).every(
+    (attr) => twin.getAttributeNS(attr.namespaceURI, attr.localName) === attr.value,
+  );
+
+const guardElement = (
+  el: Element,
+  twin: Twin,
+  cssMatchesData: boolean,
   onRefusedEmbed?: (slot: HTMLElement) => void,
 ): void => {
-  root.querySelectorAll("*").forEach((el) => {
-    let refused = false;
-    for (const attr of Array.from(el.attributes)) {
-      refused = guardAttribute(el, attr.name.toLowerCase(), attr.value, keep) || refused;
+  const refuseUrls = !sameAttributes(el, twin);
+  const refuseCss = refuseUrls || cssMatchesData;
+  let refused = false;
+  for (const attr of Array.from(el.attributes)) {
+    const name = attr.name.toLowerCase();
+    if (LINK_TAGS.has(el.localName) && HREF_ATTRS.has(name)) {
+      guardLinkHost(el, attr.name, attr.value, twin);
+    } else {
+      refused = guardAttribute(el, name, attr.value, refuseUrls, refuseCss) || refused;
     }
-    if (el.localName === "style") {
-      const css = el.textContent ?? "";
-      const guarded = guardCss(css, keep);
-      if (guarded !== css) el.textContent = guarded;
-    }
-    if (refused && el.localName === "iframe") {
-      const slot = el.ownerDocument.createElement("div");
-      el.replaceWith(slot);
-      onRefusedEmbed?.(slot);
-    }
-  });
+  }
+  if (el.localName === "style" && cssMatchesData) {
+    const css = el.textContent ?? "";
+    const guarded = guardCss(css);
+    if (guarded !== css) el.textContent = guarded;
+  }
+  const framesOffOrigin = offOriginUrl(el.getAttribute("src") ?? "") !== null;
+  if (el.localName === "iframe" && (refused || (cssMatchesData && framesOffOrigin))) {
+    const slot = el.ownerDocument.createElement("div");
+    el.replaceWith(slot);
+    onRefusedEmbed?.(slot);
+  }
 };
 
-const guardAttribute = (el: Element, name: string, value: string, keep: KeepUrl): boolean => {
+// a click is needed to follow a link, but the browser may resolve its host ahead of time
+const guardLinkHost = (el: Element, name: string, value: string, twin: Twin): void => {
+  const url = offOriginUrl(value);
+  if (url === null) return;
+  const twinValue = twin?.getAttribute(name) ?? null;
+  if (twinValue === null || hostOf(twinValue) !== new URL(url).host) el.removeAttribute(name);
+};
+
+const guardAttribute = (
+  el: Element,
+  name: string,
+  value: string,
+  refuseUrls: boolean,
+  refuseCss: boolean,
+): boolean => {
   const isUrlAttr = URL_ATTRS.has(name) || HREF_ATTRS.has(name) || name === "srcset";
   // SVG presentation attributes such as filter, mask and fill load url() like CSS does
   if (name === "style" || (!isUrlAttr && value.includes("("))) {
-    const guarded = guardCss(value, keep);
+    const guarded = refuseCss ? guardCss(value) : value;
     if (guarded !== value) el.setAttribute(name, guarded);
     return false;
   }
-  const urls =
-    name === "srcset"
-      ? srcsetUrls(value)
-      : URL_ATTRS.has(name) || (HREF_ATTRS.has(name) && !LINK_TAGS.has(el.localName))
-        ? [value]
-        : [];
-  if (!urls.some((url) => isRefused(url, keep))) return false;
+  if (!isUrlAttr || !refuseUrls) return false;
+  const urls = name === "srcset" ? srcsetUrls(value) : [value];
+  if (!urls.some((url) => offOriginUrl(url) !== null)) return false;
   el.removeAttribute(name);
   return true;
 };
 
-const isRefused = (raw: string, keep: KeepUrl): boolean => {
-  const url = offOriginUrl(raw);
-  return url !== null && !keep(url);
+const hostOf = (raw: string): string | null => {
+  try {
+    return new URL(raw.trim(), document.baseURI).host;
+  } catch {
+    return null;
+  }
 };
 
 const offOriginUrl = (raw: string): string | null => {
@@ -134,11 +195,11 @@ const srcsetUrls = (srcset: string): string[] => {
 };
 
 // every CSS string counts as a URL, since @import, image-set() and url() all load from one
-const guardCss = (css: string, keep: KeepUrl): string => {
+const guardCss = (css: string): string => {
   let out = "";
   let last = 0;
   for (const token of findCssUrls(css)) {
-    if (!isRefused(token.value, keep)) continue;
+    if (offOriginUrl(token.value) === null) continue;
     out += css.slice(last, token.start) + (token.quoted ? '""' : "url()");
     last = token.end;
   }

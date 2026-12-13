@@ -15,11 +15,7 @@
 
 import { marked } from "marked";
 import { sanitizeMarkdownPanel } from "@/utils/dashboard/markdownPanelSanitizer";
-import {
-  collectResourceUrls,
-  DATA_VARIABLE_TYPES,
-  stripUnlistedResourceUrls,
-} from "@/utils/dashboard/panelResourceGuard";
+import { DATA_VARIABLE_TYPES, guardPanelResources } from "@/utils/dashboard/panelResourceGuard";
 import {
   escapeHtmlValue,
   processVariableContent,
@@ -32,16 +28,16 @@ export const renderMarkdownPanel = (
   context?: { tabId?: string; panelId?: string },
   options?: { allLabel?: string },
 ): string => {
-  let allowed = new Set<string>();
+  let template: Node = document.createDocumentFragment();
   sanitizeMarkdownPanel(
     toHtml(content, variablesData, context, options?.allLabel, DATA_VARIABLE_TYPES),
     (fragment) => {
-      allowed = collectResourceUrls(fragment);
+      template = fragment.cloneNode(true);
     },
   );
   return sanitizeMarkdownPanel(
     toHtml(content, variablesData, context, options?.allLabel),
-    (fragment) => stripUnlistedResourceUrls(fragment, allowed),
+    (fragment) => guardPanelResources(fragment, template),
   );
 };
 
