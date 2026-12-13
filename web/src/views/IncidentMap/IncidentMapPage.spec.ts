@@ -160,6 +160,34 @@ describe("IncidentMapPage", () => {
     expect(picker.props("defaultAbsoluteTime")).toEqual(window);
   });
 
+  it("re-reads the window when a link on the same route changes from and to", async () => {
+    route.query = { incident: "inc-7", from: String(3 * US), to: String(903 * US) };
+    mountPage();
+
+    route.query = { incident: "inc-7", from: String(5000 * US), to: String(5900 * US) };
+    await flushPromises();
+
+    const window = { startTime: 5000 * US, endTime: 5900 * US };
+    expect(map().props("timeRange")).toEqual(window);
+    expect(wrapper.findComponent({ name: "DateTime" }).props("defaultAbsoluteTime")).toEqual(
+      window,
+    );
+  });
+
+  it("keeps a window the user picked while only the incident changes", async () => {
+    route.query = { incident: "a", from: String(3 * US), to: String(903 * US) };
+    mountPage();
+    wrapper
+      .findComponent({ name: "DateTime" })
+      .vm.$emit("on:date-change", { startTime: 7 * US, endTime: 9 * US });
+    await flushPromises();
+
+    route.query = { incident: "b", from: String(3 * US), to: String(903 * US) };
+    await flushPromises();
+
+    expect(map().props("timeRange")).toEqual({ startTime: 7 * US, endTime: 9 * US });
+  });
+
   it("keeps a linked window as it is on refresh", async () => {
     route.query = { from: String(3 * US), to: String(903 * US) };
     mountPage();

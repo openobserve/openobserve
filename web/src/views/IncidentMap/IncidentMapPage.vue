@@ -26,6 +26,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <DateTime
         auto-apply
         menu-align="end"
+        :key="windowKey"
         :default-type="linkedWindow ? 'absolute' : 'relative'"
         :default-absolute-time="linkedWindow ?? undefined"
         default-relative-time="15m"
@@ -51,7 +52,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import { useI18nTyped } from "@/types/i18n";
 import DateTime from "@/components/DateTime.vue";
@@ -68,13 +69,13 @@ const route = useRoute();
 
 const mapRef = ref<InstanceType<typeof IncidentMap> | null>(null);
 // A deep link carries the incident's own window, in microseconds; without one the map opens on now.
-const linkedWindow = (() => {
+const linkedWindow = computed(() => {
   const { from, to } = route.query;
   const startTime = typeof from === "string" ? Number(from) : NaN;
   const endTime = typeof to === "string" ? Number(to) : NaN;
   return startTime > 0 && endTime > startTime ? { startTime, endTime } : null;
-})();
-const timeRange = ref(linkedWindow ?? recentMapWindow(Date.now() * 1000));
+});
+const timeRange = ref(linkedWindow.value ?? recentMapWindow(Date.now() * 1000));
 // Set by the first successful load, so a slow or failed one never reads "updated just now".
 const lastRunAt = ref<number | null>(null);
 
@@ -84,7 +85,17 @@ const focusIncidentId = computed(() => {
 });
 
 // The picker's relative period, kept so a refresh can move "last 15 minutes" up to now.
-const relativePeriod = ref<string | null>(linkedWindow ? null : "15m");
+const relativePeriod = ref<string | null>(linkedWindow.value ? null : "15m");
+
+// A link to another incident on this route changes the window too; the picker only reads its
+// default on mount, so it is keyed on the window to follow.
+const windowKey = computed(() =>
+  linkedWindow.value ? `${linkedWindow.value.startTime}:${linkedWindow.value.endTime}` : "recent",
+);
+watch(windowKey, () => {
+  timeRange.value = linkedWindow.value ?? recentMapWindow(Date.now() * 1000);
+  relativePeriod.value = linkedWindow.value ? null : "15m";
+});
 
 const onDateChange = (value: {
   startTime?: number;
