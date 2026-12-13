@@ -633,7 +633,15 @@ pub async fn create_config(
         return resp;
     }
     match anomaly_service::create_config(&org_id, req).await {
-        Ok(config) => MetaHttpResponse::json(config),
+        Ok(created) => {
+            let id = created["anomaly_id"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string();
+            let object_type = config::meta::audit::ObjectType::AnomalyDetection;
+            config::meta::audit::AuditChange::created(object_type, id)
+                .attach(MetaHttpResponse::json(created))
+        }
         Err(e) => create_error(e),
     }
 }

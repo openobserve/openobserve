@@ -476,20 +476,22 @@ pub async fn set_synthetic_enabled(org_id: &str, id: &str, enabled: bool) -> any
     Ok(changed)
 }
 
-/// Bulk-deletes a set of synthetics. Drains pending jobs for each check before
-/// removing it, matching the single-delete behaviour.
+/// Bulk-deletes a set of synthetics, draining each check's pending jobs first as the single
+/// delete does; `deleted` gets the removed ids, even when it fails part-way.
 pub async fn delete_synthetics_bulk(
     org_id: &str,
     ids: &[String],
     _folder_id: Option<&str>,
+    deleted: &mut Vec<String>,
 ) -> anyhow::Result<()> {
     let conn = get_orm_client_rw().await;
     let locked = holds_browser_check(conn, org_id, ids).await?;
     let (org, batch) = (org_id.to_owned(), ids.to_vec());
-    let (deleted, outcome) = run_composition_mutation(org_id, locked, async move {
+    let (removed, outcome) = run_composition_mutation(org_id, locked, async move {
         Ok(delete_synthetics_bulk_under_lock(conn, &org, &batch).await)
     })
     .await?;
+    deleted.extend(removed);
 
     // Hoisted so the loop does not re-read the config per id.
     #[cfg(feature = "enterprise")]
@@ -497,7 +499,7 @@ pub async fn delete_synthetics_bulk(
         .super_cluster
         .enabled;
     let ofga = ofga_enabled();
-    for id in &deleted {
+    for id in deleted.iter() {
         #[cfg(feature = "enterprise")]
         if replicate {
             o2_enterprise::enterprise::super_cluster::queue::synthetics_check_delete(org_id, id)

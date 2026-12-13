@@ -433,6 +433,7 @@ async fn audit_action(user_email: &str, org_id: &str, action: &str, target: Stri
         delegated: None,
         fleet_id: None,
         target: Some(target),
+        v2: Default::default(),
     })
     .await;
 }

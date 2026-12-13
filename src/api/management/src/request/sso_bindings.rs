@@ -869,6 +869,7 @@ async fn audit_action(
         delegated: None,
         fleet_id: None,
         target,
+        v2: Default::default(),
     })
     .await;
 }

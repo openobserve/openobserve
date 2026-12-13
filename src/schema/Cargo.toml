@@ -10,12 +10,13 @@ path = "src/lib.rs"
 
 [features]
 default = []
-enterprise = ["config/enterprise", "db/enterprise"]
+enterprise = ["audit/enterprise", "config/enterprise", "db/enterprise"]
 
 [dependencies]
 anyhow.workspace = true
 arrow-schema.workspace = true
 async-trait.workspace = true
+audit = { workspace = true, optional = true }
 common.workspace = true
 config.workspace = true
 dashmap.workspace = true

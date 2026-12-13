@@ -11,6 +11,7 @@ enterprise = [
     "dep:anyhow",
     "dep:async-trait",
     "dep:config",
+    "config/enterprise",
     "dep:log",
     "dep:o2_enterprise",
     "dep:proto",
