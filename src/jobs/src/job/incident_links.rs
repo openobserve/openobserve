@@ -18,6 +18,8 @@
 use config::{cluster::LOCAL_NODE, spawn_pausable_job};
 use o2_enterprise::enterprise::common::config::get_config as get_o2_config;
 
+use super::ai_factory::is_job_cluster;
+
 const LINK_INTERVAL_SECS: u64 = 300;
 
 pub async fn run() -> Result<(), anyhow::Error> {
@@ -34,29 +36,13 @@ pub async fn run() -> Result<(), anyhow::Error> {
         return Ok(());
     }
     spawn_pausable_job!("incident_links", LINK_INTERVAL_SECS, {
-        if let Err(e) = openobserve_core::alerts::incident_links::run_links(is_job_cluster).await {
+        if let Err(e) = openobserve_core::alerts::incident_links::run_links(|| {
+            is_job_cluster("INCIDENT_LINKS::JOB")
+        })
+        .await
+        {
             log::error!("[INCIDENT_LINKS::JOB] pass failed: {e}");
         }
     });
     Ok(())
-}
-
-/// The org locks are regional, so only the region holding the scheduler claim links; a failed
-/// claim read skips the pass.
-async fn is_job_cluster() -> bool {
-    use o2_enterprise::enterprise::super_cluster::kv;
-
-    let enabled = get_o2_config().super_cluster.enabled;
-    let job_cluster = if enabled {
-        match kv::scheduler::get_job_cluster().await {
-            Ok(name) => name,
-            Err(e) => {
-                log::error!("[INCIDENT_LINKS::JOB] could not read the job cluster, skipping: {e}");
-                return false;
-            }
-        }
-    } else {
-        String::new()
-    };
-    super::ai_factory::may_roll(enabled, &job_cluster, &config::get_cluster_name())
 }

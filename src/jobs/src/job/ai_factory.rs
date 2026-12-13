@@ -35,16 +35,18 @@ pub async fn run() -> Result<(), anyhow::Error> {
         return Ok(());
     }
     spawn_pausable_job!("ai_factory_rollup", ROLLUP_INTERVAL_SECS, {
-        if let Err(e) = openobserve_core::ai_factory::run_rollups(is_job_cluster).await {
+        if let Err(e) =
+            openobserve_core::ai_factory::run_rollups(|| is_job_cluster("AI_FACTORY::JOB")).await
+        {
             log::error!("[AI_FACTORY::JOB] rollup failed: {e}");
         }
     });
     Ok(())
 }
 
-/// Rollups append, so in a super cluster only the cluster holding the scheduler claim rolls; an
-/// empty or stale claim skips the org until the election runs again. A failed KV read skips it too.
-async fn is_job_cluster() -> bool {
+/// In a super cluster only the cluster holding the scheduler claim runs; an empty or stale claim
+/// skips the pass until the election runs again. A failed KV read skips it too.
+pub(super) async fn is_job_cluster(tag: &str) -> bool {
     use o2_enterprise::enterprise::{
         common::config::get_config as get_o2_config, super_cluster::kv,
     };
@@ -54,7 +56,7 @@ async fn is_job_cluster() -> bool {
         match kv::scheduler::get_job_cluster().await {
             Ok(name) => name,
             Err(e) => {
-                log::error!("[AI_FACTORY::JOB] could not read the job cluster, skipping pass: {e}");
+                log::error!("[{tag}] could not read the job cluster, skipping pass: {e}");
                 return false;
             }
         }
@@ -65,10 +67,10 @@ async fn is_job_cluster() -> bool {
     if !run && job_cluster.is_empty() {
         let now = config::utils::time::now_micros() / 1_000_000;
         if warn_due(&LAST_EMPTY_CLAIM_WARN, now) {
-            log::warn!("[AI_FACTORY::JOB] no cluster holds the job claim, so no region rolls up");
+            log::warn!("[{tag}] no cluster holds the job claim, so no region runs");
         }
     } else if !run {
-        log::debug!("[AI_FACTORY::JOB] job cluster is {job_cluster:?}, skipping");
+        log::debug!("[{tag}] job cluster is {job_cluster:?}, skipping");
     }
     run
 }
