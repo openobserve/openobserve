@@ -479,7 +479,8 @@ pub async fn delete_bulk(
     responses(
         (status = 200, description = "Success", content_type = "application/json", body = inline(MetaHttpResponse)),
         (status = 400, description = "Invalid request", content_type = "application/json"),
-        (status = 403, description = "The pattern redacts a stream the caller may not read unredacted", content_type = "application/json", body = inline(openobserve_core::authz::unredact::UnredactRefusalBody))
+        (status = 403, description = "The pattern redacts a stream the caller may not read unredacted", content_type = "application/json", body = inline(openobserve_core::authz::unredact::UnredactRefusalBody)),
+        (status = 409, description = "The pattern changed while saving", content_type = "application/json")
     ),
     tag = "RePattern",
     extensions(
@@ -504,19 +505,23 @@ pub async fn update(
             return MetaHttpResponse::internal_error(format!("Cannot get pattern manager : {e:?}"));
         }
     }
-    if let Err(resp) = guard_pattern_edit(&org_id, &user_email.user_id, &id, &req.pattern).await {
-        return resp;
+    if let Err(e) =
+        PatternManager::test_pattern(req.pattern.clone(), "".to_string(), PatternPolicy::Redact)
+    {
+        return MetaHttpResponse::bad_request(e);
     }
-
-    match PatternManager::test_pattern(req.pattern.clone(), "".to_string(), PatternPolicy::Redact) {
-        Ok(_) => {}
-        Err(e) => return MetaHttpResponse::bad_request(e),
-    }
+    let checked = match guard_pattern_edit(&org_id, &user_email.user_id, &id, &req.pattern).await {
+        Ok(checked) => checked,
+        Err(resp) => return resp,
+    };
 
     // we can be fairly certain that in db we have proper json
 
-    match db::re_pattern::update(&id, &req.pattern).await {
-        Ok(_) => MetaHttpResponse::ok("Pattern updated successfully"),
+    match db::re_pattern::update(&id, &checked, &req.pattern).await {
+        Ok(true) => MetaHttpResponse::ok("Pattern updated successfully"),
+        Ok(false) => MetaHttpResponse::conflict(format!(
+            "Pattern with id {id} changed while saving; reload it and try again"
+        )),
         Err(e) => MetaHttpResponse::bad_request(e),
     }
 }
@@ -654,16 +659,16 @@ pub async fn get_built_in_patterns(
 }
 
 /// Refuses a regex change on a pattern that redacts a stream the caller may not read
-/// unredacted; an unchanged regex is never checked.
+/// unredacted, and returns the stored regex it judged so the write can require it unchanged.
 async fn guard_pattern_edit(
     org_id: &str,
     user_id: &str,
     id: &str,
     new_regex: &str,
-) -> Result<(), Response> {
+) -> Result<String, Response> {
     use infra::table::{re_pattern, re_pattern_stream_map};
     use openobserve_core::authz::unredact::{
-        UnredactChecker, refuse_unredacting, weakened_streams_by_pattern_edit,
+        UnredactChecker, refuse_pattern_edit, weakened_streams_by_pattern_edit,
     };
 
     let stored = match re_pattern::get_primary(id).await {
@@ -676,15 +681,16 @@ async fn guard_pattern_edit(
         Err(e) => return Err(MetaHttpResponse::internal_error(e)),
     };
     if stored.pattern == new_regex {
-        return Ok(());
+        return Ok(stored.pattern);
     }
     let rows = re_pattern_stream_map::get_by_pattern_id_primary(id)
         .await
         .map_err(MetaHttpResponse::internal_error)?;
-    let streams = weakened_streams_by_pattern_edit(&stored.pattern, new_regex, org_id, &rows);
-    refuse_unredacting(&UnredactChecker, org_id, user_id, &streams)
+    let impact = weakened_streams_by_pattern_edit(&stored.pattern, new_regex, org_id, &rows);
+    refuse_pattern_edit(&UnredactChecker, org_id, user_id, &impact)
         .await
-        .map_err(|refusal| refusal.pattern_response(&stored.name))
+        .map_err(|refusal| refusal.pattern_response(&stored.name))?;
+    Ok(stored.pattern)
 }
 
 #[cfg(test)]

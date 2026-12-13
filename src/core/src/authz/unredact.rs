@@ -105,6 +105,8 @@ impl StreamAccessChecker for UnredactChecker {
 #[derive(Debug, PartialEq, Eq)]
 pub struct UnredactRefusal {
     pub streams: Vec<(StreamType, String)>,
+    /// Another org's streams are affected; they are never named to this caller.
+    pub outside_org: bool,
 }
 
 impl UnredactRefusal {
@@ -122,6 +124,11 @@ impl UnredactRefusal {
     }
 
     pub fn pattern_response(&self, pattern_name: &str) -> Response {
+        if self.outside_org {
+            return self.response(format!(
+                "The pattern `{pattern_name}` is used outside this organization, so changing it needs the root user."
+            ));
+        }
         let names = self.names();
         let more = match names.len() {
             0 | 1 => String::new(),
@@ -175,6 +182,13 @@ pub struct UnredactRefusalBody {
     pub error_code: String,
     pub message: String,
     pub streams: Vec<String>,
+}
+
+/// The streams a regex edit changes redaction on; `outside_org` marks rows of other orgs.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct PatternEditImpact {
+    pub streams: Vec<(StreamType, String)>,
+    pub outside_org: bool,
 }
 
 /// What one association hides, judged the way the search and ingest paths apply it.
@@ -270,7 +284,10 @@ pub async fn refuse_unredacting(
     if refused.is_empty() {
         Ok(())
     } else {
-        Err(UnredactRefusal { streams: refused })
+        Err(UnredactRefusal {
+            streams: refused,
+            outside_org: false,
+        })
     }
 }
 
@@ -306,28 +323,49 @@ pub fn weakened_by_settings(
         .any(|(key, was)| was.weakened_by(after_update(*key, *was, &added, &removed)))
 }
 
-/// The distinct streams of `org_id` whose redaction a regex change would alter; none when the
-/// regex is unchanged or no association hides anything.
+/// The streams whose redaction a regex change would alter; empty when the regex is unchanged or
+/// no association hides anything.
 pub fn weakened_streams_by_pattern_edit(
     stored_regex: &str,
     new_regex: &str,
     org_id: &str,
     rows: &[PatternAssociationEntry],
-) -> Vec<(StreamType, String)> {
-    let mut streams = Vec::new();
+) -> PatternEditImpact {
+    let mut impact = PatternEditImpact::default();
     if stored_regex == new_regex {
-        return streams;
+        return impact;
     }
     for row in rows {
-        if row.org != org_id || !Protection::of_entry(row).hides() {
+        if !Protection::of_entry(row).hides() {
+            continue;
+        }
+        if row.org != org_id {
+            impact.outside_org = true;
             continue;
         }
         let stream = (row.stream_type, row.stream.clone());
-        if !streams.contains(&stream) {
-            streams.push(stream);
+        if !impact.streams.contains(&stream) {
+            impact.streams.push(stream);
         }
     }
-    streams
+    impact
+}
+
+/// Refuses a pattern edit that alters redaction outside `org_id` unless the caller is root, then
+/// checks each in-org stream as [`refuse_unredacting`] does.
+pub async fn refuse_pattern_edit(
+    checker: &dyn StreamAccessChecker,
+    org_id: &str,
+    user_id: &str,
+    impact: &PatternEditImpact,
+) -> Result<(), UnredactRefusal> {
+    if impact.outside_org && !checker.is_root(user_id).await {
+        return Err(UnredactRefusal {
+            streams: impact.streams.clone(),
+            outside_org: true,
+        });
+    }
+    refuse_unredacting(checker, org_id, user_id, &impact.streams).await
 }
 
 /// Raw reads exist only for logs streams and only while OpenFGA answers them.
@@ -594,12 +632,58 @@ mod tests {
             at(ORG, "billing", PatternPolicy::Redact),
             at("other", "app2", PatternPolicy::Redact),
         ];
-        assert!(weakened_streams_by_pattern_edit("[0-9]+", "[0-9]+", ORG, &rows).is_empty());
-        let detect_only = [at(ORG, "app", PatternPolicy::Detect)];
-        assert!(weakened_streams_by_pattern_edit("[0-9]+", "a^", ORG, &detect_only).is_empty());
+        let unchanged = PatternEditImpact::default();
+        assert_eq!(
+            weakened_streams_by_pattern_edit("[0-9]+", "[0-9]+", ORG, &rows),
+            unchanged
+        );
+        let detect_only = [
+            at(ORG, "app", PatternPolicy::Detect),
+            at("other", "app2", PatternPolicy::Detect),
+        ];
+        assert_eq!(
+            weakened_streams_by_pattern_edit("[0-9]+", "a^", ORG, &detect_only),
+            unchanged
+        );
         assert_eq!(
             weakened_streams_by_pattern_edit("[0-9]+", "a^", ORG, &rows),
-            logs(&["app", "billing"])
+            PatternEditImpact {
+                streams: logs(&["app", "billing"]),
+                outside_org: true,
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn a_pattern_used_outside_the_org_needs_root() {
+        let outside = PatternEditImpact {
+            streams: vec![],
+            outside_org: true,
+        };
+        let granted = fake(&["app"]);
+        let refusal = refuse_pattern_edit(&granted, ORG, USER, &outside)
+            .await
+            .unwrap_err();
+        assert!(refusal.outside_org);
+        let response = refusal.pattern_response("card");
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(body["error_code"], UNREDACT_ERROR_CODE);
+        assert!(
+            body["message"]
+                .as_str()
+                .unwrap()
+                .contains("outside this organization")
+        );
+        let root = Fake {
+            root: true,
+            ..fake(&[])
+        };
+        assert_eq!(
+            refuse_pattern_edit(&root, ORG, USER, &outside).await,
+            Ok(())
         );
     }
 
@@ -685,6 +769,7 @@ mod tests {
     async fn the_refusal_body_names_the_streams_for_the_ui() {
         let refusal = UnredactRefusal {
             streams: logs(&["app", "billing", "audit"]),
+            outside_org: false,
         };
         let response = refusal.pattern_response("card");
         assert_eq!(response.status(), StatusCode::FORBIDDEN);
@@ -706,6 +791,7 @@ mod tests {
                 (StreamType::Logs, "app".to_string()),
                 (StreamType::Traces, "app".to_string()),
             ],
+            outside_org: false,
         };
         for response in [mixed.settings_response(), mixed.pattern_response("card")] {
             assert_eq!(response.status(), StatusCode::FORBIDDEN);

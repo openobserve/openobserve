@@ -14,7 +14,9 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 use config::ider;
-use sea_orm::{ActiveValue::Unchanged, ColumnTrait, EntityTrait, QueryFilter, Set, SqlErr};
+use sea_orm::{
+    ActiveValue::Unchanged, ColumnTrait, EntityTrait, QueryFilter, Set, SqlErr, sea_query::Expr,
+};
 use serde::{Deserialize, Serialize};
 
 use super::entity::re_patterns::*;
@@ -110,6 +112,25 @@ pub async fn update_pattern(id: &str, new_pattern: &str) -> Result<(), errors::E
         .await?;
 
     Ok(())
+}
+
+/// [`update_pattern`] only while the stored regex is still `expected`, so a concurrent edit is
+/// never overwritten unchecked; false when no row matched.
+pub async fn update_pattern_if(
+    id: &str,
+    expected: &str,
+    new_pattern: &str,
+) -> Result<bool, errors::Error> {
+    let now = chrono::Utc::now().timestamp_micros();
+    let client = get_orm_client_rw().await;
+    let result = Entity::update_many()
+        .col_expr(Column::Pattern, Expr::value(new_pattern))
+        .col_expr(Column::UpdatedAt, Expr::value(now))
+        .filter(Column::Id.eq(id))
+        .filter(Column::Pattern.eq(expected))
+        .exec(client)
+        .await?;
+    Ok(result.rows_affected > 0)
 }
 
 pub async fn remove(org_id: &str, id: &str) -> Result<(), errors::Error> {

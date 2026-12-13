@@ -86,8 +86,11 @@ pub async fn add(entry: PatternEntry) -> Result<PatternEntry, anyhow::Error> {
     Ok(entry)
 }
 
-pub async fn update(id: &str, new_pattern: &str) -> Result<(), errors::Error> {
-    infra::table::re_pattern::update_pattern(id, new_pattern).await?;
+/// Writes `new_pattern` only while the stored regex is still `expected`; false when it moved.
+pub async fn update(id: &str, expected: &str, new_pattern: &str) -> Result<bool, errors::Error> {
+    if !infra::table::re_pattern::update_pattern_if(id, expected, new_pattern).await? {
+        return Ok(false);
+    }
 
     // trigger watch event by putting value to cluster coordinator
     let cluster_coordinator = get_coordinator().await;
@@ -120,7 +123,7 @@ pub async fn update(id: &str, new_pattern: &str) -> Result<(), errors::Error> {
         }
     }
 
-    Ok(())
+    Ok(true)
 }
 
 pub async fn remove(org_id: &str, pattern_id: &str) -> Result<(), errors::Error> {
@@ -206,6 +209,16 @@ pub async fn process_association_changes(
                 format!("pattern with id {} not found", item.pattern_id),
             )));
         }
+    }
+    // A pattern's owners edit its regex, so a stream may only use patterns of its own org.
+    if let Some(item) = update
+        .add
+        .iter()
+        .find(|item| mgr.get_pattern_org(&item.pattern_id).as_deref() != Some(org))
+    {
+        return Err(errors::Error::ErrorCode(errors::ErrorCodes::InvalidParams(
+            format!("pattern with id {} not found", item.pattern_id),
+        )));
     }
 
     // update the node itself
