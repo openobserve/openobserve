@@ -74,7 +74,22 @@ impl Grid {
             .filter(|i| *i < self.len)
     }
 
-    fn floor_index(&self, ts: i64) -> usize {
+    /// The slices whose end lies in `(from, to]`; none when no slice of the grid does.
+    pub fn slices_between(&self, from: i64, to: i64) -> Option<(usize, usize)> {
+        if to < self.start {
+            return None;
+        }
+        let hi = (((to - self.start) / SLICE_MICROS) as usize).min(self.len - 1);
+        let lo = if from < self.start {
+            0
+        } else {
+            ((from - self.start) / SLICE_MICROS) as usize + 1
+        };
+        (lo <= hi).then_some((lo, hi))
+    }
+
+    /// The slice `ts` falls in, clamped to the grid.
+    pub fn floor_index(&self, ts: i64) -> usize {
         let offset = (ts - self.start).max(0) / SLICE_MICROS;
         (offset as usize).min(self.len - 1)
     }
@@ -184,23 +199,10 @@ impl<'a> Member<'a> {
     /// Lower median of the window's calls on earlier days of the reference time's type.
     fn expected_calls(&self, minutes: u32) -> Option<f64> {
         let first_seen = self.first_seen?;
-        let ref_end = self.grid.slice_end(self.ref_idx);
-        let weekday = is_weekday(ref_end);
-        let (wanted, needed) = if weekday {
-            (WEEKDAY_SAMPLES, MIN_WEEKDAY_SAMPLES)
-        } else {
-            (WEEKEND_SAMPLES, MIN_WEEKEND_SAMPLES)
-        };
+        let (wanted, needed) = samples_wanted(self.grid.slice_end(self.ref_idx));
         let mut sums = Vec::with_capacity(wanted);
-        for day in 1..=LOOKBACK_DAYS {
-            let Some(end) = self.ref_idx.checked_sub(day * SLICES_PER_DAY) else {
-                break;
-            };
-            let Some((lo, hi)) = Self::window_ending_at(end, minutes) else {
-                break;
-            };
-            let same_type = is_weekday(ref_end - day as i64 * DAY_MICROS) == weekday;
-            if same_type && end >= first_seen && self.all_processed(lo, hi) {
+        for (lo, hi) in same_type_windows(self.grid, self.ref_idx, minutes) {
+            if hi >= first_seen && self.all_processed(lo, hi) {
                 sums.push(self.calls[lo..=hi].iter().sum::<f64>());
             }
             if sums.len() == wanted {
@@ -424,6 +426,41 @@ fn is_weekday(ts_micros: i64) -> bool {
         .is_some_and(|t| t.weekday().num_days_from_monday() < 5)
 }
 
+/// Samples an expectation at `ref_end` takes, and the fewest it needs: of its day's type.
+pub fn samples_wanted(ref_end: i64) -> (usize, usize) {
+    if is_weekday(ref_end) {
+        (WEEKDAY_SAMPLES, MIN_WEEKDAY_SAMPLES)
+    } else {
+        (WEEKEND_SAMPLES, MIN_WEEKEND_SAMPLES)
+    }
+}
+
+/// The windows of `minutes` ending at slice `ref_idx`'s time of day on earlier days of its type,
+/// newest first, while they lie inside the read.
+pub fn same_type_windows(
+    grid: &Grid,
+    ref_idx: usize,
+    minutes: u32,
+) -> impl Iterator<Item = (usize, usize)> + '_ {
+    let ref_end = grid.slice_end(ref_idx);
+    let weekday = is_weekday(ref_end);
+    (1..=LOOKBACK_DAYS)
+        .map_while(move |day| {
+            let end = ref_idx.checked_sub(day * SLICES_PER_DAY)?;
+            let (lo, hi) = Member::window_ending_at(end, minutes)?;
+            Some((day, lo, hi))
+        })
+        .filter(move |(day, ..)| is_weekday(ref_end - *day as i64 * DAY_MICROS) == weekday)
+        .map(|(_, lo, hi)| (lo, hi))
+}
+
+/// The slice a stream is judged at when viewed at `at`: its last processed slice no later than
+/// `at`; none when it has coverage but no processed slice.
+pub fn reference_slice(read: &RememberedRead, stream: &str, at: i64) -> Option<usize> {
+    let cap = read.grid.floor_index(at);
+    Member::new(read, stream, &[], cap).map(|m| m.ref_idx)
+}
+
 /// The lower median, or `None` with fewer than `needed` samples.
 fn lower_median(mut samples: Vec<f64>, needed: usize) -> Option<f64> {
     if samples.len() < needed {
@@ -602,6 +639,72 @@ mod tests {
         assert_eq!(grid.index_of(grid.start), Some(0));
         assert_eq!(grid.index_of(grid.start + 1), None);
         assert_eq!(grid.index_of(grid.end() + SLICE_MICROS), None);
+    }
+
+    #[test]
+    fn slices_between_takes_the_slice_ends_in_a_left_open_span() {
+        let grid = Grid::ending_at(wednesday());
+        let end = grid.end();
+        let at = |slices_back: i64| end - slices_back * SLICE_MICROS;
+        assert_eq!(
+            grid.slices_between(at(3), at(0)),
+            Some((grid.len - 3, grid.len - 1))
+        );
+        // an off-grid start keeps the slice that ends after it
+        assert_eq!(
+            grid.slices_between(at(3) + 1, at(0) - 1),
+            Some((grid.len - 3, grid.len - 2))
+        );
+        assert_eq!(grid.slices_between(at(1), at(1)), None);
+        assert_eq!(grid.slices_between(end, end + SLICE_MICROS), None);
+        assert_eq!(
+            grid.slices_between(grid.start - SLICE_MICROS, grid.start),
+            Some((0, 0))
+        );
+        assert_eq!(grid.slices_between(0, grid.start - 1), None);
+    }
+
+    #[test]
+    fn same_type_windows_walk_back_over_days_of_the_same_type() {
+        let grid = Grid::ending_at(wednesday());
+        let ref_idx = last(&grid);
+        let days: Vec<usize> = same_type_windows(&grid, ref_idx, 15)
+            .map(|(lo, hi)| {
+                assert_eq!(hi - lo, 2);
+                (ref_idx - hi) / SLICES_PER_DAY
+            })
+            .collect();
+        assert_eq!(days, [1, 2, 5, 6, 7, 8, 9, 12, 13, 14]);
+        let saturday = Grid::ending_at(saturday());
+        let days: Vec<usize> = same_type_windows(&saturday, last(&saturday), 5)
+            .map(|(_, hi)| (last(&saturday) - hi) / SLICES_PER_DAY)
+            .collect();
+        assert_eq!(days, [6, 7, 13, 14]);
+    }
+
+    #[test]
+    fn the_reference_slice_is_the_last_processed_one_no_later_than_the_view() {
+        let grid = Grid::ending_at(wednesday());
+        let mut read = read_of(wednesday(), vec![], vec![]);
+        assert_eq!(
+            reference_slice(&read, STREAM, wednesday()),
+            Some(last(&grid))
+        );
+        read.coverage.get_mut(STREAM).unwrap()[last(&grid) - 4..].fill(false);
+        assert_eq!(
+            reference_slice(&read, STREAM, wednesday()),
+            Some(last(&grid) - 5)
+        );
+        assert_eq!(
+            reference_slice(&read, STREAM, wednesday() - 10 * SLICE_MICROS),
+            Some(last(&grid) - 10)
+        );
+        read.coverage.get_mut(STREAM).unwrap().fill(false);
+        assert_eq!(reference_slice(&read, STREAM, wednesday()), None);
+        assert_eq!(
+            reference_slice(&read, "uncovered", wednesday()),
+            Some(last(&grid))
+        );
     }
 
     #[test]
