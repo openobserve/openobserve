@@ -90,12 +90,9 @@ vi.mock("@/services/service_graph", async (importOriginal) => {
   });
 });
 
+const mockGetStreams = vi.hoisted(() => vi.fn());
 vi.mock("@/composables/useStreams", () => ({
-  default: () => ({
-    getStreams: vi.fn().mockResolvedValue({
-      list: [{ name: "default" }, { name: "stream1" }, { name: "stream2" }],
-    }),
-  }),
+  default: () => ({ getStreams: mockGetStreams }),
 }));
 
 vi.mock("@/composables/useTraces", () => ({
@@ -239,6 +236,9 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    mockGetStreams.mockResolvedValue({
+      list: [{ name: "default" }, { name: "stream1" }, { name: "stream2" }],
+    });
     queryClient.clear();
     readThroughCache = false;
     vi.spyOn(queryClient, "fetchQuery").mockImplementation(((options: any) =>
@@ -615,6 +615,21 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
       await flushPromises();
 
       expect(serviceGraphService.getCurrentTopology).not.toHaveBeenCalled();
+    });
+
+    it("skips the trace-stream list when the stream is pinned and the selector hidden", async () => {
+      wrapper = createWrapper({}, { streamFilter: "all", hideStreamSelector: true });
+      await flushPromises();
+
+      expect(mockGetStreams).not.toHaveBeenCalled();
+      expect(serviceGraphService.getCurrentTopology).toHaveBeenCalled();
+    });
+
+    it("still reads the trace-stream list when the selector is shown", async () => {
+      wrapper = createWrapper({}, { streamFilter: "all" });
+      await flushPromises();
+
+      expect(mockGetStreams).toHaveBeenCalledTimes(1);
     });
 
     // Both graph pages read /topology/current (the rollup metrics), never raw traces.
@@ -3607,6 +3622,26 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
         wrapper.vm.handleNodeClick({ dataType: "node", data: { id: "web", name: "web" } });
 
         expect(mockRouterPush).toHaveBeenCalledTimes(1);
+      });
+
+      it("does not let a closed panel's delayed clear unmount the next focus's panel", async () => {
+        respondWith(rememberedResponse);
+        wrapper = createWrapper({}, { focusNode: "payments" });
+        await flushPromises();
+        expect(wrapper.vm.selectedNode.id).toBe("payments");
+
+        vi.useFakeTimers();
+        try {
+          wrapper.vm.handleCloseSidePanel();
+          await wrapper.setProps({ focusNode: "web" });
+          await flushPromises();
+          vi.advanceTimersByTime(400);
+        } finally {
+          vi.useRealTimers();
+        }
+
+        expect(wrapper.vm.selectedNode?.id).toBe("web");
+        expect(wrapper.vm.showSidePanel).toBe(true);
       });
 
       describe("centring", () => {

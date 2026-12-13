@@ -2153,13 +2153,16 @@ export default defineComponent({
       if (panelRoute.state.value.open) void panelRoute.close();
       showSidePanel.value = false;
       // Don't clear selectedNode immediately to allow smooth close animation
+      const closedId = selectedNode.value?.id;
       setTimeout(() => {
-        selectedNode.value = null;
+        // A selection made during the delay is not the one that was closed.
+        if (!showSidePanel.value && selectedNode.value?.id === closedId) selectedNode.value = null;
       }, 300);
     };
 
     onMounted(async () => {
-      await loadTraceStreams();
+      // A pinned stream with no selector never reads the list, so topology need not wait on it.
+      if (!(props.streamFilter && props.hideStreamSelector)) await loadTraceStreams();
       loadServiceGraph();
     });
 
