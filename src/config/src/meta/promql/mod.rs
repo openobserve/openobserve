@@ -122,6 +122,21 @@ pub fn histogram_family(bucket_stream: &str) -> Option<&str> {
         .filter(|family| !family.is_empty())
 }
 
+/// The metric streams whose series labels an exemplar stream's rows copy: the metric's own and,
+/// for a histogram family, its bucket stream. Empty for a stream that is not an exemplar stream.
+pub fn exemplar_source_streams(stream: &str) -> Vec<String> {
+    match stream
+        .strip_suffix(EXEMPLARS_STREAM_SUFFIX)
+        .filter(|metric| !metric.is_empty())
+    {
+        Some(metric) => vec![
+            metric.to_string(),
+            format!("{metric}{BUCKET_STREAM_SUFFIX}"),
+        ],
+        None => Vec::new(),
+    }
+}
+
 #[inline]
 pub fn is_metrics_hash_excluded_label(name: &str) -> bool {
     METRICS_HASH_EXCLUDED_LABELS.contains(&name)
@@ -544,6 +559,17 @@ mod tests {
             "queue_count",
         ] {
             assert_eq!(histogram_family(name), None, "{name}");
+        }
+    }
+
+    #[test]
+    fn test_exemplar_stream_sources_are_its_metric_and_bucket_streams() {
+        assert_eq!(
+            exemplar_source_streams(&exemplars_stream_name("rpc_latency")),
+            vec!["rpc_latency".to_string(), "rpc_latency_bucket".to_string()]
+        );
+        for name in ["rpc_latency", "rpc_latency_bucket", "_exemplars"] {
+            assert!(exemplar_source_streams(name).is_empty(), "{name}");
         }
     }
 

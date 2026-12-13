@@ -43,7 +43,7 @@ use infra::{
 };
 use itertools::Itertools;
 use metrics_index::MetricsFileLayout;
-use promql::{ScanContext, ScanSource};
+use promql::{LabelRedaction, ScanContext, ScanSource};
 use promql_parser::label::{Matcher, Matchers};
 use search::{
     datafusion::{
@@ -72,6 +72,7 @@ struct StorageScan<'a> {
     sort_order: FileSortOrder,
     /// The redact function of each protected string column; `None` for an unprotected stream.
     redaction: Option<StdHashMap<String, Arc<ScalarUDF>>>,
+    label_redaction: LabelRedaction,
 }
 
 impl StorageScan<'_> {
@@ -98,6 +99,7 @@ impl StorageScan<'_> {
             keep_filters: true,
             source: ScanSource::Blocks(Arc::new(MetricsBlockScan { files: self.files })),
             warnings: vec![],
+            label_redaction: self.label_redaction,
         })
     }
 
@@ -173,6 +175,7 @@ impl StorageScan<'_> {
             keep_filters,
             source,
             warnings: vec![],
+            label_redaction: self.label_redaction,
         }))
     }
 
@@ -243,6 +246,14 @@ impl StorageScan<'_> {
     }
 }
 
+/// What a storage scan takes from the stream's redaction state, all read from one load of it.
+struct RedactionWiring<'a> {
+    partition_filters: Cow<'a, [(String, Vec<String>)]>,
+    protected: bool,
+    udfs: Option<StdHashMap<String, Arc<ScalarUDF>>>,
+    label_redaction: LabelRedaction,
+}
+
 enum StorageScanSource {
     Table,
     HashSorted,
@@ -301,6 +312,8 @@ pub(crate) async fn create_context(
         }
     }
 
+    let wiring = redaction_wiring(&redaction, filters);
+
     // get file list
     let file_list_start = std::time::Instant::now();
     let files = get_file_list(
@@ -309,7 +322,7 @@ pub(crate) async fn create_context(
         stream_name,
         partition_time_level,
         time_range,
-        &partition_filters(filters, &redaction.redacted_columns()),
+        &wiring.partition_filters,
     )
     .await?;
     if files.is_empty() {
@@ -334,13 +347,7 @@ pub(crate) async fn create_context(
         file_list_start.elapsed().as_millis()
     );
 
-    let source = scan_source(
-        &schema,
-        &files,
-        &matchers,
-        &preference,
-        redaction.is_protected(),
-    );
+    let source = scan_source(&schema, &files, &matchers, &preference, wiring.protected);
     // a materialized table reads its files unordered: declaring the order would regroup them
     let sort_order = match source {
         StorageScanSource::Table => FileSortOrder::None,
@@ -354,7 +361,8 @@ pub(crate) async fn create_context(
         files,
         scan_stats,
         sort_order,
-        redaction: redaction.is_protected().then(|| redaction.udfs().clone()),
+        redaction: wiring.udfs,
+        label_redaction: wiring.label_redaction,
     };
     match source {
         StorageScanSource::Blocks => scan.blocks().await.map(Some),
@@ -424,6 +432,23 @@ fn block_matchers_supported(schema: &Schema, matchers: &Matchers) -> bool {
                     DataType::Utf8 | DataType::LargeUtf8 | DataType::Utf8View
                 )
         })
+}
+
+/// The scan decisions a stream's redaction state drives, from the state the scan itself loaded.
+fn redaction_wiring<'a>(
+    redaction: &ScanRedaction,
+    filters: &'a [(String, Vec<String>)],
+) -> RedactionWiring<'a> {
+    let label_redaction = match redaction.digest() {
+        Some(digest) => LabelRedaction::Protected(digest.to_string()),
+        None => LabelRedaction::Unprotected,
+    };
+    RedactionWiring {
+        partition_filters: partition_filters(filters, &redaction.redacted_columns()),
+        protected: redaction.is_protected(),
+        udfs: redaction.is_protected().then(|| redaction.udfs().clone()),
+        label_redaction,
+    }
 }
 
 /// The matchers the metrics index may answer, `None` when that is all of them. The index reads
@@ -601,6 +626,7 @@ mod tests {
         physical_plan::displayable,
         prelude::col,
     };
+    use metrics_index::block::{BlockWriter, ParentMetadata};
     use promql::utils::apply_matchers;
     use promql_parser::label::MatchOp;
 
@@ -691,6 +717,7 @@ mod tests {
                     _ => FileSortOrder::HashTimestampAsc,
                 },
                 redaction: None,
+                label_redaction: LabelRedaction::Unprotected,
             };
             assert!(scan.table(&Matchers::empty(), source).await?.is_none());
         }
@@ -753,7 +780,8 @@ mod tests {
         ))
     }
 
-    /// One parquet file of `login_total` in its own storage account, read as a protected stream.
+    /// One indexed parquet file of `login_total` in its own storage account, read as a protected
+    /// stream.
     async fn protected_scan(trace_id: &'static str, hash_sorted: bool) -> StorageScan<'static> {
         let schema = Arc::new(Schema::new(vec![
             Field::new(HASH_LABEL, DataType::UInt64, false),
@@ -780,19 +808,25 @@ mod tests {
         let mut bytes = Vec::new();
         let mut writer = ArrowWriter::try_new(&mut bytes, Arc::clone(&schema), None).unwrap();
         writer.write(&batch).unwrap();
-        writer.close().unwrap();
+        let metadata = writer.close().unwrap();
+        let mut index = BlockWriter::new(Vec::new(), Arc::clone(&schema), 2).unwrap();
+        index.write(&batch).unwrap();
+        let parent = ParentMetadata {
+            rows: 3,
+            compressed_size: bytes.len() as u64,
+        };
+        let sidecar = index.finish_for_parquet(parent, metadata).unwrap();
 
         let id = config::ider::ksuid();
-        let key = format!("files/{id}/metrics/{STREAM}/2026/12/13/00/{id}.parquet");
+        let key = format!("files/{id}/metrics/{STREAM}/2026/12/13/00/indexed-v1-{id}.parquet");
         let store = InMemory::new();
-        store
-            .put_opts(
-                &key.as_str().into(),
-                bytes.clone().into(),
-                PutOptions::default(),
-            )
-            .await
-            .unwrap();
+        let sidecar_key = config::meta::promql::index::metrics_index_path(&key).unwrap();
+        for (path, data) in [(key.clone(), bytes.clone()), (sidecar_key, sidecar.clone())] {
+            store
+                .put_opts(&path.as_str().into(), data.into(), PutOptions::default())
+                .await
+                .unwrap();
+        }
         infra::storage::add_account(&id, Box::new(store)).await;
         let meta = FileMeta {
             min_ts: 10,
@@ -800,6 +834,7 @@ mod tests {
             records: 3,
             original_size: bytes.len() as i64,
             compressed_size: bytes.len() as i64,
+            mindex_size: sidecar.len() as i64,
             ..Default::default()
         };
         StorageScan {
@@ -821,6 +856,7 @@ mod tests {
                 "user_email".to_string(),
                 redact_email_udf(),
             )])),
+            label_redaction: LabelRedaction::Protected("d1".to_string()),
         }
     }
 
@@ -836,14 +872,32 @@ mod tests {
             "alice@example.com",
         )]);
         let job = Matchers::new(vec![Matcher::new(MatchOp::Equal, "job", "api")]);
+        let job_and_email = Matchers::new(vec![
+            Matcher::new(MatchOp::Equal, "job", "api"),
+            Matcher::new(MatchOp::Equal, "user_email", "alice@example.com"),
+        ]);
         for (trace_id, source) in [
             ("sdr-promql-table", ScanSource::Table),
             ("sdr-promql-hash-sorted", ScanSource::HashSorted),
         ] {
             let hash_sorted = matches!(source, ScanSource::HashSorted);
+            let exact = protected_scan(trace_id, hash_sorted).await;
+            let exact = exact.table(&job, source.clone()).await?.expect("api rows");
+            assert!(
+                !exact.keep_filters,
+                "{trace_id}: the index answers job exactly"
+            );
+
             let scan = protected_scan(trace_id, hash_sorted).await;
-            let scan_ctx = scan.table(&email, source).await?.expect("one file to read");
-            assert!(scan_ctx.keep_filters, "{trace_id}");
+            let scan_ctx = scan.table(&job_and_email, source).await?.expect("api rows");
+            assert!(
+                scan_ctx.keep_filters,
+                "{trace_id}: the email matcher is held back"
+            );
+            assert_eq!(
+                scan_ctx.label_redaction,
+                LabelRedaction::Protected("d1".into())
+            );
 
             let all = scan_ctx.ctx.table(STREAM).await?.collect().await?;
             let output = pretty_format_batches(&all)?.to_string();
@@ -900,6 +954,39 @@ mod tests {
             |protected| scan_source(&schema, &files, &Matchers::empty(), &preference, protected);
         assert!(matches!(pick(false), StorageScanSource::Blocks));
         assert!(matches!(pick(true), StorageScanSource::HashSorted));
+    }
+
+    #[test]
+    fn wiring_follows_the_redaction_state_the_scan_loaded() {
+        let filters = vec![
+            (
+                "user_email".to_string(),
+                vec!["alice@example.com".to_string()],
+            ),
+            ("job".to_string(), vec!["api".to_string()]),
+        ];
+        let protected = ScanRedaction::new(
+            StdHashMap::from([("user_email".to_string(), redact_email_udf())]),
+            "d1".to_string(),
+        );
+        let wiring = redaction_wiring(&protected, &filters);
+        assert_eq!(wiring.partition_filters.as_ref(), &filters[1..]);
+        assert!(wiring.protected);
+        assert!(
+            wiring
+                .udfs
+                .is_some_and(|udfs| udfs.contains_key("user_email"))
+        );
+        assert_eq!(
+            wiring.label_redaction,
+            LabelRedaction::Protected("d1".into())
+        );
+
+        let wiring = redaction_wiring(&ScanRedaction::default(), &filters);
+        assert!(matches!(wiring.partition_filters, Cow::Borrowed(_)));
+        assert!(!wiring.protected);
+        assert!(wiring.udfs.is_none());
+        assert_eq!(wiring.label_redaction, LabelRedaction::Unprotected);
     }
 
     #[test]

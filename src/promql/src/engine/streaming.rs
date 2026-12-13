@@ -442,6 +442,7 @@ mod tests {
                     ScanSource::Table
                 },
                 warnings: vec![],
+                label_redaction: Default::default(),
             }])
         }
 

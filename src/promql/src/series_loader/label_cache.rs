@@ -28,6 +28,7 @@ use parking_lot::Mutex;
 use rayon::iter::{IntoParallelRefMutIterator, ParallelIterator};
 
 use super::{PartitionedMetrics, labels::LoadedLabelsObserver, with_hash_label};
+use crate::LabelRedaction;
 
 // Shards scale with the query thread count (~4x, rounded to a power of two)
 // so lock contention stays low on large queriers; clamped to a sane range.
@@ -143,46 +144,6 @@ impl CacheMisses {
     }
 }
 
-/// Fingerprint of the query context a cached label set belongs to; `None` skips the cache when
-/// the stream's redaction state cannot be read.
-fn context_fingerprint(org_id: &str, stream_name: &str, label_cols: &[String]) -> Option<u64> {
-    let redaction = redaction_digest(org_id, stream_name).ok()?;
-    let mut key = String::with_capacity(64);
-    key.push_str(org_id);
-    key.push('\u{0}');
-    key.push_str(stream_name);
-    for col in label_cols {
-        key.push('\u{0}');
-        key.push_str(col);
-    }
-    if let Some(digest) = redaction {
-        key.push('\u{1e}');
-        key.push_str(&digest);
-    }
-    Some(key_sum64(&key))
-}
-
-/// A protected stream keys its labels on its pattern digest, so labels stored before a pattern
-/// change never answer after it. An unset manager means no storage scan ran here yet.
-#[cfg(feature = "enterprise")]
-fn redaction_digest(org_id: &str, stream_name: &str) -> Result<Option<String>, ()> {
-    use config::meta::stream::StreamType;
-    use o2_enterprise::enterprise::re_patterns::PATTERN_MANAGER;
-
-    let Some(manager) = PATTERN_MANAGER.get() else {
-        return Ok(None);
-    };
-    manager
-        .search_protection(org_id, StreamType::Metrics, stream_name)
-        .map(|protection| protection.map(|p| p.digest))
-        .map_err(|_| ())
-}
-
-#[cfg(not(feature = "enterprise"))]
-fn redaction_digest(_org_id: &str, _stream_name: &str) -> Result<Option<String>, ()> {
-    Ok(None)
-}
-
 struct CacheWriter {
     ctx_fp: u64,
 }
@@ -200,10 +161,11 @@ pub(super) fn attach_cached_labels(
     org_id: &str,
     table_name: &str,
     label_col_names: &[String],
+    label_redaction: &LabelRedaction,
     include_hash_label: bool,
     metrics: &mut PartitionedMetrics,
 ) -> CacheMisses {
-    let ctx_fp = context_fingerprint(org_id, table_name, label_col_names);
+    let ctx_fp = context_fingerprint(org_id, table_name, label_col_names, label_redaction);
     let per_partition: Vec<Vec<u64>> = metrics
         .par_iter_mut()
         .map(|partition| {
@@ -237,6 +199,33 @@ pub(super) fn attach_cached_labels(
         .with_label_values(&[org_id])
         .inc_by(misses.count() as u64);
     misses
+}
+
+/// Fingerprint of the query context a cached label set belongs to; `None` skips the cache. The
+/// key carries the state the labels were redacted under, never one read later.
+fn context_fingerprint(
+    org_id: &str,
+    stream_name: &str,
+    label_cols: &[String],
+    label_redaction: &LabelRedaction,
+) -> Option<u64> {
+    let mut key = String::with_capacity(64);
+    key.push_str(org_id);
+    key.push('\u{0}');
+    key.push_str(stream_name);
+    for col in label_cols {
+        key.push('\u{0}');
+        key.push_str(col);
+    }
+    match label_redaction {
+        LabelRedaction::Unprotected => {}
+        LabelRedaction::Protected(digest) => {
+            key.push('\u{1e}');
+            key.push_str(digest);
+        }
+        LabelRedaction::Unknown => return None,
+    }
+    Some(key_sum64(&key))
 }
 
 fn entry_size(labels: &Labels) -> usize {
@@ -431,18 +420,78 @@ mod tests {
     fn test_context_fingerprint_depends_on_projection() {
         let col_a = "a".to_string();
         let col_b = "b".to_string();
-        let fp1 = context_fingerprint("org", "stream", std::slice::from_ref(&col_a));
-        let fp2 = context_fingerprint("org", "stream", &[col_a.clone(), col_b]);
-        let fp3 = context_fingerprint("org", "stream", &[col_a]);
+        let unprotected = LabelRedaction::Unprotected;
+        let fp1 = context_fingerprint("org", "stream", std::slice::from_ref(&col_a), &unprotected);
+        let fp2 = context_fingerprint("org", "stream", &[col_a.clone(), col_b], &unprotected);
+        let fp3 = context_fingerprint("org", "stream", std::slice::from_ref(&col_a), &unprotected);
         assert_ne!(fp1, fp2);
         assert_eq!(fp1, fp3);
         assert_eq!(fp1, Some(key_sum64("org\u{0}stream\u{0}a")));
+
+        let cols = [col_a];
+        let protected = |digest: &str| {
+            context_fingerprint(
+                "org",
+                "stream",
+                &cols,
+                &LabelRedaction::Protected(digest.to_string()),
+            )
+        };
+        assert!(protected("d1").is_some());
+        assert_ne!(protected("d1"), fp1);
+        assert_ne!(protected("d1"), protected("d2"));
+        assert_eq!(
+            context_fingerprint("org", "stream", &cols, &LabelRedaction::Unknown),
+            None
+        );
+    }
+
+    #[test]
+    fn test_labels_answer_only_the_redaction_state_they_were_read_under() {
+        let table = "labels_answer_only_their_redaction_state";
+        let protected = LabelRedaction::Protected("d1".to_string());
+        let misses = attach_cached_labels(
+            "org",
+            table,
+            &[],
+            &protected,
+            false,
+            &mut vec![HashMap::from([(11, RangeValue::default())])],
+        );
+        let observer = misses.write_observer("test", 2).unwrap();
+        observer.observe(
+            11,
+            &vec![Arc::new(Label {
+                name: "user_email".to_string(),
+                value: "[REDACTED]".to_string(),
+            })],
+        );
+
+        for (state, hits) in [
+            (protected, 1),
+            (LabelRedaction::Unprotected, 0),
+            (LabelRedaction::Protected("d2".to_string()), 0),
+            (LabelRedaction::Unknown, 0),
+        ] {
+            let mut metrics = vec![HashMap::from([(11, RangeValue::default())])];
+            let misses = attach_cached_labels("org", table, &[], &state, false, &mut metrics);
+            assert_eq!(misses.hits(), hits, "{state:?}");
+        }
+        let unknown = attach_cached_labels(
+            "org",
+            table,
+            &[],
+            &LabelRedaction::Unknown,
+            false,
+            &mut vec![HashMap::from([(22, RangeValue::default())])],
+        );
+        assert!(unknown.write_observer("test", 2).is_none());
     }
 
     #[test]
     fn test_attach_cached_labels_returns_partitioned_selection() {
         let table = "attach_cached_labels_returns_partitioned_selection";
-        let ctx_fp = context_fingerprint("org", table, &[]).unwrap();
+        let ctx_fp = context_fingerprint("org", table, &[], &LabelRedaction::Unprotected).unwrap();
         let cached = Arc::new(vec![Arc::new(Label {
             name: "instance".to_string(),
             value: "cached".to_string(),
@@ -453,7 +502,14 @@ mod tests {
             HashMap::from([(22, RangeValue::default())]),
         ];
 
-        let misses = attach_cached_labels("org", table, &[], true, &mut metrics);
+        let misses = attach_cached_labels(
+            "org",
+            table,
+            &[],
+            &LabelRedaction::Unprotected,
+            true,
+            &mut metrics,
+        );
 
         assert_eq!(misses.hashes().collect::<Vec<_>>(), vec![22]);
         assert_eq!(misses.count(), 1);
@@ -473,7 +529,12 @@ mod tests {
 
     #[test]
     fn test_write_observer_caches_only_source_labels() {
-        let ctx_fp = context_fingerprint("org", "write_observer_caches_source_labels", &[]);
+        let ctx_fp = context_fingerprint(
+            "org",
+            "write_observer_caches_source_labels",
+            &[],
+            &LabelRedaction::Unprotected,
+        );
         let misses = CacheMisses::new(ctx_fp, 1, vec![vec![11]]);
         let ctx_fp = ctx_fp.unwrap();
         let observer = misses.write_observer("test", 2).unwrap();

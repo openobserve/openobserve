@@ -196,6 +196,8 @@ async fn protected_streams_checked(
 ) -> Option<Vec<(StreamType, String)>> {
     use config::meta::sql::{TableReferenceExt, resolve_stream_names_with_type};
 
+    use crate::datafusion::physical_optimizer::sdr_redact::stream_protection;
+
     let manager = o2_enterprise::enterprise::re_patterns::get_pattern_manager()
         .await
         .ok()?;
@@ -204,7 +206,7 @@ async fn protected_streams_checked(
         .iter()
         .map(|stream| (stream.get_stream_type(stream_type), stream.stream_name()))
         .filter(|(stype, name)| {
-            !matches!(manager.search_protection(org_id, *stype, name), Ok(None))
+            !matches!(stream_protection(manager, org_id, *stype, name), Ok(None))
         })
         .collect();
     Some(protected)

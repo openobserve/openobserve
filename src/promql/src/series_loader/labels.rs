@@ -42,6 +42,7 @@ use super::{
     label_interner::{LabelColumn, LabelInterner},
     partition_streams, with_hash_label,
 };
+use crate::LabelRedaction;
 
 const MAX_HASH_INLIST_FILTER: usize = 8192;
 const TIMESTAMP_IN_LIST_MAX_VALUES: usize = 1024;
@@ -69,6 +70,7 @@ pub(super) async fn load_series_labels(
     hash_field_type: &DataType,
     label_col_names: &[String],
     timestamp_set: &HashSet<i64>,
+    label_redaction: &LabelRedaction,
     mut metrics: PartitionedMetrics,
 ) -> Result<PartitionedMetrics> {
     let start = std::time::Instant::now();
@@ -77,6 +79,7 @@ pub(super) async fn load_series_labels(
         &query_ctx.org_id,
         table_name,
         label_col_names,
+        label_redaction,
         query_ctx.query_data,
         &mut metrics,
     );

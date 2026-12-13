@@ -31,15 +31,18 @@ use config::{
     },
 };
 use datafusion::{
-    arrow::datatypes::SchemaRef,
+    arrow::datatypes::{DataType, SchemaRef},
     catalog::Session,
     common::{
-        Result, ScalarValue, TableReference,
+        DataFusionError, Result, ScalarValue, TableReference,
         config::ConfigOptions,
         tree_node::{Transformed, TreeNode},
     },
     datasource::{TableProvider, TableType},
-    logical_expr::{Expr, ScalarUDF, TableProviderFilterPushDown},
+    logical_expr::{
+        ColumnarValue, Expr, ScalarFunctionArgs, ScalarUDF, ScalarUDFImpl, Signature,
+        TableProviderFilterPushDown, Volatility,
+    },
     physical_expr::{
         PhysicalExpr, ScalarFunctionExpr,
         expressions::{Column, Literal},
@@ -57,7 +60,7 @@ use datafusion::{
     },
 };
 #[cfg(feature = "enterprise")]
-use o2_enterprise::enterprise::re_patterns::PATTERN_MANAGER;
+use o2_enterprise::enterprise::re_patterns::{PATTERN_MANAGER, PatternManager};
 
 use crate::datafusion::udf::fulltext::match_all::{FUZZY_MATCH_ALL_UDF_NAME, MATCH_ALL_UDF_NAME};
 
@@ -135,6 +138,59 @@ impl TableProvider for RedactedTable {
     }
 }
 
+/// Applies each redact function in turn, for a field that more than one stream's patterns protect.
+#[derive(Debug, PartialEq, Eq, Hash)]
+struct ChainedRedact {
+    udfs: Vec<Arc<ScalarUDF>>,
+    signature: Signature,
+}
+
+impl ScalarUDFImpl for ChainedRedact {
+    fn name(&self) -> &str {
+        SDR_REDACT_UDF_NAME
+    }
+
+    fn signature(&self) -> &Signature {
+        &self.signature
+    }
+
+    fn return_type(&self, arg_types: &[DataType]) -> Result<DataType> {
+        Ok(arg_types[0].clone())
+    }
+
+    fn invoke_with_args(&self, args: ScalarFunctionArgs) -> Result<ColumnarValue> {
+        let ScalarFunctionArgs {
+            args,
+            arg_fields,
+            number_rows,
+            return_field,
+            config_options,
+        } = args;
+        let mut value = args.into_iter().next().ok_or_else(|| {
+            DataFusionError::Internal("the redact function takes one argument".to_string())
+        })?;
+        for udf in &self.udfs {
+            value = udf.invoke_with_args(ScalarFunctionArgs {
+                args: vec![value],
+                arg_fields: arg_fields.clone(),
+                number_rows,
+                return_field: Arc::clone(&return_field),
+                config_options: Arc::clone(&config_options),
+            })?;
+        }
+        Ok(value)
+    }
+}
+
+/// A stream's search-time protection: each protected field with the streams whose patterns
+/// rewrite it, and a digest that changes with any of those patterns.
+#[cfg(feature = "enterprise")]
+#[derive(Debug)]
+pub struct StreamProtection {
+    pub fields: std::collections::BTreeMap<String, Vec<String>>,
+    pub digest: String,
+}
+
 /// Columns of a stream whose index terms or values hold raw protected data; empty when the
 /// stream is unprotected or the pattern manager is not ready, which the scanning node rechecks.
 #[cfg(feature = "enterprise")]
@@ -146,10 +202,10 @@ pub fn protected_columns(
     let Some(manager) = PATTERN_MANAGER.get() else {
         return HashSet::new();
     };
-    match manager.search_protection(org_id, stream_type, stream_name) {
+    match stream_protection(manager, org_id, stream_type, stream_name) {
         Ok(Some(protection)) => protection
             .fields
-            .into_iter()
+            .into_keys()
             .chain(RAW_COPY_COLUMNS.iter().map(|c| c.to_string()))
             .collect(),
         _ => HashSet::new(),
@@ -176,7 +232,7 @@ pub fn redaction_digest(
             if raw_streams.is_some_and(|raw| raw.contains(stype, &name)) {
                 return None;
             }
-            match manager.search_protection(org_id, stype, &name) {
+            match stream_protection(manager, org_id, stype, &name) {
                 Ok(Some(protection)) => Some(format!("{stype}/{name}={}", protection.digest)),
                 Ok(None) => None,
                 Err(_) => Some(format!("{stype}/{name}{DIGEST_UNBUILT}")),
@@ -184,6 +240,42 @@ pub fn redaction_digest(
         })
         .collect();
     (!parts.is_empty()).then(|| format!("sdr={}", parts.join(";")))
+}
+
+/// An exemplar stream's rows copy its metric's series labels, so it takes the metric's
+/// protection as well as its own. A stream without an exemplar source keeps its own digest.
+#[cfg(feature = "enterprise")]
+pub fn stream_protection(
+    manager: &PatternManager,
+    org_id: &str,
+    stream_type: StreamType,
+    stream_name: &str,
+) -> anyhow::Result<Option<StreamProtection>> {
+    let mut sources = vec![stream_name.to_string()];
+    if stream_type == StreamType::Metrics {
+        sources.extend(config::meta::promql::exemplar_source_streams(stream_name));
+    }
+    let mut fields = std::collections::BTreeMap::<String, Vec<String>>::new();
+    let mut digests = Vec::new();
+    for source in sources {
+        let Some(protection) = manager.search_protection(org_id, stream_type, &source)? else {
+            continue;
+        };
+        for field in protection.fields {
+            fields.entry(field).or_default().push(source.clone());
+        }
+        digests.push((source, protection.digest));
+    }
+    let digest = match digests.as_slice() {
+        [] => return Ok(None),
+        [(source, digest)] if source == stream_name => digest.clone(),
+        parts => parts
+            .iter()
+            .map(|(source, digest)| format!("{source}:{digest}"))
+            .collect::<Vec<_>>()
+            .join(","),
+    };
+    Ok(Some(StreamProtection { fields, digest }))
 }
 
 /// Without SDR no stream is redacted, so every read shares the unprotected key.
@@ -235,6 +327,17 @@ pub fn redacted_columns(protected: &HashMap<String, Arc<ScalarUDF>>) -> HashSet<
         .cloned()
         .chain(RAW_COPY_COLUMNS.iter().map(|c| c.to_string()))
         .collect()
+}
+
+/// One redact function for a field that `udfs` protect in turn.
+pub fn chain_redaction(mut udfs: Vec<Arc<ScalarUDF>>) -> Arc<ScalarUDF> {
+    if udfs.len() == 1 {
+        return udfs.remove(0);
+    }
+    Arc::new(ScalarUDF::new_from_impl(ChainedRedact {
+        udfs,
+        signature: Signature::any(1, Volatility::Immutable),
+    }))
 }
 
 /// Wraps `scan` so each protected column goes through its redact function and the raw-copy
@@ -488,6 +591,36 @@ mod tests {
             let output = run(&ctx, sql).await;
             assert!(!leaks(&output), "{sql} leaked:\n{output}");
         }
+    }
+
+    #[tokio::test]
+    async fn test_a_field_protected_by_two_streams_gets_both_redactions() {
+        let mask_login = Arc::new(create_udf(
+            SDR_REDACT_UDF_NAME,
+            vec![DataType::Utf8],
+            DataType::Utf8,
+            Volatility::Immutable,
+            Arc::new(|args: &[ColumnarValue]| {
+                let arrays = ColumnarValue::values_to_arrays(args)?;
+                let out: StringArray = as_string_array(&arrays[0])?
+                    .iter()
+                    .map(|v| v.map(|v| v.replace("login", "[MASKED]")))
+                    .collect();
+                Ok(ColumnarValue::Array(Arc::new(out) as ArrayRef))
+            }),
+        ));
+        let ctx = SessionContext::new();
+        let inner = MemTable::try_new(test_schema(), vec![vec![test_batch()]]).unwrap();
+        let chained = chain_redaction(vec![test_redact_udf(), mask_login]);
+        let table = RedactedTable::new(
+            Arc::new(inner),
+            HashMap::from([("msg".to_string(), chained)]),
+        );
+        ctx.register_table("t", Arc::new(table)).unwrap();
+        let output = run(&ctx, "SELECT msg FROM t ORDER BY _timestamp").await;
+        assert!(!leaks(&output), "{output}");
+        assert!(!output.contains("login"), "{output}");
+        assert!(output.contains("[MASKED] user [REDACTED] ok"), "{output}");
     }
 
     #[tokio::test]

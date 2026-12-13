@@ -30,9 +30,19 @@ use crate::datafusion::physical_optimizer::sdr_redact::redacted_columns;
 pub struct ScanRedaction {
     protected: bool,
     udfs: HashMap<String, Arc<ScalarUDF>>,
+    digest: Option<String>,
 }
 
 impl ScanRedaction {
+    /// A protected stream redacting `udfs` under the pattern state `digest` names.
+    pub fn new(udfs: HashMap<String, Arc<ScalarUDF>>, digest: String) -> Self {
+        Self {
+            protected: true,
+            udfs,
+            digest: Some(digest),
+        }
+    }
+
     /// Fails closed: a protected stream whose patterns cannot be applied is not scanned at all.
     /// A `raw` stream is scanned as if unprotected, raw-copy columns included.
     #[cfg(feature = "enterprise")]
@@ -48,14 +58,17 @@ impl ScanRedaction {
             get_pattern_manager, search_redact_udf::sdr_redact_udf,
         };
 
+        use crate::datafusion::physical_optimizer::sdr_redact::{
+            chain_redaction, stream_protection,
+        };
+
         if raw {
             return Ok(Self::default());
         }
         let manager = get_pattern_manager().await.map_err(|e| {
             Error::ResourceError(format!("search-time redaction is unavailable: {e}"))
         })?;
-        let Some(protection) = manager
-            .search_protection(org_id, stream_type, stream_name)
+        let Some(protection) = stream_protection(manager, org_id, stream_type, stream_name)
             .map_err(|e| Error::ResourceError(e.to_string()))?
         else {
             return Ok(Self::default());
@@ -64,7 +77,7 @@ impl ScanRedaction {
         let udfs = protection
             .fields
             .iter()
-            .filter(|field| {
+            .filter(|(field, _)| {
                 schema.field_with_name(field).is_ok_and(|f| {
                     matches!(
                         f.data_type(),
@@ -72,15 +85,15 @@ impl ScanRedaction {
                     )
                 })
             })
-            .map(|field| {
-                let udf = sdr_redact_udf(org_id, stream_type, stream_name, field);
-                (field.clone(), udf)
+            .map(|(field, sources)| {
+                let udfs = sources
+                    .iter()
+                    .map(|source| sdr_redact_udf(org_id, stream_type, source, field))
+                    .collect();
+                (field.clone(), chain_redaction(udfs))
             })
             .collect();
-        Ok(Self {
-            protected: true,
-            udfs,
-        })
+        Ok(Self::new(udfs, protection.digest))
     }
 
     #[cfg(not(feature = "enterprise"))]
@@ -100,6 +113,11 @@ impl ScanRedaction {
 
     pub fn udfs(&self) -> &HashMap<String, Arc<ScalarUDF>> {
         &self.udfs
+    }
+
+    /// The pattern state the scan redacts under; `None` when it redacts nothing.
+    pub fn digest(&self) -> Option<&str> {
+        self.digest.as_deref()
     }
 
     /// The protected fields plus the raw-copy columns; empty for an unprotected stream.
@@ -171,5 +189,47 @@ mod tests {
         assert!(!raw.is_protected());
         assert!(raw.udfs().is_empty());
         assert!(raw.redacted_columns().is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_exemplar_stream_takes_its_metric_protection() {
+        protect_msg();
+        PATTERN_MANAGER
+            .get()
+            .unwrap()
+            .update_associations(
+                ORG,
+                StreamType::Metrics,
+                "login_total",
+                vec![],
+                vec![PatternAssociation {
+                    field: "msg".to_string(),
+                    pattern_id: "scan_raw_secret".to_string(),
+                    policy: "Redact".to_string(),
+                    apply_at: "AtSearch".to_string(),
+                    ..Default::default()
+                }],
+            )
+            .unwrap();
+        let schema = Schema::new(vec![Field::new("msg", DataType::Utf8, true)]);
+        let mut loaded = Vec::new();
+        for stream in [
+            "login_total",
+            "login_total_exemplars",
+            "other_total_exemplars",
+        ] {
+            loaded.push(
+                ScanRedaction::load(ORG, StreamType::Metrics, stream, &schema, false)
+                    .await
+                    .unwrap(),
+            );
+        }
+        let [metric, exemplars, other] = &loaded[..] else {
+            unreachable!()
+        };
+        assert!(exemplars.udfs().contains_key("msg"));
+        let digest = exemplars.digest().unwrap();
+        assert!(digest.contains(metric.digest().unwrap()), "{digest}");
+        assert!(!other.is_protected());
     }
 }

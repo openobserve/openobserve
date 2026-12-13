@@ -106,6 +106,7 @@ pub struct ScanContext {
     pub source: ScanSource,
     /// Errors from nodes that were skipped, so the data read may be incomplete.
     pub warnings: Vec<String>,
+    pub label_redaction: LabelRedaction,
 }
 
 impl ScanContext {
@@ -123,6 +124,7 @@ impl ScanContext {
             keep_filters,
             source: ScanSource::Table,
             warnings: vec![],
+            label_redaction: LabelRedaction::Unprotected,
         }
     }
 
@@ -130,6 +132,22 @@ impl ScanContext {
         self.warnings = warnings;
         self
     }
+
+    pub fn with_label_redaction(mut self, label_redaction: LabelRedaction) -> Self {
+        self.label_redaction = label_redaction;
+        self
+    }
+}
+
+/// The redaction state a context's labels were read under; the series label cache keys on it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum LabelRedaction {
+    #[default]
+    Unprotected,
+    /// Redacted under this digest of the stream's search-time patterns.
+    Protected(String),
+    /// Redacted on another node under a state this one cannot name, so never cached.
+    Unknown,
 }
 
 /// How a context's rows are read, fixed when the context is created.

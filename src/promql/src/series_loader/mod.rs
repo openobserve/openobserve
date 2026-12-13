@@ -55,6 +55,7 @@ use super::utils::{
     apply_label_selector, apply_matchers, apply_time_window, batch_run_len, exemplar_load_step,
     extend_samples,
 };
+use crate::LabelRedaction;
 
 const MAX_SERIES_FRAGMENT_HINT: usize = 24;
 const MAX_INITIAL_SERIES_CAPACITY: usize = 2048;
@@ -102,6 +103,7 @@ pub(super) async fn selector_load_data_from_datafusion(
     step: i64,
     lookback: i64,
     skip_labels: bool,
+    label_redaction: LabelRedaction,
 ) -> Result<LoadedMetrics> {
     let start_time = std::time::Instant::now();
     let table_name = selector.name.as_ref().unwrap();
@@ -197,6 +199,7 @@ pub(super) async fn selector_load_data_from_datafusion(
         hash_field_type,
         &label_col_names,
         &timestamp_set,
+        &label_redaction,
         metrics,
     )
     .await?;

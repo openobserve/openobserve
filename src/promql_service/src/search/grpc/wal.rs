@@ -31,7 +31,7 @@ use datafusion::{
 use hashbrown::HashSet;
 use infra::cluster::get_cached_online_ingester_nodes;
 use promql::{
-    ScanContext,
+    LabelRedaction, ScanContext,
     utils::{apply_label_selector, apply_matchers},
 };
 use promql_parser::label::Matchers;
@@ -47,6 +47,7 @@ use search::{
     },
     utils::ScanStatsVisitor,
 };
+use search_service::redaction::ScanRedaction;
 use tracing_opentelemetry::OpenTelemetrySpanExt;
 
 /// The WAL rows as a table context, `None` when the WAL holds none, plus the nodes' warnings.
@@ -102,6 +103,14 @@ pub(crate) async fn create_context(
         stats.original_size,
     );
 
+    // The ingesters redacted these rows under a state this node cannot name, so only rows of an
+    // unprotected stream may share the label cache.
+    let label_redaction =
+        match ScanRedaction::load(org_id, StreamType::Metrics, stream_name, &schema, false).await {
+            Ok(redaction) if !redaction.is_protected() => LabelRedaction::Unprotected,
+            _ => LabelRedaction::Unknown,
+        };
+
     let ctx = DataFusionContextBuilder::new()
         .trace_id(trace_id)
         .build(0)
@@ -109,7 +118,9 @@ pub(crate) async fn create_context(
     let mem_table = Arc::new(MemTable::try_new(schema.clone(), vec![batches])?);
     log::info!("[trace_id {trace_id}] promql->wal->search: register mem table done");
     ctx.register_table(stream_name, mem_table)?;
-    Ok((Some(ScanContext::table(ctx, schema, stats, true)), warnings))
+    let scan_ctx =
+        ScanContext::table(ctx, schema, stats, true).with_label_redaction(label_redaction);
+    Ok((Some(scan_ctx), warnings))
 }
 
 /// Register a placeholder metrics table for a distributed WAL search.
