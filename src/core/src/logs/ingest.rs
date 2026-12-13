@@ -2444,23 +2444,14 @@ mod tests {
                 == OutputRedaction::Unprotected
         };
         let originals = vec![Some(r#"{"email":"alice@corp.com"}"#.to_string())];
-        let settings = DestinationSettings {
-            org_id: "sdr_ingest",
-            stream_name: "dest_stream",
-            dbm: false,
-            uds_fields: None,
-            need_original: true,
-        };
 
         let keep = keeps(protected).await;
-        let output = settings.apply(json::Map::new(), output_original(&originals, 0, keep), None);
-        assert!(!output.contains_key(config::ORIGINAL_DATA_COL_NAME));
+        assert!(output_original(&originals, 0, keep).is_none());
 
         let keep = keeps(plain).await;
-        let output = settings.apply(json::Map::new(), output_original(&originals, 0, keep), None);
         assert_eq!(
-            output[config::ORIGINAL_DATA_COL_NAME],
-            r#"{"email":"alice@corp.com"}"#
+            output_original(&originals, 0, keep).as_deref(),
+            Some(r#"{"email":"alice@corp.com"}"#)
         );
         assert!(output_original(&originals, usize::MAX, true).is_none());
     }

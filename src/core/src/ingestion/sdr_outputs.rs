@@ -54,6 +54,11 @@ impl OutputRedaction {
             Self::Unavailable(_) => true,
         }
     }
+
+    /// The receiver's event name read from a pipeline's raw input, unless this protects it.
+    pub fn restored_event_name(&self, raw: Option<Value>) -> Option<Value> {
+        raw.filter(|_| !self.protects(crate::db_monitoring::server_vantage::O2_EVENT_NAME))
+    }
 }
 
 /// A realtime pipeline batch refused because its source's search-time redaction failed; a retry
@@ -425,20 +430,19 @@ pub(crate) fn test_realtime_alert(
         ignore_case: false,
         case_insensitive: None,
     };
-    std::sync::Arc::new(Alert {
-        name: format!("{stream}_{column}_{value}"),
-        stream_type: stype,
-        stream_name: stream.to_string(),
-        is_real_time: true,
-        enabled: true,
-        query_condition: QueryCondition {
-            conditions: Some(AlertConditionParams::V1(ConditionList::EndCondition(
-                condition,
-            ))),
-            ..Default::default()
-        },
+    let mut alert = Alert::default();
+    alert.name = format!("{stream}_{column}_{value}");
+    alert.stream_type = stype;
+    alert.stream_name = stream.to_string();
+    alert.is_real_time = true;
+    alert.enabled = true;
+    alert.query_condition = QueryCondition {
+        conditions: Some(AlertConditionParams::V1(ConditionList::EndCondition(
+            condition,
+        ))),
         ..Default::default()
-    })
+    };
+    std::sync::Arc::new(alert)
 }
 
 /// Gives `stream` a search-time association whose pattern never compiled.
@@ -611,12 +615,18 @@ mod tests {
                 }],
             )
             .unwrap();
-        let fields = fields("nested_deep").await;
+        let deep_fields = self::fields("nested_deep").await;
         let shape = json!({"user": {"email": "a@corp.com", "name": "a"}, "msg": "hi"});
         for level in [0, 1, 3] {
             let mut nested = vec![shape.clone()];
-            redact_nested_records(ORG, StreamType::Logs, "nested_deep", &fields, &mut nested)
-                .unwrap();
+            redact_nested_records(
+                ORG,
+                StreamType::Logs,
+                "nested_deep",
+                &deep_fields,
+                &mut nested,
+            )
+            .unwrap();
             let actual = flat(nested.remove(0), level);
             let text = Value::Object(actual.clone()).to_string();
             assert!(!text.contains("a@corp.com"), "{text} at level {level}");
@@ -747,5 +757,21 @@ mod tests {
         );
         let rows = vec![flat(json!({"email": "a@corp.com"}), 0)];
         assert!(alert_rows(&redaction, ORG, StreamType::Logs, "broken", rows).is_err());
+    }
+
+    #[test]
+    fn protected_event_name_is_not_restored_from_the_raw_input() {
+        use crate::db_monitoring::server_vantage::O2_EVENT_NAME;
+
+        let raw = || Some(json!("db.server.query_sample"));
+        let unprotected = OutputRedaction::Unprotected.restored_event_name(raw());
+        assert_eq!(unprotected, raw());
+
+        let other = OutputRedaction::Protected(vec!["email".to_string()]);
+        assert_eq!(other.restored_event_name(raw()), raw());
+        let protected = OutputRedaction::Protected(vec![O2_EVENT_NAME.to_string()]);
+        assert_eq!(protected.restored_event_name(raw()), None);
+        let unknown = OutputRedaction::Unavailable("down".to_string());
+        assert_eq!(unknown.restored_event_name(raw()), None);
     }
 }

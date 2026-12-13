@@ -513,8 +513,12 @@ pub async fn handle_request(
                                 _ => unreachable!(),
                             };
                             // VRL may have dropped the name; the input record at idx still has it
-                            let trusted_event_name =
-                                restored_event_name(pipeline_inputs.get(idx), &source_redaction);
+                            let trusted_event_name = source_redaction.restored_event_name(
+                                pipeline_inputs
+                                    .get(idx)
+                                    .and_then(|src| src.get(O2_EVENT_NAME))
+                                    .cloned(),
+                            );
                             // a ResultArray record carries idx usize::MAX and has no source record
                             let local_val = settings.apply(
                                 local_val,
@@ -744,18 +748,6 @@ pub async fn handle_request(
     Ok(otlp_export_response(&res, req_type))
 }
 
-/// The receiver's event name to put back on a pipeline output, read from the raw input,
-/// so never when search-time redaction protects that field.
-fn restored_event_name(
-    input: Option<&json::Value>,
-    redaction: &OutputRedaction,
-) -> Option<json::Value> {
-    if redaction.protects(O2_EVENT_NAME) {
-        return None;
-    }
-    input.and_then(|src| src.get(O2_EVENT_NAME)).cloned()
-}
-
 fn partial_success(status: &RecordStatus) -> Option<ExportLogsPartialSuccess> {
     (status.failed > 0).then(|| ExportLogsPartialSuccess {
         rejected_log_records: status.failed as i64,
@@ -781,9 +773,7 @@ mod tests {
     };
     use prost::Message;
 
-    use super::{
-        normalized_resource_map, otlp_export_response, otlp_log_record, restored_event_name,
-    };
+    use super::{normalized_resource_map, otlp_export_response, otlp_log_record};
     use crate::common::meta::{
         http::{CONTENT_TYPE_JSON, CONTENT_TYPE_PROTO},
         otlp::export_response_to_proto_json,
@@ -1978,28 +1968,5 @@ mod tests {
         }
         assert!(!is_feature_writer_stream("_o2_dbm_server"));
         assert!(!is_feature_writer_stream("default"));
-    }
-
-    #[test]
-    fn protected_event_name_is_not_restored_from_the_raw_input() {
-        use crate::{
-            db_monitoring::server_vantage::O2_EVENT_NAME, ingestion::sdr_outputs::OutputRedaction,
-        };
-
-        let mut input = json::Map::new();
-        input.insert(
-            O2_EVENT_NAME.to_string(),
-            json::json!("db.server.query_sample"),
-        );
-        let input = json::Value::Object(input);
-        let unprotected = restored_event_name(Some(&input), &OutputRedaction::Unprotected);
-        assert_eq!(unprotected, Some(json::json!("db.server.query_sample")));
-
-        let other = OutputRedaction::Protected(vec!["email".to_string()]);
-        assert!(restored_event_name(Some(&input), &other).is_some());
-        let protected = OutputRedaction::Protected(vec![O2_EVENT_NAME.to_string()]);
-        assert_eq!(restored_event_name(Some(&input), &protected), None);
-        let unknown = OutputRedaction::Unavailable("down".to_string());
-        assert_eq!(restored_event_name(Some(&input), &unknown), None);
     }
 }

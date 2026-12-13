@@ -1660,12 +1660,10 @@ mod tests {
 
     #[test]
     fn test_unredactable_alerts_record_one_failed_run_per_floor() {
-        let alert = Arc::new(Alert {
-            org_id: "org_unredactable".to_string(),
-            name: "rt".to_string(),
-            ..Default::default()
-        });
-        let alerts = [alert];
+        let mut alert = Alert::default();
+        alert.org_id = "org_unredactable".to_string();
+        alert.name = "rt".to_string();
+        let alerts = [Arc::new(alert)];
         let floor = TriggerCondition::min_silence_micros();
         let now = Utc::now().timestamp_micros();
 
