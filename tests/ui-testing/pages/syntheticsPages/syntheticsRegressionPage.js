@@ -583,9 +583,10 @@ export class SyntheticsRegressionPage {
   }
 
   // Cut means some box in the cell is narrower than the text it holds, whichever element does the clipping.
-  async expectRunLocationCut(rowIndex) {
+  async expectRunLocationCut(rowIndex, text) {
     const cell = this.runLocationCell(rowIndex);
-    await expect(cell).toBeVisible({ timeout: 30000 });
+    // Until the live runs load the table lists placeholder runs, so measure only once the row shows this location.
+    await expect(cell).toContainText(text, { timeout: 30000 });
     const cut = await cell.evaluate((td) => [td, ...td.querySelectorAll('*')].some((el) => el.scrollWidth > el.clientWidth + 1));
     expect(cut, 'the location text must be cut off in its column').toBe(true);
   }

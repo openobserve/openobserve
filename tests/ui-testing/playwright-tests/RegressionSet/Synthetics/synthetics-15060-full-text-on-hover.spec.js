@@ -28,7 +28,7 @@ test.describe('Synthetics cut-off text shows in full on hover (#15060)', () => {
     await synthetics.seedRuns(check, locationId, [{ status: 'passed', durationMs: 240, ageSec: 60 }]);
 
     await synthetics.gotoResults(check);
-    await synthetics.expectRunLocationCut(0);
+    await synthetics.expectRunLocationCut(0, label);
     await synthetics.hoverRunLocation(0);
     await synthetics.expectTooltipText(label);
   });
