@@ -22,8 +22,9 @@ use tokio::task::JoinHandle;
 use super::{AUDIT_CTX, AuditCtx};
 
 /// Runs `fut` as `ctx`'s actor.
-pub async fn scope<F: Future>(ctx: AuditCtx, fut: F) -> F::Output {
-    AUDIT_CTX.scope(RefCell::new(ctx), fut).await
+// Not `async`: an async wrapper stores `fut` twice, enough to overflow the sign-in stack.
+pub fn scope<F: Future>(ctx: AuditCtx, fut: F) -> impl Future<Output = F::Output> {
+    AUDIT_CTX.scope(RefCell::new(ctx), fut)
 }
 
 /// `tokio::spawn` that keeps the caller's actor; a plain spawn drops the task-local.
