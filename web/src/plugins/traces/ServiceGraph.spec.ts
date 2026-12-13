@@ -3578,6 +3578,22 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
         });
       });
 
+      it("moves an open panel to a different focus", async () => {
+        mockRoute.query = { panel: "operations", panelSvc: "payments" };
+        respondWith(rememberedResponse);
+        wrapper = createWrapper({}, { focusNode: "payments" });
+        await flushPromises();
+        expect(wrapper.vm.selectedNode.id).toBe("payments");
+
+        await wrapper.setProps({ focusNode: "web" });
+        await flushPromises();
+
+        expect(wrapper.vm.selectedNode.id).toBe("web");
+        expect(mockRouterReplace).toHaveBeenCalledWith({
+          query: expect.objectContaining({ panelSvc: "web" }),
+        });
+      });
+
       it("opens a clicked node's panel as a new entry", async () => {
         respondWith(rememberedResponse);
         wrapper = createWrapper();
@@ -3593,8 +3609,9 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
           focusNode: string,
           convertToPixel = vi.fn(() => [300, 200]),
           extraProps: Record<string, unknown> = {},
+          perInstance = false,
         ) => {
-          const chart = {
+          const makeChart = () => ({
             getZr: () => ({ on: vi.fn(), off: vi.fn(), storage: { getRoots: () => [] } }),
             getDom: () => document.createElement("div"),
             getModel: () => ({ getSeriesByIndex: () => ({ getData: () => ({ count: () => 0 }) }) }),
@@ -3605,7 +3622,9 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
             convertToPixel,
             getWidth: () => 1000,
             getHeight: () => 600,
-          };
+          });
+          const chart = makeChart();
+          charts = [chart];
           respondWith(rememberedResponse);
           wrapper = createWrapper(
             {},
@@ -3613,7 +3632,9 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
             {
               ChartRenderer: defineComponent({
                 setup(_, { expose }) {
-                  expose({ chart });
+                  const own = perInstance ? makeChart() : chart;
+                  if (perInstance) charts.push(own);
+                  expose({ chart: own });
                   return () => h("div");
                 },
               }),
@@ -3621,6 +3642,14 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
           );
           await flushPromises();
           return chart;
+        };
+        let charts: { dispatchAction: ReturnType<typeof vi.fn> }[] = [];
+        // jsdom does no layout, so the drawer's measured width is given.
+        const openPanelOf = (width: number) => {
+          const panel = document.createElement("div");
+          panel.dataset.test = "service-graph-side-panel";
+          panel.getBoundingClientRect = () => ({ width }) as DOMRect;
+          wrapper.vm.graphContainerRef.prepend(panel);
         };
         const settleCentring = () => new Promise((r) => setTimeout(r, 450));
         const roams = (chart: { dispatchAction: ReturnType<typeof vi.fn> }) =>
@@ -3649,6 +3678,7 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
             x * 400,
             y * 400,
           ]) as any);
+          openPanelOf(300);
           await settleCentring();
 
           const roam = lastRoam(chart);
@@ -3688,6 +3718,27 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
           await settleCentring();
 
           expect(roams(chart)).toBe(2);
+        });
+
+        it("centres again on a chart a refresh replaced", async () => {
+          await mountCentred("payments", undefined, {}, true);
+          await settleCentring();
+
+          await wrapper.vm.refresh();
+          await flushPromises();
+          await settleCentring();
+
+          expect(charts.length).toBeGreaterThan(1);
+          expect(roams(charts[charts.length - 1])).toBe(1);
+        });
+
+        it("centres in what the measured side panel leaves, not a fixed share of the window", async () => {
+          const chart = await mountCentred("payments");
+          openPanelOf(300);
+          await settleCentring();
+
+          // The chart is 1000 wide and the panel covers 300 of it: the free span is centred on 350.
+          expect(lastRoam(chart).dx).toBe(350 - 300);
         });
 
         it("retries after the chart had no coordinate system yet, until it succeeds", async () => {

@@ -674,6 +674,7 @@ export default defineComponent({
     );
 
     // A focus opens its node's side panel once; closing the panel afterwards sticks.
+    // A different focus later is a new link, so it replaces whatever panel is open.
     let focusedFor: string | null = null;
     watch(
       [() => props.focusNode, () => graphData.value.nodes],
@@ -681,9 +682,10 @@ export default defineComponent({
         if (!focus || focus === focusedFor) return;
         const node = nodes.find((n: any) => n.id === focus || n.label === focus);
         if (!node) return;
+        const refocused = focusedFor !== null;
         focusedFor = focus;
-        // A panel already in the URL is the user's own; the sync watcher above opens it.
-        if (panelRoute.state.value.open) return;
+        // A panel already in the URL at load is the user's own; the sync watcher above opens it.
+        if (panelRoute.state.value.open && !refocused) return;
         selectedNode.value = node;
         showSidePanel.value = true;
         void panelRoute.open(
@@ -1002,11 +1004,17 @@ export default defineComponent({
 
     // The focused node and its linked neighbours fill what the side panel leaves in view.
     const FOCUS_FIT_MARGIN = 80;
+    // Its width, not its offset: the slide-in may still be translating it when centring runs.
+    const panelCoverage = () =>
+      graphContainerRef.value
+        ?.querySelector('[data-test="service-graph-side-panel"]')
+        ?.getBoundingClientRect().width ?? 0;
     let centredOn: string | null = null;
+    let centredChart: unknown = null;
     const centreFocusNode = () => {
       const chart = chartRendererRef.value?.chart;
       const focus = props.focusNode;
-      if (!chart || !focus || centredOn === focus) return;
+      if (!chart || !focus || (centredOn === focus && centredChart === chart)) return;
       const series = chartData.value.options?.series?.[0];
       const node = series?.data?.find((n: any) => n.id === focus || n.name === focus);
       if (!node || typeof node.x !== "number") return;
@@ -1025,10 +1033,7 @@ export default defineComponent({
         const cy = (Math.min(...ys) + Math.max(...ys)) / 2;
         const width = chart.getWidth();
         const height = chart.getHeight();
-        const panelWidth = incidentOverlay.value ? 36 : 60;
-        const covered = showSidePanel.value
-          ? Math.min(width * 0.7, (window.innerWidth * panelWidth) / 100)
-          : 0;
+        const covered = showSidePanel.value ? Math.min(width * 0.7, panelCoverage()) : 0;
         const vx = (width - covered) / 2;
         const vy = height / 2;
         // Node centres only, so the margin leaves room for the symbols and labels around them.
@@ -1046,6 +1051,7 @@ export default defineComponent({
           ...(scale < 1 ? { zoom: scale, originX: vx, originY: vy } : {}),
         });
         centredOn = focus;
+        centredChart = chart;
       } catch {
         /* no coordinate system until the first render settles; the next render retries */
       }
