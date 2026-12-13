@@ -172,6 +172,17 @@ pub async fn active_between(
     active_between_with(get_orm_client_ro().await, org_id, window, limit).await
 }
 
+/// The next `limit` ops incidents active at some point in `[start, end]`, in the order of
+/// [active_between] and after the `(onset, id)` of the last one read.
+pub async fn active_page(
+    org_id: &str,
+    window: (i64, i64),
+    after: Option<(i64, &str)>,
+    limit: u64,
+) -> Result<Vec<IncidentSummary>, errors::Error> {
+    active_page_with(get_orm_client_ro().await, org_id, window, after, limit).await
+}
+
 pub async fn unresolved_ops_with<C: ConnectionTrait>(
     conn: &C,
     org_id: &str,
@@ -236,26 +247,51 @@ pub async fn active_between_with<C: ConnectionTrait>(
     (start, end): (i64, i64),
     limit: u64,
 ) -> Result<(Vec<IncidentSummary>, u64), errors::Error> {
-    let active = Condition::any()
-        .add(alert_incidents::Column::Status.is_in(UNRESOLVED))
-        .add(alert_incidents::Column::ResolvedAt.gte(start));
     let total = alert_incidents::Entity::find()
         .filter(alert_incidents::Column::OrgId.eq(org_id))
         .filter(alert_incidents::Column::SecurityCase.eq(false))
         .filter(alert_incidents::Column::FirstAlertAt.lte(end))
-        .filter(active.clone())
+        .filter(active_since(start))
         .count(conn)
         .await?;
-    let newest = summaries(org_id)
-        .filter(alert_incidents::Column::FirstAlertAt.lte(end))
-        .filter(active)
-        .order_by_desc(alert_incidents::Column::FirstAlertAt)
-        .order_by_asc(alert_incidents::Column::Id)
+    let newest = active_page_with(conn, org_id, (start, end), None, limit).await?;
+    Ok((newest, total))
+}
+
+pub async fn active_page_with<C: ConnectionTrait>(
+    conn: &C,
+    org_id: &str,
+    (start, end): (i64, i64),
+    after: Option<(i64, &str)>,
+    limit: u64,
+) -> Result<Vec<IncidentSummary>, errors::Error> {
+    use alert_incidents::Column as C;
+    let mut page = summaries(org_id)
+        .filter(C::FirstAlertAt.lte(end))
+        .filter(active_since(start));
+    if let Some((onset, id)) = after {
+        page = page.filter(
+            Condition::any().add(C::FirstAlertAt.lt(onset)).add(
+                Condition::all()
+                    .add(C::FirstAlertAt.eq(onset))
+                    .add(C::Id.gt(id)),
+            ),
+        );
+    }
+    Ok(page
+        .order_by_desc(C::FirstAlertAt)
+        .order_by_asc(C::Id)
         .limit(limit)
         .into_model::<IncidentSummary>()
         .all(conn)
-        .await?;
-    Ok((newest, total))
+        .await?)
+}
+
+/// Still unresolved, or resolved no earlier than `start`.
+fn active_since(start: i64) -> Condition {
+    Condition::any()
+        .add(alert_incidents::Column::Status.is_in(UNRESOLVED))
+        .add(alert_incidents::Column::ResolvedAt.gte(start))
 }
 
 pub async fn of_incident_with<C: ConnectionTrait>(
@@ -588,6 +624,30 @@ mod tests {
         let (newest, total) = active_between_with(&db, "acme", (0, 20), 3).await.unwrap();
         assert_eq!(ids(newest), ["a", "b", "c"]);
         assert_eq!(total, 4);
+    }
+
+    #[tokio::test]
+    async fn pages_of_active_incidents_follow_the_capped_order_across_onset_ties() {
+        let db = incidents_db().await;
+        for (id, onset) in [("c", 10), ("a", 10), ("d", 30), ("b", 10), ("e", 20)] {
+            seed(&db, open(id, onset)).await;
+        }
+        let (all, _) = active_between_with(&db, "acme", (0, 40), 10).await.unwrap();
+        let mut paged = vec![];
+        let mut after: Option<(i64, String)> = None;
+        loop {
+            let cursor = after.as_ref().map(|(t, id)| (*t, id.as_str()));
+            let page = active_page_with(&db, "acme", (0, 40), cursor, 2)
+                .await
+                .unwrap();
+            after = page.last().map(|r| (r.first_alert_at, r.id.clone()));
+            let last = page.len() < 2;
+            paged.extend(page);
+            if last {
+                break;
+            }
+        }
+        assert_eq!(ids(paged), ids(all));
     }
 
     #[tokio::test]
