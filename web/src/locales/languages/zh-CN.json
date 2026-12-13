@@ -40534,6 +40534,8 @@
       "markRollout": "虚线标记上线开始的时间：{time}。",
       "cards": {
         "since": "之后每天 {count}",
+        "notYet": "暂时无法测量",
+        "before": "之前一周每天 {count}",
         "saved": "已节省",
         "savedValue": "每天 ≈ {bytes}",
         "nothingSaved": "尚未节省",

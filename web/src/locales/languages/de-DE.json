@@ -40534,6 +40534,8 @@
       "markRollout": "Die gestrichelte Linie markiert, wann der Rollout begann: {time}.",
       "cards": {
         "since": "{count} pro Tag seitdem",
+        "notYet": "Noch nicht messbar",
+        "before": "{count} pro Tag in der Woche davor",
         "saved": "Gespart",
         "savedValue": "≈ {bytes} pro Tag",
         "nothingSaved": "Noch nichts gespart",

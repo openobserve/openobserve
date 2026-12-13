@@ -40534,6 +40534,8 @@
       "markRollout": "점선은 롤아웃이 시작된 시점({time})을 나타냅니다.",
       "cards": {
         "since": "이후 하루 {count}",
+        "notYet": "아직 측정할 수 없음",
+        "before": "이전 주에는 하루 {count}",
         "saved": "절약",
         "savedValue": "하루 ≈ {bytes}",
         "nothingSaved": "아직 절약된 것이 없음",

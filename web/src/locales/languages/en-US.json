@@ -41063,6 +41063,8 @@
       "markRollout": "The dashed line marks when the rollout started, {time}.",
       "cards": {
         "since": "{count} a day since",
+        "notYet": "Not yet measurable",
+        "before": "{count} a day in the week before",
         "saved": "Saved",
         "savedValue": "≈ {bytes} a day",
         "nothingSaved": "Nothing saved yet",

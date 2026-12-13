@@ -40534,6 +40534,8 @@
       "markRollout": "Đường nét đứt đánh dấu thời điểm bắt đầu triển khai, {time}.",
       "cards": {
         "since": "{count} mỗi ngày kể từ đó",
+        "notYet": "Chưa thể đo",
+        "before": "{count} mỗi ngày trong tuần trước đó",
         "saved": "Đã tiết kiệm",
         "savedValue": "≈ {bytes} mỗi ngày",
         "nothingSaved": "Chưa tiết kiệm được gì",

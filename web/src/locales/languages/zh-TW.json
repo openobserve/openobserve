@@ -40529,6 +40529,8 @@
       "markRollout": "虛線標示推出開始的時間：{time}。",
       "cards": {
         "since": "之後每天 {count}",
+        "notYet": "暫時無法測量",
+        "before": "之前一週每天 {count}",
         "saved": "已節省",
         "savedValue": "每天 ≈ {bytes}",
         "nothingSaved": "尚未節省",

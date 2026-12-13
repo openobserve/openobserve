@@ -40534,6 +40534,8 @@
       "markRollout": "破線はロールアウトが開始された時点({time})を示します。",
       "cards": {
         "since": "以降 1 日あたり {count}",
+        "notYet": "まだ測定できません",
+        "before": "前の週は 1 日あたり {count}",
         "saved": "節約量",
         "savedValue": "1 日あたり ≈ {bytes}",
         "nothingSaved": "まだ節約はありません",

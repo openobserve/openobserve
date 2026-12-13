@@ -40534,6 +40534,8 @@
       "markRollout": "Kesikli çizgi, dağıtımın başladığı anı gösterir: {time}.",
       "cards": {
         "since": "O zamandan beri günde {count}",
+        "notYet": "Henüz ölçülemiyor",
+        "before": "Önceki hafta günde {count}",
         "saved": "Tasarruf",
         "savedValue": "Günde ≈ {bytes}",
         "nothingSaved": "Henüz tasarruf yok",

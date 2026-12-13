@@ -40534,6 +40534,8 @@
       "markRollout": "La ligne pointillée marque le début du déploiement : {time}.",
       "cards": {
         "since": "{count} par jour depuis",
+        "notYet": "Pas encore mesurable",
+        "before": "{count} par jour la semaine précédente",
         "saved": "Économisé",
         "savedValue": "≈ {bytes} par jour",
         "nothingSaved": "Rien d'économisé pour l'instant",

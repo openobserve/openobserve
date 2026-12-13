@@ -40534,6 +40534,8 @@
       "markRollout": "A linha tracejada marca quando a implementação começou, {time}.",
       "cards": {
         "since": "{count} por dia desde então",
+        "notYet": "Ainda não mensurável",
+        "before": "{count} por dia na semana anterior",
         "saved": "Poupado",
         "savedValue": "≈ {bytes} por dia",
         "nothingSaved": "Ainda nada poupado",

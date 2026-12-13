@@ -40534,6 +40534,8 @@
       "markRollout": "La línea discontinua marca cuándo empezó el despliegue, {time}.",
       "cards": {
         "since": "{count} al día desde entonces",
+        "notYet": "Aún no se puede medir",
+        "before": "{count} al día en la semana anterior",
         "saved": "Ahorrado",
         "savedValue": "≈ {bytes} al día",
         "nothingSaved": "Aún no se ha ahorrado nada",

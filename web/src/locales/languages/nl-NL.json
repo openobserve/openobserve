@@ -40534,6 +40534,8 @@
       "markRollout": "De stippellijn markeert wanneer de uitrol begon, {time}.",
       "cards": {
         "since": "{count} per dag sindsdien",
+        "notYet": "Nog niet meetbaar",
+        "before": "{count} per dag in de week ervoor",
         "saved": "Bespaard",
         "savedValue": "≈ {bytes} per dag",
         "nothingSaved": "Nog niets bespaard",

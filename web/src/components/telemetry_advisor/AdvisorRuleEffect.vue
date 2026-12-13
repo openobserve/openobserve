@@ -309,6 +309,23 @@ const othersCard = (value: Effect): Card => {
   };
 };
 
+/** Under an hour after the change, the "since" rate is a sample of nothing, so only the week before is shown. */
+const stateFigures = (value: Effect): Pick<Card, "value" | "note"> => {
+  if (value.state === "too_early") {
+    return {
+      value: t("telemetryAdvisor.effect.cards.notYet"),
+      note: t("telemetryAdvisor.effect.cards.before", { count: count(value.beforePerDay) }),
+    };
+  }
+  return {
+    value: t("telemetryAdvisor.effect.cards.since", { count: count(value.afterPerDay) }),
+    note: t(`telemetryAdvisor.effect.quantity.${props.rule.kind}`, {
+      before: count(value.beforePerDay),
+      after: count(value.afterPerDay),
+    }),
+  };
+};
+
 const cards = computed<Card[]>(() => {
   const value = effect.value;
   if (!value) return [];
@@ -317,11 +334,7 @@ const cards = computed<Card[]>(() => {
     {
       key: "state",
       label: t(`telemetryAdvisor.effect.state.${value.state}`),
-      value: t("telemetryAdvisor.effect.cards.since", { count: count(value.afterPerDay) }),
-      note: t(`telemetryAdvisor.effect.quantity.${props.rule.kind}`, {
-        before: count(value.beforePerDay),
-        after: count(value.afterPerDay),
-      }),
+      ...stateFigures(value),
       tone: stateTone(value.state),
     },
     {

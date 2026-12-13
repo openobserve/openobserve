@@ -40534,6 +40534,8 @@
       "markRollout": "La linea tratteggiata indica quando è iniziato il rollout, {time}.",
       "cards": {
         "since": "{count} al giorno da allora",
+        "notYet": "Non ancora misurabile",
+        "before": "{count} al giorno nella settimana precedente",
         "saved": "Risparmiato",
         "savedValue": "≈ {bytes} al giorno",
         "nothingSaved": "Ancora nessun risparmio",

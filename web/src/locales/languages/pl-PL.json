@@ -40534,6 +40534,8 @@
       "markRollout": "Linia przerywana oznacza moment rozpoczęcia wdrażania, {time}.",
       "cards": {
         "since": "{count} dziennie od tego czasu",
+        "notYet": "Jeszcze nie można zmierzyć",
+        "before": "{count} dziennie w poprzednim tygodniu",
         "saved": "Zaoszczędzono",
         "savedValue": "≈ {bytes} dziennie",
         "nothingSaved": "Jeszcze nic nie zaoszczędzono",
