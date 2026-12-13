@@ -87,10 +87,7 @@ impl MembershipProvider for ServerProvider {
 }
 
 /// The edges that carried calls in the last 24 hours, with the engine's warnings.
-pub async fn graph_edges_fetched(
-    org_id: &str,
-    at: i64,
-) -> anyhow::Result<Fetched<Vec<GraphEdge>>> {
+pub async fn graph_edges_fetched(org_id: &str, at: i64) -> anyhow::Result<Fetched<Vec<GraphEdge>>> {
     let rows = instant_fetched(org_id, &q_edge_pairs(GRAPH_RANGE_SECS), at).await?;
     let value = edge_pairs_from(&rows.value)
         .into_iter()
