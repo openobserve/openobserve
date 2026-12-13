@@ -761,10 +761,13 @@ async fn guard_unredacting(
     if changes.add.is_empty() && changes.remove.is_empty() {
         return Ok(());
     }
-    let stored =
-        infra::table::re_pattern_stream_map::get_by_stream(org_id, stream_type, stream_name)
-            .await
-            .map_err(MetaHttpResponse::internal_error)?;
+    let stored = infra::table::re_pattern_stream_map::get_by_stream_primary(
+        org_id,
+        stream_type,
+        stream_name,
+    )
+    .await
+    .map_err(MetaHttpResponse::internal_error)?;
     if !weakened_by_settings(&stored, changes) {
         return Ok(());
     }

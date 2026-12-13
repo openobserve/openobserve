@@ -450,13 +450,7 @@ mod tests {
     fn the_unredacted_check_names_the_sanitized_logs_stream() {
         let key = o2_openfga::meta::mapping::LOGS_UNREDACTED_KEY;
         assert_eq!(logs_unredacted_object("app"), format!("{key}:app"));
-        assert_eq!(
-            logs_unredacted_object("my/app"),
-            format!(
-                "{key}:{}",
-                config::utils::str::into_ofga_supported_format("my/app")
-            )
-        );
+        assert_eq!(logs_unredacted_object("my:app"), format!("{key}:my.app"));
     }
 
     #[cfg(feature = "enterprise")]

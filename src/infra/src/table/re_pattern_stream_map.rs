@@ -360,25 +360,23 @@ pub async fn batch_process(
 pub async fn get_by_pattern_id(
     pattern_id: &str,
 ) -> Result<Vec<PatternAssociationEntry>, errors::Error> {
-    let client = get_orm_client_ro().await;
-    let res = Entity::find()
-        .filter(Column::PatternId.eq(pattern_id))
-        .into_model::<Model>()
-        .all(client)
-        .await?;
-    let ret = res
-        .into_iter()
-        .map(<Model as Into<PatternAssociationEntry>>::into)
-        .collect::<Vec<_>>();
-    Ok(ret)
+    get_by_pattern_id_with(get_orm_client_ro().await, pattern_id).await
 }
 
-pub async fn get_by_stream(
+/// [`get_by_pattern_id`] from the primary, for a read that guards a write.
+pub async fn get_by_pattern_id_primary(
+    pattern_id: &str,
+) -> Result<Vec<PatternAssociationEntry>, errors::Error> {
+    get_by_pattern_id_with(get_orm_client_rw().await, pattern_id).await
+}
+
+/// A stream's associations from the primary, for a read that guards a write.
+pub async fn get_by_stream_primary(
     org: &str,
     stream_type: StreamType,
     stream: &str,
 ) -> Result<Vec<PatternAssociationEntry>, errors::Error> {
-    let client = get_orm_client_ro().await;
+    let client = get_orm_client_rw().await;
     let records = Entity::find()
         .filter(Column::Org.eq(org))
         .filter(Column::Stream.eq(stream))
@@ -444,6 +442,22 @@ pub async fn delete_by_org(org: &str) -> Result<(), errors::Error> {
         .exec(client)
         .await?;
     Ok(())
+}
+
+async fn get_by_pattern_id_with(
+    client: &sea_orm::DatabaseConnection,
+    pattern_id: &str,
+) -> Result<Vec<PatternAssociationEntry>, errors::Error> {
+    let res = Entity::find()
+        .filter(Column::PatternId.eq(pattern_id))
+        .into_model::<Model>()
+        .all(client)
+        .await?;
+    let ret = res
+        .into_iter()
+        .map(<Model as Into<PatternAssociationEntry>>::into)
+        .collect::<Vec<_>>();
+    Ok(ret)
 }
 
 /// An undecodable policy stops redacting rather than guessing, so the gap must be visible.

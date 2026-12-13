@@ -24,6 +24,7 @@ import { createRouter, createWebHistory } from "vue-router";
 // Import the actual service to test real HTTP calls
 import regexPatternService from "@/services/regex_pattern";
 import { http, HttpResponse } from "msw";
+import { toast } from "@/lib/feedback/Toast/useToast";
 
 vi.mock("@/composables/useStreams", () => ({
   default: () => ({
@@ -34,6 +35,11 @@ vi.mock("@/composables/useStreams", () => ({
 vi.mock("@/utils/zincutils", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/utils/zincutils")>()),
   getImageURL: vi.fn((path) => path),
+}));
+
+vi.mock("@/lib/feedback/Toast/useToast", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/feedback/Toast/useToast")>()),
+  toast: vi.fn(),
 }));
 
 vi.mock("@/aws-exports", () => ({
@@ -486,6 +492,42 @@ describe("AddRegexPattern", () => {
 
       // Error path: no success emits.
       expect(wrapper.emitted("update:list")).toBeFalsy();
+    });
+
+    it("shows the server's message once when a regex edit needs the unredacted-read grant", async () => {
+      const message = "Changing the pattern `card` would change redaction on logs/app";
+      vi.spyOn(regexPatternService, "update").mockRejectedValueOnce({
+        response: {
+          status: 403,
+          data: { code: 403, error_code: "logs_unredacted_required", message, streams: [] },
+        },
+      });
+
+      const wrapper = createWrapper({
+        isEdit: true,
+        data: { id: "p1", name: "card", pattern: "[0-9]{16}", description: "" },
+      });
+      await wrapper.vm.saveRegexPattern({ name: "card", pattern: "[0-9]{17}" });
+      await flushPromises();
+
+      expect(toast).toHaveBeenCalledTimes(1);
+      expect(toast).toHaveBeenCalledWith({ message, variant: "error" });
+      expect(wrapper.emitted("close")).toBeFalsy();
+    });
+
+    it("leaves any other 403 to the shared missing-permission notice", async () => {
+      vi.spyOn(regexPatternService, "update").mockRejectedValueOnce({
+        response: { status: 403, data: { code: 403, message: "Unauthorized Access" } },
+      });
+
+      const wrapper = createWrapper({
+        isEdit: true,
+        data: { id: "p1", name: "card", pattern: "[0-9]{16}", description: "" },
+      });
+      await wrapper.vm.saveRegexPattern({ name: "card", pattern: "[0-9]{17}" });
+      await flushPromises();
+
+      expect(toast).not.toHaveBeenCalled();
     });
   });
 

@@ -39,6 +39,10 @@ pub const UNREDACT_ERROR_CODE: &str = "logs_unredacted_required";
 /// Most streams a refusal body lists.
 const LISTED_STREAMS: usize = 20;
 
+/// Unredacted reads can be granted only on logs streams, so any other stream needs root.
+const NON_LOGS_NEED: &str =
+    "the root user, because only logs streams can be granted unredacted reads";
+
 /// Answers "may this user read the stream unredacted" exactly as the search path does.
 #[cfg(feature = "enterprise")]
 pub struct UnredactChecker;
@@ -62,12 +66,16 @@ impl StreamAccessChecker for UnredactChecker {
         if !checkable(o2_openfga::config::get_config().enabled, stream.stream_type) {
             return false;
         }
-        let Some(user) = db::user::get(Some(stream.org_id.as_str()), user_id)
-            .await
-            .ok()
-            .flatten()
-        else {
-            return false;
+        let user = match db::user::get(Some(stream.org_id.as_str()), user_id).await {
+            Ok(Some(user)) => user,
+            Ok(None) => return false,
+            Err(e) => {
+                log::warn!(
+                    "[SDR] user lookup failed for {user_id} in {}, refusing: {e}",
+                    stream.org_id
+                );
+                return false;
+            }
         };
         search_service::raw_streams::logs_unredacted_allowed(
             &stream.org_id,
@@ -101,8 +109,13 @@ pub struct UnredactRefusal {
 
 impl UnredactRefusal {
     pub fn settings_response(&self) -> Response {
+        let need = if self.only_logs() {
+            "the Logs Unredacted Data permission on that stream"
+        } else {
+            NON_LOGS_NEED
+        };
         let message = format!(
-            "Removing or weakening redaction on {} needs the Logs Unredacted Data permission on that stream. Adding or strengthening redaction does not.",
+            "Removing or weakening redaction on {} needs {need}. Adding or strengthening redaction does not.",
             self.names().join(", ")
         );
         self.response(message)
@@ -116,8 +129,13 @@ impl UnredactRefusal {
             n => format!(" and {} more streams", n - 1),
         };
         let first = names.first().map_or("", String::as_str);
+        let need = if self.only_logs() {
+            "the Logs Unredacted Data permission on each of them"
+        } else {
+            NON_LOGS_NEED
+        };
         let message = format!(
-            "Changing the pattern `{pattern_name}` would change redaction on {first}{more}; it needs the Logs Unredacted Data permission on each of them."
+            "Changing the pattern `{pattern_name}` would change redaction on {first}{more}; it needs {need}."
         );
         self.response(message)
     }
@@ -132,6 +150,12 @@ impl UnredactRefusal {
             streams,
         };
         (StatusCode::FORBIDDEN, Json(body)).into_response()
+    }
+
+    fn only_logs(&self) -> bool {
+        self.streams
+            .iter()
+            .all(|(stream_type, _)| *stream_type == StreamType::Logs)
     }
 
     fn names(&self) -> Vec<String> {
@@ -672,5 +696,27 @@ mod tests {
         assert_eq!(body["streams"][0], "logs/app");
         let message = body["message"].as_str().unwrap();
         assert!(message.contains("`card`") && message.contains("logs/app and 2 more streams"));
+        assert!(message.contains("Logs Unredacted Data"));
+    }
+
+    #[tokio::test]
+    async fn a_non_logs_refusal_names_root_not_a_grant() {
+        let mixed = UnredactRefusal {
+            streams: vec![
+                (StreamType::Logs, "app".to_string()),
+                (StreamType::Traces, "app".to_string()),
+            ],
+        };
+        for response in [mixed.settings_response(), mixed.pattern_response("card")] {
+            assert_eq!(response.status(), StatusCode::FORBIDDEN);
+            let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(body["error_code"], UNREDACT_ERROR_CODE);
+            let message = body["message"].as_str().unwrap();
+            assert!(message.contains("the root user"), "{message}");
+            assert!(!message.contains("Logs Unredacted Data"), "{message}");
+        }
     }
 }

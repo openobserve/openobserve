@@ -666,7 +666,7 @@ async fn guard_pattern_edit(
         UnredactChecker, refuse_unredacting, weakened_streams_by_pattern_edit,
     };
 
-    let stored = match re_pattern::get(id).await {
+    let stored = match re_pattern::get_primary(id).await {
         Ok(Some(stored)) if stored.org == org_id => stored,
         Ok(_) => {
             return Err(MetaHttpResponse::not_found(format!(
@@ -678,7 +678,7 @@ async fn guard_pattern_edit(
     if stored.pattern == new_regex {
         return Ok(());
     }
-    let rows = re_pattern_stream_map::get_by_pattern_id(id)
+    let rows = re_pattern_stream_map::get_by_pattern_id_primary(id)
         .await
         .map_err(MetaHttpResponse::internal_error)?;
     let streams = weakened_streams_by_pattern_edit(&stored.pattern, new_regex, org_id, &rows);

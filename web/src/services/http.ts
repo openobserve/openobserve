@@ -30,6 +30,7 @@ import {
 } from "@/composables/useAccessStore";
 import { usePasswordReset } from "@/composables/usePasswordReset";
 import { isPasswordResetError } from "@/utils/passwordResetErrors";
+import { isUnredactRequiredError } from "@/utils/unredactErrors";
 import { receiveLicenseDenial } from "@/services/licenseDenialReceiver";
 
 declare module "axios" {
@@ -305,8 +306,8 @@ const http = ({ headers } = {} as any) => {
               (config.isEnterprise == "true" || config.isCloud == "true") &&
               !error.config?.skipAccessToast &&
               !error.config?.silentForbidden &&
-              // The route permission was granted; the screen's toast names the grant that is missing.
-              error.response.data?.error_code !== "logs_unredacted_required"
+              // The screen that made the write shows this refusal's own message instead.
+              !isUnredactRequiredError(error)
             ) {
               recordRefusal(error);
             }

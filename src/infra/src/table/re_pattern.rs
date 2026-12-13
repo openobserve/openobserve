@@ -124,14 +124,12 @@ pub async fn remove(org_id: &str, id: &str) -> Result<(), errors::Error> {
 }
 
 pub async fn get(id: &str) -> Result<Option<PatternEntry>, errors::DbError> {
-    let client = get_orm_client_ro().await;
-    Entity::find()
-        .filter(Column::Id.eq(id))
-        .into_model::<Model>()
-        .one(client)
-        .await
-        .map_err(|e| errors::DbError::SeaORMError(e.to_string()))
-        .map(|om| om.map(|m| m.into()))
+    get_with(get_orm_client_ro().await, id).await
+}
+
+/// [`get`] from the primary, for a read that guards a write.
+pub async fn get_primary(id: &str) -> Result<Option<PatternEntry>, errors::DbError> {
+    get_with(get_orm_client_rw().await, id).await
 }
 
 pub async fn list_by_org(org: &str) -> Result<Vec<PatternEntry>, errors::Error> {
@@ -177,6 +175,19 @@ pub async fn delete_by_org(org: &str) -> Result<(), errors::Error> {
         .exec(client)
         .await?;
     Ok(())
+}
+
+async fn get_with(
+    client: &sea_orm::DatabaseConnection,
+    id: &str,
+) -> Result<Option<PatternEntry>, errors::DbError> {
+    Entity::find()
+        .filter(Column::Id.eq(id))
+        .into_model::<Model>()
+        .one(client)
+        .await
+        .map_err(|e| errors::DbError::SeaORMError(e.to_string()))
+        .map(|om| om.map(|m| m.into()))
 }
 
 #[cfg(test)]
