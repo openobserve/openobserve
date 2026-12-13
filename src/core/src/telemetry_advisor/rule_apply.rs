@@ -21,7 +21,8 @@ use config::{
         stream::{StreamParams, StreamType},
         telemetry_advisor_rules::{
             ApplyRequest, DraftToken, FleetChoice, FleetDiffRequest, RuleKind, RulePath,
-            RuleTarget, ValidTarget, advisor_pipeline_condition, processor_id, validate_target,
+            RuleTarget, ValidTarget, advisor_pipeline_condition, processor_id, quoted_literal,
+            validate_target,
         },
     },
     utils::time::now_micros,
@@ -32,7 +33,7 @@ use infra::{
     table::{
         advisor_rules::{self, NewRule, PENDING},
         entity::fleet_configs::Model as FleetConfig,
-        fleet_configs, fleet_rollouts,
+        fleet_configs, fleet_rollouts, fleets,
     },
 };
 use o2_enterprise::enterprise::{
@@ -49,7 +50,7 @@ use o2_enterprise::enterprise::{
 
 use super::{
     read::ReadError,
-    rule_service::{collector_for, condition_sql, stream_schema},
+    rule_service::{PENDING_STALE_MICROS, collector_for, condition_sql, stream_schema},
     rules::{
         ADVISOR_PIPELINE_PREFIX, FleetConfigView, FleetDiffView, FleetEffectView, FleetTargetView,
         FleetTargetsQuery, FleetTargetsView, PipelinePlan, RuleView, advisor_condition,
@@ -57,6 +58,10 @@ use super::{
     },
     service::require_readable,
 };
+
+/// An apply is cut off well before its pending row turns stale, so no live write outlasts that row.
+const APPLY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
+const _: () = assert!(APPLY_TIMEOUT.as_secs() * 1_000_000 * 4 <= PENDING_STALE_MICROS as u64);
 
 /// The caller's grants on the features the Advisor writes to, checked by the route.
 #[derive(Clone, Copy, Debug, Default)]
@@ -204,17 +209,32 @@ pub async fn apply(
             rule.id
         )));
     }
-    match request.path {
-        RulePath::Fleet => apply_fleet(org, user, &valid, &request, rights).await,
-        RulePath::Pipeline => apply_pipeline(org, user, &valid, &request.id, rights).await,
-        _ => Err(ReadError::Invalid(
-            "a change applied by hand is registered with POST /rules".to_string(),
-        )),
-    }
+    let write = async {
+        match request.path {
+            RulePath::Fleet => apply_fleet(org, user, &valid, &request, rights).await,
+            RulePath::Pipeline => apply_pipeline(org, user, &valid, &request.id, rights).await,
+            _ => Err(ReadError::Invalid(
+                "a change applied by hand is registered with POST /rules".to_string(),
+            )),
+        }
+    };
+    tokio::time::timeout(APPLY_TIMEOUT, write)
+        .await
+        .unwrap_or_else(|_| {
+            Err(ReadError::Other(anyhow::anyhow!(
+                "the change took too long and was stopped; check the pipeline or draft before trying again"
+            )))
+        })
 }
 
 /// The Advisor's pipeline slot of a stream: free, its own and unchanged, or someone else's.
-pub async fn pipeline_slot(org: &str, stream: &str) -> Result<PipelineSlot, ReadError> {
+pub async fn pipeline_slot(org: &str, valid: &ValidTarget) -> Result<PipelineSlot, ReadError> {
+    if let Some(value) = quoted_literal(valid) {
+        return Ok(PipelineSlot::Blocked(format!(
+            "the value {value} starts or ends with a double quote, which the Advisor's pipeline cannot match exactly; add the condition by hand"
+        )));
+    }
+    let stream = valid.target.stream_name.as_str();
     let params = StreamParams::new(org, stream, StreamType::Logs);
     let pipelines = infra::pipeline::get_by_stream(&params)
         .await
@@ -302,6 +322,12 @@ pub async fn fleet_effect(
         .into_iter()
         .map(|(version, status, events)| (version, status, delivered_at(&events)))
         .collect();
+    let stable_versions = fleets::list_with(conn, org)
+        .await?
+        .into_iter()
+        .filter(|f| f.stable_config_id.as_deref() == Some(config_id.as_str()))
+        .filter_map(|f| f.stable_config_version)
+        .collect();
     let facts = FleetFacts {
         draft_carries: config
             .draft_yaml
@@ -309,6 +335,7 @@ pub async fn fleet_effect(
             .is_some_and(|d| runs_processor(d, &processor)),
         versions_carrying,
         rollouts,
+        stable_versions,
     };
     let (state, version, started_at) = match fleet_state(&facts) {
         FleetState::DraftInFleet => ("draft_in_fleet", None, None),
@@ -400,7 +427,7 @@ async fn apply_pipeline(
                 .to_string(),
         ));
     }
-    match pipeline_slot(org, stream).await? {
+    match pipeline_slot(org, valid).await? {
         PipelineSlot::Blocked(reason) => Err(ReadError::Invalid(reason)),
         PipelineSlot::Create => {
             if !rights.pipeline_create {
@@ -412,9 +439,12 @@ async fn apply_pipeline(
             let rule = new_rule(valid, id, RulePath::Pipeline, user, |rule| {
                 rule.pipeline_id = Some(pipeline_id.clone());
             })?;
-            add_pending(org, rule).await?;
             let condition = advisor_pipeline_condition(None, valid).ok_or_else(not_droppable)?;
-            let pipeline = advisor_pipeline(&pipeline_id, org, stream, condition);
+            add_pending(org, rule).await?;
+            let mut pipeline = advisor_pipeline(&pipeline_id, org, stream, condition);
+            // The id repeats after a delete, so a fresh version keeps a stale extension from
+            // matching.
+            pipeline.version = i32::try_from(rand::random::<u32>() >> 2).unwrap_or_default();
             match crate::pipeline::create_user_pipeline(pipeline).await {
                 Ok(()) => confirm(org, id).await,
                 Err(e) => {
@@ -433,9 +463,9 @@ async fn apply_pipeline(
             let rule = new_rule(valid, id, RulePath::Pipeline, user, |rule| {
                 rule.pipeline_id = Some(pipeline.id.clone());
             })?;
-            add_pending(org, rule).await?;
             let condition =
                 advisor_pipeline_condition(existing.as_ref(), valid).ok_or_else(not_droppable)?;
+            add_pending(org, rule).await?;
             if let Some(node) = pipeline.nodes.get_mut(1) {
                 node.data = config::meta::pipeline::components::NodeData::Condition(
                     config::meta::pipeline::components::ConditionParams::V1 {

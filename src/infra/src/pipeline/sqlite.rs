@@ -605,6 +605,48 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_a_recreated_pipeline_is_not_overwritten_by_a_stale_extension() {
+        let pool = pool_with_unreadable_rows().await;
+        sqlx::query("ALTER TABLE pipeline ADD COLUMN kind TEXT;")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM pipeline WHERE id = 'p1_good';")
+            .execute(&pool)
+            .await
+            .unwrap();
+        // The Advisor recreates its pipeline under the same id with a fresh, random version.
+        sqlx::query("INSERT INTO pipeline (id, version, enabled, name, org, source_type, nodes, edges) VALUES ('p1_good', 7, true, 'recreated', 'o', 'realtime', '[]', '[]');")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let stale = sqlx::query(UPDATE_REALTIME)
+            .bind(2)
+            .bind(true)
+            .bind("stale extension")
+            .bind("")
+            .bind("o")
+            .bind("realtime")
+            .bind("o")
+            .bind("s")
+            .bind("logs")
+            .bind("user")
+            .bind("[]")
+            .bind("[]")
+            .bind("p1_good")
+            .bind(Some(1))
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(stale.rows_affected(), 0);
+        let name: String = sqlx::query_scalar("SELECT name FROM pipeline WHERE id = 'p1_good';")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(name, "recreated");
+    }
+
+    #[tokio::test]
     async fn test_decode_rows_skips_and_logs_pipelines_it_cannot_read() {
         capture_error_logs();
         let pool = pool_with_unreadable_rows().await;

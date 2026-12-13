@@ -338,6 +338,15 @@ pub fn advisor_pipeline_condition(
     Some(ConditionList::AndNode { and: rules })
 }
 
+/// A string value the pipeline evaluator would trim, which a V1 condition cannot hold as written.
+pub fn quoted_literal(valid: &ValidTarget) -> Option<&str> {
+    valid
+        .terms()
+        .into_iter()
+        .filter_map(|t| t.value.as_str())
+        .find(|v| v.starts_with('"') || v.ends_with('"'))
+}
+
 /// The Advisor pipeline's condition as one line, `NOT (a) AND NOT (b)`.
 pub fn describe_list(list: &ConditionList) -> String {
     match list {

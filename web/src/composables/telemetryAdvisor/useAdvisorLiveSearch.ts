@@ -78,6 +78,7 @@ export function useAdvisorSearch(org: () => string) {
     if (!running) return;
     cancelStreamQueryBasedOnRequestId({ trace_id: running, org_id: org() });
     running = "";
+    state.value = "idle";
   };
 
   const run = (search: AdvisorSearch) => {

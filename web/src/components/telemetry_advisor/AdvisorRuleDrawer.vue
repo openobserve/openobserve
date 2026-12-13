@@ -89,9 +89,29 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <template v-if="target.kind === 'rows'">
             <OBanner v-if="count.partial.value" variant="warning" dense>
               {{ t("telemetryAdvisor.live.partial") }}
+              <template #actions>
+                <OButton
+                  variant="ghost"
+                  size="sm"
+                  data-test="telemetry-advisor-rule-count-retry"
+                  @click="runCount"
+                >
+                  {{ t("common.retry") }}
+                </OButton>
+              </template>
             </OBanner>
             <OBanner v-if="count.state.value === 'error'" variant="error" dense>
               {{ raw(count.error.value) }}
+              <template #actions>
+                <OButton
+                  variant="ghost"
+                  size="sm"
+                  data-test="telemetry-advisor-rule-count-retry"
+                  @click="runCount"
+                >
+                  {{ t("common.retry") }}
+                </OButton>
+              </template>
             </OBanner>
             <OSkeleton
               v-else-if="count.state.value === 'running' && !count.hits.value.length"
@@ -359,22 +379,23 @@ const previewQuery = useQuery(() =>
 const preview = computed(() => previewQuery.data.value ?? null);
 const target = computed<RuleTarget | null>(() => body.value?.target ?? null);
 
-watch(
-  () => preview.value?.count,
-  (query) => {
-    if (!query || !target.value) return;
-    count.run({
-      streamType: "logs",
-      sql: query.sql,
-      startTime: query.start_time,
-      endTime: query.end_time,
-    });
-  },
-);
+const runCount = () => {
+  const query = preview.value?.count;
+  if (!query || !target.value) return;
+  count.run({
+    streamType: "logs",
+    sql: query.sql,
+    startTime: query.start_time,
+    endTime: query.end_time,
+  });
+};
+watch(() => preview.value?.count, runCount);
 watch(
   () => dropRequest.open,
   (open) => {
     if (!open) count.cancel();
+    // A cached preview does not change on reopen, so an unfinished count starts again here.
+    else if (count.state.value !== "done" || count.partial.value) runCount();
   },
 );
 

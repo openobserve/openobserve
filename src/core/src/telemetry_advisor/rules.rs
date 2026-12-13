@@ -479,7 +479,7 @@ mod tests {
     use config::meta::{
         alerts::{ConditionItem, ConditionItemCondition, LogicalOperator, Operator},
         stream::StreamType,
-        telemetry_advisor_rules::validate_target,
+        telemetry_advisor_rules::{quoted_literal, validate_target},
     };
     use serde_json::{Map, Value, json};
 
@@ -543,6 +543,8 @@ mod tests {
             json!({"level": "debug", "code": 500, "body": "a timeout here"}),
             json!({"level": "trace", "code": 200, "body": "ok"}),
             json!({"level": "info", "code": 404, "body": "fine"}),
+            json!({"level": 0, "code": "x", "body": 200}),
+            json!({"level": false, "code": "y", "body": {"a": 1}}),
         ];
         for item in cases {
             let rule = rows(vec![item]);
@@ -692,6 +694,27 @@ mod tests {
             keeps.evaluate(&record),
             "the rule skips it, so the pipeline keeps it"
         );
+        let rule = rows(vec![term("level", Operator::EqualTo, json!("debug"))]);
+        let keeps = advisor_pipeline_condition(None, &rule).unwrap();
+        for level in [json!(0), json!(false)] {
+            assert!(
+                keeps.evaluate(&record_of(json!({ "level": level }))),
+                "{level}"
+            );
+        }
+        assert!(!keeps.evaluate(&record_of(json!({"level": "debug"}))));
+    }
+
+    #[test]
+    fn a_value_with_an_outer_double_quote_is_not_written_by_the_advisor() {
+        let quoted = rows(vec![term("body", Operator::Contains, json!("\""))]);
+        assert_eq!(quoted_literal(&quoted), Some("\""));
+        let inner = rows(vec![term(
+            "body",
+            Operator::Contains,
+            json!("say \"hi\" now"),
+        )]);
+        assert_eq!(quoted_literal(&inner), None);
     }
 
     #[test]

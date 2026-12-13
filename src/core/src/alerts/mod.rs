@@ -1108,49 +1108,11 @@ impl ConditionExt for Condition {
                     _ => false,
                 }
             }
-            Value::Number(_) => {
-                let val = val.as_f64().unwrap_or_default();
-                let con_val = if self.value.is_number() {
-                    self.value.as_f64().unwrap_or_default()
-                } else {
-                    self.value
-                        .as_str()
-                        .unwrap_or_default()
-                        .parse()
-                        .unwrap_or_default()
-                };
-                match self.operator {
-                    Operator::EqualTo => val == con_val,
-                    Operator::NotEqualTo => val != con_val,
-                    Operator::GreaterThan => val > con_val,
-                    Operator::GreaterThanEquals => val >= con_val,
-                    Operator::LessThan => val < con_val,
-                    Operator::LessThanEquals => val <= con_val,
-                    _ => false,
-                }
-            }
-            Value::Bool(v) => {
-                let val = v.to_owned();
-                let con_val = if self.value.is_boolean() {
-                    self.value.as_bool().unwrap_or_default()
-                } else {
-                    self.value
-                        .as_str()
-                        .unwrap_or_default()
-                        .parse()
-                        .unwrap_or_default()
-                };
-                match self.operator {
-                    Operator::EqualTo => val == con_val,
-                    Operator::NotEqualTo => val != con_val,
-                    _ => false,
-                }
-            }
             Value::Null => {
                 matches!(self.operator, Operator::EqualTo)
                     && matches!(&self.value, Value::String(v) if v == "null")
             }
-            _ => false,
+            _ => evaluate_typed(val, &self.operator, &self.value),
         }
     }
 }
@@ -1458,45 +1420,54 @@ fn evaluate_condition(
                 }
             }
         }
-        Value::Number(_) => {
-            let val = val.as_f64().unwrap_or_default();
-            let con_val = if condition_value.is_number() {
-                condition_value.as_f64().unwrap_or_default()
+        _ => evaluate_typed(val, operator, condition_value),
+    }
+}
+
+/// A non-string field; a literal of another type matches nothing, so only `!=` and `not contains`
+/// hold.
+fn evaluate_typed(val: &Value, operator: &Operator, literal: &Value) -> bool {
+    let unequal = matches!(operator, Operator::NotEqualTo | Operator::NotContains);
+    match val {
+        Value::Number(number) => {
+            let val = number.as_f64().unwrap_or_default();
+            let literal = if literal.is_number() {
+                literal.as_f64()
             } else {
-                condition_value
-                    .as_str()
-                    .unwrap_or_default()
-                    .parse()
-                    .unwrap_or_default()
+                literal.as_str().and_then(|v| v.parse().ok())
+            };
+            let Some(literal) = literal else {
+                return unequal;
             };
             match operator {
-                Operator::EqualTo => val == con_val,
-                Operator::NotEqualTo => val != con_val,
-                Operator::GreaterThan => val > con_val,
-                Operator::GreaterThanEquals => val >= con_val,
-                Operator::LessThan => val < con_val,
-                Operator::LessThanEquals => val <= con_val,
+                Operator::EqualTo => val == literal,
+                Operator::NotEqualTo => val != literal,
+                Operator::GreaterThan => val > literal,
+                Operator::GreaterThanEquals => val >= literal,
+                Operator::LessThan => val < literal,
+                Operator::LessThanEquals => val <= literal,
+                Operator::NotContains => true,
                 _ => false,
             }
         }
-        Value::Bool(v) => {
-            let val = *v;
-            let con_val = if condition_value.is_boolean() {
-                condition_value.as_bool().unwrap_or_default()
+        Value::Bool(val) => {
+            let literal = if literal.is_boolean() {
+                literal.as_bool()
             } else {
-                condition_value
-                    .as_str()
-                    .unwrap_or_default()
-                    .parse()
-                    .unwrap_or_default()
+                literal.as_str().and_then(|v| v.parse().ok())
+            };
+            let Some(literal) = literal else {
+                return unequal;
             };
             match operator {
-                Operator::EqualTo => val == con_val,
-                Operator::NotEqualTo => val != con_val,
+                Operator::EqualTo => *val == literal,
+                Operator::NotEqualTo => *val != literal,
+                Operator::NotContains => true,
                 _ => false,
             }
         }
-        _ => false,
+        Value::Null => false,
+        _ => unequal,
     }
 }
 

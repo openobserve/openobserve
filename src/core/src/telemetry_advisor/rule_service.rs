@@ -59,7 +59,7 @@ use super::{
 use crate::alerts::ConditionGroupExt;
 
 /// A pending rule older than this was left by a crashed apply and may be stopped.
-const PENDING_STALE_MICROS: i64 = 10 * 60 * 1_000_000;
+pub(super) const PENDING_STALE_MICROS: i64 = 10 * 60 * 1_000_000;
 
 pub async fn preview(
     org: &str,
@@ -247,7 +247,7 @@ async fn with_plan(
     mut view: PipelineView,
 ) -> Result<PipelineView, ReadError> {
     if valid.target.kind == RuleKind::Rows {
-        let slot = rule_apply::pipeline_slot(org, &valid.target.stream_name).await?;
+        let slot = rule_apply::pipeline_slot(org, valid).await?;
         (view.auto, view.auto_blocked) = rule_apply::plan_of(&slot, &valid.target.stream_name);
     }
     Ok(view)
