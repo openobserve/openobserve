@@ -33,9 +33,12 @@ use config::{
         time::now_micros,
     },
 };
-use infra::table::{
-    ai_memory::ToolsetDelete,
-    org_ai_toolsets::{HealthOutcome, OrgToolset, STATE_FAILING},
+use infra::{
+    redact::Redactor,
+    table::{
+        ai_memory::ToolsetDelete,
+        org_ai_toolsets::{HealthOutcome, OrgToolset, STATE_FAILING},
+    },
 };
 use o2_enterprise::enterprise::{
     ai::{
@@ -281,6 +284,13 @@ impl DiscoverFailure {
         }
     }
 
+    fn redacted(self, redactor: &Redactor) -> Self {
+        Self {
+            message: redactor.redact(&self.message),
+            ..self
+        }
+    }
+
     fn into_response(self) -> Response {
         (
             self.status,
@@ -329,6 +339,24 @@ impl From<DiscoverError> for DiscoverFailure {
                 }
             }
         }
+    }
+}
+
+/// Why a checked save wrote nothing.
+enum SaveError {
+    Secret(SecretError),
+    Db(infra::errors::Error),
+}
+
+impl From<infra::errors::Error> for SaveError {
+    fn from(e: infra::errors::Error) -> Self {
+        Self::Db(e)
+    }
+}
+
+impl From<sea_orm::DbErr> for SaveError {
+    fn from(e: sea_orm::DbErr) -> Self {
+        Self::Db(e.into())
     }
 }
 
@@ -561,7 +589,8 @@ struct UpdatedData {
     security(("Authorization" = [])),
     responses(
         (status = 200, description = "Toolset created", content_type = "application/json", body = ToolsetResponse),
-        (status = 400, description = "Invalid request", content_type = "application/json"),
+        (status = 400, description = "Invalid request, or a `{{secrets.NAME}}` reference the store refuses (`secret_error` names the code)", content_type = "application/json"),
+        (status = 403, description = "No use of a referenced secret, or the secret store is off (`secret_error`: `use_denied`, `store_disabled`)", content_type = "application/json"),
         (status = 409, description = "A toolset with this name, or one that normalizes to it, already exists", content_type = "application/json"),
     ),
     extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "create"})), ("x-o2-mcp" = json!({"enabled": false})))
@@ -903,7 +932,8 @@ pub async fn list_for_agent(
     security(("Authorization" = [])),
     responses(
         (status = 200, description = "Toolset updated", content_type = "application/json", body = ToolsetResponse),
-        (status = 400, description = "Invalid request, or a `***` secret kept while the URL or a `headers` entry changed (`invalid_request`, `error_code: destination_changed`, `fields`)", content_type = "application/json"),
+        (status = 400, description = "Invalid request, a `***` secret kept while the URL or a `headers` entry changed (`invalid_request`, `error_code: destination_changed`, `fields`), or a `{{secrets.NAME}}` reference the store refuses (`secret_error` names the code)", content_type = "application/json"),
+        (status = 403, description = "No use of a referenced secret, or the secret store is off (`secret_error`: `use_denied`, `store_disabled`)", content_type = "application/json"),
         (status = 404, description = "Toolset not found", content_type = "application/json"),
         (status = 409, description = "`base_updated_at` no longer matches the stored toolset's `updated_at`", content_type = "application/json"),
     ),
@@ -1145,9 +1175,10 @@ pub async fn prebuilt(
     security(("Authorization" = [])),
     responses(
         (status = 200, description = "The server's tools", content_type = "application/json", body = DiscoverResponse),
-        (status = 400, description = "`{code, message}`: `url_refused`, `discovery_failed` or `token_request_failed`", content_type = "application/json"),
-        (status = 403, description = "No Update on the named toolset, no Create for an unsaved one, or not an org admin without role-based access", content_type = "application/json"),
+        (status = 400, description = "`{code, message}`: `url_refused`, `discovery_failed`, `token_request_failed` or `secret_refused`", content_type = "application/json"),
+        (status = 403, description = "No Update on the named toolset, no Create for an unsaved one, not an org admin without role-based access, or `secret_refused` for a secret the caller may not use or with the store off", content_type = "application/json"),
         (status = 404, description = "No MCP toolset with this id", content_type = "application/json"),
+        (status = 502, description = "`secret_refused`: a referenced secret could not be read", content_type = "application/json"),
         (status = 503, description = "`{code, message}`: `ai_service_unavailable` or `internal_secret_required`", content_type = "application/json"),
     ),
     extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "update"})), ("x-o2-mcp" = json!({"enabled": false})))
@@ -1449,7 +1480,7 @@ async fn write_checked(
     Ok(written)
 }
 
-/// A refused secret ref: no use right or no store is 403, every other code 400.
+/// A refused secret ref: no use right or no store is 403, a failed read 502, every other code 400.
 fn secret_refused(error: SecretError) -> Response {
     let status = secret_status(error);
     let code = if status == StatusCode::FORBIDDEN {
@@ -1466,6 +1497,11 @@ fn secret_refused(error: SecretError) -> Response {
 fn secret_status(error: SecretError) -> StatusCode {
     match error {
         SecretError::UseDenied | SecretError::StoreDisabled => StatusCode::FORBIDDEN,
+        SecretError::FetchFailedDenied
+        | SecretError::FetchFailedMissing
+        | SecretError::FetchFailedThrottled
+        | SecretError::FetchFailedUnavailable
+        | SecretError::FetchFailedInvalid => StatusCode::BAD_GATEWAY,
         _ => StatusCode::BAD_REQUEST,
     }
 }
@@ -1534,24 +1570,6 @@ fn updated_data(
         kept: merge.kept,
         replaced: merge.replaced,
     })
-}
-
-/// Why a checked save wrote nothing.
-enum SaveError {
-    Secret(SecretError),
-    Db(infra::errors::Error),
-}
-
-impl From<infra::errors::Error> for SaveError {
-    fn from(e: infra::errors::Error) -> Self {
-        Self::Db(e)
-    }
-}
-
-impl From<sea_orm::DbErr> for SaveError {
-    fn from(e: sea_orm::DbErr) -> Self {
-        Self::Db(e.into())
-    }
 }
 
 /// Why a `PUT` stores nothing; `fields` names what changed under a kept secret, when that is why.
@@ -1633,7 +1651,7 @@ async fn run_discovery(
     )
     .await
     .map_err(DiscoverFailure::secret)?;
-    resolve_turn(
+    let redactor = resolve_turn(
         org_id,
         &object_id,
         &entry.url,
@@ -1644,7 +1662,8 @@ async fn run_discovery(
     .map_err(DiscoverFailure::secret)?;
     if let McpAuth::OauthClientCredentials(oauth_client) = &auth {
         // Past the cache: this is the form's connection test.
-        entry.authorize(&tokens().fresh(oauth_client).await?);
+        let token = tokens().fresh(oauth_client).await;
+        entry.authorize(&token.map_err(|e| DiscoverFailure::from(e).redacted(&redactor))?);
     }
     let client = get_agent_client().ok_or_else(|| {
         DiscoverFailure::from(DiscoverError::Unavailable(
@@ -1654,7 +1673,19 @@ async fn run_discovery(
     client
         .discover_toolset(org_id, &entry)
         .await
-        .map_err(DiscoverFailure::from)
+        .map_err(|e| DiscoverFailure::from(redacted_discover_error(e, &redactor)))
+}
+
+/// The AI service scrubs plain values; `redactor` also hides their encoded forms.
+fn redacted_discover_error(error: DiscoverError, redactor: &Redactor) -> DiscoverError {
+    match error {
+        DiscoverError::Refused { code, message } => DiscoverError::Refused {
+            code,
+            message: redactor.redact(&message),
+        },
+        DiscoverError::Unavailable(detail) => DiscoverError::Unavailable(redactor.redact(&detail)),
+        other => other,
+    }
 }
 
 /// The config to list: the body's own, or the saved row with `overrides` merged as a `PUT` would.
@@ -1884,7 +1915,10 @@ async fn test_credentials(toolset: &OrgToolset, mcp: &mut McpData) -> Result<(),
     .await;
     if let Err(e) = resolved {
         log::info!("[toolset test] secret not resolved: {e}");
-        return Err(ToolsetTestError::new("secret_failed", TEST_SECRET));
+        return Err(ToolsetTestError::new(
+            "secret_failed",
+            &format!("{TEST_SECRET} ({e})"),
+        ));
     }
     authorize_test(toolset, mcp).await
 }
@@ -2985,11 +3019,13 @@ mod tests {
             "mcp",
             json!({"url": "https://dt.example.com/mcp", "headers": {"K": "{{secrets.KEY}}"}}),
         );
+        // The store is off in tests; the message names its code.
+        let message = format!("{TEST_SECRET} (store_disabled)");
         for toolset in [oauth, headers] {
             let error = check_toolset(&toolset).await.unwrap();
             assert_eq!(
                 (error.code.as_str(), error.message.as_str()),
-                ("secret_failed", TEST_SECRET)
+                ("secret_failed", message.as_str())
             );
         }
     }
@@ -3000,6 +3036,9 @@ mod tests {
             (SecretError::UseDenied, StatusCode::FORBIDDEN),
             (SecretError::StoreDisabled, StatusCode::FORBIDDEN),
             (SecretError::HostNotAllowed, StatusCode::BAD_REQUEST),
+            (SecretError::InsecureTransport, StatusCode::BAD_REQUEST),
+            (SecretError::FetchFailedUnavailable, StatusCode::BAD_GATEWAY),
+            (SecretError::FetchFailedDenied, StatusCode::BAD_GATEWAY),
         ];
         for (error, status) in cases {
             let response = secret_refused(error);
@@ -3007,6 +3046,124 @@ mod tests {
             let body = body_of(response).await;
             assert_eq!(body["secret_error"], error.as_str());
         }
+    }
+
+    #[test]
+    fn a_discover_error_hides_encoded_forms_of_a_resolved_value() {
+        let redactor = Redactor::for_attempt(["key-1234"]);
+        let refused = DiscoverError::Refused {
+            code: "unauthorized".into(),
+            message: "token a2V5LTEyMzQ= rejected".into(),
+        };
+        let DiscoverError::Refused { message, .. } = redacted_discover_error(refused, &redactor)
+        else {
+            panic!("a refusal stays a refusal");
+        };
+        assert_eq!(message, "token [REDACTED] rejected");
+        let down = DiscoverError::Unavailable("echo 6b65792d31323334".into());
+        let DiscoverError::Unavailable(detail) = redacted_discover_error(down, &redactor) else {
+            panic!("unavailable stays unavailable");
+        };
+        assert!(!detail.contains("1234"), "{detail}");
+    }
+
+    /// A toolset of a fresh org whose header names `secret`; the store fixture must be up.
+    fn ref_row(org: &str, url: &str, secret: &str) -> OrgToolset {
+        let data = json!({"url": url, "headers": {"X-Key": format!("{{{{secrets.{secret}}}}}")}});
+        OrgToolset {
+            id: config::ider::ksuid(),
+            org: org.to_string(),
+            ..row("mcp", data)
+        }
+    }
+
+    #[tokio::test]
+    async fn a_save_with_a_refused_ref_writes_nothing_and_answers_the_store_code() {
+        use o2_enterprise::enterprise::secret_store::test_utils::{
+            as_admin, as_member, licensed, local_secret, meta_store,
+        };
+        if !meta_store().await {
+            return;
+        }
+        let org = format!("ts_{}", config::ider::ksuid().to_lowercase());
+        // Port 80 is allowed too, so only the scheme refuses the http URL below.
+        let hosts = ["mcp.example.com", "mcp.example.com:80"];
+        local_secret(&org, "MCP_KEY", "key-1234", &hosts).await;
+        let entry = ref_row(&org, "https://mcp.example.com/mcp", "MCP_KEY");
+        let stored = || infra::table::org_ai_toolsets::get(&org, &entry.id);
+
+        let denied = licensed(as_member(insert_checked("u", entry.clone(), |_| None))).await;
+        let Err(SaveError::Secret(e)) = denied else {
+            panic!("a member without use is refused");
+        };
+        let response = secret_refused(e);
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        assert_eq!(body_of(response).await["secret_error"], "use_denied");
+        assert!(stored().await.unwrap().is_none(), "rolled back");
+
+        let unknown = ref_row(&org, "https://mcp.example.com/mcp", "NOPE");
+        let missing = licensed(as_admin(insert_checked("u", unknown, |_| None))).await;
+        assert!(matches!(
+            missing,
+            Err(SaveError::Secret(SecretError::SecretNotFound))
+        ));
+
+        let saved = licensed(as_admin(insert_checked("u", entry.clone(), |_| None))).await;
+        assert!(matches!(saved, Ok(None)));
+        let before = stored().await.unwrap().unwrap();
+
+        let http = OrgToolset {
+            updated_at: before.updated_at + 1,
+            ..ref_row(&org, "http://mcp.example.com/mcp", "MCP_KEY")
+        };
+        let http = OrgToolset {
+            id: entry.id.clone(),
+            ..http
+        };
+        let refused = licensed(as_admin(write_checked("u", &http, before.updated_at))).await;
+        let Err(SaveError::Secret(e)) = refused else {
+            panic!("a ref over http is refused");
+        };
+        let response = secret_refused(e);
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(
+            body_of(response).await["secret_error"],
+            "insecure_transport"
+        );
+        assert_eq!(stored().await.unwrap().unwrap().data, before.data);
+    }
+
+    #[tokio::test]
+    async fn discover_checks_unsaved_refs_for_the_caller_before_resolving_them() {
+        use o2_enterprise::enterprise::secret_store::test_utils::{
+            as_admin, as_member, fetch_audits, licensed, local_secret, meta_store,
+        };
+        if !meta_store().await {
+            return;
+        }
+        let org = format!("ts_{}", config::ider::ksuid().to_lowercase());
+        local_secret(&org, "MCP_KEY", "key-1234", &["mcp.example.com"]).await;
+        let body = || DiscoverRequest {
+            name: Some("vault".into()),
+            url: Some("https://mcp.example.com/mcp".into()),
+            headers: Some(json!({"X-Key": "{{secrets.MCP_KEY}}"})),
+            ..Default::default()
+        };
+        let (denied, audits) =
+            licensed(fetch_audits(as_member(run_discovery(&org, "u", body())))).await;
+        let denied = denied.unwrap_err();
+        assert_eq!(
+            (denied.status, denied.code),
+            (StatusCode::FORBIDDEN, "secret_refused")
+        );
+        assert!(denied.message.contains("use_denied"), "{}", denied.message);
+        assert!(audits.is_empty(), "nothing is fetched for a refused caller");
+
+        let (listed, audits) =
+            licensed(fetch_audits(as_admin(run_discovery(&org, "u", body())))).await;
+        // Tests run without the AI service, so a checked and resolved config stops there.
+        assert_eq!(listed.unwrap_err().code, "ai_service_unavailable");
+        assert_eq!(audits.len(), 1, "{audits:?}");
     }
 
     fn client_of(auth: McpAuth) -> o2_enterprise::enterprise::ai::toolsets::oauth::OAuthClient {

@@ -1018,7 +1018,8 @@ function keptVerifiedAt(mcp: ToolsetFormValues["mcp"]): number | undefined {
 /** A 403 is already toasted by the transport; a refused kept secret and a named field get their own message. */
 async function showSaveError(err: unknown, values: ToolsetFormValues) {
   const res = (err as { response?: { status?: number; data?: Record<string, unknown> } })?.response;
-  if (res?.status === 403) {
+  // A secret the store refused is a 403 too, but the caller still manages toolsets.
+  if (res?.status === 403 && typeof res.data?.secret_error !== "string") {
     formError.value = t("assistant.toolsets.viewOnly");
     emit("forbidden");
     return;

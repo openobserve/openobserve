@@ -60,9 +60,9 @@ fn autoresolve_error(context: &str, e: AutoResolveError) -> Response {
         AutoResolveError::StepNotRunning
         | AutoResolveError::RunInProgress
         | AutoResolveError::IncidentHasRun(_) => StatusCode::CONFLICT,
-        AutoResolveError::NoConnections | AutoResolveError::ConnectionsGone => {
-            StatusCode::UNPROCESSABLE_ENTITY
-        }
+        AutoResolveError::NoConnections
+        | AutoResolveError::ConnectionsGone
+        | AutoResolveError::SecretRefused(_) => StatusCode::UNPROCESSABLE_ENTITY,
         AutoResolveError::Admission(_) | AutoResolveError::Turn(_) => {
             StatusCode::SERVICE_UNAVAILABLE
         }

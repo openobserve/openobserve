@@ -50,7 +50,8 @@ use {
                 upstream_retry_after,
             },
             toolsets::push::{
-                load_agent_tools, load_turn_memory, report_unavailable, unregistered,
+                AgentTools, load_agent_skills, load_agent_tools, load_turn_memory,
+                report_unavailable, unregistered,
             },
         },
         common::{
@@ -747,7 +748,7 @@ struct TurnTools {
 #[cfg(feature = "enterprise")]
 impl TurnTools {
     async fn load_into(self, org_id: &str, query: &mut QueryRequest) {
-        let mut tools = load_agent_tools(org_id).await;
+        let mut tools = load_turn_toolsets(org_id, self.mode).await;
         tools.mcps = turn_tools(self.mode, tools.mcps);
         tools.unavailable = turn_tools(self.mode, tools.unavailable);
         let memory = load_turn_memory(
@@ -1199,6 +1200,15 @@ fn turn_mode_problem(mode: Option<ChatMode>, ephemeral: bool) -> Option<&'static
 #[cfg(feature = "enterprise")]
 fn rca_mode_refused(mode: Option<ChatMode>) -> Option<&'static str> {
     (mode == Some(ChatMode::Rca)).then_some(RCA_MODE_REFUSED)
+}
+
+/// The query helper gets no MCP, so its turn reads no MCP secret.
+#[cfg(feature = "enterprise")]
+async fn load_turn_toolsets(org_id: &str, mode: Option<ChatMode>) -> AgentTools {
+    if mode == Some(ChatMode::GenerateQuery) {
+        return load_agent_skills(org_id).await;
+    }
+    load_agent_tools(org_id).await
 }
 
 /// The org's tools a turn may carry: the query helper gets no third-party MCP tools.
@@ -3748,7 +3758,7 @@ async fn chat_turn(
                 .collect()
         });
 
-        let mut tools = load_agent_tools(org_id_str).await;
+        let mut tools = load_turn_toolsets(org_id_str, prompt_body.mode).await;
         tools.mcps = turn_tools(prompt_body.mode, tools.mcps);
         tools.unavailable = turn_tools(prompt_body.mode, tools.unavailable);
         let given_toolsets = tools.mcps.iter().map(|m| m.name.clone()).collect();

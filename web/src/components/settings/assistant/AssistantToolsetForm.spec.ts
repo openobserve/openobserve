@@ -470,6 +470,19 @@ describe("AssistantToolsetForm", () => {
     expect(w.emitted("forbidden")).toHaveLength(1);
   });
 
+  it("shows a refused secret on the form and leaves the page editable", async () => {
+    const message = "a {{secrets.NAME}} reference can't be used here (use_denied)";
+    vi.mocked(aiToolsets.get).mockResolvedValue({ data: STORED } as never);
+    vi.mocked(aiToolsets.update).mockRejectedValue({
+      response: { status: 403, data: { message, secret_error: "use_denied" } },
+    });
+    const w = (wrapper = await mountForm({ editId: "ts_1" }));
+    await editDescription(w);
+    await save(w);
+    expect(w.find('[data-test="ai-toolset-form-error"]').text()).toContain(message);
+    expect(w.emitted("forbidden")).toBeUndefined();
+  });
+
   it("previews the agent name and confirms the create in a toast", async () => {
     const w = (wrapper = await mountForm({}));
     await w.find('[data-test="ai-toolsets-add-custom-mcp"]').trigger("click");
