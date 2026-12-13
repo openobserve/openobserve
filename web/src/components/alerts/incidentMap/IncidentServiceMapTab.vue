@@ -15,17 +15,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
-  <div
+  <p
     v-if="!subject.service"
-    class="px-page-edge flex min-h-0 flex-1 flex-col pt-2"
+    class="text-text-secondary px-page-edge pt-2 text-sm"
     data-test="incident-service-map-no-service"
   >
-    <IncidentMapNotOnGraph
-      class="max-w-md"
-      :items="[{ incident: subject, reason: 'no_service' }]"
-      @open-incident="openIncident"
-    />
-  </div>
+    {{ t("alerts.incidents.map.reason.tabNoService") }}
+  </p>
   <div v-else class="flex min-h-0 flex-1 flex-col gap-2" data-test="incident-service-map">
     <div class="px-page-edge flex shrink-0 flex-wrap items-center justify-end gap-2 pt-2">
       <DateTime
@@ -57,7 +53,6 @@ import { useI18nTyped } from "@/types/i18n";
 import DateTime from "@/components/DateTime.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import IncidentMap from "./IncidentMap.vue";
-import IncidentMapNotOnGraph from "./IncidentMapNotOnGraph.vue";
 import { useMapIncidentNav } from "./useMapIncidentNav";
 import {
   aroundServices,
@@ -70,7 +65,7 @@ import {
 const props = defineProps<{ incident: IncidentRecord & { links?: RelatedIncident[] } }>();
 
 const { t } = useI18nTyped();
-const { openIncident, openMap } = useMapIncidentNav();
+const { openMap } = useMapIncidentNav();
 
 const subject = computed(() => mapIncidentOf(props.incident));
 const around = computed(() => aroundServices(subject.value.service, props.incident.links ?? []));

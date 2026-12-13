@@ -33,12 +33,19 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :description="t('alerts.incidents.map.forbidden')"
         data-test="incident-map-forbidden"
       />
-      <IncidentMapNotOnGraph
+      <p
         v-else-if="unplaced"
-        class="max-w-md"
-        :items="[unplaced]"
-        @open-incident="openIncident"
-      />
+        class="text-text-secondary px-page-edge pt-2 text-sm"
+        :data-test="`incident-map-unplaced-${unplaced.reason}`"
+      >
+        {{
+          unplaced.reason === "no_service"
+            ? t("alerts.incidents.map.reason.tabNoService")
+            : t("alerts.incidents.map.reason.tabNotInGraph", {
+                service: raw(unplaced.incident.service),
+              })
+        }}
+      </p>
       <!-- Kept mounted behind a reason, so a new window or a refresh still reads the graph. -->
       <div v-show="!forbidden && !unplaced" class="flex min-h-0 flex-1 flex-col">
         <!-- Graph view only: tree view draws a spanning tree, which drops silent edges and link arrows. -->
@@ -50,7 +57,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           hide-stream-selector
           incidents
           :around-incidents="!subject"
-          :around="subject?.around ?? []"
+          :around="subject?.around ?? NO_SERVICES"
           :time-range="timeRange"
           :focus-node="focusNode"
           @incidents-loaded="onLoaded"
@@ -89,7 +96,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <script setup lang="ts">
 import { computed, defineAsyncComponent, ref, shallowRef } from "vue";
-import { useI18nTyped, type I18nText } from "@/types/i18n";
+import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import OInlineNotice from "@/lib/feedback/InlineNotice/OInlineNotice.vue";
 import IncidentMapNotOnGraph from "./IncidentMapNotOnGraph.vue";
@@ -107,6 +114,9 @@ const props = withDefaults(
   }>(),
   { focusIncidentId: null, subject: null },
 );
+
+// One identity, so a re-render never hands the graph a new `around` and reloads it.
+const NO_SERVICES: string[] = [];
 
 const ServiceGraph = defineAsyncComponent(() => import("@/plugins/traces/ServiceGraph.vue"));
 

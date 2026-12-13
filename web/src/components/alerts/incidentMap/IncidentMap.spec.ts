@@ -20,11 +20,12 @@ import IncidentMap from "./IncidentMap.vue";
 import type { IncidentOverlay, MapIncident } from "@/utils/incidents/incidentMap";
 
 const push = vi.fn();
+const requests: unknown[] = [];
 vi.mock("vue-router", () => ({ useRouter: () => ({ push }) }));
 
 // The map reads its graph through the service graph; this stub stands in for it.
 vi.mock("@/plugins/traces/ServiceGraph.vue", async () => {
-  const { defineComponent, h } = await import("vue");
+  const { defineComponent, h, watch } = await import("vue");
   return {
     __esModule: true,
     default: defineComponent({
@@ -41,8 +42,14 @@ vi.mock("@/plugins/traces/ServiceGraph.vue", async () => {
         focusNode: { type: String, default: null },
       },
       emits: ["incidents-loaded", "open-incident", "load-failed"],
-      setup(_props, { expose, slots }) {
+      setup(props, { expose, slots }) {
         expose({ refresh: vi.fn() });
+        // A read per new `around` identity, as a watcher on the array itself would make.
+        watch(
+          () => props.around,
+          () => requests.push(props.around),
+          { immediate: true },
+        );
         // The real graph draws this slot only with no nodes; the stub always does, to read it.
         return () => h("div", { "data-test": "graph-stub" }, ["graph", slots.empty?.()]);
       },
@@ -96,6 +103,7 @@ describe("IncidentMap", () => {
 
   beforeEach(() => {
     push.mockReset();
+    requests.length = 0;
   });
 
   it("draws the map in graph view with every stream, incidents on and narrowed to them", async () => {
@@ -110,6 +118,17 @@ describe("IncidentMap", () => {
       around: [],
       timeRange: range,
     });
+  });
+
+  it("asks the graph for one read when a load re-renders a map with no subject", async () => {
+    const graph = await mountMap();
+    expect(requests).toHaveLength(1);
+
+    await load(graph, overlay({ more: 3 }));
+    await wrapper.setProps({ timeRange: { ...range } });
+    await load(graph, overlay({ more: 4 }));
+
+    expect(requests).toHaveLength(1);
   });
 
   it("centres on the incident the page's incident= names, once the response places it", async () => {
@@ -200,18 +219,18 @@ describe("IncidentMap", () => {
       expect(graph.props("focusNode")).toBe("payments");
     });
 
-    it("shows only the reason, not a graph, when the response could not place it", async () => {
+    it("shows a plain sentence, not a graph or a link to itself, when its service is not on the graph", async () => {
       const graph = await mountMap({ subject });
       await load(
         graph,
         overlay({ not_on_graph: [{ incident: subject.incident, reason: "not_in_graph" }] }),
       );
 
-      const reason = wrapper.get('[data-test="incident-map-not-on-graph"]');
-      expect(reason.get('[data-test="incident-map-not-on-graph-not_in_graph"]').text()).toContain(
-        "Service not in the service graph",
+      expect(wrapper.get('[data-test="incident-map-unplaced-not_in_graph"]').text()).toBe(
+        "Its service, payments, is not on the service graph in this window.",
       );
-      expect(reason.findAll('[data-test^="incident-map-not-on-graph-item-"]')).toHaveLength(1);
+      expect(wrapper.find('[data-test="incident-map-not-on-graph"]').exists()).toBe(false);
+      expect(wrapper.find("button").exists()).toBe(false);
       expect(graphShown()).toBe(false);
     });
 
@@ -225,7 +244,7 @@ describe("IncidentMap", () => {
 
       await load(graph, overlay());
 
-      expect(wrapper.find('[data-test="incident-map-not-on-graph"]').exists()).toBe(false);
+      expect(wrapper.find('[data-test="incident-map-unplaced-not_in_graph"]').exists()).toBe(false);
       expect(graphShown()).toBe(true);
     });
 

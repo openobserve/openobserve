@@ -14599,7 +14599,9 @@
         "forbidden": "You do not have permission to view the service graph",
         "reason": {
           "noService": "No service",
-          "notInGraph": "Service not in the service graph"
+          "notInGraph": "Service not in the service graph",
+          "tabNoService": "This incident has no service, so it cannot be placed on the service graph.",
+          "tabNotInGraph": "Its service, {service}, is not on the service graph in this window."
         },
         "nodeIncidents": "Incidents",
         "nodeIncidentsEmpty": "No incidents on this service in the window.",

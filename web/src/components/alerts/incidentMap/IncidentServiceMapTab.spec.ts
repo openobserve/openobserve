@@ -166,32 +166,18 @@ describe("IncidentServiceMapTab", () => {
       mountTab({ incident: incident({ group_values }) });
 
     it.each([undefined, {}, { alert_id: "a1" }, { service: "" }])(
-      "shows the not-on-graph reason and mounts no map for %j",
+      "says it cannot be placed on the graph, with no list, no link and no map, for %j",
       (group_values) => {
         mountNoService(group_values as never);
 
-        expect(wrapper.find('[data-test="incident-service-map-no-service"]').exists()).toBe(true);
-        expect(wrapper.get('[data-test="incident-map-not-on-graph-no_service"]').text()).toContain(
-          "No service",
+        expect(wrapper.get('[data-test="incident-service-map-no-service"]').text()).toBe(
+          "This incident has no service, so it cannot be placed on the service graph.",
         );
-        expect(wrapper.find('[data-test="incident-map-not-on-graph-item-inc"]').exists()).toBe(
-          true,
-        );
+        expect(wrapper.find('[data-test="incident-map-not-on-graph"]').exists()).toBe(false);
+        expect(wrapper.find("button").exists()).toBe(false);
         expect(map().exists()).toBe(false);
         expect(wrapper.find('[data-test="incident-service-map"]').exists()).toBe(false);
       },
     );
-
-    it("still opens the incident from the list", async () => {
-      mountNoService();
-
-      await wrapper.get('[data-test="incident-map-not-on-graph-open-inc"]').trigger("click");
-
-      expect(push).toHaveBeenCalledWith({
-        name: "incidentDetail",
-        params: { id: "inc" },
-        query: { org_identifier: "default" },
-      });
-    });
   });
 });
