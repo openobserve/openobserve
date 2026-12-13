@@ -473,7 +473,8 @@ pub fn compute_states(
 }
 
 /// The states of `compute_states` with a service judged only by its node series or outgoing
-/// edges: a callee known from the calls into it has no expectation of its own.
+/// edges: a callee known from the calls into it has no expectation of its own. The merged state
+/// per `(client, server)` pair is left out; it is only drawn.
 pub fn compute_service_states(
     read: &RememberedRead,
     at: i64,
@@ -547,12 +548,14 @@ pub fn reference_slice(read: &RememberedRead, stream: &str, at: i64) -> Option<u
     Member::new(read, stream, &[], cap).map(|m| m.ref_idx)
 }
 
+/// `drawn` adds what only the drawn graph shows: the merged state of each `(client, server)`
+/// pair, and a callee's state from the calls into it.
 fn states_of(
     read: &RememberedRead,
     at: i64,
     flush_secs: i64,
     (env_scoped, around): (bool, Option<&[String]>),
-    inbound: bool,
+    drawn: bool,
 ) -> RememberedStates {
     let judge = Judge::new(read, at, flush_secs);
     let groups = Groups::new(read);
@@ -565,11 +568,13 @@ fn states_of(
             .edge_keys
             .insert(e.key.clone(), judge.edge_memory(&[i]));
     }
-    for (pair, idx) in &groups.pairs {
-        states.edges.insert(pair.clone(), judge.edge_memory(idx));
+    if drawn {
+        for (pair, idx) in &groups.pairs {
+            states.edges.insert(pair.clone(), judge.edge_memory(idx));
+        }
     }
     for name in groups.names() {
-        let evidence = judge.name_evidence(&groups, name, (env_scoped, inbound));
+        let evidence = judge.name_evidence(&groups, name, (env_scoped, drawn));
         let outside = around.is_some_and(|names| !names.iter().any(|n| n == name));
         if outside && !evidence.edges.is_empty() {
             continue;
@@ -1201,6 +1206,32 @@ mod tests {
         assert_eq!(
             (service.nodes["s"].state, service.nodes["s"].expected),
             (None, None)
+        );
+    }
+
+    #[test]
+    fn service_states_skip_the_merged_display_pairs_and_keep_every_edge_key() {
+        let grid = Grid::ending_at(wednesday());
+        let read = read_of(
+            wednesday(),
+            vec![
+                edge_series(STREAM, "a", "b", zero_tail(steady(&grid, 20.0), 1)),
+                edge_series(STREAM, "b", "c", steady(&grid, 20.0)),
+            ],
+            vec![],
+        );
+        let drawn = states(&read);
+        assert_eq!(drawn.edges.len(), 2);
+        let service = compute_service_states(&read, read.grid.end(), 60, false);
+        assert!(service.edges.is_empty());
+        assert_eq!(service.edge_keys, drawn.edge_keys);
+        assert_eq!(
+            service
+                .edge_keys
+                .values()
+                .filter(|m| m.state.is_some())
+                .count(),
+            1
         );
     }
 
