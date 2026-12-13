@@ -43,7 +43,9 @@ pub async fn run() -> Result<(), anyhow::Error> {
             get_o2_config().service_graph.interval_secs,
             {
                 use openobserve_core::traces::service_graph::v4;
-                v4::run_tick(v4::Settings::from_config()).await;
+                if is_job_cluster().await {
+                    v4::run_tick(v4::Settings::from_config()).await;
+                }
             }
         );
     }
@@ -54,4 +56,45 @@ pub async fn run() -> Result<(), anyhow::Error> {
     }
 
     Ok(())
+}
+
+/// Every region's rollup searches all regions, so only the one holding the scheduler claim rolls;
+/// a failed claim read skips the tick.
+#[cfg(feature = "enterprise")]
+async fn is_job_cluster() -> bool {
+    use o2_enterprise::enterprise::super_cluster::kv;
+
+    let enabled = get_o2_config().super_cluster.enabled;
+    let job_cluster = if enabled {
+        match kv::scheduler::get_job_cluster().await {
+            Ok(name) => name,
+            Err(e) => {
+                log::error!(
+                    "[SERVICE_GRAPH::JOB] could not read the job cluster, skipping tick: {e}"
+                );
+                return false;
+            }
+        }
+    } else {
+        String::new()
+    };
+    super::ai_factory::may_roll(enabled, &job_cluster, &config::get_cluster_name())
+}
+
+#[cfg(all(test, feature = "enterprise"))]
+mod tests {
+    use super::{super::ai_factory::may_roll, *};
+
+    #[tokio::test]
+    async fn a_cluster_outside_a_super_cluster_always_rolls() {
+        assert!(!get_o2_config().super_cluster.enabled);
+        assert!(is_job_cluster().await);
+    }
+
+    #[test]
+    fn only_the_region_holding_the_scheduler_claim_rolls() {
+        assert!(may_roll(true, "region-a", "region-a"));
+        assert!(!may_roll(true, "region-a", "region-b"));
+        assert!(!may_roll(true, "", "region-b"));
+    }
 }
