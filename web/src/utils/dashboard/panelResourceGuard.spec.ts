@@ -14,10 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { describe, expect, it, vi } from "vitest";
-import {
-  collectResourceUrls,
-  stripUnlistedResourceUrls,
-} from "@/utils/dashboard/panelResourceGuard";
+import { guardPanelResources } from "@/utils/dashboard/panelResourceGuard";
 
 const parse = (html: string): DocumentFragment => {
   const template = document.createElement("template");
@@ -27,33 +24,11 @@ const parse = (html: string): DocumentFragment => {
 
 const guard = (template: string, filled: string, onRefusedEmbed?: (slot: HTMLElement) => void) => {
   const fragment = parse(filled);
-  stripUnlistedResourceUrls(fragment, collectResourceUrls(parse(template)), onRefusedEmbed);
+  guardPanelResources(fragment, parse(template), onRefusedEmbed);
   return fragment;
 };
 
-describe("collectResourceUrls", () => {
-  it("collects off-origin resource URLs and skips links, same-origin and non-web URLs", () => {
-    const urls = collectResourceUrls(
-      parse(
-        '<img src="https://cdn.example/a.png">' +
-          '<video poster="//cdn.example/p.png"></video>' +
-          '<img src="/web/local.png"><img src="data:image/png;base64,AA==">' +
-          '<a href="https://link.example/">x</a>' +
-          '<svg><image href="https://svg.example/i.png"></image></svg>' +
-          "<div style=\"background:url('https://css.example/b.png')\"></div>",
-      ),
-    );
-
-    expect([...urls].sort()).toEqual([
-      `${window.location.protocol}//cdn.example/p.png`,
-      "https://cdn.example/a.png",
-      "https://css.example/b.png",
-      "https://svg.example/i.png",
-    ]);
-  });
-});
-
-describe("stripUnlistedResourceUrls", () => {
+describe("guardPanelResources", () => {
   it("removes an img src that differs from the template and keeps a static one", () => {
     const out = guard(
       '<img id="a" src="https://x.example/p?v=o2qv"><img id="b" src="https://cdn.example/logo.png">',
@@ -99,11 +74,13 @@ describe("stripUnlistedResourceUrls", () => {
   it("empties data-derived url() in SVG presentation attributes, keeping static ones", () => {
     const attrs = ["filter", "mask", "clip-path", "fill", "stroke", "marker-start", "cursor"];
     const rect = (value: string) =>
-      `<svg><rect ${attrs.map((a) => `${a}="url(https://x.example/${value}#f)"`).join(" ")} marker-end="url(https://cdn.example/m.svg#m)"></rect></svg>`;
-    const el = guard(rect("o2qv"), rect("alice")).querySelector("rect");
+      `<svg><rect id="d" ${attrs.map((a) => `${a}="url(https://x.example/${value}#f)"`).join(" ")}></rect><rect id="s" marker-end="url(https://cdn.example/m.svg#m)"></rect></svg>`;
+    const out = guard(rect("o2qv"), rect("alice"));
 
-    for (const attr of attrs) expect(el?.getAttribute(attr)).toBe("url()");
-    expect(el?.getAttribute("marker-end")).toBe("url(https://cdn.example/m.svg#m)");
+    for (const attr of attrs) expect(out.querySelector("#d")?.getAttribute(attr)).toBe("url()");
+    expect(out.querySelector("#s")?.getAttribute("marker-end")).toBe(
+      "url(https://cdn.example/m.svg#m)",
+    );
   });
 
   it("removes data-derived href on feImage, pattern and textPath", () => {
@@ -126,16 +103,81 @@ describe("stripUnlistedResourceUrls", () => {
     expect(out.querySelector("a")?.hasAttribute("ping")).toBe(false);
   });
 
-  it("empties data-derived url() in a style element and attribute, keeping static ones", () => {
+  it("empties every off-origin url() in author CSS once a value is shown", () => {
     const out = guard(
-      '<style>.a{background:url(https://x.example/?v=o2qv)}.b{background:url("https://cdn.example/s.png")}</style><div style="background:url(\'https://x.example/?v=o2qv\')"></div>',
-      '<style>.a{background:url(https://x.example/?v=alice)}.b{background:url("https://cdn.example/s.png")}</style><div style="background:url(\'https://x.example/?v=alice\')"></div>',
+      '<style>.a{background:url(https://x.example/?v=o2qv)}.b{background:url("https://cdn.example/s.png")}</style><div style="background:url(\'https://cdn.example/d.png\')">o2qv</div>',
+      '<style>.a{background:url(https://x.example/?v=alice)}.b{background:url("https://cdn.example/s.png")}</style><div style="background:url(\'https://cdn.example/d.png\')">alice</div>',
     );
 
     expect(out.querySelector("style")?.textContent).toBe(
-      '.a{background:url()}.b{background:url("https://cdn.example/s.png")}',
+      '.a{background:url()}.b{background:url("")}',
     );
     expect(out.querySelector("div")?.getAttribute("style")).toBe('background:url("")');
+  });
+
+  it("leaves a panel untouched when no value is shown, except ping", () => {
+    const html =
+      '<style>.a{background:url(https://cdn.example/s.png)}</style><img src="https://cdn.example/a.png" loading="lazy"><iframe src="https://embed.example/" name="n"></iframe>';
+    const link = '<a href="https://x.example/" ping="https://y.example/">t</a>';
+    const out = guard(html + link, html + link);
+    const expected = parse(html + '<a href="https://x.example/">t</a>');
+
+    expect(Array.from(out.childNodes, (n) => (n as Element).outerHTML)).toEqual(
+      Array.from(expected.childNodes, (n) => (n as Element).outerHTML),
+    );
+  });
+
+  it("refuses off-origin loads on an element whose other attributes differ", () => {
+    const onRefusedEmbed = vi.fn();
+    const out = guard(
+      '<iframe src="https://embed.example/" name="o2qv"></iframe><img src="https://cdn.example/a.png" title="o2qv"><img id="s" src="https://cdn.example/a.png" title="t">',
+      '<iframe src="https://embed.example/" name="alice"></iframe><img src="https://cdn.example/a.png" title="alice"><img id="s" src="https://cdn.example/a.png" title="t">',
+      onRefusedEmbed,
+    );
+
+    expect(out.querySelector("iframe")).toBeNull();
+    expect(onRefusedEmbed).toHaveBeenCalledTimes(1);
+    expect(out.querySelector("img:not(#s)")?.hasAttribute("src")).toBe(false);
+    expect(out.querySelector("#s")?.getAttribute("src")).toBe("https://cdn.example/a.png");
+  });
+
+  it("matches URLs by position, not by appearing anywhere in the template", () => {
+    const out = guard(
+      '<img id="g" src="https://x.example/?v=alice"><img id="d" src="https://x.example/?v=o2qv">',
+      '<img id="g" src="https://x.example/?v=alice"><img id="d" src="https://x.example/?v=alice">',
+    );
+
+    expect(out.querySelector("#g")?.getAttribute("src")).toBe("https://x.example/?v=alice");
+    expect(out.querySelector("#d")?.hasAttribute("src")).toBe(false);
+  });
+
+  it("refuses every load below a point where the markup shape changed", () => {
+    const out = guard(
+      '<div><p>o2qv</p><img src="https://cdn.example/a.png"></div>',
+      '<div><p>a</p><b>b</b><img src="https://cdn.example/a.png"></div>',
+    );
+
+    expect(out.querySelector("img")?.hasAttribute("src")).toBe(false);
+  });
+
+  it("removes a link whose host changed and keeps one whose query changed", () => {
+    const out = guard(
+      '<a id="h" href="https://o2qv.x.example/">h</a><a id="q" href="https://x.example/?v=o2qv">q</a>',
+      '<a id="h" href="https://db-1.x.example/">h</a><a id="q" href="https://x.example/?v=alice">q</a>',
+    );
+
+    expect(out.querySelector("#h")?.hasAttribute("href")).toBe(false);
+    expect(out.querySelector("#q")?.getAttribute("href")).toBe("https://x.example/?v=alice");
+  });
+
+  it("handles deeply nested markup without overflowing the stack", () => {
+    const nest = (inner: string) => "<div>".repeat(2000) + inner + "</div>".repeat(2000);
+    const out = guard(
+      nest('<img src="https://x.example/o2qv">'),
+      nest('<img src="https://x.example/alice">'),
+    );
+
+    expect(out.querySelector("img")?.hasAttribute("src")).toBe(false);
   });
 
   it("sees through CSS escapes, @import strings and image-set()", () => {

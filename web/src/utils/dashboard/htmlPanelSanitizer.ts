@@ -54,7 +54,7 @@ export const sanitizeHtmlPanel = (
 ): DocumentFragment => {
   const fragment = htmlPanelPurifier.sanitize(html, {
     ADD_TAGS: ["iframe", "style"],
-    ADD_ATTR: ["allowfullscreen", "frameborder", "loading", "csp", "target"],
+    ADD_ATTR: ["allowfullscreen", "frameborder", "loading", "target"],
     // without it the parser hoists a top-level style into <head>, which DOMPurify drops
     FORCE_BODY: true,
     RETURN_DOM_FRAGMENT: true,

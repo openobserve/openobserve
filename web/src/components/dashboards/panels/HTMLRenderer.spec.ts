@@ -334,7 +334,7 @@ describe("HTMLRenderer", () => {
         '<iframe src="https://example.com" allowfullscreen></iframe>',
         expect.objectContaining({
           ADD_TAGS: ["iframe", "style"],
-          ADD_ATTR: ["allowfullscreen", "frameborder", "loading", "csp", "target"],
+          ADD_ATTR: ["allowfullscreen", "frameborder", "loading", "target"],
           FORCE_BODY: true,
         }),
       );

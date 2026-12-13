@@ -45,11 +45,7 @@ import {
   processVariableContent,
 } from "@/utils/dashboard/variables/variablesUtils";
 import { sanitizeHtmlPanel } from "@/utils/dashboard/htmlPanelSanitizer";
-import {
-  collectResourceUrls,
-  DATA_VARIABLE_TYPES,
-  stripUnlistedResourceUrls,
-} from "@/utils/dashboard/panelResourceGuard";
+import { DATA_VARIABLE_TYPES, guardPanelResources } from "@/utils/dashboard/panelResourceGuard";
 
 // fallback scope suffix for panels rendered without a panelId
 let htmlPanelSeq = 0;
@@ -105,9 +101,9 @@ export default defineComponent({
       const slots: { key: number; slot: HTMLElement }[] = [];
       const onRefusedEmbed = (slot: HTMLElement) => slots.push({ key: ++refusedEmbedSeq, slot });
       const prefix = `#${scopeId.value}`;
-      const allowed = collectResourceUrls(sanitizeHtmlPanel(templateContent.value ?? "", prefix));
+      const template = sanitizeHtmlPanel(templateContent.value ?? "", prefix);
       const fragment = sanitizeHtmlPanel(processedContent.value ?? "", prefix, onRefusedEmbed);
-      stripUnlistedResourceUrls(fragment, allowed, onRefusedEmbed);
+      guardPanelResources(fragment, template, onRefusedEmbed);
       contentRef.value?.replaceChildren(fragment);
       refusedEmbeds.value = slots;
     };
