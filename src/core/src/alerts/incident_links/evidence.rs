@@ -202,12 +202,19 @@ pub fn errors_evidence(
     if ratio < MIN_FAILURE_RATIO {
         return None;
     }
-    if let Some(usual) = baseline_ratio(grid, processed, (calls, failed), (lo, hi))
-        && ratio < MIN_RATIO_OVER_BASELINE * usual
-    {
+    let usual = baseline_ratio(grid, processed, (calls, failed), (lo, hi));
+    if usual.is_some_and(|usual| ratio < MIN_RATIO_OVER_BASELINE * usual) {
         return None;
     }
-    let first = slices().find(|i| failed[*i] > 0.0)?;
+    // Baseline noise before the fault must not set `since`.
+    let meets_rule = |i: &usize| {
+        let share = failed[*i] / calls[*i];
+        share >= MIN_FAILURE_RATIO
+            && usual.is_none_or(|usual| share >= MIN_RATIO_OVER_BASELINE * usual)
+    };
+    let first = slices()
+        .find(|i| calls[*i] > 0.0 && meets_rule(i))
+        .or_else(|| slices().find(|i| failed[*i] > 0.0))?;
     Some(LinkEvidence::errors(
         failed_calls.round() as u64,
         total_calls.round() as u64,
@@ -445,6 +452,27 @@ mod tests {
         let hit = errors_evidence(&g, None, (&steady(100.0), &failed), hour()).unwrap();
         assert_eq!(hit.since, g.slice_end(last() - 3) - SLICE_MICROS);
         assert_eq!(hit.ratio, Some(120.0 / 1200.0));
+    }
+
+    #[test]
+    fn baseline_noise_before_the_fault_does_not_move_since() {
+        let g = grid();
+        let mut failed = vec![1.0; g.len];
+        failed[last() - 3..].fill(30.0);
+        let hit = errors_evidence(&g, None, (&steady(100.0), &failed), hour()).unwrap();
+        assert_eq!(hit.since, g.slice_end(last() - 3) - SLICE_MICROS);
+    }
+
+    #[test]
+    fn since_falls_back_to_the_first_failed_call_when_no_slice_meets_the_ratio() {
+        let g = grid();
+        let mut failed = vec![0.0; g.len];
+        // failures in slices with no counted calls: only the window total meets the ratio
+        let mut calls = vec![0.0; g.len];
+        calls[last()] = 100.0;
+        failed[last() - 4..last()].fill(5.0);
+        let hit = errors_evidence(&g, None, (&calls, &failed), hour()).unwrap();
+        assert_eq!(hit.since, g.slice_end(last() - 4) - SLICE_MICROS);
     }
 
     #[test]
