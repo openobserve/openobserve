@@ -28,6 +28,7 @@ common.workspace = true
 config.workspace = true
 cron.workspace = true
 dashmap.workspace = true
+futures.workspace = true
 hashbrown.workspace = true
 hashlink.workspace = true
 infra.workspace = true

@@ -4079,6 +4079,7 @@ dependencies = [
  "config",
  "cron",
  "dashmap",
+ "futures",
  "hashbrown 0.17.1",
  "hashlink 0.11.1",
  "infra",

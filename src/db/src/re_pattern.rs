@@ -13,10 +13,11 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use std::time::Duration;
+use std::{any::Any, panic::AssertUnwindSafe, time::Duration};
 
 use anyhow::Context;
 use config::meta::stream::{PatternAssociation, StreamType, UpdateSettingsWrapper};
+use futures::FutureExt;
 use infra::{
     coordinator::get_coordinator,
     db::Event,
@@ -160,15 +161,17 @@ pub async fn add(entry: PatternEntry) -> Result<PatternEntry, anyhow::Error> {
     }
 
     // trigger watch event by putting value to cluster coordinator
+    let key = format!("{RE_PATTERN_PREFIX}{}", entry.id);
     let cluster_coordinator = get_coordinator().await;
-    cluster_coordinator
+    let announced = cluster_coordinator
         .put(
-            &format!("{RE_PATTERN_PREFIX}{}", entry.id),
+            &key,
             bytes::Bytes::new(), // no actual data, the receiver can query the db
             true,
             None,
         )
-        .await?;
+        .await;
+    log_unannounced(&key, announced);
 
     #[cfg(feature = "enterprise")]
     {
@@ -200,15 +203,17 @@ pub async fn update(id: &str, new_pattern: &str) -> Result<(), errors::Error> {
     infra::table::re_pattern::update_pattern(id, new_pattern).await?;
 
     // trigger watch event by putting value to cluster coordinator
+    let key = format!("{RE_PATTERN_PREFIX}{id}");
     let cluster_coordinator = get_coordinator().await;
-    cluster_coordinator
+    let announced = cluster_coordinator
         .put(
-            &format!("{RE_PATTERN_PREFIX}{id}"),
+            &key,
             bytes::Bytes::new(), // no actual data, the receiver can query the db
             true,
             None,
         )
-        .await?;
+        .await;
+    log_unannounced(&key, announced);
     #[cfg(feature = "enterprise")]
     {
         let config = o2_enterprise::enterprise::common::config::get_config();
@@ -237,15 +242,10 @@ pub async fn remove(org_id: &str, pattern_id: &str) -> Result<(), errors::Error>
     infra::table::re_pattern::remove(org_id, pattern_id).await?;
 
     // trigger watch event by putting value to cluster coordinator
+    let key = format!("{RE_PATTERN_PREFIX}{pattern_id}");
     let cluster_coordinator = get_coordinator().await;
-    cluster_coordinator
-        .delete(
-            &format!("{RE_PATTERN_PREFIX}{pattern_id}"),
-            false,
-            true,
-            None,
-        )
-        .await?;
+    let announced = cluster_coordinator.delete(&key, false, true, None).await;
+    log_unannounced(&key, announced);
 
     #[cfg(feature = "enterprise")]
     {
@@ -370,15 +370,17 @@ pub async fn process_association_changes(
     invalidate_public_dashboards(org).await;
 
     // trigger watch event by putting value to cluster coordinator
+    let key = format!("{RE_PATTERN_ASSOCIATIONS_PREFIX}{org}/{stype}/{stream}");
     let cluster_coordinator = get_coordinator().await;
-    cluster_coordinator
+    let announced = cluster_coordinator
         .put(
-            &format!("{RE_PATTERN_ASSOCIATIONS_PREFIX}{org}/{stype}/{stream}",),
+            &key,
             bytes::Bytes::from_owner(serialized.clone()),
             true,
             None,
         )
-        .await?;
+        .await;
+    log_unannounced(&key, announced);
 
     #[cfg(feature = "enterprise")]
     {
@@ -503,6 +505,23 @@ async fn subscribe(prefix: &str) -> Result<mpsc::Receiver<Event>, anyhow::Error>
         .ok_or_else(|| anyhow::anyhow!("the {prefix} event receiver is shared"))
 }
 
+/// The change is already committed, so a failed announcement is left to the other nodes' resync.
+fn log_unannounced(key: &str, announced: Result<(), errors::Error>) {
+    if let Err(e) = announced {
+        log::error!(
+            "[re_pattern] {key} is saved, but other nodes get it only at their resync: {e}"
+        );
+    }
+}
+
+fn panic_message(payload: &(dyn Any + Send)) -> &str {
+    payload
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("non-string panic payload")
+}
+
 /// Up to a tenth longer per node, so nodes started together do not resync together.
 fn resync_interval() -> Duration {
     let jitter = config::utils::rand::get_rand_num_within(0, RESYNC_INTERVAL.as_secs() / 10);
@@ -579,7 +598,11 @@ async fn resync<M: Mirror + Sync>(
     interval: Duration,
     backoff: &mut Backoff,
 ) -> (bool, Instant) {
-    match m.resync().await {
+    let resynced = AssertUnwindSafe(m.resync())
+        .catch_unwind()
+        .await
+        .unwrap_or_else(|p| Err(anyhow::anyhow!("panicked: {}", panic_message(&*p))));
+    match resynced {
         Ok(changed) => {
             backoff.reset();
             let next = Instant::now() + interval;
@@ -602,7 +625,17 @@ async fn apply_event<M: Mirror + Sync>(m: &M, feed: Feed, ev: Event) -> Applied 
         Event::Put(data) | Event::Delete(data) => data.key.clone(),
         Event::Empty => String::new(),
     };
-    match m.handle(feed, ev).await {
+    let handled = match AssertUnwindSafe(m.handle(feed, ev)).catch_unwind().await {
+        Ok(handled) => handled,
+        Err(p) => {
+            log::error!(
+                "[re_pattern] event {key} panicked, resyncing: {}",
+                panic_message(&*p)
+            );
+            return Applied::Unsynced;
+        }
+    };
+    match handled {
         Ok(Applied::Org(org)) => {
             m.org_changed(&org).await;
             Applied::Org(org)
@@ -806,6 +839,8 @@ mod tests {
         // Senders of the channels handed out once `receivers` ran dry, kept so the loop waits.
         idle: Mutex<Vec<mpsc::Sender<Event>>>,
         resyncs: Mutex<VecDeque<Result<Vec<String>, String>>>,
+        // Calls that panic once each, the next time they run.
+        panics: Mutex<Vec<&'static str>>,
         calls: Mutex<Vec<String>>,
     }
 
@@ -820,7 +855,17 @@ mod tests {
                 receivers: Mutex::new([patterns.into(), associations.into()]),
                 idle: Mutex::new(Vec::new()),
                 resyncs: Mutex::new(VecDeque::new()),
+                panics: Mutex::new(Vec::new()),
                 calls: Mutex::new(Vec::new()),
+            }
+        }
+
+        fn panic_once(&self, call: &'static str) {
+            let mut panics = self.panics.lock().unwrap();
+            if let Some(i) = panics.iter().position(|p| *p == call) {
+                panics.remove(i);
+                drop(panics);
+                panic!("{call} blew up");
             }
         }
 
@@ -846,12 +891,14 @@ mod tests {
 
         async fn resync(&self) -> Result<Vec<String>, anyhow::Error> {
             self.record("resync");
+            self.panic_once("resync");
             let next = self.resyncs.lock().unwrap().pop_front();
             next.unwrap_or(Ok(vec![])).map_err(anyhow::Error::msg)
         }
 
         async fn handle(&self, feed: Feed, ev: Event) -> Result<Applied, anyhow::Error> {
             self.record("event");
+            self.panic_once("event");
             match feed {
                 Feed::Associations => apply_association_event(&self.mgr, ev),
                 Feed::Patterns => {
@@ -1028,6 +1075,45 @@ mod tests {
         assert_eq!(count(SUBSCRIBED[0]), 1);
         assert_eq!(count(SUBSCRIBED[1]), 1);
         drop((pattern_tx, association_tx));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_resync_that_panics_is_retried_with_backoff() {
+        let fake = Fake::new(vec![], vec![]);
+        fake.panics.lock().unwrap().push("resync");
+
+        run_for(&fake, 30).await;
+
+        let mut expected = SUBSCRIBED.to_vec();
+        expected.extend(["resync", "resync"]);
+        assert_eq!(fake.calls(), expected);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_event_whose_handler_panics_is_skipped_and_a_resync_follows() {
+        let (tx, rx) = mpsc::channel(8);
+        let fake = Fake::new(vec![], vec![rx]);
+        fake.mgr.insert_pattern(pattern("good", r"SECRET\d+"));
+        fake.panics.lock().unwrap().push("event");
+        tx.send(association_put("s1", "good")).await.unwrap();
+        tx.send(association_put("s2", "good")).await.unwrap();
+
+        run_for(&fake, 30).await;
+
+        let changed = format!("changed:{ORG}");
+        let mut expected = SUBSCRIBED.to_vec();
+        expected.extend(["resync", "event", "resync", "event", changed.as_str()]);
+        assert_eq!(fake.calls(), expected);
+        assert!(
+            fake.mgr
+                .get_associations(ORG, StreamType::Logs, "s1")
+                .is_empty()
+        );
+        assert_eq!(
+            fake.mgr.get_associations(ORG, StreamType::Logs, "s2").len(),
+            1
+        );
+        drop(tx);
     }
 
     #[test]
