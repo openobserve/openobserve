@@ -179,7 +179,11 @@
       "traces-16288-rum-span-error-tab.spec.js",
       "traces-16529-leave-mid-load.spec.js",
       "traces-16941-sidebar-filters.spec.js",
-      "traces-16961-span-links-paging.spec.js"
+      "traces-16961-span-links-paging.spec.js",
+      "traces-16661-llm-angle-bracket-placeholders.spec.js",
+      "traces-17343-llm-json-editors-on-scroll.spec.js",
+      "traces-17326-sql-mode-guards.spec.js",
+      "traces-17365-sql-mode-duration-alias.spec.js"
     ],
     "disabled": []
   },
