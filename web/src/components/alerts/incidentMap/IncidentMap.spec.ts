@@ -257,17 +257,22 @@ describe("IncidentMap", () => {
         "Idle and silent services are not shown: the graph is too large to compare with its past.",
       ],
       ["truncated", "Idle and silent services are not shown: reading the past was cut short."],
-    ])("adds the graph's note beside the reason when the history read is %s", async (status, text) => {
-      const graph = await mountMap({ subject });
-      await load(
-        graph,
-        overlay({ not_on_graph: [{ incident: subject.incident, reason: "not_in_graph" }] }),
-        { remembered: status },
-      );
+    ])(
+      "adds the graph's note beside the reason when the history read is %s",
+      async (status, text) => {
+        const graph = await mountMap({ subject });
+        await load(
+          graph,
+          overlay({ not_on_graph: [{ incident: subject.incident, reason: "not_in_graph" }] }),
+          { remembered: status },
+        );
 
-      expect(wrapper.get(`[data-test="incident-map-remembered-${status}"]`).text()).toBe(text);
-      expect(wrapper.find('[data-test="incident-map-unplaced-not_in_graph"]').exists()).toBe(true);
-    });
+        expect(wrapper.get(`[data-test="incident-map-remembered-${status}"]`).text()).toBe(text);
+        expect(wrapper.find('[data-test="incident-map-unplaced-not_in_graph"]').exists()).toBe(
+          true,
+        );
+      },
+    );
 
     it.each([["ok"], [undefined]])("adds no note when the history read is %s", async (status) => {
       const graph = await mountMap({ subject });
