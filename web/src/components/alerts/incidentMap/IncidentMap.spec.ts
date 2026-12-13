@@ -173,6 +173,17 @@ describe("IncidentMap", () => {
     expect(list.get('[data-test="incident-map-not-on-graph-count"]').text()).toBe("3");
   });
 
+  it("stacks the list under the graph below lg, not only on phones", async () => {
+    await mountMap();
+
+    const root = wrapper.get('[data-test="incident-map"]').classes();
+    expect(root).toContain("max-lg:flex-col");
+    expect(root).not.toContain("max-md:flex-col");
+    const list = wrapper.get('[data-test="incident-map-not-on-graph"]').classes();
+    expect(list).toContain("max-lg:w-auto");
+    expect(list).toContain("w-72");
+  });
+
   it("says how many placed incidents were left out", async () => {
     const graph = await mountMap();
     await load(graph, overlay({ more: 7 }));

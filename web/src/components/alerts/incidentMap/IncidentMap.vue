@@ -15,8 +15,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
-  <div class="flex min-h-0 flex-1 gap-3 max-md:flex-col" data-test="incident-map">
-    <div class="flex min-h-0 min-w-0 flex-1 flex-col gap-2 max-md:min-h-[70vh]">
+  <div class="flex min-h-0 flex-1 gap-3 max-lg:flex-col" data-test="incident-map">
+    <div class="flex min-h-0 min-w-0 flex-1 flex-col gap-2 max-lg:min-h-[70vh]">
       <div v-if="notices.length" class="flex flex-wrap gap-2">
         <OInlineNotice
           v-for="notice in notices"
@@ -87,7 +87,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     </div>
     <IncidentMapNotOnGraph
       v-if="!subject"
-      class="w-72 shrink-0 max-md:w-auto"
+      class="w-72 shrink-0 max-lg:w-auto"
       :items="overlay?.not_on_graph ?? []"
       @open-incident="openIncident"
     />
