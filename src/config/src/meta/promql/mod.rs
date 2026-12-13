@@ -89,6 +89,8 @@ pub const STALE_NAN_BITS: u64 = 0x7ff0_0000_0000_0002;
 pub const EXEMPLARS_STREAM_SUFFIX: &str = "_exemplars";
 /// The stream a histogram's buckets degrade into; `le` on it is what marks a histogram family.
 pub const BUCKET_STREAM_SUFFIX: &str = "_bucket";
+pub const COUNT_STREAM_SUFFIX: &str = "_count";
+pub const SUM_STREAM_SUFFIX: &str = "_sum";
 
 /// Columns that metrics ingestion may exclude when deriving [`HASH_LABEL`].
 ///
@@ -123,16 +125,21 @@ pub fn histogram_family(bucket_stream: &str) -> Option<&str> {
 }
 
 /// The metric streams whose series labels an exemplar stream's rows copy: the metric's own and,
-/// for a histogram family, its bucket stream. Empty for a stream that is not an exemplar stream.
+/// for a histogram family, its bucket, count and sum streams. Empty for a non-exemplar stream.
 pub fn exemplar_source_streams(stream: &str) -> Vec<String> {
     match stream
         .strip_suffix(EXEMPLARS_STREAM_SUFFIX)
         .filter(|metric| !metric.is_empty())
     {
-        Some(metric) => vec![
-            metric.to_string(),
-            format!("{metric}{BUCKET_STREAM_SUFFIX}"),
-        ],
+        Some(metric) => [
+            "",
+            BUCKET_STREAM_SUFFIX,
+            COUNT_STREAM_SUFFIX,
+            SUM_STREAM_SUFFIX,
+        ]
+        .iter()
+        .map(|suffix| format!("{metric}{suffix}"))
+        .collect(),
         None => Vec::new(),
     }
 }
@@ -563,10 +570,15 @@ mod tests {
     }
 
     #[test]
-    fn test_exemplar_stream_sources_are_its_metric_and_bucket_streams() {
+    fn test_exemplar_stream_sources_are_its_metric_and_histogram_streams() {
         assert_eq!(
             exemplar_source_streams(&exemplars_stream_name("rpc_latency")),
-            vec!["rpc_latency".to_string(), "rpc_latency_bucket".to_string()]
+            vec![
+                "rpc_latency".to_string(),
+                "rpc_latency_bucket".to_string(),
+                "rpc_latency_count".to_string(),
+                "rpc_latency_sum".to_string(),
+            ]
         );
         for name in ["rpc_latency", "rpc_latency_bucket", "_exemplars"] {
             assert!(exemplar_source_streams(name).is_empty(), "{name}");

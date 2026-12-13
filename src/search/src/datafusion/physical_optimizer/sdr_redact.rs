@@ -31,7 +31,10 @@ use config::{
     },
 };
 use datafusion::{
-    arrow::datatypes::{DataType, SchemaRef},
+    arrow::{
+        array::{Array, ArrayRef, AsArray, LargeStringArray, StringArray, StringViewArray},
+        datatypes::{DataType, SchemaRef},
+    },
     catalog::Session,
     common::{
         DataFusionError, Result, ScalarValue, TableReference,
@@ -68,6 +71,8 @@ use crate::datafusion::udf::fulltext::match_all::{FUZZY_MATCH_ALL_UDF_NAME, MATC
 pub const RAW_COPY_COLUMNS: [&str; 2] = [ORIGINAL_DATA_COL_NAME, ALL_VALUES_COL_NAME];
 const DIGEST_UNAVAILABLE: &str = "sdr=unavailable";
 const DIGEST_UNBUILT: &str = "=unbuilt";
+/// The text the Redact policy writes in place of a match.
+const REDACTED_VALUE: &str = "[REDACTED]";
 
 /// Moves the redact projection above row-wise operators that read no redacted column, so
 /// only the rows they keep are redacted. It never passes an aggregate, join or window.
@@ -138,14 +143,52 @@ impl TableProvider for RedactedTable {
     }
 }
 
-/// Applies each redact function in turn, for a field that more than one stream's patterns protect.
+/// Runs every source's redact function on the raw value, so no source's rewrite hides the
+/// value from another source's patterns.
 #[derive(Debug, PartialEq, Eq, Hash)]
-struct ChainedRedact {
+struct CombinedRedact {
     udfs: Vec<Arc<ScalarUDF>>,
     signature: Signature,
 }
 
-impl ScalarUDFImpl for ChainedRedact {
+impl CombinedRedact {
+    fn redact(&self, raw: &ArrayRef, args: &ScalarFunctionArgs) -> Result<ArrayRef> {
+        let Some(raw_values) = string_values(raw.as_ref()) else {
+            return Ok(Arc::clone(raw));
+        };
+        let mut outputs = Vec::with_capacity(self.udfs.len());
+        for udf in &self.udfs {
+            let out = udf.invoke_with_args(ScalarFunctionArgs {
+                args: vec![ColumnarValue::Array(Arc::clone(raw))],
+                arg_fields: args.arg_fields.clone(),
+                number_rows: raw.len(),
+                return_field: Arc::clone(&args.return_field),
+                config_options: Arc::clone(&args.config_options),
+            })?;
+            outputs.push(out.into_array(raw.len())?);
+        }
+        let source_values = outputs
+            .iter()
+            .map(|out| {
+                string_values(out.as_ref()).ok_or_else(|| {
+                    DataFusionError::Internal("a redact function changed the column type".into())
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let combined = raw_values
+            .iter()
+            .enumerate()
+            .map(|(row, raw)| combine_value(*raw, source_values.iter().map(|v| v[row])))
+            .collect::<Vec<_>>();
+        Ok(match raw.data_type() {
+            DataType::Utf8 => Arc::new(StringArray::from(combined)) as ArrayRef,
+            DataType::LargeUtf8 => Arc::new(LargeStringArray::from(combined)) as ArrayRef,
+            _ => Arc::new(StringViewArray::from(combined)) as ArrayRef,
+        })
+    }
+}
+
+impl ScalarUDFImpl for CombinedRedact {
     fn name(&self) -> &str {
         SDR_REDACT_UDF_NAME
     }
@@ -159,26 +202,20 @@ impl ScalarUDFImpl for ChainedRedact {
     }
 
     fn invoke_with_args(&self, args: ScalarFunctionArgs) -> Result<ColumnarValue> {
-        let ScalarFunctionArgs {
-            args,
-            arg_fields,
-            number_rows,
-            return_field,
-            config_options,
-        } = args;
-        let mut value = args.into_iter().next().ok_or_else(|| {
-            DataFusionError::Internal("the redact function takes one argument".to_string())
-        })?;
-        for udf in &self.udfs {
-            value = udf.invoke_with_args(ScalarFunctionArgs {
-                args: vec![value],
-                arg_fields: arg_fields.clone(),
-                number_rows,
-                return_field: Arc::clone(&return_field),
-                config_options: Arc::clone(&config_options),
-            })?;
+        match args.args.first() {
+            Some(ColumnarValue::Array(array)) => {
+                Ok(ColumnarValue::Array(self.redact(array, &args)?))
+            }
+            Some(ColumnarValue::Scalar(scalar)) => {
+                let redacted = self.redact(&scalar.to_array_of_size(1)?, &args)?;
+                Ok(ColumnarValue::Scalar(ScalarValue::try_from_array(
+                    &redacted, 0,
+                )?))
+            }
+            None => Err(DataFusionError::Internal(
+                "the redact function takes one argument".to_string(),
+            )),
         }
-        Ok(value)
     }
 }
 
@@ -329,12 +366,13 @@ pub fn redacted_columns(protected: &HashMap<String, Arc<ScalarUDF>>) -> HashSet<
         .collect()
 }
 
-/// One redact function for a field that `udfs` protect in turn.
-pub fn chain_redaction(mut udfs: Vec<Arc<ScalarUDF>>) -> Arc<ScalarUDF> {
+/// One redact function for a field that several streams protect; each value gets the strictest
+/// of their results.
+pub fn combine_redaction(mut udfs: Vec<Arc<ScalarUDF>>) -> Arc<ScalarUDF> {
     if udfs.len() == 1 {
         return udfs.remove(0);
     }
-    Arc::new(ScalarUDF::new_from_impl(ChainedRedact {
+    Arc::new(ScalarUDF::new_from_impl(CombinedRedact {
         udfs,
         signature: Signature::any(1, Volatility::Immutable),
     }))
@@ -466,6 +504,36 @@ fn lift_once(node: Arc<dyn ExecutionPlan>) -> Result<Transformed<Arc<dyn Executi
     Ok(Transformed::yes(lifted))
 }
 
+fn string_values(array: &dyn Array) -> Option<Vec<Option<&str>>> {
+    match array.data_type() {
+        DataType::Utf8 => Some(array.as_string::<i32>().iter().collect()),
+        DataType::LargeUtf8 => Some(array.as_string::<i64>().iter().collect()),
+        DataType::Utf8View => Some(array.as_string_view().iter().collect()),
+        _ => None,
+    }
+}
+
+/// NULL when any source drops the value; when sources rewrite it differently, no one rewrite is
+/// known to hide what the others do, so the whole value is replaced. Independent of source order.
+fn combine_value<'a>(
+    raw: Option<&'a str>,
+    sources: impl Iterator<Item = Option<&'a str>>,
+) -> Option<&'a str> {
+    let raw = raw?;
+    let mut rewritten: Option<&str> = None;
+    for value in sources {
+        let value = value?;
+        if value == raw {
+            continue;
+        }
+        rewritten = match rewritten {
+            Some(seen) if seen != value => Some(REDACTED_VALUE),
+            _ => Some(value),
+        };
+    }
+    Some(rewritten.unwrap_or(raw))
+}
+
 #[cfg(test)]
 mod tests {
     use datafusion::{
@@ -593,34 +661,100 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn test_a_field_protected_by_two_streams_gets_both_redactions() {
-        let mask_login = Arc::new(create_udf(
+    fn rewrite_udf(rewrite: fn(&str) -> Option<String>) -> Arc<ScalarUDF> {
+        Arc::new(create_udf(
             SDR_REDACT_UDF_NAME,
             vec![DataType::Utf8],
             DataType::Utf8,
             Volatility::Immutable,
-            Arc::new(|args: &[ColumnarValue]| {
+            Arc::new(move |args: &[ColumnarValue]| {
                 let arrays = ColumnarValue::values_to_arrays(args)?;
                 let out: StringArray = as_string_array(&arrays[0])?
                     .iter()
-                    .map(|v| v.map(|v| v.replace("login", "[MASKED]")))
+                    .map(|v| v.and_then(rewrite))
                     .collect();
                 Ok(ColumnarValue::Array(Arc::new(out) as ArrayRef))
             }),
-        ));
+        ))
+    }
+
+    fn hash_secret(v: &str) -> Option<String> {
+        let pattern = regex::Regex::new(r"SECRETVAL\d+").unwrap();
+        Some(pattern.replace_all(v, "[REDACTED:5f4dcc3b]").into_owned())
+    }
+
+    fn drop_secret(v: &str) -> Option<String> {
+        (!v.contains("SECRETVAL")).then(|| v.to_string())
+    }
+
+    async fn combined_msgs(udfs: Vec<Arc<ScalarUDF>>) -> Vec<Option<String>> {
         let ctx = SessionContext::new();
         let inner = MemTable::try_new(test_schema(), vec![vec![test_batch()]]).unwrap();
-        let chained = chain_redaction(vec![test_redact_udf(), mask_login]);
         let table = RedactedTable::new(
             Arc::new(inner),
-            HashMap::from([("msg".to_string(), chained)]),
+            HashMap::from([("msg".to_string(), combine_redaction(udfs))]),
         );
         ctx.register_table("t", Arc::new(table)).unwrap();
-        let output = run(&ctx, "SELECT msg FROM t ORDER BY _timestamp").await;
-        assert!(!leaks(&output), "{output}");
-        assert!(!output.contains("login"), "{output}");
-        assert!(output.contains("[MASKED] user [REDACTED] ok"), "{output}");
+        let batches = ctx
+            .sql("SELECT msg FROM t ORDER BY _timestamp")
+            .await
+            .unwrap()
+            .collect()
+            .await
+            .unwrap();
+        batches
+            .iter()
+            .flat_map(|b| {
+                as_string_array(b.column(0))
+                    .unwrap()
+                    .iter()
+                    .map(|v| v.map(str::to_string))
+                    .collect::<Vec<_>>()
+            })
+            .collect()
+    }
+
+    // A hash from one stream must not stop another stream's stricter policy from applying.
+    #[tokio::test]
+    async fn test_a_field_protected_by_two_streams_gets_the_strictest_result() {
+        let untouched = Some("nothing to hide".to_string());
+        for udfs in [
+            vec![rewrite_udf(hash_secret), test_redact_udf()],
+            vec![test_redact_udf(), rewrite_udf(hash_secret)],
+        ] {
+            let msgs = combined_msgs(udfs).await;
+            let plain = Some(REDACTED_VALUE.to_string());
+            assert_eq!(msgs, vec![plain.clone(), plain, untouched.clone()]);
+        }
+        for udfs in [
+            vec![rewrite_udf(hash_secret), rewrite_udf(drop_secret)],
+            vec![rewrite_udf(drop_secret), rewrite_udf(hash_secret)],
+        ] {
+            let msgs = combined_msgs(udfs).await;
+            assert_eq!(msgs, vec![None, None, untouched.clone()]);
+        }
+    }
+
+    #[test]
+    fn test_combined_value_never_weaker_than_one_source() {
+        let raw = Some("a b");
+        let cases: [(&[Option<&str>], Option<&str>); 6] = [
+            (&[Some("a b"), Some("a b")], Some("a b")),
+            (&[Some("a b"), Some("x b")], Some("x b")),
+            (&[Some("x b"), Some("x b")], Some("x b")),
+            (&[Some("x b"), Some("a y")], Some(REDACTED_VALUE)),
+            (&[Some("x b"), None], None),
+            (
+                &[Some("x b"), Some("a y"), Some("x b")],
+                Some(REDACTED_VALUE),
+            ),
+        ];
+        for (sources, expected) in cases {
+            assert_eq!(combine_value(raw, sources.iter().copied()), expected);
+            let reversed = combine_value(raw, sources.iter().rev().copied());
+            assert_eq!(reversed, expected, "{sources:?}");
+        }
+        assert_eq!(combine_value(None, [Some("x")].into_iter()), None);
     }
 
     #[tokio::test]

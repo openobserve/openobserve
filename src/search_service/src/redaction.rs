@@ -59,7 +59,7 @@ impl ScanRedaction {
         };
 
         use crate::datafusion::physical_optimizer::sdr_redact::{
-            chain_redaction, stream_protection,
+            combine_redaction, stream_protection,
         };
 
         if raw {
@@ -90,7 +90,7 @@ impl ScanRedaction {
                     .iter()
                     .map(|source| sdr_redact_udf(org_id, stream_type, source, field))
                     .collect();
-                (field.clone(), chain_redaction(udfs))
+                (field.clone(), combine_redaction(udfs))
             })
             .collect();
         Ok(Self::new(udfs, protection.digest))
