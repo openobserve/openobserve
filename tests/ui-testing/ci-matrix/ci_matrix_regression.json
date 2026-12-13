@@ -101,7 +101,8 @@
     "browser": "chrome",
     "run_files": [
       "alerts-16885-cron-from-check-every.spec.js",
-      "alerts-3566-edit-keeps-stored-fields.spec.js"
+      "alerts-3566-edit-keeps-stored-fields.spec.js",
+      "alerts-16869-look-back-keeps-schedule.spec.js"
     ],
     "disabled": [],
     "_comment": "Alert form and list fixes from the Dec 13 fix audit; own lane so the Alerts-Regression lane stays inside its time budget."

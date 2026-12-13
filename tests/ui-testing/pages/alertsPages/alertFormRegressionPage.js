@@ -14,6 +14,9 @@ export class AlertFormRegressionPage {
     this.checkEveryUnit = page.getByRole('combobox', { name: 'Check every unit' });
     this.cron = page.getByRole('textbox', { name: 'Cron', exact: true });
     this.streamTrigger = page.locator('[data-test="add-alert-stream-name-select-dropdown-trigger"]');
+    this.lookBack = page.locator('[data-test="alert-settings-period-input-field"]');
+    this.previewCard = page.locator('[data-test="add-alert-preview-card"]');
+    this.previewQueryFailed = page.locator('[data-test="add-alert-preview-query-failed"]');
   }
 
   /** Opens an existing alert; `folder: null` opens the link without `?folder`, as an old bookmark does. */
@@ -59,6 +62,21 @@ export class AlertFormRegressionPage {
   async switchCheckEveryToCron() {
     await this.selectCheckEveryUnit('Cron');
     await expect(this.cron).toBeVisible();
+  }
+
+  async setLookBack(minutes) {
+    await this.lookBack.fill(String(minutes));
+    await this.lookBack.blur();
+    await expect(this.lookBack).toHaveValue(String(minutes));
+  }
+
+  async expectPreviewVerdict() {
+    await expect(this.previewCard).toContainText(/WOULD (NOT )?TRIGGER/i, { timeout: 60000 });
+  }
+
+  async expectPreviewQueryFailedWithoutVerdict() {
+    await expect(this.previewQueryFailed).toBeVisible({ timeout: 60000 });
+    await expect(this.previewCard).not.toContainText(/WOULD (NOT )?TRIGGER/i);
   }
 
   async expectCron(expression) {
