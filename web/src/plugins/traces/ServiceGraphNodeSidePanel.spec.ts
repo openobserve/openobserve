@@ -426,6 +426,48 @@ describe("ServiceGraphNodeSidePanel", () => {
   // -------------------------------------------------------------------------
 
   describe("health badge", () => {
+    it("shows no tier for a remembered node with no calls, as its canvas ring does", () => {
+      const remembered = { ...healthyNode, remembered: true };
+      wrapper = mountPanel({
+        selectedNode: { ...remembered, value: 0 },
+        graphData: { nodes: [{ ...remembered, requests: 0 }], edges: [] },
+      });
+
+      expect(wrapper.find('[data-test="service-health-badge"]').exists()).toBe(false);
+      expect(wrapper.find('[data-test="service-health-none"]').exists()).toBe(true);
+    });
+
+    it("still rates a remembered node that has calls", () => {
+      const remembered = { ...healthyNode, remembered: true };
+      wrapper = mountPanel({
+        selectedNode: remembered,
+        graphData: { nodes: [{ ...remembered, requests: 40 }], edges: [] },
+      });
+
+      expect(wrapper.find('[data-test="service-health-badge"]').text()).toBe("Healthy");
+    });
+
+    it("hides the Traces actions when the host handles none", async () => {
+      wrapper = mountPanel({ tracesNavigable: false });
+      await flushPromises();
+
+      expect(
+        wrapper.find('[data-test="service-graph-side-panel-view-in-traces-btn"]').exists(),
+      ).toBe(false);
+      expect(
+        wrapper.find('[data-test="service-graph-node-panel-view-related-traces-btn"]').exists(),
+      ).toBe(false);
+    });
+
+    it("offers the Traces actions by default", async () => {
+      wrapper = mountPanel();
+      await flushPromises();
+
+      expect(
+        wrapper.find('[data-test="service-graph-node-panel-view-related-traces-btn"]').exists(),
+      ).toBe(true);
+    });
+
     it("should show Healthy badge when error_rate is 0", () => {
       wrapper = mountPanel({ selectedNode: healthyNode });
       const badge = wrapper.find('[data-test="service-health-badge"]');

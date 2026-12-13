@@ -3644,6 +3644,23 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
         expect(wrapper.vm.showSidePanel).toBe(true);
       });
 
+      describe("the panel's Traces action", () => {
+        const panelProps = async (props: Record<string, unknown>) => {
+          respondWith(rememberedResponse);
+          wrapper = createWrapper({}, { focusNode: "payments", ...props });
+          await flushPromises();
+          return wrapper.findComponent({ name: "ServiceGraphSidePanel" }).props();
+        };
+
+        it("is off when the host has no view-traces listener", async () => {
+          expect((await panelProps({})).tracesNavigable).toBe(false);
+        });
+
+        it("is on when the host handles view-traces", async () => {
+          expect((await panelProps({ onViewTraces: vi.fn() })).tracesNavigable).toBe(true);
+        });
+      });
+
       describe("centring", () => {
         const mountCentred = async (
           focusNode: string,

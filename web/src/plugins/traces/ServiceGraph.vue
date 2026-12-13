@@ -276,6 +276,7 @@
                 :agent-scope="agentScope"
                 :container-el="graphContainerRef"
                 :width="incidentOverlay ? 36 : 60"
+                :traces-navigable="tracesNavigable"
                 @close="handleCloseSidePanel"
                 @view-traces="$emit('view-traces', $event)"
               >
@@ -327,6 +328,7 @@ import {
   nextTick,
   shallowRef,
   markRaw,
+  getCurrentInstance,
   type PropType,
 } from "vue";
 import { useStore } from "vuex";
@@ -550,6 +552,8 @@ export default defineComponent({
     const { t } = useI18nTyped();
     const { getStreams } = useStreams(t);
     const { searchObj } = useTraces();
+    // The panel forwards `view-traces` always, so only a parent's own listener makes the action live.
+    const tracesNavigable = !!getCurrentInstance()?.vnode.props?.onViewTraces;
 
     // Resolved visualization + layout type. A parent that owns its own type
     // selection (the Agent Graph page) passes `vizType`/`layoutType` props;
@@ -2237,6 +2241,7 @@ export default defineComponent({
       fitToScreen,
       // Node side panel
       selectedNode,
+      tracesNavigable,
       showSidePanel,
       sidePanelTimeRange,
       handleNodeClick,
