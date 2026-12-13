@@ -2104,7 +2104,31 @@
     "freeTextNoTextFields": "Este stream no tiene campos de texto que buscar.",
     "freeTextNoTextFieldsNamed": "No se buscó en: {streams} (sin campos de texto).",
     "freeTextBuildNotice": "Este filtro tiene búsqueda de texto; edítalo en SQL.",
-    "filterNotChartableNotice": "Este filtro no se puede representar en un gráfico con el generador. Tu filtro de búsqueda no ha cambiado; cambia a {custom} para graficarlo."
+    "filterNotChartableNotice": "Este filtro no se puede representar en un gráfico con el generador. Tu filtro de búsqueda no ha cambiado; cambia a {custom} para graficarlo.",
+    "fieldGroup": {
+      "http": "HTTP",
+      "db": "Base de datos",
+      "net": "Red",
+      "trace": "Trazas",
+      "messaging": "Mensajería",
+      "k8s": "Kubernetes",
+      "container": "Contenedor",
+      "cloud": "Nube",
+      "process": "Proceso",
+      "runtime": "Entorno de ejecución",
+      "host": "Host",
+      "system": "Sistema",
+      "app": "Aplicación",
+      "service": "Servicio",
+      "server": "Servidor",
+      "client": "Cliente",
+      "error": "Error",
+      "code": "Código",
+      "node": "Nodo",
+      "body": "Cuerpo",
+      "common": "Común",
+      "observability": "Observabilidad"
+    }
   },
   "menu": {
     "alertCalibration": "Calibración de alertas",
@@ -19324,7 +19348,9 @@
       "unreadable": "Los gráficos no pueden leer qué spans selecciona tu consulta.",
       "shape": "Los gráficos no pueden determinar qué spans selecciona esta consulta.",
       "noData": "Sin datos",
-      "showAllSpans": "Mostrar todos los spans en {stream}"
+      "showAllSpans": "Mostrar todos los spans en {stream}",
+      "rate": "Tasa",
+      "errors": "Errores"
     },
     "latencyHeatmap": {
       "title": "Duración",
@@ -20125,7 +20151,14 @@
         "time": "Rango de tiempo"
       }
     },
-    "drillDownShowSpans": "Mostrar spans"
+    "drillDownShowSpans": "Mostrar spans",
+    "syntaxGuide": {
+      "service": "Para buscar los spans de un servicio use",
+      "duration": "Para buscar spans que tardaron 200 ms o más use",
+      "durationSql": "La duración se guarda en microsegundos. Para buscar spans que tardaron 1 s o más use",
+      "errors": "Para buscar spans fallidos use",
+      "countByService": "Para contar spans por servicio use"
+    }
   },
   "aiToolset": {
     "header": "Conjuntos de herramientas de @:{'brand.autobot'}",

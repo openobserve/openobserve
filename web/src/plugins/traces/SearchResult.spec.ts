@@ -444,13 +444,12 @@ describe("SearchResult", () => {
     it("split the header into two rows from a wider results pane while they show", async () => {
       const header = () => wrapper.get('[data-test="traces-section-header"]');
       const rowBreak = () => wrapper.get('[data-test="traces-search-result-header-break"]');
-      expect(header().classes()).toContain("@max-[64rem]/results:flex-wrap");
+      expect(header().classes()).toContain("flex-wrap");
       expect(rowBreak().classes()).toContain("@max-[64rem]/results:block");
       (mockSearchObj.meta as any).sqlMode = true;
       await flushPromises();
-      expect(header().classes()).toContain("@max-[58rem]/results:flex-wrap");
-      expect(header().classes()).not.toContain("@max-[64rem]/results:flex-wrap");
       expect(rowBreak().classes()).toContain("@max-[58rem]/results:block");
+      expect(rowBreak().classes()).not.toContain("@max-[64rem]/results:block");
     });
 
     it("ask the page to apply a picked scope or Group by", () => {
@@ -1752,7 +1751,7 @@ describe("SearchResult header through a re-run (T-3)", () => {
     const dataAge = wrapper.find('[data-test="traces-search-result-data-age"]');
 
     expect(header.element.parentElement?.classList).toContain("@container/results");
-    expect(header.classes()).toContain("@max-[64rem]/results:flex-wrap");
+    expect(header.classes()).toContain("flex-wrap");
     expect(rowBreak.classes()).toEqual(
       expect.arrayContaining(["hidden", "basis-full", "@max-[64rem]/results:block"]),
     );

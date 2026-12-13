@@ -2104,7 +2104,31 @@
     "freeTextNoTextFields": "Stream này không có trường văn bản nào để tìm kiếm.",
     "freeTextNoTextFieldsNamed": "Không tìm kiếm: {streams} (không có trường văn bản).",
     "freeTextBuildNotice": "Bộ lọc này có tìm kiếm văn bản; hãy chỉnh sửa trong SQL.",
-    "filterNotChartableNotice": "Bộ lọc này không thể vẽ biểu đồ trong trình tạo. Bộ lọc tìm kiếm của bạn không thay đổi; hãy chuyển sang {custom} để vẽ biểu đồ."
+    "filterNotChartableNotice": "Bộ lọc này không thể vẽ biểu đồ trong trình tạo. Bộ lọc tìm kiếm của bạn không thay đổi; hãy chuyển sang {custom} để vẽ biểu đồ.",
+    "fieldGroup": {
+      "http": "HTTP",
+      "db": "Cơ sở dữ liệu",
+      "net": "Mạng",
+      "trace": "Truy vết",
+      "messaging": "Nhắn tin",
+      "k8s": "Kubernetes",
+      "container": "Container",
+      "cloud": "Đám mây",
+      "process": "Tiến trình",
+      "runtime": "Runtime",
+      "host": "Host",
+      "system": "Hệ thống",
+      "app": "Ứng dụng",
+      "service": "Dịch vụ",
+      "server": "Máy chủ",
+      "client": "Máy khách",
+      "error": "Lỗi",
+      "code": "Mã",
+      "node": "Nút",
+      "body": "Nội dung",
+      "common": "Chung",
+      "observability": "Khả năng quan sát"
+    }
   },
   "menu": {
     "alertCalibration": "Hiệu chỉnh cảnh báo",
@@ -19324,7 +19348,9 @@
       "unreadable": "Biểu đồ không thể đọc được truy vấn của bạn để biết nó chọn những span nào.",
       "shape": "Biểu đồ không xác định được truy vấn này chọn những span nào.",
       "noData": "Không có dữ liệu",
-      "showAllSpans": "Hiển thị tất cả span trong {stream}"
+      "showAllSpans": "Hiển thị tất cả span trong {stream}",
+      "rate": "Tốc độ",
+      "errors": "Lỗi"
     },
     "latencyHeatmap": {
       "title": "Thời lượng",
@@ -20125,7 +20151,14 @@
         "time": "Khoảng thời gian"
       }
     },
-    "drillDownShowSpans": "Hiển thị span"
+    "drillDownShowSpans": "Hiển thị span",
+    "syntaxGuide": {
+      "service": "Để tìm các span của một dịch vụ, sử dụng",
+      "duration": "Để tìm các span mất 200 ms trở lên, sử dụng",
+      "durationSql": "Thời lượng được lưu bằng micro giây. Để tìm các span mất 1 giây trở lên, sử dụng",
+      "errors": "Để tìm các span thất bại, sử dụng",
+      "countByService": "Để đếm span theo dịch vụ, sử dụng"
+    }
   },
   "aiToolset": {
     "header": "Bộ công cụ @:{'brand.autobot'}",

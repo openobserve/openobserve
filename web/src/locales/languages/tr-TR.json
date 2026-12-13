@@ -2104,7 +2104,31 @@
     "freeTextNoTextFields": "Bu akışta aranacak metin alanı yok.",
     "freeTextNoTextFieldsNamed": "Aranmadı: {streams} (metin alanı yok).",
     "freeTextBuildNotice": "Bu filtrede metin araması var; SQL'de düzenleyin.",
-    "filterNotChartableNotice": "Bu filtre oluşturucuda grafiğe dökülemez. Arama filtreniz değişmedi; grafiğe dökmek için {custom}'e geçin."
+    "filterNotChartableNotice": "Bu filtre oluşturucuda grafiğe dökülemez. Arama filtreniz değişmedi; grafiğe dökmek için {custom}'e geçin.",
+    "fieldGroup": {
+      "http": "HTTP",
+      "db": "Veritabanı",
+      "net": "Ağ",
+      "trace": "İzleme",
+      "messaging": "Mesajlaşma",
+      "k8s": "Kubernetes",
+      "container": "Konteyner",
+      "cloud": "Bulut",
+      "process": "Süreç",
+      "runtime": "Çalışma zamanı",
+      "host": "Ana makine",
+      "system": "Sistem",
+      "app": "Uygulama",
+      "service": "Servis",
+      "server": "Sunucu",
+      "client": "İstemci",
+      "error": "Hata",
+      "code": "Kod",
+      "node": "Düğüm",
+      "body": "Gövde",
+      "common": "Ortak",
+      "observability": "Gözlemlenebilirlik"
+    }
   },
   "menu": {
     "alertCalibration": "Uyarı Kalibrasyonu",
@@ -19324,7 +19348,9 @@
       "unreadable": "Grafikler sorgunuzun hangi span'leri seçtiğini okuyamıyor.",
       "shape": "Grafikler bu sorgunun hangi span'leri seçtiğini anlayamıyor.",
       "noData": "Veri yok",
-      "showAllSpans": "{stream} içindeki tüm span'leri göster"
+      "showAllSpans": "{stream} içindeki tüm span'leri göster",
+      "rate": "Oran",
+      "errors": "Hatalar"
     },
     "latencyHeatmap": {
       "title": "Süre",
@@ -20125,7 +20151,14 @@
         "time": "Zaman aralığı"
       }
     },
-    "drillDownShowSpans": "Span'leri göster"
+    "drillDownShowSpans": "Span'leri göster",
+    "syntaxGuide": {
+      "service": "Bir servisin span'lerini bulmak için kullanın",
+      "duration": "200 ms veya daha uzun süren span'leri bulmak için kullanın",
+      "durationSql": "Süre mikrosaniye olarak saklanır. 1 sn veya daha uzun süren span'leri bulmak için kullanın",
+      "errors": "Başarısız span'leri bulmak için kullanın",
+      "countByService": "Servis başına span saymak için kullanın"
+    }
   },
   "aiToolset": {
     "header": "@:{'brand.autobot'} Araç Setleri",
