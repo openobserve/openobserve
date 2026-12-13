@@ -16,11 +16,18 @@
 //! `{{secrets.NAME}}` refs in a destination's header values, resolved for one send. A header
 //! without `{{secrets.` never reaches the store, so plain destinations send as before.
 
+use std::{borrow::Cow, sync::Arc};
+
 use config::meta::{
     destinations::{DestinationType, Endpoint},
     secret_refs::mentions_secrets,
 };
 use infra::redact::Redactor;
+
+tokio::task_local! {
+    /// The values of the send in flight, so a sender's own log lines can hide them.
+    static SENT_VALUES: Arc<Redactor>;
+}
 
 /// A header ref refused at send or test time; holds the store's error code.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
@@ -28,9 +35,12 @@ use infra::redact::Redactor;
 pub struct SecretRefused(pub &'static str);
 
 impl SecretRefused {
-    /// A provider read that failed may pass on a retry; a refusal will not.
+    /// Only a provider that was down or throttled may answer on a retry.
     pub fn is_retryable(self) -> bool {
-        self.0.starts_with("fetch_failed")
+        matches!(
+            self.0,
+            "fetch_failed:unavailable" | "fetch_failed:throttled"
+        )
     }
 }
 
@@ -110,7 +120,10 @@ pub async fn send_resolved(
 ) -> anyhow::Result<String> {
     match resolve_type(org, name, dest_type).await? {
         None => send(dest_type).await,
-        Some((resolved, redactor)) => redacted(&redactor, send(&resolved).await),
+        Some((resolved, redactor)) => {
+            let redactor = Arc::new(redactor);
+            redacted(&redactor, scoped(&redactor, send(&resolved)).await)
+        }
     }
 }
 
@@ -123,8 +136,23 @@ pub async fn send_endpoint(
 ) -> anyhow::Result<String> {
     match resolve(org, name, endpoint).await? {
         None => send(endpoint).await,
-        Some((resolved, redactor)) => redacted(&redactor, send(&resolved).await),
+        Some((resolved, redactor)) => {
+            let redactor = Arc::new(redactor);
+            redacted(&redactor, scoped(&redactor, send(&resolved)).await)
+        }
     }
+}
+
+/// Runs `send` with `redactor`'s values hidden from every [`loggable`] text inside it.
+pub async fn scoped<T>(redactor: &Arc<Redactor>, send: impl Future<Output = T>) -> T {
+    SENT_VALUES.scope(redactor.clone(), send).await
+}
+
+/// `text` for a sender's log line: the values of the send in flight are hidden.
+pub fn loggable(text: &str) -> Cow<'_, str> {
+    SENT_VALUES
+        .try_with(|redactor| Cow::Owned(redactor.redact(text)))
+        .unwrap_or(Cow::Borrowed(text))
 }
 
 /// `result` with every fetched value hidden; an error keeps its type when it shows none.
@@ -172,6 +200,31 @@ mod tests {
             err.downcast_ref::<super::super::send::SendError>()
                 .is_some()
         );
+    }
+
+    #[test]
+    fn only_a_provider_that_was_down_is_worth_a_retry() {
+        for code in ["fetch_failed:unavailable", "fetch_failed:throttled"] {
+            assert!(SecretRefused(code).is_retryable(), "{code}");
+        }
+        for code in [
+            "fetch_failed:invalid",
+            "fetch_failed:denied",
+            "fetch_failed:missing",
+            "store_disabled",
+            "use_denied",
+            "secret_not_found",
+        ] {
+            assert!(!SecretRefused(code).is_retryable(), "{code}");
+        }
+    }
+
+    #[tokio::test]
+    async fn loggable_hides_the_values_of_the_send_in_flight_only() {
+        let redactor = Arc::new(Redactor::for_attempt(["key-1234"]));
+        let inside = scoped(&redactor, async { loggable("token key-1234").into_owned() });
+        assert_eq!(inside.await, "token [REDACTED]");
+        assert_eq!(loggable("token key-1234"), "token key-1234");
     }
 
     #[tokio::test]

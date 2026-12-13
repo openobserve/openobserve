@@ -1452,6 +1452,8 @@ mod tests {
             };
             let headers = endpoint.headers.clone().unwrap();
             seen.lock().unwrap().push(headers["X-Team"].clone());
+            let logged = secret_headers::loggable(&headers["Authorization"]);
+            seen.lock().unwrap().push(logged.into_owned());
             Err(anyhow::anyhow!(
                 "401: {} rejected",
                 headers["Authorization"]
@@ -1462,7 +1464,7 @@ mod tests {
         assert_eq!(audits[0]["consumer"], "destination");
         assert_eq!(audits[0]["object_id"], "hook");
         assert_eq!(audits[0]["slot"], "headers.Authorization");
-        assert_eq!(*seen.lock().unwrap(), ["ops"]);
+        assert_eq!(*seen.lock().unwrap(), ["ops", "[REDACTED]"]);
         let echoed = format!("{:#}", sent.unwrap_err());
         assert!(!echoed.contains("key-1234"), "{echoed}");
         assert!(echoed.contains("[REDACTED]"), "{echoed}");

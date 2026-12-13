@@ -250,13 +250,17 @@ pub async fn test_send(
     let resolved = secret_headers::resolve_type(org_id, dest_name, dest_type)
         .await
         .map_err(TestSendError::SecretRef)?;
-    let (dest_type, redactor) = match &resolved {
-        Some((with_values, redactor)) => (with_values, Some(redactor)),
-        None => (dest_type, None),
+    let (dest_type, redactor) = match resolved {
+        Some((with_values, redactor)) => (with_values, Some(std::sync::Arc::new(redactor))),
+        None => (dest_type.clone(), None),
     };
-    dispatch_test_message(org_id, dest_type, &title, rendered)
-        .await
-        .map(|sent| redactor.map_or(sent.clone(), |r| r.redact(&sent)))
+    let sent = dispatch_test_message(org_id, &dest_type, &title, rendered);
+    let sent = match &redactor {
+        Some(redactor) => secret_headers::scoped(redactor, sent).await,
+        None => sent.await,
+    };
+    let redactor = redactor.as_deref();
+    sent.map(|sent| redactor.map_or(sent.clone(), |r| r.redact(&sent)))
         .map_err(|e| TestSendError::DispatchFailed(dispatch_error_text(&e, redactor)))
 }
 

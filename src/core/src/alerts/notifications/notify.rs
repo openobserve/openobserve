@@ -302,7 +302,9 @@ async fn send_with_secrets(
         destination_type,
         ..resolved.clone()
     };
-    match send_routed(org_id, &with_values, subject, ctx).await {
+    let redactor = std::sync::Arc::new(redactor);
+    let sent = send_routed(org_id, &with_values, subject, ctx);
+    match secret_headers::scoped(&redactor, sent).await {
         Ok(mut outcome) => {
             outcome.response = redactor.redact(&outcome.response);
             Ok(outcome)
