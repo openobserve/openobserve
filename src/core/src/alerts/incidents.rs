@@ -4679,7 +4679,7 @@ async fn announce_opened(
         && !config::get_config().common.local_mode
         && let Err(e) = o2_enterprise::enterprise::super_cluster::queue::incidents_create_with_mute(
             org_id,
-            Some(incident_id),
+            replicated_create_id(subject.security_case, incident_id),
             infra::table::alert_incidents::IncidentCreate {
                 severity,
                 group_values: serde_json::to_value(group_values)?,
@@ -4711,6 +4711,13 @@ async fn announce_opened(
         );
     }
     Ok(())
+}
+
+/// A case replicates without its id, so a peer never holds it as an ops incident that ops
+/// permissions could resolve.
+#[cfg(feature = "enterprise")]
+fn replicated_create_id(security_case: bool, incident_id: &str) -> Option<&str> {
+    (!security_case).then_some(incident_id)
 }
 
 /// Another creator took this id first and did the creation work; the firing joins it as it is.
@@ -17397,5 +17404,12 @@ mod tests {
             3
         ));
         assert!(!retries_incident_notify(&rejected(500), 1, 0));
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn test_only_an_ops_incident_replicates_its_create_with_its_id() {
+        assert_eq!(replicated_create_id(false, "ops-id"), Some("ops-id"));
+        assert_eq!(replicated_create_id(true, "case-id"), None);
     }
 }
