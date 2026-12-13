@@ -659,10 +659,37 @@ mod tests {
         assert!(!OutboundError::InvalidResponse("x".into()).is_retryable());
     }
 
+    /// Runs the redirect test with loopback allowed, so a strict CI run checks it too.
+    #[test]
+    fn without_redirects_is_checked_under_the_strict_policy_too() {
+        if !guard_is_strict() {
+            return;
+        }
+        let test =
+            "outbound_http::tests::without_redirects_answers_a_redirect_instead_of_following_it";
+        let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+        for (name, _) in std::env::vars().filter(|(name, _)| name.contains("SSRF")) {
+            command.env_remove(name);
+        }
+        let output = command
+            .args(["--exact", test, "--nocapture"])
+            .env("ZO_SSRF_ALLOW_LOOPBACK", "true")
+            .env("O2_OUTBOUND_REDIRECT_CHILD", "1")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "{test} failed in its child process:\n{stdout}\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
     /// Needs `ZO_SSRF_ALLOW_LOOPBACK=true`, since the endpoint is a local server.
     #[tokio::test]
     async fn without_redirects_answers_a_redirect_instead_of_following_it() {
         if guard_is_strict() {
+            assert!(std::env::var_os("O2_OUTBOUND_REDIRECT_CHILD").is_none());
             return;
         }
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
