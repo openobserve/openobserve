@@ -508,9 +508,15 @@ pub async fn update(
         Err(e) => return MetaHttpResponse::bad_request(e),
     }
 
-    // A regex valid alone can still fail to build beside the other patterns of a field it shares.
-    if let Err(e) = mgr.check_pattern_update(&id, &req.pattern) {
-        return MetaHttpResponse::bad_request(format!("{e:#}"));
+    // A regex valid alone can still fail to build beside the other patterns of a field it shares;
+    // the check compiles every such field, so it stays off the request workers.
+    let (check_id, regex) = (id.clone(), req.pattern.clone());
+    match tokio::task::spawn_blocking(move || mgr.check_pattern_update(&check_id, &regex)).await {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => return MetaHttpResponse::bad_request(format!("{e:#}")),
+        Err(e) => {
+            return MetaHttpResponse::internal_error(format!("Cannot check pattern update : {e}"));
+        }
     }
 
     // we can be fairly certain that in db we have proper json

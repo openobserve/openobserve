@@ -295,12 +295,8 @@ pub async fn batch_process(
     let client = get_orm_client_rw().await;
     let txn = client.begin().await?;
 
-    // we MUST first remove the entries and then add. This is because
-    // the way associations are currently impl in stream settings,
-    // for updated to policy etc, we get the old item in removed
-    // and same item with the updated fields in added array. For this to work
-    // properly, we similarly need to remove the old items first, then add new ones
-    // An added row replaces its stored twin, so a redelivered batch adds no duplicate.
+    // Deletes run first: a policy edit arrives as the old row removed and the new one added, and
+    // an added row replaces its stored twin, so a redelivered batch adds no duplicate.
     for r in removed.iter().chain(&added) {
         match Entity::delete_many()
             .filter(Column::Org.eq(r.org.as_str()))

@@ -1737,8 +1737,7 @@ pub async fn init() -> Result<(), anyhow::Error> {
 
     #[cfg(feature = "enterprise")]
     {
-        tokio::task::spawn(db::re_pattern::watch_patterns());
-        tokio::task::spawn(db::re_pattern::watch_pattern_associations());
+        tokio::task::spawn(db::re_pattern::watch_patterns_and_associations());
         // we do this call here so the pattern manager gets init-ed at the very start instead at
         // first use helpful for stream settings case, where if not already init-ed, it
         // returns empty array for associations because it is a sync fn and cannot init
