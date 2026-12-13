@@ -26,21 +26,21 @@ import {
   processVariableContent,
 } from "@/utils/dashboard/variables/variablesUtils";
 
-/** Render panel Markdown to a sanitized fragment to mount as is; variable values go in after parsing, as escaped text, so they never add markup. */
+/** Render panel Markdown to a sanitized fragment to mount as is, guarded when it or `guardAll` shows a data value; variable values go in after parsing, as escaped text, so they never add markup. */
 export const renderMarkdownPanel = (
   content: string,
   variablesData: any,
   context?: { tabId?: string; panelId?: string },
-  options?: { allLabel?: string },
+  options?: { allLabel?: string; guardAll?: boolean },
 ): DocumentFragment => {
   const fragment = sanitizeMarkdownPanel(
     toHtml(content, variablesData, context, options?.allLabel),
   );
-  if (referencesDataVariable(content, variablesData)) {
+  if (options?.guardAll || referencesDataVariable(content, variablesData)) {
     const { masked, usesData } = fillMasked((mask) =>
       toHtml(content, variablesData, context, options?.allLabel, mask),
     );
-    if (usesData) guardPanelResources(fragment, sanitizeMarkdownPanel(masked));
+    if (options?.guardAll || usesData) guardPanelResources(fragment, sanitizeMarkdownPanel(masked));
   }
   return fragment;
 };

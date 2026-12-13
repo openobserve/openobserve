@@ -9731,6 +9731,7 @@
     "valueMappingSpecialTrue": "Prawda",
     "valueMappingSpecialFalse": "Fałsz",
     "htmlPanelEmbedBlocked": "To osadzenie jest zablokowane. Można osadzać tylko strony https z innej witryny.",
+    "htmlPanelEmbedBlockedDataPanel": "Treści z innych witryn nie są ładowane w panelach pokazujących wartości zapytań.",
     "configSectionFieldOverrides": "Formatowanie kolumn",
     "configSectionFieldOverridesTooltip": "Skonfiguruj typy komórek, kolory, jednostki i reguły warunkowe dla każdej kolumny.",
     "addFieldOverride": "Skonfiguruj formatowanie kolumn",

@@ -9726,6 +9726,7 @@
     "valueMappingSpecialTrue": "真",
     "valueMappingSpecialFalse": "假",
     "htmlPanelEmbedBlocked": "此嵌入已被封鎖。只能嵌入來自其他網站的 https 頁面。",
+    "htmlPanelEmbedBlockedDataPanel": "顯示查詢值的面板不會載入來自其他網站的內容。",
     "configSectionFieldOverrides": "欄位覆寫",
     "configSectionFieldOverridesTooltip": "將單位對應至選取的欄位以增強資料視覺化。",
     "addFieldOverride": "新增欄位覆寫",

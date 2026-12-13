@@ -14,6 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import DOMPurify from "dompurify";
+import { dropReservedScope } from "@/utils/dashboard/htmlPanelSanitizer";
 
 const LINK_TAGS = new Set(["a", "area"]);
 
@@ -50,6 +51,7 @@ const withNoopener = (rel: string | null): string => {
 };
 
 markdownPanelPurifier.addHook("afterSanitizeAttributes", (node) => {
+  dropReservedScope(node);
   // localName, since an SVG anchor's nodeName is lowercase
   if (!LINK_TAGS.has(node.localName)) return;
   const href = node.getAttribute("href") || node.getAttribute("xlink:href");

@@ -9731,6 +9731,7 @@
     "valueMappingSpecialTrue": "Истина",
     "valueMappingSpecialFalse": "Ложь",
     "htmlPanelEmbedBlocked": "Это встраивание заблокировано. Можно встраивать только https-страницы с другого сайта.",
+    "htmlPanelEmbedBlockedDataPanel": "Содержимое с других сайтов не загружается на панелях, показывающих значения запроса.",
     "configSectionFieldOverrides": "Форматирование столбцов",
     "configSectionFieldOverridesTooltip": "Настройте типы ячеек, цвета, единицы измерения и условные правила для каждого столбца.",
     "addFieldOverride": "Настроить форматирование столбцов",

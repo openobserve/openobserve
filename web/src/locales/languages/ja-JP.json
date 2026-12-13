@@ -9731,6 +9731,7 @@
     "valueMappingSpecialTrue": "真",
     "valueMappingSpecialFalse": "偽",
     "htmlPanelEmbedBlocked": "この埋め込みはブロックされています。埋め込めるのは別サイトの https ページのみです。",
+    "htmlPanelEmbedBlockedDataPanel": "クエリ値を表示するパネルでは、他のサイトのコンテンツは読み込まれません。",
     "configSectionFieldOverrides": "フィールドオーバーライド",
     "configSectionFieldOverridesTooltip": "選択した列に単位をマップして、データの視覚化を強化します。",
     "addFieldOverride": "フィールドオーバーライドを追加",

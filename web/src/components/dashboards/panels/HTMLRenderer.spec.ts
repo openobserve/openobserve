@@ -350,17 +350,19 @@ describe("HTMLRenderer", () => {
       expect(html).toContain('<div class="big">styled</div>');
     });
 
-    it("should prefix author selectors with the panel id so CSS cannot leak outside", () => {
+    it("should prefix author selectors with a random scope id so CSS cannot leak outside", () => {
       wrapper = createWrapper({
         panelId: "p1",
         htmlContent: '<style>.big { color: red; }</style><div class="big">styled</div>',
       });
 
       const rendererElement = wrapper.find('[data-test="html-renderer"]');
-      expect(rendererElement.attributes("id")).toBe("o2-html-panel-p1");
+      const id = rendererElement.attributes("id");
+      expect(id).toMatch(/^o2-html-panel-[0-9a-f]{32}$/);
+      expect(id).not.toContain("p1");
 
       const style = rendererElement.element.querySelector("style");
-      expect(style?.textContent).toContain("#o2-html-panel-p1 .big");
+      expect(style?.textContent).toContain(`#${id} .big`);
     });
 
     it("should remap body/html/:root selectors onto the panel container", () => {
@@ -370,9 +372,10 @@ describe("HTMLRenderer", () => {
           "<style>body { background: black; } html { font-size: 14px; }</style><p>content</p>",
       });
 
-      const style = wrapper.find('[data-test="html-renderer"]').element.querySelector("style");
-      expect(style?.textContent).toContain("#o2-html-panel-p1 { background: black; }");
-      expect(style?.textContent).toContain("#o2-html-panel-p1 { font-size: 14px; }");
+      const el = wrapper.find('[data-test="html-renderer"]').element;
+      const style = el.querySelector("style");
+      expect(style?.textContent).toContain(`#${el.id} { background: black; }`);
+      expect(style?.textContent).toContain(`#${el.id} { font-size: 14px; }`);
       expect(style?.textContent).not.toMatch(/(^|\s)body\s*\{/);
     });
 
@@ -383,10 +386,11 @@ describe("HTMLRenderer", () => {
           "<style>@media (min-width: 100px) { .a { color: blue; } } @keyframes spin { from { opacity: 0; } to { opacity: 1; } }</style><p>content</p>",
       });
 
-      const style = wrapper.find('[data-test="html-renderer"]').element.querySelector("style");
-      expect(style?.textContent).toContain("#o2-html-panel-p1 .a");
+      const el = wrapper.find('[data-test="html-renderer"]').element;
+      const style = el.querySelector("style");
+      expect(style?.textContent).toContain(`#${el.id} .a`);
       expect(style?.textContent).toContain("from { opacity: 0; }");
-      expect(style?.textContent).not.toContain("#o2-html-panel-p1 from");
+      expect(style?.textContent).not.toContain(`#${el.id} from`);
     });
 
     it("should still strip script tags when style tags are allowed", () => {

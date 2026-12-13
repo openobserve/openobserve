@@ -9731,6 +9731,7 @@
     "valueMappingSpecialTrue": "Verdadero",
     "valueMappingSpecialFalse": "Falso",
     "htmlPanelEmbedBlocked": "Esta inserción está bloqueada. Solo se pueden insertar páginas https de otro sitio.",
+    "htmlPanelEmbedBlockedDataPanel": "El contenido de otros sitios no se carga en los paneles que muestran valores de consulta.",
     "configSectionFieldOverrides": "Anulaciones de campo",
     "configSectionFieldOverridesTooltip": "Asigne unidades a las columnas seleccionadas para mejorar la visualización de los datos.",
     "addFieldOverride": "Añadir anulación de campo",

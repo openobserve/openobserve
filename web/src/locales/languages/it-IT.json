@@ -9731,6 +9731,7 @@
     "valueMappingSpecialTrue": "Vero",
     "valueMappingSpecialFalse": "Falso",
     "htmlPanelEmbedBlocked": "Questo incorporamento è bloccato. Si possono incorporare solo pagine https di un altro sito.",
+    "htmlPanelEmbedBlockedDataPanel": "I contenuti di altri siti non vengono caricati nei pannelli che mostrano valori di query.",
     "configSectionFieldOverrides": "Sostituzioni dei campi",
     "configSectionFieldOverridesTooltip": "Mappa le unità sulle colonne selezionate per una migliore visualizzazione dei dati.",
     "addFieldOverride": "Aggiungi sovrascrittura dei campi",

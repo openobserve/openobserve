@@ -397,6 +397,7 @@ import {
 } from "@/utils/dashboard/panelValidation";
 import { restoreDashboardPanelStreamType, saveDashboardPanelStream } from "@/utils/streamPersist";
 import { findPanelById } from "@/utils/dashboard/findPanel";
+import { DATA_DASHBOARD_KEY, dashboardShowsDataValues } from "@/utils/dashboard/panelResourceGuard";
 import { restoreJoinStreamTypes } from "@/utils/dashboard/dashboardAutoQueryBuilder";
 import {
   applyEditorMountDefaults,
@@ -794,6 +795,11 @@ export default defineComponent({
     });
 
     // Dashboard data for PanelEditor (includes dashboard config plus current panel/tab IDs)
+    provide(
+      DATA_DASHBOARD_KEY,
+      computed(() => dashboardShowsDataValues(currentDashboardData.data)),
+    );
+
     const dashboardDataForPanelEditor = computed(() => ({
       ...currentDashboardData.data,
       dashboardId: route.query.dashboard,

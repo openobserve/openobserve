@@ -9731,6 +9731,7 @@
     "valueMappingSpecialTrue": "真",
     "valueMappingSpecialFalse": "假",
     "htmlPanelEmbedBlocked": "此嵌入已被阻止。只能嵌入来自其他站点的 https 页面。",
+    "htmlPanelEmbedBlockedDataPanel": "显示查询值的面板不会加载来自其他站点的内容。",
     "configSectionFieldOverrides": "字段覆盖",
     "configSectionFieldOverridesTooltip": "将单位映射到所选列以增强数据可视化。",
     "addFieldOverride": "添加字段覆盖",
