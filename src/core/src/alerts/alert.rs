@@ -87,6 +87,7 @@ use crate::{
             modifiers::{PreparedTemplate, prepare_modifiers},
             platform::{self, platform_of},
             render::slack as slack_render,
+            secret_headers,
             send::{self, org_member_email},
         },
     },
@@ -3408,7 +3409,9 @@ impl AlertExt for Alert {
                 }
             }
 
-            match send_to_destination(self, dest_id, destination_type, template, ctx).await {
+            match send_to_destination(self, dest_name, dest_id, destination_type, template, ctx)
+                .await
+            {
                 Ok(resp) => {
                     outcome.succeeded.push(dest_name.clone());
                     success_message = format!("{success_message} destination {dest_name} {resp};");
@@ -3735,7 +3738,11 @@ pub async fn send_recovery_notification(
                 );
                 continue;
             }
-            match platform::send_resolve(platform, endpoint, &event.episode_id).await {
+            let close = async |resolved: &Endpoint| {
+                platform::send_resolve(platform, resolved, &event.episode_id).await
+            };
+            let sent = secret_headers::send_endpoint(&alert.org_id, dest_name, endpoint, close);
+            match sent.await {
                 Ok(resp) => {
                     log::info!(
                         "[RECOVERY] {}/{} episode {} destination {dest_name} closed on {platform:?}",
@@ -3766,6 +3773,7 @@ pub async fn send_recovery_notification(
         // 202 to one it drops. Body at debug only: it can carry recipient data.
         match send_to_destination(
             alert,
+            dest_name,
             &dest_id,
             &destination_type,
             effective.template(),
@@ -3838,6 +3846,20 @@ async fn build_chart_asset(
 /// `ctx` is the notification-wide context; this function swaps in the
 /// destination's metadata before rendering (§5.1).
 async fn send_to_destination(
+    alert: &Alert,
+    dest_name: &str,
+    destination_id: &str,
+    dest_type: &DestinationType,
+    template: &Template,
+    ctx: &mut NotificationContext,
+) -> Result<String, anyhow::Error> {
+    let send = async |resolved: &DestinationType| {
+        send_resolved_destination(alert, destination_id, resolved, template, ctx).await
+    };
+    secret_headers::send_resolved(&alert.org_id, dest_name, dest_type, send).await
+}
+
+async fn send_resolved_destination(
     alert: &Alert,
     destination_id: &str,
     dest_type: &DestinationType,

@@ -20,6 +20,7 @@ use config::meta::{
     destinations::{Destination, DestinationType, Module, Template},
 };
 use db::alerts::destinations::DestinationError;
+use infra::redact::Redactor;
 
 use super::{
     NotificationContext,
@@ -27,6 +28,7 @@ use super::{
     jira,
     org_default::{EffectiveTemplate, TemplateSource, resolve_effective_template_for},
     platform::{self, NOTHING_TO_CLOSE, Platform, PlatformRejected, platform_of},
+    secret_headers,
     send::{SendError, Subject, send_to_destination},
 };
 use crate::alerts::{alert::send_http_notification, destinations, slack_publish};
@@ -93,6 +95,21 @@ impl NotifyError {
             }
             Some(SendError::Render(m)) => NotifyError::Render(m.clone()),
             None => NotifyError::Transport(e.to_string()),
+        }
+    }
+
+    /// The same error with every value `redactor` covers hidden from its text.
+    fn redacted(self, redactor: &Redactor) -> Self {
+        let hide = |text: String| redactor.redact(&text);
+        match self {
+            NotifyError::Render(m) => NotifyError::Render(hide(m)),
+            NotifyError::Blocked(m) => NotifyError::Blocked(hide(m)),
+            NotifyError::Transport(m) => NotifyError::Transport(hide(m)),
+            NotifyError::Rejected { status, body } => NotifyError::Rejected {
+                status,
+                body: hide(body),
+            },
+            other => other,
         }
     }
 }
@@ -183,7 +200,7 @@ pub async fn send(
     subject: Option<&str>,
     ctx: &mut NotificationContext,
 ) -> Result<SendOutcome, NotifyError> {
-    let result = send_routed(org_id, resolved, subject, ctx).await;
+    let result = send_with_secrets(org_id, resolved, subject, ctx).await;
     log_send(resolved, ctx, &result);
     result
 }
@@ -261,6 +278,37 @@ fn legacy_body(resolved: &Resolved, ctx: &NotificationContext) -> Option<serde_j
         _ => resolved.effective.source == TemplateSource::Compiled,
     };
     use_legacy.then(|| legacy.build())
+}
+
+/// [`send_routed`] with the destination's header refs resolved and their values hidden in the
+/// answer; a destination without refs is sent as it is.
+async fn send_with_secrets(
+    org_id: &str,
+    resolved: &Resolved,
+    subject: Option<&str>,
+    ctx: &mut NotificationContext,
+) -> Result<SendOutcome, NotifyError> {
+    let name = resolved.destination.name.as_str();
+    let secrets = secret_headers::resolve_type(org_id, name, &resolved.destination_type).await;
+    let (destination_type, redactor) = match secrets {
+        Ok(None) => return send_routed(org_id, resolved, subject, ctx).await,
+        Ok(Some(found)) => found,
+        Err(refused) if refused.is_retryable() => {
+            return Err(NotifyError::Transport(refused.to_string()));
+        }
+        Err(refused) => return Err(NotifyError::Blocked(refused.to_string())),
+    };
+    let with_values = Resolved {
+        destination_type,
+        ..resolved.clone()
+    };
+    match send_routed(org_id, &with_values, subject, ctx).await {
+        Ok(mut outcome) => {
+            outcome.response = redactor.redact(&outcome.response);
+            Ok(outcome)
+        }
+        Err(e) => Err(e.redacted(&redactor)),
+    }
 }
 
 async fn send_routed(

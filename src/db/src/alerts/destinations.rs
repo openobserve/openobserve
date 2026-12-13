@@ -83,6 +83,13 @@ pub enum DestinationError {
     JiraTokenChanged,
     #[error("{0}")]
     JiraAlertsUnsupported(String),
+    /// The store's error code for a header ref the save refused.
+    #[error("a {{{{secrets.NAME}}}} reference can't be used here ({0})")]
+    SecretRef(&'static str),
+    #[error(
+        "{{{{secrets.NAME}}}} references are not supported in pipeline destination headers yet"
+    )]
+    PipelineSecretRef,
 }
 
 /// A refused Slack app save; `code` lets the form show its own copy (MK-7, MK-20).
@@ -128,7 +135,12 @@ pub async fn get(org_id: &str, name: &str) -> Result<Destination, DestinationErr
 
 pub async fn set(destination: Destination) -> Result<Destination, DestinationError> {
     let saved = table::destinations::put(destination).await?;
+    announce(&saved).await?;
+    Ok(saved)
+}
 
+/// Tells this cluster's caches and the super cluster about a row already committed.
+pub async fn announce(saved: &Destination) -> Result<(), DestinationError> {
     // trigger watch event to update in-memory cache
     let event_key = format!(
         "{DESTINATION_WATCHER_PREFIX}{}/{}",
@@ -152,7 +164,7 @@ pub async fn set(destination: Destination) -> Result<Destination, DestinationErr
         );
     }
 
-    Ok(saved)
+    Ok(())
 }
 
 pub async fn delete(org_id: &str, name: &str) -> Result<(), DestinationError> {
