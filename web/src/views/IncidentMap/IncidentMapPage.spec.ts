@@ -18,15 +18,12 @@ import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { defineComponent, h, reactive } from "vue";
 import i18n from "@/locales";
 import IncidentMapPage from "./IncidentMapPage.vue";
-import productAnalytics from "@/services/product_analytics";
 
 const route = reactive({ query: {} as Record<string, unknown> });
 vi.mock("vue-router", () => ({
   useRoute: () => route,
   useRouter: () => ({ currentRoute: { value: { fullPath: "/incident-map" } } }),
 }));
-
-vi.mock("@/services/product_analytics", () => ({ default: { track: vi.fn() } }));
 
 const US = 1_000_000;
 const NOW = Date.UTC(2026, 11, 12, 9, 0, 0);
@@ -62,7 +59,6 @@ describe("IncidentMapPage", () => {
   beforeEach(() => {
     route.query = {};
     refreshMap.mockClear();
-    vi.mocked(productAnalytics.track).mockClear();
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(NOW);
   });
@@ -81,13 +77,6 @@ describe("IncidentMapPage", () => {
     });
     const picker = wrapper.findComponent({ name: "DateTime" });
     expect(picker.props()).toMatchObject({ defaultType: "relative", defaultRelativeTime: "15m" });
-  });
-
-  it("records one open", () => {
-    mountPage();
-
-    expect(productAnalytics.track).toHaveBeenCalledTimes(1);
-    expect(productAnalytics.track).toHaveBeenCalledWith("incident_map_opened");
   });
 
   it("moves the map's window with its own time picker", async () => {

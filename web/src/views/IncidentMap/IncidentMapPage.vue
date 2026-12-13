@@ -51,7 +51,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, ref } from "vue";
 import { useRoute } from "vue-router";
 import { useI18nTyped } from "@/types/i18n";
 import DateTime from "@/components/DateTime.vue";
@@ -60,7 +60,6 @@ import ORefreshButton from "@/lib/core/RefreshButton/ORefreshButton.vue";
 import IncidentMap from "@/components/alerts/incidentMap/IncidentMap.vue";
 import { recentMapWindow } from "@/utils/incidents/incidentMap";
 import { getConsumableRelativeTime } from "@/utils/date";
-import productAnalytics from "@/services/product_analytics";
 
 defineOptions({ name: "IncidentMapPage" });
 
@@ -78,8 +77,6 @@ const linkedWindow = (() => {
 const timeRange = ref(linkedWindow ?? recentMapWindow(Date.now() * 1000));
 // Set by the first successful load, so a slow or failed one never reads "updated just now".
 const lastRunAt = ref<number | null>(null);
-
-onMounted(() => productAnalytics.track("incident_map_opened"));
 
 const focusIncidentId = computed(() => {
   const value = route.query.incident;
