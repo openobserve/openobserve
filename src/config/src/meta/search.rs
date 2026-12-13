@@ -160,6 +160,17 @@ impl RedactionDigests {
             .map(String::as_str)
     }
 
+    /// The first stream whose digest differs between the two, or is in only one of them.
+    pub fn first_difference(&self, other: &Self) -> Option<(StreamType, String)> {
+        let key = self
+            .0
+            .keys()
+            .chain(other.0.keys())
+            .find(|key| self.0.get(*key) != other.0.get(*key))?;
+        let (stream_type, stream) = key.split_once('/')?;
+        Some((StreamType::from(stream_type), stream.to_string()))
+    }
+
     /// The part of a cache key these digests make: `None` when no stream is redacted.
     pub fn cache_digest(&self) -> Option<String> {
         let parts: Vec<String> = self

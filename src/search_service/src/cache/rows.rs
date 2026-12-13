@@ -561,6 +561,9 @@ mod tests {
 
     #[tokio::test]
     async fn a_looked_up_key_writes_while_its_redaction_state_holds() {
+        #[cfg(feature = "enterprise")]
+        let _ = o2_enterprise::enterprise::re_patterns::PATTERN_MANAGER
+            .set(o2_enterprise::enterprise::re_patterns::PatternManager::empty());
         let key = looked_up("rows_io_org", "t").await;
         assert!(key.redaction_digests().is_some());
         let range = [0, FIVE_MINUTES];

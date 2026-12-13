@@ -27,7 +27,13 @@ use o2_enterprise::enterprise::re_patterns::{PatternManager, search_redact::Sear
 
 use crate::datafusion::physical_optimizer::sdr_redact::redacted_columns;
 #[cfg(feature = "enterprise")]
-use crate::datafusion::physical_optimizer::sdr_redact::state_mismatch_reason;
+use crate::datafusion::physical_optimizer::sdr_redact::{
+    DIGEST_UNAVAILABLE, DIGEST_UNBUILT, claim_refusal_log, claim_resync, state_mismatch_reason,
+};
+
+/// The longest a scan waits for its stream's resync before refusing; the reload keeps running.
+#[cfg(feature = "enterprise")]
+const RESYNC_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// What the scanning node redacts for the one stream it reads.
 #[derive(Debug, Default)]
@@ -67,7 +73,10 @@ impl ScanRedaction {
             stream_type,
             stream_name,
         };
-        let resync = || manager.reload_stream(org_id, stream_type, stream_name);
+        let resync = || {
+            let (org, name) = (org_id.to_string(), stream_name.to_string());
+            tokio::spawn(async move { manager.reload_stream(&org, stream_type, &name).await })
+        };
         let protection = verified_protection(manager, &stream, expected, resync).await?;
         let end_check = expected.map(|_| ScanEndCheck {
             trace_id: trace_id.to_string(),
@@ -141,8 +150,8 @@ impl ScanRedaction {
     }
 }
 
-/// Re-reads the stream's redaction state once the scan has produced every batch: the scan
-/// redacts with live state, so a change during the scan must fail it.
+/// Re-reads the stream's redaction state after each batch the scan sends and at its end: the
+/// scan redacts with live state, so a change during the scan must fail it.
 #[cfg(feature = "enterprise")]
 #[derive(Clone, Debug)]
 pub struct ScanEndCheck {
@@ -162,14 +171,16 @@ impl ScanEndCheck {
         if matches!(&local, Some(Ok(own)) if digest_of(own) == self.expected) {
             return Ok(());
         }
-        log::warn!(
-            "[trace_id {}] sdr: redaction state of {}/{}/{} changed during the scan, failing it",
-            self.trace_id,
-            self.org_id,
-            self.stream_type,
-            self.stream_name
-        );
-        Err(state_mismatch(self.stream_type, &self.stream_name))
+        let stream = ScanStream {
+            trace_id: &self.trace_id,
+            org_id: &self.org_id,
+            stream_type: self.stream_type,
+            stream_name: &self.stream_name,
+        };
+        Err(refuse(
+            &stream,
+            "the redaction state changed during the scan",
+        ))
     }
 }
 
@@ -197,15 +208,14 @@ struct ScanStream<'a> {
 /// The stream's protection once it matches the leader's `expected` digest. On a mismatch this
 /// node resyncs the stream once, then refuses with 503 if the two still differ.
 #[cfg(feature = "enterprise")]
-async fn verified_protection<F, Fut>(
+async fn verified_protection<F>(
     manager: &PatternManager,
     stream: &ScanStream<'_>,
     expected: Option<&str>,
     resync: F,
 ) -> Result<Option<SearchProtection>, Error>
 where
-    F: FnOnce() -> Fut,
-    Fut: std::future::Future<Output = Result<(), anyhow::Error>>,
+    F: FnOnce() -> tokio::task::JoinHandle<Result<(), anyhow::Error>>,
 {
     let ScanStream {
         trace_id,
@@ -228,26 +238,60 @@ where
     if own.as_ref().is_ok_and(|own| digest_of(own) == expected) {
         return own;
     }
+    // The local error names the broken field; this scan does not wait for the fix.
+    if own.is_err() {
+        if claim_resync(org_id, stream_type, stream_name) {
+            drop(resync());
+        }
+        return own;
+    }
+    if [DIGEST_UNBUILT, DIGEST_UNAVAILABLE].contains(&expected) {
+        return Err(refuse(stream, &format!("the leader's state is {expected}")));
+    }
     log::debug!(
         "[trace_id {trace_id}] sdr: redaction digest of {org_id}/{stream_type}/{stream_name} differs from the leader's {expected}, resyncing"
     );
-    if let Err(e) = resync().await {
-        log::warn!(
-            "[trace_id {trace_id}] sdr: resync of {org_id}/{stream_type}/{stream_name} failed: {e}"
-        );
-    }
-    let own = protection();
-    let local = own.as_ref().map_or("unbuilt", digest_of);
-    if local == expected && own.is_ok() {
+    let resynced = match tokio::time::timeout(RESYNC_WAIT, resync()).await {
+        Ok(Ok(reloaded)) => reloaded,
+        Ok(Err(e)) => Err(e.into()),
+        Err(_) => Err(anyhow::anyhow!("still running after {RESYNC_WAIT:?}")),
+    };
+    let own = protection()?;
+    if digest_of(&own) == expected {
         log::warn!(
             "[trace_id {trace_id}] sdr: resync of {org_id}/{stream_type}/{stream_name} matched the leader's digest {expected}"
         );
-        return own;
+        return Ok(own);
     }
-    log::warn!(
-        "[trace_id {trace_id}] sdr: redaction digest of {org_id}/{stream_type}/{stream_name} still differs after resync ({expected} vs local {local}), refusing the scan"
+    let outcome = match resynced {
+        Ok(()) => "done".to_string(),
+        Err(e) => e.to_string(),
+    };
+    let detail = format!(
+        "leader {expected}, local {}, resync {outcome}",
+        digest_of(&own)
     );
-    Err(state_mismatch(stream_type, stream_name))
+    Err(refuse(stream, &detail))
+}
+
+/// Counts a redaction state mismatch refusal; warns at most once per stream per minute.
+#[cfg(feature = "enterprise")]
+fn refuse(stream: &ScanStream<'_>, detail: &str) -> Error {
+    let ScanStream {
+        trace_id,
+        org_id,
+        stream_type,
+        stream_name,
+    } = *stream;
+    config::metrics::SDR_STATE_MISMATCH_TOTAL
+        .with_label_values(&[org_id, stream_type.as_str()])
+        .inc();
+    if claim_refusal_log(org_id, stream_type, stream_name) {
+        log::warn!(
+            "[trace_id {trace_id}] sdr: refusing the scan of {org_id}/{stream_type}/{stream_name}: {detail}"
+        );
+    }
+    state_mismatch(stream_type, stream_name)
 }
 
 #[cfg(feature = "enterprise")]
@@ -277,6 +321,8 @@ mod tests {
     use crate::datafusion::distributed::remote_scan::node::RemoteScanNodes;
 
     const ORG: &str = "sdr_scan_raw";
+
+    type Reload = tokio::task::JoinHandle<Result<(), anyhow::Error>>;
 
     fn global_manager() -> &'static PatternManager {
         if PATTERN_MANAGER.get().is_none() {
@@ -357,6 +403,23 @@ mod tests {
         assert!(raw.redacted_columns().is_empty());
     }
 
+    /// A resync that counts its calls and changes nothing.
+    fn counted(calls: &Arc<AtomicUsize>) -> impl FnOnce() -> Reload {
+        let calls = calls.clone();
+        move || {
+            calls.fetch_add(1, Ordering::SeqCst);
+            tokio::spawn(async { Ok::<(), anyhow::Error>(()) })
+        }
+    }
+
+    fn assert_refused(err: &Error) {
+        assert!(
+            matches!(err, Error::ErrorCode(ErrorCodes::ServiceUnavailable(reason))
+                if reason.starts_with(SDR_STATE_MISMATCH)),
+            "{err}"
+        );
+    }
+
     #[tokio::test]
     async fn an_equal_digest_scans_without_a_resync() {
         protect(global_manager(), "digest_equal");
@@ -364,14 +427,11 @@ mod tests {
         assert!(!expected.is_empty());
         let follower = PatternManager::empty();
         protect(&follower, "digest_equal");
-        let resyncs = AtomicUsize::new(0);
+        let resyncs = Arc::new(AtomicUsize::new(0));
         let stream = scan_stream("digest_equal");
-        let got = verified_protection(&follower, &stream, Some(&expected), || async {
-            resyncs.fetch_add(1, Ordering::SeqCst);
-            Ok(())
-        })
-        .await
-        .unwrap();
+        let got = verified_protection(&follower, &stream, Some(&expected), counted(&resyncs))
+            .await
+            .unwrap();
         assert_eq!(got.unwrap().fields, ["msg"]);
         assert_eq!(resyncs.load(Ordering::SeqCst), 0);
     }
@@ -385,43 +445,51 @@ mod tests {
         follower.remove_stream_associations(ORG, StreamType::Logs, "digest_stale");
         let stream = scan_stream("digest_stale");
 
-        let resyncs = AtomicUsize::new(0);
-        let err = verified_protection(&follower, &stream, Some(&expected), || async {
-            resyncs.fetch_add(1, Ordering::SeqCst);
-            Ok(())
-        })
-        .await
-        .unwrap_err();
+        let resyncs = Arc::new(AtomicUsize::new(0));
+        let err = verified_protection(&follower, &stream, Some(&expected), counted(&resyncs))
+            .await
+            .unwrap_err();
         assert_eq!(resyncs.load(Ordering::SeqCst), 1);
-        assert!(
-            matches!(&err, Error::ErrorCode(ErrorCodes::ServiceUnavailable(reason))
-                if reason.starts_with(SDR_STATE_MISMATCH)),
-            "{err}"
-        );
+        assert_refused(&err);
         assert!(err.to_unavailable_status().is_some());
 
-        let got = verified_protection(&follower, &stream, Some(&expected), || async {
+        let heal = || {
             resyncs.fetch_add(1, Ordering::SeqCst);
             protect(&follower, "digest_stale");
-            Ok(())
-        })
-        .await
-        .unwrap();
+            tokio::spawn(async { Ok::<(), anyhow::Error>(()) })
+        };
+        let got = verified_protection(&follower, &stream, Some(&expected), heal)
+            .await
+            .unwrap();
         assert_eq!(got.unwrap().fields, ["msg"]);
         assert_eq!(resyncs.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_resync_that_hangs_is_refused_after_the_wait() {
+        protect(global_manager(), "digest_hung");
+        let expected = leader_digest("digest_hung").unwrap();
+        let follower = PatternManager::empty();
+        let stream = scan_stream("digest_hung");
+        let hang = || tokio::spawn(std::future::pending::<Result<(), anyhow::Error>>());
+        let started = tokio::time::Instant::now();
+        let scan = verified_protection(&follower, &stream, Some(&expected), hang);
+        let err = tokio::time::timeout(RESYNC_WAIT * 10, scan)
+            .await
+            .expect("the scan must not wait for the resync")
+            .unwrap_err();
+        assert_refused(&err);
+        assert!(started.elapsed() >= RESYNC_WAIT);
     }
 
     #[tokio::test]
     async fn a_legacy_leader_or_a_raw_read_skips_the_check() {
         let follower = PatternManager::empty();
-        let resyncs = AtomicUsize::new(0);
+        let resyncs = Arc::new(AtomicUsize::new(0));
         let stream = scan_stream("digest_legacy");
-        let got = verified_protection(&follower, &stream, None, || async {
-            resyncs.fetch_add(1, Ordering::SeqCst);
-            Ok(())
-        })
-        .await
-        .unwrap();
+        let got = verified_protection(&follower, &stream, None, counted(&resyncs))
+            .await
+            .unwrap();
         assert!(got.is_none());
         assert_eq!(resyncs.load(Ordering::SeqCst), 0);
 
@@ -442,29 +510,60 @@ mod tests {
         assert!(scan.end_check().is_none());
     }
 
-    fn assert_refused(err: &Error) {
-        assert!(
-            matches!(err, Error::ErrorCode(ErrorCodes::ServiceUnavailable(reason))
-                if reason.starts_with(SDR_STATE_MISMATCH)),
-            "{err}"
-        );
+    #[tokio::test]
+    async fn a_leader_placeholder_is_refused_without_a_resync() {
+        let follower = PatternManager::empty();
+        let stream = scan_stream("digest_placeholder");
+        let before = config::metrics::SDR_STATE_MISMATCH_TOTAL
+            .with_label_values(&[ORG, "logs"])
+            .get();
+        for placeholder in [DIGEST_UNAVAILABLE, DIGEST_UNBUILT] {
+            let resyncs = Arc::new(AtomicUsize::new(0));
+            let err = verified_protection(&follower, &stream, Some(placeholder), counted(&resyncs))
+                .await
+                .unwrap_err();
+            assert_refused(&err);
+            assert_eq!(resyncs.load(Ordering::SeqCst), 0);
+        }
+        let after = config::metrics::SDR_STATE_MISMATCH_TOTAL
+            .with_label_values(&[ORG, "logs"])
+            .get();
+        assert!(after >= before + 2);
     }
 
     #[tokio::test]
-    async fn a_leader_placeholder_is_refused_by_an_unprotected_scan_node() {
+    async fn a_broken_local_pattern_keeps_its_error_and_resyncs_once_per_window() {
+        protect(global_manager(), "digest_broken");
+        let expected = leader_digest("digest_broken").unwrap();
         let follower = PatternManager::empty();
-        let stream = scan_stream("digest_placeholder");
-        for placeholder in ["unavailable", "unbuilt"] {
-            let resyncs = AtomicUsize::new(0);
-            let err = verified_protection(&follower, &stream, Some(placeholder), || async {
-                resyncs.fetch_add(1, Ordering::SeqCst);
-                Ok(())
-            })
-            .await
-            .unwrap_err();
-            assert_refused(&err);
-            assert_eq!(resyncs.load(Ordering::SeqCst), 1);
+        let ghost = PatternAssociation {
+            field: "msg".to_string(),
+            pattern_id: "never_inserted".to_string(),
+            policy: "Redact".to_string(),
+            apply_at: "AtSearch".to_string(),
+            ..Default::default()
+        };
+        let _ = follower.update_associations(
+            ORG,
+            StreamType::Logs,
+            "digest_broken",
+            vec![],
+            vec![ghost],
+        );
+        assert!(
+            follower
+                .search_protection(ORG, StreamType::Logs, "digest_broken")
+                .is_err()
+        );
+        let stream = scan_stream("digest_broken");
+        let resyncs = Arc::new(AtomicUsize::new(0));
+        for _ in 0..2 {
+            let err = verified_protection(&follower, &stream, Some(&expected), counted(&resyncs))
+                .await
+                .unwrap_err();
+            assert!(matches!(err, Error::ResourceError(_)), "{err}");
         }
+        assert_eq!(resyncs.load(Ordering::SeqCst), 1);
     }
 
     #[tokio::test]
@@ -475,7 +574,8 @@ mod tests {
         let follower = PatternManager::empty();
         protect(&follower, "digest_unprotected_leader");
         let stream = scan_stream("digest_unprotected_leader");
-        let err = verified_protection(&follower, &stream, Some(&expected), || async { Ok(()) })
+        let resyncs = Arc::new(AtomicUsize::new(0));
+        let err = verified_protection(&follower, &stream, Some(&expected), counted(&resyncs))
             .await
             .unwrap_err();
         assert_refused(&err);

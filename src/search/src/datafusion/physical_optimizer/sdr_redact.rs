@@ -59,15 +59,26 @@ use crate::datafusion::udf::fulltext::match_all::{FUZZY_MATCH_ALL_UDF_NAME, MATC
 
 /// Columns that copy raw data wholesale, so on a protected stream they are never returned.
 pub const RAW_COPY_COLUMNS: [&str; 2] = [ORIGINAL_DATA_COL_NAME, ALL_VALUES_COL_NAME];
+/// A leader's digest for a stream whose patterns it cannot build; no scan node can match it.
+pub const DIGEST_UNBUILT: &str = "unbuilt";
+/// A leader's digest while its pattern manager is not loaded; no scan node can match it.
+pub const DIGEST_UNAVAILABLE: &str = "unavailable";
 /// Ends a [`state_mismatch_reason`], so the stream name between prefix and suffix is never cut.
 const STATE_MISMATCH_SUFFIX: &str =
     ": search-time redaction state differs between nodes; retry shortly";
 /// Refusals of one stream within this window share one leader resync.
 #[cfg(feature = "enterprise")]
 const RESYNC_WINDOW: std::time::Duration = std::time::Duration::from_secs(5);
+/// A node that never converges refuses every scan of the stream, so its warning is sampled.
+#[cfg(feature = "enterprise")]
+const REFUSAL_LOG_WINDOW: std::time::Duration = std::time::Duration::from_secs(60);
 
 #[cfg(feature = "enterprise")]
 static RECENT_RESYNCS: std::sync::LazyLock<
+    parking_lot::Mutex<HashMap<String, std::time::Instant>>,
+> = std::sync::LazyLock::new(Default::default);
+#[cfg(feature = "enterprise")]
+static RECENT_REFUSAL_LOGS: std::sync::LazyLock<
     parking_lot::Mutex<HashMap<String, std::time::Instant>>,
 > = std::sync::LazyLock::new(Default::default);
 
@@ -223,12 +234,12 @@ pub fn stream_redaction_digest(
         return String::new();
     }
     let Some(manager) = PATTERN_MANAGER.get() else {
-        return "unavailable".to_string();
+        return DIGEST_UNAVAILABLE.to_string();
     };
     match manager.search_protection(org_id, stream_type, stream_name) {
         Ok(Some(protection)) => protection.digest,
         Ok(None) => String::new(),
-        Err(_) => "unbuilt".to_string(),
+        Err(_) => DIGEST_UNBUILT.to_string(),
     }
 }
 
@@ -278,6 +289,20 @@ pub fn resync_after_mismatch(org_id: &str, reason: &str) {
 
 #[cfg(not(feature = "enterprise"))]
 pub fn resync_after_mismatch(_org_id: &str, _reason: &str) {}
+
+/// Whether this caller starts the stream's resync: one per stream per [`RESYNC_WINDOW`].
+#[cfg(feature = "enterprise")]
+pub fn claim_resync(org_id: &str, stream_type: StreamType, stream_name: &str) -> bool {
+    let key = format!("{org_id}/{stream_type}/{stream_name}");
+    claim(&RECENT_RESYNCS, key, RESYNC_WINDOW)
+}
+
+/// Whether this caller logs the stream's refusal: one per stream per [`REFUSAL_LOG_WINDOW`].
+#[cfg(feature = "enterprise")]
+pub fn claim_refusal_log(org_id: &str, stream_type: StreamType, stream_name: &str) -> bool {
+    let key = format!("{org_id}/{stream_type}/{stream_name}");
+    claim(&RECENT_REFUSAL_LOGS, key, REFUSAL_LOG_WINDOW)
+}
 
 /// Filters the scan may evaluate: one reading a redacted column would run on the raw value,
 /// and `match_all` reads the FTS fields without naming them.
@@ -451,12 +476,14 @@ fn mismatched_stream(reason: &str) -> Option<(StreamType, String)> {
     Some((StreamType::from(stream_type), stream_name.to_string()))
 }
 
-/// Whether this caller starts the stream's resync: one per stream per [`RESYNC_WINDOW`].
 #[cfg(feature = "enterprise")]
-pub(crate) fn claim_resync(org_id: &str, stream_type: StreamType, stream_name: &str) -> bool {
-    let key = format!("{org_id}/{stream_type}/{stream_name}");
-    let mut recent = RECENT_RESYNCS.lock();
-    recent.retain(|_, at| at.elapsed() < RESYNC_WINDOW);
+fn claim(
+    recent: &parking_lot::Mutex<HashMap<String, std::time::Instant>>,
+    key: String,
+    window: std::time::Duration,
+) -> bool {
+    let mut recent = recent.lock();
+    recent.retain(|_, at| at.elapsed() < window);
     if recent.contains_key(&key) {
         return false;
     }

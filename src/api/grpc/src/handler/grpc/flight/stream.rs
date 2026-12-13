@@ -161,7 +161,7 @@ pub struct FlightEncoderStream {
     node_messages: NodeMessages,
     first_data: bool,
     done: bool,
-    /// Runs once the scan has produced every batch, before the stream ends successfully.
+    /// Runs before each encoded group is sent and once more before the stream ends.
     end_check: Option<ScanEndCheck>,
     /// query context + resources consumed by the stream's `Drop` teardown.
     ctx: StreamContext,
@@ -311,6 +311,12 @@ impl Stream for FlightEncoderStream {
                         && let Err(e) = this.encode_node_messages(false)
                     {
                         return this.fail(e);
+                    }
+                    // A reader that stops early never sees the end check, so each group is checked.
+                    if let Some(check) = &this.end_check
+                        && let Err(e) = check.verify()
+                    {
+                        return this.fail_with(error_status(&e));
                     }
                     // enqueue the whole group so the chunk's dictionary and records stay contiguous
                     this.queue.extend(group);

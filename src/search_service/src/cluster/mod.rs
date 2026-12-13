@@ -40,7 +40,8 @@ use usage_reporting::report_request_usage_stats;
 use crate::{
     LeaderInfo, SEARCH_SERVER,
     datafusion::{
-        physical_optimizer::sdr_redact::stream_digests, physical_plan::streaming_aggs_exec,
+        physical_optimizer::sdr_redact::{state_mismatch_reason, stream_digests},
+        physical_plan::streaming_aggs_exec,
     },
     input::{CacheMode, SearchInput},
     inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
@@ -175,14 +176,13 @@ pub(crate) async fn search(
     request.mark_protected_reader();
     let meta = Sql::new_from_req(&request, &query).await?;
     crate::raw_streams::load_redaction_state().await?;
-    let digests = planned_digests.cloned().unwrap_or_else(|| {
-        stream_digests(
-            org_id,
-            stream_type,
-            &meta.stream_names,
-            Some(&request.raw_streams),
-        )
-    });
+    let digests = stream_digests(
+        org_id,
+        stream_type,
+        &meta.stream_names,
+        Some(&request.raw_streams),
+    );
+    check_planned_digests(planned_digests, &digests)?;
     partition::aggregate::check_streaming_redaction(request.streaming_id.as_deref(), &digests)?;
     request.set_sdr_digests(digests);
 
@@ -330,6 +330,21 @@ pub(crate) fn search_role() -> String {
     "leader".to_string()
 }
 
+/// A cell search pinned to digests this leader no longer holds would be refused by every scan
+/// node, so it fails here with the same retryable 503.
+fn check_planned_digests(
+    planned: Option<&RedactionDigests>,
+    live: &RedactionDigests,
+) -> Result<(), Error> {
+    let Some((stream_type, stream)) = planned.and_then(|planned| planned.first_difference(live))
+    else {
+        return Ok(());
+    };
+    Err(Error::ErrorCode(
+        infra::errors::ErrorCodes::ServiceUnavailable(state_mismatch_reason(stream_type, &stream)),
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -358,5 +373,62 @@ mod tests {
         }
         assert_ne!(leader_trace_id(""), leader_trace_id(""));
         assert_eq!(leader_trace_id("abc123"), "abc123");
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn test_a_pinned_digest_the_leader_no_longer_holds_fails_fast() {
+        use config::meta::{
+            search::SDR_STATE_MISMATCH,
+            stream::{PatternAssociation, StreamType},
+        };
+        use datafusion::common::TableReference;
+        use infra::{errors::ErrorCodes, table::re_pattern::PatternEntry};
+        use o2_enterprise::enterprise::re_patterns::{PATTERN_MANAGER, PatternManager};
+
+        const ORG: &str = "cluster_pinned_digest";
+        if PATTERN_MANAGER.get().is_none() {
+            let _ = PATTERN_MANAGER.set(PatternManager::empty());
+        }
+        let mgr = PATTERN_MANAGER.get().unwrap();
+        mgr.insert_pattern(PatternEntry {
+            id: "cluster_pinned_secret".to_string(),
+            org: ORG.to_string(),
+            name: "cluster_pinned_secret".to_string(),
+            description: String::new(),
+            created_by: String::new(),
+            created_at: 0,
+            updated_at: 0,
+            pattern: r"SECRETVAL\d+".to_string(),
+        });
+        mgr.update_associations(
+            ORG,
+            StreamType::Logs,
+            "app",
+            vec![],
+            vec![PatternAssociation {
+                field: "msg".to_string(),
+                pattern_id: "cluster_pinned_secret".to_string(),
+                policy: "Redact".to_string(),
+                apply_at: "AtSearch".to_string(),
+                ..Default::default()
+            }],
+        )
+        .unwrap();
+        let streams = [TableReference::from("app")];
+        let raw = search::RawStreams::default();
+        let live = || stream_digests(ORG, StreamType::Logs, &streams, Some(&raw));
+        let pinned = live();
+        assert!(check_planned_digests(None, &live()).is_ok());
+        assert!(check_planned_digests(Some(&pinned), &live()).is_ok());
+
+        mgr.remove_stream_associations(ORG, StreamType::Logs, "app");
+        let err = check_planned_digests(Some(&pinned), &live()).unwrap_err();
+        assert!(
+            matches!(&err, Error::ErrorCode(ErrorCodes::ServiceUnavailable(reason))
+                if reason.starts_with(SDR_STATE_MISMATCH) && reason.contains("logs/app")),
+            "{err}"
+        );
+        assert!(err.to_unavailable_status().is_some());
     }
 }

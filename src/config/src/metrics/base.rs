@@ -2211,6 +2211,19 @@ pub static SDR_EVIDENCE_DROPPED_TOTAL: Lazy<IntCounterVec> = Lazy::new(|| {
     .expect("Metric created")
 });
 
+pub static SDR_STATE_MISMATCH_TOTAL: Lazy<IntCounterVec> = Lazy::new(|| {
+    IntCounterVec::new(
+        Opts::new(
+            "sdr_state_mismatch_total",
+            "Scans refused because the scan node's search-time redaction state differs from the leader's",
+        )
+        .namespace(NAMESPACE)
+        .const_labels(create_const_labels()),
+        &["organization", "stream_type"],
+    )
+    .expect("Metric created")
+});
+
 // service streams cache stats
 pub static SERVICE_STREAMS_CACHE_BYTES: Lazy<IntGaugeVec> = Lazy::new(|| {
     IntGaugeVec::new(
@@ -3992,6 +4005,9 @@ pub(crate) fn register(registry: &Registry) {
     registry
         .register(Box::new(SDR_EVIDENCE_DROPPED_TOTAL.clone()))
         .expect("Metric registered");
+    registry
+        .register(Box::new(SDR_STATE_MISMATCH_TOTAL.clone()))
+        .expect("Metric registered");
 
     // service streams cache
     registry
@@ -4418,12 +4434,18 @@ mod tests {
         SDR_EVIDENCE_DROPPED_TOTAL
             .with_label_values(&["org", "queue_full"])
             .inc();
+        SDR_STATE_MISMATCH_TOTAL
+            .with_label_values(&["org", "logs"])
+            .inc();
         let registry = Registry::new();
         registry
             .register(Box::new(SDR_REDACTED_REGIONS_TOTAL.clone()))
             .unwrap();
         registry
             .register(Box::new(SDR_EVIDENCE_DROPPED_TOTAL.clone()))
+            .unwrap();
+        registry
+            .register(Box::new(SDR_STATE_MISMATCH_TOTAL.clone()))
             .unwrap();
 
         let const_labels = create_const_labels();
@@ -4436,6 +4458,11 @@ mod tests {
                 .collect();
             let expected: Vec<String> = if family.name().ends_with("sdr_redacted_regions_total") {
                 ["organization", "policy", "stream_type"]
+                    .iter()
+                    .map(|s| s.to_string())
+                    .collect()
+            } else if family.name().ends_with("sdr_state_mismatch_total") {
+                ["organization", "stream_type"]
                     .iter()
                     .map(|s| s.to_string())
                     .collect()

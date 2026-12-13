@@ -13,7 +13,12 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use std::{fmt::Debug, pin::Pin, sync::atomic::Ordering, task::Poll};
+use std::{
+    fmt::Debug,
+    pin::Pin,
+    sync::{Arc, atomic::Ordering},
+    task::Poll,
+};
 
 use arrow::array::RecordBatch;
 use arrow_flight::{
@@ -30,6 +35,7 @@ use flight::{
     decoder::FlightDataDecoder,
 };
 use futures::{Stream, StreamExt, ready};
+use parking_lot::Mutex;
 use tonic::Streaming;
 
 use crate::{
@@ -140,14 +146,7 @@ impl Stream for FlightDecoderStream {
                         self.query_context.is_querier,
                         self.query_context.start.elapsed().as_millis(),
                     );
-                    if let FlightError::Tonic(status) = &e
-                        && is_state_mismatch(status)
-                    {
-                        poll = Poll::Ready(Some(Err(e)));
-                        break;
-                    }
-                    process_partial_err(self.query_context.partial_err.clone(), e.into());
-                    poll = Poll::Ready(None);
+                    poll = Poll::Ready(end_on_error(e, &self.query_context.partial_err));
                     break;
                 }
                 // translate data
@@ -261,6 +260,18 @@ impl Drop for FlightDecoderStream {
     }
 }
 
+/// A scan node's redaction state mismatch fails the query; any other peer error is kept as a
+/// partial error and ends this node's stream.
+fn end_on_error(e: FlightError, partial_err: &Arc<Mutex<String>>) -> Option<Result<RecordBatch>> {
+    if let FlightError::Tonic(status) = &e
+        && is_state_mismatch(status)
+    {
+        return Some(Err(e));
+    }
+    process_partial_err(partial_err.clone(), e.into());
+    None
+}
+
 fn record_poll(
     metrics: &RemoteScanMetrics,
     poll: Poll<Option<Result<RecordBatch>>>,
@@ -271,4 +282,31 @@ fn record_poll(
         metrics.record_output(batch);
     }
     poll
+}
+
+#[cfg(test)]
+mod tests {
+    use config::meta::stream::StreamType;
+    use infra::errors::{Error, ErrorCodes};
+
+    use super::*;
+    use crate::datafusion::physical_optimizer::sdr_redact::state_mismatch_reason;
+
+    #[test]
+    fn a_mismatch_refusal_is_an_error_and_any_other_is_partial() {
+        let partial_err = Arc::new(Mutex::new(String::new()));
+        let refusal = Error::ErrorCode(ErrorCodes::ServiceUnavailable(state_mismatch_reason(
+            StreamType::Logs,
+            "app",
+        )))
+        .to_unavailable_status()
+        .unwrap();
+        let got = end_on_error(FlightError::Tonic(Box::new(refusal)), &partial_err);
+        assert!(matches!(got, Some(Err(FlightError::Tonic(_)))));
+        assert!(partial_err.lock().is_empty());
+
+        let other = tonic::Status::internal("disk gone");
+        assert!(end_on_error(FlightError::Tonic(Box::new(other)), &partial_err).is_none());
+        assert!(partial_err.lock().contains("disk gone"));
+    }
 }
