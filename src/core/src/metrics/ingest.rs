@@ -51,7 +51,7 @@ use crate::{
         PartitionMemo, TriggerAlertData, check_record_columns_limit, entries_request_stats,
         get_stream_partition_keys, get_thread_id, inferred_column_type, newly_enabled_uds_fields,
         refactor_map, repack_records, report_unredactable_alerts, schema_records_to_entries,
-        sdr_outputs::{OutputRedaction, alert_rows, output_redaction},
+        sdr_outputs::{OutputRedaction, RedactionUnavailable, alert_rows, output_redaction},
         spawn_realtime_triggers, write_entries,
     },
     pipeline::batch_execution::ExecutablePipeline,
@@ -79,6 +79,8 @@ pub(super) enum PipelineFailure {
         stream_name: String,
         records: usize,
         message: String,
+        /// The source's search-time redaction failed, so a retry may succeed.
+        redaction_unavailable: bool,
     },
     /// Outputs bound for `stream_name` that `side_of` refused; `error` is the pipeline's report.
     DroppedOutputs {
@@ -237,6 +239,7 @@ pub(super) async fn run_pipelines<T: Clone>(
                         stream_name: stream_name.clone(),
                         records: records.len(),
                         message,
+                        redaction_unavailable: e.is::<RedactionUnavailable>(),
                     });
                     continue;
                 }

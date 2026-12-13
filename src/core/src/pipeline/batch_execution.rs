@@ -58,7 +58,9 @@ use usage_reporting::publish_error;
 
 use crate::{
     alerts::{ConditionExt, ConditionGroupExt},
-    ingestion::sdr_outputs::{OutputRedaction, output_redaction, redact_pipeline_input},
+    ingestion::sdr_outputs::{
+        OutputRedaction, RedactionUnavailable, output_redaction, redact_pipeline_input,
+    },
 };
 
 /// Largest destination response body echoed back into node outputs and errors.
@@ -1258,18 +1260,19 @@ impl ExecutablePipeline {
         };
         match redaction {
             OutputRedaction::Unprotected => Ok(()),
-            OutputRedaction::Unavailable(reason) => Err(anyhow!(reason.clone())),
-            OutputRedaction::Protected(fields) => {
-                redact_pipeline_input(
-                    &source.org_id,
-                    source.stream_type,
-                    &source.stream_name,
-                    fields,
-                    records,
-                    source.stream_type == StreamType::Metrics,
-                )
-                .await
+            OutputRedaction::Unavailable(reason) => {
+                Err(RedactionUnavailable(reason.clone()).into())
             }
+            OutputRedaction::Protected(fields) => redact_pipeline_input(
+                &source.org_id,
+                source.stream_type,
+                &source.stream_name,
+                fields,
+                records,
+                source.stream_type == StreamType::Metrics,
+            )
+            .await
+            .map_err(|e| anyhow::Error::from(RedactionUnavailable(e.to_string()))),
         }
     }
 
@@ -4983,29 +4986,32 @@ mod tests {
             .process_batch("sdr_pl", sdr_input(), Some("pl_broken".to_string()))
             .await;
 
-        let error = result
-            .expect_err("an unredactable batch must not run")
-            .to_string();
-        assert!(error.contains("pl_broken"), "{error}");
+        let error = result.expect_err("an unredactable batch must not run");
+        assert!(error.is::<RedactionUnavailable>(), "{error}");
+        assert!(error.to_string().contains("pl_broken"), "{error}");
     }
 
     #[cfg(feature = "enterprise")]
     #[tokio::test]
-    async fn realtime_pipeline_refuses_non_object_input_of_a_protected_stream() {
+    async fn realtime_pipeline_drops_only_the_non_object_input_of_a_protected_stream() {
         crate::ingestion::sdr_outputs::protect_test_stream("sdr_pl", StreamType::Logs, "pl_array")
             .await;
         let pipeline = sdr_pipeline("pl_array", copy_email_function()).await;
         let mut records = sdr_input();
-        records.push(json::json!(["alice@corp.com"]));
+        records.push(json::json!(["bob@corp.com"]));
 
-        let result = pipeline
+        let results = pipeline
             .process_batch("sdr_pl", records, Some("pl_array".to_string()))
-            .await;
+            .await
+            .unwrap();
 
-        let error = result
-            .expect_err("a non-object record must not run")
-            .to_string();
-        assert!(error.contains("pl_array"), "{error}");
+        let rows = sdr_dst_rows(&results);
+        assert!(
+            rows.iter().any(|row| row["email"] == "[REDACTED]"),
+            "{rows:?}"
+        );
+        let text = json::to_string(&rows).unwrap();
+        assert!(!text.contains("@corp.com"), "{text}");
     }
 
     fn branch_metadata() -> ProcessMetadata {

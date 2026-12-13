@@ -122,6 +122,9 @@ pub struct StreamStatus {
     pub status: RecordStatus,
     #[serde(skip_serializing, skip_deserializing)]
     pub items: Vec<HashMap<String, BulkResponseItem>>,
+    /// A pipeline batch failed because search-time redaction could not be applied.
+    #[serde(skip_serializing, skip_deserializing)]
+    pub redaction_unavailable: bool,
 }
 
 impl StreamStatus {
@@ -130,6 +133,7 @@ impl StreamStatus {
             name: name.to_string(),
             status: RecordStatus::default(),
             items: vec![],
+            redaction_unavailable: false,
         }
     }
 }

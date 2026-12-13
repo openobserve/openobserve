@@ -67,7 +67,7 @@ use super::{
 use crate::{
     ingestion::{
         check_ingestion_allowed,
-        sdr_outputs::{OutputRedaction, pipeline_source_redaction},
+        sdr_outputs::{OutputRedaction, RedactionUnavailable, pipeline_source_redaction},
     },
     logs::handle_timestamp_for_value,
     pipeline::batch_execution::ExecutablePipeline,
@@ -631,6 +631,7 @@ async fn ingest_inner(
                     );
                     stream_status.status.failed += records_count as u32;
                     stream_status.status.error = format!("Pipeline batch execution error: {e}");
+                    stream_status.redaction_unavailable |= e.is::<RedactionUnavailable>();
                     metrics::INGEST_ERRORS
                         .with_label_values(&[
                             org_id,

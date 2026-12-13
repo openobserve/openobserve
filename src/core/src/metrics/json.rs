@@ -273,6 +273,7 @@ fn apply_pipeline_failures(
                 stream_name,
                 records,
                 message,
+                ..
             } => {
                 fail_stream(stream_status_map, &stream_name, records, message);
             }
@@ -1664,6 +1665,7 @@ mod tests {
                 stream_name: "other".to_string(),
                 records: 1,
                 message: "batch failed".to_string(),
+                redaction_unavailable: false,
             },
         ];
         let mut stream_status_map = HashMap::new();

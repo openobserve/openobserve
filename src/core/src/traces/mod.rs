@@ -2149,7 +2149,10 @@ async fn redacted_alert_rows(
     if redaction == OutputRedaction::Unprotected {
         return None;
     }
-    let rows = records.iter().map(|(_, record)| record.clone()).collect();
+    let rows = match redaction {
+        OutputRedaction::Unavailable(_) => Vec::new(),
+        _ => records.iter().map(|(_, record)| record.clone()).collect(),
+    };
     match alert_rows(&redaction, org_id, StreamType::Traces, stream_name, rows) {
         Ok(rows) => Some(rows),
         Err(reason) => {

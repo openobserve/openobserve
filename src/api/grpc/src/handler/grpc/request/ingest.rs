@@ -820,7 +820,7 @@ mod tests {
                     failed,
                     ..Default::default()
                 },
-                items: vec![],
+                ..Default::default()
             }],
         );
         resp.error = error.map(str::to_string);

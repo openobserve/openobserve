@@ -660,14 +660,14 @@ pub async fn remote_write(
             ingest::PipelineFailure::DroppedOutputs { error, .. } => {
                 usage_reporting::publish_error(*error).await
             }
-            // already logged by `run_pipelines`; the samples it held were not written
+            // a 4xx is never retried, and the redaction may be back on the next attempt
             ingest::PipelineFailure::Batch {
-                records, message, ..
-            } => {
-                written.samples = written.samples.saturating_sub(records);
-                rejection.get_or_insert(message);
-            }
-            ingest::PipelineFailure::MissingInputs { .. } => {}
+                message,
+                redaction_unavailable: true,
+                ..
+            } => return Err(Error::ResourceError(message).into()),
+            ingest::PipelineFailure::MissingInputs { .. }
+            | ingest::PipelineFailure::Batch { .. } => {}
         }
     }
     for (stream_name, records) in pipeline_outputs {

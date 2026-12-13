@@ -388,8 +388,8 @@ async fn ingest_with_blocked_streams(
                         .iter()
                         .flat_map(|item| item.values())
                         .any(|item| item.error.is_some());
-                    // a failed pipeline batch counts its records here but adds no items
-                    bulk_res.errors |= status.status.failed > status.status.policy_dropped;
+                    // a batch refused for redaction adds no items, yet a retry may store it
+                    bulk_res.errors |= status.redaction_unavailable;
                     bulk_res.items.extend(status.items);
                 }
             }

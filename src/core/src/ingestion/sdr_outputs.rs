@@ -56,6 +56,19 @@ impl OutputRedaction {
     }
 }
 
+/// A realtime pipeline batch refused because its source's search-time redaction failed; a retry
+/// may succeed, unlike a batch the pipeline itself rejected.
+#[derive(Debug)]
+pub struct RedactionUnavailable(pub String);
+
+impl std::fmt::Display for RedactionUnavailable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for RedactionUnavailable {}
+
 /// The search-time protection of a stream; fails closed while the pattern manager is down.
 #[cfg(feature = "enterprise")]
 pub async fn output_redaction(org: &str, stype: StreamType, stream: &str) -> OutputRedaction {
@@ -122,10 +135,9 @@ pub async fn redact_pipeline_input(
     records: &mut [Value],
     flat: bool,
 ) -> anyhow::Result<()> {
-    if let Some(idx) = records.iter().position(|record| !record.is_object()) {
-        anyhow::bail!(
-            "record {idx} of stream {org}/{stype}/{stream} is not a JSON object, so its search-time protected fields cannot be redacted"
-        );
+    // A non-object is never stored in the source; null is how a pipeline drops a record in place.
+    for record in records.iter_mut().filter(|record| !record.is_object()) {
+        *record = Value::Null;
     }
     if let Some(keep) = packed_all_columns(org, stype, stream, fields).await {
         mask_packed_values(records.iter_mut().filter_map(Value::as_object_mut), &keep);
@@ -580,6 +592,37 @@ mod tests {
                 assert_eq!(actual, expected[0], "{shape} at level {level}");
             }
         }
+
+        // Below the flatten level the value is stored inside its parent's text, which a search
+        // of `user_email` never redacts, so the walk redacts more there and never less.
+        test_pattern_manager()
+            .await
+            .update_associations(
+                ORG,
+                StreamType::Logs,
+                "nested_deep",
+                vec![],
+                vec![config::meta::stream::PatternAssociation {
+                    field: "user_email".to_string(),
+                    pattern_id: "sdr_out_email".to_string(),
+                    policy: "Redact".to_string(),
+                    apply_at: "AtSearch".to_string(),
+                    ..Default::default()
+                }],
+            )
+            .unwrap();
+        let fields = fields("nested_deep").await;
+        let shape = json!({"user": {"email": "a@corp.com", "name": "a"}, "msg": "hi"});
+        for level in [0, 1, 3] {
+            let mut nested = vec![shape.clone()];
+            redact_nested_records(ORG, StreamType::Logs, "nested_deep", &fields, &mut nested)
+                .unwrap();
+            let actual = flat(nested.remove(0), level);
+            let text = Value::Object(actual.clone()).to_string();
+            assert!(!text.contains("a@corp.com"), "{text} at level {level}");
+            assert!(text.contains("[REDACTED]"), "{text} at level {level}");
+            assert_eq!(actual["msg"], "hi");
+        }
     }
 
     #[tokio::test]
@@ -642,11 +685,15 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn non_object_pipeline_input_fails_closed() {
+    async fn non_object_pipeline_input_is_dropped_alone() {
         protect_test_stream(ORG, StreamType::Logs, "arrays").await;
         let fields = fields("arrays").await;
-        let mut records = vec![json!({"email": "a@corp.com"}), json!(["b@corp.com"])];
-        let error = redact_pipeline_input(
+        let mut records = vec![
+            json!({"email": "a@corp.com"}),
+            json!(["b@corp.com"]),
+            json!("c@corp.com"),
+        ];
+        redact_pipeline_input(
             ORG,
             StreamType::Logs,
             "arrays",
@@ -655,8 +702,11 @@ mod tests {
             false,
         )
         .await
-        .unwrap_err();
-        assert!(error.to_string().contains("arrays"), "{error}");
+        .unwrap();
+        assert_eq!(
+            records,
+            vec![json!({"email": "[REDACTED]"}), Value::Null, Value::Null]
+        );
     }
 
     #[test]

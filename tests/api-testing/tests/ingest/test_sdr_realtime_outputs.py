@@ -13,6 +13,7 @@ the sinks: they carry no association, so root sees exactly what was stored or de
 ENTERPRISE ONLY. A build without it has no `re_patterns` routes, so the suite skips.
 """
 
+import base64
 import json
 import os
 from contextlib import ExitStack
@@ -20,6 +21,7 @@ import time
 import uuid
 
 import pytest
+import requests
 
 from support.wait import wait_until
 
@@ -97,6 +99,32 @@ def _set_association(session, base_url, stream, assoc, action):
     body = {"pattern_associations": {"add": [], "remove": []}}
     body["pattern_associations"][action] = [assoc]
     return session.put(_api(base_url, f"streams/{stream}/settings?type=logs"), json=body)
+
+
+def _reader_session(session, base_url, cleanup):
+    """A non-root admin: root reads protected streams raw, so only this user shows redaction."""
+    email = f"sdr_rt_reader_{_suffix()}@example.com"
+    password = "SdrReaderPass#12345"
+    resp = session.post(
+        _api(base_url, "users"),
+        json={"email": email, "password": password, "first_name": "sdr", "last_name": "reader", "role": "admin"},
+    )
+    cleanup(lambda: session.delete(_api(base_url, f"users/{email}")))
+    assert resp.status_code in (200, 201), f"reader: {resp.status_code} {resp.text}"
+    reader = requests.Session()
+    token = base64.b64encode(f"{email}:{password}".encode()).decode()
+    reader.headers.update({"Authorization": f"Basic {token}"})
+    return reader
+
+
+def _wait_until_redacted(reader, base_url, stream):
+    """Waits until the association is effective: the seeded email reads back redacted."""
+
+    def redacted():
+        hits = _search(reader, base_url, f"SELECT email FROM \"{stream}\" WHERE level = 'seed'")
+        return hits and all(hit.get("email") == "[REDACTED]" for hit in hits)
+
+    wait_until(redacted, timeout=60, interval=2, msg=f"association effective on {stream}")
 
 
 def _alert_payload(name, stream, condition, destination):
@@ -204,6 +232,10 @@ def _build(session, base_url, cleanup):
         resp = _set_association(session, base_url, stream, assoc, "add")
         cleanup(lambda stream=stream, assoc=assoc: _set_association(session, base_url, stream, assoc, "remove"))
         assert resp.status_code == 200, f"associate {stream}: {resp.status_code} {resp.text}"
+    # An alert or pipeline that runs before the association does would see the raw value.
+    reader = _reader_session(session, base_url, cleanup)
+    for stream in (names["alert_src"], names["pipeline_src"]):
+        _wait_until_redacted(reader, base_url, stream)
 
     resp = session.post(
         _api(base_url, "alerts/templates"),

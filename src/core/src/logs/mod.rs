@@ -205,9 +205,12 @@ impl RequestAlerts {
         if self.alerts.is_empty() || self.redaction == OutputRedaction::Unprotected {
             return;
         }
-        let rows = records
-            .filter_map(|record| record.as_object().cloned())
-            .collect();
+        let rows = match self.redaction {
+            OutputRedaction::Unavailable(_) => Vec::new(),
+            _ => records
+                .filter_map(|record| record.as_object().cloned())
+                .collect(),
+        };
         match alert_rows(&self.redaction, org_id, StreamType::Logs, stream_name, rows) {
             Ok(rows) => {
                 for row in &rows {
