@@ -74,6 +74,9 @@ export const GATE_PREDICATES: Record<string, (c: NavGateContext) => boolean> = {
   telemetryAdvisor: (c) => c.isEnterprise && c.telemetryAdvisorEnabled,
   // `autoresolve_enabled` already folds in the licence and the deployment flag, so a locked licence hides it.
   autoresolve: (c) => c.isEnterprise && c.autoresolveEnabled,
+  // Incidents' build gate, and the map reads the service graph, which is licensed with Traces.
+  incidentMap: (c) =>
+    (c.isEnterprise || c.isCloud) && featureState(c.features, "traces") !== "locked",
 };
 
 /**
@@ -248,9 +251,8 @@ export const NAV_GROUPS: NavGroupDef[] = [
         name: "incidentMap",
         categoryKey: "menu.response",
         requires: "incidentList",
-        gate: "incidents",
+        gate: "incidentMap",
         feature: "incidents",
-        alsoFeature: "traces",
       },
       {
         titleKey: "menu.autoresolve",

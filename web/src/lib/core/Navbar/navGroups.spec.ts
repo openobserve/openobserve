@@ -1074,9 +1074,8 @@ describe("GATE_PREDICATES", () => {
     expect(map).toMatchObject({
       name: "incidentMap",
       requires: "incidentList",
-      gate: "incidents",
+      gate: "incidentMap",
       feature: "incidents",
-      alsoFeature: "traces",
     });
     const entries = groupNavLinks([link("home"), link("alertList")], undefined, oncallOff);
     const reliability = entries.find(
@@ -1220,7 +1219,8 @@ describe("flyout children of an OSS build", () => {
       every,
       { ...open, databaseMonitoring: true, features: ossLicense },
       ossFeature,
-      () => true,
+      // The Incident Map route is registered on Enterprise builds only, so hasRoute drops it here.
+      (name) => name !== "incidentMap",
     );
     const keyOf = (c: { name: string; tab?: string }) => (c.tab ? `${c.name}:${c.tab}` : c.name);
     expect(kept.map(keyOf).sort()).toEqual(Object.keys(openOnOss).sort());
@@ -1255,6 +1255,30 @@ describe("flyout children of an OSS build", () => {
 
     it("does not touch the Incidents entry when only Traces is locked", () => {
       expect(names({ traces: "locked", incidents: "enabled" })).toContain("incidentList");
+    });
+
+    it("follows the Incidents license: hidden drops it, locked keeps it with a lock", () => {
+      expect(names({ incidents: "hidden" })).toEqual([]);
+      const locked = visibleNavChildren(
+        children(["incidentMap"]),
+        { ...open, isEnterprise: true, features: { incidents: "locked" } },
+        enterprise,
+        () => true,
+      );
+      expect(locked.map((c) => [c.name, c.licenseLocked])).toEqual([["incidentMap", true]]);
+    });
+
+    it.each([
+      ["a Cloud build", { isEnterprise: false, isCloud: true, rbac: true }, true],
+      ["an OSS build", { isEnterprise: false, isCloud: false, rbac: true }, false],
+    ])("is %s: listed only where Incidents is", (_label, build, listed) => {
+      const kept = visibleNavChildren(
+        children(["incidentList", "incidentMap"]),
+        { ...open, ...build },
+        build,
+        () => true,
+      ).map((c) => c.name);
+      expect(kept).toEqual(listed ? ["incidentList", "incidentMap"] : []);
     });
   });
 

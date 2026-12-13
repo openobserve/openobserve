@@ -16,9 +16,6 @@ export function visibleNavChildren(
   return children
     .filter((child) => hasRoute(child.name) && !context.hiddenMenus.has(child.name))
     .flatMap((child): SubnavChild[] => {
-      if (child.alsoFeature && featureState(context.features, child.alsoFeature) === "locked") {
-        return [];
-      }
       if (child.gate && isFeatureKey(child.gate)) {
         const access = checkFeatureAccess(child.gate, featureContext);
         if (!access.visible) return [];
