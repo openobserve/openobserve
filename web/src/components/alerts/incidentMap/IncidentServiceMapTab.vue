@@ -15,15 +15,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
-  <p
+  <OContent
     v-if="!subject.service"
-    class="text-text-secondary px-page-edge pt-2 text-sm"
+    as="p"
+    class="text-text-secondary pt-2 text-sm"
     data-test="incident-service-map-no-service"
   >
     {{ t("alerts.incidents.map.reason.tabNoService") }}
-  </p>
+  </OContent>
   <div v-else class="flex min-h-0 flex-1 flex-col gap-2" data-test="incident-service-map">
-    <div class="px-page-edge flex shrink-0 flex-wrap items-center justify-end gap-2 pt-2">
+    <OContent class="flex shrink-0 flex-wrap items-center justify-end gap-2 pt-2">
       <DateTime
         auto-apply
         menu-align="end"
@@ -49,7 +50,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         @click="openMap(subject)"
         >{{ t("alerts.incidents.map.viewOnMap") }}</OButton
       >
-    </div>
+    </OContent>
     <IncidentMap
       ref="mapRef"
       :time-range="timeRange"
@@ -64,6 +65,7 @@ import { computed, ref } from "vue";
 import { useI18nTyped } from "@/types/i18n";
 import DateTime from "@/components/DateTime.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
+import OContent from "@/lib/core/Content/OContent.vue";
 import ORefreshButton from "@/lib/core/RefreshButton/ORefreshButton.vue";
 import { getConsumableRelativeTime } from "@/utils/date";
 import IncidentMap from "./IncidentMap.vue";
