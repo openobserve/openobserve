@@ -40,6 +40,8 @@ export const sanitizeMarkdownPanel = (
     FORBID_TAGS: ["style"],
     RETURN_DOM_FRAGMENT: true,
   });
+  // DOMPurify returns null for a frameset document, which has no body
+  if (!fragment) return "";
   inspect?.(fragment);
   // serialize inside the purifier's inert document, so nothing loads before the caller mounts it
   const holder = fragment.ownerDocument.createElement("div");

@@ -58,6 +58,17 @@ describe("markdownPanelSanitizer", () => {
   });
 
   describe("sanitizeMarkdownPanel", () => {
+    it("renders a frameset document as an empty string without calling inspect", () => {
+      let inspected = false;
+
+      expect(
+        sanitizeMarkdownPanel('<frameset><frame src="https://x.example/"></frameset>', () => {
+          inspected = true;
+        }),
+      ).toBe("");
+      expect(inspected).toBe(false);
+    });
+
     it("opens a cross-origin Markdown link in a new tab with noopener", () => {
       const link = render(
         marked("[Runbook](https://docs.example.org/runbook)") as string,

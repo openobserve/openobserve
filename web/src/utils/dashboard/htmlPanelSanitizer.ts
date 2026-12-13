@@ -59,6 +59,8 @@ export const sanitizeHtmlPanel = (
     FORCE_BODY: true,
     RETURN_DOM_FRAGMENT: true,
   });
+  // DOMPurify returns null for a frameset document, which has no body
+  if (!fragment) return document.createDocumentFragment();
 
   fragment.querySelectorAll("style").forEach((styleEl) => {
     styleEl.textContent = escapeStyleText(

@@ -183,6 +183,22 @@ describe("renderMarkdownPanel resource guard", () => {
     expect(out.querySelector("span")?.getAttribute("style")).toBe("background:url()");
   });
 
+  it("renders a frameset document as an empty string", () => {
+    expect(
+      renderMarkdownPanel('<frameset><frame src="https://x.example/?v=${e}"></frameset>', {
+        values: [QUERY_VAR],
+      }),
+    ).toBe("");
+  });
+
+  it("drops data-derived url() in an SVG filter attribute", () => {
+    const out = renderWith('<svg><rect filter="url(https://x.example/?v=${e}#f)"></rect></svg>', [
+      QUERY_VAR,
+    ]);
+
+    expect(out.querySelector("rect")?.getAttribute("filter")).toBe("url()");
+  });
+
   it("keeps static, custom-variable and same-origin images and data-derived links", () => {
     const out = renderWith(
       "![s](https://cdn.example/logo.png) ![c](https://cdn.example/${c}.png) ![o](/web/x?v=${e}) [l](https://x.example/?v=${e})",

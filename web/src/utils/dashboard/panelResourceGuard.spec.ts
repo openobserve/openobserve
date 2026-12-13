@@ -96,6 +96,26 @@ describe("stripUnlistedResourceUrls", () => {
     expect(out.querySelector("use")?.hasAttribute("xlink:href")).toBe(false);
   });
 
+  it("empties data-derived url() in SVG presentation attributes, keeping static ones", () => {
+    const attrs = ["filter", "mask", "clip-path", "fill", "stroke", "marker-start", "cursor"];
+    const rect = (value: string) =>
+      `<svg><rect ${attrs.map((a) => `${a}="url(https://x.example/${value}#f)"`).join(" ")} marker-end="url(https://cdn.example/m.svg#m)"></rect></svg>`;
+    const el = guard(rect("o2qv"), rect("alice")).querySelector("rect");
+
+    for (const attr of attrs) expect(el?.getAttribute(attr)).toBe("url()");
+    expect(el?.getAttribute("marker-end")).toBe("url(https://cdn.example/m.svg#m)");
+  });
+
+  it("removes data-derived href on feImage, pattern and textPath", () => {
+    const svg = (value: string) =>
+      `<svg><filter><feImage href="https://x.example/${value}"></feImage></filter><pattern xlink:href="https://x.example/${value}"></pattern><text><textPath href="https://x.example/${value}#p">t</textPath></text></svg>`;
+    const out = guard(svg("o2qv"), svg("alice"));
+
+    expect(out.querySelector("feImage")?.hasAttribute("href")).toBe(false);
+    expect(out.querySelector("pattern")?.hasAttribute("xlink:href")).toBe(false);
+    expect(out.querySelector("textPath")?.hasAttribute("href")).toBe(false);
+  });
+
   it("keeps a data-derived anchor href and always strips ping", () => {
     const out = guard(
       '<a href="https://x.example/?v=o2qv" ping="https://y.example/">t</a>',
