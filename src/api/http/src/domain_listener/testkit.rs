@@ -34,6 +34,7 @@ use futures::future::BoxFuture;
 use o2_enterprise::enterprise::status_pages::cert_store::{
     PageGate, PageRef, Readiness, StoreEntry,
 };
+use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpStream,
@@ -60,6 +61,8 @@ use super::{
 
 pub(super) const HOST: &str = "status.brand.test";
 pub(super) const SLUG: &str = "brand-status";
+/// Well above the 800 descriptors of the largest test: 400 connections, two ends each.
+const OPEN_FILES: u64 = 4096;
 
 /// An in-memory `Directory`; every certificate it hands out counts the signatures made with it.
 pub(super) struct Fake {
@@ -501,6 +504,22 @@ pub(super) fn local_plan(proxy: Proxy) -> Plan {
 pub(super) fn free_port() -> SocketAddr {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     listener.local_addr().unwrap()
+}
+
+/// Raises the soft open-file limit to `OPEN_FILES`, or to the hard limit if that is lower: a macOS
+/// shell starts at 256, too few for a test that holds hundreds of connections.
+pub(super) fn raise_open_file_limit() {
+    let limit = getrlimit(Resource::Nofile);
+    if limit.current.is_some_and(|current| current < OPEN_FILES) {
+        let current = limit
+            .maximum
+            .map_or(OPEN_FILES, |maximum| maximum.min(OPEN_FILES));
+        let raised = Rlimit {
+            current: Some(current),
+            maximum: limit.maximum,
+        };
+        setrlimit(Resource::Nofile, raised).unwrap();
+    }
 }
 
 /// One plain HTTP/1 request, after whatever bytes `preface` holds; the status and the response.

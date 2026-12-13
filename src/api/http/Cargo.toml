@@ -106,6 +106,7 @@ openobserve-synthetics.workspace = true
 prometheus.workspace = true
 prost.workspace = true
 rcgen = "0.14"
+rustix = { version = "1", features = ["process"] }
 sea-orm.workspace = true
 svix-ksuid.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
