@@ -167,14 +167,34 @@ async fn run_org(org: &str, now: i64) -> anyhow::Result<Summary> {
         .map(|l| ((l.incident_a.clone(), l.incident_b.clone()), l))
         .collect();
     let changed = changes(org, &desired, &held, now);
-    for row in &changed {
-        alert_incident_links::put(row.clone()).await?;
-        publish(row).await;
-    }
+    let written = write_published(
+        changed,
+        async |row| publish(row).await,
+        async |row| Ok(alert_incident_links::put(row).await?),
+    )
+    .await?;
     Ok(Summary {
         pairs: pairs.len(),
-        written: changed.len(),
+        written,
     })
+}
+
+/// A row whose publish fails is not written, so the next pass finds it changed and retries.
+async fn write_published(
+    rows: Vec<link_rows::Model>,
+    publish: impl AsyncFn(&link_rows::Model) -> anyhow::Result<()>,
+    put: impl AsyncFn(link_rows::Model) -> anyhow::Result<()>,
+) -> anyhow::Result<usize> {
+    let mut written = 0;
+    for row in rows {
+        if let Err(e) = publish(&row).await {
+            log::error!("[SUPER_CLUSTER] Failed to publish an incident link: {e}");
+            continue;
+        }
+        put(row).await?;
+        written += 1;
+    }
+    Ok(written)
 }
 
 /// Reads the calls of the services these pairs touch and judges each pair.
@@ -316,18 +336,17 @@ fn row_of(
 }
 
 /// Only the scheduler region computes links; the others take them from the queue.
-async fn publish(row: &link_rows::Model) {
+async fn publish(row: &link_rows::Model) -> anyhow::Result<()> {
     let replicates = o2_enterprise::enterprise::common::config::get_config()
         .super_cluster
         .enabled
         && !config::get_config().common.local_mode;
     if !replicates {
-        return;
+        return Ok(());
     }
     let msg = IncidentLinkMessage { link: row.clone() };
-    if let Err(e) = incident_link(&msg).await {
-        log::error!("[SUPER_CLUSTER] Failed to publish an incident link: {e}");
-    }
+    incident_link(&msg).await?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -521,6 +540,45 @@ mod tests {
             pool.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(),
             ["a", "b"]
         );
+    }
+
+    #[tokio::test]
+    async fn a_row_whose_publish_fails_is_not_written() {
+        let rows = vec![
+            link_row("a", "b", "a_to_b", "[]"),
+            link_row("c", "d", "none", "[]"),
+        ];
+        let put = std::sync::Mutex::new(Vec::new());
+        let written = write_published(
+            rows,
+            async |row| {
+                anyhow::ensure!(row.incident_a != "a", "queue down");
+                Ok(())
+            },
+            async |row| {
+                put.lock().unwrap().push(row.incident_a);
+                Ok(())
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!((written, put.into_inner().unwrap()), (1, vec!["c".to_string()]));
+    }
+
+    #[tokio::test]
+    async fn a_row_that_publishes_is_written() {
+        let put = std::sync::Mutex::new(0);
+        let written = write_published(
+            vec![link_row("a", "b", "none", "[]")],
+            async |_| Ok(()),
+            async |_| {
+                *put.lock().unwrap() += 1;
+                Ok(())
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!((written, put.into_inner().unwrap()), (1, 1));
     }
 
     #[tokio::test]
