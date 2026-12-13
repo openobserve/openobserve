@@ -15,17 +15,25 @@
 
 import { useRouter } from "vue-router";
 import { useStore } from "vuex";
+import { incidentMapWindow } from "@/utils/incidents/incidentMap";
 
 export function useMapIncidentNav() {
   const router = useRouter();
   const store = useStore();
   const org = () => store.state.selectedOrganization?.identifier;
 
-  const openMap = (incidentId?: string) =>
-    router.push({
+  // The window rides along, so an old or resolved incident is inside the map it opens on.
+  const openMap = (incident?: { id: string; status: string; first_alert_at: number }) => {
+    const window = incident ? incidentMapWindow(incident, Date.now() * 1000) : null;
+    return router.push({
       name: "incidentMap",
-      query: { org_identifier: org(), ...(incidentId ? { incident: incidentId } : {}) },
+      query: {
+        org_identifier: org(),
+        ...(incident ? { incident: incident.id } : {}),
+        ...(window ? { from: String(window.startTime), to: String(window.endTime) } : {}),
+      },
     });
+  };
 
   const openIncident = (incident: { id: string }) =>
     router.push({

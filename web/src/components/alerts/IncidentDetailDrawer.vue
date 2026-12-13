@@ -361,7 +361,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 data-test="incident-overview"
               >
                 <IncidentLinksStrip
-                  :incident-id="incidentDetails.id"
+                  :incident="incidentDetails"
                   :links="incidentDetails.links ?? []"
                 />
                 <div class="flex shrink-0 gap-3 max-lg:flex-col">
@@ -1934,7 +1934,7 @@ export default defineComponent({
     const openServiceGraph = () => {
       const [first] = services.value;
       if (tracesLocked.value || !first) return;
-      void openMap(incidentDetails.value?.id);
+      void openMap(incidentDetails.value ?? undefined);
     };
     // The service dimension is the Services affected row, so it is not listed twice.
     const overviewDimensions = computed(() =>

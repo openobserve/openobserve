@@ -31,7 +31,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         icon-left="graph-1"
         class="ms-auto"
         data-test="incident-links-strip-open-map"
-        @click="openMap(incidentId)"
+        @click="openMap(incident)"
         >{{ t("alerts.incidents.map.viewOnMap") }}</OButton
       >
     </div>
@@ -48,7 +48,7 @@ import { useLicenseLock } from "@/composables/useFeatureLock";
 import type { RelatedIncident } from "@/utils/incidents/incidentMap";
 
 defineProps<{
-  incidentId: string;
+  incident: { id: string; status: string; first_alert_at: number };
   /** The detail response's `links`; absent when the viewer may not list incidents. */
   links: RelatedIncident[];
 }>();

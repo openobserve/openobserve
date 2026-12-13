@@ -60,6 +60,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :around="subject?.around ?? NO_SERVICES"
           :time-range="timeRange"
           :focus-node="focusNode"
+          :fit-all="!!subject"
           @incidents-loaded="onLoaded"
           @load-failed="onLoadFailed"
           @open-incident="openIncident"
@@ -69,16 +70,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               preset="no-service-graph"
               size="hero"
               hide-action
-              :title="
-                subject
-                  ? t('alerts.incidents.map.emptyTabTitle')
-                  : t('alerts.incidents.map.emptyTitle')
-              "
-              :description="
-                subject
-                  ? t('alerts.incidents.map.emptyTabDescription')
-                  : t('alerts.incidents.map.emptyDescription')
-              "
+              :title="emptyCopy.title"
+              :description="emptyCopy.description"
               data-test="incident-map-empty"
             />
           </template>
@@ -88,7 +81,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <IncidentMapNotOnGraph
       v-if="!subject"
       class="w-72 shrink-0 max-lg:w-auto"
-      :items="overlay?.not_on_graph ?? []"
+      :items="overlay?.not_on_graph ?? null"
       @open-incident="openIncident"
     />
   </div>
@@ -126,11 +119,14 @@ const { openIncident } = useMapIncidentNav();
 const graphRef = ref<{ refresh?: () => Promise<void> } | null>(null);
 const overlay = shallowRef<IncidentOverlay | null>(null);
 
+const emit = defineEmits<{ (e: "loaded"): void }>();
+
 const forbidden = ref(false);
 
 const onLoaded = (value: IncidentOverlay | null) => {
   overlay.value = value;
   forbidden.value = false;
+  emit("loaded");
 };
 
 // A failed read leaves no overlay, so an earlier reason cannot hide the error state.
@@ -151,6 +147,25 @@ const unplaced = computed(() => {
   return subject
     ? overlay.value?.not_on_graph.find((n) => n.incident.id === subject.id)
     : undefined;
+});
+
+// A window whose incidents are all listed beside the map, with none drawn, is not an empty window.
+const emptyCopy = computed(() => {
+  if (props.subject) {
+    return {
+      title: t("alerts.incidents.map.emptyTabTitle"),
+      description: t("alerts.incidents.map.emptyTabDescription"),
+    };
+  }
+  return overlay.value?.not_on_graph.length
+    ? {
+        title: t("alerts.incidents.map.emptyNoneOnGraphTitle"),
+        description: t("alerts.incidents.map.emptyNoneOnGraphDescription"),
+      }
+    : {
+        title: t("alerts.incidents.map.emptyTitle"),
+        description: t("alerts.incidents.map.emptyDescription"),
+      };
 });
 
 const notices = computed<{ key: string; text: I18nText }[]>(() => {

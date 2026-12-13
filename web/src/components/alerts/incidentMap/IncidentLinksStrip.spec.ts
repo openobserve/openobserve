@@ -36,7 +36,13 @@ const related: RelatedIncident = {
   link: { from: "other", to: "me", kind: "likely_cause", path: [], updated_at: 1 },
 };
 
-const mountStrip = (features: Record<string, string> = {}) => {
+const ONSET = 1_700_000_000_000_000;
+const WINDOW_US = 15 * 60 * 1_000_000;
+
+const mountStrip = (
+  features: Record<string, string> = {},
+  incident = { id: "me", status: "open", first_alert_at: ONSET },
+) => {
   const store = {
     state: {
       selectedOrganization: { identifier: "default" },
@@ -45,7 +51,7 @@ const mountStrip = (features: Record<string, string> = {}) => {
     },
   };
   return mount(IncidentLinksStrip, {
-    props: { incidentId: "me", links: [related] },
+    props: { incident, links: [related] },
     global: { plugins: [i18n], provide: { store }, mocks: { $store: store } },
   });
 };
@@ -60,7 +66,28 @@ describe("IncidentLinksStrip", () => {
 
     expect(push).toHaveBeenCalledWith({
       name: "incidentMap",
-      query: { org_identifier: "default", incident: "me" },
+      query: {
+        org_identifier: "default",
+        incident: "me",
+        from: expect.any(String),
+        to: expect.any(String),
+      },
+    });
+  });
+
+  it("carries a resolved incident's own window, so the map opens where the incident is", async () => {
+    const wrapper = mountStrip({}, { id: "me", status: "resolved", first_alert_at: ONSET });
+
+    await wrapper.get('[data-test="incident-links-strip-open-map"]').trigger("click");
+
+    expect(push).toHaveBeenCalledWith({
+      name: "incidentMap",
+      query: {
+        org_identifier: "default",
+        incident: "me",
+        from: String(ONSET),
+        to: String(ONSET + WINDOW_US),
+      },
     });
   });
 

@@ -2863,7 +2863,12 @@ describe("IncidentDetailDrawer.vue", () => {
       await wrapper.get('[data-test="incident-links-strip-open-map"]').trigger("click");
       expect(push).toHaveBeenLastCalledWith({
         name: "incidentMap",
-        query: { org_identifier: "default", incident: "1" },
+        query: {
+          org_identifier: "default",
+          incident: "1",
+          from: expect.any(String),
+          to: expect.any(String),
+        },
       });
     });
 
@@ -2884,7 +2889,12 @@ describe("IncidentDetailDrawer.vue", () => {
 
       expect(push).toHaveBeenLastCalledWith({
         name: "incidentMap",
-        query: { org_identifier: "default", incident: "1" },
+        query: {
+          org_identifier: "default",
+          incident: "1",
+          from: expect.any(String),
+          to: expect.any(String),
+        },
       });
     });
 

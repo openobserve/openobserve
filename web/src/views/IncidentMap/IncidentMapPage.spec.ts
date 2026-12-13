@@ -35,6 +35,7 @@ const refreshMap = vi.fn(() => Promise.resolve());
 const MapStub = defineComponent({
   name: "IncidentMap",
   props: { timeRange: Object, focusIncidentId: { type: String, default: null } },
+  emits: ["loaded"],
   setup(_props, { expose }) {
     expose({ refresh: refreshMap });
     return () => h("div", { "data-test": "map-stub" });
@@ -42,7 +43,7 @@ const MapStub = defineComponent({
 });
 const DateTimeStub = defineComponent({
   name: "DateTime",
-  props: ["defaultType", "defaultRelativeTime"],
+  props: ["defaultType", "defaultRelativeTime", "defaultAbsoluteTime"],
   emits: ["on:date-change"],
   setup: () => () => h("div", { "data-test": "date-time-stub" }),
 });
@@ -157,6 +158,51 @@ describe("IncidentMapPage", () => {
     mountPage();
 
     expect(map().props("focusIncidentId")).toBe("inc-7");
+  });
+
+  it("opens on the window a deep link carries, so the incident is inside the map", () => {
+    route.query = { incident: "inc-7", from: String(3 * US), to: String(903 * US) };
+    mountPage();
+
+    const window = { startTime: 3 * US, endTime: 903 * US };
+    expect(map().props("timeRange")).toEqual(window);
+    const picker = wrapper.findComponent({ name: "DateTime" });
+    expect(picker.props("defaultType")).toBe("absolute");
+    expect(picker.props("defaultAbsoluteTime")).toEqual(window);
+  });
+
+  it("keeps a linked window as it is on refresh", async () => {
+    route.query = { from: String(3 * US), to: String(903 * US) };
+    mountPage();
+
+    await wrapper.get('[data-test="incident-map-page-refresh"]').trigger("click");
+
+    expect(map().props("timeRange")).toEqual({ startTime: 3 * US, endTime: 903 * US });
+  });
+
+  it.each([
+    { from: "x", to: "y" },
+    { from: String(9 * US) },
+    { from: String(9 * US), to: String(3 * US) },
+  ])("falls back to the last 15 minutes for the unusable window %j", (query) => {
+    route.query = query;
+    mountPage();
+
+    expect(map().props("timeRange")).toEqual({
+      startTime: NOW * 1000 - 15 * 60 * US,
+      endTime: NOW * 1000,
+    });
+  });
+
+  it("reads 'not yet refreshed' until the map has loaded, then stamps the load", async () => {
+    mountPage();
+    const button = () => wrapper.findComponent({ name: "ORefreshButton" });
+    expect(button().props("lastRunAt")).toBeNull();
+
+    map().vm.$emit("loaded");
+    await flushPromises();
+
+    expect(button().props("lastRunAt")).toBe(NOW);
   });
 
   it("centres on nothing without a usable incident=", () => {

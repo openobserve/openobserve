@@ -14596,7 +14596,9 @@
         "emptyDescription": "Incidents that open will appear here.",
         "emptyTabTitle": "No service graph data in this window",
         "emptyTabDescription": "Try a different time range.",
-        "forbidden": "You do not have permission to view the service graph",
+        "forbidden": "You don't have access to this map's data.",
+        "emptyNoneOnGraphTitle": "None of the incidents in this window are on the graph",
+        "emptyNoneOnGraphDescription": "The list beside the map says why each one is missing.",
         "reason": {
           "noService": "No service",
           "notInGraph": "Service not in the service graph",

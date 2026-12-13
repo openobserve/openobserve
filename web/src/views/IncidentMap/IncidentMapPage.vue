@@ -26,7 +26,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <DateTime
         auto-apply
         menu-align="end"
-        default-type="relative"
+        :default-type="linkedWindow ? 'absolute' : 'relative'"
+        :default-absolute-time="linkedWindow ?? undefined"
         default-relative-time="15m"
         data-test="incident-map-page-date-time"
         class="h-8"
@@ -40,7 +41,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         @click="refresh"
       />
     </template>
-    <IncidentMap ref="mapRef" :time-range="timeRange" :focus-incident-id="focusIncidentId" />
+    <IncidentMap
+      ref="mapRef"
+      :time-range="timeRange"
+      :focus-incident-id="focusIncidentId"
+      @loaded="lastRunAt = Date.now()"
+    />
   </OPageLayout>
 </template>
 
@@ -62,8 +68,16 @@ const { t } = useI18nTyped();
 const route = useRoute();
 
 const mapRef = ref<InstanceType<typeof IncidentMap> | null>(null);
-const timeRange = ref(recentMapWindow(Date.now() * 1000));
-const lastRunAt = ref<number | null>(Date.now());
+// A deep link carries the incident's own window, in microseconds; without one the map opens on now.
+const linkedWindow = (() => {
+  const { from, to } = route.query;
+  const startTime = typeof from === "string" ? Number(from) : NaN;
+  const endTime = typeof to === "string" ? Number(to) : NaN;
+  return startTime > 0 && endTime > startTime ? { startTime, endTime } : null;
+})();
+const timeRange = ref(linkedWindow ?? recentMapWindow(Date.now() * 1000));
+// Set by the first successful load, so a slow or failed one never reads "updated just now".
+const lastRunAt = ref<number | null>(null);
 
 onMounted(() => productAnalytics.track("incident_map_opened"));
 
@@ -73,7 +87,7 @@ const focusIncidentId = computed(() => {
 });
 
 // The picker's relative period, kept so a refresh can move "last 15 minutes" up to now.
-const relativePeriod = ref<string | null>("15m");
+const relativePeriod = ref<string | null>(linkedWindow ? null : "15m");
 
 const onDateChange = (value: {
   startTime?: number;
@@ -85,7 +99,6 @@ const onDateChange = (value: {
     timeRange.value = { startTime: value.startTime, endTime: value.endTime };
     relativePeriod.value =
       value.valueType === "relative" ? (value.relativeTimePeriod ?? null) : null;
-    lastRunAt.value = Date.now();
   }
 };
 
@@ -93,6 +106,5 @@ const refresh = async () => {
   const anchored = relativePeriod.value ? getConsumableRelativeTime(relativePeriod.value) : null;
   if (anchored) timeRange.value = anchored;
   await mapRef.value?.refresh();
-  lastRunAt.value = Date.now();
 };
 </script>

@@ -27,10 +27,15 @@ const US = 1_000_000;
 const NOW = Date.UTC(2026, 11, 12, 9, 0, 0);
 const ONSET = Date.UTC(2026, 11, 12, 6, 0, 0) * 1000;
 
+const refreshMap = vi.fn(() => Promise.resolve());
+
 const MapStub = defineComponent({
   name: "IncidentMap",
   props: { timeRange: Object, subject: Object },
-  setup: () => () => h("div", { "data-test": "map-stub" }),
+  setup(_props, { expose }) {
+    expose({ refresh: refreshMap });
+    return () => h("div", { "data-test": "map-stub" });
+  },
 });
 const DateTimeStub = defineComponent({
   name: "DateTime",
@@ -157,8 +162,34 @@ describe("IncidentServiceMapTab", () => {
 
     expect(push).toHaveBeenCalledWith({
       name: "incidentMap",
-      query: { org_identifier: "default", incident: "inc" },
+      query: {
+        org_identifier: "default",
+        incident: "inc",
+        from: String(NOW * 1000 - 15 * 60 * US),
+        to: String(NOW * 1000),
+      },
     });
+  });
+
+  it("re-anchors a relative window to now when refreshed, and reads the map again", async () => {
+    mountTab({ incident: incident() });
+    refreshMap.mockClear();
+    vi.setSystemTime(NOW + 10 * 60_000);
+
+    await wrapper.get('[data-test="incident-service-map-refresh"]').trigger("click");
+
+    const now = (NOW + 10 * 60_000) * 1000;
+    expect(map().props("timeRange")).toEqual({ startTime: now - 15 * 60 * US, endTime: now });
+    expect(refreshMap).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a resolved incident's absolute window as it is on refresh", async () => {
+    mountTab({ incident: incident({ status: "resolved" }) });
+    vi.setSystemTime(NOW + 10 * 60_000);
+
+    await wrapper.get('[data-test="incident-service-map-refresh"]').trigger("click");
+
+    expect(map().props("timeRange")).toEqual({ startTime: ONSET, endTime: ONSET + 15 * 60 * US });
   });
 
   describe("an incident with no service", () => {

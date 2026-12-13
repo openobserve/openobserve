@@ -40,6 +40,7 @@ vi.mock("@/plugins/traces/ServiceGraph.vue", async () => {
         around: Array,
         timeRange: Object,
         focusNode: { type: String, default: null },
+        fitAll: Boolean,
       },
       emits: ["incidents-loaded", "open-incident", "load-failed"],
       setup(props, { expose, slots }) {
@@ -268,7 +269,59 @@ describe("IncidentMap", () => {
     });
   });
 
+  describe("before anything has loaded", () => {
+    it("claims nothing about the window in the not-on-graph list, before a load or after a failure", async () => {
+      const graph = await mountMap();
+      const claims = () => wrapper.find('[data-test="incident-map-not-on-graph-empty"]').exists();
+      expect(claims()).toBe(false);
+      expect(wrapper.find('[data-test="incident-map-not-on-graph-count"]').exists()).toBe(false);
+
+      await load(graph, overlay());
+      expect(claims()).toBe(true);
+
+      graph.vm.$emit("load-failed", 500);
+      await flushPromises();
+      expect(claims()).toBe(false);
+    });
+
+    it("tells its page each time a read lands", async () => {
+      const graph = await mountMap();
+
+      await load(graph, overlay());
+      await load(graph, overlay());
+
+      expect(wrapper.emitted("loaded")).toHaveLength(2);
+    });
+  });
+
+  describe("fitting the view", () => {
+    it("fits every drawn node in the Service map tab, and the focus's neighbours on the page", async () => {
+      const tab = await mountMap({
+        subject: { incident: incident("pay", "payments"), around: ["payments"] },
+      });
+      expect(tab.props("fitAll")).toBe(true);
+      wrapper.unmount();
+
+      expect((await mountMap()).props("fitAll")).toBe(false);
+    });
+  });
+
   describe("with nothing to draw", () => {
+    it("does not say the window is empty while its incidents are listed as not on the graph", async () => {
+      const graph = await mountMap();
+      await load(
+        graph,
+        overlay({
+          incidents: [],
+          not_on_graph: [{ incident: incident("x", undefined), reason: "no_service" }],
+        }),
+      );
+
+      const empty = wrapper.get('[data-test="incident-map-empty"]');
+      expect(empty.text()).toContain("None of the incidents in this window are on the graph");
+      expect(empty.text()).not.toContain("No incidents in this window");
+    });
+
     it("says no incidents are in the window, with no span-metrics advice or jump card", async () => {
       await mountMap();
 
@@ -289,7 +342,7 @@ describe("IncidentMap", () => {
       await flushPromises();
 
       expect(wrapper.get('[data-test="incident-map-forbidden"]').text()).toContain(
-        "You do not have permission to view the service graph",
+        "You don't have access to this map's data.",
       );
       expect(graphShown()).toBe(false);
 

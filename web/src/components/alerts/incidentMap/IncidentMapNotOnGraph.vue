@@ -23,13 +23,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <h2 class="text-text-heading text-sm font-semibold">
         {{ t("alerts.incidents.map.notOnGraph") }}
       </h2>
-      <OTag type="countChip" value="neutral" data-test="incident-map-not-on-graph-count">{{
-        items.length
-      }}</OTag>
+      <OTag
+        v-if="items"
+        type="countChip"
+        value="neutral"
+        data-test="incident-map-not-on-graph-count"
+        >{{ items.length }}</OTag
+      >
     </div>
     <div class="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-3">
       <p
-        v-if="!items.length"
+        v-if="items && !items.length"
         class="text-text-secondary text-xs"
         data-test="incident-map-not-on-graph-empty"
       >
@@ -86,7 +90,8 @@ import {
   type NotOnGraphReason,
 } from "@/utils/incidents/incidentMap";
 
-const props = defineProps<{ items: NotOnGraphIncident[] }>();
+/** `null` until an overlay has loaded: the list says nothing about a window nobody has read. */
+const props = defineProps<{ items: NotOnGraphIncident[] | null }>();
 const emit = defineEmits<{ (e: "open-incident", incident: MapIncident): void }>();
 
 const { t } = useI18nTyped();
@@ -100,7 +105,7 @@ const reasonLabels = computed<Record<NotOnGraphReason, I18nText>>(() => ({
 const groups = computed(() =>
   REASONS.map((reason) => ({
     reason,
-    items: props.items.filter((item) => item.reason === reason),
+    items: (props.items ?? []).filter((item) => item.reason === reason),
   })).filter((group) => group.items.length),
 );
 </script>
