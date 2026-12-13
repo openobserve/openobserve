@@ -31,6 +31,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <OButton
           variant="ghost-primary"
           size="xs"
+          class="h-auto! max-w-full min-w-0 py-1 text-start break-words whitespace-normal!"
           :data-test="`incident-link-list-item-${item.incident.id}`"
           @click="emit('open', item.incident)"
           >{{ incidentLabel(t, item.incident) }}</OButton

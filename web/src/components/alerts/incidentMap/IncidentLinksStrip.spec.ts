@@ -71,6 +71,14 @@ describe("IncidentLinksStrip", () => {
     expect(wrapper.find('[data-test="incident-link-list-item-other"]').exists()).toBe(true);
   });
 
+  it("lets a long link title wrap inside the card instead of running past its edge", () => {
+    const classes = mountStrip().get('[data-test="incident-link-list-item-other"]').classes();
+
+    expect(classes).toEqual(expect.arrayContaining(["max-w-full", "min-w-0", "break-words"]));
+    expect(classes).toContain("whitespace-normal!");
+    expect(classes).toContain("h-auto!");
+  });
+
   it("is not hidden by another feature's lock", () => {
     const wrapper = mountStrip({ logs: "locked" });
 
