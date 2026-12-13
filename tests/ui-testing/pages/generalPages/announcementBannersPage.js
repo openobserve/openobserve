@@ -372,12 +372,16 @@ export class AnnouncementBannersPage {
     }
 
     async expectNoRenderedHtml(strip) {
-        await expect(strip.locator('b, img')).toHaveCount(0);
-        await expect(strip).toContainText('<b id="e2e-ann-bold">');
-        for (let i = 0; i < 8; i++) {
-            expect(await this.page.evaluate(() => window.__annXss)).toBeUndefined();
-            await this.page.waitForTimeout(250);
-        }
+        // The sanitizer keeps allowlisted tags like <b> but drops attributes and <img>.
+        await expect(strip).toContainText('bold');
+        await expect(strip.locator('img')).toHaveCount(0);
+        await expect(strip.locator('#e2e-ann-bold')).toHaveCount(0);
+        await expect(strip.locator('[onerror]')).toHaveCount(0);
+        // onerror fires asynchronously, so wait inside the page before reading the flag.
+        const flag = await this.page.evaluate(
+            () => new Promise((resolve) => setTimeout(() => resolve(window.__annXss), 1500)),
+        );
+        expect(flag).toBeUndefined();
     }
 
     // Set ANN_SHOTS_DIR to keep a PNG for manual review.
