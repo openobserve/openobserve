@@ -85,8 +85,9 @@ use crate::{
             format::ChannelFormat,
             jira,
             modifiers::{PreparedTemplate, prepare_modifiers},
-            platform::{self, platform_of},
+            platform::{self, Platform, platform_of},
             render::slack as slack_render,
+            secret_headers,
             send::{self, org_member_email},
         },
     },
@@ -3408,7 +3409,9 @@ impl AlertExt for Alert {
                 }
             }
 
-            match send_to_destination(self, dest_id, destination_type, template, ctx).await {
+            match send_to_destination(self, dest_name, dest_id, destination_type, template, ctx)
+                .await
+            {
                 Ok(resp) => {
                     outcome.succeeded.push(dest_name.clone());
                     success_message = format!("{success_message} destination {dest_name} {resp};");
@@ -3735,7 +3738,8 @@ pub async fn send_recovery_notification(
                 );
                 continue;
             }
-            match platform::send_resolve(platform, endpoint, &event.episode_id).await {
+            let sent = close_on_platform(alert, dest_name, platform, endpoint, &event.episode_id);
+            match sent.await {
                 Ok(resp) => {
                     log::info!(
                         "[RECOVERY] {}/{} episode {} destination {dest_name} closed on {platform:?}",
@@ -3766,6 +3770,7 @@ pub async fn send_recovery_notification(
         // 202 to one it drops. Body at debug only: it can carry recipient data.
         match send_to_destination(
             alert,
+            dest_name,
             &dest_id,
             &destination_type,
             effective.template(),
@@ -3835,9 +3840,36 @@ async fn build_chart_asset(
     Some((url, payload))
 }
 
+/// A platform resolve, with the destination's header refs resolved for it.
+async fn close_on_platform(
+    alert: &Alert,
+    dest_name: &str,
+    platform: Platform,
+    endpoint: &Endpoint,
+    episode_id: &str,
+) -> Result<String, anyhow::Error> {
+    let close =
+        async |resolved: &Endpoint| platform::send_resolve(platform, resolved, episode_id).await;
+    secret_headers::send_endpoint(&alert.org_id, dest_name, endpoint, close).await
+}
+
 /// `ctx` is the notification-wide context; this function swaps in the
 /// destination's metadata before rendering (§5.1).
 async fn send_to_destination(
+    alert: &Alert,
+    dest_name: &str,
+    destination_id: &str,
+    dest_type: &DestinationType,
+    template: &Template,
+    ctx: &mut NotificationContext,
+) -> Result<String, anyhow::Error> {
+    let send = async |resolved: &DestinationType| {
+        send_resolved_destination(alert, destination_id, resolved, template, ctx).await
+    };
+    secret_headers::send_resolved(&alert.org_id, dest_name, dest_type, send).await
+}
+
+async fn send_resolved_destination(
     alert: &Alert,
     destination_id: &str,
     dest_type: &DestinationType,
@@ -3996,12 +4028,13 @@ pub(crate) async fn send_http_notification(
     let resp_status = resp.status();
     let hide_body = config::utils::ssrf_guard::admitted_only_by_allowlist(&resp);
     let resp_body = resp.text().await.map_err(reqwest::Error::without_url)?;
+    let logged_body = secret_headers::loggable(&resp_body);
 
     log::debug!(
         "Alert sent to destination {} with status: {}, body:\n{}",
         endpoint.url,
         resp_status,
-        resp_body,
+        logged_body,
     );
 
     if !resp_status.is_success() {
@@ -4026,7 +4059,7 @@ pub(crate) async fn send_http_notification(
             if stripped.had_web_url_image {
                 slack_render::mark_images_undeliverable(now_secs);
                 log::warn!(
-                    "[ALERT_CHART] Slack rejected the notification ({resp_body}) because its \
+                    "[ALERT_CHART] Slack rejected the notification ({logged_body}) because its \
                      image proxy could not fetch the chart image; delivered without the image. \
                      Slack must be able to reach {} from the public internet — or set \
                      ZO_ALERT_CHART_ENABLED=false to stop embedding charts.",
@@ -4034,7 +4067,7 @@ pub(crate) async fn send_http_notification(
                 );
             } else {
                 log::warn!(
-                    "[ALERT_CHART] Slack rejected the notification ({resp_body}); it was \
+                    "[ALERT_CHART] Slack rejected the notification ({logged_body}); it was \
                      delivered after removing its image block(s). The image did not point at \
                      this deployment's web_url, so the chart-image suppression was NOT engaged \
                      — check the image URLs in the destination's template."
@@ -4046,7 +4079,7 @@ pub(crate) async fn send_http_notification(
             ));
         }
         log::error!(
-            "Alert http notification failed with status: {resp_status}, body: {resp_body}, payload: {msg}"
+            "Alert http notification failed with status: {resp_status}, body: {logged_body}, payload: {msg}"
         );
     }
 
@@ -4180,7 +4213,8 @@ pub(crate) async fn send_discord_with_attachment(
     let resp_body = resp.text().await.map_err(reqwest::Error::without_url)?;
     if !resp_status.is_success() {
         log::error!(
-            "Alert discord notification failed with status: {resp_status}, body: {resp_body}, payload: {msg}"
+            "Alert discord notification failed with status: {resp_status}, body: {}, payload: {msg}",
+            secret_headers::loggable(&resp_body)
         );
     }
     send_outcome(resp_status, &resp_body, hide_body)
@@ -5621,8 +5655,27 @@ mod send_path_tests {
     use super::{incident_path_notified, incident_path_paged};
     use crate::{
         alerts::notifications::platform::{Platform, send_resolve},
-        ssrf_test_support::{hanging_server, isolated, secret_server, truncated_server},
+        ssrf_test_support::{
+            echo_server, hanging_server, isolated, secret_server, truncated_server,
+        },
     };
+
+    static LOG_LINES: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    static CAPTURE_LOGGER: CaptureLogger = CaptureLogger;
+
+    struct CaptureLogger;
+
+    impl log::Log for CaptureLogger {
+        fn enabled(&self, _: &log::Metadata) -> bool {
+            true
+        }
+
+        fn log(&self, record: &log::Record) {
+            LOG_LINES.lock().unwrap().push(record.args().to_string());
+        }
+
+        fn flush(&self) {}
+    }
 
     #[test]
     fn all_failed_workflows_report_the_license_only_when_it_refused_them() {
@@ -6042,6 +6095,91 @@ mod send_path_tests {
                 }
             },
         );
+    }
+
+    #[test]
+    fn a_receiver_that_echoes_a_store_value_never_puts_it_in_a_log_line() {
+        isolated(
+            concat!(
+                module_path!(),
+                "::a_receiver_that_echoes_a_store_value_never_puts_it_in_a_log_line"
+            ),
+            &[
+                ("ZO_SSRF_ALLOWED_CIDRS", "127.0.0.1/32"),
+                ("ZO_SSRF_ALLOW_LOOPBACK", "true"),
+            ],
+            || async {
+                use std::sync::Arc;
+
+                use crate::alerts::notifications::secret_headers;
+                let _ = log::set_logger(&CAPTURE_LOGGER);
+                log::set_max_level(log::LevelFilter::Trace);
+                let base = echo_server().await;
+                let redactor = Arc::new(infra::redact::Redactor::for_attempt(["key-1234"]));
+                for path in ["/ok", "/fail"] {
+                    let mut dest = endpoint(&base, path);
+                    dest.headers = Some([("x-key".to_string(), "key-1234".to_string())].into());
+                    let sent = send_http_notification(&dest, "{}".into());
+                    let sent = secret_headers::scoped(&redactor, sent).await;
+                    let shown = match secret_headers::redacted(&redactor, sent) {
+                        Ok(text) => text,
+                        Err(e) => format!("{e:#}"),
+                    };
+                    assert!(
+                        shown.contains("[REDACTED]") && !shown.contains("key-1234"),
+                        "{shown}"
+                    );
+                }
+                let lines = LOG_LINES.lock().unwrap().clone();
+                assert!(
+                    lines
+                        .iter()
+                        .filter(|l| l.contains("invalid token [REDACTED]"))
+                        .count()
+                        >= 2,
+                    "the debug and error lines both quote the body: {lines:?}"
+                );
+                assert!(lines.iter().all(|l| !l.contains("key-1234")), "{lines:?}");
+            },
+        );
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn firing_and_recovery_sends_resolve_each_header_ref_once() {
+        use config::meta::destinations::DestinationType;
+        use o2_enterprise::enterprise::secret_store::test_utils::{
+            fetch_audits, licensed, local_secret, meta_store,
+        };
+
+        use super::{close_on_platform, send_to_destination};
+        if !meta_store().await {
+            return;
+        }
+        let org = format!("as_{}", config::ider::ksuid().to_lowercase());
+        local_secret(&org, "HOOK_KEY", "key-1234", &["hooks.invalid"]).await;
+        let mut dest = endpoint("https://hooks.invalid", "/hook");
+        let bearer = "Bearer {{secrets.HOOK_KEY}}".to_string();
+        dest.headers = Some([("Authorization".to_string(), bearer)].into());
+        let mut alert = Alert::default();
+        alert.org_id = org.clone();
+        alert.name = "cpu".into();
+        let mut ctx = crate::alerts::notifications::NotificationContext::default();
+        let http = DestinationType::Http(dest.clone());
+        let template = Template::default();
+        let fired = send_to_destination(&alert, "hook", "d1", &http, &template, &mut ctx);
+        let closed = close_on_platform(&alert, "hook", Platform::PagerDuty, &dest, "ep-1");
+        for (path, sent) in [
+            ("firing", licensed(fetch_audits(fired)).await),
+            ("recovery close", licensed(fetch_audits(closed)).await),
+        ] {
+            let (sent, audits) = sent;
+            assert_eq!(audits.len(), 1, "{path}: {audits:?}");
+            assert_eq!(audits[0]["object_id"], "hook", "{path}");
+            assert_eq!(audits[0]["slot"], "headers.Authorization", "{path}");
+            let shown = format!("{:#}", sent.expect_err("hooks.invalid never answers"));
+            assert!(!shown.contains("key-1234"), "{path}: {shown}");
+        }
     }
 
     #[cfg(feature = "enterprise")]

@@ -72,6 +72,34 @@ pub(crate) async fn secret_server() -> String {
     format!("http://127.0.0.1:{port}")
 }
 
+/// Base URL of a local server that echoes the `x-key` header it got: 200 on `/ok`, 401 elsewhere.
+pub(crate) async fn echo_server() -> String {
+    use tokio::io::AsyncWriteExt;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        while let Ok((mut sock, _)) = listener.accept().await {
+            let request = read_request(&mut sock).await;
+            let status = if request.contains(" /ok ") {
+                "200 OK"
+            } else {
+                "401 Unauthorized"
+            };
+            let key = request
+                .lines()
+                .find_map(|line| line.strip_prefix("x-key: "))
+                .unwrap_or_default();
+            let body = format!("invalid token {key}");
+            let reply = format!(
+                "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = sock.write_all(reply.as_bytes()).await;
+        }
+    });
+    format!("http://127.0.0.1:{port}")
+}
+
 /// Base URL of a local server that accepts every connection and never answers.
 pub(crate) async fn hanging_server() -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -101,6 +129,7 @@ pub(crate) async fn truncated_server() -> String {
 }
 
 /// Base URL of a local server that answers 200 and keeps each raw request head, bytes unchanged.
+#[cfg(not(feature = "enterprise"))]
 pub(crate) async fn capture_server() -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
     use tokio::io::AsyncWriteExt;
     let heads = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
