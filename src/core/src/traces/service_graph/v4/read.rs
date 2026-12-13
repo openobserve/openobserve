@@ -26,6 +26,7 @@ use config::meta::{
         EdgeIdentity, MetricEdge, MetricNode, TopologyInput, TopologyMeta, UnresolvedCounts,
     },
 };
+use promql_service::search::ResultCache;
 
 use super::{
     PROCESSED_TIMESTAMP_STREAM,
@@ -293,7 +294,15 @@ pub async fn instant_fetched(
     query: &str,
     at_micros: i64,
 ) -> Result<Fetched<Vec<InstantValue>>, anyhow::Error> {
-    let response = run_query(org, query, at_micros, at_micros, INSTANT_STEP_MICROS, None).await?;
+    let step = INSTANT_STEP_MICROS;
+    let response = run_query(
+        org,
+        query,
+        (at_micros, at_micros, step),
+        None,
+        ResultCache::Use,
+    )
+    .await?;
     let value = match response.value {
         Value::Vector(v) => v,
         Value::Instant(i) => vec![i],
@@ -319,7 +328,27 @@ pub async fn range(
     step: i64,
     use_cache: Option<bool>,
 ) -> Result<Fetched<Vec<RangeValue>>, anyhow::Error> {
-    let response = run_query(org, query, start, end, step, use_cache).await?;
+    let response = run_query(org, query, (start, end, step), use_cache, ResultCache::Use).await?;
+    matrix_of(response, query)
+}
+
+/// [range] for a read that remembers its own result: the engine's result cache is neither read
+/// nor written.
+async fn range_uncached(
+    org: &str,
+    query: &str,
+    start: i64,
+    end: i64,
+    step: i64,
+) -> Result<Fetched<Vec<RangeValue>>, anyhow::Error> {
+    let response = run_query(org, query, (start, end, step), None, ResultCache::Bypass).await?;
+    matrix_of(response, query)
+}
+
+fn matrix_of(
+    response: promql_service::search::SearchResponse,
+    query: &str,
+) -> Result<Fetched<Vec<RangeValue>>, anyhow::Error> {
     let value = match response.value {
         Value::Matrix(m) => m,
         Value::Range(r) => vec![r],
@@ -366,15 +395,7 @@ pub async fn fetch_remembered(
     opts: RememberedOpts,
 ) -> Result<Fetched<RememberedRead>, anyhow::Error> {
     let run = |query: String, grid: Grid| async move {
-        range(
-            org,
-            &query,
-            grid.start,
-            grid.end(),
-            SLICE_STEP_MICROS,
-            Some(false),
-        )
-        .await
+        range_uncached(org, &query, grid.start, grid.end(), SLICE_STEP_MICROS).await
     };
     fetch_remembered_with(filter, services, (end, flush_secs), opts, run).await
 }
@@ -388,15 +409,7 @@ pub async fn fetch_failed(
 ) -> Result<Fetched<Vec<EdgeSeries>>, anyhow::Error> {
     let grid = &read.grid;
     let run = |q: String| async move {
-        range(
-            org,
-            &q,
-            grid.start,
-            grid.end(),
-            SLICE_STEP_MICROS,
-            Some(false),
-        )
-        .await
+        range_uncached(org, &q, grid.start, grid.end(), SLICE_STEP_MICROS).await
     };
     fetch_failed_with(filter, services, read.v4_only, grid, run).await
 }
@@ -774,10 +787,9 @@ fn assemble(
 async fn run_query(
     org: &str,
     query: &str,
-    start: i64,
-    end: i64,
-    step: i64,
+    (start, end, step): (i64, i64, i64),
     use_cache: Option<bool>,
+    result_cache: ResultCache,
 ) -> Result<promql_service::search::SearchResponse, anyhow::Error> {
     let req = promql_service::MetricsQueryRequest {
         query: query.to_string(),
@@ -798,7 +810,8 @@ async fn run_query(
         .super_cluster
         .enabled;
     let trace_id = config::ider::generate_trace_id();
-    Ok(promql_service::search::search(&trace_id, org, &req, "", 0, is_super_cluster).await?)
+    let caller = ("", 0, is_super_cluster);
+    Ok(promql_service::search::search_with(&trace_id, org, &req, caller, result_cache).await?)
 }
 
 /// PromQL string-literal escaping; control characters other than newline are refused.

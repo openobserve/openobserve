@@ -68,6 +68,19 @@ pub struct SearchResponse {
     pub warnings: Vec<String>,
 }
 
+/// Whether a search reads and writes the result cache, whatever its `use_cache` says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ResultCache {
+    Use,
+    Bypass,
+}
+
+impl ResultCache {
+    fn applies(self, enabled: bool) -> bool {
+        enabled && self == Self::Use
+    }
+}
+
 pub async fn init() -> Result<()> {
     if !config::cluster::LOCAL_NODE.is_querier() {
         return Ok(());
@@ -78,7 +91,6 @@ pub async fn init() -> Result<()> {
     Ok(())
 }
 
-#[tracing::instrument(skip_all, fields(org_id = org_id))]
 pub async fn search(
     trace_id: &str,
     org_id: &str,
@@ -86,6 +98,24 @@ pub async fn search(
     user_email: &str,
     timeout: i64,
     is_super_cluster: bool,
+) -> Result<SearchResponse> {
+    search_with(
+        trace_id,
+        org_id,
+        req,
+        (user_email, timeout, is_super_cluster),
+        ResultCache::Use,
+    )
+    .await
+}
+
+#[tracing::instrument(skip_all, fields(org_id = org_id))]
+pub async fn search_with(
+    trace_id: &str,
+    org_id: &str,
+    req: &MetricsQueryRequest,
+    (user_email, timeout, is_super_cluster): (&str, i64, bool),
+    result_cache: ResultCache,
 ) -> Result<SearchResponse> {
     let trace_id = search_service::cluster::leader_trace_id(trace_id);
     let trace_id = trace_id.as_str();
@@ -225,7 +255,7 @@ pub async fn search(
     let trace_id_move = trace_id.to_string();
     let user_email_move = user_email.to_string();
     let query_task = DATAFUSION_RUNTIME.spawn(async move {
-        search_in_cluster(&trace_id_move, req, &user_email_move, &nodes).await
+        search_in_cluster(&trace_id_move, req, &user_email_move, &nodes, result_cache).await
     });
     tokio::pin!(query_task);
 
@@ -273,6 +303,7 @@ async fn search_in_cluster(
     req: cluster_rpc::MetricsQueryRequest,
     user_email: &str,
     nodes: &[Node],
+    result_cache: ResultCache,
 ) -> Result<SearchResponse> {
     let start_ins = std::time::Instant::now();
     let started_at = now_micros();
@@ -302,7 +333,9 @@ async fn search_in_cluster(
     // cache enabled if result cache is enabled and use_cache is true and start != end
     // the cache keys on the output range, but a pinned value follows the data at `T` (#14688)
     // the cache key ignores the query type, so exemplar results never share it with samples
-    let cacheable = cfg.common.result_cache_enabled && window.pinned.is_none() && !query_exemplars;
+    let cacheable = result_cache.applies(cfg.common.result_cache_enabled)
+        && window.pinned.is_none()
+        && !query_exemplars;
     let use_cache = cacheable && req.use_cache && start != end;
     // adjust start and end time
     let (start, end) = adjust_start_end(start, end, step);
@@ -867,6 +900,13 @@ fn truncate_series<T>(series: &mut Vec<T>, max_limit: usize, warnings: &mut Vec<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bypassing_search_neither_reads_nor_writes_the_result_cache() {
+        assert!(ResultCache::Use.applies(true));
+        assert!(!ResultCache::Use.applies(false));
+        assert!(!ResultCache::Bypass.applies(true));
+    }
 
     #[test]
     fn test_is_root_subquery() {
