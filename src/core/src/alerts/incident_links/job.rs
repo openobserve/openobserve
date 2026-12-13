@@ -158,7 +158,9 @@ where
     } else {
         Ok(Ran::ClaimMoved)
     };
-    release(locker).await?;
+    if let Err(e) = release(locker).await {
+        log::warn!("[INCIDENT_LINKS] lock release failed: {e}");
+    }
     result
 }
 
@@ -589,6 +591,26 @@ mod tests {
     async fn a_node_whose_region_lost_the_claim_while_it_waited_does_not_run() {
         let (result, ran, released) = run_under_lock(Lock::Acquired(1), false).await;
         assert_eq!((result, ran, released), (Ran::ClaimMoved, 0, 1));
+    }
+
+    #[tokio::test]
+    async fn a_failed_release_keeps_the_runs_own_result() {
+        let run_ok = under_lock(
+            async { Ok(Lock::Acquired(1u8)) },
+            async |_| Err(anyhow::anyhow!("lock gone")),
+            &|| async { true },
+            || async { Ok("done") },
+        )
+        .await;
+        assert_eq!(run_ok.unwrap(), Ran::Done("done"));
+        let run_err = under_lock(
+            async { Ok(Lock::Acquired(1u8)) },
+            async |_| Err(anyhow::anyhow!("lock gone")),
+            &|| async { true },
+            || async { Err::<&str, _>(anyhow::anyhow!("run failed")) },
+        )
+        .await;
+        assert_eq!(run_err.unwrap_err().to_string(), "run failed");
     }
 
     #[tokio::test]
