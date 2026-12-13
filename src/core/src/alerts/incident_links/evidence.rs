@@ -25,7 +25,7 @@ use config::meta::{
 
 use super::rules::{Cause, EdgeVerdict};
 use crate::traces::service_graph::v4::remembered::{
-    EdgeSeries, Grid, RememberedRead, RememberedStates, SLICE_SECS, compute_states,
+    EdgeSeries, Grid, RememberedRead, RememberedStates, SLICE_SECS, compute_service_states,
     reference_slice, same_type_windows, samples_wanted,
 };
 
@@ -147,7 +147,7 @@ pub fn split_scopes(
 
 /// The scope's silent and idle states with `at` as the reference time.
 pub fn scope_states(scope: &ScopeData, at: i64, flush_secs: i64) -> RememberedStates {
-    compute_states(&scope.read, at, flush_secs, scope.env_scoped(), None)
+    compute_service_states(&scope.read, at, flush_secs, scope.env_scoped())
 }
 
 /// What `edge` shows between `window_start` and the reference time `at`, which the stream's
@@ -640,6 +640,37 @@ mod tests {
     }
 
     #[test]
+    fn a_silent_edge_into_a_leaf_callee_gives_no_direction() {
+        // `db` has no node series and no calls out, so it has no expectation of its own
+        let s = scope(
+            vec![
+                series("p", "db", with_tail_zero(steady(20.0), 1)),
+                busy_elsewhere(),
+            ],
+            vec![],
+            vec![node("p", steady(20.0))],
+        );
+        let found = judge(&s, 0);
+        assert_eq!(found.verdict, EdgeVerdict::Undirected);
+        assert_eq!(found.evidence[0].silent, Some(SilentSide::Edge));
+    }
+
+    #[test]
+    fn a_caller_only_service_is_silent_when_its_calls_out_stop_whoever_calls_it() {
+        let s = scope(
+            vec![
+                series("a", "b", steady(20.0)),
+                series("b", "c", with_tail_zero(steady(20.0), 1)),
+            ],
+            vec![],
+            vec![],
+        );
+        let states = scope_states(&s, wednesday(), FLUSH);
+        let view = node_view(&s, &states, "b", last());
+        assert!(view.silent && view.expects_traffic);
+    }
+
+    #[test]
     fn an_edge_that_is_not_silent_shows_no_silence() {
         let s = scope(
             vec![series("a", "b", steady(20.0))],
@@ -815,7 +846,7 @@ mod tests {
         edge.key.agent_env = "prod".to_string();
         let s = scope_in_env(edge);
         let states = scope_states(&s, wednesday(), FLUSH);
-        let memory: &ItemMemory = &states.nodes["svc"];
+        let memory: &ItemMemory = &states.nodes["a"];
         assert_eq!(memory.state, Some(GraphState::Silent));
         assert_eq!(memory.expected.map(|e: Expected| e.window_minutes), Some(5));
     }

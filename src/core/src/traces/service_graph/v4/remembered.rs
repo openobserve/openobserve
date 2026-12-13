@@ -194,7 +194,7 @@ struct Member<'a> {
 }
 
 impl<'a> Member<'a> {
-    /// `None` when the stream has coverage but no processed slice, so nothing can be said.
+    /// `None` when a named stream has no processed slice or no coverage, so nothing can be said.
     fn new(
         read: &'a RememberedRead,
         stream: &str,
@@ -204,7 +204,8 @@ impl<'a> Member<'a> {
         let processed = read.coverage.get(stream).map(Vec::as_slice);
         let ref_idx = match processed {
             Some(flags) => flags.get(..=cap_idx)?.iter().rposition(|p| *p)?,
-            None => cap_idx,
+            None if stream.is_empty() => cap_idx,
+            None => return None,
         };
         Some(Self {
             grid: &read.grid,
@@ -310,9 +311,15 @@ impl<'a> Judge<'a> {
         })
     }
 
-    /// Per trace stream, the node series when it has one, else the calls into and out of the
-    /// name; an environment filter skips node series, which carry no environment.
-    fn name_evidence(&self, groups: &Groups, name: &str, env_scoped: bool) -> Evidence {
+    /// Per trace stream, the node series when it has one, else the calls out of the name, else
+    /// with `with_inbound` the calls into it; an environment filter skips node series, which carry
+    /// no environment.
+    fn name_evidence(
+        &self,
+        groups: &Groups,
+        name: &str,
+        (env_scoped, with_inbound): (bool, bool),
+    ) -> Evidence {
         let nodes: Vec<usize> = groups
             .node_series
             .get(name)
@@ -323,16 +330,21 @@ impl<'a> Judge<'a> {
             .iter()
             .map(|i| self.read.nodes[*i].trace_stream.as_str())
             .collect();
-        let edges = [&groups.inbound, &groups.outgoing]
+        let stream_of = |i: &usize| self.read.edges[*i].key.trace_stream.as_str();
+        let unserved = |m: &HashMap<&str, Vec<usize>>| -> Vec<usize> {
+            let all = m.get(name).into_iter().flatten().copied();
+            all.filter(|i| !served.contains(stream_of(i))).collect()
+        };
+        let outgoing = unserved(&groups.outgoing);
+        let with_outgoing: BTreeSet<&str> = outgoing.iter().map(stream_of).collect();
+        let inbound = unserved(&groups.inbound)
             .into_iter()
-            .filter_map(|m| m.get(name))
-            .flatten()
-            .copied()
-            .filter(|i| !served.contains(self.read.edges[*i].key.trace_stream.as_str()))
-            .collect::<BTreeSet<usize>>()
-            .into_iter()
-            .collect();
-        Evidence { nodes, edges }
+            .filter(|i| with_inbound && !with_outgoing.contains(stream_of(i)));
+        let edges = outgoing.iter().copied().chain(inbound);
+        Evidence {
+            nodes,
+            edges: edges.collect::<BTreeSet<usize>>().into_iter().collect(),
+        }
     }
 
     fn memory(&self, evidence: &Evidence) -> ItemMemory {
@@ -429,6 +441,7 @@ pub fn processed_slices(counts: &[f64], grid: &Grid, flush_secs: i64) -> Vec<boo
 
 /// Silent and idle states at `at`, each stream judged at its own reference time. `env_scoped`
 /// skips node series; on a narrowed read, a node outside `around` read through edges gets none.
+/// A name with no node series and no outgoing edges takes its state from the edges into it.
 pub fn compute_states(
     read: &RememberedRead,
     at: i64,
@@ -436,31 +449,18 @@ pub fn compute_states(
     env_scoped: bool,
     around: Option<&[String]>,
 ) -> RememberedStates {
-    let judge = Judge::new(read, at, flush_secs);
-    let groups = Groups::new(read);
-    let mut states = RememberedStates {
-        quiet_streams: quiet_streams(read, judge.cap),
-        ..Default::default()
-    };
-    for (i, e) in read.edges.iter().enumerate() {
-        states
-            .edge_keys
-            .insert(e.key.clone(), judge.edge_memory(&[i]));
-    }
-    for (pair, idx) in &groups.pairs {
-        states.edges.insert(pair.clone(), judge.edge_memory(idx));
-    }
-    for name in groups.names() {
-        let evidence = judge.name_evidence(&groups, name, env_scoped);
-        let outside = around.is_some_and(|names| !names.iter().any(|n| n == name));
-        if outside && !evidence.edges.is_empty() {
-            continue;
-        }
-        states
-            .nodes
-            .insert(name.to_string(), judge.memory(&evidence));
-    }
-    states
+    states_of(read, at, flush_secs, (env_scoped, around), true)
+}
+
+/// The states of `compute_states` with a service judged only by its node series or outgoing
+/// edges: a callee known from the calls into it has no expectation of its own.
+pub fn compute_service_states(
+    read: &RememberedRead,
+    at: i64,
+    flush_secs: i64,
+    env_scoped: bool,
+) -> RememberedStates {
+    states_of(read, at, flush_secs, (env_scoped, None), false)
 }
 
 /// Edges that carried calls, one per series, as zero-traffic `MetricEdge`s.
@@ -527,6 +527,46 @@ pub fn reference_slice(read: &RememberedRead, stream: &str, at: i64) -> Option<u
     Member::new(read, stream, &[], cap).map(|m| m.ref_idx)
 }
 
+fn states_of(
+    read: &RememberedRead,
+    at: i64,
+    flush_secs: i64,
+    (env_scoped, around): (bool, Option<&[String]>),
+    inbound: bool,
+) -> RememberedStates {
+    let judge = Judge::new(read, at, flush_secs);
+    let groups = Groups::new(read);
+    let mut states = RememberedStates::default();
+    if counts_every_slice(flush_secs) {
+        states.quiet_streams = quiet_streams(read, judge.cap);
+    }
+    for (i, e) in read.edges.iter().enumerate() {
+        states
+            .edge_keys
+            .insert(e.key.clone(), judge.edge_memory(&[i]));
+    }
+    for (pair, idx) in &groups.pairs {
+        states.edges.insert(pair.clone(), judge.edge_memory(idx));
+    }
+    for name in groups.names() {
+        let evidence = judge.name_evidence(&groups, name, (env_scoped, inbound));
+        let outside = around.is_some_and(|names| !names.iter().any(|n| n == name));
+        if outside && !evidence.edges.is_empty() {
+            continue;
+        }
+        states
+            .nodes
+            .insert(name.to_string(), judge.memory(&evidence));
+    }
+    states
+}
+
+/// Whether every slice holds two marks of the rollup's counters at least, which `increase` needs
+/// to read a slice's calls; with fewer, a busy slice reads as no calls.
+fn counts_every_slice(flush_secs: i64) -> bool {
+    flush_secs.saturating_mul(2) <= SLICE_SECS
+}
+
 fn is_weekday(ts_micros: i64) -> bool {
     DateTime::from_timestamp_micros(ts_micros)
         .is_some_and(|t| t.weekday().num_days_from_monday() < 5)
@@ -544,6 +584,9 @@ fn lower_median(mut samples: Vec<f64>, needed: usize) -> Option<f64> {
 /// Merges the members of one drawn name or pair: silent only when every member that expects
 /// traffic is silent and none carries calls in the widest silence window.
 fn merge(members: &[Member], flush_secs: i64) -> (Option<GraphState>, Option<Expected>) {
+    if !counts_every_slice(flush_secs) {
+        return (None, None);
+    }
     let own: Vec<Option<Expected>> = members.iter().map(Member::silence_window).collect();
     let widest = own.iter().flatten().map(|e| e.window_minutes).max();
     let expected = widest.map(|minutes| Expected {
@@ -553,13 +596,12 @@ fn merge(members: &[Member], flush_secs: i64) -> (Option<GraphState>, Option<Exp
             .filter_map(|m| m.expected_calls(minutes))
             .sum(),
     });
-    let silent = flush_secs <= SLICE_SECS
-        && widest.is_some_and(|minutes| {
-            members.iter().zip(&own).all(|(m, own)| {
-                own.is_none_or(|e| m.silent_in(e.window_minutes))
-                    && m.calls_in_window(minutes).is_none_or(|c| c == 0.0)
-            })
-        });
+    let silent = widest.is_some_and(|minutes| {
+        members.iter().zip(&own).all(|(m, own)| {
+            own.is_none_or(|e| m.silent_in(e.window_minutes))
+                && m.calls_in_window(minutes).is_none_or(|c| c == 0.0)
+        })
+    });
     let idle = !members.is_empty() && members.iter().all(Member::last_slice_empty);
     let state = if silent {
         Some(GraphState::Silent)
@@ -750,10 +792,8 @@ mod tests {
         );
         read.coverage.get_mut(STREAM).unwrap().fill(false);
         assert_eq!(reference_slice(&read, STREAM, wednesday()), None);
-        assert_eq!(
-            reference_slice(&read, "uncovered", wednesday()),
-            Some(last(&grid))
-        );
+        assert_eq!(reference_slice(&read, "uncovered", wednesday()), None);
+        assert_eq!(reference_slice(&read, "", wednesday()), Some(last(&grid)));
     }
 
     #[test]
@@ -1030,7 +1070,7 @@ mod tests {
     }
 
     #[test]
-    fn a_flush_interval_over_five_minutes_gives_no_silent_state() {
+    fn a_flush_interval_that_can_leave_one_mark_in_a_slice_gives_no_verdicts() {
         let grid = Grid::ending_at(wednesday());
         let calls = zero_tail(steady(&grid, 20.0), 1);
         let read = read_of(
@@ -1038,8 +1078,66 @@ mod tests {
             vec![edge_series(STREAM, "a", "b", calls)],
             vec![],
         );
-        let s = compute_states(&read, read.grid.end(), 600, false, None);
-        assert_eq!(pair_state(&s, "a", "b").state, Some(GraphState::Idle));
+        for (flush, silent) in [(60, true), (150, true), (151, false), (240, false), (600, false)] {
+            let s = compute_states(&read, read.grid.end(), flush, false, None);
+            let item = pair_state(&s, "a", "b");
+            let want = silent.then_some(GraphState::Silent);
+            assert_eq!((item.state, item.expected.is_some()), (want, silent), "{flush}");
+            assert_eq!(s.nodes["b"].state, want, "{flush}");
+            assert_eq!(s.quiet_streams.is_empty(), !silent, "{flush}");
+        }
+    }
+
+    #[test]
+    fn a_named_stream_without_coverage_marks_has_no_states() {
+        let grid = Grid::ending_at(wednesday());
+        let calls = zero_tail(steady(&grid, 20.0), 1);
+        let mut read = read_of(
+            wednesday(),
+            vec![edge_series(STREAM, "a", "b", calls)],
+            vec![],
+        );
+        read.coverage.clear();
+        let s = states(&read);
+        let item = pair_state(&s, "a", "b");
+        assert_eq!((item.state, item.expected), (None, None));
+        assert!(s.quiet_streams.is_empty());
+    }
+
+    #[test]
+    fn a_caller_only_service_goes_silent_though_a_caller_keeps_failing_into_it() {
+        let grid = Grid::ending_at(wednesday());
+        let read = read_of(
+            wednesday(),
+            vec![
+                edge_series(STREAM, "a", "b", steady(&grid, 20.0)),
+                edge_series(STREAM, "b", "c", zero_tail(steady(&grid, 20.0), 1)),
+            ],
+            vec![],
+        );
+        let s = states(&read);
+        assert_eq!(s.nodes["b"].state, Some(GraphState::Silent));
+    }
+
+    #[test]
+    fn a_leaf_callee_is_drawn_from_the_calls_into_it_and_has_no_service_state() {
+        let grid = Grid::ending_at(wednesday());
+        let read = read_of(
+            wednesday(),
+            vec![edge_series(
+                STREAM,
+                "p",
+                "s",
+                zero_tail(steady(&grid, 20.0), 1),
+            )],
+            vec![],
+        );
+        assert_eq!(states(&read).nodes["s"].state, Some(GraphState::Silent));
+        let service = compute_service_states(&read, read.grid.end(), 60, false);
+        assert_eq!(
+            (service.nodes["s"].state, service.nodes["s"].expected),
+            (None, None)
+        );
     }
 
     #[test]

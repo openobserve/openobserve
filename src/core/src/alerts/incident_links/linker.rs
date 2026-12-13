@@ -417,6 +417,17 @@ mod tests {
     }
 
     #[test]
+    fn counters_of_a_named_stream_without_coverage_marks_name_no_cause() {
+        let mut read = read_of(checkout_calls_payments(), vec![]);
+        read.coverage.clear();
+        let mut l = Linker::new(&read, payments_fails(), vec![], 60);
+        let (checkout, payments) = checkout_and_payments();
+        let found = l.link(&checkout, &payments).unwrap();
+        assert_eq!(found.cause, None);
+        assert!(found.path[0].evidence.is_empty());
+    }
+
+    #[test]
     fn an_edge_with_no_evidence_is_possibly_related() {
         let mut l = linker(checkout_calls_payments(), vec![], vec![], vec![]);
         let (checkout, payments) = checkout_and_payments();
