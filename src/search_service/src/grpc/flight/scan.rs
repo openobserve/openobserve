@@ -76,11 +76,13 @@ impl StreamSearchSettings {
         let raw =
             RawStreams::from(req.raw_streams.clone()).contains(source.stream_type, &stream_name);
         let redaction = ScanRedaction::load(
+            &req.query_identifier.trace_id,
             org_id,
             source.stream_type,
             &stream_name,
             &source.schema,
             raw,
+            req.sdr_digest.as_deref(),
         )
         .await?;
         let redacted: HashSet<String> = redaction.redacted_columns().into_iter().collect();

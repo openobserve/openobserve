@@ -3477,6 +3477,9 @@ pub struct FlightSearchRequest {
     /// `{stream_type}/{stream}` the user may read unredacted; a node that drops it redacts all.
     #[prost(string, repeated, tag = "5")]
     pub raw_streams: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// The search-redaction digest the leader planned this stream with; unset from leaders that predate it.
+    #[prost(string, optional, tag = "6")]
+    pub sdr_digest: ::core::option::Option<::prost::alloc::string::String>,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct QueryIdentifier {

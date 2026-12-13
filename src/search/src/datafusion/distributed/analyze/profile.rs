@@ -364,6 +364,7 @@ mod tests {
             index_info: Default::default(),
             super_cluster_info: Default::default(),
             raw_streams: Default::default(),
+            sdr_digest: None,
         };
         let remote = RemoteScanExec::new(empty(), node).unwrap();
         drop(NodeProfileRecorder::start(

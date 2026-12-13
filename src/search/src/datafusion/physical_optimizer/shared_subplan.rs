@@ -251,6 +251,7 @@ mod tests {
             index_info: Default::default(),
             super_cluster_info: Default::default(),
             raw_streams: Default::default(),
+            sdr_digest: None,
         };
         Arc::new(RemoteScanExec::new(input, node).unwrap())
     }

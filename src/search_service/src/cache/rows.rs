@@ -28,6 +28,7 @@ use config::{
     },
     utils::hash::sum64,
 };
+use datafusion::common::TableReference;
 use infra::cache::file_data::disk;
 
 use crate::{
@@ -51,6 +52,8 @@ pub struct RowsCacheKey {
     cell_rows: i64,
     /// An explicit SQL LIMIT, which a search returns whatever size it asks for; 0 when unset.
     sql_limit: i64,
+    /// The redaction state the key was built under; a write is skipped once it changed.
+    redaction: Option<RedactionCheck>,
 }
 
 impl RowsCacheKey {
@@ -98,6 +101,7 @@ impl RowsCacheKey {
             is_descending,
             cell_rows: query.size,
             sql_limit,
+            redaction: None,
         })
     }
 
@@ -119,7 +123,7 @@ impl RowsCacheKey {
             &sql.stream_names,
             Some(raw_streams),
         );
-        let key = Self::new(
+        let mut key = Self::new(
             &sql.org_id,
             stream_type,
             stream.table(),
@@ -129,6 +133,13 @@ impl RowsCacheKey {
             // The context parses the SQL with no request size, so a limit here is the SQL's own.
             sql.limit.max(0),
         )?;
+        key.redaction = Some(RedactionCheck {
+            org_id: sql.org_id.clone(),
+            stream_type: sql.stream_type,
+            streams: sql.stream_names.clone(),
+            raw_streams: raw_streams.clone(),
+            digest,
+        });
 
         let (start, end) = sql.time_range;
         // A cleared cache still writes the cells it searches, so the next search reads them.
@@ -232,6 +243,13 @@ impl RowsCacheKey {
         {
             return;
         }
+        if self.redaction.as_ref().is_some_and(|check| check.changed()) {
+            log::warn!(
+                "[rows cache] skipping {}: the redaction state changed during the search",
+                self.dir
+            );
+            return;
+        }
 
         let file = self.file(range);
         let data = match serde_json::to_vec(res) {
@@ -282,6 +300,28 @@ impl RowsCacheKey {
         let dir = &self.dir;
         let desc = u8::from(self.is_descending);
         format!("{dir}/{start}_{end}_0_{desc}.json")
+    }
+}
+
+/// The inputs of a key's redaction digest, so a write can tell whether it still holds.
+#[derive(Clone, Debug, PartialEq)]
+struct RedactionCheck {
+    org_id: String,
+    stream_type: StreamType,
+    streams: Vec<TableReference>,
+    raw_streams: RawStreams,
+    digest: Option<String>,
+}
+
+impl RedactionCheck {
+    fn changed(&self) -> bool {
+        let now = redaction_digest(
+            &self.org_id,
+            self.stream_type,
+            &self.streams,
+            Some(&self.raw_streams),
+        );
+        now != self.digest
     }
 }
 
@@ -501,6 +541,79 @@ mod tests {
         let mut errored = rows(10);
         errored.function_error.push("capped".to_string());
         key.write(range, &errored);
+
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        assert!(
+            key.cached_ranges((0, range[1]), 0, range[1])
+                .await
+                .is_empty()
+        );
+    }
+
+    fn redaction_check(org_id: &str, stream: &str) -> RedactionCheck {
+        let streams = vec![TableReference::from(stream)];
+        let raw_streams = RawStreams::default();
+        let digest = redaction_digest(org_id, StreamType::Logs, &streams, Some(&raw_streams));
+        RedactionCheck {
+            org_id: org_id.to_string(),
+            stream_type: StreamType::Logs,
+            streams,
+            raw_streams,
+            digest,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_write_under_an_unchanged_redaction_state_is_kept() {
+        let mut key = disk_key(0);
+        key.redaction = Some(redaction_check("rows_io_org", "t"));
+        let range = [0, FIVE_MINUTES];
+        key.write(range, &rows(10));
+        wait_for(&key, &[range]).await;
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn a_write_is_skipped_once_the_redaction_state_changed() {
+        use config::meta::stream::PatternAssociation;
+        use o2_enterprise::enterprise::re_patterns::{PATTERN_MANAGER, PatternManager};
+
+        const ORG: &str = "rows_sdr_org";
+        if PATTERN_MANAGER.get().is_none() {
+            let _ = PATTERN_MANAGER.set(PatternManager::empty());
+        }
+        let mgr = PATTERN_MANAGER.get().unwrap();
+        mgr.insert_pattern(infra::table::re_pattern::PatternEntry {
+            id: "rows_sdr_secret".to_string(),
+            org: ORG.to_string(),
+            name: "rows_sdr_secret".to_string(),
+            description: String::new(),
+            created_by: String::new(),
+            created_at: 0,
+            updated_at: 0,
+            pattern: r"SECRETVAL\d+".to_string(),
+        });
+        mgr.update_associations(
+            ORG,
+            StreamType::Logs,
+            "app",
+            vec![],
+            vec![PatternAssociation {
+                field: "msg".to_string(),
+                pattern_id: "rows_sdr_secret".to_string(),
+                policy: "Redact".to_string(),
+                apply_at: "AtSearch".to_string(),
+                ..Default::default()
+            }],
+        )
+        .unwrap();
+
+        let mut key = disk_key(0);
+        key.redaction = Some(redaction_check(ORG, "app"));
+        assert!(key.redaction.as_ref().unwrap().digest.is_some());
+        mgr.remove_stream_associations(ORG, StreamType::Logs, "app");
+        let range = [0, FIVE_MINUTES];
+        key.write(range, &rows(10));
 
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         assert!(

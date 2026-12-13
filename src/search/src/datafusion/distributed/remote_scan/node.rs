@@ -23,6 +23,9 @@ use datafusion::common::TableReference;
 use hashbrown::HashMap;
 use proto::cluster_rpc::{IndexInfo, KvItem, QueryIdentifier, SearchInfo, SuperClusterInfo};
 
+#[cfg(feature = "enterprise")]
+use crate::datafusion::physical_optimizer::sdr_redact::stream_redaction_digest;
+
 #[derive(Debug, Clone)]
 pub struct RemoteScanNodes {
     pub req: Request,
@@ -102,6 +105,7 @@ impl RemoteScanNodes {
             index_info,
             super_cluster_info,
             raw_streams: self.req.raw_streams.to_vec(),
+            sdr_digest: scan_digest(&self.req, table_name),
         }
     }
 }
@@ -115,6 +119,8 @@ pub struct RemoteScanNode {
     pub index_info: IndexInfo,
     pub super_cluster_info: SuperClusterInfo,
     pub raw_streams: Vec<String>,
+    /// The redaction state each scan node must match; `None` without SDR.
+    pub sdr_digest: Option<String>,
 }
 
 impl RemoteScanNode {
@@ -125,6 +131,7 @@ impl RemoteScanNode {
             index_info: self.index_info.clone(),
             super_cluster_info: self.super_cluster_info.clone(),
             raw_streams: self.raw_streams.clone(),
+            sdr_digest: self.sdr_digest.clone(),
         }
     }
 
@@ -166,6 +173,7 @@ impl RemoteScanNode {
             index_info: request.index_info.clone(),
             super_cluster_info: request.super_cluster_info.clone(),
             raw_streams: request.raw_streams.clone(),
+            sdr_digest: request.sdr_digest.clone(),
         }
     }
 }
@@ -202,6 +210,24 @@ impl SearchInfos {
             clear_cache: self.clear_cache,
         }
     }
+}
+
+#[cfg(feature = "enterprise")]
+fn scan_digest(req: &Request, table_name: &TableReference) -> Option<String> {
+    let stream_type = table_name.get_stream_type(req.stream_type);
+    let stream_name = table_name.stream_name();
+    let raw = req.raw_streams.contains(stream_type, &stream_name);
+    Some(stream_redaction_digest(
+        &req.org_id,
+        stream_type,
+        &stream_name,
+        raw,
+    ))
+}
+
+#[cfg(not(feature = "enterprise"))]
+fn scan_digest(_req: &Request, _table_name: &TableReference) -> Option<String> {
+    None
 }
 
 #[cfg(test)]
@@ -373,6 +399,106 @@ mod tests {
         assert_eq!(
             region.get_flight_search_request(0).raw_streams,
             ["logs/app"]
+        );
+    }
+
+    #[cfg(not(feature = "enterprise"))]
+    #[test]
+    fn without_sdr_no_digest_is_sent() {
+        let nodes = RemoteScanNodes::new(
+            Request::default(),
+            vec![],
+            HashMap::new(),
+            HashMap::new(),
+            false,
+            opentelemetry::Context::new(),
+        );
+        let node = nodes.get_remote_node(&TableReference::from("app"));
+        assert_eq!(node.get_flight_search_request(0).sdr_digest, None);
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn the_leader_sends_each_stream_its_redaction_digest() {
+        use config::meta::stream::{PatternAssociation, StreamType};
+        use o2_enterprise::enterprise::re_patterns::{PATTERN_MANAGER, PatternManager};
+
+        const ORG: &str = "sdr_scan_digest";
+        if PATTERN_MANAGER.get().is_none() {
+            let _ = PATTERN_MANAGER.set(PatternManager::empty());
+        }
+        let mgr = PATTERN_MANAGER.get().unwrap();
+        mgr.insert_pattern(infra::table::re_pattern::PatternEntry {
+            id: "scan_digest_secret".to_string(),
+            org: ORG.to_string(),
+            name: "scan_digest_secret".to_string(),
+            description: String::new(),
+            created_by: String::new(),
+            created_at: 0,
+            updated_at: 0,
+            pattern: r"SECRETVAL\d+".to_string(),
+        });
+        mgr.update_associations(
+            ORG,
+            StreamType::Logs,
+            "app",
+            vec![],
+            vec![PatternAssociation {
+                field: "msg".to_string(),
+                pattern_id: "scan_digest_secret".to_string(),
+                policy: "Redact".to_string(),
+                apply_at: "AtSearch".to_string(),
+                ..Default::default()
+            }],
+        )
+        .unwrap();
+
+        let digest_of = |req: Request, stream: &str| {
+            let nodes = RemoteScanNodes::new(
+                req,
+                vec![],
+                HashMap::new(),
+                HashMap::new(),
+                false,
+                opentelemetry::Context::new(),
+            );
+            let node = nodes.get_remote_node(&TableReference::from(stream));
+            node.get_flight_search_request(0).sdr_digest
+        };
+        let req = Request {
+            org_id: ORG.to_string(),
+            ..Default::default()
+        };
+        let protection = mgr
+            .search_protection(ORG, StreamType::Logs, "app")
+            .unwrap()
+            .unwrap();
+        assert_eq!(digest_of(req.clone(), "app"), Some(protection.digest));
+        assert_eq!(digest_of(req.clone(), "plain"), Some(String::new()));
+
+        let mut raw = req.clone();
+        raw.raw_streams.insert(StreamType::Logs, "app");
+        assert_eq!(digest_of(raw, "app"), Some(String::new()));
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn a_follower_region_leader_passes_the_digest_on_unchanged() {
+        let mut node = RemoteScanNode {
+            sdr_digest: Some("d1".to_string()),
+            ..Default::default()
+        };
+        node.search_infos.file_id_list = vec![vec![]];
+        let request = node.get_flight_search_request(0);
+        let region = RemoteScanNode::from_flight_search_request(
+            &request,
+            SearchInfos::default(),
+            vec![],
+            opentelemetry::Context::new(),
+        );
+        assert_eq!(
+            region.get_flight_search_request(0).sdr_digest.as_deref(),
+            Some("d1")
         );
     }
 }

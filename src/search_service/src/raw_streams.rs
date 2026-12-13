@@ -124,6 +124,8 @@ pub async fn resolve(
     sql: &str,
     user_id: Option<&str>,
 ) -> search::RawStreams {
+    // Planning reads the manager without waiting, and a leader lacking it gets every scan refused.
+    let _ = o2_enterprise::enterprise::re_patterns::get_pattern_manager().await;
     let Some(user_id) = user_id else {
         return search::RawStreams::default();
     };
@@ -413,6 +415,9 @@ mod tests {
 
     #[tokio::test]
     async fn a_request_without_a_user_is_redacted() {
+        #[cfg(feature = "enterprise")]
+        let _ = o2_enterprise::enterprise::re_patterns::PATTERN_MANAGER
+            .set(o2_enterprise::enterprise::re_patterns::PatternManager::empty());
         let req = search::Request::new("SELECT * FROM app", 0, 1);
         let mut input = SearchInput::new("t", "org", StreamType::Logs, req);
         resolve_input(&mut input).await;

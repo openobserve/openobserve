@@ -178,6 +178,8 @@ pub struct FlightSearchRequest {
     pub index_info: IndexInfo,
     pub super_cluster_info: SuperClusterInfo,
     pub raw_streams: Vec<String>,
+    /// `None` from legacy leaders, `""` when unprotected for this reader.
+    pub sdr_digest: Option<String>,
 }
 
 impl FlightSearchRequest {
@@ -200,6 +202,7 @@ impl From<cluster_rpc::FlightSearchRequest> for FlightSearchRequest {
             index_info: request.index_info.unwrap(),
             super_cluster_info: request.super_cluster_info.unwrap(),
             raw_streams: request.raw_streams,
+            sdr_digest: request.sdr_digest,
         }
     }
 }
@@ -212,6 +215,7 @@ impl From<FlightSearchRequest> for cluster_rpc::FlightSearchRequest {
             index_info: Some(request.index_info),
             super_cluster_info: Some(request.super_cluster_info),
             raw_streams: request.raw_streams,
+            sdr_digest: request.sdr_digest,
         }
     }
 }
@@ -251,6 +255,7 @@ mod tests {
                 ..Default::default()
             },
             raw_streams: vec!["logs/secure".to_string()],
+            sdr_digest: Some("d1".to_string()),
         }
     }
 
@@ -280,6 +285,19 @@ mod tests {
         assert_eq!(wire.raw_streams, ["logs/secure"]);
         let back = FlightSearchRequest::from(wire);
         assert_eq!(back.raw_streams, ["logs/secure"]);
+    }
+
+    #[test]
+    fn sdr_digest_survives_the_wire_and_stays_unset_from_older_leaders() {
+        use prost::Message;
+
+        for digest in [Some("d1".to_string()), Some(String::new()), None] {
+            let mut req = make_flight_request();
+            req.sdr_digest = digest.clone();
+            let bytes = cluster_rpc::FlightSearchRequest::from(req).encode_to_vec();
+            let decoded = cluster_rpc::FlightSearchRequest::decode(bytes.as_slice()).unwrap();
+            assert_eq!(FlightSearchRequest::from(decoded).sdr_digest, digest);
+        }
     }
 
     #[test]

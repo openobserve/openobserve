@@ -25,7 +25,7 @@ use config::meta::sql::TableReferenceExt;
 use config::{
     ALL_VALUES_COL_NAME, ORIGINAL_DATA_COL_NAME,
     meta::{
-        search::{RawStreams, SDR_REDACT_UDF_NAME},
+        search::{RawStreams, SDR_REDACT_UDF_NAME, SDR_STATE_MISMATCH},
         stream::StreamType,
     },
 };
@@ -113,22 +113,17 @@ pub fn redaction_digest(
     streams: &[TableReference],
     raw_streams: Option<&RawStreams>,
 ) -> Option<String> {
-    let Some(manager) = PATTERN_MANAGER.get() else {
+    if PATTERN_MANAGER.get().is_none() {
         return Some("sdr=unavailable".to_string());
-    };
+    }
     let parts: Vec<String> = streams
         .iter()
         .filter_map(|stream| {
             let stype = stream.get_stream_type(stream_type);
             let name = stream.stream_name();
-            if raw_streams.is_some_and(|raw| raw.contains(stype, &name)) {
-                return None;
-            }
-            match manager.search_protection(org_id, stype, &name) {
-                Ok(Some(protection)) => Some(format!("{stype}/{name}={}", protection.digest)),
-                Ok(None) => None,
-                Err(_) => Some(format!("{stype}/{name}=unbuilt")),
-            }
+            let raw = raw_streams.is_some_and(|raw| raw.contains(stype, &name));
+            let digest = stream_redaction_digest(org_id, stype, &name, raw);
+            (!digest.is_empty()).then(|| format!("{stype}/{name}={digest}"))
         })
         .collect();
     (!parts.is_empty()).then(|| format!("sdr={}", parts.join(";")))
@@ -144,6 +139,66 @@ pub fn redaction_digest(
 ) -> Option<String> {
     None
 }
+
+/// One stream's redaction state as a scan node must reproduce it before scanning: empty when
+/// read raw or unprotected, `unbuilt` or `unavailable` when this node cannot tell.
+#[cfg(feature = "enterprise")]
+pub fn stream_redaction_digest(
+    org_id: &str,
+    stream_type: StreamType,
+    stream_name: &str,
+    raw: bool,
+) -> String {
+    if raw {
+        return String::new();
+    }
+    let Some(manager) = PATTERN_MANAGER.get() else {
+        return "unavailable".to_string();
+    };
+    match manager.search_protection(org_id, stream_type, stream_name) {
+        Ok(Some(protection)) => protection.digest,
+        Ok(None) => String::new(),
+        Err(_) => "unbuilt".to_string(),
+    }
+}
+
+/// The 503 reason of a scan node whose redaction state differs from its leader's.
+pub fn state_mismatch_reason(stream_type: StreamType, stream_name: &str) -> String {
+    format!(
+        "{SDR_STATE_MISMATCH} {stream_type}/{stream_name}: search-time redaction state differs between nodes; retry shortly"
+    )
+}
+
+/// On a scan node's state-mismatch refusal, reloads this node's own state of that stream in
+/// the background; the query itself is not retried.
+#[cfg(feature = "enterprise")]
+pub fn resync_after_mismatch(org_id: &str, reason: &str) {
+    let Some((stream_type, stream_name)) = mismatched_stream(reason) else {
+        return;
+    };
+    let org_id = org_id.to_string();
+    tokio::spawn(async move {
+        let reloaded = match o2_enterprise::enterprise::re_patterns::get_pattern_manager().await {
+            Ok(manager) => {
+                manager
+                    .reload_stream(&org_id, stream_type, &stream_name)
+                    .await
+            }
+            Err(e) => Err(e),
+        };
+        match reloaded {
+            Ok(()) => log::warn!(
+                "[sdr] resynced {org_id}/{stream_type}/{stream_name} after a scan node refused a redaction state mismatch"
+            ),
+            Err(e) => log::warn!(
+                "[sdr] resync of {org_id}/{stream_type}/{stream_name} after a redaction state mismatch failed: {e}"
+            ),
+        }
+    });
+}
+
+#[cfg(not(feature = "enterprise"))]
+pub fn resync_after_mismatch(_org_id: &str, _reason: &str) {}
 
 /// Filters the scan may evaluate: one reading a redacted column would run on the raw value,
 /// and `match_all` reads the FTS fields without naming them.
@@ -303,6 +358,15 @@ fn lift_once(node: Arc<dyn ExecutionPlan>) -> Result<Transformed<Arc<dyn Executi
     let lowered = node.replace_children(vec![projection_input], options)?;
     let lifted = child.replace_children(vec![lowered], options)?;
     Ok(Transformed::yes(lifted))
+}
+
+/// The stream a [`state_mismatch_reason`] names; `None` for any other reason.
+#[cfg(feature = "enterprise")]
+fn mismatched_stream(reason: &str) -> Option<(StreamType, String)> {
+    let rest = reason.strip_prefix(SDR_STATE_MISMATCH)?.trim_start();
+    let (stream, _) = rest.split_once(':')?;
+    let (stream_type, stream_name) = stream.split_once('/')?;
+    Some((StreamType::from(stream_type), stream_name.to_string()))
 }
 
 #[cfg(test)]
@@ -667,5 +731,16 @@ mod tests {
         let plain = redaction_digest("sdr_digest", StreamType::Logs, &unprotected, None);
         assert_eq!(plain, None);
         assert_eq!(digest(Some(&raw)), plain);
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn test_a_mismatch_reason_names_the_stream_to_resync() {
+        let reason = state_mismatch_reason(StreamType::Traces, "app_1");
+        assert_eq!(
+            mismatched_stream(&reason),
+            Some((StreamType::Traces, "app_1".to_string()))
+        );
+        assert_eq!(mismatched_stream("memory is full"), None);
     }
 }

@@ -52,6 +52,7 @@ use crate::datafusion::{
             query_context::{EmptyStream, QueryContext, get_empty_stream, process_partial_err},
         },
     },
+    physical_optimizer::sdr_redact::resync_after_mismatch,
     physical_plan::shared_subplan_exec::strip_shared_subplan_markers,
 };
 
@@ -381,7 +382,7 @@ async fn get_remote_batch(
                 "[trace_id {trace_id}] flight->search: response node: {grpc_addr}, name: {node_name}, is_super: {is_super}, is_querier: {is_querier}, err: {e:?}, took: {} ms",
                 start.elapsed().as_millis(),
             );
-            return Err(remote_error(&e));
+            return Err(remote_error(&e, &org_id));
         }
     }
     .into_inner();
@@ -430,9 +431,14 @@ async fn get_remote_batch(
 }
 
 /// A follower's 503 keeps its error code, so the leader answers 503 too.
-fn remote_error(e: &tonic::Status) -> DataFusionError {
+fn remote_error(e: &tonic::Status, org_id: &str) -> DataFusionError {
     match infra::errors::ErrorCodes::from_unavailable_status(e) {
-        Some(code) => code.into(),
+        Some(code) => {
+            if let infra::errors::ErrorCodes::ServiceUnavailable(reason) = &code {
+                resync_after_mismatch(org_id, reason);
+            }
+            code.into()
+        }
         None => DataFusionError::Execution(e.to_string()),
     }
 }
@@ -490,6 +496,7 @@ mod tests {
             index_info: Default::default(),
             super_cluster_info: Default::default(),
             raw_streams: Default::default(),
+            sdr_digest: None,
         };
         RemoteScanExec::new(input, node).unwrap()
     }

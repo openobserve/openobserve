@@ -37,6 +37,9 @@ pub const PARTIAL_ERROR_RESPONSE_MESSAGE: &str =
     "Please be aware that the response is based on partial data";
 /// The scan-level redaction function; the scanning node recognises its own projection by it.
 pub const SDR_REDACT_UDF_NAME: &str = "sdr_redact";
+/// Leads a scan node's 503 reason, followed by `{stream_type}/{stream}`, so every leader on
+/// the way back resyncs that stream.
+pub const SDR_STATE_MISMATCH: &str = "SDR_STATE_MISMATCH";
 /// Consumers (UI notices, alerts) match this text to tell a capped result from a failed one.
 pub const CAPPED_RESULTS_MSG: &str = "Warn: results are capped to meet default limit";
 
