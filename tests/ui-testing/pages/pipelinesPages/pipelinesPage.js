@@ -1762,6 +1762,11 @@ export class PipelinesPage {
         await this.page.waitForTimeout(1000);
     }
 
+    async expectConditionNodeShows(text) {
+        await expect(this.pipelineNodeDefaultConditionNode).toBeVisible({ timeout: 15000 });
+        await expect(this.pipelineNodeDefaultConditionNode).toContainText(text);
+    }
+
     async reconnectSourceToDestination() {
         await this.pipelineNodeInputOutputHandle.hover({ force: true });
         await this.page.mouse.down();
@@ -1957,9 +1962,10 @@ export class PipelinesPage {
      * @param {string} sourceStream - Source stream name
      * @param {string} destStream - Destination stream name
      * @param {object} conditions - Condition configuration object
+     * @param {string} conditionIoType - io_type stored on the condition node
      * @returns {Promise<object>} API response
      */
-    async createPipeline(pipelineName, sourceStream, destStream, conditions) {
+    async createPipeline(pipelineName, sourceStream, destStream, conditions, conditionIoType = "intermediate") {
         const orgId = process.env["ORGNAME"];
         const basicAuthCredentials = Buffer.from(
             `${process.env["ZO_ROOT_USER_EMAIL"]}:${process.env["ZO_ROOT_USER_PASSWORD"]}`
@@ -2010,7 +2016,7 @@ export class PipelinesPage {
                         version: 2,
                         conditions: cleanedConditions
                     },
-                    io_type: "intermediate"
+                    io_type: conditionIoType
                 },
                 {
                     id: outputNodeId,
