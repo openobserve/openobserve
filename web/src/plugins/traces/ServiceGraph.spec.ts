@@ -3604,6 +3604,31 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
           expect(roams(chart)).toBe(1);
         });
 
+        const lastRoam = (chart: { dispatchAction: ReturnType<typeof vi.fn> }) =>
+          chart.dispatchAction.mock.calls.map(([a]) => a).filter((a) => a.type === "graphRoam")[0];
+
+        it("zooms out to fit a neighbour that would fall outside the free canvas", async () => {
+          const chart = await mountCentred("payments", ((_: unknown, [x, y]: number[]) => [
+            x * 400,
+            y * 400,
+          ]) as any);
+          await settleCentring();
+
+          const roam = lastRoam(chart);
+          expect(roam.zoom).toBeLessThan(1);
+          expect(roam.originX).toBeLessThan(500);
+        });
+
+        it("never zooms in when the neighbourhood already fits", async () => {
+          const chart = await mountCentred("payments", ((_: unknown, [x, y]: number[]) => [
+            x * 0.001,
+            y * 0.001,
+          ]) as any);
+          await settleCentring();
+
+          expect(lastRoam(chart)).not.toHaveProperty("zoom");
+        });
+
         it("happens again for a new focus", async () => {
           const chart = await mountCentred("payments");
           await settleCentring();

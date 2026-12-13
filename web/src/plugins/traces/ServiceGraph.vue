@@ -993,28 +993,50 @@ export default defineComponent({
       };
     });
 
-    // The focused node sits in the middle of what the side panel leaves in view.
+    // The focused node and its linked neighbours fill what the side panel leaves in view.
+    const FOCUS_FIT_MARGIN = 80;
     let centredOn: string | null = null;
     const centreFocusNode = () => {
       const chart = chartRendererRef.value?.chart;
       const focus = props.focusNode;
       if (!chart || !focus || centredOn === focus) return;
-      const node = chartData.value.options?.series?.[0]?.data?.find(
-        (n: any) => n.id === focus || n.name === focus,
-      );
+      const series = chartData.value.options?.series?.[0];
+      const node = series?.data?.find((n: any) => n.id === focus || n.name === focus);
       if (!node || typeof node.x !== "number") return;
+      const near = new Set<unknown>([node.id]);
+      for (const l of series.links ?? []) {
+        if (l.source === node.id) near.add(l.target);
+        else if (l.target === node.id) near.add(l.source);
+      }
       try {
-        const [px, py] = chart.convertToPixel({ seriesIndex: 0 }, [node.x, node.y]);
+        const spots = series.data
+          .filter((n: any) => near.has(n.id) && typeof n.x === "number")
+          .map((n: any) => chart.convertToPixel({ seriesIndex: 0 }, [n.x, n.y]));
+        const xs = spots.map((s: number[]) => s[0]);
+        const ys = spots.map((s: number[]) => s[1]);
+        const cx = (Math.min(...xs) + Math.max(...xs)) / 2;
+        const cy = (Math.min(...ys) + Math.max(...ys)) / 2;
         const width = chart.getWidth();
+        const height = chart.getHeight();
         const panelWidth = incidentOverlay.value ? 36 : 60;
         const covered = showSidePanel.value
           ? Math.min(width * 0.7, (window.innerWidth * panelWidth) / 100)
           : 0;
+        const vx = (width - covered) / 2;
+        const vy = height / 2;
+        // Node centres only, so the margin leaves room for the symbols and labels around them.
+        const scale = Math.min(
+          1,
+          (width - covered - 2 * FOCUS_FIT_MARGIN) / Math.max(1, Math.max(...xs) - Math.min(...xs)),
+          (height - 2 * FOCUS_FIT_MARGIN) / Math.max(1, Math.max(...ys) - Math.min(...ys)),
+        );
+        // Pan first, then zoom about the new centre, so one action lands both.
         chart.dispatchAction({
           type: "graphRoam",
           seriesIndex: 0,
-          dx: (width - covered) / 2 - px,
-          dy: chart.getHeight() / 2 - py,
+          dx: vx - cx,
+          dy: vy - cy,
+          ...(scale < 1 ? { zoom: scale, originX: vx, originY: vy } : {}),
         });
         centredOn = focus;
       } catch {
