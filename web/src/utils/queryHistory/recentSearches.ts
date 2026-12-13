@@ -258,8 +258,9 @@ export const groupByDay = (
 export const absoluteLink = (href: string, origin = window.location.origin): string =>
   new URL(href, origin).href;
 
-/** After an edit an open focus dropdown stays only while the editor is empty; an edit never opens it. */
-export const recentsOpenAfterEdit = (open: boolean, isEmpty: boolean): boolean => isEmpty && open;
+/** After an edit the dropdown shows only on an empty editor: kept if open, else reopened unless Escape dismissed it. */
+export const recentsOpenAfterEdit = (open: boolean, isEmpty: boolean, dismissed = false): boolean =>
+  isEmpty && (open || !dismissed);
 
 /** True inside the Monaco query editor itself, not the AI prompt or buttons that share its box. */
 export const isQueryEditorInput = (target: EventTarget | null): boolean => {
