@@ -40493,7 +40493,7 @@
         "field": "Campo",
         "stream": "Metrica"
       },
-      "wholeStream": "Intera metrica",
+      "wholeStream": "Intero stream",
       "path": {
         "collector_manual": "Al mittente",
         "pipeline_manual": "In una pipeline",

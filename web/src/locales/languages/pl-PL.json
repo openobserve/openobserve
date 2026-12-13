@@ -40493,7 +40493,7 @@
         "field": "Pole",
         "stream": "Metryka"
       },
-      "wholeStream": "Cała metryka",
+      "wholeStream": "Cały strumień",
       "path": {
         "collector_manual": "U nadawcy",
         "pipeline_manual": "W potoku",

@@ -40488,7 +40488,7 @@
         "field": "欄位",
         "stream": "指標"
       },
-      "wholeStream": "整個指標",
+      "wholeStream": "整個串流",
       "path": {
         "collector_manual": "在傳送端",
         "pipeline_manual": "在 Pipeline 中",

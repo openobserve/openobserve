@@ -40493,7 +40493,7 @@
         "field": "字段",
         "stream": "指标"
       },
-      "wholeStream": "整个指标",
+      "wholeStream": "整个数据流",
       "path": {
         "collector_manual": "在发送端",
         "pipeline_manual": "在 Pipeline 中",

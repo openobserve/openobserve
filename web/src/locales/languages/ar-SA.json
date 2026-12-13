@@ -40493,7 +40493,7 @@
         "field": "الحقل",
         "stream": "المقياس"
       },
-      "wholeStream": "المقياس كاملًا",
+      "wholeStream": "التدفق كاملًا",
       "path": {
         "collector_manual": "عند المُرسِل",
         "pipeline_manual": "في مسار معالجة",

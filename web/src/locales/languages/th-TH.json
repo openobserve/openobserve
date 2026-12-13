@@ -40491,7 +40491,7 @@
         "field": "ฟิลด์",
         "stream": "เมทริกซ์"
       },
-      "wholeStream": "เมทริกซ์ทั้งหมด",
+      "wholeStream": "สตรีมทั้งหมด",
       "path": {
         "collector_manual": "ที่ผู้ส่ง",
         "pipeline_manual": "ในไปป์ไลน์",

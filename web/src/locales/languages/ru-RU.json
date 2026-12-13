@@ -40493,7 +40493,7 @@
         "field": "Поле",
         "stream": "Метрика"
       },
-      "wholeStream": "Вся метрика",
+      "wholeStream": "Весь поток",
       "path": {
         "collector_manual": "На стороне отправителя",
         "pipeline_manual": "В пайплайне",

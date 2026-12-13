@@ -40493,7 +40493,7 @@
         "field": "필드",
         "stream": "메트릭"
       },
-      "wholeStream": "전체 메트릭",
+      "wholeStream": "전체 스트림",
       "path": {
         "collector_manual": "전송 측",
         "pipeline_manual": "파이프라인",

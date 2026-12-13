@@ -40493,7 +40493,7 @@
         "field": "Trường",
         "stream": "Chỉ số"
       },
-      "wholeStream": "Toàn bộ chỉ số",
+      "wholeStream": "Toàn bộ stream",
       "path": {
         "collector_manual": "Tại bên gửi",
         "pipeline_manual": "Trong một pipeline",

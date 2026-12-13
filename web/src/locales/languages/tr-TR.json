@@ -40493,7 +40493,7 @@
         "field": "Alan",
         "stream": "Metrik"
       },
-      "wholeStream": "Metriğin tamamı",
+      "wholeStream": "Akışın tamamı",
       "path": {
         "collector_manual": "Gönderen tarafında",
         "pipeline_manual": "Bir pipeline'da",

@@ -40493,7 +40493,7 @@
         "field": "Campo",
         "stream": "Métrica"
       },
-      "wholeStream": "Toda a métrica",
+      "wholeStream": "Todo o stream",
       "path": {
         "collector_manual": "No emissor",
         "pipeline_manual": "Numa pipeline",

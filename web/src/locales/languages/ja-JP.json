@@ -40493,7 +40493,7 @@
         "field": "フィールド",
         "stream": "メトリクス"
       },
-      "wholeStream": "メトリクス全体",
+      "wholeStream": "ストリーム全体",
       "path": {
         "collector_manual": "送信側",
         "pipeline_manual": "パイプライン内",

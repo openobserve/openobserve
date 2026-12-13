@@ -41022,7 +41022,7 @@
         "field": "Field",
         "stream": "Metric"
       },
-      "wholeStream": "The whole metric",
+      "wholeStream": "The whole stream",
       "path": {
         "collector_manual": "At the sender",
         "pipeline_manual": "In a pipeline",

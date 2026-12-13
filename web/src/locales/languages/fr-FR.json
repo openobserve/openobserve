@@ -40493,7 +40493,7 @@
         "field": "Champ",
         "stream": "Métrique"
       },
-      "wholeStream": "Toute la métrique",
+      "wholeStream": "Tout le flux",
       "path": {
         "collector_manual": "Chez l'émetteur",
         "pipeline_manual": "Dans un pipeline",

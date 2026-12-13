@@ -40493,7 +40493,7 @@
         "field": "Veld",
         "stream": "Metriek"
       },
-      "wholeStream": "De hele metriek",
+      "wholeStream": "De hele stream",
       "path": {
         "collector_manual": "Bij de verzender",
         "pipeline_manual": "In een pipeline",
