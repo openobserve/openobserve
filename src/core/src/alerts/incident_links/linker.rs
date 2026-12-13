@@ -68,7 +68,7 @@ pub struct Linker {
 impl Linker {
     /// `hub_edges` are the edges that carried calls in the last 24 hours, whole graph.
     pub fn new(
-        read: &RememberedRead,
+        read: RememberedRead,
         failed: Vec<EdgeSeries>,
         hub_edges: Vec<GraphEdge>,
         flush_secs: i64,
@@ -84,6 +84,7 @@ impl Linker {
             FieldAlias::new("service", "Service", &["service"]),
             FieldAlias::new("environment", "Environment", &["environment"]),
         ];
+        let grid = read.grid;
         Self {
             scopes: split_scopes(read, failed),
             graphs: HashMap::new(),
@@ -94,7 +95,7 @@ impl Linker {
             fields: Arc::new(GroupFields::new(&groups)),
             flush_secs,
             states: None,
-            grid: read.grid,
+            grid,
         }
     }
 
@@ -383,7 +384,7 @@ mod tests {
         nodes: Vec<NodeSeries>,
         hub_edges: Vec<GraphEdge>,
     ) -> Linker {
-        Linker::new(&read_of(edges, nodes), failed, hub_edges, 60)
+        Linker::new(read_of(edges, nodes), failed, hub_edges, 60)
     }
 
     fn incident(id: &str, service: &str, onset_ago_min: i64) -> LinkIncident {
@@ -474,7 +475,7 @@ mod tests {
     fn counters_of_a_named_stream_without_coverage_marks_name_no_cause() {
         let mut read = read_of(checkout_calls_payments(), vec![]);
         read.coverage.clear();
-        let mut l = Linker::new(&read, payments_fails(), vec![], 60);
+        let mut l = Linker::new(read, payments_fails(), vec![], 60);
         let (checkout, payments) = checkout_and_payments();
         let found = l.link(&checkout, &payments).unwrap();
         assert_eq!(found.cause, None);
@@ -641,7 +642,7 @@ mod tests {
         let nodes = vec![node("payments", steady(20.0))];
         let (checkout, payments) = checkout_and_payments();
         let narrowed = read_of(edges.clone(), nodes.clone());
-        let found = Linker::new(&narrowed, vec![], vec![], 60)
+        let found = Linker::new(narrowed, vec![], vec![], 60)
             .link(&checkout, &payments)
             .unwrap();
         assert!(
@@ -652,7 +653,7 @@ mod tests {
         whole
             .stream_totals
             .insert(STREAM.to_string(), steady(500.0));
-        let found = Linker::new(&whole, vec![], vec![], 60)
+        let found = Linker::new(whole, vec![], vec![], 60)
             .link(&checkout, &payments)
             .unwrap();
         assert_eq!(found.cause.as_deref(), Some("checkout-inc"));

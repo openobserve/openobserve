@@ -16,7 +16,7 @@
 //! What one call edge shows inside an evidence window: failed calls and silence. The silence
 //! test is the remembered topology's own (§3.4); this adds only the window and the direction.
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, mem::take};
 
 use config::meta::{
     alerts::incident_links::{LinkEvidence, SilentSide},
@@ -120,16 +120,17 @@ pub struct EdgeJudgement {
 /// Splits the read by (environment, trace stream); a stream's node series go with its edges
 /// that name no environment.
 pub fn split_scopes(
-    read: &RememberedRead,
+    mut read: RememberedRead,
     failed: Vec<EdgeSeries>,
 ) -> BTreeMap<(String, String), ScopeData> {
     let mut scopes = BTreeMap::new();
-    for edge in &read.edges {
+    let (edges, nodes) = (take(&mut read.edges), take(&mut read.nodes));
+    for edge in edges {
         let (env, stream) = (&edge.key.agent_env, &edge.key.trace_stream);
-        open_scope(&mut scopes, read, env, stream)
+        open_scope(&mut scopes, &read, env, stream)
             .read
             .edges
-            .push(edge.clone());
+            .push(edge);
     }
     for edge in failed {
         let key = (edge.key.agent_env.clone(), edge.key.trace_stream.clone());
@@ -137,9 +138,9 @@ pub fn split_scopes(
             scope.failed.push(edge);
         }
     }
-    for node in &read.nodes {
+    for node in nodes {
         if let Some(scope) = scopes.get_mut(&(String::new(), node.trace_stream.clone())) {
-            scope.read.nodes.push(node.clone());
+            scope.read.nodes.push(node);
         }
     }
     scopes
@@ -406,7 +407,7 @@ mod tests {
             stream_totals: BTreeMap::new(),
         }
         .with_edge_totals();
-        split_scopes(&read, failed)
+        split_scopes(read, failed)
             .remove(&(String::new(), STREAM.to_string()))
             .expect("the stream has edges")
     }
@@ -837,7 +838,7 @@ mod tests {
             stream_totals: BTreeMap::new(),
         }
         .with_edge_totals();
-        let scopes = split_scopes(&read, vec![]);
+        let scopes = split_scopes(read, vec![]);
         let keys: Vec<_> = scopes.keys().cloned().collect();
         assert_eq!(
             keys,
@@ -884,7 +885,7 @@ mod tests {
             stream_totals: BTreeMap::new(),
         }
         .with_edge_totals();
-        split_scopes(&read, vec![])
+        split_scopes(read, vec![])
             .remove(&("prod".to_string(), STREAM.to_string()))
             .unwrap()
     }

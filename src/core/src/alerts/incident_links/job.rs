@@ -247,7 +247,7 @@ async fn judge(
     let failed = v4::read::fetch_failed(org, &filter, Some(&services), &read).await?;
     let failed = whole(failed, "failed-call")?;
     let hub_edges = whole(graph_edges_fetched(org, now).await?, "hub")?;
-    let mut linker = Linker::new(&read, failed, hub_edges, flush_secs);
+    let mut linker = Linker::new(read, failed, hub_edges, flush_secs);
     known.sort_by_cached_key(|(_, x, y)| linker.states_key(x, y));
     Ok(known
         .into_iter()

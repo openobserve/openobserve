@@ -412,9 +412,10 @@ where
     let queries = q_edge_slices(M_REQUEST_FAILED_TOTAL, filter, services, v4_only)
         .map_err(anyhow::Error::msg)?;
     let rows = run_all(&queries, run).await?;
+    let Fetched { value, warnings } = rows;
     Ok(Fetched {
-        value: edge_series_from(&rows.value, grid, filter.agent_env.as_deref()),
-        warnings: rows.warnings,
+        value: edge_series_from(value, grid, filter.agent_env.as_deref()),
+        warnings,
     })
 }
 
@@ -476,23 +477,24 @@ where
     if !warnings.is_empty() {
         return Ok(unread(warnings));
     }
-    ensure_series(edges.value.len(), max_series)?;
-    let edge_series = edge_series_from(&edges.value, &grid, env);
+    let edge_rows = edges.value.len();
+    ensure_series(edge_rows, max_series)?;
+    let edge_series = edge_series_from(edges.value, &grid, env);
     let node_query =
         q_node_slices(filter, services, &edge_series, v4_only).map_err(anyhow::Error::msg)?;
     let nodes = run_all(&[node_query], &run).await?;
     if !nodes.warnings.is_empty() {
         return Ok(unread(nodes.warnings));
     }
-    ensure_series(edges.value.len() + nodes.value.len(), max_series)?;
+    ensure_series(edge_rows + nodes.value.len(), max_series)?;
     Ok(Fetched {
         value: RememberedRead {
             grid,
             edges: edge_series,
-            nodes: node_series_from(&nodes.value, &grid),
+            nodes: node_series_from(nodes.value, &grid),
             v4_only,
-            coverage: coverage_from(&coverage.value, &grid, flush_secs),
-            stream_totals: stream_totals_from(&totals.value, &grid),
+            coverage: coverage_from(coverage.value, &grid, flush_secs),
+            stream_totals: stream_totals_from(totals.value, &grid),
         },
         warnings: vec![],
     })
@@ -975,7 +977,7 @@ fn join_matchers(a: &str, b: &str) -> String {
 }
 
 /// Rounded call counts per slice; a point the engine left out is no calls.
-fn dense(samples: &[Sample], grid: &Grid) -> Vec<f64> {
+fn dense(samples: Vec<Sample>, grid: &Grid) -> Vec<f64> {
     let mut slices = vec![0.0; grid.len];
     for s in samples {
         if let Some(i) = grid.index_of(s.timestamp) {
@@ -987,7 +989,7 @@ fn dense(samples: &[Sample], grid: &Grid) -> Vec<f64> {
 
 /// One series per `(trace_stream, agent_env, client, server)`: variants are summed and the
 /// latest one gives the types.
-fn edge_series_from(rows: &[RangeValue], grid: &Grid, env: Option<&str>) -> Vec<EdgeSeries> {
+fn edge_series_from(rows: Vec<RangeValue>, grid: &Grid, env: Option<&str>) -> Vec<EdgeSeries> {
     type Variants = BTreeMap<(String, String), Vec<f64>>;
     let mut keys: BTreeMap<EdgeKey, Variants> = BTreeMap::new();
     for row in rows {
@@ -1009,7 +1011,7 @@ fn edge_series_from(rows: &[RangeValue], grid: &Grid, env: Option<&str>) -> Vec<
         };
         keys.entry(key)
             .or_default()
-            .insert((client_type, connection_type), dense(&row.samples, grid));
+            .insert((client_type, connection_type), dense(row.samples, grid));
     }
     keys.into_iter()
         .map(|(key, variants)| merge_variants(key, variants, grid))
@@ -1021,16 +1023,17 @@ fn merge_variants(
     variants: BTreeMap<(String, String), Vec<f64>>,
     grid: &Grid,
 ) -> EdgeSeries {
-    let mut calls = vec![0.0; grid.len];
-    for v in variants.values() {
-        calls.iter_mut().zip(v).for_each(|(sum, c)| *sum += c);
-    }
     let last = |v: &Vec<f64>| v.iter().rposition(|c| *c > 0.0).map_or(0, |i| i + 1);
     let (client_type, connection_type) = variants
         .iter()
         .max_by_key(|(types, v)| (last(v), (*types).clone()))
         .map(|(types, _)| types.clone())
         .unwrap_or_default();
+    let mut variants = variants.into_values();
+    let mut calls = variants.next().unwrap_or_else(|| vec![0.0; grid.len]);
+    for v in variants {
+        calls.iter_mut().zip(&v).for_each(|(sum, c)| *sum += c);
+    }
     EdgeSeries {
         key,
         client_type,
@@ -1039,7 +1042,7 @@ fn merge_variants(
     }
 }
 
-fn node_series_from(rows: &[RangeValue], grid: &Grid) -> Vec<NodeSeries> {
+fn node_series_from(rows: Vec<RangeValue>, grid: &Grid) -> Vec<NodeSeries> {
     let mut nodes: BTreeMap<(String, String), Vec<f64>> = BTreeMap::new();
     for row in rows {
         let key = (
@@ -1047,7 +1050,7 @@ fn node_series_from(rows: &[RangeValue], grid: &Grid) -> Vec<NodeSeries> {
             row.labels.get_value("server"),
         );
         if !key.1.is_empty() {
-            nodes.insert(key, dense(&row.samples, grid));
+            nodes.insert(key, dense(row.samples, grid));
         }
     }
     nodes
@@ -1060,22 +1063,26 @@ fn node_series_from(rows: &[RangeValue], grid: &Grid) -> Vec<NodeSeries> {
         .collect()
 }
 
-fn coverage_from(rows: &[RangeValue], grid: &Grid, flush_secs: i64) -> BTreeMap<String, Vec<bool>> {
-    rows.iter()
+fn coverage_from(
+    rows: Vec<RangeValue>,
+    grid: &Grid,
+    flush_secs: i64,
+) -> BTreeMap<String, Vec<bool>> {
+    rows.into_iter()
         .filter_map(|row| {
             let stream = row.labels.get_value(LABEL_TRACE_STREAM);
-            let counts = dense(&row.samples, grid);
+            let counts = dense(row.samples, grid);
             (!stream.is_empty()).then(|| (stream, processed_slices(&counts, grid, flush_secs)))
         })
         .collect()
 }
 
-fn stream_totals_from(rows: &[RangeValue], grid: &Grid) -> BTreeMap<String, Vec<f64>> {
-    rows.iter()
+fn stream_totals_from(rows: Vec<RangeValue>, grid: &Grid) -> BTreeMap<String, Vec<f64>> {
+    rows.into_iter()
         .map(|row| {
             (
                 row.labels.get_value(LABEL_TRACE_STREAM),
-                dense(&row.samples, grid),
+                dense(row.samples, grid),
             )
         })
         .filter(|(stream, _)| !stream.is_empty())
@@ -3055,6 +3062,31 @@ mod tests {
         assert!(read.coverage["s"][last]);
         assert!(!read.coverage["s"][last - 1]);
         assert_eq!(canned.asked().len(), 4);
+    }
+
+    #[test]
+    fn test_edge_series_move_one_variant_and_sum_several() {
+        let grid = Grid::ending_at(WEDNESDAY_NOON);
+        let row = |types: (&str, &str), at: usize, v: f64| {
+            slice_row(
+                &edge_labels("s", "a", "b", types.0, types.1),
+                &grid,
+                &[(at, v)],
+            )
+        };
+        let alone = edge_series_from(vec![row(("", ""), 3, 2.0)], &grid, None);
+        assert_eq!(alone.len(), 1);
+        assert_eq!(alone[0].calls.len(), grid.len);
+        assert_eq!(alone[0].calls[3], 2.0);
+        let rows = vec![
+            row(("", ""), 3, 2.0),
+            row(("queue", ""), 3, 5.0),
+            row(("db", ""), 9, 1.0),
+        ];
+        let summed = edge_series_from(rows, &grid, None);
+        assert_eq!(summed.len(), 1);
+        assert_eq!((summed[0].calls[3], summed[0].calls[9]), (7.0, 1.0));
+        assert_eq!(summed[0].client_type, "db");
     }
 
     #[tokio::test]
