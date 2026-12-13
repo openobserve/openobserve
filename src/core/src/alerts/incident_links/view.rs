@@ -34,6 +34,8 @@ use infra::table::{
 const OVERLAY_MAX: u64 = 500;
 /// Rows read per page while looking for the incidents on the named services.
 const NEAR_PAGE: u64 = 500;
+/// Most rows read while looking for the incidents on the named services.
+const NEAR_MAX_ROWS: u64 = 10_000;
 
 /// The incidents active in a window as the Incidents list shows them, newest first, and how many
 /// were active in all.
@@ -42,9 +44,8 @@ pub struct Listed {
     pub total: u64,
 }
 
-/// With `near`, only the incidents on those services, picked before the cap: the window's
-/// incidents are read newest first, a page at a time, until the cap is reached, and `total` is
-/// what was listed.
+/// With `near`, only the incidents on those services, read newest first until the cap or
+/// `NEAR_MAX_ROWS` rows are reached; `total` is what was listed.
 pub async fn listed_in_window(
     org: &str,
     window: (i64, i64),
@@ -54,7 +55,7 @@ pub async fn listed_in_window(
         let (rows, total) = alert_incident_links::active_between(org, window, OVERLAY_MAX).await?;
         return Ok(Listed { rows, total });
     };
-    let rows = collect_near(near, |after| async move {
+    let rows = collect_near(org, near, |after| async move {
         let cursor = after
             .as_ref()
             .map(|(onset, id): &(i64, String)| (*onset, id.as_str()));
@@ -202,18 +203,24 @@ fn more_beyond(listed: &Listed, narrowed: bool) -> u64 {
     }
 }
 
-/// Pages from `fetch`, each after the `(onset, id)` of the last row of the one before, until
-/// the cap of incidents on `near` is found or the window has no more.
-async fn collect_near<F, Fut>(near: &[String], fetch: F) -> anyhow::Result<Vec<IncidentSummary>>
+/// Pages from `fetch`, each after the last row of the one before, until the cap of incidents on
+/// `near` is found, the window has no more, or `NEAR_MAX_ROWS` rows are read.
+async fn collect_near<F, Fut>(
+    org: &str,
+    near: &[String],
+    fetch: F,
+) -> anyhow::Result<Vec<IncidentSummary>>
 where
     F: Fn(Option<(i64, String)>) -> Fut,
     Fut: Future<Output = anyhow::Result<Vec<IncidentSummary>>>,
 {
     let mut found = Vec::new();
     let mut after = None;
+    let mut read = 0;
     loop {
         let page = fetch(after).await?;
         let last_page = (page.len() as u64) < NEAR_PAGE;
+        read += page.len() as u64;
         after = page.last().map(|r| (r.first_alert_at, r.id.clone()));
         found.extend(
             page.into_iter()
@@ -221,6 +228,10 @@ where
         );
         if last_page || found.len() >= OVERLAY_MAX as usize {
             found.truncate(OVERLAY_MAX as usize);
+            return Ok(found);
+        }
+        if read >= NEAR_MAX_ROWS {
+            log::warn!("[INCIDENTS] org {org}: incident listing stopped at {NEAR_MAX_ROWS} rows");
             return Ok(found);
         }
     }
@@ -327,7 +338,7 @@ mod tests {
     ) -> (Vec<IncidentSummary>, std::cell::Cell<usize>) {
         let pages = std::cell::Cell::new(0);
         let counter = &pages;
-        let found = collect_near(near, |after| async move {
+        let found = collect_near("org", near, |after| async move {
             counter.set(counter.get() + 1);
             let start = after.map_or(0, |(_, id)| {
                 rows.iter().position(|r| r.id == id).unwrap() + 1
@@ -366,6 +377,16 @@ mod tests {
         assert_eq!(found.len() as u64, OVERLAY_MAX);
         assert_eq!(found[0].id, "i0");
         assert_eq!(pages.get(), 1, "the later pages are never read");
+    }
+
+    #[tokio::test]
+    async fn a_scan_with_no_match_stops_after_twenty_pages() {
+        let rows: Vec<IncidentSummary> = (0..NEAR_MAX_ROWS as i64 * 2)
+            .map(|i| row(&format!("i{i}"), Some("ledger"), 100_000 - i))
+            .collect();
+        let (found, pages) = near_of(&rows, &["payments".to_string()]).await;
+        assert!(found.is_empty());
+        assert_eq!(pages.get() as u64, NEAR_MAX_ROWS / NEAR_PAGE);
     }
 
     #[test]
