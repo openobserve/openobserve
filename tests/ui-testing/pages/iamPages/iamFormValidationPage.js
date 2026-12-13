@@ -362,6 +362,22 @@ export class IamFormValidationPage {
 
     getUrlWithUserActionPattern() { return /[?&]action=(update|add)\b|[?&]email=/; }
 
+    // Records every request whose URL contains `fragment`, so a test can assert one was never sent.
+    watchRequests(fragment) {
+        const seen = [];
+        this.page.on('request', (request) => {
+            if (request.url().includes(fragment)) seen.push(request.url());
+        });
+        return seen;
+    }
+
+    async signInAs(email, password, loginPage) {
+        await loginPage.openInternalLoginForm();
+        await loginPage.fillLoginForm(email, password);
+        await loginPage.submitLoginForm();
+        await this.page.waitForURL((url) => !url.pathname.includes('/login'), { timeout: 30000 });
+    }
+
     async navigateToUsersTab() {
         await this.navigateToIam();
         const tab = this.page.locator(this.iamUsersTab);

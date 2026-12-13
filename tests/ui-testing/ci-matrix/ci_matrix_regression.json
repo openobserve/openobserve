@@ -203,6 +203,7 @@
       "landing-regression.spec.js",
       "internal-route-guards.spec.js",
       "iam-17062-ingestion-token-mask.spec.js",
+      "iam-17499-oss-user-form-no-password-complexity.spec.js",
       "datetime-paste-invalid-values-14648.spec.js",
       "iam-users-15546-edit-dialog-cancel.spec.js",
       "query-management-sql-tooltip.spec.js",
