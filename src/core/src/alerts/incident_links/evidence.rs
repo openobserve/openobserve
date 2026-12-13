@@ -144,7 +144,7 @@ pub fn split_scopes(
 
 /// The scope's silent and idle states with `at` as the reference time.
 pub fn scope_states(scope: &ScopeData, at: i64, flush_secs: i64) -> RememberedStates {
-    compute_states(&scope.read, at, flush_secs, scope.env_scoped())
+    compute_states(&scope.read, at, flush_secs, scope.env_scoped(), None)
 }
 
 /// What `edge` shows between `window_start` and the reference time `at`, which the stream's

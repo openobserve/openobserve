@@ -130,7 +130,7 @@ struct RememberedContext {
     env_scoped: bool,
     node_only_services: bool,
     /// A narrowed read sees one neighbourhood, so it cannot tell a quiet stream.
-    narrowed: bool,
+    around: Option<Vec<String>>,
 }
 
 /// GetCurrentTopology
@@ -593,7 +593,7 @@ async fn topology_v4(
                     flush_secs,
                     env_scoped: filter.agent_env.is_some(),
                     node_only_services,
-                    narrowed: around.is_some(),
+                    around: around.clone(),
                 };
                 meta.quiet_streams = apply_remembered(&read, &ctx, &mut nodes, &mut edges);
                 RememberedStatus::Ok
@@ -671,7 +671,13 @@ fn apply_remembered(
 ) -> Vec<String> {
     use o2_enterprise::enterprise::service_graph::build_remembered_v4;
 
-    let states = compute_states(read, ctx.at, ctx.flush_secs, ctx.env_scoped);
+    let states = compute_states(
+        read,
+        ctx.at,
+        ctx.flush_secs,
+        ctx.env_scoped,
+        ctx.around.as_deref(),
+    );
     let (new_nodes, new_edges) = build_remembered_v4(
         &seen_edges(read),
         &seen_nodes(read),
@@ -703,7 +709,7 @@ fn apply_remembered(
     }
     nodes.sort_by(|a, b| a.id.cmp(&b.id));
     edges.sort_by(|a, b| (&a.from, &a.to).cmp(&(&b.from, &b.to)));
-    if ctx.narrowed {
+    if ctx.around.is_some() {
         return vec![];
     }
     states.quiet_streams
@@ -2250,7 +2256,7 @@ mod tests {
                 flush_secs: 60,
                 env_scoped: false,
                 node_only_services,
-                narrowed: false,
+                around: None,
             }
         }
 
@@ -2337,7 +2343,7 @@ mod tests {
             let quiet = apply_remembered(&read, &ctx(true), &mut nodes, &mut edges);
             assert_eq!(quiet, vec![STREAM.to_string()]);
             let narrowed = RememberedContext {
-                narrowed: true,
+                around: Some(vec!["a".to_string()]),
                 ..ctx(true)
             };
             let quiet = apply_remembered(&read, &narrowed, &mut nodes, &mut edges);

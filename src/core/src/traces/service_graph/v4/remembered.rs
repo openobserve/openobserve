@@ -360,12 +360,14 @@ pub fn processed_slices(counts: &[f64], grid: &Grid, flush_secs: i64) -> Vec<boo
 }
 
 /// Silent and idle states at `at` (microseconds), each stream judged at its own reference time.
-/// `env_scoped` reads a node's state from its edges, as node series carry no environment.
+/// `env_scoped` reads a node's state from its edges, as node series carry no environment. On a
+/// narrowed read (`around`), a node outside it with no node series holds only part of its edges.
 pub fn compute_states(
     read: &RememberedRead,
     at: i64,
     flush_secs: i64,
     env_scoped: bool,
+    around: Option<&[String]>,
 ) -> RememberedStates {
     let judge = Judge::new(read, at, flush_secs);
     let groups = Groups::new(read);
@@ -382,6 +384,12 @@ pub fn compute_states(
         states.edges.insert(pair.clone(), judge.edge_memory(idx));
     }
     for name in groups.names() {
+        let partial = around.is_some_and(|names| {
+            !names.iter().any(|n| n == name) && !groups.node_series.contains_key(name)
+        });
+        if partial {
+            continue;
+        }
         let memory = judge.name_memory(&groups, name, env_scoped);
         states.nodes.insert(name.to_string(), memory);
     }
@@ -609,7 +617,7 @@ mod tests {
     }
 
     fn states(read: &RememberedRead) -> RememberedStates {
-        compute_states(read, read.grid.end(), 60, false)
+        compute_states(read, read.grid.end(), 60, false, None)
     }
 
     fn zero_tail(mut calls: Vec<f64>, slices: usize) -> Vec<f64> {
@@ -986,7 +994,7 @@ mod tests {
             vec![edge_series(STREAM, "a", "b", calls)],
             vec![],
         );
-        let s = compute_states(&read, read.grid.end(), 600, false);
+        let s = compute_states(&read, read.grid.end(), 600, false, None);
         assert_eq!(pair_state(&s, "a", "b").state, Some(GraphState::Idle));
     }
 
@@ -1009,7 +1017,7 @@ mod tests {
             vec![edge_series(STREAM, "a", "b", calls)],
             vec![],
         );
-        let s = compute_states(&read, read.grid.end(), 60, false);
+        let s = compute_states(&read, read.grid.end(), 60, false, None);
         // four weekend days, all 20 calls: expectation exists on a Saturday
         assert_eq!(pair_state(&s, "a", "b").state, Some(GraphState::Silent));
     }
@@ -1123,8 +1131,37 @@ mod tests {
             vec![node_series(STREAM, "svc", steady(&grid, 20.0))],
         );
         assert_eq!(states(&read).nodes["svc"].state, None);
-        let scoped = compute_states(&read, read.grid.end(), 60, true);
+        let scoped = compute_states(&read, read.grid.end(), 60, true, None);
         assert_eq!(scoped.nodes["svc"].state, Some(GraphState::Silent));
+    }
+
+    #[test]
+    fn a_narrowed_read_leaves_a_partly_read_neighbour_without_a_state() {
+        let grid = Grid::ending_at(wednesday());
+        let read = read_of(
+            wednesday(),
+            vec![edge_series(
+                STREAM,
+                "a",
+                "db",
+                zero_tail(steady(&grid, 20.0), 1),
+            )],
+            vec![],
+        );
+        let around = vec!["a".to_string()];
+        let s = compute_states(&read, read.grid.end(), 60, false, Some(&around));
+        assert!(!s.nodes.contains_key("db"));
+        assert_eq!(s.nodes["a"].state, Some(GraphState::Silent));
+        assert_eq!(pair_state(&s, "a", "db").state, Some(GraphState::Silent));
+        let whole = compute_states(&read, read.grid.end(), 60, false, None);
+        assert_eq!(whole.nodes["db"].state, Some(GraphState::Silent));
+
+        let mut with_series = read;
+        with_series
+            .nodes
+            .push(node_series(STREAM, "db", steady(&grid, 20.0)));
+        let s = compute_states(&with_series, with_series.grid.end(), 60, false, Some(&around));
+        assert!(s.nodes.contains_key("db"));
     }
 
     #[test]
@@ -1152,7 +1189,7 @@ mod tests {
         let mut entry = edge_series(STREAM, "user", "web", zero_tail(steady(&grid, 20.0), 1));
         entry.client_type = CLIENT_TYPE_USER.to_string();
         let read = read_of(wednesday(), vec![entry], vec![]);
-        let s = compute_states(&read, read.grid.end(), 60, true);
+        let s = compute_states(&read, read.grid.end(), 60, true, None);
         assert!(s.edges.is_empty());
         assert_eq!(s.nodes["web"].state, Some(GraphState::Silent));
         assert!(!s.nodes.contains_key("user"));
