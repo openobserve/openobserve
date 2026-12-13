@@ -240,7 +240,8 @@ async fn judge(
     let filter = v4::read::ReadFilter::default();
     let at = (end, flush_secs);
     let source = v4::read::Source::Detect;
-    let read = v4::read::fetch_remembered(org, &filter, Some(&services), at, source).await?;
+    let limits = (source, None);
+    let read = v4::read::fetch_remembered(org, &filter, Some(&services), at, limits).await?;
     anyhow::ensure!(
         read.warnings.is_empty(),
         "the remembered read may be partial: {:?}",

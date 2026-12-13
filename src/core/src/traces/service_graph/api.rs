@@ -51,6 +51,9 @@ const EDGE_HISTORY_WINDOW_MICROS: i64 = 24 * 60 * 60 * 1_000_000;
 /// Past this many live edges the remembered read is skipped; the view must be narrowed.
 #[cfg(feature = "enterprise")]
 const REMEMBERED_MAX_LIVE_EDGES: usize = 1_000;
+/// Past this many history series, edge variants and nodes together, the read is not converted.
+#[cfg(feature = "enterprise")]
+const REMEMBERED_MAX_SERIES: usize = 3_000;
 // Allows clock skew while keeping every bound far from i64 overflow in the step alignment.
 #[cfg(any(feature = "enterprise", test))]
 const MAX_FUTURE_MICROS: i64 = 24 * 60 * 60 * 1_000_000;
@@ -616,7 +619,8 @@ async fn remembered_read(
     at: (i64, i64),
     source: super::v4::read::Source,
 ) -> Result<RememberedRead, RememberedStatus> {
-    match super::v4::read::fetch_remembered(org_id, filter, around, at, source).await {
+    let limits = (source, Some(REMEMBERED_MAX_SERIES));
+    match super::v4::read::fetch_remembered(org_id, filter, around, at, limits).await {
         Ok(fetched) if fetched.warnings.is_empty() => Ok(fetched.value),
         Ok(fetched) => {
             log::warn!(
@@ -625,6 +629,7 @@ async fn remembered_read(
             );
             Err(RememberedStatus::Truncated)
         }
+        Err(e) if e.is::<super::v4::read::TooManySeries>() => Err(RememberedStatus::SkippedLarge),
         Err(e) => {
             log::warn!("[ServiceGraph] remembered read failed for org '{org_id}': {e}");
             Err(RememberedStatus::Failed)

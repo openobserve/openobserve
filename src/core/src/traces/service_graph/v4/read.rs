@@ -169,6 +169,11 @@ pub struct Fetched<T> {
     pub warnings: Vec<String>,
 }
 
+/// A remembered read that returned more series than the caller allows; none was converted.
+#[derive(Debug, thiserror::Error)]
+#[error("the remembered read returned {0} series")]
+pub struct TooManySeries(pub usize);
+
 /// Which series a read uses: the v4 rollup's, or the collector connector's when the org has no
 /// v4 output.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -311,13 +316,15 @@ pub async fn fetch_topology(
 }
 
 /// Reads fourteen days of call, node and coverage slices ending at `end`, narrowed to edges
-/// touching `services` when given. Internal callers pass no viewer, as `instant` does.
+/// touching `services` when given. Internal callers pass no viewer, as `instant` does. A result
+/// with warnings comes back empty, and one past `max_series` fails with [TooManySeries]; neither
+/// is converted to dense arrays.
 pub async fn fetch_remembered(
     org: &str,
     filter: &ReadFilter,
     services: Option<&[String]>,
     (end, flush_secs): (i64, i64),
-    source: Source,
+    (source, max_series): (Source, Option<usize>),
 ) -> Result<Fetched<RememberedRead>, anyhow::Error> {
     let run = |query: String, grid: Grid| async move {
         range(
@@ -330,7 +337,8 @@ pub async fn fetch_remembered(
         )
         .await
     };
-    fetch_remembered_with(filter, services, (end, flush_secs), source, run).await
+    let limits = (source, max_series);
+    fetch_remembered_with(filter, services, (end, flush_secs), limits, run).await
 }
 
 /// Failed calls per slice on the grid of `read`, read like its call totals.
@@ -379,7 +387,7 @@ async fn fetch_remembered_with<F, Fut>(
     filter: &ReadFilter,
     services: Option<&[String]>,
     (end, flush_secs): (i64, i64),
-    source: Source,
+    (source, max_series): (Source, Option<usize>),
     run: F,
 ) -> Result<Fetched<RememberedRead>, anyhow::Error>
 where
@@ -410,20 +418,34 @@ where
         v4_only = false;
         edges = run_all(&edge_queries(false).map_err(anyhow::Error::msg)?, &run).await?;
     }
+    let unread = |warnings: Vec<String>| Fetched {
+        value: RememberedRead {
+            grid,
+            edges: vec![],
+            nodes: vec![],
+            v4_only,
+            coverage: BTreeMap::new(),
+            stream_totals: BTreeMap::new(),
+        },
+        warnings,
+    };
+    let warnings: Vec<String> = [&edges.warnings, &coverage.warnings, &totals.warnings]
+        .into_iter()
+        .flatten()
+        .cloned()
+        .collect();
+    if !warnings.is_empty() {
+        return Ok(unread(warnings));
+    }
+    ensure_series(edges.value.len(), max_series)?;
     let edge_series = edge_series_from(&edges.value, &grid, env);
     let node_query =
         q_node_slices(filter, services, &edge_series, v4_only).map_err(anyhow::Error::msg)?;
     let nodes = run_all(&[node_query], &run).await?;
-    let warnings = [
-        &edges.warnings,
-        &coverage.warnings,
-        &totals.warnings,
-        &nodes.warnings,
-    ]
-    .into_iter()
-    .flatten()
-    .cloned()
-    .collect();
+    if !nodes.warnings.is_empty() {
+        return Ok(unread(nodes.warnings));
+    }
+    ensure_series(edges.value.len() + nodes.value.len(), max_series)?;
     Ok(Fetched {
         value: RememberedRead {
             grid,
@@ -433,8 +455,15 @@ where
             coverage: coverage_from(&coverage.value, &grid, flush_secs),
             stream_totals: stream_totals_from(&totals.value, &grid),
         },
-        warnings,
+        warnings: vec![],
     })
+}
+
+fn ensure_series(rows: usize, max: Option<usize>) -> Result<(), TooManySeries> {
+    match max {
+        Some(max) if rows > max => Err(TooManySeries(rows)),
+        _ => Ok(()),
+    }
 }
 
 /// Runs every query to completion, so none is dropped mid-search, then joins their series.
@@ -2873,7 +2902,8 @@ mod tests {
         source: Source,
     ) -> Result<Fetched<RememberedRead>, anyhow::Error> {
         let at = (WEDNESDAY_NOON, 60);
-        fetch_remembered_with(filter, services, at, source, |q, _| canned.answer(q)).await
+        let limits = (source, None);
+        fetch_remembered_with(filter, services, at, limits, |q, _| canned.answer(q)).await
     }
 
     #[test]
@@ -3158,13 +3188,45 @@ mod tests {
 
     #[tokio::test]
     async fn test_remembered_read_passes_the_engine_warnings_through() {
+        let grid = Grid::ending_at(WEDNESDAY_NOON);
         let canned = Canned {
+            edges: vec![slice_row(
+                &edge_labels("s", "a", "b", "", ""),
+                &grid,
+                &[(0, 2.0)],
+            )],
             warnings: vec!["PromQL result truncated from 9 to 3 series".to_string()],
             ..Default::default()
         };
         let fetched = remembered(&canned, &visible(None), None).await.unwrap();
-        assert_eq!(fetched.warnings.len(), 4);
+        assert_eq!(fetched.warnings.len(), 3);
         assert!(fetched.warnings[0].contains("truncated"));
+        assert!(fetched.value.edges.is_empty() && fetched.value.nodes.is_empty());
+    }
+
+    #[tokio::test]
+    async fn test_remembered_read_past_the_series_cap_is_not_converted() {
+        let grid = Grid::ending_at(WEDNESDAY_NOON);
+        let rows = ["a", "b", "c"]
+            .map(|c| slice_row(&edge_labels("s", c, "z", "", ""), &grid, &[(0, 2.0)]))
+            .to_vec();
+        let canned = Canned {
+            edges: rows,
+            ..Default::default()
+        };
+        let filter = visible(None);
+        let read = |max| {
+            fetch_remembered_with(
+                &filter,
+                None,
+                (WEDNESDAY_NOON, 60),
+                (Source::V4, max),
+                |q, _| canned.answer(q),
+            )
+        };
+        let err = read(Some(2)).await.unwrap_err();
+        assert_eq!(err.downcast_ref::<TooManySeries>().unwrap().0, 3);
+        assert_eq!(read(Some(3)).await.unwrap().value.edges.len(), 3);
     }
 
     #[tokio::test]
@@ -3173,7 +3235,7 @@ mod tests {
             &visible(None),
             None,
             (WEDNESDAY_NOON, 60),
-            Source::Detect,
+            (Source::Detect, None),
             |q, _| async move {
                 if q.contains(PROCESSED_TIMESTAMP_STREAM) {
                     anyhow::bail!("coverage down")
