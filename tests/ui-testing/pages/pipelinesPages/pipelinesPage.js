@@ -4373,7 +4373,7 @@ export class PipelinesPage {
     }
 
     get historyTableRows() {
-        return this.page.locator('[data-test="pipeline-history-table"] tbody tr');
+        return this.page.locator('[data-test="pipeline-history-table"] tbody:not([data-test="o2-table-skeleton-body"]):not([data-test-stale]) tr');
     }
 
     /** History rows of one pipeline; rows carry no per-row test id, so they are matched by name. */
@@ -4404,7 +4404,8 @@ export class PipelinesPage {
         }, { timeout: 20000 });
         await this.page.getByRole('option', { name: pipelineName, exact: true }).click();
         expect((await filteredHistory).ok()).toBe(true);
-        // Rows are replaced after the filtered fetch; matching earlier would click a row that then moves.
+        // The table keeps the old rows until the fetch settles; matching earlier would click a row that then moves.
+        await expect(this.page.locator('[data-test="pipeline-history-table"] [data-test="o2-table"]')).toHaveAttribute('data-test-loading', 'false', { timeout: 15000 });
         await expect(this.historyTableRows.filter({ hasNotText: pipelineName })).toHaveCount(0, { timeout: 15000 });
     }
 
