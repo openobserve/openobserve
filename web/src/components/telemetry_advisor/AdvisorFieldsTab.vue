@@ -56,6 +56,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :loading="fieldsQuery.isPending.value"
         :loading-reset-key="`${flag}/${sortBy}/${sortOrder}`"
         :error="loadError"
+        :row-actions="rowActions"
         :persist-columns="true"
         :table-id="labels ? 'telemetry-advisor-labels' : 'telemetry-advisor-fields'"
         @pagination-change="onPageChange"
@@ -123,16 +124,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               {{ t("telemetryAdvisor.fields.sensitiveTag") }}
             </OTag>
           </span>
-        </template>
-        <template #cell-drop="{ row }">
-          <OButton
-            variant="ghost"
-            size="sm"
-            :data-test="`telemetry-advisor-fields-drop-${row.name}`"
-            @click="dropField(row.name)"
-          >
-            {{ t("telemetryAdvisor.actions.drop") }}
-          </OButton>
         </template>
         <template #cell-index="{ row }">
           <span v-if="row.index_kinds.length">{{ row.index_kinds.join(", ") }}</span>
@@ -339,13 +330,21 @@ const columns = computed<OTableColumnDef<FieldView>[]>(() => {
   }
   // A field rule needs the sample's figures, so an unsampled stream offers no Drop.
   if (!labels.value && fieldsView.value?.sampled) {
-    cols.push({ id: "drop", header: raw(""), size: 90, meta: { align: "right" } });
+    cols.push({ id: "actions", header: raw(""), isAction: true });
   }
   return cols;
 });
 
-const dropField = (field: string) =>
-  openDrop({ kind: "field", stream_type: "logs", stream_name: props.stream, field });
+const rowActions = computed(() => [
+  {
+    id: "drop",
+    label: t("telemetryAdvisor.actions.drop"),
+    icon: "block" as const,
+    inline: true,
+    onSelect: (row: FieldView) =>
+      openDrop({ kind: "field", stream_type: "logs", stream_name: props.stream, field: row.name }),
+  },
+]);
 
 const periodLine = computed(() => {
   const view = fieldsView.value;

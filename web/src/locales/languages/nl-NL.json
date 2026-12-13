@@ -40433,7 +40433,9 @@
       "periodVolume": "Streamvolume op het moment van de run van {time}.",
       "dependencies": "Wat minder gegevens zou zien (afgelopen {days} dagen)",
       "dependenciesWarning": "Opgeslagen objecten of query's lezen wat deze regel verwijdert. Ze zien minder gegevens zodra de regel is toegepast.",
-      "dependenciesNone": "Geen gecontroleerd opgeslagen object of query leest wat deze regel verwijdert.",
+      "dependenciesNone": "Niets van wat is gecontroleerd leest wat deze regel verwijdert.",
+      "checked": "Gecontroleerd: dashboards, alarmen, pipelines en query's van de afgelopen {days} dagen.",
+      "checkedObjects": "Gecontroleerd: dashboards, alarmen en pipelines.",
       "why": "Waarom",
       "reason": {
         "names_field": "Gebruikt een veld van de regel",
@@ -40464,8 +40466,11 @@
       "atSender": "Bij de verzender",
       "inPipeline": "In een pipeline",
       "senderNote": "Bespaart transfer en gemeten ingest. Voeg het blok toe aan de verzender, kom dan terug en klik op Ik heb het toegepast.",
-      "keys": "Verzendersleutels, geraden uit de opgeslagen namen",
-      "updateSnippet": "Het fragment bijwerken",
+      "keys": "Namen bij de verzender",
+      "keysHelp": "Het fragment en de Fleet-wijziging gebruiken de namen rechts. Een opgeslagen naam kan afwijken van de naam die de verzender gebruikt; corrigeer die in dat geval.",
+      "storedName": "Opgeslagen naam",
+      "senderName": "Naam bij de verzender",
+      "updateSnippet": "Deze namen gebruiken",
       "pipelineNote": "Voeg aan de realtime pipeline van de stream een conditieknooppunt toe dat de records behoudt die aan deze voorwaarde voldoen, en klik dan op Ik heb het toegepast. Ingest wordt nog steeds gemeten.",
       "vrlNote": "Voeg deze functie toe aan de realtime pipeline van de stream en klik dan op Ik heb het toegepast. Ingest wordt nog steeds gemeten.",
       "writeCondition": "Rijen verwijderen op voorwaarde",
@@ -40511,7 +40516,41 @@
       "pending": "In behandeling"
     },
     "effect": {
-      "title": "Effect van de regel",
+      "titleRows": "Verwijderd: {rule}",
+      "titleField": "Verwijderd veld: {field}",
+      "titleStream": "Verwijderde metriek: {stream}",
+      "meta": "{stream} · {path} · door {by} · geregistreerd {time}",
+      "chart": {
+        "rows": "Rijen die aan de voorwaarde voldoen, per dag",
+        "field": "Rijen waarin {field} aanwezig is, per dag",
+        "stream": "Ontvangen rijen, per dag"
+      },
+      "dayValue": {
+        "rows": "{count} overeenkomende rij | {count} overeenkomende rijen",
+        "field": "{count} rij met het veld | {count} rijen met het veld",
+        "stream": "{count} rij | {count} rijen"
+      },
+      "markRegistered": "De stippellijn markeert wanneer de regel is geregistreerd, {time}.",
+      "markRollout": "De stippellijn markeert wanneer de uitrol begon, {time}.",
+      "cards": {
+        "since": "{count} per dag sindsdien",
+        "saved": "Bespaard",
+        "savedValue": "≈ {bytes} per dag",
+        "nothingSaved": "Nog niets bespaard",
+        "savedFrom": "Geschat op basis van de week ervoor, bij de gemiddelde grootte van de stream.",
+        "savedLater": "Wordt getoond zodra de regel van kracht is.",
+        "others": "Overige gegevens",
+        "notApplicable": "Niet van toepassing",
+        "othersNote": {
+          "field": "Een veldregel verandert het aantal rijen niet.",
+          "stream": "De hele metriek wordt bewust verwijderd."
+        },
+        "othersLater": "Wordt gecontroleerd zodra de regel van kracht is",
+        "othersFell": "Andere rijen zijn gedaald",
+        "nothingElseLost": "Verder niets verloren"
+      },
+      "openFleet": "Openen in Fleet",
+      "openPipeline": "De pipeline openen",
       "state": {
         "in_effect": "Van kracht",
         "not_in_effect": "Niet van kracht",
@@ -40534,7 +40573,6 @@
         "field": "Rijen met het veld per dag: {before} ervoor, {after} sindsdien",
         "stream": "Rijen per dag: {before} ervoor, {after} sindsdien"
       },
-      "saved": "Ongeveer {bytes} per dag bespaard",
       "others": "Overige rijen per dag: {before} ervoor, {after} sindsdien",
       "collateral": "Rijen die niet overeenkomen met de regel daalden met meer dan de helft. Controleer of de wijziging alleen verwijdert wat het moet.",
       "period": "Ervoor: de 7 dagen tot {registered}, toen de regel werd geregistreerd. Sindsdien: vanaf {since}.",
@@ -40575,6 +40613,13 @@
       "onDraft": "Bewerkt uw geopende concept van de configuratie.",
       "onVersion": "Bewerkt versie {version}, de laatst gepubliceerde.",
       "draftNote": "Alleen als concept opgeslagen. Controleer, publiceer en rol het uit in Fleet."
+    },
+    "objectKinds": {
+      "dashboard": "dashboard",
+      "alert": "alarm",
+      "pipeline": "pipeline",
+      "anomaly_detection": "anomaliedetectie",
+      "saved_views": "opgeslagen weergaven"
     }
   }
 }

@@ -166,6 +166,45 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               {{ raw(preview.collector.not_translatable) }}
             </OBanner>
             <template v-else>
+              <section
+                v-if="keyRows.length"
+                class="flex flex-col gap-2"
+                data-test="telemetry-advisor-rule-keys"
+              >
+                <OText variant="label" as="h4">{{ t("telemetryAdvisor.rule.keys") }}</OText>
+                <OText variant="meta" as="p">{{ t("telemetryAdvisor.rule.keysHelp") }}</OText>
+                <div class="flex items-center gap-2">
+                  <OText variant="meta" class="w-48 shrink-0">{{
+                    t("telemetryAdvisor.rule.storedName")
+                  }}</OText>
+                  <OText variant="meta">{{ t("telemetryAdvisor.rule.senderName") }}</OText>
+                </div>
+                <div
+                  v-for="row in keyRows"
+                  :key="row.field"
+                  class="flex items-center gap-2"
+                  :data-test="`telemetry-advisor-rule-key-${row.field}`"
+                >
+                  <OText variant="mono" class="w-48 shrink-0" truncate>{{ row.field }}</OText>
+                  <OInput
+                    :model-value="editedKeys[row.field] ?? row.key"
+                    size="sm"
+                    class="min-w-0 flex-1"
+                    @update:model-value="editedKeys[row.field] = String($event ?? '')"
+                  />
+                </div>
+                <div>
+                  <OButton
+                    variant="outline"
+                    size="sm"
+                    :disabled="!keysChanged"
+                    data-test="telemetry-advisor-rule-keys-apply"
+                    @click="applyKeys"
+                  >
+                    {{ t("telemetryAdvisor.rule.updateSnippet") }}
+                  </OButton>
+                </div>
+              </section>
               <AdvisorFleetPicker
                 v-model:ready="fleetReady"
                 :rule-id="preview.rule_id"
@@ -193,34 +232,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <ul class="text-text-secondary flex list-disc flex-col gap-1 ps-5 text-sm">
                 <li v-for="note in preview.collector.notes" :key="note">{{ raw(note) }}</li>
               </ul>
-              <div v-if="keyRows.length" class="flex flex-col gap-2">
-                <OText variant="label" as="p">{{ t("telemetryAdvisor.rule.keys") }}</OText>
-                <div
-                  v-for="row in keyRows"
-                  :key="row.field"
-                  class="flex items-center gap-2"
-                  :data-test="`telemetry-advisor-rule-key-${row.field}`"
-                >
-                  <OText variant="mono" class="w-48 shrink-0" truncate>{{ row.field }}</OText>
-                  <OInput
-                    :model-value="editedKeys[row.field] ?? row.key"
-                    size="sm"
-                    class="min-w-0 flex-1"
-                    @update:model-value="editedKeys[row.field] = String($event ?? '')"
-                  />
-                </div>
-                <div>
-                  <OButton
-                    variant="outline"
-                    size="sm"
-                    :disabled="!keysChanged"
-                    data-test="telemetry-advisor-rule-keys-apply"
-                    @click="applyKeys"
-                  >
-                    {{ t("telemetryAdvisor.rule.updateSnippet") }}
-                  </OButton>
-                </div>
-              </div>
             </template>
           </template>
           <template v-else>

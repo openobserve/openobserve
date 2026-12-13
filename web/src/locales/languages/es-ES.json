@@ -40433,7 +40433,9 @@
       "periodVolume": "Volumen del stream a fecha de la ejecución del {time}.",
       "dependencies": "Qué vería menos datos (últimos {days} días)",
       "dependenciesWarning": "Hay objetos guardados o consultas que leen lo que descarta esta regla. Verán menos datos cuando se aplique.",
-      "dependenciesNone": "Ningún objeto guardado comprobado ni ninguna consulta lee lo que descarta esta regla.",
+      "dependenciesNone": "Nada de lo comprobado lee lo que descarta esta regla.",
+      "checked": "Comprobado: dashboards, alertas, pipelines y consultas de los últimos {days} días.",
+      "checkedObjects": "Comprobado: dashboards, alertas y pipelines.",
       "why": "Por qué",
       "reason": {
         "names_field": "Usa un campo de la regla",
@@ -40464,8 +40466,11 @@
       "atSender": "En el emisor",
       "inPipeline": "En un pipeline",
       "senderNote": "Ahorra transferencia e ingesta facturada. Añada el bloque al emisor, vuelva y haga clic en Ya la he aplicado.",
-      "keys": "Claves del emisor, deducidas de los nombres almacenados",
-      "updateSnippet": "Actualizar el fragmento",
+      "keys": "Nombres en el emisor",
+      "keysHelp": "El fragmento y el cambio de Fleet usan los nombres de la derecha. Un nombre almacenado puede ser distinto del que usa su emisor; corríjalo si es así.",
+      "storedName": "Nombre almacenado",
+      "senderName": "Nombre en el emisor",
+      "updateSnippet": "Usar estos nombres",
       "pipelineNote": "Añada al pipeline en tiempo real del stream un nodo de condición que conserve los registros que cumplan esta condición y, después, haga clic en Ya la he aplicado. La ingesta se sigue facturando.",
       "vrlNote": "Añada esta función al pipeline en tiempo real del stream y, después, haga clic en Ya la he aplicado. La ingesta se sigue facturando.",
       "writeCondition": "Descartar filas por una condición",
@@ -40511,7 +40516,41 @@
       "pending": "Pendiente"
     },
     "effect": {
-      "title": "Efecto de la regla",
+      "titleRows": "Descartado: {rule}",
+      "titleField": "Campo descartado: {field}",
+      "titleStream": "Métrica descartada: {stream}",
+      "meta": "{stream} · {path} · por {by} · registrada {time}",
+      "chart": {
+        "rows": "Filas que cumplen la condición, por día",
+        "field": "Filas en las que {field} está presente, por día",
+        "stream": "Filas recibidas, por día"
+      },
+      "dayValue": {
+        "rows": "{count} fila coincidente | {count} filas coincidentes",
+        "field": "{count} fila con el campo | {count} filas con el campo",
+        "stream": "{count} fila | {count} filas"
+      },
+      "markRegistered": "La línea discontinua marca cuándo se registró la regla, {time}.",
+      "markRollout": "La línea discontinua marca cuándo empezó el despliegue, {time}.",
+      "cards": {
+        "since": "{count} al día desde entonces",
+        "saved": "Ahorrado",
+        "savedValue": "≈ {bytes} al día",
+        "nothingSaved": "Aún no se ha ahorrado nada",
+        "savedFrom": "Estimado a partir de la semana anterior, con el tamaño medio del stream.",
+        "savedLater": "Se muestra cuando la regla esté en vigor.",
+        "others": "Otros datos",
+        "notApplicable": "No aplicable",
+        "othersNote": {
+          "field": "Una regla de campo no cambia el número de filas.",
+          "stream": "La métrica completa se elimina a propósito."
+        },
+        "othersLater": "Se comprueba cuando la regla esté en vigor",
+        "othersFell": "Otras filas han bajado",
+        "nothingElseLost": "No se ha perdido nada más"
+      },
+      "openFleet": "Abrir en Fleet",
+      "openPipeline": "Abrir la pipeline",
       "state": {
         "in_effect": "En vigor",
         "not_in_effect": "No está en vigor",
@@ -40534,7 +40573,6 @@
         "field": "Filas con el campo al día: {before} antes, {after} desde entonces",
         "stream": "Filas al día: {before} antes, {after} desde entonces"
       },
-      "saved": "Unos {bytes} ahorrados al día",
       "others": "Otras filas al día: {before} antes, {after} desde entonces",
       "collateral": "Las filas que la regla no cubre han caído más de la mitad. Compruebe que el cambio solo descarta lo que debe.",
       "period": "Antes: los 7 días hasta {registered}, cuando se registró la regla. Desde entonces: a partir de {since}.",
@@ -40575,6 +40613,13 @@
       "onDraft": "Edita tu borrador abierto de la configuración.",
       "onVersion": "Edita la versión {version}, la última publicada.",
       "draftNote": "Guardado solo como borrador. Revísalo, publícalo y despliégalo en Fleet."
+    },
+    "objectKinds": {
+      "dashboard": "dashboard",
+      "alert": "alerta",
+      "pipeline": "pipeline",
+      "anomaly_detection": "detección de anomalías",
+      "saved_views": "vistas guardadas"
     }
   }
 }

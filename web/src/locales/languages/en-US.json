@@ -40962,7 +40962,9 @@
       "periodVolume": "Stream volume as of the run of {time}.",
       "dependencies": "What would see less data (last {days} days)",
       "dependenciesWarning": "Saved objects or searches read what this rule drops. They see less data once it applies.",
-      "dependenciesNone": "No checked saved object or search reads what this rule drops.",
+      "dependenciesNone": "Nothing checked reads what this rule drops.",
+      "checked": "Checked: dashboards, alerts, pipelines, and searches of the last {days} days.",
+      "checkedObjects": "Checked: dashboards, alerts and pipelines.",
       "why": "Why",
       "reason": {
         "names_field": "Uses a field of the rule",
@@ -40993,8 +40995,11 @@
       "atSender": "At the sender",
       "inPipeline": "In a pipeline",
       "senderNote": "Saves transfer and metered ingest. Add the block to the sender, then come back and click I've applied it.",
-      "keys": "Sender keys, guessed from the stored names",
-      "updateSnippet": "Update the snippet",
+      "keys": "Names at the sender",
+      "keysHelp": "The snippet and the Fleet change use the names on the right. A stored name can differ from the one your sender uses; correct it if it does.",
+      "storedName": "Stored name",
+      "senderName": "Name at the sender",
+      "updateSnippet": "Use these names",
       "pipelineNote": "Add a condition node to the stream's realtime pipeline that keeps the records matching this condition, then click I've applied it. Ingest is still metered.",
       "vrlNote": "Add this function to the stream's realtime pipeline, then click I've applied it. Ingest is still metered.",
       "writeCondition": "Drop rows by a condition",
@@ -41040,7 +41045,41 @@
       "pending": "Pending"
     },
     "effect": {
-      "title": "Rule effect",
+      "titleRows": "Dropped: {rule}",
+      "titleField": "Dropped field: {field}",
+      "titleStream": "Dropped metric: {stream}",
+      "meta": "{stream} · {path} · by {by} · registered {time}",
+      "chart": {
+        "rows": "Rows matching the condition, per day",
+        "field": "Rows where {field} is present, per day",
+        "stream": "Rows received, per day"
+      },
+      "dayValue": {
+        "rows": "{count} matching row | {count} matching rows",
+        "field": "{count} row holding the field | {count} rows holding the field",
+        "stream": "{count} row | {count} rows"
+      },
+      "markRegistered": "The dashed line marks when the rule was registered, {time}.",
+      "markRollout": "The dashed line marks when the rollout started, {time}.",
+      "cards": {
+        "since": "{count} a day since",
+        "saved": "Saved",
+        "savedValue": "≈ {bytes} a day",
+        "nothingSaved": "Nothing saved yet",
+        "savedFrom": "Estimated from the week before, at the stream's average size.",
+        "savedLater": "Shown once the rule is in effect.",
+        "others": "Other data",
+        "notApplicable": "Not applicable",
+        "othersNote": {
+          "field": "A field rule does not change row counts.",
+          "stream": "The whole metric is removed by intent."
+        },
+        "othersLater": "Checked once the rule is in effect",
+        "othersFell": "Other rows fell",
+        "nothingElseLost": "Nothing else lost"
+      },
+      "openFleet": "Open in Fleet",
+      "openPipeline": "Open the pipeline",
       "state": {
         "in_effect": "In effect",
         "not_in_effect": "Not in effect",
@@ -41063,7 +41102,6 @@
         "field": "Rows holding the field a day: {before} before, {after} since",
         "stream": "Rows a day: {before} before, {after} since"
       },
-      "saved": "About {bytes} a day saved",
       "others": "Other rows a day: {before} before, {after} since",
       "collateral": "Rows the rule does not match fell by more than half. Check that the change drops only what it should.",
       "period": "Before: the 7 days up to {registered}, when the rule was registered. Since: from {since}.",
@@ -41104,6 +41142,13 @@
       "onDraft": "Edits your open draft of the configuration.",
       "onVersion": "Edits version {version}, the latest published one.",
       "draftNote": "Saved as a draft only. Review, publish and roll it out in Fleet."
+    },
+    "objectKinds": {
+      "dashboard": "dashboard",
+      "alert": "alert",
+      "pipeline": "pipeline",
+      "anomaly_detection": "anomaly detection",
+      "saved_views": "saved views"
     }
   },
   "secrets": {

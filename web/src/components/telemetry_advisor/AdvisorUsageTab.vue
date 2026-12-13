@@ -39,7 +39,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         data-test="telemetry-advisor-usage-about"
       >
         <OText variant="meta" as="p">{{
-          t("telemetryAdvisor.usage.blindSpots", { kinds: raw(usage.not_checked.join(", ")) })
+          t("telemetryAdvisor.usage.blindSpots", { kinds: objectKindList(usage.not_checked) })
         }}</OText>
       </AdvisorAboutButton>
     </div>
@@ -62,7 +62,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               {{ t("telemetryAdvisor.usage.total", { count: totalQueries }, totalQueries) }}
             </OText>
           </div>
-          <AdvisorQueriesChart :days="days" data-test="telemetry-advisor-usage-chart" />
+          <AdvisorDailyChart
+            :days="chartDays"
+            :value-line="queriesLine"
+            data-test="telemetry-advisor-usage-chart"
+          />
           <OText v-if="usage.unparsed_searches" variant="meta" as="p">
             {{
               t(
@@ -136,14 +140,15 @@ import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import { useOrgId } from "@/composables/query";
 import { raw, useI18nTyped } from "@/types/i18n";
+import { formatCount } from "@/utils/formatters";
 import {
   serverMessage,
   type AdvisorStreamType,
   type ObjectRef,
 } from "@/services/telemetry_advisor";
 import { advisorUsageQuery } from "@/services/telemetry_advisor.queries";
-import { dailySeries } from "./advisorFormat";
-import AdvisorQueriesChart from "./AdvisorQueriesChart.vue";
+import { dailySeries, isObjectKind } from "./advisorFormat";
+import AdvisorDailyChart from "./AdvisorDailyChart.vue";
 
 const props = defineProps<{ streamType: AdvisorStreamType; stream: string }>();
 
@@ -156,7 +161,17 @@ const usageQuery = useQuery(() =>
 );
 const usage = computed(() => usageQuery.data.value ?? null);
 const windowDays = computed(() => usage.value?.window_days ?? 30);
-const days = computed(() => dailySeries(usage.value?.days ?? [], windowDays.value, Date.now()));
+const chartDays = computed(() =>
+  dailySeries(usage.value?.days ?? [], windowDays.value, Date.now()).map((d) => ({
+    day: d.day,
+    value: d.queries,
+  })),
+);
+const kindLabel = (kind: string) =>
+  isObjectKind(kind) ? t(`telemetryAdvisor.objectKinds.${kind}`) : raw(kind);
+const objectKindList = (kinds: string[]) => raw(kinds.map(kindLabel).join(", "));
+const queriesLine = (count: number) =>
+  t("telemetryAdvisor.usage.dayQueries", { count: raw(formatCount(count)) }, count);
 const totalQueries = computed(() =>
   (usage.value?.days ?? []).reduce((sum, d) => sum + d.queries, 0),
 );

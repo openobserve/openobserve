@@ -42,7 +42,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       data-test="telemetry-advisor-rule-objects"
     >
       <template #cell-kind="{ row }">
-        <OTag variant="default-soft">{{ row.object_kind }}</OTag>
+        <OTag variant="default-soft">{{ kindLabel(row.object_kind) }}</OTag>
       </template>
       <template #cell-reason="{ row }">
         {{ t(`telemetryAdvisor.rule.reason.${row.reason}`) }}
@@ -80,6 +80,7 @@ import OTable from "@/lib/core/Table/OTable.vue";
 import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import type { DependencyView, RuleKind } from "@/services/telemetry_advisor";
+import { isObjectKind } from "./advisorFormat";
 
 const props = defineProps<{ dependencies: DependencyView; kind: RuleKind }>();
 
@@ -103,6 +104,9 @@ const columns = computed<OTableColumnDef<ObjectRow>[]>(() => [
   { id: "reason", header: t("telemetryAdvisor.rule.why"), size: 220 },
 ]);
 
+const kindLabel = (kind: string) =>
+  isObjectKind(kind) ? t(`telemetryAdvisor.objectKinds.${kind}`) : raw(kind);
+
 const fieldQueries = computed(() =>
   Object.values(props.dependencies.field_queries).reduce((sum, n) => sum + (n ?? 0), 0),
 );
@@ -123,7 +127,11 @@ const affected = computed(() => {
 
 const countLines = computed(() => {
   const d = props.dependencies;
-  const lines: I18nText[] = [];
+  const lines: I18nText[] = [
+    d.query_texts_missing
+      ? t("telemetryAdvisor.rule.checkedObjects")
+      : t("telemetryAdvisor.rule.checked", { days: d.window_days }),
+  ];
   const plural = (key: CountKey, count: number) => {
     if (count > 0) lines.push(t(`telemetryAdvisor.rule.counts.${key}`, { count }, count));
   };
@@ -142,7 +150,8 @@ const countLines = computed(() => {
   if (d.queries_truncated) lines.push(t("telemetryAdvisor.rule.queriesTruncated"));
   if (d.query_texts_missing) lines.push(t("telemetryAdvisor.rule.queryTextsMissing"));
   if (d.not_checked.length) {
-    lines.push(t("telemetryAdvisor.rule.notChecked", { kinds: raw(d.not_checked.join(", ")) }));
+    const kinds = raw(d.not_checked.map(kindLabel).join(", "));
+    lines.push(t("telemetryAdvisor.rule.notChecked", { kinds }));
   }
   return lines;
 });

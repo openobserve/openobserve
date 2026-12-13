@@ -105,18 +105,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <template #cell-share="{ row }">
               <OProgressBar :value="share(row.count)" size="sm" class="w-full" />
             </template>
-            <template #cell-drop="{ row }">
+            <template #cell-actions="{ row }">
               <OButton
                 v-if="!row.other"
                 variant="ghost"
-                size="sm"
+                size="icon-sm"
+                icon-left="block"
                 :data-test="`telemetry-advisor-values-drop-${row.key}`"
                 @click="openDrop(valueTarget(stream, selected, row.key))"
               >
-                {{ t("telemetryAdvisor.actions.drop") }}
+                <OTooltip side="left" :content="t('telemetryAdvisor.actions.drop')" />
               </OButton>
-            </template>
-            <template #cell-actions="{ row }">
               <OButton
                 v-if="!row.other"
                 variant="ghost"
@@ -263,8 +262,7 @@ const valueColumns = computed<OTableColumnDef<LiveGroup>[]>(() => [
     size: 80,
     meta: { align: "right" },
   },
-  { id: "drop", header: raw(""), size: 90, meta: { align: "right" } },
-  { id: "actions", header: raw(""), isAction: true, meta: { actionCount: 1 } },
+  { id: "actions", header: raw(""), isAction: true, meta: { actionCount: 2 } },
 ]);
 
 const terms = ref<EditableTerm[]>([{ column: "", operator: "=", value: "" }]);

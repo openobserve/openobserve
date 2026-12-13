@@ -40433,7 +40433,9 @@
       "periodVolume": "{time} の実行時点のストリーム量です。",
       "dependencies": "データが減る対象(過去 {days} 日間)",
       "dependenciesWarning": "保存済みオブジェクトまたはクエリが、このルールで破棄されるデータを読み取っています。ルールが適用されると、見えるデータが減ります。",
-      "dependenciesNone": "このルールで破棄されるデータを読み取る、チェック済みの保存済みオブジェクトやクエリはありません。",
+      "dependenciesNone": "チェックした対象のうち、このルールで破棄されるデータを読み取るものはありません。",
+      "checked": "チェック対象: ダッシュボード、アラート、パイプライン、過去 {days} 日間のクエリ。",
+      "checkedObjects": "チェック対象: ダッシュボード、アラート、パイプライン。",
       "why": "理由",
       "reason": {
         "names_field": "ルールのフィールドを使用",
@@ -40464,8 +40466,11 @@
       "atSender": "送信側",
       "inPipeline": "パイプライン内",
       "senderNote": "転送量と従量課金の取り込み量を節約できます。送信側にブロックを追加してから、ここに戻って「適用しました」をクリックしてください。",
-      "keys": "送信側のキー(保存された名前から推測)",
-      "updateSnippet": "スニペットを更新",
+      "keys": "送信側での名前",
+      "keysHelp": "スニペットと Fleet の変更には右側の名前が使われます。保存された名前は送信側で使われている名前と異なる場合があります。異なる場合は修正してください。",
+      "storedName": "保存された名前",
+      "senderName": "送信側での名前",
+      "updateSnippet": "これらの名前を使用",
       "pipelineNote": "ストリームのリアルタイムパイプラインに、この条件に一致するレコードを保持する条件ノードを追加し、「適用しました」をクリックしてください。取り込みは引き続き課金されます。",
       "vrlNote": "この関数をストリームのリアルタイムパイプラインに追加し、「適用しました」をクリックしてください。取り込みは引き続き課金されます。",
       "writeCondition": "条件で行を破棄",
@@ -40511,7 +40516,41 @@
       "pending": "保留中"
     },
     "effect": {
-      "title": "ルールの効果",
+      "titleRows": "破棄: {rule}",
+      "titleField": "破棄したフィールド: {field}",
+      "titleStream": "破棄したメトリクス: {stream}",
+      "meta": "{stream} · {path} · 作成者 {by} · 登録 {time}",
+      "chart": {
+        "rows": "条件に一致する 1 日あたりの行数",
+        "field": "{field} を含む 1 日あたりの行数",
+        "stream": "受信した 1 日あたりの行数"
+      },
+      "dayValue": {
+        "rows": "一致する行 {count} 件 | 一致する行 {count} 件",
+        "field": "フィールドを含む行 {count} 件 | フィールドを含む行 {count} 件",
+        "stream": "{count} 行 | {count} 行"
+      },
+      "markRegistered": "破線はルールが登録された時点({time})を示します。",
+      "markRollout": "破線はロールアウトが開始された時点({time})を示します。",
+      "cards": {
+        "since": "以降 1 日あたり {count}",
+        "saved": "節約量",
+        "savedValue": "1 日あたり ≈ {bytes}",
+        "nothingSaved": "まだ節約はありません",
+        "savedFrom": "前週のデータから、ストリームの平均サイズで推定しています。",
+        "savedLater": "ルールが有効になると表示されます。",
+        "others": "その他のデータ",
+        "notApplicable": "該当なし",
+        "othersNote": {
+          "field": "フィールドルールは行数を変えません。",
+          "stream": "メトリクス全体を意図的に削除しています。"
+        },
+        "othersLater": "ルールが有効になるとチェックされます",
+        "othersFell": "その他の行が減少しました",
+        "nothingElseLost": "ほかに失われたデータはありません"
+      },
+      "openFleet": "Fleet で開く",
+      "openPipeline": "パイプラインを開く",
       "state": {
         "in_effect": "有効",
         "not_in_effect": "無効",
@@ -40534,7 +40573,6 @@
         "field": "フィールドを含む 1 日あたりの行数: 以前 {before}、以降 {after}",
         "stream": "1 日あたりの行数: 以前 {before}、以降 {after}"
       },
-      "saved": "1 日あたり約 {bytes} を節約",
       "others": "1 日あたりのその他の行数: 以前 {before}、以降 {after}",
       "collateral": "ルールに一致しない行が半分以上減少しました。変更が破棄すべきものだけを破棄しているか確認してください。",
       "period": "以前: ルールが登録された {registered} までの 7 日間。以降: {since} から。",
@@ -40575,6 +40613,13 @@
       "onDraft": "構成の開いているドラフトを編集します。",
       "onVersion": "最新の公開済みバージョン {version} を編集します。",
       "draftNote": "ドラフトとして保存されただけです。Fleet で確認、公開、ロールアウトしてください。"
+    },
+    "objectKinds": {
+      "dashboard": "ダッシュボード",
+      "alert": "アラート",
+      "pipeline": "パイプライン",
+      "anomaly_detection": "異常検知",
+      "saved_views": "保存済みビュー"
     }
   }
 }

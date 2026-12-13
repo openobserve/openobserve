@@ -40428,7 +40428,9 @@
       "periodVolume": "串流量截至 {time} 的執行。",
       "dependencies": "將看到較少資料的對象（過去 {days} 天）",
       "dependenciesWarning": "已儲存物件或查詢會讀取此規則捨棄的資料。規則生效後，它們看到的資料會減少。",
-      "dependenciesNone": "沒有任何已檢查的已儲存物件或查詢讀取此規則捨棄的資料。",
+      "dependenciesNone": "已檢查的內容均未讀取此規則捨棄的資料。",
+      "checked": "已檢查：儀表板、警示、管線，以及過去 {days} 天的查詢。",
+      "checkedObjects": "已檢查：儀表板、警示和管線。",
       "why": "原因",
       "reason": {
         "names_field": "使用了規則的欄位",
@@ -40459,8 +40461,11 @@
       "atSender": "在傳送端",
       "inPipeline": "在 Pipeline 中",
       "senderNote": "節省傳輸和計量的擷取量。將該區塊加入傳送端，然後回來並點擊「我已套用」。",
-      "keys": "傳送端金鑰，根據已儲存的名稱推測",
-      "updateSnippet": "更新程式碼片段",
+      "keys": "傳送端的名稱",
+      "keysHelp": "程式碼片段和 Fleet 變更使用右側的名稱。已儲存的名稱可能與傳送端使用的名稱不同；如有不同，請更正。",
+      "storedName": "已儲存的名稱",
+      "senderName": "傳送端的名稱",
+      "updateSnippet": "使用這些名稱",
       "pipelineNote": "在該串流的即時 Pipeline 中加入一個條件節點，保留符合此條件的記錄，然後點擊「我已套用」。擷取仍會計量。",
       "vrlNote": "將此函式加入該串流的即時 Pipeline，然後點擊「我已套用」。擷取仍會計量。",
       "writeCondition": "依條件捨棄列",
@@ -40506,7 +40511,41 @@
       "pending": "待處理"
     },
     "effect": {
-      "title": "規則效果",
+      "titleRows": "已捨棄：{rule}",
+      "titleField": "已捨棄欄位：{field}",
+      "titleStream": "已捨棄指標：{stream}",
+      "meta": "{stream} · {path} · 建立者 {by} · 註冊於 {time}",
+      "chart": {
+        "rows": "每天符合條件的列數",
+        "field": "每天存在 {field} 的列數",
+        "stream": "每天接收的列數"
+      },
+      "dayValue": {
+        "rows": "{count} 列符合 | {count} 列符合",
+        "field": "{count} 列包含該欄位 | {count} 列包含該欄位",
+        "stream": "{count} 列 | {count} 列"
+      },
+      "markRegistered": "虛線標示規則註冊的時間：{time}。",
+      "markRollout": "虛線標示推出開始的時間：{time}。",
+      "cards": {
+        "since": "之後每天 {count}",
+        "saved": "已節省",
+        "savedValue": "每天 ≈ {bytes}",
+        "nothingSaved": "尚未節省",
+        "savedFrom": "根據前一週的資料，按串流的平均大小估算。",
+        "savedLater": "規則生效後顯示。",
+        "others": "其他資料",
+        "notApplicable": "不適用",
+        "othersNote": {
+          "field": "欄位規則不會改變列數。",
+          "stream": "整個指標是刻意移除的。"
+        },
+        "othersLater": "規則生效後檢查",
+        "othersFell": "其他列數下降",
+        "nothingElseLost": "沒有其他資料遺失"
+      },
+      "openFleet": "在 Fleet 中開啟",
+      "openPipeline": "開啟管線",
       "state": {
         "in_effect": "已生效",
         "not_in_effect": "未生效",
@@ -40529,7 +40568,6 @@
         "field": "每天包含該欄位的列數：之前 {before}，之後 {after}",
         "stream": "每天的列數：之前 {before}，之後 {after}"
       },
-      "saved": "每天約節省 {bytes}",
       "others": "每天其他列數：之前 {before}，之後 {after}",
       "collateral": "不符合規則的列數下降了一半以上。請檢查變更是否只捨棄了應捨棄的內容。",
       "period": "之前：截至 {registered} 的 7 天，即規則註冊時。之後：自 {since} 起。",
@@ -40570,6 +40608,13 @@
       "onDraft": "編輯該組態目前開啟的草稿。",
       "onVersion": "編輯版本 {version}，即最新已發佈版本。",
       "draftNote": "僅儲存為草稿。請在 Fleet 中檢閱、發佈並推出。"
+    },
+    "objectKinds": {
+      "dashboard": "儀表板",
+      "alert": "警示",
+      "pipeline": "管線",
+      "anomaly_detection": "異常偵測",
+      "saved_views": "已儲存的檢視"
     }
   }
 }

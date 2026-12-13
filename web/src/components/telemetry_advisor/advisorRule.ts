@@ -150,8 +150,7 @@ export interface DayCount {
 export function countSummary(hits: Record<string, unknown>[], days: number) {
   const byDay = new Map<number, DayCount>();
   for (const hit of hits) {
-    const raw = hit.day;
-    const day = typeof raw === "number" ? raw : Date.parse(`${String(raw)}Z`) * 1000;
+    const day = dayOf(hit.day);
     const row = byDay.get(day) ?? { day, total: 0, matched: 0 };
     row.total += Number(hit.total ?? 0);
     row.matched += Number(hit.matched ?? 0);
@@ -167,6 +166,30 @@ export function countSummary(hits: Record<string, unknown>[], days: number) {
     share: total ? matched / total : 0,
     matchedPerDay: days ? matched / days : 0,
   };
+}
+
+/** One day's quantity in the effect chart. */
+export interface DayQuantity {
+  day: number;
+  quantity: number;
+}
+
+/** Every day from `start` to `end`, each summed over the partitions that split it, zero when absent. */
+export function dailyQuantities(
+  hits: Record<string, unknown>[],
+  start: number,
+  end: number,
+): DayQuantity[] {
+  const byDay = new Map<number, number>();
+  for (const hit of hits) {
+    const day = dayOf(hit.day);
+    byDay.set(day, (byDay.get(day) ?? 0) + Number(hit.quantity ?? 0));
+  }
+  const days: DayQuantity[] = [];
+  for (let day = start - (start % DAY_MICROS); day < end; day += DAY_MICROS) {
+    days.push({ day, quantity: byDay.get(day) ?? 0 });
+  }
+  return days;
 }
 
 /** Bytes one counted unit stands for: a row, or a value of the dropped field. */
@@ -257,4 +280,9 @@ export function measured(hits: Record<string, unknown>[], startTime: number, end
     startTime,
     endTime,
   };
+}
+
+/** A histogram day in microseconds; the search returns it as a UTC time without a zone. */
+function dayOf(value: unknown): number {
+  return typeof value === "number" ? value : Date.parse(`${String(value)}Z`) * 1000;
 }

@@ -40433,7 +40433,9 @@
       "periodVolume": "Akış hacmi, {time} tarihli çalıştırma itibarıyla.",
       "dependencies": "Neyin daha az veri göreceği (son {days} gün)",
       "dependenciesWarning": "Kayıtlı nesneler veya sorgular bu kuralın bıraktığı veriyi okuyor. Kural uygulandığında daha az veri görecekler.",
-      "dependenciesNone": "Denetlenen hiçbir kayıtlı nesne veya sorgu bu kuralın bıraktığı veriyi okumuyor.",
+      "dependenciesNone": "Denetlenenlerin hiçbiri bu kuralın bıraktığı veriyi okumuyor.",
+      "checked": "Denetlenen: panolar, uyarılar, işlem hatları ve son {days} günün sorguları.",
+      "checkedObjects": "Denetlenen: panolar, uyarılar ve işlem hatları.",
       "why": "Neden",
       "reason": {
         "names_field": "Kuralın bir alanını kullanır",
@@ -40464,8 +40466,11 @@
       "atSender": "Gönderen tarafında",
       "inPipeline": "Bir pipeline'da",
       "senderNote": "Aktarımdan ve ücretlendirilen alımdan tasarruf sağlar. Bloğu gönderene ekleyin, sonra geri dönüp Uyguladım'a tıklayın.",
-      "keys": "Gönderen anahtarları, depolanan adlardan tahmin edildi",
-      "updateSnippet": "Kod parçasını güncelle",
+      "keys": "Gönderendeki adlar",
+      "keysHelp": "Kod parçası ve Fleet değişikliği sağdaki adları kullanır. Depolanan bir ad, göndericinizin kullandığı addan farklı olabilir; öyleyse düzeltin.",
+      "storedName": "Depolanan ad",
+      "senderName": "Gönderendeki ad",
+      "updateSnippet": "Bu adları kullan",
       "pipelineNote": "Akışın gerçek zamanlı pipeline'ına bu koşulla eşleşen kayıtları tutan bir koşul düğümü ekleyin, sonra Uyguladım'a tıklayın. Alım hâlâ ücretlendirilir.",
       "vrlNote": "Bu işlevi akışın gerçek zamanlı pipeline'ına ekleyin, sonra Uyguladım'a tıklayın. Alım hâlâ ücretlendirilir.",
       "writeCondition": "Satırları bir koşula göre bırak",
@@ -40511,7 +40516,41 @@
       "pending": "Beklemede"
     },
     "effect": {
-      "title": "Kural etkisi",
+      "titleRows": "Bırakılan: {rule}",
+      "titleField": "Bırakılan alan: {field}",
+      "titleStream": "Bırakılan metrik: {stream}",
+      "meta": "{stream} · {path} · {by} tarafından · kayıt {time}",
+      "chart": {
+        "rows": "Koşulla eşleşen satırlar, günlük",
+        "field": "{field} alanının bulunduğu satırlar, günlük",
+        "stream": "Alınan satırlar, günlük"
+      },
+      "dayValue": {
+        "rows": "{count} eşleşen satır | {count} eşleşen satır",
+        "field": "Alanı içeren {count} satır | Alanı içeren {count} satır",
+        "stream": "{count} satır | {count} satır"
+      },
+      "markRegistered": "Kesikli çizgi, kuralın kaydedildiği anı gösterir: {time}.",
+      "markRollout": "Kesikli çizgi, dağıtımın başladığı anı gösterir: {time}.",
+      "cards": {
+        "since": "O zamandan beri günde {count}",
+        "saved": "Tasarruf",
+        "savedValue": "Günde ≈ {bytes}",
+        "nothingSaved": "Henüz tasarruf yok",
+        "savedFrom": "Önceki haftadan, akışın ortalama boyutuyla tahmin edildi.",
+        "savedLater": "Kural etkili olduğunda gösterilir.",
+        "others": "Diğer veriler",
+        "notApplicable": "Uygulanamaz",
+        "othersNote": {
+          "field": "Bir alan kuralı satır sayılarını değiştirmez.",
+          "stream": "Metriğin tamamı bilerek kaldırılır."
+        },
+        "othersLater": "Kural etkili olduğunda denetlenir",
+        "othersFell": "Diğer satırlar azaldı",
+        "nothingElseLost": "Başka bir şey kaybolmadı"
+      },
+      "openFleet": "Fleet'te aç",
+      "openPipeline": "İşlem hattını aç",
       "state": {
         "in_effect": "Etkili",
         "not_in_effect": "Etkili değil",
@@ -40534,7 +40573,6 @@
         "field": "Günlük alanı içeren satırlar: önce {before}, sonra {after}",
         "stream": "Günlük satırlar: önce {before}, sonra {after}"
       },
-      "saved": "Günde yaklaşık {bytes} tasarruf",
       "others": "Günlük diğer satırlar: önce {before}, sonra {after}",
       "collateral": "Kuralla eşleşmeyen satırlar yarıdan fazla düştü. Değişikliğin yalnızca olması gerekeni bıraktığını kontrol edin.",
       "period": "Önce: kuralın kaydedildiği {registered} tarihine kadar olan 7 gün. Sonra: {since} tarihinden itibaren.",
@@ -40575,6 +40613,13 @@
       "onDraft": "Yapılandırmanın açık taslağını düzenler.",
       "onVersion": "Yayımlanan en son sürüm olan {version} sürümünü düzenler.",
       "draftNote": "Yalnızca taslak olarak kaydedildi. Fleet'te inceleyin, yayımlayın ve dağıtın."
+    },
+    "objectKinds": {
+      "dashboard": "pano",
+      "alert": "uyarı",
+      "pipeline": "işlem hattı",
+      "anomaly_detection": "anomali tespiti",
+      "saved_views": "kayıtlı görünümler"
     }
   }
 }

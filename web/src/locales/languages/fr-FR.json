@@ -40433,7 +40433,9 @@
       "periodVolume": "Volume du flux à la date de l'exécution du {time}.",
       "dependencies": "Ce qui verrait moins de données (derniers {days} jours)",
       "dependenciesWarning": "Des objets enregistrés ou des requêtes lisent ce que cette règle supprime. Ils verront moins de données une fois la règle appliquée.",
-      "dependenciesNone": "Aucun objet enregistré vérifié ni aucune requête ne lit ce que cette règle supprime.",
+      "dependenciesNone": "Rien de ce qui a été vérifié ne lit ce que cette règle supprime.",
+      "checked": "Vérifiés : tableaux de bord, alertes, pipelines et requêtes des {days} derniers jours.",
+      "checkedObjects": "Vérifiés : tableaux de bord, alertes et pipelines.",
       "why": "Pourquoi",
       "reason": {
         "names_field": "Utilise un champ de la règle",
@@ -40464,8 +40466,11 @@
       "atSender": "Chez l'émetteur",
       "inPipeline": "Dans un pipeline",
       "senderNote": "Économise le transfert et l'ingestion facturée. Ajoutez le bloc chez l'émetteur, puis revenez et cliquez sur Je l'ai appliquée.",
-      "keys": "Clés de l'émetteur, devinées à partir des noms stockés",
-      "updateSnippet": "Mettre à jour l'extrait",
+      "keys": "Noms chez l'émetteur",
+      "keysHelp": "L'extrait et la modification Fleet utilisent les noms de droite. Un nom stocké peut différer de celui qu'utilise votre émetteur ; corrigez-le le cas échéant.",
+      "storedName": "Nom stocké",
+      "senderName": "Nom chez l'émetteur",
+      "updateSnippet": "Utiliser ces noms",
       "pipelineNote": "Ajoutez au pipeline temps réel du flux un nœud de condition qui conserve les enregistrements correspondant à cette condition, puis cliquez sur Je l'ai appliquée. L'ingestion reste facturée.",
       "vrlNote": "Ajoutez cette fonction au pipeline temps réel du flux, puis cliquez sur Je l'ai appliquée. L'ingestion reste facturée.",
       "writeCondition": "Supprimer des lignes selon une condition",
@@ -40511,7 +40516,41 @@
       "pending": "En attente"
     },
     "effect": {
-      "title": "Effet de la règle",
+      "titleRows": "Supprimé : {rule}",
+      "titleField": "Champ supprimé : {field}",
+      "titleStream": "Métrique supprimée : {stream}",
+      "meta": "{stream} · {path} · par {by} · enregistrée le {time}",
+      "chart": {
+        "rows": "Lignes correspondant à la condition, par jour",
+        "field": "Lignes où {field} est présent, par jour",
+        "stream": "Lignes reçues, par jour"
+      },
+      "dayValue": {
+        "rows": "{count} ligne correspondante | {count} lignes correspondantes",
+        "field": "{count} ligne contenant le champ | {count} lignes contenant le champ",
+        "stream": "{count} ligne | {count} lignes"
+      },
+      "markRegistered": "La ligne pointillée marque l'enregistrement de la règle : {time}.",
+      "markRollout": "La ligne pointillée marque le début du déploiement : {time}.",
+      "cards": {
+        "since": "{count} par jour depuis",
+        "saved": "Économisé",
+        "savedValue": "≈ {bytes} par jour",
+        "nothingSaved": "Rien d'économisé pour l'instant",
+        "savedFrom": "Estimé à partir de la semaine précédente, à la taille moyenne du flux.",
+        "savedLater": "Affiché une fois la règle en vigueur.",
+        "others": "Autres données",
+        "notApplicable": "Non applicable",
+        "othersNote": {
+          "field": "Une règle de champ ne modifie pas le nombre de lignes.",
+          "stream": "La métrique entière est supprimée volontairement."
+        },
+        "othersLater": "Vérifié une fois la règle en vigueur",
+        "othersFell": "D'autres lignes ont baissé",
+        "nothingElseLost": "Rien d'autre de perdu"
+      },
+      "openFleet": "Ouvrir dans Fleet",
+      "openPipeline": "Ouvrir le pipeline",
       "state": {
         "in_effect": "En vigueur",
         "not_in_effect": "Non effective",
@@ -40534,7 +40573,6 @@
         "field": "Lignes contenant le champ par jour : {before} avant, {after} depuis",
         "stream": "Lignes par jour : {before} avant, {after} depuis"
       },
-      "saved": "Environ {bytes} économisés par jour",
       "others": "Autres lignes par jour : {before} avant, {after} depuis",
       "collateral": "Les lignes qui ne correspondent pas à la règle ont baissé de plus de moitié. Vérifiez que la modification ne supprime que ce qu'elle doit.",
       "period": "Avant : les 7 jours jusqu'au {registered}, date d'enregistrement de la règle. Depuis : à partir du {since}.",
@@ -40575,6 +40613,13 @@
       "onDraft": "Modifie votre brouillon ouvert de la configuration.",
       "onVersion": "Modifie la version {version}, la dernière publiée.",
       "draftNote": "Enregistré uniquement comme brouillon. Vérifiez, publiez et déployez-le dans Fleet."
+    },
+    "objectKinds": {
+      "dashboard": "tableau de bord",
+      "alert": "alerte",
+      "pipeline": "pipeline",
+      "anomaly_detection": "détection d'anomalies",
+      "saved_views": "vues enregistrées"
     }
   }
 }

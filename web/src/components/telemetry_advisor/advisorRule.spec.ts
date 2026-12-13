@@ -18,6 +18,7 @@ import type { StoredFigures } from "@/services/telemetry_advisor";
 import {
   bytesPerUnit,
   countSummary,
+  dailyQuantities,
   dropTargetOf,
   effectOf,
   fromCondition,
@@ -129,6 +130,25 @@ describe("preview count", () => {
     ]);
     expect(summary.share).toBe(0.1);
     expect(summary.matchedPerDay).toBeCloseTo(20 / 7);
+  });
+
+  it("fills every day of the effect chart, summing a day the partitions split", () => {
+    expect(
+      dailyQuantities(
+        [
+          { day: "1970-01-03T00:00:00", total: 9, quantity: 4 },
+          { day: DAY, total: 9, quantity: 2 },
+          { day: 2 * DAY, total: 9, quantity: 1 },
+        ],
+        DAY + 5,
+        4 * DAY + 5,
+      ),
+    ).toEqual([
+      { day: DAY, quantity: 2 },
+      { day: 2 * DAY, quantity: 5 },
+      { day: 3 * DAY, quantity: 0 },
+      { day: 4 * DAY, quantity: 0 },
+    ]);
   });
 });
 

@@ -63,6 +63,8 @@ pub struct RuleView {
     pub reported_by_user: bool,
     pub registered_by: Option<String>,
     pub registered_at: Option<i64>,
+    /// The pipeline the Advisor wrote the rule into, for its `pipeline` path.
+    pub pipeline_id: Option<String>,
 }
 
 impl RuleView {
@@ -84,6 +86,7 @@ impl RuleView {
             reported_by_user: rule.reported_by_user,
             registered_by: rule.registered_by.clone(),
             registered_at: rule.registered_at,
+            pipeline_id: rule.pipeline_id.clone(),
         }
     }
 }
@@ -272,7 +275,15 @@ pub struct EffectView {
     pub fleet: Option<FleetEffectView>,
     pub before: CountQuery,
     pub after: CountQuery,
+    /// The same quantity per day, from the start of the day a week before the change until now.
+    pub daily: CountQuery,
     pub stored: StoredFigures,
+}
+
+pub struct EffectQueries {
+    pub before: CountQuery,
+    pub after: CountQuery,
+    pub daily: CountQuery,
 }
 
 /// Matched and total rows per day over the preview span.
@@ -293,7 +304,7 @@ pub fn effect_queries(
     condition_sql: Option<&str>,
     registered_at: i64,
     now: i64,
-) -> (CountQuery, CountQuery) {
+) -> EffectQueries {
     let quantity = match (valid.target.kind, condition_sql, &valid.target.field) {
         (RuleKind::Rows, Some(condition), _) => {
             format!("SUM(CASE WHEN {condition} THEN 1 ELSE 0 END)")
@@ -301,10 +312,8 @@ pub fn effect_queries(
         (RuleKind::Field, _, Some(field)) => format!("COUNT({})", quote_identifier(field)),
         _ => "COUNT(*)".to_string(),
     };
-    let sql = format!(
-        "SELECT COUNT(*) AS total, {quantity} AS quantity FROM {}",
-        quote_identifier(&valid.target.stream_name)
-    );
+    let stream = quote_identifier(&valid.target.stream_name);
+    let sql = format!("SELECT COUNT(*) AS total, {quantity} AS quantity FROM {stream}");
     let before = CountQuery {
         sql: sql.clone(),
         start_time: registered_at - day_micros(EFFECT_BEFORE_DAYS),
@@ -315,7 +324,20 @@ pub fn effect_queries(
         start_time: registered_at.max(now - hour_micros(EFFECT_AFTER_HOURS)),
         end_time: now,
     };
-    (before, after)
+    // Starting on a day boundary keeps the first day's bar a whole day.
+    let first = before.start_time - before.start_time.rem_euclid(day_micros(1));
+    let daily = CountQuery {
+        sql: format!(
+            "SELECT histogram(_timestamp, '1 day') AS day, COUNT(*) AS total, {quantity} AS quantity FROM {stream} GROUP BY day ORDER BY day"
+        ),
+        start_time: first,
+        end_time: now,
+    };
+    EffectQueries {
+        before,
+        after,
+        daily,
+    }
 }
 
 pub fn pipeline_view(valid: &ValidTarget) -> PipelineView {
@@ -610,14 +632,23 @@ mod tests {
         assert_eq!(count.end_time - count.start_time, day_micros(PREVIEW_DAYS));
         let now = 100 * day_micros(1);
         let registered = now - hour_micros(2);
-        let (before, after) = effect_queries(&rule, Some(&condition), registered, now);
+        let EffectQueries {
+            before,
+            after,
+            daily,
+        } = effect_queries(&rule, Some(&condition), registered, now);
         assert_eq!(before.sql, after.sql);
+        assert!(daily.sql.contains("AS quantity FROM \"app\" GROUP BY day"));
+        assert_eq!(
+            (daily.start_time, daily.end_time),
+            (now - day_micros(8), now)
+        );
         assert_eq!(
             (before.start_time, before.end_time),
             (registered - day_micros(7), registered)
         );
         assert_eq!((after.start_time, after.end_time), (registered, now));
-        let (_, after) = effect_queries(&rule, Some(&condition), now - day_micros(3), now);
+        let after = effect_queries(&rule, Some(&condition), now - day_micros(3), now).after;
         assert_eq!(after.start_time, now - hour_micros(24));
     }
 
@@ -634,7 +665,7 @@ mod tests {
             },
         )
         .unwrap();
-        let (before, _) = effect_queries(&field, None, 10, 20);
+        let before = effect_queries(&field, None, 10, 20).before;
         assert_eq!(
             before.sql,
             "SELECT COUNT(*) AS total, COUNT(\"request.headers\") AS quantity FROM \"app\""

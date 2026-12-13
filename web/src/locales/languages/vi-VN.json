@@ -40433,7 +40433,9 @@
       "periodVolume": "Khối lượng stream tính đến lần chạy lúc {time}.",
       "dependencies": "Những gì sẽ thấy ít dữ liệu hơn ({days} ngày qua)",
       "dependenciesWarning": "Các đối tượng đã lưu hoặc truy vấn đang đọc dữ liệu mà quy tắc này loại bỏ. Chúng sẽ thấy ít dữ liệu hơn khi quy tắc được áp dụng.",
-      "dependenciesNone": "Không có đối tượng đã lưu hay truy vấn nào được kiểm tra đọc dữ liệu mà quy tắc này loại bỏ.",
+      "dependenciesNone": "Không có mục nào đã kiểm tra đọc dữ liệu mà quy tắc này loại bỏ.",
+      "checked": "Đã kiểm tra: bảng điều khiển, cảnh báo, pipeline và truy vấn trong {days} ngày qua.",
+      "checkedObjects": "Đã kiểm tra: bảng điều khiển, cảnh báo và pipeline.",
       "why": "Lý do",
       "reason": {
         "names_field": "Dùng một trường của quy tắc",
@@ -40464,8 +40466,11 @@
       "atSender": "Tại bên gửi",
       "inPipeline": "Trong một pipeline",
       "senderNote": "Tiết kiệm băng thông truyền và lượng ingest bị tính phí. Thêm khối này vào bên gửi, sau đó quay lại và nhấp Tôi đã áp dụng.",
-      "keys": "Các khóa của bên gửi, được đoán từ tên đã lưu",
-      "updateSnippet": "Cập nhật đoạn mã",
+      "keys": "Tên tại bên gửi",
+      "keysHelp": "Đoạn mã và thay đổi Fleet dùng các tên ở bên phải. Tên đã lưu có thể khác với tên mà bên gửi của bạn dùng; nếu vậy, hãy sửa lại.",
+      "storedName": "Tên đã lưu",
+      "senderName": "Tên tại bên gửi",
+      "updateSnippet": "Dùng các tên này",
       "pipelineNote": "Thêm một nút điều kiện vào pipeline thời gian thực của stream để giữ lại các bản ghi khớp với điều kiện này, rồi nhấp Tôi đã áp dụng. Ingest vẫn bị tính phí.",
       "vrlNote": "Thêm hàm này vào pipeline thời gian thực của stream, rồi nhấp Tôi đã áp dụng. Ingest vẫn bị tính phí.",
       "writeCondition": "Loại bỏ các dòng theo điều kiện",
@@ -40511,7 +40516,41 @@
       "pending": "Đang chờ"
     },
     "effect": {
-      "title": "Hiệu quả của quy tắc",
+      "titleRows": "Đã loại bỏ: {rule}",
+      "titleField": "Trường đã loại bỏ: {field}",
+      "titleStream": "Chỉ số đã loại bỏ: {stream}",
+      "meta": "{stream} · {path} · bởi {by} · đăng ký {time}",
+      "chart": {
+        "rows": "Số dòng khớp điều kiện mỗi ngày",
+        "field": "Số dòng có {field} mỗi ngày",
+        "stream": "Số dòng nhận được mỗi ngày"
+      },
+      "dayValue": {
+        "rows": "{count} dòng khớp | {count} dòng khớp",
+        "field": "{count} dòng chứa trường | {count} dòng chứa trường",
+        "stream": "{count} dòng | {count} dòng"
+      },
+      "markRegistered": "Đường nét đứt đánh dấu thời điểm quy tắc được đăng ký, {time}.",
+      "markRollout": "Đường nét đứt đánh dấu thời điểm bắt đầu triển khai, {time}.",
+      "cards": {
+        "since": "{count} mỗi ngày kể từ đó",
+        "saved": "Đã tiết kiệm",
+        "savedValue": "≈ {bytes} mỗi ngày",
+        "nothingSaved": "Chưa tiết kiệm được gì",
+        "savedFrom": "Ước tính từ tuần trước đó, theo kích thước trung bình của stream.",
+        "savedLater": "Hiển thị khi quy tắc có hiệu lực.",
+        "others": "Dữ liệu khác",
+        "notApplicable": "Không áp dụng",
+        "othersNote": {
+          "field": "Quy tắc trường không thay đổi số dòng.",
+          "stream": "Toàn bộ chỉ số được loại bỏ có chủ ý."
+        },
+        "othersLater": "Được kiểm tra khi quy tắc có hiệu lực",
+        "othersFell": "Các dòng khác đã giảm",
+        "nothingElseLost": "Không mất gì khác"
+      },
+      "openFleet": "Mở trong Fleet",
+      "openPipeline": "Mở pipeline",
       "state": {
         "in_effect": "Đang có hiệu lực",
         "not_in_effect": "Không có hiệu lực",
@@ -40534,7 +40573,6 @@
         "field": "Số dòng chứa trường mỗi ngày: {before} trước, {after} kể từ đó",
         "stream": "Số dòng mỗi ngày: {before} trước, {after} kể từ đó"
       },
-      "saved": "Tiết kiệm khoảng {bytes} mỗi ngày",
       "others": "Số dòng khác mỗi ngày: {before} trước, {after} kể từ đó",
       "collateral": "Số dòng không khớp quy tắc đã giảm hơn một nửa. Hãy kiểm tra thay đổi chỉ loại bỏ đúng những gì cần loại bỏ.",
       "period": "Trước: 7 ngày tính đến {registered}, khi quy tắc được đăng ký. Kể từ đó: từ {since}.",
@@ -40575,6 +40613,13 @@
       "onDraft": "Chỉnh sửa bản nháp đang mở của cấu hình.",
       "onVersion": "Chỉnh sửa phiên bản {version}, phiên bản đã xuất bản mới nhất.",
       "draftNote": "Chỉ lưu dưới dạng bản nháp. Hãy xem lại, xuất bản và triển khai trong Fleet."
+    },
+    "objectKinds": {
+      "dashboard": "bảng điều khiển",
+      "alert": "cảnh báo",
+      "pipeline": "pipeline",
+      "anomaly_detection": "phát hiện bất thường",
+      "saved_views": "chế độ xem đã lưu"
     }
   }
 }

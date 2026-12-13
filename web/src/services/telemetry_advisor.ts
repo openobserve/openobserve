@@ -325,6 +325,7 @@ export interface RuleView {
   reported_by_user: boolean;
   registered_by: string | null;
   registered_at: number | null;
+  pipeline_id: string | null;
 }
 
 /** A search the UI runs on `_search_stream` as an Advisor search. */
@@ -468,6 +469,8 @@ export interface RuleEffect {
   fleet: FleetEffectView | null;
   before: CountQuery;
   after: CountQuery;
+  /** The same quantity per day, from a week before the change until now. */
+  daily: CountQuery;
   stored: StoredFigures;
 }
 

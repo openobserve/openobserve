@@ -227,13 +227,13 @@ pub async fn effect(org: &str, user: &str, id: &str) -> Result<EffectView, ReadE
         .and_then(|f| f.started_at)
         .or(rule.registered_at)
         .unwrap_or(rule.created_at);
-    let (before, after) =
-        effect_queries(&valid, condition_sql.as_deref(), changed_at, now_micros());
+    let queries = effect_queries(&valid, condition_sql.as_deref(), changed_at, now_micros());
     Ok(EffectView {
         fleet,
         rule: RuleView::from_rule(&rule),
-        before,
-        after,
+        before: queries.before,
+        after: queries.after,
+        daily: queries.daily,
         stored: stored_figures(org, &valid).await?,
     })
 }

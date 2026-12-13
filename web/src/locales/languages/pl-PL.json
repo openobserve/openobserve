@@ -40433,7 +40433,9 @@
       "periodVolume": "Wolumen strumienia według przebiegu z {time}.",
       "dependencies": "Co zobaczyłoby mniej danych (ostatnie {days} dni)",
       "dependenciesWarning": "Zapisane obiekty lub zapytania odczytują to, co odrzuca ta reguła. Po jej zastosowaniu zobaczą mniej danych.",
-      "dependenciesNone": "Żaden sprawdzony zapisany obiekt ani zapytanie nie odczytuje tego, co odrzuca ta reguła.",
+      "dependenciesNone": "Nic z tego, co sprawdzono, nie odczytuje tego, co odrzuca ta reguła.",
+      "checked": "Sprawdzono: pulpity, alerty, potoki i zapytania z ostatnich {days} dni.",
+      "checkedObjects": "Sprawdzono: pulpity, alerty i potoki.",
       "why": "Dlaczego",
       "reason": {
         "names_field": "Używa pola reguły",
@@ -40464,8 +40466,11 @@
       "atSender": "U nadawcy",
       "inPipeline": "W potoku",
       "senderNote": "Oszczędza transfer i rozliczaną ingestię. Dodaj blok u nadawcy, wróć i kliknij Zastosowałem to.",
-      "keys": "Klucze nadawcy, odgadnięte z zapisanych nazw",
-      "updateSnippet": "Zaktualizuj fragment",
+      "keys": "Nazwy u nadawcy",
+      "keysHelp": "Fragment i zmiana we Fleet używają nazw po prawej. Zapisana nazwa może różnić się od tej, której używa nadawca; jeśli tak jest, popraw ją.",
+      "storedName": "Zapisana nazwa",
+      "senderName": "Nazwa u nadawcy",
+      "updateSnippet": "Użyj tych nazw",
       "pipelineNote": "Dodaj do potoku czasu rzeczywistego strumienia węzeł warunku, który zachowuje rekordy pasujące do tego warunku, a następnie kliknij Zastosowałem to. Ingestia nadal jest rozliczana.",
       "vrlNote": "Dodaj tę funkcję do potoku czasu rzeczywistego strumienia, a następnie kliknij Zastosowałem to. Ingestia nadal jest rozliczana.",
       "writeCondition": "Odrzuć wiersze według warunku",
@@ -40511,7 +40516,41 @@
       "pending": "Oczekuje"
     },
     "effect": {
-      "title": "Efekt reguły",
+      "titleRows": "Odrzucono: {rule}",
+      "titleField": "Odrzucone pole: {field}",
+      "titleStream": "Odrzucona metryka: {stream}",
+      "meta": "{stream} · {path} · autor: {by} · zarejestrowano {time}",
+      "chart": {
+        "rows": "Wiersze spełniające warunek, dziennie",
+        "field": "Wiersze, w których występuje {field}, dziennie",
+        "stream": "Odebrane wiersze, dziennie"
+      },
+      "dayValue": {
+        "rows": "{count} pasujący wiersz | {count} pasujących wierszy",
+        "field": "{count} wiersz z tym polem | {count} wierszy z tym polem",
+        "stream": "{count} wiersz | {count} wierszy"
+      },
+      "markRegistered": "Linia przerywana oznacza moment rejestracji reguły, {time}.",
+      "markRollout": "Linia przerywana oznacza moment rozpoczęcia wdrażania, {time}.",
+      "cards": {
+        "since": "{count} dziennie od tego czasu",
+        "saved": "Zaoszczędzono",
+        "savedValue": "≈ {bytes} dziennie",
+        "nothingSaved": "Jeszcze nic nie zaoszczędzono",
+        "savedFrom": "Oszacowano na podstawie poprzedniego tygodnia, przy średnim rozmiarze strumienia.",
+        "savedLater": "Wyświetlane, gdy reguła zacznie obowiązywać.",
+        "others": "Inne dane",
+        "notApplicable": "Nie dotyczy",
+        "othersNote": {
+          "field": "Reguła pola nie zmienia liczby wierszy.",
+          "stream": "Cała metryka jest usuwana celowo."
+        },
+        "othersLater": "Sprawdzane, gdy reguła zacznie obowiązywać",
+        "othersFell": "Liczba innych wierszy spadła",
+        "nothingElseLost": "Nic więcej nie utracono"
+      },
+      "openFleet": "Otwórz we Fleet",
+      "openPipeline": "Otwórz potok",
       "state": {
         "in_effect": "Obowiązuje",
         "not_in_effect": "Nie obowiązuje",
@@ -40534,7 +40573,6 @@
         "field": "Wiersze zawierające pole dziennie: {before} przed, {after} od tego czasu",
         "stream": "Wiersze dziennie: {before} przed, {after} od tego czasu"
       },
-      "saved": "Około {bytes} zaoszczędzone dziennie",
       "others": "Pozostałe wiersze dziennie: {before} przed, {after} od tego czasu",
       "collateral": "Wiersze niepasujące do reguły spadły o ponad połowę. Sprawdź, czy zmiana odrzuca tylko to, co powinna.",
       "period": "Przed: 7 dni do {registered}, kiedy zarejestrowano regułę. Od tego czasu: od {since}.",
@@ -40575,6 +40613,13 @@
       "onDraft": "Edytuje otwartą wersję roboczą konfiguracji.",
       "onVersion": "Edytuje wersję {version}, najnowszą opublikowaną.",
       "draftNote": "Zapisano tylko jako wersję roboczą. Sprawdź, opublikuj i wdróż ją w Fleet."
+    },
+    "objectKinds": {
+      "dashboard": "pulpit",
+      "alert": "alert",
+      "pipeline": "potok",
+      "anomaly_detection": "wykrywanie anomalii",
+      "saved_views": "zapisane widoki"
     }
   }
 }

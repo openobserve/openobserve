@@ -81,7 +81,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <OEmptyState preset="load-error" :description="raw(message)" @action="refresh" />
       </template>
     </OTable>
-    <AdvisorRuleEffect v-if="effectRule" v-model:open="effectOpen" :rule="effectRule" />
+    <AdvisorRuleEffect
+      v-if="effectRule"
+      v-model:open="effectOpen"
+      :rule="effectRule"
+      :stopping="stop.isPending.value && stop.variables.value === effectRule.id"
+      @stop="stopFromEffect"
+    />
   </div>
 </template>
 
@@ -156,30 +162,39 @@ const rowActions = computed(() => [
     label: t("telemetryAdvisor.applied.stop"),
     icon: "delete" as const,
     loading: (row: RuleView) => stop.isPending.value && stop.variables.value === row.id,
-    onSelect: async (row: RuleView) => {
-      const ok = await confirm({
-        title: t("telemetryAdvisor.applied.stopTitle"),
-        message: t("telemetryAdvisor.applied.stopMessage"),
-        confirmLabel: t("telemetryAdvisor.applied.stop"),
-        confirmVariant: "destructive",
-        focusCancel: true,
-      });
-      if (!ok) return;
-      try {
-        await stop.mutateAsync(row.id);
-        analytics.track("telemetry_advisor_rule_untracked", { kind: row.kind });
-        toast({ message: t("telemetryAdvisor.applied.stopped"), variant: "success" });
-      } catch (error) {
-        toast({
-          message: t("telemetryAdvisor.applied.stopFailed", {
-            message: raw(serverMessage(error) ?? ""),
-          }),
-          variant: "error",
-        });
-      }
-    },
+    onSelect: (row: RuleView) => void stopTracking(row),
   },
 ]);
 
+const stopFromEffect = async (rule: RuleView) => {
+  if (await stopTracking(rule)) effectOpen.value = false;
+};
+
 const refresh = () => void rulesQuery.refetch();
+
+/** Whether the rule is no longer tracked. */
+async function stopTracking(row: RuleView): Promise<boolean> {
+  const ok = await confirm({
+    title: t("telemetryAdvisor.applied.stopTitle"),
+    message: t("telemetryAdvisor.applied.stopMessage"),
+    confirmLabel: t("telemetryAdvisor.applied.stop"),
+    confirmVariant: "destructive",
+    focusCancel: true,
+  });
+  if (!ok) return false;
+  try {
+    await stop.mutateAsync(row.id);
+    analytics.track("telemetry_advisor_rule_untracked", { kind: row.kind });
+    toast({ message: t("telemetryAdvisor.applied.stopped"), variant: "success" });
+    return true;
+  } catch (error) {
+    toast({
+      message: t("telemetryAdvisor.applied.stopFailed", {
+        message: raw(serverMessage(error) ?? ""),
+      }),
+      variant: "error",
+    });
+    return false;
+  }
+}
 </script>

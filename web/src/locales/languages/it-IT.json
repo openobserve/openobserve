@@ -40433,7 +40433,9 @@
       "periodVolume": "Volume dello stream all'esecuzione del {time}.",
       "dependencies": "Cosa vedrebbe meno dati (ultimi {days} giorni)",
       "dependenciesWarning": "Alcuni oggetti salvati o query leggono ciò che questa regola scarta. Vedranno meno dati una volta applicata.",
-      "dependenciesNone": "Nessun oggetto salvato verificato né query legge ciò che questa regola scarta.",
+      "dependenciesNone": "Nulla di ciò che è stato verificato legge ciò che questa regola scarta.",
+      "checked": "Verificati: dashboard, avvisi, pipeline e query degli ultimi {days} giorni.",
+      "checkedObjects": "Verificati: dashboard, avvisi e pipeline.",
       "why": "Perché",
       "reason": {
         "names_field": "Usa un campo della regola",
@@ -40464,8 +40466,11 @@
       "atSender": "Al mittente",
       "inPipeline": "In una pipeline",
       "senderNote": "Risparmia trasferimento e ingestione a consumo. Aggiungi il blocco al mittente, poi torna qui e fai clic su L'ho applicata.",
-      "keys": "Chiavi del mittente, dedotte dai nomi archiviati",
-      "updateSnippet": "Aggiorna lo snippet",
+      "keys": "Nomi presso il mittente",
+      "keysHelp": "Lo snippet e la modifica di Fleet usano i nomi a destra. Un nome archiviato può differire da quello usato dal tuo mittente; in tal caso correggilo.",
+      "storedName": "Nome archiviato",
+      "senderName": "Nome presso il mittente",
+      "updateSnippet": "Usa questi nomi",
       "pipelineNote": "Aggiungi alla pipeline in tempo reale dello stream un nodo di condizione che mantiene i record corrispondenti a questa condizione, poi fai clic su L'ho applicata. L'ingestione viene comunque conteggiata.",
       "vrlNote": "Aggiungi questa funzione alla pipeline in tempo reale dello stream, poi fai clic su L'ho applicata. L'ingestione viene comunque conteggiata.",
       "writeCondition": "Scarta righe in base a una condizione",
@@ -40511,7 +40516,41 @@
       "pending": "In sospeso"
     },
     "effect": {
-      "title": "Effetto della regola",
+      "titleRows": "Scartato: {rule}",
+      "titleField": "Campo scartato: {field}",
+      "titleStream": "Metrica scartata: {stream}",
+      "meta": "{stream} · {path} · da {by} · registrata {time}",
+      "chart": {
+        "rows": "Righe che soddisfano la condizione, al giorno",
+        "field": "Righe in cui è presente {field}, al giorno",
+        "stream": "Righe ricevute, al giorno"
+      },
+      "dayValue": {
+        "rows": "{count} riga corrispondente | {count} righe corrispondenti",
+        "field": "{count} riga con il campo | {count} righe con il campo",
+        "stream": "{count} riga | {count} righe"
+      },
+      "markRegistered": "La linea tratteggiata indica quando è stata registrata la regola, {time}.",
+      "markRollout": "La linea tratteggiata indica quando è iniziato il rollout, {time}.",
+      "cards": {
+        "since": "{count} al giorno da allora",
+        "saved": "Risparmiato",
+        "savedValue": "≈ {bytes} al giorno",
+        "nothingSaved": "Ancora nessun risparmio",
+        "savedFrom": "Stimato dalla settimana precedente, alla dimensione media dello stream.",
+        "savedLater": "Mostrato quando la regola è in vigore.",
+        "others": "Altri dati",
+        "notApplicable": "Non applicabile",
+        "othersNote": {
+          "field": "Una regola sui campi non modifica il numero di righe.",
+          "stream": "L'intera metrica viene rimossa intenzionalmente."
+        },
+        "othersLater": "Verificato quando la regola è in vigore",
+        "othersFell": "Altre righe sono diminuite",
+        "nothingElseLost": "Nient'altro perso"
+      },
+      "openFleet": "Apri in Fleet",
+      "openPipeline": "Apri la pipeline",
       "state": {
         "in_effect": "In vigore",
         "not_in_effect": "Non in vigore",
@@ -40534,7 +40573,6 @@
         "field": "Righe con il campo al giorno: {before} prima, {after} da allora",
         "stream": "Righe al giorno: {before} prima, {after} da allora"
       },
-      "saved": "Circa {bytes} risparmiati al giorno",
       "others": "Altre righe al giorno: {before} prima, {after} da allora",
       "collateral": "Le righe che la regola non copre sono calate di oltre la metà. Verifica che la modifica scarti solo ciò che deve.",
       "period": "Prima: i 7 giorni fino a {registered}, quando la regola è stata registrata. Da allora: a partire da {since}.",
@@ -40575,6 +40613,13 @@
       "onDraft": "Modifica la tua bozza aperta della configurazione.",
       "onVersion": "Modifica la versione {version}, l'ultima pubblicata.",
       "draftNote": "Salvata solo come bozza. Rivedi, pubblica e distribuisci in Fleet."
+    },
+    "objectKinds": {
+      "dashboard": "dashboard",
+      "alert": "avviso",
+      "pipeline": "pipeline",
+      "anomaly_detection": "rilevamento anomalie",
+      "saved_views": "viste salvate"
     }
   }
 }

@@ -40433,7 +40433,9 @@
       "periodVolume": "数据流体量截至 {time} 的运行。",
       "dependencies": "将看到更少数据的对象（过去 {days} 天）",
       "dependenciesWarning": "已保存对象或查询会读取此规则丢弃的数据。规则生效后，它们看到的数据会减少。",
-      "dependenciesNone": "没有任何已检查的已保存对象或查询读取此规则丢弃的数据。",
+      "dependenciesNone": "已检查的内容均未读取此规则丢弃的数据。",
+      "checked": "已检查：仪表盘、告警、流水线，以及过去 {days} 天的查询。",
+      "checkedObjects": "已检查：仪表盘、告警和流水线。",
       "why": "原因",
       "reason": {
         "names_field": "使用了规则的字段",
@@ -40464,8 +40466,11 @@
       "atSender": "在发送端",
       "inPipeline": "在 Pipeline 中",
       "senderNote": "节省传输和计量的摄取量。将该块添加到发送端，然后返回并点击“我已应用”。",
-      "keys": "发送端密钥，根据已存储的名称推测",
-      "updateSnippet": "更新代码片段",
+      "keys": "发送端的名称",
+      "keysHelp": "代码片段和 Fleet 更改使用右侧的名称。已存储的名称可能与发送端使用的名称不同；如有不同，请更正。",
+      "storedName": "已存储的名称",
+      "senderName": "发送端的名称",
+      "updateSnippet": "使用这些名称",
       "pipelineNote": "在该数据流的实时 Pipeline 中添加一个条件节点，保留匹配此条件的记录，然后点击“我已应用”。摄取仍会计量。",
       "vrlNote": "将此函数添加到该数据流的实时 Pipeline，然后点击“我已应用”。摄取仍会计量。",
       "writeCondition": "按条件丢弃行",
@@ -40511,7 +40516,41 @@
       "pending": "待处理"
     },
     "effect": {
-      "title": "规则效果",
+      "titleRows": "已丢弃：{rule}",
+      "titleField": "已丢弃字段：{field}",
+      "titleStream": "已丢弃指标：{stream}",
+      "meta": "{stream} · {path} · 创建者 {by} · 注册于 {time}",
+      "chart": {
+        "rows": "每天匹配条件的行数",
+        "field": "每天存在 {field} 的行数",
+        "stream": "每天接收的行数"
+      },
+      "dayValue": {
+        "rows": "{count} 行匹配 | {count} 行匹配",
+        "field": "{count} 行包含该字段 | {count} 行包含该字段",
+        "stream": "{count} 行 | {count} 行"
+      },
+      "markRegistered": "虚线标记规则注册的时间：{time}。",
+      "markRollout": "虚线标记上线开始的时间：{time}。",
+      "cards": {
+        "since": "之后每天 {count}",
+        "saved": "已节省",
+        "savedValue": "每天 ≈ {bytes}",
+        "nothingSaved": "尚未节省",
+        "savedFrom": "根据前一周的数据，按数据流的平均大小估算。",
+        "savedLater": "规则生效后显示。",
+        "others": "其他数据",
+        "notApplicable": "不适用",
+        "othersNote": {
+          "field": "字段规则不会改变行数。",
+          "stream": "整个指标是有意移除的。"
+        },
+        "othersLater": "规则生效后检查",
+        "othersFell": "其他行数下降",
+        "nothingElseLost": "没有其他数据丢失"
+      },
+      "openFleet": "在 Fleet 中打开",
+      "openPipeline": "打开流水线",
       "state": {
         "in_effect": "已生效",
         "not_in_effect": "未生效",
@@ -40534,7 +40573,6 @@
         "field": "每天包含该字段的行数：之前 {before}，之后 {after}",
         "stream": "每天的行数：之前 {before}，之后 {after}"
       },
-      "saved": "每天约节省 {bytes}",
       "others": "每天其他行数：之前 {before}，之后 {after}",
       "collateral": "不匹配规则的行数下降了一半以上。请检查更改是否只丢弃了应丢弃的内容。",
       "period": "之前：截至 {registered} 的 7 天，即规则注册时。之后：自 {since} 起。",
@@ -40575,6 +40613,13 @@
       "onDraft": "编辑该配置当前打开的草稿。",
       "onVersion": "编辑版本 {version}，即最新已发布版本。",
       "draftNote": "仅保存为草稿。请在 Fleet 中审阅、发布并上线。"
+    },
+    "objectKinds": {
+      "dashboard": "仪表盘",
+      "alert": "告警",
+      "pipeline": "流水线",
+      "anomaly_detection": "异常检测",
+      "saved_views": "已保存视图"
     }
   }
 }

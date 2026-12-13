@@ -40433,7 +40433,9 @@
       "periodVolume": "Stream-Volumen zum Stand des Laufs von {time}.",
       "dependencies": "Was weniger Daten sehen würde (letzte {days} Tage)",
       "dependenciesWarning": "Gespeicherte Objekte oder Abfragen lesen, was diese Regel verwirft. Sie sehen weniger Daten, sobald sie angewendet ist.",
-      "dependenciesNone": "Kein geprüftes gespeichertes Objekt und keine Abfrage liest, was diese Regel verwirft.",
+      "dependenciesNone": "Nichts Geprüftes liest, was diese Regel verwirft.",
+      "checked": "Geprüft: Dashboards, Alarme, Pipelines und Abfragen der letzten {days} Tage.",
+      "checkedObjects": "Geprüft: Dashboards, Alarme und Pipelines.",
       "why": "Warum",
       "reason": {
         "names_field": "Verwendet ein Feld der Regel",
@@ -40464,8 +40466,11 @@
       "atSender": "Beim Sender",
       "inPipeline": "In einer Pipeline",
       "senderNote": "Spart Übertragung und abgerechnete Ingestion. Fügen Sie den Block beim Sender hinzu, kommen Sie dann zurück und klicken Sie auf Ich habe es angewendet.",
-      "keys": "Sender-Schlüssel, aus den gespeicherten Namen abgeleitet",
-      "updateSnippet": "Snippet aktualisieren",
+      "keys": "Namen beim Sender",
+      "keysHelp": "Das Snippet und die Fleet-Änderung verwenden die Namen rechts. Ein gespeicherter Name kann von dem abweichen, den Ihr Sender verwendet; korrigieren Sie ihn in diesem Fall.",
+      "storedName": "Gespeicherter Name",
+      "senderName": "Name beim Sender",
+      "updateSnippet": "Diese Namen verwenden",
       "pipelineNote": "Fügen Sie der Realtime-Pipeline des Streams einen Bedingungsknoten hinzu, der die Datensätze behält, die dieser Bedingung entsprechen, und klicken Sie dann auf Ich habe es angewendet. Die Ingestion wird weiterhin abgerechnet.",
       "vrlNote": "Fügen Sie diese Funktion der Realtime-Pipeline des Streams hinzu und klicken Sie dann auf Ich habe es angewendet. Die Ingestion wird weiterhin abgerechnet.",
       "writeCondition": "Zeilen nach Bedingung verwerfen",
@@ -40511,7 +40516,41 @@
       "pending": "Ausstehend"
     },
     "effect": {
-      "title": "Wirkung der Regel",
+      "titleRows": "Verworfen: {rule}",
+      "titleField": "Verworfenes Feld: {field}",
+      "titleStream": "Verworfene Metrik: {stream}",
+      "meta": "{stream} · {path} · von {by} · registriert {time}",
+      "chart": {
+        "rows": "Zeilen, die der Bedingung entsprechen, pro Tag",
+        "field": "Zeilen, in denen {field} vorhanden ist, pro Tag",
+        "stream": "Empfangene Zeilen pro Tag"
+      },
+      "dayValue": {
+        "rows": "{count} passende Zeile | {count} passende Zeilen",
+        "field": "{count} Zeile mit dem Feld | {count} Zeilen mit dem Feld",
+        "stream": "{count} Zeile | {count} Zeilen"
+      },
+      "markRegistered": "Die gestrichelte Linie markiert, wann die Regel registriert wurde: {time}.",
+      "markRollout": "Die gestrichelte Linie markiert, wann der Rollout begann: {time}.",
+      "cards": {
+        "since": "{count} pro Tag seitdem",
+        "saved": "Gespart",
+        "savedValue": "≈ {bytes} pro Tag",
+        "nothingSaved": "Noch nichts gespart",
+        "savedFrom": "Geschätzt aus der Woche davor, bei der durchschnittlichen Größe des Streams.",
+        "savedLater": "Wird angezeigt, sobald die Regel wirksam ist.",
+        "others": "Andere Daten",
+        "notApplicable": "Nicht zutreffend",
+        "othersNote": {
+          "field": "Eine Feldregel ändert die Zeilenzahl nicht.",
+          "stream": "Die gesamte Metrik wird absichtlich entfernt."
+        },
+        "othersLater": "Wird geprüft, sobald die Regel wirksam ist",
+        "othersFell": "Andere Zeilen sind gesunken",
+        "nothingElseLost": "Sonst geht nichts verloren"
+      },
+      "openFleet": "In Fleet öffnen",
+      "openPipeline": "Pipeline öffnen",
       "state": {
         "in_effect": "Wirksam",
         "not_in_effect": "Nicht wirksam",
@@ -40534,7 +40573,6 @@
         "field": "Zeilen mit dem Feld pro Tag: {before} vorher, {after} seitdem",
         "stream": "Zeilen pro Tag: {before} vorher, {after} seitdem"
       },
-      "saved": "Etwa {bytes} pro Tag gespart",
       "others": "Andere Zeilen pro Tag: {before} vorher, {after} seitdem",
       "collateral": "Zeilen, die nicht zur Regel passen, sind um mehr als die Hälfte gesunken. Prüfen Sie, ob die Änderung nur verwirft, was sie soll.",
       "period": "Vorher: die 7 Tage bis {registered}, als die Regel registriert wurde. Seitdem: ab {since}.",
@@ -40575,6 +40613,13 @@
       "onDraft": "Bearbeitet Ihren offenen Entwurf der Konfiguration.",
       "onVersion": "Bearbeitet Version {version}, die neueste veröffentlichte.",
       "draftNote": "Nur als Entwurf gespeichert. In Fleet prüfen, veröffentlichen und ausrollen."
+    },
+    "objectKinds": {
+      "dashboard": "Dashboard",
+      "alert": "Alarm",
+      "pipeline": "Pipeline",
+      "anomaly_detection": "Anomalieerkennung",
+      "saved_views": "gespeicherte Ansichten"
     }
   }
 }

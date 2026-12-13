@@ -17,119 +17,162 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <template>
   <ODrawer
     :open="open"
-    size="md"
-    :title="t('telemetryAdvisor.effect.title')"
+    size="lg"
+    :title="title"
     :sub-title="subTitle"
     data-test="telemetry-advisor-effect-drawer"
     @update:open="emit('update:open', $event)"
   >
     <div class="flex flex-col gap-4">
-      <OText v-if="rule.condition_text || rule.field" variant="mono" as="p">{{
-        rule.condition_text ?? rule.field
-      }}</OText>
-      <div
+      <OBanner
         v-if="view?.fleet"
-        class="flex flex-col gap-2"
+        :variant="measures ? 'info' : 'warning'"
+        dense
         data-test="telemetry-advisor-effect-fleet"
       >
-        <div class="flex items-center gap-2">
-          <OTag variant="default-soft" data-test="telemetry-advisor-effect-fleet-state">{{
-            t(`telemetryAdvisor.effect.fleet.${view.fleet.state}`)
-          }}</OTag>
-          <OText variant="meta">{{
-            t("telemetryAdvisor.effect.fleet.where", {
-              config: raw(view.fleet.config_id),
-              pipeline: raw(view.fleet.pipeline ?? ""),
-            })
-          }}</OText>
-        </div>
-        <OText variant="body" as="p">{{ fleetLine }}</OText>
-      </div>
+        <OText variant="body-strong" data-test="telemetry-advisor-effect-fleet-state">{{
+          t(`telemetryAdvisor.effect.fleet.${view.fleet.state}`)
+        }}</OText>
+        {{
+          t("telemetryAdvisor.effect.fleet.where", {
+            config: raw(view.fleet.config_id),
+            pipeline: raw(view.fleet.pipeline ?? ""),
+          })
+        }}
+        <span class="block">{{ fleetLine }}</span>
+      </OBanner>
       <OBanner v-if="effectQuery.isError.value" variant="error" dense>
         {{ raw(serverMessage(effectQuery.error.value) ?? "") }}
       </OBanner>
-      <template v-else-if="!measures" />
       <OBanner v-else-if="failed" variant="error" dense data-test="telemetry-advisor-effect-error">
-        {{ raw(before.error.value || after.error.value) }}
+        {{ raw(daily.error.value || before.error.value || after.error.value) }}
       </OBanner>
-      <div v-else-if="!effect" class="flex flex-col gap-3">
-        <OSkeleton class="rounded-default h-8 w-40" />
-        <OSkeleton class="rounded-default h-24 w-full" />
-      </div>
-      <template v-else>
-        <div class="flex items-center gap-2">
-          <OTag :variant="stateVariant" data-test="telemetry-advisor-effect-state">{{
-            t(`telemetryAdvisor.effect.state.${effect.state}`)
-          }}</OTag>
-        </div>
-        <OText variant="body" as="p">{{ explainLine }}</OText>
-        <ul
-          v-if="effect.state !== 'incomplete'"
-          class="flex list-disc flex-col gap-1 ps-5 text-sm"
-          data-test="telemetry-advisor-effect-figures"
+      <template v-else-if="view">
+        <section
+          class="border-border-default rounded-surface flex flex-col gap-2 border p-4"
+          data-test="telemetry-advisor-effect-daily"
         >
-          <li>
-            {{
-              t(`telemetryAdvisor.effect.quantity.${rule.kind}`, {
-                before: raw(formatCount(Math.round(effect.beforePerDay))),
-                after: raw(formatCount(Math.round(effect.afterPerDay))),
-              })
-            }}
-          </li>
-          <li v-if="effect.savedBytesPerDay != null">
-            {{
-              t("telemetryAdvisor.effect.saved", {
-                bytes: raw(formatBytes(effect.savedBytesPerDay)),
-              })
-            }}
-          </li>
-          <li v-if="effect.others">
-            {{
-              t("telemetryAdvisor.effect.others", {
-                before: raw(formatCount(Math.round(effect.others.before))),
-                after: raw(formatCount(Math.round(effect.others.after))),
-              })
-            }}
-          </li>
-        </ul>
-        <OBanner
-          v-if="effect.others?.dropped"
-          variant="warning"
-          dense
-          data-test="telemetry-advisor-effect-collateral"
-        >
-          {{ t("telemetryAdvisor.effect.collateral") }}
-        </OBanner>
-        <OText variant="meta" as="p">{{ periodLine }}</OText>
-        <OText variant="meta" as="p">{{ t(`telemetryAdvisor.effect.undo.${rule.path}`) }}</OText>
+          <OText variant="label" as="h3">{{ chartTitle }}</OText>
+          <OSkeleton v-if="daily.state.value !== 'done'" class="rounded-default h-32 w-full" />
+          <AdvisorDailyChart
+            v-else
+            :days="chartDays"
+            :value-line="dayLine"
+            :mark="view.before.end_time"
+            data-test="telemetry-advisor-effect-chart"
+          />
+          <OText variant="meta" as="p">{{ markLine }}</OText>
+        </section>
+        <template v-if="measures">
+          <div v-if="!effect" class="grid grid-cols-3 gap-3 max-md:grid-cols-1">
+            <OSkeleton v-for="n in 3" :key="n" class="rounded-surface h-24 w-full" />
+          </div>
+          <template v-else>
+            <OBanner :variant="explainVariant" dense data-test="telemetry-advisor-effect-explain">
+              {{ explainLine }}
+            </OBanner>
+            <OBanner
+              v-if="effect.others?.dropped"
+              variant="warning"
+              dense
+              data-test="telemetry-advisor-effect-collateral"
+            >
+              {{ t("telemetryAdvisor.effect.collateral") }}
+            </OBanner>
+            <div
+              v-if="effect.state !== 'incomplete'"
+              class="grid grid-cols-3 gap-3 max-md:grid-cols-1"
+              data-test="telemetry-advisor-effect-figures"
+            >
+              <div
+                v-for="card in cards"
+                :key="card.key"
+                class="border-border-default rounded-surface flex flex-col items-start gap-1 border p-4"
+                :data-test="`telemetry-advisor-effect-card-${card.key}`"
+              >
+                <OTag :variant="card.tone" size="sm">{{ card.label }}</OTag>
+                <OText variant="body-strong" as="p">{{ card.value }}</OText>
+                <OText v-if="card.note" variant="meta" as="p">{{ card.note }}</OText>
+              </div>
+            </div>
+            <OText variant="meta" as="p">{{ periodLine }}</OText>
+          </template>
+        </template>
       </template>
+      <OText variant="meta" as="p">{{ t(`telemetryAdvisor.effect.undo.${rule.path}`) }}</OText>
     </div>
+    <template #footer>
+      <div class="flex w-full items-center gap-2">
+        <OButton
+          v-if="view?.fleet"
+          variant="outline"
+          size="sm"
+          data-test="telemetry-advisor-effect-open-fleet"
+          @click="openFleet"
+        >
+          {{ t("telemetryAdvisor.effect.openFleet") }}
+        </OButton>
+        <OButton
+          v-if="rule.path === 'pipeline' && rule.pipeline_id"
+          variant="outline"
+          size="sm"
+          data-test="telemetry-advisor-effect-open-pipeline"
+          @click="openPipeline"
+        >
+          {{ t("telemetryAdvisor.effect.openPipeline") }}
+        </OButton>
+        <span class="flex-1" />
+        <OButton
+          variant="outline"
+          size="sm"
+          :loading="stopping"
+          data-test="telemetry-advisor-effect-stop"
+          @click="emit('stop', rule)"
+        >
+          {{ t("telemetryAdvisor.applied.stop") }}
+        </OButton>
+      </div>
+    </template>
   </ODrawer>
 </template>
 
 <script setup lang="ts">
 import { computed, watch } from "vue";
+import { useRouter } from "vue-router";
 import { useQuery } from "@tanstack/vue-query";
 import ODrawer from "@/lib/overlay/Drawer/ODrawer.vue";
+import OButton from "@/lib/core/Button/OButton.vue";
 import OText from "@/lib/core/Typography/OText.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
 import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import { useOrgId } from "@/composables/query";
-import { raw, useI18nTyped } from "@/types/i18n";
+import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import { formatBytes, formatCount, formatOrgTime } from "@/utils/formatters";
 import { serverMessage, type RuleView } from "@/services/telemetry_advisor";
 import { advisorRuleEffectQuery } from "@/services/telemetry_advisor.queries";
 import { useAdvisorSearch } from "@/composables/telemetryAdvisor/useAdvisorLiveSearch";
-import { bytesPerUnit, effectOf, measured } from "./advisorRule";
+import AdvisorDailyChart from "./AdvisorDailyChart.vue";
+import { bytesPerUnit, dailyQuantities, effectOf, measured, type Effect } from "./advisorRule";
 
-const props = defineProps<{ open: boolean; rule: RuleView }>();
-const emit = defineEmits<{ "update:open": [boolean] }>();
+type CardTone = "success-soft" | "amber-soft" | "default-soft";
+interface Card {
+  key: string;
+  label: I18nText;
+  value: I18nText;
+  note: I18nText | null;
+  tone: CardTone;
+}
+
+const props = defineProps<{ open: boolean; rule: RuleView; stopping?: boolean }>();
+const emit = defineEmits<{ "update:open": [boolean]; stop: [RuleView] }>();
 
 const { t } = useI18nTyped();
 const orgId = useOrgId();
+const router = useRouter();
 const before = useAdvisorSearch(() => orgId.value);
 const after = useAdvisorSearch(() => orgId.value);
+const daily = useAdvisorSearch(() => orgId.value);
 
 const effectQuery = useQuery(() =>
   Object.assign(advisorRuleEffectQuery(orgId.value, props.rule.id), {
@@ -155,12 +198,16 @@ const fleetLine = computed(() => {
 watch(
   [view, () => props.open],
   ([next, open]) => {
-    if (!next || !open || !measures.value) return;
+    if (!next || !open) return;
     const streamType = props.rule.stream_type;
-    for (const [search, query] of [
-      [before, next.before],
-      [after, next.after],
-    ] as const) {
+    const searches = measures.value
+      ? ([
+          [daily, next.daily],
+          [before, next.before],
+          [after, next.after],
+        ] as const)
+      : ([[daily, next.daily]] as const);
+    for (const [search, query] of searches) {
       search.run({
         streamType,
         sql: query.sql,
@@ -172,7 +219,9 @@ watch(
   { immediate: true },
 );
 
-const failed = computed(() => before.state.value === "error" || after.state.value === "error");
+const failed = computed(() =>
+  [daily, before, after].some((search) => search.state.value === "error"),
+);
 const effect = computed(() => {
   const next = view.value;
   if (!next || before.state.value !== "done" || after.state.value !== "done") return null;
@@ -199,18 +248,134 @@ const explainLine = computed(() => {
   return t(`telemetryAdvisor.effect.explain.${state}`);
 });
 
-const stateVariant = computed(() => {
+const explainVariant = computed(() => {
   switch (effect.value?.state) {
     case "in_effect":
-      return "success-soft" as const;
+      return "success" as const;
     case "not_in_effect":
-      return "amber-soft" as const;
+      return "warning" as const;
     default:
-      return "default-soft" as const;
+      return "info" as const;
   }
 });
 
-const subTitle = computed(() => raw(props.rule.stream_name));
+const stateTone = (state: Effect["state"]): CardTone => {
+  if (state === "in_effect") return "success-soft";
+  return state === "not_in_effect" ? "amber-soft" : "default-soft";
+};
+
+/** A rate under one a day reads "<1", so a trickle is not shown as nothing. */
+const count = (n: number) => raw(n > 0 && n < 1 ? "<1" : formatCount(Math.round(n)));
+
+const othersCard = (value: Effect): Card => {
+  const base = { key: "others", label: t("telemetryAdvisor.effect.cards.others") };
+  if (props.rule.kind !== "rows") {
+    return {
+      ...base,
+      value: t("telemetryAdvisor.effect.cards.notApplicable"),
+      note: t(`telemetryAdvisor.effect.cards.othersNote.${props.rule.kind}`),
+      tone: "default-soft",
+    };
+  }
+  if (!value.others) {
+    return {
+      ...base,
+      value: t("telemetryAdvisor.effect.cards.othersLater"),
+      note: null,
+      tone: "default-soft",
+    };
+  }
+  return {
+    key: "others",
+    label: value.others.dropped
+      ? t("telemetryAdvisor.effect.cards.othersFell")
+      : t("telemetryAdvisor.effect.cards.nothingElseLost"),
+    value: t("telemetryAdvisor.effect.others", {
+      before: count(value.others.before),
+      after: count(value.others.after),
+    }),
+    note: null,
+    tone: value.others.dropped ? "amber-soft" : "success-soft",
+  };
+};
+
+const cards = computed<Card[]>(() => {
+  const value = effect.value;
+  if (!value) return [];
+  const saved = value.savedBytesPerDay;
+  return [
+    {
+      key: "state",
+      label: t(`telemetryAdvisor.effect.state.${value.state}`),
+      value: t("telemetryAdvisor.effect.cards.since", { count: count(value.afterPerDay) }),
+      note: t(`telemetryAdvisor.effect.quantity.${props.rule.kind}`, {
+        before: count(value.beforePerDay),
+        after: count(value.afterPerDay),
+      }),
+      tone: stateTone(value.state),
+    },
+    {
+      key: "saved",
+      label: t("telemetryAdvisor.effect.cards.saved"),
+      value:
+        saved == null
+          ? t("telemetryAdvisor.effect.cards.nothingSaved")
+          : t("telemetryAdvisor.effect.cards.savedValue", { bytes: raw(formatBytes(saved)) }),
+      note:
+        saved == null
+          ? t("telemetryAdvisor.effect.cards.savedLater")
+          : t("telemetryAdvisor.effect.cards.savedFrom"),
+      tone: saved == null ? "default-soft" : "success-soft",
+    },
+    othersCard(value),
+  ];
+});
+
+const title = computed(() => {
+  const rule = props.rule;
+  if (rule.kind === "rows") {
+    return t("telemetryAdvisor.effect.titleRows", { rule: raw(rule.condition_text ?? "") });
+  }
+  if (rule.kind === "field") {
+    return t("telemetryAdvisor.effect.titleField", { field: raw(rule.field ?? "") });
+  }
+  return t("telemetryAdvisor.effect.titleStream", { stream: raw(rule.stream_name) });
+});
+
+const subTitle = computed(() =>
+  t("telemetryAdvisor.effect.meta", {
+    stream: raw(props.rule.stream_name),
+    path: t(`telemetryAdvisor.applied.path.${props.rule.path}`),
+    by: raw(props.rule.registered_by ?? "—"),
+    time: raw(props.rule.registered_at ? formatOrgTime(props.rule.registered_at / 1000) : "—"),
+  }),
+);
+
+const chartTitle = computed(() =>
+  props.rule.kind === "field"
+    ? t("telemetryAdvisor.effect.chart.field", { field: raw(props.rule.field ?? "") })
+    : t(`telemetryAdvisor.effect.chart.${props.rule.kind}`),
+);
+
+const chartDays = computed(() =>
+  view.value
+    ? dailyQuantities(daily.hits.value, view.value.daily.start_time, view.value.daily.end_time).map(
+        (d) => ({ day: d.day, value: d.quantity }),
+      )
+    : [],
+);
+const dayLine = (value: number) =>
+  t(`telemetryAdvisor.effect.dayValue.${props.rule.kind}`, { count: count(value) }, value);
+
+const markLine = computed(() => {
+  const next = view.value;
+  if (!next) return raw("");
+  const time = raw(formatOrgTime(next.before.end_time / 1000));
+  return next.fleet?.started_at
+    ? t("telemetryAdvisor.effect.markRollout", { time })
+    : t("telemetryAdvisor.effect.markRegistered", { time });
+});
+
 const periodLine = computed(() => {
   const next = view.value;
   if (!next) return raw("");
@@ -222,4 +387,20 @@ const periodLine = computed(() => {
     },
   );
 });
+
+const openFleet = () => {
+  const fleet = view.value?.fleet;
+  if (!fleet) return;
+  void router.push({
+    name: "fleetConfigEditor",
+    params: { id: fleet.config_id },
+    query: { org_identifier: orgId.value },
+  });
+};
+
+const openPipeline = () =>
+  void router.push({
+    name: "pipelineEditor",
+    query: { id: props.rule.pipeline_id ?? "", org_identifier: orgId.value },
+  });
 </script>

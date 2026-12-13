@@ -40433,7 +40433,9 @@
       "periodVolume": "{time} 실행 시점의 스트림 볼륨입니다.",
       "dependencies": "데이터가 줄어드는 대상(최근 {days}일)",
       "dependenciesWarning": "저장된 객체 또는 쿼리가 이 규칙이 삭제하는 데이터를 읽습니다. 규칙이 적용되면 더 적은 데이터를 보게 됩니다.",
-      "dependenciesNone": "확인된 저장 객체나 쿼리 중 이 규칙이 삭제하는 데이터를 읽는 것이 없습니다.",
+      "dependenciesNone": "확인된 항목 중 이 규칙이 삭제하는 데이터를 읽는 것이 없습니다.",
+      "checked": "확인 대상: 대시보드, 알림, 파이프라인, 최근 {days}일의 쿼리.",
+      "checkedObjects": "확인 대상: 대시보드, 알림, 파이프라인.",
       "why": "이유",
       "reason": {
         "names_field": "규칙의 필드를 사용함",
@@ -40464,8 +40466,11 @@
       "atSender": "전송 측",
       "inPipeline": "파이프라인",
       "senderNote": "전송 및 과금되는 수집을 절약합니다. 전송 측에 블록을 추가한 다음 돌아와서 적용했습니다를 클릭하세요.",
-      "keys": "전송 측 키, 저장된 이름에서 추정함",
-      "updateSnippet": "스니펫 업데이트",
+      "keys": "전송 측 이름",
+      "keysHelp": "스니펫과 Fleet 변경은 오른쪽의 이름을 사용합니다. 저장된 이름이 전송 측에서 사용하는 이름과 다를 수 있으니, 다르면 수정하세요.",
+      "storedName": "저장된 이름",
+      "senderName": "전송 측 이름",
+      "updateSnippet": "이 이름 사용",
       "pipelineNote": "스트림의 실시간 파이프라인에 이 조건과 일치하는 레코드를 유지하는 조건 노드를 추가한 다음 적용했습니다를 클릭하세요. 수집은 계속 과금됩니다.",
       "vrlNote": "스트림의 실시간 파이프라인에 이 함수를 추가한 다음 적용했습니다를 클릭하세요. 수집은 계속 과금됩니다.",
       "writeCondition": "조건으로 행 삭제",
@@ -40511,7 +40516,41 @@
       "pending": "대기 중"
     },
     "effect": {
-      "title": "규칙 효과",
+      "titleRows": "삭제됨: {rule}",
+      "titleField": "삭제된 필드: {field}",
+      "titleStream": "삭제된 메트릭: {stream}",
+      "meta": "{stream} · {path} · 작성자 {by} · 등록 {time}",
+      "chart": {
+        "rows": "조건과 일치하는 하루 행 수",
+        "field": "{field}이(가) 있는 하루 행 수",
+        "stream": "수신된 하루 행 수"
+      },
+      "dayValue": {
+        "rows": "일치하는 행 {count}개 | 일치하는 행 {count}개",
+        "field": "필드를 포함한 행 {count}개 | 필드를 포함한 행 {count}개",
+        "stream": "행 {count}개 | 행 {count}개"
+      },
+      "markRegistered": "점선은 규칙이 등록된 시점({time})을 나타냅니다.",
+      "markRollout": "점선은 롤아웃이 시작된 시점({time})을 나타냅니다.",
+      "cards": {
+        "since": "이후 하루 {count}",
+        "saved": "절약",
+        "savedValue": "하루 ≈ {bytes}",
+        "nothingSaved": "아직 절약된 것이 없음",
+        "savedFrom": "이전 주를 기준으로 스트림의 평균 크기로 추정했습니다.",
+        "savedLater": "규칙이 적용되면 표시됩니다.",
+        "others": "기타 데이터",
+        "notApplicable": "해당 없음",
+        "othersNote": {
+          "field": "필드 규칙은 행 수를 바꾸지 않습니다.",
+          "stream": "메트릭 전체를 의도적으로 제거합니다."
+        },
+        "othersLater": "규칙이 적용되면 확인됩니다",
+        "othersFell": "다른 행이 감소함",
+        "nothingElseLost": "다른 손실 없음"
+      },
+      "openFleet": "Fleet에서 열기",
+      "openPipeline": "파이프라인 열기",
       "state": {
         "in_effect": "적용 중",
         "not_in_effect": "적용되지 않음",
@@ -40534,7 +40573,6 @@
         "field": "필드를 포함한 하루 행: 이전 {before}, 이후 {after}",
         "stream": "하루 행: 이전 {before}, 이후 {after}"
       },
-      "saved": "하루 약 {bytes} 절약",
       "others": "하루 기타 행: 이전 {before}, 이후 {after}",
       "collateral": "규칙과 일치하지 않는 행이 절반 넘게 줄었습니다. 변경 사항이 삭제해야 할 항목만 삭제하는지 확인하세요.",
       "period": "이전: 규칙이 등록된 {registered}까지의 7일. 이후: {since}부터.",
@@ -40575,6 +40613,13 @@
       "onDraft": "구성의 열려 있는 초안을 편집합니다.",
       "onVersion": "게시된 최신 버전인 {version}을(를) 편집합니다.",
       "draftNote": "초안으로만 저장되었습니다. Fleet에서 검토, 게시, 롤아웃하세요."
+    },
+    "objectKinds": {
+      "dashboard": "대시보드",
+      "alert": "알림",
+      "pipeline": "파이프라인",
+      "anomaly_detection": "이상 탐지",
+      "saved_views": "저장된 보기"
     }
   }
 }
