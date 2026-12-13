@@ -182,7 +182,7 @@ pub async fn add(mut entry: OrgToolset) -> Result<(), errors::Error> {
     if entry.id.is_empty() {
         entry.id = Ksuid::new(None, None).to_string();
     }
-    let encrypted_data = encrypt_entry_data(&entry).await?;
+    let encrypted_data = seal(&entry).await?;
     insert_with(get_orm_client_rw().await, entry, encrypted_data).await
 }
 
@@ -192,8 +192,38 @@ pub async fn add_checked(
     entry: OrgToolset,
     clash: impl FnMut(&[String]) -> Option<String>,
 ) -> Result<Option<String>, errors::Error> {
-    let encrypted_data = encrypt_entry_data(&entry).await?;
+    let encrypted_data = seal(&entry).await?;
     add_checked_with(get_orm_client_rw().await, entry, encrypted_data, clash).await
+}
+
+/// [`add_checked`] on the caller's transaction, with `data` already [`seal`]ed; on a clash the
+/// caller rolls back.
+pub async fn add_checked_in<C: ConnectionTrait>(
+    txn: &C,
+    entry: OrgToolset,
+    sealed_data: Option<String>,
+    mut clash: impl FnMut(&[String]) -> Option<String>,
+) -> Result<Option<String>, errors::Error> {
+    let org = entry.org.clone();
+    if let Some(name) = clash(&list_raw_names_with(txn, &org).await?) {
+        return Ok(Some(name));
+    }
+    insert_with(txn, entry, sealed_data).await?;
+    // The second check runs after the insert so a row committed by a writer that skips the check
+    // (an older node mid-rollout) between the first check and the insert is caught before commit.
+    Ok(clash(&list_raw_names_with(txn, &org).await?))
+}
+
+/// `entry`'s `data` sealed with the org key; call it before opening a write transaction, since it
+/// may provision the key.
+pub async fn seal(entry: &OrgToolset) -> Result<Option<String>, errors::Error> {
+    match entry.data.as_deref() {
+        Some(plaintext) => Ok(Some(encrypt_data(
+            &cipher::get_dek(&entry.org).await?,
+            plaintext,
+        )?)),
+        None => Ok(None),
+    }
 }
 
 /// Fetch a toolset by its KSUID `id`. Returns the record with plaintext `data`.
@@ -354,7 +384,7 @@ pub async fn update_if_unchanged(
     entry: OrgToolset,
     read_updated_at: i64,
 ) -> Result<bool, errors::Error> {
-    let encrypted_data = encrypt_entry_data(&entry).await?;
+    let encrypted_data = seal(&entry).await?;
     write_if_unchanged(
         get_orm_client_rw().await,
         &entry,
@@ -362,6 +392,16 @@ pub async fn update_if_unchanged(
         read_updated_at,
     )
     .await
+}
+
+/// [`update_if_unchanged`] on the caller's transaction, with `data` already [`seal`]ed.
+pub async fn update_if_unchanged_in<C: ConnectionTrait>(
+    txn: &C,
+    entry: &OrgToolset,
+    sealed_data: Option<String>,
+    read_updated_at: i64,
+) -> Result<bool, errors::Error> {
+    write_if_unchanged(txn, entry, sealed_data, read_updated_at).await
 }
 
 /// `(id, name, enabled)` of every toolset of `org`, newest first; `data` is never decrypted.
@@ -632,16 +672,6 @@ fn to_tombstone(m: tombstones::Model) -> Tombstone {
     }
 }
 
-async fn encrypt_entry_data(entry: &OrgToolset) -> Result<Option<String>, errors::Error> {
-    match entry.data.as_deref() {
-        Some(plaintext) => Ok(Some(encrypt_data(
-            &cipher::get_dek(&entry.org).await?,
-            plaintext,
-        )?)),
-        None => Ok(None),
-    }
-}
-
 async fn insert_with<C: ConnectionTrait>(
     conn: &C,
     entry: OrgToolset,
@@ -676,27 +706,20 @@ async fn insert_with<C: ConnectionTrait>(
     }
 }
 
-// The second check runs after the insert so a row committed by a writer that skips the check
-// (an older node mid-rollout) between the first check and the insert is caught before commit.
 async fn add_checked_with<C: TransactionTrait>(
     conn: &C,
     entry: OrgToolset,
     encrypted_data: Option<String>,
-    mut clash: impl FnMut(&[String]) -> Option<String>,
+    clash: impl FnMut(&[String]) -> Option<String>,
 ) -> Result<Option<String>, errors::Error> {
-    let org = entry.org.clone();
     let txn = conn.begin().await?;
-    if let Some(name) = clash(&list_raw_names_with(&txn, &org).await?) {
+    let clashed = add_checked_in(&txn, entry, encrypted_data, clash).await?;
+    if clashed.is_some() {
         txn.rollback().await?;
-        return Ok(Some(name));
+    } else {
+        txn.commit().await?;
     }
-    insert_with(&txn, entry, encrypted_data).await?;
-    if let Some(name) = clash(&list_raw_names_with(&txn, &org).await?) {
-        txn.rollback().await?;
-        return Ok(Some(name));
-    }
-    txn.commit().await?;
-    Ok(None)
+    Ok(clashed)
 }
 
 async fn write_if_unchanged<C: ConnectionTrait>(

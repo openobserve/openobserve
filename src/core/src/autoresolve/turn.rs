@@ -497,7 +497,7 @@ async fn load_listed(
         }
     }
     let names: Vec<String> = listed.iter().map(|(_, name, _)| name.clone()).collect();
-    tools_of(org, &names, chosen)
+    tools_of(org, &names, chosen).await
 }
 
 /// The run's tools and the context extras, read once per turn; a planning turn also records
@@ -671,12 +671,12 @@ async fn admit(run: &RunRow, phase: Phase, trace_id: &str) -> Result<AdmittedTur
     }
 }
 
-fn tools_of(
+async fn tools_of(
     org: &str,
     mcp_names: &[String],
     chosen: Vec<OrgToolset>,
 ) -> Result<Vec<McpEntry>, AutoResolveError> {
-    let mcps = autoresolve_entries(org, mcp_names, chosen);
+    let mcps = autoresolve_entries(org, mcp_names, chosen).await;
     if mcps.is_empty() {
         return Err(AutoResolveError::NoConnections);
     }
@@ -1404,8 +1404,8 @@ mod tests {
         assert_eq!(run.error.as_deref(), Some(note));
     }
 
-    #[test]
-    fn a_turn_loads_only_the_run_connections_that_still_exist() {
+    #[tokio::test]
+    async fn a_turn_loads_only_the_run_connections_that_still_exist() {
         let mcp = |id: &str, name: &str| OrgToolset {
             id: id.into(),
             org: ORG.into(),
@@ -1442,7 +1442,7 @@ mod tests {
                 .filter(|t| ids.contains(&t.id))
                 .cloned()
                 .collect();
-            let got = tools_of(ORG, &names, chosen);
+            let got = tools_of(ORG, &names, chosen).await;
             let names = got
                 .as_ref()
                 .ok()

@@ -31,7 +31,9 @@ use infra::table::{
     autoresolve_steps::{self, ConsumePins, NewStep},
     entity::{autoresolve_runs::Model as RunRow, autoresolve_steps::Model as StepRow},
 };
-use o2_enterprise::enterprise::ai::toolsets::{AutoResolveConnection, push::normalize_tool_name};
+use o2_enterprise::enterprise::ai::toolsets::{
+    AutoResolveConnection, push::normalize_tool_name, secrets::resolve_write_headers,
+};
 use sea_orm::{DatabaseTransaction, TransactionTrait};
 use serde_json::Value;
 
@@ -52,6 +54,7 @@ const ALREADY_RAN: &str = "This step already ran.";
 const PIN_MOVED: &str = "The MCP or tool changed since approval.";
 const NOT_AVAILABLE: &str = "That MCP is not available to this run.";
 const HELD: &str = "Not run: this call was not approved. The run is waiting for a new approval.";
+const SECRET_FAILED: &str = "A secret the MCP's write headers name could not be used.";
 
 /// What a consume decided under the run's lock; its side effects follow the commit.
 enum Decision {
@@ -331,6 +334,15 @@ async fn run_next(
             return fail_step(txn, run, chosen, next, message).await;
         }
     };
+    // On a failed fetch the step fails here, before it is consumed, so it is never sent.
+    let headers =
+        match resolve_write_headers(&run.org, &conn.id, &conn.url, &conn.write_headers).await {
+            Ok(headers) => headers,
+            Err(e) => {
+                log::warn!("[autoresolve] run {} step {}: {e}", run.id, next.id);
+                return fail_step(txn, run, chosen, next, SECRET_FAILED.to_string()).await;
+            }
+        };
     let pins = ConsumePins {
         args_hash: next.args_hash.clone(),
         tool: next.tool.clone(),
@@ -344,7 +356,7 @@ async fn run_next(
     Ok(Decision::Answer(ConsumeResponse::Run {
         step_id: next.id.clone(),
         arguments: resolved,
-        headers: conn.write_headers.clone(),
+        headers,
     }))
 }
 
@@ -1060,7 +1072,18 @@ mod tests {
             name: "github-prod".into(),
             ..c
         }));
+        // The store is off in tests, so a ref in a write header never resolves.
+        let secret_ref = Github(github(FP).0.map(|c| AutoResolveConnection {
+            write_headers: HashMap::from([("Authorization".into(), "{{secrets.W}}".into())]),
+            ..c
+        }));
         let cases = [
+            (
+                "write_header_secret_fails",
+                secret_ref,
+                get_head(),
+                SECRET_FAILED,
+            ),
             (
                 "connection_edited",
                 github("conn-fp-c1-edited"),
