@@ -77,6 +77,10 @@ describe("htmlPanelSanitizer", () => {
   });
 
   describe("sanitizeHtmlPanel", () => {
+    it("returns an empty fragment for a frameset document", () => {
+      expect(render('<frameset><frame src="https://x.example/"></frameset>').innerHTML).toBe("");
+    });
+
     it("scopes author CSS and strips scripts", () => {
       const out = render("<style>.big { color: red; }</style><script>alert(1)</script><p>ok</p>");
 

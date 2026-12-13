@@ -79,9 +79,11 @@ const visitResourceUrls = (
 };
 
 const guardAttribute = (el: Element, name: string, value: string, keep: KeepUrl): boolean => {
-  if (name === "style") {
+  const isUrlAttr = URL_ATTRS.has(name) || HREF_ATTRS.has(name) || name === "srcset";
+  // SVG presentation attributes such as filter, mask and fill load url() like CSS does
+  if (name === "style" || (!isUrlAttr && value.includes("("))) {
     const guarded = guardCss(value, keep);
-    if (guarded !== value) el.setAttribute("style", guarded);
+    if (guarded !== value) el.setAttribute(name, guarded);
     return false;
   }
   const urls =
