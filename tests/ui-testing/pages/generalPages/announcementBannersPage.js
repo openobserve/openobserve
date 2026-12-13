@@ -105,9 +105,12 @@ export class AnnouncementBannersPage {
     async openList() {
         const url = `${process.env['ZO_BASE_URL']}/web/settings/announcements?org_identifier=${META_ORG}`;
         await expect(async () => {
+            const loaded = this.page.waitForResponse((r) => r.request().method() === 'GET' && /\/_meta\/announcements\/config/.test(r.url()), { timeout: 40000 });
+            loaded.catch(() => {});
             await this.page.goto(url, { waitUntil: 'domcontentloaded' });
             await expect(this.page).toHaveURL(/settings\/announcements\?org_identifier=_meta/, { timeout: 10000 });
             await expect(this.addButton).toBeVisible({ timeout: 40000 });
+            await loaded;
         }).toPass({ timeout: 90000 });
     }
 
@@ -211,6 +214,26 @@ export class AnnouncementBannersPage {
         await this.saveButton.click();
     }
 
+    // Returns whether the click sent a config write, so a client-side block can be told from a write the server then rejected.
+    async saveAndReportWrite() {
+        const sent = this.page
+            .waitForRequest((r) => r.method() === 'PUT' && /\/announcements\/config/.test(r.url()), { timeout: 2500 })
+            .then(() => true, () => false);
+        await this.saveButton.click();
+        return sent;
+    }
+
+    async expectRejection(response, fragment) {
+        expect(response.status()).toBe(400);
+        expect((await response.json()).message).toContain(fragment);
+    }
+
+    async expectAbsent(...messages) {
+        for (const message of messages) {
+            expect((await this.findByMessage(message)).index, `stored: ${message}`).toBe(-1);
+        }
+    }
+
     async deleteRow(message) {
         const { index } = await this.findByMessage(message);
         expect(index).toBeGreaterThanOrEqual(0);
@@ -219,18 +242,32 @@ export class AnnouncementBannersPage {
         await this.confirmDeleteButton.click();
     }
 
+    // The active-banners fetch is the signal that an absence check on the strip is not just a page still loading.
+    activeResponse() {
+        return this.page.waitForResponse(
+            (r) => r.request().method() === 'GET' && new RegExp(`/api/${this.org}/announcements(\\?|$)`).test(r.url()),
+            { timeout: 30000 }
+        );
+    }
+
     async openAppPage() {
         const url = `${process.env['ZO_BASE_URL']}/web/?org_identifier=${this.org}`;
         await expect(async () => {
+            const loaded = this.activeResponse();
+            loaded.catch(() => {});
             await this.page.goto(url, { waitUntil: 'domcontentloaded' });
             await expect(this.navRail).toBeVisible({ timeout: 30000 });
+            await loaded;
         }).toPass({ timeout: 120000 });
     }
 
     async reload() {
         await expect(async () => {
+            const loaded = this.activeResponse();
+            loaded.catch(() => {});
             await this.page.reload({ waitUntil: 'domcontentloaded' });
             await expect(this.navRail).toBeVisible({ timeout: 30000 });
+            await loaded;
         }).toPass({ timeout: 120000 });
     }
 
@@ -276,9 +313,11 @@ export class AnnouncementBannersPage {
                 layers.push(c);
                 if (c.a >= 0.999) break;
             }
-            let bg = layers.length && layers[layers.length - 1].a >= 0.999
-                ? layers.pop()
-                : { r: 255, g: 255, b: 255, a: 1 };
+            const opaque = layers.length && layers[layers.length - 1].a >= 0.999;
+            if (!opaque && document.documentElement.classList.contains('dark')) {
+                throw new Error('no opaque background ancestor in dark mode');
+            }
+            let bg = opaque ? layers.pop() : { r: 255, g: 255, b: 255, a: 1 };
             while (layers.length) {
                 const top = layers.pop();
                 bg = {
@@ -333,9 +372,12 @@ export class AnnouncementBannersPage {
     }
 
     async expectNoRenderedHtml(strip) {
-        await expect(strip.locator('#e2e-ann-bold')).toHaveCount(0);
-        await expect(strip.locator('img[onerror]')).toHaveCount(0);
-        expect(await this.page.evaluate(() => window.__annXss)).toBeUndefined();
+        await expect(strip.locator('b, img')).toHaveCount(0);
+        await expect(strip).toContainText('<b id="e2e-ann-bold">');
+        for (let i = 0; i < 8; i++) {
+            expect(await this.page.evaluate(() => window.__annXss)).toBeUndefined();
+            await this.page.waitForTimeout(250);
+        }
     }
 
     // Set ANN_SHOTS_DIR to keep a PNG for manual review.

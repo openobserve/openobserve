@@ -70,6 +70,7 @@ test.describe('Announcement banners (enterprise)', { tag: ['@enterprise', '@anno
     await banners.save();
 
     await expect(banners.rowFor(message)).toBeVisible();
+    expect((await banners.findByMessage(message)).banner.orgs).toEqual([banners.org]);
 
     const banner = await banners.activeBanner(message);
     expect(banner.ctas[0].url).toBe(url);
@@ -141,6 +142,9 @@ test.describe('Announcement banners (enterprise)', { tag: ['@enterprise', '@anno
     expect(after.variant).toBe('warning');
     const live = await banners.activeBanner(edited);
 
+    await banners.openAppPage();
+    await expect(banners.stripFor('warning', edited)).toBeVisible();
+    await banners.openList();
     await banners.deleteRow(edited);
     await banners.expectRemovedEverywhere(edited, live.id);
   });
@@ -205,6 +209,9 @@ test.describe('Announcement banners (enterprise)', { tag: ['@enterprise', '@anno
       await banners.setTheme(startedDark ? 'dark' : 'light');
     }
 
+    const crit = seen.light.critical;
+    expect(crit.r > crit.g && crit.r > crit.b, `critical is red-dominant in light mode: ${JSON.stringify(crit)}`).toBe(true);
+
     for (const mode of ['light', 'dark']) {
       const keys = Object.entries(seen[mode]).map(([v, c]) => `${v}:${c.r},${c.g},${c.b}`);
       expect(new Set(keys.map((k) => k.split(':')[1])).size, `distinct ${mode} backgrounds: ${keys}`).toBe(4);
@@ -226,8 +233,8 @@ test.describe('Announcement banners (enterprise)', { tag: ['@enterprise', '@anno
 
     await banners.presetSwatch('teal').click();
     for (const [mode, hex] of Object.entries(teal)) {
-      const { bg } = await banners.paintOf(banners.previewBar(mode));
-      expect(bg, `preset teal ${mode}`).toMatchObject(Banners.hexToRgb(hex));
+      await expect.poll(async () => (await banners.paintOf(banners.previewBar(mode))).bg, { message: `preset teal ${mode}` })
+        .toMatchObject(Banners.hexToRgb(hex));
     }
 
     await banners.customColorSwatch.click();
@@ -273,16 +280,16 @@ test.describe('Announcement banners (enterprise)', { tag: ['@enterprise', '@anno
     await banners.openNewEditor();
     await banners.fillMessage(message);
     await banners.addLink(0, 'Click', 'javascript:alert(1)');
-    await banners.save();
+    expect(await banners.saveAndReportWrite(), 'the form sent no write').toBe(false);
     await expect(banners.linkError(0)).toBeVisible();
-    expect((await banners.findByMessage(message)).index).toBe(-1);
+    await banners.expectAbsent(message);
 
     const response = await banners.updateBanners((list) => [
       ...list,
       banners.scoped({ message, ctas: [{ text: 'Click', url: 'javascript:alert(1)' }] }),
     ]);
-    expect(response.status()).toBe(400);
-    expect((await banners.findByMessage(message)).index).toBe(-1);
+    await banners.expectRejection(response, 'http');
+    await banners.expectAbsent(message);
   });
 
   test('raw HTML in a message is not rendered as HTML', {
@@ -313,42 +320,36 @@ test.describe('Announcement banners (enterprise)', { tag: ['@enterprise', '@anno
   test('saving with an empty message is blocked in the form and by the API', {
     tag: ['@P1', '@regression'],
   }, async () => {
-    const before = (await banners.getConfig()).banners.length;
-
     await banners.openList();
     await banners.openNewEditor();
-    await banners.save();
+    expect(await banners.saveAndReportWrite(), 'the form sent no write').toBe(false);
     await expect(banners.fieldError('Enter the message people will see.')).toBeVisible();
 
     for (const message of ['', '   ']) {
-      const response = await banners.tryAddBanner({ message });
-      expect(response.status()).toBe(400);
-      expect(await response.text()).toContain('must not be empty');
+      await banners.expectRejection(await banners.tryAddBanner({ message }), 'must not be empty');
     }
-    expect((await banners.getConfig()).banners).toHaveLength(before);
+    await banners.expectAbsent('', '   ');
   });
 
   test('links to non-http(s) addresses inside the message are rejected', {
     tag: ['@P1', '@regression'],
   }, async () => {
-    const message = track(msg('bad markdown link'));
+    const base = msg('bad markdown link');
+    const forms = ['javascript:alert(1)', 'ftp://example.com/f'].map((target) => track(`${base} [x](${target})`));
 
-    await banners.openList();
-    await banners.openNewEditor();
-    await banners.fillMessage(`${message} [x](javascript:alert(1))`);
-    await banners.save();
-    await expect(banners.fieldError('Links in the message must start with http:// or https://.')).toBeVisible();
-    await banners.fillMessage(`${message} [x](ftp://example.com/f)`);
-    await banners.save();
-    await expect(banners.fieldError('Links in the message must start with http:// or https://.')).toBeVisible();
-    expect((await banners.findByMessage(`${message} [x](ftp://example.com/f)`)).index).toBe(-1);
-
-    for (const target of ['javascript:alert(1)', 'ftp://example.com/f']) {
-      const response = await banners.tryAddBanner({ message: `${message} [x](${target})` });
-      expect(response.status()).toBe(400);
-      expect(await response.text()).toContain('links must start with http:// or https://');
+    for (const form of forms) {
+      await banners.openList();
+      await banners.openNewEditor();
+      await banners.fillMessage(form);
+      expect(await banners.saveAndReportWrite(), 'the form sent no write').toBe(false);
+      await expect(banners.fieldError('Links in the message must start with http:// or https://.')).toBeVisible();
     }
-    expect((await banners.findByMessage(message)).index).toBe(-1);
+    await banners.expectAbsent(...forms, base);
+
+    for (const form of forms) {
+      await banners.expectRejection(await banners.tryAddBanner({ message: form }), 'links must start with http:// or https://');
+    }
+    await banners.expectAbsent(...forms, base);
   });
 
   test('invalid hex colours are refused by the form and the API, 3-digit hex included', {
@@ -356,24 +357,22 @@ test.describe('Announcement banners (enterprise)', { tag: ['@enterprise', '@anno
   }, async () => {
     const message = track(msg('bad colour'));
 
-    await banners.openList();
-    await banners.openNewEditor();
-    await banners.fillMessage(message);
-    await banners.chooseStyle('custom');
-    await banners.customColorSwatch.click();
     for (const bad of ['#12', '#GGGGGG', '#fff']) {
+      await banners.openList();
+      await banners.openNewEditor();
+      await banners.fillMessage(message);
+      await banners.chooseStyle('custom');
+      await banners.customColorSwatch.click();
       await banners.colorInput('light').fill(bad);
-      await banners.save();
+      expect(await banners.saveAndReportWrite(), `the form sent no write for ${bad}`).toBe(false);
       await expect(banners.fieldError('Enter a hex color such as #1D4ED8.')).toBeVisible();
     }
-    expect((await banners.findByMessage(message)).index).toBe(-1);
+    await banners.expectAbsent(message);
 
     for (const bad of ['#12', '#GGGGGG', '#fff']) {
-      const response = await banners.tryAddBanner({ message, colors: { light: bad, dark: '#0B6E4F' } });
-      expect(response.status()).toBe(400);
-      expect(await response.text()).toContain('must be a hex colour');
+      await banners.expectRejection(await banners.tryAddBanner({ message, colors: { light: bad, dark: '#0B6E4F' } }), 'must be a hex colour');
     }
-    expect((await banners.findByMessage(message)).index).toBe(-1);
+    await banners.expectAbsent(message);
   });
 
   test('a save based on a stale revision gets 409 and does not overwrite newer content', {
@@ -392,7 +391,9 @@ test.describe('Announcement banners (enterprise)', { tag: ['@enterprise', '@anno
     tag: ['@P2', '@regression'],
   }, async () => {
     const message = track(msg('already gone'));
+    const witness = track(msg('bystander'));
     await banners.seedBanner({ message });
+    await banners.seedBanner({ message: witness });
     const { index } = await banners.findByMessage(message);
 
     await banners.openList();
@@ -402,6 +403,7 @@ test.describe('Announcement banners (enterprise)', { tag: ['@enterprise', '@anno
 
     await expect(banners.conflictToast).toBeVisible();
     await banners.openList();
+    await expect(banners.rowFor(witness)).toBeVisible();
     await expect(banners.rowFor(message)).toHaveCount(0);
   });
 
@@ -415,15 +417,14 @@ test.describe('Announcement banners (enterprise)', { tag: ['@enterprise', '@anno
       starts_at: '2030-01-02T00:00:00Z',
       ends_at: '2030-01-01T00:00:00Z',
     });
-    expect(response.status()).toBe(400);
-    expect(await response.text()).toContain('ends before it starts');
+    await banners.expectRejection(response, 'ends before it starts');
 
     await banners.openList();
     await banners.openNewEditor();
     await banners.fillMessage(message);
     await banners.setEndAfter('soon');
-    await banners.save();
+    expect(await banners.saveAndReportWrite(), 'the form sent no write').toBe(false);
     await expect(banners.fieldError('Use a span such as 30m, 2h, 3d or 1w.')).toBeVisible();
-    expect((await banners.findByMessage(message)).index).toBe(-1);
+    await banners.expectAbsent(message);
   });
 });
