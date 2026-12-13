@@ -14,7 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 /// usize indicates the number of parts to skip based on their actual paths.
-const QUERIER_ROUTES: [(&str, usize); 55] = [
+const QUERIER_ROUTES: [(&str, usize); 56] = [
     ("config", 0),               // /config (unauthenticated bootstrap)
     ("config", 2),               // /api/{org_id}/config (authenticated full)
     ("resources/_search", 2),    // /api/{org_id}/resources/_search
@@ -75,6 +75,7 @@ const QUERIER_ROUTES: [(&str, usize); 55] = [
     ("advisor/findings", 2),                  // /api/{org_id}/advisor/findings
     ("advisor/streams", 2),                   // /api/{org_id}/advisor/streams/...
     ("alerts/auto_investigate/decisions", 3), // /api/v2/{org_id}/alerts/auto_investigate/decisions
+    ("traces/service_graph", 2),              // /api/{org_id}/traces/service_graph/...
 ];
 /// Entries that match their whole remaining path, so `overview_x/...` stays unrouted.
 const EXACT_QUERIER_ROUTES: [&str; 2] = ["overview", "resources/_search"];
@@ -280,6 +281,9 @@ mod tests {
             "/api/org1/annotation_queues/queue-1/items/item-1/reviews"
         ));
         assert!(is_querier_route("/api/org1/playground/run"));
+        assert!(is_querier_route(
+            "/api/org1/traces/service_graph/topology/current?remembered=true"
+        ));
         // Test trace detail routes
         assert!(is_querier_route(
             "/api/org1/default/traces/trace-id/details"

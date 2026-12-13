@@ -60,6 +60,47 @@ pub struct ServiceNode {
     /// Agent nodes only: upper bound on the distinct instances seen in the range.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instances: Option<u64>,
+    #[serde(flatten)]
+    pub memory: ItemMemory,
+}
+
+/// What the fourteen-day read adds to a node or edge; all omitted unless `remembered=true`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, ToSchema)]
+pub struct ItemMemory {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<GraphState>,
+    /// Missing from the live result; comes only from the fourteen-day read.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub remembered: bool,
+    /// Microseconds; end of the last 5-minute slice that carried calls.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_seen: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected: Option<Expected>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum GraphState {
+    Silent,
+    Idle,
+}
+
+/// The silence window and the calls expected in it.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, ToSchema)]
+pub struct Expected {
+    pub window_minutes: u32,
+    pub calls: f64,
+}
+
+/// How the remembered read ended; set only when it was asked for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RememberedStatus {
+    Ok,
+    SkippedLarge,
+    Truncated,
+    Failed,
 }
 
 /// The v4 job's progress and unresolved counts behind a topology response.
@@ -74,6 +115,11 @@ pub struct TopologyMeta {
     /// Non-essential queries that failed and were read as empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub degraded: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remembered: Option<RememberedStatus>,
+    /// Trace streams with no recent calls while expected to carry some.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub quiet_streams: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, ToSchema, PartialEq)]
@@ -85,7 +131,7 @@ pub struct UnresolvedCounts {
 }
 
 /// Edge in service graph
-#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, ToSchema)]
 pub struct ServiceEdge {
     /// Source service; None for entry-point services
     pub from: Option<String>,
@@ -109,6 +155,8 @@ pub struct ServiceEdge {
     /// service-to-service edges. Presence signals the UI to draw a dotted edge.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub connection_type: Option<String>,
+    #[serde(flatten)]
+    pub memory: ItemMemory,
 }
 
 /// One edge identity of the v4 metrics, summed over `trace_stream` and `agent_env`.
@@ -209,6 +257,7 @@ mod tests {
             baseline_p95_latency_ns: None,
             baseline_p99_latency_ns: None,
             connection_type: None,
+            ..Default::default()
         };
         let val = serde_json::to_value(&edge).unwrap();
         // skip_serializing_if = "Option::is_none" → absent from JSON when None
@@ -233,6 +282,7 @@ mod tests {
             baseline_p95_latency_ns: Some(180),
             baseline_p99_latency_ns: Some(350),
             connection_type: None,
+            ..Default::default()
         };
         let val = serde_json::to_value(&edge).unwrap();
         assert_eq!(val["baseline_p50_latency_ns"], 40_u64);
@@ -361,6 +411,7 @@ mod tests {
             baseline_p95_latency_ns: None,
             baseline_p99_latency_ns: None,
             connection_type: None,
+            ..Default::default()
         };
         let graph = ServiceGraphData {
             nodes: vec![node],
@@ -417,6 +468,7 @@ mod tests {
             baseline_p95_latency_ns: None,
             baseline_p99_latency_ns: None,
             connection_type: Some("database".to_string()),
+            ..Default::default()
         };
         let val = serde_json::to_value(&edge).unwrap();
         assert_eq!(val["connection_type"], "database");
@@ -453,6 +505,7 @@ mod tests {
                     cardinality: 4,
                 },
                 degraded: vec![],
+                ..Default::default()
             }),
         };
         let val = serde_json::to_value(&graph).unwrap();
@@ -524,5 +577,59 @@ mod tests {
         assert!(node.p50_server_ns.is_none());
         assert!(node.unattributed_inbound.is_none());
         assert!(node.instances.is_none());
+        assert_eq!(node.memory, ItemMemory::default());
+    }
+
+    #[test]
+    fn test_item_memory_is_flattened_and_omitted_when_empty() {
+        let node = ServiceNode::default();
+        let val = serde_json::to_value(&node).unwrap();
+        for key in ["state", "remembered", "last_seen", "expected", "memory"] {
+            assert!(val.get(key).is_none(), "{key} must be omitted");
+        }
+        let edge = ServiceEdge {
+            memory: ItemMemory {
+                state: Some(GraphState::Silent),
+                remembered: true,
+                last_seen: Some(1_700_000_000_000_000),
+                expected: Some(Expected {
+                    window_minutes: 15,
+                    calls: 12.5,
+                }),
+            },
+            ..Default::default()
+        };
+        let val = serde_json::to_value(&edge).unwrap();
+        assert_eq!(val["state"], "silent");
+        assert_eq!(val["remembered"], true);
+        assert_eq!(val["last_seen"], 1_700_000_000_000_000_i64);
+        assert_eq!(val["expected"]["window_minutes"], 15);
+        assert_eq!(val["expected"]["calls"], 12.5);
+        let back: ServiceEdge = serde_json::from_value(val).unwrap();
+        assert_eq!(back.memory, edge.memory);
+        let idle = serde_json::to_value(GraphState::Idle).unwrap();
+        assert_eq!(idle, "idle");
+    }
+
+    #[test]
+    fn test_topology_meta_remembered_fields() {
+        let val = serde_json::to_value(TopologyMeta::default()).unwrap();
+        assert!(val.get("remembered").is_none());
+        assert!(val.get("quiet_streams").is_none());
+        for (status, name) in [
+            (RememberedStatus::Ok, "ok"),
+            (RememberedStatus::SkippedLarge, "skipped_large"),
+            (RememberedStatus::Truncated, "truncated"),
+            (RememberedStatus::Failed, "failed"),
+        ] {
+            let meta = TopologyMeta {
+                remembered: Some(status),
+                quiet_streams: vec!["default".to_string()],
+                ..Default::default()
+            };
+            let val = serde_json::to_value(&meta).unwrap();
+            assert_eq!(val["remembered"], name);
+            assert_eq!(val["quiet_streams"][0], "default");
+        }
     }
 }

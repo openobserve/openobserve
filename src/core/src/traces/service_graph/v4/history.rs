@@ -80,11 +80,11 @@ pub async fn fetch_edge_history(
     };
     let run = |v4_only: bool| async move {
         let matcher = filter.matcher(v4_only).map_err(anyhow::Error::msg)?;
-        futures::future::try_join_all(
-            plan(&matcher, step)
-                .iter()
-                .map(|q| range(org, q, first, last, step)),
-        )
+        futures::future::try_join_all(plan(&matcher, step).iter().map(|q| async move {
+            range(org, q, first, last, step, None)
+                .await
+                .map(|fetched| fetched.value)
+        }))
         .await
     };
     let mut results = run(true).await?;

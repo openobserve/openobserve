@@ -16,13 +16,13 @@
 //! Read side of service graph v4: instant PromQL over the `traces_service_graph_*` metrics.
 
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     future::Future,
 };
 
 use config::meta::{
     alerts::incidents::EdgeType,
-    promql::value::{InstantValue, LabelsExt, RangeValue, Value},
+    promql::value::{InstantValue, Labels, LabelsExt, RangeValue, Sample, Value},
     service_graph::{
         EdgeIdentity, MetricEdge, MetricNode, TopologyInput, TopologyMeta, UnresolvedCounts,
     },
@@ -30,6 +30,7 @@ use config::meta::{
 
 use super::{
     PROCESSED_TIMESTAMP_STREAM,
+    remembered::{EdgeKey, EdgeSeries, Grid, NodeSeries, RememberedRead, processed_slices},
     resolve::{
         CLIENT_TYPE_USER, CLIENT_USER, REASON_AMBIGUOUS, REASON_CARDINALITY, REASON_IP_ONLY,
         REASON_NO_PEER,
@@ -40,6 +41,11 @@ use super::{
     },
 };
 
+/// The remembered read's step; one slice per point.
+const SLICE_STEP_MICROS: i64 = 300_000_000;
+/// The extra millisecond makes consecutive slices meet, as in the live read.
+const SLICE_RANGE: &str = "300001ms";
+const SLICE_EDGE_BY: &str = "trace_stream, agent_env, client, server, client_type, connection_type";
 const EDGE_BY: &str = "client, client_type, server, connection_type";
 const EDGE_BY_ENV: &str = "client, client_type, server, connection_type, agent_env";
 const LABEL_AGENT_ENV: &str = "agent_env";
@@ -157,6 +163,13 @@ impl ReadFilter {
     }
 }
 
+/// A read's value and the engine's warnings; non-empty means it may be truncated or partial.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Fetched<T> {
+    pub value: T,
+    pub warnings: Vec<String>,
+}
+
 /// Incidents point query; both names are escaped here so a caller cannot inject a selector.
 pub fn q_edge_exists(client: &str, server: &str, range_secs: i64) -> Result<String, String> {
     let matcher = format!(
@@ -250,7 +263,10 @@ pub async fn instant(
     query: &str,
     at_micros: i64,
 ) -> Result<Vec<InstantValue>, anyhow::Error> {
-    match run_query(org, query, at_micros, at_micros, INSTANT_STEP_MICROS).await? {
+    match run_query(org, query, at_micros, at_micros, INSTANT_STEP_MICROS, None)
+        .await?
+        .value
+    {
         Value::Vector(v) => Ok(v),
         Value::Instant(i) => Ok(vec![i]),
         Value::None => Ok(vec![]),
@@ -261,23 +277,30 @@ pub async fn instant(
     }
 }
 
-/// Runs one range query over `[start, end]` evaluated every `step` microseconds.
+/// Runs one range query over `[start, end]` evaluated every `step` microseconds. The engine's
+/// warnings (a truncated or partial result) come back with the series.
 pub async fn range(
     org: &str,
     query: &str,
     start: i64,
     end: i64,
     step: i64,
-) -> Result<Vec<RangeValue>, anyhow::Error> {
-    match run_query(org, query, start, end, step).await? {
-        Value::Matrix(m) => Ok(m),
-        Value::Range(r) => Ok(vec![r]),
-        Value::None => Ok(vec![]),
+    use_cache: Option<bool>,
+) -> Result<Fetched<Vec<RangeValue>>, anyhow::Error> {
+    let response = run_query(org, query, start, end, step, use_cache).await?;
+    let value = match response.value {
+        Value::Matrix(m) => m,
+        Value::Range(r) => vec![r],
+        Value::None => vec![],
         other => anyhow::bail!(
             "service graph query returned {} instead of a matrix: {query}",
             other.get_type()
         ),
-    }
+    };
+    Ok(Fetched {
+        value,
+        warnings: response.warnings,
+    })
 }
 
 /// Sum of a scalar-shaped result (`sum(...)`); no rows or NaN read as zero.
@@ -296,6 +319,124 @@ pub async fn fetch_topology(
         instant(org, &q, at).await
     })
     .await
+}
+
+/// Reads fourteen days of call, node and coverage slices ending at `end`, narrowed to edges
+/// touching `services` when given. Internal callers pass no viewer, as `instant` does.
+pub async fn fetch_remembered(
+    org: &str,
+    filter: &ReadFilter,
+    services: Option<&[String]>,
+    end: i64,
+    flush_secs: i64,
+) -> Result<Fetched<RememberedRead>, anyhow::Error> {
+    let run = |query: String, grid: Grid| async move {
+        range(
+            org,
+            &query,
+            grid.start,
+            grid.end(),
+            SLICE_STEP_MICROS,
+            Some(false),
+        )
+        .await
+    };
+    fetch_remembered_with(filter, services, end, flush_secs, run).await
+}
+
+/// Failed calls per slice on `grid`, read like the call totals of [fetch_remembered].
+pub async fn fetch_failed(
+    org: &str,
+    filter: &ReadFilter,
+    services: Option<&[String]>,
+    grid: &Grid,
+) -> Result<Fetched<Vec<EdgeSeries>>, anyhow::Error> {
+    let queries = q_edge_slices(M_REQUEST_FAILED_TOTAL, filter, services, true)
+        .map_err(anyhow::Error::msg)?;
+    let rows = run_all(&queries, |q: String| async move {
+        range(
+            org,
+            &q,
+            grid.start,
+            grid.end(),
+            SLICE_STEP_MICROS,
+            Some(false),
+        )
+        .await
+    })
+    .await?;
+    Ok(Fetched {
+        value: edge_series_from(&rows.value, grid, filter.agent_env.as_deref()),
+        warnings: rows.warnings,
+    })
+}
+
+async fn fetch_remembered_with<F, Fut>(
+    filter: &ReadFilter,
+    services: Option<&[String]>,
+    end: i64,
+    flush_secs: i64,
+    run: F,
+) -> Result<Fetched<RememberedRead>, anyhow::Error>
+where
+    F: Fn(String, Grid) -> Fut,
+    Fut: Future<Output = Result<Fetched<Vec<RangeValue>>, anyhow::Error>>,
+{
+    let grid = Grid::ending_at(end);
+    let env = filter.agent_env.as_deref();
+    let run = |q: String| run(q, grid);
+    let edge_queries = |v4_only| q_edge_slices(M_REQUEST_TOTAL, filter, services, v4_only);
+    let coverage_query = q_coverage(filter).map_err(anyhow::Error::msg)?;
+    let (edges, coverage) = futures::future::join(
+        run_all(&edge_queries(true).map_err(anyhow::Error::msg)?, &run),
+        run_all(&[coverage_query], &run),
+    )
+    .await;
+    let (mut edges, coverage) = (edges?, coverage?);
+    let mut v4_only = true;
+    if filter.reads_every_stream() && edges.value.is_empty() && coverage.value.is_empty() {
+        v4_only = false;
+        edges = run_all(&edge_queries(false).map_err(anyhow::Error::msg)?, &run).await?;
+    }
+    let edge_series = edge_series_from(&edges.value, &grid, env);
+    let node_query =
+        q_node_slices(filter, services, &edge_series, v4_only).map_err(anyhow::Error::msg)?;
+    let nodes = run_all(&[node_query], &run).await?;
+    let warnings = [&edges.warnings, &coverage.warnings, &nodes.warnings]
+        .into_iter()
+        .flatten()
+        .cloned()
+        .collect();
+    Ok(Fetched {
+        value: RememberedRead {
+            grid,
+            edges: edge_series,
+            nodes: node_series_from(&nodes.value, &grid),
+            coverage: coverage_from(&coverage.value, &grid, flush_secs),
+        },
+        warnings,
+    })
+}
+
+/// Runs every query to completion, so none is dropped mid-search, then joins their series.
+async fn run_all<F, Fut>(
+    queries: &[String],
+    run: F,
+) -> Result<Fetched<Vec<RangeValue>>, anyhow::Error>
+where
+    F: Fn(String) -> Fut,
+    Fut: Future<Output = Result<Fetched<Vec<RangeValue>>, anyhow::Error>>,
+{
+    let mut joined = Fetched {
+        value: vec![],
+        warnings: vec![],
+    };
+    for result in futures::future::join_all(queries.iter().cloned().map(run)).await {
+        let fetched = result?;
+        joined.value.extend(fetched.value);
+        joined.warnings.extend(fetched.warnings);
+    }
+    Ok(joined)
 }
 
 async fn fetch_topology_with<F, Fut>(
@@ -467,6 +608,7 @@ fn assemble(
         processed_up_to: processed_up_to(&results[IDX_PROCESSED]),
         unresolved,
         degraded: vec![],
+        ..Default::default()
     };
     let input = TopologyInput {
         edges,
@@ -486,14 +628,15 @@ async fn run_query(
     start: i64,
     end: i64,
     step: i64,
-) -> Result<Value, anyhow::Error> {
+    use_cache: Option<bool>,
+) -> Result<promql_service::search::SearchResponse, anyhow::Error> {
     let req = promql_service::MetricsQueryRequest {
         query: query.to_string(),
         start,
         end,
         step,
         query_exemplars: false,
-        use_cache: None,
+        use_cache,
         search_type: Some(config::meta::search::SearchEventType::Other),
         search_event_context: None,
         regions: vec![],
@@ -506,9 +649,7 @@ async fn run_query(
         .super_cluster
         .enabled;
     let trace_id = config::ider::generate_trace_id();
-    let resp =
-        promql_service::search::search(&trace_id, org, &req, "", 0, is_super_cluster).await?;
-    Ok(resp.value)
+    Ok(promql_service::search::search(&trace_id, org, &req, "", 0, is_super_cluster).await?)
 }
 
 /// PromQL string-literal escaping; control characters other than newline are refused.
@@ -550,7 +691,7 @@ pub(super) fn visible_matcher(
 }
 
 /// An empty set is refused: `=~""` would match the unlabelled collector series.
-fn label_in(label: &str, values: &[String]) -> Result<String, String> {
+pub fn label_in(label: &str, values: &[String]) -> Result<String, String> {
     if values.is_empty() {
         return Err(format!("no {label} value to match"));
     }
@@ -663,6 +804,173 @@ fn q_org_server_count(org_matcher: &str, range_ms: i64) -> String {
     )
 }
 
+/// One query per side when narrowed to `services`: a selector cannot match client or server.
+fn q_edge_slices(
+    metric: &str,
+    filter: &ReadFilter,
+    services: Option<&[String]>,
+    v4_only: bool,
+) -> Result<Vec<String>, String> {
+    let base = filter.edge_matcher(v4_only)?;
+    let matchers = match services {
+        Some(names) => ["client", "server"]
+            .into_iter()
+            .map(|label| Ok(join_matchers(&base, &label_in(label, names)?)))
+            .collect::<Result<Vec<_>, String>>()?,
+        None => vec![base],
+    };
+    Ok(matchers
+        .iter()
+        .map(|m| {
+            format!(
+                "sum by ({SLICE_EDGE_BY}) (increase({}[{SLICE_RANGE}]))",
+                selector(metric, m)
+            )
+        })
+        .collect())
+}
+
+/// Nodes of `services` and of every edge endpoint read, so neighbours carry a state too.
+fn q_node_slices(
+    filter: &ReadFilter,
+    services: Option<&[String]>,
+    edges: &[EdgeSeries],
+    v4_only: bool,
+) -> Result<String, String> {
+    let base = filter.node_matcher(v4_only)?;
+    let matcher = match services {
+        Some(names) => {
+            let mut wanted: BTreeSet<&String> = names.iter().collect();
+            for e in edges {
+                wanted.extend(
+                    [&e.key.client, &e.key.server]
+                        .into_iter()
+                        .filter(|n| !n.is_empty()),
+                );
+            }
+            let wanted: Vec<String> = wanted.into_iter().cloned().collect();
+            join_matchers(&base, &label_in("server", &wanted)?)
+        }
+        None => base,
+    };
+    Ok(format!(
+        "sum by ({LABEL_TRACE_STREAM}, server) (increase({}[{SLICE_RANGE}]))",
+        selector(&format!("{M_SERVER_SECONDS}_count"), &matcher)
+    ))
+}
+
+/// The rollup's marks per slice, one series per trace stream; it carries no `agent_env`.
+fn q_coverage(filter: &ReadFilter) -> Result<String, String> {
+    Ok(format!(
+        "count_over_time({}[5m])",
+        selector(PROCESSED_TIMESTAMP_STREAM, &filter.node_matcher(true)?)
+    ))
+}
+
+fn join_matchers(a: &str, b: &str) -> String {
+    if a.is_empty() {
+        b.to_string()
+    } else {
+        format!("{a},{b}")
+    }
+}
+
+/// Rounded call counts per slice; a point the engine left out is no calls.
+fn dense(samples: &[Sample], grid: &Grid) -> Vec<f64> {
+    let mut slices = vec![0.0; grid.len];
+    for s in samples {
+        if let Some(i) = grid.index_of(s.timestamp) {
+            slices[i] = count(s.value).round().max(0.0);
+        }
+    }
+    slices
+}
+
+/// One series per `(trace_stream, agent_env, client, server)`: variants are summed and the
+/// latest one gives the types.
+fn edge_series_from(rows: &[RangeValue], grid: &Grid, env: Option<&str>) -> Vec<EdgeSeries> {
+    type Variants = BTreeMap<(String, String), Vec<f64>>;
+    let mut keys: BTreeMap<EdgeKey, Variants> = BTreeMap::new();
+    for row in rows {
+        let (client, client_type, server, connection_type) = identity_of(&row.labels);
+        let agent_env = row.labels.get_value(LABEL_AGENT_ENV);
+        let entry = client_type == CLIENT_TYPE_USER;
+        let skip = server.is_empty()
+            || (client.is_empty() && !entry)
+            || connection_type == COLLECTOR_VIRTUAL_NODE
+            || env.is_some_and(|e| e != agent_env);
+        if skip {
+            continue;
+        }
+        let key = EdgeKey {
+            trace_stream: row.labels.get_value(LABEL_TRACE_STREAM),
+            agent_env,
+            client,
+            server,
+        };
+        keys.entry(key)
+            .or_default()
+            .insert((client_type, connection_type), dense(&row.samples, grid));
+    }
+    keys.into_iter()
+        .map(|(key, variants)| merge_variants(key, variants, grid))
+        .collect()
+}
+
+fn merge_variants(
+    key: EdgeKey,
+    variants: BTreeMap<(String, String), Vec<f64>>,
+    grid: &Grid,
+) -> EdgeSeries {
+    let mut calls = vec![0.0; grid.len];
+    for v in variants.values() {
+        calls.iter_mut().zip(v).for_each(|(sum, c)| *sum += c);
+    }
+    let last = |v: &Vec<f64>| v.iter().rposition(|c| *c > 0.0).map_or(0, |i| i + 1);
+    let (client_type, connection_type) = variants
+        .iter()
+        .max_by_key(|(types, v)| (last(v), (*types).clone()))
+        .map(|(types, _)| types.clone())
+        .unwrap_or_default();
+    EdgeSeries {
+        key,
+        client_type,
+        connection_type,
+        calls,
+    }
+}
+
+fn node_series_from(rows: &[RangeValue], grid: &Grid) -> Vec<NodeSeries> {
+    let mut nodes: BTreeMap<(String, String), Vec<f64>> = BTreeMap::new();
+    for row in rows {
+        let key = (
+            row.labels.get_value(LABEL_TRACE_STREAM),
+            row.labels.get_value("server"),
+        );
+        if !key.1.is_empty() {
+            nodes.insert(key, dense(&row.samples, grid));
+        }
+    }
+    nodes
+        .into_iter()
+        .map(|((trace_stream, server), calls)| NodeSeries {
+            trace_stream,
+            server,
+            calls,
+        })
+        .collect()
+}
+
+fn coverage_from(rows: &[RangeValue], grid: &Grid, flush_secs: i64) -> BTreeMap<String, Vec<bool>> {
+    rows.iter()
+        .filter_map(|row| {
+            let stream = row.labels.get_value(LABEL_TRACE_STREAM);
+            let counts = dense(&row.samples, grid);
+            (!stream.is_empty()).then(|| (stream, processed_slices(&counts, grid, flush_secs)))
+        })
+        .collect()
+}
+
 fn edge_rows(rows: &[InstantValue]) -> Vec<(EdgeIdentity, f64)> {
     rows.iter()
         .map(|r| (edge_identity(r), r.sample.value))
@@ -710,7 +1018,10 @@ fn label_rows(rows: &[InstantValue], label: &str) -> Vec<(String, f64)> {
 /// A collector `user` virtual node is our entry edge; other virtual-node edges stay marked to be
 /// dropped.
 fn edge_identity(r: &InstantValue) -> EdgeIdentity {
-    let l = &r.labels;
+    identity_of(&r.labels)
+}
+
+fn identity_of(l: &Labels) -> EdgeIdentity {
     let client = l.get_value("client");
     let connection_type = l.get_value("connection_type");
     if connection_type == COLLECTOR_VIRTUAL_NODE && client == CLIENT_USER {
@@ -2447,5 +2758,320 @@ mod tests {
 
         let unfiltered = (0..ISSUED_UNFILTERED).map(|_| Ok(vec![])).collect();
         assert_eq!(expand_quantiles(unfiltered).len(), PLAN_LEN_UNFILTERED);
+    }
+
+    const WEDNESDAY_NOON: i64 = 1_796_817_600 * SECOND;
+
+    fn slice_row(labels: &[(&str, &str)], grid: &Grid, points: &[(usize, f64)]) -> RangeValue {
+        RangeValue {
+            labels: labels
+                .iter()
+                .map(|(k, v)| Arc::new(Label::new(*k, *v)))
+                .collect(),
+            samples: points
+                .iter()
+                .map(|(i, v)| Sample {
+                    timestamp: grid.slice_end(*i),
+                    value: *v,
+                })
+                .collect(),
+            exemplars: None,
+            time_window: None,
+        }
+    }
+
+    fn edge_labels<'a>(
+        stream: &'a str,
+        client: &'a str,
+        server: &'a str,
+        client_type: &'a str,
+        connection_type: &'a str,
+    ) -> Vec<(&'a str, &'a str)> {
+        vec![
+            ("trace_stream", stream),
+            ("client", client),
+            ("server", server),
+            ("client_type", client_type),
+            ("connection_type", connection_type),
+        ]
+    }
+
+    /// Answers each query by its metric and records the text.
+    #[derive(Default)]
+    struct Canned {
+        edges: Vec<RangeValue>,
+        /// Answers an edge query that carries no `trace_stream` matcher.
+        collector: Vec<RangeValue>,
+        nodes: Vec<RangeValue>,
+        coverage: Vec<RangeValue>,
+        warnings: Vec<String>,
+        asked: Mutex<Vec<String>>,
+    }
+
+    impl Canned {
+        async fn answer(&self, query: String) -> Result<Fetched<Vec<RangeValue>>, anyhow::Error> {
+            self.asked.lock().unwrap().push(query.clone());
+            let value = if query.contains(PROCESSED_TIMESTAMP_STREAM) {
+                self.coverage.clone()
+            } else if query.contains(M_SERVER_SECONDS) {
+                self.nodes.clone()
+            } else if query.contains("trace_stream!=\"\"") || query.contains("trace_stream=~") {
+                self.edges.clone()
+            } else {
+                self.collector.clone()
+            };
+            Ok(Fetched {
+                value,
+                warnings: self.warnings.clone(),
+            })
+        }
+
+        fn asked(&self) -> Vec<String> {
+            self.asked.lock().unwrap().clone()
+        }
+    }
+
+    async fn remembered(
+        canned: &Canned,
+        filter: &ReadFilter,
+        services: Option<&[String]>,
+    ) -> Result<Fetched<RememberedRead>, anyhow::Error> {
+        fetch_remembered_with(filter, services, WEDNESDAY_NOON, 60, |q, _| {
+            canned.answer(q)
+        })
+        .await
+    }
+
+    #[test]
+    fn test_remembered_queries_read_slices_on_the_meeting_range() {
+        let queries = q_edge_slices(M_REQUEST_TOTAL, &filter(None, None), None, true).unwrap();
+        assert_eq!(
+            queries,
+            [format!(
+                "sum by (trace_stream, agent_env, client, server, client_type, connection_type) \
+                 (increase({M_REQUEST_TOTAL}{{trace_stream!=\"\"}}[300001ms]))"
+            )]
+        );
+        let narrowed = q_edge_slices(
+            M_REQUEST_FAILED_TOTAL,
+            &filter(Some("a"), Some("prod")),
+            Some(&["x".to_string(), "y.z".to_string()]),
+            true,
+        )
+        .unwrap();
+        assert_eq!(narrowed.len(), 2);
+        assert!(
+            narrowed[0].contains(
+                "{trace_stream=\"a\",agent_env=\"prod\",client=~\"x|y\\\\.z\"}[300001ms]"
+            )
+        );
+        assert!(narrowed[1].contains(",server=~\"x|y\\\\.z\"}"));
+        assert!(narrowed[0].starts_with("sum by (trace_stream, agent_env"));
+        let coverage = q_coverage(&visible(None)).unwrap();
+        assert_eq!(
+            coverage,
+            format!("count_over_time({PROCESSED_TIMESTAMP_STREAM}{{{VISIBLE}}}[5m])")
+        );
+        let nodes = q_node_slices(&filter(Some("a"), Some("prod")), None, &[], true).unwrap();
+        assert_eq!(
+            nodes,
+            format!(
+                "sum by (trace_stream, server) \
+                 (increase({M_SERVER_SECONDS}_count{{trace_stream=\"a\"}}[300001ms]))"
+            )
+        );
+        assert!(label_in("server", &[]).is_err());
+    }
+
+    #[tokio::test]
+    async fn test_remembered_read_builds_slices_coverage_and_scope() {
+        let grid = Grid::ending_at(WEDNESDAY_NOON);
+        let last = grid.len - 1;
+        let canned = Canned {
+            edges: vec![
+                slice_row(
+                    &edge_labels("s", "a", "b", "", ""),
+                    &grid,
+                    &[(last - 1, 2.6)],
+                ),
+                // the variant seen last gives the types; the calls of both add up
+                slice_row(
+                    &edge_labels("s", "a", "b", "queue", "rpc"),
+                    &grid,
+                    &[(last, 4.0), (last - 1, 1.0), (last - 2, f64::NAN)],
+                ),
+                slice_row(
+                    &edge_labels("s", "user", "a", "user", ""),
+                    &grid,
+                    &[(last, 5.0)],
+                ),
+                slice_row(
+                    &edge_labels("s", "a", "unknown", "", COLLECTOR_VIRTUAL_NODE),
+                    &grid,
+                    &[(last, 9.0)],
+                ),
+                slice_row(
+                    &edge_labels("s", "", "orphan", "", ""),
+                    &grid,
+                    &[(last, 9.0)],
+                ),
+            ],
+            nodes: vec![slice_row(
+                &[("trace_stream", "s"), ("server", "b")],
+                &grid,
+                &[(last, 7.0)],
+            )],
+            coverage: vec![slice_row(
+                &[("trace_stream", "s")],
+                &grid,
+                &[(last, 5.0), (last - 1, 4.0)],
+            )],
+            ..Default::default()
+        };
+        let read = remembered(&canned, &filter(None, None), None)
+            .await
+            .unwrap()
+            .value;
+
+        assert_eq!(read.grid, grid);
+        assert_eq!(read.edges.len(), 2);
+        let ab = &read.edges[0];
+        assert_eq!((ab.key.client.as_str(), ab.key.server.as_str()), ("a", "b"));
+        assert_eq!(ab.calls[last], 4.0);
+        // 2.6 rounds to 3 and the other variant adds 1; the NaN point reads as no calls
+        assert_eq!(ab.calls[last - 1], 4.0);
+        assert_eq!(ab.calls[last - 2], 0.0);
+        assert_eq!(
+            (ab.client_type.as_str(), ab.connection_type.as_str()),
+            ("queue", "rpc")
+        );
+        let entry = &read.edges[1];
+        assert!(entry.is_entry());
+        assert_eq!(read.nodes.len(), 1);
+        assert_eq!(read.nodes[0].calls[last], 7.0);
+        assert!(read.coverage["s"][last]);
+        assert!(!read.coverage["s"][last - 1]);
+        assert_eq!(canned.asked().len(), 3);
+    }
+
+    #[tokio::test]
+    async fn test_remembered_read_keeps_only_the_selected_environment() {
+        let grid = Grid::ending_at(WEDNESDAY_NOON);
+        let with_env = |env: &str| {
+            let mut labels = edge_labels("s", "a", "b", "", "");
+            labels.push(("agent_env", env));
+            slice_row(&labels, &grid, &[(grid.len - 1, 3.0)])
+        };
+        let canned = Canned {
+            edges: vec![
+                with_env("prod"),
+                with_env("dev"),
+                slice_row(&edge_labels("s", "a", "c", "", ""), &grid, &[(0, 1.0)]),
+            ],
+            ..Default::default()
+        };
+        let read = remembered(&canned, &filter(None, Some("prod")), None)
+            .await
+            .unwrap()
+            .value;
+        assert_eq!(read.edges.len(), 1);
+        assert_eq!(read.edges[0].key.agent_env, "prod");
+    }
+
+    #[tokio::test]
+    async fn test_remembered_read_narrowed_to_services_reads_both_sides_and_their_nodes() {
+        let grid = Grid::ending_at(WEDNESDAY_NOON);
+        let canned = Canned {
+            edges: vec![slice_row(
+                &edge_labels("s", "a", "b", "", ""),
+                &grid,
+                &[(0, 1.0)],
+            )],
+            ..Default::default()
+        };
+        let services = ["b".to_string()];
+        remembered(&canned, &filter(None, None), Some(&services))
+            .await
+            .unwrap();
+        let asked = canned.asked();
+        let edge_queries: Vec<_> = asked
+            .iter()
+            .filter(|q| q.contains(M_REQUEST_TOTAL))
+            .collect();
+        assert_eq!(edge_queries.len(), 2);
+        assert!(edge_queries[0].contains("client=~\"b\""));
+        assert!(edge_queries[1].contains("server=~\"b\""));
+        let node_query = asked.iter().find(|q| q.contains(M_SERVER_SECONDS)).unwrap();
+        assert!(node_query.contains("server=~\"a|b\""));
+    }
+
+    #[tokio::test]
+    async fn test_remembered_read_falls_back_to_collector_series_only_without_v4_output() {
+        let grid = Grid::ending_at(WEDNESDAY_NOON);
+        let collector = vec![slice_row(
+            &[("client", "a"), ("server", "b")],
+            &grid,
+            &[(0, 2.0)],
+        )];
+        let canned = Canned {
+            collector: collector.clone(),
+            ..Default::default()
+        };
+        let read = remembered(&canned, &filter(None, None), None)
+            .await
+            .unwrap()
+            .value;
+        assert_eq!(read.edges.len(), 1);
+        assert_eq!(read.edges[0].key.trace_stream, "");
+        assert!(read.coverage.is_empty());
+
+        // a viewer limited to some streams never reads the unlabelled series
+        let canned = Canned {
+            collector,
+            ..Default::default()
+        };
+        let read = remembered(&canned, &visible(None), None)
+            .await
+            .unwrap()
+            .value;
+        assert!(read.edges.is_empty());
+        assert!(
+            canned
+                .asked()
+                .iter()
+                .all(|q| !q.contains(M_REQUEST_TOTAL) || q.contains("trace_stream=~"))
+        );
+    }
+
+    #[tokio::test]
+    async fn test_remembered_read_passes_the_engine_warnings_through() {
+        let canned = Canned {
+            warnings: vec!["PromQL result truncated from 9 to 3 series".to_string()],
+            ..Default::default()
+        };
+        let fetched = remembered(&canned, &visible(None), None).await.unwrap();
+        assert_eq!(fetched.warnings.len(), 3);
+        assert!(fetched.warnings[0].contains("truncated"));
+    }
+
+    #[tokio::test]
+    async fn test_remembered_read_fails_when_a_query_fails() {
+        let result = fetch_remembered_with(
+            &visible(None),
+            None,
+            WEDNESDAY_NOON,
+            60,
+            |q, _| async move {
+                if q.contains(PROCESSED_TIMESTAMP_STREAM) {
+                    anyhow::bail!("coverage down")
+                }
+                Ok(Fetched {
+                    value: vec![],
+                    warnings: vec![],
+                })
+            },
+        )
+        .await;
+        assert!(result.unwrap_err().to_string().contains("coverage down"));
     }
 }
