@@ -15,9 +15,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
-  <div
+  <OCard
     v-if="links.length"
-    class="border-card-glass-border rounded-default bg-card-glass-bg flex shrink-0 flex-col gap-2 border px-4 py-3"
+    variant="glass"
+    class="shrink-0 gap-2 px-4 py-3"
     data-test="incident-links-strip"
   >
     <div class="flex items-center gap-2">
@@ -36,12 +37,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       >
     </div>
     <IncidentLinkList :items="links" with-evidence @open="openIncident" />
-  </div>
+  </OCard>
 </template>
 
 <script setup lang="ts">
 import { useI18nTyped } from "@/types/i18n";
 import OButton from "@/lib/core/Button/OButton.vue";
+import OCard from "@/lib/core/Card/OCard.vue";
 import IncidentLinkList from "./IncidentLinkList.vue";
 import { useMapIncidentNav } from "./useMapIncidentNav";
 import { useLicenseLock } from "@/composables/useFeatureLock";
