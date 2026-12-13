@@ -215,3 +215,46 @@ describe("applyGraphCollapse — collapse", () => {
     expect(out.nodes).toHaveLength(10);
   });
 });
+
+describe("applyGraphCollapse — folded edge state", () => {
+  type EdgeState = "silent" | "idle" | null;
+  const E = (to: string, state: EdgeState) => ({
+    from: "a",
+    to,
+    total_requests: 5,
+    failed_requests: 0,
+    state,
+    remembered: state !== null,
+  });
+  const fold = (...states: EdgeState[]) => {
+    const deps = states.map((_, i) => N(`d${i}`, "database"));
+    const out = applyGraphCollapse(
+      { nodes: [N("a"), ...deps], edges: states.map((s, i) => E(`d${i}`, s)) },
+      st({ mode: "collapsed" }),
+    );
+    return out.edges.find((e) => e.to === "__group_database__a")?.state ?? null;
+  };
+
+  it("is silent only when every contributing edge is silent", () => {
+    expect(fold("silent", "silent")).toBe("silent");
+    expect(fold("silent", null)).toBeNull();
+    expect(fold(null, "silent")).toBeNull();
+  });
+
+  it("is idle when all are idle or silent and not all silent", () => {
+    expect(fold("idle", "idle")).toBe("idle");
+    expect(fold("silent", "idle")).toBe("idle");
+    expect(fold("idle", null)).toBeNull();
+  });
+
+  it("lists the members a boundary actually holds after filtering", () => {
+    const out = applyGraphCollapse(
+      {
+        nodes: [N("a"), N("d2", "database")],
+        edges: [{ from: "a", to: "d2", total_requests: 1, failed_requests: 0 }],
+      },
+      st({ mode: "collapsed" }),
+    );
+    expect(out.nodes.find((n) => n.is_group)?.member_ids).toEqual(["d2"]);
+  });
+});

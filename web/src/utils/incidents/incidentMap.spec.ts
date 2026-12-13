@@ -337,4 +337,45 @@ describe("overlayView", () => {
       { source: "web", target: "svc", kind: "likely_cause" },
     ]);
   });
+
+  const collapse = (nodes: ReturnType<typeof node>[], edges: ReturnType<typeof edge>[]) =>
+    applyGraphCollapse(
+      {
+        nodes: nodes.map((n) => ({ ...n, requests: 1, errors: 0 })) as never,
+        edges: edges.map((e) => ({ total_requests: 1, failed_requests: 0, ...e })),
+      },
+      { mode: "collapsed", expandedKinds: new Set(), hiddenKinds: new Set(), threshold: 1 },
+    );
+
+  it("gives a boundary no badge or arrow from a member the filter removed", () => {
+    const full = {
+      nodes: [node("a"), node("d1", "database"), node("d2", "database")],
+      edges: [edge("a", "d1"), edge("a", "d2")],
+    };
+    // A search for d2 leaves only a → d2.
+    const shown = collapse([node("a"), node("d2", "database")], [edge("a", "d2")]);
+    const o = overlay({
+      incidents: [incident("x", "d1"), incident("y", "a")],
+      links: [link("x", "y")],
+    });
+    const { badges, links } = overlayView(o, shown, full);
+    expect(badges.has("__group_database__a")).toBe(false);
+    expect(links).toEqual([]);
+  });
+
+  it("badges a dependency shared by two callers on every boundary holding it", () => {
+    const nodes = [node("a"), node("b"), node("shared", "database")];
+    const edges = [edge("a", "shared"), edge("b", "shared")];
+    const o = overlay({
+      incidents: [incident("x", "shared", { severity: "P2" }), incident("y", "a")],
+      links: [link("x", "y")],
+    });
+    const { badges, links } = overlayView(o, collapse(nodes, edges), { nodes });
+    expect(badges.get("__group_database__a")).toEqual({ count: 1, severity: "P2" });
+    expect(badges.get("__group_database__b")).toEqual({ count: 1, severity: "P2" });
+    expect(links.map((l) => l.source).sort()).toEqual([
+      "__group_database__a",
+      "__group_database__b",
+    ]);
+  });
 });

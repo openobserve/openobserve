@@ -95,11 +95,8 @@ interface GraphNodeRef {
   name?: string | null;
   service_type?: string | null;
   is_group?: boolean;
-}
-
-interface GraphEdgeRef {
-  from: string | null;
-  to: string;
+  /** On a boundary node: the nodes folded into it. */
+  member_ids?: string[];
 }
 
 const SEVERITY_RANK: Record<IncidentSeverity, number> = { P1: 1, P2: 2, P3: 3, P4: 4 };
@@ -238,24 +235,23 @@ export function incidentMapWindow(
 }
 
 // Badges and arrows for the nodes left after filtering and collapsing: a node folded into a
-// boundary node hands it its badges and links; a filtered-out one has none.
+// boundary node hands it its badges and links, on every boundary that holds it; a filtered-out
+// one has none.
 export function overlayView(
   overlay: Pick<IncidentOverlay, "incidents" | "links">,
-  shown: { nodes: GraphNodeRef[]; edges: GraphEdgeRef[] },
-  full: { nodes: GraphNodeRef[]; edges: GraphEdgeRef[] },
+  shown: { nodes: GraphNodeRef[] },
+  full: { nodes: GraphNodeRef[] },
 ): { badges: Map<string, NodeBadge>; links: DrawnIncidentLink[] } {
   const shownIds = new Set(shown.nodes.map((n) => n.id));
-  const groupIds = new Set(shown.nodes.filter((n) => n.is_group).map((n) => n.id));
-  const kindOf = new Map(full.nodes.map((n) => [n.id, n.service_type || "service"]));
-  const visibleFor = (nodeId: string): string | null => {
-    if (shownIds.has(nodeId)) return nodeId;
-    for (const e of full.edges) {
-      if (e.to !== nodeId) continue;
-      const boundary = `__group_${kindOf.get(nodeId)}__${e.from ?? ""}`;
-      if (groupIds.has(boundary)) return boundary;
+  const boundariesOf = new Map<string, string[]>();
+  for (const n of shown.nodes) {
+    if (!n.is_group) continue;
+    for (const member of n.member_ids ?? []) {
+      boundariesOf.set(member, [...(boundariesOf.get(member) ?? []), n.id]);
     }
-    return null;
-  };
+  }
+  const visibleFor = (nodeId: string): string[] =>
+    shownIds.has(nodeId) ? [nodeId] : (boundariesOf.get(nodeId) ?? []);
   const nodeForService = new Map<string, string>();
   for (const n of full.nodes) {
     if (n.is_group) continue;
@@ -263,14 +259,15 @@ export function overlayView(
     if (!nodeForService.has(name)) nodeForService.set(name, n.id);
     if (!nodeForService.has(n.id)) nodeForService.set(n.id, n.id);
   }
-  const incidentNode = new Map<string, string>();
+  const incidentNodes = new Map<string, string[]>();
   const severities = new Map<string, IncidentSeverity[]>();
   for (const incident of overlay.incidents) {
     const nodeId = incident.service ? nodeForService.get(incident.service) : undefined;
-    const visible = nodeId ? visibleFor(nodeId) : null;
-    if (!visible) continue;
-    incidentNode.set(incident.id, visible);
-    severities.set(visible, [...(severities.get(visible) ?? []), incident.severity]);
+    const visible = nodeId ? visibleFor(nodeId) : [];
+    if (!visible.length) continue;
+    incidentNodes.set(incident.id, visible);
+    for (const id of visible)
+      severities.set(id, [...(severities.get(id) ?? []), incident.severity]);
   }
   const badges = new Map<string, NodeBadge>();
   for (const [nodeId, list] of severities) {
@@ -278,9 +275,11 @@ export function overlayView(
   }
   const links: DrawnIncidentLink[] = [];
   for (const link of overlay.links) {
-    const source = incidentNode.get(link.from);
-    const target = incidentNode.get(link.to);
-    if (source && target && source !== target) links.push({ source, target, kind: link.kind });
+    for (const source of incidentNodes.get(link.from) ?? []) {
+      for (const target of incidentNodes.get(link.to) ?? []) {
+        if (source !== target) links.push({ source, target, kind: link.kind });
+      }
+    }
   }
   return { badges, links };
 }

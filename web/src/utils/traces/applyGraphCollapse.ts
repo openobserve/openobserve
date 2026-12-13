@@ -76,6 +76,16 @@ const kindOf = (n: GNode) => (n.service_type ? n.service_type : "service");
 const groupId = (kind: string, caller: string | null) =>
   `${GROUP_PREFIX}${kind}${GROUP_SEP}${caller ?? ""}`;
 
+// A folded edge stands for every edge that went into it: silent only if all of them are,
+// idle only if all are idle or silent, else live.
+const foldState = (into: GEdge, e: GEdge) => {
+  if (into.state == null && e.state == null) return;
+  into.remembered = !!into.remembered && !!e.remembered;
+  if (into.state === "silent" && e.state === "silent") return;
+  const quiet = (x: GEdge) => x.state === "silent" || x.state === "idle";
+  into.state = quiet(into) && quiet(e) ? "idle" : null;
+};
+
 /** Extract the kind from a boundary id (for click→toggle). */
 export function groupKind(id: string): string | null {
   if (!id.startsWith(GROUP_PREFIX)) return null;
@@ -179,6 +189,7 @@ export function applyGraphCollapse(
     if (ce) {
       ce.total_requests += e.total_requests || 0;
       ce.failed_requests += e.failed_requests || 0;
+      foldState(ce, e);
     } else {
       callerEdge.set(ck, {
         ...e,
@@ -195,6 +206,7 @@ export function applyGraphCollapse(
     if (me) {
       me.total_requests += e.total_requests || 0;
       me.failed_requests += e.failed_requests || 0;
+      foldState(me, e);
     } else {
       memberEdge.set(mk, {
         ...e,
@@ -211,6 +223,8 @@ export function applyGraphCollapse(
   for (const [gid, g] of groups) {
     const members = groupMembers.get(gid)!;
     g.member_count = members.size;
+    // What the boundary holds after filtering, for incident badges and link arrows.
+    g.member_ids = [...members];
     for (const mid of members) {
       const m = nodeById.get(mid)!;
       g.requests += m.requests || 0;
@@ -261,6 +275,7 @@ export function applyGraphCollapse(
     if (ex) {
       ex.total_requests += e.total_requests || 0;
       ex.failed_requests += e.failed_requests || 0;
+      foldState(ex, e);
     } else {
       edgeMap.set(key, e);
     }
