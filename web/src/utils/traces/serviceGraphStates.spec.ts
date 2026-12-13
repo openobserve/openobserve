@@ -116,9 +116,27 @@ describe("withoutRememberedIdle", () => {
     );
     expect(byId.nodes.map((n) => n.id)).toEqual(["cron"]);
   });
+
+  it("keeps an idle worker that is an endpoint of a silent edge, with the edge", () => {
+    const out = withoutRememberedIdle({
+      nodes: [node("web"), node("worker", idle), node("db")],
+      edges: [edge("web", "db"), edge("worker", "db", { state: "silent", remembered: true })],
+    });
+    expect(out.nodes.map((n) => n.id)).toEqual(["web", "worker", "db"]);
+    expect(out.edges.map((e) => `${e.from}>${e.to}`)).toEqual(["web>db", "worker>db"]);
+  });
 });
 
 describe("rememberedIdleCount", () => {
+  it("does not count an idle worker that stays drawn for its silent edge", () => {
+    expect(
+      rememberedIdleCount({
+        nodes: [node("worker", idle), node("db"), node("nightly", idle)],
+        edges: [edge("worker", "db", { state: "silent", remembered: true })],
+      }),
+    ).toBe(1);
+  });
+
   it("counts idle nodes, plus idle edges between nodes that stay drawn", () => {
     expect(
       rememberedIdleCount({

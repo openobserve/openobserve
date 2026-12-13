@@ -77,14 +77,33 @@ export const hasNoTier = (node: { remembered?: boolean; requests?: number | null
 const isKept = (node: { id: string; label?: string }, keep?: ReadonlySet<string>) =>
   !!keep && (keep.has(node.id) || (!!node.label && keep.has(node.label)));
 
+/** Remembered idle nodes "Show idle" reveals; one on the end of a silent edge stays drawn with it. */
+function hiddenIdleNodes(
+  graph: {
+    nodes: ({ id: string; label?: string } & TopologyStateFields)[];
+    edges: ({ from: string | null; to: string } & TopologyStateFields)[];
+  },
+  keep?: ReadonlySet<string>,
+): Set<string> {
+  const onSilentEdge = new Set<string>();
+  for (const e of graph.edges) {
+    if (!isSilent(e)) continue;
+    onSilentEdge.add(e.to);
+    if (e.from !== null) onSilentEdge.add(e.from);
+  }
+  return new Set(
+    graph.nodes
+      .filter((n) => isRememberedIdle(n) && !isKept(n, keep) && !onSilentEdge.has(n.id))
+      .map((n) => n.id),
+  );
+}
+
 /** Drops remembered idle nodes and edges; a live idle one draws as it does today. Nodes named in `keep` stay. */
 export function withoutRememberedIdle<
   N extends { id: string; label?: string } & TopologyStateFields,
   E extends { from: string | null; to: string } & TopologyStateFields,
 >(graph: { nodes: N[]; edges: E[] }, keep?: ReadonlySet<string>): { nodes: N[]; edges: E[] } {
-  const hidden = new Set(
-    graph.nodes.filter((n) => isRememberedIdle(n) && !isKept(n, keep)).map((n) => n.id),
-  );
+  const hidden = hiddenIdleNodes(graph, keep);
   if (!hidden.size && !graph.edges.some(isRememberedIdle)) return graph;
   return {
     nodes: graph.nodes.filter((n) => !hidden.has(n.id)),
@@ -102,9 +121,7 @@ export function rememberedIdleCount(
   },
   keep?: ReadonlySet<string>,
 ): number {
-  const idleNodes = new Set(
-    graph.nodes.filter((n) => isRememberedIdle(n) && !isKept(n, keep)).map((n) => n.id),
-  );
+  const idleNodes = hiddenIdleNodes(graph, keep);
   const idleEdges = graph.edges.filter(
     (e) => isRememberedIdle(e) && !idleNodes.has(e.to) && !(e.from && idleNodes.has(e.from)),
   );
