@@ -541,7 +541,7 @@ impl ExecutablePipeline {
     pub async fn process_batch(
         &self,
         org_id: &str,
-        records: Vec<Value>,
+        mut records: Vec<Value>,
         stream_name: Option<String>,
     ) -> Result<HashMap<StreamParams, Vec<(usize, Value)>>> {
         let batch_size = records.len();
@@ -567,6 +567,7 @@ impl ExecutablePipeline {
             .map(|record| record.to_string().len() as f64)
             .sum::<f64>()
             / config::SIZE_IN_MB;
+        self.redact_realtime_input(&mut records).await?;
 
         if print_event {
             log::info!(
@@ -1206,6 +1207,35 @@ impl ExecutablePipeline {
 
     pub fn get_pipeline_name(&self) -> &str {
         &self.name
+    }
+
+    /// A realtime pipeline reads its source stream as a redacted search returns it, and runs
+    /// nothing when that cannot be applied.
+    async fn redact_realtime_input(&self, records: &mut [Value]) -> Result<()> {
+        use crate::ingestion::sdr_outputs::{
+            OutputRedaction, output_redaction, redact_flat_records, redact_nested_records,
+        };
+
+        let source = match self
+            .node_map
+            .get(&self.source_node_id)
+            .map(|n| &n.node_data)
+        {
+            Some(NodeData::Stream(source)) if self.is_realtime => source,
+            _ => return Ok(()),
+        };
+        let (org, stype, stream) = (&source.org_id, source.stream_type, &source.stream_name);
+        match output_redaction(org, stype, stream).await {
+            OutputRedaction::Unprotected => Ok(()),
+            OutputRedaction::Unavailable(reason) => Err(anyhow!(reason)),
+            OutputRedaction::Protected(fields) if stype == StreamType::Metrics => {
+                let maps = records.iter_mut().filter_map(Value::as_object_mut);
+                redact_flat_records(org, stype, stream, &fields, maps)
+            }
+            OutputRedaction::Protected(fields) => {
+                redact_nested_records(org, stype, stream, &fields, records)
+            }
+        }
     }
 
     fn get_source_stream_params(&self) -> StreamParams {
@@ -4758,6 +4788,7 @@ mod tests {
             ],
             &[("S", "D"), ("X", "S"), ("X", "Y")],
         );
+        crate::ingestion::sdr_outputs::init_test_pattern_manager();
         let executable = ExecutablePipeline::new_unreported(&pipeline).await.unwrap();
         let records = vec![json::json!({"n": 1}), json::json!({"n": 2})];
 
@@ -4772,6 +4803,151 @@ mod tests {
             .collect();
         let dst = StreamParams::new("org-1", "dst", StreamType::Logs);
         assert_eq!(written, vec![(&dst, records)]);
+    }
+
+    /// A realtime pipeline `source -> middle -> sdr_dst` of org `sdr_pl`.
+    #[cfg(feature = "enterprise")]
+    async fn sdr_pipeline(source: &str, middle: NodeData) -> ExecutablePipeline {
+        let org = "sdr_pl";
+        let node = |id: &str, data: NodeData| {
+            Node::new(id.to_string(), data, 0.0, 0.0, "default".to_string())
+        };
+        let stream = |name: &str| NodeData::Stream(StreamParams::new(org, name, StreamType::Logs));
+        let pipeline = Pipeline {
+            id: format!("{source}_pl"),
+            version: 1,
+            enabled: true,
+            org: org.to_string(),
+            name: format!("{source}_pl"),
+            description: String::new(),
+            source: PipelineSource::Realtime(StreamParams::new(org, source, StreamType::Logs)),
+            kind: PipelineKind::User,
+            nodes: vec![
+                node("S", stream(source)),
+                node("M", middle),
+                node("D", stream("sdr_dst")),
+            ],
+            edges: vec![
+                Edge::new("S".to_string(), "M".to_string()),
+                Edge::new("M".to_string(), "D".to_string()),
+            ],
+        };
+        ExecutablePipeline::new_unreported(&pipeline).await.unwrap()
+    }
+
+    #[cfg(feature = "enterprise")]
+    fn copy_email_function() -> NodeData {
+        QUERY_FUNCTIONS.insert(
+            "sdr_pl/sdr_copy_email".to_string(),
+            config::meta::function::Transform {
+                function: ".copy = .email \n .".to_string(),
+                name: "sdr_copy_email".to_string(),
+                params: "row".to_string(),
+                num_args: 1,
+                trans_type: Some(0),
+                streams: None,
+            },
+        );
+        NodeData::Function(config::meta::pipeline::components::FunctionParams {
+            name: "sdr_copy_email".to_string(),
+            after_flatten: false,
+            num_args: 0,
+            raw_fn: None,
+        })
+    }
+
+    #[cfg(feature = "enterprise")]
+    fn sdr_dst_rows(results: &HashMap<StreamParams, Vec<(usize, Value)>>) -> Vec<Value> {
+        let dst = StreamParams::new("sdr_pl", "sdr_dst", StreamType::Logs);
+        results
+            .get(&dst)
+            .map(|rows| rows.iter().map(|(_, row)| row.clone()).collect())
+            .unwrap_or_default()
+    }
+
+    #[cfg(feature = "enterprise")]
+    fn sdr_input() -> Vec<Value> {
+        vec![json::json!({
+            "email": "alice@corp.com",
+            "level": "info",
+            "_original": "{\"email\":\"alice@corp.com\"}",
+        })]
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn realtime_pipeline_input_is_redacted() {
+        crate::ingestion::sdr_outputs::protect_test_stream("sdr_pl", StreamType::Logs, "pl_vrl");
+        let pipeline = sdr_pipeline("pl_vrl", copy_email_function()).await;
+
+        let results = pipeline
+            .process_batch("sdr_pl", sdr_input(), Some("pl_vrl".to_string()))
+            .await
+            .unwrap();
+
+        let rows = sdr_dst_rows(&results);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["email"], "[REDACTED]");
+        assert_eq!(rows[0]["copy"], "[REDACTED]");
+        assert!(rows[0].get(config::ORIGINAL_DATA_COL_NAME).is_none());
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn realtime_pipeline_condition_sees_redacted_value() {
+        crate::ingestion::sdr_outputs::protect_test_stream("sdr_pl", StreamType::Logs, "pl_cond");
+        let condition = config::meta::pipeline::components::ConditionParams::V1 {
+            conditions: config::meta::alerts::ConditionList::EndCondition(
+                config::meta::alerts::Condition {
+                    column: "email".to_string(),
+                    operator: config::meta::alerts::Operator::Contains,
+                    value: json::json!("@corp"),
+                    ignore_case: false,
+                    case_insensitive: None,
+                },
+            ),
+        };
+        let pipeline = sdr_pipeline("pl_cond", NodeData::Condition(condition)).await;
+
+        let results = pipeline
+            .process_batch("sdr_pl", sdr_input(), Some("pl_cond".to_string()))
+            .await
+            .unwrap();
+
+        assert!(sdr_dst_rows(&results).is_empty());
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn scheduled_pipeline_input_is_not_redacted_again() {
+        crate::ingestion::sdr_outputs::protect_test_stream("sdr_pl", StreamType::Logs, "pl_sched");
+        let mut pipeline = sdr_pipeline("pl_sched", copy_email_function()).await;
+        pipeline.is_realtime = false;
+
+        let results = pipeline
+            .process_batch("sdr_pl", sdr_input(), None)
+            .await
+            .unwrap();
+
+        let rows = sdr_dst_rows(&results);
+        assert_eq!(rows[0]["email"], "alice@corp.com");
+        assert_eq!(rows[0]["copy"], "alice@corp.com");
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn realtime_pipeline_fails_closed() {
+        crate::ingestion::sdr_outputs::break_test_stream("sdr_pl", StreamType::Logs, "pl_broken");
+        let pipeline = sdr_pipeline("pl_broken", copy_email_function()).await;
+
+        let result = pipeline
+            .process_batch("sdr_pl", sdr_input(), Some("pl_broken".to_string()))
+            .await;
+
+        let error = result
+            .expect_err("an unredactable batch must not run")
+            .to_string();
+        assert!(error.contains("pl_broken"), "{error}");
     }
 
     fn branch_metadata() -> ProcessMetadata {

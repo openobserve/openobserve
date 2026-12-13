@@ -60,6 +60,15 @@ pub fn flatten_with_level(to_flatten: Value, max_level: u32) -> Result<Value, an
     flatten_value(to_flatten, "".to_owned(), max_level, 0, &mut flat).map(|_x| Value::Object(flat))
 }
 
+/// Calls `visit` on each value `flatten` keeps, objects included, with the key `flatten` gives it.
+/// `visit` returns whether to enter an object; a value it sets to null is removed.
+pub fn visit_flat_keys_mut<F>(map: &mut Map<String, Value>, visit: &mut F)
+where
+    F: FnMut(&str, &mut Value) -> bool,
+{
+    visit_flat_keys_at(map, "", 0, visit);
+}
+
 /// Flattens the passed JSON value (`current`), whose path is `parent_key` and
 /// its 0-based depth is `depth`.  The result is stored in the JSON object
 /// `flattened`.
@@ -149,6 +158,37 @@ fn flatten_array(
     let v = Value::String(Value::Array(current).to_string());
     flatten_value(v, parent_key.to_string(), max_level, depth, flattened)?;
     Ok(())
+}
+
+fn visit_flat_keys_at<F>(map: &mut Map<String, Value>, parent_key: &str, depth: u32, visit: &mut F)
+where
+    F: FnMut(&str, &mut Value) -> bool,
+{
+    map.retain(|key, value| {
+        let stored = match value {
+            Value::Null => false,
+            Value::Object(child) => !child.is_empty(),
+            Value::Array(items) => !items.is_empty(),
+            _ => true,
+        };
+        if key == TOKEN_NUMBER || !stored {
+            return true;
+        }
+        let mut flat_key = String::with_capacity(parent_key.len() + key.len() + 1);
+        if depth > 0 {
+            flat_key.push_str(parent_key);
+            flat_key.push_str(KEY_SEPARATOR);
+        }
+        push_formatted_key(&mut flat_key, key);
+        let enter = visit(&flat_key, value);
+        if value.is_null() {
+            return false;
+        }
+        if enter && let Value::Object(child) = value {
+            visit_flat_keys_at(child, &flat_key, depth + 1, &mut *visit);
+        }
+        true
+    });
 }
 
 /// We need every character in the key to be lowercase alphanumeric or
@@ -711,6 +751,39 @@ mod tests {
             let mut key = input.to_string();
             format_key(&mut key);
             assert_eq!(key, expected);
+        }
+    }
+
+    #[test]
+    fn test_visit_flat_keys_visits_exactly_what_flatten_keeps() {
+        let shapes = [
+            json!({"user": {"email": "a@corp.com", "name": "a"}, "level": "error"}),
+            json!({"a.b": "x", "a": {"c": {"d": 1}}}),
+            json!({"tags": ["a", "b"], "empty": [], "none": null, "obj": {}}),
+            json!({"User-Email": "a@corp.com", "Nested": {"Card-No": "4111"}}),
+            json!({"ünïcode": {"Ключ": "v"}, "n": 3, "ok": true}),
+            json!({"deep": {"l1": {"l2": {"l3": {"l4": "v"}}}}}),
+        ];
+        for shape in shapes {
+            let mut visited = vec![];
+            let mut map = shape.as_object().unwrap().clone();
+            visit_flat_keys_mut(&mut map, &mut |key: &str, value: &mut Value| {
+                if !value.is_object() {
+                    visited.push(key.to_string());
+                }
+                true
+            });
+            visited.sort();
+            let flat = flatten_with_level(shape.clone(), 0).unwrap();
+            let mut expected: Vec<String> = flat
+                .as_object()
+                .unwrap()
+                .iter()
+                .filter(|(_, value)| !value.is_null())
+                .map(|(key, _)| key.clone())
+                .collect();
+            expected.sort();
+            assert_eq!(visited, expected, "{shape}");
         }
     }
 

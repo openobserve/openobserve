@@ -75,9 +75,13 @@ pub mod grpc;
 pub mod ingestion_service;
 pub mod realtime_mute;
 pub mod rejections;
+pub mod sdr_outputs;
 
 /// How often a floor take may prune expired floors.
 const REALTIME_FLOOR_PRUNE_MICROS: i64 = 60_000_000;
+
+/// How often a stream whose alert rows cannot be redacted logs it.
+const UNREDACTABLE_ALERTS_LOG_MICROS: i64 = 60_000_000;
 
 /// Global atomic counter for round-robin distribution of requests across memory table buckets.
 /// This ensures even distribution of ingestion load across multiple buckets in axum.
@@ -322,6 +326,27 @@ pub fn spawn_realtime_triggers(triggers: TriggerAlertData) {
     let admitted = admit_realtime_triggers(triggers, Utc::now().timestamp_micros());
     if !admitted.is_empty() {
         tokio::spawn(evaluate_trigger(admitted));
+    }
+}
+
+/// Records a failed run, once per floor, for each alert that evaluated nothing: its rows could
+/// not be redacted. [no-fail]
+pub fn report_unredactable_alerts(
+    org_id: &str,
+    stream_type: StreamType,
+    stream_name: &str,
+    alerts: &[Arc<Alert>],
+    reason: &str,
+) {
+    let now = Utc::now().timestamp_micros();
+    let log_key = format!("sdr-unredactable/{org_id}/{stream_type}/{stream_name}");
+    if claim_realtime_floor(&log_key, now, UNREDACTABLE_ALERTS_LOG_MICROS).is_some() {
+        log::error!(
+            "[SDR] realtime alerts of {org_id}/{stream_type}/{stream_name} evaluated nothing: {reason}"
+        );
+    }
+    for run in unredactable_alert_runs(alerts, reason, now) {
+        publish_triggers_usage(run);
     }
 }
 
@@ -1241,6 +1266,20 @@ async fn release_realtime_claim(
     }
 }
 
+/// A failed run for each alert this node's floor admits, so each reports once per floor.
+fn unredactable_alert_runs(alerts: &[Arc<Alert>], reason: &str, now: i64) -> Vec<TriggerData> {
+    alerts
+        .iter()
+        .filter(|alert| claim_alert_floor(alert, now).is_some())
+        .map(|alert| TriggerData {
+            status: RunOutcome::Error,
+            error: Some(reason.to_string()),
+            end_time: now,
+            ..realtime_run(alert, &scheduler_key(alert.id), now)
+        })
+        .collect()
+}
+
 /// The usage row of one realtime firing, before its outcome is known.
 fn realtime_run(alert: &Alert, module_key: &str, now: i64) -> TriggerData {
     TriggerData {
@@ -1613,6 +1652,34 @@ mod tests {
         let token = claim_realtime_floor(key, 0, floor).unwrap();
         release_realtime_floor(key, token);
         assert!(claim_realtime_floor(key, 1, floor).is_some());
+    }
+
+    #[test]
+    fn test_unredactable_alerts_record_one_failed_run_per_floor() {
+        let alert = Arc::new(Alert {
+            org_id: "org_unredactable".to_string(),
+            name: "rt".to_string(),
+            ..Default::default()
+        });
+        let alerts = [alert];
+        let floor = TriggerCondition::min_silence_micros();
+        let now = Utc::now().timestamp_micros();
+
+        let runs = unredactable_alert_runs(&alerts, "field email did not compile", now);
+        assert_eq!(runs.len(), 1);
+        assert_eq!(runs[0].status, RunOutcome::Error);
+        assert_eq!(
+            runs[0].error.as_deref(),
+            Some("field email did not compile")
+        );
+        assert!(runs[0].is_realtime);
+
+        let again = unredactable_alert_runs(&alerts, "again", now + floor - 1);
+        assert!(again.is_empty());
+        assert_eq!(
+            unredactable_alert_runs(&alerts, "again", now + floor).len(),
+            1
+        );
     }
 
     #[test]

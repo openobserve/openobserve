@@ -228,6 +228,13 @@ pub async fn handle_request(
     } else {
         streams_need_original_map.values().any(|val| *val)
     };
+    let outputs_keep_original = crate::ingestion::sdr_outputs::pipeline_outputs_keep_original(
+        org_id,
+        StreamType::Logs,
+        &stream_name,
+        &executable_pipelines,
+    )
+    .await;
     let uds_fields = user_defined_schema_map
         .get(&stream_name)
         .and_then(|fields| fields.as_ref());
@@ -506,10 +513,11 @@ pub async fn handle_request(
                             // a ResultArray record carries idx usize::MAX and has no source record
                             let local_val = settings.apply(
                                 local_val,
-                                original_options
-                                    .get(idx)
-                                    .and_then(|o| o.as_deref())
-                                    .map(Cow::Borrowed),
+                                super::ingest::output_original(
+                                    &original_options,
+                                    idx,
+                                    outputs_keep_original,
+                                ),
                                 trusted_event_name,
                             );
 

@@ -1,0 +1,500 @@
+// Copyright 2026 OpenObserve Inc.
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+//! Realtime alerts and realtime pipelines read a stream as a redacted search returns it.
+
+#[cfg(feature = "enterprise")]
+use std::sync::Arc;
+
+#[cfg(feature = "enterprise")]
+use arrow::array::{Array, ArrayRef, AsArray, StringArray};
+use config::{
+    meta::stream::StreamType,
+    utils::json::{Map, Value},
+};
+#[cfg(feature = "enterprise")]
+use o2_enterprise::enterprise::re_patterns::{PATTERN_MANAGER, PatternManager};
+
+use crate::pipeline::batch_execution::ExecutablePipeline;
+
+/// How records of one stream must be rewritten before they leave ingestion for anything else.
+#[derive(Clone, Debug, PartialEq)]
+pub enum OutputRedaction {
+    Unprotected,
+    /// The fields search-time patterns rewrite.
+    Protected(Vec<String>),
+    /// Protection cannot be determined or applied; the reason names the stream and field only.
+    Unavailable(String),
+}
+
+/// The search-time protection of a stream; fails closed while the pattern manager is down.
+#[cfg(feature = "enterprise")]
+pub async fn output_redaction(org: &str, stype: StreamType, stream: &str) -> OutputRedaction {
+    let manager = match o2_enterprise::enterprise::re_patterns::get_pattern_manager().await {
+        Ok(manager) => manager,
+        Err(e) => {
+            return OutputRedaction::Unavailable(format!(
+                "search-time redaction of stream {org}/{stype}/{stream} is unavailable: {e}"
+            ));
+        }
+    };
+    match manager.search_protection(org, stype, stream) {
+        Ok(None) => OutputRedaction::Unprotected,
+        Ok(Some(protection)) => OutputRedaction::Protected(protection.fields),
+        Err(e) => OutputRedaction::Unavailable(e.to_string()),
+    }
+}
+
+#[cfg(not(feature = "enterprise"))]
+pub async fn output_redaction(_org: &str, _stype: StreamType, _stream: &str) -> OutputRedaction {
+    OutputRedaction::Unprotected
+}
+
+/// Pipeline outputs carry the raw `_original` only from a source no search-time pattern protects.
+pub async fn pipeline_outputs_keep_original(
+    org: &str,
+    stype: StreamType,
+    stream: &str,
+    pipelines: &[ExecutablePipeline],
+) -> bool {
+    pipelines.is_empty()
+        || output_redaction(org, stype, stream).await == OutputRedaction::Unprotected
+}
+
+/// The rows a realtime alert may evaluate; `Err` says why none of the stream's alerts may.
+pub fn alert_rows(
+    redaction: &OutputRedaction,
+    org: &str,
+    stype: StreamType,
+    stream: &str,
+    mut rows: Vec<Map<String, Value>>,
+) -> Result<Vec<Map<String, Value>>, String> {
+    match redaction {
+        OutputRedaction::Unprotected => Ok(rows),
+        OutputRedaction::Protected(fields) => {
+            redact_flat_records(org, stype, stream, fields, rows.iter_mut())
+                .map_err(|e| e.to_string())?;
+            Ok(rows)
+        }
+        OutputRedaction::Unavailable(reason) => Err(reason.clone()),
+    }
+}
+
+/// Rewrites flattened records as the scan does; a value the scan makes NULL loses its key.
+#[cfg(feature = "enterprise")]
+pub fn redact_flat_records<'a>(
+    org: &str,
+    stype: StreamType,
+    stream: &str,
+    fields: &[String],
+    records: impl IntoIterator<Item = &'a mut Map<String, Value>>,
+) -> anyhow::Result<()> {
+    let manager = pattern_manager()?;
+    let mut records: Vec<&mut Map<String, Value>> = records.into_iter().collect();
+    for field in fields {
+        let rows: Vec<usize> = (0..records.len())
+            .filter(|&i| records[i].get(field).is_some_and(Value::is_string))
+            .collect();
+        let values = rows.iter().map(|&i| {
+            records[i]
+                .get(field)
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string()
+        });
+        let redacted = redact_values(manager, org, stype, stream, field, values.collect())?;
+        for (&i, value) in rows.iter().zip(redacted) {
+            match value {
+                Some(value) => records[i].insert(field.clone(), Value::String(value)),
+                None => records[i].remove(field),
+            };
+        }
+    }
+    for record in records {
+        record.remove(config::ORIGINAL_DATA_COL_NAME);
+        record.remove(config::ALL_VALUES_COL_NAME);
+    }
+    Ok(())
+}
+
+#[cfg(not(feature = "enterprise"))]
+pub fn redact_flat_records<'a>(
+    _org: &str,
+    _stype: StreamType,
+    _stream: &str,
+    _fields: &[String],
+    _records: impl IntoIterator<Item = &'a mut Map<String, Value>>,
+) -> anyhow::Result<()> {
+    Ok(())
+}
+
+/// Rewrites records not yet flattened, matching each value under the key `flatten` gives it.
+/// A protected object or array is redacted as the JSON text `flatten` would store for it.
+#[cfg(feature = "enterprise")]
+pub fn redact_nested_records(
+    org: &str,
+    stype: StreamType,
+    stream: &str,
+    fields: &[String],
+    records: &mut [Value],
+) -> anyhow::Result<()> {
+    use config::utils::flatten::visit_flat_keys_mut;
+
+    let manager = pattern_manager()?;
+    let mut texts: Vec<Vec<String>> = vec![Vec::new(); fields.len()];
+    for record in records.iter_mut().filter_map(Value::as_object_mut) {
+        record.remove(config::ORIGINAL_DATA_COL_NAME);
+        record.remove(config::ALL_VALUES_COL_NAME);
+        visit_flat_keys_mut(record, &mut |key: &str, value: &mut Value| {
+            let Some(idx) = fields.iter().position(|field| field == key) else {
+                return true;
+            };
+            let text = match value {
+                Value::String(text) => std::mem::take(text),
+                Value::Object(_) | Value::Array(_) => value.to_string(),
+                _ => return false,
+            };
+            texts[idx].push(text);
+            *value = Value::String(String::new());
+            false
+        });
+    }
+    let mut redacted = Vec::with_capacity(fields.len());
+    for (field, values) in fields.iter().zip(texts) {
+        let values = redact_values(manager, org, stype, stream, field, values)?;
+        redacted.push(values.into_iter());
+    }
+    // The second walk meets the protected strings in the order the first one took them.
+    for record in records.iter_mut().filter_map(Value::as_object_mut) {
+        visit_flat_keys_mut(record, &mut |key: &str, value: &mut Value| {
+            let Some(idx) = fields.iter().position(|field| field == key) else {
+                return true;
+            };
+            if value.is_string() {
+                *value = redacted[idx]
+                    .next()
+                    .flatten()
+                    .map_or(Value::Null, Value::String);
+            }
+            false
+        });
+    }
+    Ok(())
+}
+
+#[cfg(not(feature = "enterprise"))]
+pub fn redact_nested_records(
+    _org: &str,
+    _stype: StreamType,
+    _stream: &str,
+    _fields: &[String],
+    _records: &mut [Value],
+) -> anyhow::Result<()> {
+    Ok(())
+}
+
+#[cfg(feature = "enterprise")]
+fn pattern_manager() -> anyhow::Result<&'static PatternManager> {
+    PATTERN_MANAGER
+        .get()
+        .ok_or_else(|| anyhow::anyhow!("search-time redaction is unavailable"))
+}
+
+/// One scanner per field and batch, through the function the scan itself uses.
+#[cfg(feature = "enterprise")]
+fn redact_values(
+    manager: &PatternManager,
+    org: &str,
+    stype: StreamType,
+    stream: &str,
+    field: &str,
+    values: Vec<String>,
+) -> anyhow::Result<Vec<Option<String>>> {
+    if values.is_empty() {
+        return Ok(Vec::new());
+    }
+    let array: ArrayRef = Arc::new(StringArray::from(values));
+    let out = manager.redact_search_values(org, stype, stream, field, &array)?;
+    let out = out
+        .as_string_opt::<i32>()
+        .ok_or_else(|| anyhow::anyhow!("redaction of field {field} returned no strings"))?;
+    Ok((0..out.len())
+        .map(|i| (!out.is_null(i)).then(|| out.value(i).to_string()))
+        .collect())
+}
+
+/// Lets tests run realtime pipelines with no meta store behind the pattern manager.
+#[cfg(test)]
+pub(crate) fn init_test_pattern_manager() {
+    #[cfg(feature = "enterprise")]
+    test_pattern_manager();
+}
+
+/// Protects `stream` with the fixture associations the redaction tests share.
+#[cfg(all(test, feature = "enterprise"))]
+pub(crate) fn protect_test_stream(org: &str, stype: StreamType, stream: &str) {
+    use config::meta::stream::PatternAssociation;
+
+    let manager = test_pattern_manager();
+    let assoc = |field: &str, id: &str, policy: &str, apply_at: &str| PatternAssociation {
+        field: field.to_string(),
+        pattern_id: id.to_string(),
+        policy: policy.to_string(),
+        apply_at: apply_at.to_string(),
+        ..Default::default()
+    };
+    manager
+        .update_associations(
+            org,
+            stype,
+            stream,
+            vec![],
+            vec![
+                assoc("email", "sdr_out_email", "Redact", "AtSearch"),
+                assoc("card", "sdr_out_card", "Hash", "Both"),
+                assoc("ip", "sdr_out_ip", "Redact", "AtIngestion"),
+                assoc("note", "sdr_out_email", "Detect", "AtSearch"),
+                assoc("secret", "sdr_out_secret", "DropField", "AtSearch"),
+            ],
+        )
+        .unwrap();
+}
+
+/// A live realtime alert on `stream` that fires when `column <operator> value`.
+#[cfg(all(test, feature = "enterprise"))]
+pub(crate) fn test_realtime_alert(
+    stype: StreamType,
+    stream: &str,
+    column: &str,
+    operator: config::meta::alerts::Operator,
+    value: &str,
+) -> std::sync::Arc<config::meta::alerts::alert::Alert> {
+    use config::meta::alerts::{
+        AlertConditionParams, Condition, ConditionList, QueryCondition, alert::Alert,
+    };
+
+    let condition = Condition {
+        column: column.to_string(),
+        operator,
+        value: Value::String(value.to_string()),
+        ignore_case: false,
+        case_insensitive: None,
+    };
+    std::sync::Arc::new(Alert {
+        name: format!("{stream}_{column}_{value}"),
+        stream_type: stype,
+        stream_name: stream.to_string(),
+        is_real_time: true,
+        enabled: true,
+        query_condition: QueryCondition {
+            conditions: Some(AlertConditionParams::V1(ConditionList::EndCondition(
+                condition,
+            ))),
+            ..Default::default()
+        },
+        ..Default::default()
+    })
+}
+
+/// Gives `stream` a search-time association whose pattern never compiled.
+#[cfg(all(test, feature = "enterprise"))]
+pub(crate) fn break_test_stream(org: &str, stype: StreamType, stream: &str) {
+    let manager = test_pattern_manager();
+    let _ = manager.update_associations(
+        org,
+        stype,
+        stream,
+        vec![],
+        vec![config::meta::stream::PatternAssociation {
+            field: "email".to_string(),
+            pattern_id: "sdr_out_broken".to_string(),
+            policy: "Redact".to_string(),
+            apply_at: "AtSearch".to_string(),
+            ..Default::default()
+        }],
+    );
+}
+
+#[cfg(all(test, feature = "enterprise"))]
+fn test_pattern_manager() -> &'static PatternManager {
+    use infra::table::re_pattern::PatternEntry;
+
+    if PATTERN_MANAGER.get().is_none() {
+        let _ = PATTERN_MANAGER.set(PatternManager::empty());
+    }
+    let manager = PATTERN_MANAGER.get().unwrap();
+    for (id, pattern) in [
+        ("sdr_out_email", r"[a-z]+@corp\.com"),
+        ("sdr_out_card", r"\d{4}-\d{4}"),
+        ("sdr_out_ip", r"\d+\.\d+\.\d+\.\d+"),
+        ("sdr_out_secret", r"SECRET\d+"),
+        ("sdr_out_broken", r"(unclosed"),
+    ] {
+        manager.insert_pattern(PatternEntry {
+            id: id.to_string(),
+            org: String::new(),
+            name: id.to_string(),
+            description: String::new(),
+            created_by: String::new(),
+            created_at: 0,
+            updated_at: 0,
+            pattern: pattern.to_string(),
+        });
+    }
+    manager
+}
+
+#[cfg(all(test, feature = "enterprise"))]
+mod tests {
+    use config::utils::{flatten::flatten_with_level, json::json};
+
+    use super::*;
+
+    const ORG: &str = "sdr_outputs";
+
+    fn scan(stream: &str, field: &str, values: &[&str]) -> Vec<Option<String>> {
+        let array: ArrayRef = Arc::new(StringArray::from(values.to_vec()));
+        let out = pattern_manager()
+            .unwrap()
+            .redact_search_values(ORG, StreamType::Logs, stream, field, &array)
+            .unwrap();
+        let out = out.as_string::<i32>();
+        (0..out.len())
+            .map(|i| (!out.is_null(i)).then(|| out.value(i).to_string()))
+            .collect()
+    }
+
+    async fn fields(stream: &str) -> Vec<String> {
+        match output_redaction(ORG, StreamType::Logs, stream).await {
+            OutputRedaction::Protected(fields) => fields,
+            other => panic!("{stream} is {other:?}"),
+        }
+    }
+
+    fn flat(value: Value, level: u32) -> Map<String, Value> {
+        match flatten_with_level(value, level).unwrap() {
+            Value::Object(map) => map,
+            other => panic!("{other}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn flat_records_match_what_the_scan_returns() {
+        protect_test_stream(ORG, StreamType::Logs, "flat");
+        let fields = fields("flat").await;
+        assert_eq!(fields, ["card", "email", "secret"]);
+        let raw = json!({
+            "email": "login alice@corp.com",
+            "card": "paid 4111-2222",
+            "ip": "10.0.0.1",
+            "note": "bob@corp.com",
+            "secret": "SECRET42",
+            "_original": "{\"email\":\"alice@corp.com\"}",
+            "_all_values": "alice@corp.com",
+        });
+        let mut records = vec![flat(raw, 0)];
+        redact_flat_records(ORG, StreamType::Logs, "flat", &fields, records.iter_mut()).unwrap();
+        let record = &records[0];
+
+        for (field, value) in [
+            ("email", "login alice@corp.com"),
+            ("card", "paid 4111-2222"),
+        ] {
+            let expected = scan("flat", field, &[value]).remove(0);
+            assert_eq!(
+                record.get(field).and_then(Value::as_str),
+                expected.as_deref()
+            );
+        }
+        assert_eq!(record["email"], "login [REDACTED]");
+        assert_eq!(record["ip"], "10.0.0.1");
+        assert_eq!(record["note"], "bob@corp.com");
+        assert!(!record.contains_key("secret"));
+        assert!(!record.contains_key("_original"));
+        assert!(!record.contains_key("_all_values"));
+    }
+
+    #[tokio::test]
+    async fn nested_walk_equals_flatten_then_redact() {
+        protect_test_stream(ORG, StreamType::Logs, "nested");
+        let fields = fields("nested").await;
+        let shapes = [
+            json!({"email": "a@corp.com", "msg": "hi"}),
+            json!({"user": {"email": "a@corp.com"}, "email": "x b@corp.com"}),
+            json!({"a.b": "c@corp.com", "email": "d@corp.com"}),
+            json!({"email": ["a@corp.com", "b@corp.com"], "level": "error"}),
+            json!({"User-Email": "e@corp.com", "Email": "f@corp.com"}),
+            json!({"ünïcode": "g@corp.com", "Card": "1234-5678"}),
+            json!({"email": 42, "card": true}),
+            json!({"msg": "h@corp.com", "level": "info"}),
+            json!({"secret": "SECRET1", "email": "nothing to hide"}),
+        ];
+        for shape in shapes {
+            for level in [0, 1, 3] {
+                let mut nested = vec![shape.clone()];
+                redact_nested_records(ORG, StreamType::Logs, "nested", &fields, &mut nested)
+                    .unwrap();
+                let mut expected = vec![flat(shape.clone(), level)];
+                redact_flat_records(
+                    ORG,
+                    StreamType::Logs,
+                    "nested",
+                    &fields,
+                    expected.iter_mut(),
+                )
+                .unwrap();
+                let actual = flat(nested.remove(0), level);
+                assert_eq!(actual, expected[0], "{shape} at level {level}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn nested_walk_redacts_a_protected_object_as_its_json_text() {
+        protect_test_stream(ORG, StreamType::Logs, "object");
+        let fields = fields("object").await;
+        let mut records = vec![json!({"email": {"to": "a@corp.com"}, "_original": "raw"})];
+        redact_nested_records(ORG, StreamType::Logs, "object", &fields, &mut records).unwrap();
+        let expected = scan("object", "email", &[r#"{"to":"a@corp.com"}"#]).remove(0);
+        assert_eq!(records[0]["email"].as_str(), expected.as_deref());
+        assert_eq!(records[0]["email"], r#"{"to":"[REDACTED]"}"#);
+        assert!(records[0].get("_original").is_none());
+    }
+
+    #[tokio::test]
+    async fn unprotected_stream_is_untouched() {
+        protect_test_stream(ORG, StreamType::Logs, "protected_neighbour");
+        let redaction = output_redaction(ORG, StreamType::Logs, "plain").await;
+        assert_eq!(redaction, OutputRedaction::Unprotected);
+        let rows = vec![flat(json!({"email": "a@corp.com", "_original": "raw"}), 0)];
+        let out = alert_rows(&redaction, ORG, StreamType::Logs, "plain", rows.clone()).unwrap();
+        assert_eq!(out, rows);
+    }
+
+    #[tokio::test]
+    async fn uncompiled_search_pattern_is_unavailable() {
+        break_test_stream(ORG, StreamType::Logs, "broken");
+        let redaction = output_redaction(ORG, StreamType::Logs, "broken").await;
+        let OutputRedaction::Unavailable(reason) = &redaction else {
+            panic!("{redaction:?}");
+        };
+        assert!(
+            reason.contains("broken") && reason.contains("email"),
+            "{reason}"
+        );
+        let rows = vec![flat(json!({"email": "a@corp.com"}), 0)];
+        assert!(alert_rows(&redaction, ORG, StreamType::Logs, "broken", rows).is_err());
+    }
+}

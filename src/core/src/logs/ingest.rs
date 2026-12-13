@@ -65,8 +65,10 @@ use super::{
     ingestion_log_enabled, log_failed_record,
 };
 use crate::{
-    ingestion::check_ingestion_allowed, logs::handle_timestamp_for_value,
-    pipeline::batch_execution::ExecutablePipeline, service::get_formatted_stream_name,
+    ingestion::{check_ingestion_allowed, sdr_outputs::pipeline_outputs_keep_original},
+    logs::handle_timestamp_for_value,
+    pipeline::batch_execution::ExecutablePipeline,
+    service::get_formatted_stream_name,
 };
 
 /// A misbehaving client can wholly fail thousands of batches a second per stream.
@@ -401,6 +403,13 @@ async fn ingest_inner(
     // with pipeline, we need to store original if any of the destinations requires original
     let store_original_when_pipeline_exists =
         !executable_pipelines.is_empty() && streams_need_original_map.values().any(|val| *val);
+    let outputs_keep_original = pipeline_outputs_keep_original(
+        org_id,
+        StreamType::Logs,
+        &stream_name,
+        &executable_pipelines,
+    )
+    .await;
     // End get user defined schema
 
     let flatten_level = match &bulk_columnar {
@@ -708,10 +717,7 @@ async fn ingest_inner(
                             // a ResultArray record carries idx usize::MAX and has no source record
                             let local_val = settings.apply(
                                 local_val,
-                                original_options
-                                    .get(idx)
-                                    .and_then(|o| o.as_deref())
-                                    .map(Cow::Borrowed),
+                                output_original(&original_options, idx, outputs_keep_original),
                                 None,
                             );
                             if let Err(e) = crate::ingestion::check_record_columns_limit(
@@ -983,6 +989,19 @@ pub(super) async fn sdr_acts_on(org_id: &str, stream_name: &str) -> bool {
             Ok(manager) => manager.has_stream_associations(org_id, StreamType::Logs, stream_name),
             Err(_) => true,
         }
+}
+
+/// A pipeline output's `_original`: its input's, unless the source is protected at search.
+pub(super) fn output_original(
+    originals: &[Option<String>],
+    idx: usize,
+    keep: bool,
+) -> Option<Cow<'_, str>> {
+    originals
+        .get(idx)
+        .filter(|_| keep)
+        .and_then(|original| original.as_deref())
+        .map(Cow::Borrowed)
 }
 
 /// A body is an array of records or a single record.
@@ -2388,6 +2407,50 @@ mod tests {
             decoded += 1;
         }
         assert_eq!(decoded, body_cap / (1024 * 1024) + 2);
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn pipeline_outputs_of_protected_source_carry_no_original() {
+        let protected = StreamParams::new("sdr_ingest", "protected_src", StreamType::Logs);
+        let plain = StreamParams::new("sdr_ingest", "plain_src", StreamType::Logs);
+        crate::ingestion::sdr_outputs::protect_test_stream(
+            &protected.org_id,
+            StreamType::Logs,
+            &protected.stream_name,
+        );
+        let keeps = |stream: StreamParams| async move {
+            let pipeline = ExecutablePipeline::new(&realtime_pipeline(&stream))
+                .await
+                .unwrap();
+            pipeline_outputs_keep_original(
+                &stream.org_id,
+                StreamType::Logs,
+                &stream.stream_name,
+                &[pipeline],
+            )
+            .await
+        };
+        let originals = vec![Some(r#"{"email":"alice@corp.com"}"#.to_string())];
+        let settings = DestinationSettings {
+            org_id: "sdr_ingest",
+            stream_name: "dest_stream",
+            dbm: false,
+            uds_fields: None,
+            need_original: true,
+        };
+
+        let keep = keeps(protected).await;
+        let output = settings.apply(json::Map::new(), output_original(&originals, 0, keep), None);
+        assert!(!output.contains_key(config::ORIGINAL_DATA_COL_NAME));
+
+        let keep = keeps(plain).await;
+        let output = settings.apply(json::Map::new(), output_original(&originals, 0, keep), None);
+        assert_eq!(
+            output[config::ORIGINAL_DATA_COL_NAME],
+            r#"{"email":"alice@corp.com"}"#
+        );
+        assert!(output_original(&originals, usize::MAX, true).is_none());
     }
 
     fn realtime_pipeline(source_stream: &StreamParams) -> Pipeline {

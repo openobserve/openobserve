@@ -79,7 +79,11 @@ use crate::{
     },
     ingestion::{
         PartitionMemo, TriggerAlertData, check_batch_schema, check_ingestion_allowed,
-        get_thread_id, grpc::get_val, spawn_realtime_triggers, write_file,
+        get_thread_id,
+        grpc::get_val,
+        report_unredactable_alerts,
+        sdr_outputs::{OutputRedaction, alert_rows, output_redaction},
+        spawn_realtime_triggers, write_file,
     },
     logs::IngestJsonData,
     traces::{
@@ -1960,7 +1964,7 @@ async fn write_traces(
         &mut stream_alerts_map,
     )
     .await;
-    let cur_stream_alerts = stream_alerts_map.get(&format!(
+    let mut cur_stream_alerts = stream_alerts_map.get(&format!(
         "{}/{}/{}",
         org_id,
         StreamType::Traces,
@@ -2039,10 +2043,16 @@ async fn write_traces(
         log::error!("[TRACE_TIME_INDEX] failed to write index for {org_id}/{stream_name}: {e}");
     }
 
+    // The loop leaves records as they are, so their redacted copies can be made up front.
+    let redacted_rows =
+        redacted_alert_rows(org_id, stream_name, &mut cur_stream_alerts, &json_data).await;
     let mut data_buf: HashMap<String, SchemaRecords> = HashMap::new();
     let mut partition_memo = PartitionMemo::new(&partition_keys, partition_time_level);
 
-    for (timestamp, record_val) in json_data {
+    for (idx, (timestamp, record_val)) in json_data.into_iter().enumerate() {
+        let alert_row = redacted_rows
+            .as_ref()
+            .map_or(&record_val, |rows| &rows[idx]);
         // Start check for alert trigger
         if let Some(alerts) = cur_stream_alerts
             && match &mute_split {
@@ -2060,8 +2070,8 @@ async fn write_traces(
                     continue;
                 }
 
-                if crate::alerts::realtime_matches(&alert.query_condition, &record_val) {
-                    let data = vec![record_val.clone()];
+                if crate::alerts::realtime_matches(&alert.query_condition, alert_row) {
+                    let data = vec![alert_row.clone()];
                     match mute_split.as_mut() {
                         Some(split) => split.push(key, alert, data, None).await,
                         None => {
@@ -2126,6 +2136,36 @@ async fn write_traces(
     Ok(req_stats)
 }
 
+/// Redacted copies of `records` for a protected stream's realtime alerts, `None` to evaluate
+/// the records themselves; clears `alerts`, once reported, when none may evaluate.
+async fn redacted_alert_rows(
+    org_id: &str,
+    stream_name: &str,
+    alerts: &mut Option<&Vec<Arc<Alert>>>,
+    records: &[(i64, json::Map<String, json::Value>)],
+) -> Option<Vec<json::Map<String, json::Value>>> {
+    let stream_alerts = (*alerts)?;
+    let redaction = output_redaction(org_id, StreamType::Traces, stream_name).await;
+    if redaction == OutputRedaction::Unprotected {
+        return None;
+    }
+    let rows = records.iter().map(|(_, record)| record.clone()).collect();
+    match alert_rows(&redaction, org_id, StreamType::Traces, stream_name, rows) {
+        Ok(rows) => Some(rows),
+        Err(reason) => {
+            report_unredactable_alerts(
+                org_id,
+                StreamType::Traces,
+                stream_name,
+                stream_alerts,
+                &reason,
+            );
+            *alerts = None;
+            None
+        }
+    }
+}
+
 fn detect_llm_stream(contains_key: impl Fn(&str) -> bool) -> bool {
     let keys = [
         otel::attributes::GenAiAttributes::OPERATION_NAME,
@@ -2177,6 +2217,52 @@ mod tests {
     }
 
     use super::span_duration_micros;
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn protected_trace_stream_alert_rows_are_redacted() {
+        use config::meta::{alerts::Operator, stream::StreamType};
+
+        use crate::ingestion::sdr_outputs::{
+            break_test_stream, protect_test_stream, test_realtime_alert,
+        };
+
+        protect_test_stream("sdr_traces", StreamType::Traces, "spans");
+        let alerts = vec![test_realtime_alert(
+            StreamType::Traces,
+            "spans",
+            "level",
+            Operator::EqualTo,
+            "error",
+        )];
+        let record = json!({
+            "level": "error",
+            "email": "login alice@corp.com",
+            "secret": "SECRET7",
+            "_original": "{}",
+        });
+        let records = vec![(1, record.as_object().unwrap().clone())];
+
+        let mut live = Some(&alerts);
+        let rows = super::redacted_alert_rows("sdr_traces", "spans", &mut live, &records)
+            .await
+            .unwrap();
+        assert!(live.is_some());
+        assert_eq!(rows[0]["email"], "login [REDACTED]");
+        assert!(!rows[0].contains_key("secret"));
+        assert!(!rows[0].contains_key(config::ORIGINAL_DATA_COL_NAME));
+        assert!(crate::alerts::realtime_matches(
+            &alerts[0].query_condition,
+            &rows[0]
+        ));
+        assert_eq!(records[0].1["email"], "login alice@corp.com");
+
+        break_test_stream("sdr_traces", StreamType::Traces, "broken");
+        let mut live = Some(&alerts);
+        let rows = super::redacted_alert_rows("sdr_traces", "broken", &mut live, &records).await;
+        assert!(rows.is_none());
+        assert!(live.is_none());
+    }
 
     #[test]
     fn test_otlp_json_decodes_empty_any_values() {

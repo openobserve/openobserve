@@ -53,8 +53,9 @@ use crate::{
     db_monitoring::server_vantage::O2_EVENT_NAME,
     ingestion::{
         PartitionMemo, TriggerAlertData, newly_enabled_uds_fields, repack_records,
-        resolve_batch_schema, schema_records_to_entries, spawn_realtime_triggers, write_entries,
-        write_entries_synced,
+        report_unredactable_alerts, resolve_batch_schema, schema_records_to_entries,
+        sdr_outputs::{OutputRedaction, alert_rows, output_redaction},
+        spawn_realtime_triggers, write_entries, write_entries_synced,
     },
 };
 
@@ -134,6 +135,8 @@ struct RequestAlerts {
     matched: Vec<bool>,
     triggers: TriggerAlertData,
     mute_split: Option<crate::ingestion::realtime_mute::RealtimeMuteSplit>,
+    /// Only an unprotected stream evaluates records inline; the others wait for the written ones.
+    redaction: OutputRedaction,
 }
 
 impl RequestAlerts {
@@ -148,7 +151,14 @@ impl RequestAlerts {
                 .take_alerts()
                 .map(columnar::ColumnarAlerts::into_request)
                 .unwrap_or_else(|| Self::new(org_id, Vec::new())),
-            None => Self::new(org_id, stream_alerts(org_id, stream_name).await),
+            None => {
+                let mut request = Self::new(org_id, stream_alerts(org_id, stream_name).await);
+                if !request.alerts.is_empty() {
+                    request.redaction =
+                        output_redaction(org_id, StreamType::Logs, stream_name).await;
+                }
+                request
+            }
         }
     }
 
@@ -174,11 +184,47 @@ impl RequestAlerts {
             keys,
             triggers: Vec::new(),
             mute_split,
+            redaction: OutputRedaction::Unprotected,
         }
     }
 
-    /// Evaluates one row-path record against each alert still evaluating.
+    /// Evaluates one row-path record of an unprotected stream as it is written.
     async fn evaluate(&mut self, record: &Map<String, Value>) {
+        if self.redaction == OutputRedaction::Unprotected {
+            self.evaluate_row(record).await;
+        }
+    }
+
+    /// Evaluates the written records of a protected stream as a redacted search returns them.
+    async fn evaluate_written<'a>(
+        &mut self,
+        org_id: &str,
+        stream_name: &str,
+        records: impl Iterator<Item = &'a Value>,
+    ) {
+        if self.alerts.is_empty() || self.redaction == OutputRedaction::Unprotected {
+            return;
+        }
+        let rows = records
+            .filter_map(|record| record.as_object().cloned())
+            .collect();
+        match alert_rows(&self.redaction, org_id, StreamType::Logs, stream_name, rows) {
+            Ok(rows) => {
+                for row in &rows {
+                    self.evaluate_row(row).await;
+                }
+            }
+            Err(reason) => report_unredactable_alerts(
+                org_id,
+                StreamType::Logs,
+                stream_name,
+                &self.alerts,
+                &reason,
+            ),
+        }
+    }
+
+    async fn evaluate_row(&mut self, record: &Map<String, Value>) {
         let evaluating = match &self.mute_split {
             Some(split) => split.full_alerts() < self.alerts.len(),
             None => self.triggers.len() < self.alerts.len(),
@@ -829,6 +875,15 @@ async fn write_logs(
         }
     }
 
+    request_alerts
+        .evaluate_written(
+            org_id,
+            stream_name,
+            write_buf
+                .values()
+                .flat_map(|buf| buf.records.iter().map(|record| &**record)),
+        )
+        .await;
     let mut entries = schema_records_to_entries(org_id, stream_name, write_buf);
     if let Some(columnar) = columnar {
         entries.extend(columnar_entries(org_id, status, columnar, response_order)?);
@@ -976,6 +1031,117 @@ mod tests {
     use config::utils::json::json;
 
     use super::*;
+
+    #[cfg(feature = "enterprise")]
+    async fn protected_request(stream: &str, alerts: Vec<Arc<Alert>>) -> RequestAlerts {
+        let mut request = RequestAlerts::new("sdr_logs", alerts);
+        request.redaction = output_redaction("sdr_logs", StreamType::Logs, stream).await;
+        request
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn protected_stream_alert_row_is_redacted() {
+        use config::meta::alerts::Operator;
+
+        use crate::ingestion::sdr_outputs::{protect_test_stream, test_realtime_alert};
+
+        protect_test_stream("sdr_logs", StreamType::Logs, "rows");
+        let alert = test_realtime_alert(
+            StreamType::Logs,
+            "rows",
+            "level",
+            Operator::EqualTo,
+            "error",
+        );
+        let mut request = protected_request("rows", vec![alert]).await;
+        let record = json!({
+            "level": "error",
+            "email": "login alice@corp.com",
+            "card": "4111-2222",
+            "secret": "SECRET7",
+            "_original": "{\"email\":\"alice@corp.com\"}",
+            "_all_values": "alice@corp.com",
+        });
+
+        request.evaluate(record.as_object().unwrap()).await;
+        assert!(request.triggers.is_empty());
+        request
+            .evaluate_written("sdr_logs", "rows", [record].iter())
+            .await;
+
+        assert_eq!(request.triggers.len(), 1);
+        let row = &request.triggers[0].1[0];
+        assert_eq!(row["email"], "login [REDACTED]");
+        assert!(row["card"].as_str().unwrap().starts_with("[REDACTED:"));
+        assert!(!row.contains_key("secret"));
+        assert!(!row.contains_key(config::ORIGINAL_DATA_COL_NAME));
+        assert!(!row.contains_key(config::ALL_VALUES_COL_NAME));
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn condition_on_protected_field_sees_redacted_value() {
+        use config::meta::alerts::Operator;
+
+        use crate::ingestion::sdr_outputs::{protect_test_stream, test_realtime_alert};
+
+        protect_test_stream("sdr_logs", StreamType::Logs, "oracle");
+        let probe = test_realtime_alert(
+            StreamType::Logs,
+            "oracle",
+            "email",
+            Operator::Contains,
+            "@corp",
+        );
+        let redacted = test_realtime_alert(
+            StreamType::Logs,
+            "oracle",
+            "email",
+            Operator::EqualTo,
+            "[REDACTED]",
+        );
+        let mut request = protected_request("oracle", vec![probe, redacted.clone()]).await;
+        let record = json!({"email": "alice@corp.com"});
+
+        request
+            .evaluate_written("sdr_logs", "oracle", [record].iter())
+            .await;
+
+        let fired: Vec<&str> = request
+            .triggers
+            .iter()
+            .map(|(alert, ..)| alert.name.as_str())
+            .collect();
+        assert_eq!(fired, [redacted.name.as_str()]);
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn unavailable_redaction_fires_nothing() {
+        use config::meta::alerts::Operator;
+
+        use crate::ingestion::sdr_outputs::{break_test_stream, test_realtime_alert};
+
+        break_test_stream("sdr_logs", StreamType::Logs, "broken");
+        let alert = test_realtime_alert(
+            StreamType::Logs,
+            "broken",
+            "level",
+            Operator::EqualTo,
+            "error",
+        );
+        let mut request = protected_request("broken", vec![alert]).await;
+        assert!(matches!(request.redaction, OutputRedaction::Unavailable(_)));
+        let record = json!({"level": "error", "email": "alice@corp.com"});
+
+        request.evaluate(record.as_object().unwrap()).await;
+        request
+            .evaluate_written("sdr_logs", "broken", [record].iter())
+            .await;
+
+        assert!(request.triggers.is_empty());
+    }
 
     #[test]
     fn rollup_and_chat_event_writes_ack_only_after_the_wal_flush() {
