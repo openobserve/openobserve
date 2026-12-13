@@ -140,6 +140,9 @@
   --color-priority-p4: var(--color-blue-600);
   --color-priority-p5: var(--color-grey-500);
 
+  /* Links between incidents on the service graph: a hue outside the health tiers it is drawn over. */
+  --color-incident-link: var(--color-purple-600);
+
   /* Schedule bands — a DECORATIVE identity ramp for "which person / rotation
      is this", not a status ramp. Six so a five-person rotation never puts two
      neighbouring bands on the same hue. Deliberately excludes red, which is
@@ -332,6 +335,7 @@
   --color-priority-p3: var(--color-priority-p3);
   --color-priority-p4: var(--color-priority-p4);
   --color-priority-p5: var(--color-priority-p5);
+  --color-incident-link: var(--color-incident-link);
 
   /* Schedule band identity ramp + the coverage-gap tint */
   --color-schedule-band-1-bg: var(--color-schedule-band-1-bg);

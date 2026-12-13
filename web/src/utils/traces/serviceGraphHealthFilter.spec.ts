@@ -63,7 +63,7 @@ describe("countNodesByHealth", () => {
       ...graph.nodes,
       node("__group_external", 90, { is_group: true }),
     ]);
-    expect(counts).toEqual({ healthy: 1, degraded: 1, warning: 1, critical: 2 });
+    expect(counts).toEqual({ healthy: 1, degraded: 1, warning: 1, critical: 2, silent: 0 });
   });
 });
 
@@ -139,5 +139,46 @@ describe("filterServiceGraph", () => {
     expect(ids(filterServiceGraph(graph, { search: "web", tiers: ["critical"] }).nodes)).toEqual(
       [],
     );
+  });
+});
+
+describe("silent nodes", () => {
+  // A silent node keeps its tier: its callers' failing calls still colour it.
+  const silentGraph = {
+    nodes: [
+      node("api", 0),
+      node("payments", 40, { state: "silent" }),
+      node("old-batch", 0, { state: "silent", remembered: true, requests: 0 }),
+      node("web", 0),
+    ],
+    edges: [
+      { from: "web", to: "api" },
+      { from: "api", to: "payments" },
+    ],
+  };
+
+  it("counts a silent node under Silent and its tier; one with no calls has no tier", () => {
+    const counts = countNodesByHealth(silentGraph.nodes);
+    expect(counts.silent).toBe(2);
+    expect(counts.critical).toBe(1);
+    expect(counts.healthy).toBe(2);
+  });
+
+  it("keeps silent nodes, the edges that touch them and isolated matches", () => {
+    const out = filterServiceGraph(silentGraph, { tiers: ["silent"] });
+    expect(edgeIds(out.edges)).toEqual(["api>payments"]);
+    expect(ids(out.nodes)).toEqual(["api", "old-batch", "payments"]);
+  });
+
+  it("still matches a silent node by its tier chip", () => {
+    const out = filterServiceGraph(silentGraph, { tiers: ["critical"] });
+    expect(edgeIds(out.edges)).toEqual(["api>payments"]);
+    expect(ids(out.nodes)).toEqual(["api", "payments"]);
+  });
+
+  it("ORs Silent with a tier", () => {
+    const out = filterServiceGraph(silentGraph, { tiers: ["silent", "healthy"] });
+    expect(edgeIds(out.edges)).toEqual(["web>api", "api>payments"]);
+    expect(ids(out.nodes)).toEqual(["api", "old-batch", "payments", "web"]);
   });
 });

@@ -260,13 +260,9 @@ export class AlertsPage {
             severityBadge: '[data-test*="badge"], [data-test*="chip"], .severity-badge',
 
             // Incident detail — tab selectors (data-test on OTab in IncidentDetailDrawer.vue)
-            serviceGraphTab: '[data-test="incident-alert-graph-tab"]',
             logsTab: '[data-test="incident-logs-tab"]',
             metricsTab: '[data-test="incident-metrics-tab"]',
             tracesTab: '[data-test="incident-traces-tab"]',
-
-            // Incident detail — Service Graph content
-            serviceGraphContainer: '[data-test="incident-unfold-graph"], [data-test="incident-unfold-empty"]',
 
             // Telemetry tab state selectors
             loadingSpinner: '[data-test="incident-telemetry-loading-indicator"]',
@@ -2758,7 +2754,6 @@ export class AlertsPage {
         activity:         'incident-activity-tab',
         incidentAnalysis: 'incident-analysis-tab',
         report:           'incident-report-tab',
-        serviceGraph:     'incident-alert-graph-tab',
         alertTriggers:    'incident-alert-triggers-tab',
         logs:             'incident-logs-tab',
         metrics:          'incident-metrics-tab',
@@ -2767,7 +2762,7 @@ export class AlertsPage {
 
     /**
      * Click a tab on the incident detail page by its data-test attribute.
-     * @param {string} tabName - One of: overview, activity, incidentAnalysis, report, serviceGraph, alertTriggers, logs, metrics, traces
+     * @param {string} tabName - One of: overview, activity, incidentAnalysis, report, alertTriggers, logs, metrics, traces
      */
     async clickIncidentDetailTab(tabName) {
         testLogger.info(`Clicking incident detail tab: ${tabName}`);
@@ -2781,50 +2776,6 @@ export class AlertsPage {
         await this.page.waitForTimeout(1500);
         testLogger.info(`Clicked tab: ${tabName}`);
     }
-
-    /**
-     * Verify the service graph tab content rendered.
-     * Tabs are v-if gated (no tab-panel wrapper). The serviceGraph tab
-     * renders IncidentUnfoldGraph inside an absolute-positioned div.
-     * Checks for the unfold graph or its empty state OR the detail page
-     * still being visible (confirming no crash).
-     */
-    async expectServiceGraphTabContentVisible() {
-        const graph = this.page.locator(this.locators.serviceGraphContainer);
-        const detailPage = this.page.locator(this.locators.incidentDetailPage);
-        // Either the graph container rendered, or at minimum the detail page is still visible
-        const graphVisible = await graph.isVisible({ timeout: 10000 }).catch(() => false);
-        if (graphVisible) {
-            testLogger.info('Service graph container visible');
-            return;
-        }
-        // Graph not visible — verify detail page didn't crash
-        await expect(detailPage).toBeVisible({ timeout: 5000 });
-        testLogger.info('Service graph not rendered (empty/loading state), but detail page intact');
-    }
-
-    /**
-     * Verify Service Graph container is visible after clicking the serviceGraph tab.
-     */
-    async expectServiceGraphVisible() {
-        const graph = this.page.locator(this.locators.serviceGraphContainer);
-        await expect(graph).toBeVisible({ timeout: 15000 });
-        testLogger.info('Service graph container visible');
-    }
-
-    /**
-     * Check if Service Graph container rendered (visible or empty state).
-     * Returns true if graph is visible, false if empty/loading state.
-     * Does not throw — both states are acceptable for test data.
-     * @returns {Promise<boolean>}
-     */
-    async isServiceGraphRendered() {
-        const graph = this.page.locator(this.locators.serviceGraphContainer);
-        const isVisible = await graph.isVisible({ timeout: 10000 }).catch(() => false);
-        testLogger.info('Service graph rendered', { isVisible });
-        return isVisible;
-    }
-
     /**
      * Check if a telemetry tab (logs/metrics/traces) loaded without errors.
      * After clicking the tab, the page shows one of:

@@ -15,7 +15,7 @@
 
 import { queryOptions } from "@tanstack/vue-query";
 import serviceGraphService from "./service_graph";
-import type { TopologyRange } from "./service_graph";
+import type { ServiceGraphParams, TopologyRange } from "./service_graph";
 import { topologyKeys } from "./service_graph.querykeys";
 import { MEDIUM_STALE_TIME } from "@/composables/query/cachePolicy";
 
@@ -24,4 +24,12 @@ export const serviceTopologyQuery = (org: string, range: TopologyRange) =>
     queryKey: topologyKeys.current(org, range),
     queryFn: async () => (await serviceGraphService.getCurrentTopology(org, range)).data,
     staleTime: MEDIUM_STALE_TIME,
+  });
+
+/** The graph's own read; every load asks the server, as its window is relative to now. */
+export const serviceGraphTopologyQuery = (org: string, params: ServiceGraphParams) =>
+  queryOptions({
+    queryKey: topologyKeys.view(org, params),
+    queryFn: async () => (await serviceGraphService.getCurrentTopology(org, params)).data,
+    staleTime: 0,
   });

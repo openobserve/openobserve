@@ -13,7 +13,15 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-interface HoverEdge {
+import {
+  isRememberedIdle,
+  isSilent,
+  SILENT_EDGE_DASH,
+  SILENT_EDGE_WIDTH,
+  type TopologyStateFields,
+} from "@/utils/traces/serviceGraphStates";
+
+interface HoverEdge extends TopologyStateFields {
   from: string | null;
   to: string;
   total_requests?: number;
@@ -39,15 +47,17 @@ export function hoverLinks(edges: readonly HoverEdge[], hoveredNodeId: string | 
   return edges.map((edge) => {
     const isAdj =
       hoveredNodeId !== null && (edge.from === hoveredNodeId || edge.to === hoveredNodeId);
+    const silent = isSilent(edge);
+    const rest = isRememberedIdle(edge) ? 0.25 : 0.6;
     return {
       source: edge.from,
       target: edge.to,
       // Keeps the native edge tooltip off after the merge.
       tooltip: { show: false },
       lineStyle: {
-        width: 4,
-        type: isAdj ? "dashed" : "solid",
-        opacity: hoveredNodeId !== null ? (isAdj ? 1 : 0.15) : 0.6,
+        width: silent ? SILENT_EDGE_WIDTH : 4,
+        type: silent ? SILENT_EDGE_DASH : isAdj ? "dashed" : "solid",
+        opacity: hoveredNodeId !== null ? (isAdj ? 1 : 0.15) : silent ? 0.9 : rest,
       },
     };
   });

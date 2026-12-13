@@ -18,7 +18,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   <ODrawer
     bleed
     :open="visible"
-    :width="60"
+    :width="width"
     :seamless="true"
     :modal="false"
     :portal-target="containerEl"
@@ -112,6 +112,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <div
       class="panel-content bg-surface-base dark:bg-graph-panel-scrim flex-1 overflow-x-hidden overflow-y-auto py-2.5"
     >
+      <slot name="before-content" />
       <!-- Own line, held from first paint: the title can't squeeze the chips, and chips that land later move nothing. -->
       <div
         v-if="(versionsEnabled && !isInferred) || dependencies.length || noDependencies"
@@ -1460,6 +1461,11 @@ export default defineComponent({
     containerEl: {
       type: Object as PropType<HTMLElement | null>,
       default: null,
+    },
+    // Percent of the viewport; a panel with no charts to show can leave more of the graph in view.
+    width: {
+      type: Number,
+      default: 60,
     },
     agentScope: {
       type: Object as PropType<{

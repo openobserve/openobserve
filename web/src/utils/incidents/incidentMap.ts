@@ -1,0 +1,286 @@
+// Copyright 2026 OpenObserve Inc.
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+import { raw, type I18nText, type TranslateFn } from "@/types/i18n";
+import { formatClockTime } from "@/utils/formatters";
+
+export type IncidentSeverity = "P1" | "P2" | "P3" | "P4";
+
+/** An incident as the topology response and the incident detail's `links` carry it. */
+export interface MapIncident {
+  id: string;
+  title?: string;
+  status: "open" | "acknowledged" | "resolved";
+  severity: IncidentSeverity;
+  service?: string;
+  /** Microseconds, like every timestamp the API sends. */
+  first_alert_at: number;
+  last_alert_at: number;
+  resolved_at?: number;
+}
+
+/** Likely cause runs from → to as cause → effect; possibly related has no direction. */
+export type IncidentLinkKind = "likely_cause" | "possibly_related";
+
+export type LinkEvidence =
+  | { type: "errors"; failed: number; total: number; ratio: number; since: number }
+  | { type: "silence"; silent: "server" | "client" | "edge"; since: number };
+
+export interface LinkPathHop {
+  client: string;
+  server: string;
+  trace_stream: string;
+  agent_env?: string;
+  evidence: LinkEvidence[];
+}
+
+export interface IncidentLinkView {
+  from: string;
+  to: string;
+  kind: IncidentLinkKind;
+  path: LinkPathHop[];
+  updated_at: number;
+}
+
+export type NotOnGraphReason = "no_service" | "not_in_graph";
+
+export interface NotOnGraphIncident {
+  incident: MapIncident;
+  reason: NotOnGraphReason;
+}
+
+/** The `incidents` block of the topology response. */
+export interface IncidentOverlay {
+  incidents: MapIncident[];
+  more: number;
+  links: IncidentLinkView[];
+  not_on_graph: NotOnGraphIncident[];
+}
+
+export type LinkRelation = "caused_by" | "causing" | "related";
+
+/** One entry of the incident detail's `links`: the other incident and how it relates. */
+export interface RelatedIncident {
+  incident: MapIncident;
+  relation: LinkRelation;
+  link: IncidentLinkView;
+}
+
+export interface NodeBadge {
+  count: number;
+  severity: IncidentSeverity;
+}
+
+export interface DrawnIncidentLink {
+  source: string;
+  target: string;
+  kind: IncidentLinkKind;
+}
+
+interface GraphNodeRef {
+  id: string;
+  label?: string | null;
+  name?: string | null;
+  service_type?: string | null;
+  is_group?: boolean;
+}
+
+interface GraphEdgeRef {
+  from: string | null;
+  to: string;
+}
+
+const SEVERITY_RANK: Record<IncidentSeverity, number> = { P1: 1, P2: 2, P3: 3, P4: 4 };
+
+export const RELATION_ORDER: readonly LinkRelation[] = ["caused_by", "causing", "related"];
+
+/** The Incident Map window is this long, ending now while the incident is open. */
+export const MAP_WINDOW_US = 15 * 60 * 1_000_000;
+
+export const highestSeverity = (severities: IncidentSeverity[]): IncidentSeverity =>
+  severities.reduce((best, s) => (SEVERITY_RANK[s] < SEVERITY_RANK[best] ? s : best), "P4");
+
+/** The graph merges nodes by name, so an incident sits on the node whose name is its service. */
+export function incidentsOnNode(
+  overlay: Pick<IncidentOverlay, "incidents">,
+  node: GraphNodeRef,
+): MapIncident[] {
+  const names = new Set([node.id, node.label, node.name].filter(Boolean));
+  return overlay.incidents.filter((i) => !!i.service && names.has(i.service));
+}
+
+/** The links that touch one incident, each seen from that incident's side. */
+export function linksOfIncident(overlay: IncidentOverlay, incidentId: string): RelatedIncident[] {
+  const byId = new Map(overlay.incidents.map((i) => [i.id, i]));
+  const out: RelatedIncident[] = [];
+  for (const link of overlay.links) {
+    const other = link.from === incidentId ? link.to : link.to === incidentId ? link.from : null;
+    const incident = other === null ? undefined : byId.get(other);
+    if (!incident) continue;
+    const relation: LinkRelation =
+      link.kind === "possibly_related"
+        ? "related"
+        : link.to === incidentId
+          ? "caused_by"
+          : "causing";
+    out.push({ incident, relation, link });
+  }
+  return out;
+}
+
+/** Caused by, then causing, then related; each keeps the response's order. */
+export function groupByRelation(
+  items: readonly RelatedIncident[],
+): { relation: LinkRelation; items: RelatedIncident[] }[] {
+  return RELATION_ORDER.map((relation) => ({
+    relation,
+    items: items.filter((item) => item.relation === relation),
+  })).filter((group) => group.items.length);
+}
+
+/** The fields of an incident record that the map reads. */
+export interface IncidentRecord {
+  id: string;
+  title?: string;
+  status: MapIncident["status"];
+  severity: IncidentSeverity;
+  group_values?: Record<string, string>;
+  first_alert_at: number;
+  last_alert_at: number;
+  resolved_at?: number;
+}
+
+/** An incident's service is `group_values.service`; an alert-id-keyed incident has none. */
+export const incidentService = (incident: Pick<IncidentRecord, "group_values">) =>
+  incident.group_values?.service || undefined;
+
+export const mapIncidentOf = (incident: IncidentRecord): MapIncident => ({
+  id: incident.id,
+  title: incident.title,
+  status: incident.status,
+  severity: incident.severity,
+  service: incidentService(incident),
+  first_alert_at: incident.first_alert_at,
+  last_alert_at: incident.last_alert_at,
+  resolved_at: incident.resolved_at,
+});
+
+export const incidentTitle = (t: TranslateFn, incident: Pick<MapIncident, "title">): I18nText =>
+  incident.title ? raw(incident.title) : t("alerts.incidents.map.untitled");
+
+/** "payments · High 5xx rate"; whichever half the incident lacks drops out. */
+export function incidentLabel(
+  t: TranslateFn,
+  incident: Pick<MapIncident, "service" | "title">,
+): I18nText {
+  const { service, title } = incident;
+  if (service && title) {
+    return t("alerts.incidents.map.linkItem", { service: raw(service), title: raw(title) });
+  }
+  return service ? raw(service) : incidentTitle(t, incident);
+}
+
+/** The sentence under a link: the first hop of its path that carries evidence. */
+export function linkEvidenceText(
+  t: TranslateFn,
+  link: IncidentLinkView,
+  timeZone: string,
+): I18nText | null {
+  for (const hop of link.path) {
+    const evidence = hop.evidence[0];
+    if (!evidence) continue;
+    const params = {
+      client: raw(hop.client),
+      server: raw(hop.server),
+      time: raw(formatClockTime(Math.floor(evidence.since / 1000), timeZone)),
+    };
+    if (evidence.type === "errors") return t("alerts.incidents.map.evidence.errors", params);
+    if (evidence.silent === "server")
+      return t("alerts.incidents.map.evidence.silentServer", params);
+    if (evidence.silent === "client")
+      return t("alerts.incidents.map.evidence.silentClient", params);
+    return t("alerts.incidents.map.evidence.silentEdge", params);
+  }
+  return null;
+}
+
+/** Services for `around=`: the incident's own, then those of the incidents linked to it. */
+export function aroundServices(service: string | undefined, related: readonly RelatedIncident[]) {
+  const names = [service, ...related.map((r) => r.incident.service)];
+  return [...new Set(names.filter((name): name is string => !!name))];
+}
+
+export const recentMapWindow = (nowUs: number) => ({
+  startTime: nowUs - MAP_WINDOW_US,
+  endTime: nowUs,
+});
+
+/** The Service map window: the last 15 minutes while the incident is open, else the 15 after onset. */
+export function incidentMapWindow(
+  incident: { status: string; first_alert_at: number },
+  nowUs: number,
+): { startTime: number; endTime: number } {
+  return incident.status === "resolved"
+    ? { startTime: incident.first_alert_at, endTime: incident.first_alert_at + MAP_WINDOW_US }
+    : recentMapWindow(nowUs);
+}
+
+// Badges and arrows for the nodes left after filtering and collapsing: a node folded into a
+// boundary node hands it its badges and links; a filtered-out one has none.
+export function overlayView(
+  overlay: Pick<IncidentOverlay, "incidents" | "links">,
+  shown: { nodes: GraphNodeRef[]; edges: GraphEdgeRef[] },
+  full: { nodes: GraphNodeRef[]; edges: GraphEdgeRef[] },
+): { badges: Map<string, NodeBadge>; links: DrawnIncidentLink[] } {
+  const shownIds = new Set(shown.nodes.map((n) => n.id));
+  const groupIds = new Set(shown.nodes.filter((n) => n.is_group).map((n) => n.id));
+  const kindOf = new Map(full.nodes.map((n) => [n.id, n.service_type || "service"]));
+  const visibleFor = (nodeId: string): string | null => {
+    if (shownIds.has(nodeId)) return nodeId;
+    for (const e of full.edges) {
+      if (e.to !== nodeId) continue;
+      const boundary = `__group_${kindOf.get(nodeId)}__${e.from ?? ""}`;
+      if (groupIds.has(boundary)) return boundary;
+    }
+    return null;
+  };
+  const nodeForService = new Map<string, string>();
+  for (const n of full.nodes) {
+    if (n.is_group) continue;
+    const name = String(n.label || n.name || n.id);
+    if (!nodeForService.has(name)) nodeForService.set(name, n.id);
+    if (!nodeForService.has(n.id)) nodeForService.set(n.id, n.id);
+  }
+  const incidentNode = new Map<string, string>();
+  const severities = new Map<string, IncidentSeverity[]>();
+  for (const incident of overlay.incidents) {
+    const nodeId = incident.service ? nodeForService.get(incident.service) : undefined;
+    const visible = nodeId ? visibleFor(nodeId) : null;
+    if (!visible) continue;
+    incidentNode.set(incident.id, visible);
+    severities.set(visible, [...(severities.get(visible) ?? []), incident.severity]);
+  }
+  const badges = new Map<string, NodeBadge>();
+  for (const [nodeId, list] of severities) {
+    badges.set(nodeId, { count: list.length, severity: highestSeverity(list) });
+  }
+  const links: DrawnIncidentLink[] = [];
+  for (const link of overlay.links) {
+    const source = incidentNode.get(link.from);
+    const target = incidentNode.get(link.to);
+    if (source && target && source !== target) links.push({ source, target, kind: link.kind });
+  }
+  return { badges, links };
+}

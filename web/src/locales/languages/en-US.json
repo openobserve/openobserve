@@ -2129,6 +2129,7 @@
     "data": "Data",
     "alerts": "Alerts",
     "incidents": "Incidents",
+    "incidentMap": "Incident Map",
     "docs": "Docs",
     "billings": "Billing",
     "rum": "RUM",
@@ -14617,7 +14618,37 @@
       "triggerLabel": "{key}: {value}",
       "triggerLabelKey": "{key}:",
       "findingStreamType": "Stream type",
-      "findingStreamName": "Stream name"
+      "findingStreamName": "Stream name",
+      "map": {
+        "subtitle": "Incidents active in the window, on the service graph, with the links between them",
+        "notOnGraph": "Not on the graph",
+        "notOnGraphEmpty": "Every incident in the window is on the graph.",
+        "reason": {
+          "noService": "No service",
+          "notInGraph": "Service not in the service graph"
+        },
+        "nodeIncidents": "Incidents",
+        "nodeIncidentsEmpty": "No incidents on this service in the window.",
+        "noLinks": "No linked incidents.",
+        "linkedIncidents": "Linked incidents",
+        "linkItem": "{service} · {title}",
+        "untitled": "Untitled incident",
+        "more": "{count} more incident is not shown. | {count} more incidents are not shown.",
+        "relation": {
+          "causedBy": "Likely caused by",
+          "causing": "Likely causing",
+          "related": "Possibly related"
+        },
+        "evidence": {
+          "errors": "Calls from {client} to {server} failing since {time}.",
+          "silentEdge": "Calls from {client} to {server} stopped at {time}.",
+          "silentServer": "{server} has been silent since {time}.",
+          "silentClient": "{client} has been silent since {time}."
+        },
+        "viewOnMap": "View on Incident Map",
+        "serviceMapTab": "Service map",
+        "badgeTooltip": "{count} incident, highest {severity} | {count} incidents, highest {severity}"
+      }
     },
     "alertDetails": {
       "sql": "SQL",
@@ -19258,7 +19289,8 @@
         "healthy": "Healthy",
         "degraded": "Degraded",
         "warning": "Warning",
-        "critical": "Critical"
+        "critical": "Critical",
+        "silent": "Silent"
       },
       "range": {
         "healthy": "< 1%",
@@ -19302,7 +19334,23 @@
       "errorAccessDenied": "Access denied. You may not have permission to view the service graph for this organization.",
       "errorServerError": "Server error occurred. Check server logs for details.",
       "errorNetwork": "Network error. Please check your internet connection.",
-      "errorLoadFailed": "Failed to load service graph data. Please check server logs."
+      "errorLoadFailed": "Failed to load service graph data. Please check server logs.",
+      "silentMark": "silent",
+      "showIdle": "Show idle ({count})",
+      "showIdleInfo": "Show services and calls that are quiet now and are not expected at this hour.",
+      "legendSilent": "Silent",
+      "legendLinkedIncidents": "Linked incidents",
+      "legendLikelyCause": "Likely cause",
+      "legendPossiblyRelated": "Possibly related",
+      "silentNote": "Silent: no calls in the last {window} min, where it usually carries {calls}. Last seen {time}.",
+      "silentNoteNoExpectation": "Silent: no calls now, though it usually carries traffic at this hour. Last seen {time}.",
+      "idleNote": "Idle: no calls now, and none expected at this hour. Last seen {time}.",
+      "noteQuietStreams": "No recent trace data from this stream: {streams} | No recent trace data from these streams: {streams}",
+      "noteRemembered": {
+        "skipped_large": "Idle and silent services are not shown: the graph is too large to compare with its past.",
+        "truncated": "Idle and silent services are not shown: reading the past was cut short.",
+        "failed": "Idle and silent services could not be loaded."
+      }
     },
     "openInFullView": "Open in full view",
     "viewLogs": "View Logs",

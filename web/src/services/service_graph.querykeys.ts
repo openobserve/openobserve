@@ -16,7 +16,7 @@
 import { orgKey } from "@/composables/query/keys";
 import { quantizeRange } from "@/composables/query/queryClient";
 import { OVERVIEW_BUCKET_MS } from "./service_graph";
-import type { TopologyRange } from "./service_graph";
+import type { ServiceGraphParams, TopologyRange } from "./service_graph";
 
 /**
  * Keys only, dependency-free apart from `orgKey`, so a write in another domain
@@ -34,4 +34,15 @@ export const topologyKeys = {
       "topology",
       quantizeRange(range.startTime, range.endTime, OVERVIEW_BUCKET_MS),
     ),
+  // Every input the request sends, so two views of one window never share an entry.
+  view: (org: string, params: ServiceGraphParams) =>
+    orgKey(org, "traces", "topology", "view", {
+      ...quantizeRange(params.startTime ?? 0, params.endTime ?? 0),
+      stream: params.streamName ?? "",
+      agent: [params.agentId ?? "", params.agentName ?? "", params.agentEnv ?? ""],
+      remembered: !!params.remembered,
+      around: [...(params.around ?? [])].sort(),
+      incidents: !!params.incidents,
+      aroundIncidents: !!params.aroundIncidents,
+    }),
 };

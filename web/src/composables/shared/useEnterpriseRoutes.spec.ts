@@ -445,7 +445,7 @@ describe("useEnterpriseRoutes.ts", () => {
     // Test 37: iam + synthetics + 6 synthetics sub-routes + 7 oncall + 2 incidents + 2 autoobserve + 2 fleet + workflows = 22
     it("should have enterprise routes structure", () => {
       const routes = useEnterpriseRoutes();
-      expect(routes.length).toBe(30);
+      expect(routes.length).toBe(31);
     });
 
     it("registers the AI Factory tabs under one licence-gated parent", () => {
@@ -513,7 +513,7 @@ describe("useEnterpriseRoutes.ts", () => {
     // Test 38: Should add all routes when both flags are true (iam + synthetics + 6 synthetics sub-routes + 7 oncall + 2 incidents + 2 autoobserve + 2 fleet + workflows + onboarding = 23)
     it("should add all routes when both flags are true", () => {
       const routes = useEnterpriseRoutes();
-      expect(routes.length).toBe(31);
+      expect(routes.length).toBe(32);
     });
 
     // Test 39: Should have all IAM children when both flags are true
