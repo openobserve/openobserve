@@ -42,6 +42,19 @@ describe("ServiceGraphNodeStateNote", () => {
     );
   });
 
+  it("rounds the expected calls, which the server sends as a float", () => {
+    const wrapper = mountNote({
+      id: "payments",
+      state: "silent",
+      last_seen: LAST_SEEN,
+      expected: { window_minutes: 15, calls: 47.983333333333334 },
+    });
+
+    const text = wrapper.get('[data-test="service-graph-node-state-silent"]').text();
+    expect(text).toContain("usually carries 48.");
+    expect(text).not.toContain("47.98");
+  });
+
   it("still says silent when no expectation came with it", () => {
     const wrapper = mountNote({ id: "payments", state: "silent", last_seen: LAST_SEEN });
 

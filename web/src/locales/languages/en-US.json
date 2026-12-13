@@ -13754,7 +13754,6 @@
           "hours6": "6 hours",
           "day": "day"
         },
-        "firstToFire": "First to fire",
         "firingNow": "Firing now",
         "quietNow": "Quiet now",
         "liveRule": "Firing now means its latest check fired. With no check result recorded, it means it fired within its last 2 checks, or in the silence after a firing.",

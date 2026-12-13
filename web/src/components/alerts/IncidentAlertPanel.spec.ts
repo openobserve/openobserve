@@ -185,10 +185,10 @@ describe("IncidentAlertPanel", () => {
 
   it("heads with the name, its tag and where it reads from, and closes from the title row", async () => {
     const wrapper = await mountPanel({
-      summary: summary({ tag: "alerts.incidents.unfold.firstToFire" }),
+      summary: summary({ tag: "alerts.incidents.unfold.disabled" }),
     });
     expect(text(wrapper, "header")).toMatch(
-      /go_gc_rate_high.*Metrics · go_gc_duration_seconds_count · K8s library.*First to fire/,
+      /go_gc_rate_high.*Metrics · go_gc_duration_seconds_count · K8s library.*Disabled/,
     );
     await wrapper.get('[data-test="incident-alert-panel-close"]').trigger("click");
     expect(wrapper.emitted("close")).toHaveLength(1);

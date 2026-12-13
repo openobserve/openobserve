@@ -54,7 +54,7 @@ const silentText = computed(() =>
   props.node.expected
     ? t("traces.serviceGraph.silentNote", {
         window: props.node.expected.window_minutes,
-        calls: props.node.expected.calls,
+        calls: Math.round(props.node.expected.calls),
         time: lastSeen.value,
       })
     : t("traces.serviceGraph.silentNoteNoExpectation", { time: lastSeen.value }),
