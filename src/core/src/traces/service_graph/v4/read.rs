@@ -685,7 +685,7 @@ pub(super) fn visible_matcher(
 }
 
 /// An empty set is refused: `=~""` would match the unlabelled collector series.
-pub fn label_in(label: &str, values: &[String]) -> Result<String, String> {
+fn label_in(label: &str, values: &[String]) -> Result<String, String> {
     if values.is_empty() {
         return Err(format!("no {label} value to match"));
     }
