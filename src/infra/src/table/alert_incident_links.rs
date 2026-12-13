@@ -150,6 +150,15 @@ pub async fn opened_since(
     opened_since_with(get_orm_client_ro().await, org_id, since, limit).await
 }
 
+/// The ops incidents opened at or after `since.0` and resolved at or after `since.1`, uncapped:
+/// the candidate rules cap them after eligibility.
+pub async fn resolved_since(
+    org_id: &str,
+    since: (i64, i64),
+) -> Result<Vec<IncidentSummary>, errors::Error> {
+    resolved_since_with(get_orm_client_ro().await, org_id, since).await
+}
+
 /// The ops incidents among `ids`, whatever their state.
 pub async fn ops_by_ids(
     org_id: &str,
@@ -188,7 +197,21 @@ pub async fn opened_since_with<C: ConnectionTrait>(
     Ok(summaries(org_id)
         .filter(alert_incidents::Column::FirstAlertAt.gte(since))
         .order_by_desc(alert_incidents::Column::FirstAlertAt)
+        .order_by_asc(alert_incidents::Column::Id)
         .limit(limit)
+        .into_model::<IncidentSummary>()
+        .all(conn)
+        .await?)
+}
+
+pub async fn resolved_since_with<C: ConnectionTrait>(
+    conn: &C,
+    org_id: &str,
+    (opened_since, resolved_since): (i64, i64),
+) -> Result<Vec<IncidentSummary>, errors::Error> {
+    Ok(summaries(org_id)
+        .filter(alert_incidents::Column::FirstAlertAt.gte(opened_since))
+        .filter(alert_incidents::Column::ResolvedAt.gte(resolved_since))
         .into_model::<IncidentSummary>()
         .all(conn)
         .await?)
@@ -232,6 +255,7 @@ pub async fn active_between_with<C: ConnectionTrait>(
         .filter(alert_incidents::Column::FirstAlertAt.lte(end))
         .filter(active)
         .order_by_desc(alert_incidents::Column::FirstAlertAt)
+        .order_by_asc(alert_incidents::Column::Id)
         .limit(limit)
         .into_model::<IncidentSummary>()
         .all(conn)
@@ -589,6 +613,40 @@ mod tests {
         let mut got = ids(unresolved);
         got.sort();
         assert_eq!(got, ["mid", "old"]);
+    }
+
+    #[tokio::test]
+    async fn a_capped_read_breaks_onset_ties_by_id() {
+        let db = incidents_db().await;
+        for id in ["c", "a", "d", "b"] {
+            seed(&db, open(id, 10)).await;
+        }
+        let capped = opened_since_with(&db, "acme", 0, 2).await.unwrap();
+        assert_eq!(ids(capped), ["a", "b"]);
+        let (newest, total) = active_between_with(&db, "acme", (0, 20), 3)
+            .await
+            .unwrap();
+        assert_eq!(ids(newest), ["a", "b", "c"]);
+        assert_eq!(total, 4);
+    }
+
+    #[tokio::test]
+    async fn resolved_candidates_are_read_whole_whatever_newer_incidents_exist() {
+        let db = incidents_db().await;
+        let resolved = |at: i64| Seed {
+            status: "resolved",
+            resolved_at: Some(at),
+            ..open("placeholder", 40)
+        };
+        seed(&db, Seed { id: "recent", ..resolved(95) }).await;
+        seed(&db, Seed { id: "stale", ..resolved(50) }).await;
+        seed(&db, Seed { id: "before", first: 20, ..resolved(95) }).await;
+        for i in 0..30 {
+            let id = format!("noise{i}");
+            seed(&db, open(&id, 200 + i)).await;
+        }
+        let found = resolved_since_with(&db, "acme", (30, 90)).await.unwrap();
+        assert_eq!(ids(found), ["recent"]);
     }
 
     #[tokio::test]

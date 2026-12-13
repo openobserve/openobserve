@@ -36,7 +36,7 @@ use o2_enterprise::enterprise::{
 
 use super::{
     linker::{Linker, PairLink},
-    rules::{LinkIncident, MICROS_PER_MINUTE, candidates},
+    rules::{LinkIncident, MICROS_PER_MINUTE, RESOLVED_GRACE, candidates},
 };
 use crate::{alerts::membership_provider::ServerProvider, traces::service_graph::v4};
 
@@ -45,8 +45,6 @@ const COHORT_WINDOW: i64 = 60 * MICROS_PER_MINUTE;
 const COHORT_MAX: u64 = 200;
 /// Candidates open up to four hours before the oldest of the cohort.
 const CANDIDATE_LOOKBACK: i64 = 240 * MICROS_PER_MINUTE;
-/// Incidents read as candidates besides the unresolved ones.
-const POOL_MAX: u64 = 2_000;
 const EVIDENCE_PAD: i64 = 30 * MICROS_PER_MINUTE;
 
 type Pair = (String, String);
@@ -67,8 +65,8 @@ struct Summary {
     written: usize,
 }
 
-/// Links the recent incidents of every org. `owns_claim` is read under each org's lock, since
-/// the election is advisory: two regions that start together can both run.
+/// Links the recent incidents of every org. `owns_claim` is read before the pass and again under
+/// each org's lock, since the election is advisory: two regions that start together can both run.
 pub async fn run_links<F, Fut>(owns_claim: F) -> anyhow::Result<()>
 where
     F: Fn() -> Fut,
@@ -79,8 +77,26 @@ where
     ]) {
         return Ok(());
     }
-    let orgs = crate::organization::list_all_orgs(None).await?;
-    for org in orgs.into_iter().map(|o| o.identifier) {
+    let list_orgs = async || {
+        let orgs = crate::organization::list_all_orgs(None).await?;
+        Ok(orgs.into_iter().map(|o| o.identifier).collect())
+    };
+    run_pass(owns_claim, list_orgs).await
+}
+
+async fn run_pass<F, Fut>(
+    owns_claim: F,
+    list_orgs: impl AsyncFn() -> anyhow::Result<Vec<String>>,
+) -> anyhow::Result<()>
+where
+    F: Fn() -> Fut,
+    Fut: Future<Output = bool>,
+{
+    if !owns_claim().await {
+        return Ok(());
+    }
+    let orgs = list_orgs().await?;
+    for org in unblocked(orgs, crate::db::org_status::is_blocked) {
         let now = config::utils::time::now_micros();
         match has_cohort(&org, now).await {
             Ok(false) => continue,
@@ -103,6 +119,11 @@ where
         }
     }
     Ok(())
+}
+
+/// An org pending deletion, or already past it, gets no new links.
+fn unblocked(orgs: Vec<String>, is_blocked: impl Fn(&str) -> bool) -> Vec<String> {
+    orgs.into_iter().filter(|org| !is_blocked(org)).collect()
 }
 
 async fn has_cohort(org: &str, now: i64) -> anyhow::Result<bool> {
@@ -142,9 +163,8 @@ async fn run_org(org: &str, now: i64) -> anyhow::Result<Summary> {
     let cohort_ids: Vec<String> = cohort.iter().map(|i| i.id.clone()).collect();
     let stored = alert_incident_links::of_incidents(org, &cohort_ids).await?;
     let mut rows = alert_incident_links::unresolved_ops(org).await?;
-    rows.extend(
-        alert_incident_links::opened_since(org, oldest - CANDIDATE_LOOKBACK, POOL_MAX).await?,
-    );
+    let live_since = (oldest - CANDIDATE_LOOKBACK, now - RESOLVED_GRACE);
+    rows.extend(alert_incident_links::resolved_since(org, live_since).await?);
     rows.extend(cohort);
     let known: HashSet<&str> = rows.iter().map(|i| i.id.as_str()).collect();
     let partners: Vec<String> = stored
@@ -584,6 +604,24 @@ mod tests {
         .await
         .unwrap();
         assert_eq!((written, put.into_inner().unwrap()), (1, 1));
+    }
+
+    #[test]
+    fn an_org_pending_deletion_is_not_enumerated() {
+        let orgs = ["acme", "doomed", "other"].map(String::from).to_vec();
+        let kept = unblocked(orgs, |org| org == "doomed");
+        assert_eq!(kept, ["acme", "other"]);
+    }
+
+    #[tokio::test]
+    async fn a_region_outside_the_claim_does_not_list_orgs() {
+        let listed = std::sync::atomic::AtomicBool::new(false);
+        let list = async || {
+            listed.store(true, std::sync::atomic::Ordering::SeqCst);
+            Ok(vec!["acme".to_string()])
+        };
+        run_pass(|| async { false }, list).await.unwrap();
+        assert!(!listed.load(std::sync::atomic::Ordering::SeqCst));
     }
 
     #[tokio::test]

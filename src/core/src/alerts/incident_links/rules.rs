@@ -23,7 +23,7 @@ use infra::table::alert_incident_links::IncidentSummary;
 pub const MICROS_PER_MINUTE: i64 = 60_000_000;
 const FOUR_HOURS: i64 = 240 * MICROS_PER_MINUTE;
 /// A resolved incident stays a candidate this long.
-const RESOLVED_GRACE: i64 = 30 * MICROS_PER_MINUTE;
+pub const RESOLVED_GRACE: i64 = 30 * MICROS_PER_MINUTE;
 const EVIDENCE_PAD: i64 = 30 * MICROS_PER_MINUTE;
 const MAX_CANDIDATES: usize = 200;
 
