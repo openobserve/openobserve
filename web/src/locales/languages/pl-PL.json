@@ -40532,6 +40532,7 @@
       },
       "markRegistered": "Linia przerywana oznacza moment rejestracji reguły, {time}.",
       "markRollout": "Linia przerywana oznacza moment rozpoczęcia wdrażania, {time}.",
+      "chartEnds": "Wykres kończy się 30 dni po początku, {time}; stan poniżej porównuje tydzień wcześniej z ostatnim dniem.",
       "cards": {
         "since": "{count} dziennie od tego czasu",
         "notYet": "Jeszcze nie można zmierzyć",
@@ -40572,7 +40573,7 @@
         "in_effect": "To, co odrzuca reguła, przestało napływać.",
         "not_in_effect": "To, co odrzuca reguła, nadal napływa. Sprawdź, czy zmiana dotarła do każdego nadawcy, oraz odgadnięte klucze.",
         "unknown": "Nic nie napływa, ale cały strumień również ucichł, więc awarii nadawcy nie da się odróżnić od działającej reguły.",
-        "no_baseline": "W tygodniu przed zarejestrowaniem reguły nie napłynęło nic z tego, co odrzuca.",
+        "no_baseline": "Z tygodnia przed rejestracją reguły nie zapisano niczego, co reguła odrzuca: nic nie dotarło albo ten tydzień jest już poza okresem przechowywania strumienia.",
         "too_early": "Reguła została zarejestrowana mniej niż godzinę temu. Otwórz ją ponownie później.",
         "incomplete": "Liczenie przerwano, więc nie da się ocenić działania reguły. Otwórz ją ponownie później.",
         "unknownStream": "Stream ustał, co powoduje też awaria nadawcy. Zostanie uznany za działający, gdy zakończy się wdrożenie Fleet tej zmiany."

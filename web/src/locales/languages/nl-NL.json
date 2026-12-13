@@ -40532,6 +40532,7 @@
       },
       "markRegistered": "De stippellijn markeert wanneer de regel is geregistreerd, {time}.",
       "markRollout": "De stippellijn markeert wanneer de uitrol begon, {time}.",
+      "chartEnds": "De grafiek stopt 30 dagen na het begin, op {time}; de status hieronder vergelijkt de week ervoor met de laatste dag.",
       "cards": {
         "since": "{count} per dag sindsdien",
         "notYet": "Nog niet meetbaar",
@@ -40572,7 +40573,7 @@
         "in_effect": "Wat de regel verwijdert, komt niet meer binnen.",
         "not_in_effect": "Wat de regel verwijdert, komt nog steeds binnen. Controleer of de wijziging elke verzender heeft bereikt, en de geraden sleutels.",
         "unknown": "Er komt niets binnen, maar de hele stream is ook gestopt, dus een uitval van de verzender is niet te onderscheiden van een werkende regel.",
-        "no_baseline": "In de week voordat de regel werd geregistreerd, kwam niets binnen van wat de regel verwijdert.",
+        "no_baseline": "Voor de week vóór de registratie is niets opgeslagen van wat de regel verwijdert: er kwam niets binnen, of die week valt buiten de bewaartermijn van de stream.",
         "too_early": "De regel is minder dan een uur geleden geregistreerd. Open hem later opnieuw.",
         "incomplete": "Een telling is afgebroken, dus het effect van de regel kan niet worden beoordeeld. Open hem later opnieuw.",
         "unknownStream": "De stream is gestopt, wat een defecte zender ook veroorzaakt. Hij telt als actief zodra een Fleet-uitrol van de wijziging klaar is."

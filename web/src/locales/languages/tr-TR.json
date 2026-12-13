@@ -40532,6 +40532,7 @@
       },
       "markRegistered": "Kesikli çizgi, kuralın kaydedildiği anı gösterir: {time}.",
       "markRollout": "Kesikli çizgi, dağıtımın başladığı anı gösterir: {time}.",
+      "chartEnds": "Grafik başlangıcından 30 gün sonra, {time} tarihinde biter; aşağıdaki durum önceki haftayı son günle karşılaştırır.",
       "cards": {
         "since": "O zamandan beri günde {count}",
         "notYet": "Henüz ölçülemiyor",
@@ -40572,7 +40573,7 @@
         "in_effect": "Kuralın bıraktığı veri artık gelmiyor.",
         "not_in_effect": "Kuralın bıraktığı veri hâlâ geliyor. Değişikliğin her göndericiye ulaştığını ve tahmin edilen anahtarları kontrol edin.",
         "unknown": "Hiçbir şey gelmiyor, ancak akışın tamamı da durmuş; bu yüzden bir gönderici kesintisi çalışan bir kuraldan ayırt edilemiyor.",
-        "no_baseline": "Kuralın bıraktığı verinin hiçbiri, kural kaydedilmeden önceki haftada gelmedi.",
+        "no_baseline": "Kuralın kaydedilmesinden önceki haftada kuralın düşürdüğü hiçbir veri saklanmıyor: hiç veri gelmedi ya da o hafta akışın saklama süresini aştı.",
         "too_early": "Kural bir saatten kısa süre önce kaydedildi. Daha sonra yeniden açın.",
         "incomplete": "Bir sayım yarıda kesildi, bu yüzden kuralın etkisi değerlendirilemiyor. Daha sonra yeniden açın.",
         "unknownStream": "Akış durdu; bozuk bir gönderici de buna yol açar. Değişikliğin Fleet dağıtımı tamamlandığında yürürlükte sayılır."

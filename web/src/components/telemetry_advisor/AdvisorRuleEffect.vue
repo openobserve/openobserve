@@ -71,6 +71,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             data-test="telemetry-advisor-effect-chart"
           />
           <OText variant="meta" as="p">{{ markLine }}</OText>
+          <OText
+            v-if="chartEndLine"
+            variant="meta"
+            as="p"
+            data-test="telemetry-advisor-effect-chart-ends"
+          >
+            {{ chartEndLine }}
+          </OText>
         </section>
         <template v-if="measures">
           <div v-if="!effect" class="grid grid-cols-3 gap-3 max-md:grid-cols-1">
@@ -399,6 +407,14 @@ const markLine = computed(() => {
   return view.value?.fleet?.started_at
     ? t("telemetryAdvisor.effect.markRollout", { time })
     : t("telemetryAdvisor.effect.markRegistered", { time });
+});
+
+const chartEndLine = computed(() => {
+  const next = measure.value;
+  if (!next || next.daily.end_time >= next.after.end_time) return null;
+  return t("telemetryAdvisor.effect.chartEnds", {
+    time: raw(formatOrgTime(next.daily.end_time / 1000)),
+  });
 });
 
 const periodLine = computed(() => {

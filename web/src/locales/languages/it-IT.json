@@ -40532,6 +40532,7 @@
       },
       "markRegistered": "La linea tratteggiata indica quando è stata registrata la regola, {time}.",
       "markRollout": "La linea tratteggiata indica quando è iniziato il rollout, {time}.",
+      "chartEnds": "Il grafico si ferma 30 giorni dopo l'inizio, il {time}; lo stato qui sotto confronta la settimana precedente con l'ultimo giorno.",
       "cards": {
         "since": "{count} al giorno da allora",
         "notYet": "Non ancora misurabile",
@@ -40572,7 +40573,7 @@
         "in_effect": "Ciò che la regola scarta ha smesso di arrivare.",
         "not_in_effect": "Ciò che la regola scarta arriva ancora. Verifica che la modifica abbia raggiunto ogni mittente e le chiavi dedotte.",
         "unknown": "Non arriva nulla, ma anche l'intero stream si è fermato, quindi un'interruzione del mittente non è distinguibile da una regola funzionante.",
-        "no_baseline": "Nella settimana precedente alla registrazione della regola non è arrivato nulla di ciò che scarta.",
+        "no_baseline": "Nella settimana prima della registrazione non è memorizzato nulla di ciò che la regola scarta: non è arrivato nulla, oppure quella settimana è oltre la conservazione dello stream.",
         "too_early": "La regola è stata registrata meno di un'ora fa. Riaprila più tardi.",
         "incomplete": "Un conteggio è stato interrotto, quindi l'effetto della regola non può essere valutato. Riaprila più tardi.",
         "unknownStream": "Lo stream si è fermato, cosa che causa anche un mittente guasto. Sarà considerato in vigore quando un rollout Fleet della modifica sarà terminato."

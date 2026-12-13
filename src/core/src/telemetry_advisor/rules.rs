@@ -46,6 +46,8 @@ pub const PREVIEW_DAYS: i64 = 7;
 /// The effect view compares the week before registering with the last day.
 pub const EFFECT_BEFORE_DAYS: i64 = 7;
 pub const EFFECT_AFTER_HOURS: i64 = 24;
+/// The effect chart spans at most this many days, starting the week before the change.
+pub const EFFECT_CHART_DAYS: i64 = 30;
 /// Distinct past search texts a `rows` preview reads.
 pub const DEPENDENCY_TEXTS: usize = 1_000;
 
@@ -340,7 +342,7 @@ pub fn effect_queries(
             "SELECT histogram(_timestamp, '1 day') AS day, COUNT(*) AS total, {quantity} AS quantity FROM {stream} GROUP BY day ORDER BY day"
         ),
         start_time: first,
-        end_time: now,
+        end_time: now.min(first + day_micros(EFFECT_CHART_DAYS)),
     };
     EffectQueries {
         before,
@@ -659,6 +661,10 @@ mod tests {
         assert_eq!((after.start_time, after.end_time), (registered, now));
         let after = effect_queries(&rule, Some(&condition), now - day_micros(3), now).after;
         assert_eq!(after.start_time, now - hour_micros(24));
+        let old = effect_queries(&rule, Some(&condition), now - day_micros(60), now);
+        assert_eq!(old.daily.start_time, now - day_micros(67));
+        assert_eq!(old.daily.end_time, now - day_micros(37));
+        assert_eq!(old.after.end_time, now);
     }
 
     #[test]

@@ -40532,6 +40532,7 @@
       },
       "markRegistered": "La ligne pointillée marque l'enregistrement de la règle : {time}.",
       "markRollout": "La ligne pointillée marque le début du déploiement : {time}.",
+      "chartEnds": "Le graphique s'arrête 30 jours après son début, le {time} ; l'état ci-dessous compare la semaine précédente au dernier jour.",
       "cards": {
         "since": "{count} par jour depuis",
         "notYet": "Pas encore mesurable",
@@ -40572,7 +40573,7 @@
         "in_effect": "Ce que la règle supprime a cessé d'arriver.",
         "not_in_effect": "Ce que la règle supprime arrive toujours. Vérifiez que la modification a atteint tous les émetteurs, ainsi que les clés devinées.",
         "unknown": "Rien n'arrive, mais le flux entier s'est lui aussi arrêté ; une panne de l'émetteur ne peut donc pas être distinguée d'une règle qui fonctionne.",
-        "no_baseline": "Rien de ce que la règle supprime n'est arrivé la semaine précédant son enregistrement.",
+        "no_baseline": "Rien de ce que la règle supprime n'est stocké pour la semaine précédant son enregistrement : rien n'est arrivé, ou cette semaine dépasse la rétention du flux.",
         "too_early": "La règle a été enregistrée il y a moins d'une heure. Rouvrez-la plus tard.",
         "incomplete": "Un comptage a été interrompu, l'effet de la règle ne peut donc pas être évalué. Rouvrez-la plus tard.",
         "unknownStream": "Le stream s'est arrêté, ce que provoque aussi un émetteur en panne. Il sera considéré comme en vigueur une fois un déploiement Fleet de la modification terminé."

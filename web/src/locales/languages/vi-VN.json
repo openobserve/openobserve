@@ -40532,6 +40532,7 @@
       },
       "markRegistered": "Đường nét đứt đánh dấu thời điểm quy tắc được đăng ký, {time}.",
       "markRollout": "Đường nét đứt đánh dấu thời điểm bắt đầu triển khai, {time}.",
+      "chartEnds": "Biểu đồ dừng 30 ngày sau khi bắt đầu, vào {time}; trạng thái bên dưới so sánh tuần trước đó với ngày gần nhất.",
       "cards": {
         "since": "{count} mỗi ngày kể từ đó",
         "notYet": "Chưa thể đo",
@@ -40572,7 +40573,7 @@
         "in_effect": "Dữ liệu mà quy tắc loại bỏ đã ngừng đến.",
         "not_in_effect": "Dữ liệu mà quy tắc loại bỏ vẫn đang đến. Hãy kiểm tra thay đổi đã đến mọi bên gửi chưa và các khóa được đoán.",
         "unknown": "Không có gì đến, nhưng toàn bộ stream cũng đã ngừng, nên không thể phân biệt sự cố bên gửi với một quy tắc đang hoạt động.",
-        "no_baseline": "Không có dữ liệu nào mà quy tắc loại bỏ đến trong tuần trước khi quy tắc được đăng ký.",
+        "no_baseline": "Không có dữ liệu nào mà quy tắc loại bỏ được lưu trong tuần trước khi quy tắc được đăng ký: không có dữ liệu đến, hoặc tuần đó đã vượt quá thời gian lưu giữ của stream.",
         "too_early": "Quy tắc được đăng ký cách đây chưa đầy một giờ. Hãy mở lại sau.",
         "incomplete": "Một lần đếm bị cắt ngang nên không thể đánh giá tác dụng của quy tắc. Hãy mở lại sau.",
         "unknownStream": "Stream đã dừng, điều mà một bên gửi bị hỏng cũng gây ra. Quy tắc được coi là có hiệu lực khi đợt triển khai Fleet của thay đổi hoàn tất."

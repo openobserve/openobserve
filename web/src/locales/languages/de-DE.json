@@ -40532,6 +40532,7 @@
       },
       "markRegistered": "Die gestrichelte Linie markiert, wann die Regel registriert wurde: {time}.",
       "markRollout": "Die gestrichelte Linie markiert, wann der Rollout begann: {time}.",
+      "chartEnds": "Das Diagramm endet 30 Tage nach seinem Beginn, am {time}; der Zustand unten vergleicht die Woche davor mit dem letzten Tag.",
       "cards": {
         "since": "{count} pro Tag seitdem",
         "notYet": "Noch nicht messbar",
@@ -40572,7 +40573,7 @@
         "in_effect": "Was die Regel verwirft, kommt nicht mehr an.",
         "not_in_effect": "Was die Regel verwirft, kommt weiterhin an. Prüfen Sie, ob die Änderung jeden Sender erreicht hat, und die abgeleiteten Schlüssel.",
         "unknown": "Es kommt nichts an, aber der gesamte Stream ist ebenfalls verstummt; ein Ausfall des Senders lässt sich daher nicht von einer funktionierenden Regel unterscheiden.",
-        "no_baseline": "In der Woche vor der Registrierung der Regel kam nichts an, was sie verwirft.",
+        "no_baseline": "Für die Woche vor der Registrierung ist nichts gespeichert, was die Regel verwirft: Es kam nichts an, oder diese Woche liegt außerhalb der Aufbewahrungsdauer des Streams.",
         "too_early": "Die Regel wurde vor weniger als einer Stunde registriert. Öffnen Sie sie später erneut.",
         "incomplete": "Eine Zählung wurde abgebrochen, daher lässt sich die Wirkung der Regel nicht beurteilen. Öffnen Sie sie später erneut.",
         "unknownStream": "Der Stream ist verstummt, was auch ein defekter Sender bewirkt. Er gilt als wirksam, sobald ein Fleet-Rollout der Änderung abgeschlossen ist."

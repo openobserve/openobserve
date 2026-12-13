@@ -40532,6 +40532,7 @@
       },
       "markRegistered": "La línea discontinua marca cuándo se registró la regla, {time}.",
       "markRollout": "La línea discontinua marca cuándo empezó el despliegue, {time}.",
+      "chartEnds": "El gráfico termina 30 días después de su inicio, el {time}; el estado de abajo compara la semana anterior con el último día.",
       "cards": {
         "since": "{count} al día desde entonces",
         "notYet": "Aún no se puede medir",
@@ -40572,7 +40573,7 @@
         "in_effect": "Lo que descarta la regla ha dejado de llegar.",
         "not_in_effect": "Lo que descarta la regla sigue llegando. Compruebe que el cambio llegó a todos los emisores y las claves deducidas.",
         "unknown": "No llega nada, pero todo el stream también se ha detenido, así que una caída del emisor no se distingue de una regla que funciona.",
-        "no_baseline": "No llegó nada de lo que descarta la regla en la semana anterior a su registro.",
+        "no_baseline": "No hay nada almacenado de lo que descarta la regla en la semana anterior a su registro: no llegó nada, o esa semana ya supera la retención del stream.",
         "too_early": "La regla se registró hace menos de una hora. Ábrala de nuevo más tarde.",
         "incomplete": "Un recuento se interrumpió, así que no se puede valorar el efecto de la regla. Vuelva a abrirla más tarde.",
         "unknownStream": "El stream se ha detenido, algo que también provoca un emisor averiado. Contará como en vigor cuando termine un despliegue de Fleet con el cambio."

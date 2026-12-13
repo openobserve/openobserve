@@ -40532,6 +40532,7 @@
       },
       "markRegistered": "A linha tracejada marca quando a regra foi registada, {time}.",
       "markRollout": "A linha tracejada marca quando a implementação começou, {time}.",
+      "chartEnds": "O gráfico termina 30 dias após o início, em {time}; o estado abaixo compara a semana anterior com o último dia.",
       "cards": {
         "since": "{count} por dia desde então",
         "notYet": "Ainda não mensurável",
@@ -40572,7 +40573,7 @@
         "in_effect": "O que a regra descarta deixou de chegar.",
         "not_in_effect": "O que a regra descarta continua a chegar. Verifique se a alteração chegou a todos os emissores e as chaves deduzidas.",
         "unknown": "Não chega nada, mas toda a stream também parou, pelo que uma falha do emissor não se distingue de uma regra a funcionar.",
-        "no_baseline": "Nada do que a regra descarta chegou na semana anterior ao seu registo.",
+        "no_baseline": "Não há nada guardado do que a regra descarta na semana anterior ao seu registo: nada chegou, ou essa semana já ultrapassa a retenção do stream.",
         "too_early": "A regra foi registada há menos de uma hora. Abra-a novamente mais tarde.",
         "incomplete": "Uma contagem foi interrompida, por isso o efeito da regra não pode ser avaliado. Abra-a novamente mais tarde.",
         "unknownStream": "O stream parou, o que um emissor avariado também provoca. Conta como em vigor quando terminar uma implementação Fleet da alteração."
