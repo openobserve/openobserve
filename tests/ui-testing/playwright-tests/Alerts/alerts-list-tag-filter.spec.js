@@ -53,16 +53,16 @@ test.describe('Alerts list — filter by tag (#17472)', { tag: ['@alerts', '@ale
     await seed(page, both, [a, b]);
     await seed(page, onlyB, [b]);
 
-    await pm.alertListTagFilterPage.openFolder(folder);
-    await pm.alertListTagFilterPage.expectRows([onlyA, both, onlyB], []);
+    await pm.alertListFiltersPage.openFolder(folder);
+    await pm.alertListFiltersPage.expectRows([onlyA, both, onlyB], []);
 
-    await pm.alertListTagFilterPage.toggleTags([a]);
-    await pm.alertListTagFilterPage.expectRows([onlyA, both], [onlyB]);
+    await pm.alertListFiltersPage.toggleTags([a]);
+    await pm.alertListFiltersPage.expectRows([onlyA, both], [onlyB]);
 
-    await pm.alertListTagFilterPage.toggleTags([b]);
-    await pm.alertListTagFilterPage.expectRows([both], [onlyA, onlyB]);
+    await pm.alertListFiltersPage.toggleTags([b]);
+    await pm.alertListFiltersPage.expectRows([both], [onlyA, onlyB]);
 
-    await pm.alertListTagFilterPage.toggleTags([a, b]);
-    await pm.alertListTagFilterPage.expectRows([onlyA, both, onlyB], []);
+    await pm.alertListFiltersPage.toggleTags([a, b]);
+    await pm.alertListFiltersPage.expectRows([onlyA, both, onlyB], []);
   });
 });
