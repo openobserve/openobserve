@@ -32,7 +32,7 @@ use infra::{
     db::{get_orm_client_ro, get_orm_client_rw},
     errors::{DbError, Error as InfraError},
     table::{
-        advisor_rules::{self, NewRule, PENDING},
+        advisor_rules::{self, FleetDraft, NewRule, PENDING},
         entity::fleet_configs::Model as FleetConfig,
         fleet_collectors, fleet_configs, fleet_rollouts,
     },
@@ -291,38 +291,28 @@ pub fn plan_of(slot: &PipelineSlot, stream: &str) -> (Option<PipelinePlan>, Opti
     }
 }
 
-/// Confirms a pending rule whose write landed after its apply gave up; whether it did.
+/// Confirms a pending pipeline rule whose write landed after its apply gave up; whether it did.
+/// A Fleet rule is confirmed in its draft's transaction, so a pending one never landed.
 pub async fn confirm_if_landed(
     org: &str,
     rule: &advisor_rules::Model,
     valid: &ValidTarget,
 ) -> Result<bool, ReadError> {
-    let landed = if let Some(id) = &rule.pipeline_id {
-        let wanted = advisor_pipeline_condition(None, valid);
-        let stored = infra::pipeline::get_by_id(id)
-            .await
-            .ok()
-            .and_then(|p| advisor_condition(&p, org, &rule.stream_name));
-        match (wanted, stored) {
-            (
-                Some(ConditionList::AndNode { and: wanted }),
-                Some(ConditionList::AndNode { and }),
-            ) => wanted.iter().all(|w| and.contains(w)),
-            _ => false,
+    let Some(id) = &rule.pipeline_id else {
+        return Ok(false);
+    };
+    let params = StreamParams::new(org, &rule.stream_name, StreamType::Logs);
+    let stored = infra::pipeline::get_by_stream(&params)
+        .await
+        .map_err(anyhow::Error::from)?
+        .into_iter()
+        .find(|p| &p.id == id)
+        .and_then(|p| advisor_condition(&p, org, &rule.stream_name));
+    let landed = match (advisor_pipeline_condition(None, valid), stored) {
+        (Some(ConditionList::AndNode { and: wanted }), Some(ConditionList::AndNode { and })) => {
+            wanted.iter().all(|w| and.contains(w))
         }
-    } else if let Some(config_id) = &rule.fleet_config_id {
-        let kind: RuleKind = rule.kind.parse().map_err(|e: String| anyhow::anyhow!(e))?;
-        let processor = processor_id(kind, &rule.id);
-        let draft = fleet_configs::get_with(get_orm_client_ro().await, org, config_id)
-            .await?
-            .and_then(|c| c.draft_yaml)
-            .is_some_and(|d| runs_processor(&d, &processor));
-        draft
-            || !versions_carrying(org, rule, config_id, &processor)
-                .await?
-                .is_empty()
-    } else {
-        false
+        _ => false,
     };
     if landed {
         confirm(org, &rule.id).await?;
@@ -345,7 +335,7 @@ pub async fn fleet_effect(
     let kind: RuleKind = rule.kind.parse().map_err(|e: String| anyhow::anyhow!(e))?;
     let processor = processor_id(kind, &rule.id);
     let versions_carrying = versions_carrying(org, rule, &config_id, &processor).await?;
-    let running_fleets =
+    let running =
         fleet_collectors::fleets_running_with(conn, org, &config_id, &versions_carrying).await?;
     let facts = FleetFacts {
         draft_carries: config
@@ -354,7 +344,7 @@ pub async fn fleet_effect(
             .is_some_and(|d| runs_processor(d, &processor)),
         versions_carrying,
         rollouts: rollouts_of(org, &config_id).await?,
-        running_fleets,
+        running,
     };
     let (state, version, started_at) = match fleet_state(&facts) {
         FleetState::DraftInFleet => ("draft_in_fleet", None, None),
@@ -408,20 +398,28 @@ async fn apply_fleet(
         rule.fleet_pipeline = Some(choice.pipeline.clone());
     })?;
     add_pending(org, rule).await?;
-    let saved = fleet_configs::save_draft_if_with(
+    let draft = FleetDraft {
+        config_id: &choice.config_id,
+        yaml: &edited,
+        by: user,
+        expected_latest: expected.latest_version,
+        expected_draft_at: expected.draft_at,
+    };
+    let saved = advisor_rules::confirm_with_draft(
         get_orm_client_rw().await,
         org,
-        &choice.config_id,
-        &edited,
-        user,
+        &request.id,
         now_micros(),
-        expected.latest_version,
-        expected.draft_at,
+        &draft,
     )
     .await;
     match saved {
-        Ok(1..) => confirm(org, &request.id).await,
-        Ok(0) => {
+        Ok(Some(true)) => rule_view(org, &request.id).await,
+        Ok(None) => Err(ReadError::Conflict(
+            "tracking was stopped while the change was being applied, so nothing was saved"
+                .to_string(),
+        )),
+        Ok(Some(false)) => {
             drop_pending(org, &request.id).await;
             Err(changed(&choice.config_id))
         }
@@ -707,9 +705,12 @@ async fn add_pending(org: &str, rule: NewRule) -> Result<(), ReadError> {
 }
 
 async fn confirm(org: &str, id: &str) -> Result<RuleView, ReadError> {
-    let conn = get_orm_client_rw().await;
-    advisor_rules::confirm(conn, org, id, now_micros()).await?;
-    let rule = advisor_rules::get(conn, org, id)
+    advisor_rules::confirm(get_orm_client_rw().await, org, id, now_micros()).await?;
+    rule_view(org, id).await
+}
+
+async fn rule_view(org: &str, id: &str) -> Result<RuleView, ReadError> {
+    let rule = advisor_rules::get(get_orm_client_rw().await, org, id)
         .await?
         .ok_or_else(|| ReadError::NotFound(format!("rule {id} not found")))?;
     Ok(RuleView::from_rule(&rule))

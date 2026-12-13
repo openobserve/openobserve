@@ -369,23 +369,26 @@ pub async fn count_by_config_with<C: ConnectionTrait>(
         .collect())
 }
 
-/// Fleets with a collector now running one of `versions` of `config_id`.
+/// Each fleet and version, among `versions` of `config_id`, that a collector now runs.
 pub async fn fleets_running_with<C: ConnectionTrait>(
     conn: &C,
     org_id: &str,
     config_id: &str,
     versions: &[i64],
-) -> Result<Vec<String>, errors::Error> {
+) -> Result<Vec<(String, i64)>, errors::Error> {
     if versions.is_empty() {
         return Ok(Vec::new());
     }
     Ok(Entity::find()
         .select_only()
         .column(Column::FleetId)
+        .column(Column::EffectiveConfigVersion)
         .distinct()
         .filter(Column::OrgId.eq(org_id))
         .filter(Column::EffectiveConfigId.eq(config_id))
         .filter(Column::EffectiveConfigVersion.is_in(versions.iter().copied()))
+        .order_by_asc(Column::FleetId)
+        .order_by_asc(Column::EffectiveConfigVersion)
         .into_tuple()
         .all(conn)
         .await?)
@@ -464,12 +467,21 @@ mod tests {
                 running("a", "f1", 2),
                 running("b", "f1", 2),
                 running("c", "f2", 3),
+                running("e", "f1", 3),
                 in_fleet("d", "f3"),
             ],
         )
         .await;
         let fleets = |versions: &'static [i64]| fleets_running_with(&db, "o1", "edge", versions);
-        assert_eq!(fleets(&[2]).await.unwrap(), vec!["f1".to_string()]);
+        assert_eq!(fleets(&[2]).await.unwrap(), vec![("f1".to_string(), 2)]);
+        assert_eq!(
+            fleets(&[2, 3]).await.unwrap(),
+            vec![
+                ("f1".to_string(), 2),
+                ("f1".to_string(), 3),
+                ("f2".to_string(), 3)
+            ]
+        );
         assert!(fleets(&[4]).await.unwrap().is_empty());
         assert!(fleets(&[]).await.unwrap().is_empty());
     }

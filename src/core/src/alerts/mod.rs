@@ -1114,7 +1114,7 @@ impl ConditionExt for Condition {
                 matches!(self.operator, Operator::EqualTo)
                     && matches!(&self.value, Value::String(v) if v == "null")
             }
-            _ => evaluate_typed(val, &self.operator, &self.value),
+            _ => evaluate_typed(val, &self.operator, &self.value, self.is_case_insensitive()),
         }
     }
 }
@@ -1423,13 +1423,13 @@ fn evaluate_condition(
                 }
             }
         }
-        _ => evaluate_typed(val, operator, condition_value),
+        _ => evaluate_typed(val, operator, condition_value, ignore_case),
     }
 }
 
 /// A non-string field; a literal of another type matches nothing, so only `!=` and `not contains`
 /// hold.
-fn evaluate_typed(val: &Value, operator: &Operator, literal: &Value) -> bool {
+fn evaluate_typed(val: &Value, operator: &Operator, literal: &Value, ignore_case: bool) -> bool {
     let unequal = matches!(operator, Operator::NotEqualTo | Operator::NotContains);
     // A text column stores a number or boolean as its text, which the preview's LIKE then reads.
     if matches!(val, Value::Number(_) | Value::Bool(_))
@@ -1438,7 +1438,12 @@ fn evaluate_typed(val: &Value, operator: &Operator, literal: &Value) -> bool {
         let (Some(text), Some(needle)) = (scalar_text(val), scalar_text(literal)) else {
             return unequal;
         };
-        return text.contains(needle.as_ref()) == matches!(operator, Operator::Contains);
+        let found = if ignore_case {
+            text.to_lowercase().contains(&needle.to_lowercase())
+        } else {
+            text.contains(needle.as_ref())
+        };
+        return found == matches!(operator, Operator::Contains);
     }
     match val {
         Value::Number(number) => {
@@ -1464,6 +1469,8 @@ fn evaluate_typed(val: &Value, operator: &Operator, literal: &Value) -> bool {
         Value::Bool(val) => {
             let literal = if literal.is_boolean() {
                 literal.as_bool()
+            } else if ignore_case {
+                literal.as_str().and_then(|v| v.to_lowercase().parse().ok())
             } else {
                 literal.as_str().and_then(|v| v.parse().ok())
             };

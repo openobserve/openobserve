@@ -307,6 +307,7 @@ import { raw, useI18nTyped } from "@/types/i18n";
 import { formatBytes, formatCount, formatOrgTime } from "@/utils/formatters";
 import {
   serverMessage,
+  type CountQuery,
   type DraftToken,
   type FleetChoice,
   type PreviewBody,
@@ -379,11 +380,13 @@ const previewQuery = useQuery(() =>
 const preview = computed(() => previewQuery.data.value ?? null);
 const target = computed<RuleTarget | null>(() => body.value?.target ?? null);
 
-let countedSql = "";
+const countKey = (query: CountQuery | null | undefined) =>
+  query ? `${query.sql}\n${query.start_time}\n${query.end_time}` : "";
+const countedKey = ref("");
 const runCount = () => {
   const query = preview.value?.count;
   if (!query || !target.value) return;
-  countedSql = query.sql;
+  countedKey.value = countKey(query);
   count.run({
     streamType: "logs",
     sql: query.sql,
@@ -395,11 +398,13 @@ const runCount = () => {
 watch(
   () => [dropRequest.open, preview.value?.count] as const,
   ([open, query]) => {
-    if (!open) return count.cancel();
-    if (!query) return;
+    if (!open || !query) {
+      countedKey.value = "";
+      return count.cancel();
+    }
     const settled =
       count.state.value === "running" || (count.state.value === "done" && !count.partial.value);
-    if (query.sql !== countedSql || !settled) runCount();
+    if (countKey(query) !== countedKey.value || !settled) runCount();
   },
   { flush: "post" },
 );
@@ -441,7 +446,11 @@ const applyKeys = () => {
 
 const summary = computed(() => countSummary(count.hits.value, PREVIEW_DAYS));
 const countComplete = computed(
-  () => count.state.value === "done" && !count.partial.value && count.hits.value.length > 0,
+  () =>
+    count.state.value === "done" &&
+    !count.partial.value &&
+    count.hits.value.length > 0 &&
+    countedKey.value === countKey(preview.value?.count),
 );
 const countLine = computed(() => {
   const value = summary.value;

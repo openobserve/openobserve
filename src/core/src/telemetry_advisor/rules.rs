@@ -744,6 +744,23 @@ mod tests {
     }
 
     #[test]
+    fn a_case_insensitive_rule_folds_a_boolean_as_the_preview_does() {
+        use crate::alerts::ConditionExt;
+        let folded = |op, value| {
+            let mut item = term("body", op, json!(value));
+            if let ConditionItem::Condition(c) = &mut item {
+                c.case_insensitive = Some(true);
+            }
+            advisor_pipeline_condition(None, &rows(vec![item])).unwrap()
+        };
+        let raw = record_of(json!({"body": true}));
+        assert!(folded(Operator::NotContains, "TR").evaluate(&raw));
+        assert!(!folded(Operator::Contains, "TR").evaluate(&raw));
+        assert!(!folded(Operator::EqualTo, "TRUE").evaluate(&raw));
+        assert!(folded(Operator::NotEqualTo, "TRUE").evaluate(&raw));
+    }
+
+    #[test]
     fn a_value_with_an_outer_double_quote_is_not_written_by_the_advisor() {
         let quoted = rows(vec![term("body", Operator::Contains, json!("\""))]);
         assert_eq!(quoted_literal(&quoted), Some("\""));

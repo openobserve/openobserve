@@ -17,7 +17,7 @@
 
 use sea_orm::{
     ActiveValue::Set, ColumnTrait, Condition, ConnectionTrait, DbErr, EntityTrait, QueryFilter,
-    QueryOrder, SqlErr, sea_query::Expr,
+    QueryOrder, SqlErr, TransactionTrait, sea_query::Expr,
 };
 
 pub use super::entity::advisor_rules::Model;
@@ -46,6 +46,15 @@ pub struct NewRule {
     pub fleet_base_version: Option<i64>,
     pub fleet_pipeline: Option<String>,
     pub pipeline_id: Option<String>,
+}
+
+/// The Fleet draft a pending rule's apply saves, on the version and draft it was made from.
+pub struct FleetDraft<'a> {
+    pub config_id: &'a str,
+    pub yaml: &'a str,
+    pub by: &'a str,
+    pub expected_latest: i64,
+    pub expected_draft_at: Option<i64>,
 }
 
 pub async fn list<C: ConnectionTrait>(conn: &C, org: &str) -> Result<Vec<Model>, Error> {
@@ -142,6 +151,37 @@ pub async fn confirm<C: ConnectionTrait>(
         .exec(conn)
         .await?;
     Ok(result.rows_affected > 0)
+}
+
+/// Confirms a pending rule and saves its draft in one transaction, so stopping the rule and a late
+/// save exclude each other; `None` when the rule is gone, `Some(false)` when the draft moved.
+pub async fn confirm_with_draft<C: TransactionTrait>(
+    db: &C,
+    org: &str,
+    id: &str,
+    now: i64,
+    draft: &FleetDraft<'_>,
+) -> Result<Option<bool>, Error> {
+    let txn = db.begin().await?;
+    if !confirm(&txn, org, id, now).await? {
+        return Ok(None);
+    }
+    let saved = super::fleet_configs::save_draft_if_with(
+        &txn,
+        org,
+        draft.config_id,
+        draft.yaml,
+        draft.by,
+        now,
+        draft.expected_latest,
+        draft.expected_draft_at,
+    )
+    .await?;
+    if saved == 0 {
+        return Ok(Some(false));
+    }
+    txn.commit().await?;
+    Ok(Some(true))
 }
 
 /// The rules whose change lives in one Advisor pipeline.
@@ -321,5 +361,66 @@ mod tests {
         assert!(delete_settled(&db, "acme", "r2", 10).await.unwrap());
         assert!(delete_settled(&db, "acme", "r1", 11).await.unwrap());
         assert!(list(&db, "acme").await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_draft_is_saved_only_while_its_rule_is_pending() {
+        use crate::table::{fleet_configs, migration::create_fleet_collectors_for_test};
+        let db = db().await;
+        create_fleet_collectors_for_test(&db).await.unwrap();
+        let config = fleet_configs::Model {
+            org_id: "acme".into(),
+            id: "c1".into(),
+            description: String::new(),
+            latest_version: 1,
+            draft_yaml: Some("old".into()),
+            draft_by: None,
+            draft_at: Some(5),
+            updated_at: 5,
+            updated_by: "u@acme".into(),
+            live_version: None,
+        };
+        fleet_configs::insert_with(&db, config).await.unwrap();
+        let draft = |at| FleetDraft {
+            config_id: "c1",
+            yaml: "new",
+            by: "u@acme",
+            expected_latest: 1,
+            expected_draft_at: Some(at),
+        };
+        let pending = |id| NewRule {
+            state: PENDING.into(),
+            ..rule(id, id)
+        };
+        let stored = |db| async move {
+            fleet_configs::get_with(db, "acme", "c1")
+                .await
+                .unwrap()
+                .unwrap()
+                .draft_yaml
+        };
+
+        add(&db, "acme", pending("r1"), 10).await.unwrap();
+        assert!(delete_settled(&db, "acme", "r1", 11).await.unwrap());
+        let late = confirm_with_draft(&db, "acme", "r1", 20, &draft(5)).await;
+        assert_eq!(late.unwrap(), None, "a stopped rule saves nothing");
+        assert_eq!(stored(&db).await.as_deref(), Some("old"));
+
+        add(&db, "acme", pending("r2"), 10).await.unwrap();
+        let moved = confirm_with_draft(&db, "acme", "r2", 20, &draft(4)).await;
+        assert_eq!(moved.unwrap(), Some(false));
+        assert_eq!(
+            get(&db, "acme", "r2").await.unwrap().unwrap().state,
+            PENDING
+        );
+        assert_eq!(stored(&db).await.as_deref(), Some("old"));
+
+        let saved = confirm_with_draft(&db, "acme", "r2", 20, &draft(5)).await;
+        assert_eq!(saved.unwrap(), Some(true));
+        assert_eq!(
+            get(&db, "acme", "r2").await.unwrap().unwrap().state,
+            REGISTERED
+        );
+        assert_eq!(stored(&db).await.as_deref(), Some("new"));
     }
 }
