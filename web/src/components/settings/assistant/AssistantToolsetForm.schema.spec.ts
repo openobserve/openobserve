@@ -443,7 +443,8 @@ describe("toolset form schema and payload", () => {
           client_id: "app-1",
           client_secret: "***",
           scope: "read write",
-          extra_params: { audience: "***" },
+          // The server returns these as typed: they are vendor knobs, not secrets.
+          extra_params: { audience: "api" },
           connected_as: "bot@example.com",
           expires_at: 1_900_000_000_000_000,
           access_token: "***",
@@ -461,7 +462,7 @@ describe("toolset form schema and payload", () => {
         client_id: "app-1",
         scope: "read write",
         secret: { value: null, state: "unchanged" },
-        params: [{ key: "audience", value: null, state: "unchanged" }],
+        params: [{ key: "audience", value: "api", state: "new" }],
       });
       expect(JSON.stringify(auth)).not.toMatch(/access_token|refresh_token|bot@example|expires_at/);
     });
@@ -476,7 +477,10 @@ describe("toolset form schema and payload", () => {
         client_id: "app-1",
         client_secret: SECRET_MASK,
         scope: "read",
-        extra_params: { audience: SECRET_MASK },
+        extra_params: { audience: "api" },
+      });
+      expect(toolsetDataOf(toolsetFormOf(CONNECTED, false), false).auth).toMatchObject({
+        extra_params: { audience: "api" },
       });
     });
 
@@ -495,7 +499,6 @@ describe("toolset form schema and payload", () => {
       values.name = "pagerduty";
       expect(issuesOf(values, { ...NONE, editing: true })).toEqual([
         "mcp.auth.secret.value=aiToolset.clientSecretRequired",
-        "mcp.auth.params.0.value=assistant.toolsets.form.enterAgain",
       ]);
       values.mcp.auth.authorize_url = "http://idp.example/authorize";
       values.mcp.auth.token_url = "";

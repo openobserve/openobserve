@@ -62,7 +62,8 @@ export interface SharedOAuthApp {
   client_secret?: string;
   authorize_url: string;
   token_url: string;
-  scope: string;
+  /** Absent when the app has no scope. */
+  scope?: string;
 }
 
 export interface SharedOAuthApps {

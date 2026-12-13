@@ -134,12 +134,42 @@ pub enum ConnectionRefusal {
     NotMcp {
         connection: AutoResolveConnectionRef,
     },
+    #[error("{} signs in with OAuth, which AutoResolve can't use. Choose another MCP.", connection.name)]
+    NeedsSignIn {
+        connection: AutoResolveConnectionRef,
+    },
     #[error("{}", removed_text(connections))]
     Removed {
         connections: Vec<AutoResolveConnectionRef>,
     },
     #[error(transparent)]
     Db(anyhow::Error),
+}
+
+/// What a toolset is to AutoResolve, which only runs MCPs it can reach without a sign-in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ToolsetFit {
+    Mcp,
+    NotMcp,
+    /// An MCP authorized through a browser sign-in; AutoResolve's turns get no such token.
+    NeedsSignIn,
+}
+
+impl ToolsetFit {
+    fn of(toolset: &org_ai_toolsets::OrgToolset) -> Self {
+        if toolset.kind.parse::<ToolsetKind>() != Ok(ToolsetKind::Mcp) {
+            return Self::NotMcp;
+        }
+        let data = toolset
+            .data
+            .as_deref()
+            .and_then(|d| serde_json::from_str::<Value>(d).ok());
+        let auth = data.as_ref().and_then(|d| d.pointer("/auth/type"));
+        match auth.and_then(Value::as_str) {
+            Some("oauth_authorization_code") => Self::NeedsSignIn,
+            _ => Self::Mcp,
+        }
+    }
 }
 
 /// Looks up a connection by id or connection key; tests pass a fixture that needs no
@@ -152,10 +182,10 @@ pub(crate) trait ConnectionSource: Send + Sync {
         name_or_id: &str,
     ) -> anyhow::Result<Option<AutoResolveConnection>>;
 
-    /// The toolset with this id of any kind, as its name and whether it is an MCP connection.
-    async fn toolset(&self, org: &str, id: &str) -> anyhow::Result<Option<(String, bool)>> {
+    /// The toolset with this id of any kind, as its name and what AutoResolve can do with it.
+    async fn toolset(&self, org: &str, id: &str) -> anyhow::Result<Option<(String, ToolsetFit)>> {
         let found = self.get(org, id).await?.filter(|c| c.id == id);
-        Ok(found.map(|c| (c.name, true)))
+        Ok(found.map(|c| (c.name, ToolsetFit::Mcp)))
     }
 }
 
@@ -172,11 +202,11 @@ impl ConnectionSource for LiveConnections {
         autoresolve_connection(org, name_or_id).await
     }
 
-    async fn toolset(&self, org: &str, id: &str) -> anyhow::Result<Option<(String, bool)>> {
+    async fn toolset(&self, org: &str, id: &str) -> anyhow::Result<Option<(String, ToolsetFit)>> {
         let found = org_ai_toolsets::get(org, id).await?.filter(|t| t.id == id);
         Ok(found.map(|t| {
-            let mcp = t.kind.parse::<ToolsetKind>() == Ok(ToolsetKind::Mcp);
-            (t.name, mcp)
+            let fit = ToolsetFit::of(&t);
+            (t.name, fit)
         }))
     }
 }
@@ -205,7 +235,7 @@ impl ConnectionSource for Listable<'_> {
         Ok(found.filter(|c| self.permits(org, &c.id)))
     }
 
-    async fn toolset(&self, org: &str, id: &str) -> anyhow::Result<Option<(String, bool)>> {
+    async fn toolset(&self, org: &str, id: &str) -> anyhow::Result<Option<(String, ToolsetFit)>> {
         let found = self.source.toolset(org, id).await?;
         Ok(found.filter(|_| self.permits(org, id)))
     }
@@ -499,21 +529,23 @@ pub(crate) async fn validate_connections(
             }
         });
     }
-    let chosen: Vec<(AutoResolveConnectionRef, bool)> = found
+    let chosen: Vec<(AutoResolveConnectionRef, ToolsetFit)> = found
         .into_iter()
         .filter_map(|(id, toolset)| toolset.map(|t| (id, t)))
-        .map(|(id, (name, mcp))| {
+        .map(|(id, (name, fit))| {
             let connection = AutoResolveConnectionRef {
                 id,
                 name,
                 removed: false,
             };
-            (connection, mcp)
+            (connection, fit)
         })
         .collect();
-    if let Some((connection, _)) = chosen.iter().find(|(_, mcp)| !mcp) {
-        return Err(ConnectionRefusal::NotMcp {
-            connection: connection.clone(),
+    if let Some((connection, fit)) = chosen.iter().find(|(_, fit)| *fit != ToolsetFit::Mcp) {
+        let connection = connection.clone();
+        return Err(match fit {
+            ToolsetFit::NeedsSignIn => ConnectionRefusal::NeedsSignIn { connection },
+            _ => ConnectionRefusal::NotMcp { connection },
         });
     }
     Ok(chosen.into_iter().map(|(c, _)| c).collect())
@@ -762,12 +794,16 @@ mod tests {
             unreachable!("the check reads toolsets of any kind")
         }
 
-        async fn toolset(&self, _org: &str, id: &str) -> anyhow::Result<Option<(String, bool)>> {
+        async fn toolset(
+            &self,
+            _org: &str,
+            id: &str,
+        ) -> anyhow::Result<Option<(String, ToolsetFit)>> {
             self.0.fetch_add(1, Ordering::Relaxed);
             Ok(match id {
-                "c1" => Some(("code-host".into(), true)),
-                "c2" => Some(("k8s".into(), true)),
-                "c3" => Some(("runner".into(), false)),
+                "c1" => Some(("code-host".into(), ToolsetFit::Mcp)),
+                "c2" => Some(("k8s".into(), ToolsetFit::Mcp)),
+                "c3" => Some(("runner".into(), ToolsetFit::NotMcp)),
                 _ => None,
             })
         }
@@ -821,6 +857,79 @@ mod tests {
                 got,
                 want.map(<[&str]>::to_vec).map_err(str::to_string),
                 "{case}"
+            );
+        }
+    }
+
+    /// The meta store CI configures through `ZO_META_STORE`, with the cipher toolset rows need.
+    async fn meta_store_with_cipher() -> bool {
+        static ONCE: tokio::sync::OnceCell<()> = tokio::sync::OnceCell::const_new();
+        if std::env::var("ZO_META_STORE").is_err() {
+            eprintln!("skipped: needs the meta store CI configures through ZO_META_STORE");
+            return false;
+        }
+        ONCE.get_or_init(|| async {
+            infra::db_init().await.expect("meta store");
+            infra::table::migrate().await.expect("migrations");
+            infra::table::cipher::boot(None).await.expect("cipher");
+        })
+        .await;
+        true
+    }
+
+    #[tokio::test]
+    async fn a_run_refuses_a_stored_mcp_that_signs_in_with_oauth() {
+        if !meta_store_with_cipher().await {
+            return;
+        }
+        let org = format!("ar_signin_{}", config::ider::uuid());
+        let mut ids = HashMap::new();
+        for (name, auth) in [
+            ("k8s", json!({"type": "oauth_client_credentials"})),
+            (
+                "slack",
+                json!({"type": "oauth_authorization_code", "app": "shared"}),
+            ),
+        ] {
+            let id = config::ider::ksuid();
+            let data = json!({"url": "https://mcp.example.com/mcp", "auth": auth});
+            org_ai_toolsets::add(org_ai_toolsets::OrgToolset {
+                id: id.clone(),
+                org: org.clone(),
+                name: name.into(),
+                kind: "mcp".into(),
+                description: None,
+                data: Some(data.to_string()),
+                created_by: "rita@example.com".into(),
+                created_at: 1,
+                updated_at: 1,
+                region_only: false,
+                origin_region: None,
+                enabled: true,
+                status_state: None,
+                status_since: None,
+                last_error: None,
+                last_used_at: None,
+            })
+            .await
+            .unwrap();
+            ids.insert(name, id);
+        }
+        let none = HashMap::new();
+        let check = |chosen: &[&str]| {
+            let chosen: Vec<String> = chosen.iter().map(|name| ids[name].clone()).collect();
+            let org = org.clone();
+            let none = &none;
+            async move { validate_connections(&LiveConnections, &org, &chosen, none).await }
+        };
+        let k8s = check(&["k8s"]).await.unwrap();
+        assert_eq!(k8s[0].name, "k8s");
+        for chosen in [&["slack"][..], &["k8s", "slack"]] {
+            let refused = check(chosen).await.unwrap_err();
+            assert_eq!(
+                refused.to_string(),
+                "slack signs in with OAuth, which AutoResolve can't use. Choose another MCP.",
+                "{chosen:?}"
             );
         }
     }

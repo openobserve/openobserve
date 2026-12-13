@@ -521,6 +521,19 @@ pub async fn record_health_with<C: ConnectionTrait>(
     Ok(())
 }
 
+/// Forget the stored health, so the toolset reads as never used until its next use or test.
+pub async fn clear_health(org: &str, id: &str) -> Result<(), errors::Error> {
+    Entity::update_many()
+        .col_expr(Column::StatusState, Expr::value(Option::<String>::None))
+        .col_expr(Column::StatusSince, Expr::value(Option::<i64>::None))
+        .col_expr(Column::LastError, Expr::value(Option::<String>::None))
+        .filter(Column::Org.eq(org))
+        .filter(Column::Id.eq(id))
+        .exec(get_orm_client_rw().await)
+        .await?;
+    Ok(())
+}
+
 #[cfg(any(test, feature = "test-utils"))]
 pub async fn create_table_for_tests(
     db: &sea_orm::DatabaseConnection,

@@ -360,9 +360,20 @@ function formAuthOf(stored: unknown, mergeSecrets: boolean): ToolsetFormAuth {
     secret: kept
       ? { key: "client_secret", value: null, state: "unchanged", stored: "client_secret" }
       : emptySecret(),
-    params: secretRowsOf(extra_params, mergeSecrets),
+    params:
+      auth.type === AUTHORIZATION_CODE
+        ? plainRowsOf(extra_params)
+        : secretRowsOf(extra_params, mergeSecrets),
     extra,
   };
+}
+
+/** Authorization-code extra params go to the browser in the authorize URL, so the server returns them as typed. */
+function plainRowsOf(value: unknown): SecretRow[] {
+  if (!isRecord(value)) return [];
+  return Object.entries(value)
+    .slice(0, 100)
+    .map(([key, v]) => ({ key, value: typeof v === "string" ? v : "", state: "new", stored: key }));
 }
 
 /** Stored keys the form doesn't show; older preset metadata may copy the URL, so it is dropped. */

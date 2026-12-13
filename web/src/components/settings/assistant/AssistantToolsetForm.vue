@@ -55,8 +55,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </div>
     </div>
     <OForm v-else :form="form" class="flex min-h-0 flex-1 flex-col" v-slot="{ isSubmitting }">
-      <div class="px-page-edge min-h-0 flex-1 overflow-auto pt-3">
-        <div class="w-full max-w-5xl">
+      <div class="px-page-edge min-h-0 flex-1 overflow-auto">
+        <div class="w-full max-w-5xl pt-3">
           <!-- Edit skips the type step, so its header would be noise. -->
           <OStepper
             :model-value="step"
@@ -102,9 +102,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 >
                   {{ t(REENTER_COPY[reenter]) }}
                 </p>
-                <OBanner v-if="formError" variant="error" data-test="ai-toolset-form-error">{{
-                  formError
-                }}</OBanner>
+                <div v-if="formError" ref="formErrorAnchor" class="scroll-mt-16">
+                  <OBanner variant="error" data-test="ai-toolset-form-error">{{
+                    formError
+                  }}</OBanner>
+                </div>
                 <div class="flex flex-col gap-1">
                   <OFormInput
                     name="name"
@@ -665,6 +667,8 @@ let leaveSave: { saved: boolean } | null = null;
 let draftStarted = false;
 // Set while a Connect or Disconnect reload runs; its response must not reset unsaved edits.
 let reloading = false;
+// The version the form's values came from; a kept dirty form must not claim a newer one on save.
+let baseUpdatedAt: unknown;
 // A row replicated without this region's secrets; it saves without them while its URLs stay.
 const needsCredentials = ref(false);
 const formError = ref<I18nText | string>("");
@@ -888,6 +892,7 @@ watch(
     preset.value = presetById((next.mcp.extra.preset as { id?: unknown } | undefined)?.id);
     loaded.value = structuredClone(next);
     form.reset(next);
+    baseUpdatedAt = (data as { updated_at?: unknown }).updated_at;
     settleMethod();
     syncPresetParams();
     serverDraft = toolsetDraftOf(values.value);
@@ -1188,6 +1193,7 @@ async function applyDraft(
 
 const connectionAnchor = ref<HTMLElement | null>(null);
 const toolPickerAnchor = ref<HTMLElement | null>(null);
+const formErrorAnchor = ref<HTMLElement | null>(null);
 
 function focusConnection() {
   if (!connectionAnchor.value) {
@@ -1286,13 +1292,12 @@ async function save(values: ToolsetFormValues): Promise<void> {
   const region_only = values.region_only;
   try {
     if (props.editId) {
-      const stored = record.data.value as { updated_at?: unknown } | undefined;
       // The server refuses the edit with 409 when someone else saved since this copy loaded.
       const body: ToolsetUpdateRequest & { base_updated_at?: unknown } = {
         description: values.description ?? "",
         data,
         region_only,
-        ...(stored?.updated_at !== undefined && { base_updated_at: stored.updated_at }),
+        ...(baseUpdatedAt !== undefined && { base_updated_at: baseUpdatedAt }),
       };
       await update.mutateAsync({ id: props.editId, body });
       toast({ variant: "success", message: t("assistant.toolsets.form.updated") });
@@ -1349,7 +1354,7 @@ function keptVerifiedAt(mcp: ToolsetFormValues["mcp"]): number | undefined {
 async function showSaveError(err: unknown, values: ToolsetFormValues) {
   const res = (err as { response?: { status?: number; data?: Record<string, unknown> } })?.response;
   if (res?.status === 403) {
-    formError.value = t("assistant.toolsets.viewOnly");
+    await showFormError(t("assistant.toolsets.viewOnly"));
     emit("forbidden");
     return;
   }
@@ -1369,7 +1374,15 @@ async function showSaveError(err: unknown, values: ToolsetFormValues) {
   }
   const code = typeof res?.data?.code === "string" ? res.data.code : "";
   const known = SHARED_APP_ERRORS[code];
-  if (known) formError.value = t(known);
-  else formError.value = message ? raw(message) : t("assistant.toolsets.form.saveFailed");
+  await showFormError(
+    known ? t(known) : message ? raw(message) : t("assistant.toolsets.form.saveFailed"),
+  );
+}
+
+/** Save sits at the bottom of a long form, so the banner at its top is brought into view. */
+async function showFormError(text: I18nText | string) {
+  formError.value = text;
+  await nextTick();
+  formErrorAnchor.value?.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
 }
 </script>

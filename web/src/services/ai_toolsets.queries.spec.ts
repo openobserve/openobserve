@@ -16,7 +16,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import aiToolsets from "./ai_toolsets";
-import { permittedToolsetIdsQuery } from "./ai_toolsets.queries";
+import { mcpToolsetsQuery, permittedToolsetIdsQuery } from "./ai_toolsets.queries";
 import { aiToolsetKeys } from "./ai_toolsets.querykeys";
 
 vi.mock("./ai_toolsets", () => ({ default: { list: vi.fn() } }));
@@ -52,5 +52,34 @@ describe("permittedToolsetIdsQuery", () => {
   it("sits under the toolsets scope, so every toolset write refreshes it", () => {
     const key = permittedToolsetIdsQuery("acme", "delete").queryKey;
     expect(key.slice(0, aiToolsetKeys.all("acme").length)).toEqual(aiToolsetKeys.all("acme"));
+  });
+});
+
+describe("mcpToolsetsQuery", () => {
+  it("leaves out the MCPs that sign in with OAuth, which AutoResolve can't run", async () => {
+    vi.mocked(aiToolsets.list).mockResolvedValue({
+      data: {
+        toolsets: [
+          { id: "a", name: "k8s", kind: "mcp", data: { url: "https://k8s.example/mcp" } },
+          {
+            id: "b",
+            name: "slack",
+            kind: "mcp",
+            data: { url: "https://mcp.slack.com", auth: { type: "oauth_authorization_code" } },
+          },
+          {
+            id: "c",
+            name: "pd",
+            kind: "mcp",
+            data: { url: "https://pd.example", auth: { type: "oauth_client_credentials" } },
+          },
+        ],
+      },
+    } as never);
+    const got = await (mcpToolsetsQuery("acme").queryFn as () => Promise<{ mcps: unknown[] }>)();
+    expect(got.mcps).toEqual([
+      { id: "a", name: "k8s" },
+      { id: "c", name: "pd" },
+    ]);
   });
 });

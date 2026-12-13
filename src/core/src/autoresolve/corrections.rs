@@ -411,18 +411,19 @@ async fn new_connection(
         .toolset(&run.org, connection_id)
         .await?;
     match found {
-        Some((name, true)) => Ok(AutoResolveConnectionRef {
-            id: connection_id.to_string(),
-            name,
-            removed: false,
-        }),
-        Some((name, false)) => {
+        Some((name, fit)) => {
             let connection = AutoResolveConnectionRef {
                 id: connection_id.to_string(),
                 name,
                 removed: false,
             };
-            let refusal = super::ConnectionRefusal::NotMcp { connection };
+            let refusal = match fit {
+                super::ToolsetFit::Mcp => return Ok(connection),
+                super::ToolsetFit::NotMcp => super::ConnectionRefusal::NotMcp { connection },
+                super::ToolsetFit::NeedsSignIn => {
+                    super::ConnectionRefusal::NeedsSignIn { connection }
+                }
+            };
             Err(ApproveError::Refused(refusal.to_string()))
         }
         None => Err(ApproveError::Refused(

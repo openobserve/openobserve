@@ -36,7 +36,7 @@ export const aiToolsetsQuery = (org: string) =>
     staleTime: NORMAL_STALE_TIME,
   });
 
-/** The MCPs the caller holds `permission` on, filtered by the server (RBAC off lists every one),
+/** The MCPs AutoResolve can run that the caller holds `permission` on (RBAC off lists every one),
  * and whether they may add one: the same `can_create` Settings reads. */
 export const mcpToolsetsQuery = (org: string, permission: ToolsetPermission = "list") =>
   queryOptions({
@@ -48,9 +48,12 @@ export const mcpToolsetsQuery = (org: string, permission: ToolsetPermission = "l
         ...(permission === "list" ? {} : { permission }),
       };
       const data = (await aiToolsets.list(org, params)).data;
-      const rows: { id: string; name: string }[] = data?.toolsets ?? [];
+      const rows: { id: string; name: string; data?: { auth?: { type?: unknown } } }[] =
+        data?.toolsets ?? [];
+      // AutoResolve's turns get no sign-in token, so the server refuses these MCPs for a run.
+      const usable = rows.filter((ts) => ts.data?.auth?.type !== "oauth_authorization_code");
       return {
-        mcps: rows.map((ts) => ({ id: ts.id, name: ts.name })),
+        mcps: usable.map((ts) => ({ id: ts.id, name: ts.name })),
         canCreate: data?.can_create !== false,
       };
     },

@@ -191,6 +191,24 @@ describe("SharedOAuthAppsTab", () => {
     );
   });
 
+  it("edits and saves an app the server lists without a scope", async () => {
+    const { scope: _scope, ...noScope } = PAGERDUTY;
+    vi.mocked(aiToolsets.sharedApps).mockResolvedValue({
+      data: { allow_org_override: true, apps: [noScope] },
+    } as never);
+    const w = (wrapper = await mountTab());
+    await w.find('[data-test="ai-shared-app-pagerduty-edit"]').trigger("click");
+    expect((field(w, "ai-shared-app-scope").element as HTMLInputElement).value).toBe("");
+    await w.find("form").trigger("submit");
+    await flushPromises();
+    expect(aiToolsets.saveSharedApp).toHaveBeenCalledWith(
+      "acme",
+      "pagerduty",
+      expect.objectContaining({ client_id: "pd-client", client_secret: "***", scope: "" }),
+    );
+    expect(toast).toHaveBeenCalledWith(expect.objectContaining({ variant: "success" }));
+  });
+
   it("refuses an empty id or secret and a non-https URL, without a request", async () => {
     const w = (wrapper = await mountTab());
     await w.find('[data-test="ai-shared-app-slack-edit"]').trigger("click");

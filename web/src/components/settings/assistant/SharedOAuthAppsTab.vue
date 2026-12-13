@@ -264,7 +264,7 @@ function startEdit(app: SharedOAuthApp) {
     clientSecret: app.configured ? REDACTED : "",
     authorizeUrl: app.authorize_url,
     tokenUrl: app.token_url,
-    scope: app.scope,
+    scope: app.scope ?? "",
   };
 }
 

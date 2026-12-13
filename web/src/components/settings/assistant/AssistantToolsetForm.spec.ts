@@ -681,6 +681,32 @@ describe("AssistantToolsetForm", () => {
     expect(toast).not.toHaveBeenCalled();
   });
 
+  it("brings the save error into view, since Save sits below it", async () => {
+    vi.mocked(aiToolsets.get).mockResolvedValue({ data: STORED } as never);
+    const message = "header `X-Key` holds a `{{secrets.NAME}}` reference";
+    vi.mocked(aiToolsets.update).mockRejectedValue({
+      response: { status: 400, data: { code: 400, message } },
+    });
+    const scrolled: Element[] = [];
+    const scrollIntoView = vi.fn(function (this: Element) {
+      scrolled.push(this);
+    });
+    Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
+      value: scrollIntoView,
+      configurable: true,
+    });
+    try {
+      const w = (wrapper = await mountForm({ editId: "ts_1" }));
+      await editDescription(w);
+      await save(w);
+      const banner = w.find('[data-test="ai-toolset-form-error"]');
+      expect(banner.text()).toBe(message);
+      expect(scrolled.some((el) => el.contains(banner.element))).toBe(true);
+    } finally {
+      delete (HTMLElement.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+    }
+  });
+
   it("keeps Save off until the form differs from what loaded, and off again after an undo", async () => {
     vi.mocked(aiToolsets.get).mockResolvedValue({ data: STORED } as never);
     const w = (wrapper = await mountForm({ editId: "ts_1" }));
@@ -917,6 +943,18 @@ describe("AssistantToolsetForm OAuth authorization code", () => {
     });
   });
 
+  it("saves the stored extra params as they are, never as the mask", async () => {
+    const auth = { ...CODE.data.auth, extra_params: { audience: "api" } };
+    vi.mocked(aiToolsets.get).mockResolvedValue({
+      data: { ...CODE, data: { ...CODE.data, auth } },
+    } as never);
+    const w = (wrapper = await mountForm({ editId: "ts_1" }));
+    await editDescription(w);
+    await save(w);
+    const { data } = vi.mocked(aiToolsets.update).mock.calls[0][2] as { data: any };
+    expect(data.auth.extra_params).toEqual({ audience: "api" });
+  });
+
   it("asks to reconnect when the vendor rejected the saved connection", async () => {
     vi.mocked(aiToolsets.get).mockResolvedValue({
       data: { ...CODE, status: { state: "failing", since: 1, last_error: "reconnect required" } },
@@ -1022,5 +1060,22 @@ describe("AssistantToolsetForm OAuth authorization code", () => {
       (w.find('[data-test="ai-toolset-description-input"] textarea').element as HTMLTextAreaElement)
         .value,
     ).toBe("Typed during reload");
+  });
+
+  it("saves edits kept through a reload against the version they were made on", async () => {
+    vi.mocked(aiToolsets.get).mockResolvedValueOnce({ data: { ...CODE, updated_at: 10 } } as never);
+    let release!: (value: unknown) => void;
+    vi.mocked(aiToolsets.get).mockReturnValueOnce(
+      new Promise((resolve) => (release = resolve)) as never,
+    );
+    vi.mocked(aiToolsets.oauthDisconnect).mockResolvedValue({ data: {} } as never);
+    const w = (wrapper = await mountForm({ editId: "ts_1" }));
+    await w.find('[data-test="ai-toolset-oauth-disconnect"]').trigger("click");
+    await settle();
+    await editDescription(w, "Typed during reload");
+    release({ data: { ...NOT_CONNECTED, updated_at: 11, description: "Someone else's" } });
+    await settle();
+    await save(w);
+    expect(vi.mocked(aiToolsets.update).mock.calls[0][2]).toHaveProperty("base_updated_at", 10);
   });
 });
