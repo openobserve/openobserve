@@ -16,7 +16,7 @@
 //! The links as a viewer sees them: on an incident's detail and among the map's incidents. A
 //! link rests on trace data, so a viewer sees it only if they can read every stream it names.
 
-use std::{collections::HashSet, str::FromStr};
+use std::{collections::HashSet, future::Future, str::FromStr};
 
 use config::meta::alerts::{
     incident_links::{
@@ -54,7 +54,7 @@ pub async fn listed_in_window(
         let (rows, total) = alert_incident_links::active_between(org, window, OVERLAY_MAX).await?;
         return Ok(Listed { rows, total });
     };
-    let rows = collect_near(near, async |after| {
+    let rows = collect_near(near, |after| async move {
         let cursor = after
             .as_ref()
             .map(|(onset, id): &(i64, String)| (*onset, id.as_str()));
@@ -204,10 +204,11 @@ fn more_beyond(listed: &Listed, narrowed: bool) -> u64 {
 
 /// Pages from `fetch`, each after the `(onset, id)` of the last row of the one before, until
 /// the cap of incidents on `near` is found or the window has no more.
-async fn collect_near(
-    near: &[String],
-    fetch: impl AsyncFn(Option<(i64, String)>) -> anyhow::Result<Vec<IncidentSummary>>,
-) -> anyhow::Result<Vec<IncidentSummary>> {
+async fn collect_near<F, Fut>(near: &[String], fetch: F) -> anyhow::Result<Vec<IncidentSummary>>
+where
+    F: Fn(Option<(i64, String)>) -> Fut,
+    Fut: Future<Output = anyhow::Result<Vec<IncidentSummary>>>,
+{
     let mut found = Vec::new();
     let mut after = None;
     loop {
@@ -325,8 +326,9 @@ mod tests {
         near: &[String],
     ) -> (Vec<IncidentSummary>, std::cell::Cell<usize>) {
         let pages = std::cell::Cell::new(0);
-        let found = collect_near(near, async |after| {
-            pages.set(pages.get() + 1);
+        let counter = &pages;
+        let found = collect_near(near, |after| async move {
+            counter.set(counter.get() + 1);
             let start = after.map_or(0, |(_, id)| {
                 rows.iter().position(|r| r.id == id).unwrap() + 1
             });
