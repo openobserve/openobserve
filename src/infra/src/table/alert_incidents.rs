@@ -4731,7 +4731,7 @@ mod tests {
     #[tokio::test]
     async fn test_topology_serialization() {
         // Test that update_topology properly serializes typed IncidentTopology
-        use config::meta::alerts::incidents::{AlertEdge, AlertNode, EdgeType};
+        use config::meta::alerts::incidents::AlertNode;
 
         let node1 = AlertNode {
             alert_id: "alert_cpu_high".to_string(),
@@ -4753,15 +4753,9 @@ mod tests {
             display_name: None,
         };
 
-        let edge = AlertEdge {
-            from_node_index: 0,
-            to_node_index: 1,
-            edge_type: EdgeType::ServiceDependency,
-        };
-
         let topology = config::meta::alerts::incidents::IncidentTopology {
             nodes: vec![node1, node2],
-            edges: vec![edge],
+            edges: vec![],
             related_incident_ids: vec![],
         };
 
@@ -4771,8 +4765,6 @@ mod tests {
         // Verify structure
         assert_eq!(json["nodes"][0]["alert_id"], "alert_cpu_high");
         assert_eq!(json["nodes"][1]["service_name"], "database");
-        assert_eq!(json["edges"][0]["from_node_index"], 0);
-        assert_eq!(json["edges"][0]["edge_type"], "service_dependency");
     }
 
     #[tokio::test]
@@ -4789,13 +4781,6 @@ mod tests {
                     "last_fired_at": 2000
                 }
             ],
-            "edges": [
-                {
-                    "from_node_index": 0,
-                    "to_node_index": 1,
-                    "edge_type": "temporal"
-                }
-            ],
             "related_incident_ids": [],
             "suggested_root_cause": "# Root Cause\n\na pre-run report the struct does not own"
         });
@@ -4805,7 +4790,7 @@ mod tests {
             serde_json::from_value(json).unwrap();
 
         assert_eq!(topology.nodes.len(), 1);
-        assert_eq!(topology.edges.len(), 1);
+        assert!(topology.edges.is_empty());
         assert_eq!(topology.nodes[0].alert_id, "alert_1");
         assert_eq!(topology.nodes[0].alert_count, 2);
     }
@@ -4815,7 +4800,6 @@ mod tests {
         // Test minimal topology structure
         let json = serde_json::json!({
             "nodes": [],
-            "edges": [],
             "related_incident_ids": []
         });
 

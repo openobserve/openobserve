@@ -291,7 +291,8 @@ impl DimensionRelationship {
 pub struct IncidentTopology {
     /// Alert nodes - each unique (service, alert) pair
     pub nodes: Vec<AlertNode>,
-    /// Edges showing temporal and service dependency relationships
+    /// No longer written; kept so stored rows still parse
+    #[serde(default)]
     pub edges: Vec<AlertEdge>,
     /// Related incident IDs (for cross-incident correlation)
     pub related_incident_ids: Vec<String>,
@@ -2604,20 +2605,13 @@ mod tests {
             display_name: None,
         };
 
-        let edge = AlertEdge {
-            from_node_index: 0,
-            to_node_index: 1,
-            edge_type: EdgeType::ServiceDependency,
-        };
-
         let topology = IncidentTopology {
             nodes: vec![node1, node2],
-            edges: vec![edge],
+            edges: vec![],
             related_incident_ids: vec!["incident-1".to_string()],
         };
 
         assert_eq!(topology.nodes.len(), 2);
-        assert_eq!(topology.edges.len(), 1);
         assert_eq!(topology.nodes[0].alert_id, "alert_cpu_high");
         assert_eq!(topology.nodes[1].service_name, "database");
         assert_eq!(topology.related_incident_ids.len(), 1);

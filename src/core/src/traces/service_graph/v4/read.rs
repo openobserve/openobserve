@@ -21,7 +21,6 @@ use std::{
 };
 
 use config::meta::{
-    alerts::incidents::EdgeType,
     promql::value::{InstantValue, LabelsExt, RangeValue, Value},
     service_graph::{
         EdgeIdentity, MetricEdge, MetricNode, TopologyInput, TopologyMeta, UnresolvedCounts,
@@ -157,19 +156,6 @@ impl ReadFilter {
     }
 }
 
-/// Incidents point query; both names are escaped here so a caller cannot inject a selector.
-pub fn q_edge_exists(client: &str, server: &str, range_secs: i64) -> Result<String, String> {
-    let matcher = format!(
-        "{},{}",
-        label_eq("client", client)?,
-        label_eq("server", server)?
-    );
-    Ok(format!(
-        "sum(increase({}[{range_secs}s]))",
-        selector(M_REQUEST_TOTAL, &matcher)
-    ))
-}
-
 /// Every edge with traffic in the range per environment and trace stream, where names repeat.
 pub fn q_edge_pairs(range_secs: i64) -> String {
     format!(
@@ -178,8 +164,8 @@ pub fn q_edge_pairs(range_secs: i64) -> String {
     )
 }
 
-/// Failed requests on one `[env, stream, client, server]` edge; values escaped like
-/// [q_edge_exists], and an empty one matches a series without the label.
+/// Failed requests on one `[env, stream, client, server]` edge; an empty value matches a
+/// series without the label.
 pub fn q_edge_failures(edge: [&str; 4], range_secs: i64) -> Result<String, String> {
     let [env, stream, client, server] = edge;
     let matcher = format!(
@@ -234,14 +220,6 @@ pub fn callers_from(rows: &[InstantValue], server: &str) -> Vec<String> {
     callers.sort();
     callers.dedup();
     callers
-}
-
-pub fn edge_type_from(forward: f64) -> EdgeType {
-    if forward > 0.0 {
-        EdgeType::ServiceDependency
-    } else {
-        EdgeType::Temporal
-    }
 }
 
 /// Runs one instant query; the internal call carries no user, so no stream-level RBAC applies.
@@ -1538,20 +1516,6 @@ mod tests {
     }
 
     #[test]
-    fn test_q_edge_exists() {
-        assert_eq!(
-            q_edge_exists("frontend", "checkout", 3600).unwrap(),
-            "sum(increase(traces_service_graph_request_total{client=\"frontend\",server=\"checkout\"}[3600s]))"
-        );
-        assert_eq!(
-            q_edge_exists("a\"b", "c\\d", 3600).unwrap(),
-            "sum(increase(traces_service_graph_request_total{client=\"a\\\"b\",server=\"c\\\\d\"}[3600s]))"
-        );
-        assert!(q_edge_exists("a\tb", "c", 3600).is_err());
-        assert!(q_edge_exists("a", "c\u{7}", 3600).is_err());
-    }
-
-    #[test]
     fn test_blast_radius_queries() {
         assert_eq!(
             q_callers("checkout", 3600).unwrap(),
@@ -1581,14 +1545,6 @@ mod tests {
             row(&[("client", "frontend"), ("client_type", "queue")], 2.0),
         ];
         assert_eq!(callers_from(&rows, "checkout"), vec!["cart", "frontend"]);
-    }
-
-    #[test]
-    fn test_edge_type_from() {
-        assert!(matches!(edge_type_from(3.0), EdgeType::ServiceDependency));
-        assert!(matches!(edge_type_from(0.2), EdgeType::ServiceDependency));
-        assert!(matches!(edge_type_from(0.0), EdgeType::Temporal));
-        assert!(matches!(edge_type_from(-1.0), EdgeType::Temporal));
     }
 
     #[test]
