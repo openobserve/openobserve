@@ -315,20 +315,9 @@ async fn linked_incidents(
     user_id: &str,
     incident_id: &str,
 ) -> Option<Vec<config::meta::alerts::incident_links::DetailLink>> {
-    let may_list = security::incidents_allowed(org_id, user_id, "LIST").await;
-    links_if_listable(may_list, org_id, user_id, incident_id).await
-}
-
-#[cfg(feature = "enterprise")]
-async fn links_if_listable(
-    may_list: bool,
-    org_id: &str,
-    user_id: &str,
-    incident_id: &str,
-) -> Option<Vec<config::meta::alerts::incident_links::DetailLink>> {
     use openobserve_core::{alerts::incident_links::detail_links, traces::service_graph::api};
 
-    if !may_list {
+    if !security::incidents_allowed(org_id, user_id, "LIST").await {
         return None;
     }
     let readable = match api::viewer_trace_streams(org_id, user_id).await {
@@ -2653,8 +2642,9 @@ mod tests {
     #[cfg(feature = "enterprise")]
     #[tokio::test]
     async fn test_a_viewer_who_may_not_list_incidents_gets_no_links() {
+        crate::request::security::tests::grant("no-list-viewer", &["GET"]);
         assert!(
-            links_if_listable(false, "org", "user", "inc")
+            linked_incidents("org", "no-list-viewer", "inc")
                 .await
                 .is_none()
         );
