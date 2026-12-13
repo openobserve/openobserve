@@ -4679,15 +4679,18 @@ async fn announce_opened(
         && !config::get_config().common.local_mode
         && let Err(e) = o2_enterprise::enterprise::super_cluster::queue::incidents_create_with_mute(
             org_id,
-            &key_type.to_string(),
-            severity,
-            serde_json::to_value(group_values)?,
-            triggered_at,
-            Some(title),
-            // Without replication the other region never gets the un-mute, so it gets no mute.
-            muted_by
-                .filter(|_| db::downtimes::replicates())
-                .map(str::to_string),
+            incident_id,
+            infra::table::alert_incidents::IncidentCreate {
+                severity,
+                group_values: serde_json::to_value(group_values)?,
+                key_type: &key_type.to_string(),
+                first_alert_at: triggered_at,
+                title: Some(title),
+                // Without replication the other region never gets the un-mute, so it gets no mute.
+                muted_by_downtime_id: muted_by
+                    .filter(|_| db::downtimes::replicates())
+                    .map(str::to_string),
+            },
         )
         .await
     {
@@ -8871,7 +8874,8 @@ pub async fn attach_firings_to_case(
         infra::table::alert_incidents::mark_security_case(org_id, &case.id).await?;
     }
     if let Some(first) = opened_at
-        && let Err(e) = publish_case_create(org_id, &key_type, severity, first, title).await
+        && let Err(e) =
+            publish_case_create(org_id, &case.id, &key_type, severity, first, title).await
     {
         log::error!("[SUPER_CLUSTER] Failed to publish case create: org_id: {org_id}, error: {e}");
     }
@@ -9024,8 +9028,8 @@ pub async fn attach_event_to_case(
                     case.id
                 );
             }
-            if let Err(e) = publish_case_create(org_id, &key_type, severity, event.at, &title).await
-            {
+            let sent = publish_case_create(org_id, &case.id, &key_type, severity, event.at, &title);
+            if let Err(e) = sent.await {
                 log::error!(
                     "[SUPER_CLUSTER] Failed to publish case create: org_id: {org_id}, error: {e}"
                 );
@@ -9070,6 +9074,7 @@ fn replicates_incidents() -> bool {
 /// Replicates a manually opened case, as correlation does for one a firing opens.
 async fn publish_case_create(
     org_id: &str,
+    case_id: &str,
     key_type: &str,
     severity: config::meta::alerts::incidents::IncidentSeverity,
     first: i64,
@@ -9080,12 +9085,15 @@ async fn publish_case_create(
     }
     o2_enterprise::enterprise::super_cluster::queue::incidents_create_with_mute(
         org_id,
-        key_type,
-        &severity.to_string(),
-        serde_json::json!({}),
-        first,
-        Some(title.to_string()),
-        None,
+        case_id,
+        infra::table::alert_incidents::IncidentCreate {
+            severity: &severity.to_string(),
+            group_values: serde_json::json!({}),
+            key_type,
+            first_alert_at: first,
+            title: Some(title.to_string()),
+            muted_by_downtime_id: None,
+        },
     )
     .await
 }
