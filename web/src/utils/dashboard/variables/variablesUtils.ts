@@ -33,6 +33,8 @@ type ContentVariableFormat = (typeof CONTENT_VARIABLE_FORMATS)[number];
 
 const QUERY_VALUE_PREFIX = /(?:[?&]|&amp;)[\w.-]+=$/;
 
+const SKIPPED_VARIABLE_TOKEN = "o2qv";
+
 type TimeBound = Date | number | string | null;
 
 interface ContentVariable {
@@ -506,6 +508,8 @@ export const processVariableContent = (
     escapeValue?: (value: string) => string;
     /** Joins an unformatted multi-value variable; defaults to ",". */
     listSeparator?: string;
+    /** Variables of these types print a fixed token instead of their value. */
+    skipTypes?: string[];
   },
 ) => {
   const processedContent: string = normalizeVariableSyntax(content);
@@ -530,11 +534,19 @@ export const processVariableContent = (
     );
   });
 
+  // any scope's entry counts, since precedence may pick a different scope's value
+  const skippedNames = new Set(
+    variablesData.values
+      .filter((variable: { type?: string }) => options?.skipTypes?.includes(variable?.type ?? ""))
+      .map((variable: { name?: string }) => variable.name),
+  );
+
   const escapeValue = options?.escapeValue ?? ((value: string) => value);
   return replaceVariablePlaceholders<ContentVariableFormat>(
     processedContent,
     valuesByName.keys(),
     ({ name, format, offset }) => {
+      if (skippedNames.has(name)) return SKIPPED_VARIABLE_TOKEN;
       let value = valuesByName.get(name);
       // a date variable prints in its effective format, then the rest applies to that text
       value = formatDateVariable({ ...variablesByName.get(name), value }, format) ?? value;

@@ -876,6 +876,35 @@ describe("Variables Utils", () => {
     });
   });
 
+  describe("processVariableContent skipTypes", () => {
+    const data = {
+      values: [
+        { name: "q", type: "query_values", value: "alice" },
+        { name: "c", type: "custom", value: "logo" },
+        { name: "s", type: "custom", scope: "global", value: "g" },
+        { name: "s", type: "query_values", scope: "panels", panelId: "p1", value: "bob" },
+      ],
+    };
+
+    it("prints a fixed token for skipped types in every format and fills the rest", () => {
+      const options = { skipTypes: ["query_values"] };
+      expect(
+        processVariableContent(
+          "$q ${q:percentencode} ${q:queryparam} $c",
+          data,
+          undefined,
+          options,
+        ),
+      ).toBe("o2qv o2qv o2qv logo");
+    });
+
+    it("skips a name when any scope's variable has a skipped type", () => {
+      expect(
+        processVariableContent("$s", data, { panelId: "p1" }, { skipTypes: ["query_values"] }),
+      ).toBe("o2qv");
+    });
+  });
+
   describe("processVariableContent All and cleared values", () => {
     const data = {
       values: [
