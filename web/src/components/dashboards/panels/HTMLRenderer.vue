@@ -45,7 +45,11 @@ import {
   processVariableContent,
 } from "@/utils/dashboard/variables/variablesUtils";
 import { sanitizeHtmlPanel } from "@/utils/dashboard/htmlPanelSanitizer";
-import { DATA_VARIABLE_TYPES, guardPanelResources } from "@/utils/dashboard/panelResourceGuard";
+import {
+  guardPanelResources,
+  maskDataVariables,
+  referencesDataVariable,
+} from "@/utils/dashboard/panelResourceGuard";
 
 // fallback scope suffix for panels rendered without a panelId
 let htmlPanelSeq = 0;
@@ -84,32 +88,33 @@ export default defineComponent({
       return `o2-html-panel-${raw.replace(/[^a-zA-Z0-9_-]/g, "")}`;
     });
 
-    const fillVariables = (skipTypes?: string[]) =>
+    const fillVariables = (mask?: { types: string[]; token: string }) =>
       // No allLabel: html panels keep the raw sentinel so hand-built var-x=_o2_all_ links round-trip.
       processVariableContent(
         props.htmlContent,
         props.variablesData,
         { tabId: props.tabId, panelId: props.panelId },
-        { escapeValue: escapeHtmlValue, skipTypes },
+        { escapeValue: escapeHtmlValue, mask },
       );
 
     const processedContent = computed(() => fillVariables());
-    const templateContent = computed(() => fillVariables(DATA_VARIABLE_TYPES));
 
     // re-serializing through v-html would let CSSOM-decoded text re-parse as markup
     const renderContent = () => {
       const slots: { key: number; slot: HTMLElement }[] = [];
       const onRefusedEmbed = (slot: HTMLElement) => slots.push({ key: ++refusedEmbedSeq, slot });
       const prefix = `#${scopeId.value}`;
-      const template = sanitizeHtmlPanel(templateContent.value ?? "", prefix);
       const fragment = sanitizeHtmlPanel(processedContent.value ?? "", prefix, onRefusedEmbed);
-      guardPanelResources(fragment, template, onRefusedEmbed);
+      if (referencesDataVariable(props.htmlContent, props.variablesData)) {
+        const template = sanitizeHtmlPanel(fillVariables(maskDataVariables()) ?? "", prefix);
+        guardPanelResources(fragment, template, onRefusedEmbed);
+      }
       contentRef.value?.replaceChildren(fragment);
       refusedEmbeds.value = slots;
     };
 
     onMounted(renderContent);
-    watch([processedContent, templateContent, scopeId], renderContent, { flush: "post" });
+    watch([processedContent, scopeId], renderContent, { flush: "post" });
 
     return {
       t,

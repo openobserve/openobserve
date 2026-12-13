@@ -71,16 +71,15 @@ describe("guardPanelResources", () => {
     expect(out.querySelector("use")?.hasAttribute("xlink:href")).toBe(false);
   });
 
-  it("empties data-derived url() in SVG presentation attributes, keeping static ones", () => {
+  it("empties off-origin url() in SVG presentation attributes once a value is shown", () => {
     const attrs = ["filter", "mask", "clip-path", "fill", "stroke", "marker-start", "cursor"];
     const rect = (value: string) =>
-      `<svg><rect id="d" ${attrs.map((a) => `${a}="url(https://x.example/${value}#f)"`).join(" ")}></rect><rect id="s" marker-end="url(https://cdn.example/m.svg#m)"></rect></svg>`;
+      `<svg><rect id="d" ${attrs.map((a) => `${a}="url(https://x.example/${value}#f)"`).join(" ")}></rect><rect id="s" marker-end="url(https://cdn.example/m.svg#m)"></rect><rect id="o" marker-end="url(/web/m.svg#m)"></rect></svg>`;
     const out = guard(rect("o2qv"), rect("alice"));
 
     for (const attr of attrs) expect(out.querySelector("#d")?.getAttribute(attr)).toBe("url()");
-    expect(out.querySelector("#s")?.getAttribute("marker-end")).toBe(
-      "url(https://cdn.example/m.svg#m)",
-    );
+    expect(out.querySelector("#s")?.getAttribute("marker-end")).toBe("url()");
+    expect(out.querySelector("#o")?.getAttribute("marker-end")).toBe("url(/web/m.svg#m)");
   });
 
   it("removes data-derived href on feImage, pattern and textPath", () => {
@@ -115,16 +114,17 @@ describe("guardPanelResources", () => {
     expect(out.querySelector("div")?.getAttribute("style")).toBe('background:url("")');
   });
 
-  it("leaves a panel untouched when no value is shown, except ping", () => {
+  it("leaves a panel untouched when no value is shown", () => {
     const html =
-      '<style>.a{background:url(https://cdn.example/s.png)}</style><img src="https://cdn.example/a.png" loading="lazy"><iframe src="https://embed.example/" name="n"></iframe>';
-    const link = '<a href="https://x.example/" ping="https://y.example/">t</a>';
-    const out = guard(html + link, html + link);
-    const expected = parse(html + '<a href="https://x.example/">t</a>');
+      '<style>.a{background:url(https://cdn.example/s.png)}</style><img src="https://cdn.example/a.png" loading="lazy" srcset="https://cdn.example/b.png 2x"><iframe src="https://embed.example/" name="n"></iframe><video src="https://cdn.example/v.mp4"></video><a href="https://x.example/" ping="https://y.example/">t</a>';
+    const onRefusedEmbed = vi.fn();
+    const out = guard(html, html, onRefusedEmbed);
+    const expected = parse(html);
 
     expect(Array.from(out.childNodes, (n) => (n as Element).outerHTML)).toEqual(
       Array.from(expected.childNodes, (n) => (n as Element).outerHTML),
     );
+    expect(onRefusedEmbed).not.toHaveBeenCalled();
   });
 
   it("refuses off-origin loads on an element whose other attributes differ", () => {
@@ -191,7 +191,7 @@ describe("guardPanelResources", () => {
     );
   });
 
-  it("turns a data-derived iframe into a refused-embed slot and keeps a static one", () => {
+  it("turns every off-origin iframe into a refused-embed slot once a value is shown", () => {
     const onRefusedEmbed = vi.fn();
     const out = guard(
       '<iframe id="d" src="https://x.example/?v=o2qv"></iframe><iframe id="s" src="https://embed.example/"></iframe>',
@@ -199,9 +199,8 @@ describe("guardPanelResources", () => {
       onRefusedEmbed,
     );
 
-    expect(out.querySelector("#d")).toBeNull();
-    expect(out.querySelector("#s")?.getAttribute("src")).toBe("https://embed.example/");
-    expect(onRefusedEmbed).toHaveBeenCalledTimes(1);
+    expect(out.querySelector("iframe")).toBeNull();
+    expect(onRefusedEmbed).toHaveBeenCalledTimes(2);
     expect(onRefusedEmbed.mock.calls[0][0].tagName).toBe("DIV");
   });
 
@@ -213,5 +212,42 @@ describe("guardPanelResources", () => {
 
     expect(out.querySelector("form")?.hasAttribute("action")).toBe(false);
     expect(out.querySelector("button")?.hasAttribute("formaction")).toBe(false);
+  });
+
+  it("removes off-origin media loads once a value is shown, keeping same-origin ones", () => {
+    const media =
+      '<video id="v" autoplay muted src="https://cdn.example/v.mp4" poster="https://cdn.example/p.png"><source src="https://cdn.example/v.webm"><track src="https://cdn.example/t.vtt"></video><audio src="https://cdn.example/a.mp3"></audio><video id="o" src="/web/v.mp4"></video>';
+    const out = guard(`<p>o2qv</p>${media}`, `<p>alice</p>${media}`);
+
+    expect(out.querySelector("#v")?.hasAttribute("src")).toBe(false);
+    expect(out.querySelector("#v")?.hasAttribute("poster")).toBe(false);
+    expect(out.querySelector("source")?.hasAttribute("src")).toBe(false);
+    expect(out.querySelector("track")?.hasAttribute("src")).toBe(false);
+    expect(out.querySelector("audio")?.hasAttribute("src")).toBe(false);
+    expect(out.querySelector("#o")?.getAttribute("src")).toBe("/web/v.mp4");
+  });
+
+  it("keeps a static image only when no ancestor's attributes differ", () => {
+    const img = '<img src="https://cdn.example/a.png">';
+    const out = guard(
+      `<div id="a" title="o2qv">${img}</div><div id="b" title="t">${img}</div>`,
+      `<div id="a" title="alice">${img}</div><div id="b" title="t">${img}</div>`,
+    );
+
+    expect(out.querySelector("#a img")?.hasAttribute("src")).toBe(false);
+    expect(out.querySelector("#b img")?.getAttribute("src")).toBe("https://cdn.example/a.png");
+  });
+
+  it("makes a kept image load one fixed source whatever the layout", () => {
+    const pic =
+      '<picture><source media="(min-width: 600px)" srcset="https://cdn.example/w.png"><img src="https://cdn.example/a.png" srcset="https://cdn.example/b.png 600w" sizes="50vw" loading="lazy" fetchpriority="low"></picture>';
+    const out = guard(`<p>o2qv</p>${pic}`, `<p>alice</p>${pic}`);
+    const img = out.querySelector("img");
+
+    expect(out.querySelector("source")).toBeNull();
+    expect(img?.getAttribute("src")).toBe("https://cdn.example/a.png");
+    expect(img?.hasAttribute("srcset")).toBe(false);
+    expect(img?.hasAttribute("sizes")).toBe(false);
+    expect(img?.hasAttribute("loading")).toBe(false);
   });
 });

@@ -26,7 +26,7 @@ const PAGE = "https://o2.example.com/web/dashboards/view?org_identifier=default"
 
 const render = (html: string) => {
   const container = document.createElement("div");
-  container.innerHTML = sanitizeMarkdownPanel(html);
+  container.append(sanitizeMarkdownPanel(html));
   return container;
 };
 
@@ -58,15 +58,8 @@ describe("markdownPanelSanitizer", () => {
   });
 
   describe("sanitizeMarkdownPanel", () => {
-    it("renders a frameset document as an empty string without calling inspect", () => {
-      let inspected = false;
-
-      expect(
-        sanitizeMarkdownPanel('<frameset><frame src="https://x.example/"></frameset>', () => {
-          inspected = true;
-        }),
-      ).toBe("");
-      expect(inspected).toBe(false);
+    it("renders a frameset document as an empty fragment", () => {
+      expect(render('<frameset><frame src="https://x.example/"></frameset>').innerHTML).toBe("");
     });
 
     it("opens a cross-origin Markdown link in a new tab with noopener", () => {

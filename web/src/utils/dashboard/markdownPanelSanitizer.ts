@@ -31,23 +31,14 @@ export const isCrossOriginLink = (href: string, pageHref: string): boolean => {
   }
 };
 
-/** Sanitize rendered Markdown HTML without `<style>`, which would restyle the whole app; an authored `target` is still stripped, so only the hook decides where a link opens. */
-export const sanitizeMarkdownPanel = (
-  html: string,
-  inspect?: (fragment: DocumentFragment) => void,
-): string => {
-  const fragment = markdownPanelPurifier.sanitize(html, {
+/** Sanitize rendered Markdown HTML without `<style>`, which would restyle the whole app; an authored `target` is still stripped, so only the hook decides where a link opens. Mount the fragment directly, never through innerHTML. */
+export const sanitizeMarkdownPanel = (html: string): DocumentFragment =>
+  markdownPanelPurifier.sanitize(html, {
     FORBID_TAGS: ["style"],
     RETURN_DOM_FRAGMENT: true,
-  });
+  }) ??
   // DOMPurify returns null for a frameset document, which has no body
-  if (!fragment) return "";
-  inspect?.(fragment);
-  // serialize inside the purifier's inert document, so nothing loads before the caller mounts it
-  const holder = fragment.ownerDocument.createElement("div");
-  holder.append(fragment);
-  return holder.innerHTML;
-};
+  document.createDocumentFragment();
 
 // Authored tokens such as nofollow survive; "opener" would undo the new-tab protection.
 const withNoopener = (rel: string | null): string => {
