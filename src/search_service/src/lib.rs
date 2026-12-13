@@ -32,6 +32,7 @@ pub mod patterns;
 pub mod query_manager;
 pub mod query_range;
 pub mod raw_streams;
+pub mod redaction;
 #[cfg(feature = "enterprise")]
 pub mod search_jobs;
 pub mod searcher;

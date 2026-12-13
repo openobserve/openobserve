@@ -30,6 +30,7 @@ use config::{
     },
     utils::{time::now_micros, took_watcher::TookWatcher},
 };
+use datafusion::common::TableReference;
 use futures::future::try_join_all;
 use hashbrown::HashMap;
 use infra::{
@@ -47,6 +48,7 @@ use promql::{
 };
 use promql_parser::parser;
 use proto::cluster_rpc;
+use search::datafusion::physical_optimizer::sdr_redact::redaction_digest;
 use search_service::{LeaderInfo, SEARCH_SERVER};
 use tracing::{Instrument, info_span};
 #[cfg(feature = "enterprise")]
@@ -303,6 +305,13 @@ async fn search_in_cluster(
     // the cache keys on the output range, but a pinned value follows the data at `T` (#14688)
     // the cache key ignores the query type, so exemplar results never share it with samples
     let cacheable = cfg.common.result_cache_enabled && window.pinned.is_none() && !query_exemplars;
+    let cache_query = if cacheable {
+        redaction_keyed_query(&req.org_id, query, &ast).await
+    } else {
+        None
+    };
+    let cacheable = cache_query.is_some();
+    let cache_query = cache_query.unwrap_or_default();
     let use_cache = cacheable && req.use_cache && start != end;
     // adjust start and end time
     let (start, end) = adjust_start_end(start, end, step);
@@ -340,7 +349,7 @@ async fn search_in_cluster(
         (start, vec![])
     } else {
         let start_time = std::time::Instant::now();
-        match cache::get(&req.org_id, query, start, end, step).await {
+        match cache::get(&req.org_id, &cache_query, start, end, step).await {
             Ok(Some((new_start, values))) => {
                 let took = start_time.elapsed().as_millis() as i32;
                 let cache_ratio = (new_start - start) as f64 / (end - start) as f64;
@@ -599,7 +608,7 @@ async fn search_in_cluster(
         && let Err(err) = cache::set(
             trace_id,
             &req.org_id,
-            query,
+            &cache_query,
             original_start,
             end,
             step,
@@ -642,6 +651,27 @@ fn usage_stream_name(ast: &parser::Expr) -> String {
     }
     let streams: BTreeSet<String> = visitor.into_names().into_iter().collect();
     streams.into_iter().collect::<Vec<_>>().join(",")
+}
+
+/// The text the result cache keys `query` on; `None` skips the cache, when a selector without a
+/// metric name may read a protected stream that the key cannot name.
+async fn redaction_keyed_query(org_id: &str, query: &str, ast: &parser::Expr) -> Option<String> {
+    let mut visitor = MetricNameVisitor::new();
+    if walk_expr(&mut visitor, ast).is_err() {
+        let streams = db::schema::list_streams_from_cache(org_id, StreamType::Metrics).await;
+        return redaction_digest(org_id, StreamType::Metrics, &metrics_tables(streams), None)
+            .is_none()
+            .then(|| query.to_string());
+    }
+    let streams = metrics_tables(visitor.into_names());
+    let digest = redaction_digest(org_id, StreamType::Metrics, &streams, None);
+    Some(cache::keyed_query(query, digest.as_deref()))
+}
+
+/// Sorted, so a query over several streams always folds their digests in the same order.
+fn metrics_tables(names: impl IntoIterator<Item = String>) -> Vec<TableReference> {
+    let names: BTreeSet<String> = names.into_iter().collect();
+    names.into_iter().map(TableReference::bare).collect()
 }
 
 /// The usage fields every PromQL search reports, before what it scanned.
@@ -867,6 +897,65 @@ fn truncate_series<T>(series: &mut Vec<T>, max_limit: usize, warnings: &mut Vec<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn test_cache_key_folds_in_the_protected_metrics_digest() {
+        use config::meta::stream::PatternAssociation;
+        use infra::table::re_pattern::PatternEntry;
+        use o2_enterprise::enterprise::re_patterns::{PATTERN_MANAGER, PatternManager};
+
+        const ORG: &str = "sdr_promql_cache";
+        if PATTERN_MANAGER.get().is_none() {
+            let _ = PATTERN_MANAGER.set(PatternManager::empty());
+        }
+        let mgr = PATTERN_MANAGER.get().unwrap();
+        for id in ["promql_email_a", "promql_email_b"] {
+            mgr.insert_pattern(PatternEntry {
+                id: id.to_string(),
+                org: ORG.to_string(),
+                name: id.to_string(),
+                description: String::new(),
+                created_by: String::new(),
+                created_at: 0,
+                updated_at: 0,
+                pattern: r"\S+@\S+".to_string(),
+            });
+        }
+        let associate = |pattern_id: &str| {
+            mgr.update_associations(
+                ORG,
+                StreamType::Metrics,
+                "login_total",
+                vec![],
+                vec![PatternAssociation {
+                    field: "user_email".to_string(),
+                    pattern_id: pattern_id.to_string(),
+                    policy: "Redact".to_string(),
+                    apply_at: "AtSearch".to_string(),
+                    ..Default::default()
+                }],
+            )
+            .unwrap();
+        };
+
+        let (query, plain) = ("sum(login_total)", "sum(other_total)");
+        let plain_ast = promql::parse(plain).unwrap();
+        let ast = promql::parse(query).unwrap();
+        associate("promql_email_a");
+        let first = redaction_keyed_query(ORG, query, &ast).await.unwrap();
+        assert_ne!(first, query);
+        assert_eq!(
+            redaction_keyed_query(ORG, plain, &plain_ast)
+                .await
+                .as_deref(),
+            Some(plain)
+        );
+
+        associate("promql_email_b");
+        let second = redaction_keyed_query(ORG, query, &ast).await.unwrap();
+        assert_ne!(second, first);
+    }
 
     #[test]
     fn test_is_root_subquery() {

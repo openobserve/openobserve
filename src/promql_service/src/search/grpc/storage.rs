@@ -13,7 +13,11 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use std::sync::Arc;
+use std::{
+    borrow::Cow,
+    collections::{HashMap as StdHashMap, HashSet as StdHashSet},
+    sync::Arc,
+};
 
 use arrow::datatypes::{DataType, Schema};
 use config::{
@@ -30,6 +34,7 @@ use config::{
 use datafusion::{
     arrow::datatypes::Metadata,
     error::{DataFusionError, Result},
+    logical_expr::ScalarUDF,
 };
 use hashbrown::{HashMap, HashSet};
 use infra::{
@@ -39,15 +44,16 @@ use infra::{
 use itertools::Itertools;
 use metrics_index::MetricsFileLayout;
 use promql::{ScanContext, ScanSource};
-use promql_parser::label::Matchers;
+use promql_parser::label::{Matcher, Matchers};
 use search::{
     datafusion::{
         exec::{metrics_session_context, register_metrics_table},
+        physical_optimizer::sdr_redact,
         sort_order::FileSortOrder,
     },
     file_cache::{cache_files, calc_target_partitions, inspect_file_cache},
 };
-use search_service::file_match::match_source;
+use search_service::{file_match::match_source, redaction::ScanRedaction};
 
 #[derive(Debug)]
 pub(super) struct SourcePreference<'a> {
@@ -64,6 +70,8 @@ struct StorageScan<'a> {
     files: Vec<FileKey>,
     scan_stats: ScanStats,
     sort_order: FileSortOrder,
+    /// The redact function of each protected column; empty for an unprotected stream.
+    redaction: StdHashMap<String, Arc<ScalarUDF>>,
 }
 
 impl StorageScan<'_> {
@@ -110,12 +118,13 @@ impl StorageScan<'_> {
         let target_partitions = self.report_cache(cache_type, hits, misses, cache_start);
         cache_metrics_index_files(trace_id, self.org_id, &self.files).await;
 
+        let index_matchers = index_matchers(matchers, &self.redacted_columns());
         // keep_filters=false only when the pruner proved its selections exact
         let keep_filters = match metrics_index::search(
             trace_id,
             &mut self.files,
             self.schema.as_ref(),
-            matchers,
+            index_matchers.as_ref().unwrap_or(matchers),
             target_partitions,
         )
         .await
@@ -131,7 +140,7 @@ impl StorageScan<'_> {
                 );
                 true
             }
-        };
+        } || index_matchers.is_some();
 
         if self.files.is_empty() {
             return Ok(None);
@@ -154,6 +163,7 @@ impl StorageScan<'_> {
             self.stream_name,
             self.files,
             self.sort_order,
+            &self.redaction,
         )
         .await?;
         Ok(Some(ScanContext {
@@ -224,6 +234,14 @@ impl StorageScan<'_> {
             target_partitions,
         }
     }
+
+    fn redacted_columns(&self) -> StdHashSet<String> {
+        if self.redaction.is_empty() {
+            StdHashSet::new()
+        } else {
+            sdr_redact::redacted_columns(&self.redaction)
+        }
+    }
 }
 
 enum StorageScanSource {
@@ -261,6 +279,10 @@ pub(crate) async fn create_context(
         // stream not found
         return Ok(None);
     }
+    // PromQL resolves no raw streams, so every reader, root included, reads redacted values.
+    let redaction = ScanRedaction::load(org_id, stream_type, stream_name, &schema, false)
+        .await
+        .map_err(|err| DataFusionError::Execution(err.to_string()))?;
 
     // get partition time level
     let stream_settings = unwrap_stream_settings(&schema).unwrap_or_default();
@@ -288,7 +310,7 @@ pub(crate) async fn create_context(
         stream_name,
         partition_time_level,
         time_range,
-        filters,
+        &partition_filters(filters, &redaction.redacted_columns()),
     )
     .await?;
     if files.is_empty() {
@@ -313,7 +335,13 @@ pub(crate) async fn create_context(
         file_list_start.elapsed().as_millis()
     );
 
-    let source = scan_source(&schema, &files, &matchers, &preference);
+    let source = scan_source(
+        &schema,
+        &files,
+        &matchers,
+        &preference,
+        redaction.is_protected(),
+    );
     // a materialized table reads its files unordered: declaring the order would regroup them
     let sort_order = match source {
         StorageScanSource::Table => FileSortOrder::None,
@@ -327,6 +355,7 @@ pub(crate) async fn create_context(
         files,
         scan_stats,
         sort_order,
+        redaction: redaction.udfs().clone(),
     };
     match source {
         StorageScanSource::Blocks => scan.blocks().await.map(Some),
@@ -335,12 +364,14 @@ pub(crate) async fn create_context(
     }
 }
 
-/// Picks the source the evaluator reads, before any file is cached or index-selected.
+/// Picks the source the evaluator reads, before any file is cached or index-selected. A
+/// `protected` stream never reads blocks: the block reader cannot apply the redaction.
 fn scan_source(
     schema: &Schema,
     files: &[FileKey],
     matchers: &Matchers,
     preference: &SourcePreference<'_>,
+    protected: bool,
 ) -> StorageScanSource {
     if !preference.streaming
         || !MetricsFileLayout::all_hash_ordered(files)
@@ -348,7 +379,8 @@ fn scan_source(
     {
         return StorageScanSource::Table;
     }
-    if files.iter().all(block_parent_eligible)
+    if !protected
+        && files.iter().all(block_parent_eligible)
         && block_output_labels_supported(schema, preference.output_labels)
         && block_matchers_supported(schema, matchers)
     {
@@ -393,6 +425,46 @@ fn block_matchers_supported(schema: &Schema, matchers: &Matchers) -> bool {
                     DataType::Utf8 | DataType::LargeUtf8 | DataType::Utf8View
                 )
         })
+}
+
+/// The matchers the metrics index may answer, `None` when that is all of them. The index reads
+/// raw values, so a matcher on a redacted label is dropped; dropping one only widens the selection.
+fn index_matchers(matchers: &Matchers, redacted: &StdHashSet<String>) -> Option<Matchers> {
+    let is_redacted = |matcher: &Matcher| redacted.contains(&matcher.name);
+    let or_redacted = matchers.or_matchers.iter().flatten().any(is_redacted);
+    if !or_redacted && !matchers.matchers.iter().any(is_redacted) {
+        return None;
+    }
+    Some(Matchers {
+        matchers: matchers
+            .matchers
+            .iter()
+            .filter(|matcher| !is_redacted(*matcher))
+            .cloned()
+            .collect(),
+        or_matchers: if or_redacted {
+            Vec::new()
+        } else {
+            matchers.or_matchers.clone()
+        },
+    })
+}
+
+/// Partition values hold raw label values, so a redacted label never prunes the file list.
+fn partition_filters<'a>(
+    filters: &'a [(String, Vec<String>)],
+    redacted: &StdHashSet<String>,
+) -> Cow<'a, [(String, Vec<String>)]> {
+    if redacted.is_empty() {
+        return Cow::Borrowed(filters);
+    }
+    Cow::Owned(
+        filters
+            .iter()
+            .filter(|(field, _)| !redacted.contains(field))
+            .cloned()
+            .collect(),
+    )
 }
 
 /// The series streams key on a `u64` hash; a stream without the column has nothing to key.
@@ -511,11 +583,26 @@ fn cache_inputs(files: &[FileKey]) -> Vec<(i64, &String, &String, i64, i64)> {
 
 #[cfg(test)]
 mod tests {
-    use config::meta::stream::FileMeta;
-    use datafusion::arrow::datatypes::{DataType, Field, Schema};
-    use promql_parser::label::{MatchOp, Matcher};
+    use config::meta::{search::SDR_REDACT_UDF_NAME, stream::FileMeta};
+    use datafusion::{
+        arrow::{
+            array::{ArrayRef, Float64Array, Int64Array, RecordBatch, StringArray, UInt64Array},
+            datatypes::{DataType, Field, Schema},
+            util::pretty::pretty_format_batches,
+        },
+        common::cast::as_string_array,
+        logical_expr::{ColumnarValue, Volatility, create_udf},
+        object_store::{ObjectStore, PutOptions, memory::InMemory},
+        parquet::arrow::ArrowWriter,
+        physical_plan::displayable,
+        prelude::col,
+    };
+    use promql::utils::apply_matchers;
+    use promql_parser::label::MatchOp;
 
     use super::*;
+
+    const STREAM: &str = "login_total";
 
     fn file(records: i64) -> FileKey {
         FileKey::new(
@@ -542,7 +629,7 @@ mod tests {
             streaming,
             output_labels: &output_labels,
         };
-        scan_source(&schema, files, &Matchers::empty(), &preference)
+        scan_source(&schema, files, &Matchers::empty(), &preference, false)
     }
 
     #[test]
@@ -599,6 +686,7 @@ mod tests {
                     ScanSource::Table => FileSortOrder::None,
                     _ => FileSortOrder::HashTimestampAsc,
                 },
+                redaction: StdHashMap::new(),
             };
             assert!(scan.table(&Matchers::empty(), source).await?.is_none());
         }
@@ -640,6 +728,202 @@ mod tests {
         assert!(block_output_labels_supported(
             &schema,
             &HashSet::from(["is_monotonic".to_string()]),
+        ));
+    }
+
+    /// Stands in for the enterprise redact function: same name, rewrites every address.
+    fn redact_email_udf() -> Arc<ScalarUDF> {
+        Arc::new(create_udf(
+            SDR_REDACT_UDF_NAME,
+            vec![DataType::Utf8],
+            DataType::Utf8,
+            Volatility::Immutable,
+            Arc::new(|args: &[ColumnarValue]| {
+                let arrays = ColumnarValue::values_to_arrays(args)?;
+                let out: StringArray = as_string_array(&arrays[0])?
+                    .iter()
+                    .map(|v| v.map(|v| if v.contains('@') { "[REDACTED]" } else { v }))
+                    .collect();
+                Ok(ColumnarValue::Array(Arc::new(out) as ArrayRef))
+            }),
+        ))
+    }
+
+    /// One parquet file of `login_total` in its own storage account, read as a protected stream.
+    async fn protected_scan(trace_id: &'static str, hash_sorted: bool) -> StorageScan<'static> {
+        let schema = Arc::new(Schema::new(vec![
+            Field::new(HASH_LABEL, DataType::UInt64, false),
+            Field::new(TIMESTAMP_COL_NAME, DataType::Int64, false),
+            Field::new(VALUE_LABEL, DataType::Float64, false),
+            Field::new("job", DataType::Utf8, true),
+            Field::new("user_email", DataType::Utf8, true),
+        ]));
+        let batch = RecordBatch::try_new(
+            Arc::clone(&schema),
+            vec![
+                Arc::new(UInt64Array::from(vec![1, 1, 2])),
+                Arc::new(Int64Array::from(vec![10, 20, 10])),
+                Arc::new(Float64Array::from(vec![1.0, 2.0, 3.0])),
+                Arc::new(StringArray::from(vec!["api", "api", "web"])),
+                Arc::new(StringArray::from(vec![
+                    "alice@example.com",
+                    "alice@example.com",
+                    "bob@example.com",
+                ])),
+            ],
+        )
+        .unwrap();
+        let mut bytes = Vec::new();
+        let mut writer = ArrowWriter::try_new(&mut bytes, Arc::clone(&schema), None).unwrap();
+        writer.write(&batch).unwrap();
+        writer.close().unwrap();
+
+        let id = config::ider::ksuid();
+        let key = format!("files/{id}/metrics/{STREAM}/2026/12/13/00/{id}.parquet");
+        let store = InMemory::new();
+        store
+            .put_opts(
+                &key.as_str().into(),
+                bytes.clone().into(),
+                PutOptions::default(),
+            )
+            .await
+            .unwrap();
+        infra::storage::add_account(&id, Box::new(store)).await;
+        let meta = FileMeta {
+            min_ts: 10,
+            max_ts: 20,
+            records: 3,
+            original_size: bytes.len() as i64,
+            compressed_size: bytes.len() as i64,
+            ..Default::default()
+        };
+        StorageScan {
+            trace_id,
+            org_id: "sdr_promql",
+            stream_name: STREAM,
+            schema,
+            files: vec![FileKey::new(1, format!("{id}:default"), key, meta, false)],
+            scan_stats: ScanStats {
+                files: 1,
+                ..Default::default()
+            },
+            sort_order: if hash_sorted {
+                FileSortOrder::HashTimestampAsc
+            } else {
+                FileSortOrder::None
+            },
+            redaction: StdHashMap::from([("user_email".to_string(), redact_email_udf())]),
+        }
+    }
+
+    fn rows(batches: &[RecordBatch]) -> usize {
+        batches.iter().map(RecordBatch::num_rows).sum()
+    }
+
+    #[tokio::test]
+    async fn storage_scan_returns_and_matches_only_redacted_labels() -> Result<()> {
+        let email = Matchers::new(vec![Matcher::new(
+            MatchOp::Equal,
+            "user_email",
+            "alice@example.com",
+        )]);
+        let job = Matchers::new(vec![Matcher::new(MatchOp::Equal, "job", "api")]);
+        for (trace_id, source) in [
+            ("sdr-promql-table", ScanSource::Table),
+            ("sdr-promql-hash-sorted", ScanSource::HashSorted),
+        ] {
+            let hash_sorted = matches!(source, ScanSource::HashSorted);
+            let scan = protected_scan(trace_id, hash_sorted).await;
+            let scan_ctx = scan.table(&email, source).await?.expect("one file to read");
+            assert!(scan_ctx.keep_filters, "{trace_id}");
+
+            let all = scan_ctx.ctx.table(STREAM).await?.collect().await?;
+            let output = pretty_format_batches(&all)?.to_string();
+            assert!(!output.contains("@example.com"), "{trace_id}: {output}");
+            assert!(output.contains("[REDACTED]"), "{trace_id}: {output}");
+
+            let by_email = apply_matchers(scan_ctx.ctx.table(STREAM).await?, &email)?;
+            assert_eq!(rows(&by_email.collect().await?), 0, "{trace_id}");
+            let by_job = apply_matchers(scan_ctx.ctx.table(STREAM).await?, &job)?;
+            let by_job = by_job.collect().await?;
+            assert_eq!(rows(&by_job), 2, "{trace_id}");
+            let output = pretty_format_batches(&by_job)?.to_string();
+            assert!(!output.contains("alice"), "{trace_id}: {output}");
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn redacted_hash_sorted_scan_keeps_its_order() -> Result<()> {
+        let scan = protected_scan("sdr-promql-order", true).await;
+        let scan_ctx = scan
+            .table(&Matchers::empty(), ScanSource::HashSorted)
+            .await?
+            .expect("one file to read");
+        let plan = scan_ctx
+            .ctx
+            .table(STREAM)
+            .await?
+            .sort(vec![
+                col(HASH_LABEL).sort(true, false),
+                col(TIMESTAMP_COL_NAME).sort(true, false),
+            ])?
+            .create_physical_plan()
+            .await?;
+        let plan = displayable(plan.as_ref()).indent(false).to_string();
+        assert!(plan.contains(SDR_REDACT_UDF_NAME), "{plan}");
+        assert!(!plan.contains("SortExec"), "{plan}");
+        Ok(())
+    }
+
+    #[test]
+    fn protected_stream_never_reads_blocks() {
+        let files = vec![file(100)];
+        let schema = Schema::new(vec![
+            Field::new(HASH_LABEL, DataType::UInt64, false),
+            Field::new("path", DataType::Utf8, true),
+        ]);
+        let output_labels = HashSet::new();
+        let preference = SourcePreference {
+            streaming: true,
+            output_labels: &output_labels,
+        };
+        let pick =
+            |protected| scan_source(&schema, &files, &Matchers::empty(), &preference, protected);
+        assert!(matches!(pick(false), StorageScanSource::Blocks));
+        assert!(matches!(pick(true), StorageScanSource::HashSorted));
+    }
+
+    #[test]
+    fn index_and_partition_pruning_skip_redacted_labels() {
+        let redacted = StdHashSet::from(["user_email".to_string()]);
+        let email = Matcher::new(MatchOp::Equal, "user_email", "alice@example.com");
+        let job = Matcher::new(MatchOp::Equal, "job", "api");
+        let both = Matchers::new(vec![email.clone(), job.clone()]);
+        let held = index_matchers(&both, &redacted).expect("the email matcher is held back");
+        assert_eq!(held.matchers, vec![job.clone()]);
+        assert!(index_matchers(&both, &StdHashSet::new()).is_none());
+        assert!(index_matchers(&Matchers::new(vec![job.clone()]), &redacted).is_none());
+        let mut either = Matchers::empty();
+        either.or_matchers = vec![vec![email], vec![job]];
+        let held = index_matchers(&either, &redacted).expect("the email matcher is held back");
+        assert!(held.or_matchers.is_empty());
+
+        let filters = vec![
+            (
+                "user_email".to_string(),
+                vec!["alice@example.com".to_string()],
+            ),
+            ("job".to_string(), vec!["api".to_string()]),
+        ];
+        assert_eq!(
+            partition_filters(&filters, &redacted).as_ref(),
+            &filters[1..]
+        );
+        assert!(matches!(
+            partition_filters(&filters, &StdHashSet::new()),
+            Cow::Borrowed(_)
         ));
     }
 }

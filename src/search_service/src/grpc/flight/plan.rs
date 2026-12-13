@@ -36,10 +36,7 @@ use datafusion::{
 use datafusion_proto::bytes::physical_plan_from_bytes_with_extension_codec;
 use infra::errors::{Error, ErrorCodes};
 
-use super::{
-    redaction::ScanRedaction,
-    scan::{PrecomputedAggregates, collect_stats},
-};
+use super::scan::{PrecomputedAggregates, collect_stats};
 use crate::{
     datafusion::{
         datasource::{enrich_table::EnrichTable, uniontable::NewUnionTable},
@@ -54,6 +51,7 @@ use crate::{
     },
     grpc::QueryParams,
     inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
+    redaction::ScanRedaction,
 };
 
 /// The stream the leader plan reads, taken from its empty exec before any rewrite.

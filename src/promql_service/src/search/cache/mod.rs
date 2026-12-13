@@ -403,6 +403,15 @@ pub async fn remove_org_results(org_id: &str) -> Result<()> {
     Ok(())
 }
 
+/// The query text a result is keyed on. Folding in the redaction digest means a pattern change,
+/// or a result stored before the stream was protected, never answers the query.
+pub fn keyed_query(query: &str, redaction_digest: Option<&str>) -> String {
+    match redaction_digest {
+        Some(digest) => format!("{query}\u{1e}{digest}"),
+        None => query.to_string(),
+    }
+}
+
 /// Adopt a cache file found on disk into the index; false means its name is not in this format.
 async fn load(cache_key: &str) -> bool {
     let Some((key, start, end)) = parse_cache_item_key(cache_key) else {
@@ -984,6 +993,18 @@ mod tests {
         let key = get_hash_key("default", query, step);
         assert_eq!(key, "7:default:b235015c612525ad7c11c109e3fdc261");
         assert_ne!(key, get_hash_key("other", query, step));
+    }
+
+    #[test]
+    fn test_promql_cache_key_follows_the_redaction_digest() {
+        let (query, step) = ("login_total", 60_000_000);
+        let unprotected = query_hash(&keyed_query(query, None), step);
+        assert_eq!(unprotected, query_hash(query, step));
+
+        let protected = query_hash(&keyed_query(query, Some("sdr=metrics/login_total=a")), step);
+        assert_ne!(protected, unprotected);
+        let changed = query_hash(&keyed_query(query, Some("sdr=metrics/login_total=b")), step);
+        assert_ne!(changed, protected);
     }
 
     #[test]

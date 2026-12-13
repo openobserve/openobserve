@@ -223,6 +223,7 @@ async fn get_wal_batches(
         },
         index_info: IndexInfo::default(), // not needed for wal
         super_cluster_info: cluster_rpc::SuperClusterInfo::default(), // current not needed for wal
+        // PromQL resolves no raw streams; the storage scan redacts the same way.
         raw_streams: Vec::new(),
     };
 
