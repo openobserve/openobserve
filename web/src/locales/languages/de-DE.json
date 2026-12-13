@@ -9731,7 +9731,7 @@
     "valueMappingSpecialTrue": "Wahr",
     "valueMappingSpecialFalse": "Falsch",
     "htmlPanelEmbedBlocked": "Diese Einbettung ist blockiert. Nur https-Seiten einer anderen Website können eingebettet werden.",
-    "htmlPanelEmbedBlockedDataPanel": "Inhalte von anderen Websites werden in Panels, die Abfragewerte anzeigen, nicht geladen.",
+    "htmlPanelEmbedBlockedDataPanel": "Inhalte von anderen Websites werden in diesem Panel nicht geladen.",
     "configSectionFieldOverrides": "Feldüberschreibungen",
     "configSectionFieldOverridesTooltip": "Ordnen Sie den ausgewählten Spalten Einheiten zu, um die Datenvisualisierung zu verbessern.",
     "addFieldOverride": "Feldüberschreibung hinzufügen",

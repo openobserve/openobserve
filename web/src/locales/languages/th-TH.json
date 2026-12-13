@@ -9731,7 +9731,7 @@
     "valueMappingSpecialTrue": "จริง",
     "valueMappingSpecialFalse": "เท็จ",
     "htmlPanelEmbedBlocked": "This embed is blocked. Only https pages from another site can be embedded.",
-    "htmlPanelEmbedBlockedDataPanel": "Content from other sites is not loaded in panels that show query values.",
+    "htmlPanelEmbedBlockedDataPanel": "Content from other sites is not loaded in this panel.",
     "configSectionFieldOverrides": "Column Formatting",
     "configSectionFieldOverridesTooltip": "Configure cell types, colors, units, and conditional rules per column.",
     "addFieldOverride": "Configure column formatting",

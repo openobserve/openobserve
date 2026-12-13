@@ -50,7 +50,11 @@ import {
   escapeHtmlValue,
   processVariableContent,
 } from "@/utils/dashboard/variables/variablesUtils";
-import { PANEL_SCOPE_PREFIX, sanitizeHtmlPanel } from "@/utils/dashboard/htmlPanelSanitizer";
+import {
+  hasAuthorStyle,
+  PANEL_SCOPE_PREFIX,
+  sanitizeHtmlPanel,
+} from "@/utils/dashboard/htmlPanelSanitizer";
 import {
   DATA_DASHBOARD_KEY,
   fillMasked,
@@ -111,7 +115,8 @@ export default defineComponent({
         slots.push({ key: ++refusedEmbedSeq, slot, guarded });
       const prefix = `#${scopeId}`;
       const fragment = sanitizeHtmlPanel(processedContent.value ?? "", prefix, refuse(false));
-      const guardAll = dataDashboard?.value === true;
+      // a style rule can read page state and toggle this panel's own loads, so a styled panel is guarded too
+      const guardAll = dataDashboard?.value === true || hasAuthorStyle(fragment);
       if (guardAll || referencesDataVariable(props.htmlContent, props.variablesData)) {
         const { masked, usesData } = fillMasked(fillVariables);
         if (guardAll || usesData)

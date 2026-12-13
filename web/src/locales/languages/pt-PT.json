@@ -9731,7 +9731,7 @@
     "valueMappingSpecialTrue": "Verdadeiro",
     "valueMappingSpecialFalse": "Falso",
     "htmlPanelEmbedBlocked": "Esta incorporação está bloqueada. Só é possível incorporar páginas https de outro site.",
-    "htmlPanelEmbedBlockedDataPanel": "O conteúdo de outros sites não é carregado em painéis que mostram valores de consulta.",
+    "htmlPanelEmbedBlockedDataPanel": "O conteúdo de outros sites não é carregado neste painel.",
     "configSectionFieldOverrides": "Formatação de colunas",
     "configSectionFieldOverridesTooltip": "Configure tipos de célula, cores, unidades e regras condicionais por coluna.",
     "addFieldOverride": "Configurar formatação de colunas",

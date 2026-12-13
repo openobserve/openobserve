@@ -9731,7 +9731,7 @@
     "valueMappingSpecialTrue": "Waar",
     "valueMappingSpecialFalse": "Onwaar",
     "htmlPanelEmbedBlocked": "Deze insluiting is geblokkeerd. Alleen https-pagina's van een andere site kunnen worden ingesloten.",
-    "htmlPanelEmbedBlockedDataPanel": "Inhoud van andere sites wordt niet geladen in panelen die querywaarden tonen.",
+    "htmlPanelEmbedBlockedDataPanel": "Inhoud van andere sites wordt niet geladen in dit paneel.",
     "configSectionFieldOverrides": "Veldoverschrijvingen",
     "configSectionFieldOverridesTooltip": "Wijs eenheden toe aan de geselecteerde kolommen voor verbeterde datavisualisatie.",
     "addFieldOverride": "Veldoverride toevoegen",
