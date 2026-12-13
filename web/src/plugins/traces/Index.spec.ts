@@ -8572,6 +8572,25 @@ describe("Index.vue (Main Traces Page)", () => {
         expect(mockSearchObj.meta.refreshFailedAt).toBe(5);
       });
 
+      it("offers Cancel while the groups rows load, and Cancel shows the cancelled state", async () => {
+        await mountSql();
+        mockSearchObj.meta.groupBy = "service_name";
+        await runGrouped();
+        const searchBar = () => wrapper.findComponent({ name: "search-bar" });
+        expect(searchBar().vm.$attrs.isLoading).toBe(false);
+        wrapper.findComponent(SearchResultStub).vm.$emit("groups-fetching", true);
+        await flushPromises();
+        expect(searchBar().vm.$attrs.isLoading).toBe(true);
+        mockCancelStreamQueryBasedOnRequestId.mockClear();
+        wrapper.vm.cancelSearch();
+        await flushPromises();
+        // The count runs beside the rows, so it must stop with them.
+        expect(mockCancelStreamQueryBasedOnRequestId).toHaveBeenCalledTimes(1);
+        expect(wrapper.find('[data-test="traces-search-cancelled-state"]').exists()).toBe(true);
+        expect(wrapper.findComponent(SearchResultStub).exists()).toBe(false);
+        expect(searchBar().vm.$attrs.isLoading).toBe(false);
+      });
+
       it("gives every grouped run a new request, so the table reloads", async () => {
         await mountSql();
         mockSearchObj.meta.groupBy = "service_name";

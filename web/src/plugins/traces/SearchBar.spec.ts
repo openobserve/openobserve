@@ -2521,9 +2521,31 @@ describe("SearchBar", () => {
           userChangedValue: true,
         });
         await wrapper.find('[data-test="logs-search-bar-refresh-btn"]').trigger("click");
+        searchObjInstance.loading = true;
         await wrapper.setProps({ isLoading: true });
         await vi.advanceTimersByTimeAsync(3000);
         expect(wrapper.emitted("searchdata")).toEqual([["run"]]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("keeps a queued absolute change when only the Cancel state turns on, as a groups re-sort does", async () => {
+      store.state.zoConfig = { auto_query_enabled: true };
+      searchObjInstance.meta.liveMode = true;
+      wrapper = mountSearchBar({ isLoading: false });
+      await flushPromises();
+      vi.useFakeTimers();
+      try {
+        await (wrapper.vm as any).updateDateTime({
+          startTime: 1000,
+          endTime: 2000,
+          valueType: "absolute",
+          userChangedValue: true,
+        });
+        await wrapper.setProps({ isLoading: true });
+        await vi.advanceTimersByTimeAsync(3000);
+        expect(wrapper.emitted("searchdata")).toEqual([[]]);
       } finally {
         vi.useRealTimers();
       }

@@ -497,6 +497,15 @@ describe("SearchResult", () => {
       clearAnnouncements();
     });
 
+    it("tells the page when the groups rows start and stop loading", async () => {
+      (mockSearchObj.data as any).groupsRequest = { key: "service_name", runId: 1 };
+      await flushPromises();
+      const groups = wrapper.findComponent({ name: "TracesGroupsTable" });
+      groups.vm.$emit("update:fetching", true);
+      groups.vm.$emit("update:fetching", false);
+      expect(wrapper.emitted("groups-fetching")).toEqual([[true], [false]]);
+    });
+
     it("pass the Groups table's count to the chip while the groups are shown", async () => {
       (mockSearchObj.meta as any).groupBy = "service_name";
       (mockSearchObj.data as any).groupsRequest = { key: "service_name", runId: 1 };
@@ -842,6 +851,7 @@ describe("SearchResult", () => {
         "metrics:show-spans",
         "metrics:group-by",
         "request:stream-change",
+        "groups-fetching",
       ];
 
       expect(wrapper.vm.$options.emits).toEqual(expectedEmits);

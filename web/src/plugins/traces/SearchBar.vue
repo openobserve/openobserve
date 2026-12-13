@@ -1575,8 +1575,9 @@ export default defineComponent({
     }, 2500);
 
     // Automatic searches can also supersede a queued picker edit.
+    // `isLoading` is also true while a groups re-sort reloads the old range, which must not drop the new one.
     watch(
-      () => props.isLoading,
+      () => searchObj.loading,
       (loading) => {
         if (loading) triggerAbsoluteQueryDebounced.cancel();
       },
