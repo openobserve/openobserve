@@ -47,7 +47,7 @@ import { AlertDetailPage } from "./alertsPages/alertDetailPage.js";
 import { AlertAckPage } from "./alertsPages/alertAckPage.js";
 import { AlertLeasePage } from "./alertsPages/alertLeasePage.js";
 import { AlertSaveQueryModePage } from "./alertsPages/alertSaveQueryModePage.js";
-import { AlertScheduleFormPage } from "./alertsPages/alertScheduleFormPage.js";
+import { AlertFormRegressionPage } from "./alertsPages/alertFormRegressionPage.js";
 import { AlertNoDestinationPage } from "./alertsPages/alertNoDestinationPage.js";
 import { CompositeAlertsPage } from "./alertsPages/compositeAlertsPage.js";
 import { IncidentsPage } from "./alertsPages/incidentsPage.js";
@@ -267,7 +267,7 @@ class PageManager {
     this.alertAckPage = new AlertAckPage(page);
     this.alertLeasePage = new AlertLeasePage(page);
     this.alertSaveQueryModePage = new AlertSaveQueryModePage(page);
-    this.alertScheduleFormPage = new AlertScheduleFormPage(page);
+    this.alertFormRegressionPage = new AlertFormRegressionPage(page);
     this.alertNoDestinationPage = new AlertNoDestinationPage(page);
     this.compositeAlertsPage = new CompositeAlertsPage(page);
     this.incidentsPage = new IncidentsPage(page);

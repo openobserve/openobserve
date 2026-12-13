@@ -4,15 +4,36 @@ import { expect } from '@playwright/test';
 const { getOrgIdentifier } = require('../../playwright-tests/utils/cloud-auth.js');
 
 /**
- * AlertScheduleFormPage — the scheduled-alert schedule fields (Check every, its unit, Cron).
+ * AlertFormRegressionPage — the alert form fields the Dec 2026 fix regressions drive (schedule, save, folder).
  */
-export class AlertScheduleFormPage {
+export class AlertFormRegressionPage {
   constructor(page) {
     this.page = page;
     this.submit = page.locator('[data-test="add-alert-submit-btn"]');
     this.checkEvery = page.getByRole('spinbutton', { name: 'Check every', exact: true });
     this.checkEveryUnit = page.getByRole('combobox', { name: 'Check every unit' });
     this.cron = page.getByRole('textbox', { name: 'Cron', exact: true });
+    this.streamTrigger = page.locator('[data-test="add-alert-stream-name-select-dropdown-trigger"]');
+  }
+
+  /** Opens an existing alert; `folder: null` opens the link without `?folder`, as an old bookmark does. */
+  async openEditor(alertId, { folder = 'default' } = {}) {
+    const folderParam = folder === null ? '' : `&folder=${folder}`;
+    await this.page.goto(
+      `/web/alerts?org_identifier=${getOrgIdentifier()}&action=update&alert_id=${alertId}${folderParam}`,
+    );
+    await expect(this.submit).toBeVisible({ timeout: 30000 });
+    // The shell renders before the alert loads; the stream select fills only once it has.
+    await expect(this.streamTrigger).not.toHaveAttribute('data-test-selected-value', '', { timeout: 30000 });
+  }
+
+  /** Clicks Save on an existing alert and resolves with the PUT it sends. */
+  async saveAndWaitForUpdate() {
+    const saved = this.page.waitForResponse(
+      (r) => r.request().method() === 'PUT' && /\/api\/v2\/[^/]+\/alerts\//.test(r.url()),
+    );
+    await this.submit.click();
+    return saved;
   }
 
   async openNewAlert({ folder = 'default' } = {}) {

@@ -18,19 +18,19 @@ test.describe(
       testLogger.testStart(testInfo.title, testInfo.file);
       pm = new PageManager(page);
       await navigateToBase(page);
-      await pm.alertScheduleFormPage.openNewAlert();
+      await pm.alertFormRegressionPage.openNewAlert();
     });
 
     test('every 2 hours becomes an hourly-step cron, not a 120-minute step', async () => {
-      await pm.alertScheduleFormPage.setCheckEvery(2, 'Hours');
-      await pm.alertScheduleFormPage.switchCheckEveryToCron();
-      await pm.alertScheduleFormPage.expectCron('0 0 */2 * * *');
+      await pm.alertFormRegressionPage.setCheckEvery(2, 'Hours');
+      await pm.alertFormRegressionPage.switchCheckEveryToCron();
+      await pm.alertFormRegressionPage.expectCron('0 0 */2 * * *');
     });
 
     test('every 90 minutes has no even cron step, so the cron stays empty', async () => {
-      await pm.alertScheduleFormPage.setCheckEvery(90, 'Minutes');
-      await pm.alertScheduleFormPage.switchCheckEveryToCron();
-      await pm.alertScheduleFormPage.expectCron('');
+      await pm.alertFormRegressionPage.setCheckEvery(90, 'Minutes');
+      await pm.alertFormRegressionPage.switchCheckEveryToCron();
+      await pm.alertFormRegressionPage.expectCron('');
     });
   },
 );
