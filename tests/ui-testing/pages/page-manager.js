@@ -202,6 +202,7 @@ const PipelineImportExportPage = require("./pipelinesPages/pipelineImportExportP
 
 // ===== ANOMALY DETECTION PAGE OBJECTS =====
 const { AnomalyDetectionPage } = require("./anomalyPages/anomalyDetectionPage.js");
+const { AnomalyFormRegressionPage } = require("./anomalyPages/anomalyFormRegressionPage.js");
 
 // ===== DOWNTIMES PAGE OBJECTS =====
 import { DowntimesPage } from "./alertsPages/downtimesPage.js";
@@ -427,6 +428,7 @@ class PageManager {
 
     // ===== ANOMALY DETECTION PAGE OBJECTS =====
     this.anomalyDetectionPage = new AnomalyDetectionPage(page, this.commonActions);
+    this.anomalyFormRegressionPage = new AnomalyFormRegressionPage(page);
 
     // ===== DOWNTIMES PAGE OBJECTS =====
     this.downtimesPage = new DowntimesPage(page);
