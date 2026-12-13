@@ -4679,7 +4679,7 @@ async fn announce_opened(
         && !config::get_config().common.local_mode
         && let Err(e) = o2_enterprise::enterprise::super_cluster::queue::incidents_create_with_mute(
             org_id,
-            incident_id,
+            Some(incident_id),
             infra::table::alert_incidents::IncidentCreate {
                 severity,
                 group_values: serde_json::to_value(group_values)?,
@@ -8875,8 +8875,7 @@ pub async fn attach_firings_to_case(
         infra::table::alert_incidents::mark_security_case(org_id, &case.id).await?;
     }
     if let Some(first) = opened_at
-        && let Err(e) =
-            publish_case_create(org_id, &case.id, &key_type, severity, first, title).await
+        && let Err(e) = publish_case_create(org_id, &key_type, severity, first, title).await
     {
         log::error!("[SUPER_CLUSTER] Failed to publish case create: org_id: {org_id}, error: {e}");
     }
@@ -9029,8 +9028,8 @@ pub async fn attach_event_to_case(
                     case.id
                 );
             }
-            let sent = publish_case_create(org_id, &case.id, &key_type, severity, event.at, &title);
-            if let Err(e) = sent.await {
+            if let Err(e) = publish_case_create(org_id, &key_type, severity, event.at, &title).await
+            {
                 log::error!(
                     "[SUPER_CLUSTER] Failed to publish case create: org_id: {org_id}, error: {e}"
                 );
@@ -9075,7 +9074,6 @@ fn replicates_incidents() -> bool {
 /// Replicates a manually opened case, as correlation does for one a firing opens.
 async fn publish_case_create(
     org_id: &str,
-    case_id: &str,
     key_type: &str,
     severity: config::meta::alerts::incidents::IncidentSeverity,
     first: i64,
@@ -9086,7 +9084,7 @@ async fn publish_case_create(
     }
     o2_enterprise::enterprise::super_cluster::queue::incidents_create_with_mute(
         org_id,
-        case_id,
+        None,
         infra::table::alert_incidents::IncidentCreate {
             severity: &severity.to_string(),
             group_values: serde_json::json!({}),
