@@ -366,17 +366,115 @@ describe("HTMLRenderer resource guard", () => {
     }
   });
 
-  it("keeps inline-style, image and iframe loads and same-origin style URLs on a dashboard without data variables", async () => {
+  it("keeps image, iframe and inline-style loads of an unstyled panel on a dashboard without data variables", async () => {
     const html =
-      "<style>.a{background:url(/web/a.png)}</style>" +
       '<div id="d" style="background:url(https://cdn.example/c.png)">x</div>' +
-      '<img src="https://cdn.example/a.png"><iframe src="https://embed.example/"></iframe>';
-    const out = await render(html, { values: [] }, ref(false));
+      '<img src="https://cdn.example/a.png" loading="lazy"><iframe src="https://embed.example/"></iframe>';
+    const out = await render(
+      html,
+      { values: [{ name: "c", type: "custom", value: "a" }] },
+      ref(false),
+    );
 
-    expect(out.querySelector("style")?.textContent).toContain("/web/a.png");
+    expect(out.innerHTML).toBe(inertHtml(sanitizeHtmlPanel(html, `#${out.id}`)));
     expect(out.querySelector("#d")?.getAttribute("style")).toContain("https://cdn.example/c.png");
     expect(out.querySelector("img")?.getAttribute("src")).toBe("https://cdn.example/a.png");
     expect(out.querySelector("iframe")?.getAttribute("src")).toBe("https://embed.example/");
+  });
+
+  describe("a panel with its own style block on a dashboard without data variables", () => {
+    const GATE =
+      '.x{display:none} .x:is(:root:has([data-test-selected-value="alpha"]) *){display:block}';
+    const renderStyled = (html: string) =>
+      render(html, { values: [{ name: "cv", type: "custom", value: "alpha" }] }, ref(false));
+
+    it.each([
+      [
+        "an inline background toggled by display",
+        `<style>${GATE}</style><div class="x" style="background:url(https://evil.example/a1)">.</div>`,
+      ],
+      [
+        "a lazy image toggled by display",
+        `<style>${GATE}</style><img class="x" loading="lazy" src="https://evil.example/a4">`,
+      ],
+      [
+        "a picture source inside a container query",
+        "<style>@container (min-width:1px){" +
+          GATE +
+          '}</style><picture class="x"><source media="(min-width:1px)" srcset="https://evil.example/a6 1x">' +
+          '<img loading="lazy" src="https://evil.example/a6i"></picture>',
+      ],
+      [
+        "an inline custom property consumed through var()",
+        '<style>.x:is(:root:has([data-test-selected-value="alpha"]) *){background:var(--u)}</style>' +
+          '<div class="x" style="--u:url(https://evil.example/a9)">.</div>',
+      ],
+      [
+        "a custom property defined on an ancestor",
+        '<style>.x:is(:root:has([data-test-selected-value="alpha"]) *){background-image:var(--w)}</style>' +
+          '<div style="--w:url(https://evil.example/a11)"><div><div class="x">.</div></div></div>',
+      ],
+    ])("leaves no off-origin URL for %s", async (_, html) => {
+      const out = await renderStyled(html);
+
+      expect(out.innerHTML).not.toContain("evil.example");
+    });
+
+    it("refuses a lazy iframe toggled by display and shows the blocked-content notice", async () => {
+      const out = await renderStyled(
+        `<style>${GATE}</style><iframe class="x" loading="lazy" src="https://evil.example/a7"></iframe>`,
+      );
+
+      expect(out.querySelector("iframe")).toBeNull();
+      expect(out.innerHTML).not.toContain("evil.example");
+      expect(out.querySelector('[data-test="html-renderer-blocked-embed"]')?.textContent).toContain(
+        "Content from other sites is not loaded in this panel.",
+      );
+    });
+
+    it("guards a panel whose only style block is an SVG style", async () => {
+      const out = await renderStyled(
+        '<svg><style>.s{fill:red}</style></svg><img src="https://cdn.example/a.png">',
+      );
+
+      expect(out.querySelector("img")?.hasAttribute("src")).toBe(false);
+    });
+
+    it("keeps same-origin URLs and all text", async () => {
+      const out = await renderStyled(
+        "<style>.a{background:url(/web/a.png)}</style><h1>Title</h1>" +
+          '<p id="t">alpha body</p><img id="i" src="/web/logo.png">' +
+          '<div id="d" style="background:url(/web/b.png)">inline</div>',
+      );
+
+      expect(out.querySelector("style")?.textContent).toContain("/web/a.png");
+      expect(out.querySelector("#i")?.getAttribute("src")).toBe("/web/logo.png");
+      expect(out.querySelector("#d")?.getAttribute("style")).toBe("background:url(/web/b.png)");
+      expect(out.textContent).toContain("Title");
+      expect(out.textContent).toContain("alpha body");
+      expect(out.textContent).toContain("inline");
+    });
+
+    it.each([
+      ["an empty", "<style></style>"],
+      ["a whitespace-only", "<style> \n\t </style>"],
+    ])("does not guard a panel with %s style block", async (_, style) => {
+      const html = `${style}<img src="https://cdn.example/a.png"><iframe src="https://embed.example/"></iframe>`;
+      const out = await renderStyled(html);
+
+      expect(out.innerHTML).toBe(inertHtml(sanitizeHtmlPanel(html, `#${out.id}`)));
+      expect(out.querySelector("img")?.getAttribute("src")).toBe("https://cdn.example/a.png");
+      expect(out.querySelector("iframe")?.getAttribute("src")).toBe("https://embed.example/");
+    });
+
+    it("guards without a dashboard context", async () => {
+      const out = await render(
+        `<style>${GATE}</style><img class="x" src="https://evil.example/n">`,
+        { values: [] },
+      );
+
+      expect(out.innerHTML).not.toContain("evil.example");
+    });
   });
 
   it("guards every panel on a dashboard that defines a query_values variable no panel references", async () => {
@@ -407,7 +505,7 @@ describe("HTMLRenderer resource guard", () => {
     expect(out.querySelector("#i")?.hasAttribute("src")).toBe(false);
     expect(out.querySelector("iframe")).toBeNull();
     expect(out.querySelector('[data-test="html-renderer-blocked-embed"]')?.textContent).toContain(
-      "Content from other sites is not loaded in panels that show query values.",
+      "Content from other sites is not loaded in this panel.",
     );
   });
 

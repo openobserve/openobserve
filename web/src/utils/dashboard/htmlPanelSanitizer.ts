@@ -25,6 +25,8 @@ const TARGETABLE_TAGS = new Set(["A", "AREA", "FORM"]);
 
 const refusedIframes = new WeakSet<Element>();
 
+const styledFragments = new WeakSet<DocumentFragment>();
+
 const ESCAPED_VALUE_ENTITY = /&(?:(amp|lt|gt|quot)|#(\d+));/g;
 
 const NAMED_ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"' };
@@ -66,7 +68,11 @@ export const sanitizeHtmlPanel = (
   // DOMPurify returns null for a frameset document, which has no body
   if (!fragment) return document.createDocumentFragment();
 
-  fragment.querySelectorAll("style").forEach((styleEl) => {
+  const styles = Array.from(fragment.querySelectorAll("style"));
+  if (styles.some((styleEl) => (styleEl.textContent ?? "").trim() !== "")) {
+    styledFragments.add(fragment);
+  }
+  styles.forEach((styleEl) => {
     // author style blocks can match DOM outside the panel, so they never load off-origin on any dashboard
     styleEl.textContent = escapeStyleText(
       guardCss(scopeCss(decodeEscapedValues(styleEl.textContent || ""), prefix)),
@@ -82,6 +88,10 @@ export const sanitizeHtmlPanel = (
 
   return fragment;
 };
+
+/** True when `fragment` came from `sanitizeHtmlPanel` with a non-empty author style block (HTML or SVG), judged before scoping. */
+export const hasAuthorStyle = (fragment: DocumentFragment): boolean =>
+  styledFragments.has(fragment);
 
 /** Drop an authored id or class under the panel scope prefix, so no markup can stand in for another panel's scope. */
 export const dropReservedScope = (node: Element): void => {
