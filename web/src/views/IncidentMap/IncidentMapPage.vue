@@ -53,6 +53,7 @@ import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
 import ORefreshButton from "@/lib/core/RefreshButton/ORefreshButton.vue";
 import IncidentMap from "@/components/alerts/incidentMap/IncidentMap.vue";
 import { recentMapWindow } from "@/utils/incidents/incidentMap";
+import { getConsumableRelativeTime } from "@/utils/date";
 import productAnalytics from "@/services/product_analytics";
 
 defineOptions({ name: "IncidentMapPage" });
@@ -71,14 +72,26 @@ const focusIncidentId = computed(() => {
   return typeof value === "string" && value ? value : null;
 });
 
-const onDateChange = (value: { startTime?: number; endTime?: number }) => {
+// The picker's relative period, kept so a refresh can move "last 15 minutes" up to now.
+const relativePeriod = ref<string | null>("15m");
+
+const onDateChange = (value: {
+  startTime?: number;
+  endTime?: number;
+  valueType?: string;
+  relativeTimePeriod?: string | null;
+}) => {
   if (value?.startTime && value?.endTime) {
     timeRange.value = { startTime: value.startTime, endTime: value.endTime };
+    relativePeriod.value =
+      value.valueType === "relative" ? (value.relativeTimePeriod ?? null) : null;
     lastRunAt.value = Date.now();
   }
 };
 
 const refresh = async () => {
+  const anchored = relativePeriod.value ? getConsumableRelativeTime(relativePeriod.value) : null;
+  if (anchored) timeRange.value = anchored;
   await mapRef.value?.refresh();
   lastRunAt.value = Date.now();
 };

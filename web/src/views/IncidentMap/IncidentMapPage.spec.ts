@@ -108,6 +108,50 @@ describe("IncidentMapPage", () => {
     expect(refreshMap).toHaveBeenCalledTimes(1);
   });
 
+  it("moves a relative window up to now before it refreshes", async () => {
+    mountPage();
+    vi.setSystemTime(NOW + 10 * 60_000);
+
+    await wrapper.get('[data-test="incident-map-page-refresh"]').trigger("click");
+
+    const now = (NOW + 10 * 60_000) * 1000;
+    expect(map().props("timeRange")).toEqual({ startTime: now - 15 * 60 * US, endTime: now });
+    expect(refreshMap).toHaveBeenCalledTimes(1);
+  });
+
+  it("re-anchors the period the picker last chose, not the first one", async () => {
+    mountPage();
+    wrapper.findComponent({ name: "DateTime" }).vm.$emit("on:date-change", {
+      startTime: 1 * US,
+      endTime: 2 * US,
+      valueType: "relative",
+      relativeTimePeriod: "1h",
+    });
+    await flushPromises();
+    vi.setSystemTime(NOW + 60_000);
+
+    await wrapper.get('[data-test="incident-map-page-refresh"]').trigger("click");
+
+    const now = (NOW + 60_000) * 1000;
+    expect(map().props("timeRange")).toEqual({ startTime: now - 60 * 60 * US, endTime: now });
+  });
+
+  it("keeps an absolute window as picked on refresh", async () => {
+    mountPage();
+    wrapper.findComponent({ name: "DateTime" }).vm.$emit("on:date-change", {
+      startTime: 3 * US,
+      endTime: 903 * US,
+      valueType: "absolute",
+      relativeTimePeriod: null,
+    });
+    await flushPromises();
+
+    await wrapper.get('[data-test="incident-map-page-refresh"]').trigger("click");
+
+    expect(map().props("timeRange")).toEqual({ startTime: 3 * US, endTime: 903 * US });
+    expect(refreshMap).toHaveBeenCalledTimes(1);
+  });
+
   it("centres the map on the incident the link names", () => {
     route.query = { incident: "inc-7", org_identifier: "default" };
     mountPage();
