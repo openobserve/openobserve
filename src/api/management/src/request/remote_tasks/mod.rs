@@ -58,7 +58,9 @@ fn remote_task_error_response(value: RemoteTaskError) -> Response {
         RemoteTaskError::NotFound => MetaHttpResponse::not_found("Remote task not found"),
         RemoteTaskError::NoDraft => MetaHttpResponse::not_found(value),
         RemoteTaskError::DuplicateName => MetaHttpResponse::conflict(value),
-        RemoteTaskError::NotReferenceable(_) => MetaHttpResponse::conflict(value),
+        RemoteTaskError::NotReferenceable(_) | RemoteTaskError::DraftChanged => {
+            MetaHttpResponse::conflict(value)
+        }
         RemoteTaskError::MissingName
         | RemoteTaskError::UnpinnedReference(_)
         | RemoteTaskError::Invalid(_) => MetaHttpResponse::bad_request(value),
@@ -1086,7 +1088,9 @@ pub async fn discard_remote_task_draft(
     ),
     responses(
         (status = 200, body = inline(PublishRemoteTaskResponseBody)),
+        (status = 403, description = "No use of a `{{secrets.NAME}}` header ref, or the secret store is off (`secret_error` names the code)", body = ()),
         (status = 404, description = "Not Found", body = ()),
+        (status = 409, description = "The draft changed while it was tested", body = ()),
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "RemoteTasks", "operation": "update"})),
@@ -1095,10 +1099,12 @@ pub async fn discard_remote_task_draft(
 )]
 pub async fn publish_remote_task(
     Path((org_id, entity_id)): Path<(String, String)>,
+    Headers(user_email): Headers<UserEmail>,
     axum::Json(body): axum::Json<TestConnectionRequestBody>,
 ) -> Response {
     let sample = sample_context(body);
-    match remote_tasks::publish(&org_id, &entity_id, &sample).await {
+    let user_id = &user_email.user_id;
+    match remote_tasks::publish(&org_id, user_id, &entity_id, &sample).await {
         Ok(PublishOutcome::Published { task, plan, report }) => {
             MetaHttpResponse::json(PublishRemoteTaskResponseBody {
                 published: true,
