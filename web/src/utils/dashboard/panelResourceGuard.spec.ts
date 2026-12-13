@@ -14,7 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { describe, expect, it, vi } from "vitest";
-import { guardPanelResources } from "@/utils/dashboard/panelResourceGuard";
+import { fillMasked, guardPanelResources } from "@/utils/dashboard/panelResourceGuard";
 
 const parse = (html: string): DocumentFragment => {
   const template = document.createElement("template");
@@ -28,15 +28,29 @@ const guard = (template: string, filled: string, onRefusedEmbed?: (slot: HTMLEle
   return fragment;
 };
 
+describe("fillMasked", () => {
+  it("reports data use from the substitution, whatever the value", () => {
+    const used = fillMasked((mask) => {
+      mask.onUse();
+      return `x${mask.token}`;
+    });
+    const unused = fillMasked(() => "x");
+
+    expect(used.usesData).toBe(true);
+    expect(used.masked).toMatch(/^xo2qv[0-9a-f]{32}$/);
+    expect(unused).toEqual({ masked: "x", usesData: false });
+  });
+});
+
 describe("guardPanelResources", () => {
-  it("removes an img src that differs from the template and keeps a static one", () => {
+  it("removes every off-origin img src, static ones included", () => {
     const out = guard(
       '<img id="a" src="https://x.example/p?v=o2qv"><img id="b" src="https://cdn.example/logo.png">',
       '<img id="a" src="https://x.example/p?v=alice"><img id="b" src="https://cdn.example/logo.png">',
     );
 
     expect(out.querySelector("#a")?.hasAttribute("src")).toBe(false);
-    expect(out.querySelector("#b")?.getAttribute("src")).toBe("https://cdn.example/logo.png");
+    expect(out.querySelector("#b")?.hasAttribute("src")).toBe(false);
   });
 
   it("keeps a same-origin URL even when its value changed", () => {
@@ -51,27 +65,44 @@ describe("guardPanelResources", () => {
     expect(out.querySelector("img")?.hasAttribute("src")).toBe(false);
   });
 
-  it("removes srcset when any candidate is data-derived", () => {
+  it("removes srcset when any candidate is off-origin", () => {
     const out = guard(
-      '<img srcset="https://cdn.example/a.png 1x, https://x.example/p?v=o2qv,a 2x">',
-      '<img srcset="https://cdn.example/a.png 1x, https://x.example/p?v=alice,a 2x">',
+      '<img srcset="/web/a.png 1x, https://x.example/p?v=o2qv,a 2x">',
+      '<img srcset="/web/a.png 1x, https://x.example/p?v=alice,a 2x">',
     );
 
     expect(out.querySelector("img")?.hasAttribute("srcset")).toBe(false);
   });
 
-  it("removes poster, svg image href and xlink:href when data-derived", () => {
-    const out = guard(
-      '<video poster="https://x.example/o2qv"></video><svg><image href="https://x.example/o2qv"></image><use xlink:href="https://x.example/o2qv#i"></use></svg>',
-      '<video poster="https://x.example/alice"></video><svg><image href="https://x.example/alice"></image><use xlink:href="https://x.example/alice#i"></use></svg>',
-    );
+  it("removes off-origin poster, input image, svg image, feImage, use, pattern and textPath URLs", () => {
+    const html =
+      '<video poster="https://x.example/p"></video><input type="image" src="https://x.example/i"><svg><image href="https://x.example/i"></image><use xlink:href="https://x.example/u#i"></use><filter><feImage href="https://x.example/f"></feImage></filter><pattern xlink:href="https://x.example/p"></pattern><text><textPath href="https://x.example/t#p">t</textPath></text></svg>';
+    const out = guard(html, html);
 
     expect(out.querySelector("video")?.hasAttribute("poster")).toBe(false);
+    expect(out.querySelector("input")?.hasAttribute("src")).toBe(false);
     expect(out.querySelector("image")?.hasAttribute("href")).toBe(false);
     expect(out.querySelector("use")?.hasAttribute("xlink:href")).toBe(false);
+    expect(out.querySelector("feImage")?.hasAttribute("href")).toBe(false);
+    expect(out.querySelector("pattern")?.hasAttribute("xlink:href")).toBe(false);
+    expect(out.querySelector("textPath")?.hasAttribute("href")).toBe(false);
   });
 
-  it("empties off-origin url() in SVG presentation attributes once a value is shown", () => {
+  it("removes off-origin picture sources and keeps same-origin ones", () => {
+    const pic =
+      '<picture><source id="d" media="(min-width: 600px)" srcset="https://cdn.example/w.png" sizes="50vw"><source id="o" srcset="/web/w.png"><img src="https://cdn.example/a.png" srcset="https://cdn.example/b.png 600w" loading="lazy"></picture>';
+    const out = guard(pic, pic);
+    const img = out.querySelector("img");
+
+    expect(out.querySelector("#d")?.hasAttribute("srcset")).toBe(false);
+    expect(out.querySelector("#d")?.hasAttribute("sizes")).toBe(false);
+    expect(out.querySelector("#o")?.getAttribute("srcset")).toBe("/web/w.png");
+    expect(img?.hasAttribute("src")).toBe(false);
+    expect(img?.hasAttribute("srcset")).toBe(false);
+    expect(img?.hasAttribute("loading")).toBe(false);
+  });
+
+  it("empties off-origin url() in SVG presentation attributes", () => {
     const attrs = ["filter", "mask", "clip-path", "fill", "stroke", "marker-start", "cursor"];
     const rect = (value: string) =>
       `<svg><rect id="d" ${attrs.map((a) => `${a}="url(https://x.example/${value}#f)"`).join(" ")}></rect><rect id="s" marker-end="url(https://cdn.example/m.svg#m)"></rect><rect id="o" marker-end="url(/web/m.svg#m)"></rect></svg>`;
@@ -82,17 +113,7 @@ describe("guardPanelResources", () => {
     expect(out.querySelector("#o")?.getAttribute("marker-end")).toBe("url(/web/m.svg#m)");
   });
 
-  it("removes data-derived href on feImage, pattern and textPath", () => {
-    const svg = (value: string) =>
-      `<svg><filter><feImage href="https://x.example/${value}"></feImage></filter><pattern xlink:href="https://x.example/${value}"></pattern><text><textPath href="https://x.example/${value}#p">t</textPath></text></svg>`;
-    const out = guard(svg("o2qv"), svg("alice"));
-
-    expect(out.querySelector("feImage")?.hasAttribute("href")).toBe(false);
-    expect(out.querySelector("pattern")?.hasAttribute("xlink:href")).toBe(false);
-    expect(out.querySelector("textPath")?.hasAttribute("href")).toBe(false);
-  });
-
-  it("keeps a data-derived anchor href and always strips ping", () => {
+  it("keeps an anchor href with a value in its query and always strips ping", () => {
     const out = guard(
       '<a href="https://x.example/?v=o2qv" ping="https://y.example/">t</a>',
       '<a href="https://x.example/?v=alice" ping="https://y.example/">t</a>',
@@ -102,7 +123,7 @@ describe("guardPanelResources", () => {
     expect(out.querySelector("a")?.hasAttribute("ping")).toBe(false);
   });
 
-  it("empties every off-origin url() in author CSS once a value is shown", () => {
+  it("empties every off-origin url() in author CSS", () => {
     const out = guard(
       '<style>.a{background:url(https://x.example/?v=o2qv)}.b{background:url("https://cdn.example/s.png")}</style><div style="background:url(\'https://cdn.example/d.png\')">o2qv</div>',
       '<style>.a{background:url(https://x.example/?v=alice)}.b{background:url("https://cdn.example/s.png")}</style><div style="background:url(\'https://cdn.example/d.png\')">alice</div>',
@@ -114,53 +135,22 @@ describe("guardPanelResources", () => {
     expect(out.querySelector("div")?.getAttribute("style")).toBe('background:url("")');
   });
 
-  it("leaves a panel untouched when no value is shown", () => {
+  it("guards a panel even when the filled markup equals the masked one", () => {
     const html =
-      '<style>.a{background:url(https://cdn.example/s.png)}</style><img src="https://cdn.example/a.png" loading="lazy" srcset="https://cdn.example/b.png 2x"><iframe src="https://embed.example/" name="n"></iframe><video src="https://cdn.example/v.mp4"></video><a href="https://x.example/" ping="https://y.example/">t</a>';
+      '<style>.a{background:url(https://cdn.example/s.png)}</style><img src="https://cdn.example/a.png" srcset="https://cdn.example/b.png 2x"><iframe src="https://embed.example/"></iframe><video src="https://cdn.example/v.mp4"></video><a href="https://x.example/" ping="https://y.example/">t</a>';
     const onRefusedEmbed = vi.fn();
     const out = guard(html, html, onRefusedEmbed);
-    const expected = parse(html);
 
-    expect(Array.from(out.childNodes, (n) => (n as Element).outerHTML)).toEqual(
-      Array.from(expected.childNodes, (n) => (n as Element).outerHTML),
-    );
-    expect(onRefusedEmbed).not.toHaveBeenCalled();
-  });
-
-  it("refuses off-origin loads on an element whose other attributes differ", () => {
-    const onRefusedEmbed = vi.fn();
-    const out = guard(
-      '<iframe src="https://embed.example/" name="o2qv"></iframe><img src="https://cdn.example/a.png" title="o2qv"><img id="s" src="https://cdn.example/a.png" title="t">',
-      '<iframe src="https://embed.example/" name="alice"></iframe><img src="https://cdn.example/a.png" title="alice"><img id="s" src="https://cdn.example/a.png" title="t">',
-      onRefusedEmbed,
-    );
-
+    expect(out.querySelector("style")?.textContent).toBe(".a{background:url()}");
+    expect(out.querySelector("img")?.attributes).toHaveLength(0);
     expect(out.querySelector("iframe")).toBeNull();
     expect(onRefusedEmbed).toHaveBeenCalledTimes(1);
-    expect(out.querySelector("img:not(#s)")?.hasAttribute("src")).toBe(false);
-    expect(out.querySelector("#s")?.getAttribute("src")).toBe("https://cdn.example/a.png");
+    expect(out.querySelector("video")?.hasAttribute("src")).toBe(false);
+    expect(out.querySelector("a")?.getAttribute("href")).toBe("https://x.example/");
+    expect(out.querySelector("a")?.hasAttribute("ping")).toBe(false);
   });
 
-  it("matches URLs by position, not by appearing anywhere in the template", () => {
-    const out = guard(
-      '<img id="g" src="https://x.example/?v=alice"><img id="d" src="https://x.example/?v=o2qv">',
-      '<img id="g" src="https://x.example/?v=alice"><img id="d" src="https://x.example/?v=alice">',
-    );
-
-    expect(out.querySelector("#g")?.getAttribute("src")).toBe("https://x.example/?v=alice");
-    expect(out.querySelector("#d")?.hasAttribute("src")).toBe(false);
-  });
-
-  it("refuses every load below a point where the markup shape changed", () => {
-    const out = guard(
-      '<div><p>o2qv</p><img src="https://cdn.example/a.png"></div>',
-      '<div><p>a</p><b>b</b><img src="https://cdn.example/a.png"></div>',
-    );
-
-    expect(out.querySelector("img")?.hasAttribute("src")).toBe(false);
-  });
-
-  it("removes a link whose host changed and keeps one whose query changed", () => {
+  it("removes a link whose host is not in the masked panel and keeps one whose query changed", () => {
     const out = guard(
       '<a id="h" href="https://o2qv.x.example/">h</a><a id="q" href="https://x.example/?v=o2qv">q</a>',
       '<a id="h" href="https://db-1.x.example/">h</a><a id="q" href="https://x.example/?v=alice">q</a>',
@@ -191,7 +181,7 @@ describe("guardPanelResources", () => {
     );
   });
 
-  it("turns every off-origin iframe into a refused-embed slot once a value is shown", () => {
+  it("turns every off-origin iframe into a refused-embed slot", () => {
     const onRefusedEmbed = vi.fn();
     const out = guard(
       '<iframe id="d" src="https://x.example/?v=o2qv"></iframe><iframe id="s" src="https://embed.example/"></iframe>',
@@ -204,19 +194,19 @@ describe("guardPanelResources", () => {
     expect(onRefusedEmbed.mock.calls[0][0].tagName).toBe("DIV");
   });
 
-  it("removes form action and formaction when data-derived", () => {
+  it("keeps form action and formaction, which need a click", () => {
     const out = guard(
       '<form action="https://x.example/o2qv"><button formaction="https://x.example/o2qv">b</button></form>',
       '<form action="https://x.example/alice"><button formaction="https://x.example/alice">b</button></form>',
     );
 
-    expect(out.querySelector("form")?.hasAttribute("action")).toBe(false);
-    expect(out.querySelector("button")?.hasAttribute("formaction")).toBe(false);
+    expect(out.querySelector("form")?.getAttribute("action")).toBe("https://x.example/alice");
+    expect(out.querySelector("button")?.getAttribute("formaction")).toBe("https://x.example/alice");
   });
 
-  it("removes off-origin media loads once a value is shown, keeping same-origin ones", () => {
+  it("removes off-origin media loads, keeping same-origin ones", () => {
     const media =
-      '<video id="v" autoplay muted src="https://cdn.example/v.mp4" poster="https://cdn.example/p.png"><source src="https://cdn.example/v.webm"><track src="https://cdn.example/t.vtt"></video><audio src="https://cdn.example/a.mp3"></audio><video id="o" src="/web/v.mp4"></video>';
+      '<video id="v" autoplay muted src="https://cdn.example/v.mp4" poster="https://cdn.example/p.png"><source src="https://cdn.example/v.webm"><track src="https://cdn.example/t.vtt"></video><audio src="https://cdn.example/a.mp3"></audio><table background="https://cdn.example/t.png"></table><video id="o" src="/web/v.mp4"></video>';
     const out = guard(`<p>o2qv</p>${media}`, `<p>alice</p>${media}`);
 
     expect(out.querySelector("#v")?.hasAttribute("src")).toBe(false);
@@ -224,30 +214,7 @@ describe("guardPanelResources", () => {
     expect(out.querySelector("source")?.hasAttribute("src")).toBe(false);
     expect(out.querySelector("track")?.hasAttribute("src")).toBe(false);
     expect(out.querySelector("audio")?.hasAttribute("src")).toBe(false);
+    expect(out.querySelector("table")?.hasAttribute("background")).toBe(false);
     expect(out.querySelector("#o")?.getAttribute("src")).toBe("/web/v.mp4");
-  });
-
-  it("keeps a static image only when no ancestor's attributes differ", () => {
-    const img = '<img src="https://cdn.example/a.png">';
-    const out = guard(
-      `<div id="a" title="o2qv">${img}</div><div id="b" title="t">${img}</div>`,
-      `<div id="a" title="alice">${img}</div><div id="b" title="t">${img}</div>`,
-    );
-
-    expect(out.querySelector("#a img")?.hasAttribute("src")).toBe(false);
-    expect(out.querySelector("#b img")?.getAttribute("src")).toBe("https://cdn.example/a.png");
-  });
-
-  it("makes a kept image load one fixed source whatever the layout", () => {
-    const pic =
-      '<picture><source media="(min-width: 600px)" srcset="https://cdn.example/w.png"><img src="https://cdn.example/a.png" srcset="https://cdn.example/b.png 600w" sizes="50vw" loading="lazy" fetchpriority="low"></picture>';
-    const out = guard(`<p>o2qv</p>${pic}`, `<p>alice</p>${pic}`);
-    const img = out.querySelector("img");
-
-    expect(out.querySelector("source")).toBeNull();
-    expect(img?.getAttribute("src")).toBe("https://cdn.example/a.png");
-    expect(img?.hasAttribute("srcset")).toBe(false);
-    expect(img?.hasAttribute("sizes")).toBe(false);
-    expect(img?.hasAttribute("loading")).toBe(false);
   });
 });

@@ -18,10 +18,6 @@ export const DATA_VARIABLE_TYPES = ["query_values"];
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
-const IMAGE_TAGS = new Set(["img", "input", "image", "feimage"]);
-
-const IMAGE_URL_ATTRS = new Set(["src", "href", "xlink:href", "action", "formaction"]);
-
 const URL_ATTRS = new Set(["src", "poster", "background", "data", "href", "xlink:href"]);
 
 const LINK_TAGS = new Set(["a", "area"]);
@@ -34,15 +30,14 @@ const CSS_NEWLINE = /^[\n\r\f]$/;
 
 const CSS_WHITESPACE = /^[ \t\n\r\f]$/;
 
+/** Mask for `processVariableContent`: data variables print `token`, and each substitution calls `onUse`. */
+export type DataVariableMask = { types: string[]; token: string; onUse: () => void };
+
 type CssToken = { start: number; end: number; value: string; quoted: boolean };
-
-type Twin = Element | null;
-
-type Pairing = { twin: Twin; stable: boolean };
 
 type VariablesData = { values?: { name?: string; type?: string }[] } | null | undefined;
 
-/** False only when no data variable's name occurs in `content`, so the unfilled rendering would equal the filled one. */
+/** False only when no data variable's name occurs in `content`, so no data placeholder can be substituted. */
 export const referencesDataVariable = (content: string, variablesData: VariablesData): boolean =>
   (variablesData?.values ?? []).some(
     (variable) =>
@@ -51,74 +46,40 @@ export const referencesDataVariable = (content: string, variablesData: Variables
       content.includes(variable.name),
   );
 
-/** Mask for `processVariableContent`; the token is random per render, so no real value can equal it. */
-export const maskDataVariables = (): { types: string[]; token: string } => {
+/** Runs `fill` with data variables masked by a token random per call, so no real value can equal it; `usesData` is true once any data placeholder was substituted, whatever its value. */
+export const fillMasked = (
+  fill: (mask: DataVariableMask) => string | undefined,
+): { masked: string; usesData: boolean } => {
   const bytes = crypto.getRandomValues(new Uint8Array(16));
   const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
-  return { types: DATA_VARIABLE_TYPES, token: `o2qv${hex}` };
+  let usesData = false;
+  const masked = fill({
+    types: DATA_VARIABLE_TYPES,
+    token: `o2qv${hex}`,
+    onUse: () => {
+      usesData = true;
+    },
+  });
+  return { masked: masked ?? "", usesData };
 };
 
-/** When `filled` differs from `template` (the panel with data variables masked), drop every off-origin load a shown value could steer; otherwise leave it untouched. */
+/** For a panel that uses a data variable: drop every off-origin automatic load, and every off-origin link whose host is not in `template` (the panel with data variables masked). */
 export const guardPanelResources = (
   filled: DocumentFragment,
-  template: Node,
+  template: DocumentFragment,
   onRefusedEmbed?: (slot: HTMLElement) => void,
 ): void => {
-  const { pairs, differs } = pairByPosition(filled, template);
-  if (!differs) return;
-  // a shown value can move layout, and layout decides whether frames, media, CSS and lazy images load
-  pairs.forEach((pairing, el) => guardElement(el, pairing, onRefusedEmbed));
-};
-
-// a value that changed the markup shape leaves every element below the change without a twin
-const pairByPosition = (
-  filled: Node,
-  template: Node,
-): { pairs: Map<Element, Pairing>; differs: boolean } => {
-  const pairs = new Map<Element, Pairing>();
-  let differs = false;
-  const pending: [Node, Node | null, boolean][] = [[filled, template, true]];
-  for (let next = pending.pop(); next; next = pending.pop()) {
-    const [parent, twinParent, parentStable] = next;
-    const nodes = Array.from(parent.childNodes);
-    const twins = twinParent ? Array.from(twinParent.childNodes) : [];
-    const aligned =
-      twins.length === nodes.length && nodes.every((node, i) => sameShape(node, twins[i]));
-    differs ||= !aligned;
-    nodes.forEach((node, i) => {
-      const twin = aligned ? twins[i] : null;
-      let stable = parentStable;
-      if (isElement(node)) {
-        const twinElement = twin !== null && isElement(twin) ? twin : null;
-        stable &&= sameAttributes(node, twinElement);
-        pairs.set(node, { twin: twinElement, stable });
-        differs ||= !stable;
-      } else {
-        differs ||= twin?.nodeValue !== node.nodeValue;
-      }
-      pending.push([node, twin, stable]);
-    });
-  }
-  return { pairs, differs };
-};
-
-const isElement = (node: Node): node is Element => node.nodeType === Node.ELEMENT_NODE;
-
-const sameShape = (a: Node, b: Node): boolean =>
-  a.nodeType === b.nodeType &&
-  (!isElement(a) ||
-    (isElement(b) && a.localName === b.localName && a.namespaceURI === b.namespaceURI));
-
-const sameAttributes = (el: Element, twin: Twin): boolean =>
-  twin !== null &&
-  el.attributes.length === twin.attributes.length &&
-  Array.from(el.attributes).every(
-    (attr) => twin.getAttributeNS(attr.namespaceURI, attr.localName) === attr.value,
+  const linkHosts = new Set(
+    Array.from(template.querySelectorAll("a, area")).flatMap((a) =>
+      ["href", "xlink:href"].map((name) => hostOf(a.getAttribute(name))),
+    ),
   );
+  filled.querySelectorAll("*").forEach((el) => guardElement(el, linkHosts, onRefusedEmbed));
+};
 
 const guardElement = (
   el: Element,
-  { twin, stable }: Pairing,
+  linkHosts: Set<string | null>,
   onRefusedEmbed?: (slot: HTMLElement) => void,
 ): void => {
   const tag = el.localName.toLowerCase();
@@ -128,14 +89,9 @@ const guardElement = (
     onRefusedEmbed?.(slot);
     return;
   }
-  if (tag === "source" && el.parentElement?.localName === "picture" && hasOffOriginUrl(el)) {
-    // the browser picks a source by layout width, which a shown value can change
-    el.remove();
-    return;
-  }
   el.removeAttribute("loading");
   el.removeAttribute("ping");
-  if (IMAGE_TAGS.has(tag) && offOriginSrcset(el.getAttribute("srcset"))) {
+  if (offOriginSrcset(el.getAttribute("srcset"))) {
     el.removeAttribute("srcset");
     el.removeAttribute("sizes");
   }
@@ -145,7 +101,7 @@ const guardElement = (
     if (guarded !== css) el.textContent = guarded;
   }
   for (const attr of Array.from(el.attributes)) {
-    guardAttribute(el, tag, attr, twin, stable);
+    guardAttribute(el, tag, attr, linkHosts);
   }
 };
 
@@ -153,42 +109,27 @@ const guardAttribute = (
   el: Element,
   tag: string,
   attr: Attr,
-  twin: Twin,
-  stable: boolean,
+  linkHosts: Set<string | null>,
 ): void => {
   const name = attr.name.toLowerCase();
   if (LINK_TAGS.has(tag) && (name === "href" || name === "xlink:href")) {
-    guardLinkHost(el, attr.name, attr.value, twin);
+    // a click is needed to follow a link, but the browser may resolve its host ahead of time
+    const url = offOriginUrl(attr.value);
+    if (url !== null && !linkHosts.has(new URL(url).host)) el.removeAttribute(attr.name);
   } else if (name === "style" || (el.namespaceURI === SVG_NS && attr.value.includes("("))) {
     const guarded = guardCss(attr.value);
     if (guarded !== attr.value) el.setAttribute(attr.name, guarded);
-  } else if (IMAGE_TAGS.has(tag) || name === "action" || name === "formaction") {
-    // an image loads whatever the layout, so only its own and its ancestors' attributes matter
-    if (!stable && IMAGE_URL_ATTRS.has(name) && offOriginUrl(attr.value) !== null) {
-      el.removeAttribute(attr.name);
-    }
   } else if (URL_ATTRS.has(name) && offOriginUrl(attr.value) !== null) {
     el.removeAttribute(attr.name);
   }
 };
 
-// a click is needed to follow a link, but the browser may resolve its host ahead of time
-const guardLinkHost = (el: Element, name: string, value: string, twin: Twin): void => {
-  const url = offOriginUrl(value);
-  if (url === null) return;
-  const twinValue = twin?.getAttribute(name) ?? null;
-  if (twinValue === null || hostOf(twinValue) !== new URL(url).host) el.removeAttribute(name);
-};
-
-const hasOffOriginUrl = (el: Element): boolean =>
-  offOriginSrcset(el.getAttribute("srcset")) || offOriginUrl(el.getAttribute("src") ?? "") !== null;
-
 const offOriginSrcset = (srcset: string | null): boolean =>
   srcset !== null && srcsetUrls(srcset).some((url) => offOriginUrl(url) !== null);
 
-const hostOf = (raw: string): string | null => {
+const hostOf = (raw: string | null): string | null => {
   try {
-    return new URL(raw.trim(), document.baseURI).host;
+    return raw === null ? null : new URL(raw.trim(), document.baseURI).host;
   } catch {
     return null;
   }
