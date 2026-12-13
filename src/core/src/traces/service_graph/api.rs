@@ -226,15 +226,8 @@ pub async fn get_current_topology(
     };
     if let Some(listed) = listed {
         let nodes: HashSet<&str> = data.nodes.iter().map(|n| n.id.as_str()).collect();
-        let only_near = overlay_scope(&query);
-        let built = overlay(
-            org_id,
-            listed,
-            &nodes,
-            viewer_streams.as_deref(),
-            only_near.as_deref(),
-        )
-        .await;
+        let narrowed = query.around_services().is_some();
+        let built = overlay(org_id, listed, &nodes, viewer_streams.as_deref(), narrowed).await;
         match built {
             Ok(overlay) => data.incidents = Some(overlay),
             Err(e) => {
@@ -517,7 +510,7 @@ async fn listed_incidents(
     if let Some(refusal) = incidents_refusal(allowed) {
         return Err(refusal);
     }
-    match listed_in_window(org_id, window).await {
+    match listed_in_window(org_id, window, query.around_services().as_deref()).await {
         Ok(listed) => Ok(Some(listed)),
         Err(e) => {
             log::warn!("[ServiceGraph] incident listing failed for org '{org_id}': {e}");
@@ -529,15 +522,6 @@ async fn listed_incidents(
 #[cfg(feature = "enterprise")]
 fn incidents_refusal(allowed: bool) -> Option<HttpResponse> {
     (!allowed).then(|| MetaHttpResponse::forbidden("Unauthorized Access"))
-}
-
-/// The services the overlay's not-on-graph list is limited to: an explicit `around` read on its
-/// own, not widened by the listed incidents.
-#[cfg(feature = "enterprise")]
-fn overlay_scope(query: &ServiceGraphQuery) -> Option<Vec<String>> {
-    query
-        .around_services()
-        .filter(|_| query.around_incidents != Some(true))
 }
 
 /// The services `around` names and, with `around_incidents`, the listed incidents; none when
@@ -2181,18 +2165,6 @@ mod tests {
             // the flag alone does nothing
             let flag_only = query("/x?around_incidents=true");
             assert_eq!(narrowing(&flag_only, None), None);
-        }
-
-        #[test]
-        fn test_an_explicit_around_alone_limits_the_not_on_graph_list() {
-            let scoped = query("/x?incidents=true&around=ledger,payments");
-            assert_eq!(
-                overlay_scope(&scoped),
-                Some(vec!["ledger".to_string(), "payments".to_string()])
-            );
-            let with_flag = query("/x?incidents=true&around_incidents=true&around=ledger");
-            assert_eq!(overlay_scope(&with_flag), None);
-            assert_eq!(overlay_scope(&query("/x?incidents=true")), None);
         }
 
         #[test]

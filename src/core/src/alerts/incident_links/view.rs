@@ -40,9 +40,19 @@ pub struct Listed {
     pub total: u64,
 }
 
-pub async fn listed_in_window(org: &str, window: (i64, i64)) -> anyhow::Result<Listed> {
-    let (rows, total) = alert_incident_links::active_between(org, window, OVERLAY_MAX).await?;
-    Ok(Listed { rows, total })
+/// With `near`, only the incidents on those services, picked before the cap; that reads every
+/// active incident of the window.
+pub async fn listed_in_window(
+    org: &str,
+    window: (i64, i64),
+    near: Option<&[String]>,
+) -> anyhow::Result<Listed> {
+    let Some(near) = near else {
+        let (rows, total) = alert_incident_links::active_between(org, window, OVERLAY_MAX).await?;
+        return Ok(Listed { rows, total });
+    };
+    let (rows, _) = alert_incident_links::active_between(org, window, i64::MAX as u64).await?;
+    Ok(listed_near(rows, near))
 }
 
 /// The services the listed incidents name.
@@ -53,20 +63,16 @@ pub fn services_of(listed: &Listed) -> Vec<String> {
 }
 
 /// Incidents on `nodes`, the links among them that `readable` allows, and the rest with why.
-/// With `only_near`, the rest is only incidents on those services.
+/// `narrowed` is a request with an explicit `around`, whose listing has nothing beyond it.
 pub async fn overlay(
     org: &str,
     listed: Listed,
     nodes: &HashSet<&str>,
     readable: Option<&[String]>,
-    only_near: Option<&[String]>,
+    narrowed: bool,
 ) -> anyhow::Result<IncidentOverlay> {
-    let mut more = listed.total.saturating_sub(listed.rows.len() as u64);
-    let (incidents, mut not_on_graph) = place(&listed.rows, nodes);
-    if let Some(near) = only_near {
-        more = 0;
-        keep_near(&mut not_on_graph, near);
-    }
+    let more = more_beyond(&listed, narrowed);
+    let (incidents, not_on_graph) = place(&listed.rows, nodes);
     let ids: Vec<String> = incidents.iter().map(|i| i.id.clone()).collect();
     let stored = alert_incident_links::among(org, &ids).await?;
     Ok(IncidentOverlay {
@@ -176,13 +182,22 @@ pub fn map_incident(row: &IncidentSummary) -> Option<MapIncident> {
     })
 }
 
-fn keep_near(apart: &mut Vec<NotOnGraph>, near: &[String]) {
-    apart.retain(|a| {
-        a.incident
-            .service
-            .as_deref()
-            .is_some_and(|s| near.iter().any(|n| n == s))
-    });
+fn more_beyond(listed: &Listed, narrowed: bool) -> u64 {
+    if narrowed {
+        0
+    } else {
+        listed.total.saturating_sub(listed.rows.len() as u64)
+    }
+}
+
+fn listed_near(rows: Vec<IncidentSummary>, near: &[String]) -> Listed {
+    let mut rows: Vec<IncidentSummary> = rows
+        .into_iter()
+        .filter(|r| service_of(r).is_some_and(|s| near.contains(&s)))
+        .collect();
+    let total = rows.len() as u64;
+    rows.truncate(OVERLAY_MAX as usize);
+    Listed { rows, total }
 }
 
 fn service_of(row: &IncidentSummary) -> Option<String> {
@@ -280,20 +295,37 @@ mod tests {
     }
 
     #[test]
-    fn only_incidents_on_the_named_services_stay_not_on_the_graph() {
-        let nodes: HashSet<&str> = ["checkout"].into();
-        let rows = [
-            row("near", Some("payments"), 30),
-            row("far", Some("ledger"), 20),
-            row("none", None, 10),
-        ];
-        let (_, mut apart) = place(&rows, &nodes);
-        keep_near(
-            &mut apart,
-            &["payments".to_string(), "checkout".to_string()],
-        );
-        let ids: Vec<_> = apart.iter().map(|a| a.incident.id.as_str()).collect();
-        assert_eq!(ids, ["near"]);
+    fn an_incident_on_the_named_services_survives_hundreds_of_newer_ones_elsewhere() {
+        let mut rows: Vec<IncidentSummary> = (0..600)
+            .map(|i| row(&format!("new{i}"), Some("ledger"), 10_000 - i))
+            .collect();
+        rows.push(row("focal", Some("payments"), 5));
+        rows.push(row("none", None, 4));
+        let near = ["payments".to_string(), "checkout".to_string()];
+        let listed = listed_near(rows, &near);
+        let ids: Vec<_> = listed.rows.iter().map(|r| r.id.as_str()).collect();
+        assert_eq!((ids, listed.total), (vec!["focal"], 1));
+    }
+
+    #[test]
+    fn the_named_services_incidents_are_capped_newest_first() {
+        let rows: Vec<IncidentSummary> = (0..OVERLAY_MAX as i64 + 20)
+            .map(|i| row(&format!("i{i}"), Some("payments"), 10_000 - i))
+            .collect();
+        let listed = listed_near(rows, &["payments".to_string()]);
+        assert_eq!(listed.rows.len() as u64, OVERLAY_MAX);
+        assert_eq!(listed.rows[0].id, "i0");
+        assert_eq!(listed.total, OVERLAY_MAX + 20);
+    }
+
+    #[test]
+    fn nothing_is_beyond_a_listing_narrowed_by_an_explicit_around() {
+        let listed = Listed {
+            rows: vec![row("a", Some("payments"), 1)],
+            total: 700,
+        };
+        assert_eq!(more_beyond(&listed, false), 699);
+        assert_eq!(more_beyond(&listed, true), 0);
     }
 
     #[test]
