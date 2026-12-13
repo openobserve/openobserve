@@ -950,7 +950,7 @@ mod tests {
     /// Compiles two pipelines on `ra_src`: the identity `#ResultArray#` VRL `function` into
     /// `ra_dst`, and a plain copy into `ra_copy`.
     async fn result_array_pipelines(function: &str) -> HashMap<String, Vec<ExecutablePipeline>> {
-        crate::ingestion::sdr_outputs::init_test_pattern_manager();
+        crate::ingestion::sdr_outputs::init_test_pattern_manager().await;
         let org = "ra_side_org";
         transform::QUERY_FUNCTIONS.insert(
             format!("{org}/{function}"),
@@ -1217,7 +1217,7 @@ mod tests {
 
         use crate::ingestion::sdr_outputs::{protect_test_stream, test_realtime_alert};
 
-        protect_test_stream("sdr_metrics", StreamType::Metrics, "cpu");
+        protect_test_stream("sdr_metrics", StreamType::Metrics, "cpu").await;
         let alerts = vec![test_realtime_alert(
             StreamType::Metrics,
             "cpu",

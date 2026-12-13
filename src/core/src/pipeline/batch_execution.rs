@@ -56,7 +56,10 @@ use transform::{
 };
 use usage_reporting::publish_error;
 
-use crate::alerts::{ConditionExt, ConditionGroupExt};
+use crate::{
+    alerts::{ConditionExt, ConditionGroupExt},
+    ingestion::sdr_outputs::{OutputRedaction, output_redaction, redact_pipeline_input},
+};
 
 /// Largest destination response body echoed back into node outputs and errors.
 #[cfg(any(feature = "enterprise", test))]
@@ -541,8 +544,21 @@ impl ExecutablePipeline {
     pub async fn process_batch(
         &self,
         org_id: &str,
+        records: Vec<Value>,
+        stream_name: Option<String>,
+    ) -> Result<HashMap<StreamParams, Vec<(usize, Value)>>> {
+        let redaction = self.source_redaction().await;
+        self.process_batch_redacted(org_id, records, stream_name, &redaction)
+            .await
+    }
+
+    /// `redaction` is the source stream's, as `source_redaction` or the caller read it.
+    pub async fn process_batch_redacted(
+        &self,
+        org_id: &str,
         mut records: Vec<Value>,
         stream_name: Option<String>,
+        redaction: &OutputRedaction,
     ) -> Result<HashMap<StreamParams, Vec<(usize, Value)>>> {
         let batch_size = records.len();
         let pipeline_name = self.name.clone();
@@ -567,7 +583,7 @@ impl ExecutablePipeline {
             .map(|record| record.to_string().len() as f64)
             .sum::<f64>()
             / config::SIZE_IN_MB;
-        self.redact_realtime_input(&mut records).await?;
+        self.redact_realtime_input(&mut records, redaction).await?;
 
         if print_event {
             log::info!(
@@ -1209,31 +1225,50 @@ impl ExecutablePipeline {
         &self.name
     }
 
-    /// A realtime pipeline reads its source stream as a redacted search returns it, and runs
-    /// nothing when that cannot be applied.
-    async fn redact_realtime_input(&self, records: &mut [Value]) -> Result<()> {
-        use crate::ingestion::sdr_outputs::{
-            OutputRedaction, output_redaction, redact_flat_records, redact_nested_records,
-        };
+    /// The search-time redaction of a realtime pipeline's source stream.
+    pub async fn source_redaction(&self) -> OutputRedaction {
+        match self.realtime_source() {
+            Some(source) => {
+                output_redaction(&source.org_id, source.stream_type, &source.stream_name).await
+            }
+            None => OutputRedaction::Unprotected,
+        }
+    }
 
-        let source = match self
+    fn realtime_source(&self) -> Option<&StreamParams> {
+        match self
             .node_map
             .get(&self.source_node_id)
             .map(|n| &n.node_data)
         {
-            Some(NodeData::Stream(source)) if self.is_realtime => source,
-            _ => return Ok(()),
+            Some(NodeData::Stream(source)) if self.is_realtime => Some(source),
+            _ => None,
+        }
+    }
+
+    /// A realtime pipeline reads its source stream as a redacted search returns it, and runs
+    /// nothing when that cannot be applied.
+    async fn redact_realtime_input(
+        &self,
+        records: &mut [Value],
+        redaction: &OutputRedaction,
+    ) -> Result<()> {
+        let Some(source) = self.realtime_source() else {
+            return Ok(());
         };
-        let (org, stype, stream) = (&source.org_id, source.stream_type, &source.stream_name);
-        match output_redaction(org, stype, stream).await {
+        match redaction {
             OutputRedaction::Unprotected => Ok(()),
-            OutputRedaction::Unavailable(reason) => Err(anyhow!(reason)),
-            OutputRedaction::Protected(fields) if stype == StreamType::Metrics => {
-                let maps = records.iter_mut().filter_map(Value::as_object_mut);
-                redact_flat_records(org, stype, stream, &fields, maps)
-            }
+            OutputRedaction::Unavailable(reason) => Err(anyhow!(reason.clone())),
             OutputRedaction::Protected(fields) => {
-                redact_nested_records(org, stype, stream, &fields, records)
+                redact_pipeline_input(
+                    &source.org_id,
+                    source.stream_type,
+                    &source.stream_name,
+                    fields,
+                    records,
+                    source.stream_type == StreamType::Metrics,
+                )
+                .await
             }
         }
     }
@@ -4788,7 +4823,7 @@ mod tests {
             ],
             &[("S", "D"), ("X", "S"), ("X", "Y")],
         );
-        crate::ingestion::sdr_outputs::init_test_pattern_manager();
+        crate::ingestion::sdr_outputs::init_test_pattern_manager().await;
         let executable = ExecutablePipeline::new_unreported(&pipeline).await.unwrap();
         let records = vec![json::json!({"n": 1}), json::json!({"n": 2})];
 
@@ -4877,7 +4912,8 @@ mod tests {
     #[cfg(feature = "enterprise")]
     #[tokio::test]
     async fn realtime_pipeline_input_is_redacted() {
-        crate::ingestion::sdr_outputs::protect_test_stream("sdr_pl", StreamType::Logs, "pl_vrl");
+        crate::ingestion::sdr_outputs::protect_test_stream("sdr_pl", StreamType::Logs, "pl_vrl")
+            .await;
         let pipeline = sdr_pipeline("pl_vrl", copy_email_function()).await;
 
         let results = pipeline
@@ -4895,7 +4931,8 @@ mod tests {
     #[cfg(feature = "enterprise")]
     #[tokio::test]
     async fn realtime_pipeline_condition_sees_redacted_value() {
-        crate::ingestion::sdr_outputs::protect_test_stream("sdr_pl", StreamType::Logs, "pl_cond");
+        crate::ingestion::sdr_outputs::protect_test_stream("sdr_pl", StreamType::Logs, "pl_cond")
+            .await;
         let condition = config::meta::pipeline::components::ConditionParams::V1 {
             conditions: config::meta::alerts::ConditionList::EndCondition(
                 config::meta::alerts::Condition {
@@ -4920,7 +4957,8 @@ mod tests {
     #[cfg(feature = "enterprise")]
     #[tokio::test]
     async fn scheduled_pipeline_input_is_not_redacted_again() {
-        crate::ingestion::sdr_outputs::protect_test_stream("sdr_pl", StreamType::Logs, "pl_sched");
+        crate::ingestion::sdr_outputs::protect_test_stream("sdr_pl", StreamType::Logs, "pl_sched")
+            .await;
         let mut pipeline = sdr_pipeline("pl_sched", copy_email_function()).await;
         pipeline.is_realtime = false;
 
@@ -4937,7 +4975,8 @@ mod tests {
     #[cfg(feature = "enterprise")]
     #[tokio::test]
     async fn realtime_pipeline_fails_closed() {
-        crate::ingestion::sdr_outputs::break_test_stream("sdr_pl", StreamType::Logs, "pl_broken");
+        crate::ingestion::sdr_outputs::break_test_stream("sdr_pl", StreamType::Logs, "pl_broken")
+            .await;
         let pipeline = sdr_pipeline("pl_broken", copy_email_function()).await;
 
         let result = pipeline
@@ -4948,6 +4987,25 @@ mod tests {
             .expect_err("an unredactable batch must not run")
             .to_string();
         assert!(error.contains("pl_broken"), "{error}");
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn realtime_pipeline_refuses_non_object_input_of_a_protected_stream() {
+        crate::ingestion::sdr_outputs::protect_test_stream("sdr_pl", StreamType::Logs, "pl_array")
+            .await;
+        let pipeline = sdr_pipeline("pl_array", copy_email_function()).await;
+        let mut records = sdr_input();
+        records.push(json::json!(["alice@corp.com"]));
+
+        let result = pipeline
+            .process_batch("sdr_pl", records, Some("pl_array".to_string()))
+            .await;
+
+        let error = result
+            .expect_err("a non-object record must not run")
+            .to_string();
+        assert!(error.contains("pl_array"), "{error}");
     }
 
     fn branch_metadata() -> ProcessMetadata {

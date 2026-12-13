@@ -660,8 +660,14 @@ pub async fn remote_write(
             ingest::PipelineFailure::DroppedOutputs { error, .. } => {
                 usage_reporting::publish_error(*error).await
             }
-            ingest::PipelineFailure::MissingInputs { .. }
-            | ingest::PipelineFailure::Batch { .. } => {}
+            // already logged by `run_pipelines`; the samples it held were not written
+            ingest::PipelineFailure::Batch {
+                records, message, ..
+            } => {
+                written.samples = written.samples.saturating_sub(records);
+                rejection.get_or_insert(message);
+            }
+            ingest::PipelineFailure::MissingInputs { .. } => {}
         }
     }
     for (stream_name, records) in pipeline_outputs {

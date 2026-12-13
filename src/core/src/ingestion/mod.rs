@@ -1266,11 +1266,15 @@ async fn release_realtime_claim(
     }
 }
 
-/// A failed run for each alert this node's floor admits, so each reports once per floor.
+/// A failed run for each alert, at most once per silence window on this node.
+/// Its floor is apart from the alert's own, so a real match after recovery still fires.
 fn unredactable_alert_runs(alerts: &[Arc<Alert>], reason: &str, now: i64) -> Vec<TriggerData> {
     alerts
         .iter()
-        .filter(|alert| claim_alert_floor(alert, now).is_some())
+        .filter(|alert| {
+            let key = format!("sdr-unredactable-run/{}", realtime_floor_key(alert));
+            claim_realtime_floor(&key, now, TriggerCondition::min_silence_micros()).is_some()
+        })
         .map(|alert| TriggerData {
             status: RunOutcome::Error,
             error: Some(reason.to_string()),
@@ -1676,6 +1680,7 @@ mod tests {
 
         let again = unredactable_alert_runs(&alerts, "again", now + floor - 1);
         assert!(again.is_empty());
+        assert!(claim_alert_floor(&alerts[0], now + 1).is_some());
         assert_eq!(
             unredactable_alert_runs(&alerts, "again", now + floor).len(),
             1

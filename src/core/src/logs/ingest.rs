@@ -65,7 +65,10 @@ use super::{
     ingestion_log_enabled, log_failed_record,
 };
 use crate::{
-    ingestion::{check_ingestion_allowed, sdr_outputs::pipeline_outputs_keep_original},
+    ingestion::{
+        check_ingestion_allowed,
+        sdr_outputs::{OutputRedaction, pipeline_source_redaction},
+    },
     logs::handle_timestamp_for_value,
     pipeline::batch_execution::ExecutablePipeline,
     service::get_formatted_stream_name,
@@ -403,13 +406,14 @@ async fn ingest_inner(
     // with pipeline, we need to store original if any of the destinations requires original
     let store_original_when_pipeline_exists =
         !executable_pipelines.is_empty() && streams_need_original_map.values().any(|val| *val);
-    let outputs_keep_original = pipeline_outputs_keep_original(
+    let source_redaction = pipeline_source_redaction(
         org_id,
         StreamType::Logs,
         &stream_name,
         &executable_pipelines,
     )
     .await;
+    let outputs_keep_original = source_redaction == OutputRedaction::Unprotected;
     // End get user defined schema
 
     let flatten_level = match &bulk_columnar {
@@ -603,7 +607,12 @@ async fn ingest_inner(
         {
             let pipeline_start = std::time::Instant::now();
             let pl_result = exec_pl
-                .process_batch(org_id, pipeline_inputs.clone(), Some(stream_name.clone()))
+                .process_batch_redacted(
+                    org_id,
+                    pipeline_inputs.clone(),
+                    Some(stream_name.clone()),
+                    &source_redaction,
+                )
                 .await;
             if cfg.common.print_key_event {
                 // Pipeline wall-time vs total ingest elapsed so far, to see the realtime
@@ -2418,18 +2427,20 @@ mod tests {
             &protected.org_id,
             StreamType::Logs,
             &protected.stream_name,
-        );
+        )
+        .await;
         let keeps = |stream: StreamParams| async move {
             let pipeline = ExecutablePipeline::new(&realtime_pipeline(&stream))
                 .await
                 .unwrap();
-            pipeline_outputs_keep_original(
+            pipeline_source_redaction(
                 &stream.org_id,
                 StreamType::Logs,
                 &stream.stream_name,
                 &[pipeline],
             )
             .await
+                == OutputRedaction::Unprotected
         };
         let originals = vec![Some(r#"{"email":"alice@corp.com"}"#.to_string())];
         let settings = DestinationSettings {

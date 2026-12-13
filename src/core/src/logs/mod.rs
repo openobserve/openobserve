@@ -1046,7 +1046,7 @@ mod tests {
 
         use crate::ingestion::sdr_outputs::{protect_test_stream, test_realtime_alert};
 
-        protect_test_stream("sdr_logs", StreamType::Logs, "rows");
+        protect_test_stream("sdr_logs", StreamType::Logs, "rows").await;
         let alert = test_realtime_alert(
             StreamType::Logs,
             "rows",
@@ -1086,7 +1086,7 @@ mod tests {
 
         use crate::ingestion::sdr_outputs::{protect_test_stream, test_realtime_alert};
 
-        protect_test_stream("sdr_logs", StreamType::Logs, "oracle");
+        protect_test_stream("sdr_logs", StreamType::Logs, "oracle").await;
         let probe = test_realtime_alert(
             StreamType::Logs,
             "oracle",
@@ -1123,7 +1123,7 @@ mod tests {
 
         use crate::ingestion::sdr_outputs::{break_test_stream, test_realtime_alert};
 
-        break_test_stream("sdr_logs", StreamType::Logs, "broken");
+        break_test_stream("sdr_logs", StreamType::Logs, "broken").await;
         let alert = test_realtime_alert(
             StreamType::Logs,
             "broken",

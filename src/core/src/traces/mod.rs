@@ -2227,7 +2227,7 @@ mod tests {
             break_test_stream, protect_test_stream, test_realtime_alert,
         };
 
-        protect_test_stream("sdr_traces", StreamType::Traces, "spans");
+        protect_test_stream("sdr_traces", StreamType::Traces, "spans").await;
         let alerts = vec![test_realtime_alert(
             StreamType::Traces,
             "spans",
@@ -2257,7 +2257,7 @@ mod tests {
         ));
         assert_eq!(records[0].1["email"], "login alice@corp.com");
 
-        break_test_stream("sdr_traces", StreamType::Traces, "broken");
+        break_test_stream("sdr_traces", StreamType::Traces, "broken").await;
         let mut live = Some(&alerts);
         let rows = super::redacted_alert_rows("sdr_traces", "broken", &mut live, &records).await;
         assert!(rows.is_none());

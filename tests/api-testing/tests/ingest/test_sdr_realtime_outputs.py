@@ -26,6 +26,7 @@ from support.wait import wait_until
 ORG_ID = os.environ.get("TEST_ORG_ID", "default")
 EMAIL_PATTERN = "[a-z]+@corp\\.com"
 RAW_EMAIL = "alice@corp.com"
+NEGATIVE_WINDOW_SECS = 30
 
 
 def _suffix():
@@ -43,7 +44,8 @@ def _api(base_url, path):
     return f"{base_url}api/{ORG_ID}/{path}"
 
 
-def _search(session, base_url, sql):
+def _search(session, base_url, sql, allow_missing=False):
+    """Hits of `sql`; any HTTP error fails, except a missing stream when `allow_missing`."""
     now = int(time.time() * 1_000_000)
     resp = session.post(
         _api(base_url, "_search?type=logs&use_cache=false"),
@@ -57,7 +59,20 @@ def _search(session, base_url, sql):
             }
         },
     )
-    return resp.json().get("hits", []) if resp.status_code == 200 else []
+    if allow_missing and resp.status_code != 200 and "Search stream not found" in resp.text:
+        return []
+    assert resp.status_code == 200, f"search {sql}: {resp.status_code} {resp.text}"
+    return resp.json().get("hits", [])
+
+
+def _stays_true(predicate, seconds, interval=5):
+    """Fails as soon as `predicate` is false, checking for `seconds`."""
+    deadline = time.monotonic() + seconds
+    while True:
+        assert predicate()
+        if time.monotonic() >= deadline:
+            return
+        time.sleep(interval)
 
 
 def _association(stream, pattern_id, name):
@@ -70,6 +85,12 @@ def _association(stream, pattern_id, name):
         "policy": "Redact",
         "apply_at": "AtSearch",
     }
+
+
+def _keep_original_and_all_values(session, base_url, stream):
+    body = {"store_original_data": True, "index_all_values": True}
+    resp = session.put(_api(base_url, f"streams/{stream}/settings?type=logs"), json=body)
+    assert resp.status_code == 200, f"settings {stream}: {resp.status_code} {resp.text}"
 
 
 def _set_association(session, base_url, stream, assoc, action):
@@ -161,9 +182,12 @@ def _build(session, base_url, cleanup):
             session.delete(_api(base_url, f"streams/{stream}?type=logs"))
 
     cleanup(drop_streams)
-    for stream in (names["alert_src"], names["pipeline_src"]):
+    # The probe sink is seeded so its negative check reads an existing stream.
+    for stream in (names["alert_src"], names["pipeline_src"], names["copy"], names["probe_sink"]):
         resp = session.post(_api(base_url, f"{stream}/_json"), json=[{"level": "seed", "email": "seed@corp.com"}])
         assert resp.status_code == 200, f"seed {stream}: {resp.status_code} {resp.text}"
+    for stream in (names["alert_src"], names["pipeline_src"], names["copy"]):
+        _keep_original_and_all_values(session, base_url, stream)
 
     resp = session.post(
         _api(base_url, "re_patterns"),
@@ -247,8 +271,8 @@ def _deliver(session, base_url, names):
         for stream in (names["alert_src"], names["pipeline_src"]):
             resp = session.post(_api(base_url, f"{stream}/_json"), json=record)
             assert resp.status_code == 200, f"ingest {stream}: {resp.status_code} {resp.text}"
-        sink = _search(session, base_url, f'SELECT * FROM "{names["sink"]}"')
-        copy = _search(session, base_url, f'SELECT * FROM "{names["copy"]}"')
+        sink = _search(session, base_url, f'SELECT * FROM "{names["sink"]}"', allow_missing=True)
+        copy = _search(session, base_url, f"SELECT * FROM \"{names['copy']}\" WHERE level = 'error'")
         return sink and copy
 
     wait_until(delivered, timeout=120, interval=5, msg="alert notification and pipeline copy")
@@ -265,12 +289,20 @@ def test_alert_notification_carries_redacted_rows(create_session, base_url, prot
 
 def test_alert_condition_sees_redacted_values(create_session, base_url, protected):
     # The probe matches `alice` only on the raw value, so it must never fire.
-    hits = _search(create_session, base_url, f'SELECT * FROM "{protected["probe_sink"]}"')
-    assert hits == [], hits
+    sql = f'SELECT * FROM "{protected["probe_sink"]}"'
+    seeded = wait_until(lambda: _search(create_session, base_url, sql), timeout=60, interval=5, msg="probe seed")
+    assert [hit.get("level") for hit in seeded] == ["seed"], seeded
+
+    def only_the_seed():
+        hits = _search(create_session, base_url, sql)
+        assert [hit.get("level") for hit in hits] == ["seed"], hits
+        return True
+
+    _stays_true(only_the_seed, NEGATIVE_WINDOW_SECS)
 
 
 def test_pipeline_outputs_are_redacted(create_session, base_url, protected):
-    hits = _search(create_session, base_url, f'SELECT * FROM "{protected["copy"]}"')
+    hits = _search(create_session, base_url, f"SELECT * FROM \"{protected['copy']}\" WHERE level = 'error'")
     assert hits, "the pipeline copy is empty"
     for hit in hits:
         assert hit.get("email") == "[REDACTED]", hit
@@ -283,6 +315,13 @@ def test_source_stores_raw_and_pipeline_write_back_is_redacted(create_session, b
     # Root reads raw, so the alert source proves the field is protected at search time only.
     alert_src = _search(create_session, base_url, f'SELECT email FROM "{protected["alert_src"]}"')
     assert RAW_EMAIL in {hit.get("email") for hit in alert_src}, alert_src
+    # Positive control: the source keeps `_original`, so its absence from the outputs means something.
+    originals = _search(
+        create_session,
+        base_url,
+        f"SELECT _original FROM \"{protected['alert_src']}\" WHERE level = 'error'",
+    )
+    assert any(hit.get("_original") for hit in originals), originals
     # A pipeline that owns its source writes back what it read, which is redacted.
     pipeline_src = _search(
         create_session,
