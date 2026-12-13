@@ -105,4 +105,12 @@ describe("IncidentMapNodeIncidents", () => {
       mountSection(null).find('[data-test="incident-map-node-incidents-empty"]').exists(),
     ).toBe(true);
   });
+
+  it("draws that empty state with the shared compact empty state", () => {
+    const wrapper = mountSection({ id: "inventory" });
+    const empty = wrapper.findComponent({ name: "OEmptyState" });
+
+    expect(empty.props("size")).toBe("compact");
+    expect(empty.text()).toContain("No incidents on this service in the window.");
+  });
 });

@@ -34,6 +34,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         class="h-8"
         @on:date-change="onDateChange"
       />
+    </template>
+    <template #actions-overflow>
       <ORefreshButton
         layout="inline"
         variant="outline"

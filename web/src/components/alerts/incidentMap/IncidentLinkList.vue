@@ -37,7 +37,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           >{{ incidentLabel(t, item.incident) }}</OButton
         >
         <span
-          v-if="withEvidence && item.evidence"
+          v-if="item.evidence"
           class="text-text-secondary text-xs"
           :data-test="`incident-link-list-evidence-${item.incident.id}`"
           >{{ item.evidence }}</span
@@ -62,9 +62,7 @@ import {
 } from "@/utils/incidents/incidentMap";
 import { incidentZone } from "@/utils/incidents/incidentUnfold";
 
-const props = withDefaults(defineProps<{ items: RelatedIncident[]; withEvidence?: boolean }>(), {
-  withEvidence: false,
-});
+const props = defineProps<{ items: RelatedIncident[] }>();
 const emit = defineEmits<{ (e: "open", incident: MapIncident): void }>();
 
 const { t } = useI18nTyped();

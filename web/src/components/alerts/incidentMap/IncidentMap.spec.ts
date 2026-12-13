@@ -189,6 +189,15 @@ describe("IncidentMap", () => {
     expect(list).toContain("w-72");
   });
 
+  // jsdom does no layout: a short phone viewport needs a real browser to prove every row is reachable.
+  it("scrolls the stacked body, so a tall graph and a capped list never clip the lower rows", async () => {
+    await mountMap();
+
+    const root = wrapper.get('[data-test="incident-map"]').classes();
+    expect(root).toContain("max-lg:overflow-y-auto");
+    expect(root).not.toContain("overflow-y-auto");
+  });
+
   it("caps the stacked list so it scrolls inside the page", async () => {
     await mountMap();
 
@@ -325,6 +334,12 @@ describe("IncidentMap", () => {
 
       await load(graph, overlay());
       expect(claims()).toBe(true);
+      expect(
+        wrapper
+          .get('[data-test="incident-map-not-on-graph"]')
+          .findComponent({ name: "OEmptyState" })
+          .props("size"),
+      ).toBe("compact");
 
       graph.vm.$emit("load-failed", 500);
       await flushPromises();

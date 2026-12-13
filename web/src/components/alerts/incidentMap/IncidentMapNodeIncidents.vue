@@ -19,13 +19,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <h3 class="text-text-heading text-sm font-semibold">
       {{ t("alerts.incidents.map.nodeIncidents") }}
     </h3>
-    <p
+    <OEmptyState
       v-if="!incidents.length"
-      class="text-text-secondary text-xs"
+      size="compact"
+      hide-action
+      :description="t('alerts.incidents.map.nodeIncidentsEmpty')"
       data-test="incident-map-node-incidents-empty"
-    >
-      {{ t("alerts.incidents.map.nodeIncidentsEmpty") }}
-    </p>
+    />
     <div
       v-for="incident in incidents"
       :key="incident.id"
@@ -48,7 +48,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <IncidentLinkList
         v-if="relatedOf(incident.id).length"
         :items="relatedOf(incident.id)"
-        with-evidence
         @open="emit('open-incident', $event)"
       />
       <p v-else class="text-text-secondary text-xs">
@@ -62,6 +61,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 import { computed } from "vue";
 import { useI18nTyped } from "@/types/i18n";
 import OButton from "@/lib/core/Button/OButton.vue";
+import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import IncidentLinkList from "./IncidentLinkList.vue";

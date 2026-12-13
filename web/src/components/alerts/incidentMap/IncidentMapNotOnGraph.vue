@@ -32,13 +32,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       >
     </div>
     <div class="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-3">
-      <p
+      <OEmptyState
         v-if="items && !items.length"
-        class="text-text-secondary text-xs"
+        size="compact"
+        hide-action
+        :description="t('alerts.incidents.map.notOnGraphEmpty')"
         data-test="incident-map-not-on-graph-empty"
-      >
-        {{ t("alerts.incidents.map.notOnGraphEmpty") }}
-      </p>
+      />
       <section
         v-for="group in groups"
         :key="group.reason"
@@ -81,6 +81,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 import { computed } from "vue";
 import { useI18nTyped, type I18nText } from "@/types/i18n";
 import OButton from "@/lib/core/Button/OButton.vue";
+import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import {

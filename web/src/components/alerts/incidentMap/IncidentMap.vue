@@ -15,7 +15,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
-  <div class="flex min-h-0 flex-1 gap-3 max-lg:flex-col" data-test="incident-map">
+  <div
+    class="flex min-h-0 flex-1 gap-3 max-lg:flex-col max-lg:overflow-y-auto"
+    data-test="incident-map"
+  >
     <div class="flex min-h-0 min-w-0 flex-1 flex-col gap-2 max-lg:min-h-[70vh]">
       <div v-if="notices.length" class="flex flex-wrap gap-2">
         <OInlineNotice

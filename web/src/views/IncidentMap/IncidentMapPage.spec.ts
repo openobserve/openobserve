@@ -90,6 +90,23 @@ describe("IncidentMapPage", () => {
     expect(map().props("timeRange")).toEqual({ startTime: 3 * US, endTime: 903 * US });
   });
 
+  it("keeps the picker in the header's actions and refresh in its overflow, which is one menu on phones", () => {
+    mountPage();
+
+    const slots = wrapper.findComponent({ name: "OPageLayout" }).vm.$slots;
+    expect(slots["actions-overflow"]).toBeTruthy();
+    expect(slots.actions).toBeTruthy();
+    const tests = (nodes: any[]): unknown[] =>
+      nodes.flatMap((n) => [
+        n?.props?.["data-test"],
+        ...tests(Array.isArray(n?.children) ? n.children : []),
+      ]);
+    expect(tests((slots["actions-overflow"] as () => any[])())).toContain(
+      "incident-map-page-refresh",
+    );
+    expect(tests((slots.actions as () => any[])())).not.toContain("incident-map-page-refresh");
+  });
+
   it("refreshes the map from its refresh button", async () => {
     mountPage();
 

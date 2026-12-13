@@ -36,7 +36,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         >{{ t("alerts.incidents.map.viewOnMap") }}</OButton
       >
     </div>
-    <IncidentLinkList :items="links" with-evidence @open="openIncident" />
+    <IncidentLinkList :items="links" @open="openIncident" />
   </OCard>
 </template>
 
