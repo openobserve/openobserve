@@ -103,6 +103,7 @@ pub const COVERAGE: &[Coverage] = &[
     ),
     table("alert_eval_intervals", DB),
     table("alert_incident_alerts", DB),
+    table("alert_incident_links", DB),
     table("alert_incidents", DB),
     table("alert_pair_verdicts", DB),
     table("security_entity_evaluations", DB),

@@ -949,6 +949,7 @@ pub async fn discard_unlinked(org_id: &str, id: &str) -> Result<bool, errors::Er
         .exec(&txn)
         .await
         .map_err(db_err)?;
+    super::alert_incident_links::delete_for_incident_with(&txn, org_id, &row.id).await?;
     alert_incidents::Entity::delete_by_id(row.id)
         .exec(&txn)
         .await
@@ -3386,6 +3387,7 @@ pub async fn delete_by_org(org_id: &str) -> Result<(), errors::Error> {
         .exec(client)
         .await?;
     super::security_entity_evaluations::delete_by_org(org_id).await?;
+    super::alert_incident_links::delete_by_org(org_id).await?;
     super::incident_membership::delete_by_org(org_id).await
 }
 

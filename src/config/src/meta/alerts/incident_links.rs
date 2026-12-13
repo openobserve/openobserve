@@ -1,0 +1,321 @@
+// Copyright 2026 OpenObserve Inc.
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+//! Links between incidents on services one call apart, as stored and as the API returns them.
+
+use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
+
+use super::incidents::{IncidentSeverity, IncidentStatus};
+
+/// The stored `direction` of a link; `a` is the lexically smaller incident id of the pair.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LinkDirection {
+    AToB,
+    BToA,
+    None,
+    Withdrawn,
+}
+
+impl LinkDirection {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::AToB => "a_to_b",
+            Self::BToA => "b_to_a",
+            Self::None => "none",
+            Self::Withdrawn => "withdrawn",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        [Self::AToB, Self::BToA, Self::None, Self::Withdrawn]
+            .into_iter()
+            .find(|d| d.as_str() == s)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum LinkKind {
+    LikelyCause,
+    PossiblyRelated,
+}
+
+/// Which side of an edge went silent, or `edge` when the evidence names no side.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SilentSide {
+    Server,
+    Client,
+    Edge,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum EvidenceKind {
+    Errors,
+    Silence,
+}
+
+/// What one edge shows; times are microseconds. A flat struct, because serde's tagged enums
+/// cannot read numbers once `serde_json` keeps arbitrary precision.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, ToSchema)]
+pub struct LinkEvidence {
+    #[serde(rename = "type")]
+    pub kind: EvidenceKind,
+    /// Start of the first slice in the evidence window that showed it.
+    pub since: i64,
+    /// Errors only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failed: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub total: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ratio: Option<f64>,
+    /// Silence only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub silent: Option<SilentSide>,
+}
+
+impl LinkEvidence {
+    pub fn errors(failed: u64, total: u64, since: i64) -> Self {
+        Self {
+            kind: EvidenceKind::Errors,
+            since,
+            failed: Some(failed),
+            total: Some(total),
+            ratio: Some(failed as f64 / total.max(1) as f64),
+            silent: None,
+        }
+    }
+
+    pub fn silence(silent: SilentSide, since: i64) -> Self {
+        Self {
+            kind: EvidenceKind::Silence,
+            since,
+            failed: None,
+            total: None,
+            ratio: None,
+            silent: Some(silent),
+        }
+    }
+}
+
+/// One call edge a link follows, with the scope it was read in and the evidence found on it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, ToSchema)]
+pub struct LinkPathEdge {
+    pub client: String,
+    pub server: String,
+    pub trace_stream: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub agent_env: String,
+    pub evidence: Vec<LinkEvidence>,
+}
+
+/// A link as the API returns it; a withdrawn link has no view.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, ToSchema)]
+pub struct IncidentLinkView {
+    /// The cause of a likely-cause link, else the smaller incident id.
+    pub from: String,
+    pub to: String,
+    pub kind: LinkKind,
+    pub path: Vec<LinkPathEdge>,
+    pub updated_at: i64,
+}
+
+impl IncidentLinkView {
+    /// `None` for a withdrawn link, an unknown direction or a path that does not parse.
+    pub fn from_stored(
+        (incident_a, incident_b): (&str, &str),
+        direction: &str,
+        path: &str,
+        updated_at: i64,
+    ) -> Option<Self> {
+        let (from, to, kind) = match LinkDirection::parse(direction)? {
+            LinkDirection::AToB => (incident_a, incident_b, LinkKind::LikelyCause),
+            LinkDirection::BToA => (incident_b, incident_a, LinkKind::LikelyCause),
+            LinkDirection::None => (incident_a, incident_b, LinkKind::PossiblyRelated),
+            LinkDirection::Withdrawn => return None,
+        };
+        Some(Self {
+            from: from.to_string(),
+            to: to.to_string(),
+            kind,
+            path: serde_json::from_str(path).ok()?,
+            updated_at,
+        })
+    }
+
+    /// The trace streams the link's evidence was read from.
+    pub fn trace_streams(&self) -> impl Iterator<Item = &str> {
+        self.path.iter().map(|edge| edge.trace_stream.as_str())
+    }
+}
+
+/// An incident as the map and the detail strip show it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, ToSchema)]
+pub struct MapIncident {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    pub status: IncidentStatus,
+    pub severity: IncidentSeverity,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service: Option<String>,
+    pub first_alert_at: i64,
+    pub last_alert_at: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolved_at: Option<i64>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum NotOnGraphReason {
+    NoService,
+    NotInGraph,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, ToSchema)]
+pub struct NotOnGraph {
+    pub incident: MapIncident,
+    pub reason: NotOnGraphReason,
+}
+
+/// The `incidents` block of a topology response.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, ToSchema)]
+pub struct IncidentOverlay {
+    /// Placed on a node, newest first by `first_alert_at`.
+    pub incidents: Vec<MapIncident>,
+    /// Placed incidents beyond those listed.
+    pub more: u64,
+    pub links: Vec<IncidentLinkView>,
+    pub not_on_graph: Vec<NotOnGraph>,
+}
+
+/// How the other incident of a link relates to the one whose detail lists it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum LinkRelation {
+    /// The other incident is the likely cause of this one.
+    CausedBy,
+    /// This incident is the likely cause of the other.
+    Causing,
+    Related,
+}
+
+/// One entry of an incident detail's `links`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, ToSchema)]
+pub struct DetailLink {
+    pub incident: MapIncident,
+    pub relation: LinkRelation,
+    pub link: IncidentLinkView,
+}
+
+impl DetailLink {
+    /// How `link` reads from `own_id`'s side.
+    pub fn relation_of(link: &IncidentLinkView, own_id: &str) -> LinkRelation {
+        match (link.kind, link.from == own_id) {
+            (LinkKind::PossiblyRelated, _) => LinkRelation::Related,
+            (LinkKind::LikelyCause, true) => LinkRelation::Causing,
+            (LinkKind::LikelyCause, false) => LinkRelation::CausedBy,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn path() -> String {
+        serde_json::json!([{
+            "client": "checkout", "server": "payments", "trace_stream": "default",
+            "evidence": [
+                {"type": "errors", "failed": 40, "total": 100, "ratio": 0.4, "since": 7},
+                {"type": "silence", "silent": "server", "since": 9}
+            ]
+        }])
+        .to_string()
+    }
+
+    #[test]
+    fn a_stored_likely_cause_reads_from_the_cause_to_the_effect() {
+        let a_to_b = IncidentLinkView::from_stored(("a", "b"), "a_to_b", &path(), 5).unwrap();
+        assert_eq!((a_to_b.from.as_str(), a_to_b.to.as_str()), ("a", "b"));
+        assert_eq!(a_to_b.kind, LinkKind::LikelyCause);
+        let b_to_a = IncidentLinkView::from_stored(("a", "b"), "b_to_a", &path(), 5).unwrap();
+        assert_eq!((b_to_a.from.as_str(), b_to_a.to.as_str()), ("b", "a"));
+        let none = IncidentLinkView::from_stored(("a", "b"), "none", &path(), 5).unwrap();
+        assert_eq!(
+            (none.from.as_str(), none.kind),
+            ("a", LinkKind::PossiblyRelated)
+        );
+    }
+
+    #[test]
+    fn a_withdrawn_or_unreadable_link_has_no_view() {
+        assert!(IncidentLinkView::from_stored(("a", "b"), "withdrawn", &path(), 5).is_none());
+        assert!(IncidentLinkView::from_stored(("a", "b"), "sideways", &path(), 5).is_none());
+        assert!(IncidentLinkView::from_stored(("a", "b"), "none", "not json", 5).is_none());
+    }
+
+    #[test]
+    fn the_path_serializes_in_the_contract_shape() {
+        let view = IncidentLinkView::from_stored(("a", "b"), "a_to_b", &path(), 5).unwrap();
+        let json = serde_json::to_value(&view).unwrap();
+        let edge = &json["path"][0];
+        assert!(edge.get("agent_env").is_none());
+        assert_eq!(edge["evidence"][0]["type"], "errors");
+        assert_eq!(edge["evidence"][1]["silent"], "server");
+        assert_eq!(json["kind"], "likely_cause");
+    }
+
+    #[test]
+    fn a_detail_link_reads_from_the_viewed_incidents_side() {
+        let view =
+            |direction| IncidentLinkView::from_stored(("a", "b"), direction, "[]", 1).unwrap();
+        let caused_by = DetailLink::relation_of(&view("a_to_b"), "b");
+        let causing = DetailLink::relation_of(&view("a_to_b"), "a");
+        assert_eq!(
+            (caused_by, causing),
+            (LinkRelation::CausedBy, LinkRelation::Causing)
+        );
+        assert_eq!(
+            DetailLink::relation_of(&view("none"), "b"),
+            LinkRelation::Related
+        );
+    }
+
+    #[test]
+    fn a_map_incident_omits_what_it_lacks() {
+        let incident = MapIncident {
+            id: "i".to_string(),
+            title: None,
+            status: IncidentStatus::Open,
+            severity: IncidentSeverity::P2,
+            service: None,
+            first_alert_at: 1,
+            last_alert_at: 2,
+            resolved_at: None,
+        };
+        let json = serde_json::to_value(&incident).unwrap();
+        for key in ["title", "service", "resolved_at"] {
+            assert!(json.get(key).is_none(), "{key}");
+        }
+        assert_eq!(
+            (&json["status"], &json["severity"]),
+            (&"open".into(), &"P2".into())
+        );
+    }
+}

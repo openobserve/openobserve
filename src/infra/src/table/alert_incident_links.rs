@@ -1,0 +1,462 @@
+// Copyright 2026 OpenObserve Inc.
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+//! The links between incidents, and the incident reads the linker and the map overlay need.
+
+use sea_orm::{
+    ColumnTrait, Condition, ConnectionTrait, EntityTrait, FromQueryResult, PaginatorTrait,
+    QueryFilter, QueryOrder, QuerySelect, Set, sea_query::OnConflict,
+};
+
+use super::entity::{alert_incident_links, alert_incidents};
+use crate::{
+    db::{get_orm_client_ro, get_orm_client_rw},
+    errors,
+};
+
+pub const WITHDRAWN: &str = "withdrawn";
+const UNRESOLVED: [&str; 2] = ["open", "acknowledged"];
+/// Two lists of this many bound ids stay far under SQLite's 32,766 per statement.
+const IDS_CHUNK: usize = 1_000;
+
+/// An ops incident as the linker and the overlay need it; no alerts, no topology.
+#[derive(Clone, Debug, PartialEq, FromQueryResult)]
+pub struct IncidentSummary {
+    pub id: String,
+    pub status: String,
+    pub severity: String,
+    pub title: Option<String>,
+    pub group_values: serde_json::Value,
+    pub first_alert_at: i64,
+    pub last_alert_at: i64,
+    pub resolved_at: Option<i64>,
+}
+
+/// The unordered pair key: the lesser id first.
+pub fn pair_key(x: &str, y: &str) -> (String, String) {
+    super::incident_membership::pair_key(x, y)
+}
+
+pub async fn get(
+    org_id: &str,
+    x: &str,
+    y: &str,
+) -> Result<Option<alert_incident_links::Model>, errors::Error> {
+    let (a, b) = pair_key(x, y);
+    Ok(
+        alert_incident_links::Entity::find_by_id((org_id.to_string(), a, b))
+            .one(get_orm_client_rw().await)
+            .await?,
+    )
+}
+
+/// Every link of the incident, withdrawn ones included, from the primary: the job compares
+/// against them.
+pub async fn of_incident(
+    org_id: &str,
+    incident_id: &str,
+) -> Result<Vec<alert_incident_links::Model>, errors::Error> {
+    of_incident_with(get_orm_client_rw().await, org_id, incident_id).await
+}
+
+/// Every link of any of `ids`, withdrawn ones included.
+pub async fn of_incidents(
+    org_id: &str,
+    ids: &[String],
+) -> Result<Vec<alert_incident_links::Model>, errors::Error> {
+    let mut links = Vec::new();
+    for chunk in ids.chunks(IDS_CHUNK) {
+        links.extend(
+            alert_incident_links::Entity::find()
+                .filter(alert_incident_links::Column::OrgId.eq(org_id))
+                .filter(
+                    Condition::any()
+                        .add(alert_incident_links::Column::IncidentA.is_in(chunk))
+                        .add(alert_incident_links::Column::IncidentB.is_in(chunk)),
+                )
+                .all(get_orm_client_rw().await)
+                .await?,
+        );
+    }
+    links.sort_by(|x, y| (&x.incident_a, &x.incident_b).cmp(&(&y.incident_a, &y.incident_b)));
+    links.dedup_by(|x, y| (&x.incident_a, &x.incident_b) == (&y.incident_a, &y.incident_b));
+    Ok(links)
+}
+
+/// The live links with both ends in `ids`.
+pub async fn among(
+    org_id: &str,
+    ids: &[String],
+) -> Result<Vec<alert_incident_links::Model>, errors::Error> {
+    let mut links = Vec::new();
+    for chunk in ids.chunks(IDS_CHUNK / 2) {
+        links.extend(
+            alert_incident_links::Entity::find()
+                .filter(alert_incident_links::Column::OrgId.eq(org_id))
+                .filter(alert_incident_links::Column::Direction.ne(WITHDRAWN))
+                .filter(alert_incident_links::Column::IncidentA.is_in(chunk))
+                .filter(alert_incident_links::Column::IncidentB.is_in(ids))
+                .all(get_orm_client_ro().await)
+                .await?,
+        );
+    }
+    Ok(links)
+}
+
+/// Writes the pair's row as given; a row already there keeps its `created_at`.
+pub async fn put(row: alert_incident_links::Model) -> Result<(), errors::Error> {
+    put_with(get_orm_client_rw().await, row).await
+}
+
+/// Applies a link another region wrote, only if it is newer than the stored row; whether it
+/// changed anything.
+pub async fn apply_newer(row: alert_incident_links::Model) -> Result<bool, errors::Error> {
+    apply_newer_with(get_orm_client_rw().await, row).await
+}
+
+/// Deletes the links of an incident on both sides.
+pub async fn delete_for_incident(org_id: &str, incident_id: &str) -> Result<u64, errors::Error> {
+    delete_for_incident_with(get_orm_client_rw().await, org_id, incident_id).await
+}
+
+pub async fn delete_by_org(org_id: &str) -> Result<(), errors::Error> {
+    alert_incident_links::Entity::delete_many()
+        .filter(alert_incident_links::Column::OrgId.eq(org_id))
+        .exec(get_orm_client_rw().await)
+        .await?;
+    Ok(())
+}
+
+/// The ops incidents not resolved, whatever their onset.
+pub async fn unresolved_ops(org_id: &str) -> Result<Vec<IncidentSummary>, errors::Error> {
+    Ok(summaries(org_id)
+        .filter(alert_incidents::Column::Status.is_in(UNRESOLVED))
+        .into_model::<IncidentSummary>()
+        .all(get_orm_client_ro().await)
+        .await?)
+}
+
+/// The newest `limit` ops incidents whose onset is at or after `since`, resolved or not.
+pub async fn opened_since(
+    org_id: &str,
+    since: i64,
+    limit: u64,
+) -> Result<Vec<IncidentSummary>, errors::Error> {
+    Ok(summaries(org_id)
+        .filter(alert_incidents::Column::FirstAlertAt.gte(since))
+        .order_by_desc(alert_incidents::Column::FirstAlertAt)
+        .limit(limit)
+        .into_model::<IncidentSummary>()
+        .all(get_orm_client_ro().await)
+        .await?)
+}
+
+/// The ops incidents among `ids`, whatever their state.
+pub async fn ops_by_ids(
+    org_id: &str,
+    ids: &[String],
+) -> Result<Vec<IncidentSummary>, errors::Error> {
+    let mut found = Vec::new();
+    for chunk in ids.chunks(IDS_CHUNK) {
+        found.extend(
+            summaries(org_id)
+                .filter(alert_incidents::Column::Id.is_in(chunk))
+                .into_model::<IncidentSummary>()
+                .all(get_orm_client_ro().await)
+                .await?,
+        );
+    }
+    Ok(found)
+}
+
+/// The newest `limit` ops incidents active at some point in `[start, end]`, with how many
+/// were active in all.
+pub async fn active_between(
+    org_id: &str,
+    (start, end): (i64, i64),
+    limit: u64,
+) -> Result<(Vec<IncidentSummary>, u64), errors::Error> {
+    let active = Condition::any()
+        .add(alert_incidents::Column::Status.is_in(UNRESOLVED))
+        .add(alert_incidents::Column::ResolvedAt.gte(start));
+    let db = get_orm_client_ro().await;
+    let total = alert_incidents::Entity::find()
+        .filter(alert_incidents::Column::OrgId.eq(org_id))
+        .filter(alert_incidents::Column::SecurityCase.eq(false))
+        .filter(alert_incidents::Column::FirstAlertAt.lte(end))
+        .filter(active.clone())
+        .count(db)
+        .await?;
+    let newest = summaries(org_id)
+        .filter(alert_incidents::Column::FirstAlertAt.lte(end))
+        .filter(active)
+        .order_by_desc(alert_incidents::Column::FirstAlertAt)
+        .limit(limit)
+        .into_model::<IncidentSummary>()
+        .all(db)
+        .await?;
+    Ok((newest, total))
+}
+
+fn summaries(org_id: &str) -> sea_orm::Select<alert_incidents::Entity> {
+    use alert_incidents::Column as C;
+    alert_incidents::Entity::find()
+        .select_only()
+        .columns([
+            C::Id,
+            C::Status,
+            C::Severity,
+            C::Title,
+            C::GroupValues,
+            C::FirstAlertAt,
+            C::LastAlertAt,
+            C::ResolvedAt,
+        ])
+        .filter(C::OrgId.eq(org_id))
+        .filter(C::SecurityCase.eq(false))
+}
+
+pub async fn of_incident_with<C: ConnectionTrait>(
+    conn: &C,
+    org_id: &str,
+    incident_id: &str,
+) -> Result<Vec<alert_incident_links::Model>, errors::Error> {
+    Ok(alert_incident_links::Entity::find()
+        .filter(alert_incident_links::Column::OrgId.eq(org_id))
+        .filter(
+            Condition::any()
+                .add(alert_incident_links::Column::IncidentA.eq(incident_id))
+                .add(alert_incident_links::Column::IncidentB.eq(incident_id)),
+        )
+        .all(conn)
+        .await?)
+}
+
+pub async fn put_with<C: ConnectionTrait>(
+    conn: &C,
+    row: alert_incident_links::Model,
+) -> Result<(), errors::Error> {
+    use alert_incident_links::Column as C;
+    alert_incident_links::Entity::insert(active(row))
+        .on_conflict(
+            OnConflict::columns([C::OrgId, C::IncidentA, C::IncidentB])
+                .update_columns([C::Direction, C::Path, C::UpdatedAt])
+                .to_owned(),
+        )
+        .exec_without_returning(conn)
+        .await?;
+    Ok(())
+}
+
+/// The update goes first and, once more after the insert, in case a concurrent insert of an
+/// older row won the insert.
+pub async fn apply_newer_with<C: ConnectionTrait>(
+    conn: &C,
+    row: alert_incident_links::Model,
+) -> Result<bool, errors::Error> {
+    use alert_incident_links::Column as C;
+    let newer = || async {
+        let updated = alert_incident_links::Entity::update_many()
+            .col_expr(C::Direction, row.direction.clone().into())
+            .col_expr(C::Path, row.path.clone().into())
+            .col_expr(C::UpdatedAt, row.updated_at.into())
+            .filter(C::OrgId.eq(&row.org_id))
+            .filter(C::IncidentA.eq(&row.incident_a))
+            .filter(C::IncidentB.eq(&row.incident_b))
+            .filter(C::UpdatedAt.lt(row.updated_at))
+            .exec(conn)
+            .await?;
+        Ok::<_, errors::Error>(updated.rows_affected > 0)
+    };
+    if newer().await? {
+        return Ok(true);
+    }
+    let inserted = alert_incident_links::Entity::insert(active(row.clone()))
+        .on_conflict(
+            OnConflict::columns([C::OrgId, C::IncidentA, C::IncidentB])
+                .do_nothing()
+                .to_owned(),
+        )
+        .exec_without_returning(conn)
+        .await?;
+    Ok(inserted > 0 || newer().await?)
+}
+
+pub async fn delete_for_incident_with<C: ConnectionTrait>(
+    conn: &C,
+    org_id: &str,
+    incident_id: &str,
+) -> Result<u64, errors::Error> {
+    Ok(alert_incident_links::Entity::delete_many()
+        .filter(alert_incident_links::Column::OrgId.eq(org_id))
+        .filter(
+            Condition::any()
+                .add(alert_incident_links::Column::IncidentA.eq(incident_id))
+                .add(alert_incident_links::Column::IncidentB.eq(incident_id)),
+        )
+        .exec(conn)
+        .await?
+        .rows_affected)
+}
+
+fn active(row: alert_incident_links::Model) -> alert_incident_links::ActiveModel {
+    alert_incident_links::ActiveModel {
+        org_id: Set(row.org_id),
+        incident_a: Set(row.incident_a),
+        incident_b: Set(row.incident_b),
+        direction: Set(row.direction),
+        path: Set(row.path),
+        created_at: Set(row.created_at),
+        updated_at: Set(row.updated_at),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use sea_orm::{Database, DatabaseConnection, Schema};
+
+    use super::*;
+
+    async fn links_db() -> DatabaseConnection {
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        let backend = db.get_database_backend();
+        let table = Schema::new(backend).create_table_from_entity(alert_incident_links::Entity);
+        db.execute(backend.build(&table)).await.unwrap();
+        db
+    }
+
+    fn link(a: &str, b: &str, direction: &str, updated_at: i64) -> alert_incident_links::Model {
+        alert_incident_links::Model {
+            org_id: "acme".to_string(),
+            incident_a: a.to_string(),
+            incident_b: b.to_string(),
+            direction: direction.to_string(),
+            path: "[]".to_string(),
+            created_at: 1,
+            updated_at,
+        }
+    }
+
+    async fn stored(db: &DatabaseConnection) -> Vec<alert_incident_links::Model> {
+        alert_incident_links::Entity::find()
+            .order_by_asc(alert_incident_links::Column::IncidentA)
+            .all(db)
+            .await
+            .unwrap()
+    }
+
+    #[test]
+    fn a_pair_has_one_key_whichever_way_it_is_asked() {
+        assert_eq!(pair_key("b", "a"), ("a".to_string(), "b".to_string()));
+        assert_eq!(pair_key("a", "b"), pair_key("b", "a"));
+    }
+
+    #[tokio::test]
+    async fn a_put_replaces_the_pairs_row_and_keeps_its_creation_time() {
+        let db = links_db().await;
+        put_with(&db, link("a", "b", "none", 10)).await.unwrap();
+        let mut again = link("a", "b", "a_to_b", 20);
+        again.created_at = 99;
+        put_with(&db, again).await.unwrap();
+        let rows = stored(&db).await;
+        assert_eq!(rows.len(), 1);
+        assert_eq!(
+            (
+                rows[0].direction.as_str(),
+                rows[0].created_at,
+                rows[0].updated_at
+            ),
+            ("a_to_b", 1, 20)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_replicated_link_applies_only_when_newer_than_the_stored_row() {
+        let db = links_db().await;
+        assert!(
+            apply_newer_with(&db, link("a", "b", "none", 10))
+                .await
+                .unwrap()
+        );
+        // redelivery of the same message changes nothing
+        assert!(
+            !apply_newer_with(&db, link("a", "b", "none", 10))
+                .await
+                .unwrap()
+        );
+        assert!(
+            apply_newer_with(&db, link("a", "b", "a_to_b", 30))
+                .await
+                .unwrap()
+        );
+        // an older message arriving late is dropped
+        assert!(
+            !apply_newer_with(&db, link("a", "b", "b_to_a", 20))
+                .await
+                .unwrap()
+        );
+        let rows = stored(&db).await;
+        assert_eq!(rows.len(), 1);
+        assert_eq!(
+            (rows[0].direction.as_str(), rows[0].updated_at),
+            ("a_to_b", 30)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_replicated_link_needs_neither_incident_to_exist() {
+        let db = links_db().await;
+        assert!(
+            apply_newer_with(&db, link("x", "y", WITHDRAWN, 5))
+                .await
+                .unwrap()
+        );
+        assert_eq!(stored(&db).await[0].direction, WITHDRAWN);
+    }
+
+    #[tokio::test]
+    async fn deleting_an_incident_removes_its_links_on_both_sides() {
+        let db = links_db().await;
+        for (a, b) in [("a", "b"), ("b", "c"), ("c", "d")] {
+            put_with(&db, link(a, b, "none", 1)).await.unwrap();
+        }
+        let mut other_org = link("b", "z", "none", 1);
+        other_org.org_id = "other".to_string();
+        put_with(&db, other_org).await.unwrap();
+        assert_eq!(delete_for_incident_with(&db, "acme", "b").await.unwrap(), 2);
+        let left: Vec<_> = stored(&db)
+            .await
+            .into_iter()
+            .map(|r| (r.org_id, r.incident_a))
+            .collect();
+        assert_eq!(
+            left,
+            [
+                ("other".to_string(), "b".to_string()),
+                ("acme".to_string(), "c".to_string())
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn an_incidents_links_are_found_from_either_end() {
+        let db = links_db().await;
+        put_with(&db, link("a", "b", "none", 1)).await.unwrap();
+        put_with(&db, link("b", "c", WITHDRAWN, 1)).await.unwrap();
+        put_with(&db, link("c", "d", "none", 1)).await.unwrap();
+        let found = of_incident_with(&db, "acme", "b").await.unwrap();
+        assert_eq!(found.len(), 2);
+    }
+}
