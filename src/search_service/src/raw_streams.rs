@@ -66,23 +66,10 @@ impl RawAccess for OpenFgaAccess<'_> {
     }
 
     async fn may_read_raw_logs(&self, stream: &str) -> bool {
-        use o2_openfga::meta::mapping::LOGS_UNREDACTED_KEY;
-
         let Some(role) = self.role.as_deref() else {
             return false;
         };
-        let object = format!(
-            "{LOGS_UNREDACTED_KEY}:{}",
-            config::utils::str::into_ofga_supported_format(stream)
-        );
-        o2_openfga::authorizer::authz::is_allowed_fail_closed(
-            self.org_id,
-            self.user_id,
-            "GET",
-            &object,
-            role,
-        )
-        .await
+        logs_unredacted_allowed(self.org_id, self.user_id, role, stream).await
     }
 }
 
@@ -174,6 +161,25 @@ pub async fn may_read_unredacted(
     true
 }
 
+/// The `logs_unredacted` Check of one logs stream, shared by reads and by writes that weaken
+/// redaction; an unreachable OpenFGA denies.
+#[cfg(feature = "enterprise")]
+pub async fn logs_unredacted_allowed(
+    org_id: &str,
+    user_id: &str,
+    role: &str,
+    stream: &str,
+) -> bool {
+    o2_openfga::authorizer::authz::is_allowed_fail_closed(
+        org_id,
+        user_id,
+        "GET",
+        &logs_unredacted_object(stream),
+        role,
+    )
+    .await
+}
+
 /// Streams `sql` reads that carry search-time patterns, including ones whose patterns fail
 /// to build; none when the patterns cannot be loaded, which redacts everything.
 #[cfg(feature = "enterprise")]
@@ -239,6 +245,15 @@ fn covers(raw: &search::RawStreams, protected: &[(StreamType, String)]) -> bool 
     protected
         .iter()
         .all(|(stype, name)| raw.contains(*stype, name))
+}
+
+#[cfg(feature = "enterprise")]
+fn logs_unredacted_object(stream: &str) -> String {
+    format!(
+        "{}:{}",
+        o2_openfga::meta::mapping::LOGS_UNREDACTED_KEY,
+        config::utils::str::into_ofga_supported_format(stream)
+    )
 }
 
 /// Records each stream read unredacted; detached so the query never waits on the audit.
@@ -428,6 +443,20 @@ mod tests {
             .with_raw_streams(given.clone());
         resolve_input(&mut input).await;
         assert_eq!(input.raw_streams, Some(given));
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn the_unredacted_check_names_the_sanitized_logs_stream() {
+        let key = o2_openfga::meta::mapping::LOGS_UNREDACTED_KEY;
+        assert_eq!(logs_unredacted_object("app"), format!("{key}:app"));
+        assert_eq!(
+            logs_unredacted_object("my/app"),
+            format!(
+                "{key}:{}",
+                config::utils::str::into_ofga_supported_format("my/app")
+            )
+        );
     }
 
     #[cfg(feature = "enterprise")]

@@ -478,7 +478,8 @@ pub async fn delete_bulk(
     security(("Authorization" = [])),
     responses(
         (status = 200, description = "Success", content_type = "application/json", body = inline(MetaHttpResponse)),
-        (status = 400, description = "Invalid request", content_type = "application/json")
+        (status = 400, description = "Invalid request", content_type = "application/json"),
+        (status = 403, description = "The pattern redacts a stream the caller may not read unredacted", content_type = "application/json", body = inline(openobserve_core::authz::unredact::UnredactRefusalBody))
     ),
     tag = "RePattern",
     extensions(
@@ -488,6 +489,7 @@ pub async fn delete_bulk(
 )]
 pub async fn update(
     Path((org_id, id)): Path<(String, String)>,
+    Headers(user_email): Headers<UserEmail>,
     Json(req): Json<PatternCreateRequest>,
 ) -> Response {
     use infra::table::re_pattern_stream_map::PatternPolicy;
@@ -501,6 +503,9 @@ pub async fn update(
         Err(e) => {
             return MetaHttpResponse::internal_error(format!("Cannot get pattern manager : {e:?}"));
         }
+    }
+    if let Err(resp) = guard_pattern_edit(&org_id, &user_email.user_id, &id, &req.pattern).await {
+        return resp;
     }
 
     match PatternManager::test_pattern(req.pattern.clone(), "".to_string(), PatternPolicy::Redact) {
@@ -646,6 +651,40 @@ pub async fn get_built_in_patterns(
     };
 
     MetaHttpResponse::json(response)
+}
+
+/// Refuses a regex change on a pattern that redacts a stream the caller may not read
+/// unredacted; an unchanged regex is never checked.
+async fn guard_pattern_edit(
+    org_id: &str,
+    user_id: &str,
+    id: &str,
+    new_regex: &str,
+) -> Result<(), Response> {
+    use infra::table::{re_pattern, re_pattern_stream_map};
+    use openobserve_core::authz::unredact::{
+        UnredactChecker, refuse_unredacting, weakened_streams_by_pattern_edit,
+    };
+
+    let stored = match re_pattern::get(id).await {
+        Ok(Some(stored)) if stored.org == org_id => stored,
+        Ok(_) => {
+            return Err(MetaHttpResponse::not_found(format!(
+                "Pattern with id {id} not found"
+            )));
+        }
+        Err(e) => return Err(MetaHttpResponse::internal_error(e)),
+    };
+    if stored.pattern == new_regex {
+        return Ok(());
+    }
+    let rows = re_pattern_stream_map::get_by_pattern_id(id)
+        .await
+        .map_err(MetaHttpResponse::internal_error)?;
+    let streams = weakened_streams_by_pattern_edit(&stored.pattern, new_regex, org_id, &rows);
+    refuse_unredacting(&UnredactChecker, org_id, user_id, &streams)
+        .await
+        .map_err(|refusal| refusal.pattern_response(&stored.name))
 }
 
 #[cfg(test)]

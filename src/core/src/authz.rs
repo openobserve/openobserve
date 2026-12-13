@@ -17,6 +17,8 @@
 pub mod accounting;
 #[cfg(any(feature = "enterprise", test))]
 pub mod list;
+#[cfg(any(feature = "enterprise", test))]
+pub mod unredact;
 
 #[cfg(any(feature = "enterprise", test))]
 use std::collections::{HashMap, HashSet};

@@ -304,7 +304,9 @@ const http = ({ headers } = {} as any) => {
             if (
               (config.isEnterprise == "true" || config.isCloud == "true") &&
               !error.config?.skipAccessToast &&
-              !error.config?.silentForbidden
+              !error.config?.silentForbidden &&
+              // The route permission was granted; the screen's toast names the grant that is missing.
+              error.response.data?.error_code !== "logs_unredacted_required"
             ) {
               recordRefusal(error);
             }

@@ -57,6 +57,7 @@ pub const SITE_AUTOOBSERVE_STREAMS: Site = "autoobserve_streams";
 pub const SITE_SERVICE_GRAPH: Site = "service_graph";
 pub const SITE_GEN_AI: Site = "gen_ai";
 pub const SITE_TELEMETRY_ADVISOR: Site = "telemetry_advisor";
+pub const SITE_UNREDACT: Site = "sdr_unredact";
 
 /// At or below this many objects, Checks cost less: at 1 CPU the OpenFGA probes and lists cost
 /// about 55 ms and one Check about 10.5 ms.
@@ -1117,6 +1118,24 @@ pub fn gen_ai_object<'a>(stream_type: &str, name: &'a str) -> Option<ObjectRef<'
         stream_type: listable_stream_type(stream_type)?,
         ofga_id: Cow::Borrowed(name),
     })
+}
+
+/// The `logs_unredacted` question of a write that weakens redaction; only root skips it.
+pub fn unredact_query<'a>(org_id: &'a str, user_id: &'a str) -> ObjectsQuery<'a> {
+    ObjectsQuery {
+        site: SITE_UNREDACT,
+        org_id,
+        user_id,
+        stream_types: &[],
+        permission: "GET",
+        use_all_org: false,
+        use_self_parent: true,
+        use_self_context: false,
+        parent_id: "",
+        bypass: Bypass::RbacOffOrRoot,
+        identity: Identity::GivenId,
+        prelude: None,
+    }
 }
 
 /// The stream type spelled exactly `s` whose type-level answer is proved; never lowercased.

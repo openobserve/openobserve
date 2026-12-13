@@ -43,6 +43,17 @@ impl PatternPolicy {
         matches!(value, "DropField" | "Redact" | "Hash" | "Detect")
     }
 
+    /// How much a policy hides; `Hash` ranks below `Redact` because it keeps equality and
+    /// frequency.
+    pub fn strength(&self) -> u8 {
+        match self {
+            Self::Detect => 0,
+            Self::Hash => 1,
+            Self::Redact => 2,
+            Self::DropField => 3,
+        }
+    }
+
     fn parse_strict_with(value: &str, detect_enabled: bool) -> Result<Self, UnknownPolicy> {
         match value {
             "DropField" => Ok(Self::DropField),
@@ -198,6 +209,12 @@ impl From<Model> for PatternAssociationEntry {
 /// True when the association rewrites what a search returns; `Detect` only observes.
 pub fn is_search_rewrite(apply_at: ApplyPolicy, policy: PatternPolicy) -> bool {
     matches!(apply_at, ApplyPolicy::AtSearch | ApplyPolicy::Both) && policy != PatternPolicy::Detect
+}
+
+/// True when the association rewrites what ingestion stores; `Detect` only observes.
+pub fn hides_at_ingest(apply_at: ApplyPolicy, policy: PatternPolicy) -> bool {
+    matches!(apply_at, ApplyPolicy::AtIngestion | ApplyPolicy::Both)
+        && policy != PatternPolicy::Detect
 }
 
 /// Why a search-time association on `field` cannot take effect: the scan only redacts strings,
@@ -356,6 +373,22 @@ pub async fn get_by_pattern_id(
     Ok(ret)
 }
 
+pub async fn get_by_stream(
+    org: &str,
+    stream_type: StreamType,
+    stream: &str,
+) -> Result<Vec<PatternAssociationEntry>, errors::Error> {
+    let client = get_orm_client_ro().await;
+    let records = Entity::find()
+        .filter(Column::Org.eq(org))
+        .filter(Column::Stream.eq(stream))
+        .filter(Column::StreamType.eq(stream_type.to_string()))
+        .into_model::<Model>()
+        .all(client)
+        .await?;
+    Ok(records.into_iter().map(Into::into).collect())
+}
+
 pub async fn list_all() -> Result<Vec<PatternAssociationEntry>, errors::Error> {
     let client = get_orm_client_ro().await;
 
@@ -482,6 +515,33 @@ mod tests {
             ApplyPolicy::AtSearch,
             PatternPolicy::Detect
         ));
+    }
+
+    #[test]
+    fn ingest_hiding_needs_an_ingest_dimension_and_a_rewriting_policy() {
+        assert!(hides_at_ingest(
+            ApplyPolicy::AtIngestion,
+            PatternPolicy::Hash
+        ));
+        assert!(hides_at_ingest(ApplyPolicy::Both, PatternPolicy::Redact));
+        assert!(!hides_at_ingest(
+            ApplyPolicy::AtSearch,
+            PatternPolicy::Redact
+        ));
+        assert!(!hides_at_ingest(ApplyPolicy::Both, PatternPolicy::Detect));
+    }
+
+    #[test]
+    fn policy_strength_ranks_hash_below_redact() {
+        let ranked = [
+            PatternPolicy::Detect,
+            PatternPolicy::Hash,
+            PatternPolicy::Redact,
+            PatternPolicy::DropField,
+        ];
+        for pair in ranked.windows(2) {
+            assert!(pair[0].strength() < pair[1].strength(), "{pair:?}");
+        }
     }
 
     #[test]
