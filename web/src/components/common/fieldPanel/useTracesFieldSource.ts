@@ -31,6 +31,7 @@ import {
 } from "./activeFilterValues";
 import { emptyValueConditions } from "@/utils/logs/breakdownFilter";
 import { isNullValue, joinValueConditions } from "./valueFilterExpression";
+import { useStaleFieldCounts } from "./useStaleFieldCounts";
 import type {
   FieldPanelSource,
   FieldValuesStatus,
@@ -117,9 +118,7 @@ interface TimeRange {
   endTime: number;
 }
 
-interface RecountBackup {
-  values: FieldValueEntry[];
-  hasMore: boolean;
+interface PinnedRequest {
   offset: number;
   range: TimeRange;
   where: string;
@@ -505,11 +504,32 @@ export default function useTracesFieldSource(options: TracesFieldSourceOptions):
   const pinnedFrom = ref<Record<string, string | undefined>>({});
   const pinnedKey = ref<Record<string, string>>({});
   const lastRun = ref<QueryContext | null>(null);
-  const staleFields = ref(new Set<string>());
-  const recountingFields = ref(new Set<string>());
-  const failedFields = ref(new Set<string>());
-  // A failed recount puts back the old list and the query it came from, so paging stays on that query.
-  const recountBackup: Record<string, RecountBackup> = {};
+  const counts = useStaleFieldCounts<PinnedRequest>({
+    fieldValues,
+    matchesLastRun: (name) => {
+      const run = lastRun.value;
+      return (
+        !run ||
+        run.stream !== streamName.value ||
+        pinnedKey.value[name] === fieldQueryKey(name, run)
+      );
+    },
+    saveRequest: (name) => ({
+      offset: fromPerField.value[name] ?? 0,
+      range: pinnedRange.value[name],
+      where: pinnedWhere.value[name],
+      from: pinnedFrom.value[name],
+      key: pinnedKey.value[name],
+    }),
+    restoreRequest: (name, request) => {
+      fromPerField.value[name] = request.offset;
+      pinnedRange.value[name] = request.range;
+      pinnedWhere.value[name] = request.where;
+      pinnedFrom.value[name] = request.from;
+      pinnedKey.value[name] = request.key;
+    },
+  });
+  const { clearStatus } = counts;
 
   // Counts follow the results on screen, so an edit not yet run does not change what a field reads.
   const runContext = (): QueryContext =>
@@ -522,12 +542,6 @@ export default function useTracesFieldSource(options: TracesFieldSourceOptions):
     pinnedKey.value[name] = fieldQueryKey(name, context);
   };
 
-  const clearStatus = (name: string) => {
-    delete recountBackup[name];
-    staleFields.value.delete(name);
-    recountingFields.value.delete(name);
-    failedFields.value.delete(name);
-  };
   const rangeFor = (fieldName: string) => pinnedRange.value[fieldName] ?? currentRange();
 
   const isExpandable = (field: PanelField) =>
@@ -643,76 +657,24 @@ export default function useTracesFieldSource(options: TracesFieldSourceOptions):
     lastRun.value = liveContext();
   };
 
-  // A run may land while a recount is out, so a settled recount is checked against the latest run.
-  const markStale = (name: string) => {
-    const run = lastRun.value;
-    if (
-      !run ||
-      run.stream !== streamName.value ||
-      pinnedKey.value[name] === fieldQueryKey(name, run)
-    ) {
-      staleFields.value.delete(name);
-      failedFields.value.delete(name);
-    } else if (!failedFields.value.has(name)) {
-      staleFields.value.add(name);
-    }
-  };
-
   const markStaleFields = () => {
     for (const name of expandedFields.value) {
-      if (hasOverride(name) || recountingFields.value.has(name)) continue;
-      markStale(name);
+      if (hasOverride(name) || counts.isRecounting(name)) continue;
+      counts.markStale(name);
     }
   };
 
-  // One field, one request: the old counts stay dimmed until the new ones land.
   const refreshValues = (name: string) => {
     if (!expandedFields.value.includes(name) || hasOverride(name)) return;
     forgetUnfiltered(name);
-    recountBackup[name] = {
-      values: [...(fieldValues.value[name]?.values ?? [])],
-      hasMore: !!fieldValues.value[name]?.hasMore,
-      offset: fromPerField.value[name] ?? 0,
-      range: pinnedRange.value[name],
-      where: pinnedWhere.value[name],
-      from: pinnedFrom.value[name],
-      key: pinnedKey.value[name],
-    };
-    pinQuery(name);
-    failedFields.value.delete(name);
-    startFieldValues(name, keywordPerField.value[name] ?? "", true);
-    recountingFields.value.add(name);
+    counts.recount(name, () => {
+      pinQuery(name);
+      startFieldValues(name, keywordPerField.value[name] ?? "", true);
+    });
   };
 
-  watch(
-    () => [...recountingFields.value].filter((name) => !fieldValues.value[name]?.isLoading),
-    (settled) => {
-      for (const name of settled) {
-        recountingFields.value.delete(name);
-        const state = fieldValues.value[name];
-        const backup = recountBackup[name];
-        delete recountBackup[name];
-        if (!state?.errMsg || !backup) {
-          markStale(name);
-          continue;
-        }
-        failedFields.value.add(name);
-        state.values = backup.values;
-        state.hasMore = backup.hasMore;
-        fromPerField.value[name] = backup.offset;
-        pinnedRange.value[name] = backup.range;
-        pinnedWhere.value[name] = backup.where;
-        pinnedFrom.value[name] = backup.from;
-        pinnedKey.value[name] = backup.key;
-      }
-    },
-  );
-
-  const valuesStatus = (field: PanelField): FieldValuesStatus | null => {
-    if (recountingFields.value.has(field.name)) return "refreshing";
-    if (failedFields.value.has(field.name)) return "failed";
-    return staleFields.value.has(field.name) ? "stale" : null;
-  };
+  const valuesStatus = (field: PanelField): FieldValuesStatus | null =>
+    counts.valuesStatus(field.name);
 
   const valuesRequest = (field: PanelField): ValuesRequest => {
     const range = rangeFor(field.name);

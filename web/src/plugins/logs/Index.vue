@@ -906,7 +906,10 @@ import useStreams from "@/composables/useStreams";
 import { contextRegistry } from "@/composables/contextProviders";
 import { createLogsContextProvider } from "@/composables/contextProviders/logsContextProvider";
 import StreamFieldPanel from "@/components/common/fieldPanel/StreamFieldPanel.vue";
-import useLogsFieldSource from "@/components/common/fieldPanel/useLogsFieldSource";
+import useLogsFieldSource, {
+  followGridRuns,
+  followPatternsRun,
+} from "@/components/common/fieldPanel/useLogsFieldSource";
 import LogsStreamQuickPicks from "@/plugins/logs/LogsStreamQuickPicks.vue";
 import FeatureLockExempt from "@/components/common/FeatureLockExempt.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
@@ -1700,6 +1703,7 @@ export default defineComponent({
       let mode: "full" | "page" | "page-size" = "full";
       if (ctx.op === "page") mode = ctx.reason === "page-size" ? "page-size" : "page";
       const origin = ctx.reason === "refresh" ? REFRESH_QUERY_ORIGIN : initOriginForRun(ctx.origin);
+      if (mode === "full") gridRuns.note();
       try {
         await runGridSearch(generationId, mode, origin);
         if (mode === "full") showRanFilter(generationId, ranQuery);
@@ -1806,6 +1810,7 @@ export default defineComponent({
           engine.recordPatternsComplete(generationId);
 
         settle();
+        return !patternsState.value?.error;
       } catch (error) {
         console.error("[Index] Error extracting patterns:", error);
         searchObj.loading = false;
@@ -1823,7 +1828,10 @@ export default defineComponent({
       autoRun.engine.registerAbort(ctx.generation.id, () => cancelPatterns());
       // Extraction has no cache to bypass; a leftover one-shot flag would skip the next Search run's cache.
       searchObj.meta.clearCache = false;
-      await extractPatternsForCurrentQuery(ctx.generation.id, ctx.signature.query);
+      // The field panel stays up in Patterns mode, so its counts follow this run as they follow a grid run.
+      await followPatternsRun(fieldSource, () =>
+        extractPatternsForCurrentQuery(ctx.generation.id, ctx.signature.query),
+      );
     };
 
     // // Watch for patterns mode switch - completely separate from logs flow
@@ -3184,6 +3192,10 @@ export default defineComponent({
       onInterestingFieldChange: (field, isFieldExistInSQL) =>
         setInterestingFieldInSQLQuery(field, isFieldExistInSQL),
     });
+
+    // Open fields are never refetched by a run; each one whose counts predate a successful run offers its own refresh.
+    const gridRuns = followGridRuns(fieldSource, autoRun.onRunSettled);
+    onBeforeUnmount(gridRuns.stop);
 
     // A hidden panel shows no values, so its open lists close and their fetches stop.
     watch(
