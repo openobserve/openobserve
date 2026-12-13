@@ -82,7 +82,7 @@ fn warn_due(last: &AtomicI64, now: i64) -> bool {
             .is_ok()
 }
 
-fn may_roll(super_cluster: bool, job_cluster: &str, local_cluster: &str) -> bool {
+pub(super) fn may_roll(super_cluster: bool, job_cluster: &str, local_cluster: &str) -> bool {
     !super_cluster || job_cluster == local_cluster
 }
 

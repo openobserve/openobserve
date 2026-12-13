@@ -28,9 +28,9 @@ use config::{
         alerts::{
             alert::Alert,
             incidents::{
-                AlertEdge, AlertKind, AlertNode, CompositeAlertSummary, CorrelationReason,
-                EdgeType, Incident, IncidentAlert, IncidentCorrelationOutcome, IncidentEvent,
-                IncidentTopology, IncidentWithAlerts, RelatedCase,
+                AlertKind, AlertNode, CompositeAlertSummary, CorrelationReason, Incident,
+                IncidentAlert, IncidentCorrelationOutcome, IncidentEvent, IncidentTopology,
+                IncidentWithAlerts, RelatedCase,
             },
         },
         correlation::{FieldAlias, ServiceIdentityConfig},
@@ -72,8 +72,6 @@ const HOUR_MICROS: i64 = 3_600_000_000;
 const DIGEST_SEND_FLOOR: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 /// How much longer a node's claim on a case digest holds than its send may run.
 const DIGEST_CLAIM_MARGIN_MICROS: i64 = 5 * 60 * 1_000_000;
-/// Window behind the alert in which a service-graph edge counts as a dependency.
-const INCIDENT_EDGE_RANGE_SECS: i64 = 3600;
 /// How many of an alert's latest firings a Firing run after a window looks through for open pages.
 const MUTED_RESOLVES_SCANNED: u64 = 10;
 /// Pause between two attempts of one incident notification.
@@ -4681,15 +4679,18 @@ async fn announce_opened(
         && !config::get_config().common.local_mode
         && let Err(e) = o2_enterprise::enterprise::super_cluster::queue::incidents_create_with_mute(
             org_id,
-            &key_type.to_string(),
-            severity,
-            serde_json::to_value(group_values)?,
-            triggered_at,
-            Some(title),
-            // Without replication the other region never gets the un-mute, so it gets no mute.
-            muted_by
-                .filter(|_| db::downtimes::replicates())
-                .map(str::to_string),
+            incident_id,
+            infra::table::alert_incidents::IncidentCreate {
+                severity,
+                group_values: serde_json::to_value(group_values)?,
+                key_type: &key_type.to_string(),
+                first_alert_at: triggered_at,
+                title: Some(title),
+                // Without replication the other region never gets the un-mute, so it gets no mute.
+                muted_by_downtime_id: muted_by
+                    .filter(|_| db::downtimes::replicates())
+                    .map(str::to_string),
+            },
         )
         .await
     {
@@ -7338,10 +7339,9 @@ async fn explain_listed_cases(
     Ok(())
 }
 
-/// Enrich incident with alert flow graph
+/// Enrich incident with the alert nodes its alerts fire on
 ///
 /// Called asynchronously when an alert is added to an incident.
-/// Builds a graph showing how alerts cascade across services over time.
 pub async fn enrich_with_topology(
     org_id: &str,
     incident_id: &str,
@@ -7350,9 +7350,7 @@ pub async fn enrich_with_topology(
     alert_name: &str,
     alert_fired_at: i64,
 ) -> Result<(), anyhow::Error> {
-    use AlertEdge;
     use AlertNode;
-    use EdgeType;
 
     // Get current topology or create new
     let mut topology = infra::table::alert_incidents::get_topology(org_id, incident_id)
@@ -7365,7 +7363,7 @@ pub async fn enrich_with_topology(
         .iter()
         .position(|n| n.service_name == service_name && n.alert_id == alert_id);
 
-    let (current_node_index, is_new_node) = if let Some(idx) = node_index {
+    if let Some(idx) = node_index {
         // Update existing node
         let node = &mut topology.nodes[idx];
         node.alert_count += 1;
@@ -7377,7 +7375,6 @@ pub async fn enrich_with_topology(
             node.alert_count,
             node.last_fired_at
         );
-        (idx, false)
     } else {
         // Create new node
         let new_node = AlertNode {
@@ -7390,7 +7387,6 @@ pub async fn enrich_with_topology(
             display_name: None,
         };
         topology.nodes.push(new_node);
-        let idx = topology.nodes.len() - 1;
         log::debug!(
             "[incidents] Created new node for alert {} in incident {}: service={}, fired_at={}",
             alert_id,
@@ -7398,89 +7394,18 @@ pub async fn enrich_with_topology(
             service_name,
             alert_fired_at
         );
-        (idx, true)
-    };
-
-    // Build exactly one edge for each NEW node: connect to its immediate predecessor in the
-    // global timeline. This guarantees the graph is a minimal DAG (no transitive edges).
-    if is_new_node {
-        let current_node_first_fired = topology.nodes[current_node_index].first_fired_at;
-
-        // Find the single immediate predecessor across ALL nodes (any service)
-        // Use node index as tiebreaker when timestamps are equal (handles simultaneous alerts)
-        let predecessor_idx = topology
-            .nodes
-            .iter()
-            .enumerate()
-            .filter(|(idx, node)| {
-                *idx != current_node_index
-                    && (node.first_fired_at < current_node_first_fired
-                        || (node.first_fired_at == current_node_first_fired
-                            && *idx < current_node_index))
-            })
-            .max_by_key(|(idx, node)| (node.first_fired_at, *idx))
-            .map(|(idx, _)| idx);
-
-        if let Some(prev_idx) = predecessor_idx {
-            let is_same_service = topology.nodes[prev_idx].service_name
-                == topology.nodes[current_node_index].service_name;
-
-            // Determine edge type: ServiceDependency if service graph confirms the
-            // relationship, otherwise Temporal
-            let edge_type = if is_same_service {
-                EdgeType::Temporal
-            } else {
-                dependency_edge_type(
-                    org_id,
-                    &topology.nodes[prev_idx].service_name,
-                    &topology.nodes[current_node_index].service_name,
-                    alert_fired_at,
-                )
-                .await
-            };
-
-            topology.edges.push(AlertEdge {
-                from_node_index: prev_idx,
-                to_node_index: current_node_index,
-                edge_type,
-            });
-            log::debug!(
-                "[incidents] Added {edge_type:?} edge: {prev_idx} ({}) -> {current_node_index} ({})",
-                topology.nodes[prev_idx].service_name,
-                topology.nodes[current_node_index].service_name
-            );
-        }
     }
 
     // Update incident with enriched topology
     infra::table::alert_incidents::update_topology(org_id, incident_id, &topology).await?;
 
     log::info!(
-        "[incidents] Enriched incident {} with {} nodes, {} edges",
+        "[incidents] Enriched incident {} with {} nodes",
         incident_id,
-        topology.nodes.len(),
-        topology.edges.len()
+        topology.nodes.len()
     );
 
     Ok(())
-}
-
-/// Whether the service graph saw `from -> to` near `at`; an unquotable name is no dependency.
-async fn dependency_edge_type(org_id: &str, from: &str, to: &str, at: i64) -> EdgeType {
-    use crate::traces::service_graph::v4::read::{
-        edge_type_from, instant, q_edge_exists, scalar_sum,
-    };
-
-    let Ok(forward) = q_edge_exists(from, to, INCIDENT_EDGE_RANGE_SECS) else {
-        return EdgeType::Temporal;
-    };
-    match instant(org_id, &forward, at).await {
-        Ok(rows) => edge_type_from(scalar_sum(&rows)),
-        Err(e) => {
-            log::debug!("[incidents] Service graph query failed: {e}, defaulting to temporal edge");
-            EdgeType::Temporal
-        }
-    }
 }
 
 /// Whether the deployment can run an analysis at all.
@@ -8949,7 +8874,8 @@ pub async fn attach_firings_to_case(
         infra::table::alert_incidents::mark_security_case(org_id, &case.id).await?;
     }
     if let Some(first) = opened_at
-        && let Err(e) = publish_case_create(org_id, &key_type, severity, first, title).await
+        && let Err(e) =
+            publish_case_create(org_id, &case.id, &key_type, severity, first, title).await
     {
         log::error!("[SUPER_CLUSTER] Failed to publish case create: org_id: {org_id}, error: {e}");
     }
@@ -9102,8 +9028,8 @@ pub async fn attach_event_to_case(
                     case.id
                 );
             }
-            if let Err(e) = publish_case_create(org_id, &key_type, severity, event.at, &title).await
-            {
+            let sent = publish_case_create(org_id, &case.id, &key_type, severity, event.at, &title);
+            if let Err(e) = sent.await {
                 log::error!(
                     "[SUPER_CLUSTER] Failed to publish case create: org_id: {org_id}, error: {e}"
                 );
@@ -9148,6 +9074,7 @@ fn replicates_incidents() -> bool {
 /// Replicates a manually opened case, as correlation does for one a firing opens.
 async fn publish_case_create(
     org_id: &str,
+    case_id: &str,
     key_type: &str,
     severity: config::meta::alerts::incidents::IncidentSeverity,
     first: i64,
@@ -9158,12 +9085,15 @@ async fn publish_case_create(
     }
     o2_enterprise::enterprise::super_cluster::queue::incidents_create_with_mute(
         org_id,
-        key_type,
-        &severity.to_string(),
-        serde_json::json!({}),
-        first,
-        Some(title.to_string()),
-        None,
+        case_id,
+        infra::table::alert_incidents::IncidentCreate {
+            severity: &severity.to_string(),
+            group_values: serde_json::json!({}),
+            key_type,
+            first_alert_at: first,
+            title: Some(title.to_string()),
+            muted_by_downtime_id: None,
+        },
     )
     .await
 }
