@@ -76,6 +76,22 @@ pub async fn of_incidents(
     org_id: &str,
     ids: &[String],
 ) -> Result<Vec<alert_incident_links::Model>, errors::Error> {
+    of_incidents_with(get_orm_client_rw().await, org_id, ids).await
+}
+
+/// The live links with both ends in `ids`.
+pub async fn among(
+    org_id: &str,
+    ids: &[String],
+) -> Result<Vec<alert_incident_links::Model>, errors::Error> {
+    among_with(get_orm_client_ro().await, org_id, ids).await
+}
+
+pub async fn of_incidents_with<C: ConnectionTrait>(
+    conn: &C,
+    org_id: &str,
+    ids: &[String],
+) -> Result<Vec<alert_incident_links::Model>, errors::Error> {
     let mut links = Vec::new();
     for chunk in ids.chunks(IDS_CHUNK) {
         links.extend(
@@ -86,7 +102,7 @@ pub async fn of_incidents(
                         .add(alert_incident_links::Column::IncidentA.is_in(chunk))
                         .add(alert_incident_links::Column::IncidentB.is_in(chunk)),
                 )
-                .all(get_orm_client_rw().await)
+                .all(conn)
                 .await?,
         );
     }
@@ -95,8 +111,8 @@ pub async fn of_incidents(
     Ok(links)
 }
 
-/// The live links with both ends in `ids`.
-pub async fn among(
+pub async fn among_with<C: ConnectionTrait>(
+    conn: &C,
     org_id: &str,
     ids: &[String],
 ) -> Result<Vec<alert_incident_links::Model>, errors::Error> {
@@ -108,7 +124,7 @@ pub async fn among(
                 .filter(alert_incident_links::Column::Direction.ne(WITHDRAWN))
                 .filter(alert_incident_links::Column::IncidentA.is_in(chunk))
                 .filter(alert_incident_links::Column::IncidentB.is_in(ids))
-                .all(get_orm_client_ro().await)
+                .all(conn)
                 .await?,
         );
     }
@@ -126,11 +142,6 @@ pub async fn apply_newer(row: alert_incident_links::Model) -> Result<bool, error
     apply_newer_with(get_orm_client_rw().await, row).await
 }
 
-/// Deletes the links of an incident on both sides.
-pub async fn delete_for_incident(org_id: &str, incident_id: &str) -> Result<u64, errors::Error> {
-    delete_for_incident_with(get_orm_client_rw().await, org_id, incident_id).await
-}
-
 pub async fn delete_by_org(org_id: &str) -> Result<(), errors::Error> {
     alert_incident_links::Entity::delete_many()
         .filter(alert_incident_links::Column::OrgId.eq(org_id))
@@ -141,15 +152,49 @@ pub async fn delete_by_org(org_id: &str) -> Result<(), errors::Error> {
 
 /// The ops incidents not resolved, whatever their onset.
 pub async fn unresolved_ops(org_id: &str) -> Result<Vec<IncidentSummary>, errors::Error> {
-    Ok(summaries(org_id)
-        .filter(alert_incidents::Column::Status.is_in(UNRESOLVED))
-        .into_model::<IncidentSummary>()
-        .all(get_orm_client_ro().await)
-        .await?)
+    unresolved_ops_with(get_orm_client_ro().await, org_id).await
 }
 
 /// The newest `limit` ops incidents whose onset is at or after `since`, resolved or not.
 pub async fn opened_since(
+    org_id: &str,
+    since: i64,
+    limit: u64,
+) -> Result<Vec<IncidentSummary>, errors::Error> {
+    opened_since_with(get_orm_client_ro().await, org_id, since, limit).await
+}
+
+/// The ops incidents among `ids`, whatever their state.
+pub async fn ops_by_ids(
+    org_id: &str,
+    ids: &[String],
+) -> Result<Vec<IncidentSummary>, errors::Error> {
+    ops_by_ids_with(get_orm_client_ro().await, org_id, ids).await
+}
+
+/// The newest `limit` ops incidents active at some point in `[start, end]`, with how many
+/// were active in all.
+pub async fn active_between(
+    org_id: &str,
+    window: (i64, i64),
+    limit: u64,
+) -> Result<(Vec<IncidentSummary>, u64), errors::Error> {
+    active_between_with(get_orm_client_ro().await, org_id, window, limit).await
+}
+
+pub async fn unresolved_ops_with<C: ConnectionTrait>(
+    conn: &C,
+    org_id: &str,
+) -> Result<Vec<IncidentSummary>, errors::Error> {
+    Ok(summaries(org_id)
+        .filter(alert_incidents::Column::Status.is_in(UNRESOLVED))
+        .into_model::<IncidentSummary>()
+        .all(conn)
+        .await?)
+}
+
+pub async fn opened_since_with<C: ConnectionTrait>(
+    conn: &C,
     org_id: &str,
     since: i64,
     limit: u64,
@@ -159,12 +204,12 @@ pub async fn opened_since(
         .order_by_desc(alert_incidents::Column::FirstAlertAt)
         .limit(limit)
         .into_model::<IncidentSummary>()
-        .all(get_orm_client_ro().await)
+        .all(conn)
         .await?)
 }
 
-/// The ops incidents among `ids`, whatever their state.
-pub async fn ops_by_ids(
+pub async fn ops_by_ids_with<C: ConnectionTrait>(
+    conn: &C,
     org_id: &str,
     ids: &[String],
 ) -> Result<Vec<IncidentSummary>, errors::Error> {
@@ -174,16 +219,15 @@ pub async fn ops_by_ids(
             summaries(org_id)
                 .filter(alert_incidents::Column::Id.is_in(chunk))
                 .into_model::<IncidentSummary>()
-                .all(get_orm_client_ro().await)
+                .all(conn)
                 .await?,
         );
     }
     Ok(found)
 }
 
-/// The newest `limit` ops incidents active at some point in `[start, end]`, with how many
-/// were active in all.
-pub async fn active_between(
+pub async fn active_between_with<C: ConnectionTrait>(
+    conn: &C,
     org_id: &str,
     (start, end): (i64, i64),
     limit: u64,
@@ -191,13 +235,12 @@ pub async fn active_between(
     let active = Condition::any()
         .add(alert_incidents::Column::Status.is_in(UNRESOLVED))
         .add(alert_incidents::Column::ResolvedAt.gte(start));
-    let db = get_orm_client_ro().await;
     let total = alert_incidents::Entity::find()
         .filter(alert_incidents::Column::OrgId.eq(org_id))
         .filter(alert_incidents::Column::SecurityCase.eq(false))
         .filter(alert_incidents::Column::FirstAlertAt.lte(end))
         .filter(active.clone())
-        .count(db)
+        .count(conn)
         .await?;
     let newest = summaries(org_id)
         .filter(alert_incidents::Column::FirstAlertAt.lte(end))
@@ -205,7 +248,7 @@ pub async fn active_between(
         .order_by_desc(alert_incidents::Column::FirstAlertAt)
         .limit(limit)
         .into_model::<IncidentSummary>()
-        .all(db)
+        .all(conn)
         .await?;
     Ok((newest, total))
 }
@@ -325,7 +368,7 @@ fn active(row: alert_incident_links::Model) -> alert_incident_links::ActiveModel
 
 #[cfg(test)]
 mod tests {
-    use sea_orm::{Database, DatabaseConnection, Schema};
+    use sea_orm::{ActiveModelTrait, Database, DatabaseConnection, Schema};
 
     use super::*;
 
@@ -448,6 +491,212 @@ mod tests {
                 ("acme".to_string(), "c".to_string())
             ]
         );
+    }
+
+    async fn incidents_db() -> DatabaseConnection {
+        let db = links_db().await;
+        let backend = db.get_database_backend();
+        let table = Schema::new(backend).create_table_from_entity(alert_incidents::Entity);
+        db.execute(backend.build(&table)).await.unwrap();
+        db
+    }
+
+    struct Seed<'a> {
+        id: &'a str,
+        org: &'a str,
+        status: &'a str,
+        first: i64,
+        resolved_at: Option<i64>,
+        case: bool,
+    }
+
+    async fn seed(db: &DatabaseConnection, s: Seed<'_>) {
+        alert_incidents::ActiveModel {
+            id: Set(s.id.to_string()),
+            org_id: Set(s.org.to_string()),
+            status: Set(s.status.to_string()),
+            severity: Set("P2".to_string()),
+            group_values: Set(serde_json::json!({"service": s.id})),
+            key_type: Set("Primary".to_string()),
+            first_alert_at: Set(s.first),
+            last_alert_at: Set(s.first + 1),
+            resolved_at: Set(s.resolved_at),
+            alert_count: Set(1),
+            created_at: Set(s.first),
+            updated_at: Set(s.first),
+            security_case: Set(s.case),
+            ..Default::default()
+        }
+        .insert(db)
+        .await
+        .unwrap();
+    }
+
+    fn open(id: &str, first: i64) -> Seed<'_> {
+        Seed {
+            id,
+            org: "acme",
+            status: "open",
+            first,
+            resolved_at: None,
+            case: false,
+        }
+    }
+
+    fn ids(found: Vec<IncidentSummary>) -> Vec<String> {
+        found.into_iter().map(|i| i.id).collect()
+    }
+
+    #[tokio::test]
+    async fn the_cohort_reads_ops_incidents_of_the_org_newest_first_with_their_service() {
+        let db = incidents_db().await;
+        seed(&db, open("old", 10)).await;
+        seed(&db, open("mid", 20)).await;
+        seed(
+            &db,
+            Seed {
+                status: "resolved",
+                resolved_at: Some(35),
+                ..open("new", 30)
+            },
+        )
+        .await;
+        seed(
+            &db,
+            Seed {
+                case: true,
+                ..open("case", 40)
+            },
+        )
+        .await;
+        seed(
+            &db,
+            Seed {
+                org: "other",
+                ..open("elsewhere", 50)
+            },
+        )
+        .await;
+        let found = opened_since_with(&db, "acme", 15, 10).await.unwrap();
+        assert_eq!(ids(found.clone()), ["new", "mid"]);
+        assert_eq!(found[1].group_values["service"], "mid");
+        // the limit keeps the newest
+        let capped = opened_since_with(&db, "acme", 0, 1).await.unwrap();
+        assert_eq!(ids(capped), ["new"]);
+        let unresolved = unresolved_ops_with(&db, "acme").await.unwrap();
+        let mut got = ids(unresolved);
+        got.sort();
+        assert_eq!(got, ["mid", "old"]);
+    }
+
+    #[tokio::test]
+    async fn incidents_are_found_by_id_in_their_org_only() {
+        let db = incidents_db().await;
+        seed(&db, open("a", 10)).await;
+        seed(
+            &db,
+            Seed {
+                case: true,
+                ..open("case", 20)
+            },
+        )
+        .await;
+        seed(
+            &db,
+            Seed {
+                org: "other",
+                ..open("b", 30)
+            },
+        )
+        .await;
+        let wanted = ["a", "case", "b", "gone"].map(String::from);
+        assert_eq!(
+            ids(ops_by_ids_with(&db, "acme", &wanted).await.unwrap()),
+            ["a"]
+        );
+    }
+
+    #[tokio::test]
+    async fn the_overlay_lists_incidents_active_in_the_window_the_list_would_show() {
+        let db = incidents_db().await;
+        // window [100, 200]
+        seed(&db, open("open_before", 50)).await;
+        seed(&db, open("open_inside", 150)).await;
+        seed(&db, open("opens_after", 250)).await;
+        seed(
+            &db,
+            Seed {
+                status: "resolved",
+                resolved_at: Some(120),
+                ..open("resolved_inside", 60)
+            },
+        )
+        .await;
+        seed(
+            &db,
+            Seed {
+                status: "resolved",
+                resolved_at: Some(90),
+                ..open("resolved_before", 60)
+            },
+        )
+        .await;
+        seed(
+            &db,
+            Seed {
+                status: "acknowledged",
+                ..open("acked", 70)
+            },
+        )
+        .await;
+        seed(
+            &db,
+            Seed {
+                case: true,
+                ..open("case", 150)
+            },
+        )
+        .await;
+        let (newest, total) = active_between_with(&db, "acme", (100, 200), 3)
+            .await
+            .unwrap();
+        assert_eq!(total, 4);
+        assert_eq!(ids(newest), ["open_inside", "acked", "resolved_inside"]);
+        let (all, _) = active_between_with(&db, "acme", (100, 200), 10)
+            .await
+            .unwrap();
+        assert_eq!(
+            ids(all),
+            ["open_inside", "acked", "resolved_inside", "open_before"]
+        );
+    }
+
+    #[tokio::test]
+    async fn links_among_incidents_are_the_live_ones_with_both_ends_listed() {
+        let db = links_db().await;
+        put_with(&db, link("a", "b", "a_to_b", 1)).await.unwrap();
+        put_with(&db, link("a", "c", "none", 1)).await.unwrap();
+        put_with(&db, link("b", "c", WITHDRAWN, 1)).await.unwrap();
+        put_with(&db, link("c", "d", "none", 1)).await.unwrap();
+        let ids = ["a", "b", "c"].map(String::from);
+        let mut got: Vec<_> = among_with(&db, "acme", &ids)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|l| (l.incident_a, l.incident_b))
+            .collect();
+        got.sort();
+        assert_eq!(
+            got,
+            [
+                ("a".to_string(), "b".to_string()),
+                ("a".to_string(), "c".to_string())
+            ]
+        );
+        let all = of_incidents_with(&db, "acme", &["c".to_string()])
+            .await
+            .unwrap();
+        assert_eq!(all.len(), 3, "withdrawn ones are read for the job");
     }
 
     #[tokio::test]

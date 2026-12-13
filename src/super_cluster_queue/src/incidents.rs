@@ -481,6 +481,52 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn resolving_an_incident_keeps_its_links_and_deleting_it_removes_them() {
+        meta_store().await;
+        let org = format!("lifecycle_{}", config::ider::ksuid());
+        let mut ids = Vec::new();
+        for _ in 0..2 {
+            let made =
+                alert_incidents::create(&org, "P2", serde_json::json!({}), "Primary", ONSET, None);
+            ids.push(made.await.unwrap().id);
+        }
+        let (kept, doomed) = (&ids[0], &ids[1]);
+        let (a, b) = alert_incident_links::pair_key(kept, doomed);
+        let held = |direction: &str| link_rows::Model {
+            org_id: org.clone(),
+            incident_a: a.clone(),
+            incident_b: b.clone(),
+            direction: direction.to_string(),
+            path: "[]".to_string(),
+            created_at: 1,
+            updated_at: 2,
+        };
+        alert_incident_links::put(held("none")).await.unwrap();
+
+        alert_incidents::update_status(&org, doomed, "resolved")
+            .await
+            .unwrap();
+        let after_resolve = alert_incident_links::of_incident(&org, kept).await.unwrap();
+        assert_eq!(
+            after_resolve.len(),
+            1,
+            "a resolved incident keeps its links"
+        );
+
+        assert!(
+            alert_incidents::discard_unlinked(&org, doomed)
+                .await
+                .unwrap()
+        );
+        assert!(
+            alert_incident_links::of_incident(&org, kept)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[tokio::test]
     async fn a_redelivered_or_out_of_order_link_changes_nothing_and_needs_no_incident() {
         meta_store().await;
         let org = format!("links_{}", config::ider::ksuid());

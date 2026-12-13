@@ -288,7 +288,7 @@ pub async fn get_incident(
     )
     .await
     {
-        Ok(Some(incident)) => {
+        Ok(Some(mut incident)) => {
             let touches_siem = incident
                 .alerts
                 .iter()
@@ -299,10 +299,40 @@ pub async fn get_incident(
             {
                 return resp;
             }
+            incident.links = linked_incidents(&org_id, &user_email.user_id, &incident_id).await;
             MetaHttpResponse::json(incident)
         }
         Ok(None) => MetaHttpResponse::not_found("Incident not found"),
         Err(e) => MetaHttpResponse::internal_error(e),
+    }
+}
+
+/// The incident's links, for a viewer who may list incidents and only those whose trace
+/// streams they can read; none when they may not, or when their streams cannot be told.
+#[cfg(feature = "enterprise")]
+async fn linked_incidents(
+    org_id: &str,
+    user_id: &str,
+    incident_id: &str,
+) -> Option<Vec<config::meta::alerts::incident_links::DetailLink>> {
+    use openobserve_core::{alerts::incident_links::detail_links, traces::service_graph::api};
+
+    if !security::incidents_allowed(org_id, user_id, "LIST").await {
+        return None;
+    }
+    let readable = match api::viewer_trace_streams(org_id, user_id).await {
+        Ok(readable) => readable,
+        Err(e) => {
+            log::warn!("[INCIDENTS] links of {incident_id} left out, streams unreadable: {e:?}");
+            return None;
+        }
+    };
+    match detail_links(org_id, incident_id, readable.as_deref()).await {
+        Ok(links) => Some(links),
+        Err(e) => {
+            log::warn!("[INCIDENTS] links of {incident_id} unreadable: {e}");
+            None
+        }
     }
 }
 

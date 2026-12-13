@@ -18,6 +18,8 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
+use super::alerts::incident_links::IncidentOverlay;
+
 /// The rollup's bookkeeping gauge: written by the product, read only by the service graph.
 pub const PROCESSED_TIMESTAMP_STREAM: &str = "traces_service_graph_processed_timestamp";
 
@@ -28,6 +30,9 @@ pub struct ServiceGraphData {
     pub edges: Vec<ServiceEdge>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub meta: Option<TopologyMeta>,
+    /// Only with `incidents=true`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub incidents: Option<IncidentOverlay>,
 }
 
 /// Node in service graph
@@ -417,6 +422,7 @@ mod tests {
             nodes: vec![node],
             edges: vec![edge],
             meta: None,
+            incidents: None,
         };
         assert_eq!(graph.nodes.len(), 1);
         assert_eq!(graph.edges.len(), 1);
@@ -483,6 +489,7 @@ mod tests {
             nodes: vec![],
             edges: vec![],
             meta: None,
+            incidents: None,
         };
         let val = serde_json::to_value(&graph).unwrap();
         assert!(val.get("meta").is_none());
@@ -507,6 +514,7 @@ mod tests {
                 degraded: vec![],
                 ..Default::default()
             }),
+            incidents: None,
         };
         let val = serde_json::to_value(&graph).unwrap();
         assert_eq!(val["meta"]["source"], "v4");

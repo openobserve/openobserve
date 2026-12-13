@@ -19,5 +19,7 @@ mod evidence;
 mod job;
 mod linker;
 mod rules;
+mod view;
 
 pub use job::run_links;
+pub use view::{Listed, detail_links, listed_in_window, overlay, services_of};

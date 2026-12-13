@@ -7142,6 +7142,7 @@ where
         related_cases,
         related_more,
         older_case,
+        links: None,
     }))
 }
 

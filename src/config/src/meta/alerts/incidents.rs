@@ -543,6 +543,9 @@ pub struct IncidentWithAlerts {
     /// Security case only: the latest case of a removed detection whose alerts now come here.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub older_case: Option<OlderCase>,
+    /// The incidents this one is linked to; set only for a viewer who may list incidents.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub links: Option<Vec<super::incident_links::DetailLink>>,
 }
 
 /// Another open security case naming an entity the case read names.
@@ -3674,10 +3677,15 @@ mod tests {
                 related_cases,
                 related_more,
                 older_case: None,
+                links: None,
             };
             let json = serde_json::to_value(&detail).unwrap();
             let keys = ["related_cases", "related_more"].map(|k| json.get(k).is_some());
             assert_eq!(keys, [present; 2], "{json}");
+            assert!(
+                json.get("links").is_none(),
+                "links are omitted until filled"
+            );
         }
     }
 }

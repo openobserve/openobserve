@@ -34,6 +34,8 @@ use serde::Deserialize;
 
 #[cfg(feature = "enterprise")]
 use super::v4::remembered::{RememberedRead, compute_states, seen_edges, seen_nodes};
+#[cfg(feature = "enterprise")]
+use crate::alerts::incident_links::{Listed, listed_in_window, overlay, services_of};
 #[cfg(any(feature = "enterprise", test))]
 use crate::authz::{
     StreamAccessChecker, check_each,
@@ -80,6 +82,10 @@ pub struct ServiceGraphQuery {
     pub remembered: Option<bool>,
     /// Comma-separated service names; narrows the reads to edges touching them.
     pub around: Option<String>,
+    /// Adds the incidents active in the window, placed on the nodes, and the links among them.
+    pub incidents: Option<bool>,
+    /// With `incidents`: narrows the reads to the incidents' services and their neighbours.
+    pub around_incidents: Option<bool>,
 }
 
 impl ServiceGraphQuery {
@@ -144,11 +150,13 @@ struct RememberedContext {
         ("stream_name" = Option<String>, Query, description = "Optional stream name to filter service graph topology"),
         ("remembered" = Option<bool>, Query, description = "Also return the nodes and edges seen in the fourteen days before end_time, with silent and idle states"),
         ("around" = Option<String>, Query, description = "Comma-separated service names; only edges touching them are read"),
+        ("incidents" = Option<bool>, Query, description = "Also return the incidents active in the window, placed on the nodes, and the links among them; needs the permission to list incidents"),
+        ("around_incidents" = Option<bool>, Query, description = "With incidents: read only the edges touching the incidents' services"),
     ),
     responses(
         (status = 200, description = "Success", content_type = "application/json", body = config::meta::service_graph::ServiceGraphData),
         (status = 400, description = "Invalid time window (negative start_time, end_time not after start_time, end_time more than a day ahead, or longer than the data retention, at least 3650 days) or a stream name the metrics query cannot quote", content_type = "application/json", body = String),
-        (status = 403, description = "Forbidden: an enterprise feature, or the user may not read the requested trace stream or any trace stream", content_type = "application/json", body = String),
+        (status = 403, description = "Forbidden: an enterprise feature, the user may not read the requested trace stream or any trace stream, or incidents were asked for without the permission to list them", content_type = "application/json", body = String),
         (status = 500, description = "Internal Server Error", content_type = "application/json", body = ()),
         (status = 503, description = "Permission service unavailable", body = inline(crate::authz::list::AuthzUnavailableBody),
             headers(("Retry-After" = u32, description = "3 seconds"), ("X-O2-Authz" = String, description = "unavailable"))),
@@ -181,6 +189,7 @@ pub async fn get_current_topology(
             Ok(readable) => readable,
             Err(err) => return crate::authz::list::authz_unavailable_response(err),
         };
+    let viewer_streams = readable.clone();
     let Some(scope) = scope_streams(selected, readable) else {
         return MetaHttpResponse::forbidden("Unauthorized Access");
     };
@@ -188,13 +197,115 @@ pub async fn get_current_topology(
     if let Err(e) = filter.validate() {
         return MetaHttpResponse::bad_request(e);
     }
-    match topology_v4(org_id, &filter, &query, start_time, end_time).await {
-        Ok(data) => MetaHttpResponse::json(data),
+    let listed = match listed_incidents(org_id, user_id, &query, (start_time, end_time)).await {
+        Ok(listed) => listed,
+        Err(response) => return response,
+    };
+    let around = narrowing(&query, listed.as_ref());
+    // Incidents asked for, none naming a service: nothing to draw, so nothing to read.
+    let nothing_to_draw =
+        around.is_none() && query.around_incidents == Some(true) && listed.is_some();
+    let data = if nothing_to_draw {
+        Ok(empty_graph(&query))
+    } else {
+        topology_v4(org_id, &filter, &query, around, (start_time, end_time)).await
+    };
+    let mut data = match data {
+        Ok(data) => data,
         Err(e) => {
             log::warn!("[ServiceGraph] v4 topology read failed for org '{org_id}': {e}");
-            MetaHttpResponse::internal_error(e)
+            return MetaHttpResponse::internal_error(e);
+        }
+    };
+    if let Some(listed) = listed {
+        let nodes: HashSet<&str> = data.nodes.iter().map(|n| n.id.as_str()).collect();
+        let built = overlay(org_id, listed, &nodes, viewer_streams.as_deref()).await;
+        match built {
+            Ok(overlay) => data.incidents = Some(overlay),
+            Err(e) => {
+                log::warn!("[ServiceGraph] incident overlay failed for org '{org_id}': {e}");
+                return MetaHttpResponse::internal_error(e);
+            }
         }
     }
+    MetaHttpResponse::json(data)
+}
+
+/// The incidents the overlay lists when asked for; a viewer who may not list incidents is
+/// refused, on top of the graph's own check.
+#[cfg(feature = "enterprise")]
+async fn listed_incidents(
+    org_id: &str,
+    user_id: &str,
+    query: &ServiceGraphQuery,
+    window: (i64, i64),
+) -> Result<Option<Listed>, HttpResponse> {
+    if query.incidents != Some(true) {
+        return Ok(None);
+    }
+    let allowed = crate::auth::check_permissions(
+        org_id,
+        org_id,
+        user_id,
+        "incidents",
+        "LIST",
+        None,
+        true,
+        false,
+        false,
+    )
+    .await;
+    if let Some(refusal) = incidents_refusal(allowed) {
+        return Err(refusal);
+    }
+    match listed_in_window(org_id, window).await {
+        Ok(listed) => Ok(Some(listed)),
+        Err(e) => {
+            log::warn!("[ServiceGraph] incident listing failed for org '{org_id}': {e}");
+            Err(MetaHttpResponse::internal_error(e))
+        }
+    }
+}
+
+#[cfg(feature = "enterprise")]
+fn incidents_refusal(allowed: bool) -> Option<HttpResponse> {
+    (!allowed).then(|| MetaHttpResponse::forbidden("Unauthorized Access"))
+}
+
+/// The services both `around` and, with `around_incidents`, the listed incidents name; none when
+/// the reads are not narrowed.
+#[cfg(feature = "enterprise")]
+fn narrowing(query: &ServiceGraphQuery, listed: Option<&Listed>) -> Option<Vec<String>> {
+    let mut names: std::collections::BTreeSet<String> =
+        query.around_services().into_iter().flatten().collect();
+    if query.around_incidents == Some(true) {
+        names.extend(listed.map(services_of).into_iter().flatten());
+    }
+    (!names.is_empty()).then(|| names.into_iter().collect())
+}
+
+#[cfg(feature = "enterprise")]
+fn empty_graph(query: &ServiceGraphQuery) -> config::meta::service_graph::ServiceGraphData {
+    config::meta::service_graph::ServiceGraphData {
+        nodes: vec![],
+        edges: vec![],
+        meta: Some(config::meta::service_graph::TopologyMeta {
+            source: "v4".to_string(),
+            remembered: (query.remembered == Some(true)).then_some(RememberedStatus::Ok),
+            ..Default::default()
+        }),
+        incidents: None,
+    }
+}
+
+/// The trace streams `user_id` may read in `org_id`, `None` for all of them; read once per
+/// request, for the links whose evidence names streams.
+#[cfg(feature = "enterprise")]
+pub async fn viewer_trace_streams(
+    org_id: &str,
+    user_id: &str,
+) -> Result<Option<Vec<String>>, AuthzUnavailable> {
+    readable_trace_streams(org_id, user_id, None, &Scope::every()).await
 }
 
 #[cfg(any(feature = "enterprise", test))]
@@ -436,15 +547,14 @@ async fn topology_v4(
     org_id: &str,
     filter: &super::v4::read::ReadFilter,
     query: &ServiceGraphQuery,
-    start_time: i64,
-    end_time: i64,
+    around: Option<Vec<String>>,
+    (start_time, end_time): (i64, i64),
 ) -> Result<config::meta::service_graph::ServiceGraphData, anyhow::Error> {
     use config::meta::service_graph::ServiceGraphData;
 
     use super::v4::read::fetch_topology;
 
     let (mut input, mut meta) = fetch_topology(org_id, filter, start_time, end_time).await?;
-    let around = query.around_services();
     if let Some(names) = &around {
         narrow_to_services(&mut input, names);
     }
@@ -475,6 +585,7 @@ async fn topology_v4(
         nodes,
         edges,
         meta: Some(meta),
+        incidents: None,
     })
 }
 
@@ -1931,6 +2042,106 @@ mod tests {
         let axum::extract::Query(query) =
             axum::extract::Query::<ServiceGraphQuery>::try_from_uri(&uri).unwrap();
         assert_eq!((query.remembered, query.around_services()), (None, None));
+    }
+
+    #[cfg(feature = "enterprise")]
+    mod incidents {
+        use axum::http::StatusCode;
+        use infra::table::alert_incident_links::IncidentSummary;
+
+        use super::*;
+
+        fn query(uri: &str) -> ServiceGraphQuery {
+            let uri: axum::http::Uri = uri.parse().unwrap();
+            axum::extract::Query::<ServiceGraphQuery>::try_from_uri(&uri)
+                .unwrap()
+                .0
+        }
+
+        fn listed(services: &[Option<&str>]) -> Listed {
+            let rows: Vec<IncidentSummary> = services
+                .iter()
+                .enumerate()
+                .map(|(i, service)| IncidentSummary {
+                    id: format!("i{i}"),
+                    status: "open".to_string(),
+                    severity: "P2".to_string(),
+                    title: None,
+                    group_values: service
+                        .map_or(serde_json::json!({}), |s| serde_json::json!({"service": s})),
+                    first_alert_at: i as i64,
+                    last_alert_at: i as i64,
+                    resolved_at: None,
+                })
+                .collect();
+            let total = rows.len() as u64;
+            Listed { rows, total }
+        }
+
+        #[test]
+        fn test_incident_flags_come_from_the_query_string() {
+            let asked = query("/x?incidents=true&around_incidents=true");
+            assert_eq!(
+                (asked.incidents, asked.around_incidents),
+                (Some(true), Some(true))
+            );
+            let plain = query("/x?remembered=true");
+            assert_eq!((plain.incidents, plain.around_incidents), (None, None));
+        }
+
+        #[test]
+        fn test_a_viewer_who_may_not_list_incidents_is_refused_with_403() {
+            let refusal = incidents_refusal(false).expect("refused");
+            assert_eq!(refusal.status(), StatusCode::FORBIDDEN);
+            assert!(incidents_refusal(true).is_none());
+        }
+
+        #[test]
+        fn test_around_incidents_narrows_to_the_listed_incidents_services() {
+            let listed = listed(&[Some("payments"), None, Some("checkout"), Some("payments")]);
+            let asked = query("/x?incidents=true&around_incidents=true");
+            assert_eq!(
+                narrowing(&asked, Some(&listed)),
+                Some(vec!["checkout".to_string(), "payments".to_string()])
+            );
+            // without the flag the listed incidents narrow nothing
+            let plain = query("/x?incidents=true");
+            assert_eq!(narrowing(&plain, Some(&listed)), None);
+            // an explicit around joins them
+            let both = query("/x?incidents=true&around_incidents=true&around=ledger");
+            assert_eq!(
+                narrowing(&both, Some(&listed)),
+                Some(vec![
+                    "checkout".to_string(),
+                    "ledger".to_string(),
+                    "payments".to_string()
+                ])
+            );
+            // the flag alone does nothing
+            let flag_only = query("/x?around_incidents=true");
+            assert_eq!(narrowing(&flag_only, None), None);
+        }
+
+        #[test]
+        fn test_no_incident_names_a_service_leaves_an_empty_narrowing() {
+            let listed = listed(&[None, None]);
+            let asked = query("/x?incidents=true&around_incidents=true");
+            assert_eq!(narrowing(&asked, Some(&listed)), None);
+        }
+
+        #[test]
+        fn test_an_empty_graph_reports_the_remembered_read_only_when_asked() {
+            let graph = empty_graph(&query("/x?remembered=true"));
+            assert!(graph.nodes.is_empty() && graph.edges.is_empty());
+            assert_eq!(graph.meta.unwrap().remembered, Some(RememberedStatus::Ok));
+            assert!(empty_graph(&query("/x")).meta.unwrap().remembered.is_none());
+        }
+
+        #[test]
+        fn test_a_response_without_the_overlay_keeps_its_shape() {
+            let json = serde_json::to_value(empty_graph(&query("/x"))).unwrap();
+            assert!(json.get("incidents").is_none());
+        }
     }
 
     #[cfg(feature = "enterprise")]
