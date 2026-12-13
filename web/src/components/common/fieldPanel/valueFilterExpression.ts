@@ -1,13 +1,15 @@
 // Copyright 2026 OpenObserve Inc.
 
 import { raw, type I18nText } from "@/types/i18n";
-import { MISSING_VALUE_KEY } from "@/utils/query/fieldValueKeys";
+import { EMPTY_TEXT_KEY, MISSING_VALUE_KEY, NULL_CELL_KEY } from "@/utils/query/fieldValueKeys";
 
 export { isNullValue, MISSING_VALUE_KEY } from "@/utils/query/fieldValueKeys";
 
-/** What a value row shows for its key: the missing value is blank so it never reads like the text "null"; any other key is its own text. */
+/** What a value row shows for its key: the missing value and a null or empty cell are blank so they never read like the text "null"; any other key is its own text. */
 export const valueKeyLabel = (key: string): I18nText | undefined =>
-  key === MISSING_VALUE_KEY ? raw("") : undefined;
+  key === MISSING_VALUE_KEY || key === NULL_CELL_KEY || key === EMPTY_TEXT_KEY
+    ? raw("")
+    : undefined;
 
 /** One field's picked values as one condition: includes OR together, excludes AND onto them, wrapped so the page replaces it whole. */
 export const joinValueConditions = (

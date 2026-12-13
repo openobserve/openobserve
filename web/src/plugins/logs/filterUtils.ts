@@ -15,22 +15,21 @@
 
 import { maskedSpanEnd } from "@/utils/query/sqlComments";
 import { removeConditions } from "@/utils/query/sqlFilterBuilder";
-import { fieldConditionPattern, fieldGroupPattern } from "@/utils/traces/filterUtils";
+import {
+  fieldConditionPattern,
+  fieldGroupPattern,
+  fieldOfCondition,
+} from "@/utils/traces/filterUtils";
 
-const CONDITION_OPERATOR = `(?:=|!=|is(?:\\s+not)?)`;
+const CONDITION_OPERATOR = `(?:=|!=|<>|is(?:\\s+not)?)`;
 
 /**
  * Extracts the field name from a filter expression.
  * Handles single: `field = 'val'`, multi: `(field = 'x' OR field = 'y')`,
  * and SQL-prefixed: `"stream".field = 'val'`.
  */
-export const getFieldFromExpression = (expression: string): string | null => {
-  const cleaned = expression.trim().replace(/^(?:\(\s*)+/, "");
-  const match =
-    cleaned.match(/^"[^"]+"\."?(\w+)"?\s*(?:=|!=|is)/i) ||
-    cleaned.match(/^"?(\w+)"?\s*(?:=|!=|is)/i);
-  return match ? match[1] : null;
-};
+export const getFieldFromExpression = (expression: string): string | null =>
+  fieldOfCondition(expression, "(?:=|!=|is)", "(?:=|!=|is)");
 
 /** Puts `"prefix".` before the field of every condition in a filter built for one field, outside quoted values. */
 export const qualifyFieldConditions = (filter: string, prefix: string): string => {
@@ -88,6 +87,12 @@ export const replaceExistingFieldCondition = (
   newExpression: string,
 ): string => {
   const condPat = fieldConditionPattern(fieldName, CONDITION_OPERATOR);
+
+  // A filter that is only the field's conditions, unbracketed, is swapped whole, so each one does not get its own copy.
+  const whole = new RegExp(`^(\\s*)${condPat}(?:\\s+(?:OR|AND)\\s+${condPat})+(\\s*)$`, "i").exec(
+    queryStr,
+  );
+  if (whole) return `${whole[1]}${newExpression}${whole[2]}`;
 
   // Try parenthesized multi-value group first: (field = 'x' OR/AND field = 'y')
   const multiRegex = new RegExp(fieldGroupPattern(condPat), "gi");

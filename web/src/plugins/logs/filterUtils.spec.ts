@@ -80,6 +80,31 @@ describe("getFieldFromExpression", () => {
   it("should return null for a string without an operator", () => {
     expect(getFieldFromExpression("just_a_word")).toBeNull();
   });
+
+  it.each([
+    [`"k8s-pod" = 'a'`, "k8s-pod"],
+    [`("k8s-pod" = 'a' OR "k8s-pod" = 'b')`, "k8s-pod"],
+    [`k8s-pod = 'a'`, "k8s-pod"],
+    [`a.b = 'x'`, "a.b"],
+    [`"a.b" != 'x'`, "a.b"],
+    [`"s"."k8s-pod" = 'a'`, "k8s-pod"],
+    [`(("s"."a.b" = 'x' OR "s"."a.b" is null))`, "a.b"],
+    [`"s".level = 'a'`, "level"],
+    [`"say ""hi""" = 'a'`, 'say "hi"'],
+  ])("reads the field of %s", (expression, field) => {
+    expect(getFieldFromExpression(expression)).toBe(field);
+  });
+
+  it("re-picking a dash field replaces its condition instead of adding one", () => {
+    expect(applyFilterToQuery(`"k8s-pod" = 'a' and level = 'x'`, `"k8s-pod" = 'b'`)).toBe(
+      `"k8s-pod" = 'b' and level = 'x'`,
+    );
+  });
+
+  it("does not read a field from a function call or a range", () => {
+    expect(getFieldFromExpression("match_all('a = b')")).toBeNull();
+    expect(getFieldFromExpression("axis > 1")).toBeNull();
+  });
 });
 
 // ===========================================================================
@@ -701,5 +726,25 @@ describe("outerWhereSpan", () => {
 
   it("is null without a WHERE", () => {
     expect(outerWhereSpan("SELECT * FROM t ORDER BY a")).toBeNull();
+  });
+});
+
+describe("re-picking a field by where its name stands", () => {
+  it("leaves t.level alone, which names level in table t", () => {
+    expect(hasFieldCondition("t.level = 'info'", "level")).toBe(false);
+    expect(applyFilterToQuery("t.level = 'info'", "level = 'warn'")).toBe(
+      "t.level = 'info' and level = 'warn'",
+    );
+  });
+
+  it("reads a bare dotted name as one field", () => {
+    expect(getFieldFromExpression("a.b = 'y'")).toBe("a.b");
+    expect(applyFilterToQuery("a.b = 'x' and c = 1", "a.b = 'y'")).toBe("a.b = 'y' and c = 1");
+  });
+
+  it("swaps a filter that is only the field's unbracketed conditions whole", () => {
+    expect(applyFilterToQuery("level = 'a' OR level <> 'b'", "(level = 'a' OR level = 'c')")).toBe(
+      "(level = 'a' OR level = 'c')",
+    );
   });
 });

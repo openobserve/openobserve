@@ -180,6 +180,7 @@ import { SPAN_KIND_MAP } from "@/utils/traces/constants";
 import {
   addTracesCellFilter,
   tracesCellValueKey,
+  tracesFieldType,
 } from "@/components/common/fieldPanel/tracesValueFilters";
 import {
   buildGroupsDistinctSql,
@@ -346,7 +347,7 @@ const apply = (value: GroupValue, action: "include" | "exclude", toList: boolean
     tracesParser.value,
     store.state.zoConfig?.all_fields_name || "_all",
     props.request.key,
-    tracesCellValueKey(props.request.key, value),
+    tracesCellValueKey(props.request.key, value, tracesFieldType(searchObj, props.request.key)),
     action,
   );
 };

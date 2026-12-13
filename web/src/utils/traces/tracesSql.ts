@@ -17,7 +17,12 @@ import { maskedSpanEnd, stripCommentLines, stripSqlComments } from "@/utils/quer
 import { maxParenDepth, SQL_PARSE_MAX_DEPTH } from "@/utils/query/sqlComplexity";
 import type { ParsedSQLResult } from "@/ts/interfaces";
 import { unwrapStatement } from "@/utils/query/sqlBrackets";
-import { isNullValue, isNumericType } from "@/utils/query/fieldValueKeys";
+import {
+  cellKeyValue,
+  collapseBlankRow,
+  isNullValue,
+  isNumericType,
+} from "@/utils/query/fieldValueKeys";
 import { mayHoldEmptyString } from "@/utils/logs/breakdownFilter";
 
 export type TracesSqlShape = "spans" | "traces" | "rows";
@@ -536,7 +541,7 @@ export function fieldValuesSource(info: TracesSqlInfo): { from: string; where: s
   return { from, where };
 }
 
-/** The condition a sidebar tick writes for one field: = or IN for values, IS NULL (and '' unless the type rules out empty text) for the blank row. */
+/** The condition a sidebar tick writes for one field: = or IN for values, IS NULL (and '' unless the type rules out empty text) for the blank row, IS NULL alone for a null cell. */
 export function fieldValuesCondition(
   ref: string,
   values: string[],
@@ -546,7 +551,12 @@ export function fieldValuesCondition(
   const numeric = isNumericType(fieldType);
   const literal = (v: string) =>
     numeric && NUMBER_LITERAL.test(v) ? v : `'${v.replaceAll("'", "''")}'`;
-  const listed = values.filter((v) => !isNullValue(v)).map(literal);
+  // A cell's key is its exact value; '' on a field that holds no empty text is a null cell.
+  const exact = collapseBlankRow(values)
+    .filter((v) => !isNullValue(v))
+    .map(cellKeyValue)
+    .map((v) => (v === "" && !mayHoldEmptyString(fieldType) ? null : v));
+  const listed = exact.filter((v): v is string => v !== null).map(literal);
   const list =
     listed.length === 1
       ? `${ref} ${exclude ? "!=" : "="} ${listed[0]}`
@@ -558,7 +568,9 @@ export function fieldValuesCondition(
         `${ref} IS ${exclude ? "NOT " : ""}NULL`,
         ...(mayHoldEmptyString(fieldType) ? [`${ref} ${exclude ? "!=" : "="} ''`] : []),
       ]
-    : [];
+    : exact.includes(null)
+      ? [`${ref} IS ${exclude ? "NOT " : ""}NULL`]
+      : [];
   const parts = [list, ...blank].filter(Boolean);
   return parts.length > 1 ? `(${parts.join(exclude ? " AND " : " OR ")})` : (parts[0] ?? "");
 }

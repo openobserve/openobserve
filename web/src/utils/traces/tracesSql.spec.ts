@@ -45,6 +45,7 @@ import {
   sqlPaging,
 } from "./tracesSql";
 import { MISSING_VALUE_KEY } from "@/components/common/fieldPanel/valueFilterExpression";
+import { EMPTY_TEXT_KEY, NULL_CELL_KEY } from "@/utils/query/fieldValueKeys";
 
 let parser: unknown;
 
@@ -1011,6 +1012,13 @@ describe("insertWhereCondition", () => {
 });
 
 describe("fieldValuesCondition", () => {
+  it("writes a null cell as IS NULL alone and an empty cell as '' alone", () => {
+    expect(fieldValuesCondition("f", ["a", NULL_CELL_KEY], false)).toBe("(f = 'a' OR f IS NULL)");
+    expect(fieldValuesCondition("f", [NULL_CELL_KEY], true)).toBe("f IS NOT NULL");
+    expect(fieldValuesCondition("f", ["a", EMPTY_TEXT_KEY], false)).toBe("f IN ('a','')");
+    expect(fieldValuesCondition("n", [EMPTY_TEXT_KEY], false, "Int64")).toBe("n IS NULL");
+  });
+
   it("writes = for one value and IN for several, escaping quotes", () => {
     expect(fieldValuesCondition("service_name", ["api"], false)).toBe("service_name = 'api'");
     expect(fieldValuesCondition("service_name", ["api", "o'k"], false)).toBe(

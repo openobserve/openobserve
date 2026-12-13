@@ -530,12 +530,10 @@ describe("TracesGroupsTable", () => {
       expect(wrapper.emitted("open-group")).toBeUndefined();
     });
 
-    it("Exclude on (no value) filters out both null and empty, as the context menu does", async () => {
+    it("Exclude on (no value) filters out the null value alone, as a Logs cell does", async () => {
       const wrapper = await hoverOn("value", null);
       await actions(wrapper).find('[data-test^="log-details-exclude-field-"]').trigger("click");
-      expect(sharedSearchObj.data.stream.addToFilter).toBe(
-        "(service_name is not null and service_name != '')",
-      );
+      expect(sharedSearchObj.data.stream.addToFilter).toBe("service_name is not null");
       expect(wrapper.emitted("open-group")).toBeUndefined();
     });
 

@@ -4,17 +4,25 @@ import type useTraces from "@/composables/useTraces";
 import { SPAN_KIND_MAP } from "@/utils/traces/constants";
 import { escapeSingleQuotes } from "@/utils/queryUtils";
 import { hasOwnCondition } from "@/utils/traces/tracesSql";
-import { emptyValueConditions } from "@/utils/logs/breakdownFilter";
+import { emptyValueConditions, mayHoldEmptyString } from "@/utils/logs/breakdownFilter";
+import {
+  cellKeyValue,
+  cellValueKey,
+  collapseBlankRow,
+  matchesNull,
+} from "@/utils/query/fieldValueKeys";
 import { quoteSqlIdentifierIfNeeded } from "@/utils/query/sqlIdentifiers";
 import { stripCommentLines } from "@/utils/query/sqlComments";
 import { maxParenDepth, SQL_PARSE_MAX_DEPTH } from "@/utils/query/sqlComplexity";
 import {
   collectActiveValues,
   columnName,
+  isOwnFieldGroup,
+  pickFilterValue,
   type ActiveFilterValues,
   type FieldOfOperand,
 } from "./activeFilterValues";
-import { isNullValue, joinValueConditions, MISSING_VALUE_KEY } from "./valueFilterExpression";
+import { isNullValue, joinValueConditions } from "./valueFilterExpression";
 
 // Shared by the Traces field list and the result tables' Include / Exclude, so both write the same condition.
 
@@ -35,24 +43,31 @@ export const buildTracesValueFilter = (
   fieldType?: string,
 ): string => {
   const name = quoteSqlIdentifierIfNeeded(fieldName);
-  const condition = (op: string) => (value: string) => `${name}${op}'${escapeSingleQuotes(value)}'`;
+  // A cell's key is its exact value: a null cell checks null alone, an empty one '' alone.
+  const condition = (op: "=" | "!=") => (key: string) => {
+    const value = cellKeyValue(key);
+    if (value === null || (value === "" && !mayHoldEmptyString(fieldType))) {
+      return `${name} ${op === "=" ? "is" : "is not"} null`;
+    }
+    return `${name}${op}'${escapeSingleQuotes(value)}'`;
+  };
   // The values stream keys "" and missing alike as the missing-value key, so that row matches both.
   const missing = (mode: "include" | "exclude") => {
     const conditions = emptyValueConditions(fieldName, mode, quoteSqlIdentifierIfNeeded, fieldType);
     const joined = conditions.join(mode === "include" ? " or " : " and ");
     return conditions.length > 1 ? `(${joined})` : joined;
   };
-  const included = include.map((value) =>
+  const included = collapseBlankRow(include).map((value) =>
     isNullValue(value) ? missing("include") : condition("=")(value),
   );
-  const excluded = exclude.map((value) =>
+  const excluded = collapseBlankRow(exclude).map((value) =>
     isNullValue(value) ? missing("exclude") : condition("!=")(value),
   );
   return joinValueConditions(
     included,
     excluded,
     "lower",
-    include.some(isNullValue) ? `${name} is null` : undefined,
+    include.some(matchesNull) ? `${name} is null` : undefined,
   );
 };
 
@@ -75,7 +90,25 @@ export const tracesFilterField =
 
 type TracesSearchObj = ReturnType<typeof useTraces>["searchObj"];
 
-/** The values each field is filtered to or away from: in SQL mode only the conditions the panel wrote (typed ones are the user's), else the parsed filter. */
+// The parsed WHERE of the filter text when SQL Mode is off; null when it is empty or does not parse.
+const filterWhere = (
+  searchObj: TracesSearchObj,
+  parse: (sql: string) => { where?: unknown } | null | undefined,
+  streamName: string,
+): unknown => {
+  const where = searchObj.data.editorValue?.trim();
+  if (!where) return null;
+  try {
+    return parse(`SELECT * FROM "${streamName || "stream"}" WHERE ${where}`)?.where ?? null;
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * The values each field is filtered to or away from: in SQL mode only the conditions the panel wrote (typed ones are the user's), else the parsed filter.
+ * A null or '' cell's pick reads apart from the blank row, which is null with ''.
+ */
 export const readTracesActiveFilters = (
   searchObj: TracesSearchObj,
   parse: (sql: string) => { where?: unknown } | null | undefined,
@@ -92,14 +125,11 @@ export const readTracesActiveFilters = (
     }
     return result;
   }
-  const where = searchObj.data.editorValue?.trim();
+  const where = filterWhere(searchObj, parse, streamName);
   if (!where) return EMPTY_FILTERS;
-  try {
-    const sql = `SELECT * FROM "${streamName || "stream"}" WHERE ${where}`;
-    return collectActiveValues(parse(sql)?.where, tracesFilterField(allColumn));
-  } catch {
-    return EMPTY_FILTERS;
-  }
+  return collectActiveValues(where, tracesFilterField(allColumn), (name) =>
+    tracesFieldType(searchObj, name),
+  );
 };
 
 /** The field's type as the field list knows it, which decides whether its blank row also matches ''. */
@@ -133,19 +163,6 @@ export const writeTracesValueFilters = (
   searchObj.data.stream.addToFilter = filter;
 };
 
-/** The field's picked values after one more Include or Exclude: the value leaves the other list. */
-export const pickTracesValue = (
-  active: ActiveFilterValues,
-  field: string,
-  value: string,
-  action: "include" | "exclude",
-): { include: string[]; exclude: string[] } => {
-  const include = (active.include[field] ?? []).filter((v) => v !== value);
-  const exclude = (active.exclude[field] ?? []).filter((v) => v !== value);
-  (action === "include" ? include : exclude).push(value);
-  return { include, exclude };
-};
-
 /** A result cell's Include or Exclude on the Traces page, merged into the field's condition as a field-list pick would write it. */
 export const addTracesCellFilter = (
   searchObj: TracesSearchObj,
@@ -163,8 +180,12 @@ export const addTracesCellFilter = (
   const streamName = searchObj.data.stream.selectedStream?.value ?? "";
   const active = readTracesActiveFilters(searchObj, parse, allColumn, streamName);
   const picked = !!active.include[field]?.length || !!active.exclude[field]?.length;
-  // Replacing would also drop a typed condition such as a range, so with no picked values the cell adds its own.
-  if (!searchObj.meta.sqlMode && !picked) {
+  // Replacing would also drop a typed condition such as a range, or one under a NOT or beside another field,
+  // so the cell adds its own unless the field's picks are a condition of their own.
+  const own =
+    picked &&
+    isOwnFieldGroup(filterWhere(searchObj, parse, streamName), field, tracesFilterField(allColumn));
+  if (!searchObj.meta.sqlMode && !own) {
     const filter = buildTracesValueFilter(
       field,
       action === "include" ? [value] : [],
@@ -176,14 +197,12 @@ export const addTracesCellFilter = (
     searchObj.data.stream.addToFilter = filter;
     return;
   }
-  const { include, exclude } = pickTracesValue(active, field, value, action);
+  const { include, exclude } = pickFilterValue(active, field, value, action);
   writeTracesValueFilters(searchObj, field, include, exclude);
 };
 
-/** The key a result cell's value has in the field's values list: blank cells are the missing-value row, span_kind shows its label. */
-export const tracesCellValueKey = (field: string, value: unknown): string => {
-  if (value === null || value === undefined || value === "" || value === "null") {
-    return MISSING_VALUE_KEY;
-  }
-  return field === "span_kind" ? (SPAN_KIND_MAP[String(value)] ?? String(value)) : String(value);
+/** The key a result cell's value picks: its exact value (a missing cell arrives as null or the text "null"), span_kind shows its label. */
+export const tracesCellValueKey = (field: string, value: unknown, fieldType?: string): string => {
+  const key = cellValueKey(value === "null" ? null : value, fieldType);
+  return field === "span_kind" ? (SPAN_KIND_MAP[key] ?? key) : key;
 };

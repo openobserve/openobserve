@@ -317,6 +317,7 @@ import { SPAN_KIND_MAP } from "@/utils/traces/constants";
 import {
   addTracesCellFilter,
   tracesCellValueKey,
+  tracesFieldType,
 } from "@/components/common/fieldPanel/tracesValueFilters";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
@@ -449,7 +450,7 @@ const addSearchTerm = (
     tracesParser.value,
     store.state.zoConfig?.all_fields_name || "_all",
     field,
-    tracesCellValueKey(field, value),
+    tracesCellValueKey(field, value, tracesFieldType(searchObj, field)),
     action === "include" ? "include" : "exclude",
   );
 };

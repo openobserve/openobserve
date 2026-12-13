@@ -21,7 +21,7 @@ import store from "@/test/unit/helpers/store";
 import appStore from "@/stores";
 import { applyFilterTerm } from "@/utils/traces/filterUtils";
 import { buildTracesValueFilter } from "@/components/common/fieldPanel/tracesValueFilters";
-import { MISSING_VALUE_KEY } from "@/utils/query/fieldValueKeys";
+import { NULL_CELL_KEY } from "@/utils/query/fieldValueKeys";
 
 // ─── Clipboard mock — intercept copyToClipboard ────────────────────────────────
 // vi.mock is hoisted by Vitest, so the factory runs before any const declarations.
@@ -981,6 +981,39 @@ describe("TracesSearchResultList", () => {
       expect(sharedSearchObj.data.stream.addToFilter).toContain("service_name='my-svc'");
     });
 
+    it("in SQL mode with a join, adds the cell's own condition and never takes over a typed one", async () => {
+      (sharedSearchObj.meta as any).sqlMode = true;
+      const base = `SELECT * FROM "a" JOIN "b" ON "a".k="b".k WHERE "b".level = 'info'`;
+      try {
+        sharedSearchObj.data.editorValue = base;
+        sharedSearchObj.data.stream.sqlFieldConditions = {};
+        wrapper = mount_({ hits: [hit], loading: false });
+        const cellActions = wrapper.findComponent({ name: "CellActions" });
+        await cellActions.vm.$emit("add-search-term", "level", "error", "include");
+        // No condition of its own yet, so the search bar inserts one beside the typed "b".level.
+        expect(sharedSearchObj.data.stream.sqlFieldFilter).toEqual({
+          field: "level",
+          values: ["error"],
+          exclude: false,
+        });
+        sharedSearchObj.data.editorValue = `${base} AND level = 'error'`;
+        sharedSearchObj.data.stream.sqlFieldConditions = {
+          level: { text: "level = 'error'", values: ["error"], exclude: false },
+        };
+        await cellActions.vm.$emit("add-search-term", "level", "warn", "include");
+        // A join's WHERE holds no condition the page owns, so the cell is added on its own; "b".level stays.
+        expect(sharedSearchObj.data.stream.sqlFieldFilter).toEqual({
+          field: "level",
+          values: ["warn"],
+          exclude: false,
+        });
+      } finally {
+        (sharedSearchObj.meta as any).sqlMode = false;
+        sharedSearchObj.data.editorValue = "";
+        sharedSearchObj.data.stream.sqlFieldConditions = {};
+      }
+    });
+
     it("hands SQL mode the span_kind label the field list uses; the search bar writes the stored value", async () => {
       (sharedSearchObj.meta as any).sqlMode = true;
       try {
@@ -1061,22 +1094,18 @@ describe("TracesSearchResultList", () => {
       const cellActions = wrapper.findComponent({ name: "CellActions" });
       expect(cellActions.exists()).toBe(true);
       await cellActions.vm.$emit("add-search-term", "service_name", "null", "include");
-      expect(sharedSearchObj.data.stream.addToFilter).toBe(
-        "(service_name is null or service_name = '')",
-      );
+      expect(sharedSearchObj.data.stream.addToFilter).toBe("service_name is null");
     });
 
-    it("treats an empty or null cell as the field list's blank row", async () => {
+    it("filters an empty cell by '' alone and a null cell by null alone", async () => {
       wrapper = mount_({ hits: [hit], loading: false });
       const cellActions = wrapper.findComponent({ name: "CellActions" });
       await cellActions.vm.$emit("add-search-term", "customer", "", "include");
-      expect(sharedSearchObj.data.stream.addToFilter).toBe("(customer is null or customer = '')");
+      expect(sharedSearchObj.data.stream.addToFilter).toBe("customer=''");
       await cellActions.vm.$emit("add-search-term", "customer", "", "exclude");
-      expect(sharedSearchObj.data.stream.addToFilter).toBe(
-        "(customer is not null and customer != '')",
-      );
+      expect(sharedSearchObj.data.stream.addToFilter).toBe("customer!=''");
       await cellActions.vm.$emit("add-search-term", "customer", null, "include");
-      expect(sharedSearchObj.data.stream.addToFilter).toBe("(customer is null or customer = '')");
+      expect(sharedSearchObj.data.stream.addToFilter).toBe("customer is null");
     });
 
     it("checks a blank numeric cell for null alone", async () => {
@@ -1096,9 +1125,7 @@ describe("TracesSearchResultList", () => {
         await cellActions.vm.$emit("add-search-term", "order", "o2", "include");
         expect(sharedSearchObj.data.stream.addToFilter).toBe(`"order"='o2'`);
         await cellActions.vm.$emit("add-search-term", "9abc", "null", "exclude");
-        expect(sharedSearchObj.data.stream.addToFilter).toBe(
-          `("9abc" is not null and "9abc" != '')`,
-        );
+        expect(sharedSearchObj.data.stream.addToFilter).toBe(`"9abc" is not null`);
       } finally {
         appStore.state.zoConfig = { ...appStore.state.zoConfig, sql_reserved_keywords: keywords };
       }
@@ -1165,17 +1192,40 @@ describe("TracesSearchResultList", () => {
       await pick("f", null, "include");
       await pick("f", "c", "exclude");
       expect(sharedSearchObj.data.editorValue).toBe(
-        applyFilterTerm(buildTracesValueFilter("f", ["a", MISSING_VALUE_KEY], ["c"]), ""),
+        applyFilterTerm(buildTracesValueFilter("f", ["a", NULL_CELL_KEY], ["c"]), ""),
       );
     });
 
-    // `f = ''` is no picked value, so the blank row is added beside it rather than replacing it.
-    it("ANDs the blank row onto an = '' condition, which holds no picked value", async () => {
+    it("keeps an empty cell's '' and a null cell's null apart when they merge", async () => {
+      await pick("f", "", "include");
+      await pick("f", "a", "include");
+      expect(sharedSearchObj.data.editorValue).toBe("(f='' or f='a')");
+      await pick("f", "", "exclude");
+      expect(sharedSearchObj.data.editorValue).toBe("(f='a' and f!='')");
+      sharedSearchObj.data.editorValue = "f is null";
+      await pick("f", "a", "include");
+      expect(sharedSearchObj.data.editorValue).toBe("(f is null or f='a')");
+    });
+
+    it("merges an empty cell into an = '' condition it already holds", async () => {
       sharedSearchObj.data.editorValue = "app_user_id = ''";
       await pick("app_user_id", "", "include");
-      expect(sharedSearchObj.data.editorValue).toBe(
-        "app_user_id = '' and (app_user_id is null or app_user_id = '')",
-      );
+      expect(sharedSearchObj.data.editorValue).toBe("app_user_id=''");
+    });
+
+    it("merges a null cell into the field list's blank row once", async () => {
+      sharedSearchObj.data.editorValue = "(f is null or f = '')";
+      await pick("f", "a", "include");
+      expect(sharedSearchObj.data.editorValue).toBe("((f is null or f = '') or f='a')");
+    });
+
+    it("ANDs the cell onto a condition under NOT or beside another field", async () => {
+      sharedSearchObj.data.editorValue = "f = 'a' and not f = 'b'";
+      await pick("f", "c", "include");
+      expect(sharedSearchObj.data.editorValue).toBe("f = 'a' and not f = 'b' and f='c'");
+      sharedSearchObj.data.editorValue = "f = 'a' or g = 'x'";
+      await pick("f", "a", "exclude");
+      expect(sharedSearchObj.data.editorValue).toBe("(f = 'a' or g = 'x') and f!='a'");
     });
 
     it("keeps a typed range on the field and ANDs the cell's value onto it", async () => {
