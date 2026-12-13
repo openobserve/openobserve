@@ -46,9 +46,10 @@ import {
 } from "@/utils/dashboard/variables/variablesUtils";
 import { sanitizeHtmlPanel } from "@/utils/dashboard/htmlPanelSanitizer";
 import {
+  fillMasked,
   guardPanelResources,
-  maskDataVariables,
   referencesDataVariable,
+  type DataVariableMask,
 } from "@/utils/dashboard/panelResourceGuard";
 
 // fallback scope suffix for panels rendered without a panelId
@@ -88,7 +89,7 @@ export default defineComponent({
       return `o2-html-panel-${raw.replace(/[^a-zA-Z0-9_-]/g, "")}`;
     });
 
-    const fillVariables = (mask?: { types: string[]; token: string }) =>
+    const fillVariables = (mask?: DataVariableMask) =>
       // No allLabel: html panels keep the raw sentinel so hand-built var-x=_o2_all_ links round-trip.
       processVariableContent(
         props.htmlContent,
@@ -106,8 +107,9 @@ export default defineComponent({
       const prefix = `#${scopeId.value}`;
       const fragment = sanitizeHtmlPanel(processedContent.value ?? "", prefix, onRefusedEmbed);
       if (referencesDataVariable(props.htmlContent, props.variablesData)) {
-        const template = sanitizeHtmlPanel(fillVariables(maskDataVariables()) ?? "", prefix);
-        guardPanelResources(fragment, template, onRefusedEmbed);
+        const { masked, usesData } = fillMasked(fillVariables);
+        if (usesData)
+          guardPanelResources(fragment, sanitizeHtmlPanel(masked, prefix), onRefusedEmbed);
       }
       contentRef.value?.replaceChildren(fragment);
       refusedEmbeds.value = slots;

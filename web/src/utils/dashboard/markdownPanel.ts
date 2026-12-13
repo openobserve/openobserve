@@ -16,9 +16,10 @@
 import { marked } from "marked";
 import { sanitizeMarkdownPanel } from "@/utils/dashboard/markdownPanelSanitizer";
 import {
+  fillMasked,
   guardPanelResources,
-  maskDataVariables,
   referencesDataVariable,
+  type DataVariableMask,
 } from "@/utils/dashboard/panelResourceGuard";
 import {
   escapeHtmlValue,
@@ -36,14 +37,10 @@ export const renderMarkdownPanel = (
     toHtml(content, variablesData, context, options?.allLabel),
   );
   if (referencesDataVariable(content, variablesData)) {
-    const template = toHtml(
-      content,
-      variablesData,
-      context,
-      options?.allLabel,
-      maskDataVariables(),
+    const { masked, usesData } = fillMasked((mask) =>
+      toHtml(content, variablesData, context, options?.allLabel, mask),
     );
-    guardPanelResources(fragment, sanitizeMarkdownPanel(template));
+    if (usesData) guardPanelResources(fragment, sanitizeMarkdownPanel(masked));
   }
   return fragment;
 };
@@ -53,7 +50,7 @@ const toHtml = (
   variablesData: unknown,
   context: { tabId?: string; panelId?: string } | undefined,
   allLabel: string | undefined,
-  mask?: { types: string[]; token: string },
+  mask?: DataVariableMask,
 ): string => {
   const nonce = Math.random().toString(36).slice(2);
   const values: string[] = [];

@@ -506,8 +506,8 @@ export const processVariableContent = (
     escapeValue?: (value: string) => string;
     /** Joins an unformatted multi-value variable; defaults to ",". */
     listSeparator?: string;
-    /** Variables of these types print `token` instead of their value. */
-    mask?: { types: string[]; token: string };
+    /** Variables of these types print `token` instead of their value; `onUse` runs per substitution. */
+    mask?: { types: string[]; token: string; onUse?: () => void };
   },
 ) => {
   const processedContent: string = normalizeVariableSyntax(content);
@@ -544,7 +544,10 @@ export const processVariableContent = (
     processedContent,
     valuesByName.keys(),
     ({ name, format, offset }) => {
-      if (options?.mask && maskedNames.has(name)) return options.mask.token;
+      if (options?.mask && maskedNames.has(name)) {
+        options.mask.onUse?.();
+        return options.mask.token;
+      }
       let value = valuesByName.get(name);
       // a date variable prints in its effective format, then the rest applies to that text
       value = formatDateVariable({ ...variablesByName.get(name), value }, format) ?? value;

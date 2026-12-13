@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   DATE_VARIABLE_FORMATS,
   formatDateVariable,
@@ -896,6 +896,15 @@ describe("Variables Utils", () => {
           options,
         ),
       ).toBe("T T T logo");
+    });
+
+    it("calls onUse only when a masked placeholder is substituted", () => {
+      const onUse = vi.fn();
+      const mask = { types: ["query_values"], token: "T", onUse };
+      processVariableContent("$c q", data, undefined, { mask });
+      expect(onUse).not.toHaveBeenCalled();
+      processVariableContent("$q ${q}", data, undefined, { mask });
+      expect(onUse).toHaveBeenCalledTimes(2);
     });
 
     it("masks a name when any scope's variable has a masked type", () => {

@@ -198,15 +198,15 @@ describe("renderMarkdownPanel resource guard", () => {
     expect(out.querySelector("rect")?.getAttribute("filter")).toBe("url()");
   });
 
-  it("keeps static, custom-variable and same-origin images and data-derived links", () => {
+  it("drops static and custom-variable off-origin images, keeping same-origin ones and links", () => {
     const out = renderWith(
       "![s](https://cdn.example/logo.png) ![c](https://cdn.example/${c}.png) ![o](/web/x?v=${e}) [l](https://x.example/?v=${e})",
       [QUERY_VAR, { name: "c", type: "custom", value: "brand" }],
     );
     const [s, c, o] = Array.from(out.querySelectorAll("img"));
 
-    expect(s.getAttribute("src")).toBe("https://cdn.example/logo.png");
-    expect(c.getAttribute("src")).toBe("https://cdn.example/brand.png");
+    expect(s.hasAttribute("src")).toBe(false);
+    expect(c.hasAttribute("src")).toBe(false);
     expect(o.getAttribute("src")).toBe("/web/x?v=alice@corp.example");
     expect(out.querySelector("a")?.getAttribute("href")).toBe(
       "https://x.example/?v=alice@corp.example",
@@ -232,13 +232,30 @@ describe("renderMarkdownPanel resource guard", () => {
     expect(q.getAttribute("href")).toBe("https://other.example/t?id=alice%40corp.example");
   });
 
-  it("keeps a static image next to a multi-select value shown as text", () => {
+  it("drops a static off-origin image next to a multi-select value shown as text", () => {
     const out = renderWith("Hosts: ${m}\n\n![s](https://cdn.example/logo.png)", [
       { name: "m", type: "query_values", value: ["a b", "c/d"] },
     ]);
 
     expect(out.textContent).toContain("Hosts: a b,c/d");
-    expect(out.querySelector("img")?.getAttribute("src")).toBe("https://cdn.example/logo.png");
+    expect(out.querySelector("img")?.hasAttribute("src")).toBe(false);
+  });
+
+  it("guards a panel whose data value is empty", () => {
+    const out = renderWith("${e}![s](https://cdn.example/logo.png)", [
+      { name: "e", type: "query_values", value: "" },
+    ]);
+
+    expect(out.querySelector("img")?.hasAttribute("src")).toBe(false);
+  });
+
+  it("renders Markdown with only non-data variables exactly as the sanitizer does", () => {
+    const md = "# ${c}\n\n![s](https://cdn.example/${c}.png) [l](https://other.example/)";
+
+    expect(
+      mount(renderMarkdownPanel(md, { values: [{ name: "c", type: "custom", value: "logo" }] }))
+        .innerHTML,
+    ).toBe(mount(sanitizeMarkdownPanel(marked(md.replaceAll("${c}", "logo")) as string)).innerHTML);
   });
 
   it("renders Markdown without variables exactly as the sanitizer does", () => {
