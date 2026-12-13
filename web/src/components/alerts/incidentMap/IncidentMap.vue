@@ -88,7 +88,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     </div>
     <IncidentMapNotOnGraph
       v-if="!subject"
-      class="w-72 shrink-0 max-lg:w-auto"
+      class="w-72 shrink-0 max-lg:max-h-[40vh] max-lg:w-auto"
       :items="overlay?.not_on_graph ?? null"
       @open-incident="openIncident"
     />

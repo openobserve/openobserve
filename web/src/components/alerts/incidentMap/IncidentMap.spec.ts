@@ -189,6 +189,14 @@ describe("IncidentMap", () => {
     expect(list).toContain("w-72");
   });
 
+  it("caps the stacked list so it scrolls inside the page", async () => {
+    await mountMap();
+
+    expect(wrapper.get('[data-test="incident-map-not-on-graph"]').classes()).toContain(
+      "max-lg:max-h-[40vh]",
+    );
+  });
+
   it("says how many placed incidents were left out", async () => {
     const graph = await mountMap();
     await load(graph, overlay({ more: 7 }));
