@@ -68,6 +68,15 @@ impl Grid {
         }
     }
 
+    /// The last `n` slices, on the same slice ends.
+    pub fn tail(&self, n: usize) -> Self {
+        let len = n.min(self.len);
+        Self {
+            start: self.slice_end(self.len - len),
+            len,
+        }
+    }
+
     pub fn end(&self) -> i64 {
         self.slice_end(self.len - 1)
     }
@@ -147,7 +156,7 @@ pub struct RememberedRead {
     /// Per trace stream, whether each slice was processed by the rollup.
     pub coverage: BTreeMap<String, Vec<bool>>,
     /// Per trace stream, the calls of every service and environment, whatever the read narrowed
-    /// to.
+    /// to; only for streams the last hour did not show busy, since a busy one cannot read quiet.
     pub stream_totals: BTreeMap<String, Vec<f64>>,
 }
 

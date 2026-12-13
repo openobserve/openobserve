@@ -42,6 +42,9 @@ use super::{
 
 /// The remembered read's step; one slice per point.
 const SLICE_STEP_MICROS: i64 = 300_000_000;
+/// The slices of the first stream-totals read: the last hour and the slice before it, since the
+/// linker judges up to an hour before the read's end.
+const RECENT_SLICES: usize = 13;
 /// The extra millisecond makes consecutive slices meet, as in the live read.
 const SLICE_RANGE: &str = "300001ms";
 const SLICE_EDGE_BY: &str = "trace_stream, agent_env, client, server, client_type, connection_type";
@@ -428,24 +431,25 @@ async fn fetch_remembered_with<F, Fut>(
         max_series,
         baseline_from,
     }: RememberedOpts,
-    run: F,
+    run_on: F,
 ) -> Result<Fetched<RememberedRead>, anyhow::Error>
 where
     F: Fn(String, Grid) -> Fut,
     Fut: Future<Output = Result<Fetched<Vec<RangeValue>>, anyhow::Error>>,
 {
     let grid = Grid::reaching_back(end, baseline_from);
+    let recent = grid.tail(RECENT_SLICES);
     let env = filter.agent_env.as_deref();
-    let run = |q: String| run(q, grid);
+    let run = |q: String| run_on(q, grid);
     let edge_queries = |v4_only| q_edge_slices(M_REQUEST_TOTAL, filter, services, v4_only);
     let mut v4_only = source != Source::Collector;
     let (mut edges, coverage, totals) = if v4_only {
         let coverage_query = q_coverage(filter).map_err(anyhow::Error::msg)?;
-        let totals_query = q_stream_totals(filter).map_err(anyhow::Error::msg)?;
+        let totals_query = q_stream_totals(filter, None).map_err(anyhow::Error::msg)?;
         let (edges, coverage, totals) = futures::future::join3(
             run_all(&edge_queries(true).map_err(anyhow::Error::msg)?, &run),
             run_all(&[coverage_query], &run),
-            run_all(&[totals_query], &run),
+            run_all(&[totals_query], |q| run_on(q, recent)),
         )
         .await;
         (edges?, coverage?, totals?)
@@ -487,16 +491,70 @@ where
         return Ok(unread(nodes.warnings));
     }
     ensure_series(edge_rows + nodes.value.len(), max_series)?;
+    let coverage = coverage_from(coverage.value, &grid, flush_secs);
+    let recent_totals = stream_totals_from(totals.value, &recent);
+    let unproven = streams_to_total(&coverage, &recent_totals);
+    let totals = run_totals(filter, &unproven, &run).await?;
+    if !totals.warnings.is_empty() {
+        return Ok(unread(totals.warnings));
+    }
     Ok(Fetched {
         value: RememberedRead {
             grid,
             edges: edge_series,
             nodes: node_series_from(nodes.value, &grid),
             v4_only,
-            coverage: coverage_from(coverage.value, &grid, flush_secs),
+            coverage,
             stream_totals: stream_totals_from(totals.value, &grid),
         },
         warnings: vec![],
+    })
+}
+
+/// The fourteen-day totals of `streams`, none when there are none to read.
+async fn run_totals<F, Fut>(
+    filter: &ReadFilter,
+    streams: &[String],
+    run: F,
+) -> Result<Fetched<Vec<RangeValue>>, anyhow::Error>
+where
+    F: Fn(String) -> Fut,
+    Fut: Future<Output = Result<Fetched<Vec<RangeValue>>, anyhow::Error>>,
+{
+    if streams.is_empty() {
+        return Ok(Fetched::default());
+    }
+    let query = q_stream_totals(filter, Some(streams)).map_err(anyhow::Error::msg)?;
+    run_all(&[query], run).await
+}
+
+/// Streams with a processed slice whose recent calls do not prove they are busy at every
+/// reference slice a view of the read can use; only these can read quiet.
+fn streams_to_total(
+    coverage: &BTreeMap<String, Vec<bool>>,
+    recent: &BTreeMap<String, Vec<f64>>,
+) -> Vec<String> {
+    coverage
+        .iter()
+        .filter(|(stream, processed)| {
+            !recent
+                .get(*stream)
+                .is_some_and(|c| busy_throughout(processed, c))
+        })
+        .map(|(stream, _)| stream.clone())
+        .collect()
+}
+
+/// Whether the last processed slice at or before each of `calls`' slices, the tail of
+/// `processed`, lies inside it and carried calls.
+fn busy_throughout(processed: &[bool], calls: &[f64]) -> bool {
+    let first = processed.len().saturating_sub(calls.len());
+    (first..processed.len()).all(|cap| {
+        let reference = processed[..=cap].iter().rposition(|p| *p);
+        reference
+            .and_then(|i| i.checked_sub(first))
+            .and_then(|i| calls.get(i))
+            .is_some_and(|c| *c > 0.0)
     })
 }
 
@@ -958,10 +1016,14 @@ fn q_coverage(filter: &ReadFilter) -> Result<String, String> {
     ))
 }
 
-/// Calls per slice of each trace stream over every service and environment, so a read narrowed to
-/// some services still sees whether the stream is busy.
-fn q_stream_totals(filter: &ReadFilter) -> Result<String, String> {
+/// Calls per slice of each trace stream, or of `only`, over every service and environment, so a
+/// read narrowed to some services still sees whether the stream is busy.
+fn q_stream_totals(filter: &ReadFilter, only: Option<&[String]>) -> Result<String, String> {
     let matcher = filter.stream_matcher(true)?.unwrap_or_default();
+    let matcher = match only {
+        Some(streams) => join_matchers(&matcher, &label_in(LABEL_TRACE_STREAM, streams)?),
+        None => matcher,
+    };
     Ok(format!(
         "sum by ({LABEL_TRACE_STREAM}) (increase({}[{SLICE_RANGE}]))",
         selector(M_REQUEST_TOTAL, &matcher)
@@ -3061,7 +3123,8 @@ mod tests {
         assert_eq!(read.nodes[0].calls[last], 7.0);
         assert!(read.coverage["s"][last]);
         assert!(!read.coverage["s"][last - 1]);
-        assert_eq!(canned.asked().len(), 4);
+        // edges, coverage, the recent totals, the nodes, and the totals of `s`, processed once
+        assert_eq!(canned.asked().len(), 5);
     }
 
     #[test]
@@ -3098,6 +3161,11 @@ mod tests {
                 &grid,
                 &[(grid.len - 1, 80.0)],
             )],
+            coverage: vec![slice_row(
+                &[("trace_stream", "s")],
+                &grid,
+                &[(grid.len - 1, 5.0)],
+            )],
             ..Default::default()
         };
         let services = ["b".to_string()];
@@ -3107,16 +3175,108 @@ mod tests {
             .value;
         assert_eq!(read.stream_totals["s"][grid.len - 1], 80.0);
         let asked = canned.asked();
-        let query = asked
+        let queries: Vec<_> = asked
             .iter()
-            .find(|q| q.starts_with("sum by (trace_stream) ("))
-            .unwrap();
+            .filter(|q| q.starts_with("sum by (trace_stream) ("))
+            .collect();
+        let totals = |matcher: &str| {
+            format!("sum by (trace_stream) (increase({M_REQUEST_TOTAL}{{{matcher}}}[300001ms]))")
+        };
         assert_eq!(
-            query,
-            &format!(
-                "sum by (trace_stream) (increase({M_REQUEST_TOTAL}{{trace_stream=\"s\"}}[300001ms]))"
-            )
+            queries,
+            [
+                &totals("trace_stream=\"s\""),
+                &totals("trace_stream=\"s\",trace_stream=~\"s\"")
+            ]
         );
+    }
+
+    /// Answers the totals by the grid asked and notes the length of each totals grid.
+    async fn remembered_noting_totals(canned: &Canned) -> (RememberedRead, Vec<usize>) {
+        let totals_grids = Mutex::new(vec![]);
+        let read = fetch_remembered_with(
+            &visible(None),
+            None,
+            (WEDNESDAY_NOON, 60),
+            RememberedOpts::new(Source::V4),
+            |q, grid| {
+                if q.starts_with("sum by (trace_stream) (") {
+                    totals_grids.lock().unwrap().push(grid.len);
+                }
+                canned.answer(q)
+            },
+        )
+        .await
+        .unwrap()
+        .value;
+        (read, totals_grids.into_inner().unwrap())
+    }
+
+    fn processed_everywhere(stream: &str, grid: &Grid) -> RangeValue {
+        let all: Vec<(usize, f64)> = (0..grid.len).map(|i| (i, 5.0)).collect();
+        slice_row(&[("trace_stream", stream)], grid, &all)
+    }
+
+    #[tokio::test]
+    async fn test_a_busy_stream_is_not_read_for_fourteen_days() {
+        let grid = Grid::ending_at(WEDNESDAY_NOON);
+        let busy: Vec<(usize, f64)> = (0..grid.len).map(|i| (i, 40.0)).collect();
+        let canned = Canned {
+            totals: vec![slice_row(&[("trace_stream", "s")], &grid, &busy)],
+            coverage: vec![processed_everywhere("s", &grid)],
+            ..Default::default()
+        };
+        let (read, totals_grids) = remembered_noting_totals(&canned).await;
+        assert_eq!(totals_grids, [RECENT_SLICES]);
+        assert!(read.stream_totals.is_empty());
+        let states = super::super::remembered::compute_service_states(&read, grid.end(), 60, false);
+        assert!(states.quiet_streams.is_empty());
+    }
+
+    #[tokio::test]
+    async fn test_a_stream_zero_at_its_reference_slice_still_reads_quiet() {
+        let grid = Grid::ending_at(WEDNESDAY_NOON);
+        let history =
+            |until: usize| -> Vec<(usize, f64)> { (0..until).map(|i| (i, 40.0)).collect() };
+        let canned = Canned {
+            totals: vec![
+                slice_row(&[("trace_stream", "s")], &grid, &history(grid.len - 1)),
+                slice_row(&[("trace_stream", "busy")], &grid, &history(grid.len)),
+            ],
+            coverage: vec![
+                processed_everywhere("s", &grid),
+                processed_everywhere("busy", &grid),
+            ],
+            ..Default::default()
+        };
+        let (read, totals_grids) = remembered_noting_totals(&canned).await;
+        assert_eq!(totals_grids, [RECENT_SLICES, grid.len]);
+        let asked = canned.asked();
+        let second = asked
+            .iter()
+            .filter(|q| q.starts_with("sum by (trace_stream) ("))
+            .nth(1)
+            .unwrap();
+        assert!(second.contains("trace_stream=~\"s\"") && !second.contains("busy"));
+        let states = super::super::remembered::compute_service_states(&read, grid.end(), 60, false);
+        assert_eq!(states.quiet_streams, ["s"]);
+    }
+
+    #[test]
+    fn test_a_stream_is_busy_only_if_every_reference_slice_in_the_tail_carried_calls() {
+        let busy = vec![3.0; 4];
+        assert!(busy_throughout(&[true; 10], &busy));
+        // an unprocessed slice is judged at the processed one before it
+        let mut gap = vec![true; 10];
+        gap[8] = false;
+        assert!(busy_throughout(&gap, &busy));
+        let mut quiet = busy.clone();
+        quiet[1] = 0.0;
+        assert!(!busy_throughout(&[true; 10], &quiet));
+        // the reference of the first slice lies before the tail
+        gap[6] = false;
+        assert!(!busy_throughout(&gap, &busy));
+        assert!(!busy_throughout(&[false; 10], &busy));
     }
 
     #[tokio::test]
@@ -3296,6 +3456,7 @@ mod tests {
         assert!(
             grids
                 .iter()
+                .filter(|g| g.len > RECENT_SLICES)
                 .all(|g| g.start <= from - 14 * 24 * 3600 * SECOND)
         );
     }
