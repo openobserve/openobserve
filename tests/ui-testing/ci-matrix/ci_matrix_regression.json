@@ -263,7 +263,11 @@
       "logs-search-around-download.spec.js",
       "logs-return-restores-search.spec.js",
       "logs-relative-range-pagination.spec.js",
-      "logs-histogram-brush-range.spec.js"
+      "logs-histogram-brush-range.spec.js",
+      "logs-ent1555-timechart-non-logs-stream.spec.js",
+      "logs-17418-add-to-dashboard-chart-switch.spec.js",
+      "logs-17216-capped-value-list-hint.spec.js",
+      "logs-17324-field-names-next-to-brackets.spec.js"
     ],
     "disabled": []
   },
