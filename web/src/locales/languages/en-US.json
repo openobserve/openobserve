@@ -14592,6 +14592,11 @@
         "subtitle": "Incidents active in the window, on the service graph, with the links between them",
         "notOnGraph": "Not on the graph",
         "notOnGraphEmpty": "Every incident in the window is on the graph.",
+        "emptyTitle": "No incidents in this window",
+        "emptyDescription": "Incidents that open will appear here.",
+        "emptyTabTitle": "No service graph data in this window",
+        "emptyTabDescription": "Try a different time range.",
+        "forbidden": "You do not have permission to view the service graph",
         "reason": {
           "noService": "No service",
           "notInGraph": "Service not in the service graph"

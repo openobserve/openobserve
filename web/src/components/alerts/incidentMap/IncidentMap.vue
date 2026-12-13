@@ -25,22 +25,58 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :data-test="`incident-map-notice-${notice.key}`"
         />
       </div>
-      <!-- Graph view only: tree view draws a spanning tree, which drops silent edges and link arrows. -->
-      <ServiceGraph
-        ref="graphRef"
-        class="min-h-0 flex-1"
-        viz-type="graph"
-        layout-type="layered"
-        stream-filter="all"
-        hide-stream-selector
-        incidents
-        :around-incidents="!subject"
-        :around="subject?.around ?? []"
-        :time-range="timeRange"
-        :focus-node="focusNode"
-        @incidents-loaded="overlay = $event"
+      <OEmptyState
+        v-if="forbidden"
+        preset="no-access"
+        size="hero"
+        hide-action
+        :description="t('alerts.incidents.map.forbidden')"
+        data-test="incident-map-forbidden"
+      />
+      <IncidentMapNotOnGraph
+        v-else-if="unplaced"
+        class="max-w-md"
+        :items="[unplaced]"
         @open-incident="openIncident"
       />
+      <!-- Kept mounted behind a reason, so a new window or a refresh still reads the graph. -->
+      <div v-show="!forbidden && !unplaced" class="flex min-h-0 flex-1 flex-col">
+        <!-- Graph view only: tree view draws a spanning tree, which drops silent edges and link arrows. -->
+        <ServiceGraph
+          ref="graphRef"
+          viz-type="graph"
+          layout-type="layered"
+          stream-filter="all"
+          hide-stream-selector
+          incidents
+          :around-incidents="!subject"
+          :around="subject?.around ?? []"
+          :time-range="timeRange"
+          :focus-node="focusNode"
+          @incidents-loaded="onLoaded"
+          @load-failed="onLoadFailed"
+          @open-incident="openIncident"
+        >
+          <template #empty>
+            <OEmptyState
+              preset="no-service-graph"
+              size="hero"
+              hide-action
+              :title="
+                subject
+                  ? t('alerts.incidents.map.emptyTabTitle')
+                  : t('alerts.incidents.map.emptyTitle')
+              "
+              :description="
+                subject
+                  ? t('alerts.incidents.map.emptyTabDescription')
+                  : t('alerts.incidents.map.emptyDescription')
+              "
+              data-test="incident-map-empty"
+            />
+          </template>
+        </ServiceGraph>
+      </div>
     </div>
     <IncidentMapNotOnGraph
       v-if="!subject"
@@ -54,6 +90,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <script setup lang="ts">
 import { computed, defineAsyncComponent, ref, shallowRef } from "vue";
 import { useI18nTyped, type I18nText } from "@/types/i18n";
+import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import OInlineNotice from "@/lib/feedback/InlineNotice/OInlineNotice.vue";
 import IncidentMapNotOnGraph from "./IncidentMapNotOnGraph.vue";
 import { useMapIncidentNav } from "./useMapIncidentNav";
@@ -79,29 +116,38 @@ const { openIncident } = useMapIncidentNav();
 const graphRef = ref<{ refresh?: () => Promise<void> } | null>(null);
 const overlay = shallowRef<IncidentOverlay | null>(null);
 
+const forbidden = ref(false);
+
+const onLoaded = (value: IncidentOverlay | null) => {
+  overlay.value = value;
+  forbidden.value = false;
+};
+
+// A failed read leaves no overlay, so an earlier reason cannot hide the error state.
+const onLoadFailed = (status?: number) => {
+  overlay.value = null;
+  forbidden.value = status === 403;
+};
+
 const focusNode = computed(() => {
   if (props.subject) return props.subject.incident.service ?? null;
   const placed = overlay.value?.incidents.find((i) => i.id === props.focusIncidentId);
   return placed?.service ?? null;
 });
 
-const notices = computed<{ key: string; text: I18nText }[]>(() => {
-  const out: { key: string; text: I18nText }[] = [];
-  const more = overlay.value?.more ?? 0;
-  if (more > 0)
-    out.push({ key: "more", text: t("alerts.incidents.map.more", { count: more }, more) });
+// The Service map tab shows the reason an incident is not drawn instead of a graph.
+const unplaced = computed(() => {
   const subject = props.subject?.incident;
-  const unplaced = subject && overlay.value?.not_on_graph.find((n) => n.incident.id === subject.id);
-  if (unplaced) {
-    out.push({
-      key: "not-on-graph",
-      text:
-        unplaced.reason === "no_service"
-          ? t("alerts.incidents.map.reason.noService")
-          : t("alerts.incidents.map.reason.notInGraph"),
-    });
-  }
-  return out;
+  return subject
+    ? overlay.value?.not_on_graph.find((n) => n.incident.id === subject.id)
+    : undefined;
+});
+
+const notices = computed<{ key: string; text: I18nText }[]>(() => {
+  const more = overlay.value?.more ?? 0;
+  return more > 0
+    ? [{ key: "more", text: t("alerts.incidents.map.more", { count: more }, more) }]
+    : [];
 });
 
 defineExpose({ refresh: () => graphRef.value?.refresh?.() });

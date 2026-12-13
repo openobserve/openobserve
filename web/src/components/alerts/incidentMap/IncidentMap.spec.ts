@@ -40,10 +40,11 @@ vi.mock("@/plugins/traces/ServiceGraph.vue", async () => {
         timeRange: Object,
         focusNode: { type: String, default: null },
       },
-      emits: ["incidents-loaded", "open-incident"],
-      setup(_props, { expose }) {
+      emits: ["incidents-loaded", "open-incident", "load-failed"],
+      setup(_props, { expose, slots }) {
         expose({ refresh: vi.fn() });
-        return () => h("div", { "data-test": "graph-stub" }, "graph");
+        // The real graph draws this slot only with no nodes; the stub always does, to read it.
+        return () => h("div", { "data-test": "graph-stub" }, ["graph", slots.empty?.()]);
       },
     }),
   };
@@ -84,6 +85,10 @@ describe("IncidentMap", () => {
     await vi.waitFor(() => expect(wrapper.find(`[data-test="graph-stub"]`).exists()).toBe(true));
     return wrapper.findComponent({ name: "ServiceGraph" });
   };
+  // VTU's isVisible needs an attached tree; the wrapper's inline display is what v-show writes.
+  const graphShown = () =>
+    (wrapper.get('[data-test="graph-stub"]').element.parentElement as HTMLElement).style.display !==
+    "none";
   const load = async (graph: VueWrapper<any>, value: IncidentOverlay | null) => {
     graph.vm.$emit("incidents-loaded", value);
     await flushPromises();
@@ -195,16 +200,81 @@ describe("IncidentMap", () => {
       expect(graph.props("focusNode")).toBe("payments");
     });
 
-    it("says why the incident is not drawn when the response could not place it", async () => {
+    it("shows only the reason, not a graph, when the response could not place it", async () => {
       const graph = await mountMap({ subject });
       await load(
         graph,
         overlay({ not_on_graph: [{ incident: subject.incident, reason: "not_in_graph" }] }),
       );
 
-      expect(wrapper.get('[data-test="incident-map-notice-not-on-graph"]').text()).toBe(
+      const reason = wrapper.get('[data-test="incident-map-not-on-graph"]');
+      expect(reason.get('[data-test="incident-map-not-on-graph-not_in_graph"]').text()).toContain(
         "Service not in the service graph",
       );
+      expect(reason.findAll('[data-test^="incident-map-not-on-graph-item-"]')).toHaveLength(1);
+      expect(graphShown()).toBe(false);
+    });
+
+    it("keeps the graph mounted behind the reason, so a new window still reads it", async () => {
+      const graph = await mountMap({ subject });
+      await load(
+        graph,
+        overlay({ not_on_graph: [{ incident: subject.incident, reason: "not_in_graph" }] }),
+      );
+      expect(wrapper.findComponent({ name: "ServiceGraph" }).exists()).toBe(true);
+
+      await load(graph, overlay());
+
+      expect(wrapper.find('[data-test="incident-map-not-on-graph"]').exists()).toBe(false);
+      expect(graphShown()).toBe(true);
+    });
+
+    it("says there is no graph data for the incident, not that no incidents opened, when empty", async () => {
+      await mountMap({ subject });
+
+      expect(wrapper.get('[data-test="incident-map-empty"]').text()).toContain(
+        "No service graph data in this window",
+      );
+    });
+  });
+
+  describe("with nothing to draw", () => {
+    it("says no incidents are in the window, with no span-metrics advice or jump card", async () => {
+      await mountMap();
+
+      const empty = wrapper.get('[data-test="incident-map-empty"]');
+      expect(empty.text()).toContain("No incidents in this window");
+      expect(empty.text()).toContain("Incidents that open will appear here.");
+      expect(empty.text()).not.toMatch(/span metrics/i);
+      expect(wrapper.find('[data-test="service-graph-no-data-jump-to-data-card"]').exists()).toBe(
+        false,
+      );
+    });
+  });
+
+  describe("when the service graph is forbidden", () => {
+    it("shows a plain reason instead of the graph on a 403, and drops it on the next good read", async () => {
+      const graph = await mountMap();
+      graph.vm.$emit("load-failed", 403);
+      await flushPromises();
+
+      expect(wrapper.get('[data-test="incident-map-forbidden"]').text()).toContain(
+        "You do not have permission to view the service graph",
+      );
+      expect(graphShown()).toBe(false);
+
+      await load(graph, overlay());
+      expect(wrapper.find('[data-test="incident-map-forbidden"]').exists()).toBe(false);
+      expect(graphShown()).toBe(true);
+    });
+
+    it("leaves any other failure to the graph's own error state", async () => {
+      const graph = await mountMap();
+      graph.vm.$emit("load-failed", 500);
+      await flushPromises();
+
+      expect(wrapper.find('[data-test="incident-map-forbidden"]').exists()).toBe(false);
+      expect(graphShown()).toBe(true);
     });
   });
 });
