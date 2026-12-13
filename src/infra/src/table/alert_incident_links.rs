@@ -117,11 +117,6 @@ pub async fn among_with<C: ConnectionTrait>(
     Ok(links)
 }
 
-/// Writes the pair's row as given; a row already there keeps its `created_at`.
-pub async fn put(row: alert_incident_links::Model) -> Result<(), errors::Error> {
-    put_with(get_orm_client_rw().await, row).await
-}
-
 /// Applies a link another region wrote, only if it is newer than the stored row; whether it
 /// changed anything.
 pub async fn apply_newer(row: alert_incident_links::Model) -> Result<bool, errors::Error> {
@@ -279,22 +274,6 @@ pub async fn of_incident_with<C: ConnectionTrait>(
         .await?)
 }
 
-pub async fn put_with<C: ConnectionTrait>(
-    conn: &C,
-    row: alert_incident_links::Model,
-) -> Result<(), errors::Error> {
-    use alert_incident_links::Column as C;
-    alert_incident_links::Entity::insert(active(row))
-        .on_conflict(
-            OnConflict::columns([C::OrgId, C::IncidentA, C::IncidentB])
-                .update_columns([C::Direction, C::Path, C::UpdatedAt])
-                .to_owned(),
-        )
-        .exec_without_returning(conn)
-        .await?;
-    Ok(())
-}
-
 /// The update goes first and, once more after the insert, in case a concurrent insert of an
 /// older row won the insert.
 pub async fn apply_newer_with<C: ConnectionTrait>(
@@ -417,25 +396,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_put_replaces_the_pairs_row_and_keeps_its_creation_time() {
-        let db = links_db().await;
-        put_with(&db, link("a", "b", "none", 10)).await.unwrap();
-        let mut again = link("a", "b", "a_to_b", 20);
-        again.created_at = 99;
-        put_with(&db, again).await.unwrap();
-        let rows = stored(&db).await;
-        assert_eq!(rows.len(), 1);
-        assert_eq!(
-            (
-                rows[0].direction.as_str(),
-                rows[0].created_at,
-                rows[0].updated_at
-            ),
-            ("a_to_b", 1, 20)
-        );
-    }
-
-    #[tokio::test]
     async fn a_replicated_link_applies_only_when_newer_than_the_stored_row() {
         let db = links_db().await;
         assert!(
@@ -471,7 +431,9 @@ mod tests {
     #[tokio::test]
     async fn an_older_local_write_leaves_a_newer_replicated_row_alone() {
         let db = links_db().await;
-        put_with(&db, link("a", "b", "b_to_a", 50)).await.unwrap();
+        apply_newer_with(&db, link("a", "b", "b_to_a", 50))
+            .await
+            .unwrap();
         assert!(
             !apply_newer_with(&db, link("a", "b", "none", 40))
                 .await
@@ -499,11 +461,11 @@ mod tests {
     async fn deleting_an_incident_removes_its_links_on_both_sides() {
         let db = links_db().await;
         for (a, b) in [("a", "b"), ("b", "c"), ("c", "d")] {
-            put_with(&db, link(a, b, "none", 1)).await.unwrap();
+            apply_newer_with(&db, link(a, b, "none", 1)).await.unwrap();
         }
         let mut other_org = link("b", "z", "none", 1);
         other_org.org_id = "other".to_string();
-        put_with(&db, other_org).await.unwrap();
+        apply_newer_with(&db, other_org).await.unwrap();
         assert_eq!(delete_for_incident_with(&db, "acme", "b").await.unwrap(), 2);
         let left: Vec<_> = stored(&db)
             .await
@@ -754,10 +716,18 @@ mod tests {
     #[tokio::test]
     async fn links_among_incidents_are_the_live_ones_with_both_ends_listed() {
         let db = links_db().await;
-        put_with(&db, link("a", "b", "a_to_b", 1)).await.unwrap();
-        put_with(&db, link("a", "c", "none", 1)).await.unwrap();
-        put_with(&db, link("b", "c", WITHDRAWN, 1)).await.unwrap();
-        put_with(&db, link("c", "d", "none", 1)).await.unwrap();
+        apply_newer_with(&db, link("a", "b", "a_to_b", 1))
+            .await
+            .unwrap();
+        apply_newer_with(&db, link("a", "c", "none", 1))
+            .await
+            .unwrap();
+        apply_newer_with(&db, link("b", "c", WITHDRAWN, 1))
+            .await
+            .unwrap();
+        apply_newer_with(&db, link("c", "d", "none", 1))
+            .await
+            .unwrap();
         let ids = ["a", "b", "c"].map(String::from);
         let mut got: Vec<_> = among_with(&db, "acme", &ids)
             .await
@@ -782,9 +752,15 @@ mod tests {
     #[tokio::test]
     async fn an_incidents_links_are_found_from_either_end() {
         let db = links_db().await;
-        put_with(&db, link("a", "b", "none", 1)).await.unwrap();
-        put_with(&db, link("b", "c", WITHDRAWN, 1)).await.unwrap();
-        put_with(&db, link("c", "d", "none", 1)).await.unwrap();
+        apply_newer_with(&db, link("a", "b", "none", 1))
+            .await
+            .unwrap();
+        apply_newer_with(&db, link("b", "c", WITHDRAWN, 1))
+            .await
+            .unwrap();
+        apply_newer_with(&db, link("c", "d", "none", 1))
+            .await
+            .unwrap();
         let found = of_incident_with(&db, "acme", "b").await.unwrap();
         assert_eq!(found.len(), 2);
     }

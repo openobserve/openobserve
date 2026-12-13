@@ -2964,7 +2964,6 @@ pub async fn merge_cases_with<C: TransactionTrait>(
             .exec(&txn)
             .await
             .map_err(db_err)?;
-        super::alert_incident_links::delete_for_incident_with(&txn, org_id, &from.id).await?;
         first = first.min(from.first_alert_at);
         last = last.max(from.last_alert_at);
         historical = historical && from.historical;
@@ -5597,43 +5596,6 @@ mod tests {
             .unwrap();
         assert_eq!(left, 0);
         assert_eq!(merged.alert_count, 3);
-    }
-
-    #[tokio::test]
-    async fn merging_drops_the_links_of_the_closed_sources_only() {
-        use crate::table::{alert_incident_links, entity::alert_incident_links as links};
-
-        let db = incidents_db().await;
-        let backend = db.get_database_backend();
-        let stmt = Schema::new(backend).create_table_from_entity(alert_incident_alerts::Entity);
-        db.execute(backend.build(&stmt)).await.unwrap();
-        let target = alert_fired_into(&db, "siem-1", "open", 50).await;
-        let source = alert_fired_into(&db, "siem-2", "open", 10).await;
-        let other = alert_fired_into(&db, "siem-3", "open", 20).await;
-        for (x, y) in [(&source, &target), (&other, &source), (&other, &target)] {
-            let (a, b) = alert_incident_links::pair_key(x, y);
-            let row = links::Model {
-                org_id: "acme".to_string(),
-                incident_a: a,
-                incident_b: b,
-                direction: "none".to_string(),
-                path: "[]".to_string(),
-                created_at: 1,
-                updated_at: 1,
-            };
-            alert_incident_links::put_with(&db, row).await.unwrap();
-        }
-
-        merge_cases_with(&db, "acme", &target, std::slice::from_ref(&source), None)
-            .await
-            .unwrap();
-        let left = links::Entity::find().all(&db).await.unwrap();
-        let (a, b) = alert_incident_links::pair_key(&other, &target);
-        assert_eq!(left.len(), 1);
-        assert_eq!(
-            (left[0].incident_a.as_str(), left[0].incident_b.as_str()),
-            (a.as_str(), b.as_str())
-        );
     }
 
     #[tokio::test]

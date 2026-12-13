@@ -501,7 +501,9 @@ mod tests {
             created_at: 1,
             updated_at: 2,
         };
-        alert_incident_links::put(held("none")).await.unwrap();
+        alert_incident_links::apply_newer(held("none"))
+            .await
+            .unwrap();
 
         alert_incidents::update_status(&org, doomed, "resolved")
             .await
