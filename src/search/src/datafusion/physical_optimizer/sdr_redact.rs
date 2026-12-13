@@ -25,7 +25,7 @@ use config::meta::sql::TableReferenceExt;
 use config::{
     ALL_VALUES_COL_NAME, ORIGINAL_DATA_COL_NAME,
     meta::{
-        search::{RawStreams, SDR_REDACT_UDF_NAME, SDR_STATE_MISMATCH},
+        search::{RawStreams, RedactionDigests, SDR_REDACT_UDF_NAME, SDR_STATE_MISMATCH},
         stream::StreamType,
     },
 };
@@ -59,6 +59,17 @@ use crate::datafusion::udf::fulltext::match_all::{FUZZY_MATCH_ALL_UDF_NAME, MATC
 
 /// Columns that copy raw data wholesale, so on a protected stream they are never returned.
 pub const RAW_COPY_COLUMNS: [&str; 2] = [ORIGINAL_DATA_COL_NAME, ALL_VALUES_COL_NAME];
+/// Ends a [`state_mismatch_reason`], so the stream name between prefix and suffix is never cut.
+const STATE_MISMATCH_SUFFIX: &str =
+    ": search-time redaction state differs between nodes; retry shortly";
+/// Refusals of one stream within this window share one leader resync.
+#[cfg(feature = "enterprise")]
+const RESYNC_WINDOW: std::time::Duration = std::time::Duration::from_secs(5);
+
+#[cfg(feature = "enterprise")]
+static RECENT_RESYNCS: std::sync::LazyLock<
+    parking_lot::Mutex<HashMap<String, std::time::Instant>>,
+> = std::sync::LazyLock::new(Default::default);
 
 /// Moves the redact projection above row-wise operators that read no redacted column, so
 /// only the rows they keep are redacted. It never passes an aggregate, join or window.
@@ -80,6 +91,60 @@ impl PhysicalOptimizerRule for LiftRedaction {
 
     fn schema_check(&self) -> bool {
         true
+    }
+}
+
+/// The redaction state a cache key was built under, with the inputs to re-read it, so a cache
+/// write can tell whether the state still holds and the scans can be sent the same digests.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RedactionCheck {
+    org_id: String,
+    stream_type: StreamType,
+    streams: Vec<TableReference>,
+    raw_streams: RawStreams,
+    digests: RedactionDigests,
+}
+
+impl RedactionCheck {
+    pub fn new(
+        org_id: &str,
+        stream_type: StreamType,
+        streams: &[TableReference],
+        raw_streams: &RawStreams,
+    ) -> Self {
+        Self {
+            org_id: org_id.to_string(),
+            stream_type,
+            streams: streams.to_vec(),
+            raw_streams: raw_streams.clone(),
+            digests: stream_digests(org_id, stream_type, streams, Some(raw_streams)),
+        }
+    }
+
+    pub fn digests(&self) -> &RedactionDigests {
+        &self.digests
+    }
+
+    pub fn cache_digest(&self) -> Option<String> {
+        self.digests.cache_digest()
+    }
+
+    pub fn changed(&self) -> bool {
+        let now = stream_digests(
+            &self.org_id,
+            self.stream_type,
+            &self.streams,
+            Some(&self.raw_streams),
+        );
+        now != self.digests
+    }
+
+    pub fn memory_size(&self) -> usize {
+        size_of::<Self>()
+            + self.org_id.capacity()
+            + self.streams.len() * size_of::<TableReference>()
+            + self.raw_streams.iter().map(String::capacity).sum::<usize>()
+            + self.digests.memory_size()
     }
 }
 
@@ -106,38 +171,43 @@ pub fn protected_columns(
 
 /// Part of a cache key: results are stored redacted, so a pattern change must miss them. `None`
 /// when no stream read is redacted; a raw stream reads like an unprotected one and shares its key.
-#[cfg(feature = "enterprise")]
 pub fn redaction_digest(
     org_id: &str,
     stream_type: StreamType,
     streams: &[TableReference],
     raw_streams: Option<&RawStreams>,
 ) -> Option<String> {
-    if PATTERN_MANAGER.get().is_none() {
-        return Some("sdr=unavailable".to_string());
+    stream_digests(org_id, stream_type, streams, raw_streams).cache_digest()
+}
+
+/// Each stream's [`stream_redaction_digest`], which the leader sends to the nodes scanning it.
+#[cfg(feature = "enterprise")]
+pub fn stream_digests(
+    org_id: &str,
+    stream_type: StreamType,
+    streams: &[TableReference],
+    raw_streams: Option<&RawStreams>,
+) -> RedactionDigests {
+    let mut digests = RedactionDigests::default();
+    for stream in streams {
+        let stype = stream.get_stream_type(stream_type);
+        let name = stream.stream_name();
+        let raw = raw_streams.is_some_and(|raw| raw.contains(stype, &name));
+        let digest = stream_redaction_digest(org_id, stype, &name, raw);
+        digests.insert(stype, &name, digest);
     }
-    let parts: Vec<String> = streams
-        .iter()
-        .filter_map(|stream| {
-            let stype = stream.get_stream_type(stream_type);
-            let name = stream.stream_name();
-            let raw = raw_streams.is_some_and(|raw| raw.contains(stype, &name));
-            let digest = stream_redaction_digest(org_id, stype, &name, raw);
-            (!digest.is_empty()).then(|| format!("{stype}/{name}={digest}"))
-        })
-        .collect();
-    (!parts.is_empty()).then(|| format!("sdr={}", parts.join(";")))
+    digests
 }
 
 /// Without SDR no stream is redacted, so every read shares the unprotected key.
 #[cfg(not(feature = "enterprise"))]
-pub fn redaction_digest(
+pub fn stream_digests(
     _org_id: &str,
     _stream_type: StreamType,
     _streams: &[TableReference],
     _raw_streams: Option<&RawStreams>,
-) -> Option<String> {
-    None
+) -> RedactionDigests {
+    RedactionDigests::default()
 }
 
 /// One stream's redaction state as a scan node must reproduce it before scanning: empty when
@@ -164,18 +234,27 @@ pub fn stream_redaction_digest(
 
 /// The 503 reason of a scan node whose redaction state differs from its leader's.
 pub fn state_mismatch_reason(stream_type: StreamType, stream_name: &str) -> String {
-    format!(
-        "{SDR_STATE_MISMATCH} {stream_type}/{stream_name}: search-time redaction state differs between nodes; retry shortly"
+    format!("{SDR_STATE_MISMATCH} {stream_type}/{stream_name}{STATE_MISMATCH_SUFFIX}")
+}
+
+/// Whether a peer's status is a scan node's state-mismatch refusal, which must fail the query.
+pub fn is_state_mismatch(status: &tonic::Status) -> bool {
+    matches!(
+        infra::errors::ErrorCodes::from_unavailable_status(status),
+        Some(infra::errors::ErrorCodes::ServiceUnavailable(reason)) if reason.starts_with(SDR_STATE_MISMATCH)
     )
 }
 
 /// On a scan node's state-mismatch refusal, reloads this node's own state of that stream in
-/// the background; the query itself is not retried.
+/// the background, at most once per stream per [`RESYNC_WINDOW`]; the query is not retried.
 #[cfg(feature = "enterprise")]
 pub fn resync_after_mismatch(org_id: &str, reason: &str) {
     let Some((stream_type, stream_name)) = mismatched_stream(reason) else {
         return;
     };
+    if !claim_resync(org_id, stream_type, &stream_name) {
+        return;
+    }
     let org_id = org_id.to_string();
     tokio::spawn(async move {
         let reloaded = match o2_enterprise::enterprise::re_patterns::get_pattern_manager().await {
@@ -360,13 +439,29 @@ fn lift_once(node: Arc<dyn ExecutionPlan>) -> Result<Transformed<Arc<dyn Executi
     Ok(Transformed::yes(lifted))
 }
 
-/// The stream a [`state_mismatch_reason`] names; `None` for any other reason.
+/// The stream a [`state_mismatch_reason`] names; `None` for any other reason. Cut on the fixed
+/// prefix and suffix, since a stream name may hold `:` or `/`.
 #[cfg(feature = "enterprise")]
 fn mismatched_stream(reason: &str) -> Option<(StreamType, String)> {
-    let rest = reason.strip_prefix(SDR_STATE_MISMATCH)?.trim_start();
-    let (stream, _) = rest.split_once(':')?;
+    let stream = reason
+        .strip_prefix(SDR_STATE_MISMATCH)?
+        .strip_prefix(' ')?
+        .strip_suffix(STATE_MISMATCH_SUFFIX)?;
     let (stream_type, stream_name) = stream.split_once('/')?;
     Some((StreamType::from(stream_type), stream_name.to_string()))
+}
+
+/// Whether this caller starts the stream's resync: one per stream per [`RESYNC_WINDOW`].
+#[cfg(feature = "enterprise")]
+pub(crate) fn claim_resync(org_id: &str, stream_type: StreamType, stream_name: &str) -> bool {
+    let key = format!("{org_id}/{stream_type}/{stream_name}");
+    let mut recent = RECENT_RESYNCS.lock();
+    recent.retain(|_, at| at.elapsed() < RESYNC_WINDOW);
+    if recent.contains_key(&key) {
+        return false;
+    }
+    recent.insert(key, std::time::Instant::now());
+    true
 }
 
 #[cfg(test)]
@@ -736,11 +831,38 @@ mod tests {
     #[cfg(feature = "enterprise")]
     #[test]
     fn test_a_mismatch_reason_names_the_stream_to_resync() {
-        let reason = state_mismatch_reason(StreamType::Traces, "app_1");
-        assert_eq!(
-            mismatched_stream(&reason),
-            Some((StreamType::Traces, "app_1".to_string()))
-        );
+        for name in ["app_1", "app:prod", "app: x/y"] {
+            let reason = state_mismatch_reason(StreamType::Traces, name);
+            assert_eq!(
+                mismatched_stream(&reason),
+                Some((StreamType::Traces, name.to_string()))
+            );
+        }
         assert_eq!(mismatched_stream("memory is full"), None);
+    }
+
+    #[test]
+    fn test_only_a_mismatch_refusal_is_a_state_mismatch() {
+        let status = |reason: String| {
+            infra::errors::Error::ErrorCode(infra::errors::ErrorCodes::ServiceUnavailable(reason))
+                .to_unavailable_status()
+                .unwrap()
+        };
+        assert!(is_state_mismatch(&status(state_mismatch_reason(
+            StreamType::Logs,
+            "app"
+        ))));
+        assert!(!is_state_mismatch(&status("memory is full".to_string())));
+        assert!(!is_state_mismatch(&tonic::Status::internal(
+            state_mismatch_reason(StreamType::Logs, "app")
+        )));
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn test_refusals_of_one_stream_share_one_resync() {
+        assert!(claim_resync("resync_gate", StreamType::Logs, "app"));
+        assert!(!claim_resync("resync_gate", StreamType::Logs, "app"));
+        assert!(claim_resync("resync_gate", StreamType::Logs, "other"));
     }
 }

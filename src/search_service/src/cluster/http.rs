@@ -167,6 +167,7 @@ pub async fn search_inner(
     _need_super_cluster: bool,
     sql: Option<Arc<Sql>>,
 ) -> Result<SearchResult> {
+    crate::raw_streams::load_redaction_state().await?;
     let sql = match sql {
         Some(s) => s,
         None => {

@@ -144,6 +144,41 @@ impl From<Vec<String>> for RawStreams {
     }
 }
 
+/// Each stream's search-redaction digest as a leader planned it, keyed like [`RawStreams`]; an
+/// empty digest means the stream is read unredacted.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RedactionDigests(std::collections::BTreeMap<String, String>);
+
+impl RedactionDigests {
+    pub fn insert(&mut self, stream_type: StreamType, stream: &str, digest: String) {
+        self.0.insert(RawStreams::key(stream_type, stream), digest);
+    }
+
+    pub fn get(&self, stream_type: StreamType, stream: &str) -> Option<&str> {
+        self.0
+            .get(&RawStreams::key(stream_type, stream))
+            .map(String::as_str)
+    }
+
+    /// The part of a cache key these digests make: `None` when no stream is redacted.
+    pub fn cache_digest(&self) -> Option<String> {
+        let parts: Vec<String> = self
+            .0
+            .iter()
+            .filter(|(_, digest)| !digest.is_empty())
+            .map(|(stream, digest)| format!("{stream}={digest}"))
+            .collect();
+        (!parts.is_empty()).then(|| format!("sdr={}", parts.join(";")))
+    }
+
+    pub fn memory_size(&self) -> usize {
+        self.0
+            .iter()
+            .map(|(stream, digest)| 2 * size_of::<String>() + stream.capacity() + digest.capacity())
+            .sum()
+    }
+}
+
 pub fn default_use_cache() -> bool {
     get_config().common.result_cache_enabled
 }

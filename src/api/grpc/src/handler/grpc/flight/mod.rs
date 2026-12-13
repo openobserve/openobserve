@@ -36,7 +36,10 @@ use search::{
     datafusion::distributed::analyze::profile,
     inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
 };
-use search_service::{grpc::flight as grpcFlight, work_group::DeferredLock};
+use search_service::{
+    grpc::flight::{self as grpcFlight, ScanEndCheck},
+    work_group::DeferredLock,
+};
 use tonic::{Request, Response, Status, Streaming};
 use tracing::Instrument;
 #[cfg(feature = "enterprise")]
@@ -139,7 +142,7 @@ impl FlightService for FlightServiceImpl {
         });
 
         // prepare dataufion context
-        let (ctx, plan, lock, scan_stats) = match result {
+        let (ctx, plan, lock, scan_stats, end_check) = match result {
             Ok(v) => v,
             Err(e) => {
                 log::error!(
@@ -189,6 +192,7 @@ impl FlightService for FlightServiceImpl {
             .with_is_super(is_super_cluster)
             .with_defer_lock(lock)
             .with_start(start)
+            .with_end_check(end_check)
             .build(streams, span);
 
         let stream = async_stream::stream! {
@@ -304,6 +308,7 @@ type PlanResult = (
     Arc<dyn ExecutionPlan>,
     Option<DeferredLock>,
     ScanStats,
+    Option<ScanEndCheck>,
 );
 
 #[cfg(feature = "enterprise")]
@@ -317,10 +322,10 @@ async fn get_ctx_and_physical_plan(
         let registration = SEARCH_SERVER.register_follower(&req.query_identifier.org_id, trace_id);
         let (ctx, physical_plan, lock, scan_stats) =
             search_service::super_cluster::follower::search(registration.tracker(), req).await?;
-        Ok((ctx, physical_plan, Some(lock), scan_stats))
+        Ok((ctx, physical_plan, Some(lock), scan_stats, None))
     } else {
-        let (ctx, physical_plan, scan_stats) = grpcFlight::search(trace_id, req).await?;
-        Ok((ctx, physical_plan, None, scan_stats))
+        let (ctx, physical_plan, scan_stats, end_check) = grpcFlight::search(trace_id, req).await?;
+        Ok((ctx, physical_plan, None, scan_stats, end_check))
     }
 }
 
@@ -330,8 +335,8 @@ async fn get_ctx_and_physical_plan(
     trace_id: &str,
     req: &FlightSearchRequest,
 ) -> Result<PlanResult, infra::errors::Error> {
-    let (ctx, physical_plan, scan_stats) = grpcFlight::search(trace_id, req).await?;
-    Ok((ctx, physical_plan, None, scan_stats))
+    let (ctx, physical_plan, scan_stats, end_check) = grpcFlight::search(trace_id, req).await?;
+    Ok((ctx, physical_plan, None, scan_stats, end_check))
 }
 
 fn clear_session_data(trace_id: &str) {

@@ -22,17 +22,16 @@ use bytes::Bytes;
 use config::{
     get_config,
     meta::{
-        search::{RawStreams, Response},
+        search::{RawStreams, RedactionDigests, Response},
         sql::TableReferenceExt,
         stream::StreamType,
     },
     utils::hash::sum64,
 };
-use datafusion::common::TableReference;
 use infra::cache::file_data::disk;
 
 use crate::{
-    datafusion::physical_optimizer::sdr_redact::redaction_digest,
+    datafusion::physical_optimizer::sdr_redact::RedactionCheck,
     input::{CacheMode, SearchInput},
     sql::Sql,
 };
@@ -117,29 +116,19 @@ impl RowsCacheKey {
         let stream = sql.stream_names.first()?;
         // A `"traces"."foo"` table names its own type, which can differ from the request's.
         let stream_type = stream.get_stream_type(sql.stream_type);
-        let digest = redaction_digest(
-            &sql.org_id,
-            sql.stream_type,
-            &sql.stream_names,
-            Some(raw_streams),
-        );
+        let redaction =
+            RedactionCheck::new(&sql.org_id, sql.stream_type, &sql.stream_names, raw_streams);
         let mut key = Self::new(
             &sql.org_id,
             stream_type,
             stream.table(),
             planned,
-            digest.as_deref(),
+            redaction.cache_digest().as_deref(),
             is_descending,
             // The context parses the SQL with no request size, so a limit here is the SQL's own.
             sql.limit.max(0),
         )?;
-        key.redaction = Some(RedactionCheck {
-            org_id: sql.org_id.clone(),
-            stream_type: sql.stream_type,
-            streams: sql.stream_names.clone(),
-            raw_streams: raw_streams.clone(),
-            digest,
-        });
+        key.redaction = Some(redaction);
 
         let (start, end) = sql.time_range;
         // A cleared cache still writes the cells it searches, so the next search reads them.
@@ -182,6 +171,11 @@ impl RowsCacheKey {
     /// The row count a cell search asks for, so the cell serves every partition of the page.
     pub fn cell_rows(&self) -> i64 {
         self.cell_rows
+    }
+
+    /// The digests a cell search sends its scan nodes, so they match the ones the key hashes.
+    pub fn redaction_digests(&self) -> Option<&RedactionDigests> {
+        self.redaction.as_ref().map(RedactionCheck::digests)
     }
 
     /// Adjacent cached cells, oldest first, joined in the query's order into what a search of
@@ -236,19 +230,26 @@ impl RowsCacheKey {
     /// Caches a cell's search result in the background so the next partition does not wait;
     /// partial results and cells over the size limit are not cached.
     pub fn write(&self, range: [i64; 2], res: &Response) {
+        if let Some((file, data)) = self.cell_to_write(range, res) {
+            tokio::spawn(async move { store(file, data).await });
+        }
+    }
+
+    /// The file and bytes [`Self::write`] stores for a cell, or `None` when it must not be cached.
+    fn cell_to_write(&self, range: [i64; 2], res: &Response) -> Option<(String, Bytes)> {
         if res.is_partial
             || !res.function_error.is_empty()
             || res.new_start_time.is_some()
             || res.new_end_time.is_some()
         {
-            return;
+            return None;
         }
-        if self.redaction.as_ref().is_some_and(|check| check.changed()) {
+        if self.redaction.as_ref().is_some_and(RedactionCheck::changed) {
             log::warn!(
                 "[rows cache] skipping {}: the redaction state changed during the search",
                 self.dir
             );
-            return;
+            return None;
         }
 
         let file = self.file(range);
@@ -256,7 +257,7 @@ impl RowsCacheKey {
             Ok(data) => data,
             Err(e) => {
                 log::warn!("[rows cache] failed to serialize {file}: {e}");
-                return;
+                return None;
             }
         };
 
@@ -266,9 +267,9 @@ impl RowsCacheKey {
                 "[rows cache] skipping {file}: {} bytes exceed the {max_bytes} byte cell limit",
                 data.len()
             );
-            return;
+            return None;
         }
-        tokio::spawn(async move { store(file, Bytes::from(data)).await });
+        Some((file, Bytes::from(data)))
     }
 
     /// An explicit SQL LIMIT wins over the size a search asks for.
@@ -300,28 +301,6 @@ impl RowsCacheKey {
         let dir = &self.dir;
         let desc = u8::from(self.is_descending);
         format!("{dir}/{start}_{end}_0_{desc}.json")
-    }
-}
-
-/// The inputs of a key's redaction digest, so a write can tell whether it still holds.
-#[derive(Clone, Debug, PartialEq)]
-struct RedactionCheck {
-    org_id: String,
-    stream_type: StreamType,
-    streams: Vec<TableReference>,
-    raw_streams: RawStreams,
-    digest: Option<String>,
-}
-
-impl RedactionCheck {
-    fn changed(&self) -> bool {
-        let now = redaction_digest(
-            &self.org_id,
-            self.stream_type,
-            &self.streams,
-            Some(&self.raw_streams),
-        );
-        now != self.digest
     }
 }
 
@@ -531,43 +510,61 @@ mod tests {
         assert!(key.read_cells(&[older, newer], 100).await.is_none());
     }
 
-    #[tokio::test]
-    async fn partial_results_are_not_written() {
+    #[test]
+    fn partial_results_are_not_written() {
         let key = disk_key(0);
         let range = [0, FIVE_MINUTES];
         let mut partial = rows(10);
         partial.is_partial = true;
-        key.write(range, &partial);
+        assert!(key.cell_to_write(range, &partial).is_none());
         let mut errored = rows(10);
         errored.function_error.push("capped".to_string());
-        key.write(range, &errored);
-
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        assert!(
-            key.cached_ranges((0, range[1]), 0, range[1])
-                .await
-                .is_empty()
-        );
+        assert!(key.cell_to_write(range, &errored).is_none());
+        assert!(key.cell_to_write(range, &rows(10)).is_some());
     }
 
-    fn redaction_check(org_id: &str, stream: &str) -> RedactionCheck {
-        let streams = vec![TableReference::from(stream)];
-        let raw_streams = RawStreams::default();
-        let digest = redaction_digest(org_id, StreamType::Logs, &streams, Some(&raw_streams));
-        RedactionCheck {
+    fn sql_of(org_id: &str, stream: &str) -> Sql {
+        Sql {
+            sql: format!("SELECT * FROM {stream}"),
+            is_complex: false,
             org_id: org_id.to_string(),
             stream_type: StreamType::Logs,
-            streams,
-            raw_streams,
-            digest,
+            stream_names: vec![datafusion::common::TableReference::from(stream)],
+            has_match_all: false,
+            equal_items: Default::default(),
+            columns: Default::default(),
+            aliases: vec![],
+            schemas: Default::default(),
+            limit: 0,
+            offset: 0,
+            time_range: (0, FIVE_MINUTES),
+            group_by: vec![],
+            order_by: vec![],
+            histogram_interval: None,
+            timezone: None,
+            histogram_offset: None,
+            sorted_by_time: true,
+            raw_streams: Default::default(),
         }
     }
 
+    async fn looked_up(org_id: &str, stream: &str) -> RowsCacheKey {
+        let sql = format!("SELECT * FROM {stream} -- {}", config::ider::ksuid());
+        let planned = page(&sql, 100, 0);
+        let raw = RawStreams::default();
+        let sql = sql_of(org_id, stream);
+        RowsCacheKey::lookup(&sql, true, &planned, &raw, FIVE_MINUTES)
+            .await
+            .unwrap()
+            .0
+    }
+
     #[tokio::test]
-    async fn a_write_under_an_unchanged_redaction_state_is_kept() {
-        let mut key = disk_key(0);
-        key.redaction = Some(redaction_check("rows_io_org", "t"));
+    async fn a_looked_up_key_writes_while_its_redaction_state_holds() {
+        let key = looked_up("rows_io_org", "t").await;
+        assert!(key.redaction_digests().is_some());
         let range = [0, FIVE_MINUTES];
+        assert!(key.cell_to_write(range, &rows(10)).is_some());
         key.write(range, &rows(10));
         wait_for(&key, &[range]).await;
     }
@@ -608,19 +605,21 @@ mod tests {
         )
         .unwrap();
 
-        let mut key = disk_key(0);
-        key.redaction = Some(redaction_check(ORG, "app"));
-        assert!(key.redaction.as_ref().unwrap().digest.is_some());
-        mgr.remove_stream_associations(ORG, StreamType::Logs, "app");
-        let range = [0, FIVE_MINUTES];
-        key.write(range, &rows(10));
-
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        assert!(
-            key.cached_ranges((0, range[1]), 0, range[1])
-                .await
-                .is_empty()
+        let key = looked_up(ORG, "app").await;
+        let protection = mgr
+            .search_protection(ORG, StreamType::Logs, "app")
+            .unwrap()
+            .unwrap();
+        let sent = key.redaction_digests().unwrap();
+        assert_eq!(
+            sent.get(StreamType::Logs, "app"),
+            Some(protection.digest.as_str())
         );
+        let range = [0, FIVE_MINUTES];
+        assert!(key.cell_to_write(range, &rows(10)).is_some());
+
+        mgr.remove_stream_associations(ORG, StreamType::Logs, "app");
+        assert!(key.cell_to_write(range, &rows(10)).is_none());
     }
 
     #[tokio::test]

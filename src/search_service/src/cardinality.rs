@@ -298,6 +298,7 @@ async fn get_cardinality(
         &input.req,
         None,
         searchService::cluster::UsageReport::ByType,
+        None,
     )
     .await?;
 

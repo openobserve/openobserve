@@ -31,7 +31,8 @@ use config::{
     cluster::LOCAL_NODE,
     meta::{
         search::{
-            CAPPED_RESULTS_MSG, PARTIAL_ERROR_RESPONSE_MESSAGE, Request, Response, StreamResponses,
+            CAPPED_RESULTS_MSG, PARTIAL_ERROR_RESPONSE_MESSAGE, RedactionDigests, Request,
+            Response, StreamResponses,
         },
         self_reporting::usage::{RequestStats, UsageType},
     },
@@ -104,7 +105,9 @@ impl<'a> PartitionedSearch<'a> {
     /// Searches the whole window at once and sends the result as the search shaped it.
     async fn run_whole_window(&mut self) -> Result<(), infra::errors::Error> {
         let input = self.input;
-        let mut res = self.search_once(&input.trace_id, &input.req, false).await?;
+        let mut res = self
+            .search_once(&input.trace_id, &input.req, false, None)
+            .await?;
         self.run_vrl(&mut res)?;
 
         let window = (input.req.query.start_time, input.req.query.end_time);
@@ -219,7 +222,10 @@ impl<'a> PartitionedSearch<'a> {
         slice_only: bool,
     ) -> Result<(Response, Option<i64>), infra::errors::Error> {
         let Some(key) = &self.rows_cache else {
-            return Ok((self.search_once(trace_id, req, slice_only).await?, None));
+            return Ok((
+                self.search_once(trace_id, req, slice_only, None).await?,
+                None,
+            ));
         };
 
         let need = req.query.size;
@@ -234,13 +240,19 @@ impl<'a> PartitionedSearch<'a> {
         }
 
         if part.source == RowsSource::Uncached {
-            return Ok((self.search_once(trace_id, req, slice_only).await?, None));
+            return Ok((
+                self.search_once(trace_id, req, slice_only, None).await?,
+                None,
+            ));
         }
 
         // Cached cells that miss are searched again as one cell that supersedes them.
         let mut cell_req = req.clone();
         cell_req.query.size = key.cell_rows();
-        let mut res = self.search_once(trace_id, &cell_req, slice_only).await?;
+        let digests = key.redaction_digests();
+        let mut res = self
+            .search_once(trace_id, &cell_req, slice_only, digests)
+            .await?;
         key.write(part.range, &res);
         key.fit(&mut res, need);
         Ok((res, None))
@@ -253,6 +265,7 @@ impl<'a> PartitionedSearch<'a> {
         trace_id: &str,
         req: &Request,
         slice_only: bool,
+        digests: Option<&RedactionDigests>,
     ) -> Result<Response, infra::errors::Error> {
         let input = self.input;
         let start = Instant::now();
@@ -260,7 +273,8 @@ impl<'a> PartitionedSearch<'a> {
             .streaming_id
             .as_deref()
             .map(|id| StreamingAggs { id, slice_only });
-        let mut res = cluster::search(input, trace_id, req, streaming, self.usage_report()).await?;
+        let usage = self.usage_report();
+        let mut res = cluster::search(input, trace_id, req, streaming, usage, digests).await?;
 
         res.set_took(start.elapsed().as_millis() as usize);
         res.set_trace_id(trace_id.to_string());

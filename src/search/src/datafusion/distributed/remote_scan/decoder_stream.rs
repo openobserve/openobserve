@@ -16,7 +16,10 @@
 use std::{fmt::Debug, pin::Pin, sync::atomic::Ordering, task::Poll};
 
 use arrow::array::RecordBatch;
-use arrow_flight::{FlightData, error::Result};
+use arrow_flight::{
+    FlightData,
+    error::{FlightError, Result},
+};
 use arrow_schema::SchemaRef;
 use config::{
     meta::search::ScanStats,
@@ -30,7 +33,10 @@ use futures::{Stream, StreamExt, ready};
 use tonic::Streaming;
 
 use crate::{
-    datafusion::distributed::remote_scan::query_context::{QueryContext, process_partial_err},
+    datafusion::{
+        distributed::remote_scan::query_context::{QueryContext, process_partial_err},
+        physical_optimizer::sdr_redact::is_state_mismatch,
+    },
     inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
 };
 
@@ -134,6 +140,12 @@ impl Stream for FlightDecoderStream {
                         self.query_context.is_querier,
                         self.query_context.start.elapsed().as_millis(),
                     );
+                    if let FlightError::Tonic(status) = &e
+                        && is_state_mismatch(status)
+                    {
+                        poll = Poll::Ready(Some(Err(e)));
+                        break;
+                    }
                     process_partial_err(self.query_context.partial_err.clone(), e.into());
                     poll = Poll::Ready(None);
                     break;

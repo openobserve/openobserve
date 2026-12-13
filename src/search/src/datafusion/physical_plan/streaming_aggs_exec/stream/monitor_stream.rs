@@ -34,7 +34,7 @@ use crate::datafusion::physical_plan::streaming_aggs_exec::{
         generate_aggregation_cache_file_name, get_cache_file_path,
     },
     merge::cache_buf::CacheBuf,
-    registry::{GLOBAL_CACHE, get_cache_file_path_from_streaming_id},
+    registry::{GLOBAL_CACHE, get_cache_file_path_from_streaming_id, redaction_changed},
 };
 
 pub(crate) struct MonitorStream {
@@ -135,7 +135,17 @@ impl Stream for MonitorStream {
                 );
 
                 // Start - Cache record batches to disk
-                if partition_done && (!streaming_done || self.is_complete_partition_window()) {
+                let state_changed = partition_done && redaction_changed(&self.id);
+                if state_changed {
+                    log::warn!(
+                        "[streaming_id: {}] skipping the cache write: the redaction state changed during the search",
+                        self.id
+                    );
+                }
+                if partition_done
+                    && !state_changed
+                    && (!streaming_done || self.is_complete_partition_window())
+                {
                     let result_vec = self.root_cache_buf.lock().get_final_result(&self.id)?;
 
                     let file_path = get_cache_file_path(&file_path, &file_name);

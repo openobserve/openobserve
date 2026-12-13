@@ -34,6 +34,7 @@ use crate::datafusion::physical_optimizer::sdr_redact::state_mismatch_reason;
 pub(super) struct ScanRedaction {
     protected: bool,
     udfs: HashMap<String, Arc<ScalarUDF>>,
+    end_check: Option<ScanEndCheck>,
 }
 
 impl ScanRedaction {
@@ -67,9 +68,19 @@ impl ScanRedaction {
             stream_name,
         };
         let resync = || manager.reload_stream(org_id, stream_type, stream_name);
-        let Some(protection) = verified_protection(manager, &stream, expected, resync).await?
-        else {
-            return Ok(Self::default());
+        let protection = verified_protection(manager, &stream, expected, resync).await?;
+        let end_check = expected.map(|_| ScanEndCheck {
+            trace_id: trace_id.to_string(),
+            org_id: org_id.to_string(),
+            stream_type,
+            stream_name: stream_name.to_string(),
+            expected: digest_of(&protection).to_string(),
+        });
+        let Some(protection) = protection else {
+            return Ok(Self {
+                end_check,
+                ..Default::default()
+            });
         };
         // A field the schema types as non-string carries no text a pattern could match.
         let udfs = protection
@@ -91,6 +102,7 @@ impl ScanRedaction {
         Ok(Self {
             protected: true,
             udfs,
+            end_check,
         })
     }
 
@@ -122,6 +134,54 @@ impl ScanRedaction {
         } else {
             Default::default()
         }
+    }
+
+    pub(super) fn end_check(&self) -> Option<ScanEndCheck> {
+        self.end_check.clone()
+    }
+}
+
+/// Re-reads the stream's redaction state once the scan has produced every batch: the scan
+/// redacts with live state, so a change during the scan must fail it.
+#[cfg(feature = "enterprise")]
+#[derive(Clone, Debug)]
+pub struct ScanEndCheck {
+    trace_id: String,
+    org_id: String,
+    stream_type: StreamType,
+    stream_name: String,
+    expected: String,
+}
+
+#[cfg(feature = "enterprise")]
+impl ScanEndCheck {
+    pub fn verify(&self) -> Result<(), Error> {
+        let manager = o2_enterprise::enterprise::re_patterns::PATTERN_MANAGER.get();
+        let local =
+            manager.map(|m| m.search_protection(&self.org_id, self.stream_type, &self.stream_name));
+        if matches!(&local, Some(Ok(own)) if digest_of(own) == self.expected) {
+            return Ok(());
+        }
+        log::warn!(
+            "[trace_id {}] sdr: redaction state of {}/{}/{} changed during the scan, failing it",
+            self.trace_id,
+            self.org_id,
+            self.stream_type,
+            self.stream_name
+        );
+        Err(state_mismatch(self.stream_type, &self.stream_name))
+    }
+}
+
+/// Without SDR nothing is redacted, so there is nothing to re-check.
+#[cfg(not(feature = "enterprise"))]
+#[derive(Clone, Debug)]
+pub struct ScanEndCheck;
+
+#[cfg(not(feature = "enterprise"))]
+impl ScanEndCheck {
+    pub fn verify(&self) -> Result<(), Error> {
+        Ok(())
     }
 }
 
@@ -158,41 +218,42 @@ where
             .search_protection(org_id, stream_type, stream_name)
             .map_err(|e| Error::ResourceError(e.to_string()))
     };
-    let own = protection()?;
     let Some(expected) = expected else {
         log::debug!(
             "[trace_id {trace_id}] sdr: leader sent no redaction digest for {stream_type}/{stream_name}"
         );
-        return Ok(own);
+        return protection();
     };
-    if digest_of(&own) == expected {
-        return Ok(own);
+    let own = protection();
+    if own.as_ref().is_ok_and(|own| digest_of(own) == expected) {
+        return own;
     }
-    log::warn!(
-        "[trace_id {trace_id}] sdr: redaction digest of {org_id}/{stream_type}/{stream_name} differs from the leader's ({expected} vs local {}), resyncing",
-        digest_of(&own)
+    log::debug!(
+        "[trace_id {trace_id}] sdr: redaction digest of {org_id}/{stream_type}/{stream_name} differs from the leader's {expected}, resyncing"
     );
     if let Err(e) = resync().await {
         log::warn!(
             "[trace_id {trace_id}] sdr: resync of {org_id}/{stream_type}/{stream_name} failed: {e}"
         );
     }
-    let own = protection()?;
-    let local = digest_of(&own);
-    if local == expected {
+    let own = protection();
+    let local = own.as_ref().map_or("unbuilt", digest_of);
+    if local == expected && own.is_ok() {
         log::warn!(
             "[trace_id {trace_id}] sdr: resync of {org_id}/{stream_type}/{stream_name} matched the leader's digest {expected}"
         );
-        return Ok(own);
+        return own;
     }
     log::warn!(
         "[trace_id {trace_id}] sdr: redaction digest of {org_id}/{stream_type}/{stream_name} still differs after resync ({expected} vs local {local}), refusing the scan"
     );
-    Err(Error::ErrorCode(
-        infra::errors::ErrorCodes::ServiceUnavailable(state_mismatch_reason(
-            stream_type,
-            stream_name,
-        )),
+    Err(state_mismatch(stream_type, stream_name))
+}
+
+#[cfg(feature = "enterprise")]
+fn state_mismatch(stream_type: StreamType, stream_name: &str) -> Error {
+    Error::ErrorCode(infra::errors::ErrorCodes::ServiceUnavailable(
+        state_mismatch_reason(stream_type, stream_name),
     ))
 }
 
@@ -378,5 +439,69 @@ mod tests {
         .await
         .unwrap();
         assert!(!scan.is_protected());
+        assert!(scan.end_check().is_none());
+    }
+
+    fn assert_refused(err: &Error) {
+        assert!(
+            matches!(err, Error::ErrorCode(ErrorCodes::ServiceUnavailable(reason))
+                if reason.starts_with(SDR_STATE_MISMATCH)),
+            "{err}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_leader_placeholder_is_refused_by_an_unprotected_scan_node() {
+        let follower = PatternManager::empty();
+        let stream = scan_stream("digest_placeholder");
+        for placeholder in ["unavailable", "unbuilt"] {
+            let resyncs = AtomicUsize::new(0);
+            let err = verified_protection(&follower, &stream, Some(placeholder), || async {
+                resyncs.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            })
+            .await
+            .unwrap_err();
+            assert_refused(&err);
+            assert_eq!(resyncs.load(Ordering::SeqCst), 1);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_leader_that_missed_the_protection_is_refused() {
+        global_manager();
+        let expected = leader_digest("digest_unprotected_leader").unwrap();
+        assert_eq!(expected, "");
+        let follower = PatternManager::empty();
+        protect(&follower, "digest_unprotected_leader");
+        let stream = scan_stream("digest_unprotected_leader");
+        let err = verified_protection(&follower, &stream, Some(&expected), || async { Ok(()) })
+            .await
+            .unwrap_err();
+        assert_refused(&err);
+    }
+
+    #[tokio::test]
+    async fn a_change_during_the_scan_fails_it_at_the_end() {
+        let mgr = global_manager();
+        protect(mgr, "digest_mid_scan");
+        let expected = leader_digest("digest_mid_scan").unwrap();
+        let schema = Schema::new(vec![Field::new("msg", DataType::Utf8, true)]);
+        let scan = ScanRedaction::load(
+            "t",
+            ORG,
+            StreamType::Logs,
+            "digest_mid_scan",
+            &schema,
+            false,
+            Some(&expected),
+        )
+        .await
+        .unwrap();
+        let check = scan.end_check().unwrap();
+        check.verify().unwrap();
+
+        mgr.remove_stream_associations(ORG, StreamType::Logs, "digest_mid_scan");
+        assert_refused(&check.verify().unwrap_err());
     }
 }

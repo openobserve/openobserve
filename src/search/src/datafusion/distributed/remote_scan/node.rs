@@ -216,6 +216,9 @@ impl SearchInfos {
 fn scan_digest(req: &Request, table_name: &TableReference) -> Option<String> {
     let stream_type = table_name.get_stream_type(req.stream_type);
     let stream_name = table_name.stream_name();
+    if let Some(pinned) = req.sdr_digests.get(stream_type, &stream_name) {
+        return Some(pinned.to_string());
+    }
     let raw = req.raw_streams.contains(stream_type, &stream_name);
     Some(stream_redaction_digest(
         &req.org_id,
@@ -479,6 +482,12 @@ mod tests {
         let mut raw = req.clone();
         raw.raw_streams.insert(StreamType::Logs, "app");
         assert_eq!(digest_of(raw, "app"), Some(String::new()));
+
+        let mut pinned = req.clone();
+        pinned
+            .sdr_digests
+            .insert(StreamType::Logs, "app", "planned".to_string());
+        assert_eq!(digest_of(pinned, "app").as_deref(), Some("planned"));
     }
 
     #[cfg(feature = "enterprise")]

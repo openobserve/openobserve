@@ -34,15 +34,15 @@ use config::{
     datafusion::request::Request,
     ider,
     meta::search::{
-        self, CardinalityLevel, Interval, RawStreams, generate_aggregation_search_interval,
+        self, CardinalityLevel, Interval, RawStreams, RedactionDigests,
+        generate_aggregation_search_interval,
     },
     utils::sql::is_explain_query,
 };
-use datafusion::common::TableReference;
 use infra::errors::Error;
 
 use crate::{
-    datafusion::physical_optimizer::sdr_redact::redaction_digest,
+    datafusion::physical_optimizer::sdr_redact::RedactionCheck,
     input::{CacheMode, SearchInput},
     partition::sql_context::PartitionSqlContext,
     sql::{Sql, histogram::mentions_histogram},
@@ -94,17 +94,13 @@ pub fn check_streaming_owner(
 /// Fails a streaming search whose redaction differs from the one its streaming id was cached
 /// with, since its results would land under the other class's key; a retry re-partitions.
 pub fn check_streaming_redaction(
-    org_id: &str,
-    stream_type: config::meta::stream::StreamType,
     streaming_id: Option<&str>,
-    streams: &[TableReference],
-    raw_streams: &RawStreams,
+    digests: &RedactionDigests,
 ) -> Result<(), Error> {
     let Some(recorded) = streaming_id.and_then(registry::get_redaction_digest) else {
         return Ok(());
     };
-    let current = redaction_digest(org_id, stream_type, streams, Some(raw_streams));
-    if recorded != current {
+    if recorded != digests.cache_digest() {
         return Err(Error::Message(
             "search-time redaction changed while the query ran; run it again".to_string(),
         ));
@@ -173,12 +169,8 @@ pub(crate) async fn prepare_streaming_aggregate(
     }
 
     let streaming_id = ider::ksuid();
-    let digest = redaction_digest(
-        org_id,
-        stream_type,
-        &ctx.sql.stream_names,
-        Some(raw_streams),
-    );
+    let redaction = RedactionCheck::new(org_id, stream_type, &ctx.sql.stream_names, raw_streams);
+    let digest = redaction.cache_digest();
     let hashed_query = get_aggregation_cache_key(
         &req.query.sql,
         &req.regions,
@@ -247,7 +239,7 @@ pub(crate) async fn prepare_streaming_aggregate(
     );
     // The stream_aggregate optimizer reads the strategy back by streaming id.
     registry::set_partition_strategy(&streaming_id, partition_strategy.clone());
-    registry::set_redaction_digest(&streaming_id, digest);
+    registry::set_redaction_check(&streaming_id, redaction);
 
     log::info!(
         "[trace_id {trace_id}] [streaming_id: {streaming_id}] init streaming_agg cache: cache_file_path: {cache_file_path}"
@@ -309,6 +301,7 @@ mod tests {
     use datafusion::common::TableReference;
 
     use super::*;
+    use crate::datafusion::physical_optimizer::sdr_redact::stream_digests;
 
     #[test]
     fn a_cheap_aggregation_skips_the_cache_only_within_two_days() {
@@ -325,17 +318,18 @@ mod tests {
     fn a_streaming_search_must_match_its_partition_redaction() {
         let streams = [TableReference::from("app")];
         let raw = RawStreams::default();
-        let check = |id| check_streaming_redaction("org", StreamType::Logs, id, &streams, &raw);
-        assert!(check(None).is_ok());
-        assert!(check(Some("never-registered")).is_ok());
+        let current = stream_digests("org", StreamType::Logs, &streams, Some(&raw));
+        assert!(check_streaming_redaction(None, &current).is_ok());
+        assert!(check_streaming_redaction(Some("never-registered"), &current).is_ok());
 
         registry::init_cache("sdr-class-check", 0, 1, "sdr-class-check", 60);
-        let current = redaction_digest("org", StreamType::Logs, &streams, Some(&raw));
-        registry::set_redaction_digest("sdr-class-check", current);
-        assert!(check(Some("sdr-class-check")).is_ok());
+        let check = RedactionCheck::new("org", StreamType::Logs, &streams, &raw);
+        registry::set_redaction_check("sdr-class-check", check);
+        assert!(check_streaming_redaction(Some("sdr-class-check"), &current).is_ok());
 
-        registry::set_redaction_digest("sdr-class-check", Some("sdr=logs/app=stale".to_string()));
-        assert!(check(Some("sdr-class-check")).is_err());
+        let mut changed = current.clone();
+        changed.insert(StreamType::Logs, "app", "stale".to_string());
+        assert!(check_streaming_redaction(Some("sdr-class-check"), &changed).is_err());
         registry::remove_cache("sdr-class-check");
     }
 
@@ -354,9 +348,7 @@ mod tests {
 
     #[test]
     fn an_unregistered_streaming_id_is_never_refused() {
-        let streams = [TableReference::from("app")];
-        let raw = RawStreams::default();
-        let ok = check_streaming_redaction("org", StreamType::Logs, None, &streams, &raw);
+        let ok = check_streaming_redaction(None, &RedactionDigests::default());
         assert!(ok.is_ok());
     }
 }

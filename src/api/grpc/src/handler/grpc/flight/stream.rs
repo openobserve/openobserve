@@ -18,10 +18,10 @@ use std::{collections::VecDeque, pin::Pin, task::Poll};
 use arrow::ipc::{CompressionType, writer::IpcWriteOptions};
 use arrow_flight::{FlightData, error::FlightError};
 use config::metrics;
-use datafusion::execution::SendableRecordBatchStream;
+use datafusion::{error::DataFusionError, execution::SendableRecordBatchStream};
 use flight::{common::NodeMessages, encoder::FlightDataEncoder};
 use futures::{Stream, StreamExt};
-use search_service::work_group::DeferredLock;
+use search_service::{grpc::flight::ScanEndCheck, work_group::DeferredLock};
 use tokio::{sync::mpsc, task::JoinSet};
 use tracing::info_span;
 use tracing_opentelemetry::OpenTelemetrySpanExt;
@@ -40,6 +40,7 @@ pub struct FlightEncoderStreamBuilder {
     defer_lock: Option<DeferredLock>,
     session_guard: Option<SessionGuard>,
     start: std::time::Instant,
+    end_check: Option<ScanEndCheck>,
 }
 
 impl FlightEncoderStreamBuilder {
@@ -51,6 +52,7 @@ impl FlightEncoderStreamBuilder {
             defer_lock: None,
             session_guard: Some(session_guard),
             start: std::time::Instant::now(),
+            end_check: None,
         }
     }
 
@@ -71,6 +73,11 @@ impl FlightEncoderStreamBuilder {
 
     pub fn with_start(mut self, start: std::time::Instant) -> Self {
         self.start = start;
+        self
+    }
+
+    pub fn with_end_check(mut self, end_check: Option<ScanEndCheck>) -> Self {
+        self.end_check = end_check;
         self
     }
 
@@ -122,6 +129,7 @@ impl FlightEncoderStreamBuilder {
             node_messages: self.node_messages,
             first_data: true,
             done: false,
+            end_check: self.end_check,
             ctx: StreamContext {
                 trace_id: self.trace_id,
                 is_super: self.is_super,
@@ -153,6 +161,8 @@ pub struct FlightEncoderStream {
     node_messages: NodeMessages,
     first_data: bool,
     done: bool,
+    /// Runs once the scan has produced every batch, before the stream ends successfully.
+    end_check: Option<ScanEndCheck>,
     /// query context + resources consumed by the stream's `Drop` teardown.
     ctx: StreamContext,
     /// per-message logging.
@@ -236,9 +246,16 @@ impl FlightEncoderStream {
         &mut self,
         e: impl std::string::ToString,
     ) -> Poll<Option<Result<FlightData, tonic::Status>>> {
+        self.fail_with(tonic::Status::internal(e.to_string()))
+    }
+
+    fn fail_with(
+        &mut self,
+        status: tonic::Status,
+    ) -> Poll<Option<Result<FlightData, tonic::Status>>> {
         self.done = true;
         self.queue.clear();
-        Poll::Ready(Some(Err(tonic::Status::internal(e.to_string()))))
+        Poll::Ready(Some(Err(status)))
     }
 
     /// Poll the next encoded group from the channel or the inline encoder.
@@ -306,12 +323,17 @@ impl Stream for FlightEncoderStream {
                         this.ctx.is_super,
                         this.ctx.start.elapsed().as_millis()
                     );
-                    return this.fail(e);
+                    return this.fail_with(stream_error_status(e));
                 }
                 Poll::Ready(None) => {
                     // All senders are gone; finish only after every task is reaped.
                     if !this.ctx.tasks.is_empty() {
                         return Poll::Pending;
+                    }
+                    if let Some(check) = this.end_check.take()
+                        && let Err(e) = check.verify()
+                    {
+                        return this.fail_with(error_status(&e));
                     }
                     if let Err(e) = this.encode_node_messages(true) {
                         return this.fail(e);
@@ -361,6 +383,22 @@ impl Drop for FlightEncoderStream {
     }
 }
 
+/// A 503 raised while the plan runs crosses the hop as `Unavailable`, as one from `do_get` does.
+fn stream_error_status(e: FlightError) -> tonic::Status {
+    if let FlightError::ExternalError(source) = &e
+        && let Some(err) = source.downcast_ref::<DataFusionError>()
+        && let Some(status) = infra::errors::ErrorCodes::unavailable_status_of(err)
+    {
+        return status;
+    }
+    tonic::Status::internal(e.to_string())
+}
+
+fn error_status(e: &infra::errors::Error) -> tonic::Status {
+    e.to_unavailable_status()
+        .unwrap_or_else(|| tonic::Status::internal(e.to_string()))
+}
+
 fn write_options() -> IpcWriteOptions {
     IpcWriteOptions::default()
         .try_with_compression(Some(CompressionType::ZSTD))
@@ -392,6 +430,17 @@ mod tests {
             SessionGuard::new("test-trace".to_string()),
             follower_messages(),
         )
+    }
+
+    #[test]
+    fn test_a_503_raised_by_the_plan_crosses_as_unavailable() {
+        let code: DataFusionError =
+            infra::errors::ErrorCodes::ServiceUnavailable("full".to_string()).into();
+        let status = stream_error_status(FlightError::ExternalError(Box::new(code)));
+        assert_eq!(status.code(), tonic::Code::Unavailable);
+        let other = DataFusionError::Execution("boom".to_string());
+        let status = stream_error_status(FlightError::ExternalError(Box::new(other)));
+        assert_eq!(status.code(), tonic::Code::Internal);
     }
 
     #[test]

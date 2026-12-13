@@ -88,6 +88,8 @@ impl RawAccess for OpenFgaAccess<'_> {
 
 /// Fills `input.raw_streams` unless a caller already did, and audits the raw reads it grants.
 pub(crate) async fn resolve_input(input: &mut SearchInput) {
+    // Cache keys hash the leader's redaction digest; the search itself fails closed without it.
+    let _ = load_redaction_state().await;
     if input.raw_streams.is_some() {
         return;
     }
@@ -100,6 +102,25 @@ pub(crate) async fn resolve_input(input: &mut SearchInput) {
     )
     .await;
     input.raw_streams = Some(raw);
+}
+
+/// Loads the patterns a leader computes its redaction digests from; a leader without them
+/// would send a digest every scan node refuses.
+#[cfg(feature = "enterprise")]
+pub(crate) async fn load_redaction_state() -> Result<(), infra::errors::Error> {
+    o2_enterprise::enterprise::re_patterns::get_pattern_manager()
+        .await
+        .map(|_| ())
+        .map_err(|e| {
+            infra::errors::Error::ErrorCode(infra::errors::ErrorCodes::ServiceUnavailable(format!(
+                "search-time redaction is unavailable: {e}"
+            )))
+        })
+}
+
+#[cfg(not(feature = "enterprise"))]
+pub(crate) async fn load_redaction_state() -> Result<(), infra::errors::Error> {
+    Ok(())
 }
 
 /// [`resolve`] for a request that returns data, so each raw stream it reads is audited.
@@ -124,8 +145,6 @@ pub async fn resolve(
     sql: &str,
     user_id: Option<&str>,
 ) -> search::RawStreams {
-    // Planning reads the manager without waiting, and a leader lacking it gets every scan refused.
-    let _ = o2_enterprise::enterprise::re_patterns::get_pattern_manager().await;
     let Some(user_id) = user_id else {
         return search::RawStreams::default();
     };
@@ -426,6 +445,9 @@ mod tests {
 
     #[tokio::test]
     async fn a_resolved_request_is_never_resolved_again() {
+        #[cfg(feature = "enterprise")]
+        let _ = o2_enterprise::enterprise::re_patterns::PATTERN_MANAGER
+            .set(o2_enterprise::enterprise::re_patterns::PatternManager::empty());
         let mut given = search::RawStreams::default();
         given.insert(StreamType::Logs, "app");
         let mut input = SearchInput::new("t", "org", StreamType::Logs, search::Request::default())

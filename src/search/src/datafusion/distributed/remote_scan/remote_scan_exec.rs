@@ -15,6 +15,7 @@
 
 use std::sync::Arc;
 
+use arrow_flight::error::FlightError;
 use arrow_schema::SchemaRef;
 use config::{
     meta::{inverted_index::IndexOptimizeMode, search::SearchEventType},
@@ -52,7 +53,7 @@ use crate::datafusion::{
             query_context::{EmptyStream, QueryContext, get_empty_stream, process_partial_err},
         },
     },
-    physical_optimizer::sdr_redact::resync_after_mismatch,
+    physical_optimizer::sdr_redact::{is_state_mismatch, resync_after_mismatch},
     physical_plan::shared_subplan_exec::strip_shared_subplan_markers,
 };
 
@@ -409,7 +410,7 @@ async fn get_remote_batch(
             tokio::select! {
                 batch = stream.next() => {
                     if let Some(batch) = batch {
-                        yield batch.map_err(|e| DataFusionError::Internal(format!("{e}")))
+                        yield batch.map_err(|e| stream_error(e, &org_id))
                     } else {
                         break;
                     }
@@ -440,6 +441,15 @@ fn remote_error(e: &tonic::Status, org_id: &str) -> DataFusionError {
             code.into()
         }
         None => DataFusionError::Execution(e.to_string()),
+    }
+}
+
+/// A refusal arriving mid-stream, as a region leader or a scan's final check sends it, fails
+/// the query like one from `do_get`.
+fn stream_error(e: FlightError, org_id: &str) -> DataFusionError {
+    match &e {
+        FlightError::Tonic(status) if is_state_mismatch(status) => remote_error(status, org_id),
+        _ => DataFusionError::Internal(e.to_string()),
     }
 }
 
@@ -499,6 +509,39 @@ mod tests {
             sdr_digest: None,
         };
         RemoteScanExec::new(input, node).unwrap()
+    }
+
+    #[test]
+    fn test_only_a_mismatch_refusal_mid_stream_fails_the_query() {
+        let other = tonic::Status::unavailable("tcp connect error");
+        let err = stream_error(FlightError::Tonic(Box::new(other)), "org");
+        assert!(matches!(err, DataFusionError::Internal(_)), "{err}");
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn test_a_mismatch_refusal_fails_the_query_and_resyncs_the_leader() {
+        use config::meta::stream::StreamType;
+        use infra::errors::{Error, ErrorCodes};
+
+        use crate::datafusion::physical_optimizer::sdr_redact::{
+            claim_resync, state_mismatch_reason,
+        };
+
+        let reason = state_mismatch_reason(StreamType::Logs, "mid_stream:app");
+        let status = Error::ErrorCode(ErrorCodes::ServiceUnavailable(reason))
+            .to_unavailable_status()
+            .unwrap();
+        let err = stream_error(FlightError::Tonic(Box::new(status)), "mid_stream_org");
+        assert!(matches!(
+            Error::from(err),
+            Error::ErrorCode(ErrorCodes::ServiceUnavailable(_))
+        ));
+        assert!(!claim_resync(
+            "mid_stream_org",
+            StreamType::Logs,
+            "mid_stream:app"
+        ));
     }
 
     #[test]

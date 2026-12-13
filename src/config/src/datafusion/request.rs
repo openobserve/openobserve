@@ -16,7 +16,7 @@
 use proto::cluster_rpc::{self, IndexInfo, QueryIdentifier, SearchInfo, SuperClusterInfo};
 
 use crate::meta::{
-    search::{RawStreams, default_use_cache},
+    search::{RawStreams, RedactionDigests, default_use_cache},
     self_reporting::protected_streams::{ProtectedReader, current_reader},
     stream::StreamType,
 };
@@ -45,6 +45,9 @@ pub struct Request {
     /// Adds the structured `profile` column to EXPLAIN ANALYZE output.
     pub analyze_profile: bool,
     pub raw_streams: RawStreams,
+    /// The digests scan nodes must match, fixed once per search; a stream missing here is
+    /// computed when the scan is dispatched.
+    pub sdr_digests: RedactionDigests,
 }
 
 impl Default for Request {
@@ -69,6 +72,7 @@ impl Default for Request {
             protected_reader: None,
             analyze_profile: false,
             raw_streams: RawStreams::default(),
+            sdr_digests: RedactionDigests::default(),
         }
     }
 }
@@ -106,6 +110,7 @@ impl Request {
             protected_reader: None,
             analyze_profile: false,
             raw_streams: RawStreams::default(),
+            sdr_digests: RedactionDigests::default(),
         }
     }
 
@@ -138,6 +143,10 @@ impl Request {
         self.raw_streams = raw_streams;
     }
 
+    pub fn set_sdr_digests(&mut self, sdr_digests: RedactionDigests) {
+        self.sdr_digests = sdr_digests;
+    }
+
     /// Mark the request with the protected-stream reader whose scope issues it, if any.
     pub fn mark_protected_reader(&mut self) {
         self.protected_reader = current_reader();
@@ -167,6 +176,7 @@ impl From<FlightSearchRequest> for Request {
             protected_reader: None,
             analyze_profile: false,
             raw_streams: RawStreams::from(req.raw_streams),
+            sdr_digests: RedactionDigests::default(),
         }
     }
 }

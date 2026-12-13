@@ -28,6 +28,7 @@ use config::{
 };
 use infra::errors::Error;
 
+pub use self::redaction::ScanEndCheck;
 use self::{
     index::apply_index_rules,
     plan::{apply_pushdown_rules, decode_plan, replace_table_scan},
@@ -38,11 +39,16 @@ use crate::{
     inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
 };
 
+/// The scan's context and plan, its stats so far and the check to run once it has finished.
+pub type ScanPlan = (
+    SessionContext,
+    Arc<dyn ExecutionPlan>,
+    ScanStats,
+    Option<ScanEndCheck>,
+);
+
 #[tracing::instrument(name = "service:search:grpc:flight:do_get::search", skip_all, fields(org_id = req.query_identifier.org_id))]
-pub async fn search(
-    trace_id: &str,
-    req: &FlightSearchRequest,
-) -> Result<(SessionContext, Arc<dyn ExecutionPlan>, ScanStats), Error> {
+pub async fn search(trace_id: &str, req: &FlightSearchRequest) -> Result<ScanPlan, Error> {
     log::info!("[trace_id {trace_id}] flight->search: start");
     let (ctx, physical_plan, source) = decode_plan(trace_id, req).await?;
     let settings = StreamSearchSettings::load(req, &source).await?;
@@ -117,5 +123,10 @@ pub async fn search(
                 .build()
         )
     );
-    Ok((ctx, physical_plan, scan_stats))
+    Ok((
+        ctx,
+        physical_plan,
+        scan_stats,
+        settings.redaction.end_check(),
+    ))
 }

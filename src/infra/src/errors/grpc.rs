@@ -59,6 +59,17 @@ impl ErrorCodes {
             _ => None,
         }
     }
+
+    /// The `Unavailable` status of a 503 carried through DataFusion; None for every other error.
+    pub fn unavailable_status_of(err: &DataFusionError) -> Option<tonic::Status> {
+        if let DataFusionError::External(external) = err.find_root()
+            && let Some(DataFusionErrorCode(code @ ErrorCodes::ServiceUnavailable(_))) =
+                external.downcast_ref::<DataFusionErrorCode>()
+        {
+            return Some(tonic::Status::unavailable(code.to_json()));
+        }
+        None
+    }
 }
 
 impl From<DataFusionError> for Error {
@@ -203,6 +214,21 @@ mod tests {
             relayed.to_unavailable_status().unwrap().message(),
             ErrorCodes::ServiceUnavailable("full".to_string()).to_json()
         );
+    }
+
+    #[test]
+    fn test_a_503_inside_datafusion_crosses_grpc_as_unavailable() {
+        let code: DataFusionError = ErrorCodes::ServiceUnavailable("full".to_string()).into();
+        let wrapped = DataFusionError::Shared(std::sync::Arc::new(code)).context("repartition");
+        let status = ErrorCodes::unavailable_status_of(&wrapped).unwrap();
+        assert!(matches!(
+            ErrorCodes::from_unavailable_status(&status),
+            Some(ErrorCodes::ServiceUnavailable(reason)) if reason == "full"
+        ));
+        let other: DataFusionError = ErrorCodes::SearchTimeout("slow".to_string()).into();
+        assert!(ErrorCodes::unavailable_status_of(&other).is_none());
+        let plain = DataFusionError::Execution("boom".to_string());
+        assert!(ErrorCodes::unavailable_status_of(&plain).is_none());
     }
 
     #[test]

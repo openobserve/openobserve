@@ -23,6 +23,7 @@ use datafusion::{common::Result, error::DataFusionError};
 use hashlink::lru_cache::LruCache;
 
 use super::partition::partition_optimizer::StreamingAggsPartitionStrategy;
+use crate::datafusion::physical_optimizer::sdr_redact::RedactionCheck;
 
 pub static GLOBAL_CACHE: LazyLock<Arc<StreamingAggsCache>> =
     LazyLock::new(|| Arc::new(StreamingAggsCache::default()));
@@ -65,17 +66,27 @@ pub fn set_partition_strategy(id: &str, strategy: StreamingAggsPartitionStrategy
     log::debug!("[StreamingAggs streaming_id: {id}] set_partition_strategy");
 }
 
-/// The redaction digest the id's cache key was built with; its searches must match it.
-pub fn set_redaction_digest(id: &str, digest: Option<String>) {
-    GLOBAL_CACHE.id_cache.set_redaction_digest(id, digest);
+/// The redaction state the id's cache key was built with; its searches must match it.
+pub fn set_redaction_check(id: &str, check: RedactionCheck) {
+    GLOBAL_CACHE.id_cache.set_redaction_check(id, check);
 }
 
 /// `None` when the id is unknown; `Some(None)` when its cache key holds no protected stream.
 pub fn get_redaction_digest(id: &str) -> Option<Option<String>> {
+    GLOBAL_CACHE.id_cache.get(id).map(|item| {
+        item.redaction
+            .as_ref()
+            .and_then(RedactionCheck::cache_digest)
+    })
+}
+
+/// Whether the redaction state changed since the id's cache key was built, so its cache
+/// must not be written.
+pub fn redaction_changed(id: &str) -> bool {
     GLOBAL_CACHE
         .id_cache
         .get(id)
-        .map(|item| item.redaction_digest)
+        .is_some_and(|item| item.redaction.as_ref().is_some_and(RedactionCheck::changed))
 }
 
 /// The user whose partition request registered the id; only that user may search with it.
@@ -217,8 +228,8 @@ impl StreamingIdCache {
         self.update(k, |item| item.set_partition_strategy(strategy));
     }
 
-    pub fn set_redaction_digest(&self, k: &str, digest: Option<String>) {
-        self.update(k, |item| item.redaction_digest = digest);
+    pub fn set_redaction_check(&self, k: &str, check: RedactionCheck) {
+        self.update(k, |item| item.redaction = Some(check));
     }
 
     pub fn set_owner(&self, k: &str, owner: Option<String>) {
@@ -296,7 +307,7 @@ pub struct StreamingIdItem {
     cache_file_path: String,
     cache_interval: i64, // Cache interval in minutes
     partition_strategy: Option<StreamingAggsPartitionStrategy>,
-    redaction_digest: Option<String>,
+    redaction: Option<RedactionCheck>,
     owner: Option<String>,
     files: Vec<Arc<String>>,
 }
@@ -316,7 +327,7 @@ impl StreamingIdItem {
             cache_file_path,
             cache_interval,
             partition_strategy: None,
-            redaction_digest: None,
+            redaction: None,
             owner: None,
             files: Vec::new(),
         }
@@ -356,7 +367,10 @@ impl StreamingIdItem {
         let file_size = size_of::<String>() + 2 * size_of::<usize>(); // Arc header + String
         size_of::<Self>()
             + self.cache_file_path.capacity()
-            + self.redaction_digest.as_ref().map_or(0, String::capacity)
+            + self
+                .redaction
+                .as_ref()
+                .map_or(0, RedactionCheck::memory_size)
             + self.owner.as_ref().map_or(0, String::capacity)
             + self
                 .partition_strategy

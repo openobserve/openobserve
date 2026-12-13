@@ -22,7 +22,7 @@ use config::{
     get_config, ider,
     meta::{
         dashboards::usage_report::DashboardInfo,
-        search,
+        search::{self, RedactionDigests},
         self_reporting::usage::{RequestStats, UsageType},
         sql::resolve_stream_names,
     },
@@ -39,7 +39,9 @@ use usage_reporting::report_request_usage_stats;
 
 use crate::{
     LeaderInfo, SEARCH_SERVER,
-    datafusion::physical_plan::streaming_aggs_exec,
+    datafusion::{
+        physical_optimizer::sdr_redact::stream_digests, physical_plan::streaming_aggs_exec,
+    },
     input::{CacheMode, SearchInput},
     inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
     partition,
@@ -93,6 +95,7 @@ pub(crate) async fn search(
     in_req: &search::Request,
     streaming: Option<StreamingAggs<'_>>,
     usage: UsageReport<'_>,
+    planned_digests: Option<&RedactionDigests>,
 ) -> Result<search::Response, Error> {
     let (org_id, stream_type) = (input.org_id.as_str(), input.stream_type);
     let user_id = input.user_id.clone();
@@ -171,13 +174,17 @@ pub(crate) async fn search(
     // Before the query is planned again in spawned tasks (cluster::http).
     request.mark_protected_reader();
     let meta = Sql::new_from_req(&request, &query).await?;
-    partition::aggregate::check_streaming_redaction(
-        org_id,
-        stream_type,
-        request.streaming_id.as_deref(),
-        &meta.stream_names,
-        &request.raw_streams,
-    )?;
+    crate::raw_streams::load_redaction_state().await?;
+    let digests = planned_digests.cloned().unwrap_or_else(|| {
+        stream_digests(
+            org_id,
+            stream_type,
+            &meta.stream_names,
+            Some(&request.raw_streams),
+        )
+    });
+    partition::aggregate::check_streaming_redaction(request.streaming_id.as_deref(), &digests)?;
+    request.set_sdr_digests(digests);
 
     // callers may share one trace_id across concurrent requests, e.g. Grafana via traceparent
     let registration = SEARCH_SERVER.register_leader(
