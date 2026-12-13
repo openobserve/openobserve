@@ -3490,11 +3490,16 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
         await flushPromises();
         expect(reads()).toBe(1);
 
-        await wrapper.setProps({ timeRange: { startTime: 1_000_500, endTime: 2_000_500 } });
+        await wrapper.setProps({ timeRange: { startTime: 3_000_000, endTime: 4_000_000 } });
+        await flushPromises();
+        expect(reads()).toBe(2);
+
+        // The window goes back to one the cache holds, in the same tick as the refresh.
+        await wrapper.setProps({ timeRange: { startTime: 1_000_000, endTime: 2_000_000 } });
         await wrapper.vm.refresh();
         await flushPromises();
 
-        expect(reads()).toBe(2);
+        expect(reads()).toBe(3);
       });
     });
 
