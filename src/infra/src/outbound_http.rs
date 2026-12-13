@@ -47,7 +47,7 @@
 use std::{fmt, time::Duration};
 
 use anyhow::Result;
-use config::utils::ssrf_guard::{SsrfGuard, build_safe_client};
+use config::utils::ssrf_guard::{SsrfGuard, build_safe_client, build_safe_client_no_redirects};
 use futures_util::StreamExt;
 use hmac::{Hmac, Mac};
 use http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
@@ -93,6 +93,8 @@ const HOP_BY_HOP_HEADERS: &[&str] = &[
 pub struct OutboundPolicy {
     pub max_response_bytes: usize,
     pub connect_timeout: Duration,
+    /// False when a request carries a value pinned to its endpoint's host.
+    pub follow_redirects: bool,
 }
 
 impl OutboundPolicy {
@@ -100,6 +102,7 @@ impl OutboundPolicy {
         Self {
             max_response_bytes,
             connect_timeout,
+            follow_redirects: true,
         }
     }
 }
@@ -109,6 +112,7 @@ impl Default for OutboundPolicy {
         Self {
             max_response_bytes: 1024 * 1024,
             connect_timeout: Duration::from_secs(10),
+            follow_redirects: true,
         }
     }
 }
@@ -236,6 +240,15 @@ impl OutboundClient {
         &self.policy
     }
 
+    /// The same client answering a 3xx with that response instead of following it.
+    pub fn without_redirects(&self) -> Self {
+        let policy = OutboundPolicy {
+            follow_redirects: false,
+            ..self.policy.clone()
+        };
+        Self::with_policy(self.subject, policy)
+    }
+
     fn reject<T>(&self, message: impl fmt::Display) -> Result<T, OutboundError> {
         Err(OutboundError::Policy(format!("{} {message}", self.subject)))
     }
@@ -329,11 +342,14 @@ impl OutboundClient {
         // Built per call because the total timeout is the caller's. The guard
         // work -- the DNS check on every resolved address and the revalidation of
         // every redirect target -- comes from `build_safe_client`.
-        let client = build_safe_client(
-            reqwest::Client::builder()
-                .timeout(timeout)
-                .connect_timeout(self.policy.connect_timeout),
-        )
+        let builder = reqwest::Client::builder()
+            .timeout(timeout)
+            .connect_timeout(self.policy.connect_timeout);
+        let client = if self.policy.follow_redirects {
+            build_safe_client(builder)
+        } else {
+            build_safe_client_no_redirects(builder)
+        }
         .map_err(|e| OutboundError::Transport(e.to_string()))?;
 
         let parsed_method = match reqwest::Method::from_bytes(method.as_bytes()) {
@@ -641,5 +657,75 @@ mod tests {
         assert!(!OutboundError::Policy("x".into()).is_retryable());
         assert!(!OutboundError::ResponseTooLarge(1024).is_retryable());
         assert!(!OutboundError::InvalidResponse("x".into()).is_retryable());
+    }
+
+    /// Runs the redirect test with loopback allowed, so a strict CI run checks it too.
+    #[test]
+    fn without_redirects_is_checked_under_the_strict_policy_too() {
+        if !guard_is_strict() {
+            return;
+        }
+        let test =
+            "outbound_http::tests::without_redirects_answers_a_redirect_instead_of_following_it";
+        let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+        for (name, _) in std::env::vars().filter(|(name, _)| name.contains("SSRF")) {
+            command.env_remove(name);
+        }
+        let output = command
+            .args(["--exact", test, "--nocapture"])
+            .env("ZO_SSRF_ALLOW_LOOPBACK", "true")
+            .env("O2_OUTBOUND_REDIRECT_CHILD", "1")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "{test} failed in its child process:\n{stdout}\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    /// Needs `ZO_SSRF_ALLOW_LOOPBACK=true`, since the endpoint is a local server.
+    #[tokio::test]
+    async fn without_redirects_answers_a_redirect_instead_of_following_it() {
+        if guard_is_strict() {
+            assert!(std::env::var_os("O2_OUTBOUND_REDIRECT_CHILD").is_none());
+            return;
+        }
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let mut served = 0;
+            while let Ok(Ok((mut stream, _))) =
+                tokio::time::timeout(Duration::from_millis(500), listener.accept()).await
+            {
+                let mut request = vec![0_u8; 4096];
+                let _ = tokio::io::AsyncReadExt::read(&mut stream, &mut request).await;
+                let response = format!(
+                    "HTTP/1.1 302 Found\r\nlocation: http://{address}/next\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+                );
+                tokio::io::AsyncWriteExt::write_all(&mut stream, response.as_bytes())
+                    .await
+                    .unwrap();
+                served += 1;
+            }
+            served
+        });
+        let request = OutboundRequest {
+            method: "POST".into(),
+            url: Url::parse(&format!("http://{address}/task")).unwrap(),
+            headers: vec![(
+                HeaderName::from_static("x-api-key"),
+                HeaderValue::from_static("k-1234"),
+            )],
+            body: Some("{}".into()),
+            timeout: Duration::from_secs(5),
+        };
+        let no_redirects = client().without_redirects();
+        assert!(!no_redirects.policy().follow_redirects);
+        assert!(client().policy().follow_redirects);
+        let response = no_redirects.send(request).await.unwrap();
+        assert_eq!(response.status, StatusCode::FOUND);
+        assert_eq!(server.await.unwrap(), 1);
     }
 }
