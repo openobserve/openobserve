@@ -787,7 +787,8 @@ describe("Slack settings: General and AutoObserve sections (S7)", () => {
     await flushPromises();
     await edit("#second");
     await save();
-    await flushPromises();
+    // Save runs the form's async schema check on a timer, so one flush can end before the request.
+    await vi.waitFor(() => expect(slack.putHelpContact).toHaveBeenCalledTimes(2));
 
     expect(vi.mocked(slack.putHelpContact).mock.calls.map((call) => call.slice(0, 3))).toEqual([
       ["acme", "inst-1", { help_contact: "#first" }],
