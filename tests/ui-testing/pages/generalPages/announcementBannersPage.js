@@ -112,6 +112,10 @@ export class AnnouncementBannersPage {
             await expect(this.addButton).toBeVisible({ timeout: 40000 });
             await loaded;
         }).toPass({ timeout: 90000 });
+        // Leaving an editor stores a draft on unload, and its restore dialog would cover the next editor.
+        await this.page.evaluate(() => {
+            Object.keys(localStorage).filter((k) => k.startsWith('o2_draft:announcement_banner:')).forEach((k) => localStorage.removeItem(k));
+        });
     }
 
     rowFor(message) {
