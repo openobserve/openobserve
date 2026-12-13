@@ -61,12 +61,6 @@ pub struct Linker {
     read_end: i64,
 }
 
-/// One edge found between two services, with what it shows.
-struct Found {
-    edge: LinkPathEdge,
-    verdict: EdgeVerdict,
-}
-
 impl Linker {
     /// `hub_edges` are the edges that carried calls in the last 24 hours, whole graph.
     pub fn new(
@@ -226,6 +220,12 @@ impl Linker {
             ..Default::default()
         }
     }
+}
+
+/// One edge found between two services, with what it shows.
+struct Found {
+    edge: LinkPathEdge,
+    verdict: EdgeVerdict,
 }
 
 fn path_edge(scope: &ScopeData, edge: &EdgeSeries, evidence: Vec<LinkEvidence>) -> LinkPathEdge {

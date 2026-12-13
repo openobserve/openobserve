@@ -72,9 +72,8 @@ struct Summary {
     written: usize,
 }
 
-/// Links the recent incidents of every org. `owns_claim` is read under each org's lock,
-/// because another region can take the claim mid-pass; the election is advisory, so two
-/// regions that start together can both run.
+/// Links the recent incidents of every org. `owns_claim` is read under each org's lock, since
+/// the election is advisory: two regions that start together can both run.
 pub async fn run_links<F, Fut>(owns_claim: F) -> anyhow::Result<()>
 where
     F: Fn() -> Fut,

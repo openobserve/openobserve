@@ -231,83 +231,6 @@ pub async fn get_current_topology(
     MetaHttpResponse::json(data)
 }
 
-/// The incidents the overlay lists when asked for; a viewer who may not list incidents is
-/// refused, on top of the graph's own check.
-#[cfg(feature = "enterprise")]
-async fn listed_incidents(
-    org_id: &str,
-    user_id: &str,
-    query: &ServiceGraphQuery,
-    window: (i64, i64),
-) -> Result<Option<Listed>, HttpResponse> {
-    if query.incidents != Some(true) {
-        return Ok(None);
-    }
-    let allowed = crate::auth::check_permissions(
-        org_id,
-        org_id,
-        user_id,
-        "incidents",
-        "LIST",
-        None,
-        true,
-        false,
-        false,
-    )
-    .await;
-    if let Some(refusal) = incidents_refusal(allowed) {
-        return Err(refusal);
-    }
-    match listed_in_window(org_id, window).await {
-        Ok(listed) => Ok(Some(listed)),
-        Err(e) => {
-            log::warn!("[ServiceGraph] incident listing failed for org '{org_id}': {e}");
-            Err(MetaHttpResponse::internal_error(e))
-        }
-    }
-}
-
-#[cfg(feature = "enterprise")]
-fn incidents_refusal(allowed: bool) -> Option<HttpResponse> {
-    (!allowed).then(|| MetaHttpResponse::forbidden("Unauthorized Access"))
-}
-
-/// The services both `around` and, with `around_incidents`, the listed incidents name; none when
-/// the reads are not narrowed.
-#[cfg(feature = "enterprise")]
-fn narrowing(query: &ServiceGraphQuery, listed: Option<&Listed>) -> Option<Vec<String>> {
-    let mut names: std::collections::BTreeSet<String> =
-        query.around_services().into_iter().flatten().collect();
-    if query.around_incidents == Some(true) {
-        names.extend(listed.map(services_of).into_iter().flatten());
-    }
-    (!names.is_empty()).then(|| names.into_iter().collect())
-}
-
-#[cfg(feature = "enterprise")]
-fn empty_graph(query: &ServiceGraphQuery) -> config::meta::service_graph::ServiceGraphData {
-    config::meta::service_graph::ServiceGraphData {
-        nodes: vec![],
-        edges: vec![],
-        meta: Some(config::meta::service_graph::TopologyMeta {
-            source: "v4".to_string(),
-            remembered: (query.remembered == Some(true)).then_some(RememberedStatus::Ok),
-            ..Default::default()
-        }),
-        incidents: None,
-    }
-}
-
-/// The trace streams `user_id` may read in `org_id`, `None` for all of them; read once per
-/// request, for the links whose evidence names streams.
-#[cfg(feature = "enterprise")]
-pub async fn viewer_trace_streams(
-    org_id: &str,
-    user_id: &str,
-) -> Result<Option<Vec<String>>, AuthzUnavailable> {
-    readable_trace_streams(org_id, user_id, None, &Scope::every()).await
-}
-
 #[cfg(any(feature = "enterprise", test))]
 pub fn trace_stream_query<'a>(org_id: &'a str, user_id: &'a str) -> ObjectsQuery<'a> {
     ObjectsQuery {
@@ -540,6 +463,83 @@ pub(crate) async fn readable_among<F: Future<Output = Vec<String>>>(
         names.sort();
         names
     }))
+}
+
+/// The trace streams `user_id` may read in `org_id`, `None` for all of them; read once per
+/// request, for the links whose evidence names streams.
+#[cfg(feature = "enterprise")]
+pub async fn viewer_trace_streams(
+    org_id: &str,
+    user_id: &str,
+) -> Result<Option<Vec<String>>, AuthzUnavailable> {
+    readable_trace_streams(org_id, user_id, None, &Scope::every()).await
+}
+
+/// The incidents the overlay lists when asked for; a viewer who may not list incidents is
+/// refused, on top of the graph's own check.
+#[cfg(feature = "enterprise")]
+async fn listed_incidents(
+    org_id: &str,
+    user_id: &str,
+    query: &ServiceGraphQuery,
+    window: (i64, i64),
+) -> Result<Option<Listed>, HttpResponse> {
+    if query.incidents != Some(true) {
+        return Ok(None);
+    }
+    let allowed = crate::auth::check_permissions(
+        org_id,
+        org_id,
+        user_id,
+        "incidents",
+        "LIST",
+        None,
+        true,
+        false,
+        false,
+    )
+    .await;
+    if let Some(refusal) = incidents_refusal(allowed) {
+        return Err(refusal);
+    }
+    match listed_in_window(org_id, window).await {
+        Ok(listed) => Ok(Some(listed)),
+        Err(e) => {
+            log::warn!("[ServiceGraph] incident listing failed for org '{org_id}': {e}");
+            Err(MetaHttpResponse::internal_error(e))
+        }
+    }
+}
+
+#[cfg(feature = "enterprise")]
+fn incidents_refusal(allowed: bool) -> Option<HttpResponse> {
+    (!allowed).then(|| MetaHttpResponse::forbidden("Unauthorized Access"))
+}
+
+/// The services `around` names and, with `around_incidents`, the listed incidents; none when
+/// the reads are not narrowed.
+#[cfg(feature = "enterprise")]
+fn narrowing(query: &ServiceGraphQuery, listed: Option<&Listed>) -> Option<Vec<String>> {
+    let mut names: std::collections::BTreeSet<String> =
+        query.around_services().into_iter().flatten().collect();
+    if query.around_incidents == Some(true) {
+        names.extend(listed.map(services_of).into_iter().flatten());
+    }
+    (!names.is_empty()).then(|| names.into_iter().collect())
+}
+
+#[cfg(feature = "enterprise")]
+fn empty_graph(query: &ServiceGraphQuery) -> config::meta::service_graph::ServiceGraphData {
+    config::meta::service_graph::ServiceGraphData {
+        nodes: vec![],
+        edges: vec![],
+        meta: Some(config::meta::service_graph::TopologyMeta {
+            source: "v4".to_string(),
+            remembered: (query.remembered == Some(true)).then_some(RememberedStatus::Ok),
+            ..Default::default()
+        }),
+        incidents: None,
+    }
 }
 
 #[cfg(feature = "enterprise")]

@@ -421,11 +421,6 @@ pub fn seen_nodes(read: &RememberedRead) -> Vec<MetricNode> {
         .collect()
 }
 
-fn is_weekday(ts_micros: i64) -> bool {
-    DateTime::from_timestamp_micros(ts_micros)
-        .is_some_and(|t| t.weekday().num_days_from_monday() < 5)
-}
-
 /// Samples an expectation at `ref_end` takes, and the fewest it needs: of its day's type.
 pub fn samples_wanted(ref_end: i64) -> (usize, usize) {
     if is_weekday(ref_end) {
@@ -459,6 +454,11 @@ pub fn same_type_windows(
 pub fn reference_slice(read: &RememberedRead, stream: &str, at: i64) -> Option<usize> {
     let cap = read.grid.floor_index(at);
     Member::new(read, stream, &[], cap).map(|m| m.ref_idx)
+}
+
+fn is_weekday(ts_micros: i64) -> bool {
+    DateTime::from_timestamp_micros(ts_micros)
+        .is_some_and(|t| t.weekday().num_days_from_monday() < 5)
 }
 
 /// The lower median, or `None` with fewer than `needed` samples.

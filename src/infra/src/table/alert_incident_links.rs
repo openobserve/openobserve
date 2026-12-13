@@ -253,24 +253,6 @@ pub async fn active_between_with<C: ConnectionTrait>(
     Ok((newest, total))
 }
 
-fn summaries(org_id: &str) -> sea_orm::Select<alert_incidents::Entity> {
-    use alert_incidents::Column as C;
-    alert_incidents::Entity::find()
-        .select_only()
-        .columns([
-            C::Id,
-            C::Status,
-            C::Severity,
-            C::Title,
-            C::GroupValues,
-            C::FirstAlertAt,
-            C::LastAlertAt,
-            C::ResolvedAt,
-        ])
-        .filter(C::OrgId.eq(org_id))
-        .filter(C::SecurityCase.eq(false))
-}
-
 pub async fn of_incident_with<C: ConnectionTrait>(
     conn: &C,
     org_id: &str,
@@ -352,6 +334,24 @@ pub async fn delete_for_incident_with<C: ConnectionTrait>(
         .exec(conn)
         .await?
         .rows_affected)
+}
+
+fn summaries(org_id: &str) -> sea_orm::Select<alert_incidents::Entity> {
+    use alert_incidents::Column as C;
+    alert_incidents::Entity::find()
+        .select_only()
+        .columns([
+            C::Id,
+            C::Status,
+            C::Severity,
+            C::Title,
+            C::GroupValues,
+            C::FirstAlertAt,
+            C::LastAlertAt,
+            C::ResolvedAt,
+        ])
+        .filter(C::OrgId.eq(org_id))
+        .filter(C::SecurityCase.eq(false))
 }
 
 fn active(row: alert_incident_links::Model) -> alert_incident_links::ActiveModel {

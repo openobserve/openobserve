@@ -142,31 +142,6 @@ pub fn split_scopes(
     scopes
 }
 
-fn open_scope<'a>(
-    scopes: &'a mut BTreeMap<(String, String), ScopeData>,
-    read: &RememberedRead,
-    env: &str,
-    stream: &str,
-) -> &'a mut ScopeData {
-    scopes
-        .entry((env.to_string(), stream.to_string()))
-        .or_insert_with(|| ScopeData {
-            env: env.to_string(),
-            stream: stream.to_string(),
-            read: RememberedRead {
-                grid: read.grid,
-                edges: vec![],
-                nodes: vec![],
-                coverage: read
-                    .coverage
-                    .get(stream)
-                    .map(|flags| BTreeMap::from([(stream.to_string(), flags.clone())]))
-                    .unwrap_or_default(),
-            },
-            failed: vec![],
-        })
-}
-
 /// The scope's silent and idle states with `at` as the reference time.
 pub fn scope_states(scope: &ScopeData, at: i64, flush_secs: i64) -> RememberedStates {
     compute_states(&scope.read, at, flush_secs, scope.env_scoped())
@@ -240,6 +215,21 @@ pub fn errors_evidence(
     ))
 }
 
+/// The cause of a silent edge: the called service when it stopped answering while the caller
+/// lives on, the caller when the called service is live; none with both silent or no expectation.
+pub fn silence_side(client: NodeView, server: NodeView) -> (SilentSide, Option<Cause>) {
+    if !(client.expects_traffic && server.expects_traffic) || (client.silent && server.silent) {
+        return (SilentSide::Edge, None);
+    }
+    if server.silent && client.live {
+        return (SilentSide::Server, Some(Cause::Server));
+    }
+    if server.live {
+        return (SilentSide::Client, Some(Cause::Client));
+    }
+    (SilentSide::Edge, None)
+}
+
 /// The edge's failure ratio in the same window on earlier days of the day's type, over the days
 /// that were fully processed and began after the edge first carried calls.
 fn baseline_ratio(
@@ -262,7 +252,7 @@ fn baseline_ratio(
         failed_calls += failed[day_lo..=day_hi].iter().sum::<f64>();
         total_calls += calls[day_lo..=day_hi].iter().sum::<f64>();
     }
-    (total_calls > 0.0).then(|| failed_calls / total_calls)
+    (total_calls > 0.0).then_some(failed_calls / total_calls)
 }
 
 /// The edge read silent at the window's end, with the side and the cause its nodes imply; not
@@ -292,20 +282,29 @@ fn silence_evidence(
     ))
 }
 
-/// A silent edge points from the called service to its caller when the called service stopped
-/// answering while the caller lives on, and from the caller to the called service when the
-/// called service is still live. Nothing with both silent or either without an expectation.
-pub fn silence_side(client: NodeView, server: NodeView) -> (SilentSide, Option<Cause>) {
-    if !(client.expects_traffic && server.expects_traffic) || (client.silent && server.silent) {
-        return (SilentSide::Edge, None);
-    }
-    if server.silent && client.live {
-        return (SilentSide::Server, Some(Cause::Server));
-    }
-    if server.live {
-        return (SilentSide::Client, Some(Cause::Client));
-    }
-    (SilentSide::Edge, None)
+fn open_scope<'a>(
+    scopes: &'a mut BTreeMap<(String, String), ScopeData>,
+    read: &RememberedRead,
+    env: &str,
+    stream: &str,
+) -> &'a mut ScopeData {
+    scopes
+        .entry((env.to_string(), stream.to_string()))
+        .or_insert_with(|| ScopeData {
+            env: env.to_string(),
+            stream: stream.to_string(),
+            read: RememberedRead {
+                grid: read.grid,
+                edges: vec![],
+                nodes: vec![],
+                coverage: read
+                    .coverage
+                    .get(stream)
+                    .map(|flags| BTreeMap::from([(stream.to_string(), flags.clone())]))
+                    .unwrap_or_default(),
+            },
+            failed: vec![],
+        })
 }
 
 fn node_view(scope: &ScopeData, states: &RememberedStates, name: &str, at: usize) -> NodeView {
@@ -440,9 +439,7 @@ mod tests {
     fn errors_evidence_starts_at_the_first_failing_slice() {
         let g = grid();
         let mut failed = vec![0.0; g.len];
-        for i in last() - 3..=last() {
-            failed[i] = 30.0;
-        }
+        failed[last() - 3..].fill(30.0);
         let hit = errors_evidence(&g, None, (&steady(100.0), &failed), hour()).unwrap();
         assert_eq!(hit.since, g.slice_end(last() - 3) - SLICE_MICROS);
         assert_eq!(hit.ratio, Some(120.0 / 1200.0));

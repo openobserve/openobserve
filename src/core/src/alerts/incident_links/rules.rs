@@ -76,63 +76,6 @@ pub enum LocationRule {
     Never,
 }
 
-pub fn location_rule(a: &LinkIncident, b: &LinkIncident) -> LocationRule {
-    let differs =
-        |x: &Option<String>, y: &Option<String>| matches!((x, y), (Some(x), Some(y)) if x != y);
-    if differs(&a.cluster, &b.cluster)
-        || differs(&a.namespace, &b.namespace)
-        || differs(&a.environment, &b.environment)
-    {
-        return LocationRule::Never;
-    }
-    if a.cluster.is_some() != b.cluster.is_some() {
-        return LocationRule::PossiblyRelatedAtMost;
-    }
-    LocationRule::Clear
-}
-
-/// The incidents `n` is tried against: other placed incidents that are unresolved or resolved in
-/// the last 30 minutes, with onset within 4 hours of `n`'s (an unresolved one with an older
-/// onset too), newest 200; incidents already linked to `n` always.
-pub fn candidates<'a>(
-    n: &LinkIncident,
-    pool: &'a [LinkIncident],
-    linked: &HashSet<String>,
-    now: i64,
-) -> Vec<&'a LinkIncident> {
-    let placed_other = |m: &&LinkIncident| m.id != n.id && m.service.is_some();
-    let eligible = |m: &&LinkIncident| {
-        let live = m.unresolved || m.resolved_at.is_some_and(|at| at >= now - RESOLVED_GRACE);
-        let near = (m.onset - n.onset).abs() <= FOUR_HOURS;
-        let older_open = m.unresolved && m.onset < n.onset - FOUR_HOURS;
-        live && (near || older_open)
-    };
-    let mut tried: Vec<&LinkIncident> = pool.iter().filter(placed_other).filter(eligible).collect();
-    tried.sort_by(|a, b| b.onset.cmp(&a.onset).then_with(|| a.id.cmp(&b.id)));
-    tried.truncate(MAX_CANDIDATES);
-    let already: Vec<&LinkIncident> = pool
-        .iter()
-        .filter(|m| m.id != n.id && linked.contains(&m.id))
-        .filter(|m| !tried.iter().any(|t| t.id == m.id))
-        .collect();
-    tried.extend(already);
-    tried
-}
-
-/// The span the evidence is read over, before the rollup's processed time cuts its end:
-/// `[max(earlier onset, later onset - 4 h) - 30 min, later onset + 30 min]`.
-pub fn evidence_window(a: &LinkIncident, b: &LinkIncident) -> (i64, i64) {
-    let (earlier, later) = (a.onset.min(b.onset), a.onset.max(b.onset));
-    let start = earlier.max(later - FOUR_HOURS) - EVIDENCE_PAD;
-    (start, later + EVIDENCE_PAD)
-}
-
-/// Whether `earlier` is an unresolved incident that opened more than 4 hours before `later`.
-pub fn is_older_open(a: &LinkIncident, b: &LinkIncident) -> bool {
-    let (earlier, later) = if a.onset <= b.onset { (a, b) } else { (b, a) };
-    earlier.unresolved && later.onset - earlier.onset > FOUR_HOURS
-}
-
 /// Which end of an edge the evidence names as the cause.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cause {
@@ -160,6 +103,84 @@ pub enum PairVerdict {
     Directed(String),
 }
 
+/// What the result table gives a pair.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    /// The service whose incident is the cause.
+    LikelyCause(String),
+    PossiblyRelated,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Limits {
+    /// Either end is a hub of its scope.
+    pub hub: bool,
+    pub location: Option<LocationRule>,
+    /// The earlier incident is unresolved and opened over 4 hours before the later one.
+    pub older_open: bool,
+}
+
+pub fn location_rule(a: &LinkIncident, b: &LinkIncident) -> LocationRule {
+    let differs =
+        |x: &Option<String>, y: &Option<String>| matches!((x, y), (Some(x), Some(y)) if x != y);
+    if differs(&a.cluster, &b.cluster)
+        || differs(&a.namespace, &b.namespace)
+        || differs(&a.environment, &b.environment)
+    {
+        return LocationRule::Never;
+    }
+    if a.cluster.is_some() != b.cluster.is_some() {
+        return LocationRule::PossiblyRelatedAtMost;
+    }
+    LocationRule::Clear
+}
+
+/// Placed, live incidents within 4 hours of `n`'s onset (older if unresolved), newest 200, and
+/// every incident already linked to `n`.
+pub fn candidates<'a>(
+    n: &LinkIncident,
+    pool: &'a [LinkIncident],
+    linked: &HashSet<String>,
+    now: i64,
+) -> Vec<&'a LinkIncident> {
+    let placed_other = |m: &&LinkIncident| m.id != n.id && m.service.is_some();
+    let eligible = |m: &&LinkIncident| {
+        let live = m.unresolved || m.resolved_at.is_some_and(|at| at >= now - RESOLVED_GRACE);
+        let near = (m.onset - n.onset).abs() <= FOUR_HOURS;
+        let older_open = m.unresolved && m.onset < n.onset - FOUR_HOURS;
+        live && (near || older_open)
+    };
+    let mut tried: Vec<&LinkIncident> = pool
+        .iter()
+        .filter(|_| n.service.is_some())
+        .filter(placed_other)
+        .filter(eligible)
+        .collect();
+    tried.sort_by(|a, b| b.onset.cmp(&a.onset).then_with(|| a.id.cmp(&b.id)));
+    tried.truncate(MAX_CANDIDATES);
+    let already: Vec<&LinkIncident> = pool
+        .iter()
+        .filter(|m| m.id != n.id && linked.contains(&m.id))
+        .filter(|m| !tried.iter().any(|t| t.id == m.id))
+        .collect();
+    tried.extend(already);
+    tried
+}
+
+/// The span the evidence is read over, before the rollup's processed time cuts its end:
+/// `[max(earlier onset, later onset - 4 h) - 30 min, later onset + 30 min]`.
+pub fn evidence_window(a: &LinkIncident, b: &LinkIncident) -> (i64, i64) {
+    let (earlier, later) = (a.onset.min(b.onset), a.onset.max(b.onset));
+    let start = earlier.max(later - FOUR_HOURS) - EVIDENCE_PAD;
+    (start, later + EVIDENCE_PAD)
+}
+
+/// Whether `earlier` is an unresolved incident that opened more than 4 hours before `later`.
+pub fn is_older_open(a: &LinkIncident, b: &LinkIncident) -> bool {
+    let (earlier, later) = if a.onset <= b.onset { (a, b) } else { (b, a) };
+    earlier.unresolved && later.onset - earlier.onset > FOUR_HOURS
+}
+
 /// Edges as `(client, server, verdict)`; errors already took precedence over silence on each.
 pub fn pair_verdict(edges: &[(&str, &str, EdgeVerdict)]) -> PairVerdict {
     let mut cause: Option<&str> = None;
@@ -181,23 +202,6 @@ pub fn pair_verdict(edges: &[(&str, &str, EdgeVerdict)]) -> PairVerdict {
         (true, Some(service)) => PairVerdict::Directed(service.to_string()),
         _ => PairVerdict::NoEvidence,
     }
-}
-
-/// What the result table gives a pair.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Outcome {
-    /// The service whose incident is the cause.
-    LikelyCause(String),
-    PossiblyRelated,
-}
-
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Limits {
-    /// Either end is a hub of its scope.
-    pub hub: bool,
-    pub location: Option<LocationRule>,
-    /// The earlier incident is unresolved and opened over 4 hours before the later one.
-    pub older_open: bool,
 }
 
 /// A likely cause needs directed evidence; possibly related needs only the edge, and never has
@@ -322,6 +326,19 @@ mod tests {
     }
 
     #[test]
+    fn an_incident_with_no_service_is_tried_only_against_its_links() {
+        let mut n = incident("n", Some("checkout"), 10);
+        n.service = None;
+        let pool = vec![
+            incident("near", Some("payments"), 20),
+            incident("old", Some("db"), 30),
+        ];
+        assert!(candidates(&n, &pool, &HashSet::new(), NOW).is_empty());
+        let linked: HashSet<String> = ["old".to_string()].into();
+        assert_eq!(ids(&candidates(&n, &pool, &linked, NOW)), ["old"]);
+    }
+
+    #[test]
     fn a_resolved_incident_older_than_four_hours_is_not_a_candidate() {
         let n = incident("n", Some("checkout"), 10);
         let pool = vec![resolved(incident("old", Some("db"), 10 + 300), 5)];
@@ -341,11 +358,10 @@ mod tests {
         let linked: HashSet<String> = ["c249", "closed"].map(String::from).into();
         let found = ids(&candidates(&n, &pool, &linked, NOW));
         assert_eq!(found.len(), 202);
-        assert!(found.contains(&"c199".to_string()));
-        assert!(!found.contains(&"c200".to_string()));
-        assert!(found.contains(&"c249".to_string()));
-        assert!(found.contains(&"closed".to_string()));
-        assert!(!found.contains(&"unplaced".to_string()));
+        let has = |id: &str| found.iter().any(|f| f == id);
+        assert!(has("c199") && !has("c200"));
+        assert!(has("c249") && has("closed"));
+        assert!(!has("unplaced"));
     }
 
     #[test]

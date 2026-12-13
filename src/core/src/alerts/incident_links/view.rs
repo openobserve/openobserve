@@ -47,11 +47,8 @@ pub async fn listed_in_window(org: &str, window: (i64, i64)) -> anyhow::Result<L
 
 /// The services the listed incidents name.
 pub fn services_of(listed: &Listed) -> Vec<String> {
-    let names: std::collections::BTreeSet<String> = listed
-        .rows
-        .iter()
-        .filter_map(|row| service_of(row))
-        .collect();
+    let names: std::collections::BTreeSet<String> =
+        listed.rows.iter().filter_map(service_of).collect();
     names.into_iter().collect()
 }
 

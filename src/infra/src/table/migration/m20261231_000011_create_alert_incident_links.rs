@@ -114,6 +114,25 @@ mod tests {
 
     use super::*;
 
+    #[test]
+    fn the_table_builds_on_both_backends_without_json_or_timestamp_columns() {
+        for sql in [
+            create_statement().to_string(PostgresQueryBuilder),
+            create_statement().to_string(SqliteQueryBuilder),
+        ] {
+            assert!(sql.contains(r#""path" text NOT NULL"#), "{sql}");
+            assert!(sql.contains(r#""created_at" bigint NOT NULL"#), "{sql}");
+            assert!(sql.contains(r#""updated_at" bigint NOT NULL"#), "{sql}");
+            assert!(
+                sql.contains(r#"PRIMARY KEY ("org_id", "incident_a", "incident_b")"#),
+                "{sql}"
+            );
+            assert!(!sql.contains("json") && !sql.contains("timestamp"), "{sql}");
+        }
+        let index = second_incident_index().to_string(PostgresQueryBuilder);
+        assert!(index.contains(r#"("org_id", "incident_b")"#), "{index}");
+    }
+
     #[tokio::test]
     async fn up_is_idempotent_and_down_drops() {
         let db = Database::connect("sqlite::memory:").await.unwrap();
