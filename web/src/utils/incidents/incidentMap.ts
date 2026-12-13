@@ -273,13 +273,19 @@ export function overlayView(
   for (const [nodeId, list] of severities) {
     badges.set(nodeId, { count: list.length, severity: highestSeverity(list) });
   }
-  const links: DrawnIncidentLink[] = [];
+  // One arrow per directed endpoint pair; the incident detail still lists every link.
+  const drawn = new Map<string, DrawnIncidentLink>();
   for (const link of overlay.links) {
     for (const source of incidentNodes.get(link.from) ?? []) {
       for (const target of incidentNodes.get(link.to) ?? []) {
-        if (source !== target) links.push({ source, target, kind: link.kind });
+        if (source === target) continue;
+        const key = JSON.stringify([source, target]);
+        const kept = drawn.get(key);
+        if (!kept) drawn.set(key, { source, target, kind: link.kind });
+        else if (link.kind === "likely_cause") kept.kind = "likely_cause";
       }
     }
   }
+  const links = [...drawn.values()];
   return { badges, links };
 }

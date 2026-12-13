@@ -315,6 +315,47 @@ describe("overlayView", () => {
     ]);
   });
 
+  describe("arrow dedupe", () => {
+    const graph = { nodes: [node("web"), node("svc")], edges: [edge("web", "svc")] };
+    const many = (prefix: string, service: string) =>
+      Array.from({ length: 50 }, (_, i) => incident(`${prefix}${i}`, service));
+
+    it("draws one arrow for 50 incidents on each of two linked services", () => {
+      const a = many("a", "web");
+      const b = many("b", "svc");
+      const links = a.flatMap((x) => b.map((y) => link(x.id, y.id)));
+      const o = overlay({ incidents: [...a, ...b], links });
+      expect(overlayView(o, graph, graph).links).toEqual([
+        { source: "web", target: "svc", kind: "likely_cause" },
+      ]);
+    });
+
+    it("keeps the strongest kind among links on one pair", () => {
+      const o = overlay({
+        incidents: [incident("a1", "web"), incident("a2", "web"), incident("b", "svc")],
+        links: [
+          link("a1", "b", "possibly_related"),
+          link("a2", "b"),
+          link("a1", "b", "possibly_related"),
+        ],
+      });
+      expect(overlayView(o, graph, graph).links).toEqual([
+        { source: "web", target: "svc", kind: "likely_cause" },
+      ]);
+    });
+
+    it("draws two arrows for opposite directions", () => {
+      const o = overlay({
+        incidents: [incident("a", "web"), incident("b", "svc")],
+        links: [link("a", "b"), link("b", "a")],
+      });
+      expect(overlayView(o, graph, graph).links).toEqual([
+        { source: "web", target: "svc", kind: "likely_cause" },
+        { source: "svc", target: "web", kind: "likely_cause" },
+      ]);
+    });
+  });
+
   it("draws nothing for an incident on a node the filter removed", () => {
     const o = overlay({
       incidents: [incident("a", "web"), incident("b", "svc", { severity: "P2" })],
