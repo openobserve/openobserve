@@ -57,3 +57,4 @@ vrl.workspace = true
 async-trait.workspace = true
 infra = { workspace = true, features = ["test-utils"] }
 o2_enterprise = { workspace = true, features = ["test-utils"] }
+tokio = { workspace = true, features = ["test-util"] }

@@ -96,8 +96,13 @@ pub async fn init() -> Result<()> {
         while let Some(event) = rx.recv().await {
             match event {
                 CoordinatorEvent::Meta(event) => {
+                    let mut closed = false;
                     let r = COORDINATOR_WATCHER_PREFIXES.read().await;
                     for (prefix, tx) in r.iter() {
+                        if tx.is_closed() {
+                            closed = true;
+                            continue;
+                        }
                         if event.key.starts_with(prefix) {
                             log::debug!(
                                 "[COORDINATOR::EVENTS] sending event to watcher: {:?}:{}, start_dt: {:?}",
@@ -112,6 +117,10 @@ pub async fn init() -> Result<()> {
                             }
                         }
                     }
+                    drop(r);
+                    if closed {
+                        prune_closed_watchers().await;
+                    }
                 }
             }
         }
@@ -125,6 +134,14 @@ pub async fn watch(prefix: &str) -> Result<Arc<mpsc::Receiver<crate::db::Event>>
     w.push((prefix.to_string(), tx));
     w.sort_by(|a, b| a.0.cmp(&b.0));
     Ok(Arc::new(rx))
+}
+
+/// A watcher that stopped and subscribed again leaves its old sender, which fails every send.
+async fn prune_closed_watchers() {
+    COORDINATOR_WATCHER_PREFIXES
+        .write()
+        .await
+        .retain(|(_, tx)| !tx.is_closed());
 }
 
 async fn create_stream() -> Result<()> {

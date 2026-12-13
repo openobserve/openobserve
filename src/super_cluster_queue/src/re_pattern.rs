@@ -90,7 +90,10 @@ pub(crate) async fn process(msg: Message) -> Result<()> {
                     infra::table::re_pattern::update_pattern(&id, &pattern).await?;
 
                     let mgr = get_pattern_manager().await?;
-                    mgr.update_pattern(id.clone(), pattern)?;
+                    // The region's other nodes still need the event; a field that fails is marked.
+                    if let Err(e) = mgr.update_pattern(id.clone(), pattern) {
+                        log::error!("[SUPER_CLUSTER:DB] pattern {id} did not build here: {e:#}");
+                    }
 
                     let cluster_coordinator = get_coordinator().await;
                     cluster_coordinator
@@ -165,8 +168,8 @@ pub(crate) async fn process(msg: Message) -> Result<()> {
                         })
                         .collect();
 
-                    let mgr = get_pattern_manager().await?;
-                    mgr.update_associations(&org, stype, &stream, update.remove, update.add)?;
+                    // Stored and announced first, so a field that cannot build here still
+                    // matches the sending region in the meta store and is marked, not dropped.
                     infra::table::re_pattern_stream_map::batch_process(added, removed).await?;
 
                     let cluster_coordinator = get_coordinator().await;
@@ -178,6 +181,15 @@ pub(crate) async fn process(msg: Message) -> Result<()> {
                             None,
                         )
                         .await?;
+
+                    let mgr = get_pattern_manager().await?;
+                    if let Err(e) =
+                        mgr.update_associations(&org, stype, &stream, update.remove, update.add)
+                    {
+                        log::error!(
+                            "[SUPER_CLUSTER:DB] associations of {org}/{stype}/{stream} did not build here: {e:#}"
+                        );
+                    }
                 }
             }
         }
@@ -191,4 +203,91 @@ pub(crate) async fn process(msg: Message) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use config::meta::stream::StreamType;
+    use infra::table::re_pattern::PatternEntry;
+    use o2_enterprise::enterprise::re_patterns::ApplyTime;
+
+    use super::*;
+
+    /// The global meta store CI configures through `ZO_META_STORE`, migrated once per binary.
+    async fn meta_store() -> bool {
+        static ONCE: tokio::sync::OnceCell<()> = tokio::sync::OnceCell::const_new();
+        if std::env::var("ZO_META_STORE").is_err() {
+            eprintln!("skipped: needs the meta store CI configures through ZO_META_STORE");
+            return false;
+        }
+        ONCE.get_or_init(|| async {
+            infra::db_init().await.expect("meta store");
+            infra::table::migrate().await.expect("migrations");
+        })
+        .await;
+        true
+    }
+
+    #[tokio::test]
+    async fn a_replicated_association_that_cannot_build_here_is_still_stored() {
+        if !meta_store().await {
+            return;
+        }
+        let now = config::utils::time::now_micros();
+        let org = format!("t_sc_rp_{now}");
+        let id = format!("bad_{now}");
+        let entry = PatternEntry {
+            id: id.clone(),
+            org: org.clone(),
+            name: id.clone(),
+            description: String::new(),
+            created_by: String::new(),
+            created_at: now,
+            updated_at: now,
+            pattern: "(".to_string(),
+        };
+        infra::table::re_pattern::add(entry.clone()).await.unwrap();
+        get_pattern_manager().await.unwrap().insert_pattern(entry);
+        let update = UpdateSettingsWrapper {
+            add: vec![PatternAssociation {
+                field: "msg".to_string(),
+                pattern_id: id.clone(),
+                policy: "Redact".to_string(),
+                apply_at: "AtSearch".to_string(),
+                ..Default::default()
+            }],
+            remove: vec![],
+        };
+        let message = RePatternsMessage::AssociationUpdate {
+            org: org.clone(),
+            stype: StreamType::Logs,
+            stream: "app".to_string(),
+            updates: db::re_pattern::association_event_payload(&update).unwrap(),
+        };
+        let msg = Message::new(
+            format!("/re_patterns/{org}"),
+            Some(serde_json::to_vec(&message).unwrap().into()),
+            None,
+            true,
+            MessageType::RePatternsTable,
+        );
+
+        process(msg).await.unwrap();
+
+        let stored = infra::table::re_pattern_stream_map::list_by_org(&org)
+            .await
+            .unwrap();
+        assert_eq!(stored.len(), 1);
+        assert_eq!(stored[0].pattern_id, id);
+        let mgr = get_pattern_manager().await.unwrap();
+        assert!(mgr.has_unbuilt_patterns(&org, StreamType::Logs, "app", ApplyTime::Search));
+        infra::table::re_pattern_stream_map::remove_associations_by_stream(
+            &org,
+            "app",
+            StreamType::Logs,
+        )
+        .await
+        .unwrap();
+        infra::table::re_pattern::remove(&org, &id).await.unwrap();
+    }
 }

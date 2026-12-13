@@ -13,8 +13,9 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use std::sync::Arc;
+use std::time::Duration;
 
+use anyhow::Context;
 use config::meta::stream::{PatternAssociation, StreamType, UpdateSettingsWrapper};
 use infra::{
     coordinator::get_coordinator,
@@ -28,12 +29,116 @@ use infra::{
         },
     },
 };
-use o2_enterprise::enterprise::re_patterns::get_pattern_manager;
+use o2_enterprise::enterprise::re_patterns::{PatternManager, get_pattern_manager};
+use tokio::{sync::mpsc, time::Instant};
 
 // DBKey to set patterns
 pub const RE_PATTERN_PREFIX: &str = "/re_patterns/";
 // DBKey to set re_pattern_associations
 pub const RE_PATTERN_ASSOCIATIONS_PREFIX: &str = "/re_pattern_associations/";
+
+// An event older than the coordinator stream's max age is lost silently; this bounds the drift.
+const RESYNC_INTERVAL: Duration = Duration::from_secs(600);
+const BACKOFF_START: Duration = Duration::from_secs(1);
+const BACKOFF_MAX: Duration = Duration::from_secs(60);
+const DB_READ_RETRY_DELAYS: [Duration; 3] = [
+    Duration::from_millis(200),
+    Duration::from_millis(400),
+    Duration::from_millis(800),
+];
+
+/// What applying one watched event leaves for the watcher loop.
+#[derive(Debug, PartialEq, Eq)]
+enum Applied {
+    Nothing,
+    /// The redaction of this org changed, so its stored public dashboard results are stale.
+    Org(String),
+    /// The meta store could not be read, so only a full resync brings this node in line.
+    Unsynced,
+}
+
+/// One coordinator prefix the pattern manager follows; `run_watcher` keeps it subscribed.
+trait Watcher {
+    const NAME: &'static str;
+
+    fn subscribe(
+        &self,
+    ) -> impl Future<Output = Result<mpsc::Receiver<Event>, anyhow::Error>> + Send;
+
+    fn resync(&self) -> impl Future<Output = Result<(), anyhow::Error>> + Send;
+
+    fn handle(&self, ev: Event) -> impl Future<Output = Result<Applied, anyhow::Error>> + Send;
+
+    fn org_changed(&self, org: &str) -> impl Future<Output = ()> + Send;
+}
+
+struct PatternWatcher(&'static PatternManager);
+
+impl Watcher for PatternWatcher {
+    const NAME: &'static str = "re_patterns";
+
+    async fn subscribe(&self) -> Result<mpsc::Receiver<Event>, anyhow::Error> {
+        subscribe(RE_PATTERN_PREFIX).await
+    }
+
+    async fn resync(&self) -> Result<(), anyhow::Error> {
+        self.0.reload_all().await
+    }
+
+    async fn handle(&self, ev: Event) -> Result<Applied, anyhow::Error> {
+        apply_pattern_event(self.0, ev, |id| async move {
+            infra::table::re_pattern::get(&id).await
+        })
+        .await
+    }
+
+    async fn org_changed(&self, org: &str) {
+        invalidate_public_dashboards(org).await;
+    }
+}
+
+struct AssociationWatcher(&'static PatternManager);
+
+impl Watcher for AssociationWatcher {
+    const NAME: &'static str = "re_pattern_associations";
+
+    async fn subscribe(&self) -> Result<mpsc::Receiver<Event>, anyhow::Error> {
+        subscribe(RE_PATTERN_ASSOCIATIONS_PREFIX).await
+    }
+
+    async fn resync(&self) -> Result<(), anyhow::Error> {
+        self.0.reload_all().await
+    }
+
+    async fn handle(&self, ev: Event) -> Result<Applied, anyhow::Error> {
+        apply_association_event(self.0, ev)
+    }
+
+    async fn org_changed(&self, org: &str) {
+        invalidate_public_dashboards(org).await;
+    }
+}
+
+/// Doubles from `BACKOFF_START` up to `BACKOFF_MAX`; a success starts it over.
+struct Backoff(Duration);
+
+impl Backoff {
+    fn next_delay(&mut self) -> Duration {
+        let delay = self.0;
+        self.0 = (delay * 2).min(BACKOFF_MAX);
+        delay
+    }
+
+    fn reset(&mut self) {
+        self.0 = BACKOFF_START;
+    }
+}
+
+impl Default for Backoff {
+    fn default() -> Self {
+        Self(BACKOFF_START)
+    }
+}
 
 pub async fn add(entry: PatternEntry) -> Result<PatternEntry, anyhow::Error> {
     match infra::table::re_pattern::add(entry.clone()).await {
@@ -217,7 +322,7 @@ pub async fn process_association_changes(
         update.add.clone(),
     )?;
 
-    let serialized = serde_json::to_vec(&update)?;
+    let serialized = association_event_payload(&update)?;
     let added = update
         .add
         .into_iter()
@@ -352,122 +457,216 @@ pub async fn warn_unenforceable_search_associations() {
     }
 }
 
-pub async fn watch_patterns() -> Result<(), anyhow::Error> {
-    let prefix = RE_PATTERN_PREFIX;
-    let cluster_coordinator = get_coordinator().await;
-    let mut events = cluster_coordinator.watch(prefix).await?;
-    let events = Arc::get_mut(&mut events).unwrap();
-    log::info!("Start watching re_patterns");
+/// The coordinator event body that announces an association change to every node.
+pub fn association_event_payload(
+    update: &UpdateSettingsWrapper<PatternAssociation>,
+) -> Result<Vec<u8>, serde_json::Error> {
+    serde_json::to_vec(update)
+}
 
+/// Follows pattern changes for the life of the process; no event or closed channel ends it.
+pub async fn watch_patterns() {
+    run_watcher(&PatternWatcher(pattern_manager().await)).await
+}
+
+/// Follows association changes for the life of the process; no event or closed channel ends it.
+pub async fn watch_pattern_associations() {
+    run_watcher(&AssociationWatcher(pattern_manager().await)).await
+}
+
+/// Retries until the manager loads, so a meta store that is briefly down stops no watcher.
+async fn pattern_manager() -> &'static PatternManager {
+    let mut backoff = Backoff::default();
     loop {
-        let ev = match events.recv().await {
-            Some(ev) => ev,
-            None => {
-                log::error!("watch_re_patterns: event channel closed");
-                return Ok(());
+        match get_pattern_manager().await {
+            Ok(mgr) => return mgr,
+            Err(e) => {
+                let delay = backoff.next_delay();
+                log::error!(
+                    "[re_pattern] pattern manager did not load, retrying in {delay:?}: {e}"
+                );
+                tokio::time::sleep(delay).await;
             }
-        };
-
-        match ev {
-            Event::Put(ev) => {
-                let pattern_id = ev.key.strip_prefix(prefix).unwrap();
-                let new_pattern = match infra::table::re_pattern::get(pattern_id).await {
-                    Ok(Some(val)) => val,
-                    Ok(None) => {
-                        log::error!("unexpected missing pattern for id {pattern_id}");
-                        continue;
-                    }
-                    Err(e) => {
-                        log::error!("Error getting value: {e}");
-                        continue;
-                    }
-                };
-                let mgr = get_pattern_manager().await?;
-                if mgr.check_pattern_exists(&new_pattern.id) {
-                    let org = new_pattern.org.clone();
-                    mgr.update_pattern(new_pattern.id, new_pattern.pattern)?;
-                    // Each node bumps once it holds the new regex, so the last bump follows it.
-                    invalidate_public_dashboards(&org).await;
-                } else {
-                    mgr.insert_pattern(new_pattern);
-                }
-            }
-            Event::Delete(ev) => {
-                let pattern_id = ev.key.strip_prefix(prefix).unwrap();
-                let mgr = get_pattern_manager().await?;
-                mgr.remove_pattern(pattern_id);
-            }
-            Event::Empty => {}
         }
     }
 }
 
-pub async fn watch_pattern_associations() -> Result<(), anyhow::Error> {
-    let prefix = RE_PATTERN_ASSOCIATIONS_PREFIX;
-    let cluster_coordinator = get_coordinator().await;
-    let mut events = cluster_coordinator.watch(prefix).await?;
-    let events = Arc::get_mut(&mut events).unwrap();
-    log::info!("Start watching re_pattern_associations");
+async fn subscribe(prefix: &str) -> Result<mpsc::Receiver<Event>, anyhow::Error> {
+    let events = get_coordinator().await.watch(prefix).await?;
+    std::sync::Arc::into_inner(events)
+        .ok_or_else(|| anyhow::anyhow!("the {prefix} event receiver is shared"))
+}
 
+async fn run_watcher<W: Watcher + Sync>(w: &W) {
+    let mut backoff = Backoff::default();
     loop {
-        let ev = match events.recv().await {
-            Some(ev) => ev,
-            None => {
-                log::error!("watch_re_pattern_associations: event channel closed");
-                return Ok(());
+        match w.subscribe().await {
+            Ok(events) => {
+                log::info!("Start watching {}", W::NAME);
+                drain_events(w, events, &mut backoff).await;
+                log::error!(
+                    "[re_pattern] {} event channel closed; subscribing again",
+                    W::NAME
+                );
             }
-        };
-
-        // there is no separate delete event for associations,
-        // everything is notified via put event only
-
-        match ev {
-            Event::Put(ev) => {
-                let combo = ev.key.strip_prefix(prefix).unwrap();
-                let splits = combo.split('/').collect::<Vec<_>>();
-                let org = splits[0];
-                let stype = StreamType::from(splits[1]);
-                let stream = splits[2];
-
-                let v = match ev.value.as_ref() {
-                    Some(v) => v,
-                    None => {
-                        log::error!(
-                            "expected value with pattern association message, found none, event : {ev:?}"
-                        );
-                        continue;
-                    }
-                };
-
-                let mut updates: UpdateSettingsWrapper<PatternAssociation> =
-                    match serde_json::from_slice(v) {
-                        Ok(v) => v,
-                        Err(e) => {
-                            log::error!(
-                                "error deserializing pattern association message : error: {e} event: {ev:?}"
-                            );
-                            continue;
-                        }
-                    };
-
-                degrade_unsupported_policies(org, stream, stype, &mut updates.add);
-
-                let mgr = get_pattern_manager().await?;
-                mgr.update_associations(org, stype, stream, updates.remove, updates.add)?;
-                invalidate_public_dashboards(org).await;
-            }
-            Event::Delete(ev) => {
-                let combo = ev.key.strip_prefix(prefix).unwrap();
-                let splits = combo.split('/').collect::<Vec<_>>();
-                let org = splits[0];
-                let stype = StreamType::from(splits[1]);
-                let stream = splits[2];
-
-                let mgr = get_pattern_manager().await?;
-                mgr.remove_stream_associations(org, stype, stream);
-            }
-            _ => {}
+            Err(e) => log::error!("[re_pattern] subscribing to {} failed: {e}", W::NAME),
         }
+        tokio::time::sleep(backoff.next_delay()).await;
+    }
+}
+
+/// Resyncs on start, every `RESYNC_INTERVAL`, and with backoff while one is owed; returns once
+/// the channel ends.
+async fn drain_events<W: Watcher + Sync>(
+    w: &W,
+    mut events: mpsc::Receiver<Event>,
+    backoff: &mut Backoff,
+) {
+    // Owed from the start: a change made before the subscription was never delivered here.
+    let mut owed = true;
+    let mut resync_at = Instant::now();
+    loop {
+        tokio::select! {
+            biased;
+            _ = tokio::time::sleep_until(resync_at) => match w.resync().await {
+                Ok(()) => {
+                    owed = false;
+                    backoff.reset();
+                    resync_at = Instant::now() + RESYNC_INTERVAL;
+                }
+                Err(e) => {
+                    owed = true;
+                    let delay = backoff.next_delay();
+                    log::error!(
+                        "[re_pattern] {} resync failed, retrying in {delay:?}: {e:#}",
+                        W::NAME
+                    );
+                    resync_at = Instant::now() + delay;
+                }
+            },
+            ev = events.recv() => {
+                let Some(ev) = ev else {
+                    return;
+                };
+                if apply_event(w, ev).await == Applied::Unsynced && !owed {
+                    owed = true;
+                    resync_at = Instant::now();
+                }
+            }
+        }
+    }
+}
+
+/// An error is logged with the event key and never returned: one bad event must not stop the loop.
+async fn apply_event<W: Watcher + Sync>(w: &W, ev: Event) -> Applied {
+    let key = match &ev {
+        Event::Put(data) | Event::Delete(data) => data.key.clone(),
+        Event::Empty => String::new(),
+    };
+    match w.handle(ev).await {
+        Ok(Applied::Org(org)) => {
+            w.org_changed(&org).await;
+            Applied::Org(org)
+        }
+        Ok(applied) => applied,
+        Err(e) => {
+            log::error!("[re_pattern] {} event {key} not applied: {e:#}", W::NAME);
+            Applied::Nothing
+        }
+    }
+}
+
+async fn apply_pattern_event<F, Fut>(
+    mgr: &PatternManager,
+    ev: Event,
+    fetch: F,
+) -> Result<Applied, anyhow::Error>
+where
+    F: Fn(String) -> Fut,
+    Fut: Future<Output = Result<Option<PatternEntry>, errors::DbError>>,
+{
+    match ev {
+        Event::Put(ev) => {
+            let id = pattern_id(&ev.key)?;
+            let entry = match fetch_pattern(&fetch, id).await {
+                Ok(Some(entry)) => entry,
+                Ok(None) => {
+                    log::error!("unexpected missing pattern for id {id}");
+                    return Ok(Applied::Nothing);
+                }
+                Err(e) => {
+                    log::error!("[re_pattern] cannot read pattern {id}, resyncing: {e}");
+                    return Ok(Applied::Unsynced);
+                }
+            };
+            let org = entry.org.clone();
+            mgr.upsert_pattern(entry)?;
+            // Each node bumps once it holds the new regex, so the last bump follows it.
+            Ok(Applied::Org(org))
+        }
+        Event::Delete(ev) => {
+            mgr.remove_pattern(pattern_id(&ev.key)?);
+            Ok(Applied::Nothing)
+        }
+        Event::Empty => Ok(Applied::Nothing),
+    }
+}
+
+async fn fetch_pattern<F, Fut>(fetch: &F, id: &str) -> Result<Option<PatternEntry>, errors::DbError>
+where
+    F: Fn(String) -> Fut,
+    Fut: Future<Output = Result<Option<PatternEntry>, errors::DbError>>,
+{
+    let mut result = fetch(id.to_string()).await;
+    for delay in DB_READ_RETRY_DELAYS {
+        let Err(e) = &result else {
+            break;
+        };
+        log::warn!("[re_pattern] reading pattern {id} failed, retrying in {delay:?}: {e}");
+        tokio::time::sleep(delay).await;
+        result = fetch(id.to_string()).await;
+    }
+    result
+}
+
+fn apply_association_event(mgr: &PatternManager, ev: Event) -> Result<Applied, anyhow::Error> {
+    // there is no separate delete event for associations,
+    // everything is notified via put event only
+    match ev {
+        Event::Put(ev) => {
+            let (org, stype, stream) = association_key(&ev.key)?;
+            let value = ev.value.as_ref().ok_or_else(|| {
+                anyhow::anyhow!("expected value with pattern association message, found none")
+            })?;
+            let mut updates: UpdateSettingsWrapper<PatternAssociation> =
+                serde_json::from_slice(value)
+                    .context("error deserializing pattern association message")?;
+            degrade_unsupported_policies(org, stream, stype, &mut updates.add);
+            mgr.update_associations(org, stype, stream, updates.remove, updates.add)?;
+            Ok(Applied::Org(org.to_string()))
+        }
+        Event::Delete(ev) => {
+            let (org, stype, stream) = association_key(&ev.key)?;
+            mgr.remove_stream_associations(org, stype, stream);
+            Ok(Applied::Nothing)
+        }
+        Event::Empty => Ok(Applied::Nothing),
+    }
+}
+
+fn pattern_id(key: &str) -> Result<&str, anyhow::Error> {
+    key.strip_prefix(RE_PATTERN_PREFIX)
+        .ok_or_else(|| anyhow::anyhow!("unexpected pattern key {key}"))
+}
+
+fn association_key(key: &str) -> Result<(&str, StreamType, &str), anyhow::Error> {
+    let mut parts = key
+        .strip_prefix(RE_PATTERN_ASSOCIATIONS_PREFIX)
+        .ok_or_else(|| anyhow::anyhow!("unexpected association key {key}"))?
+        .split('/');
+    match (parts.next(), parts.next(), parts.next()) {
+        (Some(org), Some(stype), Some(stream)) => Ok((org, StreamType::from(stype), stream)),
+        _ => Err(anyhow::anyhow!("unexpected association key {key}")),
     }
 }
 
@@ -540,7 +739,228 @@ pub fn degrade_unsupported_policies(
 
 #[cfg(test)]
 mod tests {
+    use std::{
+        collections::VecDeque,
+        sync::{
+            Mutex,
+            atomic::{AtomicUsize, Ordering},
+        },
+    };
+
     use super::*;
+
+    const ORG: &str = "watch_org";
+
+    enum Handler {
+        Associations,
+        // Every read of a pattern fails, and each attempt is counted.
+        UnreadablePatterns(AtomicUsize),
+    }
+
+    /// Drives `run_watcher` with scripted subscriptions and resyncs, over the real handlers.
+    struct Fake {
+        mgr: PatternManager,
+        handler: Handler,
+        receivers: Mutex<VecDeque<mpsc::Receiver<Event>>>,
+        // Senders of the channels handed out once `receivers` ran dry, kept so the loop waits.
+        idle: Mutex<Vec<mpsc::Sender<Event>>>,
+        resyncs: Mutex<VecDeque<Result<(), String>>>,
+        calls: Mutex<Vec<String>>,
+    }
+
+    impl Fake {
+        fn new(handler: Handler, receivers: Vec<mpsc::Receiver<Event>>) -> Self {
+            Self {
+                mgr: PatternManager::empty(),
+                handler,
+                receivers: Mutex::new(receivers.into()),
+                idle: Mutex::new(Vec::new()),
+                resyncs: Mutex::new(VecDeque::new()),
+                calls: Mutex::new(Vec::new()),
+            }
+        }
+
+        fn record(&self, call: &str) {
+            self.calls.lock().unwrap().push(call.to_string());
+        }
+
+        fn calls(&self) -> Vec<String> {
+            self.calls.lock().unwrap().clone()
+        }
+    }
+
+    impl Watcher for Fake {
+        const NAME: &'static str = "fake";
+
+        async fn subscribe(&self) -> Result<mpsc::Receiver<Event>, anyhow::Error> {
+            self.record("subscribe");
+            let next = self.receivers.lock().unwrap().pop_front();
+            Ok(next.unwrap_or_else(|| {
+                let (tx, rx) = mpsc::channel(1);
+                self.idle.lock().unwrap().push(tx);
+                rx
+            }))
+        }
+
+        async fn resync(&self) -> Result<(), anyhow::Error> {
+            self.record("resync");
+            let next = self.resyncs.lock().unwrap().pop_front();
+            next.unwrap_or(Ok(())).map_err(anyhow::Error::msg)
+        }
+
+        async fn handle(&self, ev: Event) -> Result<Applied, anyhow::Error> {
+            self.record("event");
+            match &self.handler {
+                Handler::Associations => apply_association_event(&self.mgr, ev),
+                Handler::UnreadablePatterns(reads) => {
+                    apply_pattern_event(&self.mgr, ev, |_| {
+                        reads.fetch_add(1, Ordering::SeqCst);
+                        async {
+                            Err::<Option<PatternEntry>, _>(errors::DbError::SeaORMError(
+                                "connection refused".into(),
+                            ))
+                        }
+                    })
+                    .await
+                }
+            }
+        }
+
+        async fn org_changed(&self, org: &str) {
+            self.record(&format!("changed:{org}"));
+        }
+    }
+
+    fn pattern(id: &str, regex: &str) -> PatternEntry {
+        PatternEntry {
+            id: id.to_string(),
+            org: ORG.to_string(),
+            name: id.to_string(),
+            description: String::new(),
+            created_by: String::new(),
+            created_at: 0,
+            updated_at: 0,
+            pattern: regex.to_string(),
+        }
+    }
+
+    fn association_put(stream: &str, pattern_id: &str) -> Event {
+        let update = UpdateSettingsWrapper {
+            add: vec![PatternAssociation {
+                field: "msg".to_string(),
+                pattern_id: pattern_id.to_string(),
+                policy: "Redact".to_string(),
+                apply_at: "AtSearch".to_string(),
+                ..Default::default()
+            }],
+            remove: vec![],
+        };
+        Event::Put(infra::db::EventData {
+            key: format!("{RE_PATTERN_ASSOCIATIONS_PREFIX}{ORG}/logs/{stream}"),
+            value: Some(association_event_payload(&update).unwrap().into()),
+            start_dt: None,
+        })
+    }
+
+    fn pattern_put(id: &str) -> Event {
+        Event::Put(infra::db::EventData {
+            key: format!("{RE_PATTERN_PREFIX}{id}"),
+            value: None,
+            start_dt: None,
+        })
+    }
+
+    async fn run_for(fake: &Fake, secs: u64) {
+        let ran = tokio::time::timeout(Duration::from_secs(secs), run_watcher(fake)).await;
+        assert!(ran.is_err(), "the watcher must never return");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_non_compiling_association_event_does_not_stop_the_watcher() {
+        let (tx, rx) = mpsc::channel(8);
+        let fake = Fake::new(Handler::Associations, vec![rx]);
+        fake.mgr.insert_pattern(pattern("bad", "("));
+        fake.mgr.insert_pattern(pattern("good", r"SECRET\d+"));
+        tx.send(association_put("s1", "bad")).await.unwrap();
+        tx.send(association_put("s2", "good")).await.unwrap();
+
+        run_for(&fake, 30).await;
+
+        assert_eq!(
+            fake.calls(),
+            [
+                "subscribe",
+                "resync",
+                "event",
+                "event",
+                format!("changed:{ORG}").as_str()
+            ]
+        );
+        let s2 = fake.mgr.get_associations(ORG, StreamType::Logs, "s2");
+        assert_eq!(s2.len(), 1);
+        assert_eq!(s2[0].pattern_id, "good");
+        assert!(
+            fake.mgr
+                .search_protection(ORG, StreamType::Logs, "s1")
+                .is_err()
+        );
+        drop(tx);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_closed_channel_subscribes_again_and_then_resyncs() {
+        let (closed_tx, closed_rx) = mpsc::channel(1);
+        drop(closed_tx);
+        let fake = Fake::new(Handler::Associations, vec![closed_rx]);
+
+        run_for(&fake, 30).await;
+
+        assert_eq!(fake.calls(), ["subscribe", "resync", "subscribe", "resync"]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_unreadable_pattern_owes_a_resync_until_one_succeeds() {
+        let (tx, rx) = mpsc::channel(8);
+        let fake = Fake::new(Handler::UnreadablePatterns(AtomicUsize::new(0)), vec![rx]);
+        fake.resyncs
+            .lock()
+            .unwrap()
+            .extend([Ok(()), Err("meta store down".to_string()), Ok(())]);
+        tx.send(pattern_put("p1")).await.unwrap();
+
+        run_for(&fake, 120).await;
+
+        let Handler::UnreadablePatterns(reads) = &fake.handler else {
+            unreachable!()
+        };
+        assert_eq!(reads.load(Ordering::SeqCst), 1 + DB_READ_RETRY_DELAYS.len());
+        // The failed resync is retried, and the success clears the debt: no further resync.
+        assert_eq!(
+            fake.calls(),
+            ["subscribe", "resync", "event", "resync", "resync"]
+        );
+        drop(tx);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_pattern_read_that_recovers_within_the_retries_applies_the_pattern() {
+        let mgr = PatternManager::empty();
+        let reads = AtomicUsize::new(0);
+        let applied = apply_pattern_event(&mgr, pattern_put("p1"), |id| {
+            let attempt = reads.fetch_add(1, Ordering::SeqCst);
+            async move {
+                if attempt < DB_READ_RETRY_DELAYS.len() {
+                    Err(errors::DbError::SeaORMError("connection refused".into()))
+                } else {
+                    Ok(Some(pattern(&id, r"\d+")))
+                }
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(applied, Applied::Org(ORG.to_string()));
+        assert!(mgr.check_pattern_exists("p1"));
+    }
 
     #[test]
     fn test_re_pattern_prefix_value() {

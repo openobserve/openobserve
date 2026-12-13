@@ -493,19 +493,24 @@ pub async fn update(
     use infra::table::re_pattern_stream_map::PatternPolicy;
     use o2_enterprise::enterprise::re_patterns::{PatternManager, get_pattern_manager};
 
-    match get_pattern_manager().await {
-        Ok(mgr) if mgr.get_pattern_org(&id).as_deref() == Some(org_id.as_str()) => {}
+    let mgr = match get_pattern_manager().await {
+        Ok(mgr) if mgr.get_pattern_org(&id).as_deref() == Some(org_id.as_str()) => mgr,
         Ok(_) => {
             return MetaHttpResponse::not_found(format!("Pattern with id {id} not found"));
         }
         Err(e) => {
             return MetaHttpResponse::internal_error(format!("Cannot get pattern manager : {e:?}"));
         }
-    }
+    };
 
     match PatternManager::test_pattern(req.pattern.clone(), "".to_string(), PatternPolicy::Redact) {
         Ok(_) => {}
         Err(e) => return MetaHttpResponse::bad_request(e),
+    }
+
+    // A regex valid alone can still fail to build beside the other patterns of a field it shares.
+    if let Err(e) = mgr.check_pattern_update(&id, &req.pattern) {
+        return MetaHttpResponse::bad_request(format!("{e:#}"));
     }
 
     // we can be fairly certain that in db we have proper json
