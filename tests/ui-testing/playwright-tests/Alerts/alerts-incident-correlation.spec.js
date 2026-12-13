@@ -20,7 +20,6 @@
  * - Test 5: Incident search filters the list [P1]
  * - Test 6: Related Alerts section shows correlated alerts with fire counts [P1]
  * - Test 7: Severity badge displays on incident detail [P1]
- * - Test 8: Alert Graph tab renders visualization [P2]
  * - Test 9: Telemetry tabs (Logs, Metrics, Traces) load without errors [P2]
  * - Test 10: Incident lifecycle: acknowledge → resolve → reopen [P0]
  */
@@ -908,40 +907,6 @@ test.describe("Incident Correlation Tests", { tag: '@enterprise' }, () => {
         testLogger.info('Returned to incident list');
 
         testLogger.info('=== Severity badge validation COMPLETE ===');
-    });
-
-    /**
-     * Test 8: Alert Graph tab renders visualization
-     *
-     * Validates:
-     * - Service Graph tab is clickable
-     * - Graph container renders (may show graph, loading, or empty state)
-     * - No uncaught errors when switching to this tab
-     */
-    test("Alert Graph tab renders visualization", {
-        tag: ['@incidentCorrelation', '@functional', '@P2', '@all']
-    }, async ({ page }) => {
-        testLogger.info('=== PHASE 1: Navigate to incident detail ===');
-
-        await pm.alertsPage.clickFirstIncidentRow();
-        await pm.alertsPage.waitForIncidentDetailToLoad();
-        testLogger.info('Opened incident detail');
-
-        testLogger.info('=== PHASE 2: Click Alert Graph tab ===');
-
-        await pm.alertsPage.clickIncidentDetailTab('serviceGraph');
-        testLogger.info('Clicked serviceGraph tab');
-
-        // 2.1 Verify the service graph tab content rendered (graph OR detail page intact)
-        await pm.alertsPage.expectServiceGraphTabContentVisible();
-        testLogger.info('Alert Graph tab rendered without errors');
-
-        // 2.3 Navigate back
-        await pm.alertsPage.clickIncidentDetailBackButton();
-        await pm.alertsPage.waitForIncidentsToLoad();
-        testLogger.info('Returned to incident list');
-
-        testLogger.info('=== Alert Graph tab validation COMPLETE ===');
     });
 
     /**

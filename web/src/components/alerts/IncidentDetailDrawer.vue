@@ -665,9 +665,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 :format-time="momentOf"
                 :format-span="spanOf"
               />
-              <div v-if="activeTab === 'serviceGraph'" class="absolute inset-0 flex flex-col">
-                <IncidentUnfoldGraph :incident="incidentDetails" />
-              </div>
 
               <!-- Alert Triggers Tab Content -->
               <div v-if="activeTab === 'alertTriggers'" class="flex flex-1 overflow-hidden">
@@ -1343,7 +1340,6 @@ import TelemetryCorrelationDashboard from "@/plugins/correlation/TelemetryCorrel
 import ServiceNameLabel from "@/components/shared/ServiceNameLabel.vue";
 import CorrelatedLogsTable from "@/plugins/correlation/CorrelatedLogsTable.vue";
 import AiFactoryImpactCard from "@/components/aiFactory/AiFactoryImpactCard.vue";
-import IncidentUnfoldGraph from "./IncidentUnfoldGraph.vue";
 import IncidentRCAAnalysis from "./IncidentRCAAnalysis.vue";
 import IncidentTimeline from "./IncidentTimeline.vue";
 import IncidentOverviewAlerts from "./IncidentOverviewAlerts.vue";
@@ -1413,7 +1409,6 @@ const DEFAULT_INCIDENT_TAB_ORDER = [
   "report",
   "overview",
   "activity",
-  "serviceGraph",
   "alertTriggers",
   "logs",
   "metrics",
@@ -1425,7 +1420,6 @@ const TAB_TEST_IDS: Record<IncidentTab, string> = {
   report: "incident-report-tab",
   overview: "incident-overview-tab",
   activity: "incident-activity-tab",
-  serviceGraph: "incident-alert-graph-tab",
   alertTriggers: "incident-alert-triggers-tab",
   logs: "incident-logs-tab",
   metrics: "incident-metrics-tab",
@@ -1474,7 +1468,6 @@ export default defineComponent({
     TelemetryCorrelationDashboard,
     ServiceNameLabel,
     CorrelatedLogsTable,
-    IncidentUnfoldGraph,
     IncidentAlertTriggersTable,
     IncidentFindingDetails,
     IssueLogsLink,
@@ -1696,7 +1689,6 @@ export default defineComponent({
       report: t("alerts.incidents.reportTab"),
       overview: t("alerts.insights.tabs.overview"),
       activity: t("alerts.incidents.activityTab"),
-      serviceGraph: t("alerts.incidents.alertGraph"),
       alertTriggers: t("alerts.incidents.alertTriggers"),
       logs: t("common.logs"),
       metrics: t("search.metrics"),

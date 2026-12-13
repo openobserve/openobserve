@@ -240,7 +240,6 @@ describe("IncidentDetailDrawer.vue", () => {
       global: {
         plugins: [i18n, store, router],
         stubs: {
-          IncidentUnfoldGraph: true,
           SREChat: true,
           // Use custom stubs that accept props so we can test them
           TelemetryCorrelationDashboard: {
@@ -539,7 +538,7 @@ describe("IncidentDetailDrawer.vue", () => {
         createAlert({ alert_id: "a1", alert_fired_at: now - 20 * MIN }),
         createAlert({ alert_id: "a2", alert_fired_at: now - 10 * MIN }),
       ];
-      await mountWith(triggers, {}, { IncidentUnfoldGraph: false });
+      await mountWith(triggers, {});
       await openTab("incidentAnalysis");
 
       expect(analysis().props("firings")).toEqual(triggers);
@@ -551,8 +550,6 @@ describe("IncidentDetailDrawer.vue", () => {
         lastFiring: now - 10 * MIN,
       });
       expect(analysis().props("incidentEvents")).toEqual(events);
-      await openTab("serviceGraph");
-      expect(wrapper.findComponent({ name: "IncidentUnfoldGraph" }).exists()).toBe(true);
       expect(incidentsService.getEvents).toHaveBeenCalledTimes(1);
     });
 
@@ -611,7 +608,7 @@ describe("IncidentDetailDrawer.vue", () => {
       expect(analysis().props("alertsNow")).toBeNull();
     });
 
-    it("gives the same age in the header, on the card and in the side panel", async () => {
+    it("gives the header the age on the server clock", async () => {
       serverSkew.ms = -6 * 60 * 60_000;
       const serverNow = (Date.now() + serverSkew.ms) * 1000;
       listAlerts.mockResolvedValue({ data: { list: [alertRow("a1", 3, serverNow)] } });
@@ -625,20 +622,12 @@ describe("IncidentDetailDrawer.vue", () => {
           createAlert({ alert_id: "a1", alert_fired_at: serverNow - 3 * MIN }),
         ],
         {},
-        { IncidentUnfoldGraph: false, ODrawer: drawerStub },
+        { ODrawer: drawerStub },
       );
       expect(tooltips()).toContain("Last firing in this incident 3 min ago");
       expect(wrapper.get('[data-test="incident-detail-live-chip"]').text()).toBe(
         "1 of 1 alert firing now",
       );
-
-      await openTab("serviceGraph");
-      expect(wrapper.get('[data-test="autoobserve-unfold-live-alert-a1"]').text()).toBe(
-        "Firing now",
-      );
-      await wrapper.get('[data-test="autoobserve-unfold-card-alert-a1"]').trigger("click");
-      await flushPromises();
-      expect(wrapper.get('[data-test="incident-alert-panel-state"]').text()).toBe("Firing now");
     });
   });
 
@@ -2408,8 +2397,8 @@ describe("IncidentDetailDrawer.vue", () => {
       ],
       [
         "slots the Report tab after Incident Analysis in an order saved before it existed",
-        ["overview", "activity", "incidentAnalysis", "serviceGraph"],
-        ["overview", "activity", "incidentAnalysis", "report", "serviceGraph"],
+        ["overview", "activity", "incidentAnalysis", "alertTriggers"],
+        ["overview", "activity", "incidentAnalysis", "report", "alertTriggers"],
       ],
     ])("migrates a saved tab order: %s", async (_case, saved, expected) => {
       localStorage.setItem("o2_incident_detail_tab_order", JSON.stringify(saved));
