@@ -17,6 +17,11 @@ export class AlertFormRegressionPage {
     this.lookBack = page.locator('[data-test="alert-settings-period-input-field"]');
     this.previewCard = page.locator('[data-test="add-alert-preview-card"]');
     this.previewQueryFailed = page.locator('[data-test="add-alert-preview-query-failed"]');
+    this.advancedTab = page.locator('[data-test="add-alert-tab-advanced"]');
+    this.addCompareWindow = page.locator('[data-test="multi-time-range-alerts-add-btn"]');
+    this.compareWindowButtons = page.locator('[data-test="date-time-btn"]');
+    this.customDuration = page.getByRole('spinbutton', { name: 'Duration', exact: true });
+    this.importRenameInput = page.locator('[data-test="alert-import-name-input"]');
   }
 
   /** Opens an existing alert; `folder: null` opens the link without `?folder`, as an old bookmark does. */
@@ -77,6 +82,27 @@ export class AlertFormRegressionPage {
   async expectPreviewQueryFailedWithoutVerdict() {
     await expect(this.previewQueryFailed).toBeVisible({ timeout: 60000 });
     await expect(this.previewCard).not.toContainText(/WOULD (NOT )?TRIGGER/i);
+  }
+
+  /** Adds a Compare with Past window and types `minutes` into its Custom box. */
+  async addCompareWindowWithCustomMinutes(minutes) {
+    await this.advancedTab.click();
+    await expect(this.addCompareWindow).toBeVisible({ timeout: 20000 });
+    await this.addCompareWindow.click();
+    const windowButton = this.compareWindowButtons.last();
+    await windowButton.click();
+    await this.customDuration.fill(String(minutes));
+    await this.page.keyboard.press('Escape');
+    await expect(windowButton).toContainText(`Past ${minutes} Minutes`);
+  }
+
+  async expectCompareWindow(label) {
+    await this.advancedTab.click();
+    await expect(this.compareWindowButtons.last()).toContainText(label, { timeout: 20000 });
+  }
+
+  async expectImportRenameBox() {
+    await expect(this.importRenameInput.first()).toBeVisible({ timeout: 20000 });
   }
 
   async expectCron(expression) {
