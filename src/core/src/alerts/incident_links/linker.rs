@@ -184,8 +184,16 @@ impl Linker {
         let Some(scope) = self.scopes.get(key) else {
             return (vec![], false);
         };
+        let hub = self
+            .hubs
+            .get(key)
+            .is_some_and(|shape| shape.is_hub(a) || shape.is_hub(b));
         let ref_idx = reference_slice(&scope.read, &scope.stream, at);
         let last = ref_idx.unwrap_or_else(|| scope.read.grid.floor_index(at));
+        let edges = scope.edges_between(a, b, last);
+        if edges.is_empty() {
+            return (vec![], hub);
+        }
         let states_key = (key.clone(), scope.read.grid.floor_index(at));
         if self.states.as_ref().is_some_and(|(k, _)| *k != states_key) {
             self.states = None;
@@ -193,8 +201,7 @@ impl Linker {
         let (_, states) = self
             .states
             .get_or_insert_with(|| (states_key, scope_states(scope, at, self.flush_secs)));
-        let found = scope
-            .edges_between(a, b, last)
+        let found = edges
             .into_iter()
             .map(|edge| {
                 let EdgeJudgement { evidence, verdict } =
@@ -205,10 +212,6 @@ impl Linker {
                 }
             })
             .collect();
-        let hub = self
-            .hubs
-            .get(key)
-            .is_some_and(|shape| shape.is_hub(a) || shape.is_hub(b));
         (found, hub)
     }
 
@@ -444,6 +447,28 @@ mod tests {
         assert_eq!(edge.evidence[0].failed, Some(360));
         // the same pair asked the other way round gives the same answer
         assert_eq!(l.link(&payments, &checkout), Some(found));
+    }
+
+    #[test]
+    fn a_pair_with_no_edge_computes_no_states() {
+        let edges = vec![
+            edge(STREAM, "checkout", "payments", steady(100.0)),
+            edge(STREAM, "ledger", "orders", steady(100.0)),
+        ];
+        let mut l = linker(edges, vec![], vec![], vec![]);
+        let (checkout, ledger) = (
+            incident("checkout-inc", "checkout", 30),
+            incident("ledger-inc", "ledger", 20),
+        );
+        assert!(
+            l.states_key(&checkout, &ledger).is_some(),
+            "one scope holds both"
+        );
+        assert!(l.link(&checkout, &ledger).is_none());
+        assert!(l.states.is_none());
+        let (checkout, payments) = checkout_and_payments();
+        l.link(&checkout, &payments);
+        assert!(l.states.is_some());
     }
 
     #[test]

@@ -16,7 +16,10 @@
 //! What one call edge shows inside an evidence window: failed calls and silence. The silence
 //! test is the remembered topology's own (§3.4); this adds only the window and the direction.
 
-use std::{collections::BTreeMap, mem::take};
+use std::{
+    collections::{BTreeMap, HashMap},
+    mem::take,
+};
 
 use config::meta::{
     alerts::incident_links::{LinkEvidence, SilentSide},
@@ -46,6 +49,8 @@ pub struct ScopeData {
     pub read: RememberedRead,
     /// Failed calls per edge key; none for a key that never failed a call.
     pub failed: Vec<EdgeSeries>,
+    /// Positions in `read.edges` by unordered service pair, without entry and self edges.
+    pairs: HashMap<(String, String), Vec<usize>>,
 }
 
 impl ScopeData {
@@ -56,16 +61,23 @@ impl ScopeData {
             let stream = &e.key.trace_stream;
             self.read.last_seen_slice(stream, &e.calls, last).is_some()
         };
-        self.read
-            .edges
-            .iter()
-            .filter(|e| !e.is_entry() && e.key.client != e.key.server)
-            .filter(|e| {
-                let (c, s) = (e.key.client.as_str(), e.key.server.as_str());
-                (c == a && s == b) || (c == b && s == a)
-            })
+        self.pairs
+            .get(&unordered(a, b))
+            .into_iter()
+            .flatten()
+            .map(|i| &self.read.edges[*i])
             .filter(|e| carried(e))
             .collect()
+    }
+
+    fn index_pairs(&mut self) {
+        let edges = self.read.edges.iter().enumerate();
+        for (i, e) in edges.filter(|(_, e)| !e.is_entry() && e.key.client != e.key.server) {
+            self.pairs
+                .entry(unordered(&e.key.client, &e.key.server))
+                .or_default()
+                .push(i);
+        }
     }
 
     fn processed(&self) -> Option<&[bool]> {
@@ -143,6 +155,7 @@ pub fn split_scopes(
             scope.read.nodes.push(node);
         }
     }
+    scopes.values_mut().for_each(ScopeData::index_pairs);
     scopes
 }
 
@@ -323,7 +336,13 @@ fn open_scope<'a>(
                     .unwrap_or_default(),
             },
             failed: vec![],
+            pairs: HashMap::new(),
         })
+}
+
+fn unordered(a: &str, b: &str) -> (String, String) {
+    let (low, high) = if a <= b { (a, b) } else { (b, a) };
+    (low.to_string(), high.to_string())
 }
 
 fn node_view(scope: &ScopeData, states: &RememberedStates, name: &str, at: usize) -> NodeView {
