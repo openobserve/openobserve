@@ -15,7 +15,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
-  <div class="scroll h-full w-full overflow-auto" data-test="markdown-renderer-scroll-container">
+  <div
+    class="scroll h-full w-full overflow-auto [anchor-scope:all]"
+    data-test="markdown-renderer-scroll-container"
+  >
     <div
       ref="contentRef"
       :class="['prose prose-sm max-w-none px-2 py-1', isDark && 'prose-invert']"
@@ -28,7 +31,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 import { defineComponent, inject, ref, watchEffect } from "vue";
 import { useTheme } from "@/composables/useTheme";
 import { renderMarkdownPanel } from "@/utils/dashboard/markdownPanel";
-import { DATA_DASHBOARD_KEY } from "@/utils/dashboard/panelResourceGuard";
+import { GUARDED_DASHBOARD_KEY } from "@/utils/dashboard/panelResourceGuard";
 import { useI18nTyped } from "@/types/i18n";
 
 export default defineComponent({
@@ -56,7 +59,7 @@ export default defineComponent({
     const { t } = useI18nTyped();
 
     const contentRef = ref<HTMLElement | null>(null);
-    const dataDashboard = inject(DATA_DASHBOARD_KEY, null);
+    const guardedDashboard = inject(GUARDED_DASHBOARD_KEY, null);
 
     // the guarded fragment is the DOM that mounts; re-parsing serialized HTML could differ from it
     watchEffect(
@@ -67,7 +70,7 @@ export default defineComponent({
           { tabId: props.tabId, panelId: props.panelId },
           {
             allLabel: t("dashboard.variableQueryValueSelector.all"),
-            guardAll: dataDashboard?.value === true,
+            guardAll: guardedDashboard?.value === true,
           },
         );
         contentRef.value?.replaceChildren(fragment);

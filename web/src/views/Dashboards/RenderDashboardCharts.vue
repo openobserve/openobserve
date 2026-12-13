@@ -414,7 +414,7 @@ import "gridstack/dist/gridstack.min.css";
 import { panelDownloadRegistry, panelCsvRegistry } from "@/utils/panelDownloadRegistry";
 import ODialog from "@/lib/overlay/Dialog/ODialog.vue";
 import ViewPanel from "@/components/dashboards/viewPanel/ViewPanel.vue";
-import { DATA_DASHBOARD_KEY, dashboardShowsDataValues } from "@/utils/dashboard/panelResourceGuard";
+import { GUARDED_DASHBOARD_KEY, dashboardGuardsPanels } from "@/utils/dashboard/panelResourceGuard";
 import type { LayoutMode } from "@/components/dashboards/layoutMode";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 
@@ -661,8 +661,8 @@ export default defineComponent({
     // Provide to child components (VariablesValueSelector, etc.)
     provide("variablesManager", variablesManager);
     provide(
-      DATA_DASHBOARD_KEY,
-      computed(() => dashboardShowsDataValues(props.dashboardData)),
+      GUARDED_DASHBOARD_KEY,
+      computed(() => dashboardGuardsPanels(props.dashboardData)),
     );
 
     const { getStream } = useStreams(t);
