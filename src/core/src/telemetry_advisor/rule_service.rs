@@ -192,6 +192,16 @@ pub async fn list_rules(org: &str, user: &str) -> Result<Vec<RuleView>, ReadErro
 pub async fn stop_tracking(org: &str, user: &str, id: &str) -> Result<(), ReadError> {
     let rule = tracked(org, user, id).await?;
     let pending_since = now_micros() - PENDING_STALE_MICROS;
+    // A timed-out apply may still have saved its write, so a stale row is reconciled first.
+    if rule.state == advisor_rules::PENDING && rule.created_at < pending_since {
+        let valid = validate_target(org, &target_of(&rule)?).map_err(ReadError::Invalid)?;
+        if rule_apply::confirm_if_landed(org, &rule, &valid).await? {
+            return Err(ReadError::Conflict(
+                "the change was saved after all, so the rule is tracked now; stop tracking it again to remove it from the list"
+                    .to_string(),
+            ));
+        }
+    }
     if advisor_rules::delete_settled(get_orm_client_rw().await, org, &rule.id, pending_since)
         .await?
     {
@@ -207,19 +217,7 @@ pub async fn stop_tracking(org: &str, user: &str, id: &str) -> Result<(), ReadEr
 
 pub async fn effect(org: &str, user: &str, id: &str) -> Result<EffectView, ReadError> {
     let rule = tracked(org, user, id).await?;
-    let target = RuleTarget {
-        kind: rule.kind.parse().map_err(|e: String| anyhow::anyhow!(e))?,
-        stream_type: StreamType::from(rule.stream_type.as_str()),
-        stream_name: rule.stream_name.clone(),
-        condition: rule
-            .condition
-            .as_deref()
-            .map(serde_json::from_str)
-            .transpose()
-            .map_err(anyhow::Error::from)?,
-        field: rule.field.clone(),
-    };
-    let valid = validate_target(org, &target).map_err(|e| anyhow::anyhow!(e))?;
+    let valid = validate_target(org, &target_of(&rule)?).map_err(|e| anyhow::anyhow!(e))?;
     let schema = stream_schema(org, &valid).await?;
     let condition_sql = condition_sql(&valid, &schema).await?;
     let fleet = rule_apply::fleet_effect(org, &rule).await?;
@@ -249,6 +247,12 @@ async fn with_plan(
     if valid.target.kind == RuleKind::Rows {
         let slot = rule_apply::pipeline_slot(org, valid).await?;
         (view.auto, view.auto_blocked) = rule_apply::plan_of(&slot, &valid.target.stream_name);
+        if view.kept_condition.is_none() && view.auto.is_none() {
+            view.not_offered = Some(
+                "A pipeline condition cannot write the opposite of a range test without also dropping records whose field is not a number, and the Advisor cannot write its own pipeline for this rule, so drop these rows at the sender."
+                    .to_string(),
+            );
+        }
     }
     Ok(view)
 }
@@ -264,6 +268,22 @@ async fn tracked(
     let stream_type = StreamType::from(rule.stream_type.as_str());
     require_readable(org, user, stream_type, &rule.stream_name).await?;
     Ok(rule)
+}
+
+/// The target a stored rule was registered with.
+fn target_of(rule: &advisor_rules::Model) -> Result<RuleTarget, ReadError> {
+    Ok(RuleTarget {
+        kind: rule.kind.parse().map_err(|e: String| anyhow::anyhow!(e))?,
+        stream_type: StreamType::from(rule.stream_type.as_str()),
+        stream_name: rule.stream_name.clone(),
+        condition: rule
+            .condition
+            .as_deref()
+            .map(serde_json::from_str)
+            .transpose()
+            .map_err(anyhow::Error::from)?,
+        field: rule.field.clone(),
+    })
 }
 
 fn not_found(id: &str) -> ReadError {

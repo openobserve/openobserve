@@ -232,7 +232,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             >
               {{ raw(preview.pipeline.not_offered) }}
             </OBanner>
-            <template v-else-if="preview.pipeline.kept_text">
+            <template v-else-if="preview.pipeline.kept_text || preview.pipeline.auto">
               <OBanner
                 v-if="preview.pipeline.auto"
                 variant="info"
@@ -264,9 +264,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               }}</OText>
               <OCodeBlock
                 :code="
-                  preview.pipeline.auto
+                  (preview.pipeline.auto
                     ? (preview.pipeline.auto_text ?? preview.pipeline.kept_text)
-                    : preview.pipeline.kept_text
+                    : preview.pipeline.kept_text) ?? ''
                 "
                 lang="sql"
                 copyable
@@ -379,9 +379,11 @@ const previewQuery = useQuery(() =>
 const preview = computed(() => previewQuery.data.value ?? null);
 const target = computed<RuleTarget | null>(() => body.value?.target ?? null);
 
+let countedSql = "";
 const runCount = () => {
   const query = preview.value?.count;
   if (!query || !target.value) return;
+  countedSql = query.sql;
   count.run({
     streamType: "logs",
     sql: query.sql,
@@ -389,14 +391,17 @@ const runCount = () => {
     endTime: query.end_time,
   });
 };
-watch(() => preview.value?.count, runCount);
+// After the flush the preview query has moved to the current target, so a stale one never counts.
 watch(
-  () => dropRequest.open,
-  (open) => {
-    if (!open) count.cancel();
-    // A cached preview does not change on reopen, so an unfinished count starts again here.
-    else if (count.state.value !== "done" || count.partial.value) runCount();
+  () => [dropRequest.open, preview.value?.count] as const,
+  ([open, query]) => {
+    if (!open) return count.cancel();
+    if (!query) return;
+    const settled =
+      count.state.value === "running" || (count.state.value === "done" && !count.partial.value);
+    if (query.sql !== countedSql || !settled) runCount();
   },
+  { flush: "post" },
 );
 
 const fieldsQuery = useQuery(() =>

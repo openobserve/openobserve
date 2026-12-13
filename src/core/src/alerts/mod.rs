@@ -22,7 +22,8 @@ use config::{
     meta::{
         alerts::{
             AggFunction, AlertConditionParams, Condition, ConditionList, Operator, QueryCondition,
-            QueryType, TriggerCondition, TriggerEvalResults, grouping::GroupObservation,
+            QueryType, TriggerCondition, TriggerEvalResults, condition_ops::scalar_text,
+            grouping::GroupObservation,
         },
         search::{Request, SearchEventContext, SearchEventType, SqlQuery},
         sql::{TableReferenceExt, resolve_stream_names_with_type},
@@ -1083,7 +1084,8 @@ impl ConditionExt for Condition {
         }
         match val {
             Value::String(v) => {
-                let con_val = self.value.as_str().unwrap_or_default().trim_matches('"');
+                let literal = scalar_text(&self.value).unwrap_or_default();
+                let con_val = literal.trim_matches('"');
                 let (val, con_val) = if self.is_case_insensitive() {
                     (
                         std::borrow::Cow::Owned(v.to_lowercase()),
@@ -1389,7 +1391,8 @@ fn evaluate_condition(
     match val {
         Value::String(v) => {
             let val = v.as_str();
-            let con_val = condition_value.as_str().unwrap_or_default();
+            let literal = scalar_text(condition_value).unwrap_or_default();
+            let con_val = literal.as_ref();
 
             // Handle case-insensitive comparison
             if ignore_case {
@@ -1428,6 +1431,15 @@ fn evaluate_condition(
 /// hold.
 fn evaluate_typed(val: &Value, operator: &Operator, literal: &Value) -> bool {
     let unequal = matches!(operator, Operator::NotEqualTo | Operator::NotContains);
+    // A text column stores a number or boolean as its text, which the preview's LIKE then reads.
+    if matches!(val, Value::Number(_) | Value::Bool(_))
+        && matches!(operator, Operator::Contains | Operator::NotContains)
+    {
+        let (Some(text), Some(needle)) = (scalar_text(val), scalar_text(literal)) else {
+            return unequal;
+        };
+        return text.contains(needle.as_ref()) == matches!(operator, Operator::Contains);
+    }
     match val {
         Value::Number(number) => {
             let val = number.as_f64().unwrap_or_default();
@@ -1446,7 +1458,6 @@ fn evaluate_typed(val: &Value, operator: &Operator, literal: &Value) -> bool {
                 Operator::GreaterThanEquals => val >= literal,
                 Operator::LessThan => val < literal,
                 Operator::LessThanEquals => val <= literal,
-                Operator::NotContains => true,
                 _ => false,
             }
         }
@@ -1462,7 +1473,6 @@ fn evaluate_typed(val: &Value, operator: &Operator, literal: &Value) -> bool {
             match operator {
                 Operator::EqualTo => *val == literal,
                 Operator::NotEqualTo => *val != literal,
-                Operator::NotContains => true,
                 _ => false,
             }
         }

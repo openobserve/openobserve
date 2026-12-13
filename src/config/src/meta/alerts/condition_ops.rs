@@ -87,14 +87,18 @@ pub fn evaluate_extended(
             }
         }
         Operator::ReMatch | Operator::ReNotMatch => {
-            let (Value::String(field), Some(pattern)) = (field_value, condition_value.as_str())
-            else {
+            let negated = matches!(operator, Operator::ReNotMatch);
+            let Some(pattern) = condition_value.as_str() else {
                 return Some(false);
             };
-            let Some(matched) = regex_is_match(pattern, case_insensitive, field) else {
+            // A text column stores a number as its text, so the pattern reads that text.
+            let Some(field) = scalar_text(field_value) else {
                 return Some(false);
             };
-            matched == matches!(operator, Operator::ReMatch)
+            let Some(matched) = regex_is_match(pattern, case_insensitive, &field) else {
+                return Some(false);
+            };
+            matched != negated
         }
         _ => return None,
     };
@@ -229,7 +233,7 @@ fn value_in_list(
 }
 
 /// Text of a scalar, borrowed for strings and numbers (stored as text under arbitrary_precision).
-fn scalar_text(value: &Value) -> Option<Cow<'_, str>> {
+pub fn scalar_text(value: &Value) -> Option<Cow<'_, str>> {
     match value {
         Value::String(s) => Some(Cow::Borrowed(s.as_str())),
         Value::Number(n) => Some(Cow::Borrowed(n.as_str())),
@@ -395,6 +399,16 @@ mod tests {
             json!("^GET"),
             true
         ));
+    }
+
+    #[test]
+    fn test_regex_reads_a_number_as_text_and_skips_lists() {
+        assert!(eval(Operator::ReMatch, json!(200), json!("^2"), false));
+        assert!(eval(Operator::ReNotMatch, json!(200), json!("^x"), false));
+        for field in [json!(null), json!([1]), json!({"a": 1})] {
+            assert!(!eval(Operator::ReMatch, field.clone(), json!("1"), false));
+            assert!(!eval(Operator::ReNotMatch, field, json!("1"), false));
+        }
     }
 
     #[test]

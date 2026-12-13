@@ -263,11 +263,12 @@ pub fn validate_target(org: &str, target: &RuleTarget) -> Result<ValidTarget, St
     })
 }
 
-/// The condition a pipeline keeps: every record the rule does not match, missing fields
-/// included.
+/// The condition a pipeline keeps: every record the rule does not match, missing fields included;
+/// none for a range test, whose opposite a V2 condition cannot write.
 pub fn kept_condition(valid: &ValidTarget) -> Option<ConditionGroup> {
     let terms = valid.terms();
-    if terms.is_empty() {
+    // Without NOT, the opposite of a range test also fails on a value that is not a number.
+    if terms.is_empty() || terms.iter().any(|t| is_ordering(t.operator)) {
         return None;
     }
     let mut kept = Vec::new();
@@ -510,6 +511,16 @@ fn target_hash(target: &RuleTarget) -> String {
 }
 
 /// The opposite operator, and whether the rule's own operator is true for a missing field.
+fn is_ordering(operator: Operator) -> bool {
+    matches!(
+        operator,
+        Operator::GreaterThan
+            | Operator::GreaterThanEquals
+            | Operator::LessThan
+            | Operator::LessThanEquals
+    )
+}
+
 fn complement(operator: Operator) -> Option<(Operator, bool)> {
     Some(match operator {
         Operator::EqualTo => (Operator::NotEqualTo, false),

@@ -17,6 +17,7 @@
 
 use config::{
     meta::{
+        alerts::ConditionList,
         pipeline::Pipeline,
         stream::{StreamParams, StreamType},
         telemetry_advisor_rules::{
@@ -33,7 +34,7 @@ use infra::{
     table::{
         advisor_rules::{self, NewRule, PENDING},
         entity::fleet_configs::Model as FleetConfig,
-        fleet_configs, fleet_rollouts, fleets,
+        fleet_collectors, fleet_configs, fleet_rollouts,
     },
 };
 use o2_enterprise::enterprise::{
@@ -43,8 +44,8 @@ use o2_enterprise::enterprise::{
         settings::get_settings_with,
     },
     telemetry_advisor::{
-        FleetFacts, FleetState, TargetClass, TargetSignal, add_processor, delivered_at,
-        fleet_state, runs_processor, stream_targets, unified_diff,
+        FleetFacts, FleetRollout, FleetState, TargetClass, TargetSignal, add_processor,
+        delivered_at, fleet_state, runs_processor, stream_targets, unified_diff,
     },
 };
 
@@ -222,7 +223,7 @@ pub async fn apply(
         .await
         .unwrap_or_else(|_| {
             Err(ReadError::Other(anyhow::anyhow!(
-                "the change took too long and was stopped; check the pipeline or draft before trying again"
+                "the change did not finish within two minutes and may still be saved; the rule stays pending, so check the pipeline or draft before trying again"
             )))
         })
 }
@@ -290,6 +291,45 @@ pub fn plan_of(slot: &PipelineSlot, stream: &str) -> (Option<PipelinePlan>, Opti
     }
 }
 
+/// Confirms a pending rule whose write landed after its apply gave up; whether it did.
+pub async fn confirm_if_landed(
+    org: &str,
+    rule: &advisor_rules::Model,
+    valid: &ValidTarget,
+) -> Result<bool, ReadError> {
+    let landed = if let Some(id) = &rule.pipeline_id {
+        let wanted = advisor_pipeline_condition(None, valid);
+        let stored = infra::pipeline::get_by_id(id)
+            .await
+            .ok()
+            .and_then(|p| advisor_condition(&p, org, &rule.stream_name));
+        match (wanted, stored) {
+            (
+                Some(ConditionList::AndNode { and: wanted }),
+                Some(ConditionList::AndNode { and }),
+            ) => wanted.iter().all(|w| and.contains(w)),
+            _ => false,
+        }
+    } else if let Some(config_id) = &rule.fleet_config_id {
+        let kind: RuleKind = rule.kind.parse().map_err(|e: String| anyhow::anyhow!(e))?;
+        let processor = processor_id(kind, &rule.id);
+        let draft = fleet_configs::get_with(get_orm_client_ro().await, org, config_id)
+            .await?
+            .and_then(|c| c.draft_yaml)
+            .is_some_and(|d| runs_processor(&d, &processor));
+        draft
+            || !versions_carrying(org, rule, config_id, &processor)
+                .await?
+                .is_empty()
+    } else {
+        false
+    };
+    if landed {
+        confirm(org, &rule.id).await?;
+    }
+    Ok(landed)
+}
+
 /// Where a Fleet rule stands; `None` when the configuration is gone.
 pub async fn fleet_effect(
     org: &str,
@@ -304,38 +344,17 @@ pub async fn fleet_effect(
     };
     let kind: RuleKind = rule.kind.parse().map_err(|e: String| anyhow::anyhow!(e))?;
     let processor = processor_id(kind, &rule.id);
-    let base = rule.fleet_base_version.unwrap_or(0);
-    let mut versions_carrying = Vec::new();
-    for version in fleet_configs::list_versions_with(conn, org, &config_id).await? {
-        if version.version <= base {
-            continue;
-        }
-        if let Some(row) =
-            fleet_configs::get_version_with(conn, org, &config_id, version.version).await?
-            && runs_processor(&row.yaml, &processor)
-        {
-            versions_carrying.push(version.version);
-        }
-    }
-    let rollouts = fleet_rollouts::events_for_config_with(conn, org, &config_id)
-        .await?
-        .into_iter()
-        .map(|(version, status, events)| (version, status, delivered_at(&events)))
-        .collect();
-    let stable_versions = fleets::list_with(conn, org)
-        .await?
-        .into_iter()
-        .filter(|f| f.stable_config_id.as_deref() == Some(config_id.as_str()))
-        .filter_map(|f| f.stable_config_version)
-        .collect();
+    let versions_carrying = versions_carrying(org, rule, &config_id, &processor).await?;
+    let running_fleets =
+        fleet_collectors::fleets_running_with(conn, org, &config_id, &versions_carrying).await?;
     let facts = FleetFacts {
         draft_carries: config
             .draft_yaml
             .as_deref()
             .is_some_and(|d| runs_processor(d, &processor)),
         versions_carrying,
-        rollouts,
-        stable_versions,
+        rollouts: rollouts_of(org, &config_id).await?,
+        running_fleets,
     };
     let (state, version, started_at) = match fleet_state(&facts) {
         FleetState::DraftInFleet => ("draft_in_fleet", None, None),
@@ -720,6 +739,48 @@ fn pipeline_error(e: crate::pipeline::db::PipelineError) -> ReadError {
         }
         other => ReadError::Other(anyhow::anyhow!(other.to_string())),
     }
+}
+
+/// Published versions after the rule's base that run its processor.
+async fn versions_carrying(
+    org: &str,
+    rule: &advisor_rules::Model,
+    config_id: &str,
+    processor: &str,
+) -> Result<Vec<i64>, ReadError> {
+    let conn = get_orm_client_ro().await;
+    let base = rule.fleet_base_version.unwrap_or(0);
+    let mut carrying = Vec::new();
+    for version in fleet_configs::list_versions_with(conn, org, config_id).await? {
+        if version.version <= base {
+            continue;
+        }
+        if let Some(row) =
+            fleet_configs::get_version_with(conn, org, config_id, version.version).await?
+            && runs_processor(&row.yaml, processor)
+        {
+            carrying.push(version.version);
+        }
+    }
+    Ok(carrying)
+}
+
+/// The configuration's rollouts, each marked with whether a collector ran its version.
+async fn rollouts_of(org: &str, config_id: &str) -> Result<Vec<FleetRollout>, ReadError> {
+    let conn = get_orm_client_ro().await;
+    let rows = fleet_rollouts::events_for_config_with(conn, org, config_id).await?;
+    let ids: Vec<String> = rows.iter().map(|(id, ..)| id.clone()).collect();
+    let ran = fleet_rollouts::ran_with(conn, org, &ids).await?;
+    Ok(rows
+        .into_iter()
+        .map(|(id, fleet_id, version, status, events)| FleetRollout {
+            ran: ran.contains(&id),
+            fleet_id,
+            version,
+            status,
+            delivered_at: delivered_at(&events),
+        })
+        .collect())
 }
 
 fn not_droppable() -> ReadError {

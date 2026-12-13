@@ -369,6 +369,28 @@ pub async fn count_by_config_with<C: ConnectionTrait>(
         .collect())
 }
 
+/// Fleets with a collector now running one of `versions` of `config_id`.
+pub async fn fleets_running_with<C: ConnectionTrait>(
+    conn: &C,
+    org_id: &str,
+    config_id: &str,
+    versions: &[i64],
+) -> Result<Vec<String>, errors::Error> {
+    if versions.is_empty() {
+        return Ok(Vec::new());
+    }
+    Ok(Entity::find()
+        .select_only()
+        .column(Column::FleetId)
+        .distinct()
+        .filter(Column::OrgId.eq(org_id))
+        .filter(Column::EffectiveConfigId.eq(config_id))
+        .filter(Column::EffectiveConfigVersion.is_in(versions.iter().copied()))
+        .into_tuple()
+        .all(conn)
+        .await?)
+}
+
 pub async fn count_on_version_with<C: ConnectionTrait>(
     conn: &C,
     org_id: &str,
@@ -426,6 +448,30 @@ mod tests {
 
     fn ids_of(ids: &[&str]) -> Vec<String> {
         ids.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[tokio::test]
+    async fn fleets_running_reads_the_effective_config() {
+        let db = db().await;
+        let running = |id: &str, fleet: &str, version: i64| Model {
+            effective_config_id: Some("edge".to_string()),
+            effective_config_version: Some(version),
+            ..in_fleet(id, fleet)
+        };
+        insert(
+            &db,
+            vec![
+                running("a", "f1", 2),
+                running("b", "f1", 2),
+                running("c", "f2", 3),
+                in_fleet("d", "f3"),
+            ],
+        )
+        .await;
+        let fleets = |versions: &'static [i64]| fleets_running_with(&db, "o1", "edge", versions);
+        assert_eq!(fleets(&[2]).await.unwrap(), vec!["f1".to_string()]);
+        assert!(fleets(&[4]).await.unwrap().is_empty());
+        assert!(fleets(&[]).await.unwrap().is_empty());
     }
 
     #[tokio::test]

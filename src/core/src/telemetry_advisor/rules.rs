@@ -536,6 +536,10 @@ mod tests {
             term("level", Operator::NotEqualTo, json!("info")),
             term("code", Operator::GreaterThanEquals, json!(500)),
             term("level", Operator::IsNull, json!(null)),
+            term("body", Operator::ReMatch, json!("^x")),
+            term("level", Operator::NotIn, json!(["info"])),
+            term("body", Operator::NotContains, json!("20")),
+            term("body", Operator::Contains, json!(42)),
         ];
         let records = [
             json!({}),
@@ -544,12 +548,20 @@ mod tests {
             json!({"level": "trace", "code": 200, "body": "ok"}),
             json!({"level": "info", "code": 404, "body": "fine"}),
             json!({"level": 0, "code": "x", "body": 200}),
-            json!({"level": false, "code": "y", "body": {"a": 1}}),
+            json!({"level": false, "code": "y", "body": true}),
+            json!({"level": "warn", "body": "x42"}),
         ];
         for item in cases {
             let rule = rows(vec![item]);
             let drops = rule.target.condition.clone().unwrap();
-            let keeps = kept_condition(&rule).unwrap();
+            let Some(keeps) = kept_condition(&rule) else {
+                assert_eq!(
+                    describe(&drops),
+                    "code >= 500",
+                    "only a range test is withheld"
+                );
+                continue;
+            };
             for r in &records {
                 let r = record(r.clone());
                 let dropped = drops.evaluate(&r);
@@ -703,6 +715,32 @@ mod tests {
             );
         }
         assert!(!keeps.evaluate(&record_of(json!({"level": "debug"}))));
+    }
+
+    #[test]
+    fn a_number_is_compared_as_the_text_the_preview_reads() {
+        use crate::alerts::ConditionExt;
+        let keeps = |op, value| {
+            advisor_pipeline_condition(None, &rows(vec![term("body", op, value)])).unwrap()
+        };
+        let number = record_of(json!({"body": 200}));
+        assert!(
+            keeps(Operator::NotContains, json!("20")).evaluate(&number),
+            "\"200\" contains 20"
+        );
+        assert!(!keeps(Operator::Contains, json!("20")).evaluate(&number));
+        assert!(keeps(Operator::ReMatch, json!("^x")).evaluate(&number));
+        for literal in [json!(42), json!("42")] {
+            let rule = keeps(Operator::Contains, literal.clone());
+            assert!(
+                rule.evaluate(&record_of(json!({"body": "ok"}))),
+                "{literal}"
+            );
+            assert!(
+                !rule.evaluate(&record_of(json!({"body": "x42"}))),
+                "{literal}"
+            );
+        }
     }
 
     #[test]
