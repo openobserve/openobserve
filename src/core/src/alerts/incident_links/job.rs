@@ -29,16 +29,16 @@ use infra::{
         entity::alert_incident_links as link_rows,
     },
 };
-use o2_enterprise::enterprise::{
-    alerts::incident_membership::MembershipProvider,
-    super_cluster::queue::{IncidentLinkMessage, incident_link},
-};
+use o2_enterprise::enterprise::super_cluster::queue::{IncidentLinkMessage, incident_link};
 
 use super::{
     linker::{Linker, PairLink},
     rules::{LinkIncident, MICROS_PER_MINUTE, RESOLVED_GRACE, candidates},
 };
-use crate::{alerts::membership_provider::ServerProvider, traces::service_graph::v4};
+use crate::{
+    alerts::membership_provider::graph_edges_fetched,
+    traces::service_graph::v4::{self, read::Fetched},
+};
 
 /// An incident is linked in the passes of its first hour.
 const COHORT_WINDOW: i64 = 60 * MICROS_PER_MINUTE;
@@ -242,19 +242,11 @@ async fn judge(
     let source = v4::read::Source::Detect;
     let limits = (source, None);
     let read = v4::read::fetch_remembered(org, &filter, Some(&services), at, limits).await?;
-    anyhow::ensure!(
-        read.warnings.is_empty(),
-        "the remembered read may be partial: {:?}",
-        read.warnings
-    );
-    let failed = v4::read::fetch_failed(org, &filter, Some(&services), &read.value).await?;
-    anyhow::ensure!(
-        failed.warnings.is_empty(),
-        "the failed-call read may be partial: {:?}",
-        failed.warnings
-    );
-    let hub_edges = ServerProvider.graph_edges(org, now).await?;
-    let mut linker = Linker::new(&read.value, failed.value, hub_edges, flush_secs);
+    let read = whole(read, "remembered")?;
+    let failed = v4::read::fetch_failed(org, &filter, Some(&services), &read).await?;
+    let failed = whole(failed, "failed-call")?;
+    let hub_edges = whole(graph_edges_fetched(org, now).await?, "hub")?;
+    let mut linker = Linker::new(&read, failed, hub_edges, flush_secs);
     let mut known: Vec<_> = pairs
         .iter()
         .filter_map(|pair| {
@@ -267,6 +259,16 @@ async fn judge(
         .into_iter()
         .map(|(pair, x, y)| (pair.clone(), linker.link(x, y)))
         .collect())
+}
+
+/// A partial read fails the pass, so the org's stored verdicts stay as they are.
+fn whole<T>(fetched: Fetched<T>, what: &str) -> anyhow::Result<T> {
+    anyhow::ensure!(
+        fetched.warnings.is_empty(),
+        "the {what} read may be partial: {:?}",
+        fetched.warnings
+    );
+    Ok(fetched.value)
 }
 
 fn latest_onset(pool: &[LinkIncident], cohort_ids: &[String]) -> i64 {
@@ -436,6 +438,21 @@ mod tests {
 
     fn desired(entries: Vec<(Pair, Option<PairLink>)>) -> BTreeMap<Pair, Option<PairLink>> {
         entries.into_iter().collect()
+    }
+
+    #[test]
+    fn a_partial_read_fails_the_pass_whatever_it_read() {
+        let partial = Fetched {
+            value: vec![1],
+            warnings: vec!["PromQL result truncated from 9 to 3 series".to_string()],
+        };
+        let err = whole(partial, "hub").unwrap_err().to_string();
+        assert!(err.contains("hub read may be partial") && err.contains("truncated"));
+        let complete = Fetched {
+            value: vec![1],
+            warnings: vec![],
+        };
+        assert_eq!(whole(complete, "hub").unwrap(), vec![1]);
     }
 
     #[test]

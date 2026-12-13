@@ -256,18 +256,30 @@ pub async fn instant(
     query: &str,
     at_micros: i64,
 ) -> Result<Vec<InstantValue>, anyhow::Error> {
-    match run_query(org, query, at_micros, at_micros, INSTANT_STEP_MICROS, None)
-        .await?
-        .value
-    {
-        Value::Vector(v) => Ok(v),
-        Value::Instant(i) => Ok(vec![i]),
-        Value::None => Ok(vec![]),
+    Ok(instant_fetched(org, query, at_micros).await?.value)
+}
+
+/// [instant] with the engine's warnings, for a reader that must not act on a partial result.
+pub async fn instant_fetched(
+    org: &str,
+    query: &str,
+    at_micros: i64,
+) -> Result<Fetched<Vec<InstantValue>>, anyhow::Error> {
+    let response =
+        run_query(org, query, at_micros, at_micros, INSTANT_STEP_MICROS, None).await?;
+    let value = match response.value {
+        Value::Vector(v) => v,
+        Value::Instant(i) => vec![i],
+        Value::None => vec![],
         other => anyhow::bail!(
             "service graph query returned {} instead of a vector: {query}",
             other.get_type()
         ),
-    }
+    };
+    Ok(Fetched {
+        value,
+        warnings: response.warnings,
+    })
 }
 
 /// Runs one range query over `[start, end]` evaluated every `step` microseconds. The engine's

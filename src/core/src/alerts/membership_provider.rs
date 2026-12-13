@@ -23,7 +23,8 @@ use o2_enterprise::enterprise::{
 };
 
 use crate::traces::service_graph::v4::read::{
-    count, edge_pairs_from, instant, q_edge_failures, q_edge_pairs, scalar_sum,
+    Fetched, count, edge_pairs_from, instant, instant_fetched, q_edge_failures, q_edge_pairs,
+    scalar_sum,
 };
 
 const GRAPH_RANGE_SECS: i64 = 86_400;
@@ -58,16 +59,7 @@ impl MembershipProvider for ServerProvider {
     }
 
     async fn graph_edges(&self, org_id: &str, at: i64) -> anyhow::Result<Vec<GraphEdge>> {
-        let rows = instant(org_id, &q_edge_pairs(GRAPH_RANGE_SECS), at).await?;
-        Ok(edge_pairs_from(&rows)
-            .into_iter()
-            .map(|[env, stream, client, server]| GraphEdge {
-                env,
-                stream,
-                client,
-                server,
-            })
-            .collect())
+        Ok(graph_edges_fetched(org_id, at).await?.value)
     }
 
     async fn edge_failures(
@@ -92,4 +84,25 @@ impl MembershipProvider for ServerProvider {
     async fn semantic_groups(&self, org_id: &str) -> Vec<FieldAlias> {
         crate::db::system_settings::get_semantic_field_groups(org_id).await
     }
+}
+
+/// The edges that carried calls in the last 24 hours, with the engine's warnings.
+pub async fn graph_edges_fetched(
+    org_id: &str,
+    at: i64,
+) -> anyhow::Result<Fetched<Vec<GraphEdge>>> {
+    let rows = instant_fetched(org_id, &q_edge_pairs(GRAPH_RANGE_SECS), at).await?;
+    let value = edge_pairs_from(&rows.value)
+        .into_iter()
+        .map(|[env, stream, client, server]| GraphEdge {
+            env,
+            stream,
+            client,
+            server,
+        })
+        .collect();
+    Ok(Fetched {
+        value,
+        warnings: rows.warnings,
+    })
 }
