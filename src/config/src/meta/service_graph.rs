@@ -137,6 +137,7 @@ pub struct UnresolvedCounts {
 
 /// Edge in service graph
 #[derive(Clone, Debug, Default, Serialize, Deserialize, ToSchema)]
+#[serde(into = "ServiceEdgeWire")]
 pub struct ServiceEdge {
     /// Source service; None for entry-point services
     pub from: Option<String>,
@@ -144,8 +145,12 @@ pub struct ServiceEdge {
     pub total_requests: u64,
     pub failed_requests: u64,
     pub error_rate: f64,
+    /// Omitted on the wire for an edge that only the fourteen-day read holds.
+    #[serde(default)]
     pub p50_latency_ns: u64,
+    #[serde(default)]
     pub p95_latency_ns: u64,
+    #[serde(default)]
     pub p99_latency_ns: u64,
     /// Baseline Pxx from the previous time slot (same duration, one slot older).
     /// None when this edge had no data in the previous slot.
@@ -162,6 +167,53 @@ pub struct ServiceEdge {
     pub connection_type: Option<String>,
     #[serde(flatten)]
     pub memory: ItemMemory,
+}
+
+#[derive(Serialize)]
+struct ServiceEdgeWire {
+    from: Option<String>,
+    to: String,
+    total_requests: u64,
+    failed_requests: u64,
+    error_rate: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    p50_latency_ns: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    p95_latency_ns: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    p99_latency_ns: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    baseline_p50_latency_ns: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    baseline_p95_latency_ns: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    baseline_p99_latency_ns: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    connection_type: Option<String>,
+    #[serde(flatten)]
+    memory: ItemMemory,
+}
+
+impl From<ServiceEdge> for ServiceEdgeWire {
+    fn from(edge: ServiceEdge) -> Self {
+        let remembered = edge.memory.remembered;
+        let live = |latency: u64| (!remembered).then_some(latency);
+        Self {
+            from: edge.from,
+            to: edge.to,
+            total_requests: edge.total_requests,
+            failed_requests: edge.failed_requests,
+            error_rate: edge.error_rate,
+            p50_latency_ns: live(edge.p50_latency_ns),
+            p95_latency_ns: live(edge.p95_latency_ns),
+            p99_latency_ns: live(edge.p99_latency_ns),
+            baseline_p50_latency_ns: edge.baseline_p50_latency_ns,
+            baseline_p95_latency_ns: edge.baseline_p95_latency_ns,
+            baseline_p99_latency_ns: edge.baseline_p99_latency_ns,
+            connection_type: edge.connection_type,
+            memory: edge.memory,
+        }
+    }
 }
 
 /// One edge identity of the v4 metrics, summed over `trace_stream` and `agent_env`.
@@ -617,6 +669,31 @@ mod tests {
         assert_eq!(back.memory, edge.memory);
         let idle = serde_json::to_value(GraphState::Idle).unwrap();
         assert_eq!(idle, "idle");
+    }
+
+    #[test]
+    fn test_a_remembered_only_edge_carries_no_latency_but_a_live_edge_keeps_its_shape() {
+        let edge = |remembered| ServiceEdge {
+            from: Some("a".to_string()),
+            to: "b".to_string(),
+            memory: ItemMemory {
+                remembered,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let live = serde_json::to_value(edge(false)).unwrap();
+        for key in ["p50_latency_ns", "p95_latency_ns", "p99_latency_ns"] {
+            assert_eq!(live[key], 0, "{key}");
+        }
+        let kept = serde_json::to_value(edge(true)).unwrap();
+        for key in ["p50_latency_ns", "p95_latency_ns", "p99_latency_ns"] {
+            assert!(kept.get(key).is_none(), "{key}");
+        }
+        assert_eq!(kept["total_requests"], 0);
+        assert_eq!(kept["remembered"], true);
+        let back: ServiceEdge = serde_json::from_value(kept).unwrap();
+        assert_eq!(back.p95_latency_ns, 0);
     }
 
     #[test]

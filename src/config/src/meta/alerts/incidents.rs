@@ -292,7 +292,7 @@ pub struct IncidentTopology {
     /// Alert nodes - each unique (service, alert) pair
     pub nodes: Vec<AlertNode>,
     /// No longer written; kept so stored rows still parse
-    #[serde(default)]
+    #[serde(default, skip_serializing)]
     pub edges: Vec<AlertEdge>,
     /// Related incident IDs (for cross-incident correlation)
     pub related_incident_ids: Vec<String>,
@@ -3367,6 +3367,15 @@ mod tests {
         let back = serde_json::to_value(&t).unwrap();
         assert!(back.get("suggested_root_cause").is_none());
         assert!(back.get("previous_analyses").is_none());
+    }
+
+    #[test]
+    fn test_topology_reads_legacy_edges_but_never_writes_them() {
+        let json = r#"{"nodes":[],"related_incident_ids":[],
+            "edges":[{"from_node_index":0,"to_node_index":1,"edge_type":"temporal"}]}"#;
+        let t: IncidentTopology = serde_json::from_str(json).unwrap();
+        assert_eq!(t.edges.len(), 1);
+        assert!(serde_json::to_value(&t).unwrap().get("edges").is_none());
     }
 
     #[test]
