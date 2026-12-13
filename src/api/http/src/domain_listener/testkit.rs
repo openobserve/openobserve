@@ -61,8 +61,8 @@ use super::{
 
 pub(super) const HOST: &str = "status.brand.test";
 pub(super) const SLUG: &str = "brand-status";
-/// Well above the 800 descriptors of the largest test: 400 connections, two ends each.
-const OPEN_FILES: u64 = 4096;
+/// The largest test holds 400 connections, two descriptors each, besides the process's own.
+const OPEN_FILES: u64 = 1024;
 
 /// An in-memory `Directory`; every certificate it hands out counts the signatures made with it.
 pub(super) struct Fake {
@@ -506,19 +506,21 @@ pub(super) fn free_port() -> SocketAddr {
     listener.local_addr().unwrap()
 }
 
-/// Raises the soft open-file limit to `OPEN_FILES`, or to the hard limit if that is lower: a macOS
-/// shell starts at 256, too few for a test that holds hundreds of connections.
+/// Raises the soft open-file limit to `OPEN_FILES`: a macOS shell starts at 256, too few for a test
+/// that holds hundreds of connections.
 pub(super) fn raise_open_file_limit() {
     let limit = getrlimit(Resource::Nofile);
     if limit.current.is_some_and(|current| current < OPEN_FILES) {
-        let current = limit
-            .maximum
-            .map_or(OPEN_FILES, |maximum| maximum.min(OPEN_FILES));
         let raised = Rlimit {
-            current: Some(current),
+            current: Some(OPEN_FILES),
             maximum: limit.maximum,
         };
-        setrlimit(Resource::Nofile, raised).unwrap();
+        setrlimit(Resource::Nofile, raised).unwrap_or_else(|e| {
+            panic!(
+                "needs {OPEN_FILES} open files; hard limit {:?}: {e}",
+                limit.maximum
+            )
+        });
     }
 }
 
