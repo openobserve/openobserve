@@ -40,6 +40,8 @@ use crate::traces::service_graph::v4::remembered::{
 };
 
 type ScopeKey = (String, String);
+/// A scope and the slice its states are judged at.
+pub type StatesKey = (ScopeKey, usize);
 
 /// What the rules found between two incidents.
 #[derive(Clone, Debug, PartialEq)]
@@ -56,8 +58,9 @@ pub struct Linker {
     hubs: HashMap<ScopeKey, GraphShape>,
     fields: Arc<GroupFields>,
     flush_secs: i64,
-    /// Silent and idle states per scope and reference slice; windows share them.
-    states: HashMap<(ScopeKey, usize), RememberedStates>,
+    /// The silent and idle states of the scope and slice last judged; one at a time, so pairs
+    /// that share them should be judged together.
+    states: Option<(StatesKey, RememberedStates)>,
     read_end: i64,
 }
 
@@ -99,7 +102,7 @@ impl Linker {
                 .collect(),
             fields: Arc::new(GroupFields::new(&groups)),
             flush_secs,
-            states: HashMap::new(),
+            states: None,
             read_end: read.grid.end(),
         }
     }
@@ -152,6 +155,15 @@ impl Linker {
         Some(PairLink { cause, path })
     }
 
+    /// The states a pair is judged with, if it sits in one scope; pairs with the same key share them.
+    pub fn states_key(&self, x: &LinkIncident, y: &LinkIncident) -> Option<StatesKey> {
+        let (_, window_end) = evidence_window(x, y);
+        let at = window_end.min(self.read_end);
+        let (scope, _) = self.graph.pick(&self.facts(x), &self.facts(y)).ok()?;
+        let slice = self.scopes.get(scope)?.read.grid.floor_index(at);
+        Some((scope.clone(), slice))
+    }
+
     /// Both services sit in one scope: the edges between them there, judged, and whether either
     /// is a hub of it.
     fn in_scope(
@@ -165,10 +177,13 @@ impl Linker {
         };
         let ref_idx = reference_slice(&scope.read, &scope.stream, at);
         let last = ref_idx.unwrap_or_else(|| scope.read.grid.floor_index(at));
-        let states = self
+        let states_key = (key.clone(), scope.read.grid.floor_index(at));
+        if self.states.as_ref().is_some_and(|(k, _)| *k != states_key) {
+            self.states = None;
+        }
+        let (_, states) = self
             .states
-            .entry((key.clone(), scope.read.grid.floor_index(at)))
-            .or_insert_with(|| scope_states(scope, at, self.flush_secs));
+            .get_or_insert_with(|| (states_key, scope_states(scope, at, self.flush_secs)));
         let found = scope
             .edges_between(a, b, last)
             .into_iter()
@@ -487,6 +502,29 @@ mod tests {
         assert!(l.link(&checkout, &payments).is_none());
         checkout.environment = None;
         assert!(l.link(&checkout, &payments).is_none());
+    }
+
+    #[test]
+    fn the_linker_holds_the_states_of_one_scope_and_slice_at_a_time() {
+        let in_env = |env: &str| {
+            let mut e = edge(STREAM, "checkout", "payments", steady(100.0));
+            e.key.agent_env = env.to_string();
+            e
+        };
+        let mut l = linker(vec![in_env("prod"), in_env("stage")], vec![], vec![], vec![]);
+        let (mut checkout, mut payments) = checkout_and_payments();
+        let mut in_scope = |env: &str| {
+            checkout.environment = Some(env.to_string());
+            payments.environment = Some(env.to_string());
+            assert!(l.link(&checkout, &payments).is_some());
+            let key = l.states_key(&checkout, &payments).unwrap();
+            assert_eq!(l.states.as_ref().map(|(k, _)| k), Some(&key));
+            key
+        };
+        let prod = in_scope("prod");
+        let stage = in_scope("stage");
+        assert_eq!((prod.0.0.as_str(), stage.0.0.as_str()), ("prod", "stage"));
+        assert_eq!(prod.1, stage.1);
     }
 
     #[test]

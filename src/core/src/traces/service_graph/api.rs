@@ -573,7 +573,7 @@ async fn topology_v4(
 
     use super::v4::read::fetch_topology;
 
-    let (input, mut meta) = fetch_topology(org_id, filter, start_time, end_time).await?;
+    let (input, mut meta, source) = fetch_topology(org_id, filter, start_time, end_time).await?;
     let node_only_services = input.node_only_services;
     let (mut nodes, mut edges) = build_live(input, around.as_deref());
     if query.remembered == Some(true) {
@@ -581,7 +581,8 @@ async fn topology_v4(
         let read = if edges.len() > REMEMBERED_MAX_LIVE_EDGES {
             Err(RememberedStatus::SkippedLarge)
         } else {
-            remembered_read(org_id, filter, around.as_deref(), end_time, flush_secs).await
+            let at = (end_time, flush_secs);
+            remembered_read(org_id, filter, around.as_deref(), at, source).await
         };
         meta.remembered = Some(match read {
             Ok(read) => {
@@ -612,10 +613,10 @@ async fn remembered_read(
     org_id: &str,
     filter: &super::v4::read::ReadFilter,
     around: Option<&[String]>,
-    end_time: i64,
-    flush_secs: i64,
+    at: (i64, i64),
+    source: super::v4::read::Source,
 ) -> Result<RememberedRead, RememberedStatus> {
-    match super::v4::read::fetch_remembered(org_id, filter, around, end_time, flush_secs).await {
+    match super::v4::read::fetch_remembered(org_id, filter, around, at, source).await {
         Ok(fetched) if fetched.warnings.is_empty() => Ok(fetched.value),
         Ok(fetched) => {
             log::warn!(

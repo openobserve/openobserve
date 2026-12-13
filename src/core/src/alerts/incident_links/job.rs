@@ -238,7 +238,9 @@ async fn judge(
     let end = now.min(latest_cohort_onset + EVIDENCE_PAD);
     let flush_secs = v4::Settings::from_config().flush_secs as i64;
     let filter = v4::read::ReadFilter::default();
-    let read = v4::read::fetch_remembered(org, &filter, Some(&services), end, flush_secs).await?;
+    let at = (end, flush_secs);
+    let source = v4::read::Source::Detect;
+    let read = v4::read::fetch_remembered(org, &filter, Some(&services), at, source).await?;
     anyhow::ensure!(
         read.warnings.is_empty(),
         "the remembered read may be partial: {:?}",
@@ -252,12 +254,17 @@ async fn judge(
     );
     let hub_edges = ServerProvider.graph_edges(org, now).await?;
     let mut linker = Linker::new(&read.value, failed.value, hub_edges, flush_secs);
-    Ok(pairs
+    let mut known: Vec<_> = pairs
         .iter()
         .filter_map(|pair| {
             let (x, y) = (by_id.get(pair.0.as_str())?, by_id.get(pair.1.as_str())?);
-            Some((pair.clone(), linker.link(x, y)))
+            Some((pair, *x, *y))
         })
+        .collect();
+    known.sort_by_cached_key(|(_, x, y)| linker.states_key(x, y));
+    Ok(known
+        .into_iter()
+        .map(|(pair, x, y)| (pair.clone(), linker.link(x, y)))
         .collect())
 }
 

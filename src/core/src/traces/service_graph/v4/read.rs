@@ -163,10 +163,20 @@ impl ReadFilter {
 }
 
 /// A read's value and the engine's warnings; non-empty means it may be truncated or partial.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Fetched<T> {
     pub value: T,
     pub warnings: Vec<String>,
+}
+
+/// Which series a read uses: the v4 rollup's, or the collector connector's when the org has no
+/// v4 output.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Source {
+    /// Decide from what the read finds.
+    Detect,
+    V4,
+    Collector,
 }
 
 /// Every edge with traffic in the range per environment and trace stream, where names repeat.
@@ -286,13 +296,14 @@ pub fn scalar_sum(rows: &[InstantValue]) -> f64 {
     rows.iter().map(|r| count(r.sample.value)).sum()
 }
 
-/// Reads the current graph plus the previous same-length range for baselines.
+/// Reads the current graph plus the previous same-length range for baselines, and says which
+/// series it came from.
 pub async fn fetch_topology(
     org: &str,
     filter: &ReadFilter,
     start: i64,
     end: i64,
-) -> Result<(TopologyInput, TopologyMeta), anyhow::Error> {
+) -> Result<(TopologyInput, TopologyMeta, Source), anyhow::Error> {
     fetch_topology_with(filter, start, end, |q, at| async move {
         instant(org, &q, at).await
     })
@@ -305,8 +316,8 @@ pub async fn fetch_remembered(
     org: &str,
     filter: &ReadFilter,
     services: Option<&[String]>,
-    end: i64,
-    flush_secs: i64,
+    (end, flush_secs): (i64, i64),
+    source: Source,
 ) -> Result<Fetched<RememberedRead>, anyhow::Error> {
     let run = |query: String, grid: Grid| async move {
         range(
@@ -319,7 +330,7 @@ pub async fn fetch_remembered(
         )
         .await
     };
-    fetch_remembered_with(filter, services, end, flush_secs, run).await
+    fetch_remembered_with(filter, services, (end, flush_secs), source, run).await
 }
 
 /// Failed calls per slice on the grid of `read`, read like its call totals.
@@ -367,8 +378,8 @@ where
 async fn fetch_remembered_with<F, Fut>(
     filter: &ReadFilter,
     services: Option<&[String]>,
-    end: i64,
-    flush_secs: i64,
+    (end, flush_secs): (i64, i64),
+    source: Source,
     run: F,
 ) -> Result<Fetched<RememberedRead>, anyhow::Error>
 where
@@ -379,17 +390,23 @@ where
     let env = filter.agent_env.as_deref();
     let run = |q: String| run(q, grid);
     let edge_queries = |v4_only| q_edge_slices(M_REQUEST_TOTAL, filter, services, v4_only);
-    let coverage_query = q_coverage(filter).map_err(anyhow::Error::msg)?;
-    let totals_query = q_stream_totals(filter).map_err(anyhow::Error::msg)?;
-    let (edges, coverage, totals) = futures::future::join3(
-        run_all(&edge_queries(true).map_err(anyhow::Error::msg)?, &run),
-        run_all(&[coverage_query], &run),
-        run_all(&[totals_query], &run),
-    )
-    .await;
-    let (mut edges, coverage, totals) = (edges?, coverage?, totals?);
-    let mut v4_only = true;
-    if filter.reads_every_stream() && edges.value.is_empty() && coverage.value.is_empty() {
+    let mut v4_only = source != Source::Collector;
+    let (mut edges, coverage, totals) = if v4_only {
+        let coverage_query = q_coverage(filter).map_err(anyhow::Error::msg)?;
+        let totals_query = q_stream_totals(filter).map_err(anyhow::Error::msg)?;
+        let (edges, coverage, totals) = futures::future::join3(
+            run_all(&edge_queries(true).map_err(anyhow::Error::msg)?, &run),
+            run_all(&[coverage_query], &run),
+            run_all(&[totals_query], &run),
+        )
+        .await;
+        (edges?, coverage?, totals?)
+    } else {
+        let edges = run_all(&edge_queries(false).map_err(anyhow::Error::msg)?, &run).await?;
+        (edges, Fetched::default(), Fetched::default())
+    };
+    let no_v4_output = edges.value.is_empty() && coverage.value.is_empty();
+    if source == Source::Detect && filter.reads_every_stream() && no_v4_output {
         v4_only = false;
         edges = run_all(&edge_queries(false).map_err(anyhow::Error::msg)?, &run).await?;
     }
@@ -446,7 +463,7 @@ async fn fetch_topology_with<F, Fut>(
     start: i64,
     end: i64,
     run: F,
-) -> Result<(TopologyInput, TopologyMeta), anyhow::Error>
+) -> Result<(TopologyInput, TopologyMeta, Source), anyhow::Error>
 where
     F: Fn(String, i64) -> Fut,
     Fut: Future<Output = Result<Vec<InstantValue>, anyhow::Error>>,
@@ -455,8 +472,10 @@ where
     let range_ms = (end.saturating_sub(start) / 1_000).max(1_000) + 1;
     let plan =
         |v4_only| plan_queries(filter, v4_only, range_ms, start, end).map_err(anyhow::Error::msg);
+    let mut source = Source::V4;
     let mut results = expand_quantiles(run_plan(&plan(true)?, &run).await);
     if filter.reads_every_stream() && no_v4_output(&results) {
+        source = Source::Collector;
         results = expand_quantiles(run_plan(&plan(false)?, &run).await);
     }
     let (results, degraded) = settle_plan(results)?;
@@ -465,7 +484,7 @@ where
         input.nodes.iter_mut().for_each(|n| n.errors_server = None);
     }
     meta.degraded = degraded;
-    Ok((input, meta))
+    Ok((input, meta, source))
 }
 
 /// Never drops a running search: its task and search-server registration would leak.
@@ -1683,7 +1702,7 @@ mod tests {
     async fn issued(f: &ReadFilter) -> (Vec<(String, i64)>, TopologyInput) {
         let seen = Mutex::new(vec![]);
         let seen_ref = &seen;
-        let (input, _) = fetch_topology_with(f, 1_000_000_000, 1_060_000_000, |q, at| async move {
+        let (input, _, _) = fetch_topology_with(f, 1_000_000_000, 1_060_000_000, |q, at| async move {
             let processed = q.contains(PROCESSED_TIMESTAMP_STREAM);
             seen_ref.lock().unwrap().push((q, at));
             Ok(if processed {
@@ -2565,14 +2584,14 @@ mod tests {
             .await
             .unwrap()
         };
-        let (input, meta) = read(Err(())).await;
+        let (input, meta, _) = read(Err(())).await;
         assert_eq!(meta.degraded, vec!["server_failed"]);
         assert_eq!(input.nodes[0].requests_server, 10.0);
         assert_eq!(input.nodes[0].errors_server, None);
-        let (input, meta) = read(Ok(None)).await;
+        let (input, meta, _) = read(Ok(None)).await;
         assert!(meta.degraded.is_empty());
         assert_eq!(input.nodes[0].errors_server, None);
-        let (input, _) = read(Ok(Some(0.0))).await;
+        let (input, _, _) = read(Ok(Some(0.0))).await;
         assert_eq!(input.nodes[0].errors_server, Some(0.0));
     }
 
@@ -2691,6 +2710,7 @@ mod tests {
             })
         })
         .await
+        .map(|(input, meta, _)| (input, meta))
         .unwrap();
 
         let mut legacy = vec![];
@@ -2837,10 +2857,17 @@ mod tests {
         filter: &ReadFilter,
         services: Option<&[String]>,
     ) -> Result<Fetched<RememberedRead>, anyhow::Error> {
-        fetch_remembered_with(filter, services, WEDNESDAY_NOON, 60, |q, _| {
-            canned.answer(q)
-        })
-        .await
+        remembered_from(canned, filter, services, Source::Detect).await
+    }
+
+    async fn remembered_from(
+        canned: &Canned,
+        filter: &ReadFilter,
+        services: Option<&[String]>,
+        source: Source,
+    ) -> Result<Fetched<RememberedRead>, anyhow::Error> {
+        let at = (WEDNESDAY_NOON, 60);
+        fetch_remembered_with(filter, services, at, source, |q, _| canned.answer(q)).await
     }
 
     #[test]
@@ -3084,6 +3111,38 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_remembered_read_follows_the_source_the_live_read_chose() {
+        let grid = Grid::ending_at(WEDNESDAY_NOON);
+        let canned = Canned {
+            collector: vec![slice_row(
+                &[("client", "a"), ("server", "b")],
+                &grid,
+                &[(0, 2.0)],
+            )],
+            ..Default::default()
+        };
+        let v4 = remembered_from(&canned, &filter(None, None), None, Source::V4)
+            .await
+            .unwrap()
+            .value;
+        assert!(v4.v4_only && v4.edges.is_empty());
+
+        let canned = Canned {
+            collector: canned.collector.clone(),
+            ..Default::default()
+        };
+        let collector = remembered_from(&canned, &filter(None, None), None, Source::Collector)
+            .await
+            .unwrap()
+            .value;
+        assert!(!collector.v4_only);
+        assert_eq!(collector.edges.len(), 1);
+        let asked = canned.asked();
+        assert!(asked.iter().all(|q| !q.contains(V4_ONLY)));
+        assert!(asked.iter().all(|q| !q.contains(PROCESSED_TIMESTAMP_STREAM)));
+    }
+
+    #[tokio::test]
     async fn test_remembered_read_passes_the_engine_warnings_through() {
         let canned = Canned {
             warnings: vec!["PromQL result truncated from 9 to 3 series".to_string()],
@@ -3099,8 +3158,8 @@ mod tests {
         let result = fetch_remembered_with(
             &visible(None),
             None,
-            WEDNESDAY_NOON,
-            60,
+            (WEDNESDAY_NOON, 60),
+            Source::Detect,
             |q, _| async move {
                 if q.contains(PROCESSED_TIMESTAMP_STREAM) {
                     anyhow::bail!("coverage down")
