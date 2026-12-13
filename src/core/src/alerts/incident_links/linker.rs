@@ -72,7 +72,7 @@ impl Linker {
         let seen = read
             .edges
             .iter()
-            .filter(|e| !e.is_entry() && e.calls.iter().any(|c| *c > 0.0))
+            .filter(|e| !e.is_entry() && read.is_seen(&e.key.trace_stream, &e.calls))
             .map(|e| GraphEdge {
                 env: e.key.agent_env.clone(),
                 stream: e.key.trace_stream.clone(),
@@ -316,14 +316,9 @@ mod tests {
         }
     }
 
-    fn linker(
-        edges: Vec<EdgeSeries>,
-        failed: Vec<EdgeSeries>,
-        nodes: Vec<NodeSeries>,
-        hub_edges: Vec<GraphEdge>,
-    ) -> Linker {
+    fn read_of(edges: Vec<EdgeSeries>, nodes: Vec<NodeSeries>) -> RememberedRead {
         let streams: Vec<String> = edges.iter().map(|e| e.key.trace_stream.clone()).collect();
-        let read = RememberedRead {
+        RememberedRead {
             grid: grid(),
             edges,
             nodes,
@@ -332,8 +327,18 @@ mod tests {
                 .into_iter()
                 .map(|s| (s, vec![true; grid().len]))
                 .collect(),
-        };
-        Linker::new(&read, failed, hub_edges, 60)
+            stream_totals: BTreeMap::new(),
+        }
+        .with_edge_totals()
+    }
+
+    fn linker(
+        edges: Vec<EdgeSeries>,
+        failed: Vec<EdgeSeries>,
+        nodes: Vec<NodeSeries>,
+        hub_edges: Vec<GraphEdge>,
+    ) -> Linker {
+        Linker::new(&read_of(edges, nodes), failed, hub_edges, 60)
     }
 
     fn incident(id: &str, service: &str, onset_ago_min: i64) -> LinkIncident {
@@ -514,6 +519,41 @@ mod tests {
         let found = l.link(&checkout, &payments).unwrap();
         assert_eq!(found.cause.as_deref(), Some("payments-inc"));
         assert_eq!(found.path[0].evidence[0].silent, Some(SilentSide::Server));
+    }
+
+    #[test]
+    fn a_narrowed_read_keeps_silence_evidence_while_the_stream_is_busy_elsewhere() {
+        let edges = vec![edge(
+            STREAM,
+            "checkout",
+            "payments",
+            zero_tail(1, steady(20.0)),
+        )];
+        let nodes = vec![node("payments", steady(20.0))];
+        let (checkout, payments) = checkout_and_payments();
+        let narrowed = read_of(edges.clone(), nodes.clone());
+        let found = Linker::new(&narrowed, vec![], vec![], 60)
+            .link(&checkout, &payments)
+            .unwrap();
+        assert!(found.path[0].evidence.is_empty(), "the narrowed sum is quiet");
+        let mut whole = read_of(edges, nodes);
+        whole
+            .stream_totals
+            .insert(STREAM.to_string(), steady(500.0));
+        let found = Linker::new(&whole, vec![], vec![], 60)
+            .link(&checkout, &payments)
+            .unwrap();
+        assert_eq!(found.cause.as_deref(), Some("checkout-inc"));
+        assert_eq!(found.path[0].evidence[0].silent, Some(SilentSide::Client));
+    }
+
+    #[test]
+    fn a_dependency_last_seen_before_the_fourteen_days_does_not_link() {
+        let mut calls = vec![0.0; grid().len];
+        calls[12] = 40.0;
+        let mut l = linker(vec![edge(STREAM, "checkout", "payments", calls)], vec![], vec![], vec![]);
+        let (checkout, payments) = checkout_and_payments();
+        assert!(l.link(&checkout, &payments).is_none());
     }
 
     #[test]

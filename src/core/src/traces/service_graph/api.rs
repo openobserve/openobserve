@@ -573,12 +573,9 @@ async fn topology_v4(
 
     use super::v4::read::fetch_topology;
 
-    let (mut input, mut meta) = fetch_topology(org_id, filter, start_time, end_time).await?;
-    if let Some(names) = &around {
-        narrow_to_services(&mut input, names);
-    }
+    let (input, mut meta) = fetch_topology(org_id, filter, start_time, end_time).await?;
     let node_only_services = input.node_only_services;
-    let (mut nodes, mut edges) = o2_enterprise::enterprise::service_graph::build_topology_v4(input);
+    let (mut nodes, mut edges) = build_live(input, around.as_deref());
     if query.remembered == Some(true) {
         let flush_secs = super::v4::Settings::from_config().flush_secs as i64;
         let read = if edges.len() > REMEMBERED_MAX_LIVE_EDGES {
@@ -644,21 +641,33 @@ fn take_verdict(memory: &mut ItemMemory, verdict: Option<&ItemMemory>) {
     }
 }
 
-/// Keeps the edges touching `names` and the node series of those and of the edges' endpoints.
+/// The live graph of the whole window, pruned to the neighbourhood of `around`, so a node's
+/// health is the one the full graph shows.
 #[cfg(feature = "enterprise")]
-fn narrow_to_services(input: &mut TopologyInput, names: &[String]) {
+fn build_live(
+    input: TopologyInput,
+    around: Option<&[String]>,
+) -> (Vec<ServiceNode>, Vec<ServiceEdge>) {
+    let (mut nodes, mut edges) = o2_enterprise::enterprise::service_graph::build_topology_v4(input);
+    if let Some(names) = around {
+        prune_to_services(&mut nodes, &mut edges, names);
+    }
+    (nodes, edges)
+}
+
+/// Keeps the edges touching `names` and the nodes of those and of the edges' endpoints.
+#[cfg(feature = "enterprise")]
+fn prune_to_services(nodes: &mut Vec<ServiceNode>, edges: &mut Vec<ServiceEdge>, names: &[String]) {
     let wanted: HashSet<&str> = names.iter().map(String::as_str).collect();
-    input
-        .edges
-        .retain(|e| wanted.contains(e.client.as_str()) || wanted.contains(e.server.as_str()));
-    let endpoints: HashSet<String> = input
-        .edges
+    edges.retain(|e| {
+        wanted.contains(e.to.as_str()) || e.from.as_deref().is_some_and(|f| wanted.contains(f))
+    });
+    let endpoints: HashSet<&str> = edges
         .iter()
-        .flat_map(|e| [e.client.clone(), e.server.clone()])
+        .flat_map(|e| [e.from.as_deref(), Some(e.to.as_str())])
+        .flatten()
         .collect();
-    input
-        .nodes
-        .retain(|n| wanted.contains(n.server.as_str()) || endpoints.contains(&n.server));
+    nodes.retain(|n| wanted.contains(n.id.as_str()) || endpoints.contains(n.id.as_str()));
 }
 
 /// Adds what the live graph lacks and the state of every node and edge; returns the quiet streams.
@@ -709,9 +718,6 @@ fn apply_remembered(
     }
     nodes.sort_by(|a, b| a.id.cmp(&b.id));
     edges.sort_by(|a, b| (&a.from, &a.to).cmp(&(&b.from, &b.to)));
-    if ctx.around.is_some() {
-        return vec![];
-    }
     states.quiet_streams
 }
 
@@ -2221,7 +2227,9 @@ mod tests {
                 nodes,
                 v4_only: true,
                 coverage: [(STREAM.to_string(), vec![true; grid.len])].into(),
+                stream_totals: Default::default(),
             }
+            .with_edge_totals()
         }
 
         fn silent_tail(grid: &Grid) -> Vec<f64> {
@@ -2347,18 +2355,21 @@ mod tests {
                 ..ctx(true)
             };
             let quiet = apply_remembered(&read, &narrowed, &mut nodes, &mut edges);
-            assert!(
-                quiet.is_empty(),
-                "a neighbourhood's total is not the stream's"
-            );
+            assert_eq!(quiet, vec![STREAM.to_string()]);
+            let mut busy = read;
+            busy.stream_totals
+                .insert(STREAM.to_string(), vec![500.0; grid.len]);
+            let quiet = apply_remembered(&busy, &narrowed, &mut nodes, &mut edges);
+            assert!(quiet.is_empty(), "the stream's own total decides");
         }
 
         #[test]
-        fn test_narrow_to_services_keeps_touching_edges_and_their_nodes() {
-            let edge = |client: &str, server: &str| MetricEdge {
+        fn test_build_live_prunes_to_the_neighbourhood_after_building_the_whole_graph() {
+            let edge = |client: &str, server: &str, errors: f64| MetricEdge {
                 client: client.to_string(),
                 server: server.to_string(),
-                requests: 5.0,
+                requests: 100.0,
+                errors,
                 ..Default::default()
             };
             let node = |server: &str| MetricNode {
@@ -2366,21 +2377,25 @@ mod tests {
                 requests_server: 5.0,
                 ..Default::default()
             };
-            let mut input = TopologyInput {
-                edges: vec![edge("a", "b"), edge("b", "c"), edge("x", "y")],
-                nodes: vec![node("a"), node("b"), node("c"), node("x"), node("z")],
-                node_only_services: true,
+            let input = TopologyInput {
+                edges: vec![
+                    edge("a", "b", 0.0),
+                    edge("x", "b", 100.0),
+                    edge("b", "c", 0.0),
+                    edge("p", "q", 0.0),
+                ],
+                nodes: vec![node("a"), node("p")],
+                node_only_services: false,
                 ..Default::default()
             };
-            narrow_to_services(&mut input, &["b".to_string()]);
-            let pairs: Vec<_> = input
-                .edges
-                .iter()
-                .map(|e| (e.client.as_str(), e.server.as_str()))
-                .collect();
-            assert_eq!(pairs, [("a", "b"), ("b", "c")]);
-            let servers: Vec<_> = input.nodes.iter().map(|n| n.server.as_str()).collect();
-            assert_eq!(servers, ["a", "b", "c"]);
+            let (whole, _) = build_live(input.clone(), None);
+            let health = |nodes: &[ServiceNode]| nodes.iter().find(|n| n.id == "b").unwrap().errors;
+            assert_eq!(health(&whole), 100);
+            let (nodes, edges) = build_live(input, Some(&["a".to_string()]));
+            assert_eq!(health(&nodes), 100, "x's failing calls still count for b");
+            let ids: Vec<_> = nodes.iter().map(|n| n.id.as_str()).collect();
+            assert_eq!(ids, ["a", "b"]);
+            assert_eq!(edges.len(), 1);
         }
 
         #[test]

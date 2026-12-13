@@ -52,7 +52,12 @@ impl ScopeData {
     /// The edges between `a` and `b`, either way, that carried calls up to slice `last`; entry
     /// edges are never links.
     pub fn edges_between(&self, a: &str, b: &str, last: usize) -> Vec<&EdgeSeries> {
-        let carried = |e: &EdgeSeries| e.calls.iter().take(last + 1).any(|c| *c > 0.0);
+        let carried = |e: &EdgeSeries| {
+            let stream = &e.key.trace_stream;
+            self.read
+                .last_seen_slice(stream, &e.calls, last)
+                .is_some()
+        };
         self.read
             .edges
             .iter()
@@ -163,7 +168,9 @@ pub fn judge_edge(
     let Some(ref_idx) = reference_slice(&scope.read, &scope.stream, at) else {
         return none;
     };
-    let Some(span) = grid.slices_between(window_start, grid.slice_end(ref_idx)) else {
+    // A bucket that began before the window holds older calls, so the first whole one starts.
+    let first_whole = window_start + SLICE_MICROS - 1;
+    let Some(span) = grid.slices_between(first_whole, grid.slice_end(ref_idx)) else {
         return none;
     };
     let errors = scope
@@ -310,6 +317,11 @@ fn open_scope<'a>(
                     .get(stream)
                     .map(|flags| BTreeMap::from([(stream.to_string(), flags.clone())]))
                     .unwrap_or_default(),
+                stream_totals: read
+                    .stream_totals
+                    .get(stream)
+                    .map(|total| BTreeMap::from([(stream.to_string(), total.clone())]))
+                    .unwrap_or_default(),
             },
             failed: vec![],
         })
@@ -393,7 +405,9 @@ mod tests {
             nodes,
             v4_only: true,
             coverage: BTreeMap::from([(STREAM.to_string(), vec![true; grid().len])]),
-        };
+            stream_totals: BTreeMap::new(),
+        }
+        .with_edge_totals();
         split_scopes(&read, failed)
             .remove(&(String::new(), STREAM.to_string()))
             .expect("the stream has edges")
@@ -426,6 +440,28 @@ mod tests {
             &states,
             (start, wednesday()),
         )
+    }
+
+    #[test]
+    fn failures_in_the_bucket_that_began_before_the_window_are_not_evidence() {
+        let g = grid();
+        let bucket = last() - 6;
+        let failing_in = |i: usize| {
+            let mut failed = vec![0.0; g.len];
+            failed[i] = 40.0;
+            let s = scope(
+                vec![series("a", "b", steady(100.0))],
+                vec![series("a", "b", failed)],
+                vec![],
+            );
+            let states = scope_states(&s, wednesday(), FLUSH);
+            let start = g.slice_end(bucket) - 2 * 60_000_000;
+            judge_edge(&s, &s.read.edges[0], &states, (start, wednesday()))
+        };
+        assert!(failing_in(bucket).evidence.is_empty());
+        let inside = failing_in(bucket + 1);
+        assert_eq!(inside.evidence.len(), 1);
+        assert_eq!(inside.evidence[0].since, g.slice_end(bucket + 1) - SLICE_MICROS);
     }
 
     #[test]
@@ -743,7 +779,9 @@ mod tests {
             nodes: vec![node("b", steady(5.0))],
             v4_only: true,
             coverage: BTreeMap::from([(STREAM.to_string(), vec![true; grid().len])]),
-        };
+            stream_totals: BTreeMap::new(),
+        }
+        .with_edge_totals();
         let scopes = split_scopes(&read, vec![]);
         let keys: Vec<_> = scopes.keys().cloned().collect();
         assert_eq!(
@@ -788,7 +826,9 @@ mod tests {
             nodes: vec![],
             v4_only: true,
             coverage: BTreeMap::from([(STREAM.to_string(), vec![true; grid().len])]),
-        };
+            stream_totals: BTreeMap::new(),
+        }
+        .with_edge_totals();
         split_scopes(&read, vec![])
             .remove(&("prod".to_string(), STREAM.to_string()))
             .unwrap()

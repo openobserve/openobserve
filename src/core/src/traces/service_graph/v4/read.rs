@@ -380,12 +380,14 @@ where
     let run = |q: String| run(q, grid);
     let edge_queries = |v4_only| q_edge_slices(M_REQUEST_TOTAL, filter, services, v4_only);
     let coverage_query = q_coverage(filter).map_err(anyhow::Error::msg)?;
-    let (edges, coverage) = futures::future::join(
+    let totals_query = q_stream_totals(filter).map_err(anyhow::Error::msg)?;
+    let (edges, coverage, totals) = futures::future::join3(
         run_all(&edge_queries(true).map_err(anyhow::Error::msg)?, &run),
         run_all(&[coverage_query], &run),
+        run_all(&[totals_query], &run),
     )
     .await;
-    let (mut edges, coverage) = (edges?, coverage?);
+    let (mut edges, coverage, totals) = (edges?, coverage?, totals?);
     let mut v4_only = true;
     if filter.reads_every_stream() && edges.value.is_empty() && coverage.value.is_empty() {
         v4_only = false;
@@ -395,8 +397,13 @@ where
     let node_query =
         q_node_slices(filter, services, &edge_series, v4_only).map_err(anyhow::Error::msg)?;
     let nodes = run_all(&[node_query], &run).await?;
-    let warnings = [&edges.warnings, &coverage.warnings, &nodes.warnings]
-        .into_iter()
+    let warnings = [
+        &edges.warnings,
+        &coverage.warnings,
+        &totals.warnings,
+        &nodes.warnings,
+    ]
+    .into_iter()
         .flatten()
         .cloned()
         .collect();
@@ -407,6 +414,7 @@ where
             nodes: node_series_from(&nodes.value, &grid),
             v4_only,
             coverage: coverage_from(&coverage.value, &grid, flush_secs),
+            stream_totals: stream_totals_from(&totals.value, &grid),
         },
         warnings,
     })
@@ -861,6 +869,16 @@ fn q_coverage(filter: &ReadFilter) -> Result<String, String> {
     ))
 }
 
+/// Calls per slice of each trace stream over every service and environment, so a read narrowed to
+/// some services still sees whether the stream is busy.
+fn q_stream_totals(filter: &ReadFilter) -> Result<String, String> {
+    let matcher = filter.stream_matcher(true)?.unwrap_or_default();
+    Ok(format!(
+        "sum by ({LABEL_TRACE_STREAM}) (increase({}[{SLICE_RANGE}]))",
+        selector(M_REQUEST_TOTAL, &matcher)
+    ))
+}
+
 fn join_matchers(a: &str, b: &str) -> String {
     if a.is_empty() {
         b.to_string()
@@ -962,6 +980,13 @@ fn coverage_from(rows: &[RangeValue], grid: &Grid, flush_secs: i64) -> BTreeMap<
             let counts = dense(&row.samples, grid);
             (!stream.is_empty()).then(|| (stream, processed_slices(&counts, grid, flush_secs)))
         })
+        .collect()
+}
+
+fn stream_totals_from(rows: &[RangeValue], grid: &Grid) -> BTreeMap<String, Vec<f64>> {
+    rows.iter()
+        .map(|row| (row.labels.get_value(LABEL_TRACE_STREAM), dense(&row.samples, grid)))
+        .filter(|(stream, _)| !stream.is_empty())
         .collect()
 }
 
@@ -2772,6 +2797,8 @@ mod tests {
     #[derive(Default)]
     struct Canned {
         edges: Vec<RangeValue>,
+        /// Answers the per-stream total query.
+        totals: Vec<RangeValue>,
         /// Answers an edge query that carries no `trace_stream` matcher.
         collector: Vec<RangeValue>,
         nodes: Vec<RangeValue>,
@@ -2783,7 +2810,9 @@ mod tests {
     impl Canned {
         async fn answer(&self, query: String) -> Result<Fetched<Vec<RangeValue>>, anyhow::Error> {
             self.asked.lock().unwrap().push(query.clone());
-            let value = if query.contains(PROCESSED_TIMESTAMP_STREAM) {
+            let value = if query.starts_with("sum by (trace_stream) (") {
+                self.totals.clone()
+            } else if query.contains(PROCESSED_TIMESTAMP_STREAM) {
                 self.coverage.clone()
             } else if query.contains(M_SERVER_SECONDS) {
                 self.nodes.clone()
@@ -2923,7 +2952,33 @@ mod tests {
         assert_eq!(read.nodes[0].calls[last], 7.0);
         assert!(read.coverage["s"][last]);
         assert!(!read.coverage["s"][last - 1]);
-        assert_eq!(canned.asked().len(), 3);
+        assert_eq!(canned.asked().len(), 4);
+    }
+
+    #[tokio::test]
+    async fn test_remembered_read_totals_cover_every_service_and_environment_of_a_stream() {
+        let grid = Grid::ending_at(WEDNESDAY_NOON);
+        let canned = Canned {
+            totals: vec![slice_row(&[("trace_stream", "s")], &grid, &[(grid.len - 1, 80.0)])],
+            ..Default::default()
+        };
+        let services = ["b".to_string()];
+        let read = remembered(&canned, &filter(Some("s"), Some("prod")), Some(&services))
+            .await
+            .unwrap()
+            .value;
+        assert_eq!(read.stream_totals["s"][grid.len - 1], 80.0);
+        let asked = canned.asked();
+        let query = asked
+            .iter()
+            .find(|q| q.starts_with("sum by (trace_stream) ("))
+            .unwrap();
+        assert_eq!(
+            query,
+            &format!(
+                "sum by (trace_stream) (increase({M_REQUEST_TOTAL}{{trace_stream=\"s\"}}[300001ms]))"
+            )
+        );
     }
 
     #[tokio::test]
@@ -2968,7 +3023,7 @@ mod tests {
         let asked = canned.asked();
         let edge_queries: Vec<_> = asked
             .iter()
-            .filter(|q| q.contains(M_REQUEST_TOTAL))
+            .filter(|q| q.contains(M_REQUEST_TOTAL) && !q.starts_with("sum by (trace_stream) ("))
             .collect();
         assert_eq!(edge_queries.len(), 2);
         assert!(edge_queries[0].contains("client=~\"b\""));
@@ -3035,7 +3090,7 @@ mod tests {
             ..Default::default()
         };
         let fetched = remembered(&canned, &visible(None), None).await.unwrap();
-        assert_eq!(fetched.warnings.len(), 3);
+        assert_eq!(fetched.warnings.len(), 4);
         assert!(fetched.warnings[0].contains("truncated"));
     }
 
