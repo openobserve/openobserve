@@ -52,9 +52,8 @@ pub fn services_of(listed: &Listed) -> Vec<String> {
     names.into_iter().collect()
 }
 
-/// The overlay for a graph whose nodes are `nodes`: the incidents on a node, the links among
-/// them that `readable` allows, and the rest with why they are not on the graph. With
-/// `only_near`, the rest is only the incidents on those services, and none is counted as more.
+/// Incidents on `nodes`, the links among them that `readable` allows, and the rest with why.
+/// With `only_near`, the rest is only incidents on those services.
 pub async fn overlay(
     org: &str,
     listed: Listed,
