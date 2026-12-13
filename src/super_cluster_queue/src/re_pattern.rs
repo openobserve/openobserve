@@ -89,10 +89,18 @@ pub(crate) async fn process(msg: Message) -> Result<()> {
                     log::info!("[SUPER_CLUSTER:DB] updating pattern {id}",);
                     infra::table::re_pattern::update_pattern(&id, &pattern).await?;
 
-                    let mgr = get_pattern_manager().await?;
                     // The region's other nodes still need the event; a field that fails is marked.
-                    if let Err(e) = mgr.update_pattern(id.clone(), pattern) {
-                        log::error!("[SUPER_CLUSTER:DB] pattern {id} did not build here: {e:#}");
+                    match get_pattern_manager().await {
+                        Ok(mgr) => {
+                            if let Err(e) = mgr.update_pattern(id.clone(), pattern) {
+                                log::error!(
+                                    "[SUPER_CLUSTER:DB] pattern {id} did not build here: {e:#}"
+                                );
+                            }
+                        }
+                        Err(e) => log::error!(
+                            "[SUPER_CLUSTER:DB] pattern {id} stored; this node resyncs it: {e:#}"
+                        ),
                     }
 
                     let cluster_coordinator = get_coordinator().await;
@@ -182,10 +190,11 @@ pub(crate) async fn process(msg: Message) -> Result<()> {
                         )
                         .await?;
 
-                    let mgr = get_pattern_manager().await?;
-                    if let Err(e) =
+                    // Stored and announced already, so an error here must not ask for redelivery.
+                    let built = get_pattern_manager().await.and_then(|mgr| {
                         mgr.update_associations(&org, stype, &stream, update.remove, update.add)
-                    {
+                    });
+                    if let Err(e) = built {
                         log::error!(
                             "[SUPER_CLUSTER:DB] associations of {org}/{stype}/{stream} did not build here: {e:#}"
                         );
@@ -229,7 +238,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_replicated_association_that_cannot_build_here_is_still_stored() {
+    async fn a_replicated_association_that_cannot_build_here_is_stored_once() {
         if !meta_store().await {
             return;
         }
@@ -264,15 +273,18 @@ mod tests {
             stream: "app".to_string(),
             updates: db::re_pattern::association_event_payload(&update).unwrap(),
         };
-        let msg = Message::new(
-            format!("/re_patterns/{org}"),
-            Some(serde_json::to_vec(&message).unwrap().into()),
-            None,
-            true,
-            MessageType::RePatternsTable,
-        );
-
-        process(msg).await.unwrap();
+        let body = serde_json::to_vec(&message).unwrap();
+        // A redelivered message must store the same rows, not a second copy of them.
+        for _ in 0..2 {
+            let msg = Message::new(
+                format!("/re_patterns/{org}"),
+                Some(body.clone().into()),
+                None,
+                true,
+                MessageType::RePatternsTable,
+            );
+            process(msg).await.unwrap();
+        }
 
         let stored = infra::table::re_pattern_stream_map::list_by_org(&org)
             .await

@@ -14,7 +14,9 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 use config::ider;
-use sea_orm::{ActiveValue::Unchanged, ColumnTrait, EntityTrait, QueryFilter, Set, SqlErr};
+use sea_orm::{
+    ActiveValue::Unchanged, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, Set, SqlErr,
+};
 use serde::{Deserialize, Serialize};
 
 use super::entity::re_patterns::*;
@@ -124,42 +126,30 @@ pub async fn remove(org_id: &str, id: &str) -> Result<(), errors::Error> {
 }
 
 pub async fn get(id: &str) -> Result<Option<PatternEntry>, errors::DbError> {
-    let client = get_orm_client_ro().await;
-    Entity::find()
-        .filter(Column::Id.eq(id))
-        .into_model::<Model>()
-        .one(client)
-        .await
-        .map_err(|e| errors::DbError::SeaORMError(e.to_string()))
-        .map(|om| om.map(|m| m.into()))
+    get_with(get_orm_client_ro().await, id).await
+}
+
+/// [`get`] from the primary, for a read that must not lag a write it was told about.
+pub async fn get_primary(id: &str) -> Result<Option<PatternEntry>, errors::DbError> {
+    get_with(get_orm_client_rw().await, id).await
 }
 
 pub async fn list_by_org(org: &str) -> Result<Vec<PatternEntry>, errors::Error> {
-    let client = get_orm_client_ro().await;
+    list_by_org_with(get_orm_client_ro().await, org).await
+}
 
-    let res = Entity::find()
-        .filter(Column::Org.eq(org))
-        .into_model::<Model>()
-        .all(client)
-        .await?;
-
-    let ret = res
-        .into_iter()
-        .map(<Model as Into<PatternEntry>>::into)
-        .collect::<Vec<_>>();
-    Ok(ret)
+/// [`list_by_org`] from the primary, for a reload that must not install older state.
+pub async fn list_by_org_primary(org: &str) -> Result<Vec<PatternEntry>, errors::Error> {
+    list_by_org_with(get_orm_client_rw().await, org).await
 }
 
 pub async fn list_all() -> Result<Vec<PatternEntry>, errors::Error> {
-    let client = get_orm_client_ro().await;
+    list_all_with(get_orm_client_ro().await).await
+}
 
-    let records = Entity::find().into_model::<Model>().all(client).await?;
-
-    let records = records
-        .into_iter()
-        .map(<Model as Into<PatternEntry>>::into)
-        .collect::<Vec<_>>();
-    Ok(records)
+/// [`list_all`] from the primary, for a reload that must not install older state.
+pub async fn list_all_primary() -> Result<Vec<PatternEntry>, errors::Error> {
+    list_all_with(get_orm_client_rw().await).await
 }
 
 pub async fn clear() -> Result<(), errors::Error> {
@@ -177,6 +167,46 @@ pub async fn delete_by_org(org: &str) -> Result<(), errors::Error> {
         .exec(client)
         .await?;
     Ok(())
+}
+
+async fn get_with<C: ConnectionTrait>(
+    client: &C,
+    id: &str,
+) -> Result<Option<PatternEntry>, errors::DbError> {
+    Entity::find()
+        .filter(Column::Id.eq(id))
+        .into_model::<Model>()
+        .one(client)
+        .await
+        .map_err(|e| errors::DbError::SeaORMError(e.to_string()))
+        .map(|om| om.map(|m| m.into()))
+}
+
+async fn list_by_org_with<C: ConnectionTrait>(
+    client: &C,
+    org: &str,
+) -> Result<Vec<PatternEntry>, errors::Error> {
+    let res = Entity::find()
+        .filter(Column::Org.eq(org))
+        .into_model::<Model>()
+        .all(client)
+        .await?;
+
+    let ret = res
+        .into_iter()
+        .map(<Model as Into<PatternEntry>>::into)
+        .collect::<Vec<_>>();
+    Ok(ret)
+}
+
+async fn list_all_with<C: ConnectionTrait>(client: &C) -> Result<Vec<PatternEntry>, errors::Error> {
+    let records = Entity::find().into_model::<Model>().all(client).await?;
+
+    let records = records
+        .into_iter()
+        .map(<Model as Into<PatternEntry>>::into)
+        .collect::<Vec<_>>();
+    Ok(records)
 }
 
 #[cfg(test)]

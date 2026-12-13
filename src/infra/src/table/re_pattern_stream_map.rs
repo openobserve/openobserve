@@ -15,7 +15,9 @@
 
 use arrow::datatypes::{DataType, Schema};
 use config::meta::stream::{PatternAssociation, StreamType};
-use sea_orm::{ColumnTrait, DbErr, EntityTrait, QueryFilter, Set, SqlErr, TransactionTrait};
+use sea_orm::{
+    ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, Set, SqlErr, TransactionTrait,
+};
 use serde::{Deserialize, Serialize};
 
 use super::entity::re_pattern_stream_map::*;
@@ -298,13 +300,14 @@ pub async fn batch_process(
     // for updated to policy etc, we get the old item in removed
     // and same item with the updated fields in added array. For this to work
     // properly, we similarly need to remove the old items first, then add new ones
-    for r in removed {
+    // An added row replaces its stored twin, so a redelivered batch adds no duplicate.
+    for r in removed.iter().chain(&added) {
         match Entity::delete_many()
-            .filter(Column::Org.eq(r.org))
-            .filter(Column::Stream.eq(r.stream))
+            .filter(Column::Org.eq(r.org.as_str()))
+            .filter(Column::Stream.eq(r.stream.as_str()))
             .filter(Column::StreamType.eq(r.stream_type.to_string()))
-            .filter(Column::Field.eq(r.field))
-            .filter(Column::PatternId.eq(r.pattern_id))
+            .filter(Column::Field.eq(r.field.as_str()))
+            .filter(Column::PatternId.eq(r.pattern_id.as_str()))
             .exec(&txn)
             .await
         {
@@ -357,27 +360,21 @@ pub async fn get_by_pattern_id(
 }
 
 pub async fn list_all() -> Result<Vec<PatternAssociationEntry>, errors::Error> {
-    let client = get_orm_client_ro().await;
+    list_all_with(get_orm_client_ro().await).await
+}
 
-    let records = Entity::find().into_model::<Model>().all(client).await?;
-
-    log_unrecognised_policies(&records);
-
-    let records = records
-        .into_iter()
-        .map(<Model as Into<PatternAssociationEntry>>::into)
-        .collect::<Vec<_>>();
-    Ok(records)
+/// [`list_all`] from the primary, for a reload that must not install older state.
+pub async fn list_all_primary() -> Result<Vec<PatternAssociationEntry>, errors::Error> {
+    list_all_with(get_orm_client_rw().await).await
 }
 
 pub async fn list_by_org(org: &str) -> Result<Vec<PatternAssociationEntry>, errors::Error> {
-    let client = get_orm_client_ro().await;
-    let records = Entity::find()
-        .filter(Column::Org.eq(org))
-        .into_model::<Model>()
-        .all(client)
-        .await?;
-    Ok(records.into_iter().map(Into::into).collect())
+    list_by_org_with(get_orm_client_ro().await, org).await
+}
+
+/// [`list_by_org`] from the primary, for a reload that must not install older state.
+pub async fn list_by_org_primary(org: &str) -> Result<Vec<PatternAssociationEntry>, errors::Error> {
+    list_by_org_with(get_orm_client_rw().await, org).await
 }
 
 pub async fn remove_associations_by_stream(
@@ -411,6 +408,32 @@ pub async fn delete_by_org(org: &str) -> Result<(), errors::Error> {
         .exec(client)
         .await?;
     Ok(())
+}
+
+async fn list_all_with<C: ConnectionTrait>(
+    client: &C,
+) -> Result<Vec<PatternAssociationEntry>, errors::Error> {
+    let records = Entity::find().into_model::<Model>().all(client).await?;
+
+    log_unrecognised_policies(&records);
+
+    let records = records
+        .into_iter()
+        .map(<Model as Into<PatternAssociationEntry>>::into)
+        .collect::<Vec<_>>();
+    Ok(records)
+}
+
+async fn list_by_org_with<C: ConnectionTrait>(
+    client: &C,
+    org: &str,
+) -> Result<Vec<PatternAssociationEntry>, errors::Error> {
+    let records = Entity::find()
+        .filter(Column::Org.eq(org))
+        .into_model::<Model>()
+        .all(client)
+        .await?;
+    Ok(records.into_iter().map(Into::into).collect())
 }
 
 /// An undecodable policy stops redacting rather than guessing, so the gap must be visible.
