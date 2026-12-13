@@ -15,9 +15,11 @@
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { flushPromises, mount, VueWrapper } from "@vue/test-utils";
+import { computed, nextTick, ref, type Ref } from "vue";
 import HTMLRenderer from "./HTMLRenderer.vue";
 import i18n from "@/locales";
 import { sanitizeHtmlPanel } from "@/utils/dashboard/htmlPanelSanitizer";
+import { DATA_DASHBOARD_KEY, dashboardShowsDataValues } from "@/utils/dashboard/panelResourceGuard";
 
 vi.mock("vuex", () => ({
   useStore: () => ({ state: { theme: "light" } }),
@@ -32,13 +34,27 @@ const VARIABLES = {
   ],
 };
 
+const inertHtml = (fragment: DocumentFragment): string => {
+  const inert = document.implementation.createHTMLDocument("");
+  const container = inert.createElement("div");
+  container.append(inert.importNode(fragment, true));
+  return container.innerHTML;
+};
+
 describe("HTMLRenderer resource guard", () => {
   let wrapper: VueWrapper | undefined;
 
-  const render = async (htmlContent: string, variablesData: object = VARIABLES) => {
+  const render = async (
+    htmlContent: string,
+    variablesData: object = VARIABLES,
+    dataDashboard?: Ref<boolean>,
+  ) => {
     wrapper = mount(HTMLRenderer, {
       props: { htmlContent, variablesData },
-      global: { plugins: [i18n] },
+      global: {
+        plugins: [i18n],
+        provide: dataDashboard ? { [DATA_DASHBOARD_KEY as symbol]: dataDashboard } : {},
+      },
     });
     await flushPromises();
     return wrapper.find('[data-test="html-renderer"]').element;
@@ -307,28 +323,111 @@ describe("HTMLRenderer resource guard", () => {
     expect(out.querySelector("#o")?.getAttribute("src")).toBe("/web/x?v=a b,c/d");
   });
 
-  it("renders a panel without variables exactly as the sanitizer does", async () => {
+  it("renders a panel without variables exactly as the sanitizer does, compared in an inert document", async () => {
     const html =
       "<style>.a{background:url(https://cdn.example/b.png)}</style>" +
       '<div class="a" style="background:url(https://cdn.example/c.png)">x</div>' +
       '<img src="https://cdn.example/a.png" loading="lazy" srcset="https://cdn.example/a2.png 2x">' +
       '<iframe src="https://embed.example/" name="n"></iframe><a href="https://other.example/">l</a>';
     const out = await render(html, { values: [] });
-    const expected = document.createElement("div");
-    expected.append(sanitizeHtmlPanel(html, `#${out.id}`));
 
-    expect(out.innerHTML).toBe(expected.innerHTML);
+    expect(out.innerHTML).toBe(inertHtml(sanitizeHtmlPanel(html, `#${out.id}`)));
   });
 
-  it("renders a panel with only non-data variables exactly as the sanitizer does", async () => {
+  it("renders a panel with only non-data variables exactly as the sanitizer does, compared in an inert document", async () => {
     const html =
       '<p>${c}</p><img src="https://cdn.example/${c}.png" loading="lazy">' +
       '<iframe src="https://embed.example/${c}"></iframe>' +
       '<div style="background:url(https://cdn.example/${c}.png)">x</div>';
     const out = await render(html, { values: [{ name: "c", type: "custom", value: "logo" }] });
-    const expected = document.createElement("div");
-    expected.append(sanitizeHtmlPanel(html.replaceAll("${c}", "logo"), `#${out.id}`));
 
-    expect(out.innerHTML).toBe(expected.innerHTML);
+    expect(out.innerHTML).toBe(
+      inertHtml(sanitizeHtmlPanel(html.replaceAll("${c}", "logo"), `#${out.id}`)),
+    );
+  });
+
+  it("renders a panel on a dashboard with no data panel exactly as the sanitizer does", async () => {
+    const html =
+      '<img src="https://cdn.example/a.png"><iframe src="https://embed.example/"></iframe>';
+    const out = await render(html, { values: [] }, ref(false));
+
+    expect(out.innerHTML).toBe(inertHtml(sanitizeHtmlPanel(html, `#${out.id}`)));
+  });
+
+  it("guards a panel without data variables once another panel on its dashboard shows a query value", async () => {
+    const fontPanel =
+      "<style>@font-face{font-family:F;src:url(https://other.example/a.woff);unicode-range:U+61}" +
+      "@keyframes kb{to{background-image:url(https://other.example/b.png)}}</style>" +
+      '<img id="i" src="https://cdn.example/logo.png"><iframe src="https://embed.example/"></iframe>';
+    const dashboard = {
+      variables: { list: [{ name: "e", type: "query_values" }] },
+      tabs: [
+        { panels: [{ type: "html", htmlContent: '<p style="font-family:F">${e}</p>' }] },
+        { panels: [{ type: "html", htmlContent: fontPanel }] },
+      ],
+    };
+    const out = await render(
+      fontPanel,
+      VARIABLES,
+      computed(() => dashboardShowsDataValues(dashboard)),
+    );
+
+    expect(out.querySelector("style")?.textContent).not.toContain("other.example");
+    expect(out.querySelector("#i")?.hasAttribute("src")).toBe(false);
+    expect(out.querySelector("iframe")).toBeNull();
+    expect(out.querySelector('[data-test="html-renderer-blocked-embed"]')?.textContent).toContain(
+      "Content from other sites is not loaded in panels that show query values.",
+    );
+  });
+
+  it("re-renders guarded when a panel added to the dashboard starts showing a query value", async () => {
+    const dataDashboard = ref(false);
+    const out = await render('<img src="https://cdn.example/a.png">', VARIABLES, dataDashboard);
+    expect(out.querySelector("img")?.getAttribute("src")).toBe("https://cdn.example/a.png");
+
+    dataDashboard.value = true;
+    await nextTick();
+    await flushPromises();
+
+    expect(out.querySelector("img")?.hasAttribute("src")).toBe(false);
+  });
+
+  it("keeps the https-only notice for an embed the sanitizer refuses", async () => {
+    const out = await render('<iframe src="http://embed.example/"></iframe>', { values: [] });
+
+    expect(out.querySelector('[data-test="html-renderer-blocked-embed"]')?.textContent).toContain(
+      "Only https pages from another site can be embedded.",
+    );
+  });
+
+  it("scopes each panel under its own random id and strips authored ids and classes that imitate it", async () => {
+    const forged = (await render('<div id="o2-html-panel-p1" class="k O2-HTML-PANEL-p1">x</div>', {
+      values: [],
+    })) as HTMLElement;
+    const firstId = forged.id;
+    wrapper?.unmount();
+    const other = await render("<p>y</p>", { values: [] });
+
+    expect(firstId).toMatch(/^o2-html-panel-[0-9a-f]{32}$/);
+    expect(other.id).not.toBe(firstId);
+    expect(forged.querySelector("div")?.hasAttribute("id")).toBe(false);
+    expect(forged.querySelector("div")?.getAttribute("class")).toBe("k");
+  });
+
+  it("drops a same-origin image that the server would fetch from or redirect to another host", async () => {
+    const out = await render(
+      '<img id="p" src="/proxy/default/https://other.example/?x=${e}">' +
+        '<img id="q" src="/web/x?u=https://other.example/${e}">' +
+        '<img id="enc" src="/web/x?u=https%3a%2F%2Fother.example%2F${e}">' +
+        '<img id="o" src="/oauth/authorize?state=${e}">' +
+        '<div id="c" style="background:url(/proxy/default/https://other.example/${e})"></div>' +
+        '<img id="ok" src="/web/x?v=${e}">',
+    );
+
+    for (const id of ["p", "q", "enc", "o"]) {
+      expect(out.querySelector(`#${id}`)?.hasAttribute("src")).toBe(false);
+    }
+    expect(out.querySelector("#c")?.getAttribute("style")).toBe("background:url()");
+    expect(out.querySelector("#ok")?.getAttribute("src")).toBe("/web/x?v=alice@corp.example");
   });
 });

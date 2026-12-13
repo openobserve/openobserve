@@ -28,7 +28,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         variant="info"
         dense
         icon="block"
-        :content="t('dashboard.htmlPanelEmbedBlocked')"
+        :content="
+          t(
+            embed.guarded
+              ? 'dashboard.htmlPanelEmbedBlockedDataPanel'
+              : 'dashboard.htmlPanelEmbedBlocked',
+          )
+        "
         data-test="html-renderer-blocked-embed"
       />
     </Teleport>
@@ -36,7 +42,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script lang="ts">
-import { defineComponent, computed, onMounted, ref, shallowRef, watch } from "vue";
+import { defineComponent, computed, inject, onMounted, ref, shallowRef, watch } from "vue";
 import { useTheme } from "@/composables/useTheme";
 import { useI18nTyped } from "@/types/i18n";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
@@ -44,17 +50,19 @@ import {
   escapeHtmlValue,
   processVariableContent,
 } from "@/utils/dashboard/variables/variablesUtils";
-import { sanitizeHtmlPanel } from "@/utils/dashboard/htmlPanelSanitizer";
+import { PANEL_SCOPE_PREFIX, sanitizeHtmlPanel } from "@/utils/dashboard/htmlPanelSanitizer";
 import {
+  DATA_DASHBOARD_KEY,
   fillMasked,
   guardPanelResources,
+  randomHex,
   referencesDataVariable,
   type DataVariableMask,
 } from "@/utils/dashboard/panelResourceGuard";
 
-// fallback scope suffix for panels rendered without a panelId
-let htmlPanelSeq = 0;
 let refusedEmbedSeq = 0;
+
+type RefusedEmbed = { key: number; slot: HTMLElement; guarded: boolean };
 
 export default defineComponent({
   name: "HTMLRenderer",
@@ -81,13 +89,9 @@ export default defineComponent({
     const { isDark } = useTheme();
     const { t } = useI18nTyped();
     const contentRef = ref<HTMLElement | null>(null);
-    const refusedEmbeds = shallowRef<{ key: number; slot: HTMLElement }[]>([]);
-
-    const instanceSeq = ++htmlPanelSeq;
-    const scopeId = computed(() => {
-      const raw = props.panelId ? String(props.panelId) : `i${instanceSeq}`;
-      return `o2-html-panel-${raw.replace(/[^a-zA-Z0-9_-]/g, "")}`;
-    });
+    const refusedEmbeds = shallowRef<RefusedEmbed[]>([]);
+    const dataDashboard = inject(DATA_DASHBOARD_KEY, null);
+    const scopeId = `${PANEL_SCOPE_PREFIX}${randomHex()}`;
 
     const fillVariables = (mask?: DataVariableMask) =>
       // No allLabel: html panels keep the raw sentinel so hand-built var-x=_o2_all_ links round-trip.
@@ -102,21 +106,23 @@ export default defineComponent({
 
     // re-serializing through v-html would let CSSOM-decoded text re-parse as markup
     const renderContent = () => {
-      const slots: { key: number; slot: HTMLElement }[] = [];
-      const onRefusedEmbed = (slot: HTMLElement) => slots.push({ key: ++refusedEmbedSeq, slot });
-      const prefix = `#${scopeId.value}`;
-      const fragment = sanitizeHtmlPanel(processedContent.value ?? "", prefix, onRefusedEmbed);
-      if (referencesDataVariable(props.htmlContent, props.variablesData)) {
+      const slots: RefusedEmbed[] = [];
+      const refuse = (guarded: boolean) => (slot: HTMLElement) =>
+        slots.push({ key: ++refusedEmbedSeq, slot, guarded });
+      const prefix = `#${scopeId}`;
+      const fragment = sanitizeHtmlPanel(processedContent.value ?? "", prefix, refuse(false));
+      const guardAll = dataDashboard?.value === true;
+      if (guardAll || referencesDataVariable(props.htmlContent, props.variablesData)) {
         const { masked, usesData } = fillMasked(fillVariables);
-        if (usesData)
-          guardPanelResources(fragment, sanitizeHtmlPanel(masked, prefix), onRefusedEmbed);
+        if (guardAll || usesData)
+          guardPanelResources(fragment, sanitizeHtmlPanel(masked, prefix), refuse(true));
       }
       contentRef.value?.replaceChildren(fragment);
       refusedEmbeds.value = slots;
     };
 
     onMounted(renderContent);
-    watch([processedContent, scopeId], renderContent, { flush: "post" });
+    watch([processedContent, () => dataDashboard?.value], renderContent, { flush: "post" });
 
     return {
       t,

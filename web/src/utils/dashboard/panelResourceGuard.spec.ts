@@ -14,7 +14,11 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { describe, expect, it, vi } from "vitest";
-import { fillMasked, guardPanelResources } from "@/utils/dashboard/panelResourceGuard";
+import {
+  dashboardShowsDataValues,
+  fillMasked,
+  guardPanelResources,
+} from "@/utils/dashboard/panelResourceGuard";
 
 const parse = (html: string): DocumentFragment => {
   const template = document.createElement("template");
@@ -42,6 +46,45 @@ describe("fillMasked", () => {
   });
 });
 
+describe("dashboardShowsDataValues", () => {
+  const VARIABLES = {
+    list: [
+      { name: "region", type: "query_values" },
+      { name: "c", type: "custom" },
+    ],
+  };
+
+  it("is true when an HTML or Markdown panel in any tab references a query_values variable", () => {
+    expect(
+      dashboardShowsDataValues({
+        variables: VARIABLES,
+        tabs: [
+          { panels: [{ type: "html", htmlContent: "<p>${c}</p>" }] },
+          { panels: [{ type: "markdown", markdownContent: "# ${region}" }] },
+        ],
+      }),
+    ).toBe(true);
+  });
+
+  it("is false when only other panel types or non-data variables are referenced", () => {
+    expect(
+      dashboardShowsDataValues({
+        variables: VARIABLES,
+        tabs: [
+          {
+            panels: [
+              { type: "line", htmlContent: "${region}" },
+              { type: "html", htmlContent: "<p>${c}</p>" },
+              { type: "markdown" },
+            ],
+          },
+        ],
+      }),
+    ).toBe(false);
+    expect(dashboardShowsDataValues(undefined)).toBe(false);
+  });
+});
+
 describe("guardPanelResources", () => {
   it("removes every off-origin img src, static ones included", () => {
     const out = guard(
@@ -57,6 +100,22 @@ describe("guardPanelResources", () => {
     const out = guard('<img src="/web/x?v=o2qv">', '<img src="/web/x?v=alice">');
 
     expect(out.querySelector("img")?.getAttribute("src")).toBe("/web/x?v=alice");
+  });
+
+  it("treats a same-origin URL that names another URL or the fetch proxy as off-origin", () => {
+    const filled =
+      '<img id="p" src="/proxy/default/https://x.example/a">' +
+      '<img id="q" src="/web/x?next=HTTPS://x.example/a">' +
+      '<img id="e" src="/web/x?next=https%3A%2F%2Fx.example">' +
+      '<img id="d" src="/web/x?next=https%253A%252F%252Fx.example">' +
+      '<img id="o" src="/oauth/authorize?state=a">' +
+      '<img id="k" src="/web/proxy.png?v=a">';
+    const out = guard(filled, filled);
+
+    for (const id of ["p", "q", "e", "d", "o"]) {
+      expect(out.querySelector(`#${id}`)?.hasAttribute("src")).toBe(false);
+    }
+    expect(out.querySelector("#k")?.getAttribute("src")).toBe("/web/proxy.png?v=a");
   });
 
   it("removes a URL whose value moved it off-origin", () => {

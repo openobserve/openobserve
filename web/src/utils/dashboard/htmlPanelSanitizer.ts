@@ -28,6 +28,9 @@ const ESCAPED_VALUE_ENTITY = /&(?:(amp|lt|gt|quot)|#(\d+));/g;
 
 const NAMED_ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"' };
 
+/** Each HTML panel's CSS is scoped to an id with this prefix and a random suffix; authored ids and classes may not use it. */
+export const PANEL_SCOPE_PREFIX = "o2-html-panel-";
+
 type ScopableRule = CSSRule & { selectorText?: string; cssRules?: CSSRuleList };
 
 // A private instance keeps the iframe hook out of every other sanitize call in the app.
@@ -76,6 +79,18 @@ export const sanitizeHtmlPanel = (
   });
 
   return fragment;
+};
+
+/** Drop an authored id or class under the panel scope prefix, so no markup can stand in for another panel's scope. */
+export const dropReservedScope = (node: Element): void => {
+  const reserved = (name: string) => name.toLowerCase().startsWith(PANEL_SCOPE_PREFIX);
+  const id = Element.prototype.getAttribute.call(node, "id");
+  if (id !== null && reserved(id)) Element.prototype.removeAttribute.call(node, "id");
+  const classes = Element.prototype.getAttribute.call(node, "class")?.split(/\s+/) ?? [];
+  if (classes.some(reserved)) {
+    const kept = classes.filter((name) => !reserved(name)).join(" ");
+    Element.prototype.setAttribute.call(node, "class", kept);
+  }
 };
 
 // style text is raw, so values escaped by escapeHtmlValue would otherwise stay as literal entities in the CSS
@@ -137,6 +152,7 @@ const scopeCss = (cssText: string, prefix: string): string => {
 
 htmlPanelPurifier.addHook("afterSanitizeAttributes", (node) => {
   keepOnlyBlankTarget(node);
+  dropReservedScope(node);
   if (node.nodeName !== "IFRAME") return;
   node.removeAttribute("srcdoc");
   const src = node.getAttribute("src") || "";

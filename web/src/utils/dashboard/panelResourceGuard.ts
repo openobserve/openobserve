@@ -13,8 +13,13 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+import type { InjectionKey, Ref } from "vue";
+
 /** Variable types whose values come from a search run as the viewer, not from the panel author. */
 export const DATA_VARIABLE_TYPES = ["query_values"];
+
+/** True while any HTML or Markdown panel of the shown dashboard can print a data variable. */
+export const DATA_DASHBOARD_KEY: InjectionKey<Ref<boolean>> = Symbol("dataDashboard");
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -30,12 +35,31 @@ const CSS_NEWLINE = /^[\n\r\f]$/;
 
 const CSS_WHITESPACE = /^[ \t\n\r\f]$/;
 
+// same-origin routes that fetch or redirect to a URL named in the request
+const SERVER_FETCH_PATH = /(^|\/)(proxy\/|oauth\/authorize(?![\w-]))/i;
+
 /** Mask for `processVariableContent`: data variables print `token`, and each substitution calls `onUse`. */
 export type DataVariableMask = { types: string[]; token: string; onUse: () => void };
 
 type CssToken = { start: number; end: number; value: string; quoted: boolean };
 
 type VariablesData = { values?: { name?: string; type?: string }[] } | null | undefined;
+
+type DashboardPanel = { type?: string; htmlContent?: string; markdownContent?: string };
+
+type DashboardDefinition =
+  | {
+      variables?: { list?: { name?: string; type?: string }[] };
+      tabs?: { panels?: DashboardPanel[] }[];
+    }
+  | null
+  | undefined;
+
+/** Random hex no panel author can predict. */
+export const randomHex = (): string =>
+  Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("");
 
 /** False only when no data variable's name occurs in `content`, so no data placeholder can be substituted. */
 export const referencesDataVariable = (content: string, variablesData: VariablesData): boolean =>
@@ -46,16 +70,22 @@ export const referencesDataVariable = (content: string, variablesData: Variables
       content.includes(variable.name),
   );
 
+/** Panel CSS such as @font-face is page-wide, so once one panel can print a data value every panel of the dashboard is guarded. */
+export const dashboardShowsDataValues = (dashboard: DashboardDefinition): boolean => {
+  const variables = { values: dashboard?.variables?.list };
+  return (dashboard?.tabs ?? []).some((tab) =>
+    (tab?.panels ?? []).some((panel) => referencesDataVariable(panelText(panel), variables)),
+  );
+};
+
 /** Runs `fill` with data variables masked by a token random per call, so no real value can equal it; `usesData` is true once any data placeholder was substituted, whatever its value. */
 export const fillMasked = (
   fill: (mask: DataVariableMask) => string | undefined,
 ): { masked: string; usesData: boolean } => {
-  const bytes = crypto.getRandomValues(new Uint8Array(16));
-  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
   let usesData = false;
   const masked = fill({
     types: DATA_VARIABLE_TYPES,
-    token: `o2qv${hex}`,
+    token: `o2qv${randomHex()}`,
     onUse: () => {
       usesData = true;
     },
@@ -75,6 +105,11 @@ export const guardPanelResources = (
     ),
   );
   filled.querySelectorAll("*").forEach((el) => guardElement(el, linkHosts, onRefusedEmbed));
+};
+
+const panelText = (panel: DashboardPanel | null | undefined): string => {
+  if (panel?.type === "html") return panel.htmlContent ?? "";
+  return panel?.type === "markdown" ? (panel.markdownContent ?? "") : "";
 };
 
 const guardElement = (
@@ -139,10 +174,20 @@ const offOriginUrl = (raw: string): string | null => {
   try {
     const url = new URL(raw.trim(), document.baseURI);
     if (url.protocol !== "http:" && url.protocol !== "https:") return null;
-    return url.origin === window.location.origin ? null : url.href;
+    return url.origin !== window.location.origin || reachesOtherHost(url) ? url.href : null;
   } catch {
     return null;
   }
+};
+
+const reachesOtherHost = (url: URL): boolean => {
+  let target = url.pathname + url.search;
+  try {
+    for (let i = 0; i < 3; i++) target = decodeURIComponent(target);
+  } catch {
+    return true;
+  }
+  return SERVER_FETCH_PATH.test(target) || target.includes("://");
 };
 
 // candidate URLs as the browser parses them, plus every comma/space-split piece so no parse mismatch slips through

@@ -25,9 +25,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script lang="ts">
-import { defineComponent, ref, watchEffect } from "vue";
+import { defineComponent, inject, ref, watchEffect } from "vue";
 import { useTheme } from "@/composables/useTheme";
 import { renderMarkdownPanel } from "@/utils/dashboard/markdownPanel";
+import { DATA_DASHBOARD_KEY } from "@/utils/dashboard/panelResourceGuard";
 import { useI18nTyped } from "@/types/i18n";
 
 export default defineComponent({
@@ -55,6 +56,7 @@ export default defineComponent({
     const { t } = useI18nTyped();
 
     const contentRef = ref<HTMLElement | null>(null);
+    const dataDashboard = inject(DATA_DASHBOARD_KEY, null);
 
     // the guarded fragment is the DOM that mounts; re-parsing serialized HTML could differ from it
     watchEffect(
@@ -63,7 +65,10 @@ export default defineComponent({
           props.markdownContent,
           props.variablesData,
           { tabId: props.tabId, panelId: props.panelId },
-          { allLabel: t("dashboard.variableQueryValueSelector.all") },
+          {
+            allLabel: t("dashboard.variableQueryValueSelector.all"),
+            guardAll: dataDashboard?.value === true,
+          },
         );
         contentRef.value?.replaceChildren(fragment);
       },
