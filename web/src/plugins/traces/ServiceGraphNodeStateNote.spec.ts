@@ -38,7 +38,7 @@ describe("ServiceGraphNodeStateNote", () => {
     });
 
     expect(wrapper.get('[data-test="service-graph-node-state-silent"]').text()).toBe(
-      "Silent: no calls in the last 15 min, where it usually carries 240. Last seen 2026-12-12 08:05.",
+      "Silent: no calls in the last 15 min, where it usually carries 240 calls. Last seen 2026-12-12 08:05.",
     );
   });
 
@@ -51,8 +51,23 @@ describe("ServiceGraphNodeStateNote", () => {
     });
 
     const text = wrapper.get('[data-test="service-graph-node-state-silent"]').text();
-    expect(text).toContain("usually carries 48.");
+    expect(text).toContain("usually carries 48 calls.");
     expect(text).not.toContain("47.98");
+  });
+
+  it.each([
+    [1, "usually carries 1 call. Last"],
+    [0.4, "usually carries 0 calls. Last"],
+    [1240, "usually carries 1240 calls. Last"],
+  ])("names the unit and agrees its number: %s", (calls, expected) => {
+    const wrapper = mountNote({
+      id: "payments",
+      state: "silent",
+      last_seen: LAST_SEEN,
+      expected: { window_minutes: 15, calls },
+    });
+
+    expect(wrapper.get('[data-test="service-graph-node-state-silent"]').text()).toContain(expected);
   });
 
   it("still says silent when no expectation came with it", () => {

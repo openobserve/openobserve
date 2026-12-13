@@ -19318,7 +19318,7 @@
       "legendLinkedIncidents": "Linked incidents",
       "legendLikelyCause": "Likely cause",
       "legendPossiblyRelated": "Possibly related",
-      "silentNote": "Silent: no calls in the last {window} min, where it usually carries {calls}. Last seen {time}.",
+      "silentNote": "Silent: no calls in the last {window} min, where it usually carries {calls} call. Last seen {time}. | Silent: no calls in the last {window} min, where it usually carries {calls} calls. Last seen {time}.",
       "silentNoteNoExpectation": "Silent: no calls now, though it usually carries traffic at this hour. Last seen {time}.",
       "idleNote": "Idle: no calls now, and none expected at this hour. Last seen {time}.",
       "noteQuietStreams": "No recent trace data from this stream: {streams} | No recent trace data from these streams: {streams}",

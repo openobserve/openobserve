@@ -50,13 +50,14 @@ const lastSeen = computed(() =>
     ? raw(incidentTime(incidentZone(store.state.timezone), props.node.last_seen))
     : raw("—"),
 );
-const silentText = computed(() =>
-  props.node.expected
-    ? t("traces.serviceGraph.silentNote", {
-        window: props.node.expected.window_minutes,
-        calls: Math.round(props.node.expected.calls),
-        time: lastSeen.value,
-      })
-    : t("traces.serviceGraph.silentNoteNoExpectation", { time: lastSeen.value }),
-);
+const silentText = computed(() => {
+  const expected = props.node.expected;
+  if (!expected) return t("traces.serviceGraph.silentNoteNoExpectation", { time: lastSeen.value });
+  const calls = Math.round(expected.calls);
+  return t(
+    "traces.serviceGraph.silentNote",
+    { window: expected.window_minutes, calls, time: lastSeen.value },
+    calls,
+  );
+});
 </script>

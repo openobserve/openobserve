@@ -3140,6 +3140,29 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
       expect(wrapper.find('[data-test="service-graph-show-idle"]').exists()).toBe(false);
     });
 
+    it("shows the empty state, not a blank canvas, when every node is a hidden remembered idle one", async () => {
+      respondWith({
+        nodes: [{ id: "nightly", label: "nightly", state: "idle", remembered: true }],
+        edges: [],
+        meta: { remembered: "ok" },
+      });
+      wrapper = createWrapper();
+      await flushPromises();
+
+      expect(wrapper.vm.graphData.nodes).toHaveLength(1);
+      expect(wrapper.find('[data-test="service-graph-no-data-state"]').exists()).toBe(true);
+    });
+
+    it("keeps a pinned stream when Traces changes its own", async () => {
+      wrapper = createWrapper({}, { streamFilter: "all", incidents: true });
+      await flushPromises();
+
+      mockSearchObj.data.stream.selectedStream.value = "stream2";
+      await flushPromises();
+
+      expect(wrapper.vm.selectedStreamFilter).toBe("all");
+    });
+
     it("counts silent nodes in the Silent chip and filters to them", async () => {
       respondWith(rememberedResponse);
       wrapper = createWrapper();
@@ -3542,6 +3565,18 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
         expect(mockRouterPush).not.toHaveBeenCalled();
       });
 
+      it("leaves a panel the URL already names, so a reload keeps the user's own", async () => {
+        mockRoute.query = { panel: "operations", panelSvc: "web" };
+        respondWith(rememberedResponse);
+        wrapper = createWrapper({}, { focusNode: "payments" });
+        await flushPromises();
+
+        expect(wrapper.vm.selectedNode.id).toBe("web");
+        expect(mockRouterReplace).not.toHaveBeenCalledWith({
+          query: expect.objectContaining({ panelSvc: "payments" }),
+        });
+      });
+
       it("opens a clicked node's panel as a new entry", async () => {
         respondWith(rememberedResponse);
         wrapper = createWrapper();
@@ -3556,6 +3591,7 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
         const mountCentred = async (
           focusNode: string,
           convertToPixel = vi.fn(() => [300, 200]),
+          extraProps: Record<string, unknown> = {},
         ) => {
           const chart = {
             getZr: () => ({ on: vi.fn(), off: vi.fn(), storage: { getRoots: () => [] } }),
@@ -3572,7 +3608,7 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
           respondWith(rememberedResponse);
           wrapper = createWrapper(
             {},
-            { focusNode, vizType: "graph", layoutType: "layered" },
+            { focusNode, vizType: "graph", layoutType: "layered", ...extraProps },
             {
               ChartRenderer: defineComponent({
                 setup(_, { expose }) {
@@ -3627,6 +3663,20 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
           await settleCentring();
 
           expect(lastRoam(chart)).not.toHaveProperty("zoom");
+        });
+
+        it("fits every drawn node, not only the focus's neighbours, when asked to", async () => {
+          const neighbours = vi.fn(() => [300, 200]);
+          await mountCentred("payments", neighbours);
+          await settleCentring();
+          wrapper.unmount();
+
+          const all = vi.fn(() => [300, 200]);
+          const chart = await mountCentred("payments", all, { fitAll: true });
+          await settleCentring();
+
+          expect(roams(chart)).toBe(1);
+          expect(all.mock.calls.length).toBeGreaterThan(neighbours.mock.calls.length);
         });
 
         it("happens again for a new focus", async () => {

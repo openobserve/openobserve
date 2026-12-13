@@ -187,7 +187,7 @@
               </div>
             </div>
             <div
-              v-else-if="!graphData.nodes.length"
+              v-else-if="!drawableGraph.nodes.length"
               class="flex h-full items-center justify-center"
             >
               <slot name="empty">
@@ -530,6 +530,11 @@ export default defineComponent({
       type: String as PropType<string | null>,
       default: null,
     },
+    // Fits every drawn node, not only the focus node's neighbours (a graph already narrowed to a neighbourhood).
+    fitAll: {
+      type: Boolean,
+      default: false,
+    },
   },
   emits: [
     "view-traces",
@@ -677,6 +682,8 @@ export default defineComponent({
         const node = nodes.find((n: any) => n.id === focus || n.label === focus);
         if (!node) return;
         focusedFor = focus;
+        // A panel already in the URL is the user's own; the sync watcher above opens it.
+        if (panelRoute.state.value.open) return;
         selectedNode.value = node;
         showSidePanel.value = true;
         void panelRoute.open(
@@ -1003,8 +1010,8 @@ export default defineComponent({
       const series = chartData.value.options?.series?.[0];
       const node = series?.data?.find((n: any) => n.id === focus || n.name === focus);
       if (!node || typeof node.x !== "number") return;
-      const near = new Set<unknown>([node.id]);
-      for (const l of series.links ?? []) {
+      const near = new Set<unknown>(props.fitAll ? series.data.map((n: any) => n.id) : [node.id]);
+      for (const l of props.fitAll ? [] : (series.links ?? [])) {
         if (l.source === node.id) near.add(l.target);
         else if (l.target === node.id) near.add(l.source);
       }
@@ -1649,7 +1656,6 @@ export default defineComponent({
       // These share the same showEdgeTooltip/hideTooltip as tree mode.
       const onEChartsEdgeMouseover = (params: any) => {
         // An incident link is no call edge; the stats lookup would fall back to an unrelated one.
-        // An incident link is no call edge; the stats lookup would fall back to an unrelated one.
         if (params.dataType !== "edge" || params.data?.is_incident_link) return;
         const parentName = params.data?.source ?? "";
         const childName = params.data?.target ?? "";
@@ -2041,6 +2047,8 @@ export default defineComponent({
     watch(
       () => searchObj.data.stream.selectedStream.value,
       (newStream) => {
+        // A pinned stream, like the map's "all", is not Traces' to change.
+        if (props.streamFilter) return;
         if (newStream && newStream !== selectedStreamFilter.value) {
           selectedStreamFilter.value = newStream;
           localStorage.setItem("serviceGraph_streamFilter", newStream);
@@ -2171,6 +2179,7 @@ export default defineComponent({
       lastRunAt,
       error,
       graphData,
+      drawableGraph,
       filteredGraphData,
       kindCounts,
       entityCountLabel,
