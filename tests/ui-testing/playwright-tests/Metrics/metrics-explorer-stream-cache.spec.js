@@ -155,7 +155,7 @@ test.describe('Metrics Explorer Stream List Cache testcases', () => {
     await queryFired;
     expect(
       streamCalls.stop(),
-      'refresh in Visualize must re-run the chart only, never refetch the stream list'
+      `refresh in Visualize must re-run the chart only, never refetch the stream list: ${streamCalls.urls.join(', ')}`
     ).toBe(0);
 
     // Still in Visualize — no fallback to the Explore/Workspace grid.
@@ -193,7 +193,7 @@ test.describe('Metrics Explorer Stream List Cache testcases', () => {
 
     expect(
       streamCalls.stop(),
-      'the re-entry guard must collapse two clicks into a single stream reload'
+      `the re-entry guard must collapse two clicks into a single stream reload: ${streamCalls.urls.join(', ')}`
     ).toBe(1);
 
     testLogger.info('Re-entry guard verified — two clicks produced exactly one stream reload');
@@ -227,7 +227,7 @@ test.describe('Metrics Explorer Stream List Cache testcases', () => {
     // repaints without going back to the server at all.
     expect(
       streamCalls.stop(),
-      'a remount inside staleTime must serve the stream list from cache'
+      `a remount inside staleTime must serve the stream list from cache: ${streamCalls.urls.join(', ')}`
     ).toBe(0);
 
     testLogger.info('In-app remount repainted the grid from cache — zero stream-list requests');
