@@ -49,26 +49,12 @@ pub fn pair_key(x: &str, y: &str) -> (String, String) {
     super::incident_membership::pair_key(x, y)
 }
 
-pub async fn get(
-    org_id: &str,
-    x: &str,
-    y: &str,
-) -> Result<Option<alert_incident_links::Model>, errors::Error> {
-    let (a, b) = pair_key(x, y);
-    Ok(
-        alert_incident_links::Entity::find_by_id((org_id.to_string(), a, b))
-            .one(get_orm_client_rw().await)
-            .await?,
-    )
-}
-
-/// Every link of the incident, withdrawn ones included, from the primary: the job compares
-/// against them.
+/// Every link of the incident, withdrawn ones included.
 pub async fn of_incident(
     org_id: &str,
     incident_id: &str,
 ) -> Result<Vec<alert_incident_links::Model>, errors::Error> {
-    of_incident_with(get_orm_client_rw().await, org_id, incident_id).await
+    of_incident_with(get_orm_client_ro().await, org_id, incident_id).await
 }
 
 /// Every link of any of `ids`, withdrawn ones included.

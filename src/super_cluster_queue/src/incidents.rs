@@ -536,18 +536,23 @@ mod tests {
                 .await
                 .unwrap();
         }
-        let held = alert_incident_links::get(&org, "inc-b", "inc-a")
-            .await
-            .unwrap();
+        let held = held_link(&org, "inc-b", "inc-a").await;
         let held = held.expect("the link landed without either incident");
         assert_eq!((held.direction.as_str(), held.updated_at), ("a_to_b", 30));
 
         process_link(link_message(&org, "withdrawn", 40))
             .await
             .unwrap();
-        let held = alert_incident_links::get(&org, "inc-a", "inc-b")
-            .await
-            .unwrap();
+        let held = held_link(&org, "inc-a", "inc-b").await;
         assert_eq!(held.unwrap().direction, "withdrawn");
+    }
+
+    async fn held_link(org: &str, x: &str, y: &str) -> Option<link_rows::Model> {
+        let (a, b) = alert_incident_links::pair_key(x, y);
+        alert_incident_links::of_incident(org, &a)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|row| row.incident_b == b)
     }
 }
