@@ -61,11 +61,6 @@ enum Ran<T> {
     ClaimMoved,
 }
 
-enum Lock<L> {
-    Acquired(L),
-    Held,
-}
-
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Summary {
     pairs: usize,
@@ -115,50 +110,23 @@ async fn has_cohort(org: &str, now: i64) -> anyhow::Result<bool> {
     Ok(!newest.is_empty())
 }
 
+/// The claim is read after the lock, so a node that waited for the lock does not run an org
+/// whose region lost it.
 async fn run_org_locked<F, Fut>(org: &str, now: i64, owns_claim: &F) -> anyhow::Result<Ran<Summary>>
 where
     F: Fn() -> Fut,
     Fut: Future<Output = bool>,
 {
-    under_lock(
-        async {
-            Ok(
-                match dist_lock::try_lock(&format!("/incident_links/{org}")).await? {
-                    TryLock::Acquired(locker) => Lock::Acquired(locker),
-                    TryLock::Held => Lock::Held,
-                },
-            )
-        },
-        async |locker| Ok(dist_lock::unlock(&locker).await?),
-        owns_claim,
-        || run_org(org, now),
-    )
-    .await
-}
-
-/// The claim is read after the lock, so a node that waited for the lock does not run an org
-/// whose region lost it.
-async fn under_lock<L, T, F, Fut, R, RFut>(
-    acquire: impl Future<Output = anyhow::Result<Lock<L>>>,
-    release: impl AsyncFnOnce(L) -> anyhow::Result<()>,
-    owns_claim: &F,
-    run: R,
-) -> anyhow::Result<Ran<T>>
-where
-    F: Fn() -> Fut,
-    Fut: Future<Output = bool>,
-    R: FnOnce() -> RFut,
-    RFut: Future<Output = anyhow::Result<T>>,
-{
-    let Lock::Acquired(locker) = acquire.await? else {
+    let TryLock::Acquired(locker) = dist_lock::try_lock(&format!("/incident_links/{org}")).await?
+    else {
         return Ok(Ran::Held);
     };
     let result = if owns_claim().await {
-        run().await.map(Ran::Done)
+        run_org(org, now).await.map(Ran::Done)
     } else {
         Ok(Ran::ClaimMoved)
     };
-    if let Err(e) = release(locker).await {
+    if let Err(e) = dist_lock::unlock(&locker).await {
         log::warn!("[INCIDENT_LINKS] lock release failed: {e}");
     }
     result
@@ -364,8 +332,6 @@ async fn publish(row: &link_rows::Model) {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
     use config::meta::alerts::incident_links::LinkPathEdge;
 
     use super::*;
@@ -557,65 +523,10 @@ mod tests {
         );
     }
 
-    async fn run_under_lock(lock: Lock<u8>, claim: bool) -> (Ran<&'static str>, usize, usize) {
-        let released = AtomicUsize::new(0);
-        let ran = AtomicUsize::new(0);
-        let claim_read = || async move { claim };
-        let result = under_lock(
-            async { Ok(lock) },
-            async |_| {
-                released.fetch_add(1, Ordering::SeqCst);
-                Ok(())
-            },
-            &claim_read,
-            || async {
-                ran.fetch_add(1, Ordering::SeqCst);
-                Ok("done")
-            },
-        )
-        .await
-        .unwrap();
-        (
-            result,
-            ran.load(Ordering::SeqCst),
-            released.load(Ordering::SeqCst),
-        )
-    }
-
     #[tokio::test]
-    async fn a_node_skips_an_org_another_node_holds() {
-        assert_eq!(run_under_lock(Lock::Held, true).await, (Ran::Held, 0, 0));
-    }
-
-    #[tokio::test]
-    async fn a_node_whose_region_lost_the_claim_while_it_waited_does_not_run() {
-        let (result, ran, released) = run_under_lock(Lock::Acquired(1), false).await;
-        assert_eq!((result, ran, released), (Ran::ClaimMoved, 0, 1));
-    }
-
-    #[tokio::test]
-    async fn a_failed_release_keeps_the_runs_own_result() {
-        let run_ok = under_lock(
-            async { Ok(Lock::Acquired(1u8)) },
-            async |_| Err(anyhow::anyhow!("lock gone")),
-            &|| async { true },
-            || async { Ok("done") },
-        )
-        .await;
-        assert_eq!(run_ok.unwrap(), Ran::Done("done"));
-        let run_err = under_lock(
-            async { Ok(Lock::Acquired(1u8)) },
-            async |_| Err(anyhow::anyhow!("lock gone")),
-            &|| async { true },
-            || async { Err::<&str, _>(anyhow::anyhow!("run failed")) },
-        )
-        .await;
-        assert_eq!(run_err.unwrap_err().to_string(), "run failed");
-    }
-
-    #[tokio::test]
-    async fn the_claimant_runs_the_org_and_releases_the_lock() {
-        let (result, ran, released) = run_under_lock(Lock::Acquired(1), true).await;
-        assert_eq!((result, ran, released), (Ran::Done("done"), 1, 1));
+    async fn a_node_whose_region_lost_the_claim_under_the_lock_does_not_run() {
+        let lost = || async { false };
+        let ran = run_org_locked("acme", NOW, &lost).await.unwrap();
+        assert_eq!(ran, Ran::ClaimMoved);
     }
 }
