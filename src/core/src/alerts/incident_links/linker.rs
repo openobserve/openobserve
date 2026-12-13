@@ -36,7 +36,7 @@ use super::{
     },
 };
 use crate::traces::service_graph::v4::remembered::{
-    EdgeSeries, RememberedRead, RememberedStates, reference_slice,
+    EdgeSeries, Grid, RememberedRead, RememberedStates, reference_slice,
 };
 
 type ScopeKey = (String, String);
@@ -54,14 +54,15 @@ pub struct PairLink {
 /// The fourteen-day read and the 24-hour graph shape, ready to judge pairs.
 pub struct Linker {
     scopes: BTreeMap<ScopeKey, ScopeData>,
-    graph: GraphScopes,
+    /// Where each service sits, by the slice a pair's evidence ends at: only edges seen up to it.
+    graphs: HashMap<usize, GraphScopes>,
     hubs: HashMap<ScopeKey, GraphShape>,
     fields: Arc<GroupFields>,
     flush_secs: i64,
     /// The silent and idle states of the scope and slice last judged; one at a time, so pairs
     /// that share them should be judged together.
     states: Option<(StatesKey, RememberedStates)>,
-    read_end: i64,
+    grid: Grid,
 }
 
 impl Linker {
@@ -72,16 +73,6 @@ impl Linker {
         hub_edges: Vec<GraphEdge>,
         flush_secs: i64,
     ) -> Self {
-        let seen = read
-            .edges
-            .iter()
-            .filter(|e| !e.is_entry() && read.is_seen(&e.key.trace_stream, &e.calls))
-            .map(|e| GraphEdge {
-                env: e.key.agent_env.clone(),
-                stream: e.key.trace_stream.clone(),
-                client: e.key.client.clone(),
-                server: e.key.server.clone(),
-            });
         let mut by_scope: HashMap<ScopeKey, Vec<(String, String)>> = HashMap::new();
         for e in hub_edges {
             by_scope
@@ -95,7 +86,7 @@ impl Linker {
         ];
         Self {
             scopes: split_scopes(read, failed),
-            graph: GraphScopes::new(seen),
+            graphs: HashMap::new(),
             hubs: by_scope
                 .into_iter()
                 .map(|(scope, edges)| (scope, GraphShape::new(edges)))
@@ -103,7 +94,7 @@ impl Linker {
             fields: Arc::new(GroupFields::new(&groups)),
             flush_secs,
             states: None,
-            read_end: read.grid.end(),
+            grid: read.grid,
         }
     }
 
@@ -115,9 +106,8 @@ impl Linker {
             return None;
         }
         let (window_start, window_end) = evidence_window(x, y);
-        let at = window_end.min(self.read_end);
-        let picked = self.graph.pick(&self.facts(x), &self.facts(y));
-        let (found, hub) = match picked.map(|(scope, _)| scope.clone()) {
+        let at = window_end.min(self.grid.end());
+        let (found, hub) = match self.picked_scope(x, y, at) {
             Ok(scope) => self.in_scope(&scope, (sx, sy), (window_start, at)),
             Err(_) => {
                 let env = x.environment.as_deref().or(y.environment.as_deref());
@@ -157,12 +147,29 @@ impl Linker {
 
     /// The states a pair is judged with, if it sits in one scope; pairs with the same key share
     /// them.
-    pub fn states_key(&self, x: &LinkIncident, y: &LinkIncident) -> Option<StatesKey> {
+    pub fn states_key(&mut self, x: &LinkIncident, y: &LinkIncident) -> Option<StatesKey> {
         let (_, window_end) = evidence_window(x, y);
-        let at = window_end.min(self.read_end);
-        let (scope, _) = self.graph.pick(&self.facts(x), &self.facts(y)).ok()?;
-        let slice = self.scopes.get(scope)?.read.grid.floor_index(at);
-        Some((scope.clone(), slice))
+        let at = window_end.min(self.grid.end());
+        let scope = self.picked_scope(x, y, at).ok()?;
+        let slice = self.scopes.get(&scope)?.read.grid.floor_index(at);
+        Some((scope, slice))
+    }
+
+    /// The one scope holding both services, by the edges seen up to `at`.
+    fn picked_scope(
+        &mut self,
+        x: &LinkIncident,
+        y: &LinkIncident,
+        at: i64,
+    ) -> Result<ScopeKey, String> {
+        let (fx, fy) = (self.facts(x), self.facts(y));
+        let slice = self.grid.floor_index(at);
+        let scopes = &self.scopes;
+        let graph = self
+            .graphs
+            .entry(slice)
+            .or_insert_with(|| GraphScopes::new(seen_up_to(scopes, slice)));
+        graph.pick(&fx, &fy).map(|(scope, _)| scope.clone())
     }
 
     /// Both services sit in one scope: the edges between them there, judged, and whether either
@@ -253,6 +260,28 @@ impl Linker {
 struct Found {
     edge: LinkPathEdge,
     verdict: EdgeVerdict,
+}
+
+fn seen_up_to(scopes: &BTreeMap<ScopeKey, ScopeData>, slice: usize) -> Vec<GraphEdge> {
+    scopes
+        .values()
+        .flat_map(|scope| {
+            let read = &scope.read;
+            read.edges
+                .iter()
+                .filter(|e| !e.is_entry())
+                .filter(|e| {
+                    read.last_seen_slice(&e.key.trace_stream, &e.calls, slice)
+                        .is_some()
+                })
+                .map(|e| GraphEdge {
+                    env: e.key.agent_env.clone(),
+                    stream: e.key.trace_stream.clone(),
+                    client: e.key.client.clone(),
+                    server: e.key.server.clone(),
+                })
+        })
+        .collect()
 }
 
 fn path_edge(scope: &ScopeData, edge: &EdgeSeries, evidence: Vec<LinkEvidence>) -> LinkPathEdge {
@@ -414,6 +443,31 @@ mod tests {
         assert_eq!(edge.evidence[0].failed, Some(360));
         // the same pair asked the other way round gives the same answer
         assert_eq!(l.link(&payments, &checkout), Some(found));
+    }
+
+    #[test]
+    fn a_namesake_that_appears_after_the_pairs_cutoff_does_not_change_its_scope() {
+        // the pair's evidence ends 80 minutes before the view's end; `payments` shows up in
+        // another stream only in the last half hour
+        let mut failed = vec![0.0; grid().len];
+        let n = failed.len();
+        failed[n - 26..n - 16].fill(30.0);
+        let mut later = vec![0.0; grid().len];
+        later[n - 6..].fill(50.0);
+        let edges = vec![
+            edge(STREAM, "checkout", "payments", steady(100.0)),
+            edge("other", "ledger", "payments", later),
+        ];
+        let failed = vec![edge(STREAM, "checkout", "payments", failed)];
+        let mut l = linker(edges, failed, vec![], vec![]);
+        let checkout = incident("checkout-inc", "checkout", 120);
+        let payments = incident("payments-inc", "payments", 110);
+        let found = l.link(&checkout, &payments).unwrap();
+        assert_eq!(found.cause.as_deref(), Some("payments-inc"));
+        assert_eq!(found.path.len(), 1);
+        // asked about a later pair, the namesake counts
+        let (checkout, payments) = checkout_and_payments();
+        assert_eq!(l.link(&checkout, &payments).unwrap().cause, None);
     }
 
     #[test]
