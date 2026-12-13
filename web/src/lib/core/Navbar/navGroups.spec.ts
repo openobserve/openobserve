@@ -306,6 +306,7 @@ describe("groupNavLinks", () => {
       "sloList",
       "autoInvestigate",
       "incidentList",
+      "incidentMap",
       "autoresolve",
       "alertCalibration",
     ]);
@@ -352,6 +353,7 @@ describe("groupNavLinks", () => {
       "sloList",
       "autoInvestigate",
       "incidentList",
+      "incidentMap",
       "autoresolve",
       "alertCalibration",
     ]);
@@ -415,6 +417,7 @@ describe("groupNavLinks", () => {
       "alertSources",
       "sloList",
       "incidentList",
+      "incidentMap",
     ]);
   });
 
@@ -454,7 +457,11 @@ describe("groupNavLinks", () => {
       (e): e is Extract<RailEntry, { type: "linkGroup" }> =>
         e.type === "linkGroup" && e.item.name === "reliability",
     );
-    expect(reliability?.children.map((c) => c.name)).toEqual(["alertSources", "incidentList"]);
+    expect(reliability?.children.map((c) => c.name)).toEqual([
+      "alertSources",
+      "incidentList",
+      "incidentMap",
+    ]);
   });
 
   it("moves Reports under the Dashboards group", () => {
@@ -903,6 +910,7 @@ describe("ship guards (AC-15, AC-22, D-27)", () => {
       "sloList",
       "autoInvestigate",
       "incidentList",
+      "incidentMap",
       "autoresolve",
       "downtimes",
       "alertCalibration",
@@ -936,6 +944,7 @@ describe("ship guards (AC-15, AC-22, D-27)", () => {
       "alertSources",
       "sloList",
       "incidentList",
+      "incidentMap",
       "downtimes",
     ]);
     expect(reliability?.children.some((c) => c.name === "alertSources")).toBe(false);
@@ -1058,6 +1067,24 @@ describe("GATE_PREDICATES", () => {
     ]);
   });
 
+  it("puts Incident Map right after Incidents, on Incidents' gate, license and rail requirement", () => {
+    const children = NAV_GROUPS.flatMap((g) => g.children);
+    const at = children.findIndex((c) => c.name === "incidentList");
+    const map = children[at + 1];
+    expect(map).toMatchObject({
+      name: "incidentMap",
+      requires: "incidentList",
+      gate: "incidents",
+      feature: "incidents",
+    });
+    const entries = groupNavLinks([link("home"), link("alertList")], undefined, oncallOff);
+    const reliability = entries.find(
+      (e): e is Extract<RailEntry, { type: "linkGroup" }> =>
+        e.type === "linkGroup" && e.item.name === "reliability",
+    );
+    expect(reliability?.children.map((c) => c.name) ?? []).not.toContain("incidentMap");
+  });
+
   it("puts AutoResolve, then Downtimes, after Incidents when the rail carries a downtimes item", () => {
     const entries = groupNavLinks(
       [link("home"), link("alertList"), link("incidentList"), link("downtimes")],
@@ -1070,7 +1097,12 @@ describe("GATE_PREDICATES", () => {
     );
     const names = reliability?.children.map((c) => c.name) ?? [];
     const at = names.indexOf("incidentList");
-    expect(names.slice(at, at + 3)).toEqual(["incidentList", "autoresolve", "downtimes"]);
+    expect(names.slice(at, at + 4)).toEqual([
+      "incidentList",
+      "incidentMap",
+      "autoresolve",
+      "downtimes",
+    ]);
     expect(keysWithoutInfra(entries)).toEqual(["link:home", "linkGroup:reliability"]);
   });
 
@@ -1132,6 +1164,7 @@ describe("flyout children of an OSS build", () => {
     visibleNavChildren(children(names), open, feature, () => true).map((c) => c.name);
   const gated = [
     "incidentList",
+    "incidentMap",
     "downtimes",
     "alertCalibration",
     "onCallResponses",

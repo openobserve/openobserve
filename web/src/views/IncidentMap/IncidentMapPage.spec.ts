@@ -1,0 +1,124 @@
+// Copyright 2026 OpenObserve Inc.
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
+import { defineComponent, h, reactive } from "vue";
+import i18n from "@/locales";
+import IncidentMapPage from "./IncidentMapPage.vue";
+import productAnalytics from "@/services/product_analytics";
+
+const route = reactive({ query: {} as Record<string, unknown> });
+vi.mock("vue-router", () => ({
+  useRoute: () => route,
+  useRouter: () => ({ currentRoute: { value: { fullPath: "/incident-map" } } }),
+}));
+
+vi.mock("@/services/product_analytics", () => ({ default: { track: vi.fn() } }));
+
+const US = 1_000_000;
+const NOW = Date.UTC(2026, 11, 12, 9, 0, 0);
+const refreshMap = vi.fn(() => Promise.resolve());
+
+const MapStub = defineComponent({
+  name: "IncidentMap",
+  props: { timeRange: Object, focusIncidentId: { type: String, default: null } },
+  setup(_props, { expose }) {
+    expose({ refresh: refreshMap });
+    return () => h("div", { "data-test": "map-stub" });
+  },
+});
+const DateTimeStub = defineComponent({
+  name: "DateTime",
+  props: ["defaultType", "defaultRelativeTime"],
+  emits: ["on:date-change"],
+  setup: () => () => h("div", { "data-test": "date-time-stub" }),
+});
+
+describe("IncidentMapPage", () => {
+  let wrapper: VueWrapper<any>;
+
+  const mountPage = () => {
+    wrapper = mount(IncidentMapPage, {
+      global: { plugins: [i18n], stubs: { IncidentMap: MapStub, DateTime: DateTimeStub } },
+    });
+    return wrapper;
+  };
+  const map = () => wrapper.findComponent({ name: "IncidentMap" });
+
+  beforeEach(() => {
+    route.query = {};
+    refreshMap.mockClear();
+    vi.mocked(productAnalytics.track).mockClear();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(NOW);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("titles the page and draws the map over the last 15 minutes", () => {
+    mountPage();
+
+    expect(wrapper.text()).toContain("Incident Map");
+    expect(map().props("timeRange")).toEqual({
+      startTime: NOW * 1000 - 15 * 60 * US,
+      endTime: NOW * 1000,
+    });
+    const picker = wrapper.findComponent({ name: "DateTime" });
+    expect(picker.props()).toMatchObject({ defaultType: "relative", defaultRelativeTime: "15m" });
+  });
+
+  it("records one open", () => {
+    mountPage();
+
+    expect(productAnalytics.track).toHaveBeenCalledTimes(1);
+    expect(productAnalytics.track).toHaveBeenCalledWith("incident_map_opened");
+  });
+
+  it("moves the map's window with its own time picker", async () => {
+    mountPage();
+
+    wrapper
+      .findComponent({ name: "DateTime" })
+      .vm.$emit("on:date-change", { startTime: 3 * US, endTime: 903 * US });
+    await flushPromises();
+
+    expect(map().props("timeRange")).toEqual({ startTime: 3 * US, endTime: 903 * US });
+  });
+
+  it("refreshes the map from its refresh button", async () => {
+    mountPage();
+
+    await wrapper.get('[data-test="incident-map-page-refresh"]').trigger("click");
+
+    expect(refreshMap).toHaveBeenCalledTimes(1);
+  });
+
+  it("centres the map on the incident the link names", () => {
+    route.query = { incident: "inc-7", org_identifier: "default" };
+    mountPage();
+
+    expect(map().props("focusIncidentId")).toBe("inc-7");
+  });
+
+  it("centres on nothing without a usable incident=", () => {
+    route.query = { incident: ["a", "b"] };
+    mountPage();
+
+    expect(map().props("focusIncidentId")).toBeNull();
+  });
+});

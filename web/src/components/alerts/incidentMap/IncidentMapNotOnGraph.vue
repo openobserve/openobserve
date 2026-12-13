@@ -1,0 +1,106 @@
+<!-- Copyright 2026 OpenObserve Inc.
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program.  If not, see <http://www.gnu.org/licenses/>.
+-->
+
+<template>
+  <aside
+    class="border-border-default bg-surface-base rounded-surface flex min-h-0 flex-col overflow-hidden border"
+    data-test="incident-map-not-on-graph"
+  >
+    <div class="border-border-default flex shrink-0 items-center gap-2 border-b px-3 py-2">
+      <h2 class="text-text-heading text-sm font-semibold">
+        {{ t("alerts.incidents.map.notOnGraph") }}
+      </h2>
+      <OTag type="countChip" value="neutral" data-test="incident-map-not-on-graph-count">{{
+        items.length
+      }}</OTag>
+    </div>
+    <div class="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-3">
+      <p
+        v-if="!items.length"
+        class="text-text-secondary text-xs"
+        data-test="incident-map-not-on-graph-empty"
+      >
+        {{ t("alerts.incidents.map.notOnGraphEmpty") }}
+      </p>
+      <section
+        v-for="group in groups"
+        :key="group.reason"
+        class="flex flex-col gap-2"
+        :data-test="`incident-map-not-on-graph-${group.reason}`"
+      >
+        <h3 class="text-text-label text-xs font-medium">
+          {{ reasonLabels[group.reason] }}
+        </h3>
+        <ul class="flex flex-col gap-2">
+          <li
+            v-for="item in group.items"
+            :key="item.incident.id"
+            class="flex min-w-0 flex-col gap-0.5"
+            :data-test="`incident-map-not-on-graph-item-${item.incident.id}`"
+          >
+            <div class="flex min-w-0 items-center gap-2">
+              <OTag type="severity" :value="item.incident.severity" class="shrink-0" />
+              <OButton
+                variant="ghost-primary"
+                size="xs"
+                class="min-w-0"
+                :data-test="`incident-map-not-on-graph-open-${item.incident.id}`"
+                @click="emit('open-incident', item.incident)"
+              >
+                <OTruncatedText>{{ incidentTitle(t, item.incident) }}</OTruncatedText>
+              </OButton>
+            </div>
+            <span v-if="item.incident.service" class="text-text-secondary ps-1 text-xs">{{
+              item.incident.service
+            }}</span>
+          </li>
+        </ul>
+      </section>
+    </div>
+  </aside>
+</template>
+
+<script setup lang="ts">
+import { computed } from "vue";
+import { useI18nTyped, type I18nText } from "@/types/i18n";
+import OButton from "@/lib/core/Button/OButton.vue";
+import OTag from "@/lib/core/Badge/OTag.vue";
+import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
+import {
+  incidentTitle,
+  type MapIncident,
+  type NotOnGraphIncident,
+  type NotOnGraphReason,
+} from "@/utils/incidents/incidentMap";
+
+const props = defineProps<{ items: NotOnGraphIncident[] }>();
+const emit = defineEmits<{ (e: "open-incident", incident: MapIncident): void }>();
+
+const { t } = useI18nTyped();
+
+const REASONS: readonly NotOnGraphReason[] = ["no_service", "not_in_graph"];
+const reasonLabels = computed<Record<NotOnGraphReason, I18nText>>(() => ({
+  no_service: t("alerts.incidents.map.reason.noService"),
+  not_in_graph: t("alerts.incidents.map.reason.notInGraph"),
+}));
+
+const groups = computed(() =>
+  REASONS.map((reason) => ({
+    reason,
+    items: props.items.filter((item) => item.reason === reason),
+  })).filter((group) => group.items.length),
+);
+</script>

@@ -1,0 +1,180 @@
+// Copyright 2026 OpenObserve Inc.
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+import { describe, expect, it } from "vitest";
+import "@/locales";
+import { convertServiceGraphToNetwork, convertServiceGraphToTree } from "./convertTraceData";
+import { hoverLinks } from "@/plugins/traces/composables/useGraphEdgeHover";
+import { SILENT_EDGE_DASH, SILENT_EDGE_WIDTH } from "./serviceGraphStates";
+
+const svgOf = (symbol: string) =>
+  atob(symbol.replace(/^image:\/\/data:image\/svg\+xml;base64,/, ""));
+
+const node = (id: string, extra: Record<string, unknown> = {}) => ({
+  id,
+  label: id,
+  requests: 100,
+  errors: 0,
+  error_rate: 0,
+  ...extra,
+});
+const edge = (from: string | null, to: string, extra: Record<string, unknown> = {}) => ({
+  from,
+  to,
+  total_requests: 100,
+  failed_requests: 0,
+  ...extra,
+});
+
+const graph = {
+  nodes: [
+    node("web"),
+    node("payments", { state: "silent", error_rate: 40, requests: 10, errors: 4 }),
+    node("batch", { state: "silent", remembered: true, requests: 0 }),
+    node("nightly", { state: "idle", remembered: true, requests: 0 }),
+    node("cron", { state: "idle", remembered: false }),
+  ],
+  edges: [
+    edge("web", "payments", { state: "silent" }),
+    edge("web", "batch", { state: "silent", remembered: true, total_requests: 0 }),
+    edge("web", "nightly", { state: "idle", remembered: true, total_requests: 0 }),
+    edge("web", "cron", { state: "idle", remembered: false }),
+  ],
+};
+
+const network = (overlay = {}) =>
+  convertServiceGraphToNetwork(
+    graph,
+    "layered",
+    undefined,
+    false,
+    undefined,
+    1200,
+    700,
+    false,
+    overlay,
+  ).options.series[0];
+const dataOf = (id: string) => network().data.find((n: any) => n.id === id);
+const linkTo = (target: string) => network().links.find((l: any) => l.target === target);
+
+describe("silent and idle marks in graph view", () => {
+  it("draws a silent edge thin and dotted, and a normal edge as before", () => {
+    expect(linkTo("payments").lineStyle).toMatchObject({
+      width: SILENT_EDGE_WIDTH,
+      type: SILENT_EDGE_DASH,
+    });
+    expect(linkTo("payments").emphasis.lineStyle).toMatchObject({ type: SILENT_EDGE_DASH });
+    expect(linkTo("cron").lineStyle).toMatchObject({ width: 4, type: "solid", opacity: 0.6 });
+  });
+
+  it("fades a silent node's icon and writes 'silent' under its name", () => {
+    const silent = dataOf("payments");
+    expect(svgOf(silent.symbol)).toContain('opacity="0.3"');
+    expect(svgOf(dataOf("web").symbol)).not.toContain('opacity="0.3"');
+    expect(network().label.formatter).toBeTypeOf("function");
+    expect(silent.label.formatter({ data: silent })).toBe("{name|payments}\n{silent|silent}");
+    expect(dataOf("web").label.formatter).toBeUndefined();
+  });
+
+  it("keeps a silent node's tier colour, and greys the ring when it has no calls", () => {
+    expect(svgOf(dataOf("payments").symbol)).not.toContain('stroke="#9ca3af"');
+    expect(svgOf(dataOf("batch").symbol)).toContain('stroke="#9ca3af"');
+    expect(svgOf(dataOf("web").symbol)).not.toContain('stroke="#9ca3af"');
+  });
+
+  it("fades a remembered idle item, and draws a live idle one as today", () => {
+    expect(dataOf("nightly").itemStyle.opacity).toBe(0.35);
+    expect(linkTo("nightly").lineStyle.opacity).toBe(0.25);
+    expect(dataOf("cron").itemStyle.opacity).toBe(1);
+    expect(linkTo("cron").lineStyle.opacity).toBe(0.6);
+  });
+
+  it("says silent in the node tooltip", () => {
+    expect(dataOf("payments").tooltip.formatter).toContain("Silent");
+    expect(dataOf("web").tooltip.formatter).not.toContain("Silent");
+  });
+});
+
+describe("silent and idle marks in tree view", () => {
+  const roots = () => convertServiceGraphToTree(graph, "horizontal", false).options.series[0].data;
+  const flatten = (items: any[]): any[] => items.flatMap((i) => [i, ...flatten(i.children ?? [])]);
+  const find = (items: any[], name: string): any => flatten(items).find((i) => i.name === name);
+
+  it("marks a silent node, and leaves its edge as every other tree edge", () => {
+    const payments = find(roots(), "payments");
+    expect(payments.label.formatter({ name: "payments" })).toBe("{name|payments}\n{silent|silent}");
+    expect(svgOf(payments.symbol)).toContain('opacity="0.3"');
+    expect(payments.lineStyle).toEqual(find(roots(), "cron").lineStyle);
+    expect(payments.lineStyle.width).toBe(2);
+  });
+
+  it("fades a remembered idle node", () => {
+    expect(find(roots(), "nightly").itemStyle.opacity).toBe(0.35);
+    expect(find(roots(), "cron").itemStyle.opacity).toBeUndefined();
+  });
+});
+
+describe("hover on silent edges", () => {
+  const edges = graph.edges.map((e) => ({ ...e }));
+
+  it("leaves a silent edge dotted while a node is hovered", () => {
+    const [silent] = hoverLinks(edges, "payments");
+    expect(silent.lineStyle).toMatchObject({ width: SILENT_EDGE_WIDTH, type: SILENT_EDGE_DASH });
+    const rest = hoverLinks(edges, null)[0];
+    expect(rest.lineStyle.type).toEqual(SILENT_EDGE_DASH);
+  });
+
+  it("still dashes the live edges next to the hovered node", () => {
+    const links = hoverLinks(edges, "cron");
+    expect(links[3].lineStyle).toMatchObject({ width: 4, type: "dashed", opacity: 1 });
+    expect(links[1].lineStyle.type).toEqual(SILENT_EDGE_DASH);
+  });
+});
+
+describe("incident badges and links in graph view", () => {
+  const overlay = {
+    badges: new Map([["payments", { count: 2, severity: "P1" as const }]]),
+    incidentLinks: [
+      { source: "payments", target: "web", kind: "likely_cause" as const },
+      { source: "web", target: "payments", kind: "possibly_related" as const },
+      { source: "payments", target: "missing", kind: "likely_cause" as const },
+    ],
+  };
+
+  it("draws a count and the highest severity on the node, and widens the symbol for it", () => {
+    const plain = dataOf("payments");
+    const badged = network(overlay).data.find((n: any) => n.id === "payments");
+    expect(svgOf(badged.symbol)).toContain(">P1<");
+    expect(svgOf(badged.symbol)).toContain(">2<");
+    expect(svgOf(plain.symbol)).not.toContain(">P1<");
+    expect(badged.symbolSize).toBeGreaterThan(plain.symbolSize);
+    expect(badged.tooltip.formatter).toContain("2 incidents, highest P1");
+  });
+
+  it("draws a likely cause as a curved arrow and a possibly related link dashed without one", () => {
+    const links = network(overlay).links.filter((l: any) => l.is_incident_link);
+    expect(links).toHaveLength(2);
+    const [cause, related] = links;
+    expect(cause).toMatchObject({ source: "payments", target: "web", symbol: ["none", "arrow"] });
+    expect(cause.lineStyle.type).toBe("solid");
+    expect(cause.lineStyle.curveness).toBeGreaterThan(0);
+    expect(related).toMatchObject({ source: "web", target: "payments", symbol: ["none", "none"] });
+    expect(related.lineStyle.type).toEqual([6, 5]);
+  });
+
+  it("draws no incident mark when the overlay is empty", () => {
+    expect(network().links.some((l: any) => l.is_incident_link)).toBe(false);
+  });
+});

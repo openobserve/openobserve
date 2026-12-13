@@ -7,6 +7,26 @@ import { serviceHealthFromErrorRate, type ServiceHealthStatus } from "./serviceH
 import { gt } from "@/types/i18n";
 import { escapeHtml } from "@/utils/html";
 import { dataZoomBrushStyle } from "@/utils/chartTheme";
+import {
+  hasNoTier,
+  isRememberedIdle,
+  isSilent,
+  SILENT_EDGE_DASH,
+  SILENT_EDGE_WIDTH,
+} from "./serviceGraphStates";
+import type { DrawnIncidentLink, NodeBadge } from "@/utils/incidents/incidentMap";
+
+/** Node marks of the remembered topology and the incident overlay, baked into the symbol. */
+export interface NodeSymbolMarks {
+  faded?: boolean;
+  badge?: NodeBadge | null;
+}
+
+/** What the incident overlay adds to graph view; Traces passes none. */
+export interface NetworkOverlay {
+  badges?: Map<string, NodeBadge>;
+  incidentLinks?: DrawnIncidentLink[];
+}
 export const convertTraceData = (props: any, timezone: string) => {
   const options: any = {
     backgroundColor: "transparent",
@@ -339,6 +359,8 @@ export const convertServiceGraphToTree = (
     if (!nodeById.has(n.id)) nodeById.set(n.id, n);
   });
   const borderColorFor = borderColorResolver(isDarkMode);
+  const noTierRing = cssToken("--color-grey-400", "#9ca3af");
+  const silentWord = gt("traces.serviceGraph.silentMark");
 
   // Helper to build tree recursively
   // incomingEdge: the edge that led to this node (for direction-aware metrics)
@@ -375,7 +397,10 @@ export const convertServiceGraphToTree = (
     // Node border: colored by this node's error rate relative to baseline
     const nodeErrorRate =
       node.error_rate ?? (node.requests > 0 ? (node.errors / node.requests) * 100 : 0);
-    const borderColor = borderColorFor(serviceHealthFromErrorRate(nodeErrorRate));
+    const borderColor = hasNoTier(node)
+      ? noTierRing
+      : borderColorFor(serviceHealthFromErrorRate(nodeErrorRate));
+    const silentNode = isSilent(node);
 
     // Tree edges are always neutral gray — color belongs on node borders only
     const edgeColor = isDarkMode ? "#4a5568" : "#b0b7c3";
@@ -389,7 +414,9 @@ export const convertServiceGraphToTree = (
       node.service_type === "agent" && !agentHighlight ? null : node.service_type;
 
     // Reuse the same SVG icon as graph view (circle + service-type icon)
-    const iconDataUrl = getServiceIconSvg(node.id, isDarkMode, borderColor, iconServiceType);
+    const iconDataUrl = getServiceIconSvg(node.id, isDarkMode, borderColor, iconServiceType, {
+      faded: silentNode,
+    });
 
     return {
       name: node.label || node.id,
@@ -407,6 +434,7 @@ export const convertServiceGraphToTree = (
       },
       itemStyle: {
         color: isDarkMode ? "#1a1f2e" : "#ffffff",
+        ...(isRememberedIdle(node) && { opacity: 0.35 }),
         borderColor: borderColor,
         borderWidth: 4,
         // Neutral drop shadow for every node. Agents no longer carry a static
@@ -455,6 +483,8 @@ export const convertServiceGraphToTree = (
           // name line alone stays readable rather than the two lines colliding.
           // `{name|…}`/`{requests|…}` are ECharts rich-text tags, not i18n
           // placeholders, so they stay in code and only the label is translated.
+          // A silent node's second line names its state, so silence never rests on colour.
+          if (silentNode) return `{name|${params.name}}\n{silent|${silentWord}}`;
           return showReqLine
             ? `{name|${params.name}}\n{requests|${gt("traces.graphTooltip.requestCount", {
                 count: formatNumber(totalRequests),
@@ -476,6 +506,14 @@ export const convertServiceGraphToTree = (
             color: isDarkMode ? "#9ca3af" : "#6b7280",
             lineHeight: reqLineHeight,
           },
+          ...(silentNode && {
+            silent: {
+              fontSize: reqFontSize,
+              fontStyle: "italic",
+              color: isDarkMode ? "#9ca3af" : "#6b7280",
+              lineHeight: reqLineHeight,
+            },
+          }),
         },
       },
       children: children.length > 0 ? children : undefined,
@@ -1244,6 +1282,11 @@ const SERVICE_ICON_RULES: { regex: RegExp; svg: string }[] = [
 ];
 
 const ICON_CACHE_LIMIT = 2048;
+const BADGE_VIEW_BOX = "-14 -14 84 84";
+/** "Possibly related" links are dashed without an arrowhead; the flow animation skips this dash. */
+export const INCIDENT_RELATED_DASH = [6, 5];
+/** A badged symbol's box is 84 units wide against 56, so its size grows by this to keep the disc. */
+const BADGE_SYMBOL_SCALE = 84 / 56;
 const nameIconCache = new Map<string, string>();
 const iconDataUrlCache = new Map<string, string>();
 const modelLogoDataUrlCache = new Map<string, string>();
@@ -1274,6 +1317,7 @@ export function getServiceIconDataUrl(
   borderColor: string,
   serviceType?: string | null,
   dashedRing = false,
+  marks: NodeSymbolMarks = {},
 ): string {
   // Agents are the SUBJECT of the agent graph, so they get an accent treatment
   // that makes them the primary read WITHOUT touching the health border
@@ -1303,7 +1347,9 @@ export function getServiceIconDataUrl(
   // name-regex matching.
   const icon = iconSvgForType(serviceType) ?? iconSvgForName(name);
   // Template interpolation (not join) so undefined keys the same text it renders.
-  const cacheKey = `${isAgent}\u0000${iconColor}\u0000${bgColor}\u0000${borderColor}\u0000${!!dashedRing}\u0000${icon}`;
+  const badge = isAgent ? null : (marks.badge ?? null);
+  const badgeKey = badge ? `${badge.count}${badge.severity}` : "";
+  const cacheKey = `${isAgent}\u0000${iconColor}\u0000${bgColor}\u0000${borderColor}\u0000${!!dashedRing}\u0000${!!marks.faded}\u0000${badgeKey}\u0000${icon}`;
   const cached = iconDataUrlCache.get(cacheKey);
   if (cached !== undefined) return cached;
 
@@ -1322,7 +1368,8 @@ export function getServiceIconDataUrl(
   // call sites so the disc renders at the same pixel size as its neighbours.
   const cx = isAgent ? 52 : 28;
   const cy = isAgent ? 52 : 28;
-  const viewBox = isAgent ? "0 0 104 104" : "0 0 56 56";
+  // A badge needs room past the disc's top-right edge; the padding keeps the disc centred on the node.
+  const viewBox = isAgent ? "0 0 104 104" : badge ? BADGE_VIEW_BOX : "0 0 56 56";
   const iconTx = isAgent ? 40 : 16; // icon 24×24 top-left so it centres on disc
 
   // Two staggered rings → a continuous ripple rather than a single strobe.
@@ -1351,9 +1398,11 @@ export function getServiceIconDataUrl(
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${viewBox}">` +
     pingRings +
     `<circle cx="${cx}" cy="${cy}" r="24" fill="${bgColor}" stroke="${borderColor}" stroke-width="4"${dashedRing ? ' stroke-dasharray="6 4" pathLength="150"' : ""}/>` +
-    `<g transform="translate(${iconTx},${iconTx})" fill="none" stroke="${iconColor}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">` +
+    `<g transform="translate(${iconTx},${iconTx})" fill="none" stroke="${iconColor}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"${marks.faded ? ' opacity="0.3"' : ""}>` +
     icon +
-    `</g></svg>`;
+    `</g>` +
+    (badge ? incidentBadgeSvg(badge, bgColor, iconColor) : "") +
+    `</svg>`;
 
   return cacheSet(iconDataUrlCache, cacheKey, svgToDataUrl(svg));
 }
@@ -1403,6 +1452,7 @@ function getServiceIconSvg(
   isDark: boolean,
   borderColor: string,
   serviceType?: string | null,
+  marks: NodeSymbolMarks = {},
 ): string {
   // Model nodes: prefer the provider's brand logo (OpenAI / Anthropic / Gemini
   // …) so the provider mix reads at a glance, composed into the same frame as
@@ -1420,7 +1470,19 @@ function getServiceIconSvg(
   // Graph nodes carry no real-service flag: an empty type or "service" (a collapsed service group) is instrumented.
   const kind = classifyEntity(t === "" || t === "service", t);
   const isInferredDependency = ["datastore", "queue", "external", "rpc"].includes(kind);
-  return `image://${getServiceIconDataUrl(name, isDark, borderColor, serviceType, isInferredDependency)}`;
+  return `image://${getServiceIconDataUrl(name, isDark, borderColor, serviceType, isInferredDependency, marks)}`;
+}
+
+// The count and highest severity of a node's incidents, as a pill over the disc's top-right edge.
+function incidentBadgeSvg(badge: NodeBadge, bgColor: string, textColor: string): string {
+  const fill = cssToken(`--color-priority-${badge.severity.toLowerCase()}`, "#dc2626");
+  const font = `font-family="sans-serif" font-weight="700" text-anchor="middle"`;
+  return (
+    `<rect x="24" y="-12" width="32" height="20" rx="10" fill="${fill}" stroke="${bgColor}" stroke-width="2"/>` +
+    `<text x="37.5" y="2.5" font-size="12" ${font} fill="#ffffff">${badge.severity}</text>` +
+    `<circle cx="60" cy="-4" r="8.5" fill="${textColor}" stroke="${bgColor}" stroke-width="2"/>` +
+    `<text x="60" y="-0.3" font-size="10.5" ${font} fill="${bgColor}">${Math.min(badge.count, 99)}</text>`
+  );
 }
 
 /**
@@ -1463,6 +1525,7 @@ export const convertServiceGraphToNetwork = (
   // Agent accent treatment (tint/size/ping) — Agent Graph page only. See
   // convertServiceGraphToTree for the rationale.
   agentHighlight: boolean = false,
+  overlay: NetworkOverlay = {},
 ) => {
   // Graph view supports 'force' (organic) and 'layered' (directed left→right,
   // dependencies pinned as terminal leaves). Tree layouts ('horizontal',
@@ -1573,6 +1636,7 @@ export const convertServiceGraphToNetwork = (
   }
 
   const borderColorFor = borderColorResolver(isDarkMode);
+  const noTierRing = cssToken("--color-grey-400", "#9ca3af");
   const nodes = validNodes.map((node: any) => {
     const metrics = nodeMetrics.get(node.id) || {
       requests: 0,
@@ -1581,7 +1645,17 @@ export const convertServiceGraphToNetwork = (
     };
     const errorRate = metrics.requests > 0 ? (metrics.errors / metrics.requests) * 100 : 0;
 
-    const borderColor = borderColorFor(serviceHealthFromErrorRate(errorRate));
+    const borderColor = hasNoTier(node)
+      ? noTierRing
+      : borderColorFor(serviceHealthFromErrorRate(errorRate));
+    const silentNode = isSilent(node);
+    const idleNode = isRememberedIdle(node);
+    const badge = overlay.badges?.get(node.id) ?? null;
+    const markNotes =
+      (silentNode ? `<br/>${gt("traces.serviceGraph.status.silent")}` : "") +
+      (badge
+        ? `<br/>${gt("alerts.incidents.map.badgeTooltip", { count: badge.count, severity: badge.severity }, badge.count)}`
+        : "");
 
     // Node size: scales with request volume (70–110 px range)
     const baseSymbolSize = Math.max(
@@ -1600,10 +1674,17 @@ export const convertServiceGraphToNetwork = (
     // entities. The 104/56 factor compensates for the agent symbol's padded
     // viewBox (see getServiceIconDataUrl) so the disc stays ≈1.3× a neighbour
     // while its radar-ping halo has room to expand.
-    const symbolSize = isAgentNode ? Math.round(baseSymbolSize * 1.3 * (104 / 56)) : baseSymbolSize;
+    const symbolSize = isAgentNode
+      ? Math.round(baseSymbolSize * 1.3 * (104 / 56))
+      : badge
+        ? Math.round(baseSymbolSize * BADGE_SYMBOL_SCALE)
+        : baseSymbolSize;
 
     // SVG symbol: circle with health-colored border + service-type icon
-    const iconDataUrl = getServiceIconSvg(node.id, isDarkMode, borderColor, iconServiceType);
+    const iconDataUrl = getServiceIconSvg(node.id, isDarkMode, borderColor, iconServiceType, {
+      faded: silentNode,
+      badge,
+    });
 
     // Use cached position if available
     const cachedPos = cachedPositions?.get(node.id);
@@ -1613,6 +1694,8 @@ export const convertServiceGraphToNetwork = (
       // Carry group identity so the click handler can detect collapsed nodes.
       is_group: node.is_group,
       service_type: node.service_type,
+      ...(node.state && { state: node.state }),
+      ...(node.remembered && { remembered: node.remembered }),
       value: metrics.requests,
       errors: metrics.errors,
       symbol: iconDataUrl,
@@ -1620,7 +1703,7 @@ export const convertServiceGraphToNetwork = (
       // itemStyle opacity is needed for emphasis.focus adjacency dimming to work
       // on images. Agents no longer carry a static indigo glow — their emphasis
       // is the animated radar-ping halo baked into the symbol (highlight mode).
-      itemStyle: { opacity: 1 },
+      itemStyle: { opacity: idleNode ? 0.35 : 1 },
       label: { show: true },
       emphasis: {
         scale: true,
@@ -1642,7 +1725,7 @@ export const convertServiceGraphToNetwork = (
           <strong>${escapeHtml(node.label || node.id)}</strong><br/>
           ${gt("traces.graphTooltip.requests", { value: formatNumber(metrics.requests) })}<br/>
           ${gt("traces.graphTooltip.errors", { value: formatNumber(metrics.errors) })}<br/>
-          ${gt("traces.graphTooltip.errorRate", { value: errorRate.toFixed(2) })}
+          ${gt("traces.graphTooltip.errorRate", { value: errorRate.toFixed(2) })}${markNotes}
         `,
       },
     };
@@ -1743,6 +1826,9 @@ export const convertServiceGraphToNetwork = (
     const curveness = edgeCurvature.get(edgeKey) || 0;
 
     const edgeColor = isDarkMode ? "#4a5568" : "#b0b7c3";
+    const silentEdge = isSilent(edge);
+    const width = silentEdge ? SILENT_EDGE_WIDTH : 4;
+    const type = silentEdge ? SILENT_EDGE_DASH : "solid";
 
     return {
       source: edge.from,
@@ -1751,27 +1837,28 @@ export const convertServiceGraphToNetwork = (
       // Edge tooltips are handled by the mini chart overlay — disable ECharts native tooltip
       tooltip: { show: false },
       symbol: ["none", "arrow"],
-      symbolSize: [0, 10],
+      symbolSize: [0, silentEdge ? 7 : 10],
       lineStyle: {
-        width: 4,
+        width,
         color: edgeColor,
         curveness: curveness,
-        type: "solid", // solid by default — no animation at rest
-        opacity: 0.6,
+        type, // solid by default — no animation at rest
+        opacity: silentEdge ? 0.9 : isRememberedIdle(edge) ? 0.25 : 0.6,
       },
       label: {
         show: false,
       },
       emphasis: {
         lineStyle: {
-          type: "solid",
-          width: 4,
+          type,
+          width,
           opacity: 1,
           color: edgeColor,
         },
       },
     };
   });
+  const links = [...edges, ...incidentLinkOptions(overlay.incidentLinks ?? [], validNodeIds)];
 
   // Determine if we should use force layout or fixed positions
   const hasPositions = cachedPositions && cachedPositions.size > 0;
@@ -1817,7 +1904,12 @@ export const convertServiceGraphToNetwork = (
     } else {
       position = "right";
     }
-    node.label = { ...baseLabelStyle, position };
+    node.label = {
+      ...baseLabelStyle,
+      position,
+      ...(isSilent(node) && silentLabelStyle(baseLabelStyle, isDarkMode)),
+      ...(isRememberedIdle(node) && { opacity: 0.5 }),
+    };
   });
 
   // Use "none" layout when we have fixed positions (D3-force computed or cached)
@@ -1845,7 +1937,7 @@ export const convertServiceGraphToNetwork = (
         type: "graph",
         layout: layoutMode,
         data: nodes,
-        links: edges,
+        links,
         // Pan + bounded wheel-zoom (scaleLimit below tames the extremes).
         roam: true,
         // Nodes + labels scale 1:1 with zoom (default 0.6 makes them grow
@@ -1891,6 +1983,57 @@ export const convertServiceGraphToNetwork = (
   };
 
   return { options };
+};
+
+// A silent node keeps its name line and adds the word under it, so silence never rests on colour.
+const silentLabelStyle = (
+  base: { color: string; textBorderColor: string },
+  isDarkMode: boolean,
+) => {
+  const word = gt("traces.serviceGraph.silentMark");
+  const outline = { textBorderColor: base.textBorderColor, textBorderWidth: 3 };
+  return {
+    formatter: (params: any) => `{name|${params.data?.name ?? params.name}}\n{silent|${word}}`,
+    rich: {
+      name: { fontSize: 12, fontWeight: 500, color: base.color, lineHeight: 16, ...outline },
+      silent: {
+        fontSize: 11,
+        fontStyle: "italic",
+        color: isDarkMode ? "#9ca3af" : "#6b7280",
+        lineHeight: 14,
+        ...outline,
+      },
+    },
+  };
+};
+
+// Links between incidents ride beside the call edges as their own curves, cause to effect.
+const incidentLinkOptions = (links: DrawnIncidentLink[], nodeIds: Set<string>) => {
+  const color = cssToken("--color-incident-link", "#9333ea");
+  return links
+    .filter((l) => nodeIds.has(l.source) && nodeIds.has(l.target))
+    .map((l) => {
+      const likely = l.kind === "likely_cause";
+      const lineStyle = {
+        color,
+        width: 2.5,
+        type: likely ? "solid" : INCIDENT_RELATED_DASH,
+        curveness: 0.35,
+        opacity: 0.95,
+      };
+      return {
+        source: l.source,
+        target: l.target,
+        value: 0,
+        is_incident_link: true,
+        tooltip: { show: false },
+        symbol: likely ? ["none", "arrow"] : ["none", "none"],
+        symbolSize: [0, 12],
+        lineStyle,
+        label: { show: false },
+        emphasis: { lineStyle: { ...lineStyle, width: 3.5 } },
+      };
+    });
 };
 
 // Dark-mode red/orange/yellow come from tokens; the greens and light-mode values are the legacy palette with no exact token.

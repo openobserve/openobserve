@@ -18,6 +18,7 @@ import {
   serviceNodeErrorRate,
   type ServiceHealthStatus,
 } from "./serviceHealth";
+import { hasNoTier, isSilent, type TopologyStateFields } from "./serviceGraphStates";
 
 export const HEALTH_TIERS: readonly ServiceHealthStatus[] = [
   "healthy",
@@ -25,6 +26,10 @@ export const HEALTH_TIERS: readonly ServiceHealthStatus[] = [
   "warning",
   "critical",
 ];
+
+/** The health chips: the four tiers, then Silent, which a node carries beside its tier. */
+export type HealthFilterKey = ServiceHealthStatus | "silent";
+export const HEALTH_FILTER_KEYS: readonly HealthFilterKey[] = [...HEALTH_TIERS, "silent"];
 
 export const ENTITY_KINDS = [
   "service",
@@ -39,7 +44,7 @@ export const ENTITY_KINDS = [
 
 export type EntityKind = (typeof ENTITY_KINDS)[number];
 
-export interface ServiceGraphNode {
+export interface ServiceGraphNode extends TopologyStateFields {
   id: string;
   label: string;
   service_type?: string | null;
@@ -62,20 +67,21 @@ export interface ServiceGraphFilterInput<N extends ServiceGraphNode, E extends S
 
 export interface ServiceGraphFilterOptions {
   search?: string;
-  tiers?: readonly ServiceHealthStatus[];
+  tiers?: readonly HealthFilterKey[];
 }
 
 export const nodeHealthTier = (node: ServiceGraphNode): ServiceHealthStatus =>
   serviceHealthFromErrorRate(serviceNodeErrorRate(node));
 
-/** Real nodes per health tier; boundary group nodes stand for many and are skipped. */
+/** Real nodes per health chip; boundary group nodes stand for many and are skipped. */
 export function countNodesByHealth(
   nodes: readonly ServiceGraphNode[],
-): Record<ServiceHealthStatus, number> {
-  const counts = { healthy: 0, degraded: 0, warning: 0, critical: 0 };
+): Record<HealthFilterKey, number> {
+  const counts = { healthy: 0, degraded: 0, warning: 0, critical: 0, silent: 0 };
   for (const node of nodes) {
     if (node.is_group) continue;
-    counts[nodeHealthTier(node)]++;
+    if (isSilent(node)) counts.silent++;
+    if (!hasNoTier(node)) counts[nodeHealthTier(node)]++;
   }
   return counts;
 }
@@ -119,10 +125,10 @@ export function filterServiceGraph<N extends ServiceGraphNode, E extends Service
   const bySearch = needle
     ? new Set(graph.nodes.filter((n) => n.label.toLowerCase().includes(needle)).map((n) => n.id))
     : null;
+  const matchesChip = (n: N) =>
+    (tierSet.has("silent") && isSilent(n)) || (!hasNoTier(n) && tierSet.has(nodeHealthTier(n)));
   const byHealth = tierSet.size
-    ? new Set(
-        graph.nodes.filter((n) => !n.is_group && tierSet.has(nodeHealthTier(n))).map((n) => n.id),
-      )
+    ? new Set(graph.nodes.filter((n) => !n.is_group && matchesChip(n)).map((n) => n.id))
     : null;
   const passes = (ids: Set<string> | null, e: E) =>
     !ids || (e.from !== null && ids.has(e.from)) || ids.has(e.to);

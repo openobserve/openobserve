@@ -243,6 +243,15 @@ export const NAV_GROUPS: NavGroupDef[] = [
         feature: "incidents",
       },
       {
+        titleKey: "menu.incidentMap",
+        icon: "graph-1",
+        name: "incidentMap",
+        categoryKey: "menu.response",
+        requires: "incidentList",
+        gate: "incidents",
+        feature: "incidents",
+      },
+      {
         titleKey: "menu.autoresolve",
         icon: "bolt",
         name: "autoresolve",

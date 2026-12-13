@@ -2980,4 +2980,291 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
       expect(wrapper.vm.chartKey).toBe(loadedKey + 1);
     });
   });
+
+  describe("remembered topology and incidents", () => {
+    const expected = { window_minutes: 5, calls: 120 };
+    const rememberedResponse = {
+      nodes: [
+        { id: "web", label: "web", requests: 100, errors: 0, error_rate: 0 },
+        {
+          id: "payments",
+          label: "payments",
+          requests: 10,
+          errors: 4,
+          error_rate: 40,
+          state: "silent",
+          last_seen: 1_700_000_000_000_000,
+          expected,
+        },
+        { id: "live-idle", label: "live-idle", requests: 3, errors: 0, state: "idle" },
+        { id: "nightly", label: "nightly", state: "idle", remembered: true },
+        { id: "gone", label: "gone", state: "silent", remembered: true },
+      ],
+      edges: [
+        { from: "web", to: "payments", total_requests: 10, state: "silent", expected },
+        { from: "web", to: "live-idle", total_requests: 3, state: "idle" },
+        { from: "web", to: "nightly", total_requests: 0, state: "idle", remembered: true },
+      ],
+      meta: { remembered: "ok" },
+    };
+    const respondWith = (data: unknown) =>
+      vi.mocked(serviceGraphService.getCurrentTopology).mockResolvedValue({ data } as any);
+    const sent = () => vi.mocked(serviceGraphService.getCurrentTopology).mock.calls.at(-1)![1]!;
+    const ids = (nodes: { id: string }[]) => nodes.map((n) => n.id).sort();
+
+    it("asks the Traces graph for the remembered read, and never for incidents", async () => {
+      wrapper = createWrapper();
+      await flushPromises();
+
+      expect(sent()).toMatchObject({ remembered: true, incidents: false, aroundIncidents: false });
+      expect(sent().around).toEqual([]);
+    });
+
+    it("leaves the Agent Graph on its live read", async () => {
+      wrapper = createWrapper({}, { agentHighlight: true });
+      await flushPromises();
+
+      expect(sent().remembered).toBe(false);
+    });
+
+    it("asks the Incident Map for incidents around them, and a tab for its own services", async () => {
+      wrapper = createWrapper({}, { incidents: true, aroundIncidents: true, streamFilter: "all" });
+      await flushPromises();
+      expect(sent()).toMatchObject({
+        remembered: true,
+        incidents: true,
+        aroundIncidents: true,
+        streamName: undefined,
+      });
+      wrapper.unmount();
+
+      wrapper = createWrapper({}, { incidents: true, around: ["payments", "checkout"] });
+      await flushPromises();
+      expect(sent()).toMatchObject({
+        incidents: true,
+        aroundIncidents: false,
+        around: ["payments", "checkout"],
+      });
+    });
+
+    it("reloads when the services it is limited to change", async () => {
+      wrapper = createWrapper({}, { incidents: true, around: ["payments"] });
+      await flushPromises();
+      const calls = vi.mocked(serviceGraphService.getCurrentTopology).mock.calls.length;
+
+      await wrapper.setProps({ around: ["payments", "ledger"] });
+      await flushPromises();
+
+      expect(vi.mocked(serviceGraphService.getCurrentTopology).mock.calls.length).toBe(calls + 1);
+      expect(sent().around).toEqual(["payments", "ledger"]);
+    });
+
+    it("keeps the state fields on the loaded nodes and edges", async () => {
+      respondWith(rememberedResponse);
+      wrapper = createWrapper();
+      await flushPromises();
+
+      const payments = wrapper.vm.graphData.nodes.find((n: any) => n.id === "payments");
+      expect(payments).toMatchObject({ state: "silent", expected, remembered: false });
+      expect(wrapper.vm.graphData.edges.find((e: any) => e.to === "payments").state).toBe("silent");
+    });
+
+    it("hides remembered idle items until Show idle is on, and counts them", async () => {
+      respondWith(rememberedResponse);
+      wrapper = createWrapper();
+      await flushPromises();
+
+      expect(wrapper.vm.idleCount).toBe(1);
+      expect(ids(wrapper.vm.filteredGraphData.nodes)).toEqual([
+        "gone",
+        "live-idle",
+        "payments",
+        "web",
+      ]);
+      expect(wrapper.vm.filteredGraphData.edges.map((e: any) => e.to).sort()).toEqual([
+        "live-idle",
+        "payments",
+      ]);
+      const toggle = wrapper.find('[data-test="service-graph-show-idle"]');
+      expect(toggle.exists()).toBe(true);
+      expect(toggle.text()).toContain("Show idle (1)");
+
+      wrapper.vm.onShowIdleChange(true);
+      await flushPromises();
+
+      expect(ids(wrapper.vm.filteredGraphData.nodes)).toContain("nightly");
+      expect(wrapper.vm.filteredGraphData.edges.map((e: any) => e.to)).toContain("nightly");
+
+      wrapper.vm.onShowIdleChange(false);
+      expect(ids(wrapper.vm.filteredGraphData.nodes)).not.toContain("nightly");
+    });
+
+    it("offers no Show idle switch when nothing remembered is idle", async () => {
+      respondWith({ ...rememberedResponse, nodes: rememberedResponse.nodes.slice(0, 3) });
+      wrapper = createWrapper();
+      await flushPromises();
+
+      expect(wrapper.vm.idleCount).toBe(0);
+      expect(wrapper.find('[data-test="service-graph-show-idle"]').exists()).toBe(false);
+    });
+
+    it("counts silent nodes in the Silent chip and filters to them", async () => {
+      respondWith(rememberedResponse);
+      wrapper = createWrapper();
+      await flushPromises();
+
+      const silent = wrapper.vm.healthStats.find((s: any) => s.key === "silent");
+      expect(silent).toMatchObject({ value: 2 });
+      expect(wrapper.vm.healthStats.find((s: any) => s.key === "critical").value).toBe(1);
+
+      wrapper.vm.onHealthFiltersUpdate(["silent"]);
+      await flushPromises();
+      wrapper.vm.onShowIdleChange(true);
+
+      expect(ids(wrapper.vm.filteredGraphData.nodes)).toEqual(["gone", "payments", "web"]);
+    });
+
+    it("lists Silent in the legend only while a silent item is drawn", async () => {
+      mockSearchObj.meta.serviceGraphVisualizationType = "graph";
+      respondWith(rememberedResponse);
+      wrapper = createWrapper();
+      await flushPromises();
+      expect(wrapper.vm.hasSilent).toBe(true);
+
+      respondWith({ ...rememberedResponse, nodes: [rememberedResponse.nodes[0]], edges: [] });
+      await wrapper.vm.loadServiceGraph();
+      await flushPromises();
+      expect(wrapper.vm.hasSilent).toBe(false);
+    });
+
+    it("notes a quiet trace stream and a remembered read that did not run", async () => {
+      respondWith({
+        ...rememberedResponse,
+        meta: { remembered: "skipped_large", quiet_streams: ["default"] },
+      });
+      wrapper = createWrapper();
+      await flushPromises();
+
+      expect(wrapper.find('[data-test="service-graph-note-quiet-streams"]').text()).toContain(
+        "No recent trace data from this stream: default",
+      );
+      expect(
+        wrapper.find('[data-test="service-graph-note-remembered-skipped_large"]').exists(),
+      ).toBe(true);
+    });
+
+    it.each([
+      ["truncated", "Idle and silent services are not shown"],
+      ["failed", "could not be loaded"],
+    ])("says a remembered read that %s", async (status, text) => {
+      respondWith({ ...rememberedResponse, meta: { remembered: status } });
+      wrapper = createWrapper();
+      await flushPromises();
+
+      expect(
+        wrapper.find(`[data-test="service-graph-note-remembered-${status}"]`).text(),
+      ).toContain(text);
+      expect(wrapper.find('[data-test="service-graph-note-quiet-streams"]').exists()).toBe(false);
+    });
+
+    it("shows no note when the remembered read went well", async () => {
+      respondWith(rememberedResponse);
+      wrapper = createWrapper();
+      await flushPromises();
+
+      expect(wrapper.vm.notes).toEqual([]);
+    });
+
+    describe("incident overlay", () => {
+      const incident = (id: string, service: string, severity = "P2") => ({
+        id,
+        title: id,
+        status: "open",
+        severity,
+        service,
+        first_alert_at: 1,
+        last_alert_at: 2,
+      });
+      const incidents = {
+        incidents: [
+          incident("a", "payments", "P1"),
+          incident("b", "web"),
+          incident("c", "payments"),
+        ],
+        more: 3,
+        links: [
+          { from: "a", to: "b", kind: "likely_cause", path: [], updated_at: 1 },
+          { from: "b", to: "c", kind: "possibly_related", path: [], updated_at: 1 },
+        ],
+        not_on_graph: [{ incident: incident("d", "elsewhere"), reason: "not_in_graph" }],
+      };
+
+      const graphOptions = () => wrapper.vm.chartData.options.series[0];
+
+      it("hands the incidents block to its parent and keeps it for the badges", async () => {
+        mockSearchObj.meta.serviceGraphVisualizationType = "graph";
+        respondWith({ ...rememberedResponse, incidents });
+        wrapper = createWrapper({}, { incidents: true, vizType: "graph", layoutType: "layered" });
+        await flushPromises();
+
+        expect(wrapper.emitted("incidents-loaded")![0][0]).toEqual(incidents);
+        expect(wrapper.vm.incidentOverlay).toEqual(incidents);
+        const payments = graphOptions().data.find((n: any) => n.id === "payments");
+        expect(atob(payments.symbol.split(",")[1])).toContain(">P1<");
+        const arrows = graphOptions().links.filter((l: any) => l.is_incident_link);
+        expect(arrows.map((l: any) => `${l.source}>${l.target}`)).toEqual([
+          "payments>web",
+          "web>payments",
+        ]);
+      });
+
+      it("takes the badges and arrows of a node folded into a group to the group", async () => {
+        const externals = Array.from({ length: 45 }, (_, i) => `ext${i + 1}`).map((id) => ({
+          id,
+          label: id,
+          requests: 2,
+          errors: 0,
+          service_type: "external",
+        }));
+        respondWith({
+          nodes: [{ id: "web", label: "web", requests: 9, errors: 0 }, ...externals],
+          edges: externals.map((e) => ({ from: "web", to: e.id, total_requests: 2 })),
+          incidents: {
+            incidents: [
+              incident("x", "ext1", "P3"),
+              incident("y", "ext2", "P1"),
+              incident("w", "web"),
+            ],
+            more: 0,
+            links: [{ from: "x", to: "w", kind: "likely_cause", path: [], updated_at: 1 }],
+            not_on_graph: [],
+          },
+        });
+        wrapper = createWrapper({}, { incidents: true, vizType: "graph", layoutType: "layered" });
+        await flushPromises();
+        const group = graphOptions().data.find((n: any) => n.id === "__group_external__web");
+        expect(group).toBeTruthy();
+        expect(atob(group.symbol.split(",")[1])).toContain(">P1<");
+        const arrows = graphOptions().links.filter((l: any) => l.is_incident_link);
+        expect(arrows.map((l: any) => `${l.source}>${l.target}`)).toEqual([
+          "__group_external__web>web",
+        ]);
+      });
+
+      it("draws no incident mark in tree view, nor when the view asks for none", async () => {
+        respondWith({ ...rememberedResponse, incidents });
+        wrapper = createWrapper({}, { incidents: true });
+        await flushPromises();
+        expect(wrapper.vm.chartData.options.series[0].type).toBe("tree");
+        expect(JSON.stringify(wrapper.vm.chartData.options)).not.toContain("is_incident_link");
+        wrapper.unmount();
+
+        mockSearchObj.meta.serviceGraphVisualizationType = "graph";
+        wrapper = createWrapper();
+        await flushPromises();
+        expect(wrapper.vm.incidentOverlay).toBeNull();
+        expect(wrapper.emitted("incidents-loaded")![0][0]).toBeNull();
+      });
+    });
+  });
 });
