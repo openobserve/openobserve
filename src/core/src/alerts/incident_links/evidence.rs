@@ -466,6 +466,29 @@ mod tests {
     }
 
     #[test]
+    fn a_five_hour_window_is_held_to_all_ten_baseline_days() {
+        // nine busy days at 1% failures and the oldest, day 14, at 50%; now 6% over five hours
+        let window_start = wednesday() - 5 * 3600 * 1_000_000;
+        let calls_per_slice = 100.0;
+        let verdict = |grid: Grid| {
+            let calls = vec![calls_per_slice; grid.len];
+            let mut failed = vec![1.0; grid.len];
+            let hi = grid.len - 1;
+            let window = (hi - 59, hi);
+            failed[window.0..].fill(6.0);
+            let day = 14 * 288;
+            if let Some(lo) = window.0.checked_sub(day) {
+                failed[lo..=hi - day].fill(50.0);
+            }
+            errors_evidence(&grid, None, (&calls, &failed), window)
+        };
+        let reaching = Grid::reaching_back(wednesday(), Some(window_start));
+        assert!(verdict(reaching).is_none());
+        // the usual grid has no room for day 14, so the nine others let 6% through
+        assert!(verdict(Grid::ending_at(wednesday())).is_some());
+    }
+
+    #[test]
     fn errors_need_ten_failed_calls_and_five_percent() {
         let g = grid();
         let calls = steady(100.0);

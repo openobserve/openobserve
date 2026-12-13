@@ -619,8 +619,11 @@ async fn remembered_read(
     at: (i64, i64),
     source: super::v4::read::Source,
 ) -> Result<RememberedRead, RememberedStatus> {
-    let limits = (source, Some(REMEMBERED_MAX_SERIES));
-    match super::v4::read::fetch_remembered(org_id, filter, around, at, limits).await {
+    let opts = super::v4::read::RememberedOpts {
+        max_series: Some(REMEMBERED_MAX_SERIES),
+        ..super::v4::read::RememberedOpts::new(source)
+    };
+    match super::v4::read::fetch_remembered(org_id, filter, around, at, opts).await {
         Ok(fetched) if fetched.warnings.is_empty() => Ok(fetched.value),
         Ok(fetched) => {
             log::warn!(

@@ -33,7 +33,7 @@ use o2_enterprise::enterprise::super_cluster::queue::{IncidentLinkMessage, incid
 
 use super::{
     linker::{Linker, PairLink},
-    rules::{LinkIncident, MICROS_PER_MINUTE, RESOLVED_GRACE, candidates},
+    rules::{LinkIncident, MICROS_PER_MINUTE, RESOLVED_GRACE, candidates, evidence_window},
 };
 use crate::{
     alerts::membership_provider::graph_edges_fetched,
@@ -243,9 +243,11 @@ async fn judge(
     let flush_secs = v4::Settings::from_config().flush_secs as i64;
     let filter = v4::read::ReadFilter::default();
     let at = (end, flush_secs);
-    let source = v4::read::Source::Detect;
-    let limits = (source, None);
-    let read = v4::read::fetch_remembered(org, &filter, Some(&services), at, limits).await?;
+    let opts = v4::read::RememberedOpts {
+        baseline_from: known.iter().map(|(_, x, y)| evidence_window(x, y).0).min(),
+        ..v4::read::RememberedOpts::new(v4::read::Source::Detect)
+    };
+    let read = v4::read::fetch_remembered(org, &filter, Some(&services), at, opts).await?;
     let read = whole(read, "remembered")?;
     let failed = v4::read::fetch_failed(org, &filter, Some(&services), &read).await?;
     let failed = whole(failed, "failed-call")?;
@@ -481,8 +483,7 @@ mod tests {
             incident("c", "payments", 5),
             incident("d", "ledger", 5),
         ];
-        let by_id: HashMap<&str, &LinkIncident> =
-            pool.iter().map(|i| (i.id.as_str(), i)).collect();
+        let by_id: HashMap<&str, &LinkIncident> = pool.iter().map(|i| (i.id.as_str(), i)).collect();
         let pairs = BTreeSet::from([pair("a", "b"), pair("c", "d"), pair("b", "c")]);
         let askable = askable(&pairs, &by_id);
         let kept: Vec<&Pair> = askable.known.iter().map(|(p, ..)| *p).collect();

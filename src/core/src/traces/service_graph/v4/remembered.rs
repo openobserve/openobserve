@@ -49,8 +49,19 @@ pub struct Grid {
 impl Grid {
     /// The grid of the fourteen-day read whose last slice ends at `end`, aligned down.
     pub fn ending_at(end: i64) -> Self {
-        let len = LOOKBACK_DAYS * SLICES_PER_DAY + EXTRA_SLICES + 1;
+        Self::reaching_back(end, None)
+    }
+
+    /// `ending_at`, reaching back fourteen days before `baseline_from` when that is earlier than
+    /// the usual grid's start, so every baseline day of an evidence window from then is in it.
+    pub fn reaching_back(end: i64, baseline_from: Option<i64>) -> Self {
+        let usual = LOOKBACK_DAYS * SLICES_PER_DAY + EXTRA_SLICES + 1;
         let last = end - end.rem_euclid(SLICE_MICROS);
+        let wanted = baseline_from.map_or(0, |from| {
+            let behind = last - (from - LOOKBACK_DAYS as i64 * DAY_MICROS);
+            (behind.max(0) + SLICE_MICROS - 1) as usize / SLICE_MICROS as usize + 1
+        });
+        let len = usual.max(wanted);
         Self {
             start: last - (len as i64 - 1) * SLICE_MICROS,
             len,
@@ -690,7 +701,14 @@ mod tests {
     }
 
     fn read_of(end: i64, edges: Vec<EdgeSeries>, nodes: Vec<NodeSeries>) -> RememberedRead {
-        let grid = Grid::ending_at(end);
+        read_on(Grid::ending_at(end), edges, nodes)
+    }
+
+    fn read_of_grid(grid: Grid, edges: Vec<EdgeSeries>) -> RememberedRead {
+        read_on(grid, edges, vec![])
+    }
+
+    fn read_on(grid: Grid, edges: Vec<EdgeSeries>, nodes: Vec<NodeSeries>) -> RememberedRead {
         RememberedRead {
             grid,
             edges,
@@ -730,6 +748,33 @@ mod tests {
         assert_eq!(grid.index_of(grid.start), Some(0));
         assert_eq!(grid.index_of(grid.start + 1), None);
         assert_eq!(grid.index_of(grid.end() + SLICE_MICROS), None);
+    }
+
+    #[test]
+    fn a_grid_reaches_back_fourteen_days_before_the_earliest_baseline_time() {
+        let end = wednesday();
+        let five_hours = 5 * 3600 * 1_000_000;
+        let from = end - five_hours;
+        let long = Grid::reaching_back(end, Some(from));
+        assert_eq!(long.end(), end);
+        assert!(long.start <= from - 14 * DAY_MICROS);
+        assert!(long.start + SLICE_MICROS > from - 14 * DAY_MICROS);
+        // a later start, or none, keeps the usual grid
+        assert_eq!(Grid::reaching_back(end, None), Grid::ending_at(end));
+        let later = Grid::reaching_back(end, Some(end - 1_000_000));
+        assert_eq!(later, Grid::ending_at(end));
+    }
+
+    #[test]
+    fn what_was_seen_stays_inside_fourteen_days_on_a_longer_grid() {
+        let end = wednesday();
+        let grid = Grid::reaching_back(end, Some(end - 5 * 3600 * 1_000_000));
+        let old = on_days(&grid, &[(14, 20.0)]);
+        let recent = on_days(&grid, &[(13, 20.0)]);
+        let read = read_of_grid(grid, vec![edge_series(STREAM, "a", "b", old)]);
+        assert!(!read.is_seen(STREAM, &read.edges[0].calls));
+        let read = read_of_grid(grid, vec![edge_series(STREAM, "a", "b", recent)]);
+        assert!(read.is_seen(STREAM, &read.edges[0].calls));
     }
 
     #[test]
@@ -1078,11 +1123,21 @@ mod tests {
             vec![edge_series(STREAM, "a", "b", calls)],
             vec![],
         );
-        for (flush, silent) in [(60, true), (150, true), (151, false), (240, false), (600, false)] {
+        for (flush, silent) in [
+            (60, true),
+            (150, true),
+            (151, false),
+            (240, false),
+            (600, false),
+        ] {
             let s = compute_states(&read, read.grid.end(), flush, false, None);
             let item = pair_state(&s, "a", "b");
             let want = silent.then_some(GraphState::Silent);
-            assert_eq!((item.state, item.expected.is_some()), (want, silent), "{flush}");
+            assert_eq!(
+                (item.state, item.expected.is_some()),
+                (want, silent),
+                "{flush}"
+            );
             assert_eq!(s.nodes["b"].state, want, "{flush}");
             assert_eq!(s.quiet_streams.is_empty(), !silent, "{flush}");
         }

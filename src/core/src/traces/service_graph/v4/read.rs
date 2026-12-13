@@ -184,6 +184,26 @@ pub enum Source {
     Collector,
 }
 
+/// How a remembered read is made.
+#[derive(Clone, Copy, Debug)]
+pub struct RememberedOpts {
+    pub source: Source,
+    /// Past this many series the read fails with [TooManySeries] before converting any.
+    pub max_series: Option<usize>,
+    /// The earliest time that needs its fourteen-day baseline, when before the usual grid's.
+    pub baseline_from: Option<i64>,
+}
+
+impl RememberedOpts {
+    pub fn new(source: Source) -> Self {
+        Self {
+            source,
+            max_series: None,
+            baseline_from: None,
+        }
+    }
+}
+
 /// Every edge with traffic in the range per environment and trace stream, where names repeat.
 pub fn q_edge_pairs(range_secs: i64) -> String {
     format!(
@@ -270,8 +290,7 @@ pub async fn instant_fetched(
     query: &str,
     at_micros: i64,
 ) -> Result<Fetched<Vec<InstantValue>>, anyhow::Error> {
-    let response =
-        run_query(org, query, at_micros, at_micros, INSTANT_STEP_MICROS, None).await?;
+    let response = run_query(org, query, at_micros, at_micros, INSTANT_STEP_MICROS, None).await?;
     let value = match response.value {
         Value::Vector(v) => v,
         Value::Instant(i) => vec![i],
@@ -341,7 +360,7 @@ pub async fn fetch_remembered(
     filter: &ReadFilter,
     services: Option<&[String]>,
     (end, flush_secs): (i64, i64),
-    (source, max_series): (Source, Option<usize>),
+    opts: RememberedOpts,
 ) -> Result<Fetched<RememberedRead>, anyhow::Error> {
     let run = |query: String, grid: Grid| async move {
         range(
@@ -354,8 +373,7 @@ pub async fn fetch_remembered(
         )
         .await
     };
-    let limits = (source, max_series);
-    fetch_remembered_with(filter, services, (end, flush_secs), limits, run).await
+    fetch_remembered_with(filter, services, (end, flush_secs), opts, run).await
 }
 
 /// Failed calls per slice on the grid of `read`, read like its call totals.
@@ -404,14 +422,18 @@ async fn fetch_remembered_with<F, Fut>(
     filter: &ReadFilter,
     services: Option<&[String]>,
     (end, flush_secs): (i64, i64),
-    (source, max_series): (Source, Option<usize>),
+    RememberedOpts {
+        source,
+        max_series,
+        baseline_from,
+    }: RememberedOpts,
     run: F,
 ) -> Result<Fetched<RememberedRead>, anyhow::Error>
 where
     F: Fn(String, Grid) -> Fut,
     Fut: Future<Output = Result<Fetched<Vec<RangeValue>>, anyhow::Error>>,
 {
-    let grid = Grid::ending_at(end);
+    let grid = Grid::reaching_back(end, baseline_from);
     let env = filter.agent_env.as_deref();
     let run = |q: String| run(q, grid);
     let edge_queries = |v4_only| q_edge_slices(M_REQUEST_TOTAL, filter, services, v4_only);
@@ -2919,8 +2941,8 @@ mod tests {
         source: Source,
     ) -> Result<Fetched<RememberedRead>, anyhow::Error> {
         let at = (WEDNESDAY_NOON, 60);
-        let limits = (source, None);
-        fetch_remembered_with(filter, services, at, limits, |q, _| canned.answer(q)).await
+        let opts = RememberedOpts::new(source);
+        fetch_remembered_with(filter, services, at, opts, |q, _| canned.answer(q)).await
     }
 
     #[test]
@@ -3222,6 +3244,31 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_remembered_read_starts_fourteen_days_before_the_earliest_baseline_time() {
+        let from = WEDNESDAY_NOON - 5 * 3600 * SECOND;
+        let canned = Canned::default();
+        let grids = Mutex::new(vec![]);
+        let opts = RememberedOpts {
+            baseline_from: Some(from),
+            ..RememberedOpts::new(Source::V4)
+        };
+        let at = (WEDNESDAY_NOON, 60);
+        fetch_remembered_with(&visible(None), None, at, opts, |q, grid| {
+            grids.lock().unwrap().push(grid);
+            canned.answer(q)
+        })
+        .await
+        .unwrap();
+        let grids = grids.lock().unwrap();
+        assert!(!grids.is_empty());
+        assert!(
+            grids
+                .iter()
+                .all(|g| g.start <= from - 14 * 24 * 3600 * SECOND)
+        );
+    }
+
+    #[tokio::test]
     async fn test_remembered_read_past_the_series_cap_is_not_converted() {
         let grid = Grid::ending_at(WEDNESDAY_NOON);
         let rows = ["a", "b", "c"]
@@ -3237,7 +3284,10 @@ mod tests {
                 &filter,
                 None,
                 (WEDNESDAY_NOON, 60),
-                (Source::V4, max),
+                RememberedOpts {
+                    max_series: max,
+                    ..RememberedOpts::new(Source::V4)
+                },
                 |q, _| canned.answer(q),
             )
         };
@@ -3252,7 +3302,7 @@ mod tests {
             &visible(None),
             None,
             (WEDNESDAY_NOON, 60),
-            (Source::Detect, None),
+            RememberedOpts::new(Source::Detect),
             |q, _| async move {
                 if q.contains(PROCESSED_TIMESTAMP_STREAM) {
                     anyhow::bail!("coverage down")
