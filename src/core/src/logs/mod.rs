@@ -195,22 +195,29 @@ impl RequestAlerts {
         }
     }
 
+    /// Copies of the written records a protected stream's alerts evaluate; none otherwise.
+    fn written_rows<'a>(
+        &self,
+        records: impl Iterator<Item = &'a Value>,
+    ) -> Vec<Map<String, Value>> {
+        if self.alerts.is_empty() || !matches!(self.redaction, OutputRedaction::Protected(_)) {
+            return Vec::new();
+        }
+        records
+            .filter_map(|record| record.as_object().cloned())
+            .collect()
+    }
+
     /// Evaluates the written records of a protected stream as a redacted search returns them.
-    async fn evaluate_written<'a>(
+    async fn evaluate_written(
         &mut self,
         org_id: &str,
         stream_name: &str,
-        records: impl Iterator<Item = &'a Value>,
+        rows: Vec<Map<String, Value>>,
     ) {
         if self.alerts.is_empty() || self.redaction == OutputRedaction::Unprotected {
             return;
         }
-        let rows = match self.redaction {
-            OutputRedaction::Unavailable(_) => Vec::new(),
-            _ => records
-                .filter_map(|record| record.as_object().cloned())
-                .collect(),
-        };
         match alert_rows(&self.redaction, org_id, StreamType::Logs, stream_name, rows) {
             Ok(rows) => {
                 for row in &rows {
@@ -878,14 +885,15 @@ async fn write_logs(
         }
     }
 
+    // The rows are collected before the await: a borrowing iterator held across it makes the
+    // future's Send bound unprovable (rust-lang/rust#100013).
+    let rows = request_alerts.written_rows(
+        write_buf
+            .values()
+            .flat_map(|buf| buf.records.iter().map(|record| &**record)),
+    );
     request_alerts
-        .evaluate_written(
-            org_id,
-            stream_name,
-            write_buf
-                .values()
-                .flat_map(|buf| buf.records.iter().map(|record| &**record)),
-        )
+        .evaluate_written(org_id, stream_name, rows)
         .await;
     let mut entries = schema_records_to_entries(org_id, stream_name, write_buf);
     if let Some(columnar) = columnar {
@@ -1069,9 +1077,8 @@ mod tests {
 
         request.evaluate(record.as_object().unwrap()).await;
         assert!(request.triggers.is_empty());
-        request
-            .evaluate_written("sdr_logs", "rows", [record].iter())
-            .await;
+        let rows = request.written_rows([record].iter());
+        request.evaluate_written("sdr_logs", "rows", rows).await;
 
         assert_eq!(request.triggers.len(), 1);
         let row = &request.triggers[0].1[0];
@@ -1107,9 +1114,8 @@ mod tests {
         let mut request = protected_request("oracle", vec![probe, redacted.clone()]).await;
         let record = json!({"email": "alice@corp.com"});
 
-        request
-            .evaluate_written("sdr_logs", "oracle", [record].iter())
-            .await;
+        let rows = request.written_rows([record].iter());
+        request.evaluate_written("sdr_logs", "oracle", rows).await;
 
         let fired: Vec<&str> = request
             .triggers
@@ -1139,9 +1145,8 @@ mod tests {
         let record = json!({"level": "error", "email": "alice@corp.com"});
 
         request.evaluate(record.as_object().unwrap()).await;
-        request
-            .evaluate_written("sdr_logs", "broken", [record].iter())
-            .await;
+        let rows = request.written_rows([record].iter());
+        request.evaluate_written("sdr_logs", "broken", rows).await;
 
         assert!(request.triggers.is_empty());
     }
