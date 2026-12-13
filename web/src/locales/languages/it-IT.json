@@ -40470,7 +40470,6 @@
       "keysHelp": "Lo snippet e la modifica di Fleet usano i nomi a destra. Un nome archiviato può differire da quello usato dal tuo mittente; in tal caso correggilo.",
       "storedName": "Nome archiviato",
       "senderName": "Nome presso il mittente",
-      "updateSnippet": "Usa questi nomi",
       "pipelineNote": "Aggiungi alla pipeline in tempo reale dello stream un nodo di condizione che mantiene i record corrispondenti a questa condizione, poi fai clic su L'ho applicata. L'ingestione viene comunque conteggiata.",
       "vrlNote": "Aggiungi questa funzione alla pipeline in tempo reale dello stream, poi fai clic su L'ho applicata. L'ingestione viene comunque conteggiata.",
       "writeCondition": "Scarta righe in base a una condizione",
@@ -40513,7 +40512,8 @@
       "stopMessage": "L'Advisor dimentica la regola. La modifica al mittente o nella pipeline resta; annullala lì.",
       "stopped": "Monitoraggio della regola interrotto",
       "stopFailed": "Impossibile interrompere il monitoraggio: {message}",
-      "pending": "In sospeso"
+      "pending": "In sospeso",
+      "streamDeleted": "Stream eliminato"
     },
     "effect": {
       "titleRows": "Scartato: {rule}",
@@ -40551,6 +40551,13 @@
       },
       "openFleet": "Apri in Fleet",
       "openPipeline": "Apri la pipeline",
+      "streamDeleted": "Lo stream {stream} è stato eliminato, quindi non c'è nulla da misurare. Smetti di monitorare la regola quando non ti serve più.",
+      "leftBehind": {
+        "collector_manual": "Il blocco resta nella configurazione del mittente; rimuovilo lì se nessun mittente scrive più in questo stream.",
+        "pipeline_manual": "La condizione o la funzione resta nella pipeline, che torna ad agire se viene creato uno stream con questo nome; rimuovila lì se non ti serve più.",
+        "fleet": "La modifica resta nella configurazione di Fleet; pubblica una versione senza di essa se non ti serve più.",
+        "pipeline": "La pipeline dell'Advisor non è stata eliminata con lo stream e torna ad agire se viene creato uno stream con questo nome; eliminala in Pipeline se non ti serve più."
+      },
       "state": {
         "in_effect": "In vigore",
         "not_in_effect": "Non in vigore",

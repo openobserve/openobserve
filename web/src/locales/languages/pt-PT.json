@@ -40470,7 +40470,6 @@
       "keysHelp": "O fragmento e a alteração do Fleet usam os nomes à direita. Um nome armazenado pode ser diferente do que o seu emissor usa; corrija-o se for o caso.",
       "storedName": "Nome armazenado",
       "senderName": "Nome no emissor",
-      "updateSnippet": "Usar estes nomes",
       "pipelineNote": "Adicione à pipeline em tempo real da stream um nó de condição que mantenha os registos que correspondem a esta condição e, depois, clique em Já a apliquei. A ingestão continua a ser faturada.",
       "vrlNote": "Adicione esta função à pipeline em tempo real da stream e, depois, clique em Já a apliquei. A ingestão continua a ser faturada.",
       "writeCondition": "Descartar linhas por uma condição",
@@ -40513,7 +40512,8 @@
       "stopMessage": "O Advisor esquece a regra. A alteração no emissor ou na pipeline mantém-se; desfaça-a aí.",
       "stopped": "Deixou de se acompanhar a regra",
       "stopFailed": "Não foi possível parar de acompanhar: {message}",
-      "pending": "Pendente"
+      "pending": "Pendente",
+      "streamDeleted": "Stream eliminada"
     },
     "effect": {
       "titleRows": "Descartado: {rule}",
@@ -40551,6 +40551,13 @@
       },
       "openFleet": "Abrir no Fleet",
       "openPipeline": "Abrir a pipeline",
+      "streamDeleted": "A stream {stream} foi eliminada, pelo que não há nada para medir. Pare de acompanhar a regra quando já não precisar dela.",
+      "leftBehind": {
+        "collector_manual": "O bloco permanece na configuração do emissor; remova-o aí se nenhum emissor escrever mais nesta stream.",
+        "pipeline_manual": "A condição ou a função permanece na pipeline, que volta a atuar se for criada uma stream com este nome; remova-a aí se já não precisar dela.",
+        "fleet": "A alteração permanece na configuração do Fleet; publique uma versão sem ela se já não precisar dela.",
+        "pipeline": "A pipeline do Advisor não foi eliminada com a stream e volta a atuar se for criada uma stream com este nome; elimine-a em Pipelines se já não precisar dela."
+      },
       "state": {
         "in_effect": "Em vigor",
         "not_in_effect": "Não está em vigor",

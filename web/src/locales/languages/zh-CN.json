@@ -40470,7 +40470,6 @@
       "keysHelp": "代码片段和 Fleet 更改使用右侧的名称。已存储的名称可能与发送端使用的名称不同；如有不同，请更正。",
       "storedName": "已存储的名称",
       "senderName": "发送端的名称",
-      "updateSnippet": "使用这些名称",
       "pipelineNote": "在该数据流的实时 Pipeline 中添加一个条件节点，保留匹配此条件的记录，然后点击“我已应用”。摄取仍会计量。",
       "vrlNote": "将此函数添加到该数据流的实时 Pipeline，然后点击“我已应用”。摄取仍会计量。",
       "writeCondition": "按条件丢弃行",
@@ -40513,7 +40512,8 @@
       "stopMessage": "Advisor 将忘记该规则。发送端或 Pipeline 中的更改会保留；请在那里撤销。",
       "stopped": "已停止跟踪该规则",
       "stopFailed": "无法停止跟踪：{message}",
-      "pending": "待处理"
+      "pending": "待处理",
+      "streamDeleted": "数据流已删除"
     },
     "effect": {
       "titleRows": "已丢弃：{rule}",
@@ -40551,6 +40551,13 @@
       },
       "openFleet": "在 Fleet 中打开",
       "openPipeline": "打开流水线",
+      "streamDeleted": "数据流 {stream} 已删除，因此没有可测量的内容。不再需要时，请停止跟踪该规则。",
+      "leftBehind": {
+        "collector_manual": "该块仍保留在发送端的配置中；如果已没有发送端写入此数据流，请在那里移除。",
+        "pipeline_manual": "该条件或函数仍保留在 Pipeline 中，如果创建了同名数据流，它会再次生效；如不再需要，请在那里移除。",
+        "fleet": "该更改仍保留在 Fleet 配置中；如不再需要，请发布一个不含该更改的版本。",
+        "pipeline": "顾问的流水线未随数据流一起删除，如果创建了同名数据流，它会再次生效；如不再需要，请在“流水线”中删除。"
+      },
       "state": {
         "in_effect": "已生效",
         "not_in_effect": "未生效",

@@ -193,23 +193,20 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     @update:model-value="editedKeys[row.field] = String($event ?? '')"
                   />
                 </div>
-                <div>
-                  <OButton
-                    variant="outline"
-                    size="sm"
-                    :disabled="!keysChanged"
-                    data-test="telemetry-advisor-rule-keys-apply"
-                    @click="applyKeys"
-                  >
-                    {{ t("telemetryAdvisor.rule.updateSnippet") }}
-                  </OButton>
-                </div>
+                <OBanner
+                  v-if="snippetQuery.isError.value"
+                  variant="error"
+                  dense
+                  data-test="telemetry-advisor-rule-keys-error"
+                >
+                  {{ raw(serverMessage(snippetQuery.error.value) ?? "") }}
+                </OBanner>
               </section>
               <AdvisorFleetPicker
                 v-model:ready="fleetReady"
                 :rule-id="preview.rule_id"
                 :target="preview.target"
-                :keys="body?.keys ?? {}"
+                :keys="sentKeys"
               />
               <OText variant="meta" as="p">{{
                 fleetReady
@@ -217,7 +214,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   : t("telemetryAdvisor.rule.senderNote")
               }}</OText>
               <div
-                v-for="snippet in preview.collector.snippets"
+                v-for="snippet in collector?.snippets ?? []"
                 :key="snippet.sender"
                 class="flex flex-col gap-1"
               >
@@ -230,7 +227,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 />
               </div>
               <ul class="text-text-secondary flex list-disc flex-col gap-1 ps-5 text-sm">
-                <li v-for="note in preview.collector.notes" :key="note">{{ raw(note) }}</li>
+                <li v-for="note in collector?.notes ?? []" :key="note">{{ raw(note) }}</li>
               </ul>
             </template>
           </template>
@@ -302,7 +299,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from "vue";
 import { useRouter } from "vue-router";
-import { useMutation, useQuery } from "@tanstack/vue-query";
+import { keepPreviousData, useMutation, useQuery } from "@tanstack/vue-query";
+import { watchDebounced } from "@vueuse/core";
 import ODrawer from "@/lib/overlay/Drawer/ODrawer.vue";
 import OText from "@/lib/core/Typography/OText.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
@@ -368,6 +366,8 @@ const path = ref<RulePath>("collector_manual");
 const fleetReady = ref<{ choice: FleetChoice; token: DraftToken } | null>(null);
 const apply = useMutation(() => applyRuleMutation(orgId.value));
 const editedKeys = reactive<Record<string, string>>({});
+/** The edited sender names the snippet was last fetched with. */
+const sentKeys = ref<Record<string, string>>({});
 
 watch(
   () => dropRequest.target,
@@ -378,6 +378,7 @@ watch(
     path.value = "collector_manual";
     fleetReady.value = null;
     for (const key of Object.keys(editedKeys)) delete editedKeys[key];
+    sentKeys.value = {};
   },
   { immediate: true },
 );
@@ -447,13 +448,49 @@ const rerun = () => {
 const keyRows = computed(() =>
   Object.entries(preview.value?.collector.keys ?? {}).map(([field, key]) => ({ field, key })),
 );
-const keysChanged = computed(() =>
-  keyRows.value.some((row) => (editedKeys[row.field] ?? row.key) !== row.key),
+/** Names that differ from the guess; an emptied input falls back to it. */
+const wantedKeys = computed(() =>
+  Object.fromEntries(
+    keyRows.value
+      .map((row) => [row.field, (editedKeys[row.field] ?? "").trim()] as const)
+      .filter(([field, key]) => key && key !== preview.value?.collector.keys[field]),
+  ),
 );
-const applyKeys = () => {
-  if (!body.value) return;
-  body.value = { ...body.value, keys: { ...body.value.keys, ...editedKeys } };
-};
+watchDebounced(
+  wantedKeys,
+  (next) => {
+    sentKeys.value = next;
+  },
+  { debounce: 500 },
+);
+// Only the snippet depends on the names, so the rest of the preview is not fetched again.
+const snippetQuery = useQuery(() =>
+  Object.assign(
+    advisorRulePreviewQuery(orgId.value, {
+      target: target.value as RuleTarget,
+      keys: sentKeys.value,
+    }),
+    {
+      enabled:
+        !!orgId.value &&
+        !!target.value &&
+        dropRequest.open &&
+        Object.keys(sentKeys.value).length > 0,
+      retry: false,
+      placeholderData: keepPreviousData,
+    },
+  ),
+);
+const collector = computed(() =>
+  Object.keys(sentKeys.value).length && snippetQuery.data.value
+    ? snippetQuery.data.value.collector
+    : (preview.value?.collector ?? null),
+);
+const keysPending = computed(
+  () =>
+    JSON.stringify(wantedKeys.value) !== JSON.stringify(sentKeys.value) ||
+    snippetQuery.isFetching.value,
+);
 
 const summary = computed(() => countSummary(count.hits.value, PREVIEW_DAYS));
 const countComplete = computed(
@@ -551,7 +588,7 @@ const canTrack = computed(
     !conditionChanged.value &&
     pathOffers.value &&
     (target.value?.kind !== "rows" || countComplete.value) &&
-    !(path.value === "collector_manual" && keysChanged.value),
+    !(path.value === "collector_manual" && keysPending.value),
 );
 
 const openApplied = () => {
@@ -563,7 +600,7 @@ async function trackRule() {
   const value = preview.value;
   if (!value || !canTrack.value) return;
   try {
-    const keys = body.value?.keys ?? {};
+    const keys = sentKeys.value;
     const ready = fleetReady.value;
     const wrote = writes.value;
     if (writes.value === "fleet" && ready) {

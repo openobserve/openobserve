@@ -65,6 +65,8 @@ pub struct RuleView {
     pub registered_at: Option<i64>,
     /// The pipeline the Advisor wrote the rule into, for its `pipeline` path.
     pub pipeline_id: Option<String>,
+    /// The stream was deleted, so the rule has nothing left to measure.
+    pub stream_deleted: bool,
 }
 
 impl RuleView {
@@ -87,6 +89,7 @@ impl RuleView {
             registered_by: rule.registered_by.clone(),
             registered_at: rule.registered_at,
             pipeline_id: rule.pipeline_id.clone(),
+            stream_deleted: false,
         }
     }
 }
@@ -268,11 +271,17 @@ pub struct PreviewView {
     pub pipeline: PipelineView,
 }
 
-/// The UI runs `before` and `after` with the same SQL and derives the state from the two.
 #[derive(Clone, Debug, PartialEq, Serialize, utoipa::ToSchema)]
 pub struct EffectView {
     pub rule: RuleView,
     pub fleet: Option<FleetEffectView>,
+    /// Absent when the rule's stream was deleted.
+    pub measure: Option<EffectMeasure>,
+}
+
+/// The UI runs `before` and `after` with the same SQL and derives the state from the two.
+#[derive(Clone, Debug, PartialEq, Serialize, utoipa::ToSchema)]
+pub struct EffectMeasure {
     pub before: CountQuery,
     pub after: CountQuery,
     /// The same quantity per day, from the start of the day a week before the change until now.

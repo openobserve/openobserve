@@ -40470,7 +40470,6 @@
       "keysHelp": "Das Snippet und die Fleet-Änderung verwenden die Namen rechts. Ein gespeicherter Name kann von dem abweichen, den Ihr Sender verwendet; korrigieren Sie ihn in diesem Fall.",
       "storedName": "Gespeicherter Name",
       "senderName": "Name beim Sender",
-      "updateSnippet": "Diese Namen verwenden",
       "pipelineNote": "Fügen Sie der Realtime-Pipeline des Streams einen Bedingungsknoten hinzu, der die Datensätze behält, die dieser Bedingung entsprechen, und klicken Sie dann auf Ich habe es angewendet. Die Ingestion wird weiterhin abgerechnet.",
       "vrlNote": "Fügen Sie diese Funktion der Realtime-Pipeline des Streams hinzu und klicken Sie dann auf Ich habe es angewendet. Die Ingestion wird weiterhin abgerechnet.",
       "writeCondition": "Zeilen nach Bedingung verwerfen",
@@ -40513,7 +40512,8 @@
       "stopMessage": "Der Advisor vergisst die Regel. Die Änderung beim Sender oder in der Pipeline bleibt bestehen; machen Sie sie dort rückgängig.",
       "stopped": "Die Regel wird nicht mehr verfolgt",
       "stopFailed": "Verfolgung konnte nicht beendet werden: {message}",
-      "pending": "Ausstehend"
+      "pending": "Ausstehend",
+      "streamDeleted": "Stream gelöscht"
     },
     "effect": {
       "titleRows": "Verworfen: {rule}",
@@ -40551,6 +40551,13 @@
       },
       "openFleet": "In Fleet öffnen",
       "openPipeline": "Pipeline öffnen",
+      "streamDeleted": "Der Stream {stream} wurde gelöscht, daher gibt es nichts zu messen. Verfolgen Sie die Regel nicht mehr, sobald Sie sie nicht mehr benötigen.",
+      "leftBehind": {
+        "collector_manual": "Der Block bleibt in der Konfiguration des Senders; entfernen Sie ihn dort, wenn kein Sender mehr in diesen Stream schreibt.",
+        "pipeline_manual": "Die Bedingung oder Funktion bleibt in der Pipeline, die wieder greift, wenn ein Stream mit diesem Namen angelegt wird; entfernen Sie sie dort, wenn Sie sie nicht mehr benötigen.",
+        "fleet": "Die Änderung bleibt in der Fleet-Konfiguration; veröffentlichen Sie eine Version ohne sie, wenn Sie sie nicht mehr benötigen.",
+        "pipeline": "Die Pipeline des Advisors wurde nicht mit dem Stream gelöscht und greift wieder, wenn ein Stream mit diesem Namen angelegt wird; löschen Sie sie unter Pipelines, wenn Sie sie nicht mehr benötigen."
+      },
       "state": {
         "in_effect": "Wirksam",
         "not_in_effect": "Nicht wirksam",

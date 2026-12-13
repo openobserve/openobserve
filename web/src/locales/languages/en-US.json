@@ -40999,7 +40999,6 @@
       "keysHelp": "The snippet and the Fleet change use the names on the right. A stored name can differ from the one your sender uses; correct it if it does.",
       "storedName": "Stored name",
       "senderName": "Name at the sender",
-      "updateSnippet": "Use these names",
       "pipelineNote": "Add a condition node to the stream's realtime pipeline that keeps the records matching this condition, then click I've applied it. Ingest is still metered.",
       "vrlNote": "Add this function to the stream's realtime pipeline, then click I've applied it. Ingest is still metered.",
       "writeCondition": "Drop rows by a condition",
@@ -41042,7 +41041,8 @@
       "stopMessage": "The Advisor forgets the rule. The change at the sender or in the pipeline stays; undo it there.",
       "stopped": "Stopped tracking the rule",
       "stopFailed": "Could not stop tracking: {message}",
-      "pending": "Pending"
+      "pending": "Pending",
+      "streamDeleted": "Stream deleted"
     },
     "effect": {
       "titleRows": "Dropped: {rule}",
@@ -41080,6 +41080,13 @@
       },
       "openFleet": "Open in Fleet",
       "openPipeline": "Open the pipeline",
+      "streamDeleted": "The stream {stream} was deleted, so there is nothing to measure. Stop tracking the rule once you no longer need it.",
+      "leftBehind": {
+        "collector_manual": "The block stays in the sender's configuration; remove it there if no sender writes this stream any more.",
+        "pipeline_manual": "The condition or function stays in the pipeline, which acts again if a stream of this name is created; remove it there if you no longer need it.",
+        "fleet": "The change stays in the Fleet configuration; publish a version without it if you no longer need it.",
+        "pipeline": "The Advisor's pipeline was not deleted with the stream and acts again if a stream of this name is created; delete it in Pipelines if you no longer need it."
+      },
       "state": {
         "in_effect": "In effect",
         "not_in_effect": "Not in effect",

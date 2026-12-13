@@ -40470,7 +40470,6 @@
       "keysHelp": "L'extrait et la modification Fleet utilisent les noms de droite. Un nom stocké peut différer de celui qu'utilise votre émetteur ; corrigez-le le cas échéant.",
       "storedName": "Nom stocké",
       "senderName": "Nom chez l'émetteur",
-      "updateSnippet": "Utiliser ces noms",
       "pipelineNote": "Ajoutez au pipeline temps réel du flux un nœud de condition qui conserve les enregistrements correspondant à cette condition, puis cliquez sur Je l'ai appliquée. L'ingestion reste facturée.",
       "vrlNote": "Ajoutez cette fonction au pipeline temps réel du flux, puis cliquez sur Je l'ai appliquée. L'ingestion reste facturée.",
       "writeCondition": "Supprimer des lignes selon une condition",
@@ -40513,7 +40512,8 @@
       "stopMessage": "L'Advisor oublie la règle. La modification chez l'émetteur ou dans le pipeline reste en place ; annulez-la à cet endroit.",
       "stopped": "Le suivi de la règle est arrêté",
       "stopFailed": "Impossible d'arrêter le suivi : {message}",
-      "pending": "En attente"
+      "pending": "En attente",
+      "streamDeleted": "Flux supprimé"
     },
     "effect": {
       "titleRows": "Supprimé : {rule}",
@@ -40551,6 +40551,13 @@
       },
       "openFleet": "Ouvrir dans Fleet",
       "openPipeline": "Ouvrir le pipeline",
+      "streamDeleted": "Le flux {stream} a été supprimé ; il n'y a donc rien à mesurer. Arrêtez le suivi de la règle dès que vous n'en avez plus besoin.",
+      "leftBehind": {
+        "collector_manual": "Le bloc reste dans la configuration de l'émetteur ; retirez-le à cet endroit si plus aucun émetteur n'écrit dans ce flux.",
+        "pipeline_manual": "La condition ou la fonction reste dans le pipeline, qui agit de nouveau si un flux portant ce nom est créé ; retirez-la à cet endroit si vous n'en avez plus besoin.",
+        "fleet": "La modification reste dans la configuration Fleet ; publiez une version sans elle si vous n'en avez plus besoin.",
+        "pipeline": "Le pipeline de l'Advisor n'a pas été supprimé avec le flux et agit de nouveau si un flux portant ce nom est créé ; supprimez-le dans Pipelines si vous n'en avez plus besoin."
+      },
       "state": {
         "in_effect": "En vigueur",
         "not_in_effect": "Non effective",

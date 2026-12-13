@@ -40470,7 +40470,6 @@
       "keysHelp": "Kod parçası ve Fleet değişikliği sağdaki adları kullanır. Depolanan bir ad, göndericinizin kullandığı addan farklı olabilir; öyleyse düzeltin.",
       "storedName": "Depolanan ad",
       "senderName": "Gönderendeki ad",
-      "updateSnippet": "Bu adları kullan",
       "pipelineNote": "Akışın gerçek zamanlı pipeline'ına bu koşulla eşleşen kayıtları tutan bir koşul düğümü ekleyin, sonra Uyguladım'a tıklayın. Alım hâlâ ücretlendirilir.",
       "vrlNote": "Bu işlevi akışın gerçek zamanlı pipeline'ına ekleyin, sonra Uyguladım'a tıklayın. Alım hâlâ ücretlendirilir.",
       "writeCondition": "Satırları bir koşula göre bırak",
@@ -40513,7 +40512,8 @@
       "stopMessage": "Advisor kuralı unutur. Gönderendeki veya pipeline'daki değişiklik kalır; geri almayı orada yapın.",
       "stopped": "Kuralın izlenmesi durduruldu",
       "stopFailed": "İzleme durdurulamadı: {message}",
-      "pending": "Beklemede"
+      "pending": "Beklemede",
+      "streamDeleted": "Akış silindi"
     },
     "effect": {
       "titleRows": "Bırakılan: {rule}",
@@ -40551,6 +40551,13 @@
       },
       "openFleet": "Fleet'te aç",
       "openPipeline": "İşlem hattını aç",
+      "streamDeleted": "{stream} akışı silindi, bu yüzden ölçülecek bir şey yok. Artık gerekmediğinde kuralın izlenmesini durdurun.",
+      "leftBehind": {
+        "collector_manual": "Blok göndericinin yapılandırmasında kalır; bu akışa artık hiçbir gönderici yazmıyorsa oradan kaldırın.",
+        "pipeline_manual": "Koşul veya işlev pipeline'da kalır ve bu adla bir akış oluşturulursa yeniden çalışır; artık gerekmiyorsa oradan kaldırın.",
+        "fleet": "Değişiklik Fleet yapılandırmasında kalır; artık gerekmiyorsa onu içermeyen bir sürüm yayımlayın.",
+        "pipeline": "Advisor'ın işlem hattı akışla birlikte silinmedi ve bu adla bir akış oluşturulursa yeniden çalışır; artık gerekmiyorsa İşlem hatları bölümünden silin."
+      },
       "state": {
         "in_effect": "Etkili",
         "not_in_effect": "Etkili değil",

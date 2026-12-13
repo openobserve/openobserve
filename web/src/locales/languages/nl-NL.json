@@ -40470,7 +40470,6 @@
       "keysHelp": "Het fragment en de Fleet-wijziging gebruiken de namen rechts. Een opgeslagen naam kan afwijken van de naam die de verzender gebruikt; corrigeer die in dat geval.",
       "storedName": "Opgeslagen naam",
       "senderName": "Naam bij de verzender",
-      "updateSnippet": "Deze namen gebruiken",
       "pipelineNote": "Voeg aan de realtime pipeline van de stream een conditieknooppunt toe dat de records behoudt die aan deze voorwaarde voldoen, en klik dan op Ik heb het toegepast. Ingest wordt nog steeds gemeten.",
       "vrlNote": "Voeg deze functie toe aan de realtime pipeline van de stream en klik dan op Ik heb het toegepast. Ingest wordt nog steeds gemeten.",
       "writeCondition": "Rijen verwijderen op voorwaarde",
@@ -40513,7 +40512,8 @@
       "stopMessage": "De Advisor vergeet de regel. De wijziging bij de verzender of in de pipeline blijft; maak die daar ongedaan.",
       "stopped": "De regel wordt niet meer gevolgd",
       "stopFailed": "Kon het volgen niet stoppen: {message}",
-      "pending": "In behandeling"
+      "pending": "In behandeling",
+      "streamDeleted": "Stream verwijderd"
     },
     "effect": {
       "titleRows": "Verwijderd: {rule}",
@@ -40551,6 +40551,13 @@
       },
       "openFleet": "Openen in Fleet",
       "openPipeline": "De pipeline openen",
+      "streamDeleted": "De stream {stream} is verwijderd, dus er valt niets te meten. Volg de regel niet meer zodra die niet meer nodig is.",
+      "leftBehind": {
+        "collector_manual": "Het blok blijft in de configuratie van de verzender; verwijder het daar als geen verzender meer naar deze stream schrijft.",
+        "pipeline_manual": "De voorwaarde of functie blijft in de pipeline, die weer werkt als er een stream met deze naam wordt aangemaakt; verwijder die daar als die niet meer nodig is.",
+        "fleet": "De wijziging blijft in de Fleet-configuratie; publiceer een versie zonder de wijziging als die niet meer nodig is.",
+        "pipeline": "De pipeline van de Advisor is niet samen met de stream verwijderd en werkt weer als er een stream met deze naam wordt aangemaakt; verwijder die in Pipelines als die niet meer nodig is."
+      },
       "state": {
         "in_effect": "Van kracht",
         "not_in_effect": "Niet van kracht",

@@ -40470,7 +40470,6 @@
       "keysHelp": "Đoạn mã và thay đổi Fleet dùng các tên ở bên phải. Tên đã lưu có thể khác với tên mà bên gửi của bạn dùng; nếu vậy, hãy sửa lại.",
       "storedName": "Tên đã lưu",
       "senderName": "Tên tại bên gửi",
-      "updateSnippet": "Dùng các tên này",
       "pipelineNote": "Thêm một nút điều kiện vào pipeline thời gian thực của stream để giữ lại các bản ghi khớp với điều kiện này, rồi nhấp Tôi đã áp dụng. Ingest vẫn bị tính phí.",
       "vrlNote": "Thêm hàm này vào pipeline thời gian thực của stream, rồi nhấp Tôi đã áp dụng. Ingest vẫn bị tính phí.",
       "writeCondition": "Loại bỏ các dòng theo điều kiện",
@@ -40513,7 +40512,8 @@
       "stopMessage": "Advisor sẽ quên quy tắc. Thay đổi ở bên gửi hoặc trong pipeline vẫn giữ nguyên; hãy hoàn tác ở đó.",
       "stopped": "Đã ngừng theo dõi quy tắc",
       "stopFailed": "Không thể ngừng theo dõi: {message}",
-      "pending": "Đang chờ"
+      "pending": "Đang chờ",
+      "streamDeleted": "Đã xóa stream"
     },
     "effect": {
       "titleRows": "Đã loại bỏ: {rule}",
@@ -40551,6 +40551,13 @@
       },
       "openFleet": "Mở trong Fleet",
       "openPipeline": "Mở pipeline",
+      "streamDeleted": "Stream {stream} đã bị xóa nên không có gì để đo. Hãy ngừng theo dõi quy tắc khi bạn không còn cần đến nó.",
+      "leftBehind": {
+        "collector_manual": "Khối vẫn nằm trong cấu hình của bên gửi; hãy xóa ở đó nếu không còn bên gửi nào ghi vào stream này.",
+        "pipeline_manual": "Điều kiện hoặc hàm vẫn nằm trong pipeline, và sẽ hoạt động lại nếu một stream có tên này được tạo; hãy xóa ở đó nếu bạn không còn cần đến.",
+        "fleet": "Thay đổi vẫn nằm trong cấu hình Fleet; hãy xuất bản một phiên bản không có thay đổi này nếu bạn không còn cần đến.",
+        "pipeline": "Pipeline của Advisor không bị xóa cùng stream và sẽ hoạt động lại nếu một stream có tên này được tạo; hãy xóa nó trong Pipeline nếu bạn không còn cần đến."
+      },
       "state": {
         "in_effect": "Đang có hiệu lực",
         "not_in_effect": "Không có hiệu lực",

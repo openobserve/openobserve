@@ -51,7 +51,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         {{ t(`telemetryAdvisor.applied.kind.${row.kind}`) }}
       </template>
       <template #cell-stream="{ row }">
-        <OText variant="mono" truncate>{{ row.stream_name }}</OText>
+        <span class="inline-flex min-w-0 items-center gap-1.5">
+          <OText variant="mono" truncate>{{ row.stream_name }}</OText>
+          <OTag
+            v-if="row.stream_deleted"
+            variant="amber-soft"
+            size="sm"
+            :data-test="`telemetry-advisor-applied-deleted-${row.id}`"
+            >{{ t("telemetryAdvisor.applied.streamDeleted") }}</OTag
+          >
+        </span>
       </template>
       <template #cell-target="{ row }">
         <OText v-if="row.condition_text" variant="mono" truncate>{{ row.condition_text }}</OText>

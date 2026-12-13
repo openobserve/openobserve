@@ -40470,7 +40470,6 @@
       "keysHelp": "El fragmento y el cambio de Fleet usan los nombres de la derecha. Un nombre almacenado puede ser distinto del que usa su emisor; corríjalo si es así.",
       "storedName": "Nombre almacenado",
       "senderName": "Nombre en el emisor",
-      "updateSnippet": "Usar estos nombres",
       "pipelineNote": "Añada al pipeline en tiempo real del stream un nodo de condición que conserve los registros que cumplan esta condición y, después, haga clic en Ya la he aplicado. La ingesta se sigue facturando.",
       "vrlNote": "Añada esta función al pipeline en tiempo real del stream y, después, haga clic en Ya la he aplicado. La ingesta se sigue facturando.",
       "writeCondition": "Descartar filas por una condición",
@@ -40513,7 +40512,8 @@
       "stopMessage": "El Advisor olvida la regla. El cambio en el emisor o en el pipeline permanece; deshágalo allí.",
       "stopped": "Se dejó de seguir la regla",
       "stopFailed": "No se pudo dejar de seguir: {message}",
-      "pending": "Pendiente"
+      "pending": "Pendiente",
+      "streamDeleted": "Stream eliminado"
     },
     "effect": {
       "titleRows": "Descartado: {rule}",
@@ -40551,6 +40551,13 @@
       },
       "openFleet": "Abrir en Fleet",
       "openPipeline": "Abrir la pipeline",
+      "streamDeleted": "El stream {stream} se eliminó, así que no hay nada que medir. Deje de seguir la regla cuando ya no la necesite.",
+      "leftBehind": {
+        "collector_manual": "El bloque permanece en la configuración del emisor; quítelo allí si ningún emisor escribe ya en este stream.",
+        "pipeline_manual": "La condición o la función permanece en el pipeline, que vuelve a actuar si se crea un stream con este nombre; quítela allí si ya no la necesita.",
+        "fleet": "El cambio permanece en la configuración de Fleet; publique una versión sin él si ya no lo necesita.",
+        "pipeline": "La pipeline del Advisor no se eliminó con el stream y vuelve a actuar si se crea un stream con este nombre; elimínela en Pipelines si ya no la necesita."
+      },
       "state": {
         "in_effect": "En vigor",
         "not_in_effect": "No está en vigor",

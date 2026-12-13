@@ -40470,7 +40470,6 @@
       "keysHelp": "Fragment i zmiana we Fleet używają nazw po prawej. Zapisana nazwa może różnić się od tej, której używa nadawca; jeśli tak jest, popraw ją.",
       "storedName": "Zapisana nazwa",
       "senderName": "Nazwa u nadawcy",
-      "updateSnippet": "Użyj tych nazw",
       "pipelineNote": "Dodaj do potoku czasu rzeczywistego strumienia węzeł warunku, który zachowuje rekordy pasujące do tego warunku, a następnie kliknij Zastosowałem to. Ingestia nadal jest rozliczana.",
       "vrlNote": "Dodaj tę funkcję do potoku czasu rzeczywistego strumienia, a następnie kliknij Zastosowałem to. Ingestia nadal jest rozliczana.",
       "writeCondition": "Odrzuć wiersze według warunku",
@@ -40513,7 +40512,8 @@
       "stopMessage": "Advisor zapomina o regule. Zmiana u nadawcy lub w potoku pozostaje; cofnij ją tam.",
       "stopped": "Przestano śledzić regułę",
       "stopFailed": "Nie udało się przestać śledzić: {message}",
-      "pending": "Oczekuje"
+      "pending": "Oczekuje",
+      "streamDeleted": "Strumień usunięty"
     },
     "effect": {
       "titleRows": "Odrzucono: {rule}",
@@ -40551,6 +40551,13 @@
       },
       "openFleet": "Otwórz we Fleet",
       "openPipeline": "Otwórz potok",
+      "streamDeleted": "Strumień {stream} został usunięty, więc nie ma czego mierzyć. Przestań śledzić regułę, gdy nie będzie już potrzebna.",
+      "leftBehind": {
+        "collector_manual": "Blok pozostaje w konfiguracji nadawcy; usuń go tam, jeśli żaden nadawca nie zapisuje już do tego strumienia.",
+        "pipeline_manual": "Warunek lub funkcja pozostaje w potoku, który znów zadziała, jeśli zostanie utworzony strumień o tej nazwie; usuń je tam, jeśli nie są już potrzebne.",
+        "fleet": "Zmiana pozostaje w konfiguracji Fleet; opublikuj wersję bez niej, jeśli nie jest już potrzebna.",
+        "pipeline": "Potok Advisora nie został usunięty razem ze strumieniem i znów zadziała, jeśli zostanie utworzony strumień o tej nazwie; usuń go w sekcji Potoki, jeśli nie jest już potrzebny."
+      },
       "state": {
         "in_effect": "Obowiązuje",
         "not_in_effect": "Nie obowiązuje",

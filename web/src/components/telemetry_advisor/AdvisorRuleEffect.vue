@@ -47,7 +47,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <OBanner v-else-if="failed" variant="error" dense data-test="telemetry-advisor-effect-error">
         {{ raw(daily.error.value || before.error.value || after.error.value) }}
       </OBanner>
-      <template v-else-if="view">
+      <OBanner
+        v-else-if="view?.rule.stream_deleted"
+        variant="warning"
+        dense
+        data-test="telemetry-advisor-effect-deleted"
+      >
+        {{ t("telemetryAdvisor.effect.streamDeleted", { stream: raw(rule.stream_name) }) }}
+        <span class="block">{{ t(`telemetryAdvisor.effect.leftBehind.${rule.path}`) }}</span>
+      </OBanner>
+      <template v-else-if="measure">
         <section
           class="border-border-default rounded-surface flex flex-col gap-2 border p-4"
           data-test="telemetry-advisor-effect-daily"
@@ -58,7 +67,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             v-else
             :days="chartDays"
             :value-line="dayLine"
-            :mark="view.before.end_time"
+            :mark="measure.before.end_time"
             data-test="telemetry-advisor-effect-chart"
           />
           <OText variant="meta" as="p">{{ markLine }}</OText>
@@ -181,6 +190,7 @@ const effectQuery = useQuery(() =>
   }),
 );
 const view = computed(() => effectQuery.data.value ?? null);
+const measure = computed(() => view.value?.measure ?? null);
 /** A Fleet rule changes nothing until a fleet runs it, so only then is the data compared. */
 const measures = computed(() => {
   const state = view.value?.fleet?.state;
@@ -196,7 +206,7 @@ const fleetLine = computed(() => {
 });
 
 watch(
-  [view, () => props.open],
+  [measure, () => props.open],
   ([next, open]) => {
     if (!next || !open) return;
     const streamType = props.rule.stream_type;
@@ -223,7 +233,7 @@ const failed = computed(() =>
   [daily, before, after].some((search) => search.state.value === "error"),
 );
 const effect = computed(() => {
-  const next = view.value;
+  const next = measure.value;
   if (!next || before.state.value !== "done" || after.state.value !== "done") return null;
   return effectOf(
     props.rule.kind,
@@ -232,7 +242,7 @@ const effect = computed(() => {
     bytesPerUnit(props.rule.kind, next.stored),
     {
       partial: before.partial.value || after.partial.value,
-      rolledOut: next.fleet?.state === "rolled_out",
+      rolledOut: view.value?.fleet?.state === "rolled_out",
     },
   );
 });
@@ -358,29 +368,31 @@ const chartTitle = computed(() =>
 );
 
 const chartDays = computed(() =>
-  view.value
-    ? dailyQuantities(daily.hits.value, view.value.daily.start_time, view.value.daily.end_time).map(
-        (d) => ({ day: d.day, value: d.quantity }),
-      )
+  measure.value
+    ? dailyQuantities(
+        daily.hits.value,
+        measure.value.daily.start_time,
+        measure.value.daily.end_time,
+      ).map((d) => ({ day: d.day, value: d.quantity }))
     : [],
 );
 const dayLine = (value: number) =>
   t(`telemetryAdvisor.effect.dayValue.${props.rule.kind}`, { count: count(value) }, value);
 
 const markLine = computed(() => {
-  const next = view.value;
+  const next = measure.value;
   if (!next) return raw("");
   const time = raw(formatOrgTime(next.before.end_time / 1000));
-  return next.fleet?.started_at
+  return view.value?.fleet?.started_at
     ? t("telemetryAdvisor.effect.markRollout", { time })
     : t("telemetryAdvisor.effect.markRegistered", { time });
 });
 
 const periodLine = computed(() => {
-  const next = view.value;
+  const next = measure.value;
   if (!next) return raw("");
   return t(
-    next.fleet ? "telemetryAdvisor.effect.periodRollout" : "telemetryAdvisor.effect.period",
+    view.value?.fleet ? "telemetryAdvisor.effect.periodRollout" : "telemetryAdvisor.effect.period",
     {
       registered: raw(formatOrgTime(next.before.end_time / 1000)),
       since: raw(formatOrgTime(next.after.start_time / 1000)),

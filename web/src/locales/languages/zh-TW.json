@@ -40465,7 +40465,6 @@
       "keysHelp": "程式碼片段和 Fleet 變更使用右側的名稱。已儲存的名稱可能與傳送端使用的名稱不同；如有不同，請更正。",
       "storedName": "已儲存的名稱",
       "senderName": "傳送端的名稱",
-      "updateSnippet": "使用這些名稱",
       "pipelineNote": "在該串流的即時 Pipeline 中加入一個條件節點，保留符合此條件的記錄，然後點擊「我已套用」。擷取仍會計量。",
       "vrlNote": "將此函式加入該串流的即時 Pipeline，然後點擊「我已套用」。擷取仍會計量。",
       "writeCondition": "依條件捨棄列",
@@ -40508,7 +40507,8 @@
       "stopMessage": "Advisor 將忘記該規則。傳送端或 Pipeline 中的變更會保留；請在那裡復原。",
       "stopped": "已停止追蹤該規則",
       "stopFailed": "無法停止追蹤：{message}",
-      "pending": "待處理"
+      "pending": "待處理",
+      "streamDeleted": "串流已刪除"
     },
     "effect": {
       "titleRows": "已捨棄：{rule}",
@@ -40546,6 +40546,13 @@
       },
       "openFleet": "在 Fleet 中開啟",
       "openPipeline": "開啟管線",
+      "streamDeleted": "串流 {stream} 已刪除，因此沒有可測量的內容。不再需要時，請停止追蹤該規則。",
+      "leftBehind": {
+        "collector_manual": "該區塊仍保留在傳送端的設定中；如果已沒有傳送端寫入此串流，請在那裡移除。",
+        "pipeline_manual": "該條件或函式仍保留在 Pipeline 中，如果建立了同名串流，它會再次生效；如不再需要，請在那裡移除。",
+        "fleet": "該變更仍保留在 Fleet 組態中；如不再需要，請發佈一個不含該變更的版本。",
+        "pipeline": "顧問的管線未隨串流一起刪除，如果建立了同名串流，它會再次生效；如不再需要，請在「管線」中刪除。"
+      },
       "state": {
         "in_effect": "已生效",
         "not_in_effect": "未生效",

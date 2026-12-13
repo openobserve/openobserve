@@ -48,8 +48,8 @@ use super::{
     rule_apply,
     rules::{
         CollectorView, DEPENDENCY_TEXTS, DependencyView, DependentObject, DependentQuery,
-        EffectView, PipelineView, PreviewView, RuleView, SnippetView, StoredFigures, count_query,
-        effect_queries, field_queries, is_rule_id, pipeline_view, stream_queries,
+        EffectMeasure, EffectView, PipelineView, PreviewView, RuleView, SnippetView, StoredFigures,
+        count_query, effect_queries, field_queries, is_rule_id, pipeline_view, stream_queries,
     },
     service::{
         last_run, latest_sample, quote, readable, require_readable, run_rows, stream_filter,
@@ -175,17 +175,19 @@ pub async fn list_rules(org: &str, user: &str) -> Result<Vec<RuleView>, ReadErro
         })
         .collect();
     let readable = readable(org, user, wanted).await?;
-    Ok(rules
-        .iter()
-        .filter(|r| {
-            can_read(
-                &readable,
-                StreamType::from(r.stream_type.as_str()),
-                &r.stream_name,
-            )
-        })
-        .map(RuleView::from_rule)
-        .collect())
+    let mut views = Vec::new();
+    for rule in rules.iter().filter(|r| {
+        can_read(
+            &readable,
+            StreamType::from(r.stream_type.as_str()),
+            &r.stream_name,
+        )
+    }) {
+        let mut view = RuleView::from_rule(rule);
+        view.stream_deleted = stream_deleted(org, rule).await?;
+        views.push(view);
+    }
+    Ok(views)
 }
 
 /// Stops tracking; the change at the sender or in the pipeline stays.
@@ -217,10 +219,19 @@ pub async fn stop_tracking(org: &str, user: &str, id: &str) -> Result<(), ReadEr
 
 pub async fn effect(org: &str, user: &str, id: &str) -> Result<EffectView, ReadError> {
     let rule = tracked(org, user, id).await?;
+    let fleet = rule_apply::fleet_effect(org, &rule).await?;
+    let mut view = RuleView::from_rule(&rule);
+    view.stream_deleted = stream_deleted(org, &rule).await?;
+    if view.stream_deleted {
+        return Ok(EffectView {
+            rule: view,
+            fleet,
+            measure: None,
+        });
+    }
     let valid = validate_target(org, &target_of(&rule)?).map_err(|e| anyhow::anyhow!(e))?;
     let schema = stream_schema(org, &valid).await?;
     let condition_sql = condition_sql(&valid, &schema).await?;
-    let fleet = rule_apply::fleet_effect(org, &rule).await?;
     // A Fleet rule changes the data when its rollout starts, not when it was registered.
     let changed_at = fleet
         .as_ref()
@@ -229,12 +240,14 @@ pub async fn effect(org: &str, user: &str, id: &str) -> Result<EffectView, ReadE
         .unwrap_or(rule.created_at);
     let queries = effect_queries(&valid, condition_sql.as_deref(), changed_at, now_micros());
     Ok(EffectView {
+        rule: view,
         fleet,
-        rule: RuleView::from_rule(&rule),
-        before: queries.before,
-        after: queries.after,
-        daily: queries.daily,
-        stored: stored_figures(org, &valid).await?,
+        measure: Some(EffectMeasure {
+            before: queries.before,
+            after: queries.after,
+            daily: queries.daily,
+            stored: stored_figures(org, &valid).await?,
+        }),
     })
 }
 
@@ -324,6 +337,15 @@ pub(super) async fn stream_schema(org: &str, valid: &ValidTarget) -> Result<Sche
         )));
     }
     Ok(schema)
+}
+
+/// A deleted stream leaves no schema; a failed read is an error, not a deletion.
+async fn stream_deleted(org: &str, rule: &advisor_rules::Model) -> Result<bool, ReadError> {
+    let stream_type = StreamType::from(rule.stream_type.as_str());
+    let schema = infra::schema::get_cache(org, &rule.stream_name, stream_type)
+        .await
+        .map_err(anyhow::Error::from)?;
+    Ok(schema.is_empty())
 }
 
 pub(super) async fn condition_sql(

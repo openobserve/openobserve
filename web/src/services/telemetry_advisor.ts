@@ -326,6 +326,8 @@ export interface RuleView {
   registered_by: string | null;
   registered_at: number | null;
   pipeline_id: string | null;
+  /** The stream was deleted, so the rule has nothing left to measure. */
+  stream_deleted: boolean;
 }
 
 /** A search the UI runs on `_search_stream` as an Advisor search. */
@@ -467,6 +469,11 @@ export interface RulePreview {
 export interface RuleEffect {
   rule: RuleView;
   fleet: FleetEffectView | null;
+  /** Absent when the rule's stream was deleted. */
+  measure: EffectMeasure | null;
+}
+
+export interface EffectMeasure {
   before: CountQuery;
   after: CountQuery;
   /** The same quantity per day, from a week before the change until now. */
