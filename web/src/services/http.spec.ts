@@ -350,6 +350,16 @@ describe("403 handling", () => {
       expect(recordForbidden).not.toHaveBeenCalled();
     },
   );
+
+  it.each([
+    ["secret_error", { code: "permission_denied", secret_error: "use_denied" }],
+    ["secret_refused", { code: "secret_refused", message: "refused" }],
+  ])("leaves a secret refusal (%s) unrecorded, and still rejects", async (_, data) => {
+    (config as any).isEnterprise = "true";
+    const refused = { ...forbidden({}), response: { status: 403, data } };
+    await expect(onRejected(refused)).rejects.toBe(refused);
+    expect(recordForbidden).not.toHaveBeenCalled();
+  });
 });
 
 describe("401 handling", () => {
