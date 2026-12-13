@@ -14,6 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import DOMPurify from "dompurify";
+import { guardCss } from "@/utils/dashboard/panelResourceGuard";
 
 // Whole-document selectors map onto the panel container so full-page snippets still render.
 const DOCUMENT_SELECTOR = /^(html|body|:root)(?![\w-])/i;
@@ -66,8 +67,9 @@ export const sanitizeHtmlPanel = (
   if (!fragment) return document.createDocumentFragment();
 
   fragment.querySelectorAll("style").forEach((styleEl) => {
+    // author style blocks can match DOM outside the panel, so they never load off-origin on any dashboard
     styleEl.textContent = escapeStyleText(
-      scopeCss(decodeEscapedValues(styleEl.textContent || ""), prefix),
+      guardCss(scopeCss(decodeEscapedValues(styleEl.textContent || ""), prefix)),
     );
   });
 
