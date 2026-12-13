@@ -64,7 +64,10 @@
       "logs-large-field-load-more.spec.js",
       "logs-download-last-run.spec.js",
       "logs-query-function-state.spec.js",
-      "logs-short-link-login-redirect.spec.js"
+      "logs-short-link-login-redirect.spec.js",
+      "logs-17725-stream-name-path-traversal.spec.js",
+      "logs-17289-url-stream-type-not-remembered.spec.js",
+      "logs-17755-bracketed-sql-mode.spec.js"
     ],
     "disabled": []
   },
