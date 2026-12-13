@@ -65,7 +65,9 @@
         data-test="service-graph-show-idle"
         @update:model-value="onShowIdleChange"
       >
-        <template #tooltip>{{ t("traces.serviceGraph.showIdleInfo") }}</template>
+        <template #tooltip>
+          <OTooltip :content="t('traces.serviceGraph.showIdleInfo')" />
+        </template>
       </OSwitch>
       <OInlineNotice
         v-for="note in notes"
@@ -669,7 +671,7 @@ export default defineComponent({
     // A focus opens its node's side panel once; closing the panel afterwards sticks.
     let focusedFor: string | null = null;
     watch(
-      () => [props.focusNode, graphData.value.nodes] as const,
+      [() => props.focusNode, () => graphData.value.nodes],
       ([focus, nodes]) => {
         if (!focus || focus === focusedFor) return;
         const node = nodes.find((n: any) => n.id === focus || n.label === focus);
@@ -2005,8 +2007,9 @@ export default defineComponent({
       { deep: true },
     );
 
+    // Primitive sources: an array getter would fire on every new `around` identity.
     watch(
-      () => [props.around.join(","), props.incidents, props.aroundIncidents],
+      [() => props.around.join(","), () => props.incidents, () => props.aroundIncidents],
       () => {
         loadServiceGraph();
       },

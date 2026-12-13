@@ -3069,6 +3069,28 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
       expect(sent().around).toEqual(["payments", "ledger"]);
     });
 
+    it("does not reload when its parent passes an equal list in a new array", async () => {
+      wrapper = createWrapper({}, { incidents: true, aroundIncidents: true, around: [] });
+      await flushPromises();
+      const calls = vi.mocked(serviceGraphService.getCurrentTopology).mock.calls.length;
+
+      await wrapper.setProps({ around: [] });
+      await wrapper.setProps({ around: [] });
+      await flushPromises();
+
+      expect(vi.mocked(serviceGraphService.getCurrentTopology).mock.calls.length).toBe(calls);
+    });
+
+    it("keeps the Show idle hint out of the toolbar until it is asked for", async () => {
+      respondWith(rememberedResponse);
+      wrapper = createWrapper();
+      await flushPromises();
+
+      const toggle = wrapper.get('[data-test="service-graph-show-idle"]');
+      expect(toggle.text()).not.toContain("quiet");
+      expect(toggle.text()).toBe("Show idle (1)");
+    });
+
     it("keeps the state fields on the loaded nodes and edges", async () => {
       respondWith(rememberedResponse);
       wrapper = createWrapper();
