@@ -176,7 +176,7 @@
                 <OButton
                   variant="outline"
                   size="sm-action"
-                  @click="loadServiceGraph"
+                  @click="refresh"
                   class="mt-4"
                   icon-left="refresh"
                 >
@@ -188,9 +188,11 @@
               v-else-if="!graphData.nodes.length"
               class="flex h-full items-center justify-center"
             >
-              <ServiceGraphNoDataState
-                @jump-to-stream-data="(from, to) => $emit('jump-to-stream-data', from, to)"
-              />
+              <slot name="empty">
+                <ServiceGraphNoDataState
+                  @jump-to-stream-data="(from, to) => $emit('jump-to-stream-data', from, to)"
+                />
+              </slot>
             </div>
             <div v-else ref="graphContainerRef" class="relative h-full overflow-hidden">
               <ChartRenderer
@@ -533,6 +535,7 @@ export default defineComponent({
     "jump-to-stream-data",
     "open-incident",
     "incidents-loaded",
+    "load-failed",
   ],
   setup(props, { emit, expose }) {
     const store = useStore();
@@ -674,7 +677,14 @@ export default defineComponent({
         focusedFor = focus;
         selectedNode.value = node;
         showSidePanel.value = true;
-        void panelRoute.open(node.label || node.id, "", "operations", node.service_type || "");
+        void panelRoute.open(
+          node.label || node.id,
+          "",
+          "operations",
+          node.service_type || "",
+          undefined,
+          true,
+        );
       },
       { immediate: true },
     );
@@ -717,8 +727,20 @@ export default defineComponent({
 
     const stats = ref<any>(null);
 
-    // Counts the raw topology, so a boundary node never counts as one entity and collapse state never changes the totals.
-    const kindCounts = computed(() => countNodesByKind(graphData.value.nodes || []));
+    // Remembered idle services and calls stay off the graph until asked for.
+    const showIdle = ref(false);
+    // An incident's node stays drawn even while idle, or the incident would show nowhere.
+    const incidentServices = computed(
+      () => new Set((incidentOverlay.value?.incidents ?? []).flatMap((i) => i.service ?? [])),
+    );
+    const drawableGraph = computed(() =>
+      showIdle.value
+        ? graphData.value
+        : withoutRememberedIdle(graphData.value, incidentServices.value),
+    );
+
+    // Counts what the graph can draw, so a boundary node never counts as one entity and collapse state never changes the totals.
+    const kindCounts = computed(() => countNodesByKind(drawableGraph.value.nodes || []));
 
     const entityCountLabel = computed(() =>
       lastRunAt.value === null
@@ -760,9 +782,7 @@ export default defineComponent({
       applyFilters();
     };
 
-    // Remembered idle services and calls stay off the graph until asked for.
-    const showIdle = ref(false);
-    const idleCount = computed(() => rememberedIdleCount(graphData.value));
+    const idleCount = computed(() => rememberedIdleCount(graphData.value, incidentServices.value));
     const onShowIdleChange = (value: unknown) => {
       showIdle.value = value === true;
       lastChartOptions = null;
@@ -972,11 +992,11 @@ export default defineComponent({
     });
 
     // The focused node sits in the middle of what the side panel leaves in view.
-    let centredOn: unknown = null;
+    let centredOn: string | null = null;
     const centreFocusNode = () => {
       const chart = chartRendererRef.value?.chart;
       const focus = props.focusNode;
-      if (!chart || !focus || centredOn === chartData.value) return;
+      if (!chart || !focus || centredOn === focus) return;
       const node = chartData.value.options?.series?.[0]?.data?.find(
         (n: any) => n.id === focus || n.name === focus,
       );
@@ -994,7 +1014,7 @@ export default defineComponent({
           dx: (width - covered) / 2 - px,
           dy: chart.getHeight() / 2 - py,
         });
-        centredOn = chartData.value;
+        centredOn = focus;
       } catch {
         /* no coordinate system until the first render settles; the next render retries */
       }
@@ -1003,6 +1023,7 @@ export default defineComponent({
     watch(
       [chartData, () => props.focusNode, () => chartRendererRef.value?.chart],
       () => {
+        if (!props.focusNode) centredOn = null;
         if (!props.focusNode || resolvedVizType.value !== "graph") return;
         if (centreTimer) clearTimeout(centreTimer);
         centreTimer = setTimeout(centreFocusNode, 400);
@@ -1603,7 +1624,9 @@ export default defineComponent({
       // Graph mode: ECharts fires mouseover/mouseout for graph series edges.
       // These share the same showEdgeTooltip/hideTooltip as tree mode.
       const onEChartsEdgeMouseover = (params: any) => {
-        if (params.dataType !== "edge") return;
+        // An incident link is no call edge; the stats lookup would fall back to an unrelated one.
+        // An incident link is no call edge; the stats lookup would fall back to an unrelated one.
+        if (params.dataType !== "edge" || params.data?.is_incident_link) return;
         const parentName = params.data?.source ?? "";
         const childName = params.data?.target ?? "";
         if (!parentName || !childName) return;
@@ -1619,7 +1642,7 @@ export default defineComponent({
       };
 
       const onEChartsEdgeMouseout = (params: any) => {
-        if (params.dataType !== "edge") return;
+        if (params.dataType !== "edge" || params.data?.is_incident_link) return;
         if (!hideTimer) {
           hideTimer = setTimeout(() => {
             hideTimer = null;
@@ -1771,6 +1794,9 @@ export default defineComponent({
         props.agentId,
         props.agentName,
         props.agentEnv,
+        props.around.join(","),
+        props.incidents,
+        props.aroundIncidents,
       ]);
     };
     // /topology/current reads the rollup metrics, so a load never re-scans raw traces.
@@ -1778,6 +1804,7 @@ export default defineComponent({
       orgId: string,
       startTime: number,
       endTime: number,
+      fresh: boolean,
     ): Promise<TopologyResponse> => {
       const streamName =
         selectedStreamFilter.value && selectedStreamFilter.value !== "all"
@@ -1798,14 +1825,25 @@ export default defineComponent({
         incidents: props.incidents,
         aroundIncidents: props.incidents && props.aroundIncidents,
       });
+      if (fresh) {
+        await queryClient.invalidateQueries({
+          queryKey: options.queryKey,
+          exact: true,
+          refetchType: "none",
+        });
+      }
       return (await queryClient.fetchQuery(options)) ?? {};
     };
     // Inputs of the last load that returned a graph, so a picker re-stamping the same window does not fetch twice.
     let loadedInputs: string | null = null;
+    // Set by a user refresh; the next load that starts reads the server, not the cache.
+    let refreshRequested = false;
     const loadServiceGraph = async (): Promise<void> => {
       // A call made mid-load joins it; the load reruns only if its inputs moved meanwhile.
       if (loading.value) return;
       const inputs = loadInputsKey();
+      const fresh = refreshRequested;
+      refreshRequested = false;
 
       loading.value = true;
       error.value = null;
@@ -1821,7 +1859,7 @@ export default defineComponent({
         }
 
         const { startTime, endTime } = effectiveTimeRange();
-        const response = await fetchTopology(orgId, startTime, endTime);
+        const response = await fetchTopology(orgId, startTime, endTime, fresh);
         const { nodes, edges } = mapTopologyResponse(response);
 
         graphData.value = {
@@ -1867,6 +1905,7 @@ export default defineComponent({
         loadedInputs = inputs;
       } catch (err: any) {
         console.error("Failed to load service graph:", err);
+        emit("load-failed", err.response?.status);
 
         // Provide detailed error messages based on error type
         if (err.message === "Request timeout") {
@@ -1886,7 +1925,13 @@ export default defineComponent({
       } finally {
         loading.value = false;
       }
-      if (!unmounted && loadInputsKey() !== inputs) await loadServiceGraph();
+      if (!unmounted && (loadInputsKey() !== inputs || refreshRequested)) await loadServiceGraph();
+    };
+    // The tick lets a window the parent just re-anchored reach the props, and its own load, before this one starts.
+    const refresh = async (): Promise<void> => {
+      refreshRequested = true;
+      await nextTick();
+      await loadServiceGraph();
     };
 
     const onStreamFilterChange = (stream: SelectModelValue) => {
@@ -1894,8 +1939,7 @@ export default defineComponent({
     };
 
     const applyFilters = () => {
-      const shown = showIdle.value ? graphData.value : withoutRememberedIdle(graphData.value);
-      const { nodes, edges } = filterServiceGraph<GNode, GEdge>(shown, {
+      const { nodes, edges } = filterServiceGraph<GNode, GEdge>(drawableGraph.value, {
         search: searchFilter.value ?? "",
         tiers: healthFilters.value,
       });
@@ -2085,7 +2129,7 @@ export default defineComponent({
     // `onStreamFilterChange` — it owns its own stream list because `expose()`
     // unwraps refs, which would hand the parent a non-reactive snapshot).
     expose({
-      refresh: loadServiceGraph,
+      refresh,
       loading,
       lastRunAt,
       onStreamFilterChange,
@@ -2129,6 +2173,7 @@ export default defineComponent({
       searchObj,
       resolvedVizType,
       loadServiceGraph,
+      refresh,
       notes,
       incidentOverlay,
       formatNumber,
@@ -2173,10 +2218,10 @@ export default defineComponent({
   }
 }
 
-/* Silent edges (2,4) and possibly-related incident links (6,5) carry no flow, so they stay still. */
-.graph-container
-  :deep(svg path[stroke-dasharray]:not([stroke-dasharray="2,4"]):not([stroke-dasharray="6,5"])),
-.graph-container :deep(svg path[style*="stroke-dasharray"]) {
+/* Silent edges and incident links carry no flow, so they stay still. They are marked by their round
+   cap: zrender rescales a dash with the view, so its value cannot identify them. */
+.graph-container :deep(svg path[stroke-dasharray]:not([stroke-linecap="round"])),
+.graph-container :deep(svg path[style*="stroke-dasharray"]:not([stroke-linecap="round"])) {
   animation: sg-edge-flow 0.5s linear infinite;
   animation-fill-mode: both;
 }

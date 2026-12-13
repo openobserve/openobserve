@@ -99,6 +99,23 @@ describe("withoutRememberedIdle", () => {
     const plain = { nodes: [node("a")], edges: [] };
     expect(withoutRememberedIdle(plain)).toBe(plain);
   });
+
+  it("keeps a remembered idle node that carries an incident, by id or by label", () => {
+    const out = withoutRememberedIdle(
+      {
+        nodes: [node("web"), node("n1", { ...idle, label: "nightly" }), node("cron", idle)],
+        edges: [edge("web", "n1"), edge("web", "cron")],
+      },
+      new Set(["nightly"]),
+    );
+    expect(out.nodes.map((n) => n.id)).toEqual(["web", "n1"]);
+    expect(out.edges.map((e) => `${e.from}>${e.to}`)).toEqual(["web>n1"]);
+    const byId = withoutRememberedIdle(
+      { nodes: [node("cron", idle)], edges: [] },
+      new Set(["cron"]),
+    );
+    expect(byId.nodes.map((n) => n.id)).toEqual(["cron"]);
+  });
 });
 
 describe("rememberedIdleCount", () => {
@@ -113,6 +130,15 @@ describe("rememberedIdleCount", () => {
         ],
       }),
     ).toBe(2);
+  });
+
+  it("does not count an idle node that stays drawn for its incident", () => {
+    expect(
+      rememberedIdleCount(
+        { nodes: [node("a"), node("nightly", idle)], edges: [] },
+        new Set(["nightly"]),
+      ),
+    ).toBe(0);
   });
 
   it("is zero for a graph with nothing idle, so no toggle shows", () => {

@@ -26,10 +26,10 @@ export const serviceTopologyQuery = (org: string, range: TopologyRange) =>
     staleTime: MEDIUM_STALE_TIME,
   });
 
-/** The graph's own read; every load asks the server, as its window is relative to now. */
+/** The graph's own read; a user refresh invalidates this exact key before it fetches. */
 export const serviceGraphTopologyQuery = (org: string, params: ServiceGraphParams) =>
   queryOptions({
     queryKey: topologyKeys.view(org, params),
     queryFn: async () => (await serviceGraphService.getCurrentTopology(org, params)).data,
-    staleTime: 0,
+    staleTime: MEDIUM_STALE_TIME,
   });

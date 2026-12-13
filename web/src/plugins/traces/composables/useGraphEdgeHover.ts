@@ -18,6 +18,7 @@ import {
   isSilent,
   SILENT_EDGE_DASH,
   SILENT_EDGE_WIDTH,
+  STILL_EDGE_CAP,
   type TopologyStateFields,
 } from "@/utils/traces/serviceGraphStates";
 
@@ -58,6 +59,7 @@ export function hoverLinks(edges: readonly HoverEdge[], hoveredNodeId: string | 
         width: silent ? SILENT_EDGE_WIDTH : 4,
         type: silent ? SILENT_EDGE_DASH : isAdj ? "dashed" : "solid",
         opacity: hoveredNodeId !== null ? (isAdj ? 1 : 0.15) : silent ? 0.9 : rest,
+        ...(silent ? { cap: STILL_EDGE_CAP } : {}),
       },
     };
   });

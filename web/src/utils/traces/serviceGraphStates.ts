@@ -16,6 +16,8 @@
 /** Nothing flows on a silent edge, so it stays thin and dotted, and never animates. */
 export const SILENT_EDGE_DASH = [2, 4];
 export const SILENT_EDGE_WIDTH = 1.5;
+/** Marks an edge that must not animate: zrender rescales a dash with the view, but never a line cap. */
+export const STILL_EDGE_CAP = "round";
 
 /** Silent: no calls where calls are expected. Idle: no calls now and none expected. */
 export type TopologyState = "silent" | "idle";
@@ -72,12 +74,17 @@ export const isRememberedIdle = (item: TopologyStateFields | null | undefined) =
 export const hasNoTier = (node: { remembered?: boolean; requests?: number | null }) =>
   !!node.remembered && !node.requests;
 
-/** Drops remembered idle nodes and edges; a live idle one draws as it does today. */
+const isKept = (node: { id: string; label?: string }, keep?: ReadonlySet<string>) =>
+  !!keep && (keep.has(node.id) || (!!node.label && keep.has(node.label)));
+
+/** Drops remembered idle nodes and edges; a live idle one draws as it does today. Nodes named in `keep` stay. */
 export function withoutRememberedIdle<
-  N extends { id: string } & TopologyStateFields,
+  N extends { id: string; label?: string } & TopologyStateFields,
   E extends { from: string | null; to: string } & TopologyStateFields,
->(graph: { nodes: N[]; edges: E[] }): { nodes: N[]; edges: E[] } {
-  const hidden = new Set(graph.nodes.filter(isRememberedIdle).map((n) => n.id));
+>(graph: { nodes: N[]; edges: E[] }, keep?: ReadonlySet<string>): { nodes: N[]; edges: E[] } {
+  const hidden = new Set(
+    graph.nodes.filter((n) => isRememberedIdle(n) && !isKept(n, keep)).map((n) => n.id),
+  );
   if (!hidden.size && !graph.edges.some(isRememberedIdle)) return graph;
   return {
     nodes: graph.nodes.filter((n) => !hidden.has(n.id)),
@@ -88,11 +95,16 @@ export function withoutRememberedIdle<
 }
 
 /** What "Show idle" reveals: idle nodes, plus idle edges between nodes that stay drawn. */
-export function rememberedIdleCount(graph: {
-  nodes: ({ id: string } & TopologyStateFields)[];
-  edges: ({ from: string | null; to: string } & TopologyStateFields)[];
-}): number {
-  const idleNodes = new Set(graph.nodes.filter(isRememberedIdle).map((n) => n.id));
+export function rememberedIdleCount(
+  graph: {
+    nodes: ({ id: string; label?: string } & TopologyStateFields)[];
+    edges: ({ from: string | null; to: string } & TopologyStateFields)[];
+  },
+  keep?: ReadonlySet<string>,
+): number {
+  const idleNodes = new Set(
+    graph.nodes.filter((n) => isRememberedIdle(n) && !isKept(n, keep)).map((n) => n.id),
+  );
   const idleEdges = graph.edges.filter(
     (e) => isRememberedIdle(e) && !idleNodes.has(e.to) && !(e.from && idleNodes.has(e.from)),
   );

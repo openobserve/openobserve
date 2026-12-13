@@ -17,7 +17,8 @@ import { describe, expect, it } from "vitest";
 import "@/locales";
 import { convertServiceGraphToNetwork, convertServiceGraphToTree } from "./convertTraceData";
 import { hoverLinks } from "@/plugins/traces/composables/useGraphEdgeHover";
-import { SILENT_EDGE_DASH, SILENT_EDGE_WIDTH } from "./serviceGraphStates";
+import { SILENT_EDGE_DASH, SILENT_EDGE_WIDTH, STILL_EDGE_CAP } from "./serviceGraphStates";
+import serviceGraphSource from "@/plugins/traces/ServiceGraph.vue?raw";
 
 const svgOf = (symbol: string) =>
   atob(symbol.replace(/^image:\/\/data:image\/svg\+xml;base64,/, ""));
@@ -140,6 +141,86 @@ describe("hover on silent edges", () => {
     const links = hoverLinks(edges, "cron");
     expect(links[3].lineStyle).toMatchObject({ width: 4, type: "dashed", opacity: 1 });
     expect(links[1].lineStyle.type).toEqual(SILENT_EDGE_DASH);
+  });
+});
+
+describe("edges that never animate", () => {
+  const overlay = {
+    incidentLinks: [
+      { source: "payments", target: "web", kind: "likely_cause" as const },
+      { source: "web", target: "payments", kind: "possibly_related" as const },
+    ],
+  };
+
+  it("marks a silent edge, and no live one, with the round cap", () => {
+    expect(linkTo("payments").lineStyle.cap).toBe(STILL_EDGE_CAP);
+    expect(linkTo("payments").emphasis.lineStyle.cap).toBe(STILL_EDGE_CAP);
+    expect(linkTo("cron").lineStyle.cap).toBeUndefined();
+    expect(linkTo("cron").emphasis.lineStyle.cap).toBeUndefined();
+  });
+
+  it("marks both kinds of incident link", () => {
+    const links = network(overlay).links.filter((l: any) => l.is_incident_link);
+    expect(links).toHaveLength(2);
+    for (const link of links) {
+      expect(link.lineStyle.cap).toBe(STILL_EDGE_CAP);
+      expect(link.emphasis.lineStyle.cap).toBe(STILL_EDGE_CAP);
+    }
+  });
+
+  it("keeps the mark on a silent edge while a node is hovered, and off a live one", () => {
+    const edges = graph.edges.map((e) => ({ ...e }));
+    const links = hoverLinks(edges, "cron");
+    expect(links[0].lineStyle.cap).toBe(STILL_EDGE_CAP);
+    expect(links[3].lineStyle.cap).toBeUndefined();
+  });
+
+  describe("the flow animation rule", () => {
+    const rule = serviceGraphSource.match(
+      /\.graph-container :deep\((svg path\[stroke-dasharray\]:not\(\[[^\]]+\]\))\)/,
+    );
+    const animated = (markup: string) => {
+      const host = document.createElement("div");
+      host.innerHTML = `<svg>${markup}</svg>`;
+      return host.querySelectorAll(rule![1]).length;
+    };
+
+    it("skips a marked path whatever its dash became under zoom", () => {
+      expect(rule).not.toBeNull();
+      expect(animated('<path stroke-dasharray="2,4" stroke-linecap="round" />')).toBe(0);
+      expect(animated('<path stroke-dasharray="1.6,3.2" stroke-linecap="round" />')).toBe(0);
+      expect(animated('<path stroke-dasharray="9,7.5" stroke-linecap="round" />')).toBe(0);
+    });
+
+    it("still animates a dashed hover edge, at any scale", () => {
+      expect(animated('<path stroke-dasharray="14,8" />')).toBe(1);
+      expect(animated('<path stroke-dasharray="28,16" />')).toBe(1);
+    });
+
+    it("no longer reads the dash values", () => {
+      expect(serviceGraphSource).not.toContain('stroke-dasharray="2,4"');
+      expect(serviceGraphSource).not.toContain('stroke-dasharray="6,5"');
+    });
+  });
+});
+
+describe("the ring of a node with no calls", () => {
+  it("reads the semantic border token, not a grey ramp step", () => {
+    const root = document.documentElement.style;
+    root.setProperty("--color-border-strong", "#112233");
+    root.setProperty("--color-grey-400", "#445566");
+    try {
+      expect(svgOf(dataOf("batch").symbol)).toContain('stroke="#112233"');
+      expect(svgOf(dataOf("batch").symbol)).not.toContain("#445566");
+      const tree = convertServiceGraphToTree(graph, "horizontal", false).options.series[0].data;
+      const flatten = (items: any[]): any[] =>
+        items.flatMap((i) => [i, ...flatten(i.children ?? [])]);
+      const batch = flatten(tree).find((i) => i.name === "batch");
+      expect(svgOf(batch.symbol)).toContain('stroke="#112233"');
+    } finally {
+      root.removeProperty("--color-border-strong");
+      root.removeProperty("--color-grey-400");
+    }
   });
 });
 

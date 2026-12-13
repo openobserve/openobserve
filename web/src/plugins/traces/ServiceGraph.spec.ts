@@ -151,6 +151,11 @@ vi.mock("@/utils/date", () => ({
 import serviceGraphService from "@/services/service_graph";
 import searchService from "@/services/search";
 import streamService from "@/services/stream";
+import { queryClient } from "@/composables/query/queryClient";
+
+// The load tests mount over one shared window; only the caching tests want the real stale time.
+const realFetchQuery = queryClient.fetchQuery.bind(queryClient);
+let readThroughCache = false;
 
 // Mock store
 const createMockStore = (overrides = {}) => ({
@@ -234,6 +239,10 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    queryClient.clear();
+    readThroughCache = false;
+    vi.spyOn(queryClient, "fetchQuery").mockImplementation(((options: any) =>
+      realFetchQuery(readThroughCache ? options : { ...options, staleTime: 0 })) as any);
     mockRoute.query = {};
     // Clear persisted stream filter so localStorage does not bleed between tests.
     // Without this, a previous test that wrote "stream2" to localStorage causes
@@ -288,6 +297,7 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
     if (wrapper) {
       wrapper.unmount();
     }
+    vi.mocked(queryClient.fetchQuery).mockRestore();
   });
 
   describe("Initialization", () => {
@@ -3264,6 +3274,341 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
         await flushPromises();
         expect(wrapper.vm.incidentOverlay).toBeNull();
         expect(wrapper.emitted("incidents-loaded")![0][0]).toBeNull();
+      });
+
+      describe("a remembered idle service", () => {
+        const onNightly = {
+          incidents: [incident("n", "nightly", "P1")],
+          more: 0,
+          links: [],
+          not_on_graph: [],
+        };
+
+        it("stays drawn, with its badge, while it carries an incident", async () => {
+          respondWith({ ...rememberedResponse, incidents: onNightly });
+          wrapper = createWrapper({}, { incidents: true, vizType: "graph", layoutType: "layered" });
+          await flushPromises();
+
+          expect(ids(wrapper.vm.filteredGraphData.nodes)).toContain("nightly");
+          const nightly = graphOptions().data.find((n: any) => n.id === "nightly");
+          expect(atob(nightly.symbol.split(",")[1])).toContain(">P1<");
+        });
+
+        it("leaves Show idle only its idle call, as the node is already drawn", async () => {
+          respondWith({ ...rememberedResponse, incidents: onNightly });
+          wrapper = createWrapper({}, { incidents: true, vizType: "graph", layoutType: "layered" });
+          await flushPromises();
+
+          expect(wrapper.vm.idleCount).toBe(1);
+          expect(wrapper.vm.filteredGraphData.edges.map((e: any) => e.to)).not.toContain("nightly");
+        });
+
+        it("is still hidden when no incident is on it", async () => {
+          respondWith({
+            ...rememberedResponse,
+            incidents: { ...onNightly, incidents: [incident("w", "web")] },
+          });
+          wrapper = createWrapper({}, { incidents: true, vizType: "graph", layoutType: "layered" });
+          await flushPromises();
+
+          expect(ids(wrapper.vm.filteredGraphData.nodes)).not.toContain("nightly");
+        });
+      });
+    });
+
+    describe("entity count", () => {
+      it("counts what is drawn, so hidden remembered idle nodes add nothing until shown", async () => {
+        respondWith(rememberedResponse);
+        wrapper = createWrapper();
+        await flushPromises();
+
+        expect(wrapper.vm.kindCounts.total).toBe(4);
+        expect(wrapper.vm.entityCountLabel).toContain("4");
+
+        wrapper.vm.onShowIdleChange(true);
+        await flushPromises();
+
+        expect(wrapper.vm.kindCounts.total).toBe(5);
+        expect(wrapper.vm.entityCountLabel).toContain("5");
+      });
+    });
+
+    describe("empty graph", () => {
+      it("draws a parent's empty slot in place of the span-metrics state", async () => {
+        respondWith({ nodes: [], edges: [] });
+        wrapper = createWrapper(
+          {},
+          { incidents: true },
+          {
+            ServiceGraphNoDataState: {
+              template: '<div data-test="service-graph-no-data-state" />',
+            },
+          },
+        );
+        await flushPromises();
+        expect(wrapper.find('[data-test="service-graph-no-data-state"]').exists()).toBe(true);
+        wrapper.unmount();
+
+        wrapper = mount(ServiceGraph, {
+          props: { incidents: true },
+          slots: { empty: '<div data-test="parent-empty" />' },
+          global: {
+            plugins: [i18n],
+            provide: { store: createMockStore() },
+            stubs: {
+              ChartRenderer: true,
+              ODialog: ODialogStub,
+              ServiceGraphNoDataState: {
+                template: '<div data-test="service-graph-no-data-state" />',
+              },
+            },
+          },
+        });
+        await flushPromises();
+
+        expect(wrapper.find('[data-test="parent-empty"]').exists()).toBe(true);
+        expect(wrapper.find('[data-test="service-graph-no-data-state"]').exists()).toBe(false);
+      });
+    });
+
+    describe("a failed load", () => {
+      it("tells its parent the HTTP status, so a 403 can be told from any other failure", async () => {
+        vi.mocked(serviceGraphService.getCurrentTopology).mockRejectedValue({
+          response: { status: 403 },
+        });
+        wrapper = createWrapper();
+        await flushPromises();
+
+        expect(wrapper.emitted("load-failed")![0]).toEqual([403]);
+        expect(wrapper.emitted("incidents-loaded")).toBeUndefined();
+      });
+    });
+
+    describe("a load already in flight", () => {
+      it("reruns for services the view was limited to while it ran", async () => {
+        let settle!: (value: unknown) => void;
+        vi.mocked(serviceGraphService.getCurrentTopology).mockImplementationOnce(
+          () => new Promise((resolve) => (settle = resolve)) as any,
+        );
+        wrapper = createWrapper({}, { incidents: true, around: ["payments"] });
+        await flushPromises();
+        await wrapper.setProps({ around: ["payments", "ledger"] });
+
+        settle({ data: rememberedResponse });
+        await flushPromises();
+
+        const calls = vi.mocked(serviceGraphService.getCurrentTopology).mock.calls;
+        expect(calls).toHaveLength(2);
+        expect(sent().around).toEqual(["payments", "ledger"]);
+      });
+
+      it("reruns when the incident flags changed while it ran", async () => {
+        let settle!: (value: unknown) => void;
+        vi.mocked(serviceGraphService.getCurrentTopology).mockImplementationOnce(
+          () => new Promise((resolve) => (settle = resolve)) as any,
+        );
+        wrapper = createWrapper({}, { incidents: true, aroundIncidents: false });
+        await flushPromises();
+        await wrapper.setProps({ aroundIncidents: true });
+
+        settle({ data: rememberedResponse });
+        await flushPromises();
+
+        expect(vi.mocked(serviceGraphService.getCurrentTopology).mock.calls).toHaveLength(2);
+        expect(sent().aroundIncidents).toBe(true);
+      });
+    });
+
+    describe("the topology cache", () => {
+      const reads = () => vi.mocked(serviceGraphService.getCurrentTopology).mock.calls.length;
+
+      it("serves a repeated load from the cache and reads the server on a refresh", async () => {
+        readThroughCache = true;
+        wrapper = createWrapper();
+        await flushPromises();
+        expect(reads()).toBe(1);
+
+        await wrapper.vm.loadServiceGraph();
+        expect(reads()).toBe(1);
+
+        await wrapper.vm.refresh();
+        expect(reads()).toBe(2);
+
+        await wrapper.vm.loadServiceGraph();
+        expect(reads()).toBe(2);
+      });
+
+      it("forces the read of a window the parent re-anchored in the same tick as the refresh", async () => {
+        readThroughCache = true;
+        wrapper = createWrapper({}, { timeRange: { startTime: 1_000_000, endTime: 2_000_000 } });
+        await flushPromises();
+        expect(reads()).toBe(1);
+
+        await wrapper.setProps({ timeRange: { startTime: 1_000_500, endTime: 2_000_500 } });
+        await wrapper.vm.refresh();
+        await flushPromises();
+
+        expect(reads()).toBe(2);
+      });
+    });
+
+    describe("a link between incidents", () => {
+      type Handler = (params?: any) => void;
+      const mountWithChart = async () => {
+        const handlers: Record<string, Handler[]> = {};
+        const dom = document.createElement("div");
+        const chart = {
+          getZr: () => ({ on: vi.fn(), off: vi.fn(), storage: { getRoots: () => [] } }),
+          getDom: () => dom,
+          getModel: () => ({ getSeriesByIndex: () => ({ getData: () => ({ count: () => 0 }) }) }),
+          on: (name: string, fn: Handler) => (handlers[name] ||= []).push(fn),
+          off: vi.fn(),
+          dispatchAction: vi.fn(),
+          setOption: vi.fn(),
+        };
+        respondWith(rememberedResponse);
+        wrapper = createWrapper(
+          {},
+          { vizType: "graph", layoutType: "layered" },
+          {
+            ChartRenderer: defineComponent({
+              setup(_, { expose }) {
+                expose({ chart });
+                return () => h("div");
+              },
+            }),
+          },
+        );
+        await flushPromises();
+        wrapper.vm.chartKey++;
+        await flushPromises();
+        await new Promise((r) => setTimeout(r, 400));
+        const hover = (data: Record<string, unknown>) =>
+          (handlers.mouseover || []).forEach((fn) => fn({ dataType: "edge", data, event: {} }));
+        return { tooltip: dom.lastElementChild as HTMLElement, hover };
+      };
+
+      it("shows no call stats of an unrelated edge under its arrow", async () => {
+        const { tooltip, hover } = await mountWithChart();
+
+        // Only web calls live-idle, so the stats lookup would fall back to that edge.
+        hover({ source: "payments", target: "live-idle", is_incident_link: true });
+
+        expect(tooltip.style.display).not.toBe("block");
+        expect(tooltip.innerHTML).toBe("");
+      });
+
+      it("still shows the call stats of a call edge", async () => {
+        const { tooltip, hover } = await mountWithChart();
+
+        hover({ source: "web", target: "payments" });
+
+        expect(tooltip.style.display).toBe("block");
+      });
+    });
+
+    describe("a focused node", () => {
+      it("opens its panel by replacing the route entry, not adding one", async () => {
+        respondWith(rememberedResponse);
+        wrapper = createWrapper({}, { focusNode: "payments" });
+        await flushPromises();
+
+        expect(wrapper.vm.showSidePanel).toBe(true);
+        expect(mockRouterReplace).toHaveBeenCalledWith({
+          query: expect.objectContaining({ panelSvc: "payments", panel: "operations" }),
+        });
+        expect(mockRouterPush).not.toHaveBeenCalled();
+      });
+
+      it("opens a clicked node's panel as a new entry", async () => {
+        respondWith(rememberedResponse);
+        wrapper = createWrapper();
+        await flushPromises();
+
+        wrapper.vm.handleNodeClick({ dataType: "node", data: { id: "web", name: "web" } });
+
+        expect(mockRouterPush).toHaveBeenCalledTimes(1);
+      });
+
+      describe("centring", () => {
+        const mountCentred = async (
+          focusNode: string,
+          convertToPixel = vi.fn(() => [300, 200]),
+        ) => {
+          const chart = {
+            getZr: () => ({ on: vi.fn(), off: vi.fn(), storage: { getRoots: () => [] } }),
+            getDom: () => document.createElement("div"),
+            getModel: () => ({ getSeriesByIndex: () => ({ getData: () => ({ count: () => 0 }) }) }),
+            on: vi.fn(),
+            off: vi.fn(),
+            dispatchAction: vi.fn(),
+            setOption: vi.fn(),
+            convertToPixel,
+            getWidth: () => 1000,
+            getHeight: () => 600,
+          };
+          respondWith(rememberedResponse);
+          wrapper = createWrapper(
+            {},
+            { focusNode, vizType: "graph", layoutType: "layered" },
+            {
+              ChartRenderer: defineComponent({
+                setup(_, { expose }) {
+                  expose({ chart });
+                  return () => h("div");
+                },
+              }),
+            },
+          );
+          await flushPromises();
+          return chart;
+        };
+        const settleCentring = () => new Promise((r) => setTimeout(r, 450));
+        const roams = (chart: { dispatchAction: ReturnType<typeof vi.fn> }) =>
+          chart.dispatchAction.mock.calls.filter(([a]) => a.type === "graphRoam").length;
+
+        it("happens once per focus, so a reload does not undo the user's pan", async () => {
+          const chart = await mountCentred("payments");
+          await settleCentring();
+          expect(roams(chart)).toBe(1);
+
+          await wrapper.vm.refresh();
+          await flushPromises();
+          await settleCentring();
+          wrapper.vm.onShowIdleChange(true);
+          await flushPromises();
+          await settleCentring();
+
+          expect(roams(chart)).toBe(1);
+        });
+
+        it("happens again for a new focus", async () => {
+          const chart = await mountCentred("payments");
+          await settleCentring();
+
+          await wrapper.setProps({ focusNode: "web" });
+          await settleCentring();
+
+          expect(roams(chart)).toBe(2);
+        });
+
+        it("retries after the chart had no coordinate system yet, until it succeeds", async () => {
+          const convert = vi
+            .fn<() => number[]>()
+            .mockImplementationOnce(() => {
+              throw new Error("no coordinate system");
+            })
+            .mockImplementation(() => [300, 200]);
+          const chart = await mountCentred("payments", convert);
+          await settleCentring();
+          expect(roams(chart)).toBe(0);
+
+          await wrapper.vm.refresh();
+          await flushPromises();
+          await settleCentring();
+
+          expect(roams(chart)).toBe(1);
+        });
       });
     });
   });

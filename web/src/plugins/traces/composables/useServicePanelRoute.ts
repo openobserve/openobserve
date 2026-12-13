@@ -52,8 +52,16 @@ export function useServicePanelRoute() {
   function find<T extends PanelNode>(nodes: readonly T[]) {
     return nodes.find((node) => named(node, false)) ?? nodes.find((node) => named(node, true));
   }
-  function open(service: string, where: string, tab = "operations", kind = "", system?: string) {
-    return router.push({
+  // `replace` is for an open the user did not make, so Back does not stop on it.
+  function open(
+    service: string,
+    where: string,
+    tab = "operations",
+    kind = "",
+    system?: string,
+    replace = false,
+  ) {
+    return router[replace ? "replace" : "push"]({
       query: {
         ...withoutKeys(route.query, [...panelKeys, ...compareKeys]),
         panel: tab,

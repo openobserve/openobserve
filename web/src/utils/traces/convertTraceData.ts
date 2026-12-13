@@ -13,6 +13,7 @@ import {
   isSilent,
   SILENT_EDGE_DASH,
   SILENT_EDGE_WIDTH,
+  STILL_EDGE_CAP,
 } from "./serviceGraphStates";
 import type { DrawnIncidentLink, NodeBadge } from "@/utils/incidents/incidentMap";
 
@@ -359,7 +360,7 @@ export const convertServiceGraphToTree = (
     if (!nodeById.has(n.id)) nodeById.set(n.id, n);
   });
   const borderColorFor = borderColorResolver(isDarkMode);
-  const noTierRing = cssToken("--color-grey-400", "#9ca3af");
+  const noTierRing = cssToken("--color-border-strong", "#9ca3af");
   const silentWord = gt("traces.serviceGraph.silentMark");
 
   // Helper to build tree recursively
@@ -1636,7 +1637,7 @@ export const convertServiceGraphToNetwork = (
   }
 
   const borderColorFor = borderColorResolver(isDarkMode);
-  const noTierRing = cssToken("--color-grey-400", "#9ca3af");
+  const noTierRing = cssToken("--color-border-strong", "#9ca3af");
   const nodes = validNodes.map((node: any) => {
     const metrics = nodeMetrics.get(node.id) || {
       requests: 0,
@@ -1829,6 +1830,7 @@ export const convertServiceGraphToNetwork = (
     const silentEdge = isSilent(edge);
     const width = silentEdge ? SILENT_EDGE_WIDTH : 4;
     const type = silentEdge ? SILENT_EDGE_DASH : "solid";
+    const cap = silentEdge ? { cap: STILL_EDGE_CAP } : {};
 
     return {
       source: edge.from,
@@ -1844,6 +1846,7 @@ export const convertServiceGraphToNetwork = (
         curveness: curveness,
         type, // solid by default — no animation at rest
         opacity: silentEdge ? 0.9 : isRememberedIdle(edge) ? 0.25 : 0.6,
+        ...cap,
       },
       label: {
         show: false,
@@ -1854,6 +1857,7 @@ export const convertServiceGraphToNetwork = (
           width,
           opacity: 1,
           color: edgeColor,
+          ...cap,
         },
       },
     };
@@ -2020,6 +2024,7 @@ const incidentLinkOptions = (links: DrawnIncidentLink[], nodeIds: Set<string>) =
         type: likely ? "solid" : INCIDENT_RELATED_DASH,
         curveness: 0.35,
         opacity: 0.95,
+        cap: STILL_EDGE_CAP,
       };
       return {
         source: l.source,
