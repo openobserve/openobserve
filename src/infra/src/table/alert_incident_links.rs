@@ -623,9 +623,7 @@ mod tests {
         }
         let capped = opened_since_with(&db, "acme", 0, 2).await.unwrap();
         assert_eq!(ids(capped), ["a", "b"]);
-        let (newest, total) = active_between_with(&db, "acme", (0, 20), 3)
-            .await
-            .unwrap();
+        let (newest, total) = active_between_with(&db, "acme", (0, 20), 3).await.unwrap();
         assert_eq!(ids(newest), ["a", "b", "c"]);
         assert_eq!(total, 4);
     }
@@ -638,9 +636,31 @@ mod tests {
             resolved_at: Some(at),
             ..open("placeholder", 40)
         };
-        seed(&db, Seed { id: "recent", ..resolved(95) }).await;
-        seed(&db, Seed { id: "stale", ..resolved(50) }).await;
-        seed(&db, Seed { id: "before", first: 20, ..resolved(95) }).await;
+        seed(
+            &db,
+            Seed {
+                id: "recent",
+                ..resolved(95)
+            },
+        )
+        .await;
+        seed(
+            &db,
+            Seed {
+                id: "stale",
+                ..resolved(50)
+            },
+        )
+        .await;
+        seed(
+            &db,
+            Seed {
+                id: "before",
+                first: 20,
+                ..resolved(95)
+            },
+        )
+        .await;
         for i in 0..30 {
             let id = format!("noise{i}");
             seed(&db, open(&id, 200 + i)).await;

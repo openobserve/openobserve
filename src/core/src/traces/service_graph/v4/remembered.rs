@@ -135,7 +135,8 @@ pub struct RememberedRead {
     pub v4_only: bool,
     /// Per trace stream, whether each slice was processed by the rollup.
     pub coverage: BTreeMap<String, Vec<bool>>,
-    /// Per trace stream, the calls of every service and environment, whatever the read narrowed to.
+    /// Per trace stream, the calls of every service and environment, whatever the read narrowed
+    /// to.
     pub stream_totals: BTreeMap<String, Vec<f64>>,
 }
 
@@ -340,12 +341,12 @@ impl<'a> Judge<'a> {
             .nodes
             .iter()
             .map(|i| (read.nodes[*i].trace_stream.as_str(), &read.nodes[*i].calls))
-            .chain(
-                evidence
-                    .edges
-                    .iter()
-                    .map(|i| (read.edges[*i].key.trace_stream.as_str(), &read.edges[*i].calls)),
-            );
+            .chain(evidence.edges.iter().map(|i| {
+                (
+                    read.edges[*i].key.trace_stream.as_str(),
+                    &read.edges[*i].calls,
+                )
+            }));
         let last_seen = series
             .filter_map(|(stream, calls)| read.last_seen_slice(stream, calls, self.cap))
             .max()
@@ -1222,7 +1223,11 @@ mod tests {
                 edge_series("west", "svc", "db", steady(&grid, 20.0)),
                 edge_series("east", "x", "svc", zero_tail(steady(&grid, 20.0), 1)),
             ],
-            vec![node_series("east", "svc", zero_tail(steady(&grid, 20.0), 1))],
+            vec![node_series(
+                "east",
+                "svc",
+                zero_tail(steady(&grid, 20.0), 1),
+            )],
         );
         for stream in ["west", "east"] {
             read.coverage
@@ -1273,7 +1278,12 @@ mod tests {
         let grid = Grid::ending_at(wednesday());
         let mut read = read_of(
             wednesday(),
-            vec![edge_series(STREAM, "a", "b", zero_tail(steady(&grid, 20.0), 1))],
+            vec![edge_series(
+                STREAM,
+                "a",
+                "b",
+                zero_tail(steady(&grid, 20.0), 1),
+            )],
             vec![],
         );
         assert_eq!(states(&read).quiet_streams, vec![STREAM.to_string()]);

@@ -421,9 +421,9 @@ where
         &nodes.warnings,
     ]
     .into_iter()
-        .flatten()
-        .cloned()
-        .collect();
+    .flatten()
+    .cloned()
+    .collect();
     Ok(Fetched {
         value: RememberedRead {
             grid,
@@ -1004,7 +1004,12 @@ fn coverage_from(rows: &[RangeValue], grid: &Grid, flush_secs: i64) -> BTreeMap<
 
 fn stream_totals_from(rows: &[RangeValue], grid: &Grid) -> BTreeMap<String, Vec<f64>> {
     rows.iter()
-        .map(|row| (row.labels.get_value(LABEL_TRACE_STREAM), dense(&row.samples, grid)))
+        .map(|row| {
+            (
+                row.labels.get_value(LABEL_TRACE_STREAM),
+                dense(&row.samples, grid),
+            )
+        })
         .filter(|(stream, _)| !stream.is_empty())
         .collect()
 }
@@ -1702,17 +1707,18 @@ mod tests {
     async fn issued(f: &ReadFilter) -> (Vec<(String, i64)>, TopologyInput) {
         let seen = Mutex::new(vec![]);
         let seen_ref = &seen;
-        let (input, _, _) = fetch_topology_with(f, 1_000_000_000, 1_060_000_000, |q, at| async move {
-            let processed = q.contains(PROCESSED_TIMESTAMP_STREAM);
-            seen_ref.lock().unwrap().push((q, at));
-            Ok(if processed {
-                vec![row(&[], 1_000.0)]
-            } else {
-                vec![]
+        let (input, ..) =
+            fetch_topology_with(f, 1_000_000_000, 1_060_000_000, |q, at| async move {
+                let processed = q.contains(PROCESSED_TIMESTAMP_STREAM);
+                seen_ref.lock().unwrap().push((q, at));
+                Ok(if processed {
+                    vec![row(&[], 1_000.0)]
+                } else {
+                    vec![]
+                })
             })
-        })
-        .await
-        .unwrap();
+            .await
+            .unwrap();
         (seen.into_inner().unwrap(), input)
     }
 
@@ -2591,7 +2597,7 @@ mod tests {
         let (input, meta, _) = read(Ok(None)).await;
         assert!(meta.degraded.is_empty());
         assert_eq!(input.nodes[0].errors_server, None);
-        let (input, _, _) = read(Ok(Some(0.0))).await;
+        let (input, ..) = read(Ok(Some(0.0))).await;
         assert_eq!(input.nodes[0].errors_server, Some(0.0));
     }
 
@@ -2986,7 +2992,11 @@ mod tests {
     async fn test_remembered_read_totals_cover_every_service_and_environment_of_a_stream() {
         let grid = Grid::ending_at(WEDNESDAY_NOON);
         let canned = Canned {
-            totals: vec![slice_row(&[("trace_stream", "s")], &grid, &[(grid.len - 1, 80.0)])],
+            totals: vec![slice_row(
+                &[("trace_stream", "s")],
+                &grid,
+                &[(grid.len - 1, 80.0)],
+            )],
             ..Default::default()
         };
         let services = ["b".to_string()];
@@ -3139,7 +3149,11 @@ mod tests {
         assert_eq!(collector.edges.len(), 1);
         let asked = canned.asked();
         assert!(asked.iter().all(|q| !q.contains(V4_ONLY)));
-        assert!(asked.iter().all(|q| !q.contains(PROCESSED_TIMESTAMP_STREAM)));
+        assert!(
+            asked
+                .iter()
+                .all(|q| !q.contains(PROCESSED_TIMESTAMP_STREAM))
+        );
     }
 
     #[tokio::test]

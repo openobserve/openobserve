@@ -155,7 +155,8 @@ impl Linker {
         Some(PairLink { cause, path })
     }
 
-    /// The states a pair is judged with, if it sits in one scope; pairs with the same key share them.
+    /// The states a pair is judged with, if it sits in one scope; pairs with the same key share
+    /// them.
     pub fn states_key(&self, x: &LinkIncident, y: &LinkIncident) -> Option<StatesKey> {
         let (_, window_end) = evidence_window(x, y);
         let at = window_end.min(self.read_end);
@@ -511,7 +512,12 @@ mod tests {
             e.key.agent_env = env.to_string();
             e
         };
-        let mut l = linker(vec![in_env("prod"), in_env("stage")], vec![], vec![], vec![]);
+        let mut l = linker(
+            vec![in_env("prod"), in_env("stage")],
+            vec![],
+            vec![],
+            vec![],
+        );
         let (mut checkout, mut payments) = checkout_and_payments();
         let mut in_scope = |env: &str| {
             checkout.environment = Some(env.to_string());
@@ -573,7 +579,10 @@ mod tests {
         let found = Linker::new(&narrowed, vec![], vec![], 60)
             .link(&checkout, &payments)
             .unwrap();
-        assert!(found.path[0].evidence.is_empty(), "the narrowed sum is quiet");
+        assert!(
+            found.path[0].evidence.is_empty(),
+            "the narrowed sum is quiet"
+        );
         let mut whole = read_of(edges, nodes);
         whole
             .stream_totals
@@ -589,7 +598,12 @@ mod tests {
     fn a_dependency_last_seen_before_the_fourteen_days_does_not_link() {
         let mut calls = vec![0.0; grid().len];
         calls[12] = 40.0;
-        let mut l = linker(vec![edge(STREAM, "checkout", "payments", calls)], vec![], vec![], vec![]);
+        let mut l = linker(
+            vec![edge(STREAM, "checkout", "payments", calls)],
+            vec![],
+            vec![],
+            vec![],
+        );
         let (checkout, payments) = checkout_and_payments();
         assert!(l.link(&checkout, &payments).is_none());
     }

@@ -54,9 +54,7 @@ impl ScopeData {
     pub fn edges_between(&self, a: &str, b: &str, last: usize) -> Vec<&EdgeSeries> {
         let carried = |e: &EdgeSeries| {
             let stream = &e.key.trace_stream;
-            self.read
-                .last_seen_slice(stream, &e.calls, last)
-                .is_some()
+            self.read.last_seen_slice(stream, &e.calls, last).is_some()
         };
         self.read
             .edges
@@ -461,7 +459,10 @@ mod tests {
         assert!(failing_in(bucket).evidence.is_empty());
         let inside = failing_in(bucket + 1);
         assert_eq!(inside.evidence.len(), 1);
-        assert_eq!(inside.evidence[0].since, g.slice_end(bucket + 1) - SLICE_MICROS);
+        assert_eq!(
+            inside.evidence[0].since,
+            g.slice_end(bucket + 1) - SLICE_MICROS
+        );
     }
 
     #[test]
