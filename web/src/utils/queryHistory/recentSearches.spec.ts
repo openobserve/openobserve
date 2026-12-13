@@ -488,9 +488,15 @@ describe("editor keys routed to the open recent-searches dropdown", () => {
 });
 
 describe("focus dropdown after an edit", () => {
-  it("never opens because an edit emptied the editor", () => {
-    expect(recentsOpenAfterEdit(false, true)).toBe(false);
-    expect(recentsOpenAfterEdit(false, true)).toBe(false);
+  it("opens whenever an edit leaves the editor empty, unless Escape dismissed the list", () => {
+    expect(recentsOpenAfterEdit(false, true)).toBe(true);
+    expect(recentsOpenAfterEdit(false, true, true)).toBe(false);
+  });
+
+  it("stays open while empty even after a dismissal flag, and never opens while text remains", () => {
+    expect(recentsOpenAfterEdit(true, true, true)).toBe(true);
+    expect(recentsOpenAfterEdit(false, false)).toBe(false);
+    expect(recentsOpenAfterEdit(false, false, false)).toBe(false);
   });
 
   it("closes on the next character and stays open while the editor stays empty", () => {

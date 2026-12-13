@@ -1146,6 +1146,7 @@ export default defineComponent({
       recentFocusOpen.value = recentsOpenAfterEdit(
         recentFocusOpen.value,
         recentSearchesEnabled.value && isBlank,
+        true, // Traces never reopens the list on an edit
       );
     };
 
