@@ -250,6 +250,7 @@ export const NAV_GROUPS: NavGroupDef[] = [
         requires: "incidentList",
         gate: "incidents",
         feature: "incidents",
+        alsoFeature: "traces",
       },
       {
         titleKey: "menu.autoresolve",

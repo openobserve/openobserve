@@ -3,6 +3,7 @@ import useEnterpriseRoutes from "./useEnterpriseRoutes";
 import enLocale from "@/locales/languages/en-US.json";
 import store from "@/stores";
 import config from "@/aws-exports";
+import { routeLockedFeature } from "@/utils/featureGate";
 
 /** Every `meta.titleKey` in a route tree, children included. */
 const collectTitleKeys = (routes: any[]): string[] =>
@@ -745,6 +746,16 @@ describe("useEnterpriseRoutes.ts", () => {
       ["synthetics-run-detail", "synthetics"],
     ])("tags %s, child routes included, with meta.licenseFeature %s", (name, feature) => {
       expect(find(useEnterpriseRoutes(), name).meta.licenseFeature).toBe(feature);
+    });
+
+    it("locks the Incident Map page when either Incidents or Traces is locked", () => {
+      const meta = find(useEnterpriseRoutes(), "incidentMap").meta;
+      expect(meta).toMatchObject({ licenseFeature: "incidents", alsoLicenseFeature: "traces" });
+      const lockedBy = (...keys: string[]) =>
+        routeLockedFeature({ meta }, (key) => keys.includes(key));
+      expect(lockedBy("traces")).toBe("traces");
+      expect(lockedBy("incidents")).toBe("incidents");
+      expect(lockedBy()).toBeNull();
     });
 
     it("sends /investigate to Home's AI tab with the SRE agent picked, keeping the org", () => {

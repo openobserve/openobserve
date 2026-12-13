@@ -25,6 +25,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         {{ t("alerts.incidents.map.linkedIncidents") }}
       </h3>
       <OButton
+        v-if="!tracesLocked"
         variant="ghost-primary"
         size="xs"
         icon-left="graph-1"
@@ -43,6 +44,7 @@ import { useI18nTyped } from "@/types/i18n";
 import OButton from "@/lib/core/Button/OButton.vue";
 import IncidentLinkList from "./IncidentLinkList.vue";
 import { useMapIncidentNav } from "./useMapIncidentNav";
+import { useLicenseLock } from "@/composables/useFeatureLock";
 import type { RelatedIncident } from "@/utils/incidents/incidentMap";
 
 defineProps<{
@@ -53,4 +55,6 @@ defineProps<{
 
 const { t } = useI18nTyped();
 const { openIncident, openMap } = useMapIncidentNav();
+// The map reads the service graph, which is licensed with Traces.
+const { locked: tracesLocked } = useLicenseLock("traces");
 </script>

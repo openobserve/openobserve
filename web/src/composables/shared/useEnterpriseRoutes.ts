@@ -442,7 +442,7 @@ const useEnterpriseRoutes = () => {
         path: "incident-map",
         name: "incidentMap",
         component: () => import("@/views/IncidentMap/IncidentMapPage.vue"),
-        meta: { titleKey: "menu.incidentMap" },
+        meta: { titleKey: "menu.incidentMap", alsoLicenseFeature: "traces" },
         beforeEnter: withFeatureGate("incidents", routeGuard),
       }),
     );

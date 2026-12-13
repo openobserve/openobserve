@@ -108,6 +108,8 @@ export interface SubnavChild {
   alpha?: boolean;
   /** License feature key; `locked` keeps a lock badge on a link to the locked page, `hidden` drops the child. */
   feature?: string;
+  /** A second license feature the page reads; the child is hidden while it is locked. */
+  alsoFeature?: string;
   /**
    * Set at RENDER time (ONavGroup.vue), not in the static NAV_GROUPS/NAV_SUBNAV
    * tables: when `gate` corresponds to a registered `FeatureKey`

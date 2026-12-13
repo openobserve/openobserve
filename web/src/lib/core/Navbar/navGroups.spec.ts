@@ -1076,6 +1076,7 @@ describe("GATE_PREDICATES", () => {
       requires: "incidentList",
       gate: "incidents",
       feature: "incidents",
+      alsoFeature: "traces",
     });
     const entries = groupNavLinks([link("home"), link("alertList")], undefined, oncallOff);
     const reliability = entries.find(
@@ -1232,6 +1233,29 @@ describe("flyout children of an OSS build", () => {
     expect(
       visibleNavChildren(serviceGraph, open, ossFeature, () => true).map((c) => c.name),
     ).toEqual([]);
+  });
+
+  describe("Incident Map on an Enterprise build", () => {
+    const enterprise = { isEnterprise: true, isCloud: false, rbac: true };
+    const names = (features: Record<string, "locked" | "enabled" | "hidden">) =>
+      visibleNavChildren(
+        children(["incidentList", "incidentMap"]),
+        { ...open, isEnterprise: true, features },
+        enterprise,
+        () => true,
+      ).map((c) => c.name);
+
+    it("is listed with the Incidents entry while both licenses are open", () => {
+      expect(names({})).toEqual(["incidentList", "incidentMap"]);
+    });
+
+    it("is dropped while Traces is locked, since the map reads the service graph", () => {
+      expect(names({ traces: "locked" })).toEqual(["incidentList"]);
+    });
+
+    it("does not touch the Incidents entry when only Traces is locked", () => {
+      expect(names({ traces: "locked", incidents: "enabled" })).toContain("incidentList");
+    });
   });
 
   it("keeps the same children, unlocked, on a Cloud build", () => {
