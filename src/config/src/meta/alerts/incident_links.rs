@@ -297,6 +297,95 @@ mod tests {
         );
     }
 
+    fn full_incident(id: &str, service: Option<&str>) -> MapIncident {
+        MapIncident {
+            id: id.to_string(),
+            title: Some("High 5xx rate".to_string()),
+            status: IncidentStatus::Acknowledged,
+            severity: IncidentSeverity::P1,
+            service: service.map(str::to_string),
+            first_alert_at: 1_700_000_000_000_000,
+            last_alert_at: 1_700_000_300_000_000,
+            resolved_at: Some(1_700_000_600_000_000),
+        }
+    }
+
+    fn full_link() -> IncidentLinkView {
+        IncidentLinkView::from_stored(("a", "b"), "a_to_b", &path(), 1_700_000_900_000_000).unwrap()
+    }
+
+    fn expected_incident(id: &str) -> serde_json::Value {
+        serde_json::json!({
+            "id": id, "title": "High 5xx rate", "status": "acknowledged", "severity": "P1",
+            "service": "payments", "first_alert_at": 1_700_000_000_000_000_i64,
+            "last_alert_at": 1_700_000_300_000_000_i64, "resolved_at": 1_700_000_600_000_000_i64
+        })
+    }
+
+    fn expected_link() -> serde_json::Value {
+        serde_json::json!({
+            "from": "a", "to": "b", "kind": "likely_cause", "updated_at": 1_700_000_900_000_000_i64,
+            "path": [{
+                "client": "checkout", "server": "payments", "trace_stream": "default",
+                "evidence": [
+                    {"type": "errors", "failed": 40, "total": 100, "ratio": 0.4, "since": 7},
+                    {"type": "silence", "silent": "server", "since": 9}
+                ]
+            }]
+        })
+    }
+
+    #[test]
+    fn the_incidents_block_serializes_in_the_contract_shape() {
+        let mut unplaced = full_incident("c", None);
+        unplaced.title = None;
+        unplaced.resolved_at = None;
+        let overlay = IncidentOverlay {
+            incidents: vec![full_incident("a", Some("payments"))],
+            more: 3,
+            links: vec![full_link()],
+            not_on_graph: vec![NotOnGraph {
+                incident: unplaced,
+                reason: NotOnGraphReason::NoService,
+            }],
+        };
+        let expected = serde_json::json!({
+            "incidents": [expected_incident("a")],
+            "more": 3,
+            "links": [expected_link()],
+            "not_on_graph": [{
+                "incident": {
+                    "id": "c", "status": "acknowledged", "severity": "P1",
+                    "first_alert_at": 1_700_000_000_000_000_i64,
+                    "last_alert_at": 1_700_000_300_000_000_i64
+                },
+                "reason": "no_service"
+            }]
+        });
+        assert_eq!(serde_json::to_value(&overlay).unwrap(), expected);
+    }
+
+    #[test]
+    fn a_detail_link_serializes_in_the_contract_shape() {
+        let detail = DetailLink {
+            incident: full_incident("a", Some("payments")),
+            relation: LinkRelation::CausedBy,
+            link: full_link(),
+        };
+        let expected = serde_json::json!({
+            "incident": expected_incident("a"),
+            "relation": "caused_by",
+            "link": expected_link()
+        });
+        assert_eq!(serde_json::to_value(&detail).unwrap(), expected);
+        let relations = [LinkRelation::Causing, LinkRelation::Related]
+            .map(|r| serde_json::to_value(r).unwrap());
+        assert_eq!(
+            relations,
+            ["causing", "related"].map(serde_json::Value::from)
+        );
+    }
+
     #[test]
     fn a_map_incident_omits_what_it_lacks() {
         let incident = MapIncident {
