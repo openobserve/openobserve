@@ -7,6 +7,7 @@ const metricsIngestion = require('./metrics-ingestion.js');
 const { ingestTraces } = require('./trace-ingestion.js');
 const { ingestRumErrors } = require('./rum-error-ingestion.js');
 const { ingestBase } = require('./ingest-url.js');
+const { ingestWithRetry, INGEST_RETRY_BUDGET_MS } = require('./ingest-retry.js');
 
 /**
  * Global setup for all tests - handles authentication and test data ingestion
@@ -123,7 +124,7 @@ async function globalSetup() {
 
       // Perform trace data ingestion
       testLogger.info('Starting trace data ingestion');
-      await ingestTraces(page, 20); // Ingest 20 test traces
+      await ingestTraces(page, 20, { retryBudgetMs: INGEST_RETRY_BUDGET_MS }); // Ingest 20 test traces
       testLogger.info('Trace data ingestion completed');
 
       // Perform RUM error data ingestion
@@ -188,10 +189,10 @@ async function performGlobalIngestion(page) {
   const baseUrl = (process.env.INGESTION_URL || process.env.ZO_BASE_URL || 'http://localhost:5080').replace(/\/+$/, '');
   let response;
   try {
-    response = await page.request.post(`${ingestBase(baseUrl)}/api/${orgId}/${streamName}/_json`, {
+    response = await ingestWithRetry(() => page.request.post(`${ingestBase(baseUrl)}/api/${orgId}/${streamName}/_json`, {
       headers: headers,
       data: logsdata
-    });
+    }), { label: 'global logs ingestion' });
   } catch (requestError) {
     testLogger.error('Data ingestion request failed', { error: requestError.message });
     throw new Error(`Data ingestion request failed: ${requestError.message}`);

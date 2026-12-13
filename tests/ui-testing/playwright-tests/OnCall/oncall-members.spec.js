@@ -60,6 +60,7 @@ const {
   loginAs,
   oncallUserEmail,
   getConfigRisks,
+  getReachability,
 } = require('../utils/oncall-seed-ext.js');
 const { getAuthHeaders } = require('../utils/cloud-auth.js');
 
@@ -416,6 +417,8 @@ test.describe('On-call team staffing', {
     const prefix = uniqueName(`${workerPrefix(testInfo)}_tel_chips`);
     const [me, mate] = await createOrgUsers(page, prefix, 2);
     const team = await createTeam(page, { name: `${prefix}_team`, members: [me, mate] });
+    const reach = await getReachability(page, team.id);
+    test.skip(reach?.smtp_configured === false, 'UN-04 needs an SMTP transport (email keeps a no-phone row from going red); this server has none, PR CI runs Mailpit');
 
     // A seeded person rather than root, whose reserved-domain address would rightly read red.
     const session = await loginAs(browser, { email: me });

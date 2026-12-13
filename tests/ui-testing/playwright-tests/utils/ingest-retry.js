@@ -1,0 +1,36 @@
+const testLogger = require('./test-logger.js');
+
+// Short enough that a few calls inside one hook stay well under the 300 s CI timeout, long enough to ride out a brief breaker trip.
+const BACKOFF_MS = [5000, 10000, 15000, 20000];
+const INGEST_RETRY_BUDGET_MS = BACKOFF_MS.reduce((total, ms) => total + ms, 0);
+// Only answers that prove nothing was stored: a 502/504 or a dropped connection may follow a write, and a resend would double the rows.
+const RETRY_STATUSES = new Set([429, 503]);
+const NOT_SENT_ERROR = /ECONNREFUSED|EAI_AGAIN/;
+
+/** Re-sends an ingest request on 429/503 or a refused connection and returns the last response unread; `deadline` (epoch ms) shares one budget across calls. */
+async function ingestWithRetry(send, { label = 'ingest', deadline = Infinity } = {}) {
+  for (let attempt = 1; ; attempt++) {
+    const waitMs = BACKOFF_MS[attempt - 1];
+    const canRetry = () => waitMs !== undefined && Date.now() + waitMs <= deadline;
+    let response;
+    try {
+      response = await send();
+    } catch (error) {
+      const message = String(error && error.message ? error.message : error);
+      // Node's fetch reports only "fetch failed" and keeps the socket error code on `cause`.
+      const cause = String(error?.cause?.code ?? error?.cause?.message ?? '');
+      if (!canRetry() || !NOT_SENT_ERROR.test(`${message} ${cause}`)) throw error;
+      testLogger.warn('Ingest request failed, retrying', { label, attempt, waitMs, error: message.slice(0, 200) });
+      await new Promise((resolve) => setTimeout(resolve, waitMs));
+      continue;
+    }
+
+    const status = typeof response.status === 'function' ? response.status() : response.status;
+    if (!RETRY_STATUSES.has(status) || !canRetry()) return response;
+    const body = await response.text().catch(() => '');
+    testLogger.warn('Ingest refused, retrying', { label, attempt, status, waitMs, body: body.slice(0, 200) });
+    await new Promise((resolve) => setTimeout(resolve, waitMs));
+  }
+}
+
+module.exports = { ingestWithRetry, INGEST_RETRY_BUDGET_MS };

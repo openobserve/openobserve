@@ -99,13 +99,15 @@ test.describe('AutoResolve person run', { tag: ['@autoresolve', '@enterprise'] }
     testLogger.testStart(testInfo.title, testInfo.file);
     autoresolve = new AutoResolvePage(page);
     const id = uniq();
+    // A closed gate answers the API with "Organization not found"; the menu check names the missing config instead.
+    await navigateToBase(page);
+    await autoresolve.expectMenuEntry();
     connectionId = await autoresolve.createConnection(request, `pw-autoresolve-${id}`);
     savedId = await autoresolve.createSaved(request, {
       name: `Orders are backing up ${id}`,
       goal: `Orders are backing up; find the cause and fix it (${id})`,
       connectionIds: [connectionId],
     });
-    await navigateToBase(page);
     await autoresolve.openSaved(savedId);
     const runId = await autoresolve.runNow();
     await expect(autoresolve.options).toHaveCount(2);
@@ -138,6 +140,9 @@ test.describe('AutoResolve person run', { tag: ['@autoresolve', '@enterprise'] }
     const id = uniq();
     const onAutoResolve = `pw-autoresolve-${id}`;
     const needed = `pw-autoresolve-${id}-pg`;
+    // A closed gate answers the API with "Organization not found"; the menu check names the missing config instead.
+    await navigateToBase(page);
+    await autoresolve.expectMenuEntry();
     connectionId = await autoresolve.createConnection(request, onAutoResolve);
     otherConnectionId = await autoresolve.createConnection(request, needed);
     savedId = await autoresolve.createSaved(request, {
@@ -145,7 +150,6 @@ test.describe('AutoResolve person run', { tag: ['@autoresolve', '@enterprise'] }
       goal: `Checkout is slow; find the cause and fix it [af-needs:${needed}] (${id})`,
       connectionIds: [connectionId],
     });
-    await navigateToBase(page);
     await autoresolve.openSaved(savedId);
     const runId = await autoresolve.runNow();
 
