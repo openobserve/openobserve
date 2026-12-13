@@ -34,10 +34,12 @@ export const topologyKeys = {
       "topology",
       quantizeRange(range.startTime, range.endTime, OVERVIEW_BUCKET_MS),
     ),
-  // Every input the request sends, so two views of one window never share an entry.
+  // Every input the request sends, timestamps unrounded: the incident overlay is exact,
+  // so a minute-rounded key would serve a stale set.
   view: (org: string, params: ServiceGraphParams) =>
     orgKey(org, "traces", "topology", "view", {
-      ...quantizeRange(params.startTime ?? 0, params.endTime ?? 0),
+      start: params.startTime ?? 0,
+      end: params.endTime ?? 0,
       stream: params.streamName ?? "",
       agent: [params.agentId ?? "", params.agentName ?? "", params.agentEnv ?? ""],
       remembered: !!params.remembered,

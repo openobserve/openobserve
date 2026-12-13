@@ -32,4 +32,9 @@ describe("serviceGraphTopologyQuery", () => {
       topologyKeys.view("acme", params),
     );
   });
+
+  it("does not share an entry between windows that differ by under a minute", () => {
+    const later = { ...params, endTime: params.endTime + 30_000_000 };
+    expect(topologyKeys.view("acme", later)).not.toEqual(topologyKeys.view("acme", params));
+  });
 });
