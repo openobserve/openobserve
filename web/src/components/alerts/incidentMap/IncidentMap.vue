@@ -33,19 +33,27 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :description="t('alerts.incidents.map.forbidden')"
         data-test="incident-map-forbidden"
       />
-      <p
-        v-else-if="unplaced"
-        class="text-text-secondary px-page-edge pt-2 text-sm"
-        :data-test="`incident-map-unplaced-${unplaced.reason}`"
-      >
-        {{
-          unplaced.reason === "no_service"
-            ? t("alerts.incidents.map.reason.tabNoService")
-            : t("alerts.incidents.map.reason.tabNotInGraph", {
-                service: raw(unplaced.incident.service),
-              })
-        }}
-      </p>
+      <div v-else-if="unplaced" class="flex flex-col items-start gap-2 pt-2">
+        <p
+          class="text-text-secondary px-page-edge text-sm"
+          :data-test="`incident-map-unplaced-${unplaced.reason}`"
+        >
+          {{
+            unplaced.reason === "no_service"
+              ? t("alerts.incidents.map.reason.tabNoService")
+              : t("alerts.incidents.map.reason.tabNotInGraph", {
+                  service: raw(unplaced.incident.service),
+                })
+          }}
+        </p>
+        <OInlineNotice
+          v-if="rememberedStatus"
+          class="mx-page-edge"
+          wrap
+          :text="t(`traces.serviceGraph.noteRemembered.${rememberedStatus}`)"
+          :data-test="`incident-map-remembered-${rememberedStatus}`"
+        />
+      </div>
       <!-- Kept mounted behind a reason, so a new window or a refresh still reads the graph. -->
       <div v-show="!forbidden && !unplaced" class="flex min-h-0 flex-1 flex-col">
         <!-- Graph view only: tree view draws a spanning tree, which drops silent edges and link arrows. -->
@@ -95,6 +103,11 @@ import OInlineNotice from "@/lib/feedback/InlineNotice/OInlineNotice.vue";
 import IncidentMapNotOnGraph from "./IncidentMapNotOnGraph.vue";
 import { useMapIncidentNav } from "./useMapIncidentNav";
 import type { IncidentOverlay, MapIncident } from "@/utils/incidents/incidentMap";
+import {
+  topologyNotes,
+  type RememberedStatus,
+  type TopologyMeta,
+} from "@/utils/traces/serviceGraphTopology";
 
 const props = withDefaults(
   defineProps<{
@@ -122,9 +135,19 @@ const overlay = shallowRef<IncidentOverlay | null>(null);
 const emit = defineEmits<{ (e: "loaded"): void }>();
 
 const forbidden = ref(false);
+const remembered = ref<RememberedStatus>();
 
-const onLoaded = (value: IncidentOverlay | null) => {
+// The graph's own note is hidden behind a reason, so the reason repeats it when the history read fell short.
+const rememberedStatus = computed(
+  () =>
+    topologyNotes({ remembered: remembered.value }).flatMap((n) =>
+      n.kind === "remembered" ? [n.status] : [],
+    )[0],
+);
+
+const onLoaded = (value: IncidentOverlay | null, meta?: TopologyMeta) => {
   overlay.value = value;
+  remembered.value = meta?.remembered;
   forbidden.value = false;
   emit("loaded");
 };
@@ -132,6 +155,7 @@ const onLoaded = (value: IncidentOverlay | null) => {
 // A failed read leaves no overlay, so an earlier reason cannot hide the error state.
 const onLoadFailed = (status?: number) => {
   overlay.value = null;
+  remembered.value = undefined;
   forbidden.value = status === 403;
 };
 

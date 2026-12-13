@@ -97,8 +97,12 @@ describe("IncidentMap", () => {
   const graphShown = () =>
     (wrapper.get('[data-test="graph-stub"]').element.parentElement as HTMLElement).style.display !==
     "none";
-  const load = async (graph: VueWrapper<any>, value: IncidentOverlay | null) => {
-    graph.vm.$emit("incidents-loaded", value);
+  const load = async (
+    graph: VueWrapper<any>,
+    value: IncidentOverlay | null,
+    meta?: { remembered?: string },
+  ) => {
+    graph.vm.$emit("incidents-loaded", value, meta);
     await flushPromises();
   };
 
@@ -244,6 +248,36 @@ describe("IncidentMap", () => {
       expect(wrapper.find('[data-test="incident-map-not-on-graph"]').exists()).toBe(false);
       expect(wrapper.find("button").exists()).toBe(false);
       expect(graphShown()).toBe(false);
+    });
+
+    it.each([
+      ["failed", "Idle and silent services could not be loaded."],
+      [
+        "skipped_large",
+        "Idle and silent services are not shown: the graph is too large to compare with its past.",
+      ],
+      ["truncated", "Idle and silent services are not shown: reading the past was cut short."],
+    ])("adds the graph's note beside the reason when the history read is %s", async (status, text) => {
+      const graph = await mountMap({ subject });
+      await load(
+        graph,
+        overlay({ not_on_graph: [{ incident: subject.incident, reason: "not_in_graph" }] }),
+        { remembered: status },
+      );
+
+      expect(wrapper.get(`[data-test="incident-map-remembered-${status}"]`).text()).toBe(text);
+      expect(wrapper.find('[data-test="incident-map-unplaced-not_in_graph"]').exists()).toBe(true);
+    });
+
+    it.each([["ok"], [undefined]])("adds no note when the history read is %s", async (status) => {
+      const graph = await mountMap({ subject });
+      await load(
+        graph,
+        overlay({ not_on_graph: [{ incident: subject.incident, reason: "not_in_graph" }] }),
+        status ? { remembered: status } : undefined,
+      );
+
+      expect(wrapper.find('[data-test^="incident-map-remembered-"]').exists()).toBe(false);
     });
 
     it("keeps the graph mounted behind the reason, so a new window still reads it", async () => {

@@ -3263,6 +3263,7 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
         await flushPromises();
 
         expect(wrapper.emitted("incidents-loaded")![0][0]).toEqual(incidents);
+        expect(wrapper.emitted("incidents-loaded")![0][1]).toEqual({ remembered: "ok" });
         expect(wrapper.vm.incidentOverlay).toEqual(incidents);
         const payments = graphOptions().data.find((n: any) => n.id === "payments");
         expect(atob(payments.symbol.split(",")[1])).toContain(">P1<");

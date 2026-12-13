@@ -1898,7 +1898,7 @@ export default defineComponent({
         };
         topologyMeta.value = response.meta;
         incidentOverlay.value = props.incidents ? (response.incidents ?? null) : null;
-        emit("incidents-loaded", incidentOverlay.value);
+        emit("incidents-loaded", incidentOverlay.value, response.meta);
         sidePanelTimeRange.value = { startTime, endTime };
 
         // The side panel reads the clicked node's numbers, so it follows the refreshed node or closes when the node is gone.
