@@ -13,12 +13,17 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import "@/locales";
 import { convertServiceGraphToNetwork, convertServiceGraphToTree } from "./convertTraceData";
 import { hoverLinks } from "@/plugins/traces/composables/useGraphEdgeHover";
 import { SILENT_EDGE_DASH, SILENT_EDGE_WIDTH, STILL_EDGE_CAP } from "./serviceGraphStates";
 import serviceGraphSource from "@/plugins/traces/ServiceGraph.vue?raw";
+
+// The vendor logos are fetched assets, absent from a clean checkout.
+vi.mock("./modelVendorLogo", () => ({
+  resolveModelVendorLogo: () => "data:image/png;base64,AAAA",
+}));
 
 const svgOf = (symbol: string) =>
   atob(symbol.replace(/^image:\/\/data:image\/svg\+xml;base64,/, ""));
@@ -253,6 +258,63 @@ describe("incident badges and links in graph view", () => {
     expect(cause.lineStyle.curveness).toBeGreaterThan(0);
     expect(related).toMatchObject({ source: "web", target: "payments", symbol: ["none", "none"] });
     expect(related.lineStyle.type).toEqual([6, 5]);
+  });
+
+  describe("on a node drawn with a branded model symbol", () => {
+    const modelGraph = {
+      nodes: [node("gpt-4o", { service_type: "model", state: "silent" })],
+      edges: [],
+    };
+    const modelSymbol = (count: number) =>
+      (
+        convertServiceGraphToNetwork(
+          modelGraph,
+          "layered",
+          undefined,
+          false,
+          undefined,
+          1200,
+          700,
+          false,
+          { badges: new Map([["gpt-4o", { count, severity: "P2" as const }]]) },
+        ).options.series[0].data[0] as any
+      ).symbol as string;
+
+    it("draws the badge on the logo, and fades the logo when silent", () => {
+      const svg = svgOf(modelSymbol(3));
+      expect(svg).toContain("<image");
+      expect(svg).toContain(">P2<");
+      expect(svg).toContain(">3<");
+      expect(svg).toContain('opacity="0.3"');
+    });
+  });
+
+  it("writes a count past the cap as a cap marker, never a smaller number", () => {
+    const badge = (count: number) =>
+      svgOf(
+        network({ badges: new Map([["payments", { count, severity: "P1" as const }]]) }).data.find(
+          (n: any) => n.id === "payments",
+        ).symbol,
+      );
+    expect(badge(99)).toContain(">99<");
+    expect(badge(100)).toContain(">99+<");
+    expect(badge(100)).not.toContain(">99<");
+  });
+
+  it("reads the badge text and silent word colours from semantic tokens", () => {
+    const root = document.documentElement.style;
+    root.setProperty("--color-text-inverse", "#abcdef");
+    root.setProperty("--color-text-muted", "#123456");
+    try {
+      const withBadge = network({
+        badges: new Map([["payments", { count: 1, severity: "P1" as const }]]),
+      }).data.find((n: any) => n.id === "payments");
+      expect(svgOf(withBadge.symbol)).toContain('fill="#abcdef"');
+      expect(dataOf("payments").label.rich.silent.color).toBe("#123456");
+    } finally {
+      root.removeProperty("--color-text-inverse");
+      root.removeProperty("--color-text-muted");
+    }
   });
 
   it("draws no incident mark when the overlay is empty", () => {

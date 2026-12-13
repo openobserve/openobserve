@@ -511,7 +511,7 @@ export const convertServiceGraphToTree = (
             silent: {
               fontSize: reqFontSize,
               fontStyle: "italic",
-              color: isDarkMode ? "#9ca3af" : "#6b7280",
+              color: cssToken("--color-text-muted", isDarkMode ? "#9ca3af" : "#6b7280"),
               lineHeight: reqLineHeight,
             },
           }),
@@ -1284,6 +1284,7 @@ const SERVICE_ICON_RULES: { regex: RegExp; svg: string }[] = [
 
 const ICON_CACHE_LIMIT = 2048;
 const BADGE_VIEW_BOX = "-14 -14 84 84";
+const INCIDENT_BADGE_CAP = 99;
 /** "Possibly related" links are dashed without an arrowhead; the flow animation skips this dash. */
 export const INCIDENT_RELATED_DASH = [6, 5];
 /** A badged symbol's box is 84 units wide against 56, so its size grows by this to keep the disc. */
@@ -1427,8 +1428,14 @@ function iconSvgForName(name: string): string {
  * look oversized next to its neighbours. The logo is embedded via <image> in the
  * same 24×24 inset region as the icons, preserveAspectRatio-contained.
  */
-function getModelLogoDataUrl(logoUrl: string, borderColor: string): string {
-  const cacheKey = `${logoUrl}\u0000${borderColor}`;
+function getModelLogoDataUrl(
+  logoUrl: string,
+  borderColor: string,
+  marks: NodeSymbolMarks = {},
+): string {
+  // The disc is always white and the glyph colours match the chip icons' light variant.
+  const badge = marks.badge ? incidentBadgeSvg(marks.badge, "#ffffff", "#374151") : "";
+  const cacheKey = `${logoUrl}\u0000${borderColor}\u0000${!!marks.faded}\u0000${badge}`;
   const cached = modelLogoDataUrlCache.get(cacheKey);
   if (cached !== undefined) return cached;
   // Brand marks are drawn on a WHITE inner disc regardless of theme: vendor
@@ -1439,11 +1446,12 @@ function getModelLogoDataUrl(logoUrl: string, borderColor: string): string {
   // small next to the stroked chip icons), clipped to the disc so square PNGs
   // don't spill past the circle.
   const svg =
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 56 56">` +
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${marks.badge ? BADGE_VIEW_BOX : "0 0 56 56"}">` +
     `<defs><clipPath id="c"><circle cx="28" cy="28" r="22"/></clipPath></defs>` +
     `<circle cx="28" cy="28" r="24" fill="#ffffff" stroke="${borderColor}" stroke-width="4"/>` +
     `<image href="${logoUrl}" x="11" y="11" width="34" height="34" ` +
-    `preserveAspectRatio="xMidYMid meet" clip-path="url(#c)"/>` +
+    `preserveAspectRatio="xMidYMid meet" clip-path="url(#c)"${marks.faded ? ' opacity="0.3"' : ""}/>` +
+    badge +
     `</svg>`;
   return cacheSet(modelLogoDataUrlCache, cacheKey, svgToDataUrl(svg));
 }
@@ -1464,7 +1472,7 @@ function getServiceIconSvg(
     // the correct one regardless of the app theme.
     const vendorLogo = resolveModelVendorLogo(name, false);
     if (vendorLogo) {
-      return `image://${getModelLogoDataUrl(vendorLogo, borderColor)}`;
+      return `image://${getModelLogoDataUrl(vendorLogo, borderColor, marks)}`;
     }
   }
   const t = serviceType ?? "";
@@ -1477,12 +1485,16 @@ function getServiceIconSvg(
 // The count and highest severity of a node's incidents, as a pill over the disc's top-right edge.
 function incidentBadgeSvg(badge: NodeBadge, bgColor: string, textColor: string): string {
   const fill = cssToken(`--color-priority-${badge.severity.toLowerCase()}`, "#dc2626");
+  const onFill = cssToken("--color-text-inverse", "#ffffff");
   const font = `font-family="sans-serif" font-weight="700" text-anchor="middle"`;
+  // A count past the cap reads as a cap marker, never as a smaller number.
+  const capped = badge.count > INCIDENT_BADGE_CAP;
+  const count = capped ? `${INCIDENT_BADGE_CAP}+` : String(badge.count);
   return (
     `<rect x="24" y="-12" width="32" height="20" rx="10" fill="${fill}" stroke="${bgColor}" stroke-width="2"/>` +
-    `<text x="37.5" y="2.5" font-size="12" ${font} fill="#ffffff">${badge.severity}</text>` +
+    `<text x="37.5" y="2.5" font-size="12" ${font} fill="${onFill}">${badge.severity}</text>` +
     `<circle cx="60" cy="-4" r="8.5" fill="${textColor}" stroke="${bgColor}" stroke-width="2"/>` +
-    `<text x="60" y="-0.3" font-size="10.5" ${font} fill="${bgColor}">${Math.min(badge.count, 99)}</text>`
+    `<text x="60" y="${capped ? 2 : -0.3}" font-size="${capped ? 8 : 10.5}" ${font} fill="${bgColor}">${count}</text>`
   );
 }
 
@@ -2003,7 +2015,7 @@ const silentLabelStyle = (
       silent: {
         fontSize: 11,
         fontStyle: "italic",
-        color: isDarkMode ? "#9ca3af" : "#6b7280",
+        color: cssToken("--color-text-muted", isDarkMode ? "#9ca3af" : "#6b7280"),
         lineHeight: 14,
         ...outline,
       },
