@@ -192,6 +192,31 @@ async fn check_jira_conversion(
     }
 }
 
+/// Writes the row in one transaction with the check of its header refs, so a refused ref leaves
+/// the stored row as it was; the cluster hears of it only after the commit.
+async fn put_checked(destination: Destination, by: &str) -> Result<Destination, DestinationError> {
+    let txn = infra::db::get_orm_client_rw()
+        .await
+        .begin()
+        .await
+        .map_err(infra::errors::Error::from)?;
+    #[cfg(feature = "enterprise")]
+    o2_enterprise::enterprise::alerts::destination_refs::validate_saved(
+        &txn,
+        &destination.org_id,
+        by,
+        &destination,
+    )
+    .await
+    .map_err(|e| DestinationError::SecretRef(e.as_str()))?;
+    #[cfg(not(feature = "enterprise"))]
+    let _ = by;
+    let saved = infra::table::destinations::put_in(&txn, destination).await?;
+    txn.commit().await.map_err(infra::errors::Error::from)?;
+    db::alerts::destinations::announce(&saved).await?;
+    Ok(saved)
+}
+
 pub async fn save(
     name: &str,
     destination: Destination,
@@ -387,31 +412,6 @@ pub async fn save_in(
     if let Some(target) = super::slack_destination::slack_app_target(&saved) {
         super::slack_destination::fill_channel_default(&saved.org_id, target, by).await;
     }
-    Ok(saved)
-}
-
-/// Writes the row in one transaction with the check of its header refs, so a refused ref leaves
-/// the stored row as it was; the cluster hears of it only after the commit.
-async fn put_checked(destination: Destination, by: &str) -> Result<Destination, DestinationError> {
-    let txn = infra::db::get_orm_client_rw()
-        .await
-        .begin()
-        .await
-        .map_err(infra::errors::Error::from)?;
-    #[cfg(feature = "enterprise")]
-    o2_enterprise::enterprise::alerts::destination_refs::validate_saved(
-        &txn,
-        &destination.org_id,
-        by,
-        &destination,
-    )
-    .await
-    .map_err(|e| DestinationError::SecretRef(e.as_str()))?;
-    #[cfg(not(feature = "enterprise"))]
-    let _ = by;
-    let saved = infra::table::destinations::put_in(&txn, destination).await?;
-    txn.commit().await.map_err(infra::errors::Error::from)?;
-    db::alerts::destinations::announce(&saved).await?;
     Ok(saved)
 }
 
