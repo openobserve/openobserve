@@ -133,7 +133,8 @@ test.describe(
       );
 
       await pm.dashboardTreemap.openPanelEditor(id, "p_treemap");
-      // Apply validates whatever panel the editor holds, a blank default until the saved panel has loaded.
+      // Tiles mean the saved panel has loaded (before that Apply validates a blank default) and the first
+      // search has finished (while it runs, the enterprise build turns Apply into Cancel).
       await pm.dashboardTreemap.waitForTiles(expect, null);
       await pm.dashboardPanelActions.applyDashboardBtn();
       await expect(
