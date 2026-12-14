@@ -43,12 +43,15 @@ test.describe("OSS user form password complexity regression", () => {
 
       await pm.iamFormValidation.navigateToUsersTab();
       await pm.iamFormValidation.openAddUserForm();
-      await page.waitForLoadState("networkidle");
+      const lateCall = await pm.iamFormValidation.waitForNoRequest(
+        "/password_complexity",
+      );
 
+      expect(lateCall).toBeNull();
       expect(complexityCalls).toEqual([]);
       await expect(page).toHaveURL(/\/iam/);
       await expect(
-        page.locator(pm.iamFormValidation.addUserDialog),
+        pm.iamFormValidation.getAddUserDialogLocator(),
       ).toBeVisible();
       testLogger.info(
         `${email} opened New user with no password_complexity call`,
