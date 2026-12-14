@@ -77,6 +77,49 @@ GET /api/{org_id}/ratelimit/api_modules | backend of the quota page; rate-limit 
 GET /api/{org_id}/ratelimit/module_list | backend of the quota page; rate-limit skip list
 GET /api/{org_id}/ratelimit/role_list | backend of the quota page; rate-limit skip list
 PUT /api/{org_id}/ratelimit/update | backend of the quota page; rate-limit skip list
+GET /api/{org_id}/security/access | backend of the Security (SIEM) pages, not a public API
+GET /api/{org_id}/security/allowlists | backend of the Security (SIEM) pages, not a public API
+DELETE /api/{org_id}/security/allowlists/{list_id} | backend of the Security (SIEM) pages, not a public API
+PUT /api/{org_id}/security/allowlists/{list_id} | backend of the Security (SIEM) pages, not a public API
+GET /api/{org_id}/security/audit | backend of the Security (SIEM) pages, not a public API
+POST /api/{org_id}/security/cases | backend of the Security (SIEM) pages, not a public API
+POST /api/{org_id}/security/cases/bulk | backend of the Security (SIEM) pages, not a public API
+GET /api/{org_id}/security/cases/by_alert | backend of the Security (SIEM) pages, not a public API
+POST /api/{org_id}/security/cases/merge | backend of the Security (SIEM) pages, not a public API
+GET /api/{org_id}/security/cases/search | backend of the Security (SIEM) pages, not a public API
+GET /api/{org_id}/security/cases/settings | backend of the Security (SIEM) pages, not a public API
+PUT /api/{org_id}/security/cases/settings | backend of the Security (SIEM) pages, not a public API
+POST /api/{org_id}/security/cases/{case_id}/escalate | backend of the Security (SIEM) pages, not a public API
+POST /api/{org_id}/security/detections/preview | backend of the Security (SIEM) pages, not a public API
+PUT /api/{org_id}/security/detections/{alert_id} | backend of the Security (SIEM) pages, not a public API
+GET /api/{org_id}/security/detections/{alert_id}/evidence | backend of the Security (SIEM) pages, not a public API
+GET /api/{org_id}/security/detections/{alert_id}/exceptions | backend of the Security (SIEM) pages, not a public API
+POST /api/{org_id}/security/detections/{alert_id}/exceptions | backend of the Security (SIEM) pages, not a public API
+DELETE /api/{org_id}/security/detections/{alert_id}/exceptions/{exception_id} | backend of the Security (SIEM) pages, not a public API
+PUT /api/{org_id}/security/detections/{alert_id}/exceptions/{exception_id} | backend of the Security (SIEM) pages, not a public API
+POST /api/{org_id}/security/entities | backend of the Security (SIEM) pages, not a public API
+POST /api/{org_id}/security/entities/detail | backend of the Security (SIEM) pages, not a public API
+POST /api/{org_id}/security/entities/graph | backend of the Security (SIEM) pages, not a public API
+POST /api/{org_id}/security/events/search | backend of the Security (SIEM) pages, not a public API
+POST /api/{org_id}/security/intel/sightings | backend of the Security (SIEM) pages, not a public API
+POST /api/{org_id}/security/intel/sweep | backend of the Security (SIEM) pages, not a public API
+POST /api/{org_id}/security/intel/validate | backend of the Security (SIEM) pages, not a public API
+GET /api/{org_id}/security/mitre/coverage | backend of the Security (SIEM) pages, not a public API
+GET /api/{org_id}/security/sigma/catalog | backend of the Security (SIEM) pages, not a public API
+POST /api/{org_id}/security/sigma/compile | backend of the Security (SIEM) pages, not a public API
+GET /api/{org_id}/security/sources | backend of the Security (SIEM) pages, not a public API
+POST /api/{org_id}/security/sources/classify | backend of the Security (SIEM) pages, not a public API
+POST /api/{org_id}/security/sources/match | backend of the Security (SIEM) pages, not a public API
+GET /api/{org_id}/security/sources/types | backend of the Security (SIEM) pages, not a public API
+POST /api/{org_id}/security/sources/{stream_name}/attach | backend of the Security (SIEM) pages, not a public API
+POST /api/{org_id}/security/sources/{stream_name}/detach | backend of the Security (SIEM) pages, not a public API
+POST /api/{org_id}/security/sources/{stream_name}/include | backend of the Security (SIEM) pages, not a public API
+GET /api/{org_id}/security/sources/{stream_name}/schema | backend of the Security (SIEM) pages, not a public API
+POST /api/{org_id}/security/sources/{stream_name}/source_type | backend of the Security (SIEM) pages, not a public API
+GET /api/{org_id}/security/suppressions | backend of the Security (SIEM) pages, not a public API
+POST /api/{org_id}/security/suppressions | backend of the Security (SIEM) pages, not a public API
+DELETE /api/{org_id}/security/suppressions/{suppression_id} | backend of the Security (SIEM) pages, not a public API
+POST /api/{org_id}/security/ueba | backend of the Security (SIEM) pages, not a public API
 POST /api/{org_id}/slack/connection/confirm | backend of the Slack app setup and account-linking UI, not a public API; rate-limit skip list
 POST /api/{org_id}/slack/connectivity | backend of the Slack app setup and account-linking UI, not a public API
 GET /api/{org_id}/slack/insights-settings | backend of the Slack insights settings page, not a public API
