@@ -24,9 +24,10 @@ pub mod track_total_hits;
 
 use std::{ops::ControlFlow, sync::Arc};
 
+use arrow_schema::Schema;
 use config::{ALL_VALUES_COL_NAME, ORIGINAL_DATA_COL_NAME, meta::search::SearchEventType};
 use datafusion::{
-    common::{Column, TableReference},
+    common::{DFSchemaRef, TableReference},
     prelude::SessionContext,
     sql::planner::{IdentNormalizer, object_name_to_table_reference},
 };
@@ -50,7 +51,7 @@ use self::{
 };
 use crate::{
     datafusion::{
-        context::register_table,
+        context::register_table_with_schema,
         exec::{create_session_config, register_udf},
         sort_order::FileSortOrder,
     },
@@ -65,13 +66,19 @@ use crate::{
 /// silently drop functions users rely on today.
 pub const REWRITER_FUNCTION_ALIASES: &[&str] = &["match_all_raw", "match_all_raw_ignore_case"];
 
+const STORED_ORIGINAL: &str = "openobserve:stored_original";
+
 struct StreamWildcards<'a> {
     schemas: &'a HashMap<TableReference, Arc<SchemaCache>>,
-    joins: HashMap<String, Vec<Column>>,
-    ctes: Vec<String>,
+    projections: HashMap<String, DFSchemaRef>,
+    scopes: Vec<QueryScope>,
 }
 
 impl<'a> StreamWildcards<'a> {
+    fn ctes(&self) -> impl Iterator<Item = &(TableReference, String)> {
+        self.scopes.iter().flat_map(|scope| &scope.visible)
+    }
+
     fn collect_streams(
         &self,
         from: &TableWithJoins,
@@ -88,7 +95,9 @@ impl<'a> StreamWildcards<'a> {
                     let Some(schema) = self.schemas.get(&table) else {
                         continue;
                     };
-                    if !schema.contains_field(ORIGINAL_DATA_COL_NAME) {
+                    if !schema.contains_field(ORIGINAL_DATA_COL_NAME)
+                        || self.ctes().any(|(name, _)| name == &table)
+                    {
                         continue;
                     }
                     let name = scope.or(alias.as_ref()).map_or(table, |a| {
@@ -107,18 +116,19 @@ impl<'a> StreamWildcards<'a> {
         }
     }
 
-    fn join_columns(
+    fn projected_schema(
         &self,
         item: &SelectItem,
         from: &[TableWithJoins],
-    ) -> ControlFlow<String, &[Column]> {
-        // DataFusion owns USING keys, join output sides and unnamed derived tables.
+    ) -> ControlFlow<String, &DFSchemaRef> {
+        // DataFusion resolves positional aliases, USING keys and which sides of a join survive.
         let mut query = format!("SELECT {item} FROM {}", from.iter().format(", "));
-        if !self.ctes.is_empty() {
-            query = format!("WITH {} {query}", self.ctes.join(", "));
+        let definitions = self.ctes().map(|(_, sql)| sql).join(", ");
+        if !definitions.is_empty() {
+            query = format!("WITH {definitions} {query}");
         }
-        match self.joins.get(&query) {
-            Some(columns) => ControlFlow::Continue(columns),
+        match self.projections.get(&query) {
+            Some(schema) => ControlFlow::Continue(schema),
             None => ControlFlow::Break(query),
         }
     }
@@ -128,16 +138,29 @@ impl VisitorMut for StreamWildcards<'_> {
     type Break = String;
 
     fn pre_visit_query(&mut self, query: &mut Query) -> ControlFlow<Self::Break> {
-        if let Some(with) = &query.with {
-            self.ctes
-                .push(with.cte_tables.iter().format(", ").to_string());
-        }
+        let aliases = query
+            .with
+            .iter()
+            .flat_map(|with| &with.cte_tables)
+            .map(|cte| cte.alias.clone())
+            .collect();
+        self.scopes.push(QueryScope {
+            aliases,
+            visible: Vec::new(),
+        });
         ControlFlow::Continue(())
     }
 
     fn post_visit_query(&mut self, query: &mut Query) -> ControlFlow<Self::Break> {
-        if query.with.is_some() {
-            self.ctes.pop();
+        self.scopes.pop();
+        // sqlparser visits WITH definitions in order before the query body. A CTE can shadow its
+        // input.
+        if let Some(parent) = self.scopes.last_mut()
+            && let Some(alias) = parent.aliases.pop_front()
+        {
+            let name =
+                TableReference::bare(IdentNormalizer::default().normalize(alias.name.clone()));
+            parent.visible.push((name, format!("{alias} AS ({query})")));
         }
         ControlFlow::Continue(())
     }
@@ -158,7 +181,10 @@ impl VisitorMut for StreamWildcards<'_> {
         if streams.is_empty() {
             return ControlFlow::Continue(());
         }
-        let plain = matches!(select.from.as_slice(), [TableWithJoins {relation: TableFactor::Table {..}, joins}] if joins.is_empty());
+        let plain = matches!(select.from.as_slice(),
+            [TableWithJoins {relation: TableFactor::Table {alias, ..}, joins}]
+                if joins.is_empty() && alias.as_ref().is_none_or(|a| a.columns.is_empty())
+        );
         let mut projection = Vec::new();
         for item in &select.projection {
             let source = match item {
@@ -185,16 +211,13 @@ impl VisitorMut for StreamWildcards<'_> {
                 }
                 continue;
             }
-            for col in self.join_columns(item, &select.from)? {
-                if col.name == ORIGINAL_DATA_COL_NAME
-                    && col
-                        .relation
-                        .as_ref()
-                        .is_some_and(|t| streams.contains_key(t))
+            for (relation, field) in self.projected_schema(item, &select.from)?.iter() {
+                if field.metadata().contains_key(STORED_ORIGINAL)
+                    && relation.is_some_and(|t| streams.contains_key(t))
                 {
                     continue;
                 }
-                projection.push(column_item(col.relation.as_ref(), &col.name));
+                projection.push(column_item(relation, field.name()));
             }
         }
         select.projection = projection;
@@ -202,11 +225,16 @@ impl VisitorMut for StreamWildcards<'_> {
     }
 }
 
+struct QueryScope {
+    aliases: std::collections::VecDeque<TableAlias>,
+    visible: Vec<(TableReference, String)>,
+}
+
 pub(super) async fn expand_stream_stars(statement: &mut Statement, sql: &Sql) -> Result<()> {
     let mut stars = StreamWildcards {
         schemas: &sql.schemas,
-        joins: HashMap::new(),
-        ctes: Vec::new(),
+        projections: HashMap::new(),
+        scopes: Vec::new(),
     };
     let ControlFlow::Break(mut query) = statement.visit(&mut stars) else {
         return Ok(());
@@ -214,11 +242,11 @@ pub(super) async fn expand_stream_stars(statement: &mut Statement, sql: &Sql) ->
     let mut ctx = SessionContext::new_with_config(create_session_config(FileSortOrder::None, 2)?);
     register_udf(&ctx, &sql.org_id)?;
     datafusion_functions_json::register_all(&mut ctx)?;
-    register_table(&ctx, sql).await?;
+    register_table_with_schema(&ctx, sql, wildcard_schema).await?;
     loop {
         let plan = ctx.state().create_logical_plan(&query).await?;
-        stars.joins.insert(query, plan.schema().columns());
-        stars.ctes.clear();
+        stars.projections.insert(query, plan.schema().clone());
+        stars.scopes.clear();
         match statement.visit(&mut stars) {
             ControlFlow::Break(next) => query = next,
             ControlFlow::Continue(()) => return Ok(()),
@@ -268,6 +296,19 @@ fn o2_id_is_needed(
             stream_setting
                 .is_some_and(|setting| setting.store_original_data || setting.index_original_data)
         })
+}
+
+// DataFusion carries metadata through positional aliases. Only the temporary planning context sees
+// it.
+fn wildcard_schema(schema: &Schema) -> Schema {
+    let Some((index, _)) = schema.fields().find(ORIGINAL_DATA_COL_NAME) else {
+        return schema.clone();
+    };
+    let mut fields = schema.fields().to_vec();
+    Arc::make_mut(&mut fields[index])
+        .metadata_mut()
+        .insert(STORED_ORIGINAL.to_string(), "true".to_string());
+    Schema::new(fields)
 }
 
 fn column_item(table: Option<&TableReference>, name: &str) -> SelectItem {

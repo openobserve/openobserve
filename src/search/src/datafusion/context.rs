@@ -16,7 +16,10 @@
 use std::{collections::HashSet, sync::Arc};
 
 use config::{datafusion::request::Request, meta::sql::TableReferenceExt};
-use datafusion::{arrow::datatypes::Metadata, prelude::SessionContext};
+use datafusion::{
+    arrow::datatypes::{Metadata, Schema},
+    prelude::SessionContext,
+};
 use infra::errors::Result;
 
 use super::{
@@ -81,6 +84,14 @@ impl SearchContextBuilder {
 }
 
 pub async fn register_table(ctx: &SessionContext, sql: &Sql) -> Result<()> {
+    register_table_with_schema(ctx, sql, Schema::clone).await
+}
+
+pub(crate) async fn register_table_with_schema(
+    ctx: &SessionContext,
+    sql: &Sql,
+    prepare: fn(&Schema) -> Schema,
+) -> Result<()> {
     let mut registered_schemas = HashSet::new();
     for (stream, _) in &sql.schemas {
         let stream_type = stream.stream_type();
@@ -97,11 +108,7 @@ pub async fn register_table(ctx: &SessionContext, sql: &Sql) -> Result<()> {
     }
 
     for (stream, schema) in &sql.schemas {
-        let schema = schema
-            .schema()
-            .as_ref()
-            .clone()
-            .with_metadata(Metadata::default());
+        let schema = prepare(schema.schema()).with_metadata(Metadata::default());
         let stream_name = stream.to_quoted_string();
         let table = Arc::new(
             NewEmptyTable::new(&stream_name, Arc::new(schema))
@@ -313,6 +320,38 @@ mod tests {
         ] {
             assert_projection(query, expected).await;
         }
+    }
+
+    #[tokio::test]
+    async fn scope_table_alias_columns_follow_storage_positions() {
+        assert_projection(
+            "SELECT a.* FROM logs_a AS a(_o2_id, msg, _timestamp, _original) WHERE a._original IS NOT NULL",
+            &["_o2_id", "_timestamp", "_original"],
+        ).await;
+    }
+
+    #[tokio::test]
+    async fn scope_cte_can_shadow_its_input() {
+        assert_projection(
+            "WITH logs_a AS (SELECT msg AS _original FROM logs_a WHERE _original IS NOT NULL) SELECT * FROM logs_a",
+            &["_original"],
+        ).await;
+    }
+
+    #[tokio::test]
+    async fn scope_cte_aliases_bind_to_visible_columns() {
+        assert_projection(
+            "WITH v(id, ts, val) AS (SELECT a.* FROM logs_a a JOIN logs_b b ON a.msg = b.msg WHERE a._original IS NOT NULL) SELECT * FROM v",
+            &["id", "ts", "val"],
+        ).await;
+    }
+
+    #[tokio::test]
+    async fn scope_later_cte_uses_earlier_visible_fields() {
+        assert_projection(
+            "WITH first_cte AS (SELECT msg AS _original FROM logs_a),             second_cte AS (SELECT * FROM logs_b b CROSS JOIN first_cte WHERE b._original IS NOT NULL)             SELECT * FROM second_cte",
+            &["_o2_id", "_timestamp", "msg", "other", "_original"],
+        ).await;
     }
 
     #[tokio::test]
