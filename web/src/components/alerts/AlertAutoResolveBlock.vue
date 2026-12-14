@@ -120,6 +120,7 @@ import { autoresolveSavedListQuery } from "@/services/autoresolve.queries";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import type {
   AlertAutoResolveNotAttached,
+  AlertAutoResolvePending,
   AlertAutoResolveTarget,
 } from "@/utils/autoresolve/alertAutoResolve";
 
@@ -166,5 +167,8 @@ defineExpose({
   add: () => addBox.value?.add(),
   canAdd: computed(() => addBox.value?.canAdd ?? false),
   adding: computed(() => addBox.value?.adding ?? false),
+  /** Puts a fix typed before back in the text box. */
+  fill: (held: Pick<AlertAutoResolvePending, "goal" | "connectionIds" | "name">) =>
+    addBox.value?.fill(held),
 });
 </script>

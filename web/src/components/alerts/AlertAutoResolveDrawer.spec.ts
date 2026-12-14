@@ -81,6 +81,7 @@ let saved: AutoResolveSaved[] = [];
 const mountDrawer = async (
   alert: { id: string; name: string; creates_incident?: boolean } = ALERT,
   summary: Partial<AutoResolveSummary> = {},
+  props: Record<string, unknown> = {},
 ) => {
   service.getSummary.mockResolvedValue(axiosReply(autoresolveSummary(summary)));
   service.listRuns.mockResolvedValue(axiosReply({ runs: [], total: 0 }));
@@ -91,7 +92,7 @@ const mountDrawer = async (
     axiosReply({ toolsets: [CLUSTER, { id: "c2", name: "github" }], can_create: false }),
   );
   wrapper = mount(AlertAutoResolveDrawer, {
-    props: { open: true, alert },
+    props: { open: true, alert, ...props },
     attachTo: document.body,
     global: {
       plugins: [i18n, store, router],
@@ -588,5 +589,76 @@ describe("AlertAutoResolveDrawer", () => {
     expect(w.find(row("s1")).exists()).toBe(true);
     expect(w.find('[data-test="alert-autoresolve-add"]').exists()).toBe(false);
     expect(w.find(ADD).exists()).toBe(false);
+  });
+
+  describe("for a host that shows the rows itself", () => {
+    const openOn = async (
+      alert: { id: string; name: string; creates_incident: boolean },
+      entry: Record<string, unknown>,
+    ) => {
+      const w = await mountDrawer(alert, {}, { open: false, entry });
+      await w.setProps({ open: true });
+      await flushPromises();
+      return w;
+    };
+
+    it("a pick for an alert with no id goes to the host, and nothing is written", async () => {
+      saved = [RESTART, SCALE];
+      const w = await openOn(
+        { id: "", name: "this alert", creates_incident: false },
+        {
+          mode: "pick",
+        },
+      );
+
+      expect(w.find(TITLE).text()).toBe("Use a saved AutoResolve");
+      expect(w.find('[data-test="alert-autoresolve-block"]').exists()).toBe(false);
+
+      await w.find(picker("option-s-scale")).trigger("click");
+      await w.find(picker("attach")).trigger("click");
+      await flushPromises();
+
+      expect(w.emitted("pick")).toEqual([[SCALE]]);
+      expect(w.emitted("update:open")).toEqual([[false]]);
+      expect(service.addSavedTrigger).not.toHaveBeenCalled();
+    });
+
+    it("Cancel closes it instead of showing a list of its own", async () => {
+      saved = [SCALE];
+      const w = await openOn(ALERT, { mode: "pick" });
+
+      await w.find(picker("cancel")).trigger("click");
+
+      expect(w.emitted("update:open")).toEqual([[false]]);
+      expect(w.emitted("pick")).toBeUndefined();
+    });
+
+    it("a swap whose add is refused closes onto the host's rows with the pick not attached", async () => {
+      attached = [RESTART];
+      saved = [RESTART, SCALE];
+      service.removeSavedTrigger.mockResolvedValue(axiosReply({ ...RESTART, triggers: [P99] }));
+      service.addSavedTrigger.mockRejectedValue(
+        autoresolveRefusal(422, "Cluster was removed. Take it out of this AutoResolve."),
+      );
+      const w = await openOn(ALERT, { mode: "pick", swapping: RESTART });
+      expect(w.find(TITLE).text()).toBe("Swap Restart payments pods");
+
+      await w.find(picker("option-s-scale")).trigger("click");
+      await w.find(picker("attach")).trigger("click");
+      await flushPromises();
+
+      expect(w.emitted("update:notAttached")).toEqual([
+        [{ saved: SCALE, refusal: "Cluster was removed. Take it out of this AutoResolve." }],
+      ]);
+      expect(w.emitted("update:open")).toEqual([[false]]);
+    });
+
+    it("opens on the edit form of the row the host names", async () => {
+      attached = [RESTART];
+      const w = await openOn(ALERT, { mode: "edit", saved: RESTART });
+
+      expect(w.find(TITLE).text()).toBe("Edit Restart payments pods");
+      expect(w.find("form").exists()).toBe(true);
+    });
   });
 });

@@ -13270,6 +13270,8 @@
         "useSaved": "Use a saved AutoResolve",
         "line": "Add creates {name} {rename} and attaches it. It runs each time this alert fires.",
         "lineIncident": "Add creates {name} {rename} and attaches it. This alert opens incidents, so it runs after each incident's analysis.",
+        "lineOnSave": "Save creates {name} {rename} and attaches it. It runs each time this alert fires.",
+        "lineOnSaveIncident": "Save creates {name} {rename} and attaches it. This alert opens incidents, so it runs after each incident's analysis.",
         "rename": "Rename",
         "nameLabel": "Name of the new AutoResolve",
         "nameTaken": "An AutoResolve with this name already exists.",

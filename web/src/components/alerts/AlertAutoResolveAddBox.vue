@@ -161,11 +161,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
       <div v-else-if="ready" class="flex flex-col gap-1">
         <i18n-t
-          :keypath="
-            alert.creates_incident
-              ? 'alerts.autoresolve.add.lineIncident'
-              : 'alerts.autoresolve.add.line'
-          "
+          :keypath="lineKey"
           tag="div"
           scope="global"
           class="text-status-info-text text-sm wrap-anywhere"
@@ -249,12 +245,14 @@ import {
   removeAutoResolveSavedTriggerMutation,
 } from "@/services/autoresolve.queries";
 import productAnalytics from "@/services/product_analytics";
-import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
+import { raw, useI18nTyped, type I18nKey, type I18nText } from "@/types/i18n";
 import {
   alertAutoResolveBlocked,
   approvalAskedIn,
   incidentRunner,
   linkForAlert,
+  type AlertAutoResolveAddResult,
+  type AlertAutoResolvePending,
   type AlertAutoResolveTarget,
 } from "@/utils/autoresolve/alertAutoResolve";
 import {
@@ -267,7 +265,11 @@ import {
 import { isOrgAdmin } from "@/utils/orgAdmin";
 import { useLocalAutoResolveMcps } from "@/utils/storage";
 
-const props = defineProps<{ alert: AlertAutoResolveTarget }>();
+const props = defineProps<{
+  alert: AlertAutoResolveTarget;
+  /** The alert has no id until its own save: the line says Save, and `add` takes that id. */
+  deferred?: boolean;
+}>();
 
 const emit = defineEmits<{
   /** The person wants to pick a saved AutoResolve instead of typing one. */
@@ -356,6 +358,16 @@ const onPick = (ids: string[]) => {
 
 const taken = computed(() => (savedAll.data.value ?? []).map((saved) => saved.name));
 const name = computed(() => customName.value ?? nameFromGoal(props.alert.name, taken.value));
+const lineKey = computed<I18nKey>(() => {
+  if (props.deferred) {
+    return props.alert.creates_incident
+      ? "alerts.autoresolve.add.lineOnSaveIncident"
+      : "alerts.autoresolve.add.lineOnSave";
+  }
+  return props.alert.creates_incident
+    ? "alerts.autoresolve.add.lineIncident"
+    : "alerts.autoresolve.add.line";
+});
 
 const renaming = ref(false);
 const nameDraft = ref("");
@@ -436,21 +448,19 @@ const nameIsTaken = () => {
   return true;
 };
 
-const thisAlert = () => ({ alert_id: props.alert.id, kind: "alert" as const });
-
-/** Saves what is typed, linked to the alert when `linked`; a refusal is shown and gives null. */
-const save = async (linked: boolean) => {
+/** Saves what is typed, linked to `alertId` when given; a refusal is shown and gives null. */
+const save = async (alertId: string | null) => {
   try {
     return await create.mutateAsync({
       name: name.value,
       goal: goal.value.trim(),
       connection_ids: [...connectionIds.value],
-      triggers: linked ? [thisAlert()] : [],
+      triggers: alertId ? [{ alert_id: alertId, kind: "alert" as const }] : [],
       from_run_id: null,
     });
   } catch (err) {
     // Only a link to an alert that opens incidents adds a second 409; any other one is the name.
-    const second = linked && props.alert.creates_incident;
+    const second = !!alertId && props.alert.creates_incident;
     if (autoresolveErrorStatus(err) === 409 && !second) sayName(savedRefusal(err, t));
     else refusal.value = savedRefusal(err, t);
     return null;
@@ -463,14 +473,37 @@ const added = (view: AutoResolveSaved) => {
   emit("added", view);
 };
 
-const add = async () => {
-  if (!canAdd.value) return;
+const pending = computed(() => typed.value && !blocked.value);
+
+/** Why what is typed cannot be added as it stands, said at its field; null when it can. */
+const problem = (): I18nText | null => {
+  if (!pending.value) return null;
   keepName();
+  if (nameIsTaken()) return t("alerts.autoresolve.add.nameTaken");
+  return ready.value
+    ? null
+    : connectionLimitText(connectionIds.value.length, maxConnections.value, t);
+};
+
+const add = async (alertId = props.alert.id): Promise<AlertAutoResolveAddResult | null> => {
+  if (!pending.value || runner.value || busy.value) return null;
   refusal.value = null;
   nameError.value = null;
-  if (nameIsTaken()) return;
-  const view = await save(true);
-  if (view) added(view);
+  const why = problem();
+  if (why) return { refusal: why };
+  const view = await save(alertId);
+  // A failed save has always said why, at the name or under the box.
+  if (!view) return { refusal: (nameError.value ?? refusal.value) as I18nText };
+  added(view);
+  return { saved: view };
+};
+
+/** Puts back a fix typed before, for the person to change and add; an MCP the org lost is left out. */
+const fill = (held: Pick<AlertAutoResolvePending, "goal" | "connectionIds" | "name">) => {
+  goal.value = held.goal;
+  customName.value = held.name;
+  const kept = held.connectionIds.filter((id) => offered.value.some((c) => c.id === id));
+  if (kept.length) connectionIds.value = kept;
 };
 
 // A swap that fails part-way leaves no unattached AutoResolve behind; the delete is best effort.
@@ -486,7 +519,7 @@ const swapInstead = async () => {
   if (nameIsTaken()) return;
   // The server refuses a second AutoResolve on this alert, so the new one is saved unattached
   // first: a refused save removes nothing.
-  const view = await save(false);
+  const view = await save(null);
   if (!view) return;
   try {
     await remove.mutateAsync({ id: old.id, triggerId: link.id });
@@ -508,5 +541,5 @@ const swapInstead = async () => {
 
 const openToolsets = () => void router.push(toolsetsRoute(orgId.value));
 
-defineExpose({ add, canAdd, adding: busy });
+defineExpose({ add, canAdd, adding: busy, pending, problem, fill, name });
 </script>

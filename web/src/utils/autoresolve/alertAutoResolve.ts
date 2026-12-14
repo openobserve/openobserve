@@ -30,11 +30,63 @@ export interface AlertAutoResolveTarget {
   unsupported?: boolean;
 }
 
-/** A swap whose add was refused after its remove: the pick stays in the list, not attached. */
+/** An attach that was refused after its alert changed: the pick stays in the list, not attached. */
 export interface AlertAutoResolveNotAttached {
-  saved: AutoResolveSaved;
+  saved: Pick<AutoResolveSaved, "id" | "name">;
   refusal: I18nText;
 }
+
+/** What a host that shows the alert's rows itself opens the drawer for. */
+export type AlertAutoResolveDrawerEntry =
+  { mode: "pick"; swapping?: AutoResolveSaved | null } | { mode: "edit"; saved: AutoResolveSaved };
+
+/** A saved AutoResolve picked for an alert that has no id yet: what its row and its attach need. */
+export interface AlertAutoResolvePick {
+  id: string;
+  name: string;
+  connections: { id: string; name: string }[];
+}
+
+/** What a new alert's form holds for its AutoResolve until Save: a typed fix, or a saved one picked. */
+export interface AlertAutoResolvePending {
+  goal: string;
+  connectionIds: string[];
+  /** The name the person gave the typed one; null while it follows the alert's name. */
+  name: string | null;
+  saved: AlertAutoResolvePick | null;
+}
+
+export const noAlertAutoResolvePending = (): AlertAutoResolvePending => ({
+  goal: "",
+  connectionIds: [],
+  name: null,
+  saved: null,
+});
+
+/** What an add came to: the new AutoResolve, or the sentence that says why there is none. */
+export type AlertAutoResolveAddResult = { saved: AutoResolveSaved } | { refusal: I18nText };
+
+/** An AutoResolve its alert's save could not write: the alert was saved, this was not. */
+export interface AlertAutoResolveNotSaved {
+  alertId: string;
+  pending: AlertAutoResolvePending;
+  refusal: I18nText;
+}
+
+let notSaved: AlertAutoResolveNotSaved | null = null;
+
+/** Keeps it for the edit page of its alert, which the form opens next. */
+export const holdAutoResolveNotSaved = (held: AlertAutoResolveNotSaved): void => {
+  notSaved = held;
+};
+
+/** Hands it to one reader, and only on its own alert. */
+export const takeAutoResolveNotSaved = (alertId: string): AlertAutoResolveNotSaved | null => {
+  if (notSaved?.alertId !== alertId) return null;
+  const held = notSaved;
+  notSaved = null;
+  return held;
+};
 
 /** Why the text box cannot be offered for an alert; null when it can. */
 export type AlertAutoResolveBlocked = "unsupported" | "region" | "noMcps";

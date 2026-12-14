@@ -16,12 +16,16 @@
 import { describe, expect, it } from "vitest";
 import { autoresolveSaved, autoresolveSavedTrigger } from "@/test/unit/fixtures/autoresolveSaved";
 import { autoresolveSummary } from "@/test/unit/helpers/alertAutoResolve";
+import { raw } from "@/types/i18n";
 import {
   alertAutoResolveBlocked,
   approvalAskedIn,
   attachableSaved,
+  holdAutoResolveNotSaved,
   incidentRunner,
   linkedAlerts,
+  noAlertAutoResolvePending,
+  takeAutoResolveNotSaved,
   linkForAlert,
   mayChangeThroughAll,
   savedByAlert,
@@ -144,5 +148,18 @@ describe("alertAutoResolve", () => {
   it("says nothing about where approval is asked before the summary is known", () => {
     expect(approvalAskedIn(undefined)).toBeNull();
     expect(approvalAskedIn(null)).toBeNull();
+  });
+
+  it("what a save could not write is handed to its own alert's edit page, once", () => {
+    const held = {
+      alertId: "a-new",
+      pending: { ...noAlertAutoResolvePending(), goal: "Restart it", connectionIds: ["c1"] },
+      refusal: raw("Cluster was removed."),
+    };
+    holdAutoResolveNotSaved(held);
+
+    expect(takeAutoResolveNotSaved("a-other")).toBeNull();
+    expect(takeAutoResolveNotSaved("a-new")).toEqual(held);
+    expect(takeAutoResolveNotSaved("a-new")).toBeNull();
   });
 });
