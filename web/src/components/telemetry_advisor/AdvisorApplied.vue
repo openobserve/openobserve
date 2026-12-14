@@ -164,14 +164,14 @@ const rowActions = computed(() => [
     id: "effect",
     label: t("telemetryAdvisor.applied.effect"),
     icon: "insights" as const,
-    onSelect: (row: RuleView) => openEffect(row),
+    onSelect: (row: RuleView): void => openEffect(row),
   },
   {
     id: "stop",
     label: t("telemetryAdvisor.applied.stop"),
     icon: "delete" as const,
     loading: (row: RuleView) => stop.isPending.value && stop.variables.value === row.id,
-    onSelect: (row: RuleView) => void stopTracking(row),
+    onSelect: (row: RuleView): void => void stopTracking(row),
   },
 ]);
 
