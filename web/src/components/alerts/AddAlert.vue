@@ -1965,8 +1965,12 @@ export default defineComponent({
         )?.stats,
     );
 
-    const showsBacktest = computed(() =>
-      replaysDay(alertForm.formData.value, alertForm.isAggregationEnabled.value),
+    // Set by the intent starter; a backtest of a half-built condition would contradict Alert when.
+    const conditionWaits = ref<string | null>(null);
+    const showsBacktest = computed(
+      () =>
+        !conditionWaits.value &&
+        replaysDay(alertForm.formData.value, alertForm.isAggregationEnabled.value),
     );
 
     // Test it's answer stays in its panel: a row it added here would push the form down under the user.
@@ -2544,7 +2548,7 @@ export default defineComponent({
       openSetting: (id: string) => findSetting(id),
       conditionNote: ref(null),
       thresholdGuide: shallowRef(null),
-      conditionWaits: ref(null),
+      conditionWaits,
       previewStatus: activeEvaluationStatus,
     });
 
@@ -3062,6 +3066,7 @@ export default defineComponent({
       libraryScope,
       pickFromLibrary,
       showsBacktest,
+      conditionWaits,
       backtestQuery,
       issueCount,
       saveLabel,

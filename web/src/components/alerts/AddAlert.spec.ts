@@ -1760,6 +1760,8 @@ describe("AddAlert (OForm owner)", () => {
       wrapper.vm.form.setFieldValue("stream_name", "_rundata");
       wrapper.vm.form.setFieldValue("is_real_time", "false");
       await flushPromises();
+      wrapper.vm.conditionWaits = null;
+      await flushPromises();
       expect(backtests()).toHaveLength(1);
       expect(inSection("condition")).toBe(true);
 
@@ -1768,6 +1770,21 @@ describe("AddAlert (OForm owner)", () => {
       expect(backtests()).toHaveLength(1);
       expect(inSection("notify")).toBe(true);
       expect(inSection("condition")).toBe(false);
+    });
+
+    it("holds the would-have-fired estimate while the condition is incomplete", async () => {
+      wrapper = mountAlert();
+      await flushPromises();
+      wrapper.vm.form.setFieldValue("stream_name", "_rundata");
+      wrapper.vm.form.setFieldValue("is_real_time", "false");
+      await flushPromises();
+      wrapper.vm.conditionWaits = null;
+      await flushPromises();
+      expect(wrapper.findAllComponents({ name: "AlertBacktest" })).toHaveLength(1);
+
+      wrapper.vm.conditionWaits = "Pick what is missing above first";
+      await flushPromises();
+      expect(wrapper.findAllComponents({ name: "AlertBacktest" })).toHaveLength(0);
     });
 
     it("renders the scheduled data preview for a scheduled alert", async () => {
