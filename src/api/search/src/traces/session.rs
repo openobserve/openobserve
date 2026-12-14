@@ -958,7 +958,7 @@ fn build_session_trace_details_sql(
         "count(*) AS span_count, \
          sum(CASE WHEN span_status = 'ERROR' THEN 1 ELSE 0 END) AS error_count, \
          max(duration) AS max_duration, \
-         count(DISTINCT {service_key_expr}) AS service_count, \
+         approx_distinct({service_key_expr}) AS service_count, \
          {root_service_name_expr} AS root_service_name, \
          {root_operation_name_expr} AS root_operation_name, \
          first_value(service_name ORDER BY {TIMESTAMP_COL_NAME} ASC) AS first_service_name, \
@@ -2724,6 +2724,10 @@ mod tests {
         );
         assert!(
             details.ends_with("FROM \"s\" WHERE trace_id IN ('t1') GROUP BY trace_id"),
+            "{details}"
+        );
+        assert!(
+            details.contains("approx_distinct(service_name) AS service_count"),
             "{details}"
         );
         let sessions = build_latest_sessions_sql("s", &["s1".to_string()], &validated);
