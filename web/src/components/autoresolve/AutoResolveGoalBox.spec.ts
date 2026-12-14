@@ -70,20 +70,34 @@ const mountBox = (props: Record<string, unknown>) => {
   return wrapper;
 };
 
+const mountHome = async () => {
+  wrapper = mount(AutoResolveHome, {
+    global: {
+      plugins: [i18n, store, router],
+      provide: { store },
+      stubs: { AutoResolveRunsTable: true },
+    },
+  });
+  await flushPromises();
+  return wrapper;
+};
+
 afterEach(() => {
   delete store.state.zoConfig.is_org_admin;
   wrapper?.unmount();
   queryClient.clear();
   vi.restoreAllMocks();
+  vi.clearAllMocks();
 });
 
-const summary = () =>
+const summary = (overrides: Record<string, unknown> = {}) =>
   axiosReply({
     connections: [],
     region: "local",
     triggers_fire_here: true,
     slack_approval_available: true,
     max_connections: 20,
+    ...overrides,
   });
 
 beforeEach(() => markFullConfigLoaded("default"));
@@ -114,6 +128,25 @@ describe("AutoResolveGoalBox", () => {
       [{ goal: "Find why checkout fails", connectionIds: ["c1"] }],
     ]);
     expect(w.emitted("start")).toBeUndefined();
+  });
+
+  it("Save and run names the primary action and is refused where Save is, saying why", async () => {
+    const w = mountBox({ modelValue: "Fix it", savable: true });
+    expect(w.find(START).text()).toBe("Start");
+
+    await w.setProps({ saveAndRun: true });
+    expect(w.find(START).text()).toBe("Save and run");
+    await w.find(START).trigger("click");
+    expect(w.emitted("start")).toEqual([[{ goal: "Fix it", connectionIds: ["c1"] }]]);
+
+    const reason = "You can't approve through the Cluster MCP.";
+    await w.setProps({ saveDisabled: true, saveDisabledReason: reason });
+    const run = w.find(START);
+    expect(run.attributes("aria-disabled")).toBe("true");
+    expect(w.find(`[id="${run.attributes("aria-describedby")}"]`).text()).toBe(reason);
+    await run.trigger("click");
+    await w.find(INPUT).trigger("keydown", { key: "Enter", ctrlKey: true });
+    expect(w.emitted("start")).toHaveLength(1);
   });
 
   it.each([
@@ -216,24 +249,19 @@ describe("AutoResolveGoalBox", () => {
     );
   });
 
-  it("keeps a start refusal while the reread MCP list drops the refused connection, until the person edits", async () => {
+  it("a refused save runs nothing and keeps its refusal while the reread MCP list drops the refused connection, until the person edits", async () => {
     const gone = "A chosen MCP no longer exists. Choose your MCPs again.";
     const service = vi.mocked(autoresolve);
     service.getSummary.mockResolvedValue(summary());
+    service.listSaved.mockResolvedValue(axiosReply({ autoresolve: [] }));
     vi.mocked(aiToolsets.list)
       .mockResolvedValueOnce(axiosReply({ toolsets: THREE }))
       .mockResolvedValue(axiosReply({ toolsets: THREE.filter((c) => c.id !== "c2") }));
-    service.startRun.mockRejectedValue({
+    service.createSaved.mockRejectedValue({
       response: { status: 400, data: { code: 400, message: gone } },
     });
-    wrapper = mount(AutoResolveHome, {
-      global: {
-        plugins: [i18n, store, router],
-        provide: { store },
-        stubs: { AutoResolveRunsTable: true },
-      },
-    });
-    await flushPromises();
+    const push = vi.spyOn(router, "push").mockResolvedValue(undefined);
+    wrapper = await mountHome();
     // Starting a run needs only read access, so the default list is asked for.
     expect(vi.mocked(aiToolsets.list).mock.calls[0][1]).toEqual({ kind: "mcp", limit: 100000 });
     await wrapper.find(INPUT).setValue("Fix it");
@@ -245,6 +273,9 @@ describe("AutoResolveGoalBox", () => {
     await vi.waitFor(() => expect(wrapper!.find(CHIPS).exists()).toBe(false));
     await flushPromises();
     expect(wrapper.find(`${BELOW} ${ERROR}`).text()).toBe(gone);
+    expect(service.runSaved).not.toHaveBeenCalled();
+    expect(service.startRun).not.toHaveBeenCalled();
+    expect(push).not.toHaveBeenCalled();
     expect(wrapper.find(ASKS_FIRST).exists()).toBe(false);
     expect(wrapper.find(REASON).text()).toBe(
       i18n.global.t("autoresolve.connectionPicker.chooseOne"),
@@ -309,5 +340,91 @@ describe("AutoResolveGoalBox", () => {
     expect(push).toHaveBeenCalledWith(
       expect.objectContaining({ name: "autoresolveSaved", params: { id: "s1" } }),
     );
+  });
+
+  it("Save and run on the home page saves the goal, runs the saved one, then opens its run", async () => {
+    const service = vi.mocked(autoresolve);
+    service.getSummary.mockResolvedValue(summary());
+    service.listSaved.mockResolvedValue(
+      axiosReply({ autoresolve: [{ id: "s0", name: "Fix it" }] }),
+    );
+    service.createSaved.mockResolvedValue(axiosReply({ id: "s1" }));
+    service.runSaved.mockResolvedValue(axiosReply({ run_id: "run-1" }));
+    vi.mocked(aiToolsets.list).mockResolvedValue(axiosReply({ toolsets: ONE }));
+    const push = vi.spyOn(router, "push").mockResolvedValue(undefined);
+    const w = await mountHome();
+    expect(w.find(START).text()).toBe("Save and run");
+
+    await w.find(INPUT).setValue("Fix it");
+    await w.find(START).trigger("click");
+    await flushPromises();
+    expect(service.createSaved.mock.calls.map(([, sent]) => sent)).toEqual([
+      { name: "Fix it 2", goal: "Fix it", connection_ids: ["c1"], from_run_id: null },
+    ]);
+    expect(service.runSaved.mock.calls.map(([, id]) => id)).toEqual(["s1"]);
+    expect(service.createSaved.mock.invocationCallOrder[0]).toBeLessThan(
+      service.runSaved.mock.invocationCallOrder[0],
+    );
+    expect(service.startRun).not.toHaveBeenCalled();
+    expect(push.mock.calls).toEqual([
+      [expect.objectContaining({ name: "autoresolveRun", params: { id: "run-1" } })],
+    ]);
+  });
+
+  it("with Slack approval off, the home page's box takes a goal and Save and run runs it", async () => {
+    const service = vi.mocked(autoresolve);
+    service.getSummary.mockResolvedValue(
+      summary({ slack_approval_available: false, has_slack_channel: false }),
+    );
+    service.listSaved.mockResolvedValue(axiosReply({ autoresolve: [] }));
+    service.createSaved.mockResolvedValue(axiosReply({ id: "s1" }));
+    service.runSaved.mockResolvedValue(axiosReply({ run_id: "run-1" }));
+    vi.mocked(aiToolsets.list).mockResolvedValue(axiosReply({ toolsets: ONE }));
+    vi.spyOn(router, "push").mockResolvedValue(undefined);
+    const w = await mountHome();
+
+    expect(w.find(INPUT).attributes("disabled")).toBeUndefined();
+    await w.find(INPUT).setValue("Fix it");
+    expect(w.find(SAVE).attributes("disabled")).toBeUndefined();
+    await w.find(START).trigger("click");
+    await flushPromises();
+
+    expect(service.runSaved.mock.calls.map(([, id]) => id)).toEqual(["s1"]);
+  });
+
+  it("a run refused after the save keeps the saved one and says so; the next Save or Save and run uses it and saves no copy", async () => {
+    const refused = "This AutoResolve already has a run in progress.";
+    const service = vi.mocked(autoresolve);
+    service.getSummary.mockResolvedValue(summary());
+    service.listSaved.mockResolvedValue(axiosReply({ autoresolve: [] }));
+    service.createSaved.mockResolvedValue(axiosReply({ id: "s1" }));
+    service.runSaved
+      .mockRejectedValueOnce({ response: { status: 409, data: { code: 409, message: refused } } })
+      .mockResolvedValue(axiosReply({ run_id: "run-1" }));
+    vi.mocked(aiToolsets.list).mockResolvedValue(axiosReply({ toolsets: ONE }));
+    const push = vi.spyOn(router, "push").mockResolvedValue(undefined);
+    const w = await mountHome();
+    expect(service.listSaved).toHaveBeenCalledTimes(1);
+
+    await w.find(INPUT).setValue("Fix it");
+    await w.find(START).trigger("click");
+    await flushPromises();
+    expect(w.find(`${BELOW} ${ERROR}`).text()).toBe(
+      `The AutoResolve was saved, but it did not start. ${refused}`,
+    );
+    expect(push).not.toHaveBeenCalled();
+    expect(service.deleteSaved).not.toHaveBeenCalled();
+    // The Saved tab reads the same list, so it shows the new one.
+    expect(service.listSaved).toHaveBeenCalledTimes(2);
+
+    await w.find(SAVE).trigger("click");
+    await w.find(START).trigger("click");
+    await flushPromises();
+    expect(service.createSaved).toHaveBeenCalledTimes(1);
+    expect(service.runSaved.mock.calls.map(([, id]) => id)).toEqual(["s1", "s1"]);
+    expect(push.mock.calls).toEqual([
+      [expect.objectContaining({ name: "autoresolveSaved", params: { id: "s1" } })],
+      [expect.objectContaining({ name: "autoresolveRun", params: { id: "run-1" } })],
+    ]);
   });
 });

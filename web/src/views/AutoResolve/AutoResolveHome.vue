@@ -66,15 +66,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           v-model:connection-ids="connectionIds"
           :connections="connections"
           :max-connections="maxConnections"
-          :starting="startRun.isPending.value"
+          :starting="saveToRun.isPending.value || runSaved.isPending.value"
           :loading="summary.isPending.value || mcps.isPending.value"
           :error="refusal"
           :can-add-mcps="mcps.data.value?.canCreate === true"
           savable
+          save-and-run
           :saving="createSaved.isPending.value"
           :save-disabled="savedList.isPending.value || !!cannotSave"
           :save-disabled-reason="cannotSave"
-          @start="onStart"
+          @start="onSaveAndRun"
           @save="onSave"
           @edit="refusal = null"
         />
@@ -132,7 +133,7 @@ import {
   autoresolveSavedListQuery,
   autoresolveSummaryQuery,
   createAutoResolveSavedMutation,
-  startAutoResolveRunMutation,
+  runAutoResolveSavedMutation,
 } from "@/services/autoresolve.queries";
 import { mcpToolsetsQuery } from "@/services/ai_toolsets.queries";
 import {
@@ -146,6 +147,7 @@ import productAnalytics from "@/services/product_analytics";
 import { nameFromGoal, savedRefusal, theMcps } from "@/utils/autoresolve/autoresolveText";
 
 type HomeTab = "home" | "saved" | "runs";
+type Draft = { goal: string; connectionIds: string[] };
 const QUERY_TABS: readonly HomeTab[] = ["saved", "runs"];
 
 const { t } = useI18nTyped();
@@ -200,7 +202,6 @@ const examples = computed(() => [
 // Start again sends a person here with the goal of a run whose connections were all removed.
 const goal = ref(typeof route.query.goal === "string" ? route.query.goal : "");
 const connectionIds = ref<string[]>([]);
-const startRun = useMutation(() => startAutoResolveRunMutation(orgId.value));
 const refusal = ref<I18nText | null>(null);
 
 const pickExample = (label: string) => {
@@ -208,33 +209,14 @@ const pickExample = (label: string) => {
   refusal.value = null;
 };
 
-const onStart = (run: { goal: string; connectionIds: string[] }) => {
-  refusal.value = null;
-  startRun.mutate(
-    { goal: run.goal, connection_ids: run.connectionIds },
-    {
-      onSuccess: ({ run_id }) => {
-        productAnalytics.track("autoresolve_run_started", { source: "home" });
-        void router.push({
-          name: "autoresolveRun",
-          params: { id: run_id },
-          query: { org_identifier: orgId.value },
-        });
-      },
-      onError: (error: unknown) => {
-        refusal.value = raw(autoresolveErrorMessage(error)) || t("autoresolve.home.startFailed");
-        // A refused choice may name a connection removed since the list was read.
-        if (autoresolveErrorStatus(error) === 400) void mcps.refetch();
-      },
-    },
-  );
-};
-
 // A new name must miss every saved one, so the list is read before the first save.
 const savedList = useQuery(() =>
   Object.assign(autoresolveSavedListQuery(orgId.value), { enabled: !!orgId.value }),
 );
 const createSaved = useMutation(() => createAutoResolveSavedMutation(orgId.value));
+// Its own mutation, so Save and Save and run each show only their own progress.
+const saveToRun = useMutation(() => createAutoResolveSavedMutation(orgId.value));
+const runSaved = useMutation(() => runAutoResolveSavedMutation(orgId.value));
 
 // The server refuses to save a goal for someone who cannot approve through each of its MCPs.
 const cannotSave = computed(() => {
@@ -246,36 +228,84 @@ const cannotSave = computed(() => {
     : null;
 });
 
-const onSave = (draft: { goal: string; connectionIds: string[] }) => {
+const savedInput = (draft: Draft) => ({
+  name: nameFromGoal(
+    draft.goal,
+    (savedList.data.value ?? []).map((saved) => saved.name),
+  ),
+  goal: draft.goal,
+  connection_ids: draft.connectionIds,
+  from_run_id: null,
+});
+
+const saveRefused = (error: unknown) => {
+  refusal.value = savedRefusal(error, t);
+  const status = autoresolveErrorStatus(error);
+  if (status === 400) void mcps.refetch();
+  // The name was taken since the list was read; the next save numbers past it.
+  if (status === 409) void savedList.refetch();
+};
+
+const openSaved = (id: string) =>
+  void router.push({
+    name: "autoresolveSaved",
+    params: { id },
+    query: { org_identifier: orgId.value },
+  });
+
+// The goal a refused run left saved: the same goal uses that one again, so no copy is saved.
+const kept = ref<(Draft & { id: string }) | null>(null);
+const keptId = (draft: Draft) => {
+  const k = kept.value;
+  if (!k || k.goal !== draft.goal || k.connectionIds.length !== draft.connectionIds.length) {
+    return null;
+  }
+  return k.connectionIds.every((id) => draft.connectionIds.includes(id)) ? k.id : null;
+};
+
+const onSave = (draft: Draft) => {
   refusal.value = null;
-  createSaved.mutate(
-    {
-      name: nameFromGoal(
-        draft.goal,
-        (savedList.data.value ?? []).map((saved) => saved.name),
-      ),
-      goal: draft.goal,
-      connection_ids: draft.connectionIds,
-      from_run_id: null,
+  const savedId = keptId(draft);
+  if (savedId) return openSaved(savedId);
+  createSaved.mutate(savedInput(draft), {
+    onSuccess: ({ id }) => {
+      productAnalytics.track("autoresolve_saved", { from_run: false });
+      openSaved(id);
     },
-    {
-      onSuccess: ({ id }) => {
-        productAnalytics.track("autoresolve_saved", { from_run: false });
-        void router.push({
-          name: "autoresolveSaved",
-          params: { id },
-          query: { org_identifier: orgId.value },
-        });
-      },
-      onError: (error: unknown) => {
-        refusal.value = savedRefusal(error, t);
-        const status = autoresolveErrorStatus(error);
-        if (status === 400) void mcps.refetch();
-        // The name was taken since the list was read; the next save numbers past it.
-        if (status === 409) void savedList.refetch();
-      },
+    onError: saveRefused,
+  });
+};
+
+const runDraft = (id: string, draft: Draft) =>
+  runSaved.mutate(id, {
+    onSuccess: ({ run_id }) => {
+      productAnalytics.track("autoresolve_run_started", { source: "home" });
+      void router.push({
+        name: "autoresolveRun",
+        params: { id: run_id },
+        query: { org_identifier: orgId.value },
+      });
     },
-  );
+    onError: (error: unknown) => {
+      kept.value = { id, ...draft };
+      const reason = autoresolveErrorMessage(error);
+      refusal.value = reason
+        ? t("autoresolve.home.savedNotStarted", { reason: raw(reason) })
+        : t("autoresolve.home.savedNotStartedRetry");
+    },
+  });
+
+const onSaveAndRun = (draft: Draft) => {
+  refusal.value = null;
+  const savedId = keptId(draft);
+  if (savedId) return runDraft(savedId, draft);
+  saveToRun.mutate(savedInput(draft), {
+    onSuccess: ({ id }) => {
+      productAnalytics.track("autoresolve_saved", { from_run: false });
+      runDraft(id, draft);
+    },
+    onError: saveRefused,
+  });
 };
 
 onMounted(() => productAnalytics.track("autoresolve_opened"));

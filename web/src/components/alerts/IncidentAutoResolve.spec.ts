@@ -214,8 +214,11 @@ describe("IncidentAutoResolve", () => {
     const input = w.find('[data-test="autoresolve-goal-box-input"] textarea');
     expect((input.element as HTMLTextAreaElement).value).toBe(suggested);
 
-    await w.find('[data-test="autoresolve-goal-box-start"]').trigger("click");
+    const start = w.find('[data-test="autoresolve-goal-box-start"]');
+    expect(start.text()).toBe("Start");
+    await start.trigger("click");
     await flushPromises();
+    expect(service.createSaved).not.toHaveBeenCalled();
     expect(service.startRun).toHaveBeenCalledWith("default", {
       goal: suggested,
       connection_ids: ["c1"],

@@ -99,13 +99,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <OButton
               variant="primary"
               size="sm-action"
-              :disabled="!canStart || saving"
+              :disabled="!canRun || saving"
+              :focusable-unavailable="!!runBlocked"
               :loading="starting"
               :aria-describedby="error ? `${reasonId} ${errorId}` : reasonId"
               data-test="autoresolve-goal-box-start"
               @click="start"
             >
-              {{ t("autoresolve.goalBox.start") }}
+              <OTooltip v-if="runBlocked" :content="runBlocked" />
+              {{ runLabel }}
+              <template v-if="runBlocked" #unavailable-reason>{{ runBlocked }}</template>
             </OButton>
           </div>
         </template>
@@ -171,6 +174,8 @@ const props = withDefaults(
     saveDisabled?: boolean;
     /** Said on Save while the parent refuses it. */
     saveDisabledReason?: I18nText | null;
+    /** The primary action saves the goal, then runs it: it says so and is refused where Save is. */
+    saveAndRun?: boolean;
   }>(),
   {
     loading: false,
@@ -181,6 +186,7 @@ const props = withDefaults(
     saving: false,
     saveDisabled: false,
     saveDisabledReason: null,
+    saveAndRun: false,
   },
 );
 
@@ -211,6 +217,11 @@ const canStart = computed(
 const busy = computed(() => props.starting || props.saving);
 const canSave = computed(() => canStart.value && !props.saveDisabled);
 const saveBlocked = computed(() => (props.saveDisabled ? props.saveDisabledReason : null));
+const canRun = computed(() => (props.saveAndRun ? canSave.value : canStart.value));
+const runBlocked = computed(() => (props.saveAndRun ? saveBlocked.value : null));
+const runLabel = computed(() =>
+  t(props.saveAndRun ? "autoresolve.goalBox.saveAndRun" : "autoresolve.goalBox.start"),
+);
 
 // One connection is the only choice, so it is chosen; a choice the org no longer has is dropped.
 watch(
@@ -236,7 +247,7 @@ const onPick = (ids: string[]) => {
 const draft = () => ({ goal: goal.value, connectionIds: [...props.connectionIds] });
 
 const start = () => {
-  if (canStart.value && !busy.value) emit("start", draft());
+  if (canRun.value && !busy.value) emit("start", draft());
 };
 
 const onKeydown = (event: KeyboardEvent) => {

@@ -37151,7 +37151,9 @@
         "payment": "Which recent changes touched the payment service?",
         "ingestion": "Why did ingestion lag rise in the last hour?"
       },
-      "startFailed": "The run could not start. Try again."
+      "startFailed": "The run could not start. Try again.",
+      "savedNotStarted": "The AutoResolve was saved, but it did not start. {reason}",
+      "savedNotStartedRetry": "The AutoResolve was saved, but it did not start. Try again."
     },
     "goalBox": {
       "heading": "What should be done?",
@@ -37160,6 +37162,7 @@
       "canUse": "{mcps} and {data} | {mcps}, and {data}",
       "start": "Start",
       "save": "Save",
+      "saveAndRun": "Save and run",
       "saveCannotApprove": "You can't approve changes through {mcps}, so you can't save this goal.",
       "asksFirst": "It can look freely. It asks you before it changes anything.",
       "addConnection": "Add an MCP",
