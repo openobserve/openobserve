@@ -28,6 +28,8 @@ pub struct CodeMail<'a> {
     pub lifetime: &'a str,
     pub at: i64,
     pub user_agent: &'a str,
+    /// The host the sign-in came through, from `site_of`.
+    pub site: &'a str,
     pub purpose: CodeFor<'a>,
 }
 
@@ -67,6 +69,7 @@ impl CodeMail<'_> {
             ),
         };
         let rows = details(&[
+            ("Site", self.site.to_string()),
             ("When", when_text(self.at)),
             ("Browser", browser_of(self.user_agent)),
         ]);
@@ -202,6 +205,18 @@ pub fn browser_of(user_agent: &str) -> String {
     }
 }
 
+/// Plain host and port of `ZO_WEB_URL`, so the email names its environment without a link.
+pub fn site_of(web_url: &str) -> String {
+    match url::Url::parse(web_url) {
+        Ok(url) => match (url.host_str(), url.port()) {
+            (Some(host), Some(port)) => format!("{host}:{port}"),
+            (Some(host), None) => host.to_string(),
+            _ => web_url.to_string(),
+        },
+        Err(_) => web_url.trim_end_matches('/').to_string(),
+    }
+}
+
 /// "28 Nov 2026, 10:42 UTC".
 pub fn when_text(at: i64) -> String {
     chrono::DateTime::from_timestamp_micros(at)
@@ -281,6 +296,7 @@ mod tests {
                 lifetime: "15 minutes",
                 at: AT,
                 user_agent: CHROME_MAC,
+                site: "o2.example.com",
                 purpose,
             };
             let body = mail.body();
@@ -292,6 +308,7 @@ mod tests {
                 ">482 913</p>",
                 "This code expires in 15 minutes and works only in the browser that asked for it.",
                 again,
+                ">Site</td><td>o2.example.com</td>",
                 "28 Nov 2026, 10:42 UTC",
                 "Chrome on macOS",
                 "<b>Never share this code.</b> OpenObserve will never ask you for it.",
@@ -302,6 +319,19 @@ mod tests {
             for absent in ["href", "{option}", "Sign-in option", "You already sign in"] {
                 assert!(!body.contains(absent), "{absent}: {body}");
             }
+        }
+    }
+
+    #[test]
+    fn the_site_is_the_web_url_host_without_scheme_or_path() {
+        for (web_url, site) in [
+            ("https://cloud.example.com", "cloud.example.com"),
+            ("https://cloud.example.com/", "cloud.example.com"),
+            ("http://localhost:5080", "localhost:5080"),
+            ("https://o2.example.com:8443/base/", "o2.example.com:8443"),
+            ("not a url/", "not a url"),
+        ] {
+            assert_eq!(site_of(web_url), site, "{web_url}");
         }
     }
 
