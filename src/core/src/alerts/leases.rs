@@ -808,7 +808,8 @@ async fn load(org_id: &str, alert_id: &str) -> Result<Alert, LeaseError> {
     let not_found = || LeaseError::NotFound(format!("Alert {alert_id} not found"));
     let id = Ksuid::from_str(alert_id).map_err(|_| not_found())?;
     let conn = get_orm_client_rw().await;
-    match db::alerts::alert::get_by_id(conn, org_id, id).await? {
+    // The row, not the cache: a lagging cached body written back would undo a newer save.
+    match infra::table::alerts::get_by_id(conn, org_id, id).await? {
         Some((_, alert)) => Ok(alert),
         None => Err(not_found()),
     }
