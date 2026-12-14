@@ -46,9 +46,11 @@ pub trait PipelineTable: Sync + Send + 'static {
     async fn create_table(&self) -> Result<()>;
     async fn create_table_index(&self) -> Result<()>;
     async fn drop_table(&self) -> Result<()>;
-    /// `false` when a pipeline with the id already exists and nothing was written.
+    /// `false` when a pipeline with the id already exists and nothing was written; a source taken
+    /// by another enabled user realtime pipeline fails with `DbError::UniqueViolation`.
     async fn put(&self, pipeline: &Pipeline) -> Result<bool>;
-    /// `false` when `expected_version` is given and the stored row no longer has it.
+    /// `false` when `expected_version` is given and the stored row no longer has it; a taken source
+    /// fails as in [`PipelineTable::put`].
     async fn update(&self, pipeline: &Pipeline, expected_version: Option<i32>) -> Result<bool>;
     async fn get_by_stream(&self, stream_params: &StreamParams) -> Result<Vec<Pipeline>>;
     async fn get_by_id(&self, pipeline_id: &str) -> Result<Decoded>;
@@ -332,6 +334,14 @@ where
         log::error!("[pipelines] unreadable row {}: {e}", pipeline_row_key(&row));
         unreadable_row(&row, &e)
     }))
+}
+
+/// Inserts skip an id conflict, so a unique violation is always the one-per-source index.
+fn write_error(e: sqlx::Error) -> crate::errors::Error {
+    match &e {
+        sqlx::Error::Database(db) if db.is_unique_violation() => DbError::UniqueViolation.into(),
+        _ => e.into(),
+    }
 }
 
 fn pipeline_row_key<R>(row: &R) -> String

@@ -121,7 +121,7 @@ CREATE TABLE IF NOT EXISTS pipeline
                     r#"
 INSERT INTO pipeline (id, version, enabled, name, description, org, source_type, stream_org, stream_name, stream_type, kind, nodes, edges)
     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
-    ON CONFLICT DO NOTHING;
+    ON CONFLICT (id) DO NOTHING;
                     "#,
                 )
                 .bind(&pipeline.id)
@@ -154,7 +154,7 @@ INSERT INTO pipeline (id, version, enabled, name, description, org, source_type,
                     r#"
 INSERT INTO pipeline (id, version, enabled, name, description, org, source_type, derived_stream, kind, nodes, edges)
     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
-    ON CONFLICT DO NOTHING;
+    ON CONFLICT (id) DO NOTHING;
                     "#,
                 )
                 .bind(&pipeline.id)
@@ -178,7 +178,7 @@ INSERT INTO pipeline (id, version, enabled, name, description, org, source_type,
                 if let Err(e) = tx.rollback().await {
                     log::error!("[SQLITE] rollback push pipeline error: {e}");
                 }
-                return Err(e.into());
+                return Err(super::write_error(e));
             }
         };
 
@@ -269,7 +269,7 @@ UPDATE pipeline
                 if let Err(e) = tx.rollback().await {
                     log::error!("[SQLITE] rollback push pipeline error: {e}");
                 }
-                return Err(e.into());
+                return Err(super::write_error(e));
             }
         };
 
