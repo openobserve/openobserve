@@ -6,6 +6,8 @@ const { expect } = require('@playwright/test');
 const ALLOWLIST = [
   // The app's own browser-RUM beacon is rejected (403) on envs without a RUM token for the org.
   { urlPart: '/rum/v1/', textPart: 'Failed to load resource' },
+  // The UI reads a 404 from the AutoObserve decisions probe as "decisions switch off".
+  { urlPart: '/autoobserve/decisions', textPart: 'status of 404' },
 ];
 
 function isAllowed(entry) {

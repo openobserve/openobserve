@@ -6,8 +6,8 @@ const { collectConsoleErrors } = require('../utils/console-errors.js');
 const { NavRailPage, NAV_ROUTES, tileLink } = require('../../pages/generalPages/navRailPage.js');
 
 const TAGS = ['@crossFeatureNavEnt', '@navigation', '@enterprise', '@all'];
-// The shard sets no on-call, AutoResolve, synthetics or ZO_EXPERIMENTAL flag; alertCalibration's page hits the AutoObserve API, which 404s without it.
-const FLAG_GATED = ['onCallRouting', 'onCallMine', 'autoresolve', 'synthetics', 'autoobserve', 'alertCalibration'];
+// The shard sets no on-call, AutoResolve, synthetics or ZO_EXPERIMENTAL flag.
+const FLAG_GATED = ['onCallRouting', 'onCallMine', 'autoresolve', 'synthetics', 'autoobserve'];
 
 test.describe('Cross-feature navigation (enterprise)', () => {
   let rail;

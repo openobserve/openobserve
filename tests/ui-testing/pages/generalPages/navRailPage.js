@@ -139,8 +139,36 @@ export class NavRailPage {
   async goto(path = '/') {
     await this.page.goto(this.url(path), { waitUntil: 'domcontentloaded' });
     await this.nav.locator(ACTIVE_TILE).first().waitFor({ state: 'attached', timeout: 60000 });
-    // Config-driven tiles settle a beat after the first paint.
-    await this.page.waitForTimeout(1000);
+    await this.waitTileCountStable();
+  }
+
+  // Config-driven tiles arrive after first paint, so wait until the tile count stops changing.
+  async waitTileCountStable() {
+    let prev = -1;
+    let same = 0;
+    await expect
+      .poll(async () => {
+        const n = await this.nav.locator('[data-test^="menu-link-"]').count();
+        same = n === prev ? same + 1 : 0;
+        prev = n;
+        return same >= 3;
+      }, { intervals: [100], timeout: 15000 })
+      .toBe(true);
+  }
+
+  // Waits for a slide-in or resize transition to finish by watching the box stop moving.
+  async waitBoxStable(locator) {
+    let prev = '';
+    let same = 0;
+    await expect
+      .poll(async () => {
+        const b = await locator.boundingBox();
+        const cur = JSON.stringify(b);
+        same = cur === prev ? same + 1 : 0;
+        prev = cur;
+        return same >= 3;
+      }, { intervals: [50], timeout: 5000 })
+      .toBe(true);
   }
 
   // A menu opened while the home view is still loading can end with focus on <body>, so arrows go nowhere.
@@ -159,7 +187,9 @@ export class NavRailPage {
     await this.page.evaluate((d) => {
       document.documentElement.dir = d;
     }, dir);
-    await this.page.waitForTimeout(300);
+    await this.page.evaluate(
+      () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))),
+    );
   }
 
   tile(link) {
@@ -262,7 +292,7 @@ export class NavRailPage {
     for (let i = 1; i <= steps; i++) {
       const k = profile === 'linear' ? i / steps : ease(i / steps);
       await this.page.mouse.move(start.x + (end.x - start.x) * k, start.y + (end.y - start.y) * k);
-      await this.page.waitForTimeout(FRAME_MS);
+      await this.page.evaluate(() => new Promise((r) => requestAnimationFrame(() => r())));
       if (onStep) await onStep(i, steps);
     }
   }
@@ -350,7 +380,7 @@ export class NavRailPage {
   async openDrawer() {
     await this.drawerToggle.click();
     await this.drawerNav.waitFor({ state: 'visible' });
-    await this.page.waitForTimeout(400);
+    await this.waitBoxStable(this.drawerNav);
   }
 
   // A loaded shared env can serve a blank shell, so reload once if the rail has not drawn.
