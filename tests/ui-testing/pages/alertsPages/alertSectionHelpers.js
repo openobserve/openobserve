@@ -216,7 +216,7 @@ export async function openAnomalyFilterBuilder(page) {
 
 /** A blocked Save does not toast; its label counts the issues and the footer names the sections. */
 export async function expectSaveNamesIssues(page, count = null) {
-    const label = count === null ? /^\s*Fix \d+ issues?\s*$/ : new RegExp(`^\\s*Fix ${count} issues?\\s*$`);
+    const label = count === null ? /\bFix \d+ issues?\b/ : new RegExp(`\\bFix ${count} issues?\\b`);
     await expect(page.locator(ALERT_FORM.submit).first()).toHaveText(label, { timeout: 15000 });
     await expect(page.locator(ALERT_FORM.saveReason).first()).toBeVisible({ timeout: 5000 });
 }

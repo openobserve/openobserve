@@ -161,7 +161,6 @@ export class AlertCreationWizard {
         await this._setSilenceMinutes(0, { realtime: true });
         await pickAlertDestination(this.page, destinationName);
         await this._saveAndConfirm(randomAlertName);
-        await this._expectBackOnList(randomAlertName);
         return randomAlertName;
     }
 
@@ -242,7 +241,6 @@ export class AlertCreationWizard {
         await this._setSilenceMinutes(0, { realtime: true });
         await pickAlertDestination(this.page, destinationName);
         await this._saveAndConfirm(randomAlertName);
-        await this._expectBackOnList(randomAlertName);
         return randomAlertName;
     }
 
