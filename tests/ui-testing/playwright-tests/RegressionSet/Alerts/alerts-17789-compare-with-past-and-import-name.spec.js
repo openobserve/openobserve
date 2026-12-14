@@ -12,7 +12,7 @@ const {
   createAlert,
   findAlertId,
   getAlert,
-  listAlertsInFolder,
+  listAlerts,
   deleteAlertInFolder,
   seedAlertFixturesOnce,
 } = require('../../utils/alerts-api-helpers.js');
@@ -76,7 +76,7 @@ test.describe(
       await pm.alertNoDestinationPage.expectImportRejected(`"${name}" already exists in this folder`);
       await pm.alertFormRegressionPage.expectImportRenameBox();
 
-      const sameName = (await listAlertsInFolder(page, 'default')).filter((a) => a.name === name);
+      const sameName = (await listAlerts(page)).filter((a) => a.name === name);
       created.push(...sameName.map((a) => a.alert_id).filter((id) => !created.includes(id)));
       expect(sameName).toHaveLength(1);
     });
