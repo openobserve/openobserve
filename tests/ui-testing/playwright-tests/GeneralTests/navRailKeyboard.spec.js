@@ -93,7 +93,7 @@ test.describe('nav rail keyboard', () => {
     const rail = new NavRailPage(page);
     await rail.goto('/');
     await rail.resetPointer();
-    await rail.restOn(rail.groupTile('data'));
+    await rail.restOn(rail.groupTile('data'), 'data');
     expect(await rail.openFlyoutKeys()).toEqual(['data']);
     const item = rail.flyoutItems('data').nth(1);
     const href = await item.getAttribute('href');

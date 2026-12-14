@@ -241,6 +241,30 @@ export class AlertCalibrationPage {
     await this.page.locator(this.dismiss.reopen).first().click();
   }
 
+  async expectDismissedRowText(alertName, text) {
+    await expect(
+      this.page.locator(this.dismiss.dismissedTable).locator('tr').filter({ hasText: alertName }),
+    ).toContainText(text, { timeout: 15000 });
+  }
+
+  waitForReopenRequest() {
+    return this.page.waitForRequest(
+      (request) =>
+        request.method() === 'POST' &&
+        /\/alert_calibration\/dismissals\/[^/]+\/reopen$/.test(new URL(request.url()).pathname),
+      { timeout: 15000 },
+    );
+  }
+
+  waitForDismissalsRead() {
+    return this.page.waitForResponse(
+      (response) =>
+        response.request().method() === 'GET' &&
+        new URL(response.url()).pathname.endsWith('/alert_calibration/dismissals'),
+      { timeout: 15000 },
+    );
+  }
+
   async expectToast(variant, text) {
     await expect(this.page.locator(this.dismiss.toast(variant)).filter({ hasText: text })).toBeVisible({
       timeout: 15000,

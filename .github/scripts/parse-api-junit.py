@@ -31,6 +31,10 @@ Emits one JSON object on stdout:
 also equals the sum, but global dedup guards against accidental overlap).
 flaky is always 0 (pytest doesn't flag reruns without pytest-rerunfailures).
 
+With `--failed`, prints instead a JSON array with one object per failed or
+errored test, deduped per category: [{module, title, file, status:"failed"}].
+file + "::" + title is the pytest nodeid relative to tests/api-testing.
+
 Best-effort: unreadable files are skipped; on no input it still prints zeroes.
 """
 import glob
@@ -68,6 +72,18 @@ def refine_category(base: str, classname: str) -> str:
     return "vortex" if phase == "vortex" else f"query_agent_{phase}"
 
 
+def nodeid_parts(classname: str, name: str) -> tuple[str, str]:
+    """Split a junit classname (module path + optional Test classes) into (file, title)."""
+    parts = classname.split(".") if classname else name.split(".")
+    if not classname:
+        # pytest reports a module that failed to collect with an empty classname.
+        return "/".join(parts) + ".py", "<collection>"
+    classes = []
+    while len(parts) > 1 and parts[-1][:1].isupper():
+        classes.insert(0, parts.pop())
+    return "/".join(parts) + ".py", "::".join(classes + [name])
+
+
 def summarize(status_map: dict) -> dict:
     vals = list(status_map.values())
     return {
@@ -80,7 +96,8 @@ def summarize(status_map: dict) -> dict:
 
 
 def main() -> int:
-    root = sys.argv[1] if len(sys.argv) > 1 else "junit-xml"
+    args = [a for a in sys.argv[1:] if a != "--failed"]
+    root = args[0] if args else "junit-xml"
     cats: dict[str, dict] = {}
     for path in glob.glob(f"{root}/**/*.xml", recursive=True):
         base = category_of(path, root)
@@ -104,6 +121,16 @@ def main() -> int:
             prev = seen.get(key)
             if prev is None or RANK[status] > RANK[prev]:
                 seen[key] = status
+
+    if "--failed" in sys.argv[1:]:
+        rows = []
+        for cat, m in sorted(cats.items()):
+            for (classname, name), status in sorted(m.items()):
+                if status == "failed":
+                    file, title = nodeid_parts(classname, name)
+                    rows.append({"module": cat, "title": title, "file": file, "status": "failed"})
+        print(json.dumps(rows))
+        return 0
 
     by_category = [
         {"module": cat, **summarize(m)} for cat, m in sorted(cats.items())

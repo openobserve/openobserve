@@ -10,6 +10,8 @@ export interface DropdownSubProps {
   align?: "start" | "center" | "end";
   /** Opens the submenu with its first item level with the trigger row; overrides `align`. */
   alignFirstItem?: boolean;
+  /** `div` lets the row hold its own controls; a button cannot nest another button. */
+  triggerAs?: "button" | "div";
 }
 
 export interface DropdownSubEmits {

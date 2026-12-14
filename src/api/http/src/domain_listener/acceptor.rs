@@ -813,7 +813,7 @@ mod tests {
             proxy_protocol::Trusted,
             testkit::{
                 Fake, HOST, ManualClock, Port, SLUG, body, client_config, connect, elapsed_until,
-                get, handshake, is_closed, near, proxied,
+                get, handshake, is_closed, near, proxied, raise_open_file_limit,
             },
         },
         *,
@@ -1379,6 +1379,7 @@ mod tests {
 
     #[tokio::test]
     async fn many_addresses_hit_the_whole_listener_limit_at_the_401st_handshake() {
+        raise_open_file_limit();
         let fake = served();
         fake.challenge_for(HOST);
         let (acceptor, clock) = on_manual_clock(&fake, trusted());
@@ -1446,6 +1447,7 @@ mod tests {
 
     #[tokio::test]
     async fn with_the_pre_handshake_pool_full_further_connections_are_closed_and_none_waits() {
+        raise_open_file_limit();
         let port = Port::open(served(), trusted()).await;
         let mut held = Vec::new();
         for pool_slot in 0..PRE_HANDSHAKE_POOL {

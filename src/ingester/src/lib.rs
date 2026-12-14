@@ -28,7 +28,10 @@ mod writer;
 use std::{
     fs::create_dir_all,
     path::PathBuf,
-    sync::{Arc, LazyLock as Lazy},
+    sync::{
+        Arc, LazyLock as Lazy,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 use arrow_schema::Schema;
@@ -62,6 +65,8 @@ pub static WAL_PARQUET_METADATA: Lazy<RwAHashMap<String, config::meta::stream::F
     Lazy::new(Default::default);
 
 pub static WAL_DIR_DEFAULT_PREFIX: &str = "logs";
+
+static WAL_REPLAY_DONE: AtomicBool = AtomicBool::new(false);
 
 // writer signal
 pub enum WriterSignal {
@@ -123,7 +128,7 @@ pub async fn init() -> errors::Result<()> {
 
     // replay wal files
     let process_start = std::time::SystemTime::now();
-    tokio::task::spawn(async move {
+    let replay = tokio::task::spawn(async move {
         // wal/files can hold millions of files, clean orphans in the background
         if let Err(e) = wal::clean_orphan_par_files(process_start).await {
             log::error!("Clean orphan par files error: {e}");
@@ -139,6 +144,12 @@ pub async fn init() -> errors::Result<()> {
             log::error!("replay wal files error: {e}");
         }
         log::info!("Replay wal files done");
+    });
+    tokio::task::spawn(async move {
+        if let Err(e) = replay.await {
+            log::error!("replay wal files task failed: {e}");
+        }
+        WAL_REPLAY_DONE.store(true, Ordering::Release);
     });
 
     // start a job to flush memtable to immutable
@@ -165,6 +176,12 @@ pub async fn init() -> errors::Result<()> {
     log::info!("Ingesters init done");
 
     Ok(())
+}
+
+/// Whether this node's startup WAL replay has ended, with or without error: rows in a WAL file
+/// not yet replayed are unsearchable until then. Always true on a node that is not an ingester.
+pub fn wal_replay_done() -> bool {
+    !config::cluster::LOCAL_NODE.is_ingester() || WAL_REPLAY_DONE.load(Ordering::Acquire)
 }
 
 async fn run() -> errors::Result<()> {

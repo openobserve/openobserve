@@ -100,7 +100,7 @@ def _non_admin(client: OpenObserveClient, org: str, oncall: OnCallClient, role: 
     return email, as_user
 
 
-def _until_clear_ends_on_the_clear(oncall: OnCallClient, team_id: str, keep_firing_for: int) -> tuple[dict, list]:
+def _until_clear_ends_on_the_clear(oncall: OnCallClient, team_id: str, keep_firing_for: int) -> tuple[dict, str]:
     name, _, alert_id, page = _paged_alert(oncall, team_id, keep_firing_for=keep_firing_for)
     muted = _mute(oncall, alert_id, {"until_clear": True})
     assert muted.status_code == 201, muted.text
@@ -118,24 +118,25 @@ def _until_clear_ends_on_the_clear(oncall: OnCallClient, team_id: str, keep_firi
                msg="the recovery reaches the destination")
     wait_until(lambda: oncall.get_response(page["id"]).json()["response"]["state"] == "resolved",
                timeout=180, interval=5, msg="the on-call page closes")
-    return row, _history(oncall, alert_id)
+    return row, alert_id
 
 
 def test_until_it_clears_on_a_single_row_alert_lets_the_recovery_through_and_closes_the_page(
         oncall: OnCallClient, admin):
     admin_email, _ = admin
     team_id = oncall.staffed_team([admin_email])
-    row, history = _until_clear_ends_on_the_clear(oncall, team_id, keep_firing_for=0)
-    runs = [r for r in history if r.get("timestamp") == row["cancelled_at"]]
-    assert runs, f"cancelled_at {row['cancelled_at']} is the clear run's evaluation time: {history[:5]}"
+    row, alert_id = _until_clear_ends_on_the_clear(oncall, team_id, keep_firing_for=0)
+    # Run history is flushed in batches, so the clear run's row can land after its page closes.
+    runs = wait_until(lambda: [r for r in _history(oncall, alert_id) if r.get("timestamp") == row["cancelled_at"]],
+                      timeout=60, interval=2, msg=f"cancelled_at {row['cancelled_at']} is the clear run's evaluation time")
     assert all(r.get("status") != "suppressed" for r in runs)
 
 
 def test_until_it_clears_with_keep_firing_for_ends_on_the_run_that_ends_the_hold(oncall: OnCallClient, admin):
     admin_email, _ = admin
     team_id = oncall.staffed_team([admin_email])
-    row, history = _until_clear_ends_on_the_clear(oncall, team_id, keep_firing_for=90)
-    assert history, "the alert ran"
+    row, alert_id = _until_clear_ends_on_the_clear(oncall, team_id, keep_firing_for=90)
+    assert _history(oncall, alert_id), "the alert ran"
     assert row["updated_at"] - row["cancelled_at"] >= 50 * 1_000_000, "stamped with the first clear, not the hold's end"
 
 

@@ -38,6 +38,23 @@ def client() -> OpenObserveClient:
     return OpenObserveClient()
 
 
+@pytest.fixture(scope="module")
+def service_account_client(client: OpenObserveClient) -> Generator[OpenObserveClient, None, None]:
+    """A client authenticated as a new service account of `client.org`; the account is deleted afterwards."""
+    email = unique_email("sa")
+    resp = client.post(
+        "service_accounts",
+        json={"email": email, "organization": client.org, "first_name": "", "last_name": ""},
+    )
+    assert resp.status_code == 200, f"create service account {email}: {resp.status_code} {resp.text[:300]}"
+    token = resp.json().get("token")
+    assert token, f"service account create returned no token: {resp.text[:300]}"
+    yield OpenObserveClient(base_url=client.base_url, email=email, password=token, org=client.org)
+    resp = client.delete(f"service_accounts/{email}")
+    if resp.status_code != 200:
+        log.warning("service_account_client cleanup failed for %s: %s", email, resp.text)
+
+
 # ----- resource fixtures with guaranteed cleanup -----
 
 

@@ -13,6 +13,9 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
 import { describe, expect, it, vi } from "vitest";
 import { createMemoryHistory, createRouter } from "vue-router";
 
@@ -556,13 +559,102 @@ describe("generateNavigationFromToolResult", () => {
     warn.mockRestore();
   });
 
-  it("lets callArgs.request_body override the parsed response", () => {
+  it("links a read as its merged call and response name it, the request body on top", () => {
+    const action = generateNavigationFromToolResult(
+      "getAlert",
+      { alert_id: "fromArgs", request_body: { alert_id: "fromBody" } },
+      { alert_id: "fromResponse", title: "Checkout", folder_id: " " },
+      t,
+    )!;
+    expect(action.target).toEqual({ alert_id: "fromBody", folder: " " });
+  });
+
+  it("keeps the id the server returned over one the model put in the request body", () => {
     const action = generateNavigationFromToolResult(
       "updateAlert",
       { alert_id: "fromArgs", request_body: { alert_id: "fromBody" } },
       { alert_id: "fromResponse" },
       t,
     )!;
-    expect(action.target.alert_id).toBe("fromBody");
+    expect(action.target.alert_id).toBe("fromResponse");
+  });
+});
+
+describe("generateNavigationFromToolResult on recorded call_args", () => {
+  const history = JSON.parse(readFileSync(join(__dirname, "__fixtures__/history.json"), "utf8"));
+  const recorded = (tool: string) =>
+    history["decided-approval"].turns[0].frames.find(
+      (frame: any) => frame.type === "tool_result" && frame.tool === tool,
+    );
+  // The recorded `{tool, args}` wrapper, carrying another call's arguments.
+  const frameOf = (tool: string, args: Record<string, unknown>, response?: unknown) => {
+    const frame = recorded("GetAlert");
+    return {
+      ...frame,
+      tool,
+      call_args: { ...frame.call_args, tool, args },
+      ...(response !== undefined && { response }),
+    };
+  };
+  const navOf = (frame: any) =>
+    generateNavigationFromToolResult(frame.tool, frame.call_args, frame, t);
+
+  it("links nothing for the recorded GetAlert, a read that names the alert only in its args", () => {
+    const frame = recorded("GetAlert");
+    expect(frame.call_args.args.alert_id).toBeTruthy();
+    expect(navOf(frame)).toBeNull();
+  });
+
+  it("links a created dashboard to the server's id, the folder in args and its title", () => {
+    const frame = frameOf(
+      "CreateDashboard",
+      { org_id: "default", folder: "f1", request_body: { title: "Checkout", dashboardId: "" } },
+      { v8: { dashboardId: "srv-d1", title: "Checkout" } },
+    );
+    expect(navOf(frame)?.target).toEqual({
+      dashboard_id: "srv-d1",
+      name: "Checkout",
+      folder: "f1",
+    });
+  });
+
+  it("keeps the response id over the ids the model wrote, with the folder from the nested args", () => {
+    const frame = frameOf(
+      "UpdateDashboard",
+      {
+        dashboard_id: "model-a",
+        folder: "f1",
+        request_body: { title: "Checkout", dashboardId: "model-b" },
+      },
+      { dashboard_id: "srv-d1", fields: [["title", "Checkout"]] },
+    );
+    expect(navOf(frame)?.target).toEqual({
+      dashboard_id: "srv-d1",
+      name: "Checkout",
+      folder: "f1",
+    });
+  });
+
+  it("skips blank and zero values for a later filled one", () => {
+    const frame = frameOf(
+      "UpdateDashboard",
+      {
+        dashboard_id: "d1",
+        name: "Checkout",
+        folder: "f1",
+        request_body: { name: " ", folder: "  " },
+      },
+      { id: 0, dashboardId: "  " },
+    );
+    expect(navOf(frame)?.target).toEqual({ dashboard_id: "d1", name: "Checkout", folder: "f1" });
+  });
+
+  it("links an update whose id is only in the nested args", () => {
+    const frame = frameOf("UpdateDashboard", {
+      dashboard_id: "d1",
+      folder: "f1",
+      request_body: { title: "Checkout" },
+    });
+    expect(navOf(frame)?.target).toEqual({ dashboard_id: "d1", name: "Checkout", folder: "f1" });
   });
 });

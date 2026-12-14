@@ -97,7 +97,7 @@ def _expected_buckets(stamps: list[int], start: int, end: int, step: int, offset
 
 
 def _sorted(hits: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Buckets newest first; a histogram without ORDER BY leaves the streamed row order open."""
+    """Buckets newest first; a histogram without ORDER BY has no defined row order."""
     return sorted(hits, key=lambda h: h["ts"], reverse=True)
 
 
@@ -109,7 +109,7 @@ def _sorted(hits: list[dict[str, Any]]) -> list[dict[str, Any]]:
 def test_cached_non_utc_day_histogram_keeps_local_bucket_edges(
     client: OpenObserveClient, temp_stream_name: str, histogram_tz: str | None, request_tz: str | None
 ):
-    """#16539 / #16641: a cached non-UTC '1 day' histogram keeps zone-aligned buckets, newest first."""
+    """#16539 / #16641: a cached non-UTC '1 day' histogram keeps zone-aligned buckets."""
     now = int(time.time()) * 1_000_000
     stamps = [now - 40 * HOUR + k * 30 * MINUTE for k in range(80)]
     _seed(client, temp_stream_name, stamps)
@@ -122,14 +122,14 @@ def test_cached_non_utc_day_histogram_keeps_local_bucket_edges(
     inner = (now - 41 * HOUR, now - 20 * HOUR)
     outer = (now - 41 * HOUR, now - 10 * MINUTE)
     hits, _ = _search(client, sql, *inner, False, **extra)
-    assert hits == _expected_buckets(stamps, *inner, day, ist), f"inner window: {hits}"
+    assert _sorted(hits) == _expected_buckets(stamps, *inner, day, ist), f"inner window: {hits}"
     _wait_streaming_aggs(client, temp_stream_name, *outer)
     for run in ("first", "repeated"):
         cached = _stream(client, sql, *inner, **extra)
         assert _sorted(cached) == _sorted(hits), f"{run} cached inner window: {cached}"
     cached = _stream(client, sql, *outer, **extra)
     uncached, _ = _search(client, sql, *outer, False, **extra)
-    assert uncached == _expected_buckets(stamps, *outer, day, ist), f"uncached outer window: {uncached}"
+    assert _sorted(uncached) == _expected_buckets(stamps, *outer, day, ist), f"uncached outer window: {uncached}"
     assert _sorted(cached) == _sorted(uncached), f"the cache changed the buckets: cached={cached} uncached={uncached}"
 
 

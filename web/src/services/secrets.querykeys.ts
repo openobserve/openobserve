@@ -13,10 +13,10 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import http from "./http";
-const nativeQueries = {
-  runquery: (data: any, organization: any) => {
-    return http().post(`/api/${organization}/_search`, data);
-  },
+import { orgKey } from "@/composables/query/keys";
+
+export const secretKeys = {
+  all: (org: string) => orgKey(org, "settings", "secrets"),
+  list: (org: string) => orgKey(org, "settings", "secrets", "list"),
+  backends: (org: string) => orgKey(org, "settings", "secrets", "backends"),
 };
-export default nativeQueries;

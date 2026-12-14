@@ -2,11 +2,21 @@ const { test, expect, navigateToBase } = require("../../utils/enhanced-baseFixtu
 const testLogger = require("../../utils/test-logger.js");
 const PageManager = require("../../../pages/page-manager.js");
 const { ingestRows, waitForSearchable, deleteStreamOrFail } = require("../../utils/auto-run-helpers.js");
-const { getOrgIdentifier } = require("../../utils/cloud-auth.js");
+const { getAuthHeaders, getOrgIdentifier } = require("../../utils/cloud-auth.js");
 const { uniqueSuffix } = require("../../utils/unique-suffix.js");
 
 const ORG = getOrgIdentifier() || "default";
 const MINUTE_US = 60e6;
+
+async function postApi(request, path, data) {
+  const base = (process.env.INGESTION_URL || process.env.ZO_BASE_URL).replace(/\/$/, "");
+  const res = await request.post(`${base}/api/${ORG}${path}`, {
+    headers: { ...getAuthHeaders(), "Content-Type": "application/json" },
+    data,
+  });
+  expect(res.ok(), `POST ${path} -> ${res.status()}`).toBe(true);
+  return res.json();
+}
 
 // ENTERPRISE ONLY: Search History needs `zoConfig.usage_enabled`, which an OSS build hardcodes false (#14316).
 test.describe("Search History re-apply keeps the run's own time range (#16987)", () => {
@@ -43,26 +53,40 @@ test.describe("Search History re-apply keeps the run's own time range (#16987)",
   test(
     "Go to Logs reopens the query over the window it ran on, not the last 15 minutes",
     { tag: ["@bug-16987", "@regression", "@logsRegression", "@searchHistory", "@P2"] },
-    async ({ page }) => {
+    async ({ page, request }) => {
       test.setTimeout(300000);
-      const ran = pm.logsPage.trackSearchRequests({ stream: MARKER });
-      await pm.logsPage.openLogsWithParams(STREAM, {
-        from: String(FROM_US),
-        to: String(TO_US),
-        sql_mode: "true",
-        quick_mode: "false",
-        query: Buffer.from(SQL, "utf8").toString("base64"),
+      const seededUs = Date.now() * 1000;
+      // A UI run writes one history row per partition; a one-shot search writes one row over its whole window.
+      const { trace_id: traceId } = await postApi(request, "/_search?type=logs", {
+        query: { sql: SQL, start_time: FROM_US, end_time: TO_US, from: 0, size: 10 },
       });
-      await pm.logsPage.runQueryAndWaitForResults();
-      const run = ran.find((r) => !r.histogram);
-      expect(run, "Precondition: the query ran").toBeTruthy();
-      expect([run.startTime, run.endTime], "Precondition: it ran over the fixed window").toEqual([FROM_US, TO_US]);
+      let markerRows = [];
+      // Usage rows publish on ZO_USAGE_PUBLISH_INTERVAL (60s by default), later under load.
+      await expect
+        .poll(
+          async () => {
+            const { hits } = await postApi(request, "/_search_history", {
+              stream_type: "logs",
+              stream_name: STREAM,
+              start_time: seededUs - MINUTE_US,
+              end_time: Date.now() * 1000 + MINUTE_US,
+            });
+            markerRows = (hits ?? []).filter((row) => row.sql.includes(MARKER));
+            return markerRows.length;
+          },
+          { timeout: 180000, intervals: [2000], message: "the seeded search must reach Search History" },
+        )
+        .toBeGreaterThan(0);
+      expect(
+        markerRows.map((row) => [row.trace_id, row.start_time, row.end_time]),
+        "Precondition: the seeded search is the only marker row, and it spans the fixed window",
+      ).toEqual([[traceId, FROM_US, TO_US]]);
 
       await pm.searchHistoryPage.gotoDirect(process.env.ZO_BASE_URL, ORG);
       const reapplied = pm.logsPage.trackSearchRequests({ stream: MARKER });
-      // Usage rows publish on ZO_USAGE_PUBLISH_INTERVAL (60s by default), later under load.
-      await pm.searchHistoryPage.reApplyQuery(MARKER, { attempts: 36 });
-      await pm.logsPage.getQueryEditorTextWhenReady(MARKER, 30000);
+      await pm.searchHistoryPage.reApplyQuery(MARKER);
+      const reappliedSql = await pm.logsPage.getQueryEditorTextWhenReady(MARKER, 30000);
+      expect(reappliedSql.trim(), "Go to Logs re-applies the query that ran").toBe(SQL);
 
       const params = new URL(page.url()).searchParams;
       expect(params.get("period"), "the link must not fall back to a relative period").toBeNull();

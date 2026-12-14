@@ -16,6 +16,7 @@
 use std::{collections::BTreeMap, time::Duration};
 
 use config::meta::{
+    audit::{AuditCtx, ChangeAction, ObjectType, audit_ctx},
     folder::{Folder, FolderType},
     search::{Request, SearchEventType},
     stream::StreamType,
@@ -34,12 +35,19 @@ const CYCLE: Duration = Duration::from_secs(6 * 60 * 60);
 /// Lets the job-cluster election resolve before the first claim check.
 const FIRST_RUN_DELAY: Duration = Duration::from_secs(5 * 60);
 const VOLUME_WINDOW_US: i64 = 24 * 60 * 60 * 1_000_000;
+const CREATE_REASON: &str = "RED insights: high-volume service";
+const DELETE_REASON: &str = "service retired or RED insights turned off";
 
 pub async fn run() {
+    audit_ctx::scope(AuditCtx::job("red_insights", ""), run_cycles()).await
+}
+
+async fn run_cycles() {
     let start = tokio::time::Instant::now() + FIRST_RUN_DELAY;
     let mut ticker = tokio::time::interval_at(start, CYCLE);
     loop {
         ticker.tick().await;
+        audit_ctx::new_trace();
         // The per-org dist lock is regional, so only the region holding the claim reconciles.
         if !super::anomaly_holds_job_cluster_claim().await {
             continue;
@@ -126,12 +134,11 @@ async fn reconcile(org_id: &str, prefetched: Option<Vec<serde_json::Value>>) -> 
     }
     let folder_id = red_folder(org_id, &configs).await?;
     for template in templates {
-        let name = template.name.clone();
-        if let Err(e) =
-            anomaly_detection::create_config(org_id, template.into_request(&folder_id)).await
-        {
-            log::error!("[RED insights] org {org_id}: failed to create '{name}': {e}");
-        }
+        let what = format!("create '{}'", template.name);
+        let created =
+            anomaly_detection::create_config(org_id, template.into_request(&folder_id)).await;
+        let id = created.as_ref().map(|c| config_str(c, "anomaly_id"));
+        record_detector_write(org_id, id, ChangeAction::Create, &what);
     }
     Ok(())
 }
@@ -182,8 +189,32 @@ fn managed_detector(config: &serde_json::Value) -> Option<ManagedDetector> {
 }
 
 async fn delete(org_id: &str, anomaly_id: &str) {
-    if let Err(e) = anomaly_detection::delete_config(org_id, anomaly_id).await {
-        log::error!("[RED insights] org {org_id}: failed to delete {anomaly_id}: {e}");
+    let deleted = anomaly_detection::delete_config(org_id, anomaly_id).await;
+    let id = deleted.as_ref().map(|()| anomaly_id);
+    record_detector_write(
+        org_id,
+        id,
+        ChangeAction::Delete,
+        &format!("delete {anomaly_id}"),
+    );
+}
+
+fn record_detector_write(
+    org_id: &str,
+    write: Result<&str, &anyhow::Error>,
+    action: ChangeAction,
+    what: &str,
+) {
+    let reason = match action {
+        ChangeAction::Create => CREATE_REASON,
+        _ => DELETE_REASON,
+    };
+    match write {
+        Ok(id) => audit::record_change(audit::Change {
+            reason: Some(reason.to_string()),
+            ..audit::Change::new(org_id, ObjectType::AnomalyDetection, id, action)
+        }),
+        Err(e) => log::error!("[RED insights] org {org_id}: failed to {what}: {e}"),
     }
 }
 
@@ -307,4 +338,32 @@ async fn service_volumes(
         }));
     }
     volumes
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_detector_write_that_landed_is_recorded() {
+        let capture = audit::capture_changes();
+        let failed = anyhow::anyhow!("Config not found");
+        let (create, delete) = (ChangeAction::Create, ChangeAction::Delete);
+        for (write, action, want) in [
+            (Ok("a1"), create, vec![("a1", CREATE_REASON)]),
+            (Ok("a2"), delete, vec![("a2", DELETE_REASON)]),
+            (Err(&failed), delete, vec![]),
+        ] {
+            record_detector_write("acme", write, action, "write");
+            let rows: Vec<_> = capture.take().into_iter().map(|row| row.v2).collect();
+            let got: Vec<_> = rows
+                .iter()
+                .filter(|r| r.object_type.as_deref() == Some("anomaly_detection"))
+                .filter(|r| r.action == Some(action))
+                .filter_map(|r| Some((r.object_id.as_deref()?, r.reason.as_deref()?)))
+                .collect();
+            assert_eq!(got, want, "{action:?}");
+            assert_eq!(rows.len(), want.len(), "{action:?}");
+        }
+    }
 }

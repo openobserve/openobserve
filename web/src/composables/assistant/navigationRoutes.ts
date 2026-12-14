@@ -242,8 +242,13 @@ export function generateNavigationFromToolResult(
   if (!callArgs) {
     return null;
   }
+  const write = isWriteTool(toolName);
+  const nested =
+    typeof callArgs.tool === "string" && callArgs.args && typeof callArgs.args === "object";
+  // The agent stores a call as `{tool, args}`; only a write's args name the object it opens.
+  const args = nested && write ? callArgs.args : callArgs;
 
-  const searchAction = searchNavigation(callArgs, t);
+  const searchAction = searchNavigation(args, t);
   if (searchAction !== undefined) return searchAction;
 
   // No delete: a removed resource has no page left to open.
@@ -251,40 +256,10 @@ export function generateNavigationFromToolResult(
   if (!resourceTypeMatch) return null;
 
   const resourceType = resourceTypeMatch[2].toLowerCase();
-
-  const parsedResponse = parseNavigationResponse(responseBody);
-
-  const requestBodyFromArgs = (callArgs || {}).request_body || {};
-  const data = {
-    ...parsedResponse,
-    ...(callArgs || {}),
-    ...requestBodyFromArgs,
-  };
-
-  const resourceIdField = `${resourceType}_id`;
-  let resourceId = data[resourceIdField] || data.id;
-
-  if (!resourceId) {
-    resourceId = data[resourceType + "Id"];
-  }
-
-  if (!resourceId) {
-    return null;
-  }
-
-  const target: any = {
-    [resourceIdField]: resourceId,
-  };
-
-  const name = data.name;
-  if (name) {
-    target.name = name;
-  }
-
-  const folder = data.folder || data.folder_id;
-  if (folder || resourceType === "alert" || resourceType === "dashboard") {
-    target.folder = folder || "default";
-  }
+  const target = write
+    ? writeTarget(resourceType, args, responseBody)
+    : readTarget(resourceType, args, responseBody);
+  if (!target) return null;
 
   return {
     resource_type: resourceType,
@@ -294,6 +269,29 @@ export function generateNavigationFromToolResult(
     }),
     target,
   };
+}
+
+/** Whether a tool creates or updates an object, so its result may offer that object's page. */
+export function isWriteTool(tool: string | undefined): boolean {
+  return !!tool && /^(create|update)/i.test(tool);
+}
+
+/** `type:id` of the one dashboard, alert, incident or pipeline an action opens, else null. */
+export function navigationObjectKey(
+  action: Pick<NavigationActionLike, "resource_type" | "target">,
+): string | null {
+  const type = String(action.resource_type ?? "")
+    .toLowerCase()
+    .replace(/s$/, "");
+  const target = (action.target ?? {}) as Record<string, unknown>;
+  const ids = idsOf(target);
+  const id = {
+    dashboard: ids.dashboard,
+    alert: ids.alert_id,
+    incident: ids.id,
+    pipeline: idText(target.pipeline_id) ?? idText(target.id),
+  }[type];
+  return id ? `${type}:${id}` : null;
 }
 
 /** Only O2's own tools may propose a route. */
@@ -521,6 +519,61 @@ function pickIds(source: Record<string, unknown>): Record<string, string> {
     if (text) out[key] = text;
   }
   return out;
+}
+
+// A read links what its merged call and response name, the call's own values on top.
+function readTarget(resourceType: string, callArgs: any, responseBody: any): any {
+  const data = {
+    ...parseNavigationResponse(responseBody),
+    ...callArgs,
+    ...(callArgs.request_body || {}),
+  };
+  const resourceIdField = `${resourceType}_id`;
+  const resourceId = data[resourceIdField] || data.id || data[resourceType + "Id"];
+  if (!resourceId) return null;
+  const target: any = { [resourceIdField]: resourceId };
+  if (data.name) target.name = data.name;
+  const folder = data.folder || data.folder_id;
+  if (folder || resourceType === "alert" || resourceType === "dashboard") {
+    target.folder = folder || "default";
+  }
+  return target;
+}
+
+// The server's id wins over one the model wrote; the name and folder keep the call's own first.
+function writeTarget(resourceType: string, args: any, responseBody: any): any {
+  const parsedResponse = parseNavigationResponse(responseBody) ?? {};
+  const requestBody = args.request_body || {};
+  const byResponse = [parsedResponse, args, requestBody];
+  const byCall = [requestBody, args, parsedResponse];
+  const resourceIdField = `${resourceType}_id`;
+  const resourceId = firstFilled(
+    byResponse.flatMap((source) => [
+      source[resourceIdField],
+      source.id,
+      source[resourceType + "Id"],
+    ]),
+  );
+  if (!resourceId) return null;
+  const target: any = { [resourceIdField]: resourceId };
+  // A dashboard names itself by `title`.
+  const titles = resourceType === "dashboard" ? byCall.map((source) => source.title) : [];
+  const name = firstFilled([...byCall.map((source) => source.name), ...titles]);
+  if (name) target.name = name;
+  const folder = firstFilled(byCall.flatMap((source) => [source.folder, source.folder_id]));
+  if (folder || resourceType === "alert" || resourceType === "dashboard") {
+    target.folder = folder || "default";
+  }
+  return target;
+}
+
+// A blank, zero or non-text value never hides a filled one later in the list.
+function firstFilled(values: unknown[]): string | number | undefined {
+  for (const value of values) {
+    if (typeof value === "string" && value.trim()) return value.trim();
+    if (typeof value === "number" && Number.isFinite(value) && value !== 0) return value;
+  }
+  return undefined;
 }
 
 function idText(value: unknown): string | undefined {

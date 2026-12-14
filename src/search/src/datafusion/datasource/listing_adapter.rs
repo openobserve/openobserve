@@ -884,4 +884,185 @@ mod tests {
             }
         }
     }
+
+    /// A sparse row selection with no filter makes the Parquet reader request (`bytes_scanned`)
+    /// only the needed and dictionary pages, with a cold and a warm statistics cache.
+    #[tokio::test]
+    async fn test_sparse_selection_reads_only_needed_pages() {
+        use config::{
+            PARQUET_MAX_ROW_GROUP_SIZE as RG,
+            meta::stream::{FileKey, FileMeta, FileSelection},
+        };
+        use parquet::{
+            arrow::arrow_reader::{ArrowReaderMetadata, ArrowReaderOptions},
+            file::metadata::PageIndexPolicy,
+        };
+
+        // 16 high-entropy hex chars derived from the row and column
+        let value = |row: usize, col: u64| -> String {
+            let z = ((row as u64) << 4 | col).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+            format!(
+                "{:016x}",
+                (z ^ (z >> 29)).wrapping_mul(0xBF58_476D_1CE4_E5B9)
+            )
+        };
+        let schema = Arc::new(Schema::new(vec![
+            Field::new(TIMESTAMP_COL_NAME, DataType::Int64, false),
+            Field::new("a", DataType::Utf8, false),
+            Field::new("b", DataType::Utf8, false),
+        ]));
+        let batch = |rows: Vec<usize>| {
+            let strings = |col| StringArray::from_iter_values(rows.iter().map(|r| value(*r, col)));
+            RecordBatch::try_new(
+                schema.clone(),
+                vec![
+                    Arc::new(Int64Array::from_iter_values(rows.iter().map(|r| *r as i64))),
+                    Arc::new(strings(1)),
+                    Arc::new(strings(2)),
+                ],
+            )
+            .unwrap()
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        let file_dir = dir.path().join("page_reads/$$");
+        std::fs::create_dir_all(&file_dir).unwrap();
+        let mut buf = Vec::new();
+        let mut writer = config::utils::parquet::new_parquet_writer(
+            &mut buf,
+            &schema,
+            &[],
+            &FileMeta::default(),
+            true,
+            None,
+        );
+        for start in (0..2 * RG).step_by(8192) {
+            let rows = batch((start..start + 8192).collect());
+            writer.write(&rows).await.unwrap();
+        }
+        writer.close().await.unwrap();
+        std::fs::write(file_dir.join("page_reads.parquet"), &buf).unwrap();
+
+        let selected: Vec<usize> = (RG + 70_000..RG + 70_003).collect();
+        let metadata = ArrowReaderMetadata::load(
+            &bytes::Bytes::from(buf),
+            ArrowReaderOptions::new().with_page_index_policy(PageIndexPolicy::Required),
+        )
+        .unwrap()
+        .metadata()
+        .clone();
+        assert_eq!(metadata.num_row_groups(), 2);
+        let page_index = metadata.page_index().expect("offset index written");
+        let rg1 = metadata.row_group(1);
+        let rg1_rows = rg1.num_rows() as usize;
+        // dictionary pages of row group 1 + the data pages holding the selected rows
+        let mut needed = 0;
+        for c in 0..rg1.num_columns() {
+            let pages = page_index.page_locations(1, c).unwrap();
+            needed += (pages[0].offset as u64 - rg1.column(c).byte_range().0) as usize;
+            let mut unselected_page = false;
+            for (i, page) in pages.iter().enumerate() {
+                let start = page.first_row_index as usize;
+                let end = pages
+                    .get(i + 1)
+                    .map_or(rg1_rows, |p| p.first_row_index as usize);
+                if selected.iter().any(|r| (start..end).contains(&(r - RG))) {
+                    needed += page.compressed_page_size as usize;
+                } else {
+                    unselected_page = true;
+                }
+            }
+            // a whole-chunk read could not fit the budget
+            assert!(
+                unselected_page,
+                "column {c}: every page holds a selected row"
+            );
+        }
+        // the single range the reader requests to load the offset indexes of all columns
+        let offset_indexes = metadata.row_groups().iter().flat_map(|rg| {
+            rg.columns().iter().map(|c| {
+                let start = c.offset_index_offset().unwrap() as usize;
+                start..start + c.offset_index_length().unwrap() as usize
+            })
+        });
+        let offset_index_span = offset_indexes.clone().map(|r| r.end).max().unwrap()
+            - offset_indexes.map(|r| r.start).min().unwrap();
+
+        let mut bits = vec![false; 2 * RG];
+        selected.iter().for_each(|r| bits[*r] = true);
+        let mut file_key = FileKey::from_file_name("page_reads.parquet");
+        file_key.with_selection(FileSelection::Rows {
+            rows: Arc::new(arrow::buffer::BooleanBuffer::from(bits)),
+            exact: true,
+        });
+        let trace_key = format!(
+            "{}/page_reads",
+            dir.path().to_str().unwrap().trim_start_matches('/')
+        );
+        crate::datafusion::storage::file_list::set(&trace_key, vec![file_key]).await;
+
+        let expected = batch(selected);
+        let cache =
+            Arc::new(crate::datafusion::storage::file_statistics_cache::FileStatisticsCache::new());
+        for scan in ["cold", "warm"] {
+            let ctx = DataFusionContextBuilder::new()
+                .trace_id("page_reads")
+                .sort_order(FileSortOrder::None)
+                .build(1)
+                .await
+                .unwrap();
+            let url = ListingTableUrl::parse(format!("file://{}/", file_dir.display())).unwrap();
+            let config = ListingTableConfig::new(url)
+                .with_listing_options(ListingOptions::new(Arc::new(ParquetFormat::default())))
+                .with_schema(schema.clone());
+            let table = ListingTableAdapter::try_new(
+                config,
+                "page_reads".to_string(),
+                FileSortOrder::None,
+                None,
+                None,
+                1,
+            )
+            .unwrap()
+            .with_cache(Some(cache.clone()));
+            let plan = table.scan(&ctx.state(), None, &[], None).await.unwrap();
+            let metadata_cache = ctx.runtime_env().cache_manager.get_file_metadata_cache();
+            let cached = metadata_cache.list_entries();
+            let batches = collect(plan.clone(), ctx.task_ctx()).await.unwrap();
+
+            let rows = arrow::compute::concat_batches(&schema, &batches).unwrap();
+            assert_eq!(rows, expected, "{scan} scan");
+            let metrics = plan.metrics().unwrap();
+            let scanned = metrics.sum_by_name("bytes_scanned").unwrap().as_usize();
+            if scan == "cold" {
+                // the planner's statistics read loads the page index into the per-query metadata
+                // cache, so the reader fetches only pages (first query of a file)
+                assert_eq!(cache.len(), 1, "cold scan must fill the statistics cache");
+                assert_eq!(
+                    cached.len(),
+                    1,
+                    "cold scan: planner reads the file metadata"
+                );
+                let entry = cached.values().next().unwrap();
+                assert_eq!(entry.value.file_metadata.extra_info()["page_index"], "true");
+                assert!(
+                    scanned <= needed,
+                    "cold scan: scanned {scanned} > needed {needed}"
+                );
+            } else {
+                // statistics come from the cache, so the planner reads no Parquet metadata and
+                // the reader must load the offset index itself, which `offset_index_span` covers
+                assert!(
+                    cached.is_empty(),
+                    "warm scan: planner read Parquet metadata"
+                );
+                assert!(
+                    scanned <= needed + offset_index_span,
+                    "warm scan: scanned {scanned} > {}",
+                    needed + offset_index_span
+                );
+            }
+        }
+        crate::datafusion::storage::file_list::clear(&trace_key);
+    }
 }

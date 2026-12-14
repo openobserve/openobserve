@@ -140,6 +140,12 @@ Applies to every NEW table and column (SQLite and PostgreSQL alike):
 - Never size memory from `cfg.limit.mem_total` or `sysinfo::get_memory_limit`.
   clippy `disallowed-methods` blocks `get_memory_limit`; review blocks `mem_total` readers.
 
+## Generated SQL
+
+- Use `approx_distinct(x)`, not `count(DISTINCT x)`, which keeps a hash set per group
+  and can OOM a high-cardinality `GROUP BY` (#17803). Use `count(*)` when rows are
+  already distinct; keep `count(DISTINCT)` only where an exact number is required.
+
 ## Feature-owned internal streams
 
 - Any new feature that uses OpenObserve itself to ingest and query its own

@@ -18,6 +18,7 @@ import useLogsFieldSource, {
 } from "./useLogsFieldSource";
 import StreamFieldPanel from "./StreamFieldPanel.vue";
 import { MISSING_VALUE_KEY } from "./valueFilterExpression";
+import { EMPTY_TEXT_KEY, NULL_CELL_KEY } from "@/utils/query/fieldValueKeys";
 import type { PanelField } from "./fieldPanel.types";
 
 const sent = vi.hoisted(() => [] as Record<string, unknown>[]);
@@ -1441,6 +1442,26 @@ describe("useLogsFieldSource", () => {
       expect(searchObj.data.stream.removeFilterField).toBe("level");
     });
 
+    it("keeps a cell's exact '' or null pick apart from the blank row", async () => {
+      seed([stream("s1")]);
+      searchObj.data.query = "level = ''";
+      await nextTick();
+      expect(source.activeIncludeValues.value).toEqual({ level: [EMPTY_TEXT_KEY] });
+      source.addValueFilters("level", [EMPTY_TEXT_KEY, "info"], []);
+      expect(searchObj.data.stream.addToFilter).toBe("(level = '' OR level = 'info')");
+      searchObj.data.query = "level is null";
+      await nextTick();
+      expect(source.activeIncludeValues.value).toEqual({ level: [NULL_CELL_KEY] });
+      source.addValueFilters("level", [NULL_CELL_KEY, "info"], []);
+      expect(searchObj.data.stream.addToFilter).toBe("(level is null OR level = 'info')");
+      // Ticking the blank row over an exact pick writes the blank row once.
+      source.addValueFilters("level", [NULL_CELL_KEY, MISSING_VALUE_KEY], []);
+      expect(searchObj.data.stream.addToFilter).toBe("(level is null OR level = '')");
+      searchObj.data.query = "(level is null OR level = '')";
+      await nextTick();
+      expect(source.activeIncludeValues.value).toEqual({ level: [MISSING_VALUE_KEY] });
+    });
+
     it("pre-checks the values the query holds, with embedded quotes undoubled", async () => {
       seed([stream("s1")]);
       searchObj.data.query = "level='it''s' or level='b'";
@@ -1451,11 +1472,14 @@ describe("useLogsFieldSource", () => {
       expect(source.activeExcludeValues.value).toEqual({ level: ["it's"] });
       searchObj.data.query = "level='' AND code IS NULL";
       await nextTick();
-      expect(source.activeIncludeValues.value).toEqual({ code: [MISSING_VALUE_KEY] });
+      expect(source.activeIncludeValues.value).toEqual({
+        level: [EMPTY_TEXT_KEY],
+        code: [NULL_CELL_KEY],
+      });
       expect(source.activeExcludeValues.value).toEqual({});
       searchObj.data.query = "(level is null AND (level != 'c' OR level is null))";
       await nextTick();
-      expect(source.activeIncludeValues.value).toEqual({ level: [MISSING_VALUE_KEY] });
+      expect(source.activeIncludeValues.value).toEqual({ level: [NULL_CELL_KEY] });
       expect(source.activeExcludeValues.value).toEqual({ level: ["c"] });
       searchObj.data.query = "level = 'null' AND ok is not true";
       await nextTick();
