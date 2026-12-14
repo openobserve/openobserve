@@ -35,6 +35,7 @@ export default class DashboardPointExplorerPage {
     this.page = page;
     this.monaco = new MonacoEditorHelper(page);
     this.panelContainers = page.locator(SEL.panelContainer);
+    this.viewPanelScreen = page.locator('[data-test="view-panel-screen"]');
 
     // Right-click menu (AlertContextMenu, teleported to body)
     this.menu = page.locator('[data-test="alert-context-menu"]');
@@ -93,9 +94,22 @@ export default class DashboardPointExplorerPage {
     return this.panelContainers.and(this.page.locator(`[data-test-panel-title="${title}"]`));
   }
 
+  /** Open the panel in View Panel through its hover fullscreen button; resolves to View Panel's screen. */
+  async openViewPanel(title) {
+    const panel = this.panel(title);
+    await panel.hover();
+    await panel.locator('[data-test="dashboard-panel-fullscreen-btn"]').click();
+    await expect(this.viewPanelScreen).toBeVisible({ timeout: 30000 });
+    return this.viewPanelScreen;
+  }
+
   /** Wait until the panel's chart has painted with data, so a right-click reaches ECharts. */
   async waitForPanelChart(title) {
-    const panel = this.panel(title);
+    return this.waitForChartIn(this.panel(title));
+  }
+
+  /** waitForPanelChart for any chart host, such as View Panel's screen. */
+  async waitForChartIn(panel) {
     await panel.scrollIntoViewIfNeeded();
     const chart = panel.locator(SEL.chartRenderer);
     await chart.waitFor({ state: "visible", timeout: 30000 });
@@ -109,12 +123,17 @@ export default class DashboardPointExplorerPage {
    * Right-click the panel's chart until the menu offers `expectedItem`, probing
    * across the plot at `yFraction` of its height so a gap between bars is skipped.
    */
-  async rightClickPoint(title, { expectedItem = "view-logs", yFraction = 0.6 } = {}) {
-    const chart = await this.waitForPanelChart(title);
+  async rightClickPoint(title, options = {}) {
+    return this.rightClickPointIn(this.panel(title), `panel "${title}"`, options);
+  }
+
+  /** rightClickPoint for any chart host; `label` names it in the failure. */
+  async rightClickPointIn(host, label, { expectedItem = "view-logs", yFraction = 0.6, probeX = PROBE_X } = {}) {
+    const chart = await this.waitForChartIn(host);
     const target = this.menuItem(expectedItem);
-    for (const xFraction of PROBE_X) {
+    for (const xFraction of probeX) {
       const box = await chart.boundingBox();
-      expect(box, `chart of panel "${title}" has no box`).not.toBeNull();
+      expect(box, `chart of ${label} has no box`).not.toBeNull();
       await chart.click({
         button: "right",
         position: { x: Math.floor(box.width * xFraction), y: Math.floor(box.height * yFraction) },
@@ -126,7 +145,22 @@ export default class DashboardPointExplorerPage {
       if (opened) return;
       await this.closeMenu();
     }
-    throw new Error(`No "${expectedItem}" row after right-clicking panel "${title}" at ${PROBE_X.length} points`);
+    throw new Error(`No "${expectedItem}" row after right-clicking ${label} at ${probeX.length} points`);
+  }
+
+  /** Hover the centre of a panel's chart and return the ECharts tooltip text, header line first. */
+  async chartTooltipText(title) {
+    const chart = await this.waitForPanelChart(title);
+    const box = await chart.boundingBox();
+    expect(box, `chart of panel "${title}" has no box`).not.toBeNull();
+    // ECharts renders its tooltip outside Vue, so its own className is the only hook (contextBuilder.ts).
+    const tooltip = this.page.locator(".o2-echarts-tooltip").filter({ visible: true });
+    await expect(async () => {
+      await this.page.mouse.move(box.x + box.width / 2 - 3, box.y + box.height * 0.6);
+      await this.page.mouse.move(box.x + box.width / 2, box.y + box.height * 0.6);
+      await expect(tooltip.first()).toBeVisible({ timeout: 2000 });
+    }).toPass({ timeout: 20000 });
+    return (await tooltip.first().innerText()).trim();
   }
 
   async closeMenu() {

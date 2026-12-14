@@ -118,6 +118,26 @@
     "disabled": []
   },
   {
+    "testfolder": "Dashboard-Regression-Panels",
+    "_comment": "Panel, panel-editor and list regressions that seed their own streams and dashboards; a second lane over RegressionSet/Dashboards so Dashboard-Regression does not grow past its run time.",
+    "actual_folder": "RegressionSet/Dashboards",
+    "browser": "chrome",
+    "run_files": [
+      "dashboard-17437-mixed-stream-types.spec.js",
+      "dashboard-17639-leave-loading-panel.spec.js",
+      "dashboard-17770-join-metrics-stream.spec.js",
+      "dashboard-16387-unknown-line-setting.spec.js",
+      "dashboard-17389-all-folders-search.spec.js",
+      "dashboard-17050-view-panel-point-menu.spec.js",
+      "dashboard-17196-boxplot-capped-notice.spec.js",
+      "dashboard-17515-flame-graph-panel.spec.js",
+      "dashboard-3803-alert-list-panel.spec.js",
+      "dashboard-3294-bar-gauge-view-logs.spec.js",
+      "dashboard-10458-tooltip-bucket-time.spec.js"
+    ],
+    "disabled": []
+  },
+  {
     "testfolder": "Streams-Regression",
     "actual_folder": "RegressionSet/Streams",
     "browser": "chrome",
