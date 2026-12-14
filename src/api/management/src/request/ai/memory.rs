@@ -36,7 +36,7 @@ use o2_enterprise::enterprise::{
         client::INTERNAL_SECRET_HEADER,
         toolsets::{
             ToolsetKind,
-            push::{agent_names, load_agent_names},
+            push::{agent_names, load_agent_names, normalize_tool_name},
         },
     },
     common::config::get_config as get_o2_config,
@@ -1318,7 +1318,17 @@ async fn write_for_turn(write: TurnWrite) -> (StatusCode, Value) {
         (MemoryScope::Toolset, name) => {
             let name = name.unwrap_or_default();
             match mcp_toolset_id(&org_id, name).await {
-                Some(id) if grants.may_use(&org_id, &id) => Some((name.to_string(), id)),
+                Some((id, false)) if grants.may_use(&org_id, &id) => Some((name.to_string(), id)),
+                Some((id, true)) if grants.may_use(&org_id, &id) => {
+                    return (
+                        StatusCode::OK,
+                        refusal(
+                            "toolset_rename_needed",
+                            "this toolset's name collides with another toolset; an admin must \
+                             rename it before Autobot can update its memory",
+                        ),
+                    );
+                }
                 _ => return (StatusCode::OK, unknown_toolset()),
             }
         }
@@ -1374,8 +1384,9 @@ fn unknown_toolset() -> Value {
     refusal("unknown_toolset", "no MCP toolset of the org has this name")
 }
 
-/// The id of the one MCP toolset whose agent name is `name`; a read error finds none.
-async fn mcp_toolset_id(org: &str, name: &str) -> Option<String> {
+/// The id of the one MCP toolset whose agent name is `name`, and whether that name is a numbered
+/// one it must be renamed out of; a read error finds none.
+async fn mcp_toolset_id(org: &str, name: &str) -> Option<(String, bool)> {
     let toolsets = match infra::table::org_ai_toolsets::list_names(org).await {
         Ok(toolsets) => toolsets,
         Err(e) => {
@@ -1389,7 +1400,8 @@ async fn mcp_toolset_id(org: &str, name: &str) -> Option<String> {
             && names.get(&t.id).is_some_and(|n| n == name)
     });
     let hit = hits.next()?;
-    hits.next().is_none().then_some(hit.id)
+    let renamed = normalize_tool_name(&hit.name) != name;
+    hits.next().is_none().then_some((hit.id, renamed))
 }
 
 fn refusal(code: &str, reason: &str) -> Value {
@@ -2183,7 +2195,7 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
-    async fn legacy_toolsets_sharing_a_normalized_name_each_have_a_numbered_memory() {
+    async fn of_legacy_toolsets_sharing_a_normalized_name_the_later_has_a_numbered_memory() {
         use o2_enterprise::enterprise::ai::toolsets::{McpEntry, push::load_turn_memory};
         if !meta_store().await {
             return;
@@ -2197,13 +2209,16 @@ pub(crate) mod tests {
         } else {
             (dashed, spaced)
         };
-        let numbered = MemoryKey::toolset(&org, "datadog-prod-type-2");
+        let numbered = MemoryKey::toolset(&org, "datadog-prod-type-1");
         assert_eq!(toolset_key(&org, &second).await.unwrap(), numbered);
         assert_eq!(
-            mcp_toolset_id(&org, "datadog-prod-type-2").await,
-            Some(second.clone())
+            mcp_toolset_id(&org, "datadog-prod-type-1").await,
+            Some((second.clone(), true))
         );
-        assert_eq!(mcp_toolset_id(&org, "datadog-prod").await, None);
+        assert_eq!(
+            mcp_toolset_id(&org, "datadog-prod").await,
+            Some((first.clone(), false))
+        );
         let resp = write_memory(
             &numbered,
             Some(&second),
@@ -2213,7 +2228,7 @@ pub(crate) mod tests {
         .await;
         assert_eq!(resp.status(), StatusCode::OK);
         let mut chat = vec![McpEntry {
-            name: "datadog-prod-type-2".to_string(),
+            name: "datadog-prod-type-1".to_string(),
             ..Default::default()
         }];
         load_turn_memory(&org, None, true, false, true, &mut chat).await;
@@ -2606,6 +2621,19 @@ pub(crate) mod tests {
         let unknown = agent_write(ids, MemoryScope::Toolset, Some("nope"), 0, add("- t"));
         let (_, reply) = write_for_turn(unknown).await;
         assert_eq!(reply["code"], "unknown_toolset", "{reply}");
+
+        add_mcp_toolset(&org, "Datadog Prod").await;
+        let renamed = agent_write(
+            ids,
+            MemoryScope::Toolset,
+            Some("datadog-prod-type-1"),
+            0,
+            add("- t"),
+        );
+        let (_, reply) = write_for_turn(renamed).await;
+        assert_eq!(reply["code"], "toolset_rename_needed", "{reply}");
+        let (_, reply) = write_for_turn(write()).await;
+        assert_ne!(reply["code"], "toolset_rename_needed", "{reply}");
     }
 
     #[tokio::test]

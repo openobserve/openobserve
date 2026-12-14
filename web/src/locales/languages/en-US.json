@@ -40514,8 +40514,8 @@
     },
     "toolsets": {
       "add": "New toolset",
-      "clash": "Name clash",
-      "clashTip": "Both reach @:{'brand.autobot'} as {agent}; one hides the other.",
+      "clash": "Name collision",
+      "clashTip": "toolset name collisions, rename toolset. @:{'brand.autobot'} memory can't be updated from agent until resolved",
       "columns": {
         "actions": "Actions",
         "kind": "Kind",
@@ -40546,6 +40546,7 @@
         "maskValue": "*** is how a kept secret is sent. Enter the real value.",
         "mcpSection": "MCP server",
         "nameClash": "Another toolset already reaches @:{'brand.autobot'} as {agent}",
+        "renameWarning": "Renaming moves this toolset's @:{'brand.autobot'} memory to the new name. Memories might need to be updated, since any references to the old name might be broken.",
         "newTitle": "New toolset",
         "reenterDestination": "Enter every secret again before saving a changed URL.",
         "reenterRefused": "The server dropped the stored secrets for this change. Enter every secret again, then save.",

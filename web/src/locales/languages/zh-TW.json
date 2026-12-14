@@ -40510,7 +40510,7 @@
     "toolsets": {
       "add": "新增工具集",
       "clash": "名稱衝突",
-      "clashTip": "Both reach @:{'brand.autobot'} as {agent}; one hides the other.",
+      "clashTip": "toolset name collisions, rename toolset. @:{'brand.autobot'} memory can't be updated from agent until resolved",
       "columns": {
         "actions": "操作",
         "kind": "類型",

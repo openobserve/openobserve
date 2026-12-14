@@ -1483,9 +1483,9 @@ mod tests {
             .into_iter()
             .map(|(key, _)| key)
             .collect();
-        assert_eq!(offered, ["postgres-type-1", "postgres-type-2"]);
+        assert_eq!(offered, ["postgres", "postgres-type-1"]);
         let loaded = tools_of(ORG, &keys, vec![org[2].clone()], None).unwrap();
-        assert_eq!(loaded[0].name, "postgres-type-2");
+        assert_eq!(loaded[0].name, "postgres-type-1");
     }
 
     #[test]

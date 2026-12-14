@@ -631,7 +631,9 @@ fn to_tombstone(m: tombstones::Model) -> Tombstone {
     }
 }
 
-async fn encrypt_entry_data(entry: &OrgToolset) -> Result<Option<String>, errors::Error> {
+pub(crate) async fn encrypt_entry_data(
+    entry: &OrgToolset,
+) -> Result<Option<String>, errors::Error> {
     match entry.data.as_deref() {
         Some(plaintext) => Ok(Some(encrypt_data(
             &cipher::get_dek(&entry.org).await?,
@@ -698,7 +700,7 @@ async fn add_checked_with<C: TransactionTrait>(
     Ok(None)
 }
 
-async fn write_if_unchanged<C: ConnectionTrait>(
+pub(crate) async fn write_if_unchanged<C: ConnectionTrait>(
     conn: &C,
     entry: &OrgToolset,
     encrypted_data: Option<String>,
@@ -719,7 +721,13 @@ async fn write_if_unchanged<C: ConnectionTrait>(
         .filter(Column::Id.eq(&entry.id))
         .filter(Column::UpdatedAt.eq(read_updated_at))
         .exec(conn)
-        .await?;
+        .await
+        .map_err(|e| match e.sql_err() {
+            Some(SqlErr::UniqueConstraintViolation(_)) => {
+                errors::Error::DbError(errors::DbError::UniqueViolation)
+            }
+            _ => e.into(),
+        })?;
     Ok(res.rows_affected == 1)
 }
 

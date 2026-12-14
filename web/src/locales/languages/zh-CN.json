@@ -40515,7 +40515,7 @@
     "toolsets": {
       "add": "新建工具集",
       "clash": "名称冲突",
-      "clashTip": "Both reach @:{'brand.autobot'} as {agent}; one hides the other.",
+      "clashTip": "toolset name collisions, rename toolset. @:{'brand.autobot'} memory can't be updated from agent until resolved",
       "columns": {
         "actions": "操作",
         "kind": "类型",

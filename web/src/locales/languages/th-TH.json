@@ -40513,7 +40513,7 @@
     "toolsets": {
       "add": "ชุดเครื่องมือใหม่",
       "clash": "ชื่อซ้ำกัน",
-      "clashTip": "Both reach @:{'brand.autobot'} as {agent}; one hides the other.",
+      "clashTip": "toolset name collisions, rename toolset. @:{'brand.autobot'} memory can't be updated from agent until resolved",
       "columns": {
         "actions": "การดำเนินการ",
         "kind": "ประเภท",

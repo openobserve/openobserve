@@ -553,7 +553,7 @@ mod tests {
         let mut s = Session::new();
         s.message("msg_a1", "assistant", json!({"created": T}));
         let output = json!({"output": "x"});
-        let tool = "metrics-prod-type-2_query";
+        let tool = "metrics-prod-type-1_query";
         s.tool(
             "msg_a1",
             "prt_0",
@@ -566,14 +566,14 @@ mod tests {
         );
         let calls = toolset_calls(&s.events, classes.names());
         assert_eq!(calls.len(), 1);
-        assert_eq!(calls[0].toolset, "metrics-prod-type-2");
+        assert_eq!(calls[0].toolset, "metrics-prod-type-1");
         let names = agent_names(&rows);
         let ids: Vec<&String> = toolset_ids(&names, &calls[0].toolset).collect();
         assert_eq!(ids, [&"b".to_string()]);
         let entry = audit_message(&owner("alice@example.com"), &calls[0], 1);
         assert_eq!(
             entry.response_meta.http_path,
-            "/api/org/ai/toolsets/metrics-prod-type-2/call"
+            "/api/org/ai/toolsets/metrics-prod-type-1/call"
         );
     }
 
