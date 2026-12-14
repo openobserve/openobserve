@@ -1,11 +1,11 @@
 // Copyright 2026 OpenObserve Inc.
 //
 // Query Management ("Running Queries") is enterprise-only and meta-org-only:
-// an OSS build redirects /settings/query_management to the enterprise-locked
-// page, and an enterprise build redirects any non-meta org back to General
-// Settings. The page therefore has to be reached as `_meta` on an enterprise
-// build, and the landing tab is User Summary — the per-query rows (and their
-// Query List drawer) only exist under the All Queries tab.
+// an OSS build renders the 404 page for /settings/query_management, and an
+// enterprise build redirects any non-meta org back to General Settings. The
+// page therefore has to be reached as `_meta` on an enterprise build, and the
+// landing tab is User Summary — the per-query rows (and their Query List
+// drawer) only exist under the All Queries tab.
 
 const { test, navigateToBase } = require('../../utils/enhanced-baseFixtures.js');
 const testLogger = require('../../utils/test-logger.js');
