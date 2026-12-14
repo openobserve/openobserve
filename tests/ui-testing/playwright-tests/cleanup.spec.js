@@ -42,7 +42,6 @@ test.describe("Pre-Test Cleanup", () => {
         'test_fv_alerts_dest_',    // alerts-form-validation.spec.js (custom destinations created by the test cases)
         'test_fv_alerts_slack_',   // alerts-form-validation.spec.js (slack destination created by the test cases)
         /^destination\d{1,3}$/,    // destination4, destination44, destination444, etc.
-        'pw_pipeimport_',          // pipelineImport.spec.js
         'wf_auto_dest_',           // Workflows v1 test destinations
         'wf_auto_',                // Workflows v1 generic test destinations
         'pw_lib_dest_',            // alert-library.spec.js (Alert Library e2e destinations)
