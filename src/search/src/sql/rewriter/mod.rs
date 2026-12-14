@@ -26,9 +26,10 @@ use std::{ops::ControlFlow, sync::Arc};
 
 use config::{ORIGINAL_DATA_COL_NAME, meta::search::SearchEventType};
 use datafusion::{
-    common::{Column, DFSchema, DataFusionError, Result as DFResult, TableReference},
-    logical_expr::planner::{
-        PlannedRelation, RelationPlanner, RelationPlannerContext, RelationPlanning,
+    common::{Column, DataFusionError, Result as DFResult, TableReference},
+    logical_expr::{
+        Join, LogicalPlan,
+        planner::{PlannedRelation, RelationPlanner, RelationPlannerContext, RelationPlanning},
     },
     prelude::SessionContext,
     sql::{
@@ -45,7 +46,7 @@ use parking_lot::Mutex;
 use proto::cluster_rpc::SearchQuery;
 use sqlparser::{
     ast::{
-        Expr, Query, Select, SelectItem, SetExpr, Statement, TableAlias, TableFactor,
+        Expr, Join as SqlJoin, Query, Select, SelectItem, SetExpr, Statement, TableFactor,
         TableWithJoins, VisitMut, VisitorMut,
     },
     dialect::PostgreSqlDialect,
@@ -84,13 +85,6 @@ struct StreamWildcards {
 
 impl StreamWildcards {
     fn resolve(&self, select: &mut Select, ctx: &mut dyn RelationPlannerContext) -> DFResult<()> {
-        let mut hidden = Vec::new();
-        for source in &select.from {
-            hidden_columns(source, ctx, &mut hidden)?;
-        }
-        if hidden.is_empty() {
-            return Ok(());
-        }
         for item in &select.projection {
             let Some(span) = star_span(item) else {
                 continue;
@@ -105,14 +99,22 @@ impl StreamWildcards {
             };
             probe.from.clone_from(&select.from);
             probe.projection = vec![item.clone()];
-            let plan = ctx.plan(derived(query))?;
+            let LogicalPlan::Projection(plan) = ctx.plan(derived(query))? else {
+                return Err(DataFusionError::Plan(
+                    "Expected a wildcard projection".into(),
+                ));
+            };
+            let hidden = hidden_columns(&select.from, &plan.input, ctx)?;
+            if hidden.is_empty() {
+                continue;
+            }
             let dialect = CustomDialectBuilder::new()
                 .with_identifier_quote_style('"')
                 .with_full_qualified_col(true)
                 .build();
             let unparser = Unparser::new(&dialect);
             let mut fields = Vec::new();
-            for col in plan.schema().columns() {
+            for col in plan.schema.columns() {
                 if !hidden.contains(&col) {
                     fields.push(SelectItem::UnnamedExpr(unparser.col_to_sql(&col)?));
                 }
@@ -298,62 +300,81 @@ fn derived(subquery: Box<Query>) -> TableFactor {
 }
 
 fn hidden_columns(
-    from: &TableWithJoins,
-    ctx: &mut dyn RelationPlannerContext,
-    hidden: &mut Vec<Column>,
-) -> DFResult<()> {
-    let sources = std::iter::once(&from.relation).chain(from.joins.iter().map(|j| &j.relation));
-    for source in sources {
-        let mut columns = Vec::new();
-        let mut input = source.clone();
-        let alias = match &mut input {
-            TableFactor::Table {
-                name,
-                alias,
-                args: None,
-                ..
-            } => {
-                let table = ctx.object_name_to_table_reference(name.clone())?;
-                if ctx.get_cte(&table).is_some() {
-                    continue;
-                }
-                columns.push(Column::new(Some(table), ORIGINAL_DATA_COL_NAME));
-                alias.take()
-            }
-            TableFactor::NestedJoin {
-                table_with_joins,
-                alias,
-            } => {
-                hidden_columns(table_with_joins, ctx, &mut columns)?;
-                alias.take()
-            }
-            _ => continue,
+    from: &[TableWithJoins],
+    mut plan: &LogicalPlan,
+    ctx: &dyn RelationPlannerContext,
+) -> DFResult<Vec<Column>> {
+    let mut hidden = Vec::new();
+    for (index, table) in from.iter().enumerate().rev() {
+        // DataFusion combines comma-separated FROM items with cross joins, left to right.
+        let input = if index == 0 {
+            plan
+        } else {
+            let join = source_join(plan)?;
+            plan = &join.left;
+            &join.right
         };
-        if let Some(alias) = alias
-            && !columns.is_empty()
-        {
-            let plan = ctx.plan(input)?;
-            columns.retain_mut(|col| rename(col, &alias, plan.schema(), ctx));
-        }
-        hidden.extend(columns);
+        hidden.extend(hidden_join(&table.relation, &table.joins, input, ctx)?);
     }
-    Ok(())
+    Ok(hidden)
 }
 
-fn rename(
-    col: &mut Column,
-    alias: &TableAlias,
-    schema: &DFSchema,
+fn hidden_join(
+    source: &TableFactor,
+    joins: &[SqlJoin],
+    plan: &LogicalPlan,
     ctx: &dyn RelationPlannerContext,
-) -> bool {
-    let Some(index) = schema.maybe_index_of_column(col) else {
-        return false;
-    };
-    if let Some(field) = alias.columns.get(index) {
-        col.name = ctx.normalize_ident(field.name.clone());
+) -> DFResult<Vec<Column>> {
+    if let Some((last, previous)) = joins.split_last() {
+        let join = source_join(plan)?;
+        let mut hidden = hidden_join(source, previous, &join.left, ctx)?;
+        hidden.extend(hidden_join(&last.relation, &[], &join.right, ctx)?);
+        // Each join determines which input columns survive. Aliases preserve slots but can rename
+        // them.
+        let mut output = Vec::new();
+        for ((relation, field), slot) in join.schema.iter().zip(plan.schema().iter()) {
+            if hidden
+                .iter()
+                .any(|col| col.relation.as_ref() == relation && &col.name == field.name())
+            {
+                output.push(Column::from(slot));
+            }
+        }
+        return Ok(output);
     }
-    col.relation = Some(TableReference::bare(
-        ctx.normalize_ident(alias.name.clone()),
-    ));
-    true
+    match source {
+        TableFactor::Table {
+            name, args: None, ..
+        } => {
+            let table = ctx.object_name_to_table_reference(name.clone())?;
+            if ctx.get_cte(&table).is_some() {
+                return Ok(Vec::new());
+            }
+            let schema = ctx.context_provider().get_table_source(table)?.schema();
+            let mut hidden = Vec::new();
+            for (field, slot) in schema.fields().iter().zip(plan.schema().iter()) {
+                if field.name() == ORIGINAL_DATA_COL_NAME {
+                    hidden.push(Column::from(slot));
+                }
+            }
+            Ok(hidden)
+        }
+        TableFactor::NestedJoin {
+            table_with_joins: nested,
+            ..
+        } => hidden_join(&nested.relation, &nested.joins, plan, ctx),
+        _ => Ok(Vec::new()),
+    }
+}
+
+fn source_join(plan: &LogicalPlan) -> DFResult<&Join> {
+    match plan {
+        LogicalPlan::Join(join) => Ok(join),
+        LogicalPlan::SubqueryAlias(alias) => source_join(&alias.input),
+        LogicalPlan::Projection(projection) => source_join(&projection.input),
+        LogicalPlan::Filter(filter) => source_join(&filter.input),
+        _ => Err(DataFusionError::Plan(
+            "Expected a joined wildcard source".into(),
+        )),
+    }
 }

@@ -487,6 +487,43 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn output_slots_hide_both_physical_originals() {
+        assert_projection(
+            "SELECT j.* FROM (logs_a a JOIN logs_b b ON a.msg = b.msg) j WHERE j._original IS NOT NULL",
+            &["_o2_id", "_timestamp", "msg", "_o2_id:1", "_timestamp:1", "msg:1", "other"],
+        ).await;
+    }
+
+    #[tokio::test]
+    async fn output_slots_preserve_derived_original_on_either_side() {
+        assert_projection(
+            "SELECT j.* FROM ((SELECT msg AS _original FROM logs_b) d CROSS JOIN logs_a a) j WHERE j._original IS NOT NULL",
+            &["_original", "_o2_id", "_timestamp", "msg"],
+        ).await;
+        assert_projection(
+            "SELECT j.* FROM (logs_a a CROSS JOIN (SELECT msg AS _original FROM logs_b) d) j WHERE j._original IS NOT NULL",
+            &["_o2_id", "_timestamp", "msg", "_original:1"],
+        ).await;
+    }
+
+    #[tokio::test]
+    async fn output_slots_drop_discarded_join_inputs() {
+        assert_projection(
+            "SELECT * FROM logs_a a LEFT SEMI JOIN logs_b ON a.msg = logs_b.msg CROSS JOIN (SELECT _original FROM logs_b)",
+            &["_o2_id", "_timestamp", "msg", "_original"],
+        ).await;
+        assert_projection(
+            "SELECT * FROM logs_a RIGHT ANTI JOIN logs_b b ON logs_a.msg = b.msg CROSS JOIN (SELECT _original FROM logs_a)",
+            &["_o2_id", "_timestamp", "msg", "other", "_original"],
+        ).await;
+        assert_projection(
+            "SELECT * FROM logs_a a, LATERAL (SELECT a._original AS raw) b",
+            &["_o2_id", "_timestamp", "msg", "raw"],
+        )
+        .await;
+    }
+
+    #[tokio::test]
     async fn internal_column_cannot_be_bound() {
         for query in [
             "SELECT _all_values FROM logs_a",
