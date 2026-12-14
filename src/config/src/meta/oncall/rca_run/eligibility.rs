@@ -38,7 +38,7 @@ pub const REQUIRED_CHECKS: [DisproofCheckKind; 4] = [
 const NOTE_STATEMENT_CHARS: usize = 80;
 
 /// Service-graph series are derived from spans, but a collector can also write them directly.
-const SERVICE_GRAPH_METRIC_PREFIX: &str = "traces_service_graph_";
+pub(super) const SERVICE_GRAPH_METRIC_PREFIX: &str = "traces_service_graph_";
 
 /// Words of a hypothesis that is about missing data, so `silence` applies to it.
 const MISSING_DATA_WORDS: [&str; 12] = [
@@ -104,7 +104,7 @@ impl CheckContext {
     pub fn rule_out_at(&self, symptom_onset: Option<i64>) -> Option<i64> {
         let w = self.analysis_window?;
         symptom_onset
-            .filter(|at| w.start <= *at && *at <= w.end)
+            .filter(|at| w.contains(*at))
             .or(self.first_alert_us)
             .or(Some(w.start))
     }
@@ -179,6 +179,8 @@ pub struct CauseEligibility {
     pub capped: Vec<DisproofNote>,
     /// From [CheckContext::rule_out_at]; `None` when the run had no server window.
     pub rule_out_at_us: Option<i64>,
+    /// The server's window; a rival's own onset outside it is not a rule-out point.
+    pub analysis_window: Option<TimeWindow>,
 }
 
 impl CauseEligibility {
@@ -395,6 +397,7 @@ pub fn evaluate(
     };
     let mut out = CauseEligibility {
         rule_out_at_us: context.rule_out_at(symptom_onset),
+        analysis_window: context.analysis_window,
         ..Default::default()
     };
     for h in causes(Some(ledger)) {
@@ -1164,6 +1167,12 @@ mod tests {
             path_na(vec![graph_read(one_service, json!([]), false)], &traceless),
             invalid,
             "one service having no edge is a path fail, not an absent graph"
+        );
+        let thresholded = "traces_service_graph_request_total > 1e9";
+        assert_eq!(
+            path_na(vec![graph_read(thresholded, json!([]), false)], &traceless),
+            invalid,
+            "a comparison empties a populated graph"
         );
         let filled = format!("{graph} or vector(0)");
         assert_eq!(

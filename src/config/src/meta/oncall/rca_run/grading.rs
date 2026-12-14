@@ -21,7 +21,10 @@ use sqlparser::{
     parser::Parser,
 };
 
-use super::{ClaimScope, EvidenceItem, Hypothesis, Polarity, Strength, TimeWindow};
+use super::{
+    ClaimScope, EvidenceItem, Hypothesis, Polarity, Strength, TimeWindow,
+    eligibility::SERVICE_GRAPH_METRIC_PREFIX,
+};
 use crate::{
     meta::{
         oncall::confidence::{COMPARE_SERVICE_VERSIONS, SignalClass, ToolCallRecord},
@@ -34,6 +37,9 @@ use crate::{
 const SERVICE_LABELS: [&str; 2] = ["service", "service_name"];
 /// PromQL that yields a series when its selector matched nothing.
 const PROMQL_FILLERS: [&str; 5] = ["absent", "absent_over_time", "or", "unless", "vector"];
+/// Wrappers that keep every series of a service-graph read.
+const PROMQL_RATES: [&str; 3] = ["rate", "irate", "increase"];
+const PROMQL_AGGREGATIONS: [&str; 2] = ["sum", "count"];
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct GradeTrust {
@@ -131,14 +137,19 @@ pub(crate) fn independent_classes(decisive: &[&ToolCallRecord]) -> usize {
     classes.len()
 }
 
-/// A claim scope rules out only where the cause could have begun: across its own onset, else
-/// across `symptom_at`, so a short read elsewhere in the incident proves nothing.
+/// A claim scope rules out only where the cause could have begun: across its own onset inside
+/// `window`, else across `symptom_at`, so a short read elsewhere in the incident proves nothing.
 pub(crate) fn rules_out_at(
     h: &Hypothesis,
     records: &[Option<&ToolCallRecord>],
     trust: &GradeTrust,
     symptom_at: Option<i64>,
+    window: Option<TimeWindow>,
 ) -> bool {
+    let onset = h
+        .onset_us
+        .filter(|at| window.is_none_or(|w| w.contains(*at)))
+        .or(symptom_at);
     let usable: Vec<(&EvidenceItem, &ToolCallRecord)> = h
         .evidence
         .iter()
@@ -157,7 +168,7 @@ pub(crate) fn rules_out_at(
         let Some(scope) = item
             .claim_scope
             .as_ref()
-            .filter(|scope| spans_onset(scope, h.onset_us.or(symptom_at)))
+            .filter(|scope| spans_onset(scope, onset))
         else {
             return false;
         };
@@ -209,16 +220,22 @@ pub(crate) fn is_runtime_read(record: &ToolCallRecord) -> bool {
     )
 }
 
-/// No label matcher and no filler, so an empty result is the whole metric's, not a selection's.
+/// Only a whole service-graph series, at most rated and summed, has an empty result that is the
+/// whole metric's; any other operator, modifier or matcher can empty a populated graph.
 pub(crate) fn promql_unfiltered(promql: &str) -> bool {
-    let filler = promql
-        .split(|c: char| !is_promql_ident(c))
-        .any(|token| PROMQL_FILLERS.contains(&token));
-    !filler
-        && promql
-            .split('{')
-            .skip(1)
-            .all(|rest| rest.trim_start().starts_with('}'))
+    let promql = promql.trim();
+    let inner = aggregated(promql).unwrap_or(promql).trim();
+    let selector = PROMQL_RATES
+        .iter()
+        .find_map(|f| {
+            inner
+                .strip_prefix(f)?
+                .trim_start()
+                .strip_prefix('(')?
+                .strip_suffix(')')
+        })
+        .unwrap_or(inner);
+    bare_graph_selector(selector)
 }
 
 fn native_reference(reference: &str) -> Option<Result<(&str, &str), ()>> {
@@ -274,6 +291,75 @@ fn region_served(scope: &ClaimScope, trust: &GradeTrust) -> bool {
     scope.region.as_deref().is_none_or(|r| {
         !trust.super_cluster && trust.serving_region.as_deref().is_none_or(|own| own == r)
     })
+}
+
+/// The body of `sum`/`count` with an optional `by`/`without` clause before or after it.
+fn aggregated(promql: &str) -> Option<&str> {
+    let rest = PROMQL_AGGREGATIONS
+        .iter()
+        .find_map(|op| promql.strip_prefix(op))?
+        .trim_start();
+    let (rest, grouped) = match grouping(rest) {
+        Some(rest) => (rest, true),
+        None => (rest, false),
+    };
+    let body = rest.strip_prefix('(')?;
+    let mut depth = 1;
+    let close = body.char_indices().find_map(|(at, c)| {
+        match c {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            _ => {}
+        }
+        (depth == 0).then_some(at)
+    })?;
+    let tail = body[close + 1..].trim();
+    let tail_ok = tail.is_empty() || (!grouped && grouping(tail) == Some(""));
+    tail_ok.then_some(&body[..close])
+}
+
+/// What follows a `by (...)` or `without (...)` clause of plain label names.
+fn grouping(text: &str) -> Option<&str> {
+    let rest = ["by", "without"]
+        .iter()
+        .find_map(|kw| text.strip_prefix(kw))?
+        .trim_start()
+        .strip_prefix('(')?;
+    let (labels, after) = rest.split_once(')')?;
+    labels
+        .chars()
+        .all(|c| is_promql_ident(c) || c == ',' || c.is_whitespace())
+        .then_some(after.trim_start())
+}
+
+/// `traces_service_graph_*`, optionally with `{}` and a plain `[range]`, and nothing else.
+fn bare_graph_selector(text: &str) -> bool {
+    let text = text.trim();
+    let end = text
+        .find(|c: char| !is_promql_ident(c))
+        .unwrap_or(text.len());
+    let (name, mut rest) = text.split_at(end);
+    if !name.starts_with(SERVICE_GRAPH_METRIC_PREFIX) {
+        return false;
+    }
+    rest = rest.trim_start();
+    if let Some(open) = rest.strip_prefix('{') {
+        let Some(after) = open.trim_start().strip_prefix('}') else {
+            return false;
+        };
+        rest = after.trim_start();
+    }
+    if let Some(open) = rest.strip_prefix('[') {
+        let Some((range, after)) = open.split_once(']') else {
+            return false;
+        };
+        let range = range.trim();
+        if range.is_empty() || !range.chars().all(|c| c.is_ascii_alphanumeric()) {
+            return false;
+        }
+        rest = after.trim_start();
+    }
+    rest.is_empty()
 }
 
 fn is_promql_ident(c: char) -> bool {
@@ -592,6 +678,7 @@ mod tests {
             &[Some(record)],
             &GradeTrust::default(),
             symptom_at,
+            None,
         )
     }
 
@@ -700,6 +787,15 @@ mod tests {
 
     /// What the grader rules out when rival h2, with no onset of its own, is read over `scope`.
     fn graded_rule_out(scope: Value, context: Value, impact: Option<TimeWindow>) -> Vec<String> {
+        graded_rule_out_with_onset(scope, context, impact, None)
+    }
+
+    fn graded_rule_out_with_onset(
+        scope: Value,
+        context: Value,
+        impact: Option<TimeWindow>,
+        onset: Option<i64>,
+    ) -> Vec<String> {
         use std::collections::BTreeMap;
 
         use crate::meta::oncall::{
@@ -711,7 +807,11 @@ mod tests {
         let item = json!({"id": "e1", "tool": SQL, "ref": call_ref("c1"),
             "polarity": "rules_out", "strength": "decisive", "observation": "no errors",
             "claim_scope": scope});
-        let ledger = ledger_of(&[hyp(1, "h2", "ruled_out", vec![item])]).unwrap();
+        let mut call = hyp(1, "h2", "ruled_out", vec![item]);
+        if let Some(onset) = onset {
+            call.input["onset"] = json!(onset);
+        }
+        let ledger = ledger_of(&[call]).unwrap();
         let log = [sql_read(
             "SELECT count(*) AS n FROM app WHERE service_name = 'checkout'",
         )];
@@ -750,6 +850,69 @@ mod tests {
         assert!(
             graded_rule_out(scope(20_000_000, 30_000_000), server, Some(INCIDENT)).is_empty(),
             "a short read elsewhere in the incident"
+        );
+    }
+
+    #[test]
+    fn only_a_whole_rated_and_summed_graph_read_is_unfiltered() {
+        let metric = "traces_service_graph_request_total";
+        for whole in [
+            "sum by (client, server) (rate(traces_service_graph_request_total[5m]))".to_string(),
+            metric.to_string(),
+            format!("{metric}{{}}[5m]"),
+            format!("irate({metric}[1m])"),
+            format!("count(increase({metric}[60000ms])) without (pod)"),
+            format!("sum without (pod) ({metric})"),
+        ] {
+            assert!(promql_unfiltered(&whole), "{whole}");
+        }
+        for narrowed in [
+            format!("{metric} > 1e9"),
+            format!("sum(rate({metric}[5m])) > 0"),
+            format!("topk(0, {metric})"),
+            format!("bottomk(0, rate({metric}[5m]))"),
+            format!("sum(rate({metric}[5m] offset 1h))"),
+            format!("rate({metric}[5m] @ 100)"),
+            format!("{metric} @ 100"),
+            format!("sum(rate({metric}[5m])) * 0"),
+            format!("{metric} and on() up"),
+            format!("{metric} or vector(0)"),
+            format!("sum({metric}) unless sum({metric})"),
+            format!("sum(rate({metric}{{server=\"app\"}}[5m]))"),
+            format!("abs({metric})"),
+            format!("sum(rate({metric}[5m:1m]))"),
+            format!("sum by (client) (rate({metric}[5m])) by (server)"),
+            "sum(rate(up[5m]))".to_string(),
+        ] {
+            assert!(!promql_unfiltered(&narrowed), "{narrowed}");
+        }
+    }
+
+    #[test]
+    fn a_rival_onset_outside_the_server_window_is_not_a_rule_out_point() {
+        let server = json!({"window_start_us": 40_000_000_i64, "window_end_us": 100_000_000_i64,
+            "first_alert_at_us": 60_000_000_i64});
+        let scope =
+            |start: i64, end: i64| json!({"service": "checkout", "start_us": start, "end_us": end});
+        assert!(
+            graded_rule_out_with_onset(
+                scope(10_000_000, 30_000_000),
+                server.clone(),
+                None,
+                Some(20_000_000)
+            )
+            .is_empty(),
+            "an onset declared before the window"
+        );
+        assert_eq!(
+            graded_rule_out_with_onset(
+                scope(45_000_000, 55_000_000),
+                server,
+                None,
+                Some(50_000_000)
+            ),
+            ["h2 statement"],
+            "an onset inside the window"
         );
     }
 
