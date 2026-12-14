@@ -1,6 +1,6 @@
 import { resetListViewState, useListViewState } from "@/composables/useListViewState";
 import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
-import { mount, flushPromises, type VueWrapper } from "@vue/test-utils";
+import { mount, flushPromises, enableAutoUnmount, type VueWrapper } from "@vue/test-utils";
 import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
 import router from "@/test/unit/helpers/router";
@@ -48,6 +48,11 @@ vi.mock("@/lib/feedback/Toast/useToast", () => ({
   toast: vi.fn(),
 }));
 
+// Navigating to "roles" or "editRole" lazy-loads these pages, large import graphs no test renders.
+vi.mock("@/layouts/MainLayout.vue", () => ({ default: { render: () => null } }));
+vi.mock("@/views/IdentityAccessManagement.vue", () => ({ default: { render: () => null } }));
+vi.mock("@/components/iam/roles/EditRole.vue", () => ({ default: { render: () => null } }));
+
 import AppRoles from "@/components/iam/roles/AppRoles.vue";
 import { getRoles, deleteRole, bulkDeleteRoles, getRoleUsers, updateRole } from "@/services/iam";
 import users from "@/services/users";
@@ -93,6 +98,11 @@ async function mountAppRoles({ realConfirm = false } = {}) {
   await flushPromises();
   return wrapper;
 }
+
+// Route guards read the store through an installed app; this one outlives each test's page.
+mount({ render: () => null }, { global: { plugins: [store, router] } });
+// A page left mounted reacts to later navigations: one deep link reopened every earlier test's drawer.
+enableAutoUnmount(afterEach);
 
 afterEach(() => {
   vi.clearAllMocks();
