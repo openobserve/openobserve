@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import { useAlertCreation } from "./useAlertCreation";
+import { formPrefillRevision, useAlertCreation } from "./useAlertCreation";
 import {
   ALERT_PREFILL_KEY,
   readAlertPrefill,
@@ -110,4 +110,20 @@ describe("useAlertCreation", () => {
     expect(openAlertCreation(prefill())).toBe(true);
     expect(mockRouterPush).toHaveBeenCalledTimes(1);
   });
+
+  it.each(["addAlert", "addAnomalyDetection", "editAlert", "editAnomalyDetection"])(
+    "asks the open form to re-apply the prefill when launched from %s",
+    async (name) => {
+      mockRouterPush.mockResolvedValue(undefined);
+      const before = formPrefillRevision.value;
+      const { openAlertCreation } = useAlertCreation({
+        router: { push: mockRouterPush, currentRoute: { value: { name, fullPath: "/x" } } },
+        store: mockStore,
+      });
+      openAlertCreation(prefill({ source: "library" }));
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(formPrefillRevision.value).toBe(before + 1);
+    },
+  );
 });

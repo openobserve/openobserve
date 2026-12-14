@@ -96,6 +96,8 @@ export const closeAlertCreationDialog = (): void => {
 /** Bumped when a prefill lands on the add-alert route already open, whose form does not remount on its own. */
 export const formPrefillRevision = ref(0);
 
+const FORM_ROUTES = ["addAlert", "editAlert", "addAnomalyDetection", "editAnomalyDetection"];
+
 export interface UseAlertCreationDeps {
   /** Supplied by callers outside a setup() context, which cannot call useRouter/useStore. */
   router?: any;
@@ -130,7 +132,8 @@ export const useAlertCreation = (deps: UseAlertCreationDeps = {}) => {
         : normalized,
     );
 
-    const onOpenForm = router.currentRoute?.value?.name === "addAlert";
+    // Every one of these renders AddAlertView, so the form is reused rather than remounted.
+    const onOpenForm = FORM_ROUTES.includes(router.currentRoute?.value?.name);
     const navigation = router.push({
       name: "addAlert",
       query: {
