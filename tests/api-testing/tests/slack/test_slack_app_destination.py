@@ -91,7 +91,8 @@ def test_an_oncall_room_needs_the_confirm_naming_team_and_webhook(
 ) -> None:
     hook = name("pay-slack")
     assert client.post("alerts/destinations", json=webhook_body(hook, workspace["team"], ROOM), org=slack_org).status_code == 200
-    team = client.post("oncall/teams", json={"name": name("payments"), "timezone": "UTC"}, org=slack_org)
+    body = {"name": name("payments"), "timezone": "UTC", "members": [client.email]}
+    team = client.post("oncall/teams", json=body, org=slack_org)
     if team.status_code == 404:
         harness_skip("on-call is off; start the server with O2_ONCALL_ENABLED=true")
     assert team.status_code in (200, 201), team.text

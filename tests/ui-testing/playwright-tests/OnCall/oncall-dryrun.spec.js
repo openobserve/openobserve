@@ -45,7 +45,6 @@ const PageManager = require('../../pages/page-manager.js');
 const {
   isOnCallAvailable,
   createTeam,
-  addTeamMembers,
   whoIsOnCall,
   createOwnershipRule,
   seedOnCallStream,
@@ -122,8 +121,7 @@ test.describe('On-call dry runs', {
   async function seedRoutableTeam(page, testInfo, tag) {
     const prefix = uniqueName(`${workerPrefix(testInfo)}_${tag}`);
     const emails = await createOrgUsers(page, prefix, 3);
-    const team = await createTeam(page, { name: `${prefix}_team` });
-    await addTeamMembers(page, team.id, emails);
+    const team = await createTeam(page, { name: `${prefix}_team`, members: emails });
     const service = `${prefix}_svc`;
     await createOwnershipRule(page, { teamId: team.id, dimensions: { [SERVICE_DIMENSION]: service } });
     return { prefix, emails, team, service };

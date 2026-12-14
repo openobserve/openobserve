@@ -3,7 +3,7 @@
 const { test, expect, navigateToBase } = require('../utils/enhanced-baseFixtures.js');
 const testLogger = require('../utils/test-logger.js');
 const PageManager = require('../../pages/page-manager.js');
-const { addTeamMembers, createOrg, createTeam, rotation, setTeamSchedule, uniqueName, withOrg } = require('../utils/oncall-seed.js');
+const { createOrg, createTeam, rotation, setTeamSchedule, uniqueName, withOrg } = require('../utils/oncall-seed.js');
 const {
   TelephonyMock,
   clearOrgFixtures,
@@ -141,8 +141,7 @@ test.describe(
         // D14: phone ticks default only once a rotation exists; a team with none is the whole-team fallback, Email alone.
         const team = await withOrg(org.id, async () => {
           const member = await createPerson(page, prefix);
-          const created = await createTeam(page, { name: `${prefix}_team`, timezone: 'UTC' });
-          await addTeamMembers(page, created.id, [member.email]);
+          const created = await createTeam(page, { name: `${prefix}_team`, timezone: 'UTC', members: [member.email] });
           await setTeamSchedule(page, created.id, {
             timezone: 'UTC',
             rotations: [rotation({ id: 'Primary', members: [member.email] })],

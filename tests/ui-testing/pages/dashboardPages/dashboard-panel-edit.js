@@ -24,6 +24,9 @@ export default class DashboardPanel {
     this.downloadCsv = page.locator(
       '[data-test="dashboard-panel-download-as-csv-btn"]'
     );
+    this.downloadSubmenu = page.locator(
+      '[data-test="dashboard-panel-download-submenu"]'
+    );
     this.moveTab = page.locator(
       '[data-test="dashboard-move-to-another-panel"]'
     );
@@ -147,6 +150,7 @@ export default class DashboardPanel {
     await this.page
       .locator(`[data-test="dashboard-edit-panel-${panelName}-dropdown"]`)
       .click();
+    await this.downloadSubmenu.click();
     await this.downloadJson.waitFor({ state: "visible" });
     await this.downloadJson.click();
   }
@@ -156,6 +160,7 @@ export default class DashboardPanel {
     await this.page
       .locator(`[data-test="dashboard-edit-panel-${panelName}-dropdown"]`)
       .click();
+    await this.downloadSubmenu.click();
     await this.downloadCsv.waitFor({ state: "visible" });
     await this.downloadCsv.click();
   }

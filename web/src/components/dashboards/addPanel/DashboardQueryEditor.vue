@@ -272,6 +272,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     !dashboardPanelData.data.queries[dashboardPanelData.layout.currentQueryIndex]
                       .customQuery
                   "
+                  :read-only-message="t('panel.builderReadOnlyMessage')"
                   :hide-nl-toggle="
                     !dashboardPanelData.data.queries[dashboardPanelData.layout.currentQueryIndex]
                       .customQuery

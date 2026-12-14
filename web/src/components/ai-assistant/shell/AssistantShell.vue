@@ -956,7 +956,9 @@ const chromeClasses = computed(() => {
         ? "bg-surface-tint-accent [&_[data-test=assistant-thread-title]]:text-text-heading"
         : "bg-surface-panel [&_[data-test=assistant-thread-title]]:text-text-secondary",
     ];
-  return [base, props.sheet ? "h-11" : "h-10 max-md:h-11"];
+  if (props.sheet) return [base, "h-11"];
+  if (props.placement === "sidebar") return [base, "h-toolbar-row"];
+  return [base, "h-10 max-md:h-11"];
 });
 const readingWidth = computed(() =>
   props.placement === "full" ? "mx-auto w-full max-w-180" : undefined,

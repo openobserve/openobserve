@@ -9562,6 +9562,10 @@
     "chartTooltipSingle": "Enkel",
     "chartTooltipAll": "Alle reeksen",
     "tooltipSort": "Volgorde tooltip",
+    "tooltipTimeFormat": "Tijdnotatie tooltip",
+    "tooltipTimeFormatDateTime": "Datum en tijd",
+    "tooltipTimeFormatDate": "Alleen datum",
+    "tooltipTimeFormatTime": "Alleen tijd",
     "sortNone": "Geen",
     "sortUnsorted": "Ongesorteerd",
     "connectNullsThreshold": "Gaten verbinden tot (seconden)",
@@ -30204,7 +30208,6 @@
     "rotationPreviewEmpty": "Kies personen en een eerste overdracht om te zien wie wanneer piket heeft.",
     "rotationPreviewNow": "Nu – {until}",
     "defaultRotationName": "Rotatie",
-    "teamCreatedWithoutMembers": "Het team is aangemaakt, maar de leden konden niet worden toegevoegd. Voeg ze toe op het tabblad Leden.",
     "teamCreatedWithoutRotation": "Het team en de leden zijn aangemaakt, maar de rotatie kon niet worden opgeslagen. Stel deze in op het tabblad Planning.",
     "membersNextStep": "Volgende: open Planning om aan te geven wie Primair is en hoe vaak de dienst overgaat.",
     "scheduleNeedsMembers": "Voeg eerst personen toe op het tabblad Leden — een rotatie kan alleen personen bevatten die deel uitmaken van het team.",
@@ -40239,6 +40242,7 @@
       "gateAge": "Nog niet als ongebruikt beoordeeld: de stream is jonger dan het venster van {window} dagen."
     },
     "period": {
+      "patternCoverage": "Tekstpatronen zijn geanalyseerd voor {covered} van de afgelopen {days} dagen",
       "queries": "Query's: laatste {days} dagen",
       "sizes": "{queries} · Groottes: {files} bestanden gesampled uit de laatste 7 dagen, {time}",
       "values": "Rijen: laatste 24 uur, opgevraagd wanneer je een veld opent",

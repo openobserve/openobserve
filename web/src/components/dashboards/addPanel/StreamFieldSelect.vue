@@ -19,6 +19,7 @@ import { defineComponent, ref, watch, computed, inject } from "vue";
 import { useI18nTyped } from "@/types/i18n";
 import useDashboardPanelData from "@/composables/dashboard/useDashboardPanel";
 import useStreams from "@/composables/useStreams";
+import { joinStreamTypeOf } from "@/utils/dashboard/dashboardAutoQueryBuilder";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
 import type { SelectModelValue } from "@/lib/forms/Select/OSelect.types";
 
@@ -100,13 +101,15 @@ export default defineComponent({
       return null;
     });
 
-    async function loadStreamFields(streamName: string) {
-      if (!streamName) return null;
+    async function loadStreamFields(stream: any) {
+      if (!stream?.stream) return null;
+      const panelStreamType =
+        dashboardPanelData.data.queries[dashboardPanelData.layout.currentQueryIndex].fields
+          .stream_type;
       try {
         return await getStream(
-          streamName,
-          dashboardPanelData.data.queries[dashboardPanelData.layout.currentQueryIndex].fields
-            .stream_type ?? "logs",
+          stream.stream,
+          joinStreamTypeOf(stream, panelStreamType) ?? "logs",
           true,
         );
       } catch {
@@ -125,7 +128,7 @@ export default defineComponent({
 
       groups.value = await Promise.all(
         props.streams.map(async (stream: any) => {
-          const schema = await loadStreamFields(stream.stream);
+          const schema = await loadStreamFields(stream);
           const label = stream.streamAlias
             ? `${stream.stream}(${stream.streamAlias})`
             : `${stream.stream}`;

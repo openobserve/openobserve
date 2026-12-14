@@ -360,6 +360,14 @@ describe("Command K palette", () => {
     ]);
     expect(document.querySelector('[data-test="command-palette-searching"]')).toBeNull();
   });
+  it("shows placeholder rows when a later search leaves nothing visible", async () => {
+    await setup();
+    await search("payment");
+    vi.mocked(resources.search).mockReturnValueOnce(new Promise(() => {}));
+    await search("zzz");
+    expect(document.querySelector('[data-test^="command-entry-function:"]')).toBeNull();
+    expect(document.querySelector('[data-test="command-palette-searching"]')).not.toBeNull();
+  });
   it("starts a reopened palette without the previous session's results", async () => {
     const { wrapper } = await setup();
     await search("payment");

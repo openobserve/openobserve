@@ -223,6 +223,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 >
                   {{ t("alerts.minutes") }}
                 </div>
+                <template v-if="silenceLookBackNote">
+                  <OIcon
+                    name="info"
+                    size="sm"
+                    class="text-text-secondary ms-2 cursor-pointer"
+                    :label="silenceLookBackNote"
+                    data-test="alert-settings-silence-lookback-note"
+                  />
+                  <OTooltip :content="silenceLookBackNote" side="right" />
+                </template>
               </div>
               <div
                 v-if="silenceError"
@@ -348,6 +358,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
         <div
           v-if="incidentsEnabled && formData?.creates_incident"
+          ref="incidentTitleFieldRef"
           class="mb-4! flex items-start max-md:gap-3"
         >
           <div class="text-text-heading flex h-7 w-47.5 items-center font-semibold max-md:w-auto">
@@ -505,6 +516,13 @@ import { FORM_CONTEXT_KEY } from "@/lib/forms/Form/OForm.types";
 import { firstFieldError } from "@/lib/forms/Form/fieldError";
 import { convertMinutesToCron, getCronIntervalDifferenceInSeconds } from "@/utils/zincutils";
 
+interface LookBackSchedule {
+  frequency?: number | string;
+  frequency_type?: string;
+  cron?: string;
+  silence?: number | string;
+}
+
 export default defineComponent({
   name: "Step3AlertConditions",
   components: {
@@ -546,6 +564,11 @@ export default defineComponent({
     },
     // The parent refuses to save without a target (an AutoObserve draft), so the hint must not call it optional.
     destinationRequired: {
+      type: Boolean,
+      default: false,
+    },
+    // A saved alert's schedule is the user's, so the look back window never rewrites it.
+    beingUpdated: {
       type: Boolean,
       default: false,
     },
@@ -603,6 +626,7 @@ export default defineComponent({
     const destinationsFieldRef = ref<any>(null);
     const pendingPeriodFieldRef = ref<any>(null);
     const keepFiringForFieldRef = ref<HTMLElement | null>(null);
+    const incidentTitleFieldRef = ref<HTMLElement | null>(null);
 
     // Period / silence are composite "number + Minutes addon" fields: a 5.4rem
     // OFormInput glued to a unit block. OFormInput renders its message INSIDE
@@ -746,13 +770,13 @@ export default defineComponent({
       }
     };
 
-    // Period typed → cross-step CASCADE (period drives frequency / cron /
-    // timezone / silence). The ancestor AddAlert listens to @update:trigger
-    // (updateTriggerCondition → setFieldValue) and writes the whole
-    // trigger_condition into the ONE form, so the visible silence field
-    // auto-fills. The period field value itself is already written into the form
-    // by its own OFormInput binding; it rides on the emit so the parent write
-    // does not revert it.
+    // Kept across a cleared field, so retyping the period does not cut Check every and Cooldown loose.
+    let previousPeriod: number | null = null;
+    // Check every that kept its value only because the period fell below the org minimum; it still follows.
+    let heldFrequency: number | null = null;
+
+    // AddAlert writes the emitted trigger into the one form. The field's own binding writes the
+    // period only after this listener, so the emit carries the new period and the form still holds the old.
     const handlePeriodChange = (val: unknown) => {
       const periodValue = Number(val);
       // Spread the FRESH form value, not `props.formData.trigger_condition`.
@@ -767,15 +791,49 @@ export default defineComponent({
         ...currentTrigger,
         period: val,
       };
+      if (Number(currentTrigger?.period) > 0) previousPeriod = Number(currentTrigger.period);
       if (periodValue && periodValue > 0) {
-        const minFrequency = Math.ceil(store.state?.zoConfig?.min_auto_refresh_interval / 60) || 10;
-        if (periodValue >= minFrequency) nextTrigger.frequency = periodValue;
-        nextTrigger.cron = convertMinutesToCron(periodValue);
         if (!nextTrigger.timezone) nextTrigger.timezone = getBrowserTimezone();
-        nextTrigger.silence = periodValue;
+        if (!props.beingUpdated) followPeriod(currentTrigger, nextTrigger, periodValue);
       }
       emit("update:trigger", nextTrigger);
     };
+
+    // A field that still equals the old period is taken to follow it, even if the user typed that value.
+    const followPeriod = (
+      current: LookBackSchedule | undefined,
+      next: LookBackSchedule,
+      period: number,
+    ) => {
+      const follows = (value: unknown) =>
+        previousPeriod !== null && Number(value) === previousPeriod;
+      const minFrequency = Math.ceil(store.state?.zoConfig?.min_auto_refresh_interval / 60) || 10;
+      const matched: { frequency?: number; silence?: number } = {};
+      const frequencyFollows =
+        follows(current?.frequency) ||
+        (heldFrequency !== null && Number(current?.frequency) === heldFrequency);
+      heldFrequency = null;
+      if (current?.frequency_type !== "cron" && frequencyFollows) {
+        if (period >= minFrequency) {
+          next.frequency = period;
+          matched.frequency = period;
+        } else heldFrequency = Number(current?.frequency);
+        next.cron = convertMinutesToCron(period);
+      }
+      if (follows(current?.silence)) {
+        next.silence = period;
+        matched.silence = period;
+      }
+      setFV("_ui.matchedLookBack", matched);
+    };
+
+    // The note stays while the field still holds the value the look back window gave it.
+    const silenceLookBackNote = computed(() => {
+      const matched = fv("_ui.matchedLookBack")?.silence;
+      return matched !== undefined && Number(fv("trigger_condition.silence")) === matched
+        ? t("alerts.alertSettings.matchesLookBack", { value: matched })
+        : "";
+    });
 
     // ── Recovery ────────────────────────────────────────────────────────────
     // Platform destinations are resolved by the server itself (it closes the
@@ -868,12 +926,14 @@ export default defineComponent({
       incidentsEnabled,
       repeatSuppressionAvailable,
       handlePeriodChange,
+      silenceLookBackNote,
       // Field refs for the parent focus manager
       periodFieldRef,
       silenceFieldRef,
       destinationsFieldRef,
       pendingPeriodFieldRef,
       keepFiringForFieldRef,
+      incidentTitleFieldRef,
       periodError,
       isForecastMode,
       silenceError,

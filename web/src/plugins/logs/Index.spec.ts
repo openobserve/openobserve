@@ -1791,6 +1791,39 @@ describe("Logs Index", async () => {
       expect(noStreamSelected().exists()).toBe(true);
     });
 
+    const searchBar = () => wrapper.findComponent({ name: "ComponentSearchSearchBar" });
+
+    it("tells the search bar the org has no data while its only stream is internal", async () => {
+      await setStreams([calibration]);
+
+      expect(searchBar().props("noStreamsInOrg")).toBe(true);
+      const run = wrapper.find('[data-test="logs-search-bar-refresh-btn"]');
+      expect(run.attributes("aria-disabled")).toBe("true");
+      expect(run.attributes("disabled")).toBeUndefined();
+    });
+
+    it("leaves the search bar enabled while the picked stream's fields load", async () => {
+      await setStreams([]);
+      wrapper.vm.searchObj.loadingStream = true;
+      await flushPromises();
+
+      expect(searchBar().props("noStreamsInOrg")).toBe(false);
+    });
+
+    // The first ingested stream arrives through the stream list, so nothing needs a reload.
+    it("enables the search bar again as soon as a user stream appears", async () => {
+      await setStreams([calibration]);
+      expect(searchBar().props("noStreamsInOrg")).toBe(true);
+
+      wrapper.vm.searchObj.data.stream.streamLists = [
+        calibration,
+        { label: "app_logs", value: "app_logs", internal: false },
+      ];
+      await flushPromises();
+
+      expect(searchBar().props("noStreamsInOrg")).toBe(false);
+    });
+
     it("keeps an explicitly selected internal stream out of the empty-org state", async () => {
       await setStreams([calibration], { selectedStream: [calibration.value] });
 

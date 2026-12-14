@@ -18,9 +18,10 @@ use axum::{
     extract::{Path, Query},
     response::Response,
 };
+use config::meta::audit::{ChangeAction, ObjectType};
 use db::authz::{remove_ownership, set_ownership};
 use infra::table::re_pattern::PatternEntry;
-use openobserve_api_common::extractors::Headers;
+use openobserve_api_common::{extractors::Headers, request::bulk_change};
 use openobserve_core::auth::UserEmail;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -173,7 +174,8 @@ pub async fn save(
     {
         Ok(entry) => {
             set_ownership(&org_id, "re_patterns", Authz::new(&entry.id)).await;
-            MetaHttpResponse::ok("Pattern created successfully")
+            config::meta::audit::AuditChange::created(ObjectType::RegexPattern, &entry.id)
+                .attach(MetaHttpResponse::ok("Pattern created successfully"))
         }
         Err(e) => MetaHttpResponse::bad_request(e),
     }
@@ -446,11 +448,14 @@ pub async fn delete_bulk(
         }
     }
 
-    MetaHttpResponse::json(BulkDeleteResponse {
-        successful,
-        unsuccessful,
-        err,
-    })
+    let deleted = successful.iter().map(|id| (ObjectType::RegexPattern, id));
+    bulk_change(&org_id, ChangeAction::Delete, deleted).attach(MetaHttpResponse::json(
+        BulkDeleteResponse {
+            successful,
+            unsuccessful,
+            err,
+        },
+    ))
 }
 
 /// update the pattern for given id

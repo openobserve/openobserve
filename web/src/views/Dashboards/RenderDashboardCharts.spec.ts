@@ -1690,7 +1690,7 @@ describe("RenderDashboardCharts", () => {
 
     const PanelContainerStub = {
       name: "PanelContainer",
-      props: ["data", "allowPointExplore"],
+      props: ["data", "allowPointExplore", "autoTooltipTimeFormat"],
       template: '<div data-test="panel-container-stub"></div>',
     };
     const panelSchema = {
@@ -1742,6 +1742,19 @@ describe("RenderDashboardCharts", () => {
         true,
       );
       expect(wrapper.findComponent({ name: "ViewPanel" }).props("allowPointExplore")).toBe(true);
+    });
+
+    it("names unset tooltip times by bucket on the panels and the View Panel only when the host opts in", async () => {
+      const autoTimeFormat = (name: string) =>
+        wrapper.findComponent({ name }).props("autoTooltipTimeFormat");
+      await mountWith({});
+      expect(autoTimeFormat("PanelContainer")).toBe(false);
+      expect(autoTimeFormat("ViewPanel")).toBe(false);
+      wrapper.unmount();
+
+      await mountWith({ autoTooltipTimeFormat: true });
+      expect(autoTimeFormat("PanelContainer")).toBe(true);
+      expect(autoTimeFormat("ViewPanel")).toBe(true);
     });
   });
 });

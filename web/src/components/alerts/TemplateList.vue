@@ -54,6 +54,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           size="sm-action"
           @click="importTemplate"
           data-test="template-import"
+          icon-left="file-import"
           >{{ t(`dashboard.import`) }}</OButton
         >
       </template>

@@ -173,11 +173,42 @@ describe("DashboardLogDrawer filters", () => {
     expect(firstSql()).toBe(`SELECT * FROM "app" ORDER BY _timestamp DESC`);
   });
 
-  it("refuses a chart filter whose field is not a plain identifier", async () => {
+  it("quotes a field that is not a plain identifier, so it reads as one column name", async () => {
     mountWith({ filters: [{ field: "a; DROP", value: 1 }] });
+    await flushPromises();
+    expect(firstSql()).toBe(`SELECT * FROM "app" WHERE "a; DROP" = 1 ORDER BY _timestamp DESC`);
+  });
+
+  it("searches a stream named with a dash, grouped by a field with an at sign", async () => {
+    mountWith({ stream: "app-logs", filters: [{ field: "@service", value: "cart" }] });
+    await flushPromises();
+    expect(firstSql()).toBe(
+      `SELECT * FROM "app-logs" WHERE "@service" = 'cart' ORDER BY _timestamp DESC`,
+    );
+  });
+
+  it("a table cell on such names opens its search too, rather than refusing it", async () => {
+    mountWith({ stream: "app-logs", field: "user-agent", value: "curl", filters: undefined });
+    await flushPromises();
+    expect(firstSql()).toBe(
+      `SELECT * FROM "app-logs" WHERE "user-agent" = 'curl' ORDER BY _timestamp DESC`,
+    );
+  });
+
+  it("refuses a stream name that would close its double quotes", async () => {
+    mountWith({ stream: 'app"x', filters: [] });
     await flushPromises();
     expect(fetchQueryDataWithHttpStream).not.toHaveBeenCalled();
   });
+
+  it.each(["*", '"*"', "  "])(
+    "refuses a filter on %j, which names no one column",
+    async (field) => {
+      mountWith({ filters: [{ field, value: 1 }] });
+      await flushPromises();
+      expect(fetchQueryDataWithHttpStream).not.toHaveBeenCalled();
+    },
+  );
 
   it("a chart point shows no Applied row: the time picker and the SQL show what runs", async () => {
     const wrapper = mountWith({

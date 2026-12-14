@@ -30,7 +30,6 @@ vi.mock("@/services/oncall", () => ({
   default: {
     createTeam: vi.fn(),
     updateTeam: vi.fn(),
-    addMembers: vi.fn(),
     getSchedule: vi.fn(),
     setSchedule: vi.fn(),
   },
@@ -45,7 +44,7 @@ const ORG_USERS = [{ email: "ana@o2.ai" }, { email: "bob@o2.ai" }];
 const stubs = {
   ODrawer: {
     name: "ODrawer",
-    props: ["open", "primaryButtonLabel"],
+    props: ["open", "primaryButtonLabel", "primaryButtonDisabled"],
     template: "<div v-if='open'><slot /></div>",
   },
 };
@@ -81,7 +80,6 @@ describe("OnCallTeamForm", () => {
     vi.clearAllMocks();
     users.orgUsers.mockResolvedValue({ data: { data: ORG_USERS } } as any);
     oncall.createTeam.mockResolvedValue({ data: { id: "team_new" } } as any);
-    oncall.addMembers.mockResolvedValue({ data: [] } as any);
     oncall.getSchedule.mockResolvedValue({ data: null } as any);
     oncall.setSchedule.mockResolvedValue({ data: {} } as any);
   });
@@ -107,7 +105,7 @@ describe("OnCallTeamForm", () => {
 
   /// The design asks for one form (architecture/02 §4): a team that cannot page
   /// anybody is not a created team, and it used to take three more screens.
-  it("creates the team, its members and its rotation from one submit", async () => {
+  it("creates the team with its members in one call, then its rotation", async () => {
     const wrapper = render();
     await flushPromises();
 
@@ -121,12 +119,10 @@ describe("OnCallTeamForm", () => {
     await flushPromises();
 
     expect(oncall.createTeam).toHaveBeenCalledOnce();
-    expect(oncall.addMembers).toHaveBeenCalledWith(
-      expect.objectContaining({
-        team_id: "team_new",
-        data: { user_emails: ["ana@o2.ai", "bob@o2.ai"] },
-      }),
-    );
+    expect((oncall.createTeam.mock.calls[0][0] as any).data.members).toEqual([
+      "ana@o2.ai",
+      "bob@o2.ai",
+    ]);
 
     const schedule = oncall.setSchedule.mock.calls[0][0] as any;
     expect(schedule.team_id).toBe("team_new");
@@ -507,19 +503,39 @@ describe("OnCallTeamForm", () => {
     expect(rotations[0].shift_rules[0].members).toEqual(["ana@o2.ai"]);
   });
 
-  // Nobody picked is a legitimate way to create a team, and an empty rotation
-  // would be rejected by the server anyway.
-  it("skips both follow-ups when no members were picked", async () => {
+  // R3: a team needs a member, so Create waits for one; editing never asks.
+  it("keeps Create disabled until a member is picked", async () => {
     const wrapper = render();
     await flushPromises();
+    const disabled = () =>
+      wrapper.findComponent({ name: "ODrawer" }).props("primaryButtonDisabled");
 
-    setValues(wrapper, { name: "Payments" });
-    await submit(wrapper);
+    expect(disabled()).toBe(true);
+    setValues(wrapper, { members: ["ana@o2.ai"] });
     await flushPromises();
+    expect(disabled()).toBe(false);
 
-    expect(oncall.createTeam).toHaveBeenCalledOnce();
-    expect(oncall.addMembers).not.toHaveBeenCalled();
-    expect(oncall.setSchedule).not.toHaveBeenCalled();
+    const edit = render({ id: "t1", name: "Payments", timezone: "UTC" });
+    await flushPromises();
+    expect(edit.findComponent({ name: "ODrawer" }).props("primaryButtonDisabled")).toBe(false);
+  });
+
+  // L1: the empty Members field says why Create is disabled.
+  it("asks for at least one person until a member is picked", async () => {
+    const wrapper = render();
+    await flushPromises();
+    const hint = () =>
+      wrapper
+        .find('[data-test="oncall-team-form-members"]')
+        .findComponent({ name: "OSelect" })
+        .props("helpText");
+
+    expect(hint()).toBe("Add at least one person");
+    setValues(wrapper, { members: ["ana@o2.ai"] });
+    await flushPromises();
+    expect(hint()).toBe(
+      "The order people take the shift. The next in the list takes over at the handover.",
+    );
   });
 
   /// The whole teams prefix, not the new team's own: nothing is cached under an
@@ -556,7 +572,7 @@ describe("OnCallTeamForm", () => {
     await submit(wrapper);
     await flushPromises();
 
-    expect(oncall.addMembers).toHaveBeenCalledOnce();
+    expect(oncall.createTeam).toHaveBeenCalledOnce();
     expect(wrapper.emitted("saved")).toBeTruthy();
   });
 

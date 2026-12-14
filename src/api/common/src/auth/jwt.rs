@@ -183,12 +183,17 @@ pub async fn process_token(
         sub.as_deref(),
         path,
         &variants,
-        provision_sso_user(
-            res.0,
-            dec_token.claims,
-            sso_user,
-            SignInConnector { subject, entry },
-            sign_up,
+        // Sign-in runs outside the audit layer, so the org removals its claims cause need an
+        // actor.
+        config::meta::audit::audit_ctx::scope(
+            config::meta::audit::AuditCtx::job("sso_org_sync", ""),
+            provision_sso_user(
+                res.0,
+                dec_token.claims,
+                sso_user,
+                SignInConnector { subject, entry },
+                sign_up,
+            ),
         ),
     )
     .await?

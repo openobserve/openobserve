@@ -520,7 +520,7 @@ mod tests {
         },
         testkit::{
             Fake, HOST, SLUG, connect, elapsed_until, free_port, is_closed, local_plan, near,
-            plain_get, proxied, proxy_header,
+            plain_get, proxied, proxy_header, raise_open_file_limit,
         },
         *,
     };
@@ -1005,6 +1005,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_redirect_pool_is_bounded_and_none_waits_while_health_keeps_its_own() {
+        raise_open_file_limit();
         let (running, ..) = serving(trusted()).await;
         let redirect = running.redirect_addr().unwrap();
         let mut held = Vec::new();

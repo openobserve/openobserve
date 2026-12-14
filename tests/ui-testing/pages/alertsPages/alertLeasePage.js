@@ -69,7 +69,10 @@ export class AlertLeasePage {
   recordListFetches() {
     const urls = [];
     this.page.on('request', (request) => {
-      if (request.method() === 'GET' && /\/api\/v2\/[^/]+\/alerts\?/.test(request.url())) urls.push(request.url());
+      if (request.method() !== 'GET') return;
+      const url = new URL(request.url());
+      // Starter-pack lookups share this endpoint but always filter by tags; the list never sends tags.
+      if (/\/api\/v2\/[^/]+\/alerts$/.test(url.pathname) && !url.searchParams.has('tags')) urls.push(request.url());
     });
     return urls;
   }

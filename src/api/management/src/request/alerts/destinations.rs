@@ -21,9 +21,13 @@ use axum::{
     http::StatusCode,
     response::Response,
 };
-use config::meta::{alerts::content_spec::ContentSpec, destinations::Module};
+use config::meta::{
+    alerts::content_spec::ContentSpec,
+    audit::{ChangeAction, ObjectType},
+    destinations::Module,
+};
 use db::alerts::destinations::DestinationError;
-use openobserve_api_common::extractors::Headers;
+use openobserve_api_common::{extractors::Headers, request::bulk_change};
 #[cfg(feature = "enterprise")]
 use openobserve_core::auth::check_permissions;
 use openobserve_core::{
@@ -434,11 +438,15 @@ pub async fn save_destination(
         Err(e) => return destination_error_response(e),
     };
     match destinations::save_by("", dest, true, &user_email.user_id).await {
-        Ok(v) => MetaHttpResponse::json(
+        Ok(v) => config::meta::audit::AuditChange::created(
+            config::meta::audit::ObjectType::Destination,
+            &v.name,
+        )
+        .attach(MetaHttpResponse::json(
             MetaHttpResponse::message(StatusCode::OK, "Destination saved")
                 .with_id(v.id.map(|id| id.to_string()).unwrap_or_default())
                 .with_name(v.name),
-        ),
+        )),
         Err(e) => destination_error_response(e),
     }
 }
@@ -742,11 +750,14 @@ pub async fn delete_destination_bulk(
             }
         }
     }
-    MetaHttpResponse::json(BulkDeleteResponse {
-        successful,
-        unsuccessful,
-        err,
-    })
+    let deleted = successful.iter().map(|id| (ObjectType::Destination, id));
+    bulk_change(&org_id, ChangeAction::Delete, deleted).attach(MetaHttpResponse::json(
+        BulkDeleteResponse {
+            successful,
+            unsuccessful,
+            err,
+        },
+    ))
 }
 
 /// ListPrebuiltDestinations

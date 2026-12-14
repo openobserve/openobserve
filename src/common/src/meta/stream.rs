@@ -23,8 +23,6 @@ use config::{
     },
     utils::json,
 };
-#[cfg(feature = "enterprise")]
-use o2_enterprise::enterprise;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -51,18 +49,6 @@ pub struct Stream {
     /// Days the stream keeps data with no value of its own, 0 for forever; set by the schema read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inherited_retention_days: Option<i64>,
-}
-
-#[cfg(feature = "enterprise")]
-impl From<Stream> for enterprise::recommendations::meta::Stream {
-    fn from(value: Stream) -> Self {
-        Self {
-            name: value.name,
-            stream_type: value.stream_type,
-            stats: value.stats,
-            settings: value.settings,
-        }
-    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]

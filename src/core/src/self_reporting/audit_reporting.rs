@@ -25,15 +25,14 @@ use anyhow::{Result, anyhow};
 use common::infra::config::MAXMIND_DB_CLIENT;
 use config::utils::json;
 use o2_enterprise::enterprise::common::{
-    auditor::{self, AuditMessage},
+    auditor::{self, AuditMessage, Pending},
     config::get_config as get_o2_config,
 };
-use proto::cluster_rpc::{IngestionRequest, IngestionResponse};
+use proto::cluster_rpc::{IngestionData, IngestionRequest, IngestionResponse};
 use reqwest::header::{AUTHORIZATION, CONTENT_TYPE};
 use tokio::task::JoinSet;
 
 const AUDIT_REPORTING_TIMEOUT: Duration = Duration::from_secs(30);
-const AUDIT_REQUEUE_CAP_BATCHES: usize = 20;
 
 static REMOTE_POSTS: LazyLock<Mutex<JoinSet<()>>> = LazyLock::new(|| Mutex::new(JoinSet::new()));
 
@@ -42,7 +41,6 @@ struct ReportingSettings {
     mode: String,
     url: String,
     creds: String,
-    batch_size: usize,
     timeout: Duration,
 }
 
@@ -53,19 +51,23 @@ impl ReportingSettings {
             mode: cfg.common.audit_reporting_mode.clone(),
             url: cfg.common.audit_reporting_url.clone(),
             creds: cfg.common.audit_reporting_creds.clone(),
-            batch_size: cfg.common.audit_batch_size,
             timeout: AUDIT_REPORTING_TIMEOUT,
         }
     }
-
-    fn requeue_cap(&self) -> usize {
-        self.batch_size.saturating_mul(AUDIT_REQUEUE_CAP_BATCHES)
-    }
 }
 
-/// Publishes one audit batch per `O2_AUDIT_REPORTING_MODE`, following usage reporting.
-pub(crate) async fn publish(request: IngestionRequest) -> Result<IngestionResponse> {
-    publish_with(&ReportingSettings::from_config(), request, ingest_locally).await
+/// Publishes one audit batch per `O2_AUDIT_REPORTING_MODE`, to the destinations `pending` names.
+pub(crate) async fn publish(
+    request: IngestionRequest,
+    pending: Pending,
+) -> Result<IngestionResponse> {
+    publish_with(
+        &ReportingSettings::from_config(),
+        request,
+        pending,
+        ingest_locally,
+    )
+    .await
 }
 
 /// Waits for the remote POSTs still running, so the shutdown flush does not lose its batch.
@@ -91,6 +93,7 @@ pub(crate) async fn add_geo_info(rows: &mut [json::Value]) {
 async fn publish_with<F, Fut>(
     settings: &ReportingSettings,
     request: IngestionRequest,
+    pending: Pending,
     local_write: F,
 ) -> Result<IngestionResponse>
 where
@@ -99,29 +102,31 @@ where
 {
     let mode = settings.mode.as_str();
     if mode == "local" {
-        return local_write(request).await;
+        return succeeded(local_write(request).await);
     }
 
-    // Never return Err below: auditor pushes an Err batch back, so the remote would get it twice.
+    // Never return Err below: each failed destination requeues only for itself.
     let body = request.data.as_ref().map(|data| data.data.clone());
-    if let Some(body) = body.as_deref()
+    if pending != Pending::Local
+        && let Some(body) = body.as_deref()
         && !settings.url.is_empty()
         && !settings.creds.is_empty()
     {
         spawn_remote_post(settings.clone(), body.to_vec());
     }
 
-    if mode != "remote" {
-        match local_write(request).await {
-            Ok(resp) if resp.status_code == 200 => {}
-            result => {
-                let err = result.map_or_else(|e| e.to_string(), |resp| resp.message);
-                log::error!("[AUDIT-REPORTING] Error in ingesting audit data locally: {err}");
-                if mode != "both"
-                    && let Some(body) = body.as_deref()
-                {
-                    requeue(settings.requeue_cap(), body).await;
-                }
+    // This cluster's readers need its change rows, wherever the request rows go.
+    let local = match (pending, mode) {
+        (Pending::Remote, _) => None,
+        (_, "remote") => change_rows_only(request),
+        _ => Some(request),
+    };
+    if let Some(local) = local {
+        let rows = local.data.as_ref().map(|data| data.data.clone());
+        if let Err(e) = succeeded(local_write(local).await) {
+            log::error!("[AUDIT-REPORTING] Error in ingesting audit data locally: {e}");
+            if let Some(rows) = rows.as_deref() {
+                requeue(rows, Pending::Local);
             }
         }
     }
@@ -139,9 +144,7 @@ fn spawn_remote_post(settings: ReportingSettings, body: Vec<u8>) {
     posts.spawn(async move {
         if let Err(e) = post_remote(&settings, body.clone()).await {
             log::error!("[AUDIT-REPORTING] Error in ingesting audit data to external URL: {e}");
-            if settings.mode != "both" {
-                requeue(settings.requeue_cap(), &body).await;
-            }
+            requeue(&body, Pending::Remote);
         }
     });
 }
@@ -180,24 +183,48 @@ async fn post_remote(settings: &ReportingSettings, body: Vec<u8>) -> Result<()> 
     Ok(())
 }
 
-async fn requeue(cap: usize, body: &[u8]) {
-    let rows: Vec<AuditMessage> = match json::from_slice(body) {
-        Ok(rows) => rows,
-        Err(e) => {
-            log::error!("[AUDIT-REPORTING] Failed to decode audit rows for retry: {e}");
-            return;
+/// A 200 or 207 delivered the batch; any other reply lost it, and so did an `Err`.
+fn succeeded(result: Result<IngestionResponse>) -> Result<IngestionResponse> {
+    match result {
+        Ok(resp) if resp.status_code == 200 => Ok(resp),
+        // A 207 landed the other rows, so a retry would duplicate them and fail the rejected ones
+        // again.
+        Ok(resp) if resp.status_code == 207 => {
+            log::warn!(
+                "[AUDIT-REPORTING] ingest rejected some audit rows: {}",
+                resp.message
+            );
+            Ok(resp)
         }
-    };
-    if auditor::buffered_len().await + rows.len() > cap {
-        log::error!(
-            "[AUDIT-REPORTING] Retry buffer is full (cap {cap}), dropping {} audit rows",
-            rows.len()
-        );
-        config::metrics::AUDIT_REQUEUE_DROPPED_TOTAL.inc_by(rows.len() as u64);
-        return;
+        Ok(resp) => Err(anyhow!(
+            "ingest answered {}: {}",
+            resp.status_code,
+            resp.message
+        )),
+        Err(e) => Err(e),
     }
-    for row in rows {
-        auditor::enqueue(row).await;
+}
+
+/// The batch cut to its change rows, or `None` when it holds none.
+fn change_rows_only(mut request: IngestionRequest) -> Option<IngestionRequest> {
+    let rows: Vec<json::Value> = json::from_slice(&request.data.as_ref()?.data).ok()?;
+    let changes: Vec<json::Value> = rows
+        .into_iter()
+        .filter(|row| row.get("action").is_some_and(|action| !action.is_null()))
+        .collect();
+    if changes.is_empty() {
+        return None;
+    }
+    request.data = Some(IngestionData::from(changes));
+    Some(request)
+}
+
+/// Puts a failed batch back in front of the auditor's buffer for the one destination that missed
+/// it.
+fn requeue(body: &[u8], pending: Pending) {
+    match json::from_slice::<Vec<AuditMessage>>(body) {
+        Ok(rows) => auditor::requeue_for(rows, pending),
+        Err(e) => log::error!("[AUDIT-REPORTING] Failed to decode audit rows for retry: {e}"),
     }
 }
 
@@ -233,8 +260,8 @@ mod tests {
         atomic::{AtomicUsize, Ordering},
     };
 
+    use config::meta::audit::ChangeAction;
     use o2_enterprise::enterprise::common::auditor::{Protocol, ResponseMeta};
-    use proto::cluster_rpc::IngestionData;
     use tokio::{
         io::{AsyncReadExt, AsyncWriteExt},
         net::{TcpListener, TcpStream},
@@ -337,7 +364,6 @@ mod tests {
             mode: mode.to_string(),
             url: url.to_string(),
             creds: creds.to_string(),
-            batch_size: get_o2_config().common.audit_batch_size,
             timeout: Duration::from_millis(500),
         }
     }
@@ -362,6 +388,7 @@ mod tests {
             delegated: None,
             fleet_id: None,
             target: None,
+            v2: Default::default(),
         }
     }
 
@@ -384,7 +411,7 @@ mod tests {
     fn local_writer(
         calls: &Arc<AtomicUsize>,
         ok: bool,
-    ) -> impl FnOnce(IngestionRequest) -> std::future::Ready<Result<IngestionResponse>> + use<>
+    ) -> impl FnOnce(IngestionRequest) -> std::future::Ready<Result<IngestionResponse>> + Clone + use<>
     {
         let calls = calls.clone();
         move |_request| {
@@ -401,15 +428,49 @@ mod tests {
     }
 
     async fn drain_buffer() -> Vec<AuditMessage> {
+        drain_tagged()
+            .await
+            .into_iter()
+            .map(|(_, row)| row)
+            .collect()
+    }
+
+    /// The buffered rows, each with the destinations it still needs.
+    async fn drain_tagged() -> Vec<(Pending, AuditMessage)> {
         let out = Arc::new(Mutex::new(vec![]));
-        let sink = out.clone();
-        auditor::publish_existing_audits("_meta", move |req| async move {
-            let rows: Vec<AuditMessage> = json::from_slice(&req.data.unwrap().data).unwrap();
-            sink.lock().unwrap().extend(rows);
-            Ok(IngestionResponse::default())
+        auditor::publish_existing_audits("_meta", |req, pending| {
+            let sink = out.clone();
+            async move {
+                let rows: Vec<AuditMessage> = json::from_slice(&req.data.unwrap().data).unwrap();
+                // Other tests in this process record change rows into the same auditor.
+                let ours = rows.into_iter().filter(|row| {
+                    row.response_meta
+                        .http_path
+                        .starts_with("/api/default/path/")
+                });
+                sink.lock().unwrap().extend(ours.map(|row| (pending, row)));
+                Ok(IngestionResponse::default())
+            }
         })
         .await;
         std::mem::take(&mut *out.lock().unwrap())
+    }
+
+    fn tagged(pending: Pending, rows: &[AuditMessage]) -> Vec<(Pending, AuditMessage)> {
+        rows.iter().map(|row| (pending, row.clone())).collect()
+    }
+
+    /// Publishes through the auditor as the publisher job does, so failures requeue by destination.
+    async fn publish_buffer(
+        s: &ReportingSettings,
+        writer: impl FnOnce(IngestionRequest) -> std::future::Ready<Result<IngestionResponse>> + Clone,
+    ) {
+        auditor::publish_existing_audits("_meta", |req, pending| {
+            let (s, writer) = (s.clone(), writer.clone());
+            async move { publish_with(&s, req, pending, writer).await }
+        })
+        .await;
+        wait_for_remote_posts().await;
     }
 
     #[tokio::test]
@@ -419,9 +480,14 @@ mod tests {
         let calls = Arc::new(AtomicUsize::new(0));
         let s = settings("local", &stub.url, "abc");
 
-        let resp = publish_with(&s, request(&rows(2)), local_writer(&calls, true))
-            .await
-            .unwrap();
+        let resp = publish_with(
+            &s,
+            request(&rows(2)),
+            Pending::All,
+            local_writer(&calls, true),
+        )
+        .await
+        .unwrap();
         wait_for_remote_posts().await;
 
         assert_eq!(resp.message, "local-write");
@@ -435,7 +501,13 @@ mod tests {
         let calls = Arc::new(AtomicUsize::new(0));
         let s = settings("local", "", "");
 
-        let result = publish_with(&s, request(&rows(1)), local_writer(&calls, false)).await;
+        let result = publish_with(
+            &s,
+            request(&rows(1)),
+            Pending::All,
+            local_writer(&calls, false),
+        )
+        .await;
         wait_for_remote_posts().await;
 
         assert!(result.is_err());
@@ -453,6 +525,7 @@ mod tests {
         let resp = publish_with(
             &settings("remote", &stub.url, "abc"),
             req,
+            Pending::All,
             local_writer(&calls, true),
         )
         .await
@@ -478,6 +551,7 @@ mod tests {
         publish_with(
             &settings("remote", &stub.url, "Basic xyz"),
             request(&rows(1)),
+            Pending::All,
             local_writer(&calls, true),
         )
         .await
@@ -500,6 +574,7 @@ mod tests {
         let resp = publish_with(
             &settings("remote", &stub.url, "abc"),
             request(&batch),
+            Pending::All,
             local_writer(&calls, true),
         )
         .await;
@@ -507,7 +582,7 @@ mod tests {
 
         assert!(resp.is_ok());
         assert_eq!(calls.load(Ordering::SeqCst), 0);
-        assert_eq!(drain_buffer().await, batch);
+        assert_eq!(drain_tagged().await, tagged(Pending::Remote, &batch));
     }
 
     #[tokio::test]
@@ -519,13 +594,14 @@ mod tests {
         let resp = publish_with(
             &settings("remote", &refused_url().await, "abc"),
             request(&batch),
+            Pending::All,
             local_writer(&Arc::new(AtomicUsize::new(0)), true),
         )
         .await;
         wait_for_remote_posts().await;
 
         assert!(resp.is_ok());
-        assert_eq!(drain_buffer().await, batch);
+        assert_eq!(drain_tagged().await, tagged(Pending::Remote, &batch));
     }
 
     #[tokio::test]
@@ -540,67 +616,98 @@ mod tests {
         let s = settings("remote", &stub.url, "abc");
         let writer = local_writer(&Arc::new(AtomicUsize::new(0)), true);
 
-        auditor::audit("_meta", row(-1), move |req| async move {
-            publish_with(&s, req, writer).await
-        })
-        .await;
-        wait_for_remote_posts().await;
+        auditor::enqueue(row(-1)).await;
+        publish_buffer(&s, writer).await;
 
         assert_eq!(stub.hit_count(), 1);
-        assert_eq!(drain_buffer().await.len(), batch_size);
-    }
-
-    #[tokio::test]
-    async fn a_failed_batch_over_the_cap_is_dropped_and_counted() {
-        let _guard = BUFFER_LOCK.lock().await;
-        drain_buffer().await;
-        let mut s = settings("remote", &refused_url().await, "abc");
-        s.batch_size = 1;
-        let cap = s.requeue_cap();
-        for i in 0..cap as i64 - 1 {
-            auditor::enqueue(row(i)).await;
-        }
-        let before = config::metrics::AUDIT_REQUEUE_DROPPED_TOTAL.get();
-
-        publish_with(
-            &s,
-            request(&rows(2)),
-            local_writer(&Arc::new(AtomicUsize::new(0)), true),
-        )
-        .await
-        .unwrap();
-        wait_for_remote_posts().await;
-
-        assert_eq!(
-            config::metrics::AUDIT_REQUEUE_DROPPED_TOTAL.get() - before,
-            2
+        let requeued = drain_tagged().await;
+        assert_eq!(requeued.len(), batch_size);
+        assert!(
+            requeued
+                .iter()
+                .all(|(pending, _)| *pending == Pending::Remote)
         );
-        assert_eq!(drain_buffer().await.len(), cap - 1);
     }
 
     #[tokio::test]
-    async fn both_mode_writes_locally_and_drops_a_remote_failure() {
+    async fn a_failed_destination_is_retried_alone_and_the_retry_reaches_only_it() {
         let _guard = BUFFER_LOCK.lock().await;
         drain_buffer().await;
-        let stub = Stub::start(500).await;
-        let calls = Arc::new(AtomicUsize::new(0));
+        let mut change = row(2);
+        change.v2.action = Some(ChangeAction::Update);
+        let batch = vec![row(1), change.clone()];
+        let (down, up) = (Stub::start(500).await, Stub::start(200).await);
+        // (mode, remote up, local up, what each destination still needs)
+        let cases = [
+            ("both", false, true, vec![(Pending::Remote, batch.clone())]),
+            ("both", true, false, vec![(Pending::Local, batch.clone())]),
+            (
+                "both",
+                false,
+                false,
+                vec![
+                    (Pending::Remote, batch.clone()),
+                    (Pending::Local, batch.clone()),
+                ],
+            ),
+            (
+                "remote",
+                false,
+                true,
+                vec![(Pending::Remote, batch.clone())],
+            ),
+            (
+                "remote",
+                true,
+                false,
+                vec![(Pending::Local, vec![change.clone()])],
+            ),
+        ];
+        for (mode, remote_up, local_up, needed) in cases {
+            let url = if remote_up { &up.url } else { &down.url };
+            let calls = Arc::new(AtomicUsize::new(0));
+            let s = settings(mode, url, "abc");
+            let resp = publish_with(
+                &s,
+                request(&batch),
+                Pending::All,
+                local_writer(&calls, local_up),
+            );
+            assert!(resp.await.is_ok(), "{mode}");
+            wait_for_remote_posts().await;
+            let mut requeued = drain_tagged().await;
+            requeued.sort_by_key(|(pending, _)| *pending == Pending::Local);
+            let want: Vec<_> = needed
+                .iter()
+                .flat_map(|(p, rows)| tagged(*p, rows))
+                .collect();
+            assert_eq!(
+                requeued, want,
+                "{mode} remote up {remote_up} local up {local_up}"
+            );
 
-        let resp = publish_with(
-            &settings("both", &stub.url, "abc"),
-            request(&rows(2)),
-            local_writer(&calls, true),
-        )
-        .await;
-        wait_for_remote_posts().await;
-
-        assert!(resp.is_ok());
-        assert_eq!(stub.hit_count(), 1);
-        assert_eq!(calls.load(Ordering::SeqCst), 1);
-        assert!(drain_buffer().await.is_empty());
+            for (pending, rows) in &needed {
+                let (posts, writes) = (up.hit_count(), Arc::new(AtomicUsize::new(0)));
+                let s = settings(mode, &up.url, "abc");
+                let resp = publish_with(&s, request(rows), *pending, local_writer(&writes, true));
+                assert!(resp.await.is_ok());
+                wait_for_remote_posts().await;
+                let reached = (up.hit_count() - posts, writes.load(Ordering::SeqCst));
+                let want = (
+                    usize::from(*pending == Pending::Remote),
+                    usize::from(*pending == Pending::Local),
+                );
+                assert_eq!(reached, want, "{mode}: a {pending:?} retry");
+            }
+            assert!(
+                drain_buffer().await.is_empty(),
+                "{mode}: the retries went through"
+            );
+        }
     }
 
     #[tokio::test]
-    async fn both_mode_drops_a_local_failure_without_reposting_it() {
+    async fn both_mode_requeues_a_local_failure() {
         let _guard = BUFFER_LOCK.lock().await;
         drain_buffer().await;
         let stub = Stub::start(200).await;
@@ -611,14 +718,17 @@ mod tests {
         let s = settings("both", &stub.url, "abc");
         let writer = local_writer(&Arc::new(AtomicUsize::new(0)), false);
 
-        auditor::audit("_meta", row(-1), move |req| async move {
-            publish_with(&s, req, writer).await
-        })
-        .await;
-        wait_for_remote_posts().await;
+        auditor::enqueue(row(-1)).await;
+        publish_buffer(&s, writer).await;
 
         assert_eq!(stub.hit_count(), 1);
-        assert!(drain_buffer().await.is_empty());
+        let requeued = drain_tagged().await;
+        assert_eq!(requeued.len(), batch_size);
+        assert!(
+            requeued
+                .iter()
+                .all(|(pending, _)| *pending == Pending::Local)
+        );
     }
 
     #[tokio::test]
@@ -632,6 +742,7 @@ mod tests {
         let resp = publish_with(
             &settings("foo", &stub.url, "abc"),
             request(&batch),
+            Pending::All,
             local_writer(&calls, false),
         )
         .await;
@@ -655,7 +766,13 @@ mod tests {
         ] {
             let calls = Arc::new(AtomicUsize::new(0));
 
-            let resp = publish_with(&s, request(&rows(1)), local_writer(&calls, true)).await;
+            let resp = publish_with(
+                &s,
+                request(&rows(1)),
+                Pending::All,
+                local_writer(&calls, true),
+            )
+            .await;
             wait_for_remote_posts().await;
 
             assert!(resp.is_ok());
@@ -663,6 +780,47 @@ mod tests {
         }
         assert_eq!(stub.hit_count(), 0);
         assert!(drain_buffer().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn remote_mode_writes_change_rows_locally_and_a_200_or_207_reply_is_success() {
+        let _guard = BUFFER_LOCK.lock().await;
+        drain_buffer().await;
+        let stub = Stub::start(200).await;
+        let mut change = row(2);
+        change.v2.action = Some(ChangeAction::Delete);
+        let batch = vec![row(1), change.clone()];
+        let reply = |status_code| {
+            std::future::ready(Ok(IngestionResponse {
+                status_code,
+                message: "ingest".to_string(),
+            }))
+        };
+        for (status, requeued) in [(200, vec![]), (207, vec![]), (500, vec![change.clone()])] {
+            let written = Arc::new(Mutex::new(vec![]));
+            let sink = written.clone();
+            let writer = move |req: IngestionRequest| {
+                let rows: Vec<AuditMessage> = json::from_slice(&req.data.unwrap().data).unwrap();
+                sink.lock().unwrap().extend(rows);
+                reply(status)
+            };
+
+            let remote = settings("remote", &stub.url, "abc");
+            let resp = publish_with(&remote, request(&batch), Pending::All, writer);
+            assert!(resp.await.is_ok());
+            wait_for_remote_posts().await;
+
+            assert_eq!(*written.lock().unwrap(), vec![change.clone()], "{status}");
+            assert_eq!(
+                drain_tagged().await,
+                tagged(Pending::Local, &requeued),
+                "{status}"
+            );
+        }
+        assert_eq!(stub.hit_count(), 3, "the remote gets every row");
+        let local = settings("local", "", "");
+        let refused = publish_with(&local, request(&batch), Pending::All, |_| reply(500)).await;
+        assert!(refused.is_err(), "a 500 reply is a failed publish");
     }
 
     #[test]
@@ -701,6 +859,7 @@ mod tests {
         let resp = publish_with(
             &s,
             request(&batch),
+            Pending::All,
             local_writer(&Arc::new(AtomicUsize::new(0)), true),
         )
         .await;
@@ -712,6 +871,6 @@ mod tests {
         wait_for_remote_posts().await;
 
         assert!(started.elapsed() < Duration::from_secs(5));
-        assert_eq!(drain_buffer().await, batch);
+        assert_eq!(drain_tagged().await, tagged(Pending::Remote, &batch));
     }
 }

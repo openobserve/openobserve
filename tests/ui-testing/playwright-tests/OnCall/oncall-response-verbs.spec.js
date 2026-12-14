@@ -57,6 +57,7 @@ const {
 } = require('../utils/oncall-seed.js');
 const {
   createOrgUsers,
+  createUnstaffedTeam,
   createOrgUser,
   nonAdminRolesAvailable,
   oncallUserEmail,
@@ -118,8 +119,7 @@ test.describe('On-call response verbs', {
   async function seedOpenPage(page, testInfo, tag, { delaysSeconds = [0, 45, 90] } = {}) {
     const prefix = uniqueName(`${workerPrefix(testInfo)}_${tag}`);
     const emails = await createOrgUsers(page, prefix, 3);
-    const team = await createTeam(page, { name: `${prefix}_team` });
-    await addTeamMembers(page, team.id, emails);
+    const team = await createTeam(page, { name: `${prefix}_team`, members: emails });
     // An alert opens at P2 unless told otherwise, so P2 is the ladder to shorten.
     await shortenPolicyForSpeed(page, team.id, 2, delaysSeconds);
 
@@ -289,8 +289,7 @@ test.describe('On-call response verbs', {
     // Team B: its own people, its own rotation, nobody shared with A.
     const bPrefix = uniqueName(`${workerPrefix(testInfo)}_hotb`);
     const bEmails = await createOrgUsers(page, bPrefix, 3);
-    const teamB = await createTeam(page, { name: `${bPrefix}_team` });
-    await addTeamMembers(page, teamB.id, bEmails);
+    const teamB = await createTeam(page, { name: `${bPrefix}_team`, members: bEmails });
 
     const aOnCall = (await whoIsOnCall(page, a.team.id)).map((slot) => slot.user_email);
     const bOnCall = (await whoIsOnCall(page, teamB.id)).map((slot) => slot.user_email);
@@ -334,7 +333,7 @@ test.describe('On-call response verbs', {
     // Handing off to a team that can page nobody must not strand the page in
     // silence. This build accepts the move (200), so what is asserted is that
     // the state says so out loud.
-    const bare = await createTeam(page, { name: `${bPrefix}_bare` });
+    const bare = await createUnstaffedTeam(page, { name: `${bPrefix}_bare`, stream: a.stream });
     const stranded = await handoffResponse(page, id, { toTeamId: bare.id, note: 'nobody here' });
     testLogger.info('TS-17.04 handoff to an unstaffed team', { status: stranded.status });
     const progress = await getEscalationProgress(page, id);
@@ -386,11 +385,11 @@ test.describe('On-call response verbs', {
     // assertion — built from a team with no roster at all, which is the
     // cheapest honest way to make a rung resolve to no one.
     const barePrefix = uniqueName(`${workerPrefix(testInfo)}_nobody`);
-    const bareTeam = await createTeam(page, { name: `${barePrefix}_team` });
     const bareService = `${barePrefix}_svc`;
     const bareStream = barePrefix.toLowerCase();
     const bareSeeded = await seedOnCallStream(page, bareStream, { minutes: 30, services: [bareService] });
     await waitForStreamSearchable(page, bareStream, bareSeeded.records);
+    const bareTeam = await createUnstaffedTeam(page, { name: `${barePrefix}_team`, stream: bareStream });
     await createOwnershipRule(page, { teamId: bareTeam.id, dimensions: { service: bareService } });
     const bareDestination = await seedNotificationDestination(page, barePrefix.toLowerCase());
     const bare = await firePageAndWait(page, {

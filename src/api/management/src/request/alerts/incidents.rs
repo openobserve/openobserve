@@ -168,7 +168,14 @@ pub async fn create_incident(
         {
             Ok((id, created)) => {
                 use axum::response::IntoResponse;
-                (
+                let change = config::meta::audit::AuditChange {
+                    action: (!created).then_some(config::meta::audit::ChangeAction::Update),
+                    ..config::meta::audit::AuditChange::created(
+                        config::meta::audit::ObjectType::Incident,
+                        &id,
+                    )
+                };
+                let response = (
                     if created {
                         axum::http::StatusCode::CREATED
                     } else {
@@ -176,7 +183,8 @@ pub async fn create_incident(
                     },
                     Json(serde_json::json!({"incident_id":id,"created":created})),
                 )
-                    .into_response()
+                    .into_response();
+                change.attach(response)
             }
             Err(error) => MetaHttpResponse::internal_error(error),
         }
@@ -435,7 +443,12 @@ pub async fn update_incident(
             {
                 return crate::request::alerts::ack::error_response(e);
             }
-            match openobserve_core::alerts::incidents::update_status(
+            let change = config::meta::audit::AuditChange::acted(
+                config::meta::audit::ObjectType::Incident,
+                &incident_id,
+                status_action(status),
+            );
+            let response = match openobserve_core::alerts::incidents::update_status(
                 &org_id,
                 &incident_id,
                 status.as_str(),
@@ -468,8 +481,20 @@ pub async fn update_incident(
                         MetaHttpResponse::internal_error(e)
                     }
                 }
-            }
+            };
+            change.attach(response)
         }
+    }
+}
+
+/// The change a status update makes: a resolve, an ack, or a reopen as an update.
+#[cfg(feature = "enterprise")]
+fn status_action(status: IncidentStatus) -> config::meta::audit::ChangeAction {
+    use config::meta::audit::ChangeAction;
+    match status {
+        IncidentStatus::Resolved => ChangeAction::Resolve,
+        IncidentStatus::Acknowledged => ChangeAction::Ack,
+        IncidentStatus::Open => ChangeAction::Update,
     }
 }
 

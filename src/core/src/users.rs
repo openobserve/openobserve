@@ -1337,8 +1337,19 @@ pub async fn remove_user_from_org_with(
                 for warning in report.warnings() {
                     log::warn!("[ONCALL] {email_id} left {org_id}: {warning}");
                 }
-                crate::alerts::ack::release_leaver_pages(org_id, &report.released_pages, email_id)
-                    .await;
+                if !report.deleted_teams.is_empty() {
+                    log::warn!(
+                        "[ONCALL] {email_id} left {org_id} as the last member of {}; those teams were deleted",
+                        report.deleted_teams.join(", ")
+                    );
+                }
+                crate::alerts::ack::release_leaver_pages(
+                    org_id,
+                    &report.released_pages,
+                    email_id,
+                    "left the org",
+                )
+                .await;
             }
             Err(e) => log::error!(
                 "[ONCALL] {email_id} was removed from {org_id} but their on-call membership could not be cleaned up, so they may still be paged: {e}"

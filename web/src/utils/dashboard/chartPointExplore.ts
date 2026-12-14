@@ -22,6 +22,7 @@ import {
 } from "@/utils/dashboard/sqlProcessData";
 import type { I18nText } from "@/types/i18n";
 import { drawnQueryIndex } from "@/utils/dashboard/chartTypeGroups";
+import { quoteSqlIdentifierIfNeeded, stripSqlIdentifierQuotes } from "@/utils/query/sqlIdentifiers";
 
 /** One `field = value` condition; a null value matches rows where the field is empty. */
 export interface FieldFilter {
@@ -29,10 +30,10 @@ export interface FieldFilter {
   value: string | number | null;
 }
 
-/** One View logs / traces / metrics row of the point menu; `detail` is its slice or its lock reason. */
+/** One View logs / traces / metrics row of the point menu; `detail` is its slice or why it cannot open. */
 export type PointExploreItem =
-  // A license lock stays visible so the user learns what the plan lacks; any other gap is hidden.
-  | { state: "enabled" | "pending" | "locked"; detail: I18nText }
+  // A license lock or a JOIN stays visible so the user learns why; any other gap is hidden.
+  | { state: "enabled" | "pending" | "locked" | "unavailable"; detail: I18nText }
   | { state: "hidden"; detail?: never };
 
 /** The slice a clicked point explores, in microseconds. */
@@ -270,7 +271,10 @@ export interface PointClick {
 }
 
 export type LogsAvailability =
-  { kind: "enabled" } | { kind: "locked"; feature: string } | { kind: "blocked" };
+  | { kind: "enabled" }
+  | { kind: "locked"; feature: string }
+  | { kind: "joinsStreams" }
+  | { kind: "blocked" };
 
 export type TracesAvailability =
   | { kind: "tracesStream" }
@@ -287,16 +291,22 @@ export type MetricsAvailability =
 const TIME_TYPES = ["line", "area", "area-stacked", "bar", "stacked", "scatter"];
 const HORIZONTAL_TYPES = ["h-bar", "h-stacked"];
 const CATEGORY_TYPES = ["pie", "donut", "treemap", "sunburst", "funnel"];
+// One value per query or label over the panel range; a PromQL one carries no series labels.
+const SQL_VALUE_TYPES = ["metric", "gauge", "bar-gauge"];
 const PATH_TYPES = ["treemap", "sunburst"];
-const LOGS_DRAWER_NAME = /^[A-Za-z_][A-Za-z0-9_.]*$/;
 
 /** How a click on `type` is scoped, or null where the chart has no point menu. */
-export const pointFamily = (type: unknown, timeAxis: boolean): PointFamily | null => {
+export const pointFamily = (
+  type: unknown,
+  timeAxis: boolean,
+  queryType?: string,
+): PointFamily | null => {
   if (typeof type !== "string") return null;
   if (type === "heatmap") return "heatmap";
   if (TIME_TYPES.includes(type) || HORIZONTAL_TYPES.includes(type)) {
     return timeAxis ? "time" : "category";
   }
+  if (SQL_VALUE_TYPES.includes(type)) return queryType === "promql" ? null : "category";
   return CATEGORY_TYPES.includes(type) ? "category" : null;
 };
 
@@ -447,20 +457,27 @@ export const pointGroupScope = (
 
 const escSql = (value: string | number): string => String(value).replace(/'/g, "''");
 
+// The quoting writes a blank name, even a quoted one, or `*` bare, and no condition can name either.
+const namesOneColumn = (field: string): boolean =>
+  !["", "*"].includes(stripSqlIdentifierQuotes(field).trim());
+
 /** One condition as SQL: IS NULL for NULL, unquoted for numbers, an escaped literal otherwise. */
 export const fieldPredicate = ({ field, value }: FieldFilter): string => {
-  if (value === null || value === undefined) return `${field} IS NULL`;
-  if (typeof value === "number") return `${field} = ${value}`;
-  return `${field} = '${escSql(value)}'`;
+  // A name such as `user-agent` or `@service` reads as one column only when quoted.
+  const column = quoteSqlIdentifierIfNeeded(field);
+  if (value === null || value === undefined) return `${column} IS NULL`;
+  if (typeof value === "number") return `${column} = ${value}`;
+  return `${column} = '${escSql(value)}'`;
 };
 
 /** The panel WHERE AND every condition, or "" when there is neither. */
 export const filtersWhere = (baseWhere: string | undefined, filters: FieldFilter[]): string =>
   [...(baseWhere ? [`(${baseWhere})`] : []), ...filters.map(fieldPredicate)].join(" AND ");
 
-/** Whether the logs drawer can query these names; it puts the stream and fields into its SQL as written. */
+/** Whether the logs drawer can query these names: it quotes the fields, and wraps the stream in
+ * double quotes that a name holding one would close. */
 export const logsDrawerAccepts = (stream: string, filters: FieldFilter[]): boolean =>
-  LOGS_DRAWER_NAME.test(stream) && filters.every((filter) => LOGS_DRAWER_NAME.test(filter.field));
+  !!stream && !stream.includes('"') && filters.every((filter) => namesOneColumn(filter.field));
 
 /** Which logs view a point click can open. */
 export const logsAvailability = (input: {
@@ -475,7 +492,7 @@ export const logsAvailability = (input: {
     return { kind: "blocked" };
   }
   // A JOIN's WHERE and group-by fields span several streams, so no one stream's logs match the point.
-  if (input.joinsStreams) return { kind: "blocked" };
+  if (input.joinsStreams) return { kind: "joinsStreams" };
   if (!logsDrawerAccepts(input.stream, input.filters)) return { kind: "blocked" };
   return input.isLocked("logs") ? { kind: "locked", feature: "logs" } : { kind: "enabled" };
 };

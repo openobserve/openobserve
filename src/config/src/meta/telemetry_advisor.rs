@@ -110,6 +110,8 @@ pub struct RunSummary {
     pub draw_failed: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub draw_left: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pattern_days: Option<u32>,
 }
 
 /// The columns every per-stream fact and finding row starts with.
@@ -176,6 +178,14 @@ pub enum RefRole {
     NotRead,
     /// `match_all()` on the stream; readers count it as a filter on the stream's full-text fields.
     MatchAll,
+    LikeSubstring,
+    IlikeSubstring,
+    /// Count LIKE and ILIKE together so a search using both counts only once.
+    FullTextTerm,
+    /// ILIKE on an indexable term in a WHERE clause that permits match_all.
+    MatchAllTerm,
+    /// One marker per processed day, including days without a pattern filter.
+    PatternCoverage,
 }
 
 /// Searches of one day that used a field in one role; a reader takes each day's latest row set.
@@ -297,6 +307,9 @@ pub enum FindingKind {
     UnusedField,
     IndexAdd,
     SensitiveField,
+    IndexAddFullText,
+    QueryUseStrMatch,
+    QueryUseMatchAll,
 }
 
 impl FindingKind {
@@ -308,6 +321,9 @@ impl FindingKind {
             Self::UnusedField => "unused_field",
             Self::IndexAdd => "index_add",
             Self::SensitiveField => "sensitive_field",
+            Self::IndexAddFullText => "index_add_full_text",
+            Self::QueryUseStrMatch => "query_use_str_match",
+            Self::QueryUseMatchAll => "query_use_match_all",
         }
     }
 
@@ -328,6 +344,9 @@ impl std::str::FromStr for FindingKind {
             "unused_field" => Ok(Self::UnusedField),
             "index_add" => Ok(Self::IndexAdd),
             "sensitive_field" => Ok(Self::SensitiveField),
+            "index_add_full_text" => Ok(Self::IndexAddFullText),
+            "query_use_str_match" => Ok(Self::QueryUseStrMatch),
+            "query_use_match_all" => Ok(Self::QueryUseMatchAll),
             other => Err(format!("unknown finding kind {other}")),
         }
     }
@@ -480,6 +499,7 @@ mod tests {
                 draw_sampled: Some(1),
                 draw_failed: Some(0),
                 draw_left: Some(2),
+                pattern_days: Some(1),
             }),
             serde_json::to_value(RowHead::default()),
             serde_json::to_value(StreamVolume::default()),
@@ -625,6 +645,29 @@ mod tests {
     }
 
     #[test]
+    fn text_pattern_advice_round_trips_through_the_wire_values() {
+        for name in [
+            "like_substring",
+            "ilike_substring",
+            "full_text_term",
+            "match_all_term",
+            "pattern_coverage",
+        ] {
+            let role: RefRole = serde_json::from_value(name.into()).unwrap();
+            assert_eq!(serde_json::to_value(role).unwrap(), name);
+        }
+        for name in [
+            "index_add_full_text",
+            "query_use_str_match",
+            "query_use_match_all",
+        ] {
+            let kind = name.parse::<FindingKind>().unwrap();
+            assert!(kind.names_field());
+            assert_eq!(serde_json::to_value(kind).unwrap(), name);
+        }
+    }
+
+    #[test]
     fn few_values_and_sensitive_hits_follow_their_fixed_thresholds() {
         assert!(FieldStats::is_low_cardinality(50, 0.5));
         assert!(!FieldStats::is_low_cardinality(51, 0.0));
@@ -655,10 +698,12 @@ mod tests {
             draw_sampled: None,
             draw_failed: None,
             draw_left: None,
+            pattern_days: None,
         };
         let value = serde_json::to_value(&row).unwrap();
         assert_eq!(value["kind"], "run_summary");
         assert_eq!(value["region"], "us-east");
         assert!(value.get("error").is_none());
+        assert!(value.get("pattern_days").is_none());
     }
 }

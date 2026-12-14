@@ -12,4 +12,11 @@ describe("ODropdownSeparator", () => {
     const wrapper = mount(ODropdownSeparator);
     expect(wrapper.classes().join(" ")).toContain("bg-dropdown-separator");
   });
+
+  it("keeps the default spacing unless compact is set", () => {
+    expect(mount(ODropdownSeparator).classes()).toContain("my-1");
+    const compact = mount(ODropdownSeparator, { props: { compact: true } });
+    expect(compact.classes()).toContain("my-[0.09375rem]");
+    expect(compact.classes()).not.toContain("my-1");
+  });
 });

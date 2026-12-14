@@ -130,8 +130,7 @@ test.describe('On-call team health', {
   }, async ({ page }, testInfo) => {
     const prefix = uniqueName(`${workerPrefix(testInfo)}_risk`);
     const emails = await createOrgUsers(page, prefix, 3);
-    const team = await createTeam(page, { name: `${prefix}_team` });
-    await addTeamMembers(page, team.id, emails);
+    const team = await createTeam(page, { name: `${prefix}_team`, members: emails });
 
     // A healthy team raises nothing. Without this the later assertions could
     // be reading somebody else's mess rather than the one this test built.
@@ -250,8 +249,7 @@ test.describe('On-call team health', {
   }, async ({ page }, testInfo) => {
     const prefix = uniqueName(`${workerPrefix(testInfo)}_ledger`);
     const emails = await createOrgUsers(page, prefix, 3);
-    const team = await createTeam(page, { name: `${prefix}_team` });
-    await addTeamMembers(page, team.id, emails);
+    const team = await createTeam(page, { name: `${prefix}_team`, members: emails });
 
     // A first rung that wakes the WHOLE team: the ledger's per-recipient row is
     // only observable when one rung reaches more than one person.
@@ -346,8 +344,7 @@ test.describe('On-call team health', {
 
     // A deliverable member beside the reserved-domain one, so a reachability check that probed by sending would show up in the sink.
     const { email: deliverable } = await createOrgUser(page, { email: oncallUserEmail(name, 'ok') });
-    const team = await createTeam(page, { name, timezone: 'UTC' });
-    await addTeamMembers(page, team.id, [me, deliverable]);
+    const team = await createTeam(page, { name, timezone: 'UTC', members: [me, deliverable] });
     await setTeamSchedule(page, team.id, {
       timezone: 'UTC',
       // Half a shift in, so the reserved-domain member is the one holding the pager now.
@@ -405,8 +402,7 @@ test.describe('On-call team health', {
   }, async ({ page }, testInfo) => {
     const name = uniqueName(`${workerPrefix(testInfo)}_ovw`);
     const users = await createOrgUsers(page, name, 3);
-    const team = await createTeam(page, { name, timezone: 'UTC' });
-    await addTeamMembers(page, team.id, users);
+    const team = await createTeam(page, { name, timezone: 'UTC', members: users });
     await setTeamSchedule(page, team.id, {
       timezone: 'UTC',
       rotations: [rotation({ id: 'Primary', members: users })],

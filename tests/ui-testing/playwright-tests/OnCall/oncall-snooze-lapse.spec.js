@@ -34,7 +34,6 @@ const testLogger = require('../utils/test-logger.js');
 const {
   isOnCallAvailable,
   createTeam,
-  addTeamMembers,
   createOwnershipRule,
   seedOnCallStream,
   waitForStreamSearchable,
@@ -94,8 +93,7 @@ test.describe('On-call snooze expiry', {
   async function seedOpenPage(page, testInfo, tag, { delaysSeconds = [0, 45, 90] } = {}) {
     const prefix = uniqueName(`${workerPrefix(testInfo)}_${tag}`);
     const emails = await createOrgUsers(page, prefix, 3);
-    const team = await createTeam(page, { name: `${prefix}_team` });
-    await addTeamMembers(page, team.id, emails);
+    const team = await createTeam(page, { name: `${prefix}_team`, members: emails });
     await shortenPolicyForSpeed(page, team.id, 2, delaysSeconds);
 
     const service = `${prefix}_svc`;

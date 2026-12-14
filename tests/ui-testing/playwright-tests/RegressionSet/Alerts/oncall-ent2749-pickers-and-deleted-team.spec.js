@@ -7,7 +7,6 @@ const {
   uniqueName,
   isOnCallAvailable,
   createTeam,
-  addTeamMembers,
   deleteTeamById,
   getTeamSchedule,
 } = require('../../utils/oncall-seed.js');
@@ -32,8 +31,7 @@ test.describe('On-call pickers and deleted team (o2-enterprise#2749)', {
       // Not root: Mark away on root would change who the shard's other on-call spec pages if it were ever saved.
       made.member = oncallUserEmail(made.tag, 'away');
       await createOrgUser(page, { email: made.member, password: `${randomUUID()}Aa1#` });
-      made.team = await createTeam(page, { name: `${made.tag}_team` });
-      await addTeamMembers(page, made.team.id, [made.member]);
+      made.team = await createTeam(page, { name: `${made.tag}_team`, members: [made.member] });
     } finally {
       await context.close();
     }

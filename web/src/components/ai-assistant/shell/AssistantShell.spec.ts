@@ -567,7 +567,7 @@ describe("AssistantShell states", () => {
 });
 
 describe("AssistantShell chrome and focus", () => {
-  it("keeps one 40 px bar with the move group and close in the sidebar, and 44 px in the sheet", () => {
+  it("keeps one bar with the move group and close, on the query toolbars' row height in the sidebar", () => {
     const { wrapper } = setup();
     expect(wrapper.find('[data-test="assistant-shell-place-full"]').exists()).toBe(true);
     expect(wrapper.find('[data-test="assistant-shell-place-window"]').exists()).toBe(true);
@@ -577,7 +577,9 @@ describe("AssistantShell chrome and focus", () => {
     expect(wrapper.get('[data-test="assistant-shell-close"]').attributes("aria-label")).toBe(
       `Close ${brandNames.autobot}`,
     );
-    expect(wrapper.get('[data-test="assistant-shell-chrome"]').classes()).toContain("h-10");
+    expect(wrapper.get('[data-test="assistant-shell-chrome"]').classes()).toContain(
+      "h-toolbar-row",
+    );
     document.body.innerHTML = "";
     const sheet = setup({ sheet: true }).wrapper;
     expect(sheet.find('[data-test="assistant-shell-place-window"]').exists()).toBe(false);
