@@ -221,9 +221,7 @@ pub async fn set_creates_incident(
         origin_ref: req.origin_ref.clone(),
     };
     let conn = get_orm_client_rw().await;
-    // Read before the alert, so a save after it moves the column and the guard refuses.
-    let written = infra::table::alerts::last_written_us(conn, org_id, alert_id).await?;
-    let mut current = load(org_id, alert_id).await?;
+    let (mut current, written) = load_versioned(org_id, alert_id).await?;
     if let Some(expected) = req.expected_version
         && Some(expected) != written
     {
@@ -731,12 +729,9 @@ async fn step_now(
     expected: i64,
     own_end: i64,
 ) -> Result<(Step, Option<Alert>, Option<i64>), LeaseError> {
-    let conn = get_orm_client_rw().await;
-    let written =
-        infra::table::alerts::last_written_us(conn, &lease.org_id, &lease.alert_id).await?;
-    let alert = match load(&lease.org_id, &lease.alert_id).await {
-        Ok(alert) => Some(alert),
-        Err(LeaseError::NotFound(_)) => None,
+    let (alert, written) = match load_versioned(&lease.org_id, &lease.alert_id).await {
+        Ok((alert, written)) => (Some(alert), written),
+        Err(LeaseError::NotFound(_)) => (None, None),
         Err(e) => return Err(e),
     };
     let current = alert.as_ref().map(|_| written);
@@ -805,12 +800,18 @@ async fn evaluate_now(org_id: &str, alert_id: &str, now_us: i64) {
 }
 
 async fn load(org_id: &str, alert_id: &str) -> Result<Alert, LeaseError> {
+    load_versioned(org_id, alert_id)
+        .await
+        .map(|(alert, _)| alert)
+}
+
+async fn load_versioned(org_id: &str, alert_id: &str) -> Result<(Alert, Option<i64>), LeaseError> {
     let not_found = || LeaseError::NotFound(format!("Alert {alert_id} not found"));
     let id = Ksuid::from_str(alert_id).map_err(|_| not_found())?;
     let conn = get_orm_client_rw().await;
-    // The row, not the cache: a lagging cached body written back would undo a newer save.
-    match infra::table::alerts::get_by_id(conn, org_id, id).await? {
-        Some((_, alert)) => Ok(alert),
+    // One row read, not the cache: a body older than its version written back undoes a save.
+    match infra::table::alerts::get_versioned_by_id(conn, org_id, id).await? {
+        Some((_, alert, version)) => Ok((alert, version)),
         None => Err(not_found()),
     }
 }
