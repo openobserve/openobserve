@@ -24,7 +24,8 @@
 import { expect } from '@playwright/test';
 const { getOrgIdentifier } = require('../../playwright-tests/utils/cloud-auth.js');
 const { holdGet } = require('../../playwright-tests/utils/route-hold.js');
-const { expandAlertSettingGroups } = require('./alertSectionHelpers.js');
+const { getAlert } = require('../../playwright-tests/utils/alerts-api-helpers.js');
+const { expandOptionalSettings, waitForAlertForm } = require('./alertSectionHelpers.js');
 
 const CANDIDATES_URL = /\/api\/v2\/[^/]+\/alerts\?.*alert_type=all/;
 
@@ -52,7 +53,9 @@ export class CompositeAlertsPage {
 
       // ---- create / edit form -----------------------------------------
       typeTab: '[data-test="add-alert-type-tab-composite"]',
-      form: '[data-test="alerts-composite-form"]',
+      // The form's own section is empty: every part teleports into the editor's sections.
+      formRoot: '[data-test="alerts-composite-form"]',
+      form: '[data-test="alerts-composite-sub-alerts-row"]',
       save: '[data-test="add-alert-submit-btn"]',
 
       // ---- child selector ---------------------------------------------
@@ -76,7 +79,7 @@ export class CompositeAlertsPage {
       expressionUnused: '[data-test="alerts-composite-expression-unused"]',
       operandTray: (id) => `[data-test="alerts-composite-operand-tray-${id}"]`,
       expressionError: '[data-test="alerts-composite-expression-error"]',
-      advancedToggle: '[data-test="add-alert-add-compositeExpression"]',
+      advancedToggle: '[data-test="alerts-composite-expression-advanced-toggle"]',
       advancedField: '[data-test="alerts-composite-expression-advanced-field"]',
 
       // ---- settings -----------------------------------------------------
@@ -129,8 +132,13 @@ export class CompositeAlertsPage {
     await this.page.goto(`/web/alerts?org_identifier=${getOrgIdentifier()}&folder=default&state=all`);
   }
 
+  /**
+   * The /alerts/add route, not the list's starter: AlertList's own refetches also query
+   * `alert_type=all`, which would blur the candidate-fetch assertions these specs make.
+   */
   async openCreate() {
     await this.page.goto(`/web/alerts/add?org_identifier=${getOrgIdentifier()}&folder=default`);
+    await waitForAlertForm(this.page);
   }
 
   async openEdit(id) {
@@ -261,6 +269,7 @@ export class CompositeAlertsPage {
 
   // ===================== form shell =====================
 
+  /** The composite form as the user sees it: its child picker row in "What should we watch?". */
   form() {
     return this.page.locator(this.locators.form);
   }
@@ -285,6 +294,8 @@ export class CompositeAlertsPage {
   async chooseCompositeType() {
     const optionsLoaded = this.waitForChildOptions();
     await this.typeTab().click();
+    await expect(this.typeTab()).toHaveAttribute('data-state', 'on');
+    await expect(this.page.locator(this.locators.formRoot)).toHaveCount(1);
     await expect(this.form()).toBeVisible();
     await optionsLoaded;
   }
@@ -535,10 +546,12 @@ export class CompositeAlertsPage {
     await this.expressionInput().fill(lettered);
   }
 
-  /** Reveal the raw `{id}` textarea. Idempotent. */
+  /** Reveal the raw `{id}` textarea. Idempotent: the toggle reports its state in aria-expanded. */
   async openAdvanced() {
-    if (await this.advancedField().count()) return;
-    await this.advancedToggle().click();
+    const toggle = this.advancedToggle();
+    await expect(toggle).toBeVisible();
+    if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
     await expect(this.advancedField()).toBeVisible();
   }
 
@@ -549,9 +562,9 @@ export class CompositeAlertsPage {
 
   // ===================== settings =====================
 
-  /** The stale policy is a More options setting of the condition section. */
+  /** The stale policy is a folded optional setting of "When should we alert you?". */
   async showStalePolicy() {
-    await expandAlertSettingGroups(this.page, ['condition']);
+    await expandOptionalSettings(this.page, 'condition');
   }
 
   stalePolicyHelp() {
@@ -623,6 +636,13 @@ export class CompositeAlertsPage {
 
   detailStalePolicy() {
     return this.page.locator(this.locators.detailStalePolicy);
+  }
+
+  /** The composite_condition as stored, read back through the API (GET /api/v2/{org}/alerts/{id}). */
+  async savedCompositeCondition(id) {
+    const alert = await getAlert(this.page, id);
+    expect(alert, `GET of composite ${id} must return the alert`).toBeTruthy();
+    return alert.composite_condition;
   }
 
   detailChild(id) {
