@@ -1030,6 +1030,93 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn concurrent_creates_on_one_stream_leave_one_pipeline() {
+        use super::{PipelineError, create_user_pipeline, save_user_pipeline};
+
+        if !meta_store().await {
+            return;
+        }
+        let org = "race_org";
+        let (advisor, editor) = tokio::join!(
+            create_user_pipeline(realtime_pipeline("race_advisor_pl", org)),
+            save_user_pipeline(realtime_pipeline("race_editor_pl", org)),
+        );
+        let stored = super::db::list_by_org(org).await.unwrap();
+        for pipeline in &stored {
+            super::delete_pipeline(&pipeline.id).await.unwrap();
+        }
+        let outcomes = [&advisor, &editor];
+        assert_eq!(
+            outcomes.iter().filter(|r| r.is_ok()).count(),
+            1,
+            "{outcomes:?}"
+        );
+        assert!(
+            outcomes
+                .iter()
+                .any(|r| matches!(r, Err(PipelineError::StreamInUse))),
+            "{outcomes:?}"
+        );
+        assert_eq!(stored.len(), 1, "{stored:?}");
+    }
+
+    #[tokio::test]
+    async fn a_write_that_passed_the_in_use_check_fails_as_stream_in_use() {
+        use super::PipelineError;
+
+        if !meta_store().await {
+            return;
+        }
+        let org = "late_writer_org";
+        let first = realtime_pipeline("late_first_pl", org);
+        super::db::create(&first).await.unwrap();
+        let second = realtime_pipeline("late_second_pl", org);
+        let created = super::db::create(&second).await;
+        let set = super::db::set(&second).await;
+
+        let mut paused = realtime_pipeline("late_paused_pl", org);
+        paused.enabled = false;
+        super::db::create(&paused).await.unwrap();
+        let enabled = super::enable_pipeline(org, &paused.id, true, false).await;
+        for id in [&first.id, &paused.id] {
+            super::delete_pipeline(id).await.unwrap();
+        }
+        for result in [created, set, enabled] {
+            assert!(
+                matches!(result, Err(PipelineError::StreamInUse)),
+                "{result:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn scheduled_and_evaluation_pipelines_still_share_a_source() {
+        if !meta_store().await {
+            return;
+        }
+        let org = "shared_source_org";
+        let mut stored = Vec::new();
+        for id in ["shared_sched_a", "shared_sched_b"] {
+            let mut pipeline = scheduled_pipeline(id, org, org, org);
+            pipeline.validate().unwrap();
+            stored.push(pipeline);
+        }
+        for id in ["shared_eval_a", "shared_eval_b"] {
+            let mut pipeline = realtime_pipeline(id, org);
+            pipeline.kind = PipelineKind::Evaluation;
+            stored.push(pipeline);
+        }
+        stored.push(realtime_pipeline("shared_user_pl", org));
+        let written: Vec<_> = futures::future::join_all(stored.iter().map(super::db::create)).await;
+        for pipeline in &stored {
+            super::delete_pipeline(&pipeline.id).await.ok();
+        }
+        for (pipeline, result) in stored.iter().zip(written) {
+            assert!(result.is_ok(), "{}: {result:?}", pipeline.id);
+        }
+    }
+
+    #[tokio::test]
     async fn enabling_a_stored_cross_org_pipeline_is_refused() {
         use super::PipelineError;
 
