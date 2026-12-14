@@ -1,5 +1,6 @@
 // Copyright 2026 OpenObserve Inc.
 
+import { expect } from '@playwright/test';
 const testLogger = require('../../playwright-tests/utils/test-logger.js');
 const { openNavFlyoutChild } = require('../commonActions.js');
 import {
@@ -129,6 +130,9 @@ export class AlertsFormValidationPage {
     // ── Condition builder (shared FilterBuilder, prefix "alert-conditions") ──
     this.conditions = new FilterBuilderDriver(page, 'alert-conditions');
     this.conditionsError = '[data-test="alert-conditions-error"]';
+    this.conditionsClear = '[data-test="alert-conditions-clear"]';
+    this.conditionsEmptyRow = '[data-test="alert-conditions-empty-row"]';
+    this.conditionsFieldRows = '[data-test^="alert-conditions-suggest-item-"]';
   }
 
   // ── Navigation helpers ─────────────────────────────────────────────────────
@@ -437,6 +441,26 @@ export class AlertsFormValidationPage {
   /**
    * Opens the builder's field picker for a new condition.
    */
+  /**
+   * The alert builder is horizontal since 48e220f385 (QueryConfig layout="horizontal"), so an empty rule is the
+   * bar input alone: no Where row, no condition token and no Clear.
+   */
+  async expectEmptyConditionBuilder() {
+    await goToAlertSection(this.page, 'watch');
+    await expect(this.conditions.root).toBeVisible();
+    await expect(this.conditions.chips).toHaveCount(0);
+    await expect(this.page.locator(this.conditionsClear)).toHaveCount(0);
+    await expect(this.page.locator(this.conditionsEmptyRow)).toHaveCount(0);
+    await expect(this.conditions.barInput).toBeVisible();
+    await expect(this.conditions.barInput).toBeEnabled();
+  }
+
+  /** The picker the bar input opened lists the stream's fields. */
+  async expectFieldPickerListsFields() {
+    await expect(this.conditions.suggestList).toBeVisible();
+    await expect(this.page.locator(this.conditionsFieldRows).first()).toBeVisible();
+  }
+
   async openFilterConditionColumnPopover() {
     testLogger.info('Opening the condition builder field picker');
     await goToAlertSection(this.page, 'watch');

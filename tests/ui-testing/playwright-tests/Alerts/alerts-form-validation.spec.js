@@ -366,19 +366,17 @@ test.describe('Alerts Form Validation', { tag: ['@alerts-form-validation', '@P0'
       await fvPage.conditions.waitReady();
     };
 
-    test('should render the condition builder with a Where line and the field picker', {
+    test('should render the empty horizontal condition builder and the field picker', {
       tag: ['@alertsFormValidation', '@P1'],
     }, async ({ page }) => {
       await openRules();
 
-      // An empty rule shows one "Where · Choose a field" line plus the add buttons.
-      await expect(fvPage.conditions.root.locator(fvPage.conditions.id('empty-row'))).toBeVisible();
-      await expect(fvPage.conditions.root.locator(fvPage.conditions.id('add-condition')).first()).toBeVisible();
-      await expect(fvPage.conditions.root.locator(fvPage.conditions.id('add-group')).first()).toBeVisible();
+      // 48e220f385 made the alert builder horizontal: an empty rule is the bar input, with no Where row or add buttons.
+      await fvPage.expectEmptyConditionBuilder();
 
       // Opening it lists the stream's fields.
       await fvPage.openFilterConditionColumnPopover();
-      await expect(fvPage.conditions.suggestList).toBeVisible();
+      await fvPage.expectFieldPickerListsFields();
     });
 
     test('should toggle AND/OR operator in filter condition', {
