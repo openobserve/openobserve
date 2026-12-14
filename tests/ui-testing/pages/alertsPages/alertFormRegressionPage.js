@@ -4,12 +4,13 @@ import { expect } from '@playwright/test';
 const { getOrgIdentifier } = require('../../playwright-tests/utils/cloud-auth.js');
 
 /**
- * AlertFormRegressionPage — the alert form fields the Dec 2026 fix regressions drive (schedule, save, folder).
+ * AlertFormRegressionPage — the alert form fields the bug-fix regression specs drive (schedule, preview, save).
  */
 export class AlertFormRegressionPage {
   constructor(page) {
     this.page = page;
     this.submit = page.locator('[data-test="add-alert-submit-btn"]');
+    this.queryEditor = page.locator('[data-test="query-editor"]:visible');
     this.checkEvery = page.getByRole('spinbutton', { name: 'Check every', exact: true });
     this.checkEveryUnit = page.getByRole('combobox', { name: 'Check every unit' });
     this.cron = page.getByRole('textbox', { name: 'Cron', exact: true });
@@ -23,11 +24,9 @@ export class AlertFormRegressionPage {
     this.importRenameInput = page.locator('[data-test="alert-import-name-input"]');
   }
 
-  /** Opens an existing alert; `folder: null` opens the link without `?folder`, as an old bookmark does. */
   async openEditor(alertId, { folder = 'default' } = {}) {
-    const folderParam = folder === null ? '' : `&folder=${folder}`;
     await this.page.goto(
-      `/web/alerts?org_identifier=${getOrgIdentifier()}&action=update&alert_id=${alertId}${folderParam}`,
+      `/web/alerts?org_identifier=${getOrgIdentifier()}&action=update&alert_id=${alertId}&folder=${folder}`,
     );
     await expect(this.submit).toBeVisible({ timeout: 30000 });
     // The shell renders before the alert loads; the stream select fills only once it has.
@@ -38,9 +37,30 @@ export class AlertFormRegressionPage {
   async saveAndWaitForUpdate() {
     const saved = this.page.waitForResponse(
       (r) => r.request().method() === 'PUT' && /\/api\/v2\/[^/]+\/alerts\//.test(r.url()),
+      { timeout: 30000 },
     );
     await this.submit.click();
     return saved;
+  }
+
+  /** Types into the SQL editor and presses Save without leaving the editor first, so no blur check runs before Save. */
+  async typeSqlAndSave(sql) {
+    const editor = this.queryEditor.first();
+    await editor.locator('.view-lines').click();
+    await this.page.keyboard.press('ControlOrMeta+A');
+    await this.page.keyboard.press('Delete');
+    await editor.locator('textarea.inputarea').fill(sql, { force: true });
+    await expect(editor).toContainText(sql.match(/FROM\s+"([^"]+)"/i)[1]);
+    const checked = this.page.waitForResponse((r) => /\/_search\?.*validate=true/.test(r.url()), { timeout: 30000 });
+    await this.submit.click();
+    await checked;
+  }
+
+  async expectStillEditing() {
+    await expect(this.page.getByText('Please fix the SQL error before saving.').first()).toBeVisible({
+      timeout: 15000,
+    });
+    await expect(this.submit).toBeVisible();
   }
 
   async openNewAlert({ folder = 'default' } = {}) {
