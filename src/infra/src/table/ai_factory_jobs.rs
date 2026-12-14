@@ -18,7 +18,7 @@
 use config::utils::time::now_micros;
 use sea_orm::{
     ColumnTrait, Condition, EntityTrait, QueryFilter, QueryOrder, Set,
-    sea_query::{Expr, OnConflict},
+    sea_query::{Alias, Expr, OnConflict, Query, SimpleExpr},
 };
 
 use super::entity::ai_factory_jobs::{ActiveModel, Column, Entity, Model};
@@ -86,6 +86,24 @@ pub async fn find_many(
     to: i64,
 ) -> Result<Vec<Model>, Error> {
     let conn = get_orm_client_ro().await;
+    // Built from sea-query parts: a `?` in hand-written SQL is a placeholder on SQLite only.
+    let prev = Alias::new("prev");
+    let prev_col = |c: Column| Expr::col((prev.clone(), c));
+    let latest_before = Query::select()
+        .expr(prev_col(Column::StartTimeUs).max())
+        .from_as(Entity, prev.clone())
+        .and_where(prev_col(Column::Org).equals((Entity, Column::Org)))
+        .and_where(prev_col(Column::Cluster).equals((Entity, Column::Cluster)))
+        .and_where(prev_col(Column::HpcJob).equals((Entity, Column::HpcJob)))
+        .and_where(prev_col(Column::StartTimeUs).lt(from))
+        .to_owned()
+        .into_sub_query_statement();
+    let wanted = Condition::any()
+        .add(Column::StartTimeUs.between(from, to))
+        .add(
+            Expr::col((Entity, Column::StartTimeUs))
+                .eq(SimpleExpr::SubQuery(None, Box::new(latest_before))),
+        );
     let mut out = Vec::new();
     for chunk in keys.chunks(FIND_CHUNK) {
         let any = chunk.iter().fold(Condition::any(), |c, (cluster, job)| {
@@ -95,19 +113,11 @@ pub async fn find_many(
                     .add(Column::HpcJob.eq(job.as_str())),
             )
         });
-        let wanted = Condition::any()
-            .add(Column::StartTimeUs.between(from, to))
-            .add(Expr::cust_with_values(
-                "start_time_us = (SELECT MAX(prev.start_time_us) FROM ai_factory_jobs prev \
-                 WHERE prev.org = ai_factory_jobs.org AND prev.cluster = ai_factory_jobs.cluster \
-                 AND prev.hpc_job = ai_factory_jobs.hpc_job AND prev.start_time_us < ?)",
-                [from],
-            ));
         out.extend(
             Entity::find()
                 .filter(Column::Org.eq(org))
                 .filter(any)
-                .filter(wanted)
+                .filter(wanted.clone())
                 .order_by_asc(Column::StartTimeUs)
                 .all(conn)
                 .await?,
