@@ -196,7 +196,7 @@ export default class DashboardDrilldownPage {
     }).toPass({ timeout, intervals: [500, 1000, 2000] });
   }
 
-  /** Enabled alone is the pre-fetch state; a set tab value proves the latest tab read landed. */
+  /** Enabled alone is the pre-fetch state, so also wait for a tab value to be set. */
   async waitForTabListIdle() {
     const tabTrigger = this.selectTrigger("dashboard-drilldown-tab-select");
     await this.tabSelect.waitFor({ state: "visible", timeout: 20000 });
