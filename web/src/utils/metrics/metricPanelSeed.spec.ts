@@ -295,6 +295,13 @@ describe("regressions found in review", () => {
       expect(isAutoSeededQuery(asHeatmap, "lat_seconds_bucket", HIST, opts)).toBe(true);
     });
 
+    it("NO for a type no variant renders, even though the query is the default variant's", () => {
+      // hostmap has no variant, so the seed at that type falls back to the counter's line variant query.
+      const atHostmap = { chartType: "hostmap", requireBuilder: true };
+      const seeded = buildPromqlSeed("http_requests_total", COUNTER, atHostmap).query;
+      expect(seedOwnsChartType(seeded, "http_requests_total", COUNTER, atHostmap)).toBe(false);
+    });
+
     it("NO for a hand-written query", () => {
       expect(
         seedOwnsChartType(

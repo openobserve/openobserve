@@ -10496,7 +10496,7 @@
     },
     "queryTypeSelector": {
       "changeQueryMode": "更改查询模式",
-      "changeQueryModeConfirm": "确定要更改查询模式吗？为 X 轴、Y 轴和过滤器保存的数据将被清除。"
+      "changeQueryModeConfirm": "确定要更改查询模式吗？您添加的字段和过滤器将被清除。"
     },
     "customChartConfirmDialog": {
       "alsoReplaceQuery": "同时用示例查询替换查询",
@@ -10577,6 +10577,9 @@
       "flameGraphTopStacksBody": "查询已达到行数限制，因此仅绘制前 {count} 个堆栈，总数也仅统计这些堆栈。 | 查询已达到行数限制，因此仅绘制前 {count} 个堆栈，总数也仅统计这些堆栈。",
       "flameGraphQueryOrderStacksChip": "按查询顺序的 {count} 个堆栈 | 按查询顺序的 {count} 个堆栈",
       "flameGraphQueryOrderStacksBody": "查询达到行数限制，且未按值从大到小排序，因此按查询顺序绘制了 {count} 个堆栈，最大的堆栈可能缺失，总数也仅统计这些堆栈。请按值从大到小排序，以保留最大的堆栈。 | 查询达到行数限制，且未按值从大到小排序，因此按查询顺序绘制了 {count} 个堆栈，最大的堆栈可能缺失，总数也仅统计这些堆栈。请按值从大到小排序，以保留最大的堆栈。",
+      "unmappedTextChip": "{count} 个未映射的值 | {count} 个未映射的值",
+      "unmappedTextTitle": "未映射的文本值",
+      "unmappedTextBody": "值字段必须为数字或已映射：{count} 个单元格包含没有值映射的文本。 | 值字段必须为数字或已映射：{count} 个单元格包含没有值映射的文本。",
       "boxplotCappedChip": "采样统计",
       "boxplotCappedTitle": "仅统计前几行",
       "boxplotCappedBody": "统计仅使用查询返回的前 {count} 行。Builder 模式可提供精确统计。 | 统计仅使用查询返回的前 {count} 行。Builder 模式可提供精确统计。",
@@ -10876,8 +10879,11 @@
       "hostmapNoData": "无数据",
       "hostmapNoGroup": "（无）",
       "hostmapCellCap": "正在显示 {total} 个单元格中的 {shown} 个。",
+      "hostmapCellCapAtLeast": "正在显示至少 {total} 个单元格中的 {shown} 个。",
+      "hostmapRowsCut": "结果在 {rows} 行处停止；可能缺少部分主机。",
       "hostmapValueNotNumeric": "值字段必须是数值或已映射：请为其文本值添加值映射",
       "hostmapTextUnmapped": "不是数字，且没有匹配的值映射",
+      "hostmapUnmappedText": "未映射的文本",
       "hostmapGroupHighest": "最高：{value}",
       "hostmapDuplicate": "{count} 个单元格使用此名称 | {count} 个单元格使用此名称",
       "hostmapMoreLabels": "+{count} 个标签 | +{count} 个标签",
