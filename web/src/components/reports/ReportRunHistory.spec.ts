@@ -476,4 +476,28 @@ describe("ReportRunHistory", () => {
         .at(-1)![1].from,
     ).toBe(50);
   });
+
+  it("keeps a manual run's row when its stream copy becomes searchable", async () => {
+    const target = {
+      ...RESPONSE.hits[0],
+      report_id: "searchable-later",
+      timestamp: Date.now() * 1000 - 1000,
+      trigger_source: "manual",
+    } as ReportRunHit;
+    let ingested = false;
+    vi.mocked(reports.getHistory).mockImplementation(
+      async () =>
+        ({ data: { ...RESPONSE, total: ingested ? 1 : 0, hits: ingested ? [target] : [] } }) as any,
+    );
+    const w = mountHistory({ reportId: target.report_id });
+    await flushPromises();
+    rememberManualRun(store.state.selectedOrganization.identifier, target);
+    await flushPromises();
+    expect((w.vm as any).rows).toEqual([target]);
+    ingested = true;
+    (w.vm as any).refresh();
+    await flushPromises();
+    expect((w.vm as any).pending).toEqual([]);
+    expect((w.vm as any).rows).toEqual([target]);
+  });
 });
