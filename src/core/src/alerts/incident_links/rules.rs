@@ -22,7 +22,7 @@ use infra::table::alert_incident_links::IncidentSummary;
 
 pub const MICROS_PER_MINUTE: i64 = 60_000_000;
 /// An edge is a dependency when it carried calls in the day before the evidence ends, and the
-/// errors on it are held to its share in the day before the window.
+/// errors on it are held to its share in the day before the pair's earlier onset.
 pub const DAY: i64 = 24 * 60 * MICROS_PER_MINUTE;
 const FOUR_HOURS: i64 = 240 * MICROS_PER_MINUTE;
 /// A resolved incident stays a candidate this long.
@@ -167,6 +167,12 @@ pub fn evidence_window(a: &LinkIncident, b: &LinkIncident) -> (i64, i64) {
     let (earlier, later) = (a.onset.min(b.onset), a.onset.max(b.onset));
     let start = earlier.max(later - FOUR_HOURS) - EVIDENCE_PAD;
     (start, later + EVIDENCE_PAD)
+}
+
+/// Where the day a pair's errors are held to ends: before the earlier onset, so an older
+/// incident's own failures never set the edge's usual share.
+pub fn baseline_end(a: &LinkIncident, b: &LinkIncident) -> i64 {
+    a.onset.min(b.onset) - EVIDENCE_PAD
 }
 
 /// Whether `earlier` is an unresolved incident that opened more than 4 hours before `later`.
@@ -362,6 +368,9 @@ mod tests {
         // far apart: no further back than 4 h before the later onset
         let (start, _) = evidence_window(&at(600), &at(20));
         assert_eq!(start, NOW - 20 * MIN - 240 * MIN - 30 * MIN);
+        // the baseline ends before the earlier onset either way
+        assert_eq!(baseline_end(&at(50), &at(20)), NOW - 80 * MIN);
+        assert_eq!(baseline_end(&at(20), &at(600)), NOW - 630 * MIN);
     }
 
     #[test]

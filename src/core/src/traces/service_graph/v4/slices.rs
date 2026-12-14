@@ -86,12 +86,11 @@ pub struct EdgeKey {
     pub server: String,
 }
 
-/// Calls per slice of one edge key, with the types of its latest variant.
+/// Calls per slice of one edge key, with the client type of its latest variant.
 #[derive(Clone, Debug, PartialEq)]
 pub struct EdgeSeries {
     pub key: EdgeKey,
     pub client_type: String,
-    pub connection_type: String,
     pub calls: Vec<f64>,
 }
 
@@ -172,7 +171,6 @@ mod tests {
                 server: "web".to_string(),
             },
             client_type: client_type.to_string(),
-            connection_type: String::new(),
             calls: vec![],
         };
         assert!(series(CLIENT_TYPE_USER).is_entry());

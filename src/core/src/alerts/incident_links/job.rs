@@ -51,7 +51,8 @@ const EVIDENCE_PAD: i64 = 30 * MICROS_PER_MINUTE;
 /// The pass interval; each org runs at most once in it across all scheduler nodes.
 pub const LINK_INTERVAL_SECS: u64 = 300;
 const LAST_PASS_PREFIX: &str = "/incident_links/last_pass/";
-/// Bounds the pass's read; past either limit the pass fails and its stored links stay as they are.
+/// Bounds the pass's slice read, and its timeout the hub read; past a limit the pass fails and
+/// its stored links stay as they are.
 const SLICE_READ: ReadBudget = ReadBudget {
     max_series: 3_000,
     timeout_secs: 30,
@@ -276,7 +277,8 @@ async fn judge(
     let filter = v4::read::ReadFilter::default();
     let slices = v4::read::fetch_edge_slices(org, &filter, &services, grid, SLICE_READ).await?;
     let slices = whole(slices, "edge slice")?;
-    let hub_edges = graph_edges_fetched(org, now, CallerKind::Background).await?;
+    let hub_read = (now, CallerKind::Background);
+    let hub_edges = graph_edges_fetched(org, hub_read, SLICE_READ.timeout_secs).await?;
     let hub_edges = whole(hub_edges, "hub")?;
     let mut linker = Linker::new(slices, hub_edges);
     Ok(known

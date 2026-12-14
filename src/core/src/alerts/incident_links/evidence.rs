@@ -14,7 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 //! What one call edge shows inside an evidence window: failed calls well above their share in
-//! the day before it.
+//! the day before the pair's earlier onset.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -26,7 +26,7 @@ use crate::traces::service_graph::v4::slices::{EdgeSeries, EdgeSlices, Grid, SLI
 const MIN_FAILED_CALLS: f64 = 10.0;
 /// Failed calls on the edge in the window, as a share of its calls, at least this.
 const MIN_FAILURE_RATIO: f64 = 0.05;
-/// And at least this many times its share in the day before the window.
+/// And at least this many times its share in the day the pair's errors are held to.
 const MIN_RATIO_OVER_BASELINE: f64 = 3.0;
 
 /// One (environment, trace stream) of the read, the unit a link's evidence is judged in.
@@ -108,31 +108,32 @@ pub fn split_scopes(slices: EdgeSlices) -> BTreeMap<(String, String), ScopeData>
     scopes
 }
 
+/// The errors `edge` shows between `window_start` and `at`, held to its share in the day up to
+/// `baseline_end`; they name its called service as the cause.
+pub fn judge_edge(
+    scope: &ScopeData,
+    edge: &EdgeSeries,
+    (window_start, at): (i64, i64),
+    baseline_end: i64,
+) -> Option<LinkEvidence> {
+    let failed = scope.failed_of(edge)?;
+    // A bucket that began before the window holds older calls, so the first whole one starts.
+    let first_whole = window_start + SLICE_MICROS - 1;
+    let span = scope.grid.slices_between(first_whole, at)?;
+    errors_evidence(&scope.grid, baseline_end, (&edge.calls, failed), span)
+}
+
 /// Whether `calls` carried any in the slices of the day up to `at`.
 pub fn carried_in_day(grid: &Grid, calls: &[f64], at: i64) -> bool {
     grid.slices_between(at - DAY, at)
         .is_some_and(|(lo, hi)| calls[lo..=hi].iter().any(|c| *c > 0.0))
 }
 
-/// The errors `edge` shows between `window_start` and `at`, which name its called service as
-/// the cause; none without them.
-pub fn judge_edge(
-    scope: &ScopeData,
-    edge: &EdgeSeries,
-    (window_start, at): (i64, i64),
-) -> Option<LinkEvidence> {
-    let failed = scope.failed_of(edge)?;
-    // A bucket that began before the window holds older calls, so the first whole one starts.
-    let first_whole = window_start + SLICE_MICROS - 1;
-    let span = scope.grid.slices_between(first_whole, at)?;
-    errors_evidence(&scope.grid, window_start, (&edge.calls, failed), span)
-}
-
 /// Failed calls over the window's slices, held to the thresholds and to the edge's share in the
-/// day before the window; to the thresholds alone when it carried no calls then.
-pub fn errors_evidence(
+/// day up to `baseline_end`; to the thresholds alone without that share.
+fn errors_evidence(
     grid: &Grid,
-    window_start: i64,
+    baseline_end: i64,
     (calls, failed): (&[f64], &[f64]),
     (lo, hi): (usize, usize),
 ) -> Option<LinkEvidence> {
@@ -145,7 +146,7 @@ pub fn errors_evidence(
     if ratio < MIN_FAILURE_RATIO {
         return None;
     }
-    let usual = baseline_ratio(grid, window_start, (calls, failed));
+    let usual = baseline_ratio(grid, baseline_end, (calls, failed));
     if usual.is_some_and(|usual| ratio < MIN_RATIO_OVER_BASELINE * usual) {
         return None;
     }
@@ -165,13 +166,13 @@ pub fn errors_evidence(
     ))
 }
 
-/// The edge's failure share over the day before `window_start`; none without calls then.
-fn baseline_ratio(
-    grid: &Grid,
-    window_start: i64,
-    (calls, failed): (&[f64], &[f64]),
-) -> Option<f64> {
-    let (lo, hi) = grid.slices_between(window_start - DAY, window_start)?;
+/// The edge's failure share over the day up to `end`; none without calls then, or when the read
+/// does not hold that whole day.
+fn baseline_ratio(grid: &Grid, end: i64, (calls, failed): (&[f64], &[f64])) -> Option<f64> {
+    if end - DAY < grid.start {
+        return None;
+    }
+    let (lo, hi) = grid.slices_between(end - DAY, end)?;
     let total_calls: f64 = calls[lo..=hi].iter().sum();
     let failed_calls: f64 = failed[lo..=hi].iter().sum();
     (total_calls > 0.0).then_some(failed_calls / total_calls)
@@ -232,7 +233,6 @@ mod tests {
                 server: server.to_string(),
             },
             client_type: String::new(),
-            connection_type: String::new(),
             calls,
         }
     }
@@ -273,7 +273,7 @@ mod tests {
                 vec![series("a", "b", failed)],
             );
             let start = g.slice_end(bucket) - 2 * 60_000_000;
-            judge_edge(&s, &s.calls[0], (start, wednesday()))
+            judge_edge(&s, &s.calls[0], (start, wednesday()), start)
         };
         assert!(failing_in(bucket).is_none());
         let inside = failing_in(bucket + 1).expect("a whole slice of the window failed");
@@ -283,7 +283,8 @@ mod tests {
     #[test]
     fn an_edge_without_failed_calls_shows_no_evidence() {
         let s = scope(vec![series("a", "b", steady(100.0))], vec![]);
-        assert!(judge_edge(&s, &s.calls[0], (hour_start(), wednesday())).is_none());
+        let window = (hour_start(), wednesday());
+        assert!(judge_edge(&s, &s.calls[0], window, hour_start()).is_none());
     }
 
     #[test]
@@ -294,8 +295,9 @@ mod tests {
         // 5 a slice is 60 of 1,200: 5% exactly
         let hit = errors(&calls, &tail(12, 5.0)).expect("5% of 1,200 is 60 failed");
         assert_eq!((hit.failed, hit.total), (60, 1200));
-        // 9 failed in all is under ten, whatever the share
-        assert!(errors(&calls, &tail(1, 9.0)).is_none());
+        // 9 failed of 10 calls is under ten, whatever the share
+        assert!(errors(&tail(1, 10.0), &tail(1, 9.0)).is_none());
+        assert!(errors(&tail(1, 10.0), &tail(1, 10.0)).is_some());
     }
 
     #[test]
@@ -356,6 +358,16 @@ mod tests {
         calls[..lo].fill(100.0);
         failed[..lo].fill(100.0);
         assert!(errors(&calls, &failed).is_some());
+    }
+
+    #[test]
+    fn a_day_the_read_does_not_hold_whole_is_no_baseline() {
+        // a quarter of the calls failed all along: never three times the usual share
+        let (calls, failed) = (steady(100.0), steady(25.0));
+        assert!(errors(&calls, &failed).is_none());
+        let reaches_before_the_read = grid().start + DAY - 1;
+        let alone = errors_evidence(&grid(), reaches_before_the_read, (&calls, &failed), hour());
+        assert!(alone.is_some());
     }
 
     #[test]

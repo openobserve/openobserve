@@ -31,8 +31,8 @@ use o2_enterprise::enterprise::alerts::incident_membership::evidence::{
 use super::{
     evidence::{ScopeData, carried_in_day, judge_edge, split_scopes},
     rules::{
-        EdgeVerdict, Limits, LinkIncident, LocationRule, Outcome, evidence_window, is_older_open,
-        location_rule, outcome, pair_verdict,
+        EdgeVerdict, Limits, LinkIncident, LocationRule, Outcome, baseline_end, evidence_window,
+        is_older_open, location_rule, outcome, pair_verdict,
     },
 };
 use crate::traces::service_graph::v4::slices::{EdgeSeries, EdgeSlices, Grid};
@@ -95,7 +95,10 @@ impl Linker {
         let (window_start, window_end) = evidence_window(x, y);
         let at = window_end.min(self.grid.end());
         let (found, hub) = match self.picked_scope(x, y, at) {
-            Ok(scope) => self.in_scope(&scope, (sx, sy), (window_start, at)),
+            Ok(scope) => {
+                let window = (window_start, at);
+                self.in_scope(&scope, (sx, sy), window, baseline_end(x, y))
+            }
             Err(_) => {
                 let env = x.environment.as_deref().or(y.environment.as_deref());
                 self.across_scopes((sx, sy), env, at)
@@ -156,6 +159,7 @@ impl Linker {
         key: &ScopeKey,
         (a, b): (&str, &str),
         (window_start, at): (i64, i64),
+        baseline_end: i64,
     ) -> (Vec<Found>, bool) {
         let Some(scope) = self.scopes.get(key) else {
             return (vec![], false);
@@ -168,7 +172,7 @@ impl Linker {
             .edges_between(a, b, at)
             .into_iter()
             .map(|edge| {
-                let evidence = judge_edge(scope, edge, (window_start, at));
+                let evidence = judge_edge(scope, edge, (window_start, at), baseline_end);
                 let verdict = match evidence {
                     Some(_) => EdgeVerdict::Errors,
                     None => EdgeVerdict::NoEvidence,
@@ -303,7 +307,6 @@ mod tests {
                 server: server.to_string(),
             },
             client_type: String::new(),
-            connection_type: String::new(),
             calls,
         }
     }
@@ -546,6 +549,26 @@ mod tests {
         let found = l.link(&checkout, &payments).unwrap();
         assert_eq!(found.cause, None);
         assert!(found.path[0].evidence.is_empty());
+    }
+
+    #[test]
+    fn a_cause_failing_since_its_onset_long_before_still_links() {
+        // payments has failed 30% of its calls since its onset 16 hours ago
+        let mut failed = vec![0.0; grid().len];
+        let n = failed.len();
+        failed[n - 192..].fill(30.0);
+        let calls = checkout_calls_payments();
+        let mut l = linker(
+            calls,
+            vec![edge(STREAM, "checkout", "payments", failed)],
+            vec![],
+        );
+        let payments = incident("payments-inc", "payments", 16 * 60);
+        let checkout = incident("checkout-inc", "checkout", 20);
+        let found = l
+            .link(&checkout, &payments)
+            .expect("its failures are the evidence");
+        assert_eq!(found.cause.as_deref(), Some("payments-inc"));
     }
 
     #[test]

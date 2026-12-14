@@ -116,7 +116,7 @@ pub async fn search(
     .await
 }
 
-#[tracing::instrument(skip_all, fields(org_id = org_id))]
+#[tracing::instrument(name = "search", skip_all, fields(org_id = org_id))]
 pub async fn search_with(
     trace_id: &str,
     org_id: &str,

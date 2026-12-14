@@ -25,7 +25,9 @@ use std::future::Future;
 use axum::response::Response as HttpResponse;
 use common::meta::http::HttpResponse as MetaHttpResponse;
 #[cfg(feature = "enterprise")]
-use config::meta::service_graph::{NeighbourhoodStatus, ServiceEdge, ServiceNode, TopologyInput};
+use config::meta::service_graph::{
+    NeighbourhoodStatus, ServiceEdge, ServiceGraphData, ServiceNode, TopologyInput, TopologyMeta,
+};
 #[cfg(any(feature = "enterprise", test))]
 use config::meta::stream::StreamType;
 use serde::Deserialize;
@@ -70,6 +72,9 @@ const TRACE_STREAM_PRELUDE: OrgWideCheck<'static> = OrgWideCheck {
     use_self_parent: false,
 };
 
+#[cfg(feature = "enterprise")]
+type Graph = (Vec<ServiceNode>, Vec<ServiceEdge>);
+
 /// Query parameters for service graph API
 #[derive(Debug, Default, Deserialize)]
 pub struct ServiceGraphQuery {
@@ -80,11 +85,12 @@ pub struct ServiceGraphQuery {
     pub agent_id: Option<String>,
     pub agent_name: Option<String>,
     pub agent_env: Option<String>,
-    /// Comma-separated service names; narrows the reads to edges touching them.
+    /// Comma-separated service names; the window's whole-org graph is pruned to the edges touching
+    /// them, and only the day-long neighbourhood read is narrowed to them.
     pub around: Option<String>,
     /// Adds the incidents active in the window, placed on the nodes, and the links among them.
     pub incidents: Option<bool>,
-    /// With `incidents`: narrows the reads to the incidents' services and their neighbours.
+    /// With `incidents`: as `around`, for the incidents' services.
     pub around_incidents: Option<bool>,
 }
 
@@ -139,9 +145,9 @@ struct StreamScope {
         ("start_time" = Option<i64>, Query, description = "Start of the window (microseconds); with end_time, replaces the last 60 minutes"),
         ("end_time" = Option<i64>, Query, description = "End of the window (microseconds); with start_time, replaces the last 60 minutes"),
         ("stream_name" = Option<String>, Query, description = "Optional stream name to filter service graph topology"),
-        ("around" = Option<String>, Query, description = "Comma-separated service names; only edges touching them are read, and their dependencies of the day before end_time are added without traffic"),
+        ("around" = Option<String>, Query, description = "Comma-separated service names; the window's graph, read for the whole organization, keeps only the edges touching them, and their dependencies of the day before end_time are added without traffic from a read narrowed to them"),
         ("incidents" = Option<bool>, Query, description = "Also return the incidents active in the window, placed on the nodes, and the links among them; needs the permission to list incidents"),
-        ("around_incidents" = Option<bool>, Query, description = "With incidents: read only the edges touching the incidents' services"),
+        ("around_incidents" = Option<bool>, Query, description = "With incidents: as around, for the incidents' services"),
     ),
     responses(
         (status = 200, description = "Success", content_type = "application/json", body = config::meta::service_graph::ServiceGraphData),
@@ -520,11 +526,11 @@ fn narrowing(query: &ServiceGraphQuery, listed: Option<&Listed>) -> Option<Vec<S
 }
 
 #[cfg(feature = "enterprise")]
-fn empty_graph() -> config::meta::service_graph::ServiceGraphData {
-    config::meta::service_graph::ServiceGraphData {
+fn empty_graph() -> ServiceGraphData {
+    ServiceGraphData {
         nodes: vec![],
         edges: vec![],
-        meta: Some(config::meta::service_graph::TopologyMeta {
+        meta: Some(TopologyMeta {
             source: "v4".to_string(),
             neighbourhood: Some(NeighbourhoodStatus::Ok),
             ..Default::default()
@@ -541,29 +547,39 @@ async fn topology_v4(
     filter: &ReadFilter,
     around: Option<Vec<String>>,
     (start_time, end_time): (i64, i64),
-) -> Result<config::meta::service_graph::ServiceGraphData, anyhow::Error> {
-    use config::meta::service_graph::ServiceGraphData;
-
+) -> Result<ServiceGraphData, anyhow::Error> {
     use super::v4::read::fetch_topology;
 
-    let (input, mut meta, source) = fetch_topology(org_id, filter, start_time, end_time).await?;
-    let (mut nodes, mut edges, pruned) = build_live(input, around.as_deref());
-    if let Some(names) = &around {
-        let built = neighbourhood(org_id, filter, names, end_time, source).await;
-        meta.neighbourhood = Some(match built {
-            Ok(built) => {
-                add_neighbourhood(&mut nodes, &mut edges, pruned, built);
-                NeighbourhoodStatus::Ok
-            }
-            Err(status) => status,
-        });
-    }
-    Ok(ServiceGraphData {
+    let (input, meta, source) = fetch_topology(org_id, filter, start_time, end_time).await?;
+    let live = build_live(input, around.as_deref());
+    let built = match &around {
+        Some(names) => Some(neighbourhood(org_id, filter, names, end_time, source).await),
+        None => None,
+    };
+    Ok(graph_with_neighbourhood(live, meta, built))
+}
+
+/// The live graph with what the neighbourhood read found; only a narrowed view made that read,
+/// so only it says how the read ended.
+#[cfg(feature = "enterprise")]
+fn graph_with_neighbourhood(
+    (mut nodes, mut edges, pruned): (Vec<ServiceNode>, Vec<ServiceEdge>, Vec<ServiceNode>),
+    mut meta: TopologyMeta,
+    built: Option<Result<Graph, NeighbourhoodStatus>>,
+) -> ServiceGraphData {
+    meta.neighbourhood = built.map(|built| match built {
+        Ok(built) => {
+            add_neighbourhood(&mut nodes, &mut edges, pruned, built);
+            NeighbourhoodStatus::Ok
+        }
+        Err(status) => status,
+    });
+    ServiceGraphData {
         nodes,
         edges,
         meta: Some(meta),
         incidents: None,
-    })
+    }
 }
 
 /// The graph of the edges touching `names` in the day before `end_time`, read from the series
@@ -575,7 +591,7 @@ async fn neighbourhood(
     names: &[String],
     end_time: i64,
     source: Source,
-) -> Result<(Vec<ServiceNode>, Vec<ServiceEdge>), NeighbourhoodStatus> {
+) -> Result<Graph, NeighbourhoodStatus> {
     let budget = ReadBudget {
         max_series: NEIGHBOURHOOD_MAX_ROWS,
         timeout_secs: NEIGHBOURHOOD_TIMEOUT_SECS,
@@ -660,7 +676,7 @@ fn add_neighbourhood(
     nodes: &mut Vec<ServiceNode>,
     edges: &mut Vec<ServiceEdge>,
     mut pruned: Vec<ServiceNode>,
-    (built_nodes, built_edges): (Vec<ServiceNode>, Vec<ServiceEdge>),
+    (built_nodes, built_edges): Graph,
 ) {
     let live: HashSet<(Option<&str>, &str)> = edges
         .iter()
@@ -2306,6 +2322,33 @@ mod tests {
             assert!(nodes.iter().find(|n| n.id == "a").unwrap().no_traffic);
             assert!(edges.iter().all(|e| e.no_traffic));
             assert_eq!(ids(&nodes), ["a", "b"]);
+        }
+
+        #[test]
+        fn test_only_a_narrowed_view_says_how_its_neighbourhood_read_ended() {
+            let live = || {
+                let (nodes, edges) = live_graph();
+                (nodes, edges, vec![])
+            };
+            let whole = graph_with_neighbourhood(live(), TopologyMeta::default(), None);
+            assert_eq!(whole.meta.unwrap().neighbourhood, None);
+            let failed = graph_with_neighbourhood(
+                live(),
+                TopologyMeta::default(),
+                Some(Err(NeighbourhoodStatus::SkippedLarge)),
+            );
+            assert_eq!(
+                failed.meta.unwrap().neighbourhood,
+                Some(NeighbourhoodStatus::SkippedLarge)
+            );
+            assert_eq!(failed.edges.len(), 1);
+            let read = Some(Ok(built(vec![metric_edge("b", "c", 1.0)])));
+            let narrowed = graph_with_neighbourhood(live(), TopologyMeta::default(), read);
+            assert_eq!(
+                narrowed.meta.unwrap().neighbourhood,
+                Some(NeighbourhoodStatus::Ok)
+            );
+            assert!(narrowed.edges.iter().any(|e| e.no_traffic));
         }
 
         #[test]

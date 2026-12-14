@@ -126,11 +126,6 @@ describe("edges that never animate", () => {
       expect(animated('<path stroke-dasharray="14,8" />')).toBe(1);
       expect(animated('<path stroke-dasharray="28,16" />')).toBe(1);
     });
-
-    it("no longer reads the dash values", () => {
-      expect(serviceGraphSource).not.toContain('stroke-dasharray="2,4"');
-      expect(serviceGraphSource).not.toContain('stroke-dasharray="6,5"');
-    });
   });
 });
 

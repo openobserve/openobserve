@@ -43,7 +43,7 @@ use super::{
 
 /// The extra millisecond makes consecutive slices meet, as in the live read.
 const SLICE_RANGE: &str = "300001ms";
-const SLICE_EDGE_BY: &str = "trace_stream, agent_env, client, server, client_type, connection_type";
+const SLICE_EDGE_BY: &str = "trace_stream, agent_env, client, server, client_type";
 /// The day before a narrowed view's end, plus the millisecond the live read adds.
 const NEIGHBOURHOOD_RANGE_MS: i64 = 86_400_001;
 const EDGE_BY: &str = "client, client_type, server, connection_type";
@@ -267,18 +267,33 @@ pub async fn instant(
     query: &str,
     at_micros: i64,
 ) -> Result<Vec<InstantValue>, anyhow::Error> {
-    let fetched = instant_fetched(org, query, at_micros, CallerKind::Interactive).await?;
+    let fetched = instant_fetched(org, query, (at_micros, CallerKind::Interactive), 0).await?;
     Ok(fetched.value)
 }
 
 /// [instant] with the engine's warnings, for a reader that must not act on a partial result.
+/// A `timeout_secs` of 0 is the engine's default.
 pub async fn instant_fetched(
     org: &str,
     query: &str,
-    at_micros: i64,
-    kind: CallerKind,
+    (at_micros, kind): (i64, CallerKind),
+    timeout_secs: i64,
 ) -> Result<Fetched<Vec<InstantValue>>, anyhow::Error> {
-    instant_within(org, query, (at_micros, kind), 0).await
+    let at = (at_micros, at_micros, INSTANT_STEP_MICROS);
+    let response = run_query(org, query, at, kind, timeout_secs).await?;
+    let value = match response.value {
+        Value::Vector(v) => v,
+        Value::Instant(i) => vec![i],
+        Value::None => vec![],
+        other => anyhow::bail!(
+            "service graph query returned {} instead of a vector: {query}",
+            other.get_type()
+        ),
+    };
+    Ok(Fetched {
+        value,
+        warnings: response.warnings,
+    })
 }
 
 /// Runs one range query over `[start, end]` evaluated every `step` microseconds.
@@ -322,7 +337,7 @@ pub async fn fetch_neighbourhood(
     (source, budget): (Source, ReadBudget),
 ) -> Result<Fetched<Vec<MetricEdge>>, anyhow::Error> {
     let run = |q: String| async move {
-        instant_within(org, &q, (at, CallerKind::Interactive), budget.timeout_secs).await
+        instant_fetched(org, &q, (at, CallerKind::Interactive), budget.timeout_secs).await
     };
     fetch_neighbourhood_with(filter, services, (source, budget.max_series), run).await
 }
@@ -341,30 +356,6 @@ pub async fn fetch_edge_slices(
         range_background(org, &q, range, budget.timeout_secs).await
     };
     fetch_edge_slices_with(filter, services, (grid, budget.max_series), run).await
-}
-
-/// [instant_fetched] with an engine timeout in seconds; 0 is the engine's default.
-async fn instant_within(
-    org: &str,
-    query: &str,
-    (at_micros, kind): (i64, CallerKind),
-    timeout_secs: i64,
-) -> Result<Fetched<Vec<InstantValue>>, anyhow::Error> {
-    let at = (at_micros, at_micros, INSTANT_STEP_MICROS);
-    let response = run_query(org, query, at, kind, timeout_secs).await?;
-    let value = match response.value {
-        Value::Vector(v) => v,
-        Value::Instant(i) => vec![i],
-        Value::None => vec![],
-        other => anyhow::bail!(
-            "service graph query returned {} instead of a vector: {query}",
-            other.get_type()
-        ),
-    };
-    Ok(Fetched {
-        value,
-        warnings: response.warnings,
-    })
 }
 
 /// [range] past the result cache, which would keep the zeros of slices the rollup has not
@@ -908,17 +899,15 @@ fn dense(samples: Vec<Sample>, grid: &Grid) -> Vec<f64> {
 }
 
 /// One series per `(trace_stream, agent_env, client, server)`: variants are summed and the
-/// latest one gives the types.
+/// latest one gives the client type.
 fn edge_series_from(rows: Vec<RangeValue>, grid: &Grid, env: Option<&str>) -> Vec<EdgeSeries> {
-    type Variants = BTreeMap<(String, String), Vec<f64>>;
-    let mut keys: BTreeMap<EdgeKey, Variants> = BTreeMap::new();
+    let mut keys: BTreeMap<EdgeKey, BTreeMap<String, Vec<f64>>> = BTreeMap::new();
     for row in rows {
-        let (client, client_type, server, connection_type) = identity_of(&row.labels);
+        let (client, client_type, server, _) = identity_of(&row.labels);
         let agent_env = row.labels.get_value(LABEL_AGENT_ENV);
         let entry = client_type == CLIENT_TYPE_USER;
         let skip = server.is_empty()
             || (client.is_empty() && !entry)
-            || connection_type == COLLECTOR_VIRTUAL_NODE
             || env.is_some_and(|e| e != agent_env);
         if skip {
             continue;
@@ -931,23 +920,19 @@ fn edge_series_from(rows: Vec<RangeValue>, grid: &Grid, env: Option<&str>) -> Ve
         };
         keys.entry(key)
             .or_default()
-            .insert((client_type, connection_type), dense(row.samples, grid));
+            .insert(client_type, dense(row.samples, grid));
     }
     keys.into_iter()
         .map(|(key, variants)| merge_variants(key, variants, grid))
         .collect()
 }
 
-fn merge_variants(
-    key: EdgeKey,
-    variants: BTreeMap<(String, String), Vec<f64>>,
-    grid: &Grid,
-) -> EdgeSeries {
+fn merge_variants(key: EdgeKey, variants: BTreeMap<String, Vec<f64>>, grid: &Grid) -> EdgeSeries {
     let last = |v: &Vec<f64>| v.iter().rposition(|c| *c > 0.0).map_or(0, |i| i + 1);
-    let (client_type, connection_type) = variants
+    let client_type = variants
         .iter()
-        .max_by_key(|(types, v)| (last(v), (*types).clone()))
-        .map(|(types, _)| types.clone())
+        .max_by_key(|(client_type, v)| (last(v), (*client_type).clone()))
+        .map(|(client_type, _)| client_type.clone())
         .unwrap_or_default();
     let mut variants = variants.into_values();
     let mut calls = variants.next().unwrap_or_else(|| vec![0.0; grid.len]);
@@ -957,7 +942,6 @@ fn merge_variants(
     EdgeSeries {
         key,
         client_type,
-        connection_type,
         calls,
     }
 }
@@ -2788,14 +2772,12 @@ mod tests {
         client: &'a str,
         server: &'a str,
         client_type: &'a str,
-        connection_type: &'a str,
     ) -> Vec<(&'a str, &'a str)> {
         vec![
             ("trace_stream", stream),
             ("client", client),
             ("server", server),
             ("client_type", client_type),
-            ("connection_type", connection_type),
         ]
     }
 
@@ -2869,7 +2851,7 @@ mod tests {
         assert_eq!(
             narrowed,
             ["client", "server"].map(|side| format!(
-                "sum by (trace_stream, agent_env, client, server, client_type, connection_type) \
+                "sum by (trace_stream, agent_env, client, server, client_type) \
                  (increase({M_REQUEST_FAILED_TOTAL}{{trace_stream=\"a\",agent_env=\"prod\",\
                  {side}=~\"x|y\\\\.z\"}}[300001ms]))"
             ))
@@ -2885,35 +2867,22 @@ mod tests {
         let last = grid.len - 1;
         let canned = Canned {
             calls: vec![
+                slice_row(&edge_labels("s", "a", "b", ""), &grid, &[(last - 1, 2.6)]),
+                // the variant seen last gives the client type; the calls of both add up
                 slice_row(
-                    &edge_labels("s", "a", "b", "", ""),
-                    &grid,
-                    &[(last - 1, 2.6)],
-                ),
-                // the variant seen last gives the types; the calls of both add up
-                slice_row(
-                    &edge_labels("s", "a", "b", "queue", "rpc"),
+                    &edge_labels("s", "a", "b", "queue"),
                     &grid,
                     &[(last, 4.0), (last - 1, 1.0), (last - 2, f64::NAN)],
                 ),
                 slice_row(
-                    &edge_labels("s", "user", "b", "user", ""),
+                    &edge_labels("s", "user", "b", "user"),
                     &grid,
                     &[(last, 5.0)],
                 ),
-                slice_row(
-                    &edge_labels("s", "a", "unknown", "", COLLECTOR_VIRTUAL_NODE),
-                    &grid,
-                    &[(last, 9.0)],
-                ),
-                slice_row(
-                    &edge_labels("s", "", "orphan", "", ""),
-                    &grid,
-                    &[(last, 9.0)],
-                ),
+                slice_row(&edge_labels("s", "", "orphan", ""), &grid, &[(last, 9.0)]),
             ],
             failed: vec![slice_row(
-                &edge_labels("s", "a", "b", "", ""),
+                &edge_labels("s", "a", "b", ""),
                 &grid,
                 &[(last, 3.0)],
             )],
@@ -2932,10 +2901,7 @@ mod tests {
         // 2.6 rounds to 3 and the other variant adds 1; the NaN point reads as no calls
         assert_eq!(ab.calls[last - 1], 4.0);
         assert_eq!(ab.calls[last - 2], 0.0);
-        assert_eq!(
-            (ab.client_type.as_str(), ab.connection_type.as_str()),
-            ("queue", "rpc")
-        );
+        assert_eq!(ab.client_type, "queue");
         assert!(read.calls[1].is_entry());
         assert_eq!(read.failed.len(), 1);
         assert_eq!(read.failed[0].calls[last], 3.0);
@@ -2949,22 +2915,14 @@ mod tests {
     #[test]
     fn test_edge_series_move_one_variant_and_sum_several() {
         let grid = day_grid();
-        let row = |types: (&str, &str), at: usize, v: f64| {
-            slice_row(
-                &edge_labels("s", "a", "b", types.0, types.1),
-                &grid,
-                &[(at, v)],
-            )
+        let row = |client_type: &str, at: usize, v: f64| {
+            slice_row(&edge_labels("s", "a", "b", client_type), &grid, &[(at, v)])
         };
-        let alone = edge_series_from(vec![row(("", ""), 3, 2.0)], &grid, None);
+        let alone = edge_series_from(vec![row("", 3, 2.0)], &grid, None);
         assert_eq!(alone.len(), 1);
         assert_eq!(alone[0].calls.len(), grid.len);
         assert_eq!(alone[0].calls[3], 2.0);
-        let rows = vec![
-            row(("", ""), 3, 2.0),
-            row(("queue", ""), 3, 5.0),
-            row(("db", ""), 9, 1.0),
-        ];
+        let rows = vec![row("", 3, 2.0), row("queue", 3, 5.0), row("db", 9, 1.0)];
         let summed = edge_series_from(rows, &grid, None);
         assert_eq!(summed.len(), 1);
         assert_eq!((summed[0].calls[3], summed[0].calls[9]), (7.0, 1.0));
@@ -2975,7 +2933,7 @@ mod tests {
     async fn test_edge_slices_keep_only_the_selected_environment() {
         let grid = day_grid();
         let with_env = |env: &str| {
-            let mut labels = edge_labels("s", "a", "b", "", "");
+            let mut labels = edge_labels("s", "a", "b", "");
             labels.push(("agent_env", env));
             slice_row(&labels, &grid, &[(grid.len - 1, 3.0)])
         };
@@ -2995,7 +2953,7 @@ mod tests {
     async fn test_edge_slices_past_the_series_cap_are_not_converted() {
         let grid = day_grid();
         let rows = ["a", "c"]
-            .map(|c| slice_row(&edge_labels("s", c, "b", "", ""), &grid, &[(0, 2.0)]))
+            .map(|c| slice_row(&edge_labels("s", c, "b", ""), &grid, &[(0, 2.0)]))
             .to_vec();
         let canned = Canned {
             failed: rows[..1].to_vec(),

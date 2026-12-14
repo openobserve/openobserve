@@ -65,7 +65,8 @@ pub struct ServiceNode {
     /// Agent nodes only: upper bound on the distinct instances seen in the range.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instances: Option<u64>,
-    /// A one-hop dependency of an incident service with no calls in the window; counts are zero.
+    /// In a view narrowed to some services, a node drawn only for an edge of the day before;
+    /// it had no calls in the window, so its counts are zero.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub no_traffic: bool,
 }
@@ -130,7 +131,8 @@ pub struct ServiceEdge {
     /// service-to-service edges. Presence signals the UI to draw a dotted edge.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub connection_type: Option<String>,
-    /// A one-hop dependency of an incident service with no calls in the window; counts are zero.
+    /// In a view narrowed to some services, an edge with calls in the day before the window's
+    /// end but none in the window; its counts are zero.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub no_traffic: bool,
 }
