@@ -1364,8 +1364,8 @@ for (var i = 0; i < filtered.length; i++) {
 
     #[test]
     fn test_score_fn_names_memory_and_non_finite_failures() {
-        // Large chunks so a slow runner hits the memory limit well before the time limit.
-        let hog = "function score(o) { var a = []; for (var i = 0; i < 100000; i++) a.push(new Array(10000).fill(i)); return a.length > 0; }";
+        // Native 64 KB chunks: a slow runner hits the memory limit long before the time limit.
+        let hog = "function score(o) { var a = []; for (var i = 0; i < 100000; i++) a.push(new Uint8Array(65536)); return a.length > 0; }";
         let err = run_score_fn("score_org", hog, &[json!("x")]).unwrap_err();
         assert_eq!(err, "Code scorer exceeded the 10 MB memory limit");
         let big = run_score_fn(
