@@ -1871,6 +1871,9 @@ describe("Logs Index", async () => {
     };
 
     const dashboard = () => wrapper.findComponent({ name: "LogsDrillDown" });
+    // Turning SQL mode off requests a grid run. With no server its search fails at once, and
+    // that run ending brings the panels back, so these tests hold it open.
+    const holdGridRuns = () => wrapper.vm.autoRun.setExecutors({ logs: vi.fn() });
 
     it("turns the top run button into Cancel query while Drill down analyses, and cancels it", async () => {
       await enterDrillDown();
@@ -2492,6 +2495,7 @@ describe("Logs Index", async () => {
     it("drops the old panels once SQL mode is turned off and the query is cleared", async () => {
       await enterDrillDown();
       expect(dashboard().exists()).toBe(true);
+      holdGridRuns();
       const { searchObj } = wrapper.vm;
       searchObj.meta.liveMode = false;
       searchObj.shouldIgnoreWatcher = false;
@@ -2537,6 +2541,7 @@ describe("Logs Index", async () => {
 
     it("keeps the panels dropped when a search finished on another tab before SQL mode was turned off", async () => {
       await enterDrillDown();
+      holdGridRuns();
       const { searchObj } = wrapper.vm;
       searchObj.meta.liveMode = false;
       searchObj.shouldIgnoreWatcher = false;
