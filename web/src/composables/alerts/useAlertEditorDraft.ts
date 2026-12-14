@@ -50,7 +50,7 @@ export interface AlertEditorDraft {
   draft: EditorDraftController;
   /** Bumped when a draft is continued, so step components re-read the restored form. */
   formKey: Ref<number>;
-  start: () => Promise<void>;
+  start: (options?: { keepStored?: boolean }) => Promise<void>;
   handleSaved: (folderId?: string) => void;
   /** Whether this alert has a stored draft, continued or kept; read after `start`. */
   hasStoredDraft: () => boolean;
@@ -166,7 +166,7 @@ export const useAlertEditorDraft = ({
     leaveOnRouteUpdate: leavesEditor,
   });
 
-  const start = async () => {
+  const start = async (options?: { keepStored?: boolean }) => {
     closedBySave = false;
     await form.formReady;
     // A failed fetch is not a deleted item: the draft stays for when the anomaly loads again.
@@ -176,7 +176,7 @@ export const useAlertEditorDraft = ({
       anomalyId() && form.anomalyLoadStatus.value === "loaded"
         ? anomalyDraftConfig(form.anomalyConfig.value)
         : null;
-    await draft.start();
+    await draft.start(options);
   };
 
   const handleSaved = (folderId?: string) => {

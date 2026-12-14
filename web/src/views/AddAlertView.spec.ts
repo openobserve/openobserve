@@ -17,7 +17,12 @@ import {
   writeEditorDraft,
   type EditorDraftScope,
 } from "@/utils/drafts/editorDraftStore";
-import { clearAlertPrefill, writeAlertPrefill } from "@/utils/alerts/alertPrefillStorage";
+import {
+  ALERT_PREFILL_KEY,
+  clearAlertPrefill,
+  writeAlertPrefill,
+} from "@/utils/alerts/alertPrefillStorage";
+import { formPrefillRevision } from "@/composables/alerts/useAlertCreation";
 import { ALERT_PREFILL_VERSION, type AlertPrefill } from "@/ts/interfaces/alertPrefill";
 
 vi.mock("@/lib/feedback/Toast/useToast", async (importOriginal) => ({
@@ -638,6 +643,49 @@ describe("AddAlertView.vue", () => {
 
       expect(wrapper.findComponent(AddAlertStub).exists()).toBe(true);
       expect(pushSpy).not.toHaveBeenCalledWith(expect.objectContaining({ name: "alertList" }));
+    });
+  });
+
+  describe("applying a library alert on the open form", () => {
+    const mountOnForm = async (confirmLeave: () => Promise<boolean>) => {
+      vi.mocked(destinationService.list).mockResolvedValue({ data: [] } as unknown as Awaited<
+        ReturnType<typeof destinationService.list>
+      >);
+      router.addRoute({ path: "/alerts/add", name: "addAlert", component: { template: "<div />" } });
+      await router.push("/alerts/add?prefill=library&folder=f1");
+      writeAlertPrefill({
+        version: ALERT_PREFILL_VERSION,
+        source: "library",
+        sourceLabel: "Lib",
+        streamType: "logs",
+        streamName: "s",
+        queryType: "sql",
+        sql: "SELECT 1",
+        warnings: [],
+      } as AlertPrefill);
+      const wrapper = mount(AddAlertView, {
+        global: {
+          plugins: [store, router],
+          stubs: {
+            AddAlert: {
+              name: "AddAlert",
+              props: ["draftKept"],
+              methods: { confirmLeave },
+              template: '<div class="add-alert-stub"></div>',
+            },
+          },
+        },
+      });
+      await flushPromises();
+      return wrapper;
+    };
+
+    it("tells the remade form its kept draft is already answered", async () => {
+      const wrapper = await mountOnForm(async () => true);
+      expect(wrapper.findComponent({ name: "AddAlert" }).props("draftKept")).toBe(false);
+      formPrefillRevision.value += 1;
+      await flushPromises();
+      expect(wrapper.findComponent({ name: "AddAlert" }).props("draftKept")).toBe(true);
     });
   });
 });

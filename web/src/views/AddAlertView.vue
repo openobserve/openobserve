@@ -23,6 +23,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :key="formKey"
       :modelValue="editedAlert"
       :isUpdated="isUpdated"
+      :draftKept="formKey > 0"
       :destinations="destinations"
       :templates="templates"
       @update:list="handleUpdateList"

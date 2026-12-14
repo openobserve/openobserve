@@ -1566,6 +1566,11 @@ export default defineComponent({
       type: Boolean,
       default: false,
     },
+    // True on the remount after the user chose Keep, so the draft they just kept is not offered again.
+    draftKept: {
+      type: Boolean,
+      default: false,
+    },
     destinations: {
       type: Array,
       default: () => [],
@@ -1713,7 +1718,7 @@ export default defineComponent({
     };
     // The handoff waits for the restore choice, so a draft decides before any patch lands.
     onMounted(async () => {
-      await alertEditorDraft.start();
+      await alertEditorDraft.start({ keepStored: props.draftKept });
       await calibrationHandoff.run();
     });
 
