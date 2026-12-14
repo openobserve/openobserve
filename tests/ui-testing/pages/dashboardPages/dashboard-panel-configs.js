@@ -4,6 +4,9 @@
 import { expect } from "@playwright/test";
 import { SELECTORS, visibleOnly } from "./dashboard-selectors.js";
 
+// Footer copy "{start}–{end} of {total}": en dash and grouped numbers since PR 17703 (112bf3e5d0, 48e220f385).
+const ROW_COUNT_RANGE = /^\s*(\d{1,3}(?:,\d{3})*)–(\d{1,3}(?:,\d{3})*) of (\d{1,3}(?:,\d{3})*)\s*$/;
+
 export default class DashboardPanelConfigs {
   constructor(page) {
     this.page = page;
@@ -143,6 +146,7 @@ export default class DashboardPanelConfigs {
     this.tablePaginationInTable = page.locator('[data-test="dashboard-panel-table"] [data-test="dashboard-table-pagination"]');
     this.tableRowsPerPageLabel = page.locator('[data-test="dashboard-table-rows-per-page-label"]');
     this.tableRowCount = page.locator('[data-test="dashboard-table-row-count"]');
+    this.tablePaginationNextPage = page.locator('[data-test="dashboard-table-pagination-next-page"]');
     // Generic role=tooltip (e.g. rows-per-page info icon hover tooltip)
     this.infoTooltip = page.locator('[role="tooltip"]');
 
@@ -351,6 +355,7 @@ export default class DashboardPanelConfigs {
 
     // PromQL settings
     this.stepValue = page.locator('[data-test="dashboard-config-step-value"]');
+    this.stepValueField = page.locator('[data-test="dashboard-config-step-value-field"]');
     this.promqlLegendInfo = page.locator('[data-test="dashboard-config-promql-legend-info"]');
     this.aggregation = page.locator('[data-test="dashboard-config-aggregation"]');
     this.promqlTableMode = page.locator('[data-test="dashboard-config-promql-table-mode"]');
@@ -423,6 +428,12 @@ export default class DashboardPanelConfigs {
   async setPromqlSeriesLimit(limit) {
     await this.scrollSidebarToElement(this.promqlSeriesLimit);
     await this.promqlSeriesLimitField.fill(String(limit));
+  }
+
+  /** Types a PromQL step (e.g. "1s") into the config sidebar input. */
+  async setStepValue(step) {
+    await this.scrollSidebarToElement(this.stepValue);
+    await this.stepValueField.fill(String(step));
   }
 
   /** Picks Range or Instant in the PromQL custom-mode query type select. */
@@ -2118,6 +2129,27 @@ export default class DashboardPanelConfigs {
     await this.rowsPerPageWrapper.waitFor({ state: "visible" });
     await this.rowsPerPageField.click();
     await this.rowsPerPageField.fill(String(value));
+  }
+
+  /**
+   * Waits for the table footer to read "{start}–{end} of {total}" and returns the parsed numbers.
+   * @returns {Promise<{start: number, end: number, total: number, text: string}>}
+   */
+  async expectRowCountRange({ timeout = 15000 } = {}) {
+    await expect(this.tableRowCount).toHaveText(ROW_COUNT_RANGE, { timeout });
+    const text = (await this.tableRowCount.textContent()).trim();
+    const [, start, end, total] = text.match(ROW_COUNT_RANGE).map((v) => v.replace(/,/g, ""));
+    return { start: Number(start), end: Number(end), total: Number(total), text };
+  }
+
+  /**
+   * Turns to the next table page and waits until the footer starts at `expectedStart`.
+   * @param {number} expectedStart
+   */
+  async goToNextTablePage(expectedStart) {
+    await expect(this.tablePaginationNextPage).toBeVisible();
+    await this.tablePaginationNextPage.click();
+    await expect(this.tableRowCount).toHaveText(new RegExp(`^\\s*${expectedStart.toLocaleString("en-US")}–`));
   }
 
   /**
