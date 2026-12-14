@@ -16,6 +16,9 @@ const ORG = getOrgIdentifier() || "default";
 const STREAM = `e2e_17546_${Math.random().toString(36).slice(2, 8)}`;
 const ROW_COUNT = 40;
 
+const metadataFrames = async (pm) =>
+  (await pm.logsPage.getHistogramFrames()).filter((frame) => frame?.results);
+
 const histogramState = (pm) =>
   pm.logsPage._mutateSearchObj((searchObj) => ({
     bars: (searchObj.data.queryResults.aggs || []).reduce(
@@ -52,6 +55,7 @@ test.describe("Histogram bars under streaming aggregation partitions (#17546)", 
     "a 7 day histogram counts every row once, cold and from cache",
     { tag: ["@bug-17546", "@P2", "@regression", "@logsRegression"] },
     async () => {
+      await pm.logsPage.captureHistogramFrames();
       await pm.logsPage.openLogsWithParams(STREAM, {
         period: "7d",
         sql_mode: "false",
@@ -59,6 +63,7 @@ test.describe("Histogram bars under streaming aggregation partitions (#17546)", 
         show_histogram: "true",
       });
       for (const run of ["cold", "cached"]) {
+        const seen = (await metadataFrames(pm)).length;
         await pm.logsPage.runQueryAndWaitForResults();
         // Two equal samples in a row, so a sum caught between partitions cannot pass.
         let previous = null;
@@ -77,6 +82,18 @@ test.describe("Histogram bars under streaming aggregation partitions (#17546)", 
             },
           )
           .toEqual({ bars: ROW_COUNT, loading: false });
+        // The fix only runs when the server streams several partitions with streaming_aggs on.
+        const partitions = (await metadataFrames(pm))
+          .slice(seen)
+          .map((frame) => frame.streaming_aggs);
+        expect(
+          partitions.length,
+          `${run} histogram partitions`,
+        ).toBeGreaterThanOrEqual(2);
+        expect(
+          partitions.every((on) => on === true),
+          `${run} streaming_aggs`,
+        ).toBe(true);
       }
     },
   );
