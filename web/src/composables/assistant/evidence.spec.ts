@@ -399,7 +399,7 @@ describe("manualRouteOf", () => {
 });
 
 describe("toolLinksOf / chipOpenQuery", () => {
-  it("offers first-party create, get and update routes only", () => {
+  it("offers routes from first-party tools only, never a search", () => {
     const nav = {
       resource_type: "dashboard",
       action: "navigate_direct" as const,
@@ -422,6 +422,53 @@ describe("toolLinksOf / chipOpenQuery", () => {
       },
     ]);
     expect(toolLinksOf(message)).toHaveLength(1);
+  });
+
+  it("offers no card for a read, nor for a write whose object has no page", () => {
+    const step = (tool: string, resource_type: string, target: Record<string, unknown>) => ({
+      type: "tool_call" as const,
+      tool,
+      stepState: "done" as const,
+      navigationAction: {
+        resource_type,
+        action: "navigate_direct" as const,
+        label: raw("x"),
+        target,
+      },
+    });
+    const message = answer([
+      step("GetAlert", "alert", { alert_id: "a1", folder: "default" }),
+      step("GetFolder", "folder", { folder_id: "f1" }),
+      step("UpdateFolder", "folder", { folder_id: "f1" }),
+      step("UpdateAlert", "alert", { alert_id: "a1", folder: "default" }),
+    ]);
+    expect(toolLinksOf(message).map((action) => action.resource_type)).toEqual(["alert"]);
+    expect(stepsOf(message, "acme").map((row) => !!row.link)).toEqual([true, true, true, true]);
+  });
+
+  it("drops a tool link to the object a navigation frame in the answer already links", () => {
+    const nav = {
+      resource_type: "dashboard",
+      action: "navigate_direct" as const,
+      label: raw("x"),
+      target: { dashboard_id: "d1", folder: "default" },
+    };
+    const frameLink = (id: string) => ({
+      type: "link" as const,
+      link: {
+        resourceType: "dashboard",
+        action: "navigate_direct",
+        target: { dashboard_id: id, folder: "f1", name: "Checkout" },
+      },
+    });
+    const step = {
+      type: "tool_call" as const,
+      tool: "CreateDashboard",
+      stepState: "done" as const,
+      navigationAction: nav,
+    };
+    expect(toolLinksOf(answer([step, frameLink("d1")]))).toEqual([]);
+    expect(toolLinksOf(answer([step, frameLink("d2")]))).toEqual([nav]);
   });
 
   it("opens a row chip on its stream one minute either side of the row", () => {
