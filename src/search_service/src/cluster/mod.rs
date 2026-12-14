@@ -17,12 +17,7 @@ pub mod flight;
 pub mod http;
 
 use arrow::array::RecordBatch;
-use config::{
-    cluster::LOCAL_NODE,
-    get_config, ider,
-    meta::{search, sql::resolve_stream_names},
-    utils::time::now_micros,
-};
+use config::{cluster::LOCAL_NODE, get_config, ider, meta::search};
 use infra::errors::Error;
 #[cfg(feature = "enterprise")]
 use o2_enterprise::enterprise::common::config::get_config as get_o2_config;
@@ -38,7 +33,6 @@ use crate::{
     inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
     partition,
     sql::Sql,
-    usage::{Served, report_partition},
 };
 
 /// The result of search in cluster
@@ -62,7 +56,6 @@ pub(crate) async fn search(
     let (org_id, stream_type) = (input.org_id.as_str(), input.stream_type);
     let user_id = input.user_id.clone();
     let start = std::time::Instant::now();
-    let started_at = now_micros();
 
     let search_role = search_role();
 
@@ -198,17 +191,7 @@ pub(crate) async fn search(
 
     match res {
         Ok(mut res) => {
-            res.set_work_group(work_group.clone());
-            let response_time = start.elapsed().as_secs_f64() * 1000.0;
-            let served = Served::Searched { response_time };
-            let streams = || match resolve_stream_names(&in_req.query.sql) {
-                Ok(v) => v.join(","),
-                Err(e) => {
-                    log::error!("ParseSQLError(report_usage: parse sql error: {e:?})");
-                    "".to_string()
-                }
-            };
-            report_partition(input, &trace_id, in_req, &res, served, streams, started_at).await;
+            res.set_work_group(work_group);
             Ok(res)
         }
         Err(e) => {
