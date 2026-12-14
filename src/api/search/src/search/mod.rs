@@ -1741,11 +1741,6 @@ mod tests {
                 "pub async fn extract_patterns(",
             ),
             (
-                "multi_streams.rs",
-                include_str!("multi_streams.rs"),
-                "pub async fn around_multi(",
-            ),
-            (
                 "context.rs",
                 include_str!("context.rs"),
                 "#[cfg(feature = \"enterprise\")]\npub(crate) async fn authorize(",

@@ -10496,7 +10496,7 @@
     },
     "queryTypeSelector": {
       "changeQueryMode": "Cambiar modo de consulta",
-      "changeQueryModeConfirm": "¿Está seguro de que desea cambiar el modo de consulta? Los datos guardados para el eje X, el eje Y y los filtros se eliminarán."
+      "changeQueryModeConfirm": "¿Está seguro de que desea cambiar el modo de consulta? Se borrarán los campos y filtros que añadió."
     },
     "customChartConfirmDialog": {
       "alsoReplaceQuery": "También reemplazar la consulta con la de ejemplo",
@@ -10577,6 +10577,9 @@
       "flameGraphTopStacksBody": "La consulta alcanzó el límite de filas, por lo que solo se dibuja la pila principal, {count}, y el total solo la cuenta. | La consulta alcanzó el límite de filas, por lo que solo se dibujan las {count} pilas principales y el total solo cuenta esas.",
       "flameGraphQueryOrderStacksChip": "{count} pila en el orden de la consulta | {count} pilas en el orden de la consulta",
       "flameGraphQueryOrderStacksBody": "La consulta alcanzó el límite de filas sin ordenar por valor, de mayor a menor, por lo que {count} pila se dibuja en el orden de la consulta, la mayor puede faltar y el total solo la cuenta. Ordena por valor, de mayor a menor, para conservar la mayor. | La consulta alcanzó el límite de filas sin ordenar por valor, de mayor a menor, por lo que {count} pilas se dibujan en el orden de la consulta, las mayores pueden faltar y el total solo cuenta esas. Ordena por valor, de mayor a menor, para conservar las mayores.",
+      "unmappedTextChip": "{count} valor sin asignar | {count} valores sin asignar",
+      "unmappedTextTitle": "Valores de texto sin asignar",
+      "unmappedTextBody": "El campo de valor debe ser numérico o estar asignado: {count} celda tiene texto sin asignación de valores. | El campo de valor debe ser numérico o estar asignado: {count} celdas tienen texto sin asignación de valores.",
       "boxplotCappedChip": "Estadísticas muestreadas",
       "boxplotCappedTitle": "Estadísticas solo de las primeras filas",
       "boxplotCappedBody": "Statistics use only the first {count} row the query returned. Builder mode gives exact statistics. | Statistics use only the first {count} rows the query returned. Builder mode gives exact statistics.",
@@ -10876,8 +10879,11 @@
       "hostmapNoData": "Sin datos",
       "hostmapNoGroup": "(ninguno)",
       "hostmapCellCap": "Mostrando {shown} de {total} celdas.",
+      "hostmapCellCapAtLeast": "Mostrando {shown} de al menos {total} celdas.",
+      "hostmapRowsCut": "Los resultados se detuvieron en {rows} filas; es posible que falten algunos hosts.",
       "hostmapValueNotNumeric": "El campo de valor debe ser numérico o estar asignado: añade una asignación de valores para sus valores de texto",
       "hostmapTextUnmapped": "No es un número y ninguna asignación de valores coincide",
+      "hostmapUnmappedText": "Texto sin asignar",
       "hostmapGroupHighest": "Más alto: {value}",
       "hostmapDuplicate": "{count} celda comparte este nombre | {count} celdas comparten este nombre",
       "hostmapMoreLabels": "+{count} etiqueta más | +{count} etiquetas más",
