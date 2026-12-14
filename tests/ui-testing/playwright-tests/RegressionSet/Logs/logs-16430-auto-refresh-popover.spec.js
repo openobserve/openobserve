@@ -14,8 +14,8 @@ test.describe('Logs auto refresh popover switches refreshing on and off (OSS#164
     pm = new PageManager(page);
     await ingestTestData(page);
     const org = getOrgIdentifier() || 'default';
+    // The page runs the URL's query itself, and a Run click while that run is in flight would cancel it.
     await page.goto(`${process.env.ZO_BASE_URL}/web/logs?org_identifier=${org}&stream_type=logs&stream=e2e_automate&period=15m&refresh=0&sql_mode=false&quick_mode=false`);
-    await pm.logsPage.applyQueryAndWaitForSearchResponse();
   });
 
   test('picking 5s refreshes on its own, the switch turns it off and refreshing stops', {
@@ -32,10 +32,15 @@ test.describe('Logs auto refresh popover switches refreshing on and off (OSS#164
     await refresh.expectFooterVisible();
 
     await refresh.pickInterval(5);
-    await refresh.expectSubtitle('5');
-    await refresh.expectSwitchChecked(true);
+    // A pick closes the popover, so its subtitle and switch are read only after it has closed and been reopened.
+    await expect(page.locator(refresh.panel)).toBeHidden();
     await expect(page).toHaveURL(/[?&]refresh=5(&|$)/);
     await refresh.expectTriggerLabel(/5/);
+    await refresh.openPopover();
+    await refresh.expectSubtitle('5');
+    await refresh.expectSwitchChecked(true);
+    await refresh.closePopover();
+    await expect(page.locator(refresh.panel)).toBeHidden();
 
     const onAt = searches.length;
     await expect.poll(() => searches.length - onAt, {
