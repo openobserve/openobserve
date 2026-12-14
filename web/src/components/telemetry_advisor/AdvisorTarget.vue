@@ -16,6 +16,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <template>
   <span class="inline-flex min-w-0 items-center gap-1.5">
+    <OTag variant="default-soft" size="sm" data-test="telemetry-advisor-target-type">{{
+      t(`telemetryAdvisor.tabs.${finding.stream_type}`)
+    }}</OTag>
     <ONameLinkCell :to="to" data-test="telemetry-advisor-target-stream">
       {{ finding.stream_name }}
     </ONameLinkCell>
@@ -30,14 +33,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 import { computed } from "vue";
 import ONameLinkCell from "@/lib/core/Table/cells/ONameLinkCell.vue";
 import OText from "@/lib/core/Typography/OText.vue";
+import OTag from "@/lib/core/Badge/OTag.vue";
 import { useOrgId } from "@/composables/query";
-import { raw } from "@/types/i18n";
+import { raw, useI18nTyped } from "@/types/i18n";
 import type { FindingView } from "@/services/telemetry_advisor";
 import { streamLocation, subTabFor } from "./advisorRoute";
 
 const props = defineProps<{
   finding: Pick<FindingView, "kind" | "stream_type" | "stream_name" | "field">;
 }>();
+const { t } = useI18nTyped();
 const orgId = useOrgId();
 const to = computed(() =>
   streamLocation(
