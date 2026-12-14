@@ -42,7 +42,12 @@ class AlertsAPI:
             org=org,
             raise_for_status=True,
         )
-        return r.json().get("list", [])
+        # The list also returns composites, which have no stream; keep only exact stream matches.
+        return [
+            a
+            for a in r.json().get("list", [])
+            if a.get("stream_name") == stream_name and a.get("stream_type") == stream_type
+        ]
 
     def evaluate(
         self,
