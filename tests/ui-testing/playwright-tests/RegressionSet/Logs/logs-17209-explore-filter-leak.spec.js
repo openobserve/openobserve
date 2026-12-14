@@ -79,8 +79,8 @@ test.describe("Saved filters do not leak into Logs (#17209)", () => {
     "a filter saved by the Traces page does not show up in Logs on the same stream",
     { tag: ["@logsRegression", "@regression", "@P2", "@bug-17209"] },
     async ({ page }) => {
-      // The filter is only saved when the org tracks service; that config is org-global and env-driven, so an untracked org cannot save one.
-      const identity = await getIdentity(page, ORG);
+      // The filter is only saved when the org tracks service; that config is org-global and env-driven, so an untracked org (or an OSS build, where the config route is absent) cannot save one.
+      const identity = await getIdentity(page, ORG).catch(() => ({}));
       test.skip(!(identity.tracked_alias_ids || []).some((id) => ["service", "service_name"].includes(id)), "org does not track the service correlation alias");
       await cf.openTraces(TRACE_STREAM, { where: TRACE_FILTER });
       await cf.expectSavedFilterKeys(
