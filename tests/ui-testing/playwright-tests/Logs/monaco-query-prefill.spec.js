@@ -241,7 +241,7 @@ test.describe("Monaco Editor Query Pre-fill Tests", () => {
 
     // Step 3: Click Explore button for the stream
     testLogger.info('Clicking explore button');
-    await pm.streamsPage.exploreStream();
+    await pm.streamsPage.exploreStream(TEST_STREAM);
 
     // Step 4: Wait for logs page to load with Monaco editor
     await pm.logsPage.waitForQueryEditorVisible();
