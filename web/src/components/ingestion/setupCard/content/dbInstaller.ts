@@ -28,8 +28,9 @@ import type {
 import { applySubs, applySubsMasked } from "../subs";
 import { DBM_CONTRIB_VERSION } from "./dbmShared";
 
+// Pinned to o2-datasource#49, the installer main uses; it keeps every flag these cards render.
 const SCRIPT_BASE =
-  "https://raw.githubusercontent.com/openobserve/o2-datasource/d23d6b7cfb34b6c09f2583318063da82c84eafa3/databases";
+  "https://raw.githubusercontent.com/openobserve/o2-datasource/48b61cf1c54590e9c43988c826a8925221d47811/databases";
 
 /** The installer's `--db` values. */
 export type InstallerDb = "postgres" | "mysql" | "mariadb" | "sqlserver" | "mongodb" | "redis";
