@@ -466,10 +466,14 @@ export const prepareAndSaveAlert = async (
     payload.context_attributes = {};
   }
 
+  const queryType = payload.query_condition.type;
+  // SQL and PromQL carry no conditions; the server rejects the `{}` an empty group would become.
   payload.query_condition.conditions =
-    payload.query_condition.type === "custom"
-      ? jsonEditorConditions(payload.query_condition.conditions)
-      : transformFEToBE(payload.query_condition.conditions);
+    queryType === "sql" || queryType === "promql"
+      ? []
+      : queryType === "custom"
+        ? jsonEditorConditions(payload.query_condition.conditions)
+        : transformFEToBE(payload.query_condition.conditions);
 
   // Convert string boolean to actual boolean
   payload.is_real_time = payload.is_real_time === "true" || payload.is_real_time === true;

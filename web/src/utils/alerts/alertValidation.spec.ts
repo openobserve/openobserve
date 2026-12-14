@@ -389,11 +389,11 @@ describe("saveAlertJson with a builder (custom condition) alert", () => {
     });
   });
 
-  it("leaves an SQL alert's conditions handling as before", async () => {
+  it("sends an SQL alert's conditions as an empty list the server accepts", async () => {
     const { errors, saved } = await run(builderAlert(builderTree("AND", "OR"), "sql"));
 
     expect(errors).toEqual([]);
-    expect(saved.query_condition.conditions).toEqual({});
+    expect(saved.query_condition.conditions).toEqual([]);
   });
 
   it.each([

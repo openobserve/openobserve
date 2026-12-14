@@ -125,6 +125,7 @@ const onExported = ({ count }: { count: number }) =>
       <ODropdownItem icon-left="content-copy" data-test="add-alert-more-clone" @select="openClone">
         {{ t("alerts.editMode.clone") }}
       </ODropdownItem>
+      <ODropdownSeparator />
       <ODropdownItem icon-left="download" data-test="add-alert-more-export" @select="openExport">
         {{ t("common.export") }}
       </ODropdownItem>

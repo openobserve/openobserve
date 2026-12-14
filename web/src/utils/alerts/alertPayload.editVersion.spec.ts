@@ -86,6 +86,35 @@ describe("the JSON editor save keeps the edit version", () => {
   });
 });
 
+describe("the JSON editor save sends conditions the server accepts", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    (alertsService.update_by_alert_id as any).mockResolvedValue({ data: {}, headers: {} });
+  });
+
+  const emptyGroup = { filterType: "group", logicalOperator: "AND", conditions: [], groupId: "g1" };
+
+  it.each(["sql", "promql"])("sends an empty list for a %s alert, not {}", async (type) => {
+    const json = editedJson();
+    json.query_condition = { type, conditions: emptyGroup as any, vrl_function: "" };
+
+    await prepareAndSaveAlert(json, contextWith({ value: null }));
+
+    const [, payload] = (alertsService.update_by_alert_id as any).mock.calls[0];
+    expect(payload.query_condition.conditions).toEqual([]);
+  });
+
+  it("keeps a filter alert's conditions as a version 2 tree", async () => {
+    const json = editedJson();
+    json.query_condition = { type: "custom", conditions: emptyGroup as any, vrl_function: "" };
+
+    await prepareAndSaveAlert(json, contextWith({ value: null }));
+
+    const [, payload] = (alertsService.update_by_alert_id as any).mock.calls[0];
+    expect(payload.query_condition.conditions).toMatchObject({ version: 2 });
+  });
+});
+
 describe("edit version helpers", () => {
   it("quote a GET body's version and read none from an alert without one", () => {
     expect(editVersionOf({ version: 1765000000000001 })).toBe('"1765000000000001"');
