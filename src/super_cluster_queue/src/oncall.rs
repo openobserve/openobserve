@@ -505,7 +505,8 @@ mod tests {
 
         meta_store().await;
         let org = format!("org_{}", config::ider::uuid());
-        let policy = EscalationPolicy::default_for_team("pol_push", &org, "team_1", "rot_1", None);
+        let policy =
+            EscalationPolicy::default_for_team("pol_push", &org, "team_1", "rot_1", None, false);
         let mut wire = serde_json::to_value(&policy).unwrap();
         wire["rungs"][0]["channels"]
             .as_array_mut()

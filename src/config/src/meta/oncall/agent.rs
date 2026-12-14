@@ -2804,6 +2804,7 @@ mod tests {
             "t",
             "rot_primary",
             Some("rot_secondary".into()),
+            false,
         );
         for (priority, factor) in [(P2, 3), (P3, 10)] {
             let first_escalation = policy

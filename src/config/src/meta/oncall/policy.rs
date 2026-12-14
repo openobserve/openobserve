@@ -492,14 +492,16 @@ impl EscalationPolicy {
     /// P4 and P5 page nobody: they are recorded and shown, and the agent still
     /// investigates them.
     ///
-    /// P1 and P2 default to Email, push, SMS and voice, P3 to Email; stored policies keep their
-    /// channels.
+    /// P1 and P2 default to Email, SMS and voice, plus push while `push_on`; P3 to Email. Push
+    /// stays out while push is off, so a deployment without push stores nothing it cannot use;
+    /// stored policies keep their channels.
     pub fn default_for_team(
         id: impl Into<String>,
         org_id: impl Into<String>,
         team_id: impl Into<String>,
         primary_rotation_id: impl Into<String>,
         secondary_rotation_id: Option<String>,
+        push_on: bool,
     ) -> Self {
         use AlertPriority::*;
         let m = MICROS_PER_MINUTE;
@@ -512,6 +514,18 @@ impl EscalationPolicy {
                 .map(|r| vec![EscalationTarget::rotation(r.clone())])
         };
         let deeper = || vec![EscalationTarget::WholeTeam];
+        let paging = || {
+            let push = push_on.then_some(Channel::Push);
+            [
+                Some(Channel::Email),
+                push,
+                Some(Channel::Sms),
+                Some(Channel::Voice),
+            ]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+        };
         Self {
             id: id.into(),
             org_id: org_id.into(),
@@ -535,7 +549,7 @@ impl EscalationPolicy {
                         LadderStep::new(5 * m, deeper()),
                         LadderStep::new(15 * m, deeper()),
                     ],
-                    channels: vec![Channel::Email, Channel::Push, Channel::Sms, Channel::Voice],
+                    channels: paging(),
                 },
                 PriorityRung {
                     priority: P2,
@@ -548,7 +562,7 @@ impl EscalationPolicy {
                     .into_iter()
                     .flatten()
                     .collect(),
-                    channels: vec![Channel::Email, Channel::Push, Channel::Sms, Channel::Voice],
+                    channels: paging(),
                 },
                 PriorityRung {
                     priority: P3,
@@ -852,12 +866,17 @@ mod tests {
     const MIN: i64 = MICROS_PER_MINUTE;
 
     fn policy() -> EscalationPolicy {
+        policy_with_push(false)
+    }
+
+    fn policy_with_push(push_on: bool) -> EscalationPolicy {
         EscalationPolicy::default_for_team(
             "pol_1",
             "default",
             "team_1",
             "rot_primary",
             Some("rot_secondary".into()),
+            push_on,
         )
     }
 
@@ -916,12 +935,19 @@ mod tests {
         }
     }
 
-    /// D14, MP-14: new teams ring the app and the phone at P1 and P2; the fallback stays Email
-    /// only.
+    /// D14, MP-14: new teams ring the phone at P1 and P2, and the app too while push is on; the
+    /// fallback stays Email only.
     #[test]
     fn test_default_channels_per_priority() {
         use Channel::*;
-        let defaults: &[(AlertPriority, &[Channel])] = &[
+        let push_off: &[(AlertPriority, &[Channel])] = &[
+            (AlertPriority::P1, &[Email, Sms, Voice]),
+            (AlertPriority::P2, &[Email, Sms, Voice]),
+            (AlertPriority::P3, &[Email]),
+            (AlertPriority::P4, &[]),
+            (AlertPriority::P5, &[]),
+        ];
+        let push_on: &[(AlertPriority, &[Channel])] = &[
             (AlertPriority::P1, &[Email, Push, Sms, Voice]),
             (AlertPriority::P2, &[Email, Push, Sms, Voice]),
             (AlertPriority::P3, &[Email]),
@@ -936,7 +962,12 @@ mod tests {
             (AlertPriority::P5, &[]),
         ];
         let cases = [
-            ("default_for_team", policy(), defaults),
+            (
+                "default_for_team, push off",
+                policy_with_push(false),
+                push_off,
+            ),
+            ("default_for_team, push on", policy_with_push(true), push_on),
             (
                 "whole_team_fallback",
                 EscalationPolicy::whole_team_fallback("pol_1", "default", "team_1"),
