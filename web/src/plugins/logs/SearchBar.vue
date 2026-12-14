@@ -2515,8 +2515,11 @@ export default defineComponent({
 
     // Escape in the list hands focus back to the editor, and that focus must not reopen the list.
     let recentFocusDismissed = false;
+    // Set by any Escape close; clearing the editor must not reopen what the user just dismissed.
+    let recentEscaped = false;
     const dismissRecentFocus = () => {
       recentFocusDismissed = true;
+      recentEscaped = true;
       focusEditor();
     };
 
@@ -4807,7 +4810,9 @@ export default defineComponent({
       recentFocusOpen.value = recentsOpenAfterEdit(
         recentFocusOpen.value,
         recentSearchesEnabled.value && isBlank,
+        recentEscaped,
       );
+      recentEscaped = false;
     };
 
     useLogsHistoryRecorder();
@@ -4847,6 +4852,7 @@ export default defineComponent({
       if (!recentFocusOpen.value) return;
       // In full-screen the first Esc only closes the list; the editor's own Esc would also collapse it.
       if (isFocused.value && e.key === "Escape") {
+        recentEscaped = true;
         recentFocusOpen.value = false;
         e.preventDefault();
         e.stopPropagation();
@@ -4856,7 +4862,10 @@ export default defineComponent({
       routeEditorKeyToRecents(
         e,
         recentFocusRef.value,
-        () => (recentFocusOpen.value = false),
+        () => {
+          recentEscaped = true;
+          recentFocusOpen.value = false;
+        },
         !text.trim(),
       );
     };
