@@ -119,7 +119,6 @@ function seedStaleLlmSpan(stream, stamp) {
   }]);
 }
 
-// one LLM trace for llmUser and one plain HTTP trace for plainUser, both carrying user.id, in one stream
 function seedLlmAndPlainUserSpans(stream, stamp, { llmUser, plainUser }) {
   const plainStart = BigInt(Date.now() - 2000) * 1000000n;
   const llm = llmChatSpan({ model: 'gpt-4o-mini', offsetMs: 1000 });

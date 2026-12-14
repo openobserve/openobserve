@@ -1,6 +1,3 @@
-// aiDatasetsPage.js — Page object for AI Observability Datasets (list, Import Dataset drawer, detail).
-// Route: /web/ai/datasets?org_identifier={org}
-
 import { expect } from "@playwright/test";
 import {
   getAuthHeaders,
@@ -74,7 +71,6 @@ export class AiDatasetsPage {
     await expect(this.drawer).toBeVisible();
   }
 
-  // The import opens the new dataset; returns its id from the URL.
   async expectDetailOpened() {
     await expect(this.page).toHaveURL(/\/web\/ai\/datasets\/\d+/, {
       timeout: 30000,

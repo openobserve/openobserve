@@ -1,6 +1,3 @@
-// aiUsersPage.js — Page object for AI Observability Cost & Usage > Users.
-// Route: /web/ai/users?org_identifier={org}&stream={stream}
-
 import { expect } from "@playwright/test";
 import { getOrgIdentifier } from "../../playwright-tests/utils/cloud-auth.js";
 
