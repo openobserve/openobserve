@@ -56,6 +56,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :loading="fieldsQuery.isPending.value"
         :loading-reset-key="`${flag}/${sortBy}/${sortOrder}`"
         :error="loadError"
+        :row-actions="rowActions"
         :persist-columns="true"
         :table-id="labels ? 'telemetry-advisor-labels' : 'telemetry-advisor-fields'"
         @pagination-change="onPageChange"
@@ -174,6 +175,7 @@ import { advisorFieldsQuery } from "@/services/telemetry_advisor.queries";
 import { useStreamSample } from "@/composables/telemetryAdvisor/useStreamSample";
 import AdvisorAboutButton from "./AdvisorAboutButton.vue";
 import AdvisorNotAnalysed from "./AdvisorNotAnalysed.vue";
+import { openDrop } from "./advisorRule";
 import { formatShare } from "./advisorFormat";
 import { useAdvisorSort } from "./useAdvisorSort";
 
@@ -326,8 +328,23 @@ const columns = computed<OTableColumnDef<FieldView>[]>(() => {
       meta: { ...num, headerTooltip: t("telemetryAdvisor.columns.selectedHelp") },
     });
   }
+  // A field rule needs the sample's figures, so an unsampled stream offers no Drop.
+  if (!labels.value && fieldsView.value?.sampled) {
+    cols.push({ id: "actions", header: raw(""), isAction: true });
+  }
   return cols;
 });
+
+const rowActions = computed(() => [
+  {
+    id: "drop",
+    label: t("telemetryAdvisor.actions.drop"),
+    icon: "block" as const,
+    inline: true,
+    onSelect: (row: FieldView) =>
+      openDrop({ kind: "field", stream_type: "logs", stream_name: props.stream, field: row.name }),
+  },
+]);
 
 const periodLine = computed(() => {
   const view = fieldsView.value;
