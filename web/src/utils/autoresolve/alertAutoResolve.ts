@@ -37,8 +37,7 @@ export interface AlertAutoResolveNotAttached {
 }
 
 /** Why the text box cannot be offered for an alert; null when it can. */
-export type AlertAutoResolveBlocked =
-  "unsupported" | "region" | "slackUnavailable" | "noSlackChannel" | "noMcps";
+export type AlertAutoResolveBlocked = "unsupported" | "region" | "noMcps";
 
 type Links = Pick<AutoResolveSaved, "triggers">;
 type Approvable = Pick<AutoResolveSummary, "connections"> | null | undefined;
@@ -116,9 +115,15 @@ export const alertAutoResolveBlocked = (
   if (alert.unsupported) return "unsupported";
   if (!summary) return null;
   if (!summary.triggers_fire_here) return "region";
-  if (!summary.slack_approval_available) return "slackUnavailable";
-  if (!summary.has_slack_channel) return "noSlackChannel";
   return summary.connections.some((c) => c.can_approve && !c.removed) ? null : "noMcps";
+};
+
+/** Where a run an alert starts asks for approval; null until the summary says. */
+export const approvalAskedIn = (
+  summary: AutoResolveSummary | null | undefined,
+): "slack" | "runPage" | null => {
+  if (!summary) return null;
+  return summary.slack_approval_available && summary.has_slack_channel ? "slack" : "runPage";
 };
 
 /** When a link starts its AutoResolve, as the row's second line says it. */

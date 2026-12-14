@@ -18,6 +18,7 @@ import { autoresolveSaved, autoresolveSavedTrigger } from "@/test/unit/fixtures/
 import { autoresolveSummary } from "@/test/unit/helpers/alertAutoResolve";
 import {
   alertAutoResolveBlocked,
+  approvalAskedIn,
   attachableSaved,
   incidentRunner,
   linkForAlert,
@@ -100,8 +101,6 @@ describe("alertAutoResolve", () => {
   it.each([
     ["a real-time, anomaly or composite alert", { unsupported: true }, {}, "unsupported"],
     ["a region that does not run alerts", {}, { triggers_fire_here: false }, "region"],
-    ["Slack approval off", {}, { slack_approval_available: false }, "slackUnavailable"],
-    ["no approvals channel", {}, { has_slack_channel: false }, "noSlackChannel"],
     ["no MCP to act through", {}, { connections: [] }, "noMcps"],
     ["nothing in the way", {}, {}, null],
   ])("the text box is blocked by %s", (_case, alert, summary, blocked) => {
@@ -111,5 +110,23 @@ describe("alertAutoResolve", () => {
   it("only the alert's kind blocks the text box before the summary is known", () => {
     expect(alertAutoResolveBlocked({ unsupported: true }, undefined)).toBe("unsupported");
     expect(alertAutoResolveBlocked({}, undefined)).toBeNull();
+  });
+
+  it.each([
+    ["Slack when approval is on and a channel is chosen", {}, "slack"],
+    ["the run page when no channel is chosen", { has_slack_channel: false }, "runPage"],
+    ["the run page when Slack approval is off", { slack_approval_available: false }, "runPage"],
+    [
+      "the run page when Slack approval is off, whatever channel was chosen before",
+      { slack_approval_available: false, has_slack_channel: true },
+      "runPage",
+    ],
+  ])("approval is asked in %s", (_case, summary, where) => {
+    expect(approvalAskedIn(autoresolveSummary(summary))).toBe(where);
+  });
+
+  it("says nothing about where approval is asked before the summary is known", () => {
+    expect(approvalAskedIn(undefined)).toBeNull();
+    expect(approvalAskedIn(null)).toBeNull();
   });
 });

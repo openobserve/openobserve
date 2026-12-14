@@ -16,46 +16,43 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <template>
   <section class="flex flex-col gap-3" data-test="alert-autoresolve-add">
-    <p class="text-text-secondary m-0 text-xs" data-test="alert-autoresolve-add-lead">
-      {{ t("alerts.autoresolve.add.lead") }}
-    </p>
+    <div class="text-text-secondary flex flex-col gap-1 text-xs">
+      <p class="m-0" data-test="alert-autoresolve-add-lead">
+        {{
+          t(
+            askedIn === "slack"
+              ? "alerts.autoresolve.add.leadSlack"
+              : "alerts.autoresolve.add.lead",
+          )
+        }}
+      </p>
+      <p v-if="askedIn === 'runPage'" class="m-0" data-test="alert-autoresolve-add-approval">
+        {{ t("autoresolve.approval.onRunPage") }}
+      </p>
+    </div>
 
     <div v-if="blocked" class="flex flex-col items-start gap-2">
       <p class="text-text-body m-0 text-sm" data-test="alert-autoresolve-add-state">
         {{ blockedText }}
       </p>
-      <div
-        v-if="blocked === 'slackUnavailable' || blocked === 'noMcps'"
-        class="flex flex-wrap items-center gap-2"
-      >
+      <div v-if="blocked === 'noMcps'" class="flex flex-wrap items-center gap-2">
         <OButton
-          v-if="blocked === 'slackUnavailable'"
+          v-if="isAdmin"
           variant="outline"
           size="sm-action"
-          data-test="alert-autoresolve-add-open-autoresolve"
-          @click="openAutoResolve"
+          data-test="alert-autoresolve-add-mcp"
+          @click="openToolsets"
         >
-          {{ t("alerts.autoresolve.state.openAutoResolve") }}
+          {{ t("autoresolve.goalBox.addConnection") }}
         </OButton>
-        <template v-else>
-          <OButton
-            v-if="isAdmin"
-            variant="outline"
-            size="sm-action"
-            data-test="alert-autoresolve-add-mcp"
-            @click="openToolsets"
-          >
-            {{ t("autoresolve.goalBox.addConnection") }}
-          </OButton>
-          <OButton
-            variant="ghost-primary"
-            size="sm"
-            data-test="alert-autoresolve-add-use-saved"
-            @click="emit('use-saved')"
-          >
-            {{ t("alerts.autoresolve.add.useSaved") }}
-          </OButton>
-        </template>
+        <OButton
+          variant="ghost-primary"
+          size="sm"
+          data-test="alert-autoresolve-add-use-saved"
+          @click="emit('use-saved')"
+        >
+          {{ t("alerts.autoresolve.add.useSaved") }}
+        </OButton>
       </div>
     </div>
 
@@ -253,6 +250,7 @@ import productAnalytics from "@/services/product_analytics";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import {
   alertAutoResolveBlocked,
+  approvalAskedIn,
   incidentRunner,
   linkForAlert,
   type AlertAutoResolveTarget,
@@ -293,6 +291,7 @@ const attached = useQuery(() =>
 );
 
 const blocked = computed(() => alertAutoResolveBlocked(props.alert, summary.data.value));
+const askedIn = computed(() => approvalAskedIn(summary.data.value));
 const isAdmin = computed(() => isOrgAdmin(store.state));
 const blockedText = computed<I18nText | null>(() => {
   switch (blocked.value) {
@@ -300,10 +299,6 @@ const blockedText = computed<I18nText | null>(() => {
       return t("alerts.autoresolve.state.unsupported");
     case "region":
       return t("alerts.autoresolve.state.region");
-    case "slackUnavailable":
-      return t("alerts.autoresolve.state.slackUnavailable");
-    case "noSlackChannel":
-      return t("autoresolve.saved.noSlackChannel");
     case "noMcps":
       return noMcpsText(t, isAdmin.value && !summary.data.value?.connections.length);
     default:
@@ -465,8 +460,6 @@ const swapInstead = async () => {
   await createAttached();
 };
 
-const openAutoResolve = () =>
-  void router.push({ name: "autoresolve", query: { org_identifier: orgId.value } });
 const openToolsets = () => void router.push(toolsetsRoute(orgId.value));
 
 defineExpose({ add, canAdd, adding: busy });

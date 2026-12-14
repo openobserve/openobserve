@@ -88,6 +88,9 @@ const ALERTS = [
 const row = (id: string) => wrapper!.find(`[data-test="autoresolve-starts-from-link-${id}"]`);
 const sel = (name: string) => `[data-test="autoresolve-starts-from-${name}"]`;
 const switchOf = (id: string) => row(id).find(`${sel("switch")} button`);
+const APPROVAL = '[data-test="autoresolve-saved-approval-asked"]';
+const RUN_PAGE =
+  "Approvals show on the run page in OpenObserve. Set up Slack to get them in Slack too.";
 const refusal = (status: number, message: string) => ({
   response: { status, data: { code: status, message } },
 });
@@ -162,6 +165,7 @@ describe("AutoResolveSavedView", () => {
 
     expect(w.find(sel("person")).text()).toBe("A person starts it");
     expect(w.find(sel("add")).attributes("disabled")).toBeUndefined();
+    expect(w.find(sel("hint")).exists()).toBe(false);
     expect(w.find('[data-test="autoresolve-saved-region-notice"]').exists()).toBe(false);
   });
 
@@ -306,16 +310,39 @@ describe("AutoResolveSavedView", () => {
   });
 
   it.each([
-    ["Slack approval is unavailable", { slack_approval_available: false }, "slackUnavailable"],
-    ["no Slack channel is chosen", { has_slack_channel: false }, "noSlackChannel"],
-  ] as const)("cannot attach or resume while %s", async (_case, summary, key) => {
+    ["Slack approval is off", { slack_approval_available: false }],
+    ["no Slack channel is chosen", { has_slack_channel: false }],
+  ])("attaches and resumes, with approvals on the run page, when %s", async (_case, summary) => {
+    service.setSavedTriggerEnabled.mockResolvedValue(
+      axiosReply({ ...SAVED, triggers: [FIRES, SUGGESTED, { ...PAUSED, enabled: true }, DELETED] }),
+    );
     const w = await mountView(SAVED, summary);
 
-    expect(w.find(sel("add")).attributes("disabled")).toBeDefined();
-    expect(w.find(sel("blocked")).text()).toBe(i18n.global.t(`autoresolve.saved.${key}`));
-    // Pausing and removing need no Slack, so only the paused link's switch is held.
-    expect(switchOf("t-paused").attributes("disabled")).toBeDefined();
-    expect(switchOf("t-fires").attributes("disabled")).toBeUndefined();
-    expect(row("t-fires").find(sel("remove")).attributes("disabled")).toBeUndefined();
+    expect(w.find(sel("add")).attributes("disabled")).toBeUndefined();
+    expect(w.find(APPROVAL).text()).toBe(RUN_PAGE);
+    // The Approval row says it once alerts are attached.
+    expect(w.find(sel("hint")).exists()).toBe(false);
+
+    await switchOf("t-paused").trigger("click");
+    await flushPromises();
+    expect(service.setSavedTriggerEnabled.mock.calls).toEqual([
+      ["default", "s1", "t-paused", true],
+    ]);
+    expect(row("t-paused").find(sel("paused")).exists()).toBe(false);
+  });
+
+  it("says approvals are asked in Slack when Slack approval is on with a channel", async () => {
+    const w = await mountView();
+
+    expect(w.find(APPROVAL).text()).toBe("Asked in the Slack channel for approvals.");
+    expect(w.find(sel("hint")).exists()).toBe(false);
+  });
+
+  it("says approvals show on the run page beside Add an alert before the first alert", async () => {
+    const w = await mountView(autoresolveSaved(), { slack_approval_available: false });
+
+    expect(w.find(sel("hint")).text()).toBe(RUN_PAGE);
+    expect(w.find(APPROVAL).exists()).toBe(false);
+    expect(w.find(sel("add")).attributes("disabled")).toBeUndefined();
   });
 });

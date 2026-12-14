@@ -161,6 +161,30 @@ describe("AlertFormAutoResolve", () => {
     expect(w.find(row("s-new")).exists()).toBe(true);
   });
 
+  it("with no Slack approvals channel, Add is offered and approvals are said to show on the run page", async () => {
+    service.getSummary.mockResolvedValue(
+      axiosReply(autoresolveSummary({ has_slack_channel: false })),
+    );
+    service.createSaved.mockResolvedValue(axiosReply(autoresolveSaved({ id: "s-new" })));
+    const w = await mountSection();
+
+    expect(w.find('[data-test="alert-autoresolve-add-approval"]').text()).toBe(
+      "Approvals show on the run page in OpenObserve. Set up Slack to get them in Slack too.",
+    );
+    await w.find('[data-test="alert-autoresolve-add-goal"] textarea').setValue("Restart it");
+    w.findComponent(OSelect).vm.$emit("update:modelValue", ["c1"]);
+    await flushPromises();
+    expect(w.find(ADD).attributes("disabled")).toBeUndefined();
+
+    await w.find(ADD).trigger("click");
+    await flushPromises();
+
+    expect(service.createSaved.mock.calls[0][1]).toMatchObject({
+      goal: "Restart it",
+      triggers: [{ alert_id: "a-5xx", kind: "alert" }],
+    });
+  });
+
   it("a saved one picked in the picker is attached at once", async () => {
     saved = [SCALE];
     service.addSavedTrigger.mockImplementation(async () => {

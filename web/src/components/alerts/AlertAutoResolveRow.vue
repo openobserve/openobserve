@@ -25,7 +25,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           v-if="link"
           :model-value="pending ?? link.enabled"
           :aria-label="t('alerts.autoresolve.row.switch', { name: raw(saved.name) })"
-          :disabled="busy || !canAct || (!link.enabled && resumeBlocked)"
+          :disabled="busy || !canAct"
           off-tone="neutral"
           data-test="alert-autoresolve-row-switch"
           @update:model-value="(value) => onSwitch(value === true)"
@@ -266,11 +266,6 @@ const summary = useQuery(() =>
   Object.assign(autoresolveSummaryQuery(orgId.value), { enabled: !!orgId.value }),
 );
 const canEdit = computed(() => mayChangeThroughAll(props.saved, summary.data.value));
-// Resuming needs the Slack approval, as attaching does; pausing and removing do not.
-const resumeBlocked = computed(() => {
-  const s = summary.data.value;
-  return !!s && (!s.slack_approval_available || !s.has_slack_channel);
-});
 
 // One AutoResolve can run for several alerts at once, so the row reads only its own alert's runs.
 const runs = useQuery(() =>

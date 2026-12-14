@@ -76,7 +76,7 @@ export interface AutoResolveSummary {
   connections: (AutoResolveConnectionRef & { can_approve: boolean })[];
   region: string;
   triggers_fire_here: boolean;
-  /** False when this deployment cannot post Slack approvals, so no alert can be attached. */
+  /** False when this deployment cannot post Slack approvals; they are then asked on the run page. */
   slack_approval_available: boolean;
   /** The org chose the Slack channel its approvals are asked in. */
   has_slack_channel: boolean;

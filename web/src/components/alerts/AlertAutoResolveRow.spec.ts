@@ -145,6 +145,22 @@ describe("AlertAutoResolveRow", () => {
     expect(w.find(`${sel("switch")} button`).attributes("aria-checked")).toBe("false");
   });
 
+  it.each([
+    ["Slack approval is off", { slack_approval_available: false }],
+    ["no approvals channel is chosen", { has_slack_channel: false }],
+  ])("the switch resumes a paused link when %s", async (_case, summary) => {
+    service.setSavedTriggerEnabled.mockResolvedValue(axiosReply(SAVED));
+    const w = await mountRow({
+      saved: autoresolveSaved({ triggers: [{ ...HERE, enabled: false }] }),
+      summary,
+    });
+
+    await w.find(`${sel("switch")} button`).trigger("click");
+    await flushPromises();
+
+    expect(service.setSavedTriggerEnabled.mock.calls).toEqual([["default", "s1", "t-here", true]]);
+  });
+
   it("a paused link says who paused it and when, in place of the attached line and the last run", async () => {
     const pausedAt = Date.now() - 5 * 60_000;
     const paused = {

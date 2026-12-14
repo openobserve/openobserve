@@ -31,7 +31,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             v-if="link.alert_name !== null"
             :model-value="pending?.id === link.id ? pending.enabled : link.enabled"
             :aria-label="t('autoresolve.saved.startsFrom.switch', { alert: raw(link.alert_name) })"
-            :disabled="busy || (!link.enabled && !!blocked)"
+            :disabled="busy"
             off-tone="neutral"
             data-test="autoresolve-starts-from-switch"
             @update:model-value="(value) => onSwitch(link, value === true)"
@@ -133,20 +133,20 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         variant="outline"
         size="sm-action"
         icon-left="add"
-        :disabled="busy || !!blocked"
-        :aria-describedby="blocked ? blockedId : undefined"
+        :disabled="busy"
+        :aria-describedby="addHint ? hintId : undefined"
         data-test="autoresolve-starts-from-add"
         @click="adding = true"
       >
         {{ t("autoresolve.saved.startsFrom.add") }}
       </OButton>
       <span
-        v-if="blocked"
-        :id="blockedId"
+        v-if="addHint"
+        :id="hintId"
         class="text-text-secondary text-xs"
-        data-test="autoresolve-starts-from-blocked"
+        data-test="autoresolve-starts-from-hint"
       >
-        {{ blocked }}
+        {{ addHint }}
       </span>
     </div>
 
@@ -204,16 +204,15 @@ import { autoresolveTime, savedRefusal } from "@/utils/autoresolve/autoresolveTe
 
 const props = defineProps<{
   saved: AutoResolveSaved;
-  slackApprovalAvailable: boolean;
-  /** The org chose the Slack channel its approvals are asked in. */
-  hasSlackChannel: boolean;
+  /** Said beside Add an alert. */
+  addHint?: I18nText | null;
 }>();
 
 const DATE_TIME = "MMM d, HH:mm";
 
 const { t } = useI18nTyped();
 const orgId = useOrgId();
-const blockedId = useId();
+const hintId = useId();
 
 const add = useMutation(() => addAutoResolveSavedTriggerMutation(orgId.value));
 const setEnabled = useMutation(() => setAutoResolveSavedTriggerEnabledMutation(orgId.value));
@@ -224,12 +223,6 @@ const busy = computed(
 
 const refusal = ref<I18nText | null>(null);
 const refuse = (err: unknown) => (refusal.value = savedRefusal(err, t));
-
-// Attaching and resuming need the Slack approval; pausing and removing do not.
-const blocked = computed<I18nText | null>(() => {
-  if (!props.slackApprovalAvailable) return t("autoresolve.saved.slackUnavailable");
-  return props.hasSlackChannel ? null : t("autoresolve.saved.noSlackChannel");
-});
 
 const startsText = (link: AutoResolveSavedTrigger): I18nText =>
   link.kind === "incident"

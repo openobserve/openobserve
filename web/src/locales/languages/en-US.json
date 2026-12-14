@@ -13214,7 +13214,8 @@
         "openInAutoResolve": "Open in AutoResolve"
       },
       "add": {
-        "lead": "It looks for the cause when the alert fires. It asks in Slack before it changes anything.",
+        "lead": "It looks for the cause when the alert fires. It asks before it changes anything.",
+        "leadSlack": "It looks for the cause when the alert fires. It asks in Slack before it changes anything.",
         "goalLabel": "How to fix it",
         "placeholder": "Describe how to fix it, for example: restart the payments-api deployment if its pods are crash-looping",
         "try": "Try",
@@ -13234,9 +13235,7 @@
       },
       "state": {
         "unsupported": "@:alerts.autoresolve.scheduledOnly A real-time, anomaly or composite alert cannot start one.",
-        "region": "This region does not run alerts and incidents, so AutoResolves attached here do not run. AutoResolves are saved per region: open this alert in the region that runs alerts to see or attach the ones that run.",
-        "slackUnavailable": "@:autoresolve.saved.slackUnavailable A person can still start one from the AutoResolve page.",
-        "openAutoResolve": "Open AutoResolve"
+        "region": "This region does not run alerts and incidents, so AutoResolves attached here do not run. AutoResolves are saved per region: open this alert in the region that runs alerts to see or attach the ones that run."
       },
       "picker": {
         "count": "Saved AutoResolves · {count}",
@@ -37357,6 +37356,7 @@
       "changesProduction": "Changes production: {tools} through {mcps}",
       "aiWritten": "Written by AI. Check the evidence and the exact call before you approve.",
       "canApprove": "Can approve: {names}",
+      "onRunPage": "Approvals show on the run page in OpenObserve. Set up Slack to get them in Slack too.",
       "lapsesAt": "Lapses at {time}",
       "lapsesOn": "Lapses {time}",
       "decline": "Decline",
@@ -37460,8 +37460,6 @@
       "openSourceRun": "Open the run it was saved from",
       "regionNotice": "This region does not run alerts and incidents, so alerts do not start this AutoResolve here.",
       "connectionsRemoved": "{mcps} was removed. Take it out of this AutoResolve or add it again. | {mcps} were removed. Take them out of this AutoResolve or add them again.",
-      "slackUnavailable": "Slack approval is not available on this deployment, so an AutoResolve cannot be attached to an alert.",
-      "noSlackChannel": "Choose a Slack channel for approvals in the Slack app settings.",
       "lastRuns": "Last runs",
       "lastRunsMore": "Showing the {shown} newest of {total} runs.",
       "lastRunsEmpty": "Runs of this AutoResolve appear here, whether a person or its trigger started them.",

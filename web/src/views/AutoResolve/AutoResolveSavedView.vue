@@ -124,20 +124,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             </div>
           </ODescriptionItem>
           <ODescriptionItem :label="t('autoresolve.saved.field.startsFrom')">
-            <AutoResolveSavedStartsFrom
-              :key="saved.id"
-              :saved="saved"
-              :slack-approval-available="slackApprovalAvailable"
-              :has-slack-channel="hasSlackChannel"
-            />
+            <AutoResolveSavedStartsFrom :key="saved.id" :saved="saved" :add-hint="addAlertHint" />
           </ODescriptionItem>
           <ODescriptionItem
-            v-if="saved.triggers.length && (slackApprovalAvailable || canApproveLine)"
+            v-if="saved.triggers.length && (approvalLine || canApproveLine)"
             :label="t('autoresolve.saved.field.approval')"
           >
             <div class="flex flex-col gap-1" data-test="autoresolve-saved-approval">
-              <span v-if="slackApprovalAvailable">{{
-                t("autoresolve.saved.approval", { slack: SLACK })
+              <span v-if="approvalLine" data-test="autoresolve-saved-approval-asked">{{
+                approvalLine
               }}</span>
               <span
                 v-if="canApproveLine"
@@ -223,6 +218,7 @@ import {
 } from "@/services/autoresolve.queries";
 import productAnalytics from "@/services/product_analytics";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
+import { approvalAskedIn } from "@/utils/autoresolve/alertAutoResolve";
 import {
   approversSentence,
   autoresolveTime,
@@ -269,8 +265,17 @@ const correctionsKnown = computed(() => !corrections.isPending.value);
 
 const saved = computed(() => savedQuery.data.value ?? null);
 const sourceRun = computed(() => runQuery.data.value ?? null);
-const slackApprovalAvailable = computed(() => summary.data.value?.slack_approval_available ?? true);
-const hasSlackChannel = computed(() => summary.data.value?.has_slack_channel ?? true);
+const askedIn = computed(() => approvalAskedIn(summary.data.value));
+const approvalLine = computed<I18nText | null>(() => {
+  if (askedIn.value === "slack") return t("autoresolve.saved.approval", { slack: SLACK });
+  return askedIn.value === "runPage" ? t("autoresolve.approval.onRunPage") : null;
+});
+// With alerts attached the Approval row says it, so Starts from says it only before the first.
+const addAlertHint = computed(() =>
+  askedIn.value === "runPage" && !saved.value?.triggers.length
+    ? t("autoresolve.approval.onRunPage")
+    : null,
+);
 const maxConnections = computed(
   () => summary.data.value?.max_connections || DEFAULT_MAX_CONNECTIONS,
 );
@@ -290,7 +295,7 @@ const loadError = computed<I18nText | null>(() => {
   if (message) return raw(message);
   return isNew.value ? t("autoresolve.saved.runNotLoaded") : t("autoresolve.saved.loadFailed");
 });
-// Whether an alert can be attached depends on the summary, so the details wait for it.
+// Where approval is asked depends on the summary, so the details wait for it.
 const loading = computed(() => {
   if (!isNew.value) {
     return savedQuery.isPending.value || (!editing.value && summary.isPending.value);

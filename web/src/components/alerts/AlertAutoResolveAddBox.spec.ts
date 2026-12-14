@@ -64,14 +64,20 @@ let wrapper: Box | undefined;
 const mountBox = async (
   options: {
     alert?: AlertAutoResolveTarget;
-    summary?: Partial<AutoResolveSummary>;
+    /** "pending" for a summary that has not answered yet. */
+    summary?: Partial<AutoResolveSummary> | "pending";
     /** Every saved AutoResolve of the org. */
     saved?: AutoResolveSaved[];
     /** The ones that start from the alert. */
     attached?: AutoResolveSaved[];
   } = {},
 ) => {
-  service.getSummary.mockResolvedValue(axiosReply(autoresolveSummary(options.summary ?? ONE_MCP)));
+  if (options.summary === "pending") service.getSummary.mockReturnValue(new Promise(() => {}));
+  else {
+    service.getSummary.mockResolvedValue(
+      axiosReply(autoresolveSummary(options.summary ?? ONE_MCP)),
+    );
+  }
   service.listSaved.mockImplementation(async (_org, filter) =>
     axiosReply({ autoresolve: filter?.alertId ? (options.attached ?? []) : (options.saved ?? []) }),
   );
@@ -104,6 +110,7 @@ describe("AlertAutoResolveAddBox", () => {
     expect(text(w, "lead")).toBe(
       "It looks for the cause when the alert fires. It asks in Slack before it changes anything.",
     );
+    expect(w.find(sel("approval")).exists()).toBe(false);
     expect(w.find(`${sel("goal")} textarea`).attributes("placeholder")).toBe(
       "Describe how to fix it, for example: restart the payments-api deployment if its pods are crash-looping",
     );
@@ -331,18 +338,6 @@ describe("AlertAutoResolveAddBox", () => {
       "This region does not run alerts and incidents, so AutoResolves attached here do not run. AutoResolves are saved per region: open this alert in the region that runs alerts to see or attach the ones that run.",
     ],
     [
-      "Slack approval is not available",
-      { slack_approval_available: false },
-      ALERT,
-      "Slack approval is not available on this deployment, so an AutoResolve cannot be attached to an alert. A person can still start one from the AutoResolve page.",
-    ],
-    [
-      "no approvals channel is chosen",
-      { has_slack_channel: false },
-      ALERT,
-      "Choose a Slack channel for approvals in the Slack app settings.",
-    ],
-    [
       "the alert is real-time, anomaly or composite",
       {},
       { ...ALERT, unsupported: true },
@@ -356,16 +351,38 @@ describe("AlertAutoResolveAddBox", () => {
     expect(w.vm.canAdd).toBe(false);
   });
 
-  it("Slack approval off offers the AutoResolve page", async () => {
-    const push = vi.spyOn(router, "push");
-    const w = await mountBox({ summary: { slack_approval_available: false } });
+  it.each([
+    ["Slack approval is off", { slack_approval_available: false }],
+    ["Slack approval is on but no approvals channel is chosen", { has_slack_channel: false }],
+  ])("offers the box and says approvals show on the run page when %s", async (_case, slack) => {
+    service.createSaved.mockResolvedValue(axiosReply(autoresolveSaved()));
+    const w = await mountBox({ summary: { ...ONE_MCP, ...slack } });
 
-    await w.find(sel("open-autoresolve")).trigger("click");
+    expect(text(w, "lead")).toBe(
+      "It looks for the cause when the alert fires. It asks before it changes anything.",
+    );
+    expect(text(w, "approval")).toBe(
+      "Approvals show on the run page in OpenObserve. Set up Slack to get them in Slack too.",
+    );
+    expect(w.find(sel("state")).exists()).toBe(false);
 
-    expect(push).toHaveBeenCalledWith({
-      name: "autoresolve",
-      query: { org_identifier: "default" },
+    await type(w, GOAL);
+    expect(w.vm.canAdd).toBe(true);
+    await add(w);
+
+    expect(service.createSaved.mock.calls[0][1]).toMatchObject({
+      goal: GOAL,
+      triggers: [{ alert_id: "a-5xx", kind: "alert" }],
     });
+  });
+
+  it("does not say where approval is asked before the summary answers", async () => {
+    const w = await mountBox({ summary: "pending" });
+
+    expect(text(w, "lead")).toBe(
+      "It looks for the cause when the alert fires. It asks before it changes anything.",
+    );
+    expect(w.find(sel("approval")).exists()).toBe(false);
   });
 
   it("starts with the MCPs the person chose last time, and keeps a new choice", async () => {

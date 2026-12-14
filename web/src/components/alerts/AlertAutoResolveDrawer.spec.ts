@@ -42,7 +42,10 @@ vi.mock("@/services/alerts", async (importOriginal) => {
   return overlayServiceMock(await importOriginal(), { default: { get_by_alert_id: vi.fn() } });
 });
 
-import autoresolve, { type AutoResolveSaved } from "@/services/autoresolve";
+import autoresolve, {
+  type AutoResolveSaved,
+  type AutoResolveSummary,
+} from "@/services/autoresolve";
 import aiToolsets from "@/services/ai_toolsets";
 import alerts from "@/services/alerts";
 import { autoresolveSaved, autoresolveSavedTrigger } from "@/test/unit/fixtures/autoresolveSaved";
@@ -77,8 +80,9 @@ let saved: AutoResolveSaved[] = [];
 
 const mountDrawer = async (
   alert: { id: string; name: string; creates_incident?: boolean } = ALERT,
+  summary: Partial<AutoResolveSummary> = {},
 ) => {
-  service.getSummary.mockResolvedValue(axiosReply(autoresolveSummary()));
+  service.getSummary.mockResolvedValue(axiosReply(autoresolveSummary(summary)));
   service.listRuns.mockResolvedValue(axiosReply({ runs: [], total: 0 }));
   service.listSaved.mockImplementation(async (_org, filter) =>
     axiosReply({ autoresolve: filter?.alertId ? attached : saved }),
@@ -155,6 +159,27 @@ describe("AlertAutoResolveDrawer", () => {
     });
     expect(w.find(block("count")).text()).toBe("Attached · 1");
     expect(w.find(row("s-new")).exists()).toBe(true);
+  });
+
+  it("with Slack approval off, Add is offered and approvals are said to show on the run page", async () => {
+    service.createSaved.mockResolvedValue(axiosReply(autoresolveSaved({ id: "s-new" })));
+    const w = await mountDrawer(ALERT, { slack_approval_available: false });
+
+    expect(w.find('[data-test="alert-autoresolve-add-approval"]').text()).toBe(
+      "Approvals show on the run page in OpenObserve. Set up Slack to get them in Slack too.",
+    );
+    await w.find('[data-test="alert-autoresolve-add-goal"] textarea').setValue("Restart it");
+    w.findComponent(OSelect).vm.$emit("update:modelValue", ["c1"]);
+    await flushPromises();
+    expect(w.find(ADD).attributes("disabled")).toBeUndefined();
+
+    await w.find(ADD).trigger("click");
+    await flushPromises();
+
+    expect(service.createSaved.mock.calls[0][1]).toMatchObject({
+      goal: "Restart it",
+      triggers: [{ alert_id: "a-5xx", kind: "alert" }],
+    });
   });
 
   it("Close asks the parent to close it", async () => {
