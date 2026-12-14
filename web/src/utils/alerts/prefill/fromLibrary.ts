@@ -35,6 +35,7 @@ import {
 import { MAX_PERIOD_MINUTES, clampPeriodMinutes, warn } from "../alertPrefill";
 import { promqlKeepsLabels } from "../queryGroupLabels";
 import type { AlertLibraryEntry, AlertLibraryFile } from "@/types/alertLibrary";
+import { buildInstallPayload } from "@/components/alertLibrary/libraryInstall";
 import type { LibrarySuggestion } from "../librarySuggest.types";
 
 export interface LibraryPrefillInput {
@@ -63,6 +64,20 @@ const asFiniteNumber = (value: unknown): number | undefined =>
 // Only an any-series trigger keeps its meaning per series: the per-series form pins it to ">= 1".
 const firesOnAnyRow = (operator: unknown, threshold: unknown) =>
   (operator ?? ">=") === ">=" ? (threshold ?? 1) === 1 : operator === ">" && threshold === 0;
+
+// Reuses bulk add's mapping so an applied alert saves what an installed one does.
+const installedSettings = ({ entry, file }: LibraryPrefillInput): Record<string, unknown> => {
+  if (!entry?.id) return {};
+  const body = buildInstallPayload({ entry, file, folderId: "", owner: "", timezone: "" });
+  return {
+    description: body.description,
+    rowTemplate: body.row_template,
+    rowTemplateType: body.row_template_type,
+    priority: body.priority,
+    tags: body.tags,
+    contextAttributes: body.context_attributes,
+  };
+};
 
 export const buildPrefillFromLibrary = (input: LibraryPrefillInput): AlertPrefill => {
   const warnings: AlertPrefillWarning[] = [];
@@ -131,6 +146,7 @@ export const buildPrefillFromLibrary = (input: LibraryPrefillInput): AlertPrefil
     timezone: asText(trigger.timezone),
     warnings,
     meta: {
+      ...installedSettings(input),
       libraryId: entry.id,
       contentHash: entry.content_hash,
       pack: entry.pack,

@@ -92,6 +92,7 @@ export const ALERT_SOURCES: Record<string, AlertSourceDefinition> = {
     // ask whether anything came back.
     defaultThreshold: "matching-rows",
     showQueryPreview: true,
+    metaSettings: true,
   },
   panel: {
     id: "panel",

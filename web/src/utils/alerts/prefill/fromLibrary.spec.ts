@@ -241,3 +241,44 @@ describe("buildPrefillFromLibrary", () => {
     });
   });
 });
+
+describe("Apply to form keeps what bulk add sends", () => {
+  it("saves the same description, row template, priority, tags and library ids as an install", async () => {
+    const { defaultAlertValue, seedFormFromPrefill } = await import("@/composables/useAlertForm");
+    const { getAlertPayload } = await import("@/utils/alerts/alertPayload");
+    const { buildInstallPayload } = await import("@/components/alertLibrary/libraryInstall");
+    const e = entry({ id: "k8s/go_gc_pause_high", pack: "k8s", severity: "warning" });
+    const file = {
+      ...promqlFile(),
+      description: "GC pauses are long",
+      row_template: "{value}s pause",
+      row_template_type: "String",
+      tags: ["team:sre"],
+      context_attributes: { env: "prod" },
+    };
+    const prefill = buildPrefillFromLibrary({ entry: e, file });
+    const data = defaultAlertValue();
+    data._ui = { checkEvery: 5, pendingPeriod: 0 };
+    seedFormFromPrefill(data, prefill, { sql: "", floorMinutes: 1 });
+    const saved = getAlertPayload(data, {
+      store: { state: { selectedOrganization: { identifier: "o" }, userInfo: { email: "a@b.c" } } },
+      isAggregationEnabled: { value: false },
+      getSelectedTab: { value: "promql" },
+      beingUpdated: false,
+    } as any);
+    const installed = buildInstallPayload({
+      entry: e,
+      file,
+      folderId: "f",
+      owner: "a@b.c",
+      timezone: "UTC",
+    }) as any;
+    expect(saved.description).toBe("GC pauses are long");
+    expect(saved.row_template).toBe("{value}s pause");
+    expect(saved.priority).toBe(installed.priority);
+    expect(saved.tags).toEqual(installed.tags);
+    expect(saved.context_attributes).toEqual({
+      ...installed.context_attributes,
+    });
+  });
+});

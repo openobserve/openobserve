@@ -469,6 +469,18 @@ export const promqlQueryStream = (
 export const applyMetaSettings = (data: any, meta: AlertPrefill["meta"]): any => {
   if (typeof meta?.description === "string" && meta.description)
     data.description = meta.description;
+  if (typeof meta?.rowTemplate === "string") data.row_template = meta.rowTemplate;
+  if (typeof meta?.rowTemplateType === "string") data.row_template_type = meta.rowTemplateType;
+  if (typeof meta?.priority === "number") data.priority = meta.priority;
+  if (Array.isArray(meta?.tags)) data.tags = [...meta.tags];
+  const attrs = meta?.contextAttributes;
+  if (attrs && typeof attrs === "object") {
+    data.context_attributes = Object.entries(attrs).map(([key, value]) => ({
+      key,
+      value: String(value),
+      id: getUUID(),
+    }));
+  }
   const destinations = Array.isArray(meta?.destinations)
     ? meta.destinations.filter((name): name is string => typeof name === "string" && name !== "")
     : [];
