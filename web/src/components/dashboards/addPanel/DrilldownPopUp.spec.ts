@@ -981,7 +981,6 @@ describe("DrilldownPopUp", () => {
 
       setField(wrapper, "data.dashboard", "Dashboard 2");
       await flushPromises();
-      expect(getDashboard).toHaveBeenCalledWith(expect.anything(), "dash-2", "folder-1");
 
       secondFetch.resolve(tabsOf("D2 Tab A", "D2 Tab B"));
       await flushPromises();

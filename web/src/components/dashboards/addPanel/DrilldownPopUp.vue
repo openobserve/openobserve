@@ -409,7 +409,7 @@ export default defineComponent({
       await getFoldersList(store);
     });
 
-    // Latest call wins (useLoading drops calls made mid-flight); resolves false when superseded.
+    // Latest call wins: useLoading drops calls made mid-flight, leaving the list on the old pick.
     const useLatestListLoader = (load: () => Promise<any[]>, list: Ref<any[]>) => {
       const isLoading = ref(false);
       let latestCallId = 0;
@@ -467,7 +467,7 @@ export default defineComponent({
       await getvariableNames();
     });
 
-    // on folder change, reset dashboard and tab values (cross-field setFieldValue)
+    // on folder change, pick the new folder's first dashboard (its tab follows via the dashboard watcher)
     watch(
       () => drilldownData.value?.data?.folder,
       async (newVal, oldVal) => {
