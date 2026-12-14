@@ -60,32 +60,23 @@ const SOURCE_TEXT = new Map<string, string>(SOURCE_FILES.map((f) => [f, readFile
  * for a module with many sections (see useAIObservabilityRoutes.ts), not a
  * loophole to close.
  */
-function callSitePatterns(key: string): RegExp[] {
-  return [
-    new RegExp(`checkFeatureAccess\\(\\s*["']${key}["']`),
-    new RegExp(`withFeatureGate\\(\\s*["']${key}["']`),
-    new RegExp(`useLockedAffordance\\(\\s*["']${key}["']`),
-    new RegExp(`featureKey:\\s*["']${key}["']`),
-  ];
-}
+const CALL_SITE =
+  /(?:checkFeatureAccess\(|withFeatureGate\(|useLockedAffordance\(|featureKey:)\s*["']([^"']+)["']/g;
 
 describe("FEATURE_GATES completeness", () => {
   it("every registered FeatureKey has at least one real call site", () => {
-    const orphaned: string[] = [];
-    for (const key of ALL_FEATURE_KEYS) {
-      const patterns = callSitePatterns(key);
-      const hasCallSite = SOURCE_FILES.some((file) => {
-        // The registry file itself only ever *defines* keys (object property
-        // syntax), never calls `checkFeatureAccess`/`withFeatureGate` with a
-        // literal of its own keys, so it's safe to include — but excluding
-        // this spec file matters, since its own patterns-as-strings above
-        // would otherwise "use" every key trivially.
-        if (file.endsWith("enterpriseFeatures.completeness.spec.ts")) return false;
-        const text = SOURCE_TEXT.get(file)!;
-        return patterns.some((p) => p.test(text));
-      });
-      if (!hasCallSite) orphaned.push(key);
+    // One pass for all keys: scanning every file once per key is too slow for the 5 s timeout.
+    const called = new Set<string>();
+    for (const [file, text] of SOURCE_TEXT) {
+      // The registry file itself only ever *defines* keys (object property
+      // syntax), never calls `checkFeatureAccess`/`withFeatureGate` with a
+      // literal of its own keys, so it's safe to include — but excluding
+      // this spec file matters, since its own patterns-as-strings above
+      // would otherwise "use" every key trivially.
+      if (file.endsWith("enterpriseFeatures.completeness.spec.ts")) continue;
+      for (const match of text.matchAll(CALL_SITE)) called.add(match[1]);
     }
+    const orphaned = ALL_FEATURE_KEYS.filter((key) => !called.has(key));
     expect(
       orphaned,
       `FeatureKey(s) with no checkFeatureAccess/withFeatureGate/useLockedAffordance call site anywhere in web/src — either wire them up or remove the registry entry: ${orphaned.join(", ")}`,
