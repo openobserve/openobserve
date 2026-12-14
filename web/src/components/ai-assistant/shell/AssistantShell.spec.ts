@@ -412,7 +412,7 @@ describe("AssistantShell states", () => {
     await wrapper.get('[data-test="assistant-thread-more"]').trigger("click");
     await flushPromises();
     const item = document.body.querySelector<HTMLElement>('[data-test="assistant-shell-memory"]');
-    expect(item?.textContent).toContain("AI Memory");
+    expect(item?.textContent).toContain(`${brandLocale.brand.autobot} Memory`);
     item!.click();
     await flushPromises();
     await new Promise((resolve) => setTimeout(resolve));
