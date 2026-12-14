@@ -33,6 +33,9 @@ const {
   deleteAlertInFolder, seedAlertFixturesOnce,
 } = require('../utils/alerts-api-helpers.js');
 
+// Ingested by global setup; only a stand-in pick before STREAM in the starter-SQL test.
+const STARTER_FIRST_STREAM = 'e2e_automate';
+
 // A real query, not the `SELECT * FROM "<stream>"` starter, so it counts as content.
 const STORED_SQL = `SELECT histogram(_timestamp) as ts, count(*) as cnt FROM "${STREAM}" GROUP BY ts`;
 
@@ -210,7 +213,7 @@ test.describe('Alerts — Choose Query Mode on save', {
     expect((await getAlert(page, id)).query_condition.type).toBe('custom');
   });
 
-  test('Enter in the alert name opens the dialog on a new alert', async ({ page }) => {
+  test('Save on a new alert with an empty SQL tab opens the dialog, and Enter in the name does not save', async ({ page }) => {
     const name = uniq('auto_qm_enter');
 
     await pm.alertSaveQueryModePage.openNewAlert();
@@ -220,10 +223,12 @@ test.describe('Alerts — Choose Query Mode on save', {
     // Opening the SQL tab after the stream is already chosen leaves it empty.
     await pm.alertSaveQueryModePage.selectQueryMode('sql');
 
-    // Enter goes through OFormInlineEdit's requestSubmit(), which bypasses the
-    // Save button's handler entirely — it has to reach the same gate.
-    await pm.alertSaveQueryModePage.setName(name, { submit: true });
+    // The header name commits on Enter without submitting (submit-on-enter is off), so nothing is asked or sent.
+    await pm.alertSaveQueryModePage.setName(name);
+    await pm.alertSaveQueryModePage.expectNoAlertSaveDialog();
+    expect(await findAlertId(page, name)).toBeFalsy();
 
+    await pm.alertSaveQueryModePage.clickSave();
     await pm.alertSaveQueryModePage.expectDialogOpen();
     await pm.alertSaveQueryModePage.expectLead('SQL is selected but empty. Builder is set up.');
     await pm.alertSaveQueryModePage.expectWarning('No query written yet');
@@ -261,7 +266,8 @@ test.describe('Alerts — Choose Query Mode on save', {
     await pm.alertSaveQueryModePage.addBuilderCondition('city', 'paris');
     await pm.alertSaveQueryModePage.selectDestination(DEST);
     // The SQL tab is never opened, so only one mode is ever in play.
-    await pm.alertSaveQueryModePage.setName(name, { submit: true });
+    await pm.alertSaveQueryModePage.setName(name);
+    await pm.alertSaveQueryModePage.clickSave();
 
     await pm.alertSaveQueryModePage.expectSavedWithoutDialog();
 
@@ -273,8 +279,9 @@ test.describe('Alerts — Choose Query Mode on save', {
     const name = uniq('auto_qm_starter');
 
     await pm.alertSaveQueryModePage.openNewAlert();
-    // Opening the SQL tab BEFORE the stream is what makes the form auto-write
-    // `SELECT * FROM "<stream>"`. The other order leaves the tab empty.
+    // A stream pick while the SQL tab is open and empty auto-writes `SELECT * FROM "<stream>"`. The mode row
+    // only shows once a stream is picked, so another stream comes first and STREAM is picked with SQL open.
+    await pm.alertSaveQueryModePage.selectStream(STARTER_FIRST_STREAM);
     await pm.alertSaveQueryModePage.selectQueryMode('sql');
     await pm.alertSaveQueryModePage.selectStream(STREAM);
     await pm.alertSaveQueryModePage.expectSqlContains(`SELECT * FROM "${STREAM}"`);
@@ -282,7 +289,8 @@ test.describe('Alerts — Choose Query Mode on save', {
     await pm.alertSaveQueryModePage.selectQueryMode('custom');
     await pm.alertSaveQueryModePage.addBuilderCondition('city', 'paris');
     await pm.alertSaveQueryModePage.selectDestination(DEST);
-    await pm.alertSaveQueryModePage.setName(name, { submit: true });
+    await pm.alertSaveQueryModePage.setName(name);
+    await pm.alertSaveQueryModePage.clickSave();
 
     // The starter is boilerplate the form wrote, not a query the user chose.
     await pm.alertSaveQueryModePage.expectSavedWithoutDialog();
@@ -306,7 +314,8 @@ test.describe('Alerts — Choose Query Mode on save', {
 
     await pm.alertSaveQueryModePage.addBuilderCondition('city', 'paris');
     await pm.alertSaveQueryModePage.selectDestination(DEST);
-    await pm.alertSaveQueryModePage.setName(name, { submit: true });
+    await pm.alertSaveQueryModePage.setName(name);
+    await pm.alertSaveQueryModePage.clickSave();
 
     await pm.alertSaveQueryModePage.expectSavedWithoutDialog();
 

@@ -4,15 +4,18 @@ import { expect } from '@playwright/test';
 const testLogger = require('../../playwright-tests/utils/test-logger.js');
 const { getOrgIdentifier } = require('../../playwright-tests/utils/cloud-auth.js');
 import {
-  ALERT_NAME_FIELD,
-  expandAlertSettingGroups,
   expectSaveNamesIssues,
   fillAlertName,
   goToAlertSection,
-  openAlertFilterBuilder,
+  openAlertAdvancedTab,
+  openAlertBuilder,
+  openNewAlertForm,
   pickAlertDestination,
+  selectAlertKind,
+  selectAlertStreamName,
   selectAlertStreamType,
   settleIntoView,
+  waitForAlertForm,
 } from './alertSectionHelpers.js';
 const { FilterBuilderDriver } = require('../generalPages/filterBuilderPage.js');
 
@@ -26,6 +29,8 @@ const { FilterBuilderDriver } = require('../generalPages/filterBuilderPage.js');
 export class AlertSaveQueryModePage {
   constructor(page) {
     this.page = page;
+    // Set by openNewAlert/openEditor: only a new alert shows the intent sentence that hides the mode row.
+    this.isNewAlert = false;
     this.locators = {
       // ── the dialog ──────────────────────────────────────────────────────
       dialog: '[data-test="alert-save-mode-dialog"]',
@@ -38,11 +43,8 @@ export class AlertSaveQueryModePage {
       // ── the editor ──────────────────────────────────────────────────────
       submit: '[data-test="add-alert-submit-btn"]',
       streamTrigger: '[data-test="add-alert-stream-name-select-dropdown-trigger"]',
-      watchSummary: '[data-test="add-alert-watch-summary"] > span:first-child',
       threshold: '[data-test="alert-trigger-threshold-input-field"]',
-      realtimeTab: '[data-test="add-alert-type-tab-true"]',
-      scheduledTab: '[data-test="add-alert-type-tab-false"]',
-      // Compare-with-Past is a tucked setting of "When is it a problem?".
+      // Compare-with-Past lives on the Advanced tab and only exists for scheduled SQL alerts.
       multiWindowAdd: '[data-test="multi-time-range-alerts-add-btn"]',
       multiWindowDelete: '[data-test="multi-time-range-alerts-delete-btn"]',
       modeToggle: '[data-test="step2-query-tabs"]',
@@ -64,17 +66,19 @@ export class AlertSaveQueryModePage {
 
   async openEditor(alertId, { folder = 'default' } = {}) {
     await this.page.goto(`/web/alerts?org_identifier=${getOrgIdentifier()}&action=update&alert_id=${alertId}&folder=${folder}`);
-    await expect(this.page.locator(this.locators.submit)).toBeVisible({ timeout: 30000 });
-    // A Save fired before the alert is fetched reads an empty form. Edit locks section 1 to a
-    // "type · stream · how" summary whose stream slot stays blank until the alert lands.
-    await expect(this.page.locator(this.locators.watchSummary)).toBeVisible({ timeout: 30000 });
-    await expect(this.page.locator(this.locators.watchSummary)).not.toHaveText(/·\s*·/, { timeout: 30000 });
+    this.isNewAlert = false;
+    await waitForAlertForm(this.page);
+    // A Save fired before the alert is fetched reads an empty form; the locked stream select fills when it lands.
+    await expect(this.page.locator(this.locators.streamTrigger))
+      .not.toHaveAttribute('data-test-selected-value', '', { timeout: 30000 });
     testLogger.info('Opened alert editor', { alertId });
   }
 
+  /** The list's Add opens the starter menu; "The form" row opens the blank editor. */
   async openNewAlert({ folder = 'default' } = {}) {
-    await this.page.goto(`/web/alerts?org_identifier=${getOrgIdentifier()}&action=add&folder=${folder}`);
-    await expect(this.page.locator(this.locators.submit)).toBeVisible({ timeout: 30000 });
+    await this.page.goto(`/web/alerts?org_identifier=${getOrgIdentifier()}&folder=${folder}`);
+    await openNewAlertForm(this.page);
+    this.isNewAlert = true;
   }
 
   async openDetailConfiguration(alertId, { folder = 'default' } = {}) {
@@ -84,20 +88,14 @@ export class AlertSaveQueryModePage {
 
   // ── form input ─────────────────────────────────────────────────────────
 
-  /** Reka's listbox renders into a portal, so options are addressed by role. */
-  async #pickFromDropdown(trigger, optionName) {
-    await settleIntoView(this.page, this.page.locator(trigger));
-    await this.page.locator(trigger).click();
-    // The option list is virtual: an option past the rendered window is not in the DOM until filtered.
-    const search = this.page.locator(trigger.replace(/-trigger"\]$/, '-search"]'));
-    if (await search.count()) await search.fill(optionName);
-    const choice = this.page.getByRole('option', { name: optionName, exact: true });
-    await choice.waitFor({ state: 'visible', timeout: 15000 });
-    await choice.click();
+  async selectStream(streamName) {
+    await selectAlertStreamName(this.page, streamName);
   }
 
-  async selectStream(streamName) {
-    await this.#pickFromDropdown(this.locators.streamTrigger, streamName);
+  /** On a new alert the "Count events" sentence hides the mode row and the filters until Build It Myself. */
+  async #showBuilderRows() {
+    if (this.isNewAlert) await openAlertBuilder(this.page);
+    else await goToAlertSection(this.page, 'watch');
   }
 
   async selectDestination(destinationName) {
@@ -105,15 +103,13 @@ export class AlertSaveQueryModePage {
   }
 
   async addBuilderCondition(column, value) {
-    // A field list opened mid-scroll loses its anchor when the snap settles, and the list hides.
-    await openAlertFilterBuilder(this.page);
+    await this.#showBuilderRows();
     await new FilterBuilderDriver(this.page, 'alert-conditions').addCondition(column, '=', value);
   }
 
-  /** Enter in the name field submits the form. */
-  async setName(name, { submit = false } = {}) {
+  /** Commits the header name with Enter; the header's Enter only commits, it never submits the form. */
+  async setName(name) {
     await fillAlertName(this.page, name);
-    if (submit) await this.page.locator(ALERT_NAME_FIELD).first().press('Enter');
   }
 
   async setThreshold(value) {
@@ -121,17 +117,19 @@ export class AlertSaveQueryModePage {
   }
 
   async selectQueryMode(mode) {
-    await this.page.locator(this.modeTab(mode)).click();
+    await this.#showBuilderRows();
+    const tab = this.page.locator(this.modeTab(mode));
+    await settleIntoView(this.page, tab);
+    await tab.click();
+    await expect(tab).toHaveAttribute('data-state', 'on', { timeout: 5000 });
   }
 
   async selectRealtime() {
-    await goToAlertSection(this.page, 'watch');
-    await this.page.locator(this.locators.realtimeTab).click();
+    await selectAlertKind(this.page, 'true');
   }
 
   async selectScheduled() {
-    await goToAlertSection(this.page, 'watch');
-    await this.page.locator(this.locators.scheduledTab).click();
+    await selectAlertKind(this.page, 'false');
   }
 
   async selectStreamType(streamType) {
@@ -139,20 +137,21 @@ export class AlertSaveQueryModePage {
   }
 
   async openAdvancedTab() {
-    await expandAlertSettingGroups(this.page, ['condition']);
-    await goToAlertSection(this.page, 'condition');
-    await expect(this.page.locator(this.locators.multiWindowAdd)).toBeVisible({ timeout: 20000 });
+    await openAlertAdvancedTab(this.page);
   }
 
-  /** Compare-with-Past reference window. Requires openAdvancedTab() first. */
+  /** Compare-with-Past reference window; for a scheduled SQL alert it lives on the Advanced tab. */
   async addCompareWithPastWindow() {
     const before = await this.page.locator(this.locators.multiWindowDelete).count();
-    await this.page.locator(this.locators.multiWindowAdd).click();
+    const add = this.page.locator(this.locators.multiWindowAdd);
+    await expect(add).toBeVisible({ timeout: 20000 });
+    await add.click();
     await expect(this.page.locator(this.locators.multiWindowDelete)).toHaveCount(before + 1, {
       timeout: 20000,
     });
   }
 
+  /** Counts rendered windows on either tab: a set window shows in Alert Rules once the mode leaves SQL. */
   async expectCompareWithPastWindowCount(count) {
     await expect(this.page.locator(this.locators.multiWindowDelete)).toHaveCount(count, {
       timeout: 20000,
@@ -196,10 +195,9 @@ export class AlertSaveQueryModePage {
     // lands on the signature-help popup the fill opens, so close it and blur directly.
     await this.page.keyboard.press('Escape');
     await input.evaluate((el) => el.blur());
-    // Edit locks section 1, so there is no stream select to follow the FROM table.
-    const trigger = this.page.locator(this.locators.streamTrigger);
-    if (!(await trigger.count())) return;
-    await expect(trigger).toHaveAttribute('data-test-selected-value', table, {
+    // An edit keeps its stream (the select is locked), so only a new alert follows the FROM table.
+    if (!this.isNewAlert) return;
+    await expect(this.page.locator(this.locators.streamTrigger)).toHaveAttribute('data-test-selected-value', table, {
       timeout: 15000,
     });
   }
@@ -284,14 +282,10 @@ export class AlertSaveQueryModePage {
     await expect(this.page.locator(this.locators.submit)).toBeHidden({ timeout: 30000 });
   }
 
-  /** On edit section 1 is locked, so the stream shows only in its summary. */
+  /** Edit locks the stream select but still shows the alert's stream on it. */
   async expectStreamName(streamName) {
-    const trigger = this.page.locator(this.locators.streamTrigger);
-    if (await trigger.count()) {
-      await expect(trigger).toHaveText(streamName, { timeout: 20000 });
-      return;
-    }
-    await expect(this.page.locator(this.locators.watchSummary)).toContainText(`· ${streamName} ·`, { timeout: 20000 });
+    await expect(this.page.locator(this.locators.streamTrigger))
+      .toHaveAttribute('data-test-selected-value', streamName, { timeout: 20000 });
   }
 
   async expectThreshold(value) {
@@ -304,8 +298,13 @@ export class AlertSaveQueryModePage {
       .toContainText(text, { timeout: 20000 });
   }
 
+  /** A blocked Save no longer toasts: its button counts the issues and the footer names where they are. */
   async expectValidationToast() {
     await expectSaveNamesIssues(this.page);
+  }
+
+  async expectNoAlertSaveDialog() {
+    await expect(this.page.locator(this.locators.dialog)).toHaveCount(0);
   }
 
   async expectDetailConditionCountOnly() {

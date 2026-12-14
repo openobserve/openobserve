@@ -6,7 +6,7 @@ import os from 'os';
 import path from 'path';
 const testLogger = require('../../playwright-tests/utils/test-logger.js');
 const { getOrgIdentifier } = require('../../playwright-tests/utils/cloud-auth.js');
-import { clearAlertDestinations, expandAlertSettingGroups } from './alertSectionHelpers.js';
+import { clearAlertDestinations, expandOptionalSettings } from './alertSectionHelpers.js';
 const {
   simpleAlert, createAlert, findAlertId, getAlert, deleteAlertInFolder,
 } = require('../../playwright-tests/utils/alerts-api-helpers.js');
@@ -83,9 +83,10 @@ export class AlertNoDestinationPage {
     await clearAlertDestinations(this.page);
   }
 
+  /** Copy from 48e220f385 (alerts.alertSettings.noDestinationNote). */
   async expectNoDestinationNote() {
     await expect(this.page.locator(this.locators.noDestinationNote)).toHaveText(
-      'Optional. The alert still runs and records its history, but no destination is notified.',
+      'Without one, nobody is notified. Firings show only in Alert history.',
       { timeout: 15000 },
     );
     await expect(this.page.locator(this.locators.destinationError)).toHaveCount(0);
@@ -96,13 +97,14 @@ export class AlertNoDestinationPage {
     await expect(this.page.locator(this.locators.noDestinationNote)).toHaveCount(0);
   }
 
+  /** Notify on recovery is a folded optional setting of "Who should hear about it?". */
   async expectRecoveryToggleDisabled() {
-    await expandAlertSettingGroups(this.page, ['notify']);
+    await expandOptionalSettings(this.page, 'notify');
     await expect(this.page.locator(this.locators.recoveryToggle)).toBeDisabled({ timeout: 15000 });
   }
 
   async expectRecoveryToggleEnabled() {
-    await expandAlertSettingGroups(this.page, ['notify']);
+    await expandOptionalSettings(this.page, 'notify');
     await expect(this.page.locator(this.locators.recoveryToggle)).toBeEnabled({ timeout: 15000 });
   }
 
