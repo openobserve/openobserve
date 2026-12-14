@@ -41,7 +41,7 @@ test.describe("Pre-Test Cleanup", () => {
         'e2e_alertfv_',            // alerts-form-validation.spec.js (seeded prerequisite destinations)
         'test_fv_alerts_dest_',    // alerts-form-validation.spec.js (custom destinations created by the test cases)
         'test_fv_alerts_slack_',   // alerts-form-validation.spec.js (slack destination created by the test cases)
-        /^destination\d{1,3}$/,    // destination4, destination44, destination444, etc.
+        /^destination\d+$/,        // destination4, destination44, destination444, etc.
         'wf_auto_dest_',           // Workflows v1 test destinations
         'wf_auto_',                // Workflows v1 generic test destinations
         'pw_lib_dest_',            // alert-library.spec.js (Alert Library e2e destinations)
@@ -215,7 +215,7 @@ test.describe("Pre-Test Cleanup", () => {
 
     // Clean up pipeline destinations matching test patterns
     await pm.apiCleanup.cleanupPipelineDestinations([
-      /^destination\d{1,3}$/  // destination4, destination44, destination444, etc.
+      /^destination\d+$/      // destination4, destination44, destination444, etc.
     ]);
 
     // Clean up functions matching test patterns
@@ -223,8 +223,8 @@ test.describe("Pre-Test Cleanup", () => {
     const sanityFunctionPatterns = [
       /^e2e_2812_/,                  // function-delete-confirm.spec.js (#2812)
       /^Pipeline\d{1,3}$/,           // Pipeline1, Pipeline12, Pipeline123
-      /^first\d{1,3}$/,              // first0, first1, first99
-      /^second\d{1,3}$/,             // second0, second1, second99
+      /^first\d+$/,                  // first0, first1, first99
+      /^second\d+$/,                 // second0, second1, second99
       /^sanitytest_/,                // sanitytest_a3f2, etc.
       /^e2eautomatefunctions_/,      // e2eautomatefunctions_x9y2, etc.
       /^vrl_func_/,                  // vrl_func_* (pipeline-core.spec.js VRL function tests)

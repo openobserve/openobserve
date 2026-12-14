@@ -3,6 +3,7 @@ import { PipelinesEP } from "../../pages/pipelinesPages/pipelinesEP";
 import { IngestionPage } from '../../pages/generalPages/ingestionPage';
 import { PipelineDestinations } from '../../pages/pipelinesPages/pipelineDestinations';
 import testLogger from '../utils/test-logger.js';
+const fs = require('fs');
 const path = require('path');
 const { isCloudEnvironment } = require('../../pages/cloudPages/cloud-env.js');
 const { pipelinesWithMissingFunctions } = require('../utils/pipeline-import-fixtures.js');
@@ -10,6 +11,8 @@ const { pipelinesWithMissingFunctions } = require('../utils/pipeline-import-fixt
 test.describe.configure({ mode: 'parallel' });
 
 const IMPORT_ORG = process.env["ORGNAME"] || "default";
+// Parallel tests create functions and destinations in one org, where a 1-in-1000 suffix repeats.
+const suffix = () => Math.floor(Math.random() * 1e9);
 
 // Use stored authentication state from global setup instead of logging in each test
 const authFile = path.join(__dirname, '../utils/auth/user.json');
@@ -51,9 +54,9 @@ test.describe("Pipeline Import", { tag: ['@enterprise', '@pipelines', '@pipeline
     test("Import RealTime Pipeline from URL, download and delete imported pipeline", async ({ page }) => {
         test.skip(isCloudEnvironment(), 'Pipeline import not functional on cloud — imported pipelines do not appear in list');
 
-        const randomPipeline = `realurl${Math.floor(Math.random() * 1000)}`;
-        const randomFirstFunction = `first${Math.floor(Math.random() * 1000)}`;
-        const randomSecondFunction = `second${Math.floor(Math.random() * 1000)}`;
+        const randomPipeline = `realurl${suffix()}`;
+        const randomFirstFunction = `first${suffix()}`;
+        const randomSecondFunction = `second${suffix()}`;
 
 
         await pipelinesEP.gotoPipelinesPageEP();
@@ -98,9 +101,9 @@ test.describe("Pipeline Import", { tag: ['@enterprise', '@pipelines', '@pipeline
     test("Import RealTime Pipeline from JSON file, download and delete imported pipeline", async ({ page }) => {
         test.skip(isCloudEnvironment(), 'Pipeline import not functional on cloud — imported pipelines do not appear in list');
 
-        const randomPipeline = `realfile${Math.floor(Math.random() * 1000)}`;
-        const randomFirstFunction = `first${Math.floor(Math.random() * 1000)}`;
-        const randomSecondFunction = `second${Math.floor(Math.random() * 1000)}`;
+        const randomPipeline = `realfile${suffix()}`;
+        const randomFirstFunction = `first${suffix()}`;
+        const randomSecondFunction = `second${suffix()}`;
 
 
         await pipelinesEP.gotoPipelinesPageEP();
@@ -110,10 +113,10 @@ test.describe("Pipeline Import", { tag: ['@enterprise', '@pipelines', '@pipeline
         await pipelinesEP.goToHomePage();
         await pipelinesEP.gotoPipelinesPageEP();
         await pipelinesEP.importPipeline();
-         //file name to be used for import
-         const fileContentPathRealTimePipeline = "../test-data/pipelineRealTime.json";
-         // Set the JSON file using page object method
-        await pipelinesEP.setFileInput(fileContentPathRealTimePipeline);
+        // A stream feeds at most one realtime pipeline, and the URL import test reads "default" in parallel.
+        const realtimeJson = fs.readFileSync(path.join(__dirname, '../../../test-data/pipelineRealTime.json'), 'utf8')
+            .replaceAll('"stream_name":"default"', `"stream_name":"${randomPipeline}_src"`);
+        await pipelinesEP.setFileInput({ name: 'pipelineRealTime.json', mimeType: 'application/json', buffer: Buffer.from(realtimeJson) });
         await page.waitForTimeout(5000);
         await pipelinesEP.importJsonButtonPipeline();
         await pipelinesEP.fillPipelineDetails(randomPipeline, randomFirstFunction, randomSecondFunction);
@@ -133,9 +136,9 @@ test.describe("Pipeline Import", { tag: ['@enterprise', '@pipelines', '@pipeline
     test("Import Scheduled Pipeline from URL, download and delete imported pipeline", async ({ page }) => {
         test.skip(isCloudEnvironment(), 'Pipeline import not functional on cloud — imported pipelines do not appear in list');
 
-        const randomPipeline = `scheurl${Math.floor(Math.random() * 1000)}`;
-        const randomFirstFunction = `first${Math.floor(Math.random() * 1000)}`;
-        const randomPipelineDestination = `destination${Math.floor(Math.random() * 1000)}`;
+        const randomPipeline = `scheurl${suffix()}`;
+        const randomFirstFunction = `first${suffix()}`;
+        const randomPipelineDestination = `destination${suffix()}`;
         importPrerequisites = { functionName: randomFirstFunction, destinationName: randomPipelineDestination };
         
         await pipelineDestinations.navigateToManagement();
@@ -170,9 +173,9 @@ test.describe("Pipeline Import", { tag: ['@enterprise', '@pipelines', '@pipeline
     test("Import Scheduled Pipeline from JSON file, download and delete imported pipeline", async ({ page }) => {
         test.skip(isCloudEnvironment(), 'Pipeline import not functional on cloud — imported pipelines do not appear in list');
 
-        const randomPipeline = `schefile${Math.floor(Math.random() * 1000)}`;
-        const randomFirstFunction = `first${Math.floor(Math.random() * 1000)}`;
-        const randomPipelineDestination = `destination${Math.floor(Math.random() * 1000)}`;
+        const randomPipeline = `schefile${suffix()}`;
+        const randomFirstFunction = `first${suffix()}`;
+        const randomPipelineDestination = `destination${suffix()}`;
         importPrerequisites = { functionName: randomFirstFunction, destinationName: randomPipelineDestination };
         
         await pipelineDestinations.navigateToManagement();
