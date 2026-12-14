@@ -239,7 +239,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from "vue";
-import { useQuery, useQueries } from "@tanstack/vue-query";
+import { useQuery, useQueries, useQueryClient } from "@tanstack/vue-query";
 import { useRoute, useRouter } from "vue-router";
 import { useStore } from "vuex";
 import DateTime from "@/components/DateTime.vue";
@@ -320,6 +320,7 @@ const store = useStore();
 const route = useRoute();
 const router = useRouter();
 const orgId = useOrgId();
+const queryClient = useQueryClient();
 
 const range = ref<ReportHistoryRange>(DEFAULT_RANGE);
 const anchor = ref(Date.now());
@@ -430,6 +431,14 @@ watch(history.data, (data) => {
 watch(orgId, () => {
   searchableRunKeys.value = new Set();
   historyDisabled.value = false;
+});
+// A run leaving `pending` swaps in a page key whose cache or in-flight read can predate the run, hiding
+// its row, so that read is dropped rather than joined.
+watch(searchableRunKeys, (known, before) => {
+  if (known.size <= before.size) return;
+  const { queryKey } = reportHistoryQuery(orgId.value, query.value);
+  void queryClient.cancelQueries({ queryKey, exact: true });
+  void queryClient.invalidateQueries({ queryKey, exact: true }, { cancelRefetch: false });
 });
 const totalCount = computed(() => (history.data.value?.total ?? 0) + pending.value.length);
 const rows = computed<ReportRunHit[]>(() => [
