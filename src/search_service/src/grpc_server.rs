@@ -63,7 +63,8 @@ impl Search for Searcher {
         let stream_type = StreamType::from(req.stream_type.as_str());
         let is_job = request.search_type == Some(search::SearchEventType::SearchJob);
         // a job's leader runs here, so partition planning and the aggregation cache stay local
-        let ret = if is_job {
+        // a partitioned search's leader also runs here, so its plan and cache stay local
+        let ret = if is_job || req.use_partition {
             let job_size = request.query.size;
             let res = match config::meta::sql::resolve_stream_names(&request.query.sql) {
                 Ok(streams) => {
@@ -85,7 +86,9 @@ impl Search for Searcher {
             };
             // a larger SQL LIMIT wins inside the pipeline; cut before the rows cross gRPC
             res.map(|mut res| {
-                truncate_job_rows(&mut res, job_size);
+                if is_job {
+                    truncate_job_rows(&mut res, job_size);
+                }
                 res
             })
         } else {
@@ -121,6 +124,7 @@ impl Search for Searcher {
                     result_path,
                 }))
             }
+            Err(e) if req.use_partition => Err(typed_error_status(&e)),
             Err(e) => Err(search_error_status(&e, "search failed")),
         }
     }
@@ -555,6 +559,15 @@ fn search_error_status(e: &infra::errors::Error, context: &str) -> Status {
         .unwrap_or_else(|| Status::internal(format!("{context}: {e}")))
 }
 
+/// A partitioned search sends the bare error code JSON, so the caller decodes the same code.
+fn typed_error_status(e: &infra::errors::Error) -> Status {
+    match (e.to_unavailable_status(), e) {
+        (Some(status), _) => status,
+        (None, infra::errors::Error::ErrorCode(code)) => Status::internal(code.to_json()),
+        (None, _) => search_error_status(e, "search failed"),
+    }
+}
+
 /// Writes a job result to storage, so a large one never meets the gRPC size cap.
 async fn store_job_result(trace_id: &str, res: &mut search::Response) -> Result<String, Status> {
     let path = generate_result_path(now_micros(), trace_id, None);
@@ -598,6 +611,56 @@ mod tests {
         let status = search_error_status(&timeout, "search failed");
         assert_eq!(status.code(), tonic::Code::Internal);
         assert_eq!(status.message(), format!("search failed: {timeout}"));
+    }
+
+    async fn search_missing_stream(use_partition: bool) -> Result<SearchResponse, Status> {
+        let request = search::Request {
+            query: search::Query {
+                sql: "SELECT * FROM \"no_such_stream_4025\"".to_string(),
+                start_time: 1,
+                end_time: 2,
+                size: 10,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let req = SearchRequest {
+            trace_id: format!("partition-{use_partition}"),
+            org_id: "org_4025".to_string(),
+            stream_type: "logs".to_string(),
+            request: json::to_vec(&request).unwrap(),
+            use_partition,
+            ..Default::default()
+        };
+
+        Searcher::new()
+            .search(Request::new(req))
+            .await
+            .map(Response::into_inner)
+    }
+
+    #[tokio::test]
+    async fn only_a_partitioned_search_sends_a_typed_error() {
+        let partitioned = search_missing_stream(true).await.unwrap_err();
+        assert!(matches!(
+            ErrorCodes::from_json(partitioned.message()).unwrap(),
+            ErrorCodes::SearchStreamNotFound(stream) if stream == "no_such_stream_4025"
+        ));
+
+        let plain = search_missing_stream(false).await.unwrap_err();
+        assert!(plain.message().starts_with("search failed: "), "{plain:?}");
+    }
+
+    #[test]
+    fn a_typed_error_keeps_503_and_the_plain_message() {
+        let overload = typed_error_status(&Error::ResourceError("full".into()));
+        assert_eq!(overload.code(), tonic::Code::Unavailable);
+
+        let other = Error::Message("node slot wait timed out".into());
+        assert_eq!(
+            typed_error_status(&other).message(),
+            format!("search failed: {other}")
+        );
     }
 
     #[cfg(not(feature = "enterprise"))]
