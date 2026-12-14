@@ -1613,8 +1613,7 @@ pub(super) mod tests {
             alerts::{
                 KvFence, WriteGuard, get_by_id, get_versioned_by_id, intermediate, last_written_us,
                 link_rows_by_ids, list_models, list_names_by_oncall_team,
-                list_slo_burn_window_pairs, update,
-                update_where,
+                list_slo_burn_window_pairs, update, update_where,
             },
             entity::{alerts, folders, kv_store},
             folders::folder_type_into_i16,

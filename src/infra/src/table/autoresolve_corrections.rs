@@ -324,4 +324,42 @@ mod tests {
             drop_schema(schema).await;
         }
     }
+
+    #[tokio::test]
+    async fn a_run_reads_only_the_corrections_made_on_runs_of_its_own_alert() {
+        for (backend, db, schema) in backends().await {
+            let made_on = |alert: Option<&str>, at: i64, active: bool| NewCorrection {
+                alert_id: alert.map(String::from),
+                ..row(Some("f1"), "r1", at, active)
+            };
+            for new in [
+                made_on(Some("a1"), 1, true),
+                made_on(Some("a2"), 2, true),
+                made_on(None, 3, true),
+                made_on(Some("a1"), 4, false),
+                made_on(Some("a1"), 5, true),
+            ] {
+                insert_with(&db, new).await.unwrap();
+            }
+
+            let cases: [(&str, Option<&str>, Vec<&str>); 4] = [
+                (
+                    "its alert, newest first",
+                    Some("a1"),
+                    vec!["note 5", "note 1"],
+                ),
+                ("another alert", Some("a2"), vec!["note 2"]),
+                ("a run a person started", None, vec!["note 3"]),
+                ("an alert with none", Some("a3"), vec![]),
+            ];
+            for (name, alert, want) in cases {
+                let read = active_for_alert_with(&db, "acme", "f1", alert, 5).await;
+                assert_eq!(notes(read.unwrap()), want, "{backend}: {name}");
+            }
+            let every = active_for_autoresolve_with(&db, "acme", "f1", 5).await;
+            let all = ["note 5", "note 3", "note 2", "note 1"];
+            assert_eq!(notes(every.unwrap()), all, "{backend}: the page lists all");
+            drop_schema(schema).await;
+        }
+    }
 }

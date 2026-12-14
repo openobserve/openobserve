@@ -1808,10 +1808,7 @@ mod tests {
 
         delete_with(&db, ORG, &gone.id).await.unwrap();
 
-        let ended = (
-            "failed".to_string(),
-            Some(AUTORESOLVE_DELETED.to_string()),
-        );
+        let ended = ("failed".to_string(), Some(AUTORESOLVE_DELETED.to_string()));
         assert_eq!(run("gone").await, ended);
         assert_eq!(run("kept").await.0, "waiting_analysis");
         assert!(links_of(&db, &gone.id).await.is_empty());
@@ -1884,8 +1881,13 @@ mod tests {
         };
         let some = |text: &str| Some(text.to_string());
         let restart = [
-            ("l1".to_string(), name("Checkout errors"), Some(true)),
-            ("l2".to_string(), name("Queue depth"), Some(false)),
+            (
+                "l1".to_string(),
+                some("Checkout errors"),
+                Some(true),
+                some("r1"),
+            ),
+            ("l2".to_string(), some("Queue depth"), Some(false), None),
         ];
         // `l5` proposes on incidents, so the run its alert started for another link is not its own.
         let scale = [

@@ -76,7 +76,10 @@ pub(crate) struct Analyses {
 
 impl Analyses {
     pub(crate) fn set(&self, run_id: &str, state: AnalysisState) {
-        self.0.lock().unwrap().insert(run_id.to_string(), state);
+        self.states
+            .lock()
+            .unwrap()
+            .insert(run_id.to_string(), state);
     }
 
     pub(crate) fn overtake(&self, reason: &'static str) {

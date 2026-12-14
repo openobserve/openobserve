@@ -371,6 +371,55 @@ async fn start_if_over(
     start_or_end(db, turns, analyses, run, result).await
 }
 
+/// Starts the waiting `run`, unless its alert or incident no longer wants it: then it ends.
+async fn start_or_end(
+    db: &DatabaseConnection,
+    turns: &dyn TurnLauncher,
+    analyses: &dyn AnalysisSource,
+    run: &RunRow,
+    analysis: Option<Analysis>,
+) -> Swept {
+    if end_if_overtaken(db, analyses, run).await {
+        return Swept::Ended;
+    }
+    match start_with(db, turns, run, analysis).await {
+        true => Swept::Started,
+        false => Swept::Waits,
+    }
+}
+
+/// Ends the waiting `run` as failed when its alert is deleted or switched off, or its incident
+/// is resolved; whether it ended. Facts that cannot be read end nothing.
+async fn end_if_overtaken(
+    db: &DatabaseConnection,
+    analyses: &dyn AnalysisSource,
+    run: &RunRow,
+) -> bool {
+    let reason = match analyses.overtaken(run).await {
+        Ok(Some(reason)) => reason,
+        Ok(None) => return false,
+        Err(e) => {
+            log::warn!(
+                "[autoresolve] alert or incident of run {} not read: {e}",
+                run.id
+            );
+            return false;
+        }
+    };
+    let now_us = config::utils::time::now_micros();
+    match end_waiting_with(db, run, reason, now_us).await {
+        Ok(true) => {
+            after_transition(&run.org, &run.id, RunState::Failed).await;
+            true
+        }
+        Ok(false) => false,
+        Err(e) => {
+            log::warn!("[autoresolve] run {} could not be ended: {e}", run.id);
+            false
+        }
+    }
+}
+
 async fn analysis_of(analyses: &dyn AnalysisSource, run: &RunRow) -> anyhow::Result<AnalysisState> {
     match &run.analysis_run_id {
         Some(id) => analyses.state(&run.org, id).await,
@@ -608,6 +657,44 @@ mod tests {
                 "waiting_analysis"
             };
             assert_eq!(read(&db, "r1").await.0, want, "{case}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_waiting_run_ends_when_its_alert_or_incident_no_longer_wants_it() {
+        let moments = [
+            ("while the analysis runs", AnalysisState::Live, false),
+            (
+                "the sweep sees the analysis ended",
+                completed(ANALYSIS),
+                false,
+            ),
+            ("the analysis ends", completed(ANALYSIS), true),
+        ];
+        for reason in [ALERT_DELETED, ALERT_OFF, INCIDENT_RESOLVED] {
+            for (moment, analysis, by_hook) in moments.clone() {
+                let db = memory_db().await;
+                let (turns, analyses) = (RecordingTurns::default(), Analyses::default());
+                analyses.set(ANALYSIS, analysis);
+                analyses.overtake(reason);
+                parked(&db, "r1").await;
+                let sweep = || sweep_with(&db, &turns, &analyses, REGION, LONGEST, FIRED + 1);
+
+                if by_hook {
+                    let hook =
+                        start_for_analysis_with(&db, &turns, &analyses, ORG, REGION, ANALYSIS);
+                    assert!(!hook.await, "{reason} {moment}");
+                } else {
+                    assert_eq!(sweep().await, (0, 1), "{reason} {moment}");
+                }
+
+                let run = autoresolve_runs::get_with(&db, ORG, "r1").await;
+                let run = run.unwrap().unwrap();
+                let ended = (run.state.as_str(), run.error.as_deref());
+                assert_eq!(ended, ("failed", Some(reason)), "{moment}");
+                assert_eq!(*turns.planned.lock().unwrap(), 0, "{reason} {moment}");
+                assert_eq!(sweep().await, (0, 0), "{reason} {moment}: a second node");
+            }
         }
     }
 

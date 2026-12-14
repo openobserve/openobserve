@@ -458,7 +458,10 @@ mod tests {
             assert_eq!(waiting.unwrap().state, "waiting_analysis", "{backend}");
             let refused = second_live_run().await;
             let unique = matches!(refused, Err(Error::DbError(DbError::UniqueViolation)));
-            assert!(unique, "{backend}: a waiting run holds its AutoResolve: {refused:?}");
+            assert!(
+                unique,
+                "{backend}: a waiting run holds its AutoResolve: {refused:?}"
+            );
 
             Migration.down(&manager).await.unwrap();
             Migration.down(&manager).await.unwrap();
