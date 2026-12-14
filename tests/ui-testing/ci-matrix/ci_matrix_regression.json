@@ -95,7 +95,8 @@
       "alerts-template-kind-removal.spec.js",
       "alerts-834-835-promql-editor.spec.js",
       "alerts-3566-import-tz-offset-and-zero-threshold.spec.js",
-      "alerts-3479-overview-box-filters.spec.js"
+      "alerts-3479-overview-box-filters.spec.js",
+      "alerts-16687-firing-bookmark-all-folders.spec.js"
     ],
     "disabled": []
   },
