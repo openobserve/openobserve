@@ -200,7 +200,7 @@ test.describe("Alert Calibration dismiss and reopen", () => {
         rule_id: "no_destination",
         scope_kind: "alert",
         scope_key: alertId,
-        reason: "expected",
+        reason: "known_issue",
         duration_days: 90,
       });
       expect(again.status(), await again.text()).toBe(200);
@@ -210,14 +210,13 @@ test.describe("Alert Calibration dismiss and reopen", () => {
         .locator("tr")
         .filter({ hasText: alertName })
         .locator(pm.alertCalibrationPage.dismiss.reopen);
-      const refreshed = pm.alertCalibrationPage.waitForStaleReopenRefresh();
       await mine.click();
       await pm.alertCalibrationPage.expectToast(
         "warning",
         "This dismissal changed since you loaded it.",
       );
-      // The row only carries the new revision once the re-read the 409 starts has landed.
-      await refreshed;
+      // The other session's reason on screen proves the row re-rendered with revision 3 before the retry.
+      await pm.alertCalibrationPage.expectDismissedRowText(alertName, "Will fix later");
       const retry = pm.alertCalibrationPage.waitForReopenRequest();
       await mine.click();
       expect((await retry).postDataJSON()).toEqual({ expected_revision: 3 });

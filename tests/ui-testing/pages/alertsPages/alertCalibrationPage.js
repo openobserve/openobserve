@@ -241,21 +241,10 @@ export class AlertCalibrationPage {
     await this.page.locator(this.dismiss.reopen).first().click();
   }
 
-  /** Arm before a stale Reopen: resolves on the list re-read that follows the 409, never on an earlier read. */
-  waitForStaleReopenRefresh() {
-    let refused = false;
-    return this.page.waitForResponse(
-      (response) => {
-        const method = response.request().method();
-        const path = new URL(response.url()).pathname;
-        if (method === 'POST' && /\/alert_calibration\/dismissals\/[^/]+\/reopen$/.test(path)) {
-          refused = response.status() === 409;
-          return false;
-        }
-        return refused && method === 'GET' && /\/alert_calibration\/dismissals$/.test(path) && response.ok();
-      },
-      { timeout: 15000 },
-    );
+  async expectDismissedRowText(alertName, text) {
+    await expect(
+      this.page.locator(this.dismiss.dismissedTable).locator('tr').filter({ hasText: alertName }),
+    ).toContainText(text, { timeout: 15000 });
   }
 
   waitForReopenRequest() {
