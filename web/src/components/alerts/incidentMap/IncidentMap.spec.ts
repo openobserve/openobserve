@@ -41,7 +41,6 @@ vi.mock("@/plugins/traces/ServiceGraph.vue", async () => {
         around: Array,
         timeRange: Object,
         focusNode: { type: String, default: null },
-        fitAll: Boolean,
       },
       emits: ["incidents-loaded", "open-incident", "load-failed"],
       setup(props, { expose, slots }) {
@@ -369,18 +368,6 @@ describe("IncidentMap", () => {
       await load(graph, overlay());
 
       expect(wrapper.emitted("loaded")).toHaveLength(2);
-    });
-  });
-
-  describe("fitting the view", () => {
-    it("fits every drawn node in the Service map tab, and the focus's neighbours on the page", async () => {
-      const tab = await mountMap({
-        subject: { incident: incident("pay", "payments"), around: ["payments"] },
-      });
-      expect(tab.props("fitAll")).toBe(true);
-      wrapper.unmount();
-
-      expect((await mountMap()).props("fitAll")).toBe(false);
     });
   });
 

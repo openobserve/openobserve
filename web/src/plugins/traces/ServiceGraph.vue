@@ -218,24 +218,6 @@
                   <span class="border-incident-link w-5 flex-none border-t-2 border-dashed" />
                   <span>{{ t("traces.serviceGraph.legendPossiblyRelated") }}</span>
                 </div>
-                <div
-                  v-if="resolvedVizType === 'graph'"
-                  data-test="sg-node-size-info"
-                  class="flex items-center gap-1.5"
-                >
-                  <span class="text-text-label font-semibold">{{
-                    t("traces.serviceGraph.nodeSize")
-                  }}</span>
-                  <span
-                    class="border-text-secondary h-2.5 w-2.5 flex-none rounded-full border-2 bg-transparent"
-                  />
-                  <span>{{ t("traces.serviceGraph.sizeLow") }}</span>
-                  <span
-                    class="border-text-secondary h-4 w-4 flex-none rounded-full border-2 bg-transparent"
-                  />
-                  <span>{{ t("traces.serviceGraph.sizeHigh") }}</span>
-                  <span class="opacity-70">({{ t("traces.serviceGraph.nodeSizeMetric") }})</span>
-                </div>
               </div>
 
               <!-- Service Graph Side Panel (node) -->
@@ -312,6 +294,7 @@ import ServiceGraphSidePanel from "./ServiceGraphNodeSidePanel.vue";
 import {
   convertServiceGraphToTree,
   convertServiceGraphToNetwork,
+  restingEdgeOpacity,
 } from "@/utils/traces/convertTraceData";
 import {
   applyGraphCollapse,
@@ -347,9 +330,11 @@ import {
   countNodesByHealth,
   countNodesByKind,
   filterServiceGraph,
+  searchMatches,
 } from "@/utils/traces/serviceGraphHealthFilter";
 import { mapTopologyResponse, type TopologyResponse } from "@/utils/traces/serviceGraphTopology";
 import { overlayView, type IncidentOverlay } from "@/utils/incidents/incidentMap";
+import { foldAnchors, foldIncidentNeighbours, isFoldId } from "@/utils/incidents/incidentFold";
 import IncidentMapNodeIncidents from "@/components/alerts/incidentMap/IncidentMapNodeIncidents.vue";
 import OCheckbox from "@/lib/forms/Checkbox/OCheckbox.vue";
 import OToggleGroup from "@/lib/core/ToggleGroup/OToggleGroup.vue";
@@ -486,11 +471,6 @@ export default defineComponent({
     focusNode: {
       type: String as PropType<string | null>,
       default: null,
-    },
-    // Fits every drawn node, not only the focus node's neighbours (a graph already narrowed to a neighbourhood).
-    fitAll: {
-      type: Boolean,
-      default: false,
     },
   },
   emits: [
@@ -666,6 +646,10 @@ export default defineComponent({
     };
     const setCollapseMode = (m: "auto" | "expanded" | "collapsed") => {
       collapseMode.value = m;
+      // "Expanded" turns folds off; without this, the folds a user opened would come back open.
+      if (props.incidents && m === "expanded") {
+        expandedGroups.value = new Set([...expandedGroups.value].filter((id) => !isFoldId(id)));
+      }
       lastChartOptions = null;
       applyFilters();
     };
@@ -822,7 +806,18 @@ export default defineComponent({
 
     // Non-reactive memo to prevent unnecessary recreation for graph view.
     // Kept as a plain variable so writes are not reactive side effects.
-    let lastChartOptions: { key: number; data: any } | null = null;
+    let lastChartOptions: { key: number; canvas: string; data: any } | null = null;
+
+    // A focus view opens its side panel, so the graph is laid out in the width beside it and drawn
+    // there at full size; a redraw keeps it there with no pan or zoom.
+    const networkCanvas = () => {
+      const chartWidth = graphContainerRef.value?.clientWidth || 1200;
+      return {
+        width: props.focusNode ? chartWidth * (1 - sidePanelWidth.value / 100) : chartWidth,
+        height: graphContainerRef.value?.clientHeight || 700,
+        chartWidth,
+      };
+    };
 
     const chartData = computed(() => {
       if (!filteredGraphData.value.nodes.length) {
@@ -833,6 +828,8 @@ export default defineComponent({
       const layoutType = resolvedLayoutType.value;
 
       const hasActiveFilters = searchFilter.value?.trim() || healthFilters.value.length > 0;
+      const canvas = networkCanvas();
+      const canvasKey = `${canvas.width}x${canvas.height}/${canvas.chartWidth}`;
 
       // Use cached options if chartKey hasn't changed (prevents double rendering)
       // BUT only if no filters are active and no new baselines have arrived
@@ -840,6 +837,7 @@ export default defineComponent({
         vizType === "graph" &&
         lastChartOptions &&
         chartKey.value === lastChartOptions.key &&
+        lastChartOptions.canvas === canvasKey &&
         !hasActiveFilters
       ) {
         return {
@@ -875,23 +873,21 @@ export default defineComponent({
               new Map(),
               isDark.value,
               undefined,
-              graphContainerRef.value?.clientWidth || 1200,
-              graphContainerRef.value?.clientHeight || 700,
+              canvas.width,
+              canvas.height,
               // Agent highlighting (tint/size/ping) only on the Agent Graph page.
               props.agentHighlight,
               {
                 badges: overlayDraw.value?.badges,
                 incidentLinks: overlayDraw.value?.links,
               },
+              canvas.chartWidth,
             );
 
       // Cache the options for graph view
       // BUT only if no filters are active (to avoid caching filtered states)
       if (vizType === "graph" && !hasActiveFilters) {
-        lastChartOptions = {
-          key: chartKey.value,
-          data: newOptions,
-        };
+        lastChartOptions = { key: chartKey.value, canvas: canvasKey, data: newOptions };
       } else if (hasActiveFilters) {
         // Clear cache when filtering to ensure fresh render on filter removal
         lastChartOptions = null;
@@ -912,71 +908,6 @@ export default defineComponent({
         silent: true, // Disable animations during update to prevent position jumps
       };
     });
-
-    const FOCUS_FIT_MARGIN = 80;
-    // Its width, not its offset: the slide-in may still be translating it when centring runs.
-    const panelCoverage = () =>
-      graphContainerRef.value
-        ?.querySelector('[data-test="service-graph-side-panel"]')
-        ?.getBoundingClientRect().width ?? 0;
-    let centredOn: string | null = null;
-    let centredChart: unknown = null;
-    const centreFocusNode = () => {
-      const chart = chartRendererRef.value?.chart;
-      const focus = props.focusNode;
-      if (!chart || !focus || (centredOn === focus && centredChart === chart)) return;
-      const series = chartData.value.options?.series?.[0];
-      const node = series?.data?.find((n: any) => n.id === focus || n.name === focus);
-      if (!node || typeof node.x !== "number") return;
-      const near = new Set<unknown>(props.fitAll ? series.data.map((n: any) => n.id) : [node.id]);
-      for (const l of props.fitAll ? [] : (series.links ?? [])) {
-        if (l.source === node.id) near.add(l.target);
-        else if (l.target === node.id) near.add(l.source);
-      }
-      try {
-        const spots = series.data
-          .filter((n: any) => near.has(n.id) && typeof n.x === "number")
-          .map((n: any) => chart.convertToPixel({ seriesIndex: 0 }, [n.x, n.y]));
-        const xs = spots.map((s: number[]) => s[0]);
-        const ys = spots.map((s: number[]) => s[1]);
-        const cx = (Math.min(...xs) + Math.max(...xs)) / 2;
-        const cy = (Math.min(...ys) + Math.max(...ys)) / 2;
-        const width = chart.getWidth();
-        const height = chart.getHeight();
-        const covered = showSidePanel.value ? Math.min(width * 0.7, panelCoverage()) : 0;
-        const vx = (width - covered) / 2;
-        const vy = height / 2;
-        // Node centres only, so the margin leaves room for the symbols and labels around them.
-        const scale = Math.min(
-          1,
-          (width - covered - 2 * FOCUS_FIT_MARGIN) / Math.max(1, Math.max(...xs) - Math.min(...xs)),
-          (height - 2 * FOCUS_FIT_MARGIN) / Math.max(1, Math.max(...ys) - Math.min(...ys)),
-        );
-        // Pan first, then zoom about the new centre, so one action lands both.
-        chart.dispatchAction({
-          type: "graphRoam",
-          seriesIndex: 0,
-          dx: vx - cx,
-          dy: vy - cy,
-          ...(scale < 1 ? { zoom: scale, originX: vx, originY: vy } : {}),
-        });
-        centredOn = focus;
-        centredChart = chart;
-      } catch {
-        /* no coordinate system until the first render settles; the next render retries */
-      }
-    };
-    let centreTimer: ReturnType<typeof setTimeout> | null = null;
-    watch(
-      [chartData, () => props.focusNode, () => chartRendererRef.value?.chart],
-      () => {
-        if (!props.focusNode) centredOn = null;
-        if (!props.focusNode || resolvedVizType.value !== "graph") return;
-        if (centreTimer) clearTimeout(centreTimer);
-        centreTimer = setTimeout(centreFocusNode, 400);
-      },
-      { flush: "post" },
-    );
 
     // Use ECharts select action to persistently highlight selected node
     watch(
@@ -1066,7 +997,10 @@ export default defineComponent({
       // No manual dispatch needed — ECharts triggers it on mouseover automatically.
       if (resolvedVizType.value !== "graph") return false;
 
-      const links: unknown[] = hoverLinks(dedupedHoverEdges(), hoveredNodeId);
+      const badges = overlayDraw.value?.badges;
+      const links: unknown[] = hoverLinks(dedupedHoverEdges(), hoveredNodeId, (edge) =>
+        restingEdgeOpacity(badges, edge.from, edge.to),
+      );
       // A merge replaces the whole links array, so the incident arrows must ride along.
       if (overlayDraw.value?.links.length) {
         const drawn = chartData.value.options?.series?.[0]?.links ?? [];
@@ -1377,7 +1311,14 @@ export default defineComponent({
         childName: string,
       ) => {
         const edges = graphData.value?.edges || [];
-        const edge = findIncomingEdgeForNode(childName, parentName, edges);
+        // A fold's edges sum several calls and exist only in the drawn graph.
+        const drawnEdge =
+          isFoldId(parentName) || isFoldId(childName)
+            ? filteredGraphData.value.edges.find(
+                (e: any) => e.from === parentName && e.to === childName,
+              )
+            : undefined;
+        const edge = drawnEdge ?? findIncomingEdgeForNode(childName, parentName, edges);
         if (!edge) {
           tooltipEl.style.display = "none";
           return;
@@ -1717,7 +1658,6 @@ export default defineComponent({
     onBeforeUnmount(() => {
       unmounted = true;
       edgeHover.dispose();
-      if (centreTimer) clearTimeout(centreTimer);
       // Clear any pending tooltip setup
       if (pendingTooltipSetup) {
         clearTimeout(pendingTooltipSetup);
@@ -1867,7 +1807,7 @@ export default defineComponent({
 
       // Adaptive collapse: fold large dependency fan-outs into boundary nodes,
       // drop hidden kinds, honoring the current mode/expand/hide state.
-      filteredGraphData.value = applyGraphCollapse(
+      const collapsed = applyGraphCollapse(
         { nodes, edges },
         {
           mode: collapseMode.value,
@@ -1877,7 +1817,44 @@ export default defineComponent({
           threshold: collapseThreshold.value,
         },
       );
+      filteredGraphData.value = foldAroundIncidents(collapsed);
     };
+
+    // The nodes a fold must leave in place: the focus, the open panel's node and search matches.
+    const foldKeep = () => {
+      const keep = searchMatches(graphData.value.nodes, searchFilter.value ?? "");
+      const focus = props.focusNode;
+      for (const n of focus ? graphData.value.nodes : []) {
+        if (n.id === focus || n.label === focus) keep.add(n.id);
+      }
+      if (selectedNode.value?.id) keep.add(selectedNode.value.id);
+      return keep;
+    };
+
+    const foldAroundIncidents = (graph: { nodes: GNode[]; edges: GEdge[] }) => {
+      const overlay = incidentOverlay.value;
+      if (!props.incidents || !overlay) return graph;
+      return foldIncidentNeighbours(graph, {
+        ...foldAnchors(overlay, graphData.value),
+        keep: foldKeep(),
+        expanded: expandedGroups.value,
+        enabled: collapseMode.value !== "expanded",
+        t,
+      });
+    };
+
+    // A node the user turns to stays drawn; refolding only when one is hidden keeps the view still.
+    watch([() => props.focusNode, () => selectedNode.value?.id], () => {
+      if (!props.incidents || !incidentOverlay.value) return;
+      const keep = foldKeep();
+      const hides = filteredGraphData.value.nodes.some(
+        (n: GNode) =>
+          isFoldId(n.id) && !n.is_expanded && n.member_ids?.some((id: string) => keep.has(id)),
+      );
+      if (!hides) return;
+      lastChartOptions = null;
+      applyFilters();
+    });
 
     // Watch resolved viz/layout state changes (SearchBar toolbar for the Traces
     // Service Graph tab, or the Agent Graph page's own selector via props).

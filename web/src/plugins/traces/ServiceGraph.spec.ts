@@ -18,6 +18,7 @@ import { mount, VueWrapper, flushPromises } from "@vue/test-utils";
 import { defineComponent, h, nextTick, reactive } from "vue";
 import ServiceGraph from "./ServiceGraph.vue";
 import { dedupeHoverEdges, hoverLinks } from "./composables/useGraphEdgeHover";
+import { QUIET_EDGE_OPACITY } from "@/utils/traces/convertTraceData";
 import i18n from "@/locales";
 
 // Stub for the in-house ODialog that mirrors its public surface
@@ -427,21 +428,18 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
       expect(container.find('[data-test="service-graph-legend"]').exists()).toBe(true);
     });
 
-    it("keeps the node size legend out of the toolbar, so Graph/Tree never resizes it", async () => {
+    it("keeps the legend out of the toolbar, and no node size row, since every node is one size", async () => {
       mockSearchObj.meta.serviceGraphVisualizationType = "graph";
       wrapper = createWrapper();
       await flushPromises();
 
       const toolbar = wrapper.find('[data-test="service-graph-toolbar"]');
-      expect(toolbar.find('[data-test="sg-node-size-info"]').exists()).toBe(false);
       expect(toolbar.find('[data-test="sg-legend-inferred-dependency"]').exists()).toBe(false);
-      const legend = wrapper.find('[data-test="service-graph-legend"]');
-      expect(legend.find('[data-test="sg-node-size-info"]').exists()).toBe(true);
+      expect(wrapper.find('[data-test="sg-node-size-info"]').exists()).toBe(false);
 
       const graphToolbar = toolbar.html();
       mockSearchObj.meta.serviceGraphVisualizationType = "tree";
       await flushPromises();
-      expect(legend.find('[data-test="sg-node-size-info"]').exists()).toBe(false);
       expect(wrapper.find('[data-test="service-graph-toolbar"]').html()).toBe(graphToolbar);
     });
 
@@ -2955,7 +2953,7 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
           source: "service-a",
           target: "service-b",
           tooltip: { show: false },
-          lineStyle: { width: 4, type: "dashed", opacity: 1 },
+          lineStyle: { width: 2, type: "dashed", opacity: 1 },
         },
       ]);
 
@@ -3271,6 +3269,119 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
       });
     });
 
+    describe("folding around incidents", () => {
+      const SHARED = '__group_fold__shared__["mon","sess"]';
+      const CALLERS = '__group_fold__callers__["mon"]';
+      const plain = (id: string) => ({ id, label: id, requests: 10, errors: 0 });
+      const call = (from: string, to: string) => ({ from, to, total_requests: 10 });
+      const onService = (id: string, service: string) => ({
+        id,
+        title: id,
+        status: "open",
+        severity: "P2",
+        service,
+        first_alert_at: 1,
+        last_alert_at: 2,
+      });
+      const topology = (withIncidents = true) => ({
+        nodes: ["c1", "c2", "mon", "s1", "s2", "s3", "sess"].map(plain),
+        edges: [
+          call("c1", "mon"),
+          call("c2", "mon"),
+          ...["s1", "s2", "s3"].flatMap((s) => [call("mon", s), call("sess", s)]),
+        ],
+        ...(withIncidents
+          ? {
+              incidents: {
+                incidents: [onService("a", "mon"), onService("b", "sess")],
+                more: 0,
+                links: [],
+                not_on_graph: [],
+              },
+            }
+          : {}),
+      });
+      const shownIds = () => wrapper.vm.filteredGraphData.nodes.map((n: any) => n.id);
+      const mountView = async (props: Record<string, unknown> = {}, withIncidents = true) => {
+        respondWith(topology(withIncidents));
+        wrapper = createWrapper(
+          {},
+          { incidents: true, vizType: "graph", layoutType: "layered", ...props },
+        );
+        await flushPromises();
+      };
+
+      it("folds the neighbours of the incidents' services into counts", async () => {
+        await mountView();
+        expect(shownIds()).toEqual([CALLERS, "mon", SHARED, "sess"]);
+        const fold = wrapper.vm.chartData.options.series[0].data.find((n: any) => n.id === SHARED);
+        expect(fold.name).toBe("3 shared services ▸");
+        expect(wrapper.vm.kindCounts.total).toBe(7);
+      });
+
+      it("folds nothing without incidents, nor on a graph that asks for none", async () => {
+        await mountView({}, false);
+        expect(shownIds()).toEqual(["c1", "c2", "mon", "s1", "s2", "s3", "sess"]);
+        wrapper.unmount();
+
+        respondWith(topology());
+        wrapper = createWrapper({}, { vizType: "graph", layoutType: "layered" });
+        await flushPromises();
+        expect(shownIds()).toEqual(["c1", "c2", "mon", "s1", "s2", "s3", "sess"]);
+      });
+
+      it("opens a fold on a click without opening a panel, and folds it on the next", async () => {
+        await mountView();
+        const click = () =>
+          wrapper.vm.handleNodeClick({ dataType: "node", data: { id: SHARED, is_group: true } });
+        click();
+        await flushPromises();
+        expect(shownIds()).toEqual([CALLERS, "mon", SHARED, "s1", "s2", "s3", "sess"]);
+        expect(wrapper.vm.showSidePanel).toBe(false);
+        click();
+        await flushPromises();
+        expect(shownIds()).toEqual([CALLERS, "mon", SHARED, "sess"]);
+      });
+
+      it("turns folding off in the expanded mode and forgets the folds opened before", async () => {
+        await mountView();
+        wrapper.vm.toggleGroupExpansion(SHARED);
+        wrapper.vm.setCollapseMode("expanded");
+        await flushPromises();
+        expect(shownIds()).toEqual(["c1", "c2", "mon", "s1", "s2", "s3", "sess"]);
+        expect(wrapper.vm.expandedGroups.has(SHARED)).toBe(false);
+        wrapper.vm.setCollapseMode("auto");
+        await flushPromises();
+        expect(shownIds()).toEqual([CALLERS, "mon", SHARED, "sess"]);
+      });
+
+      it("keeps opened folds open between the auto and collapsed modes", async () => {
+        await mountView();
+        wrapper.vm.toggleGroupExpansion(SHARED);
+        await flushPromises();
+        for (const mode of ["collapsed", "auto"]) {
+          wrapper.vm.setCollapseMode(mode);
+          await flushPromises();
+          expect(wrapper.vm.expandedGroups.has(SHARED)).toBe(true);
+          expect(shownIds()).toEqual([CALLERS, "mon", SHARED, "s1", "s2", "s3", "sess"]);
+        }
+      });
+
+      it("leaves the focus, the panel's node and search matches out of every fold", async () => {
+        await mountView({ focusNode: "s1" });
+        expect(shownIds()).toContain("s1");
+        expect(shownIds()).not.toContain("c1");
+
+        wrapper.vm.selectedNode = wrapper.vm.graphData.nodes.find((n: any) => n.id === "c1");
+        await flushPromises();
+        expect(shownIds()).toContain("c1");
+
+        wrapper.vm.setSearchFilter("s3");
+        await flushPromises();
+        expect(shownIds()).toEqual(["mon", "s3", "sess"]);
+      });
+    });
+
     describe("empty graph", () => {
       it("draws a parent's empty slot in place of the span-metrics state", async () => {
         respondWith({ nodes: [], edges: [] });
@@ -3422,6 +3533,80 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
         expect(tooltip.textContent).toBe("No traffic in the window");
       });
 
+      const onPayments = {
+        incidents: [
+          {
+            id: "a",
+            title: "a",
+            status: "open",
+            severity: "P2",
+            service: "payments",
+            first_alert_at: 1,
+            last_alert_at: 2,
+          },
+        ],
+        more: 0,
+        links: [],
+        not_on_graph: [],
+      };
+
+      it("returns quiet edges to their faint opacity when a node hover ends", async () => {
+        const { chart, fire } = await mountWithChart(
+          { incidents: true },
+          { ...topologyResponse, incidents: onPayments },
+        );
+        fire("mouseover", { dataType: "node", data: { id: "payments" } });
+        await flushPromises();
+        chart.setOption.mockClear();
+
+        fire("mouseout", { dataType: "node" });
+        await flushPromises();
+
+        const links = chart.setOption.mock.calls.at(-1)![0].series[0].links;
+        const opacity = (from: string, to: string) =>
+          links.find((l: any) => l.source === from && l.target === to).lineStyle.opacity;
+        expect(opacity("web", "search")).toBe(QUIET_EDGE_OPACITY);
+        expect(opacity("web", "payments")).toBe(0.6);
+        expect(opacity("payments", "ledger")).toBe(0.6);
+      });
+
+      it("sums a fold edge's calls, and leaves a kind boundary's edge to the raw lookup", async () => {
+        const plain = (id: string) => ({ id, label: id, requests: 10, errors: 0 });
+        const { tooltip, hover } = await mountWithChart(
+          { incidents: true },
+          {
+            nodes: [
+              ...topologyResponse.nodes,
+              plain("c1"),
+              plain("c2"),
+              { ...plain("pg"), service_type: "database" },
+            ],
+            edges: [
+              ...topologyResponse.edges,
+              { from: "c1", to: "payments", total_requests: 100, failed_requests: 3 },
+              { from: "c2", to: "payments", total_requests: 200, failed_requests: 4 },
+              { from: "payments", to: "pg", total_requests: 5 },
+            ],
+            incidents: onPayments,
+          },
+        );
+        wrapper.vm.setCollapseMode("collapsed");
+        await flushPromises();
+        const fold = '__group_fold__callers__["payments"]';
+        const boundary = "__group_database__payments";
+        expect(wrapper.vm.filteredGraphData.nodes.map((n: any) => n.id)).toEqual(
+          expect.arrayContaining([fold, boundary]),
+        );
+
+        hover({ source: fold, target: "payments" });
+        expect(tooltip.style.display).toBe("block");
+        // web's 10 calls join c1's and c2's: 7 failed of 310.
+        expect(tooltip.innerHTML).toContain("7 (2.26%)");
+
+        hover({ source: "payments", target: boundary });
+        expect(tooltip.style.display).not.toBe("block");
+      });
+
       it("stays drawn as it was when a node hover restyles the call edges", async () => {
         const placed = (id: string, service: string) => ({
           id,
@@ -3545,157 +3730,35 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
         });
       });
 
-      describe("centring", () => {
-        const mountCentred = async (
-          focusNode: string,
-          convertToPixel = vi.fn(() => [300, 200]),
-          extraProps: Record<string, unknown> = {},
-          perInstance = false,
-        ) => {
-          const makeChart = () => ({
-            getZr: () => ({ on: vi.fn(), off: vi.fn(), storage: { getRoots: () => [] } }),
-            getDom: () => document.createElement("div"),
-            getModel: () => ({ getSeriesByIndex: () => ({ getData: () => ({ count: () => 0 }) }) }),
-            on: vi.fn(),
-            off: vi.fn(),
-            dispatchAction: vi.fn(),
-            setOption: vi.fn(),
-            convertToPixel,
-            getWidth: () => 1000,
-            getHeight: () => 600,
-          });
-          const chart = makeChart();
-          charts = [chart];
-          respondWith(topologyResponse);
-          wrapper = createWrapper(
-            {},
-            { focusNode, vizType: "graph", layoutType: "layered", ...extraProps },
-            {
-              ChartRenderer: defineComponent({
-                setup(_, { expose }) {
-                  const own = perInstance ? makeChart() : chart;
-                  if (perInstance) charts.push(own);
-                  expose({ chart: own });
-                  return () => h("div");
-                },
-              }),
-            },
-          );
-          await flushPromises();
-          return chart;
-        };
-        let charts: { dispatchAction: ReturnType<typeof vi.fn> }[] = [];
-        // jsdom does no layout, so the drawer's measured width is given.
-        const openPanelOf = (width: number) => {
-          const panel = document.createElement("div");
-          panel.dataset.test = "service-graph-side-panel";
-          panel.getBoundingClientRect = () => ({ width }) as DOMRect;
-          wrapper.vm.graphContainerRef.prepend(panel);
-        };
-        const settleCentring = () => new Promise((r) => setTimeout(r, 450));
-        const roams = (chart: { dispatchAction: ReturnType<typeof vi.fn> }) =>
-          chart.dispatchAction.mock.calls.filter(([a]) => a.type === "graphRoam").length;
-
-        it("happens once per focus, so a reload does not undo the user's pan", async () => {
-          const chart = await mountCentred("payments");
-          await settleCentring();
-          expect(roams(chart)).toBe(1);
-
-          await wrapper.vm.loadServiceGraph();
-          await flushPromises();
-          await settleCentring();
-
-          expect(roams(chart)).toBe(1);
+      it("lays a focus view out in the width beside its panel, and reuses no layout of another width", async () => {
+        const chain = ["edge", "web", "cart", "orders", "payments", "fraud", "ledger", "audit"];
+        respondWith({
+          nodes: chain.map((id) => ({ id, label: id, requests: 10, errors: 0 })),
+          edges: chain.slice(1).map((to, i) => ({ from: chain[i], to, total_requests: 10 })),
+          meta: { neighbourhood: "ok" },
         });
+        wrapper = createWrapper(
+          {},
+          { focusNode: "payments", vizType: "graph", layoutType: "layered" },
+        );
+        await flushPromises();
+        const drawn = () =>
+          wrapper.findComponent({ name: "ChartRenderer" }).props("data").options.series[0];
+        const xs = () => drawn().data.map((n: any) => n.x);
+        // jsdom has no layout: the 1200 fallback width, less the 60% panel outside incident views.
+        const free = 1200 * (1 - 0.6);
 
-        const lastRoam = (chart: { dispatchAction: ReturnType<typeof vi.fn> }) =>
-          chart.dispatchAction.mock.calls.map(([a]) => a).filter((a) => a.type === "graphRoam")[0];
+        expect(xs()).toHaveLength(chain.length);
+        for (const x of xs()) {
+          expect(x).toBeGreaterThan(0);
+          expect(x).toBeLessThan(free);
+        }
+        // Drawn in the chart's free left share, so a redraw keeps it beside the panel.
+        expect(parseFloat(drawn().right)).toBeGreaterThanOrEqual(60);
 
-        it("zooms out to fit a neighbour that would fall outside the free canvas", async () => {
-          const chart = await mountCentred("payments", ((_: unknown, [x, y]: number[]) => [
-            x * 400,
-            y * 400,
-          ]) as any);
-          openPanelOf(300);
-          await settleCentring();
-
-          const roam = lastRoam(chart);
-          expect(roam.zoom).toBeLessThan(1);
-          expect(roam.originX).toBeLessThan(500);
-        });
-
-        it("never zooms in when the neighbourhood already fits", async () => {
-          const chart = await mountCentred("payments", ((_: unknown, [x, y]: number[]) => [
-            x * 0.001,
-            y * 0.001,
-          ]) as any);
-          await settleCentring();
-
-          expect(lastRoam(chart)).not.toHaveProperty("zoom");
-        });
-
-        it("fits every drawn node, not only the focus's neighbours, when asked to", async () => {
-          const neighbours = vi.fn(() => [300, 200]);
-          await mountCentred("payments", neighbours);
-          await settleCentring();
-          wrapper.unmount();
-
-          const all = vi.fn(() => [300, 200]);
-          const chart = await mountCentred("payments", all, { fitAll: true });
-          await settleCentring();
-
-          expect(roams(chart)).toBe(1);
-          expect(all.mock.calls.length).toBeGreaterThan(neighbours.mock.calls.length);
-        });
-
-        it("happens again for a new focus", async () => {
-          const chart = await mountCentred("payments");
-          await settleCentring();
-
-          await wrapper.setProps({ focusNode: "web" });
-          await settleCentring();
-
-          expect(roams(chart)).toBe(2);
-        });
-
-        it("centres again on a chart a refresh replaced", async () => {
-          await mountCentred("payments", undefined, {}, true);
-          await settleCentring();
-
-          await wrapper.vm.loadServiceGraph();
-          await flushPromises();
-          await settleCentring();
-
-          expect(charts.length).toBeGreaterThan(1);
-          expect(roams(charts[charts.length - 1])).toBe(1);
-        });
-
-        it("centres in what the measured side panel leaves, not a fixed share of the window", async () => {
-          const chart = await mountCentred("payments");
-          openPanelOf(300);
-          await settleCentring();
-
-          // The chart is 1000 wide and the panel covers 300 of it: the free span is centred on 350.
-          expect(lastRoam(chart).dx).toBe(350 - 300);
-        });
-
-        it("retries after the chart had no coordinate system yet, until it succeeds", async () => {
-          const convert = vi
-            .fn<() => number[]>()
-            .mockImplementationOnce(() => {
-              throw new Error("no coordinate system");
-            })
-            .mockImplementation(() => [300, 200]);
-          const chart = await mountCentred("payments", convert);
-          await settleCentring();
-          expect(roams(chart)).toBe(0);
-
-          await wrapper.vm.loadServiceGraph();
-          await flushPromises();
-          await settleCentring();
-
-          expect(roams(chart)).toBe(1);
-        });
+        await wrapper.setProps({ focusNode: undefined });
+        await flushPromises();
+        expect(Math.max(...xs())).toBeGreaterThan(free);
       });
     });
   });

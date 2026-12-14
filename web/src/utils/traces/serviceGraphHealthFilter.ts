@@ -105,6 +105,13 @@ export function countNodesByKind(
   return counts;
 }
 
+/** Ids of the nodes a search matches by label; an empty search matches none. */
+export function searchMatches(nodes: readonly ServiceGraphNode[], search: string): Set<string> {
+  const needle = search.trim().toLowerCase();
+  if (!needle) return new Set();
+  return new Set(nodes.filter((n) => n.label.toLowerCase().includes(needle)).map((n) => n.id));
+}
+
 /**
  * Keeps edges whose endpoints pass every active rule (each rule needs one matching endpoint),
  * then nodes on kept edges; with a health filter, matching isolated nodes stay too.
@@ -117,9 +124,7 @@ export function filterServiceGraph<N extends ServiceGraphNode, E extends Service
   const tierSet = new Set(tiers);
   if (!needle && tierSet.size === 0) return { nodes: [...graph.nodes], edges: [...graph.edges] };
 
-  const bySearch = needle
-    ? new Set(graph.nodes.filter((n) => n.label.toLowerCase().includes(needle)).map((n) => n.id))
-    : null;
+  const bySearch = needle ? searchMatches(graph.nodes, needle) : null;
   const byHealth = tierSet.size
     ? new Set(
         graph.nodes

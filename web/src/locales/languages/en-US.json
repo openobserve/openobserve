@@ -14629,7 +14629,28 @@
         },
         "viewOnMap": "View on Incident Map",
         "serviceMapTab": "Service map",
-        "badgeTooltip": "{count} incident, highest {severity} | {count} incidents, highest {severity}"
+        "badgeTooltip": "{count} incident, highest {severity} | {count} incidents, highest {severity}",
+        "fold": {
+          "callers": "{count} caller | {count} callers",
+          "callees": "{count} callee | {count} callees",
+          "shared": "{count} shared service | {count} shared services",
+          "closed": "{label} ▸",
+          "open": "{label} ▾",
+          "tier": {
+            "critical": "{count} critical",
+            "warning": "{count} warning",
+            "degraded": "{count} degraded",
+            "healthy": "{count} healthy",
+            "no_traffic": "{count} with no traffic"
+          },
+          "connects": {
+            "callers": "Calling {service}",
+            "callees": "Called by {service}"
+          },
+          "connectsShared": "Connected to {services}",
+          "showHint": "Click to show them",
+          "foldHint": "Click to fold them"
+        }
       }
     },
     "alertDetails": {
@@ -19262,10 +19283,6 @@
       "searchPlaceholder": "Search Services",
       "noStreamsDetected": "No streams detected. Ensure service graph metrics include stream_name labels.",
       "dashedRingInferred": "Dashed ring: inferred dependency",
-      "nodeSize": "Node Size",
-      "nodeSizeMetric": "Requests",
-      "sizeLow": "Low",
-      "sizeHigh": "High",
       "status": {
         "healthy": "Healthy",
         "degraded": "Degraded",

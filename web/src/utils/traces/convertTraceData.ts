@@ -8,6 +8,7 @@ import { gt } from "@/types/i18n";
 import { escapeHtml } from "@/utils/html";
 import { dataZoomBrushStyle } from "@/utils/chartTheme";
 import type { DrawnIncidentLink, NodeBadge } from "@/utils/incidents/incidentMap";
+import { FOLD_TIERS, type FoldTier, type FoldTooltip } from "@/utils/incidents/incidentFold";
 
 /** Node marks of the incident overlay, baked into the symbol. */
 export interface NodeSymbolMarks {
@@ -19,6 +20,12 @@ export interface NetworkOverlay {
   badges?: Map<string, NodeBadge>;
   incidentLinks?: DrawnIncidentLink[];
 }
+
+/** The tree view's comfortable node size; the graph view draws its nodes at it too. */
+export const TREE_NODE_SYMBOL_SIZE = 30;
+/** The tree view's comfortable label size; the graph view's labels match it. */
+export const TREE_LABEL_FONT_SIZE = 12;
+
 export const convertTraceData = (props: any, timezone: string) => {
   const options: any = {
     backgroundColor: "transparent",
@@ -328,7 +335,7 @@ export const convertServiceGraphToTree = (
   // Two-line label total height ≈ nameFont*1.35 + reqFont*1.35, with req ≈ 0.83×
   // name. So total ≈ nameFont * 1.35 * 1.83 ≈ nameFont * 2.47. Invert to get the
   // name font that fits `avail`, capped at the comfortable 12px, floored at 7px.
-  const labelFontSize = Math.max(7, Math.min(12, Math.floor(avail / 2.47)));
+  const labelFontSize = Math.max(7, Math.min(TREE_LABEL_FONT_SIZE, Math.floor(avail / 2.47)));
   const reqFontSize = Math.max(6, Math.round(labelFontSize * 0.83));
   const nameLineHeight = Math.round(labelFontSize * 1.35);
   const reqLineHeight = Math.round(reqFontSize * 1.35);
@@ -339,7 +346,7 @@ export const convertServiceGraphToTree = (
   const showReqLine = nameLineHeight + reqLineHeight <= avail;
   // Node symbol fits the pitch too (a 30px dot overlaps a 24px pitch regardless
   // of font). Comfortable 30px, shrunk toward 8px as rows tighten.
-  const nodeSymbolSize = Math.max(8, Math.min(30, Math.round(avail)));
+  const nodeSymbolSize = Math.max(8, Math.min(TREE_NODE_SYMBOL_SIZE, Math.round(avail)));
   // Tighten the label offset from the node as things shrink.
   const labelDistance = Math.max(3, Math.round(labelFontSize / 2));
 
@@ -1476,6 +1483,58 @@ function incidentBadgeSvg(badge: NodeBadge, bgColor: string, textColor: string):
   );
 }
 
+const round2 = (value: number) => Math.round(value * 100) / 100 || 0;
+
+// A fold's members as one ring split into an arc per ring tier, with their count in the middle.
+function foldSymbolDataUrl(
+  health: Record<FoldTier, number>,
+  count: number,
+  isDark: boolean,
+  colorOf: (tier: FoldTier) => string,
+): string {
+  const bg = isDark ? "#1a1f2e" : "#ffffff";
+  const ink = isDark ? "#e4e7eb" : "#374151";
+  const tiers = FOLD_TIERS.filter((tier) => health[tier] > 0);
+  const colors = tiers.map(colorOf);
+  const text = count > INCIDENT_BADGE_CAP ? `${INCIDENT_BADGE_CAP}+` : String(count);
+  const cacheKey = `fold\u0000${isDark}\u0000${tiers.map((tier, i) => `${tier}:${health[tier]}:${colors[i]}`)}\u0000${text}`;
+  const cached = iconDataUrlCache.get(cacheKey);
+  if (cached !== undefined) return cached;
+  const total = tiers.reduce((sum, tier) => sum + health[tier], 0) || 1;
+  // Arcs run clockwise from the top on a 100-unit path, a short gap apart when there are several.
+  const gap = tiers.length > 1 ? 4 : 0;
+  let start = 0;
+  const arcs = tiers
+    .map((tier, i) => {
+      const share = (health[tier] / total) * 100;
+      const dash = round2(Math.max(share - gap, 1));
+      const arc =
+        `<circle cx="28" cy="28" r="24" fill="none" stroke="${colors[i]}" stroke-width="4" ` +
+        `pathLength="100" stroke-dasharray="${dash} ${round2(100 - dash)}" ` +
+        `stroke-dashoffset="${round2(-start)}" transform="rotate(-90 28 28)"/>`;
+      start += share;
+      return arc;
+    })
+    .join("");
+  const long = text.length > 2;
+  const svg =
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 56 56">` +
+    `<circle cx="28" cy="28" r="24" fill="${bg}"/>` +
+    arcs +
+    `<text x="28" y="${long ? 33 : 35}" font-size="${long ? 15 : 20}" font-family="sans-serif" ` +
+    `font-weight="700" text-anchor="middle" fill="${ink}">${text}</text>` +
+    `</svg>`;
+  return cacheSet(iconDataUrlCache, cacheKey, svgToDataUrl(svg));
+}
+
+const foldTooltipHtml = (tip: FoldTooltip): string =>
+  [
+    `<strong>${escapeHtml(tip.title)}</strong>`,
+    tip.tiers.map(escapeHtml).join(" · "),
+    escapeHtml(tip.connects),
+    escapeHtml(tip.hint),
+  ].join("<br/>");
+
 /**
  * Returns a `data:image/svg+xml;base64,...` URL for a span's technology icon
  * (e.g. db_system, messaging_system, rpc_system) by running the value through
@@ -1500,7 +1559,32 @@ export function getSpanTechIconDataUrl(name: string, isDark: boolean): string | 
 
 // ─────────────────────────────────────────────────────────────────────────────
 
-export const MAX_NETWORK_NODE_SYMBOL_SIZE = 110;
+/** The largest node a graph draws without a badge or an agent halo. */
+export const MAX_NETWORK_NODE_SYMBOL_SIZE = TREE_NODE_SYMBOL_SIZE;
+/** A badged node's disc; at the plain size the badge text drops below legibility. */
+const BADGED_NODE_SYMBOL_SIZE = 48;
+/** Call edges stay a thin line beside a tree-sized node, as in the tree view. */
+export const NETWORK_EDGE_WIDTH = 2;
+/** Call edges away from every incident fade in incident views; incident edges keep full weight. */
+export const QUIET_EDGE_OPACITY = 0.25;
+export const restingEdgeOpacity = (
+  badges: ReadonlyMap<string, unknown> | undefined,
+  from: string | null,
+  to: string,
+) =>
+  badges?.size && !(from != null && badges.has(from)) && !badges.has(to) ? QUIET_EDGE_OPACITY : 0.6;
+// A label below its node takes its offset and one line; the gap before the next row is the tree view's.
+const NETWORK_LABEL_DISTANCE = 6;
+const NETWORK_LABEL_LINE = Math.round(TREE_LABEL_FONT_SIZE * 1.35);
+const NETWORK_ROW_GAP = 6;
+// Clear space between a layered label and the next column; a label beside its node keeps a few letters.
+const LABEL_COLUMN_GAP = 8;
+const MIN_LABEL_WIDTH = 24;
+// The tree view's floors: below them a node or its name stops reading at all.
+const MIN_NETWORK_NODE_SYMBOL_SIZE = 8;
+const MIN_NETWORK_LABEL_FONT_SIZE = 7;
+/** A highlighted agent's disc against its neighbours'. */
+const AGENT_DISC_SCALE = 1.3;
 
 /**
  * Convert service graph data to ECharts Graph format (force-directed network)
@@ -1517,6 +1601,8 @@ export const convertServiceGraphToNetwork = (
   // convertServiceGraphToTree for the rationale.
   agentHighlight: boolean = false,
   overlay: NetworkOverlay = {},
+  // Wider than the canvas when the layout takes only the chart's left part, beside a side panel.
+  chartWidth: number = canvasWidth,
 ) => {
   // Graph view supports 'force' (organic) and 'layered' (directed left→right,
   // dependencies pinned as terminal leaves). Tree layouts ('horizontal',
@@ -1612,11 +1698,19 @@ export const convertServiceGraphToNetwork = (
   // stack. rankMembers[rank] = ordered node ids; ySlot maps id → index.
   const ySlot = new Map<string, number>();
   const rankSize = new Map<number, number>();
+  // The layered graph is drawn 1:1, so a column's row gap is its pixel pitch; when the tallest
+  // packs rows tighter than a node, its label and a gap, nodes and labels shrink to fit.
+  let rowFit = 1;
+  let tightRow = { pitch: Infinity, symbol: 1 };
   if (normalizedLayoutType === "layered") {
     const counter = new Map<number, number>();
+    const rowSymbol = new Map<number, number>();
     validNodes.forEach((n: any) => {
       const r = rank.get(n.id) ?? 0;
       rankSize.set(r, (rankSize.get(r) ?? 0) + 1);
+      const agent = n.service_type === "agent" && agentHighlight;
+      const size = networkSymbolSize(!!overlay.badges?.has(n.id), agent, 1);
+      rowSymbol.set(r, Math.max(rowSymbol.get(r) ?? 0, size));
     });
     validNodes.forEach((n: any) => {
       const r = rank.get(n.id) ?? 0;
@@ -1624,7 +1718,28 @@ export const convertServiceGraphToNetwork = (
       ySlot.set(n.id, idx);
       counter.set(r, idx + 1);
     });
+    rankSize.forEach((count, r) => {
+      if (count < 2) return;
+      const need =
+        (rowSymbol.get(r) ?? 0) + NETWORK_LABEL_DISTANCE + NETWORK_LABEL_LINE + NETWORK_ROW_GAP;
+      const pitch = canvasHeight / (count + 1);
+      if (pitch / need < rowFit) {
+        rowFit = pitch / need;
+        tightRow = { pitch, symbol: rowSymbol.get(r) ?? 1 };
+      }
+    });
   }
+
+  const labelFontSize = Math.max(
+    MIN_NETWORK_LABEL_FONT_SIZE,
+    Math.floor(TREE_LABEL_FONT_SIZE * rowFit),
+  );
+  // A fitted label keeps its size on hover, where the larger font would reach the next row.
+  const emphasisFontSize = rowFit < 1 ? labelFontSize : 13;
+  const labelDistance = Math.max(3, Math.floor(NETWORK_LABEL_DISTANCE * rowFit));
+  // The label's floors can outgrow its share of a tight row, so the node takes what they leave.
+  const labelBelow = labelDistance + Math.ceil(labelFontSize * 1.35) + NETWORK_ROW_GAP * rowFit;
+  const symbolFit = Math.min(rowFit, (tightRow.pitch - labelBelow) / tightRow.symbol);
 
   const borderColorFor = borderColorResolver(isDarkMode);
   const noTierRing = cssToken("--color-border-strong", "#9ca3af");
@@ -1650,11 +1765,6 @@ export const convertServiceGraphToNetwork = (
           ${gt("traces.graphTooltip.errors", { value: formatNumber(metrics.errors) })}<br/>
           ${gt("traces.graphTooltip.errorRate", { value: errorRate.toFixed(2) })}`;
 
-    // Node size: scales with request volume (70–110 px range)
-    const baseSymbolSize = Math.max(
-      70,
-      Math.min(MAX_NETWORK_NODE_SYMBOL_SIZE, Math.log10(metrics.requests + 1) * 28),
-    );
     // Agent accent treatment (tint/size/ping) applies only when the Agent
     // Graph page asks for it; elsewhere an un-highlighted agent renders like any
     // other node — downgrade its kind to null so the icon builder skips the
@@ -1663,20 +1773,17 @@ export const convertServiceGraphToNetwork = (
     const iconServiceType =
       node.service_type === "agent" && !agentHighlight ? null : node.service_type;
 
-    // Highlighted agents render ~30% larger so they read as the primary
-    // entities. The 104/56 factor compensates for the agent symbol's padded
-    // viewBox (see getServiceIconDataUrl) so the disc stays ≈1.3× a neighbour
-    // while its radar-ping halo has room to expand.
-    const symbolSize = isAgentNode
-      ? Math.round(baseSymbolSize * 1.3 * (104 / 56))
-      : badge
-        ? Math.round(baseSymbolSize * BADGE_SYMBOL_SCALE)
-        : baseSymbolSize;
+    const symbolSize = networkSymbolSize(!!badge, isAgentNode, symbolFit);
 
     // SVG symbol: circle with health-colored border + service-type icon
-    const iconDataUrl = getServiceIconSvg(node.id, isDarkMode, borderColor, iconServiceType, {
-      badge,
-    });
+    const iconDataUrl = node.member_health
+      ? `image://${foldSymbolDataUrl(
+          node.member_health,
+          node.member_count ?? 0,
+          isDarkMode,
+          (tier) => (tier === "no_traffic" ? noTierRing : borderColorFor(tier)),
+        )}`
+      : getServiceIconSvg(node.id, isDarkMode, borderColor, iconServiceType, { badge });
 
     // Use cached position if available
     const cachedPos = cachedPositions?.get(node.id);
@@ -1701,7 +1808,7 @@ export const convertServiceGraphToNetwork = (
         label: {
           show: true,
           fontWeight: "bold",
-          fontSize: 13,
+          fontSize: emphasisFontSize,
         },
       },
       select: {
@@ -1711,7 +1818,9 @@ export const convertServiceGraphToNetwork = (
         },
       },
       tooltip: {
-        formatter: `
+        formatter: node.fold_tooltip
+          ? foldTooltipHtml(node.fold_tooltip)
+          : `
           <strong>${escapeHtml(node.label || node.id)}</strong><br/>
           ${metricLines}${badgeNote}
         `,
@@ -1824,11 +1933,11 @@ export const convertServiceGraphToNetwork = (
       symbol: ["none", "arrow"],
       symbolSize: [0, 10],
       lineStyle: {
-        width: 4,
+        width: NETWORK_EDGE_WIDTH,
         color: edgeColor,
         curveness: curveness,
         type: "solid", // solid by default — no animation at rest
-        opacity: 0.6,
+        opacity: restingEdgeOpacity(overlay.badges, edge.from, edge.to),
       },
       label: {
         show: false,
@@ -1836,7 +1945,7 @@ export const convertServiceGraphToNetwork = (
       emphasis: {
         lineStyle: {
           type: "solid",
-          width: 4,
+          width: NETWORK_EDGE_WIDTH,
           opacity: 1,
           color: edgeColor,
         },
@@ -1867,11 +1976,17 @@ export const convertServiceGraphToNetwork = (
   // Must include all styling props since per-node label does not fully inherit series-level label.
   const bottomThreshold = canvasHeight * 0.7;
   const rightThreshold = canvasWidth * 0.72;
+  const columnWidth = canvasWidth / (layeredMaxRank + 1);
+  const columnSymbol = new Map<number, number>();
+  nodes.forEach((node: any) => {
+    const r = rank.get(node.id) ?? 0;
+    columnSymbol.set(r, Math.max(columnSymbol.get(r) ?? 0, node.symbolSize));
+  });
   const baseLabelStyle = {
     show: true,
-    distance: 8,
-    fontSize: 12,
-    fontWeight: 500,
+    distance: labelDistance,
+    fontSize: labelFontSize,
+    fontWeight: 600,
     color: isDarkMode ? "#e4e7eb" : "#374151",
     textBorderColor: isDarkMode ? "rgba(0,0,0,0.85)" : "rgba(255,255,255,0.95)",
     textBorderWidth: 3,
@@ -1890,6 +2005,16 @@ export const convertServiceGraphToNetwork = (
       position = "right";
     }
     node.label = { ...baseLabelStyle, position };
+    if (normalizedLayoutType === "layered") {
+      // A narrow canvas, such as a focus view beside its panel, runs long names into the next column:
+      // a label beside its node stops short of that column's largest disc, or moves below its node.
+      const next = (columnSymbol.get((rank.get(node.id) ?? 0) + 1) ?? 0) / 2;
+      const beside = columnWidth - node.symbolSize / 2 - baseLabelStyle.distance - next;
+      if (beside - LABEL_COLUMN_GAP < MIN_LABEL_WIDTH) node.label.position = "bottom";
+      const room = node.label.position === "right" ? beside : columnWidth;
+      node.label.width = Math.max(MIN_LABEL_WIDTH, room - LABEL_COLUMN_GAP);
+      node.label.overflow = "truncate";
+    }
   });
 
   // Use "none" layout when we have fixed positions (D3-force computed or cached)
@@ -1916,6 +2041,7 @@ export const convertServiceGraphToNetwork = (
       {
         type: "graph",
         layout: layoutMode,
+        ...(normalizedLayoutType === "layered" ? oneToOneBox(nodes, chartWidth, canvasHeight) : {}),
         data: nodes,
         links,
         // Pan + bounded wheel-zoom (scaleLimit below tames the extremes).
@@ -1963,6 +2089,36 @@ export const convertServiceGraphToNetwork = (
   };
 
   return { options };
+};
+
+// A badge or an agent's halo pads the disc's symbol box, to 84/56 and 104/56 of the disc.
+const networkSymbolSize = (badged: boolean, agent: boolean, fit: number): number => {
+  const disc = (size: number) => Math.max(MIN_NETWORK_NODE_SYMBOL_SIZE, Math.floor(size * fit));
+  if (agent) return Math.round(disc(TREE_NODE_SYMBOL_SIZE * AGENT_DISC_SCALE) * (104 / 56));
+  if (badged) return Math.round(disc(BADGED_NODE_SYMBOL_SIZE) * BADGE_SYMBOL_SCALE);
+  return disc(TREE_NODE_SYMBOL_SIZE);
+};
+
+// ECharts fits the nodes into 80% of the chart; a box on the layout's own extent draws it 1:1 where
+// it was laid out, and keeps its aspect on resize. A flat extent widens to two units, as ECharts does.
+const oneToOneBox = (nodes: any[], width: number, height: number) => {
+  const placed = nodes.filter((n) => typeof n.x === "number" && typeof n.y === "number");
+  if (!placed.length) return {};
+  const extent = (axis: "x" | "y") => {
+    const lo = Math.min(...placed.map((n) => n[axis]));
+    const hi = Math.max(...placed.map((n) => n[axis]));
+    return lo === hi ? [lo - 1, hi + 1] : [lo, hi];
+  };
+  const [left, right] = extent("x");
+  const [top, bottom] = extent("y");
+  const pct = (value: number, of: number) => `${(value / of) * 100}%`;
+  return {
+    left: pct(left, width),
+    right: pct(width - right, width),
+    top: pct(top, height),
+    bottom: pct(height - bottom, height),
+    preserveAspect: true,
+  };
 };
 
 // Links between incidents ride beside the call edges as their own curves, cause to effect.

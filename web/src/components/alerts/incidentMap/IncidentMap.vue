@@ -64,7 +64,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :around="subject?.around ?? NO_SERVICES"
           :time-range="timeRange"
           :focus-node="focusNode"
-          :fit-all="!!subject"
           @incidents-loaded="onLoaded"
           @load-failed="onLoadFailed"
           @open-incident="openIncident"

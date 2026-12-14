@@ -77,7 +77,7 @@ const groupId = (kind: string, caller: string | null) =>
   `${GROUP_PREFIX}${kind}${GROUP_SEP}${caller ?? ""}`;
 
 // A folded edge copies its first member, so it keeps `no_traffic` only while every member has it.
-const foldNoTraffic = (into: GEdge, e: GEdge) => {
+export const foldNoTraffic = (into: GEdge, e: GEdge) => {
   if (into.no_traffic && !e.no_traffic) into.no_traffic = false;
 };
 

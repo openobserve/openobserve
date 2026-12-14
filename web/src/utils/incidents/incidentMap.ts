@@ -233,6 +233,18 @@ export function incidentMapWindow(
     : recentMapWindow(nowUs);
 }
 
+/** The node each service name is drawn on; the first node of a name wins, boundaries hold none. */
+export function serviceNodeIds(full: { nodes: GraphNodeRef[] }): Map<string, string> {
+  const nodeForService = new Map<string, string>();
+  for (const n of full.nodes) {
+    if (n.is_group) continue;
+    const name = String(n.label || n.name || n.id);
+    if (!nodeForService.has(name)) nodeForService.set(name, n.id);
+    if (!nodeForService.has(n.id)) nodeForService.set(n.id, n.id);
+  }
+  return nodeForService;
+}
+
 // Badges and arrows for the nodes left after filtering and collapsing: each boundary takes those
 // of every node folded into it, and a filtered-out node has none.
 export function overlayView(
@@ -250,13 +262,7 @@ export function overlayView(
   }
   const visibleFor = (nodeId: string): string[] =>
     shownIds.has(nodeId) ? [nodeId] : (boundariesOf.get(nodeId) ?? []);
-  const nodeForService = new Map<string, string>();
-  for (const n of full.nodes) {
-    if (n.is_group) continue;
-    const name = String(n.label || n.name || n.id);
-    if (!nodeForService.has(name)) nodeForService.set(name, n.id);
-    if (!nodeForService.has(n.id)) nodeForService.set(n.id, n.id);
-  }
+  const nodeForService = serviceNodeIds(full);
   const incidentNodes = new Map<string, string[]>();
   const severities = new Map<string, IncidentSeverity[]>();
   for (const incident of overlay.incidents) {

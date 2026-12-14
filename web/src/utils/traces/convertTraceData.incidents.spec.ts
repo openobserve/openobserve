@@ -18,6 +18,7 @@ import "@/locales";
 import {
   convertServiceGraphToNetwork,
   convertServiceGraphToTree,
+  QUIET_EDGE_OPACITY,
   STILL_EDGE_CAP,
 } from "./convertTraceData";
 import * as echarts from "echarts";
@@ -263,5 +264,95 @@ describe("incident badges and links in graph view", () => {
 
   it("draws no incident mark when the overlay is empty", () => {
     expect(network().links.some((l: any) => l.is_incident_link)).toBe(false);
+  });
+});
+
+describe("call edges in an incident view", () => {
+  const chain = {
+    nodes: [node("web"), node("payments"), node("ledger"), node("audit")],
+    edges: [edge("web", "payments"), edge("payments", "ledger"), edge("ledger", "audit")],
+  };
+  const opacities = (overlay = {}) =>
+    convertServiceGraphToNetwork(
+      chain,
+      "layered",
+      undefined,
+      false,
+      undefined,
+      1200,
+      700,
+      false,
+      overlay,
+    )
+      .options.series[0].links.filter((l: any) => !l.is_incident_link)
+      .map((l: any) => `${l.source}>${l.target} ${l.lineStyle.opacity}`);
+
+  it("fades edges that touch no incident, and keeps every edge as is without one", () => {
+    const badges = new Map([["payments", { count: 1, severity: "P1" as const }]]);
+    expect(opacities({ badges })).toEqual([
+      "web>payments 0.6",
+      "payments>ledger 0.6",
+      `ledger>audit ${QUIET_EDGE_OPACITY}`,
+    ]);
+    expect(opacities()).toEqual(["web>payments 0.6", "payments>ledger 0.6", "ledger>audit 0.6"]);
+  });
+});
+
+describe("a fold node", () => {
+  const fold = {
+    id: '__group_fold__shared__["a","b"]',
+    label: "12 shared services ▸",
+    requests: 120,
+    errors: 9,
+    is_group: true,
+    member_count: 12,
+    member_health: { critical: 0, warning: 7, degraded: 5, healthy: 0, no_traffic: 0 },
+    fold_tooltip: {
+      title: "12 shared services",
+      tiers: ["7 warning", "5 degraded"],
+      connects: "Connected to a, b",
+      hint: "Click to show them",
+    },
+  };
+  const drawn = (isDark: boolean, member_health = fold.member_health) =>
+    convertServiceGraphToNetwork(
+      { nodes: [{ ...fold, member_health }], edges: [] },
+      "layered",
+      undefined,
+      isDark,
+    ).options.series[0].data[0] as any;
+
+  it("draws one arc per tier its members are in, in the ring colours, with the count inside", () => {
+    const svg = svgOf(drawn(false).symbol);
+    const arcs = svg.match(/<circle[^>]*stroke-dasharray[^>]*>/g)!;
+    expect(arcs).toHaveLength(2);
+    expect(arcs[0]).toContain('stroke="#fa8c16"');
+    expect(arcs[1]).toContain('stroke="#faad14"');
+    expect(arcs[0]).toContain('stroke-dasharray="54.33 45.67"');
+    expect(arcs[1]).toContain('stroke-dashoffset="-58.33"');
+    expect(svg).toContain(">12<");
+    expect(svg).not.toContain("<g transform");
+  });
+
+  it("closes the ring when every member shares a tier, and greys members with no traffic", () => {
+    const svg = svgOf(
+      drawn(false, { critical: 0, warning: 0, degraded: 0, healthy: 0, no_traffic: 12 }).symbol,
+    );
+    const arcs = svg.match(/<circle[^>]*stroke-dasharray[^>]*>/g)!;
+    expect(arcs).toHaveLength(1);
+    expect(arcs[0]).toContain('stroke-dasharray="100 0"');
+    expect(arcs[0]).not.toContain('stroke="#52c41a"');
+  });
+
+  it("draws on the node disc of each theme", () => {
+    expect(svgOf(drawn(false).symbol)).toContain('fill="#ffffff"');
+    expect(svgOf(drawn(true).symbol)).toContain('fill="#1a1f2e"');
+  });
+
+  it("explains itself in the tooltip instead of request numbers", () => {
+    const tip = drawn(false).tooltip.formatter;
+    expect(tip).toBe(
+      "<strong>12 shared services</strong><br/>7 warning · 5 degraded<br/>Connected to a, b<br/>Click to show them",
+    );
   });
 });
