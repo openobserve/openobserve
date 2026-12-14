@@ -219,6 +219,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <OTooltip
                 :content="
                   t('settings.organizationManagementPage.statusUsageBlockedUntil', {
+                    meters: meterLabels(usageBlockOf(row)!.meters, t),
                     until: usageBlockEnd(usageBlockOf(row)!.until),
                   })
                 "
@@ -1024,7 +1025,8 @@ export default defineComponent({
         sortable: true,
         resizable: true,
         hideable: true,
-        size: COL.status,
+        // wide enough for the "Usage blocked" badge, which the shared status width cuts off
+        size: COL.status + 20,
         meta: { align: "left" },
       },
       {

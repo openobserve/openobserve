@@ -16,11 +16,11 @@
 import store from "../stores";
 import { addLicenseDeniedError, addUsageLimitError } from "@/composables/useLicenseDenials";
 import { markLicenseDenial, recordDenial } from "@/composables/useFeatureLock";
-import { deniedByContract, licenseDeniedFeatures, usageLimitMessage } from "@/utils/featureGate";
+import { deniedByContract, licenseDeniedFeatures, usageLimitMeters } from "@/utils/featureGate";
 
 /** Sends a license, contract or usage-limit denial to the top bar; true when the error was one. */
 export const receiveLicenseDenial = (error: unknown, requestStartedAt?: number): boolean => {
-  const usageLimit = usageLimitMessage(error);
+  const usageLimit = usageLimitMeters(error);
   if (usageLimit !== null) {
     addUsageLimitError(usageLimit, requestStartedAt);
     return true;

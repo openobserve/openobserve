@@ -190,13 +190,15 @@ export const usageBlockEnd = (untilMicros: number, now: number = Date.now()): st
   return `${today ? "" : `${day} `}${time} UTC (${relativeTime(ms, now, locale)})`;
 };
 
-/** A usage-limit refusal (429 + 40003): the server's message, which names the meters and the end. */
-export const usageLimitMessage = (error: unknown): string | null => {
+/** A usage-limit refusal (429 + 40003): the meter keys its `error_detail` names, `[]` without them. */
+export const usageLimitMeters = (error: unknown): string[] | null => {
   const response = (error as RejectedResponse | undefined)?.response;
   if (response?.status !== 429 || response.data?.code !== CONTRACT_USAGE_LIMIT_EXCEEDED)
     return null;
-  const message = (response.data as { message?: unknown }).message;
-  return typeof message === "string" ? message : "";
+  const detail = (response.data as { error_detail?: unknown }).error_detail;
+  return typeof detail === "string"
+    ? detail.split(",").map((meter) => meter.trim()).filter(Boolean)
+    : [];
 };
 
 /** Locale keys of a denial's title and message, worded for what refused it. */

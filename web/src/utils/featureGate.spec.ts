@@ -32,7 +32,7 @@ import {
   splitLicenseFeatures,
   streamTypeFeature,
   usageBlockEnd,
-  usageLimitMessage,
+  usageLimitMeters,
   withLicenseFeature,
 } from "./featureGate";
 
@@ -224,21 +224,22 @@ describe("usageBlockEnd", () => {
   });
 });
 
-describe("usageLimitMessage", () => {
+describe("usageLimitMeters", () => {
   const refused = (status: number, data: Record<string, unknown>) => ({
     response: { status, data },
   });
 
-  it("reads the server's message from a 429 with code 40003 only", () => {
-    expect(usageLimitMessage(refused(429, { code: 40003, message: "Usage limit exceeded" }))).toBe(
-      "Usage limit exceeded",
-    );
-    expect(usageLimitMessage(refused(429, { code: 40003 }))).toBe("");
+  it("reads the meter keys from a 429 with code 40003 only", () => {
     expect(
-      usageLimitMessage(refused(429, { code: 429, message: "Search is disabled" })),
+      usageLimitMeters(refused(429, { code: 40003, error_detail: "ingestion, query" })),
+    ).toEqual(["ingestion", "query"]);
+    expect(usageLimitMeters(refused(429, { code: 40003 }))).toEqual([]);
+    expect(usageLimitMeters(refused(429, { code: 40003, error_detail: "" }))).toEqual([]);
+    expect(
+      usageLimitMeters(refused(429, { code: 429, message: "Search is disabled" })),
     ).toBeNull();
-    expect(usageLimitMessage(refused(403, { code: 40003 }))).toBeNull();
-    expect(usageLimitMessage(new Error("network"))).toBeNull();
+    expect(usageLimitMeters(refused(403, { code: 40003 }))).toBeNull();
+    expect(usageLimitMeters(new Error("network"))).toBeNull();
   });
 });
 

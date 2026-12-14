@@ -1115,7 +1115,7 @@ describe("OrganizationManagement.vue", () => {
         });
         expect(
           wrapper.find('[data-test="org-management-usage-blocked-test-org"]').text(),
-        ).toContain("Blocked: usage limit");
+        ).toContain("Usage blocked");
       });
 
       it("still reloads the status when a sync fails", async () => {

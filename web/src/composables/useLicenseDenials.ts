@@ -17,7 +17,8 @@ import store from "@/stores";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { gt, raw } from "@/types/i18n";
 import { isPageLocked } from "@/composables/useFeatureLock";
-import { denialCopyKeys } from "@/utils/featureGate";
+import { denialCopyKeys, usageBlockEnd } from "@/utils/featureGate";
+import { meterLabels } from "@/enterprise/components/billings/contractMeters";
 
 // One notice per denied feature set until the page changes, so a page firing many requests does not stack toasts.
 const shown = new Set<string>();
@@ -44,17 +45,29 @@ export function addLicenseDeniedError(
 }
 
 /** Tell the user a request was refused because the org is over a contract usage limit; once per page. */
-export function addUsageLimitError(message: string, requestStartedAt = Date.now()): void {
+export function addUsageLimitError(meters: string[] = [], requestStartedAt = Date.now()): void {
   if (requestStartedAt < pageChangedAt) return;
   const key = "usage_limit";
   if (shown.has(key)) return;
   shown.add(key);
   const copy = denialCopyKeys("usage_limit");
-  toast({
-    variant: "warning",
-    title: gt(copy.title),
-    message: message ? raw(message) : gt(copy.generic),
-  });
+  // Worded as the banner and lock pages are: the org's block names the meters and the end, and
+  // the refusal's own meter keys stand in until the org config has loaded it.
+  const block = store.state.zoConfig?.contract_usage_block;
+  const blocked: string[] = block?.meters?.length ? block.meters : meters;
+  const features = meterLabels(blocked, gt);
+  const until = typeof block?.until === "number" ? raw(usageBlockEnd(block.until)) : null;
+  let message;
+  if (until && blocked.length) {
+    message = gt("featureLock.usageLimitPageMessage", { features, until });
+  } else if (until) {
+    message = gt("featureLock.usageLimitPageMessageGeneric", { until });
+  } else if (blocked.length) {
+    message = gt(copy.message, { features });
+  } else {
+    message = gt(copy.generic);
+  }
+  toast({ variant: "warning", title: gt(copy.title), message });
 }
 
 /** Forget the notices already shown and ignore those of requests the previous page started. */
