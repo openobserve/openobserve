@@ -10496,7 +10496,7 @@
     },
     "queryTypeSelector": {
       "changeQueryMode": "Zmień tryb zapytania",
-      "changeQueryModeConfirm": "Czy na pewno chcesz zmienić tryb zapytania? Dane zapisane dla osi X, osi Y i filtrów zostaną usunięte."
+      "changeQueryModeConfirm": "Czy na pewno chcesz zmienić tryb zapytania? Dodane pola i filtry zostaną wyczyszczone."
     },
     "customChartConfirmDialog": {
       "alsoReplaceQuery": "Zastąp również zapytanie przykładowym zapytaniem",
@@ -10577,6 +10577,9 @@
       "flameGraphTopStacksBody": "Zapytanie osiągnęło limit wierszy, więc rysowany jest tylko top {count} stos, a suma uwzględnia tylko jego. | Zapytanie osiągnęło limit wierszy, więc rysowane są tylko top {count} stosów, a suma uwzględnia tylko je.",
       "flameGraphQueryOrderStacksChip": "{count} stos w kolejności zapytania | {count} stosów w kolejności zapytania",
       "flameGraphQueryOrderStacksBody": "Zapytanie osiągnęło limit wierszy bez sortowania po wartości od największej, więc {count} stos jest rysowany w kolejności zapytania, największy może brakować, a suma uwzględnia tylko jego. Sortuj po wartości od największej, aby zachować największe. | Zapytanie osiągnęło limit wierszy bez sortowania po wartości od największej, więc {count} stosów jest rysowanych w kolejności zapytania, największe mogą brakować, a suma uwzględnia tylko je. Sortuj po wartości od największej, aby zachować największe.",
+      "unmappedTextChip": "{count} niezmapowana wartość | {count} niezmapowanych wartości",
+      "unmappedTextTitle": "Niezmapowane wartości tekstowe",
+      "unmappedTextBody": "Pole wartości musi być liczbowe lub zmapowane: {count} komórka zawiera tekst bez mapowania wartości. | Pole wartości musi być liczbowe lub zmapowane: liczba komórek zawierających tekst bez mapowania wartości: {count}.",
       "boxplotCappedChip": "Statystyki próbkowane",
       "boxplotCappedTitle": "Statystyki tylko z pierwszych wierszy",
       "boxplotCappedBody": "Statystyki obejmują tylko pierwszy {count} wiersz zwrócony przez zapytanie. Tryb Builder zapewnia dokładne statystyki. | Statystyki obejmują tylko pierwsze {count} wiersze zwrócone przez zapytanie. Tryb Builder zapewnia dokładne statystyki.",
@@ -10876,8 +10879,11 @@
       "hostmapNoData": "Brak danych",
       "hostmapNoGroup": "(brak)",
       "hostmapCellCap": "Wyświetlono {shown} z {total} komórek.",
+      "hostmapCellCapAtLeast": "Wyświetlono {shown} z co najmniej {total} komórek.",
+      "hostmapRowsCut": "Wyniki zatrzymano na {rows} wierszach; może brakować niektórych hostów.",
       "hostmapValueNotNumeric": "Pole wartości musi być liczbowe lub zmapowane: dodaj mapowanie wartości dla jego wartości tekstowych",
       "hostmapTextUnmapped": "Nie jest liczbą i nie pasuje do żadnego mapowania wartości",
+      "hostmapUnmappedText": "Niezmapowany tekst",
       "hostmapGroupHighest": "Najwyższa: {value}",
       "hostmapDuplicate": "Ta nazwa występuje w {count} komórce | Ta nazwa występuje w {count} komórkach",
       "hostmapMoreLabels": "+{count} dodatkowa etykieta | +{count} dodatkowych etykiet",

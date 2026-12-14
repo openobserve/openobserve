@@ -10923,7 +10923,7 @@
     },
     "queryTypeSelector": {
       "changeQueryMode": "Change Query Mode",
-      "changeQueryModeConfirm": "Are you sure you want to change the query mode? The data saved for X-Axis, Y-Axis and Filters will be wiped off."
+      "changeQueryModeConfirm": "Are you sure you want to change the query mode? The fields and filters you added will be cleared."
     },
     "customChartConfirmDialog": {
       "alsoReplaceQuery": "Also replace query with example query",
@@ -11004,6 +11004,9 @@
       "flameGraphTopStacksBody": "The query reached the row limit, so only the top {count} stack is drawn and the total counts only it. | The query reached the row limit, so only the top {count} stacks are drawn and the total counts only those.",
       "flameGraphQueryOrderStacksChip": "{count} stack in query order | {count} stacks in query order",
       "flameGraphQueryOrderStacksBody": "The query reached the row limit without sorting by value, largest first, so {count} stack is drawn in the query's order, the largest can be missing, and the total counts only it. Sort by value, largest first, to keep the biggest. | The query reached the row limit without sorting by value, largest first, so {count} stacks are drawn in the query's order, the largest can be missing, and the total counts only those. Sort by value, largest first, to keep the biggest.",
+      "unmappedTextChip": "{count} unmapped value | {count} unmapped values",
+      "unmappedTextTitle": "Unmapped text values",
+      "unmappedTextBody": "Value field must be numeric or mapped: {count} cell has text with no value mapping. | Value field must be numeric or mapped: {count} cells have text with no value mapping.",
       "boxplotCappedChip": "Sampled statistics",
       "boxplotCappedTitle": "Statistics from the first rows only",
       "boxplotCappedBody": "Statistics use only the first {count} row the query returned. Builder mode gives exact statistics. | Statistics use only the first {count} rows the query returned. Builder mode gives exact statistics.",
@@ -11303,8 +11306,11 @@
       "hostmapNoData": "No data",
       "hostmapNoGroup": "(none)",
       "hostmapCellCap": "Showing {shown} of {total} cells.",
+      "hostmapCellCapAtLeast": "Showing {shown} of at least {total} cells.",
+      "hostmapRowsCut": "Results stopped at {rows} rows; some hosts may be missing.",
       "hostmapValueNotNumeric": "Value field must be numeric or mapped: add a value mapping for its text values",
       "hostmapTextUnmapped": "Not a number and no value mapping matches it",
+      "hostmapUnmappedText": "Unmapped text",
       "hostmapGroupHighest": "Highest: {value}",
       "hostmapDuplicate": "{count} cell shares this name | {count} cells share this name",
       "hostmapMoreLabels": "+{count} more label | +{count} more labels",
