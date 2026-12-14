@@ -64,7 +64,7 @@ const API_DOC_PARTS: &[fn() -> utoipa::openapi::OpenApi] = &[
     part::<PipelineAuthzPaths>,
     part::<SecretIdentityPaths>,
     part::<SloFleetPaths>,
-    part::<SlackSyntheticsRumPaths>,
+    part::<SyntheticsRumPaths>,
     part::<BulkSettingsPaths>,
     part::<StatusPagePaths>,
 ];
@@ -1035,42 +1035,6 @@ struct SloFleetPaths;
 
 #[derive(OpenApi)]
 #[openapi(paths(
-    openobserve_api_management::request::slack::installations::install_start,
-    openobserve_api_management::request::slack::installations::install_exchange,
-    openobserve_api_management::request::slack::installations::prerequisites,
-    openobserve_api_management::request::slack::installations::connectivity,
-    openobserve_api_management::request::slack::installations::manifest,
-    openobserve_api_management::request::slack::installations::create_installation,
-    openobserve_api_management::request::slack::installations::install_url,
-    openobserve_api_management::request::slack::installations::update_credentials,
-    openobserve_api_management::request::slack::installations::list_installations,
-    openobserve_api_management::request::slack::installations::test_installation,
-    openobserve_api_management::request::slack::installations::connection_start,
-    openobserve_api_management::request::slack::installations::connection_confirm,
-    openobserve_api_management::request::slack::installations::connect,
-    openobserve_api_management::request::slack::installations::disconnect,
-    openobserve_api_management::request::slack::installations::uninstall,
-    openobserve_api_management::request::slack::installations::get_org_access,
-    openobserve_api_management::request::slack::installations::put_org_access,
-    openobserve_api_management::request::slack::settings::get_linking,
-    openobserve_api_management::request::slack::settings::put_linking,
-    openobserve_api_management::request::slack::settings::link_matches,
-    openobserve_api_management::request::slack::settings::link_all,
-    openobserve_api_management::request::slack::settings::channels,
-    openobserve_api_management::request::slack::settings::channel_defaults,
-    openobserve_api_management::request::slack::settings::get_channel_default,
-    openobserve_api_management::request::slack::settings::put_channel_default,
-    openobserve_api_management::request::slack::settings::delete_channel_default,
-    openobserve_api_management::request::slack::settings::get_help_contact,
-    openobserve_api_management::request::slack::settings::put_help_contact,
-    openobserve_api_management::request::slack::settings::oncall_unlinked,
-    openobserve_api_management::request::slack::settings::remind_oncall_unlinked,
-    openobserve_api_management::request::slack::links::start,
-    openobserve_api_management::request::slack::links::confirm,
-    openobserve_api_management::request::slack::links::resend,
-    openobserve_api_management::request::slack::links::links_me,
-    openobserve_api_management::request::slack::links::delete_link,
-    openobserve_api_management::request::slack::links::list_links,
     synthetics::list_synthetics,
     synthetics::create_synthetic,
     synthetics::get_synthetic,
@@ -1119,7 +1083,7 @@ struct SloFleetPaths;
     rum_analytics::get_app_settings,
     rum_analytics::put_app_settings,
 ))]
-struct SlackSyntheticsRumPaths;
+struct SyntheticsRumPaths;
 
 #[derive(OpenApi)]
 #[openapi(paths(
@@ -1351,8 +1315,6 @@ struct EnterpriseExperimentApiDoc;
     openobserve_api_management::request::security::sigma::compile,
     openobserve_api_management::request::security::sigma::get_mitre_coverage,
     openobserve_api_management::request::security::sigma::get_detection_evidence,
-    openobserve_api_management::request::slack::insights::get_insights_settings,
-    openobserve_api_management::request::slack::insights::put_insights_settings,
     openobserve_api_management::request::security::detections::update_detection,
     openobserve_api_management::request::security::detections::preview_detection,
 ))]
@@ -2275,118 +2237,6 @@ mod tests {
         ("/api/{org_id}/workflows/promote/{id}", "post", "update"),
     ];
 
-    const SLACK_OPERATIONS: &[(&str, &str)] = &[
-        ("post", "/api/{org_id}/slack/install/start"),
-        ("post", "/api/{org_id}/slack/install/exchange"),
-        ("get", "/api/{org_id}/slack/prerequisites"),
-        ("post", "/api/{org_id}/slack/connectivity"),
-        ("get", "/api/{org_id}/slack/manifest"),
-        ("get", "/api/{org_id}/slack/installations"),
-        ("post", "/api/{org_id}/slack/installations"),
-        (
-            "post",
-            "/api/{org_id}/slack/installations/{installation_id}/install-url",
-        ),
-        (
-            "put",
-            "/api/{org_id}/slack/installations/{installation_id}/credentials",
-        ),
-        (
-            "post",
-            "/api/{org_id}/slack/installations/{installation_id}/test",
-        ),
-        (
-            "get",
-            "/api/{org_id}/slack/installations/{installation_id}/linking",
-        ),
-        (
-            "put",
-            "/api/{org_id}/slack/installations/{installation_id}/linking",
-        ),
-        (
-            "get",
-            "/api/{org_id}/slack/installations/{installation_id}/links/matches",
-        ),
-        (
-            "post",
-            "/api/{org_id}/slack/installations/{installation_id}/link-all",
-        ),
-        (
-            "post",
-            "/api/{org_id}/slack/installations/{installation_id}/connection/start",
-        ),
-        ("post", "/api/{org_id}/slack/connection/confirm"),
-        (
-            "post",
-            "/api/{org_id}/slack/installations/{installation_id}/connection",
-        ),
-        (
-            "delete",
-            "/api/{org_id}/slack/installations/{installation_id}/connection",
-        ),
-        (
-            "delete",
-            "/api/{org_id}/slack/installations/{installation_id}",
-        ),
-        (
-            "get",
-            "/api/{org_id}/slack/installations/{installation_id}/channels",
-        ),
-        (
-            "get",
-            "/api/{org_id}/slack/installations/{installation_id}/channel-defaults",
-        ),
-        (
-            "get",
-            "/api/{org_id}/slack/installations/{installation_id}/channel-defaults/{channel_id}",
-        ),
-        (
-            "put",
-            "/api/{org_id}/slack/installations/{installation_id}/channel-defaults/{channel_id}",
-        ),
-        (
-            "delete",
-            "/api/{org_id}/slack/installations/{installation_id}/channel-defaults/{channel_id}",
-        ),
-        (
-            "get",
-            "/api/{org_id}/slack/installations/{installation_id}/help-contact",
-        ),
-        (
-            "put",
-            "/api/{org_id}/slack/installations/{installation_id}/help-contact",
-        ),
-        (
-            "get",
-            "/api/{org_id}/slack/installations/{installation_id}/oncall-unlinked",
-        ),
-        (
-            "post",
-            "/api/{org_id}/slack/installations/{installation_id}/oncall-unlinked/remind",
-        ),
-        (
-            "get",
-            "/api/{org_id}/slack/installations/{installation_id}/org-access",
-        ),
-        (
-            "put",
-            "/api/{org_id}/slack/installations/{installation_id}/org-access",
-        ),
-        (
-            "post",
-            "/api/{org_id}/slack/link-requests/{request_id}/start",
-        ),
-        ("post", "/api/{org_id}/slack/link-requests/confirm"),
-        (
-            "post",
-            "/api/{org_id}/slack/link-requests/{request_id}/resend",
-        ),
-        ("get", "/api/{org_id}/slack/links/me"),
-        ("delete", "/api/{org_id}/slack/links/{link_id}"),
-        ("get", "/api/{org_id}/slack/links"),
-    ];
-
-    // Ends at the column-0 close brace, so an item after the body is never scraped into it.
     #[cfg(feature = "enterprise")]
     fn service_routes_body() -> &'static str {
         router_fn_body(SERVICE_ROUTES_SIGNATURE)
@@ -2997,91 +2847,6 @@ mod tests {
             "ActivityRow",
         ] {
             assert!(schemas.contains_key(name), "schema {name} missing");
-        }
-    }
-
-    #[test]
-    fn slack_paths_are_rate_limited_and_hidden_from_mcp() {
-        let spec = serde_json::to_value(ApiDoc::openapi()).unwrap();
-        let paths = spec["paths"].as_object().unwrap();
-        let mut documented = Vec::new();
-        // Slack destination OAuth and an on-call team's Slack test belong to their own modules.
-        let is_slack_app = |p: &str| {
-            p.contains("/slack/") && !p.contains("/destinations/slack/") && !p.contains("/oncall/")
-        };
-        for (path, item) in paths.iter().filter(|(p, _)| is_slack_app(p)) {
-            for (method, op) in item.as_object().unwrap() {
-                documented.push((method.clone(), path.clone()));
-                assert_eq!(op["x-o2-ratelimit"]["module"], "Slack", "{method} {path}");
-                let want = match method.as_str() {
-                    "get" => &["list", "get"][..],
-                    "post" => &["create"][..],
-                    "put" => &["update"][..],
-                    _ => &["delete"][..],
-                };
-                let operation = op["x-o2-ratelimit"]["operation"].as_str().unwrap_or("");
-                assert!(want.contains(&operation), "{method} {path}: {operation}");
-                assert_eq!(op["x-o2-mcp"]["enabled"], false, "{method} {path}");
-                assert_eq!(op["tags"], serde_json::json!(["Slack"]), "{method} {path}");
-            }
-        }
-        documented.sort();
-        let mut want: Vec<(String, String)> = SLACK_OPERATIONS
-            .iter()
-            .map(|(m, p)| (m.to_string(), p.to_string()))
-            .collect();
-        #[cfg(feature = "enterprise")]
-        want.extend(["get", "put"].map(|m| {
-            (
-                m.to_string(),
-                "/api/{org_id}/slack/insights-settings".to_string(),
-            )
-        }));
-        want.sort();
-        assert_eq!(documented, want);
-    }
-
-    #[test]
-    fn slack_status_codes_are_documented() {
-        let spec = serde_json::to_value(ApiDoc::openapi()).unwrap();
-        let paths = &spec["paths"];
-        for (method, path) in SLACK_OPERATIONS {
-            let responses = &paths[*path][*method]["responses"];
-            for status in ["403", "404"] {
-                assert!(responses.get(status).is_some(), "{method} {path} {status}");
-            }
-        }
-        assert!(
-            paths["/api/{org_id}/slack/installations"]["post"]["responses"]
-                .get("201")
-                .is_some()
-        );
-        assert!(
-            paths["/api/{org_id}/slack/installations/{installation_id}/channel-defaults/{channel_id}"]
-                ["delete"]["responses"]
-                .get("204")
-                .is_some()
-        );
-        assert!(
-            paths["/api/{org_id}/slack/links/{link_id}"]["delete"]["responses"]
-                .get("204")
-                .is_some()
-        );
-        assert!(
-            paths["/api/{org_id}/slack/link-requests/{request_id}/resend"]["post"]["responses"]
-                .get("202")
-                .is_some()
-        );
-        for path in [
-            "/api/{org_id}/slack/link-requests/{request_id}/start",
-            "/api/{org_id}/slack/link-requests/confirm",
-        ] {
-            for status in ["400", "410", "429"] {
-                assert!(
-                    paths[path]["post"]["responses"].get(status).is_some(),
-                    "{path} {status}"
-                );
-            }
         }
     }
 

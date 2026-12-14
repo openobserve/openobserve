@@ -77,6 +77,44 @@ GET /api/{org_id}/ratelimit/api_modules | backend of the quota page; rate-limit 
 GET /api/{org_id}/ratelimit/module_list | backend of the quota page; rate-limit skip list
 GET /api/{org_id}/ratelimit/role_list | backend of the quota page; rate-limit skip list
 PUT /api/{org_id}/ratelimit/update | backend of the quota page; rate-limit skip list
+POST /api/{org_id}/slack/connection/confirm | backend of the Slack app setup and account-linking UI, not a public API; rate-limit skip list
+POST /api/{org_id}/slack/connectivity | backend of the Slack app setup and account-linking UI, not a public API
+GET /api/{org_id}/slack/insights-settings | backend of the Slack insights settings page, not a public API
+PUT /api/{org_id}/slack/insights-settings | backend of the Slack insights settings page, not a public API
+POST /api/{org_id}/slack/install/exchange | backend of the Slack app setup and account-linking UI, not a public API; rate-limit skip list
+POST /api/{org_id}/slack/install/start | backend of the Slack app setup and account-linking UI, not a public API
+GET /api/{org_id}/slack/installations | backend of the Slack app setup and account-linking UI, not a public API
+POST /api/{org_id}/slack/installations | backend of the Slack app setup and account-linking UI, not a public API
+DELETE /api/{org_id}/slack/installations/{installation_id} | backend of the Slack app setup and account-linking UI, not a public API
+GET /api/{org_id}/slack/installations/{installation_id}/channel-defaults | backend of the Slack app setup and account-linking UI, not a public API
+DELETE /api/{org_id}/slack/installations/{installation_id}/channel-defaults/{channel_id} | backend of the Slack app setup and account-linking UI, not a public API
+GET /api/{org_id}/slack/installations/{installation_id}/channel-defaults/{channel_id} | backend of the Slack app setup and account-linking UI, not a public API
+PUT /api/{org_id}/slack/installations/{installation_id}/channel-defaults/{channel_id} | backend of the Slack app setup and account-linking UI, not a public API
+GET /api/{org_id}/slack/installations/{installation_id}/channels | backend of the Slack app setup and account-linking UI, not a public API
+DELETE /api/{org_id}/slack/installations/{installation_id}/connection | backend of the Slack app setup and account-linking UI, not a public API
+POST /api/{org_id}/slack/installations/{installation_id}/connection | backend of the Slack app setup and account-linking UI, not a public API; rate-limit skip list
+POST /api/{org_id}/slack/installations/{installation_id}/connection/start | backend of the Slack app setup and account-linking UI, not a public API
+PUT /api/{org_id}/slack/installations/{installation_id}/credentials | backend of the Slack app setup and account-linking UI, not a public API
+GET /api/{org_id}/slack/installations/{installation_id}/help-contact | backend of the Slack app setup and account-linking UI, not a public API
+PUT /api/{org_id}/slack/installations/{installation_id}/help-contact | backend of the Slack app setup and account-linking UI, not a public API
+POST /api/{org_id}/slack/installations/{installation_id}/install-url | backend of the Slack app setup and account-linking UI, not a public API
+POST /api/{org_id}/slack/installations/{installation_id}/link-all | backend of the Slack app setup and account-linking UI, not a public API
+GET /api/{org_id}/slack/installations/{installation_id}/linking | backend of the Slack app setup and account-linking UI, not a public API
+PUT /api/{org_id}/slack/installations/{installation_id}/linking | backend of the Slack app setup and account-linking UI, not a public API
+GET /api/{org_id}/slack/installations/{installation_id}/links/matches | backend of the Slack app setup and account-linking UI, not a public API
+GET /api/{org_id}/slack/installations/{installation_id}/oncall-unlinked | backend of the Slack app setup and account-linking UI, not a public API
+POST /api/{org_id}/slack/installations/{installation_id}/oncall-unlinked/remind | backend of the Slack app setup and account-linking UI, not a public API
+GET /api/{org_id}/slack/installations/{installation_id}/org-access | backend of the Slack app setup and account-linking UI, not a public API
+PUT /api/{org_id}/slack/installations/{installation_id}/org-access | backend of the Slack app setup and account-linking UI, not a public API
+POST /api/{org_id}/slack/installations/{installation_id}/test | backend of the Slack app setup and account-linking UI, not a public API
+POST /api/{org_id}/slack/link-requests/confirm | backend of the Slack app setup and account-linking UI, not a public API; rate-limit skip list
+POST /api/{org_id}/slack/link-requests/{request_id}/resend | backend of the Slack app setup and account-linking UI, not a public API
+POST /api/{org_id}/slack/link-requests/{request_id}/start | backend of the Slack app setup and account-linking UI, not a public API
+GET /api/{org_id}/slack/links | backend of the Slack app setup and account-linking UI, not a public API
+GET /api/{org_id}/slack/links/me | backend of the Slack app setup and account-linking UI, not a public API
+DELETE /api/{org_id}/slack/links/{link_id} | backend of the Slack app setup and account-linking UI, not a public API
+GET /api/{org_id}/slack/manifest | backend of the Slack app setup and account-linking UI, not a public API
+GET /api/{org_id}/slack/prerequisites | backend of the Slack app setup and account-linking UI, not a public API
 POST /api/{org_id}/synthetics/agent/heartbeat | synthetics agent protocol
 POST /api/{org_id}/synthetics/agent/register | synthetics agent protocol
 POST /api/{org_id}/synthetics/jobs/artifact-urls | synthetics runner protocol
