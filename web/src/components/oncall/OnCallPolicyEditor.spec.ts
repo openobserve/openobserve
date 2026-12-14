@@ -255,14 +255,31 @@ describe("OnCallPolicyEditor", () => {
         store.state.zoConfig.oncall_push_on = pushOn;
       });
 
-      it("hides the box and its line, and leaves Email unlocked", async () => {
-        const wrapper = renderWith(p1Push);
+      it("hides the box with no stored tick", async () => {
+        const wrapper = renderWith(policy);
         await flushPromises();
         expect(box(wrapper, "push").exists()).toBe(false);
+        expect(off(wrapper).exists()).toBe(false);
+      });
+
+      /// A stored tick stays untickable, else its Email warning could never clear.
+      it("shows a stored tick with the off line, leaves Email unlocked, and clears the warning once unticked", async () => {
+        const wrapper = renderWith(p1Push);
+        await flushPromises();
+        expect(input(wrapper).attributes("disabled")).toBeUndefined();
+        expect(off(wrapper).text()).toBe("Mobile app paging is turned off for this deployment");
         expect(wrapper.find('[data-test="oncall-policy-email-locked-push"]').exists()).toBe(false);
-        expect(
-          wrapper.find('[data-test="oncall-policy-channel-1-email"] input').attributes("disabled"),
-        ).toBeUndefined();
+        const email = wrapper.find('[data-test="oncall-policy-channel-1-email"] input');
+        expect(email.attributes("disabled")).toBeUndefined();
+        const warning = () => wrapper.find('[data-test="oncall-policy-phone-without-email"]');
+
+        box(wrapper, "email").vm.$emit("update:modelValue", false);
+        await flushPromises();
+        expect(warning().exists()).toBe(true);
+        box(wrapper, "push").vm.$emit("update:modelValue", false);
+        await flushPromises();
+        expect(warning().exists()).toBe(false);
+        expect(box(wrapper, "push").exists()).toBe(true);
       });
 
       it("shows no reachability line and reads no reachability", async () => {

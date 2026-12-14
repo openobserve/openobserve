@@ -402,6 +402,13 @@
                   >
                     {{ t("oncall.policyEmailLockedByPush") }}
                   </OText>
+                  <OText
+                    v-if="!pushOn && storedPush"
+                    variant="meta"
+                    data-test="oncall-policy-push-off"
+                  >
+                    {{ t("oncall.policyPushOff") }}
+                  </OText>
                   <span
                     v-if="phoneWithoutEmail(current)"
                     class="text-status-error-text text-xs"
@@ -916,13 +923,20 @@ async function saveChannelAfterPolicy(): Promise<boolean> {
 const slackEnabled = computed(() => readSlackOrgConfig(store.state.zoConfig).enabled);
 
 const pushOn = computed(() => store.state.zoConfig?.oncall_push_on === true);
+// A loaded Push tick at this priority; read from the loaded policy so the box stays after an untick.
+const storedPush = computed(
+  () =>
+    props.policy?.rungs
+      .find((rung) => rung.priority === current.value?.priority)
+      ?.channels.includes("push") === true,
+);
 // Only channels a Notifier can send; a stored Slack tick stays while Slack is off so it can be unticked.
-// Mobile app shows only while this deployment sends push; a save still keeps a stored tick.
+// Mobile app shows while this deployment sends push, or while push is off to untick a stored tick.
 const channels = computed(() =>
   DELIVERABLE_CHANNELS.filter(
     (c) =>
       (c !== "slack" || slackEnabled.value || current.value?.channels.includes("slack")) &&
-      (c !== "push" || pushOn.value),
+      (c !== "push" || pushOn.value || storedPush.value),
   ),
 );
 /// Channels that tick and lock Email: each reaches only the people set up for it; Mobile app only while push is on.
