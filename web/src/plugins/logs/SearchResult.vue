@@ -80,8 +80,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 value="neutral"
                 class="tabular-nums"
                 data-test="logs-result-records-chip"
-                >{{ recordsChips.records }}</OTag
               >
+                {{ recordsChips.records }}
+                <OTooltip v-if="recordsChips.totalExact" :content="recordsChips.totalExact" />
+              </OTag>
               <OTag
                 type="logsResultChip"
                 value="info"
@@ -1412,6 +1414,7 @@ export default defineComponent({
           end: parts.end,
           total: parts.total,
         }),
+        totalExact: parts.totalExact ? raw(parts.totalExact) : null,
         time: t("search.tookChip", { took: parts.took }),
         // Label is already translated, the size is data — joined so the pair reads like the title.
         scan: parts.scanLabel != null ? raw(`${parts.scanLabel}: ${parts.scanSize}`) : null,

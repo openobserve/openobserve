@@ -1531,6 +1531,26 @@ describe("SearchResult Component", () => {
       expect(wrapper.vm.searchObj.meta.lastRunAt).toBeGreaterThan(1);
     });
 
+    it("exposes the exact total on the records chip when the label is rounded", async () => {
+      const exact = { start: 1, end: 50, total: "3.0K", totalExact: "3,000", took: 120 };
+      const histogram = landed();
+      histogram.chartParams.titleParts = exact as any;
+      await runUntilHistogramLands(histogram);
+      chart().vm.$emit("painted");
+      await flushPromises();
+
+      expect(wrapper.vm.recordsChips.totalExact).toBe("3,000");
+      expect(wrapper.find('[data-test="logs-result-records-chip"]').text()).toContain("3.0K");
+    });
+
+    it("leaves the records chip without an exact total when the label is already exact", async () => {
+      await runUntilHistogramLands(landed());
+      chart().vm.$emit("painted");
+      await flushPromises();
+
+      expect(wrapper.vm.recordsChips.totalExact).toBeNull();
+    });
+
     it("keeps the previous chart dimmed until the re-run's chart has painted", async () => {
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
       await runUntilHistogramLands(landed());
