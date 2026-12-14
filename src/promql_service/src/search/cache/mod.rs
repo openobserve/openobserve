@@ -1015,13 +1015,8 @@ mod tests {
             exemplars: None,
             time_window: None,
         }];
-        let max_ts = end - second_micros(get_config().limit.cache_delay_secs as i64);
-        let mut valid_max_ts = 0;
         for i in 0..((end - start + step) / step) {
             let ts = start + step * i;
-            if ts <= max_ts {
-                valid_max_ts = ts;
-            }
             range_values[0].samples.push(Sample {
                 timestamp: ts,
                 value: i as f64,
@@ -1031,7 +1026,9 @@ mod tests {
         let expected_value = range_values.first().unwrap().clone();
 
         // Test setting cache
+        let before = now_micros();
         let set_result = set(trace_id, org, query, start, end, step, range_values, false).await;
+        let after = now_micros();
         assert!(set_result.is_ok());
 
         // Test getting cache
@@ -1044,7 +1041,16 @@ mod tests {
                 cached_range_values[0].samples[0].value,
                 expected_value.samples[0].value
             );
-            assert_eq!(new_start, valid_max_ts + step);
+            // set cuts at its own clock read less the delay, taken between before and after.
+            let delay = second_micros(get_config().limit.cache_delay_secs);
+            let last_kept = |now: i64| {
+                let kept = expected_value.samples.iter().map(|s| s.timestamp);
+                kept.filter(|ts| *ts < now - delay).max().unwrap()
+            };
+            assert!(
+                (last_kept(before)..=last_kept(after)).contains(&(new_start - step)),
+                "{new_start}"
+            );
         } else {
             panic!("Failed to get cached values");
         }
