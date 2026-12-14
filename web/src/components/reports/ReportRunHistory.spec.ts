@@ -477,27 +477,33 @@ describe("ReportRunHistory", () => {
     ).toBe(50);
   });
 
-  it("keeps a manual run's row when its stream copy becomes searchable", async () => {
+  it("keeps a manual run's row when its probe finds it and the page cache predates it", async () => {
     const target = {
       ...RESPONSE.hits[0],
-      report_id: "searchable-later",
+      report_id: "searchable-by-probe",
       timestamp: Date.now() * 1000 - 1000,
       trigger_source: "manual",
     } as ReportRunHit;
-    let ingested = false;
-    vi.mocked(reports.getHistory).mockImplementation(
-      async () =>
-        ({ data: { ...RESPONSE, total: ingested ? 1 : 0, hits: ingested ? [target] : [] } }) as any,
-    );
+    let searchable = false;
+    vi.mocked(reports.getHistory).mockImplementation(async () => {
+      const hits = searchable ? [target] : [];
+      return { data: { ...RESPONSE, total: hits.length, hits } } as any;
+    });
+    const pageReads = () =>
+      vi
+        .mocked(reports.getHistory)
+        .mock.calls.filter(([, q]) => q.retries === undefined && q.size === 50).length;
     const w = mountHistory({ reportId: target.report_id });
     await flushPromises();
     rememberManualRun(store.state.selectedOrganization.identifier, target);
     await flushPromises();
     expect((w.vm as any).rows).toEqual([target]);
-    ingested = true;
-    (w.vm as any).refresh();
+    const before = pageReads();
+    searchable = true;
+    for (const probe of (w.vm as any).pendingProbes) void probe.refetch();
     await flushPromises();
     expect((w.vm as any).pending).toEqual([]);
     expect((w.vm as any).rows).toEqual([target]);
+    expect(pageReads()).toBe(before + 1);
   });
 });

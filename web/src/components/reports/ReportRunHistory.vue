@@ -258,7 +258,6 @@ import type { StatItem } from "@/lib/data/StatStrip/OStatStrip.types";
 import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
 import { useOrgId } from "@/composables/query/useOrgId";
 import { reportByIdQuery, reportHistoryQuery, reportRunQuery } from "@/services/reports.queries";
-import { reportKeys } from "@/services/reports.querykeys";
 import type {
   ReportHistoryQuery,
   ReportRunHit,
@@ -435,8 +434,9 @@ watch(orgId, () => {
 });
 // A run leaving `pending` swaps in a page key whose fresh cache can predate the run, hiding its row.
 watch(searchableRunKeys, (known, before) => {
-  if (known.size > before.size)
-    void queryClient.invalidateQueries({ queryKey: reportKeys.historyAll(orgId.value) });
+  if (known.size <= before.size) return;
+  const { queryKey } = reportHistoryQuery(orgId.value, query.value);
+  void queryClient.invalidateQueries({ queryKey, exact: true }, { cancelRefetch: false });
 });
 const totalCount = computed(() => (history.data.value?.total ?? 0) + pending.value.length);
 const rows = computed<ReportRunHit[]>(() => [
