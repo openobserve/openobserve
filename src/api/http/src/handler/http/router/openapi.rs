@@ -1278,7 +1278,6 @@ struct BulkSettingsPaths;
     openobserve_api_search::promql::query_post,
     openobserve_api_search::promql::query_range_post,
     openobserve_api_search::promql::series_post,
-    openobserve_api_search::search::multi_streams::around_multi,
     openobserve_api_search::search::multi_streams::search_multi,
     openobserve_api_search::search::multi_streams::search_multi_stream,
     openobserve_api_search::search::result_schema,
