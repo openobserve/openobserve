@@ -18,11 +18,20 @@ import type { AdvisorStreamType, FindingKind } from "@/services/telemetry_adviso
 import { useListViewState } from "@/composables/useListViewState";
 import { b64EncodeUnicode } from "@/utils/zincutils";
 
-export type AdvisorTab = "overview" | "logs" | "metrics" | "traces" | "sensitive" | "ignored";
+export type AdvisorTab =
+  "overview" | "logs" | "metrics" | "traces" | "sensitive" | "applied" | "ignored";
 export type StreamSubTab =
   "usage" | "fields" | "labels" | "values" | "index" | "sensitive" | "services";
 
-const TABS: AdvisorTab[] = ["overview", "logs", "metrics", "traces", "sensitive", "ignored"];
+const TABS: AdvisorTab[] = [
+  "overview",
+  "logs",
+  "metrics",
+  "traces",
+  "sensitive",
+  "applied",
+  "ignored",
+];
 export const STREAM_TYPES: AdvisorStreamType[] = ["logs", "metrics", "traces"];
 
 /** An unused log stream shows Usage and Sensitive only: its fields have nothing to advise. */
@@ -47,6 +56,9 @@ export function subTabFor(kind: FindingKind, type: AdvisorStreamType): StreamSub
       return type === "metrics" ? "labels" : "fields";
     case "index_add":
     case "index_remove":
+    case "index_add_full_text":
+    case "query_use_str_match":
+    case "query_use_match_all":
       return "index";
     case "sensitive_field":
       return "sensitive";

@@ -13,10 +13,15 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import http from "./http";
-const nativeQueries = {
-  runquery: (data: any, organization: any) => {
-    return http().post(`/api/${organization}/_search`, data);
-  },
-};
-export default nativeQueries;
+import { describe, it, expect } from "vitest";
+import { mount } from "@vue/test-utils";
+import i18n from "@/locales";
+import EmptyAlert from "./EmptyAlert.vue";
+
+describe("EmptyAlert", () => {
+  // It fronts empty Alerts and Destinations pages, where nothing is wrong.
+  it("draws no error-toned shape", () => {
+    const wrapper = mount(EmptyAlert, { global: { plugins: [i18n] } });
+    expect(wrapper.html()).not.toContain("--color-error");
+  });
+});

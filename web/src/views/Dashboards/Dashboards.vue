@@ -55,7 +55,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             variant="outline"
             size="sm"
             data-test="dashboard-import"
-            icon-left="upload-file"
+            icon-left="file-import"
             icon-right="expand-more"
           >
             {{ t(`dashboard.import`) }}

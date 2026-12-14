@@ -109,6 +109,13 @@ const ODialogStub = {
   `,
 };
 
+const ODropdownSubStub = {
+  name: "ODropdownSub",
+  props: { alignFirstItem: Boolean },
+  template:
+    '<div v-bind="$attrs"><slot name="icon-left" /><slot name="trigger" /><slot name="icon-right" /><slot /></div>',
+};
+
 const mockPanelData = {
   id: "panel-1",
   title: "Test Panel",
@@ -317,6 +324,8 @@ describe("PanelContainer", () => {
               "viewOnly",
             ],
           },
+          // Reka's submenu needs a real menu root, which the ODropdown stubs here never mount.
+          ODropdownSub: ODropdownSubStub,
           ...extraStubs,
         },
         mocks: {
@@ -1844,6 +1853,154 @@ describe("PanelContainer", () => {
         routerPushSpy.mockRestore();
       });
     });
+
+    describe("menu groups", () => {
+      const SEP = "menu-separator";
+      const menuStubs = {
+        ODropdown: {
+          name: "ODropdown",
+          template: '<div class="o-dropdown-stub"><slot name="trigger" /><slot /></div>',
+        },
+        ODropdownItem: {
+          name: "ODropdownItem",
+          template: '<div v-bind="$attrs"><slot /></div>',
+        },
+        ODropdownSeparator: { template: `<hr data-test="${SEP}" />` },
+        AiEntryButton: { props: ["dataTest"], template: '<div :data-test="dataTest" />' },
+        AssistantSpark: { template: "<span />" },
+        CreateAlertAction: { template: '<div v-bind="$attrs" />' },
+      };
+      const queries = { queries: [{ query: "SELECT * FROM test" }] };
+      // Top-level rows only: a submenu's children render inside its own element.
+      const topLevel = () =>
+        Array.from(wrapper.find(".o-dropdown-stub").element.children)
+          .map((el) => el.getAttribute("data-test"))
+          .filter((id) => id && !id.endsWith("-dropdown"));
+      const inside = (id: string) =>
+        wrapper
+          .findAll(`[data-test="${id}"] [data-test]`)
+          .map((el: any) => el.attributes("data-test"));
+      const mountMenu = async (props = {}, metaData: object | null = queries) => {
+        wrapper = createWrapper({ layoutMode: "view", ...props }, menuStubs);
+        if (metaData) await wrapper.vm.metaDataValue(metaData);
+        await flushPromises();
+      };
+
+      afterEach(() => {
+        assistantGate.value = "available";
+      });
+
+      it("splits the actions into divided groups and keeps Delete last", async () => {
+        await mountMenu();
+
+        expect(topLevel()).toEqual([
+          "dashboard-panel-ask-autobot-submenu",
+          SEP,
+          "dashboard-edit-panel",
+          "dashboard-duplicate-panel",
+          "dashboard-move-to-another-panel",
+          SEP,
+          "dashboard-refresh-without-cache",
+          SEP,
+          "dashboard-panel-data-view-toggle",
+          "dashboard-query-inspector-panel",
+          "dashboard-move-to-logs-module",
+          "dashboard-create-alert-from-panel",
+          SEP,
+          "dashboard-panel-download-submenu",
+          SEP,
+          "dashboard-delete-panel",
+        ]);
+      });
+
+      it("scrolls the menu on desktop when it is taller than the room beside the panel", async () => {
+        await mountMenu();
+
+        expect(wrapper.find(".o-dropdown-stub").attributes("fit-viewport")).toBeDefined();
+      });
+
+      it("uses compact dividers so the many groups stay tight", async () => {
+        await mountMenu();
+
+        const seps = wrapper.findAll(`[data-test="${SEP}"]`);
+        expect(seps).toHaveLength(5);
+        expect(seps.every((sep: any) => sep.attributes("compact") !== undefined)).toBe(true);
+      });
+
+      it("nests the assistant actions under the assistant submenu and the formats under Download", async () => {
+        await mountMenu();
+
+        expect(inside("dashboard-panel-ask-autobot-submenu")).toEqual([
+          "ai-entry-panel-explain",
+          "ai-entry-panel-add",
+        ]);
+        expect(inside("dashboard-panel-download-submenu")).toEqual([
+          "dashboard-panel-download-as-csv-btn",
+          "dashboard-panel-download-as-json-btn",
+        ]);
+      });
+
+      it("opens both submenus with their first item level with the row that opened them", async () => {
+        await mountMenu();
+
+        const subs = wrapper.findAllComponents({ name: "ODropdownSub" });
+        expect(subs.map((sub: any) => sub.props("alignFirstItem"))).toEqual([true, true]);
+      });
+
+      it("drops the assistant submenu and its divider when the assistant is unavailable", async () => {
+        assistantGate.value = "not_configured";
+        await mountMenu();
+
+        expect(topLevel().slice(0, 2)).toEqual([
+          "dashboard-edit-panel",
+          "dashboard-duplicate-panel",
+        ]);
+      });
+
+      it("drops the Download group and its divider on a panel without queries", async () => {
+        await mountMenu({}, null);
+
+        expect(topLevel()).toEqual([
+          "dashboard-panel-ask-autobot-submenu",
+          SEP,
+          "dashboard-edit-panel",
+          "dashboard-duplicate-panel",
+          "dashboard-move-to-another-panel",
+          SEP,
+          "dashboard-refresh-without-cache",
+          SEP,
+          "dashboard-panel-data-view-toggle",
+          SEP,
+          "dashboard-delete-panel",
+        ]);
+      });
+
+      it("drops the data group and its divider when a panel has neither queries nor a data view", async () => {
+        await mountMenu({ data: { ...mockPanelData, type: "markdown" } }, null);
+
+        expect(topLevel()).toEqual([
+          "dashboard-panel-ask-autobot-submenu",
+          SEP,
+          "dashboard-edit-panel",
+          "dashboard-duplicate-panel",
+          "dashboard-move-to-another-panel",
+          SEP,
+          "dashboard-refresh-without-cache",
+          SEP,
+          "dashboard-delete-panel",
+        ]);
+      });
+
+      it("ends on Edit layout in layout editing", async () => {
+        await mountMenu({ layoutMode: "edit" });
+
+        expect(topLevel()).toEqual([
+          "dashboard-panel-ask-autobot-submenu",
+          SEP,
+          "dashboard-edit-layout",
+        ]);
+      });
+    });
   });
 
   describe("Variables Data Management", () => {
@@ -2643,6 +2800,15 @@ describe("PanelContainer", () => {
       expect(pointExplore()).toBe(false);
       wrapper = createWrapper({ viewOnly: true, allowPointExplore: true });
       expect(pointExplore()).toBe(true);
+    });
+
+    it("names unset tooltip times by bucket only where its host opts in", () => {
+      const autoTimeFormat = () =>
+        wrapper.findComponent({ name: "PanelSchemaRenderer" }).vm.$attrs.autoTooltipTimeFormat;
+      wrapper = createWrapper({ viewOnly: true });
+      expect(autoTimeFormat()).toBe(false);
+      wrapper = createWrapper({ viewOnly: true, autoTooltipTimeFormat: true });
+      expect(autoTimeFormat()).toBe(true);
     });
 
     it("shows an injected result's own note and dims it only when it asks to be", () => {

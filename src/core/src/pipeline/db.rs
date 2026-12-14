@@ -207,11 +207,25 @@ struct CachedRef {
 ///
 /// Pipeline validation should be handled by the caller.
 pub async fn set(pipeline: &Pipeline) -> Result<(), PipelineError> {
-    infra_pipeline::put(pipeline).await?;
+    infra_pipeline::put(pipeline).await.map_err(write_error)?;
     // Before the event: its re-read of the primary must land last, in case a delete raced.
     PIPELINE_REFS.upsert(PipelineRef::from(pipeline));
     update_cache(PipelineTableEvent::Add(pipeline)).await;
 
+    Ok(())
+}
+
+/// Inserts a new pipeline only: a racing call that created the same id first wins, and this one
+/// fails as modified.
+pub async fn create(pipeline: &Pipeline) -> Result<(), PipelineError> {
+    if !infra_pipeline::create(pipeline)
+        .await
+        .map_err(write_error)?
+    {
+        return Err(PipelineError::Modified(pipeline.id.clone()));
+    }
+    PIPELINE_REFS.upsert(PipelineRef::from(pipeline));
+    update_cache(PipelineTableEvent::Add(pipeline)).await;
     Ok(())
 }
 
@@ -227,10 +241,31 @@ pub async fn update(
         update_cache(PipelineTableEvent::Remove(&pipeline.id)).await;
     }
 
-    infra_pipeline::put(pipeline).await?;
+    infra_pipeline::put(pipeline).await.map_err(write_error)?;
     PIPELINE_REFS.upsert(PipelineRef::from(pipeline));
     update_cache(PipelineTableEvent::Add(pipeline)).await;
 
+    Ok(())
+}
+
+/// [`update`] only while the stored row still has `expected_version`, so a concurrent edit is
+/// refused instead of overwritten.
+pub async fn update_checked(
+    pipeline: &Pipeline,
+    prev_source_stream: Option<StreamParams>,
+    expected_version: i32,
+) -> Result<(), PipelineError> {
+    if !infra_pipeline::update_if_version(pipeline, expected_version)
+        .await
+        .map_err(write_error)?
+    {
+        return Err(PipelineError::Modified(pipeline.id.clone()));
+    }
+    if prev_source_stream.is_some() {
+        update_cache(PipelineTableEvent::Remove(&pipeline.id)).await;
+    }
+    PIPELINE_REFS.upsert(PipelineRef::from(pipeline));
+    update_cache(PipelineTableEvent::Add(pipeline)).await;
     Ok(())
 }
 
@@ -553,6 +588,17 @@ async fn forget_unreadable_pipeline(row: &UnreadablePipeline) {
     remove_realtime_pipeline_cache(&row.id).await;
     SCHEDULED_PIPELINES.write().await.remove(&row.id);
     record_unreadable_pipeline(row).await;
+}
+
+/// The pipeline table's only unique key besides the id is one enabled user realtime pipeline per
+/// source, so a concurrent writer that passed the in-use check fails like the check would.
+fn write_error(e: infra::errors::Error) -> PipelineError {
+    match e {
+        infra::errors::Error::DbError(infra::errors::DbError::UniqueViolation) => {
+            PipelineError::StreamInUse
+        }
+        e => e.into(),
+    }
 }
 
 fn broken_pipeline_error(pipeline_id: &str, broken: &BrokenPipeline) -> ErrorData {

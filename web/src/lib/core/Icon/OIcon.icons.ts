@@ -459,6 +459,8 @@ export const iconRegistry = {
   "expand-more": ExpandMore,
   extension: Extension,
   "upload-file": UploadFile,
+  // The one Import glyph: a page with an up arrow, the opposite of Export's down-arrow "download".
+  "file-import": UploadFile,
   "format-list-bulleted": FormatListBulleted,
   "format-bold": FormatBold,
   "format-italic": FormatItalic,

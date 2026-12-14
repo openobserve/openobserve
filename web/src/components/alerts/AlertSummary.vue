@@ -62,7 +62,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <script setup lang="ts">
 import { computed, ref, nextTick, watch, onMounted } from "vue";
+import { useStore } from "vuex";
 import { useI18nTyped } from "@/types/i18n";
+import config from "@/aws-exports";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import DOMPurify from "dompurify";
@@ -101,6 +103,15 @@ const props = defineProps({
 
 const summaryContainer = ref<HTMLElement | null>(null);
 const showScrollToBottom = ref(false);
+const store = useStore();
+
+// Same gate as the Creates Incident toggle: where the org cannot open incidents the flag does nothing.
+const opensIncident = computed(
+  () =>
+    !!props.formData.creates_incident &&
+    (config.isEnterprise === "true" || config.isCloud === "true") &&
+    store?.state?.zoConfig?.incidents_enabled === true,
+);
 
 const summaryText = computed(() => {
   return generateAlertSummary(
@@ -110,6 +121,7 @@ const summaryText = computed(() => {
     undefined,
     props.previewQuery,
     props.generatedSqlQuery,
+    opensIncident.value,
   );
 });
 

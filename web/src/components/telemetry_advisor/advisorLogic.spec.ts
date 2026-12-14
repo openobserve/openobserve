@@ -138,6 +138,10 @@ describe("routes and links", () => {
   it("lands each judgment on the tab that holds its evidence", () => {
     expect(subTabFor("unused_field", "logs")).toBe("fields");
     expect(subTabFor("index_add", "logs")).toBe("index");
+    expect(subTabFor("index_remove", "logs")).toBe("index");
+    expect(subTabFor("index_add_full_text", "logs")).toBe("index");
+    expect(subTabFor("query_use_str_match", "logs")).toBe("index");
+    expect(subTabFor("query_use_match_all", "logs")).toBe("index");
     expect(subTabFor("sensitive_field", "logs")).toBe("sensitive");
     expect(subTabFor("unused_stream", "metrics")).toBe("usage");
   });

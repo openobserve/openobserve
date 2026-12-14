@@ -37,15 +37,13 @@ export function useStreamValues(org: string) {
   const { fetchQueryDataWithHttpStream, cancelStreamQueryBasedOnRequestId } = useHttpStreaming();
   const running = new Set<string>();
 
-  /** `lastIngested` ends the window at the stream's newest data, so a quiet stream still answers. */
-  const readValues = (stream: string, fields: string[], type = "logs", lastIngested = 0) =>
-    new Promise<IdentityValues>((resolve) => {
+  const readField = (stream: string, field: string, type: string, end: number) =>
+    new Promise<string[]>((resolve) => {
       const traceId = generateTraceContext()?.traceId ?? "";
-      const end = windowEnd(lastIngested, WINDOW_US);
-      const found: IdentityValues = {};
+      const found = new Set<string>();
       const finish = () => {
         running.delete(traceId);
-        resolve(found);
+        resolve([...found]);
       };
       running.add(traceId);
       fetchQueryDataWithHttpStream(
@@ -54,7 +52,7 @@ export function useStreamValues(org: string) {
             stream_name: stream,
             start_time: end - WINDOW_US,
             end_time: end,
-            fields,
+            fields: [field],
             size: TOP_VALUES,
             stream_type: type,
             use_cache: false,
@@ -71,8 +69,7 @@ export function useStreamValues(org: string) {
           data: (_request, response) => {
             if (response.type !== "search_response_hits") return;
             for (const hit of response.content?.results?.hits ?? []) {
-              const values = (hit.values ?? []).map((row: any) => String(row.zo_sql_key));
-              found[hit.field] = [...new Set([...(found[hit.field] ?? []), ...values])];
+              for (const row of hit.values ?? []) found.add(String(row.zo_sql_key));
             }
           },
           error: finish,
@@ -80,6 +77,23 @@ export function useStreamValues(org: string) {
         },
       );
     });
+
+  /** `lastIngested` ends the window at the stream's newest data, so a quiet stream still answers. */
+  const readValues = async (
+    stream: string,
+    fields: string[],
+    type = "logs",
+    lastIngested = 0,
+  ): Promise<IdentityValues> => {
+    const end = windowEnd(lastIngested, WINDOW_US);
+    // `_values_stream` answers only the first field of a request, so each field gets its own.
+    const values = await Promise.all(fields.map((field) => readField(stream, field, type, end)));
+    const found: IdentityValues = {};
+    fields.forEach((field, i) => {
+      if (values[i].length) found[field] = values[i];
+    });
+    return found;
+  };
 
   onScopeDispose(() => {
     for (const trace_id of running) cancelStreamQueryBasedOnRequestId({ trace_id, org_id: org });

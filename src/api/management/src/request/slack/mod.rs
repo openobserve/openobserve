@@ -35,21 +35,18 @@ use axum::{
     response::IntoResponse,
 };
 use serde::{Deserialize, Serialize};
-use utoipa::IntoParams;
 
 use crate::common::meta::http::HttpResponse as MetaHttpResponse;
 
 /// Paging query of rows 12 and 20.
-#[derive(Debug, Default, Deserialize, Serialize, IntoParams)]
-#[into_params(parameter_in = Query)]
+#[derive(Debug, Default, Deserialize, Serialize)]
 pub struct CursorQuery {
     /// Slack's `next_cursor` from the previous page.
     pub cursor: Option<String>,
 }
 
 /// Row 20 query.
-#[derive(Debug, Default, Deserialize, Serialize, IntoParams)]
-#[into_params(parameter_in = Query)]
+#[derive(Debug, Default, Deserialize, Serialize)]
 pub struct ChannelsQuery {
     /// Name filter.
     pub q: Option<String>,
@@ -58,8 +55,7 @@ pub struct ChannelsQuery {
 }
 
 /// Row 5 query.
-#[derive(Debug, Default, Deserialize, Serialize, IntoParams)]
-#[into_params(parameter_in = Query)]
+#[derive(Debug, Default, Deserialize, Serialize)]
 pub struct ManifestQuery {
     /// `socket` or `http`.
     pub mode: Option<String>,

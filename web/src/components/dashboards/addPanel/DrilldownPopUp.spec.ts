@@ -17,6 +17,7 @@ import { describe, expect, it, beforeEach, vi, afterEach } from "vitest";
 import { mount, flushPromises } from "@vue/test-utils";
 import DrilldownPopUp from "@/components/dashboards/addPanel/DrilldownPopUp.vue";
 import i18n from "@/locales";
+import { getAllDashboardsByFolderId, getDashboard } from "../../../utils/commons";
 
 // Stub ODialog so tests are deterministic (no Portal/Teleport) and so we can
 // drive primary/secondary button clicks via the emits the component listens to.
@@ -148,13 +149,6 @@ vi.mock("../../../utils/commons", () => ({
       },
     }),
   ),
-}));
-
-vi.mock("@/composables/useLoading", () => ({
-  useLoading: (fn: () => Promise<void>) => ({
-    execute: fn,
-    isLoading: { value: false },
-  }),
 }));
 
 describe("DrilldownPopUp", () => {
@@ -938,6 +932,126 @@ describe("DrilldownPopUp", () => {
       expect(wrapper.vm.getFoldersListLoading).toBeDefined();
       expect(wrapper.vm.getDashboardListLoading).toBeDefined();
       expect(wrapper.vm.getTabListLoading).toBeDefined();
+    });
+  });
+
+  describe("Dependent list loading (latest selection wins)", () => {
+    const deferred = <T>() => {
+      let resolve!: (value: T) => void;
+      const promise = new Promise<T>((r) => (resolve = r));
+      return { promise, resolve };
+    };
+    const tabsOf = (...names: string[]) => ({
+      tabs: names.map((name) => ({ name })),
+      variables: { list: [] },
+    });
+    // Keyed by id (not call order): the variable-names loader fetches the same dashboards.
+    const mockGetDashboardById = (byId: Record<string, Promise<any>>) =>
+      vi
+        .mocked(getDashboard)
+        .mockImplementation((_store: any, dashboardId: any) => byId[dashboardId] as any);
+
+    afterEach(() => {
+      vi.mocked(getDashboard).mockImplementation(() =>
+        Promise.resolve({
+          ...tabsOf("Tab 1", "Tab 2"),
+          variables: { list: [{ name: "var1" }, { name: "var2" }] },
+        } as any),
+      );
+      vi.mocked(getAllDashboardsByFolderId).mockImplementation(() =>
+        Promise.resolve([
+          { title: "Dashboard 1", dashboardId: "dash-1" },
+          { title: "Dashboard 2", dashboardId: "dash-2" },
+        ] as any),
+      );
+    });
+
+    it("loads the new dashboard's tabs when it changes while the previous tab fetch is pending", async () => {
+      const firstFetch = deferred<any>();
+      const secondFetch = deferred<any>();
+      mockGetDashboardById({ "dash-1": firstFetch.promise, "dash-2": secondFetch.promise });
+
+      wrapper = createWrapper();
+      await flushPromises();
+
+      setField(wrapper, "data.folder", "test-folder");
+      await flushPromises();
+      expect(wrapper.vm.form.state.values.data.dashboard).toBe("Dashboard 1");
+      expect(wrapper.vm.getTabListLoading.isLoading.value).toBe(true);
+
+      setField(wrapper, "data.dashboard", "Dashboard 2");
+      await flushPromises();
+
+      secondFetch.resolve(tabsOf("D2 Tab A", "D2 Tab B"));
+      await flushPromises();
+      firstFetch.resolve(tabsOf("D1 Tab A"));
+      await flushPromises();
+
+      expect(wrapper.vm.tabList.map((t: any) => t.value)).toEqual(["D2 Tab A", "D2 Tab B"]);
+      expect(wrapper.vm.form.state.values.data.tab).toBe("D2 Tab A");
+      expect(wrapper.vm.getTabListLoading.isLoading.value).toBe(false);
+    });
+
+    it("keeps the tab select loading until the latest fetch settles, ignoring a stale result", async () => {
+      const firstFetch = deferred<any>();
+      const secondFetch = deferred<any>();
+      mockGetDashboardById({ "dash-1": firstFetch.promise, "dash-2": secondFetch.promise });
+
+      wrapper = createWrapper();
+      await flushPromises();
+      setField(wrapper, "data.folder", "test-folder");
+      await flushPromises();
+      setField(wrapper, "data.dashboard", "Dashboard 2");
+      await flushPromises();
+
+      firstFetch.resolve(tabsOf("D1 Tab A"));
+      await flushPromises();
+      expect(wrapper.vm.getTabListLoading.isLoading.value).toBe(true);
+      expect(wrapper.vm.tabList).toEqual([]);
+      expect(wrapper.vm.form.state.values.data.tab).toBe("");
+
+      secondFetch.resolve(tabsOf("D2 Tab A"));
+      await flushPromises();
+      expect(wrapper.vm.getTabListLoading.isLoading.value).toBe(false);
+      expect(wrapper.vm.form.state.values.data.tab).toBe("D2 Tab A");
+    });
+
+    it("loads the new folder's dashboards when the folder changes while a dashboard fetch is pending", async () => {
+      const firstFetch = deferred<any>();
+      const secondFetch = deferred<any>();
+      wrapper = createWrapper();
+      await flushPromises();
+
+      const byFolderId: Record<string, Promise<any>> = {
+        "folder-1": firstFetch.promise,
+        "folder-2": secondFetch.promise,
+      };
+      vi.mocked(getAllDashboardsByFolderId).mockImplementation(
+        (_store: any, folderId: any) => byFolderId[folderId] as any,
+      );
+      setField(wrapper, "data.folder", "test-folder");
+      await flushPromises();
+      setField(wrapper, "data.folder", "demo-folder");
+      await flushPromises();
+
+      secondFetch.resolve([{ title: "Demo Dashboard", dashboardId: "demo-1" }]);
+      await flushPromises();
+      firstFetch.resolve([{ title: "Dashboard 1", dashboardId: "dash-1" }]);
+      await flushPromises();
+
+      expect(wrapper.vm.dashboardList.map((d: any) => d.value)).toEqual(["Demo Dashboard"]);
+      expect(wrapper.vm.form.state.values.data.dashboard).toBe("Demo Dashboard");
+      expect(wrapper.vm.getDashboardListLoading.isLoading.value).toBe(false);
+    });
+
+    it("keeps the saved tab when opening an existing drilldown for edit", async () => {
+      mockGetDashboardById({ "dash-1": Promise.resolve(tabsOf("Other Tab", "Tab 1")) });
+      wrapper = createWrapper({ isEditMode: true, drilldownDataIndex: 0 });
+      await flushPromises();
+
+      expect(wrapper.vm.tabList.map((t: any) => t.value)).toEqual(["Other Tab", "Tab 1"]);
+      expect(wrapper.vm.form.state.values.data.dashboard).toBe("Dashboard 1");
+      expect(wrapper.vm.form.state.values.data.tab).toBe("Tab 1");
     });
   });
 

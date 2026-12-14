@@ -399,3 +399,17 @@ export const formatUnitValue = (obj: any) => {
   }
   return `${obj.value}${obj.unit}`;
 };
+
+/** The K, M or B step of the number printed by a unit with no magnitude ladder; null for units with one or with text. */
+export const ladderlessNumberStep = (
+  value: number,
+  unit: string,
+): (UnitStep & { scaled: number }) | null => {
+  if (!Number.isFinite(value) || TEXT_UNITS.has(unit) || Object.hasOwn(units, unit)) return null;
+  // percent-1 prints hundredths, so its printed number is a hundred times the value.
+  const printed = unit === "percent-1" ? value * 100 : value;
+  const steps: UnitStep[] = units.numbers;
+  let index = steps.length - 1;
+  while (index > 0 && Math.abs(printed) < steps[index].divisor) index--;
+  return { ...steps[index], scaled: printed / steps[index].divisor };
+};

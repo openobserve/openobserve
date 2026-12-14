@@ -793,6 +793,8 @@ pub async fn init() -> Result<(), anyhow::Error> {
     tokio::task::spawn(db::session::watch());
     // Any node may cache an MCP grant or policy it checked, so every node hears the changes.
     tokio::task::spawn(infra::mcp_oauth::cache::watch());
+    // Routers buffer usage and trigger rows too, and write a health row like every node.
+    tokio::task::spawn(usage_reporting::run());
 
     // Router doesn't need to initialize job
     if LOCAL_NODE.is_router() && LOCAL_NODE.is_single_role() {
@@ -818,8 +820,6 @@ pub async fn init() -> Result<(), anyhow::Error> {
             }
         );
     }
-
-    tokio::task::spawn(usage_reporting::run());
 
     // Public dashboard reads are counted on the querier that owns the slug.
     if LOCAL_NODE.is_querier() {

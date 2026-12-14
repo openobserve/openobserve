@@ -85,4 +85,88 @@ test.describe('Pipeline editor save paths', { tag: ['@pipelines', '@pipelineEdit
     await expect(pm.pipelinesPage.cronToggle).toBeChecked();
     await expect(pm.pipelinesPage.cronInput).toHaveValue(cron);
   });
+
+  test('the source picker disables a stream that a realtime pipeline already reads, and only that stream', async () => {
+    const name = `lpf3_used_${uniqueSuffix()}`;
+    const used = `${name}_src`;
+    const free = `lpf3_free_${uniqueSuffix()}`;
+    made.streams.push(used, free, `${name}_dest`);
+    await seed.ingest(used, [{ msg: 'used stream seed' }]);
+    await seed.ingest(free, [{ msg: 'free stream seed' }]);
+    await pm.apiCleanup.waitForStreamSchema(used);
+    await pm.apiCleanup.waitForStreamSchema(free);
+    // The editor reads the used-streams list once on mount, so the pipeline must exist first.
+    made.pipelines.push(await pm.apiCleanup.createPlainPipeline(name, used));
+
+    await pm.pipelinesPage.openPipelineMenu();
+    await pm.pipelinesPage.addPipeline();
+    await pm.pipelinesPage.selectStream();
+    await pm.pipelinesPage.dragStreamToTarget(pm.pipelinesPage.streamButton);
+
+    await pm.pipelinesPage.enterStreamName(used);
+    await expect(pm.pipelinesPage.streamNameOption(used)).toHaveAttribute('data-disabled', '', { timeout: 15000 });
+    await pm.pipelinesPage.enterStreamName(free);
+    await expect(pm.pipelinesPage.streamNameOption(free)).toBeVisible({ timeout: 15000 });
+    await expect(pm.pipelinesPage.streamNameOption(free)).not.toHaveAttribute('data-disabled');
+  });
+
+  test('leaving the editor with Keep draft marks the list row, and reopening restores the unsaved graph without saving it', async () => {
+    const name = `lpf3_draft_${uniqueSuffix()}`;
+    const source = `${name}_src`;
+    made.streams.push(source, `${name}_dest`);
+    await seed.ingest(source, [{ msg: 'draft seed' }]);
+    await pm.apiCleanup.waitForStreamSchema(source);
+    const id = await pm.apiCleanup.createPlainPipeline(name, source);
+    made.pipelines.push(id);
+
+    await pm.pipelinesPage.openPipelineMenu();
+    await pm.pipelinesPage.openPipelineForEdit(name);
+    await expect(pm.pipelinesPage.pipelineNodeOutputStreamNode).toHaveCount(1, { timeout: 30000 });
+    await pm.pipelinesPage.deleteOutputStreamNode();
+    await expect(pm.pipelinesPage.pipelineNodeOutputStreamNode).toHaveCount(0);
+    await pm.pipelinesPage.cancelEditorKeepingDraft();
+
+    await pm.pipelinesPage.openListFilteredTo(name);
+    await expect(pm.pipelinesPage.draftDot(name)).toBeVisible({ timeout: 15000 });
+    const stored = await seed.getPipeline(id);
+    expect(stored.nodes.filter((n) => n.io_type === 'output'), 'the server copy keeps its destination').toHaveLength(1);
+
+    await pm.pipelinesPage.openPipelineForEdit(name);
+    await pm.pipelinesPage.continueDraft();
+    await expect(pm.pipelinesPage.pipelineNodeInputStreamNode).toBeVisible({ timeout: 15000 });
+    await expect(pm.pipelinesPage.pipelineNodeOutputStreamNode, 'the restored draft has no destination').toHaveCount(0);
+
+    await pm.pipelinesPage.cancelEditorDiscardingDraft();
+    await pm.pipelinesPage.openListFilteredTo(name);
+    await expect(pm.pipelinesPage.draftDot(name)).toHaveCount(0);
+  });
+
+  test('a save from a second tab that loaded the pipeline before the first tab saved is refused with the conflict message', async ({ page }) => {
+    const name = `lpf3_conflict_${uniqueSuffix()}`;
+    const source = `${name}_src`;
+    made.streams.push(source, `${name}_dest`);
+    await seed.ingest(source, [{ msg: 'conflict seed' }]);
+    await pm.apiCleanup.waitForStreamSchema(source);
+    const id = await pm.apiCleanup.createPlainPipeline(name, source);
+    made.pipelines.push(id);
+
+    const pageB = await page.context().newPage();
+    try {
+      const pmB = new PageManager(pageB);
+      for (const tab of [pm, pmB]) {
+        await tab.pipelinesPage.openListFilteredTo(name);
+        await tab.pipelinesPage.openPipelineForEdit(name);
+        await expect(tab.pipelinesPage.pipelineNodeInputStreamNode).toBeVisible({ timeout: 30000 });
+      }
+
+      const first = await pm.pipelinesPage.saveDescriptionViaJsonEditor('lpf3 A');
+      expect(first.status(), await first.text()).toBe(200);
+      const second = await pmB.pipelinesPage.saveDescriptionViaJsonEditor('lpf3 B');
+      expect(second.status(), 'a save carrying the pre-save version must be refused').toBe(409);
+      await expect(pmB.pipelinesPage.errorToast('modified by someone else')).toBeVisible({ timeout: 10000 });
+      expect((await seed.getPipeline(id)).description).toBe('lpf3 A');
+    } finally {
+      await pageB.close();
+    }
+  });
 });

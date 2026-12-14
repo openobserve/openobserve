@@ -45,7 +45,20 @@ pub async fn merge(
     schema: &Schema,
     min_ts: Option<i64>,
 ) -> Result<Option<(Schema, Vec<Field>)>, anyhow::Error> {
-    let ret = infra::schema::merge(org_id, stream_name, stream_type, schema, min_ts).await?;
+    let merged = merge_with_change(org_id, stream_name, stream_type, schema, min_ts).await?;
+    Ok(merged.map(|(schema, delta, _)| (schema, delta)))
+}
+
+/// [merge], also saying whether it created or changed the stored schema.
+pub async fn merge_with_change(
+    org_id: &str,
+    stream_name: &str,
+    stream_type: StreamType,
+    schema: &Schema,
+    min_ts: Option<i64>,
+) -> Result<Option<(Schema, Vec<Field>, infra::schema::MergeChange)>, anyhow::Error> {
+    let ret =
+        infra::schema::merge_with_change(org_id, stream_name, stream_type, schema, min_ts).await?;
 
     // super cluster
     #[cfg(feature = "enterprise")]

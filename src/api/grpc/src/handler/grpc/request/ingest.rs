@@ -21,7 +21,10 @@ use config::{
 use http::StatusCode;
 use infra::errors::{Error, Result};
 use ingestion_common::{IngestUser, SystemJobType};
-use openobserve_core::ingestion::feature_writer::{self, FeatureWriter, WRITER_METADATA_KEY};
+use openobserve_core::ingestion::{
+    feature_writer::{self, FeatureWriter, WRITER_METADATA_KEY},
+    ingestion_service::{STRICT_REPLY_KEY, WRITE_FAILED_MESSAGE},
+};
 use proto::cluster_rpc::{
     IngestionRequest, IngestionResponse, IngestionType, ingest_server::Ingest,
 };
@@ -150,12 +153,21 @@ async fn confirm_writer(
     }
 }
 
-/// A writer must learn of a failed storage write or refused rows; other Logs callers keep a 200.
+/// Whether an internal caller opted in to the reply codes feature writers get.
+fn strict_reply(req: &IngestionRequest) -> bool {
+    req.metadata
+        .as_ref()
+        .and_then(|m| m.data.get(STRICT_REPLY_KEY))
+        .is_some_and(|v| v == "true")
+}
+
+/// A writer or strict caller learns of a failed storage write or refused rows; others keep a 200.
 fn writer_logs_reply(
     writer: Option<FeatureWriter>,
+    strict: bool,
     resp: &ingestion_common::IngestionResponse,
 ) -> Option<IngestionResponse> {
-    writer.map(|_| encode_logs_reply(resp))
+    (writer.is_some() || strict).then(|| encode_logs_reply(resp))
 }
 
 #[tonic::async_trait]
@@ -181,6 +193,7 @@ impl Ingest for Ingester {
         let writer = feature_writer(&request)?;
         let writer_token = writer.and_then(|_| basic_password(request.metadata()));
         let req = request.into_inner();
+        let strict = strict_reply(&req);
         let (org_id, internal_user, is_derived) =
             resolve_caller(writer, user_id.as_deref(), header_org.as_deref(), &req)?;
         if let Some(writer) = writer {
@@ -207,7 +220,7 @@ impl Ingest for Ingester {
                         is_derived,
                     )
                     .await
-                    .map(|resp| metrics_reply = writer_logs_reply(writer, &resp)),
+                    .map(|resp| metrics_reply = writer_logs_reply(writer, strict, &resp)),
                 }
             }
             StreamType::Metrics => {
@@ -297,10 +310,7 @@ impl Ingest for Ingester {
 
         let reply = match resp {
             Ok(_) => metrics_reply.unwrap_or_else(ok_reply),
-            Err(err) => IngestionResponse {
-                status_code: 500,
-                message: err.to_string(),
-            },
+            Err(err) => error_reply(strict, &err),
         };
 
         // metrics
@@ -313,6 +323,18 @@ impl Ingest for Ingester {
             .inc();
 
         Ok(Response::new(reply))
+    }
+}
+
+/// A strict caller gets the error's HTTP code, so it resends only a transient refusal (503).
+fn error_reply(strict: bool, err: &Error) -> IngestionResponse {
+    IngestionResponse {
+        status_code: if strict {
+            i32::from(err.http_status())
+        } else {
+            500
+        },
+        message: err.to_string(),
     }
 }
 
@@ -395,7 +417,7 @@ fn encode_logs_reply(resp: &ingestion_common::IngestionResponse) -> IngestionRes
     if resp.write_failed {
         return IngestionResponse {
             status_code: 500,
-            message: "write to storage failed".to_string(),
+            message: WRITE_FAILED_MESSAGE.to_string(),
         };
     }
     encode_metrics_reply(resp)
@@ -612,17 +634,29 @@ mod tests {
 
     #[test]
     fn a_writer_hears_of_a_failed_storage_write_or_refused_rows() {
-        let writer = Some(FeatureWriter::AutoObserve);
         let failed = metrics_resp(200, 0, None).with_write_failed(true);
-        assert_eq!(writer_logs_reply(writer, &failed).unwrap().status_code, 500);
         let refused = metrics_resp(200, 2, None);
-        assert_eq!(
-            writer_logs_reply(writer, &refused).unwrap().status_code,
-            207
-        );
         let clean = metrics_resp(200, 0, None);
-        assert_eq!(writer_logs_reply(writer, &clean).unwrap().status_code, 200);
-        assert!(writer_logs_reply(None, &failed).is_none());
+        let mut strict = writer_req("_meta", StreamType::Logs, "usage", IngestionType::Usage);
+        assert!(!strict_reply(&strict));
+        strict.metadata = Some(IngestRequestMetadata {
+            data: HashMap::from([(STRICT_REPLY_KEY.to_string(), "true".to_string())]),
+        });
+        assert!(strict_reply(&strict));
+        for (writer, strict) in [(Some(FeatureWriter::AutoObserve), false), (None, true)] {
+            let code = |resp| writer_logs_reply(writer, strict, resp).unwrap().status_code;
+            assert_eq!(code(&failed), 500);
+            assert_eq!(code(&refused), 207);
+            assert_eq!(code(&clean), 200);
+        }
+        assert!(writer_logs_reply(None, false, &failed).is_none());
+        for (strict, err, code) in [
+            (true, Error::ResourceError(String::new()), 503),
+            (true, Error::IngestionError(String::new()), 400),
+            (false, Error::ResourceError(String::new()), 500),
+        ] {
+            assert_eq!(error_reply(strict, &err).status_code, code, "{err:?}");
+        }
     }
 
     async fn meta_store() {

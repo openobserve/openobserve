@@ -9562,6 +9562,10 @@
     "chartTooltipSingle": "単一",
     "chartTooltipAll": "すべての系列",
     "tooltipSort": "ツールチップの並び順",
+    "tooltipTimeFormat": "ツールチップの時刻形式",
+    "tooltipTimeFormatDateTime": "日付と時刻",
+    "tooltipTimeFormatDate": "日付のみ",
+    "tooltipTimeFormatTime": "時刻のみ",
     "sortNone": "なし",
     "sortUnsorted": "並べ替えなし",
     "connectNullsThreshold": "最大ギャップ接続 (秒)",
@@ -10492,7 +10496,7 @@
     },
     "queryTypeSelector": {
       "changeQueryMode": "クエリモードを変更",
-      "changeQueryModeConfirm": "クエリモードを変更してもよろしいですか？X軸、Y軸、フィルターに保存されたデータは消去されます。"
+      "changeQueryModeConfirm": "クエリモードを変更してもよろしいですか？追加したフィールドとフィルターはクリアされます。"
     },
     "customChartConfirmDialog": {
       "alsoReplaceQuery": "クエリをサンプルクエリに置き換える",
@@ -10573,6 +10577,9 @@
       "flameGraphTopStacksBody": "クエリが行数上限に達したため、上位 {count} スタックのみが描画され、合計もその分のみ計上されます。 | クエリが行数上限に達したため、上位 {count} スタックのみが描画され、合計もその分のみ計上されます。",
       "flameGraphQueryOrderStacksChip": "クエリ順の {count} スタック | クエリ順の {count} スタック",
       "flameGraphQueryOrderStacksBody": "クエリが値を降順に並べ替えられないまま行数上限に達したため、{count} スタックがクエリの順序で描画され、最大のものが欠ける可能性があり、合計もその分のみ計上されます。最大のものを残すには、値を降順に並べ替えてください。 | クエリが値を降順に並べ替えられないまま行数上限に達したため、{count} スタックがクエリの順序で描画され、最大のものが欠ける可能性があり、合計もその分のみ計上されます。最大のものを残すには、値を降順に並べ替えてください。",
+      "unmappedTextChip": "{count} 件の未マッピング値 | {count} 件の未マッピング値",
+      "unmappedTextTitle": "未マッピングのテキスト値",
+      "unmappedTextBody": "値フィールドは数値またはマッピング済みである必要があります: {count} 個のセルに値マッピングのないテキストがあります。 | 値フィールドは数値またはマッピング済みである必要があります: {count} 個のセルに値マッピングのないテキストがあります。",
       "boxplotCappedChip": "サンプリング統計",
       "boxplotCappedTitle": "先頭の行のみに基づく統計",
       "boxplotCappedBody": "統計ではクエリが返した最初の {count} 行のみを使用します。ビルダーモードでは正確な統計が得られます。 | 統計ではクエリが返した最初の {count} 行のみを使用します。ビルダーモードでは正確な統計が得られます。",
@@ -10872,8 +10879,11 @@
       "hostmapNoData": "データなし",
       "hostmapNoGroup": "(なし)",
       "hostmapCellCap": "{total} 個中 {shown} 個のセルを表示しています。",
+      "hostmapCellCapAtLeast": "少なくとも {total} 個中 {shown} 個のセルを表示しています。",
+      "hostmapRowsCut": "結果は {rows} 行で打ち切られました。一部のホストが欠けている可能性があります。",
       "hostmapValueNotNumeric": "値フィールドは数値またはマッピング済みである必要があります: テキスト値には値マッピングを追加してください",
       "hostmapTextUnmapped": "数値ではなく、一致する値マッピングもありません",
+      "hostmapUnmappedText": "未マッピングのテキスト",
       "hostmapGroupHighest": "最大: {value}",
       "hostmapDuplicate": "{count} 個のセルがこの名前を共有しています | {count} 個のセルがこの名前を共有しています",
       "hostmapMoreLabels": "+{count} 件のラベル | +{count} 件のラベル",
@@ -30204,7 +30214,6 @@
     "rotationPreviewEmpty": "担当者と最初の引き継ぎを選ぶと、誰がオンコールかを確認できます。",
     "rotationPreviewNow": "現在 – {until}",
     "defaultRotationName": "ローテーション",
-    "teamCreatedWithoutMembers": "チームは作成されましたが、メンバーを追加できませんでした。メンバータブで追加してください。",
     "teamCreatedWithoutRotation": "チームとメンバーは作成されましたが、ローテーションを保存できませんでした。スケジュールタブで設定してください。",
     "membersNextStep": "次: スケジュールを開いて、誰がプライマリか、どの頻度で引き継ぐかを指定します。",
     "scheduleNeedsMembers": "最初にメンバータブで人を追加してください。ローテーションにはチームに所属している人だけを含められます。",
@@ -40122,7 +40131,8 @@
       "metrics": "メトリクス",
       "traces": "トレース",
       "sensitive": "機密",
-      "ignored": "無視済み"
+      "ignored": "無視済み",
+      "applied": "適用済み"
     },
     "sub": {
       "usage": "使用状況",
@@ -40155,7 +40165,8 @@
       "restore": "復元",
       "shortenRetention": "保持期間を短縮",
       "streamSettings": "ストリーム設定",
-      "openLogs": "ログで開く"
+      "openLogs": "ログで開く",
+      "drop": "破棄…"
     },
     "off": {
       "title": "テレメトリのボリュームがどこに使われているかを確認",
@@ -40239,6 +40250,7 @@
       "gateAge": "まだ未使用と判定されていません。ストリームの経過期間が {window} 日のウィンドウより短いためです。"
     },
     "period": {
+      "patternCoverage": "直近 {days} 日間のうち {covered} 日分のテキストパターンを集計",
       "queries": "クエリ: 過去 {days} 日間",
       "sizes": "{queries} · サイズ: 過去 7 日間からサンプリングした {files} ファイル、{time}",
       "values": "行: 過去 24 時間、フィールドを開いたときにクエリされます",
@@ -40384,6 +40396,246 @@
       "storedNote": "結果はこの組織自身のストリームに保存されます。Advisor は通知を送信せず、それ自体では何も変更しません。",
       "rulesHeading": "検出結果の判定方法",
       "rulesNote": "これらのルールはすべての組織で共通です。ある検出結果がお客様のケースに当てはまらない場合は、その検出結果を無視してください。"
+    },
+    "rule": {
+      "where": "条件",
+      "and": "かつ",
+      "field": "フィールド",
+      "value": "値",
+      "listValue": "値(カンマ区切り)",
+      "removeTerm": "この条件を削除",
+      "addTerm": "条件を追加",
+      "operators": {
+        "in": "のいずれか",
+        "not_in": "のいずれでもない",
+        "contains": "を含む",
+        "not_contains": "を含まない",
+        "re_match": "正規表現に一致する",
+        "re_not_match": "正規表現に一致しない",
+        "is_null": "が null",
+        "is_not_null": "が null ではない",
+        "is_empty": "が空",
+        "is_not_empty": "が空ではない"
+      },
+      "title": {
+        "rows": "行を破棄",
+        "field": "フィールドを破棄",
+        "stream": "メトリクスを破棄"
+      },
+      "condition": "条件",
+      "runAgain": "再度プレビュー",
+      "applied": "適用しました",
+      "existing": "このルールはすでに追跡されています。{by} が {time} に登録しました。",
+      "openApplied": "適用済みを開く",
+      "volume": "破棄されるもの",
+      "countLine": "過去 7 日間の {total} 行中 {matched} 行が一致します({share})。1 日あたり約 {perDay} 行、{bytes} です。",
+      "countLineNoBytes": "過去 7 日間の {total} 行中 {matched} 行が一致します({share})。1 日あたり約 {perDay} 行です。",
+      "countLinePartial": "これまでに読み取った {total} 行のうち {matched} 行が一致します。集計が途中で打ち切られたため、1 日あたりの値は表示しません。",
+      "streamLine": "1 日あたり {bytes}、{rows} 行です。 | 1 日あたり {bytes}、{rows} 行です。",
+      "fieldLine": "1 日あたり約 {bytes}。ストリームの保存バイト数の {share} に相当し、行の {empty} で空です。",
+      "fieldNoSize": "最新のサンプルには、このフィールドのサイズがありません。",
+      "periodCount": "あなたの権限で、過去 {days} 日間を今カウントしました。バイト数はストリームの平均行サイズを使用しています。",
+      "periodSample": "フィールドサイズは {time} のサンプルから推定しています。",
+      "periodVolume": "{time} の実行時点のストリーム量です。",
+      "dependencies": "データが減る対象(過去 {days} 日間)",
+      "dependenciesWarning": "保存済みオブジェクトまたはクエリが、このルールで破棄されるデータを読み取っています。ルールが適用されると、見えるデータが減ります。",
+      "dependenciesNone": "チェックした対象のうち、このルールで破棄されるデータを読み取るものはありません。",
+      "checked": "チェック対象: ダッシュボード、アラート、パイプライン、過去 {days} 日間のクエリ。",
+      "checkedObjects": "チェック対象: ダッシュボード、アラート、パイプライン。",
+      "why": "理由",
+      "reason": {
+        "names_field": "ルールのフィールドを使用",
+        "reads_stream": "このストリームを読み取り",
+        "unknown_fields": "ストリームを読み取り。フィールドは不明",
+        "unparsed": "クエリを解析できませんでした"
+      },
+      "queriesAffected": "破棄される値でルールのフィールドを絞り込むクエリ",
+      "searches": "{count} 件のクエリ | {count} 件のクエリ",
+      "counts": {
+        "hiddenObjects": "開けない保存済みオブジェクト {count} 件 | 開けない保存済みオブジェクト {count} 件",
+        "collapsedObjects": "{count} 件の保存済みオブジェクトがルールのフィールドなしでストリームを読み取り、一致する行が失われます | {count} 件の保存済みオブジェクトがルールのフィールドなしでストリームを読み取り、一致する行が失われます",
+        "hiddenQueries": "影響を受ける {count} 件のクエリが、読み取れないストリームを読み取っています | 影響を受ける {count} 件のクエリが、読み取れないストリームを読み取っています",
+        "unfilteredQueries": "{count} 件のクエリがルールのフィールドなしでストリームを読み取り、一致する行が失われます | {count} 件のクエリがルールのフィールドなしでストリームを読み取り、一致する行が失われます",
+        "disjointQueries": "{count} 件のクエリが、ルールが保持する値で絞り込んでいます | {count} 件のクエリが、ルールが保持する値で絞り込んでいます",
+        "unparsedQueries": "{count} 件のクエリを解析できませんでした | {count} 件のクエリを解析できませんでした",
+        "streamQueries": "{count} 件のクエリがこのストリームを読み取りました | {count} 件のクエリがこのストリームを読み取りました",
+        "field": {
+          "filter": "このフィールドへのフィルター参照 {count} 件 | このフィールドへのフィルター参照 {count} 件",
+          "group": "このフィールドでグループ化または集計したクエリ {count} 件 | このフィールドでグループ化または集計したクエリ {count} 件",
+          "select": "このフィールドを選択したクエリ {count} 件 | このフィールドを選択したクエリ {count} 件"
+        }
+      },
+      "notChecked": "未チェック: {kinds}",
+      "queriesTruncated": "頻度の高い検索のみを確認しました。頻度の低い検索は確認していません。",
+      "queryTextsMissing": "検索は確認していません。使用状況データに検索テキストがありません。",
+      "pathTitle": "破棄する場所",
+      "atSender": "送信側",
+      "inPipeline": "パイプライン内",
+      "senderNote": "転送量と従量課金の取り込み量を節約できます。送信側にブロックを追加してから、ここに戻って「適用しました」をクリックしてください。",
+      "keys": "送信側での名前",
+      "keysHelp": "スニペットと Fleet の変更には右側の名前が使われます。保存された名前は送信側で使われている名前と異なる場合があります。異なる場合は修正してください。",
+      "storedName": "保存された名前",
+      "senderName": "送信側での名前",
+      "pipelineNote": "ストリームのリアルタイムパイプラインに、この条件に一致するレコードを保持する条件ノードを追加し、「適用しました」をクリックしてください。取り込みは引き続き課金されます。",
+      "vrlNote": "この関数をストリームのリアルタイムパイプラインに追加し、「適用しました」をクリックしてください。取り込みは引き続き課金されます。",
+      "writeCondition": "条件で行を破棄",
+      "writeConditionHelp": "独自の条件を記述してください。プレビューで一致する行数をカウントします。",
+      "tracked": "このルールは「適用済み」で追跡されています",
+      "trackFailed": "ルールを登録できませんでした: {message}",
+      "saveDraft": "Fleet ドラフトとして保存",
+      "createPipeline": "パイプラインを作成",
+      "extendPipeline": "パイプラインに追加",
+      "otherSenders": "Fleet が管理していない送信元には、同じブロックを手動で追加してください。",
+      "pipelineCreate": "アドバイザーはリアルタイムパイプライン {name} を作成します。このストリームから下の条件を通し、同じストリームに戻します。ストリームで使えるパイプラインは 1 つだけで、その枠を使用します。",
+      "pipelineExtend": "アドバイザーは、下の条件を自身のパイプライン {name} に追加します。",
+      "pipelineAutoNote": "パイプラインはこの条件に一致するレコードを保持します。取り込み分は引き続き課金対象です。",
+      "draftSaved": "Fleet ドラフトとして保存し、「適用済み」で追跡しています。Fleet で公開してロールアウトしてください。",
+      "pipelineSaved": "パイプラインを保存し、ルールを「適用済み」で追跡しています"
+    },
+    "applied": {
+      "count": "追跡中のルール {count} 件 | 追跡中のルール {count} 件",
+      "kind": {
+        "rows": "行",
+        "field": "フィールド",
+        "stream": "メトリクス"
+      },
+      "wholeStream": "ストリーム全体",
+      "path": {
+        "collector_manual": "送信側",
+        "pipeline_manual": "パイプライン内",
+        "fleet": "Fleet ドラフト",
+        "pipeline": "アドバイザーのパイプライン"
+      },
+      "drops": "破棄するもの",
+      "where": "適用日時",
+      "registeredBy": "登録者",
+      "registeredAt": "登録日時",
+      "empty": "追跡中のルールはありません",
+      "emptyHelp": "ルールを適用して「適用しました」をクリックすると、ここに表示されます。",
+      "effect": "効果",
+      "stop": "追跡を停止",
+      "stopTitle": "このルールの追跡を停止しますか?",
+      "stopMessage": "Advisor はこのルールを忘れます。送信側またはパイプラインでの変更はそのまま残るため、そちらで元に戻してください。",
+      "stopped": "ルールの追跡を停止しました",
+      "stopFailed": "追跡を停止できませんでした: {message}",
+      "pending": "保留中",
+      "streamDeleted": "ストリーム削除済み"
+    },
+    "effect": {
+      "titleRows": "破棄: {rule}",
+      "titleField": "破棄したフィールド: {field}",
+      "titleStream": "破棄したメトリクス: {stream}",
+      "meta": "{stream} · {path} · 作成者 {by} · 登録 {time}",
+      "chart": {
+        "rows": "条件に一致する 1 日あたりの行数",
+        "field": "{field} を含む 1 日あたりの行数",
+        "stream": "受信した 1 日あたりの行数"
+      },
+      "dayValue": {
+        "rows": "一致する行 {count} 件 | 一致する行 {count} 件",
+        "field": "フィールドを含む行 {count} 件 | フィールドを含む行 {count} 件",
+        "stream": "{count} 行 | {count} 行"
+      },
+      "markRegistered": "破線はルールが登録された時点({time})を示します。",
+      "markRollout": "破線はロールアウトが開始された時点({time})を示します。",
+      "chartEnds": "グラフは開始から 30 日で終わります({time} まで)。下の状態は登録前の 1 週間と直近 1 日を比較しています。",
+      "cards": {
+        "since": "以降 1 日あたり {count}",
+        "notYet": "まだ測定できません",
+        "before": "前の週は 1 日あたり {count}",
+        "saved": "節約量",
+        "savedValue": "1 日あたり ≈ {bytes}",
+        "nothingSaved": "まだ節約はありません",
+        "savedFrom": "前週のデータから、ストリームの平均サイズで推定しています。",
+        "savedLater": "ルールが有効になると表示されます。",
+        "others": "その他のデータ",
+        "notApplicable": "該当なし",
+        "othersNote": {
+          "field": "フィールドルールは行数を変えません。",
+          "stream": "メトリクス全体を意図的に削除しています。"
+        },
+        "othersLater": "ルールが有効になるとチェックされます",
+        "othersFell": "その他の行が減少しました",
+        "nothingElseLost": "ほかに失われたデータはありません"
+      },
+      "openFleet": "Fleet で開く",
+      "openPipeline": "パイプラインを開く",
+      "streamDeleted": "ストリーム {stream} は削除されたため、測定する対象がありません。不要になったらルールの追跡を停止してください。",
+      "leftBehind": {
+        "collector_manual": "ブロックは送信側の設定に残ります。このストリームに書き込む送信側がなくなった場合は、そこで削除してください。",
+        "pipeline_manual": "条件または関数はパイプラインに残り、この名前のストリームが作成されると再び動作します。不要な場合は、そこで削除してください。",
+        "fleet": "変更は Fleet の構成に残ります。不要な場合は、この変更を含まないバージョンを公開してください。",
+        "pipeline": "アドバイザーのパイプラインはストリームと一緒には削除されておらず、この名前のストリームが作成されると再び動作します。不要な場合は、パイプライン画面で削除してください。"
+      },
+      "state": {
+        "in_effect": "有効",
+        "not_in_effect": "無効",
+        "unknown": "不明",
+        "no_baseline": "測定対象なし",
+        "too_early": "早すぎます",
+        "incomplete": "不完全"
+      },
+      "explain": {
+        "in_effect": "ルールで破棄されるデータの受信が止まりました。",
+        "not_in_effect": "ルールで破棄されるデータがまだ届いています。変更がすべての送信側に反映されているか、および推測されたキーを確認してください。",
+        "unknown": "何も届いていませんが、ストリーム全体も停止しているため、送信側の障害と正常に動作しているルールを区別できません。",
+        "no_baseline": "ルールが登録される前の 1 週間に、ルールで破棄されるデータは保存されていません。データが届かなかったか、その週がストリームの保持期間を過ぎています。",
+        "too_early": "ルールは 1 時間以内に登録されました。後でもう一度開いてください。",
+        "incomplete": "集計が途中で打ち切られたため、ルールの効果を判断できません。後でもう一度開いてください。",
+        "unknownStream": "ストリームは停止しましたが、送信元の故障でも同じことが起こります。変更の Fleet ロールアウトが完了すると有効と見なされます。"
+      },
+      "quantity": {
+        "rows": "1 日あたりの一致行数: 以前 {before}、以降 {after}",
+        "field": "フィールドを含む 1 日あたりの行数: 以前 {before}、以降 {after}",
+        "stream": "1 日あたりの行数: 以前 {before}、以降 {after}"
+      },
+      "others": "1 日あたりのその他の行数: 以前 {before}、以降 {after}",
+      "collateral": "ルールに一致しない行が半分以上減少しました。変更が破棄すべきものだけを破棄しているか確認してください。",
+      "period": "以前: ルールが登録された {registered} までの 7 日間。以降: {since} から。",
+      "undo": {
+        "collector_manual": "元に戻すには、送信側の設定からブロックを削除してください。",
+        "pipeline_manual": "元に戻すには、ストリームのパイプラインから条件または関数を削除してください。",
+        "fleet": "元に戻すには、Fleet で構成の前のバージョンを公開します。",
+        "pipeline": "元に戻すには、アドバイザーのパイプラインから条件を削除するか、パイプラインを無効にします。"
+      },
+      "fleet": {
+        "draft_in_fleet": "Fleet でドラフト",
+        "draft_discarded": "ドラフト破棄済み",
+        "published_not_rolled_out": "公開済み・未ロールアウト",
+        "rolling_out": "ロールアウト中",
+        "rolled_out": "ロールアウト済み",
+        "where": "{config} · {pipeline}",
+        "explain": {
+          "draft_in_fleet": "変更は構成のドラフトにあります。Fleet で公開してください。",
+          "draft_discarded": "ドラフトにも後のバージョンにも変更がありません。破棄または削除されました。",
+          "published_not_rolled_out": "バージョン {version} に変更が含まれています。まだ実行しているフリートはありません。",
+          "rolling_out": "バージョン {version} は {time} からロールアウト中です。",
+          "rolled_out": "バージョン {version} は {time} からフリートで実行されています。"
+        }
+      },
+      "tooEarlyRollout": "ロールアウト開始から 1 時間未満です。後でもう一度開いてください。",
+      "periodRollout": "前: ロールアウトが始まった {registered} までの 7 日間。以降: {since} から。"
+    },
+    "fleet": {
+      "title": "Fleet",
+      "none": "このデータを OpenObserve に送信している Fleet の構成はありません。",
+      "pick": "構成とパイプラインを選択",
+      "option": "{config}: {pipeline}",
+      "blocked": "{config}: {reason}",
+      "present": "{config}: {pipeline} はすでにこのルールを実行しています",
+      "shared": "{config}: {pipeline} は {others} にもエクスポートするため、候補に表示されません",
+      "confirmUnresolved": "このパイプラインは {stream} に送信します",
+      "refused": "ドラフトは提示されません: {reason}。下のブロックを使用してください。",
+      "onDraft": "構成の開いているドラフトを編集します。",
+      "onVersion": "最新の公開済みバージョン {version} を編集します。",
+      "draftNote": "ドラフトとして保存されただけです。Fleet で確認、公開、ロールアウトしてください。"
+    },
+    "objectKinds": {
+      "dashboard": "ダッシュボード",
+      "alert": "アラート",
+      "pipeline": "パイプライン",
+      "anomaly_detection": "異常検知",
+      "saved_views": "保存済みビュー"
     }
   }
 }

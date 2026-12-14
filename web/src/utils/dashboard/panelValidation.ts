@@ -22,6 +22,7 @@ import {
   Y_AXIS_SCALES,
 } from "@/utils/dashboard/cartesianOptions";
 import { TOOLTIP_SORT_VALUES } from "@/utils/dashboard/tooltipSort";
+import { TOOLTIP_TIME_FORMAT_VALUES } from "@/utils/dashboard/dateTimeUtils";
 import { isOneQueryChart, type OneQueryType } from "@/utils/dashboard/chartTypeGroups";
 import { isAdditiveSizeField, SUNBURST_MAX_LEVELS } from "@/utils/dashboard/convertSunburstData";
 import { STAT_TEXT_MODES } from "@/utils/dashboard/metricOptions";
@@ -391,6 +392,41 @@ const validateFunction = (t: TranslateFn, funcConfig: any, fieldPath: string, er
   });
 };
 
+/** The axis names a chart type's field errors use, so they match the slots the editor shows. */
+export const panelAxisLabels = (t: TranslateFn, chartType?: string): { x: string; y: string } => {
+  if (chartType === "table") return { x: t("panel.firstColumn"), y: t("panel.otherColumn") };
+  if (chartType === "h-bar") return { x: t("panel.yAxisShort"), y: t("panel.xAxisShort") };
+  if (chartType === "hostmap") return { x: t("panel.hostmapEntity"), y: t("panel.hostmapValue") };
+  return { x: t("panel.xAxisShort"), y: t("panel.yAxisShort") };
+};
+
+const validateHostmapFieldCounts = (
+  t: TranslateFn,
+  fields: { x?: unknown[]; y?: unknown[]; breakdown?: unknown[] },
+  errors: string[],
+  xAxisLabel: string,
+  yAxisLabel: string,
+  pageKey: string,
+) => {
+  if (fields?.y?.length !== 1) {
+    const errorMsg =
+      pageKey === "logs"
+        ? t("dashboard.utils.unableToExtractValueField")
+        : t("dashboard.utils.addOneFieldFor", { label: yAxisLabel });
+    errors.push(errorMsg);
+  }
+  if (fields?.x?.length !== 1) {
+    const errorMsg =
+      pageKey === "logs"
+        ? t("dashboard.utils.unableToExtractGroupingField")
+        : t("dashboard.utils.addOneFieldFor", { label: xAxisLabel });
+    errors.push(errorMsg);
+  }
+  if ((fields?.breakdown?.length ?? 0) > HOSTMAP_MAX_GROUP_LEVELS) {
+    errors.push(t("dashboard.utils.hostmapTooManyGroups", { count: HOSTMAP_MAX_GROUP_LEVELS }));
+  }
+};
+
 /**
  * Shared validation logic for panel field configuration based on chart type
  *
@@ -651,23 +687,7 @@ const validateChartFieldsConfiguration = (
     }
 
     case "hostmap": {
-      if (fields?.y?.length !== 1) {
-        const errorMsg =
-          pageKey === "logs"
-            ? t("dashboard.utils.unableToExtractValueField")
-            : t("dashboard.utils.addOneFieldFor", { label: yAxisLabel });
-        errors.push(errorMsg);
-      }
-      if (fields?.x?.length !== 1) {
-        const errorMsg =
-          pageKey === "logs"
-            ? t("dashboard.utils.unableToExtractGroupingField")
-            : t("dashboard.utils.addOneFieldFor", { label: xAxisLabel });
-        errors.push(errorMsg);
-      }
-      if ((fields?.breakdown?.length ?? 0) > HOSTMAP_MAX_GROUP_LEVELS) {
-        errors.push(t("dashboard.utils.hostmapTooManyGroups", { count: HOSTMAP_MAX_GROUP_LEVELS }));
-      }
+      validateHostmapFieldCounts(t, fields, errors, xAxisLabel, yAxisLabel, pageKey);
       break;
     }
     case "stacked":
@@ -815,20 +835,28 @@ export const validateSQLPanelFields = (
   pageKey?: string,
 ) => {
   const isPromQLMode = panelData?.queryType === "promql";
-  if (
-    !isPromQLMode &&
-    !panelData?.queries?.[queryIndex]?.customQuery &&
-    isFieldsValidationRequired
-  ) {
+  if (isPromQLMode || !isFieldsValidationRequired) return;
+  const query = panelData?.queries?.[queryIndex];
+  if (!query?.customQuery) {
     // Validate fields configuration based on chart type
     validateChartFieldsConfiguration(
       t,
       panelData?.type,
-      panelData?.queries?.[queryIndex]?.fields ?? {},
+      query?.fields ?? {},
       errors,
       currentXLabel,
       currentYLabel,
       pageKey,
+    );
+  } else if (panelData?.type === "hostmap") {
+    // A host map has no cells without its entity, so a custom query must map its fields too.
+    validateHostmapFieldCounts(
+      t,
+      query.fields ?? {},
+      errors,
+      currentXLabel,
+      currentYLabel,
+      pageKey ?? "dashboard",
     );
   }
 };
@@ -1176,6 +1204,7 @@ const TOOLTIP_MODE_VALUES: readonly unknown[] = [...CARTESIAN_TOOLTIP_MODES, "se
 const CARTESIAN_CHOICE_KEYS: ReadonlyArray<[string, I18nKey, readonly unknown[]]> = [
   ["tooltip_mode", "dashboard.chartTooltipMode", TOOLTIP_MODE_VALUES],
   ["tooltip_sort", "dashboard.tooltipSort", TOOLTIP_SORT_VALUES],
+  ["tooltip_time_format", "dashboard.tooltipTimeFormat", TOOLTIP_TIME_FORMAT_VALUES],
   ["y_axis_scale", "dashboard.yAxisScale", Y_AXIS_SCALES],
   ["y_axis_log_base", "dashboard.yAxisLogBase", Y_AXIS_LOG_BASES],
   ["line_style", "dashboard.lineStyle", LINE_STYLES],
@@ -1591,19 +1620,7 @@ export const validatePanel = (
     }
   } else {
     // Calculate the x and y axis labels based on chart type
-    const currentXLabel =
-      panelData?.data?.type === "table"
-        ? t("panel.firstColumn")
-        : panelData?.data?.type === "h-bar"
-          ? t("panel.yAxisShort")
-          : t("panel.xAxisShort");
-
-    const currentYLabel =
-      panelData?.data?.type === "table"
-        ? t("panel.otherColumn")
-        : panelData?.data?.type === "h-bar"
-          ? t("panel.xAxisShort")
-          : t("panel.yAxisShort");
+    const { x: currentXLabel, y: currentYLabel } = panelAxisLabels(t, panelData?.data?.type);
 
     // Validate panel fields based on chart type for all queries
     const queries = panelData?.data?.queries ?? [];

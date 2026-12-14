@@ -124,8 +124,8 @@ export class LogsPage {
         this.yearSelector = (year) => `[data-test="year-selector-${year}"]`;
         this.startTimeField = '[data-test="datetime-start-time"]';
         this.endTimeField = '[data-test="datetime-end-time"]';
-        this.startTimeInput = '[data-test="datetime-start-time"] input[type="time"]';
-        this.endTimeInput = '[data-test="datetime-end-time"] input[type="time"]';
+        this.startTimeInput = '[data-test="datetime-start-time"] input';
+        this.endTimeInput = '[data-test="datetime-end-time"] input';
         this.showQueryToggle = '[data-test="logs-search-bar-show-query-toggle-btn"]';
         this.fieldListCollapseButton = '[data-test="logs-search-field-list-collapse-btn"]';
         this.savedViewsButton = '[data-test="logs-search-bar-utilities-menu-btn"]';
@@ -564,6 +564,8 @@ export class LogsPage {
         // The settled status dot is the only analyze-mode id besides the in-flight elapsed counter.
         this.queryPlanAnalyzeSettled = `${this.queryPlanDialog} [data-test^="query-plan-mode-analyze-"]:not([data-test$="-elapsed"])`;
         this.queryPlanModeAnalyzeDone = `${this.queryPlanDialog} [data-test="query-plan-mode-analyze-done"]`;
+        this.queryPlanModeAnalyzeFailed = `${this.queryPlanDialog} [data-test="query-plan-mode-analyze-failed"]`;
+        this.queryPlanAnalyzeNotice = `${this.queryPlanDialog} [data-test="query-plan-analyze-notice"]`;
         this.queryPlanAnalyzeWarning = `${this.queryPlanDialog} [data-test="query-plan-analyze-warning"]`;
         this.queryPlanAnalyzeBarWarning = `${this.queryPlanDialog} [data-test="query-plan-analyze-bar-warning"]`;
         this.queryPlanAnalyzeBarSuccess = `${this.queryPlanDialog} [data-test="query-plan-analyze-bar-success"]`;
@@ -7345,33 +7347,23 @@ export class LogsPage {
     }
 
     async clickTimeCell() {
-        // Post-UX-revamp: time input is a native <input type="time"> inside datetime-start-time
-        const timeInput = this.page.locator('[data-test="datetime-start-time"] input[type="time"]').first();
+        const timeInput = this.page.locator(this.startTimeInput).first();
         await timeInput.waitFor({ state: 'visible', timeout: 5000 });
         return await timeInput.click();
     }
 
+    /** Types into the Start time field and presses Enter, which is when the field reads what was typed. */
     async fillTimeCellWithInvalidValue(value) {
-        // Use fill() with the value and rely on the component's validation to surface
-        // the error state, rather than bypassing browser validation via evaluate().
-        const timeInput = this.page.locator('[data-test="datetime-start-time"] input[type="time"]').first();
+        const timeInput = this.page.locator(this.startTimeInput).first();
         await timeInput.waitFor({ state: 'visible', timeout: 5000 });
-        const currentValue = await timeInput.inputValue().catch(() => '');
-        await timeInput.fill('');
         await timeInput.fill(value);
-        // Verify the input reflects the attempted value (or its best-effort parse)
-        const newValue = await timeInput.inputValue().catch(() => '');
-        if (newValue !== value) {
-            // Browser rejected or parsed the value — that's the expected error path
-            return { rejected: true, originalValue: currentValue, newValue };
-        }
-        return { rejected: false, originalValue: currentValue, newValue };
+        await timeInput.press('Enter');
     }
 
-    async expectErrorIconVisible() {
-        // O2 OInput error state uses data-test="o-input-error" scoped to the datetime container
-        const errorIcon = this.page.locator('[data-test="datetime-start-time"] [data-test="o-input-error"]').first();
-        return await expect(errorIcon).toBeVisible({ timeout: 5000 });
+    /** The Start time field keeps a time it cannot read and says why below it. */
+    async expectStartTimeErrorVisible(message = 'Enter a time as HH:MM:SS.') {
+        const error = this.page.locator(`${this.startTimeField} [role="alert"]`).first();
+        await expect(error).toHaveText(message, { timeout: 5000 });
     }
 
     async expectResultErrorDetailsButtonVisible() {
@@ -11980,6 +11972,13 @@ export class LogsPage {
         await expect(this.page.locator(this.queryPlanAnalyzeBarSuccess)).toHaveCount(0);
     }
 
+    /** A failed EXPLAIN ANALYZE run must show the failed marker and the error notice, never the success bar. */
+    async expectAnalyzeShownAsFailed() {
+        await expect(this.page.locator(this.queryPlanModeAnalyzeFailed)).toBeVisible();
+        await expect(this.page.locator(this.queryPlanAnalyzeNotice)).toBeVisible();
+        await expect(this.page.locator(this.queryPlanAnalyzeBarSuccess)).toHaveCount(0);
+    }
+
     /** The logs table delegates scrolling to an unnamed ancestor, so resolve it at runtime. */
     async getResultsScrollTop() {
         return await this.page.locator(this.logsSearchResultLogsTable).evaluate((el) => {
@@ -12441,7 +12440,7 @@ export class LogsPage {
             '[data-test="end-time-input"]',
             '[data-test="start-time-field"] input',
             '[data-test="end-time-field"] input',
-            'input[type="time"]',
+            this.startTimeInput,
             '[aria-label*="time" i] input',
             '[aria-label*="Time" i]',
         ];
@@ -15416,6 +15415,12 @@ export class LogsPage {
 
     recentSearchesFocusDropdown() {
         return this.page.locator('[data-test="recent-searches-focus-dropdown"]');
+    }
+
+    /** ArrowDown from an empty editor hands keyboard focus to the first recent-searches row. */
+    async focusFirstRecentSearchRow() {
+        await this.page.keyboard.press('ArrowDown');
+        await expect(this.recentSearchesFocusDropdown().locator('[data-recent-row]:focus')).toHaveCount(1);
     }
 
     async getRecentFocusRowTimes() {
