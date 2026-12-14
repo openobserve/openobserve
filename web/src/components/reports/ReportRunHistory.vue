@@ -432,10 +432,12 @@ watch(orgId, () => {
   searchableRunKeys.value = new Set();
   historyDisabled.value = false;
 });
-// A run leaving `pending` swaps in a page key whose fresh cache can predate the run, hiding its row.
+// A run leaving `pending` swaps in a page key whose cache or in-flight read can predate the run, hiding
+// its row, so that read is dropped rather than joined.
 watch(searchableRunKeys, (known, before) => {
   if (known.size <= before.size) return;
   const { queryKey } = reportHistoryQuery(orgId.value, query.value);
+  void queryClient.cancelQueries({ queryKey, exact: true });
   void queryClient.invalidateQueries({ queryKey, exact: true }, { cancelRefetch: false });
 });
 const totalCount = computed(() => (history.data.value?.total ?? 0) + pending.value.length);
