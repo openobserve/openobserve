@@ -304,6 +304,7 @@ export default class DashboardPanelConfigs {
     this.trellisTrigger = page.locator('[data-test="dashboard-trellis-chart-trigger"]');
     this.trellisNumColumns = page.locator('[data-test="trellis-chart-num-of-columns"]');
     this.trellisGroupByYAxis = page.locator('[data-test="dashboard-config-trellis-group-by-y-axis"]');
+    this.trellisYAxisMode = page.locator('[data-test="dashboard-config-trellis-y-axis-mode"]');
 
     // General settings
     this.customUnit = page.locator('[data-test="dashboard-config-custom-unit"]');
@@ -768,6 +769,12 @@ export default class DashboardPanelConfigs {
     await expect(trigger).toBeEnabled({ timeout: 15000 });
     await trigger.click();
     await this._clickVirtualOption("dashboard-trellis-chart", layout);
+  }
+
+  /** Trellis Y-axis scale toggle: "Auto", "Shared" or "Independent". */
+  async selectTrellisYAxisMode(label) {
+    await this.scrollSidebarToElement(this.trellisYAxisMode);
+    await this.trellisYAxisMode.locator(`[data-test="dashboard-config-trellis-y-axis-mode-option"][data-test-label="${label}"]`).click();
   }
 
   //GEO Map Configs
