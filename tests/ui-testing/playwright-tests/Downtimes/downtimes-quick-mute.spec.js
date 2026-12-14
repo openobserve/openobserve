@@ -158,7 +158,9 @@ test.describe('Downtimes quick mute', { tag: ['@downtimes', '@enterprise', '@all
     for (const preset of ['30m', '4h', '24h']) {
       const [mute] = await dt.waitForActiveMutes(page, alerts[`p${preset}`].id);
       expect(mute, `the ${preset} mute must exist`).toBeTruthy();
-      expect(Math.abs(dt.secsLeft(mute) - PRESET_SECS[preset]), `${preset} end`).toBeLessThanOrEqual(90);
+      // From the mute's own start, so the chip waits above cannot use up the tolerance.
+      const secs = (mute.schedule.ends_at - mute.schedule.starts_at) / 1e6;
+      expect(Math.abs(secs - PRESET_SECS[preset]), `${preset} end`).toBeLessThanOrEqual(90);
     }
   });
 
