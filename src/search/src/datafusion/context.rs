@@ -130,6 +130,7 @@ mod tests {
     use datafusion::{
         common::tree_node::TreeNode,
         datasource::{MemTable, TableProvider},
+        logical_expr::LogicalPlan,
         physical_optimizer::PhysicalOptimizerRule,
         physical_plan::collect,
     };
@@ -144,7 +145,7 @@ mod tests {
         udf::fulltext::match_all::MATCH_ALL_UDF,
     };
 
-    async fn resolve(query: SearchQuery) -> (SessionContext, Sql) {
+    async fn resolve(query: SearchQuery) -> Result<(SessionContext, Sql)> {
         let org = config::ider::generate();
         let mut cache = schema::STREAM_SCHEMAS_LATEST.write().await;
         for stream in ["logs_a", "logs_b"] {
@@ -199,9 +200,7 @@ mod tests {
             );
         }
         drop(cache);
-        let sql = Sql::new(&query, &org, StreamType::Logs, None)
-            .await
-            .unwrap();
+        let sql = Sql::new(&query, &org, StreamType::Logs, None).await;
         let mut cache = schema::STREAM_SCHEMAS_LATEST.write().await;
         for stream in ["logs_a", "logs_b"] {
             schema::remove_latest(&mut cache, &format!("{org}/logs/{stream}"));
@@ -210,20 +209,25 @@ mod tests {
             schema::remove_latest(&mut cache, &format!("{org}/{stream_type}/events"));
         }
         drop(cache);
-        let ctx =
-            SessionContext::new_with_config(create_session_config(FileSortOrder::None, 2).unwrap());
+        let sql = sql?;
+        let ctx = SessionContext::new_with_config(create_session_config(FileSortOrder::None, 2)?);
         ctx.register_udf(MATCH_ALL_UDF.clone());
-        register_table(&ctx, &sql).await.unwrap();
-        (ctx, sql)
+        register_table(&ctx, &sql).await?;
+        Ok((ctx, sql))
     }
 
-    async fn assert_projection(query: &str, expected: &[&str]) {
+    async fn plan_query(query: &str) -> Result<(SessionContext, LogicalPlan)> {
         let (ctx, sql) = resolve(SearchQuery {
             sql: query.into(),
             ..Default::default()
         })
-        .await;
-        let plan = ctx.state().create_logical_plan(&sql.sql).await.unwrap();
+        .await?;
+        let plan = ctx.state().create_logical_plan(&sql.sql).await?;
+        Ok((ctx, plan))
+    }
+
+    async fn logical_projection(query: &str, expected: &[&str]) -> (SessionContext, LogicalPlan) {
+        let (ctx, plan) = plan_query(query).await.unwrap();
         let names = plan
             .schema()
             .fields()
@@ -231,6 +235,11 @@ mod tests {
             .map(|f| f.name().as_str())
             .collect::<Vec<_>>();
         assert_eq!(names, expected, "{query}");
+        (ctx, plan)
+    }
+
+    async fn assert_projection(query: &str, expected: &[&str]) {
+        let (ctx, plan) = logical_projection(query, expected).await;
         ctx.state().optimize(&plan).unwrap();
     }
 
@@ -440,6 +449,44 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn enclosing_exists_resolves_outer_columns() {
+        let query = "SELECT a.* FROM logs_a a WHERE EXISTS (SELECT * FROM logs_b b JOIN (SELECT c.msg AS key_msg FROM logs_a c WHERE c.msg = a.msg) d ON b.msg = d.key_msg WHERE b._original IS NOT NULL)";
+        let (_, plan) = logical_projection(query, &["_o2_id", "_timestamp", "msg"]).await;
+        let text = plan.display_indent().to_string();
+        assert!(text.contains("outer_ref(a.msg)"), "{text}");
+        assert!(
+            text.contains("Projection: b._o2_id, b._timestamp, b.msg, b.other, d.key_msg"),
+            "{text}"
+        );
+        // DF56 decorrelation loses d.msg when c.msg is renamed, even without a wildcard.
+        assert_projection(
+            "SELECT a.* FROM logs_a a WHERE EXISTS (SELECT * FROM logs_b b JOIN (SELECT c.msg FROM logs_a c WHERE c.msg = a.msg) d ON b.msg = d.msg WHERE b._original IS NOT NULL)",
+            &["_o2_id", "_timestamp", "msg"],
+        ).await;
+    }
+
+    #[tokio::test]
+    async fn enclosing_recursive_term_resolves_working_table() {
+        assert_projection(
+            "WITH RECURSIVE r AS (SELECT * FROM logs_a WHERE _original IS NOT NULL UNION ALL SELECT * FROM logs_a a LEFT SEMI JOIN r ON a.msg = r.msg WHERE FALSE) SELECT * FROM r",
+            &["_o2_id", "_timestamp", "msg"],
+        ).await;
+    }
+
+    #[tokio::test]
+    async fn enclosing_explain_and_multiple_stars() {
+        assert_projection(
+            "SELECT a.*, b.* FROM logs_a a JOIN logs_b b ON a.msg = b.msg WHERE a._original IS NOT NULL",
+            &["_o2_id", "_timestamp", "msg", "_o2_id", "_timestamp", "msg", "other"],
+        ).await;
+        assert_projection(
+            "EXPLAIN SELECT * FROM logs_a WHERE _original IS NOT NULL",
+            &["plan_type", "plan"],
+        )
+        .await;
+    }
+
+    #[tokio::test]
     async fn internal_column_cannot_be_bound() {
         for query in [
             "SELECT _all_values FROM logs_a",
@@ -447,13 +494,13 @@ mod tests {
             "SELECT * FROM logs_a WHERE match_all('x') AND _all_values IS NULL",
             "SELECT _original FROM (SELECT * FROM logs_a WHERE match_all('x')) s",
         ] {
-            let (ctx, sql) = resolve(SearchQuery {
-                sql: query.into(),
-                ..Default::default()
-            })
-            .await;
-            let err = ctx.state().create_logical_plan(&sql.sql).await.unwrap_err();
-            assert!(err.to_string().contains("No field named"), "{query}: {err}");
+            let Err(infra::errors::Error::ErrorCode(
+                infra::errors::ErrorCodes::SearchFieldNotFound(message),
+            )) = plan_query(query).await
+            else {
+                panic!("expected a field-not-found error for {query}");
+            };
+            assert!(message.contains("No field named"), "{query}: {message}");
         }
     }
 
@@ -486,7 +533,8 @@ mod tests {
                 track_total_hits,
                 ..Default::default()
             })
-            .await;
+            .await
+            .unwrap();
             let plan = ctx
                 .sql(&sql.sql)
                 .await

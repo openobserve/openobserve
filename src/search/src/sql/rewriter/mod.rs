@@ -22,25 +22,35 @@ pub mod match_all_raw;
 pub mod remove_dashboard_placeholder;
 pub mod track_total_hits;
 
-use std::{fmt::Display, ops::ControlFlow, sync::Arc};
+use std::{ops::ControlFlow, sync::Arc};
 
-use config::{ALL_VALUES_COL_NAME, ORIGINAL_DATA_COL_NAME, meta::search::SearchEventType};
+use config::{ORIGINAL_DATA_COL_NAME, meta::search::SearchEventType};
 use datafusion::{
-    common::{DFSchema, TableReference},
-    logical_expr::{LogicalPlan, Projection},
+    common::{Column, DFSchema, DataFusionError, Result as DFResult, TableReference},
+    logical_expr::planner::{
+        PlannedRelation, RelationPlanner, RelationPlannerContext, RelationPlanning,
+    },
     prelude::SessionContext,
-    sql::planner::{IdentNormalizer, object_name_to_table_reference},
+    sql::{
+        parser::Statement as DFStatement,
+        unparser::{Unparser, dialect::CustomDialectBuilder},
+    },
 };
 use hashbrown::HashMap;
 use infra::{
     errors::Result,
     schema::{SchemaCache, unwrap_stream_settings},
 };
-use itertools::Itertools;
+use parking_lot::Mutex;
 use proto::cluster_rpc::SearchQuery;
-use sqlparser::ast::{
-    Expr, Ident, Query, Select, SelectItem, SelectItemQualifiedWildcardKind as Star, Statement,
-    TableAlias, TableFactor, TableWithJoins, VisitMut, VisitorMut,
+use sqlparser::{
+    ast::{
+        Expr, Query, Select, SelectItem, SetExpr, Statement, TableAlias, TableFactor,
+        TableWithJoins, VisitMut, VisitorMut,
+    },
+    dialect::PostgreSqlDialect,
+    parser::Parser,
+    tokenizer::Span,
 };
 
 use self::{
@@ -66,180 +76,133 @@ use crate::{
 /// silently drop functions users rely on today.
 pub const REWRITER_FUNCTION_ALIASES: &[&str] = &["match_all_raw", "match_all_raw_ignore_case"];
 
-struct StreamWildcards<'a> {
-    schemas: &'a HashMap<TableReference, Arc<SchemaCache>>,
-    projections: HashMap<String, Projection>,
-    scopes: Vec<QueryScope>,
+#[derive(Debug)]
+struct StreamWildcards {
+    template: Box<Query>,
+    expanded: Mutex<HashMap<Span, Vec<SelectItem>>>,
 }
 
-impl<'a> StreamWildcards<'a> {
-    fn ctes(&self) -> impl Iterator<Item = &(TableReference, String)> {
-        self.scopes.iter().flat_map(|scope| &scope.visible)
-    }
-
-    fn collect_streams(
-        &self,
-        from: &TableWithJoins,
-        streams: &mut Vec<StreamBinding<'a>>,
-    ) -> ControlFlow<String> {
-        let sources =
-            std::iter::once(&from.relation).chain(from.joins.iter().map(|join| &join.relation));
-        for source in sources {
-            match source {
-                TableFactor::Table { name, alias, .. } => {
-                    let Ok(table) = object_name_to_table_reference(name.clone(), true) else {
-                        continue;
-                    };
-                    let Some(schema) = self.schemas.get(&table) else {
-                        continue;
-                    };
-                    if !schema.contains_field(ORIGINAL_DATA_COL_NAME)
-                        || self.ctes().any(|(name, _)| name == &table)
-                    {
-                        continue;
-                    }
-                    let mut binding = StreamBinding {
-                        table,
-                        original: ORIGINAL_DATA_COL_NAME.to_string(),
-                        direct: Some(schema),
-                    };
-                    if let Some(alias) = alias {
-                        if alias.columns.is_empty() {
-                            binding.table = alias_table(alias);
-                        } else if !binding.rename(alias, self.projection("1", name)?.input.schema())
-                        {
-                            continue;
-                        }
-                    }
-                    streams.push(binding);
-                }
-                TableFactor::NestedJoin {
-                    table_with_joins,
-                    alias,
-                } => {
-                    let mut inner = Vec::new();
-                    self.collect_streams(table_with_joins, &mut inner)?;
-                    if let Some(alias) = alias
-                        && !inner.is_empty()
-                    {
-                        let schema = self.projection("1", table_with_joins)?.input.schema();
-                        inner.retain_mut(|stream| stream.rename(alias, schema));
-                    }
-                    streams.extend(inner);
-                }
-                _ => {}
-            }
+impl StreamWildcards {
+    fn resolve(&self, select: &mut Select, ctx: &mut dyn RelationPlannerContext) -> DFResult<()> {
+        let mut hidden = Vec::new();
+        for source in &select.from {
+            hidden_columns(source, ctx, &mut hidden)?;
         }
-        ControlFlow::Continue(())
-    }
-
-    fn projection(
-        &self,
-        item: impl Display,
-        from: impl Display,
-    ) -> ControlFlow<String, &Projection> {
-        // DataFusion resolves positional aliases, USING keys and which sides of a join survive.
-        let mut query = format!("SELECT {item} FROM {from}");
-        let definitions = self.ctes().map(|(_, sql)| sql).join(", ");
-        if !definitions.is_empty() {
-            let recursive = if self.scopes.iter().any(|s| s.recursive) {
-                "RECURSIVE "
-            } else {
-                ""
+        if hidden.is_empty() {
+            return Ok(());
+        }
+        for item in &select.projection {
+            let Some(span) = star_span(item) else {
+                continue;
             };
-            query = format!("WITH {recursive}{definitions} {query}");
+            // Planning a join can re-enter this planner for its derived tables.
+            if self.expanded.lock().contains_key(&span) {
+                continue;
+            }
+            let mut query = self.template.clone();
+            let SetExpr::Select(probe) = query.body.as_mut() else {
+                unreachable!("template is SELECT *")
+            };
+            probe.from.clone_from(&select.from);
+            probe.projection = vec![item.clone()];
+            let plan = ctx.plan(derived(query))?;
+            let dialect = CustomDialectBuilder::new()
+                .with_identifier_quote_style('"')
+                .with_full_qualified_col(true)
+                .build();
+            let unparser = Unparser::new(&dialect);
+            let mut fields = Vec::new();
+            for col in plan.schema().columns() {
+                if !hidden.contains(&col) {
+                    fields.push(SelectItem::UnnamedExpr(unparser.col_to_sql(&col)?));
+                }
+            }
+            self.expanded.lock().insert(span, fields);
         }
-        match self.projections.get(&query) {
-            Some(schema) => ControlFlow::Continue(schema),
-            None => ControlFlow::Break(query),
-        }
+        let _ = ExpandedStars(&self.expanded.lock()).post_visit_select(select);
+        Ok(())
     }
 }
 
-impl VisitorMut for StreamWildcards<'_> {
-    type Break = String;
+impl RelationPlanner for StreamWildcards {
+    fn plan_relation(
+        &self,
+        relation: TableFactor,
+        ctx: &mut dyn RelationPlannerContext,
+    ) -> DFResult<RelationPlanning> {
+        let TableFactor::TableFunction {
+            expr: Expr::Subquery(mut query),
+            alias: None,
+        } = relation
+        else {
+            return Ok(RelationPlanning::Original(Box::new(relation)));
+        };
+        let SetExpr::Select(select) = query.body.as_mut() else {
+            return Err(DataFusionError::Plan("Expected a wildcard SELECT".into()));
+        };
+        self.resolve(select, ctx)?;
+        let plan = ctx.plan(derived(query))?;
+        Ok(RelationPlanning::Planned(Box::new(PlannedRelation::new(
+            plan, None,
+        ))))
+    }
+}
 
-    fn pre_visit_query(&mut self, query: &mut Query) -> ControlFlow<Self::Break> {
-        let aliases = query
-            .with
+// TABLE(subquery) invokes the relation planner with the enclosing CTEs and outer columns in scope.
+impl VisitorMut for StreamWildcards {
+    type Break = ();
+
+    fn post_visit_select(&mut self, select: &mut Select) -> ControlFlow<Self::Break> {
+        if !select
+            .projection
             .iter()
-            .flat_map(|with| &with.cte_tables)
-            .map(|cte| cte.alias.clone())
-            .collect();
-        self.scopes.push(QueryScope {
-            recursive: query.with.as_ref().is_some_and(|w| w.recursive),
-            aliases,
-            visible: Vec::new(),
-        });
+            .any(|item| star_span(item).is_some())
+            || select.from.is_empty()
+        {
+            return ControlFlow::Continue(());
+        }
+        let mut query = self.template.clone();
+        let SetExpr::Select(inner) = query.body.as_mut() else {
+            unreachable!("template is SELECT *")
+        };
+        std::mem::swap(inner.as_mut(), select);
+        select.from = vec![TableWithJoins {
+            relation: TableFactor::TableFunction {
+                expr: Expr::Subquery(query),
+                alias: None,
+            },
+            joins: vec![],
+        }];
         ControlFlow::Continue(())
     }
 
     fn post_visit_query(&mut self, query: &mut Query) -> ControlFlow<Self::Break> {
-        self.scopes.pop();
-        // sqlparser visits WITH definitions in order before the query body. A CTE can shadow its
-        // input.
-        if let Some(parent) = self.scopes.last_mut()
-            && let Some(alias) = parent.aliases.pop_front()
+        // ORDER BY can reference a base field omitted from the star.
+        if let SetExpr::Select(select) = query.body.as_mut()
+            && let [from] = select.from.as_mut_slice()
+            && let TableFactor::TableFunction {
+                expr: Expr::Subquery(inner),
+                alias: None,
+            } = &mut from.relation
         {
-            let name = alias_table(&alias);
-            parent.visible.push((name, format!("{alias} AS ({query})")));
+            inner.order_by = query.order_by.take();
         }
         ControlFlow::Continue(())
     }
+}
+
+struct ExpandedStars<'a>(&'a HashMap<Span, Vec<SelectItem>>);
+
+impl VisitorMut for ExpandedStars<'_> {
+    type Break = ();
 
     fn post_visit_select(&mut self, select: &mut Select) -> ControlFlow<Self::Break> {
-        if !select.projection.iter().any(|item| {
-            matches!(
-                item,
-                SelectItem::Wildcard(_) | SelectItem::QualifiedWildcard(..)
-            )
-        }) {
-            return ControlFlow::Continue(());
-        }
-        let mut streams = Vec::new();
-        for from in &select.from {
-            self.collect_streams(from, &mut streams)?;
-        }
-        if streams.is_empty() {
-            return ControlFlow::Continue(());
-        }
-        let single = matches!(select.from.as_slice(), [from] if from.joins.is_empty() && matches!(from.relation, TableFactor::Table {..}));
         let mut projection = Vec::new();
-        for item in &select.projection {
-            let source = match item {
-                SelectItem::Wildcard(_) => streams.first(),
-                SelectItem::QualifiedWildcard(Star::ObjectName(name), _) => {
-                    object_name_to_table_reference(name.clone(), true)
-                        .ok()
-                        .and_then(|table| streams.iter().find(|s| s.table == table))
-                }
-                _ => None,
-            };
-            let Some(source) = source else {
-                projection.push(item.clone());
-                continue;
-            };
-            if let Some(schema) = source.direct
-                && (single || matches!(item, SelectItem::QualifiedWildcard(..)))
-            {
-                for field in schema.schema().fields() {
-                    if !matches!(
-                        field.name().as_str(),
-                        ORIGINAL_DATA_COL_NAME | ALL_VALUES_COL_NAME
-                    ) {
-                        projection.push(column_item(Some(&source.table), field.name()));
-                    }
-                }
-                continue;
-            }
-            let plan = self.projection(item, select.from.iter().format(", "))?;
-            for (relation, field) in plan.schema.iter() {
-                if !streams
-                    .iter()
-                    .any(|s| relation == Some(&s.table) && field.name() == &s.original)
-                {
-                    projection.push(column_item(relation, field.name()));
-                }
+        for item in std::mem::take(&mut select.projection) {
+            if let Some(fields) = star_span(&item).and_then(|key| self.0.get(&key)) {
+                projection.extend_from_slice(fields);
+            } else {
+                projection.push(item);
             }
         }
         select.projection = projection;
@@ -247,62 +210,29 @@ impl VisitorMut for StreamWildcards<'_> {
     }
 }
 
-struct StreamBinding<'a> {
-    table: TableReference,
-    original: String,
-    direct: Option<&'a SchemaCache>,
-}
-
-impl StreamBinding<'_> {
-    // An alias binds positions before wildcard expansion. A semi or anti join can discard the
-    // source.
-    fn rename(&mut self, alias: &TableAlias, input: &DFSchema) -> bool {
-        let Some(index) = input.index_of_column_by_name(Some(&self.table), &self.original) else {
-            return false;
-        };
-        if let Some(column) = alias.columns.get(index) {
-            self.original = IdentNormalizer::default().normalize(column.name.clone());
-        }
-        self.table = alias_table(alias);
-        self.direct = None;
-        true
-    }
-}
-
-struct QueryScope {
-    recursive: bool,
-    aliases: std::collections::VecDeque<TableAlias>,
-    visible: Vec<(TableReference, String)>,
-}
-
 pub(super) async fn expand_stream_stars(statement: &mut Statement, sql: &Sql) -> Result<()> {
-    let mut stars = StreamWildcards {
-        schemas: &sql.schemas,
-        projections: HashMap::new(),
-        scopes: Vec::new(),
+    let template = Parser::new(&PostgreSqlDialect {})
+        .try_with_sql("SELECT *")
+        .and_then(|mut parser| parser.parse_query())
+        .map_err(DataFusionError::from)?;
+    let mut probe = statement.clone();
+    let mut planner = StreamWildcards {
+        template,
+        expanded: Mutex::default(),
     };
-    let ControlFlow::Break(mut query) = statement.visit(&mut stars) else {
-        return Ok(());
-    };
+    let _ = probe.visit(&mut planner);
     let mut ctx = SessionContext::new_with_config(create_session_config(FileSortOrder::None, 2)?);
     register_udf(&ctx, &sql.org_id)?;
     datafusion_functions_json::register_all(&mut ctx)?;
     register_table(&ctx, sql).await?;
-    loop {
-        let LogicalPlan::Projection(projection) = ctx.state().create_logical_plan(&query).await?
-        else {
-            return Err(datafusion::error::DataFusionError::Plan(
-                "Expected a SELECT projection".into(),
-            )
-            .into());
-        };
-        stars.projections.insert(query, projection);
-        stars.scopes.clear();
-        match statement.visit(&mut stars) {
-            ControlFlow::Break(next) => query = next,
-            ControlFlow::Continue(()) => return Ok(()),
-        }
-    }
+    let planner = Arc::new(planner);
+    let mut state = ctx.state();
+    state.register_relation_planner(planner.clone())?;
+    state
+        .statement_to_plan(DFStatement::Statement(Box::new(probe)))
+        .await?;
+    let _ = statement.visit(&mut ExpandedStars(&planner.expanded.lock()));
+    Ok(())
 }
 
 /// The canonical function each alias is rewritten to.
@@ -349,20 +279,81 @@ fn o2_id_is_needed(
         })
 }
 
-fn alias_table(alias: &TableAlias) -> TableReference {
-    TableReference::bare(IdentNormalizer::default().normalize(alias.name.clone()))
+fn star_span(item: &SelectItem) -> Option<Span> {
+    match item {
+        SelectItem::Wildcard(options) | SelectItem::QualifiedWildcard(_, options) => {
+            Some(options.wildcard_token.0.span)
+        }
+        _ => None,
+    }
 }
 
-fn column_item(table: Option<&TableReference>, name: &str) -> SelectItem {
-    let field = Ident::with_quote('"', name);
-    let Some(table) = table else {
-        return SelectItem::UnnamedExpr(Expr::Identifier(field));
+fn derived(subquery: Box<Query>) -> TableFactor {
+    TableFactor::Derived {
+        lateral: false,
+        subquery,
+        alias: None,
+        sample: None,
+    }
+}
+
+fn hidden_columns(
+    from: &TableWithJoins,
+    ctx: &mut dyn RelationPlannerContext,
+    hidden: &mut Vec<Column>,
+) -> DFResult<()> {
+    let sources = std::iter::once(&from.relation).chain(from.joins.iter().map(|j| &j.relation));
+    for source in sources {
+        let mut columns = Vec::new();
+        let mut input = source.clone();
+        let alias = match &mut input {
+            TableFactor::Table {
+                name,
+                alias,
+                args: None,
+                ..
+            } => {
+                let table = ctx.object_name_to_table_reference(name.clone())?;
+                if ctx.get_cte(&table).is_some() {
+                    continue;
+                }
+                columns.push(Column::new(Some(table), ORIGINAL_DATA_COL_NAME));
+                alias.take()
+            }
+            TableFactor::NestedJoin {
+                table_with_joins,
+                alias,
+            } => {
+                hidden_columns(table_with_joins, ctx, &mut columns)?;
+                alias.take()
+            }
+            _ => continue,
+        };
+        if let Some(alias) = alias
+            && !columns.is_empty()
+        {
+            let plan = ctx.plan(input)?;
+            columns.retain_mut(|col| rename(col, &alias, plan.schema(), ctx));
+        }
+        hidden.extend(columns);
+    }
+    Ok(())
+}
+
+fn rename(
+    col: &mut Column,
+    alias: &TableAlias,
+    schema: &DFSchema,
+    ctx: &dyn RelationPlannerContext,
+) -> bool {
+    let Some(index) = schema.maybe_index_of_column(col) else {
+        return false;
     };
-    let mut idents = [table.catalog(), table.schema(), Some(table.table())]
-        .into_iter()
-        .flatten()
-        .map(|part| Ident::with_quote('"', part))
-        .collect::<Vec<_>>();
-    idents.push(field);
-    SelectItem::UnnamedExpr(Expr::CompoundIdentifier(idents))
+    if let Some(field) = alias.columns.get(index) {
+        col.name = ctx.normalize_ident(field.name.clone());
+    }
+    col.relation = Some(TableReference::bare(
+        ctx.normalize_ident(alias.name.clone()),
+    ));
+    true
 }
