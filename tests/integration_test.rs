@@ -1634,6 +1634,8 @@ mod tests {
             ..Default::default()
         })
         .await;
+        // The create path this insert bypasses drops any cached "org has no team" answer.
+        infra::table::oncall_teams::invalidate_cache(org, &team);
         insert_active(oncall_team_members::ActiveModel {
             id: Set(id()),
             team_id: Set(team.clone()),
@@ -3257,10 +3259,12 @@ mod tests {
             "webhook token of a missing org"
         );
         db::org_status::set_active(&org).await.unwrap();
-        assert!(
-            inactive_org_response(&org).await.is_none(),
-            "an active org's webhook token is accepted"
-        );
+        // The watcher can still apply the deleting event, until the evict after it lands.
+        let active = &org;
+        eventually("an active org's webhook token is accepted", || async move {
+            inactive_org_response(active).await.is_none()
+        })
+        .await;
 
         // A probe token whose org row is gone must stop authorizing probe calls (D-11).
         let token =
@@ -4028,7 +4032,10 @@ mod tests {
         for writer in writers {
             assert!(writer.await.unwrap());
         }
-        let stored = db::organization::get_org_setting(&org).await.unwrap();
+        // Each writer caches its own copy after its commit, unordered, so read the store.
+        let stored = db::organization::read_org_setting_primary(&org)
+            .await
+            .unwrap();
         assert_eq!(
             stored.cross_links.len(),
             16,
@@ -8600,9 +8607,12 @@ mod tests {
             config::meta::stream::StreamType::EnrichmentTables,
             table_name
         );
-        let stream_schemas = STREAM_SCHEMAS.read().await;
-        assert!(stream_schemas.contains_key(&schema_key));
-        drop(stream_schemas);
+        // Only the schema watcher fills the versions cache, from the stored schema's event.
+        let key = &schema_key;
+        eventually("the schema versions cache", || async move {
+            STREAM_SCHEMAS.read().await.contains_key(key)
+        })
+        .await;
 
         // Verify latest schema cache was updated
         let stream_schemas_latest = STREAM_SCHEMAS_LATEST.read().await;
