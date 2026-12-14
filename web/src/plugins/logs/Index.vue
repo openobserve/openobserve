@@ -884,6 +884,7 @@ import { shouldReloadStreamFieldsForVisualize } from "@/utils/logs/visualizeStre
 import { pruneInterestingFields } from "@/utils/logs/interestingFields";
 import useAiChat from "@/composables/useAiChat";
 import { logsUtils } from "@/composables/useLogs/logsUtils";
+import { addLogsCellFilter } from "@/components/common/fieldPanel/logs/logsValueFilters";
 import { onBeforeAppReload } from "@/utils/beforeAppReload";
 import { searchState } from "@/composables/useLogs/searchState";
 import { useSearchStream } from "@/composables/useLogs/useSearchStream";
@@ -4975,8 +4976,14 @@ export default defineComponent({
       value: string | number | boolean,
       action: string,
     ) => {
-      searchObj.data.stream.addToFilterMode = "append";
-      searchObj.data.stream.addToFilter = getFilterExpressionByFieldType(field, value, action);
+      addLogsCellFilter(
+        searchObj,
+        fnParsedSQL,
+        getFilterExpressionByFieldType,
+        field,
+        value,
+        action === "exclude" ? "exclude" : "include",
+      );
     };
 
     const onSharedPageGo = (page: number) => {

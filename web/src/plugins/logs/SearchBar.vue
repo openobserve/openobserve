@@ -5780,7 +5780,7 @@ export default defineComponent({
             }
 
             // Replace an existing condition for this field, or append if none.
-            // Append mode (SearchResult include/exclude) skips the replace so values AND together.
+            // Append mode (a row's Include / Exclude the field's picks cannot take) skips the replace.
             const appendOnlySQL = this.searchObj.data.stream.addToFilterMode === "append";
             const fieldNameSQL = appendOnlySQL ? null : getFieldFromExpression(filter);
             const replaced = fieldNameSQL

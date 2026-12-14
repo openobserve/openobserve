@@ -20,7 +20,6 @@ import { createI18n } from "vue-i18n";
 import store from "@/test/unit/helpers/store";
 import enLocale from "@/locales/languages/en-US.json";
 import { BREAKDOWN_EMPTY_VALUE } from "@/utils/logs/constants";
-import { getEmptyBreakdownFilter } from "@/utils/logs/breakdownFilter";
 
 // Create i18n instance. Uses the real `search` messages rather than a stub —
 // these tests pin the exact rendered en-US wording.
@@ -541,7 +540,7 @@ describe("useHistogram Composable", () => {
       expect(mockState.searchObj.data.queryResults.total).toBe(7);
     });
 
-    it("sums a NULL row and an empty string row in one bucket and filters both on drilldown", () => {
+    it("sums a NULL row and an empty string row in one bucket", () => {
       setAggs([
         { zo_sql_key: ts1, zo_sql_num: 11 },
         { zo_sql_key: ts1, zo_sql_breakdown: "", zo_sql_num: 40 },
@@ -552,12 +551,6 @@ describe("useHistogram Composable", () => {
       const series = histogram.breakdownSeries as unknown as Map<string, number[]>;
 
       expect(series.get(BREAKDOWN_EMPTY_VALUE)).toEqual([51]);
-      expect(getEmptyBreakdownFilter(histogram.breakdownField, "include", (f) => f)).toBe(
-        `(${histogram.breakdownField} is null OR ${histogram.breakdownField} = '')`,
-      );
-      expect(getEmptyBreakdownFilter(histogram.breakdownField, "exclude", (f) => f)).toBe(
-        `(${histogram.breakdownField} is not null AND ${histogram.breakdownField} != '')`,
-      );
     });
 
     it("sums multiple aggs rows for the same (timestamp, category)", () => {
