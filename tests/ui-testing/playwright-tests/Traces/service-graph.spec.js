@@ -10,6 +10,7 @@ const PageManager = require('../../pages/page-manager.js');
 const {
   generateFullTopology,
   generateAllEdgeCases,
+  generateErrorFlow,
   ingestTraces,
   waitForServiceGraphData,
   countTopologyNodes,
@@ -55,7 +56,9 @@ test.describe("Service Graph testcases", { tag: '@enterprise' }, () => {
       // Generate traces for full topology + edge cases
       const fullTraces = generateFullTopology({ tracesPerFlow: 3, errorRate: 0.2 });
       const edgeCaseTraces = generateAllEdgeCases();
-      const allTraces = [...fullTraces, ...edgeCaseTraces];
+      // The random error stage leaves user-service with no failed GetProfile in most ingestions;
+      // one forced failure per ingestion keeps its error rate at 25% or more.
+      const allTraces = [...fullTraces, ...edgeCaseTraces, generateErrorFlow({ errorStage: 1 })];
 
       testLogger.info(`Generated ${allTraces.length} traces for ingestion`);
 
