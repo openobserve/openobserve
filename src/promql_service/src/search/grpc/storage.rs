@@ -279,6 +279,7 @@ pub(crate) async fn create_context(
     // check if we are allowed to search
     if db::compact::retention::is_deleting_stream(org_id, StreamType::Metrics, stream_name, None) {
         log::error!("stream [{stream_name}] is being deleted");
+        record_unscanned(org_id, stream_name, scan_digests).await;
         return Ok(None);
     }
 
@@ -293,6 +294,7 @@ pub(crate) async fn create_context(
     };
     if schema.fields().is_empty() {
         // stream not found
+        record_unscanned(org_id, stream_name, scan_digests).await;
         return Ok(None);
     }
     // PromQL resolves no raw streams, so every reader, root included, reads redacted values.
@@ -375,6 +377,16 @@ pub(crate) async fn create_context(
         StorageScanSource::Blocks => scan.blocks().await.map(Some),
         StorageScanSource::HashSorted => scan.table(&matchers, ScanSource::HashSorted).await,
         StorageScanSource::Table => scan.table(&matchers, ScanSource::Table).await,
+    }
+}
+
+/// Records the state of a stream the request scans nothing from, so its query can still cache.
+/// The digest does not depend on the schema; an unreadable state never matches a key.
+pub(crate) async fn record_unscanned(org_id: &str, stream_name: &str, scan_digests: &ScanDigests) {
+    let empty = Schema::empty();
+    match ScanRedaction::load(org_id, StreamType::Metrics, stream_name, &empty, false).await {
+        Ok(redaction) => scan_digests.record(stream_name, redaction.digest()),
+        Err(_) => scan_digests.record_unknown(stream_name),
     }
 }
 

@@ -610,14 +610,7 @@ async fn search_in_cluster(
     if cacheable
         && warnings.is_empty()
         && let Some(matrix) = values.get_ref_matrix_values()
-        && scanned_under_key(
-            trace_id,
-            &req.org_id,
-            &ast,
-            key_digest.as_deref(),
-            &node_digests,
-        )
-        .await
+        && scanned_under_key(trace_id, &req, &ast, key_digest.as_deref(), &node_digests).await
         && let Err(err) = cache::set(
             trace_id,
             &req.org_id,
@@ -666,9 +659,8 @@ fn usage_stream_name(ast: &parser::Expr) -> String {
     streams.into_iter().collect::<Vec<_>>().join(",")
 }
 
-/// The redaction digest the result cache keys the query on, `""` when no stream it reads is
-/// redacted; `None` skips the cache, when a nameless selector may read a protected stream or the
-/// redaction state cannot be read.
+/// The redaction digest the cache keys the query on, `""` when nothing is redacted; `None` skips
+/// the cache (a nameless selector may read a protected stream, or the state cannot be read).
 async fn cache_digest(org_id: &str, ast: &parser::Expr) -> Option<String> {
     let mut visitor = MetricNameVisitor::new();
     if walk_expr(&mut visitor, ast).is_err() {
@@ -693,7 +685,7 @@ fn digest_keyed_query(query: &str, digest: &str) -> String {
 /// so a pattern change during the query skips the write.
 async fn scanned_under_key(
     trace_id: &str,
-    org_id: &str,
+    req: &cluster_rpc::MetricsQueryRequest,
     ast: &parser::Expr,
     key_digest: Option<&str>,
     node_digests: &[Option<String>],
@@ -701,8 +693,13 @@ async fn scanned_under_key(
     let Some(key_digest) = key_digest else {
         return false;
     };
-    let current = cache_digest(org_id, ast).await;
-    let cacheable = cache_matches_scans(key_digest, current.as_deref(), node_digests);
+    let current = cache_digest(&req.org_id, ast).await;
+    let cacheable = cache_matches_scans(
+        key_digest,
+        current.as_deref(),
+        node_digests,
+        req.is_super_cluster,
+    );
     if !cacheable {
         log::info!(
             "[trace_id {trace_id}] promql->search->cache: skip set, a node scanned under another redaction state"
@@ -711,13 +708,16 @@ async fn scanned_under_key(
     cacheable
 }
 
-/// A node too old to report its digest (`None`) never vouches for the key.
+/// A node too old to report its digest (`None`) never vouches for the key. Other regions'
+/// rows reach the workers without their redaction state, so protected super-cluster results skip.
 fn cache_matches_scans(
     key_digest: &str,
     current: Option<&str>,
     node_digests: &[Option<String>],
+    is_super_cluster: bool,
 ) -> bool {
-    current == Some(key_digest)
+    !(is_super_cluster && !key_digest.is_empty())
+        && current == Some(key_digest)
         && node_digests
             .iter()
             .all(|digest| digest.as_deref() == Some(key_digest))
@@ -1016,19 +1016,31 @@ mod tests {
     fn test_cache_write_needs_every_node_on_the_key_digest() {
         let key = "sdr=metrics/login_total=a";
         let on_key = || Some(key.to_string());
-        assert!(cache_matches_scans(key, Some(key), &[on_key(), on_key()]));
-        assert!(!cache_matches_scans(key, Some(key), &[on_key(), None]));
+        assert!(cache_matches_scans(
+            key,
+            Some(key),
+            &[on_key(), on_key()],
+            false
+        ));
         assert!(!cache_matches_scans(
             key,
             Some(key),
-            &[on_key(), Some(String::new())]
+            &[on_key(), None],
+            false
+        ));
+        assert!(!cache_matches_scans(
+            key,
+            Some(key),
+            &[on_key(), Some(String::new())],
+            false
         ));
         assert!(!cache_matches_scans(
             key,
             Some("sdr=metrics/login_total=b"),
-            &[on_key(), on_key()]
+            &[on_key(), on_key()],
+            false
         ));
-        assert!(!cache_matches_scans(key, None, &[on_key()]));
+        assert!(!cache_matches_scans(key, None, &[on_key()], false));
     }
 
     #[test]
@@ -1042,9 +1054,34 @@ mod tests {
         assert!(cache_matches_scans(
             "",
             Some(""),
-            &[unprotected(), unprotected()]
+            &[unprotected(), unprotected()],
+            false
         ));
-        assert!(!cache_matches_scans("", Some(""), &[unprotected(), None]));
+        assert!(!cache_matches_scans(
+            "",
+            Some(""),
+            &[unprotected(), None],
+            false
+        ));
+    }
+
+    #[test]
+    fn test_super_cluster_caches_only_unprotected_queries() {
+        let key = "sdr=metrics/login_total=a";
+        let on_key = || Some(key.to_string());
+        assert!(!cache_matches_scans(
+            key,
+            Some(key),
+            &[on_key(), on_key()],
+            true
+        ));
+        let unprotected = || Some(String::new());
+        assert!(cache_matches_scans(
+            "",
+            Some(""),
+            &[unprotected(), unprotected()],
+            true
+        ));
     }
 
     #[test]

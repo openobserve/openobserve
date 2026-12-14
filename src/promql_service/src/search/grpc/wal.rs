@@ -50,8 +50,13 @@ use search::{
 use search_service::redaction::ScanRedaction;
 use tracing_opentelemetry::OpenTelemetrySpanExt;
 
+use super::ScanDigests;
+
 /// The WAL rows as a table context, `None` when the WAL holds none, plus the nodes' warnings.
-#[tracing::instrument(name = "promql:search:grpc:wal:create_context", skip(trace_id))]
+#[tracing::instrument(
+    name = "promql:search:grpc:wal:create_context",
+    skip(trace_id, scan_digests)
+)]
 pub(crate) async fn create_context(
     trace_id: &str,
     org_id: &str,
@@ -59,6 +64,7 @@ pub(crate) async fn create_context(
     time_range: (i64, i64),
     matchers: Matchers,
     label_selector: HashSet<String>,
+    scan_digests: &ScanDigests,
 ) -> Result<(Option<ScanContext>, Vec<String>)> {
     // fetch all schema versions, get latest schema
     let schema = Arc::new(
@@ -108,7 +114,11 @@ pub(crate) async fn create_context(
     let label_redaction =
         match ScanRedaction::load(org_id, StreamType::Metrics, stream_name, &schema, false).await {
             Ok(redaction) if !redaction.is_protected() => LabelRedaction::Unprotected,
-            _ => LabelRedaction::Unknown,
+            _ => {
+                // Re-redacting here would hash already hashed values, so the result goes uncached.
+                scan_digests.record_unknown(stream_name);
+                LabelRedaction::Unknown
+            }
         };
 
     let ctx = DataFusionContextBuilder::new()

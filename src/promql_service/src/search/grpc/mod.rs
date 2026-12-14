@@ -85,6 +85,7 @@ impl TableProvider for StorageProvider {
         streaming: bool,
     ) -> datafusion::error::Result<Vec<ScanContext>> {
         if matches_nothing(org_id, stream_name, &matchers).await? {
+            storage::record_unscanned(org_id, stream_name, &self.scan_digests).await;
             return Ok(vec![]);
         }
         // WAL before storage: a sample moved in between is then read twice, never missed.
@@ -97,6 +98,7 @@ impl TableProvider for StorageProvider {
                 time_range,
                 matchers.clone(),
                 label_selector.clone(),
+                &self.scan_digests,
             )
             .await?
         } else {
@@ -140,19 +142,33 @@ impl TableProvider for StorageProvider {
     }
 }
 
-/// Every redaction state each stream's storage scans loaded during one request, so the leader
+/// Every redaction state each stream's scans ran under during one request, so the leader
 /// caches a result only when it names the state the scans applied.
 #[derive(Clone, Default)]
-pub struct ScanDigests(Arc<Mutex<BTreeMap<String, BTreeSet<Option<String>>>>>);
+pub struct ScanDigests(Arc<Mutex<BTreeMap<String, BTreeSet<ScanState>>>>);
 
 impl ScanDigests {
+    /// `None` for a scan that redacted nothing.
     pub fn record(&self, stream_name: &str, digest: Option<&str>) {
+        let state = match digest {
+            Some(digest) => ScanState::Protected(digest.to_string()),
+            None => ScanState::Unprotected,
+        };
+        self.insert(stream_name, state);
+    }
+
+    /// For rows redacted under a state this node cannot name, such as an ingester's.
+    pub fn record_unknown(&self, stream_name: &str) {
+        self.insert(stream_name, ScanState::Unknown);
+    }
+
+    fn insert(&self, stream_name: &str, state: ScanState) {
         self.0
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .entry(stream_name.to_string())
             .or_default()
-            .insert(digest.map(str::to_string));
+            .insert(state);
     }
 
     /// Folded as the leader folds its key digest, `""` when nothing was redacted. A stream seen
@@ -164,8 +180,8 @@ impl ScanDigests {
             .filter_map(|(stream, seen)| {
                 let mut seen = seen.iter();
                 let digest = match (seen.next(), seen.next()) {
-                    (Some(None), None) => return None,
-                    (Some(Some(digest)), None) => Some(digest.as_str()),
+                    (Some(ScanState::Unprotected), None) => return None,
+                    (Some(ScanState::Protected(digest)), None) => Some(digest.as_str()),
                     _ => None,
                 };
                 Some(stream_digest_part(StreamType::Metrics, stream, digest))
@@ -173,6 +189,13 @@ impl ScanDigests {
             .collect();
         join_digest_parts(&parts).unwrap_or_default()
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum ScanState {
+    Unprotected,
+    Protected(String),
+    Unknown,
 }
 
 #[tracing::instrument(name = "promql:search:grpc:search", skip_all, fields(org_id = req.org_id))]
@@ -874,6 +897,29 @@ mod tests {
         assert!(
             ::search::datafusion::physical_optimizer::sdr_redact::is_unresolved_digest(
                 &digests.digest()
+            )
+        );
+    }
+
+    #[test]
+    fn test_scan_digests_unknown_state_never_matches() {
+        let unprotected = ScanDigests::default();
+        unprotected.record("up", None);
+        unprotected.record("up", None);
+        assert_eq!(unprotected.digest(), "");
+
+        let wal = ScanDigests::default();
+        wal.record("login_total", Some("d1"));
+        wal.record_unknown("login_total");
+        let key = join_digest_parts(&[stream_digest_part(
+            StreamType::Metrics,
+            "login_total",
+            Some("d1"),
+        )]);
+        assert_ne!(Some(wal.digest()), key);
+        assert!(
+            ::search::datafusion::physical_optimizer::sdr_redact::is_unresolved_digest(
+                &wal.digest()
             )
         );
     }
