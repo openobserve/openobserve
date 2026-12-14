@@ -293,7 +293,7 @@ fn posts_proposals<T>(proposed: &[T], starts: &[T]) -> bool {
 }
 
 /// Starts a run of each AutoResolve of `region` with a switched-on link to this firing, unless
-/// one of its runs has not ended yet.
+/// the run this alert started for it earlier has not ended yet.
 pub(crate) async fn fire_with(
     db: &DatabaseConnection,
     starter: &dyn RunStarter,
@@ -322,11 +322,16 @@ async fn start_one(
     firing: &Firing,
 ) {
     let flow_id = &flow.id;
-    match autoresolve_runs::live_for_autoresolve_with(db, org, flow_id).await {
+    let started_by = firing.started_by();
+    let live = autoresolve_runs::live_for_alert_with(db, org, flow_id, started_by.as_deref());
+    match live.await {
         Ok(None) => {}
         Ok(Some(run)) => {
+            // One run per AutoResolve and alert at a time: a repeat firing is dropped, not queued.
             log::info!(
-                "[autoresolve] {org}/{flow_id}: run {} has not ended, so this firing starts none",
+                "[autoresolve] {org}/{flow_id}: dropped the firing of alert {} at {}: its run {} has not ended",
+                firing.alert_id,
+                firing.fired_at_us,
                 run.id
             );
             return;
@@ -351,7 +356,7 @@ async fn start_one(
         ),
         Ok(Some(run_id)) => log::info!("[autoresolve] {org}/{flow_id}: started run {run_id}"),
         Ok(None) => {
-            log::debug!("[autoresolve] {org}/{flow_id}: already started, or a run is in progress")
+            log::debug!("[autoresolve] {org}/{flow_id}: already started, or its run is in progress")
         }
         Err(AutoResolveError::IncidentHasRun(run)) => {
             log::info!("[autoresolve] {org}/{flow_id}: the incident already has run {run}")
@@ -714,7 +719,7 @@ mod tests {
             let flow = linked(&db, "flow-1", region, kind, enabled).await;
             if let Some(state) = row.earlier {
                 fire_with(&db, &starter, ORG, "r1", &firing(kind, ALERT, FIRST)).await;
-                let run = autoresolve_runs::live_for_autoresolve_with(&db, ORG, &flow.id)
+                let run = autoresolve_runs::live_for_alert_with(&db, ORG, &flow.id, Some(ALERT))
                     .await
                     .unwrap()
                     .expect("the earlier firing started a run");
@@ -897,33 +902,46 @@ mod tests {
                 runs.all(db).await.unwrap().len()
             }
         };
-        let end_live_run = || async {
-            let run = autoresolve_runs::live_for_autoresolve_with(&db, ORG, &flow.id).await;
-            let run = run.unwrap().expect("a run is live");
-            let (from, to) = ([RunState::Investigating], RunState::Failed);
-            autoresolve_runs::set_state_with(&db, ORG, &run.id, &from, to, RunPatch::default())
-                .await
-                .unwrap();
+        let end_run_of = |alert: &'static str| {
+            let (db, flow) = (&db, &flow.id);
+            async move {
+                let run = autoresolve_runs::live_for_alert_with(db, ORG, flow, Some(alert)).await;
+                let run = run.unwrap().expect("a run is live");
+                let (from, to) = ([RunState::Investigating], RunState::Failed);
+                autoresolve_runs::set_state_with(db, ORG, &run.id, &from, to, RunPatch::default())
+                    .await
+                    .unwrap();
+            }
         };
 
         assert_eq!(fire(ALERT, FIRST).await, 1, "the first alert starts it");
-        let while_live = fire("alert-2", FIRST + 1).await;
         assert_eq!(
-            while_live, 1,
-            "its run has not ended, so this firing starts none"
-        );
-        end_live_run().await;
-        assert_eq!(
-            fire("alert-2", FIRST + 2).await,
+            fire("alert-2", FIRST + 1).await,
             2,
-            "the second alert starts it too"
+            "another alert starts its own run beside the first"
         );
-        end_live_run().await;
         assert_eq!(
-            fire("alert-3", FIRST + 3).await,
+            fire(ALERT, FIRST + 2).await,
             2,
+            "the same alert starts none while its run has not ended"
+        );
+        end_run_of(ALERT).await;
+        assert_eq!(
+            fire(ALERT, FIRST + 3).await,
+            3,
+            "once its run ended, the alert starts the next"
+        );
+        assert_eq!(
+            fire("alert-3", FIRST + 4).await,
+            3,
             "a paused link starts nothing"
         );
+        let runs = Runs::find().all(&db).await.unwrap();
+        let by = |alert: &str| {
+            let of_alert = runs.iter().filter(|r| r.alert_id.as_deref() == Some(alert));
+            of_alert.count()
+        };
+        assert_eq!((by(ALERT), by("alert-2"), by("alert-3")), (2, 1, 0));
     }
 
     #[test]

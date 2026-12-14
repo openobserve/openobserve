@@ -60,11 +60,13 @@ impl MigrationTrait for Migration {
         conn.execute(backend.build(&runs_alert_index())).await?;
         let mut live = LIVE_BEFORE.to_vec();
         live.push(WAITING_ANALYSIS);
-        rebuild_live_indexes(manager, &live).await
+        rebuild_live_indexes(manager, &live, true).await
     }
 
     async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
-        rebuild_live_indexes(manager, &LIVE_BEFORE).await?;
+        // Fails while two alerts each hold a live run of one AutoResolve: the index before this
+        // migration cannot hold both, so they must end first.
+        rebuild_live_indexes(manager, &LIVE_BEFORE, false).await?;
         let alert_index = Index::drop()
             .if_exists()
             .name(RUNS_ALERT_IDX)
@@ -271,19 +273,22 @@ async fn drop_column(manager: &SchemaManager<'_>, table: &str, column: &str) -> 
 
 /// The two "one run that has not ended" unique indexes hold `states`. A partial index cannot be
 /// altered, so each is dropped and created again; a retry finds nothing to drop.
-async fn rebuild_live_indexes(manager: &SchemaManager<'_>, states: &[&str]) -> Result<(), DbErr> {
+async fn rebuild_live_indexes(
+    manager: &SchemaManager<'_>,
+    states: &[&str],
+    per_alert: bool,
+) -> Result<(), DbErr> {
     use AutoresolveRuns as R;
-    for (name, holder) in [
-        (RUNS_LIVE_IDX, R::AutoresolveId),
-        (RUNS_INCIDENT_LIVE_IDX, R::IncidentId),
-    ] {
+    for name in [RUNS_LIVE_IDX, RUNS_INCIDENT_LIVE_IDX] {
         let dropped = Index::drop()
             .if_exists()
             .name(name)
             .table(R::Table)
             .to_owned();
         manager.drop_index(dropped).await?;
-        let created = Index::create()
+    }
+    let one_per = |name: &str, holder: R| {
+        Index::create()
             .if_not_exists()
             .name(name)
             .table(R::Table)
@@ -292,10 +297,31 @@ async fn rebuild_live_indexes(manager: &SchemaManager<'_>, states: &[&str]) -> R
             .unique()
             .and_where(Expr::col(holder).is_not_null())
             .and_where(Expr::col(R::State).is_in(states.iter().copied()))
-            .to_owned();
-        manager.create_index(created).await?;
+            .to_owned()
+    };
+    manager
+        .create_index(one_per(RUNS_INCIDENT_LIVE_IDX, R::IncidentId))
+        .await?;
+    if !per_alert {
+        return manager
+            .create_index(one_per(RUNS_LIVE_IDX, R::AutoresolveId))
+            .await;
     }
+    let conn = manager.get_connection();
+    conn.execute_unprepared(&live_per_alert_sql(states)).await?;
     Ok(())
+}
+
+/// One run that has not ended per AutoResolve and alert; the runs no alert started share one
+/// place. An expression index, which the query builder cannot write, so it is plain SQL.
+fn live_per_alert_sql(states: &[&str]) -> String {
+    let states: Vec<String> = states.iter().map(|state| format!("'{state}'")).collect();
+    format!(
+        "CREATE UNIQUE INDEX IF NOT EXISTS {RUNS_LIVE_IDX} ON {RUNS} \
+         (org, autoresolve_id, (COALESCE(alert_id, ''))) \
+         WHERE autoresolve_id IS NOT NULL AND state IN ({})",
+        states.join(", ")
+    )
 }
 
 #[cfg(test)]
@@ -448,19 +474,27 @@ mod tests {
                 }
                 found
             };
-            let second_live_run =
-                || async { autoresolve_runs::insert_with(&db, run("r2", false)).await };
+            let live_run = |id: &'static str, alert: Option<&'static str>| {
+                let new = NewRun {
+                    alert_id: alert.map(String::from),
+                    ..run(id, false)
+                };
+                let db = &db;
+                async move { autoresolve_runs::insert_with(db, new).await }
+            };
+            let refused = |got: Result<_, Error>| {
+                matches!(got, Err(Error::DbError(DbError::UniqueViolation)))
+            };
 
             Migration.up(&manager).await.unwrap();
             Migration.up(&manager).await.unwrap();
             assert_eq!(shape().await, [true; 5], "{backend}: after up");
             let waiting = autoresolve_runs::insert_with(&db, run("r1", true)).await;
             assert_eq!(waiting.unwrap().state, "waiting_analysis", "{backend}");
-            let refused = second_live_run().await;
-            let unique = matches!(refused, Err(Error::DbError(DbError::UniqueViolation)));
+            let second = live_run("r2", None).await;
             assert!(
-                unique,
-                "{backend}: a waiting run holds its AutoResolve: {refused:?}"
+                refused(second),
+                "{backend}: a waiting run holds its AutoResolve"
             );
 
             Migration.down(&manager).await.unwrap();
@@ -473,9 +507,17 @@ mod tests {
             let kept = kept.map(|run| (run.state, run.analysis_run_id));
             let want = Some(("waiting_analysis".to_string(), None));
             assert_eq!(kept, want, "{backend}: the run after down and up");
-            let refused = second_live_run().await;
-            let unique = matches!(refused, Err(Error::DbError(DbError::UniqueViolation)));
-            assert!(unique, "{backend}: after up again: {refused:?}");
+            let second = live_run("r2", None).await;
+            assert!(refused(second), "{backend}: after up again");
+            // Each alert holds its own place beside the runs no alert started.
+            let by_alert = live_run("r3", Some("a1")).await;
+            assert!(by_alert.is_ok(), "{backend}: {by_alert:?}");
+            let same_alert = live_run("r4", Some("a1")).await;
+            assert!(refused(same_alert), "{backend}: the same alert again");
+            let other_alert = live_run("r5", Some("a2")).await;
+            assert!(other_alert.is_ok(), "{backend}: {other_alert:?}");
+            let down = Migration.down(&manager).await;
+            assert!(down.is_err(), "{backend}: two alerts' live runs block down");
             drop_schema(schema).await;
         }
     }

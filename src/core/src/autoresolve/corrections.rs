@@ -465,10 +465,9 @@ async fn add_to_saved(
     connection_id: &str,
 ) -> Result<(), ApproveError> {
     let db = seams.approve.db;
-    if autoresolve_runs::live_for_autoresolve_with(db, &run.org, flow_id)
-        .await?
-        .is_some_and(|live| live.id != run.id)
-    {
+    // Runs of other alerts may be live beside this one; the saved AutoResolve changes for all.
+    let live = autoresolve_runs::live_for_autoresolve_with(db, &run.org, flow_id).await?;
+    if live.iter().any(|live| live.id != run.id) {
         return Err(ApproveError::AnotherRunLive);
     }
     let flow = flows_table::get_with(db, &run.org, flow_id)

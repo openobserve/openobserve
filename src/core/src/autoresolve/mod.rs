@@ -388,7 +388,8 @@ pub(crate) async fn transition(
 }
 
 /// Moves the run while in one of `from`; on `true` the caller runs [after_transition] post-commit.
-/// [AutoResolveError::RunInProgress] when it would make a second live run of its AutoResolve.
+/// [AutoResolveError::RunInProgress] when it would make a second live run of its AutoResolve for
+/// the same alert, or a second one no alert started.
 pub(crate) async fn transition_with<C: ConnectionTrait>(
     conn: &C,
     org: &str,
@@ -425,8 +426,8 @@ pub(crate) async fn notify_run_changed(org: &str, run_id: &str, to: RunState) {
     slack::run_changed(org, run_id, to).await;
 }
 
-/// Inserts the run; `None` when its idempotency key started one or its AutoResolve has a live run,
-/// on any node.
+/// Inserts the run; `None` when its idempotency key started one, or a run the same alert started
+/// for its AutoResolve has not ended, on any node.
 pub(crate) async fn record_run_with<C: ConnectionTrait + TransactionTrait>(
     conn: &C,
     new: NewRun,

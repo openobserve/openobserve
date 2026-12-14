@@ -267,6 +267,44 @@ pub(crate) async fn end_all_waiting_with(
     ended
 }
 
+/// Ends, in the background, the runs this alert started that still wait for an analysis, now
+/// that the alert is switched off or deleted. The sweep ends any run this misses.
+pub fn on_alert_stopped(org: &str, alert_id: &str, deleted: bool) {
+    if !autoresolve_on() {
+        return;
+    }
+    let (org, alert_id) = (org.to_string(), alert_id.to_string());
+    let reason = if deleted { ALERT_DELETED } else { ALERT_OFF };
+    tokio::spawn(async move {
+        let db = infra::db::get_orm_client_rw().await;
+        end_alert_wait_with(db, &org, &alert_id, reason).await;
+    });
+}
+
+/// Ends as failed, with `reason`, every run `alert_id` started that still waits for its
+/// analysis; returns how many ended.
+pub(crate) async fn end_alert_wait_with(
+    db: &DatabaseConnection,
+    org: &str,
+    alert_id: &str,
+    reason: &str,
+) -> u64 {
+    let waiting = match autoresolve_runs::waiting_for_alert_with(db, org, alert_id).await {
+        Ok(waiting) => waiting,
+        Err(e) => {
+            log::warn!("[autoresolve] {org}: runs waiting on alert {alert_id} not read: {e}");
+            return 0;
+        }
+    };
+    let mut ended = 0;
+    for run in &waiting {
+        if end_now(db, run, reason).await {
+            ended += 1;
+        }
+    }
+    ended
+}
+
 /// Ends as failed, with `reason`, the run that `link`'s alert started and that still waits for its
 /// analysis; the run's id when one ended, for [after_transition] once the caller commits.
 pub(crate) async fn end_link_wait_with<C: ConnectionTrait>(
@@ -278,29 +316,33 @@ pub(crate) async fn end_link_wait_with<C: ConnectionTrait>(
     if link.kind != TriggerKind::Alert.as_str() {
         return Ok(None);
     }
-    let waiting = waiting_run_with(conn, &link.org, &link.autoresolve_id).await?;
-    let Some(run) = waiting.filter(|run| run.alert_id.as_deref() == Some(link.alert_id.as_str()))
-    else {
+    let (org, flow, alert) = (&link.org, &link.autoresolve_id, link.alert_id.as_str());
+    let live = autoresolve_runs::live_for_alert_with(conn, org, flow, Some(alert)).await?;
+    let Some(run) = live.filter(|run| run.state == RunState::WaitingAnalysis.as_str()) else {
         return Ok(None);
     };
     let ended = end_waiting_with(conn, &run, reason, now_us).await?;
     Ok(ended.then_some(run.id))
 }
 
-/// Ends as failed, with `reason`, the run of this AutoResolve that still waits for its analysis,
-/// whichever alert started it; the run's id when one ended, as [end_link_wait_with] returns it.
+/// Ends as failed, with `reason`, every run of this AutoResolve that still waits for its
+/// analysis, whichever alert started it; the ids of the runs that ended, for [after_transition].
 pub(crate) async fn end_autoresolve_wait_with<C: ConnectionTrait>(
     conn: &C,
     org: &str,
     autoresolve_id: &str,
     reason: &str,
     now_us: i64,
-) -> Result<Option<String>, AutoResolveError> {
-    let Some(run) = waiting_run_with(conn, org, autoresolve_id).await? else {
-        return Ok(None);
-    };
-    let ended = end_waiting_with(conn, &run, reason, now_us).await?;
-    Ok(ended.then_some(run.id))
+) -> Result<Vec<String>, AutoResolveError> {
+    let live = autoresolve_runs::live_for_autoresolve_with(conn, org, autoresolve_id).await?;
+    let mut ended = Vec::new();
+    for run in live {
+        let waits = run.state == RunState::WaitingAnalysis.as_str();
+        if waits && end_waiting_with(conn, &run, reason, now_us).await? {
+            ended.push(run.id);
+        }
+    }
+    Ok(ended)
 }
 
 /// The cause the incident analysis found, from a run's trigger context, short enough to quote
@@ -406,6 +448,11 @@ async fn end_if_overtaken(
             return false;
         }
     };
+    end_now(db, run, reason).await
+}
+
+/// Ends the waiting `run` as failed with `reason`, outside any transaction; whether it ended.
+async fn end_now(db: &DatabaseConnection, run: &RunRow, reason: &str) -> bool {
     let now_us = config::utils::time::now_micros();
     match end_waiting_with(db, run, reason, now_us).await {
         Ok(true) => {
@@ -474,16 +521,6 @@ async fn start_with(
         run.id
     );
     true
-}
-
-/// The AutoResolve's one live run, when it still waits for its analysis.
-async fn waiting_run_with<C: ConnectionTrait>(
-    conn: &C,
-    org: &str,
-    autoresolve_id: &str,
-) -> Result<Option<RunRow>, AutoResolveError> {
-    let live = autoresolve_runs::live_for_autoresolve_with(conn, org, autoresolve_id).await?;
-    Ok(live.filter(|run| run.state == RunState::WaitingAnalysis.as_str()))
 }
 
 /// Moves a waiting `run` to failed with `reason`; whether it moved.
@@ -720,6 +757,41 @@ mod tests {
             (run.state.as_str(), run.error.as_deref(), run.ended_at_us),
             ("failed", Some(TURNED_OFF), Some(5))
         );
+    }
+
+    #[tokio::test]
+    async fn an_alert_switched_off_or_deleted_ends_only_the_runs_it_left_waiting() {
+        for reason in [ALERT_OFF, ALERT_DELETED] {
+            let db = memory_db().await;
+            // One AutoResolve waits for two alerts at once; another waits for the first alert.
+            let waits = [("r1", "f1", "a1"), ("r2", "f2", "a1"), ("r3", "f1", "a2")];
+            for (id, flow, alert) in waits {
+                let run = NewRun {
+                    autoresolve_id: Some(flow.into()),
+                    alert_id: Some(alert.into()),
+                    analysis_run_id: Some(format!("rca-{id}")),
+                    ..new_run(id)
+                };
+                autoresolve_runs::insert_with(&db, run).await.unwrap();
+            }
+
+            assert_eq!(end_alert_wait_with(&db, ORG, "a1", reason).await, 2);
+            assert_eq!(
+                end_alert_wait_with(&db, ORG, "a1", reason).await,
+                0,
+                "a second time"
+            );
+
+            let mut ended = Vec::new();
+            for (id, ..) in waits {
+                let run = autoresolve_runs::get_with(&db, ORG, id).await;
+                let run = run.unwrap().unwrap();
+                ended.push((run.state, run.error));
+            }
+            let failed = ("failed".to_string(), Some(reason.to_string()));
+            let waiting = ("waiting_analysis".to_string(), None);
+            assert_eq!(ended, [failed.clone(), failed, waiting]);
+        }
     }
 
     #[test]

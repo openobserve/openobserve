@@ -457,8 +457,8 @@ pub async fn run_saved(
     )
     .await
     .map_err(SavedError::Run)?;
-    // The key is new and the incident's refusal is an error, so only the
-    // one-live-run-per-AutoResolve index can refuse the insert here.
+    // The key is new and the incident's refusal is an error, so only the index that allows one
+    // live run no alert started per AutoResolve can refuse the insert here.
     started.ok_or(SavedError::RunInProgress)
 }
 
@@ -730,7 +730,7 @@ pub(crate) async fn delete_with(
     let ended = analysis_wait::end_autoresolve_wait_with(&txn, org, id, AUTORESOLVE_DELETED, now);
     let ended = ended.await.map_err(SavedError::Run)?;
     txn.commit().await?;
-    if let Some(run_id) = ended {
+    for run_id in ended {
         after_transition(org, &run_id, RunState::Failed).await;
     }
     Ok(())
@@ -1787,7 +1787,13 @@ mod tests {
         let gone = save_with(&seams, ORG, ADA, gone).await.unwrap();
         let kept = named("Scale", vec![attach(OTHER_ALERT, Alert)]);
         let kept = save_with(&seams, ORG, ADA, kept).await.unwrap();
-        for (run, flow, alert) in [("gone", &gone, ALERT), ("kept", &kept, OTHER_ALERT)] {
+        // Two alerts each left a run of the deleted AutoResolve waiting.
+        let waiting = [
+            ("gone", &gone, ALERT),
+            ("gone-2", &gone, PAUSED_ALERT),
+            ("kept", &kept, OTHER_ALERT),
+        ];
+        for (run, flow, alert) in waiting {
             let parked = autoresolve_runs::NewRun {
                 autoresolve_id: Some(flow.id.clone()),
                 trigger_kind: Alert,
@@ -1810,6 +1816,7 @@ mod tests {
 
         let ended = ("failed".to_string(), Some(AUTORESOLVE_DELETED.to_string()));
         assert_eq!(run("gone").await, ended);
+        assert_eq!(run("gone-2").await, ended);
         assert_eq!(run("kept").await.0, "waiting_analysis");
         assert!(links_of(&db, &gone.id).await.is_empty());
         assert_eq!(links_of(&db, &kept.id).await.len(), 1);

@@ -428,22 +428,53 @@ pub async fn current_for_incident(org: &str, incident_id: &str) -> Result<Option
         .await?)
 }
 
-/// The autoresolve's run that has not ended, if any; see [live_for_incident_with].
-pub async fn live_for_autoresolve(org: &str, autoresolve_id: &str) -> Result<Option<Model>, Error> {
-    live_for_autoresolve_with(get_orm_client_rw().await, org, autoresolve_id).await
+/// The run that holds this AutoResolve for this alert, if any: one run that has not ended per
+/// alert, and one for the runs no alert started (`alert_id` `None`).
+pub async fn live_for_alert_with<C: ConnectionTrait>(
+    conn: &C,
+    org: &str,
+    autoresolve_id: &str,
+    alert_id: Option<&str>,
+) -> Result<Option<Model>, Error> {
+    let started_by = match alert_id {
+        Some(alert_id) => Column::AlertId.eq(alert_id),
+        None => Column::AlertId.is_null(),
+    };
+    Ok(Entity::find()
+        .filter(Column::Org.eq(org))
+        .filter(Column::AutoresolveId.eq(autoresolve_id))
+        .filter(started_by)
+        .filter(Column::State.is_in(unended_states()))
+        .one(conn)
+        .await?)
 }
 
+/// Every run of the AutoResolve that has not ended, newest first.
 pub async fn live_for_autoresolve_with<C: ConnectionTrait>(
     conn: &C,
     org: &str,
     autoresolve_id: &str,
-) -> Result<Option<Model>, Error> {
+) -> Result<Vec<Model>, Error> {
     Ok(Entity::find()
         .filter(Column::Org.eq(org))
         .filter(Column::AutoresolveId.eq(autoresolve_id))
         .filter(Column::State.is_in(unended_states()))
         .order_by_desc(Column::CreatedAtUs)
-        .one(conn)
+        .all(conn)
+        .await?)
+}
+
+/// The runs this alert started that still wait for an incident analysis.
+pub async fn waiting_for_alert_with<C: ConnectionTrait>(
+    conn: &C,
+    org: &str,
+    alert_id: &str,
+) -> Result<Vec<Model>, Error> {
+    Ok(Entity::find()
+        .filter(Column::Org.eq(org))
+        .filter(Column::AlertId.eq(alert_id))
+        .filter(Column::State.eq(RunState::WaitingAnalysis.as_str()))
+        .all(conn)
         .await?)
 }
 
@@ -791,7 +822,7 @@ mod tests {
             }
             let id = |run: Option<Model>| run.map(|r| r.id);
             let r1 = Some("r1".to_string());
-            let of_flow = live_for_autoresolve_with(&db, "acme", "f1").await;
+            let of_flow = live_for_alert_with(&db, "acme", "f1", None).await;
             assert_eq!(id(of_flow.unwrap()), r1, "{backend}");
             let of_incident = live_for_incident_with(&db, "acme", "i1").await;
             assert_eq!(id(of_incident.unwrap()), r1, "{backend}");

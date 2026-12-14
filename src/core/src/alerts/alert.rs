@@ -2064,6 +2064,8 @@ async fn after_row_deleted(org_id: &str, alert_id_str: &str) {
     if let Err(e) = infra::table::alert_acks::delete_by_alert(org_id, &alert_id_str).await {
         log::warn!("failed to delete alert acks for {alert_id_str}: {e}");
     }
+    #[cfg(feature = "enterprise")]
+    crate::autoresolve::analysis_wait::on_alert_stopped(org_id, &alert_id_str, true);
     let cleared = crate::alerts::lifecycle::deleted_clears(
         &firing,
         config::utils::time::now_micros(),

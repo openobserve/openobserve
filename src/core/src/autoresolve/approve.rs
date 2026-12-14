@@ -664,8 +664,11 @@ pub(crate) async fn decline_with(
     let current = locked_unchanged(&txn, &run).await?;
     same_plan(&current, fingerprint)?;
     let from = [RunState::WaitingApproval, RunState::WaitingAnalysis];
+    // A run that waits for its analysis has no plan to decline: the person cancels the wait.
+    let cancelled = current.state == RunState::WaitingAnalysis.as_str();
     let patch = RunPatch {
         declined_by: Some(email.trim().to_string()),
+        error: cancelled.then(|| Some(cancelled_text(email))),
         ..Default::default()
     };
     if !transition_with(&txn, org, run_id, &from, to, patch).await? {
@@ -878,6 +881,12 @@ fn check_decidable(run: &RunRow, fingerprint: &str, now_us: i64) -> Result<(), A
 /// A run nothing has run for yet: its plan waits for a decision, or it waits for its analysis.
 fn declinable(run: &RunRow, now_us: i64) -> bool {
     waiting_in_time(run, now_us) || run.state == RunState::WaitingAnalysis.as_str()
+}
+
+/// What a run that a person cancelled while it waited for its analysis shows as its reason.
+fn cancelled_text(email: &str) -> String {
+    let who = email.trim();
+    format!("Cancelled by {who} while it waited for the incident analysis")
 }
 
 /// A decision that names a plan applies only while that plan is the one waiting.
@@ -1671,6 +1680,8 @@ mod tests {
         let declined = declined.unwrap().unwrap();
         assert_eq!(declined.state, "declined");
         assert_eq!(declined.declined_by.as_deref(), Some(ADA));
+        let reason = format!("Cancelled by {ADA} while it waited for the incident analysis");
+        assert_eq!(declined.error, Some(reason));
         let again = decline_with(&seams, ORG, RUN, ADA, None).await;
         assert!(matches!(again, Err(ApproveError::NotWaiting)), "{again:?}");
     }
