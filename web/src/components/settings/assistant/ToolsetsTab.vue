@@ -16,7 +16,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <template>
   <div
-    v-if="formMode && capabilities.isLoading.value"
+    v-if="(formMode && capabilities.isLoading.value) || formAwaitingGrants"
     class="px-page-edge flex max-w-5xl flex-col gap-3 pt-3"
     data-test="ai-toolset-form-capabilities-loading"
   >
@@ -40,7 +40,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         data-test="ai-toolsets-view-only"
       />
     </div>
-    <Teleport v-if="canCreate" defer :to="PAGE_ACTIONS_SLOT" :disabled="!pageSlots.actions.value">
+    <Teleport
+      v-if="canCreate && !formInUrl"
+      defer
+      :to="PAGE_ACTIONS_SLOT"
+      :disabled="!pageSlots.actions.value"
+    >
       <OButton
         v-if="superCluster"
         variant="outline"
@@ -350,6 +355,11 @@ const formMode = computed(() => {
   return action === "edit" && canEditRow(editId.value) ? action : null;
 });
 const editId = computed(() => String(router.currentRoute.value.query.id ?? ""));
+// The page drops its actions slot while the URL names a form; a Teleport mounted then never mounts its children.
+const formInUrl = computed(() => FORM_ACTIONS.has(String(router.currentRoute.value.query.action)));
+const formAwaitingGrants = computed(
+  () => formInUrl.value && !formMode.value && editableUnknown.value,
+);
 
 const overrides = reactive(new Map<string, boolean>());
 const pendingEnable = reactive(new Set<string>());
@@ -590,10 +600,7 @@ async function closeForm() {
 
 // The page header names the form from the URL, so a form this caller can't open leaves the URL too.
 watch(
-  () =>
-    FORM_ACTIONS.has(String(router.currentRoute.value.query.action)) &&
-    !formMode.value &&
-    !editableUnknown.value,
+  () => formInUrl.value && !formMode.value && !editableUnknown.value,
   (stale) => {
     if (stale) void closeForm();
   },
