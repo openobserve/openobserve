@@ -151,6 +151,9 @@ test.describe('Downtimes quick mute', { tag: ['@downtimes', '@enterprise', '@all
     await pm.alertsPage.gotoAlertListFolder(folder);
     for (const preset of ['30m', '4h', '24h']) {
       await pm.alertsPage.muteAlertPreset(alerts[`p${preset}`].name, preset);
+      // Each mute reloads the list, which makes row actions inert partway through; a press on the next
+      // row menu as that lands is released on the row, and the row click opens the alert instead.
+      await pm.alertsPage.expectMutedChip(alerts[`p${preset}`].name, true);
     }
     for (const preset of ['30m', '4h', '24h']) {
       const [mute] = await dt.waitForActiveMutes(page, alerts[`p${preset}`].id);
