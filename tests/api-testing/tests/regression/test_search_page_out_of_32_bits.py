@@ -13,6 +13,7 @@ import uuid
 import pytest
 
 from support.client import OpenObserveClient
+from support.sse import read_sse_frames
 from support.wait import wait_until
 
 HOUR_US = 3_600_000_000
@@ -47,8 +48,19 @@ def _search(client: OpenObserveClient, route: str, stream: str, offset: int, siz
 )
 def test_page_outside_32_bits_is_refused(client: OpenObserveClient, stream, route, offset, size, detail):
     resp = _search(client, route, stream, offset, size)
-    assert resp.status_code == 400, f"{route} from={offset} size={size}: {resp.status_code} {resp.text[:300]}"
-    assert resp.json().get("error_detail") == detail, resp.text[:300]
+    if route == "_search":
+        assert resp.status_code == 400, f"{route} from={offset} size={size}: {resp.status_code} {resp.text[:300]}"
+        assert resp.json().get("error_detail") == detail, resp.text[:300]
+        return
+    # #17631: _search_stream reports planning errors as an SSE error event on a 200 response.
+    assert resp.status_code == 200, f"{route} from={offset} size={size}: {resp.status_code} {resp.text[:300]}"
+    frames = read_sse_frames(resp)
+    errors = [data for event, data in frames if event == "error"]
+    assert len(errors) == 1, f"{route} from={offset} size={size}: expected one error frame, got {frames}"
+    assert errors[0].get("code") == 400, errors
+    assert errors[0].get("error_detail") == detail, errors
+    served = [h for event, data in frames if event == "search_response_hits" for h in data.get("hits", [])]
+    assert served == [], f"{route} served rows for a refused page: {served}"
 
 
 def test_page_inside_32_bits_still_pages(client: OpenObserveClient, stream):
