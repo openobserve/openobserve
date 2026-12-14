@@ -27,6 +27,9 @@ use super::{
 const TRIGGERS_LINK_IDX: &str = "autoresolve_triggers_org_autoresolve_kind_alert_idx";
 const TRIGGERS_ALERT_IDX: &str = "autoresolve_triggers_org_region_kind_alert_idx";
 const RUNS_ALERT_IDX: &str = "autoresolve_runs_org_alert_created_idx";
+const RUNS_LAST_IDX: &str = "autoresolve_runs_org_autoresolve_alert_created_idx";
+const RUNS_ANALYSIS_IDX: &str = "autoresolve_runs_org_analysis_run_idx";
+const RUN_INDEXES: [&str; 3] = [RUNS_ALERT_IDX, RUNS_LAST_IDX, RUNS_ANALYSIS_IDX];
 const RUNS: &str = "autoresolve_runs";
 const CORRECTIONS: &str = "autoresolve_corrections";
 const ANALYSIS_RUN_ID: &str = "analysis_run_id";
@@ -57,7 +60,9 @@ impl MigrationTrait for Migration {
         add_column(manager, RUNS, ANALYSIS_RUN_ID).await?;
         add_column(manager, RUNS, ALERT_ID).await?;
         add_column(manager, CORRECTIONS, ALERT_ID).await?;
-        conn.execute(backend.build(&runs_alert_index())).await?;
+        for index in run_indexes() {
+            conn.execute(backend.build(&index)).await?;
+        }
         let mut live = LIVE_BEFORE.to_vec();
         live.push(WAITING_ANALYSIS);
         rebuild_live_indexes(manager, &live, true).await
@@ -67,12 +72,14 @@ impl MigrationTrait for Migration {
         // Fails while two alerts each hold a live run of one AutoResolve: the index before this
         // migration cannot hold both, so they must end first.
         rebuild_live_indexes(manager, &LIVE_BEFORE, false).await?;
-        let alert_index = Index::drop()
-            .if_exists()
-            .name(RUNS_ALERT_IDX)
-            .table(AutoresolveRuns::Table)
-            .to_owned();
-        manager.drop_index(alert_index).await?;
+        for name in RUN_INDEXES {
+            let index = Index::drop()
+                .if_exists()
+                .name(name)
+                .table(AutoresolveRuns::Table)
+                .to_owned();
+            manager.drop_index(index).await?;
+        }
         drop_column(manager, CORRECTIONS, ALERT_ID).await?;
         drop_column(manager, RUNS, ALERT_ID).await?;
         drop_column(manager, RUNS, ANALYSIS_RUN_ID).await?;
@@ -130,6 +137,7 @@ enum AutoresolveRuns {
     IncidentId,
     State,
     AlertId,
+    AnalysisRunId,
     CreatedAtUs,
 }
 
@@ -231,16 +239,34 @@ fn copy_links() -> Result<InsertStatement, DbErr> {
     Ok(insert)
 }
 
-/// Finds the runs one alert started, newest first.
-fn runs_alert_index() -> IndexCreateStatement {
-    Index::create()
-        .if_not_exists()
-        .name(RUNS_ALERT_IDX)
-        .table(AutoresolveRuns::Table)
-        .col(AutoresolveRuns::Org)
-        .col(AutoresolveRuns::AlertId)
-        .col(AutoresolveRuns::CreatedAtUs)
-        .to_owned()
+/// The runs one alert started, newest first; the newest run of each AutoResolve and alert; and
+/// the run that waits for one incident analysis.
+fn run_indexes() -> [IndexCreateStatement; 3] {
+    use AutoresolveRuns as R;
+    let on_runs = |name: &str| {
+        Index::create()
+            .if_not_exists()
+            .name(name)
+            .table(R::Table)
+            .col(R::Org)
+            .to_owned()
+    };
+    [
+        on_runs(RUNS_ALERT_IDX)
+            .col(R::AlertId)
+            .col(R::CreatedAtUs)
+            .to_owned(),
+        on_runs(RUNS_LAST_IDX)
+            .col(R::AutoresolveId)
+            .col(R::AlertId)
+            .col(R::CreatedAtUs)
+            .to_owned(),
+        // Few runs ever wait for an analysis, so the index holds only those that name one.
+        on_runs(RUNS_ANALYSIS_IDX)
+            .col(R::AnalysisRunId)
+            .and_where(Expr::col(R::AnalysisRunId).is_not_null())
+            .to_owned(),
+    ]
 }
 
 /// A nullable text column; SQLite has no `ADD COLUMN IF NOT EXISTS`, so a retry skips one that
@@ -468,7 +494,9 @@ mod tests {
             let table = AutoresolveTriggers::Table.to_string();
             let shape = || async {
                 let mut found = vec![manager.has_table(&table).await.unwrap()];
-                found.push(manager.has_index(RUNS, RUNS_ALERT_IDX).await.unwrap());
+                for index in RUN_INDEXES {
+                    found.push(manager.has_index(RUNS, index).await.unwrap());
+                }
                 for (table, column) in columns {
                     found.push(manager.has_column(table, column).await.unwrap());
                 }
@@ -488,7 +516,7 @@ mod tests {
 
             Migration.up(&manager).await.unwrap();
             Migration.up(&manager).await.unwrap();
-            assert_eq!(shape().await, [true; 5], "{backend}: after up");
+            assert_eq!(shape().await, [true; 7], "{backend}: after up");
             let waiting = autoresolve_runs::insert_with(&db, run("r1", true)).await;
             assert_eq!(waiting.unwrap().state, "waiting_analysis", "{backend}");
             let second = live_run("r2", None).await;
@@ -499,10 +527,10 @@ mod tests {
 
             Migration.down(&manager).await.unwrap();
             Migration.down(&manager).await.unwrap();
-            assert_eq!(shape().await, [false; 5], "{backend}: after down");
+            assert_eq!(shape().await, [false; 7], "{backend}: after down");
 
             Migration.up(&manager).await.unwrap();
-            assert_eq!(shape().await, [true; 5], "{backend}: after up again");
+            assert_eq!(shape().await, [true; 7], "{backend}: after up again");
             let kept = autoresolve_runs::get_with(&db, "acme", "r1").await.unwrap();
             let kept = kept.map(|run| (run.state, run.analysis_run_id));
             let want = Some(("waiting_analysis".to_string(), None));
