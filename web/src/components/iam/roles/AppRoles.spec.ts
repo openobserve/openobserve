@@ -1,6 +1,6 @@
 import { resetListViewState, useListViewState } from "@/composables/useListViewState";
 import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
-import { mount, flushPromises, type VueWrapper } from "@vue/test-utils";
+import { mount, flushPromises, enableAutoUnmount, type VueWrapper } from "@vue/test-utils";
 import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
 import router from "@/test/unit/helpers/router";
@@ -48,6 +48,12 @@ vi.mock("@/lib/feedback/Toast/useToast", () => ({
   toast: vi.fn(),
 }));
 
+// The router's first stop (home) and "roles"/"editRole" lazy-load these pages, large graphs no test renders.
+vi.mock("@/layouts/MainLayout.vue", () => ({ default: { render: () => null } }));
+vi.mock("@/views/HomeView.vue", () => ({ default: { render: () => null } }));
+vi.mock("@/views/IdentityAccessManagement.vue", () => ({ default: { render: () => null } }));
+vi.mock("@/components/iam/roles/EditRole.vue", () => ({ default: { render: () => null } }));
+
 import AppRoles from "@/components/iam/roles/AppRoles.vue";
 import { getRoles, deleteRole, bulkDeleteRoles, getRoleUsers, updateRole } from "@/services/iam";
 import users from "@/services/users";
@@ -93,6 +99,11 @@ async function mountAppRoles({ realConfirm = false } = {}) {
   await flushPromises();
   return wrapper;
 }
+
+// Route guards read the store through an installed app; this one outlives each test's page.
+mount({ render: () => null }, { global: { plugins: [store, router] } });
+// A page left mounted reacts to later navigations: one deep link reopened every earlier test's drawer.
+enableAutoUnmount(afterEach);
 
 afterEach(() => {
   vi.clearAllMocks();
@@ -176,7 +187,6 @@ describe("AppRoles - start-from deep link", () => {
     expect((wrapper.vm as any).showAddGroup).toBe(true);
     expect((wrapper.vm as any).deepLinkStartFrom).toBe("soc_analyst");
     expect(router.currentRoute.value.query.startFrom).toBeUndefined();
-    wrapper.unmount();
   });
 });
 
@@ -720,7 +730,6 @@ describe("list view state", () => {
     expect(w.vm.currentPage).toBe(2);
     expect(w.vm.sortBy).toBe("role_name");
     expect(w.vm.sortOrder).toBe("desc");
-    w.unmount();
   });
 
   it("saves list state so it survives unmount", async () => {
@@ -774,7 +783,6 @@ describe("AppRoles - editor drafts", () => {
 
     expect(deleteRole).toHaveBeenCalledTimes(1);
     expect(readEditorDraft(draftOf("Admin"))).toBeNull();
-    wrapper.unmount();
   });
 
   it("drops the drafts of the roles a bulk delete removed, and keeps the rest", async () => {
@@ -800,7 +808,6 @@ describe("AppRoles - editor drafts", () => {
 
     expect(deleteRole).toHaveBeenCalledTimes(1);
     expect(readEditorDraft(draftOf("Admin"))).not.toBeNull();
-    wrapper.unmount();
   });
 });
 

@@ -1404,8 +1404,8 @@ pub(super) mod tests {
         panic: AtomicBool,
         /// Signalled once a build has captured its inputs and begun.
         started: tokio::sync::Notify,
-        gated: AtomicBool,
-        release: tokio::sync::Semaphore,
+        /// Each hold its own gate, so a release no build took cannot open a later hold.
+        gate: Mutex<Option<Arc<tokio::sync::Semaphore>>>,
     }
 
     impl Fake {
@@ -1416,12 +1416,13 @@ pub(super) mod tests {
         }
 
         pub(in super::super) fn hold_builds(&self) {
-            self.gated.store(true, Ordering::SeqCst);
+            *self.gate.lock().unwrap() = Some(Arc::new(tokio::sync::Semaphore::new(0)));
         }
 
         pub(in super::super) fn release_builds(&self) {
-            self.gated.store(false, Ordering::SeqCst);
-            self.release.add_permits(1);
+            if let Some(gate) = self.gate.lock().unwrap().take() {
+                gate.add_permits(1);
+            }
         }
 
         fn refused_to(&self, user: &str) -> BTreeSet<String> {
@@ -1458,14 +1459,13 @@ pub(super) mod tests {
             let n = self.builds.fetch_add(1, Ordering::SeqCst) + 1;
             let by = cap.link.published_by.clone();
             self.built_as.lock().unwrap().push(by.clone());
-            let gated = self.gated.load(Ordering::SeqCst);
+            let gate = self.gate.lock().unwrap().clone();
             self.started.notify_one();
             let delay = self.delay_ms.load(Ordering::SeqCst);
-            if gated {
-                let released =
-                    tokio::time::timeout(Duration::from_secs(60), self.release.acquire())
-                        .await
-                        .expect("the gated build was not released within 60s");
+            if let Some(gate) = gate {
+                let released = tokio::time::timeout(Duration::from_secs(60), gate.acquire())
+                    .await
+                    .expect("the gated build was not released within 60s");
                 released.expect("the release gate closed").forget();
             } else if delay > 0 {
                 tokio::time::sleep(Duration::from_millis(delay)).await;
@@ -1708,8 +1708,7 @@ pub(super) mod tests {
             delay_ms: AtomicU64::new(0),
             panic: AtomicBool::new(false),
             started: tokio::sync::Notify::new(),
-            gated: AtomicBool::new(false),
-            release: tokio::sync::Semaphore::new(0),
+            gate: Mutex::new(None),
         }))
     }
 
@@ -2640,16 +2639,20 @@ pub(super) mod tests {
                 ("p1".to_string(), Class::Transient),
                 ("p2".to_string(), Class::Transient),
             ]);
+            // Held so a refresh cannot replace the file before the read loads the body.
+            engine.hold_builds();
             let first = read_at(engine, flights, &link, &edited, range, now + SECOND).await;
             assert!(
                 data(&first).refreshing,
                 "the edit itself bypasses the backoff"
             );
+            engine.release_builds();
             settle(flights).await;
             let h = header(&link, &range).await;
             assert_eq!((h.fail_streak, h.has_body()), (1, true));
             assert!(h.next_retry_at.unwrap() > now + 2 * SECOND);
             assert_eq!(engine.builds.load(Ordering::SeqCst), 2);
+            engine.hold_builds();
             let next = read_at(engine, flights, &link, &edited, range, now + 2 * SECOND).await;
             let next = data(&next).clone();
             let shown = next
@@ -2664,6 +2667,7 @@ pub(super) mod tests {
                 .count();
             assert_eq!(shown, usize::from(!rebuilds), "{edit:?}");
             assert_eq!(next.refreshing, rebuilds, "{edit:?}");
+            engine.release_builds();
             settle(flights).await;
             let builds = if rebuilds { 3 } else { 2 };
             assert_eq!(engine.builds.load(Ordering::SeqCst), builds, "{edit:?}");

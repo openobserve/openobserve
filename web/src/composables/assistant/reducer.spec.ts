@@ -33,6 +33,7 @@ import {
 import { boundedChartSeries, stepsOf } from "./evidence";
 import { parseFrame } from "./frames";
 import { branchedFromOf } from "./historyRecords";
+import { generateNavigationFromToolResult } from "./navigationRoutes";
 import { foldTurns } from "./record";
 import { approvalOutcomeOf } from "./useAssistantApprovals";
 import type { ChatMessage, NavigationAction } from "@/ts/interfaces/chat";
@@ -612,6 +613,41 @@ describe("reduce: tool_result", () => {
     expect(effects[0]).toEqual({
       kind: "dashboardEvent",
       payload: { type: "panel_updated", dashboardId: "d2", folderId: "f2" },
+    });
+  });
+
+  it("links a live result to the dashboard and folder in the recorded {tool, args} shape", () => {
+    const history = JSON.parse(readFileSync(join(__dirname, "__fixtures__/history.json"), "utf8"));
+    const recorded = history["decided-approval"].turns[0].frames.find(
+      (frame: any) => frame.type === "tool_result" && frame.tool === "GetAlert",
+    );
+    const args = { folder: "f1", request_body: { title: "Checkout", dashboardId: "" } };
+    const state = makeState({ messages: [assistant()] });
+    reduce(
+      state,
+      { type: "tool_call", tool: "CreateDashboard", call_id: "call_1", context: {} },
+      makeCtx({ phase: "live" }),
+    );
+    reduce(
+      state,
+      {
+        ...recorded,
+        tool: "CreateDashboard",
+        call_id: "call_1",
+        call_args: { ...recorded.call_args, tool: "CreateDashboard", args },
+        response: { v8: { dashboardId: "d1", title: "Checkout" } },
+      },
+      makeCtx({
+        phase: "live",
+        generateNavigation: (tool, callArgs, body) =>
+          generateNavigationFromToolResult(tool, callArgs, body, t),
+      }),
+    );
+    const step = state.messages.at(-1)?.contentBlocks?.find((b) => b.call_id === "call_1");
+    expect(step?.navigationAction?.target).toEqual({
+      dashboard_id: "d1",
+      name: "Checkout",
+      folder: "f1",
     });
   });
 

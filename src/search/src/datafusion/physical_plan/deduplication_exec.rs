@@ -222,8 +222,6 @@ struct DeduplicationStream {
     stream: SendableRecordBatchStream,
     deduplication_columns: Vec<Column>,
     last_value: Option<Vec<Value>>,
-    #[allow(unused)]
-    batch_size: usize,
     metrics: BaselineMetrics,
 }
 
@@ -237,7 +235,6 @@ impl DeduplicationStream {
             stream,
             deduplication_columns,
             last_value: None,
-            batch_size: 0,
             metrics,
         }
     }

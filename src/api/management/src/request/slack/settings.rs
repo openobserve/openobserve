@@ -34,30 +34,6 @@ use super::{ChannelsQuery, CursorQuery};
 #[cfg(feature = "enterprise")]
 use super::{caller, parse, parse_query, respond};
 
-/// SlackGetLinking
-#[utoipa::path(
-    get,
-    path = "/{org_id}/slack/installations/{installation_id}/linking",
-    context_path = "/api",
-    tag = "Slack",
-    operation_id = "SlackGetLinking",
-    summary = "Get the linking settings",
-    description = "Automatic linking by email domain, its source, and link counts for this organization's members.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("installation_id" = String, Path, description = "Slack installation id"),
-    ),
-    responses(
-        (status = 200, description = "LinkingView `{\"enabled\", \"source\", \"domains\", \"counts\"}` (this organization's mapped domains only) plus `\"manual_domains\"` (the list for organizations without a mapping), `\"other_org_domains\"`, `\"truncated\"` and `\"refreshing\"` (the workspace scan runs in the background)", content_type = "application/json", body = Object),
-        (status = 403, description = "Not an admin, or the OSS build", content_type = "application/json", body = ()),
-        (status = 404, description = "Slack is not enabled for this organization, or unknown installation", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Slack", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn get_linking(
     Path((org_id, installation_id)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,
@@ -74,32 +50,6 @@ pub async fn get_linking(
     }
 }
 
-/// SlackPutLinking
-#[utoipa::path(
-    put,
-    path = "/{org_id}/slack/installations/{installation_id}/linking",
-    context_path = "/api",
-    tag = "Slack",
-    operation_id = "SlackPutLinking",
-    summary = "Change the linking settings",
-    description = "Turns automatic linking on or off and sets its domains. Needs the permission in every connected organization.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("installation_id" = String, Path, description = "Slack installation id"),
-    ),
-    request_body(content = Object, description = "`{\"enabled\", \"domains\"?}`", content_type = "application/json"),
-    responses(
-        (status = 200, description = "LinkingView plus `\"other_org_domains\"`, `\"truncated\"`, `\"refreshing\"`", content_type = "application/json", body = Object),
-        (status = 400, description = "Public email domain, or domains while they come from the domain mapping", content_type = "application/json", body = ()),
-        (status = 403, description = "Not an admin of every connected organization, or the OSS build", content_type = "application/json", body = ()),
-        (status = 404, description = "Slack is not enabled for this organization, or unknown installation", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Slack", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn put_linking(
     Path((org_id, installation_id)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,
@@ -121,31 +71,6 @@ pub async fn put_linking(
     }
 }
 
-/// SlackLinkMatches
-#[utoipa::path(
-    get,
-    path = "/{org_id}/slack/installations/{installation_id}/links/matches",
-    context_path = "/api",
-    tag = "Slack",
-    operation_id = "SlackLinkMatches",
-    summary = "List workspace members that match this organization's users",
-    description = "Slack members whose verified email matches a member of this organization and who are not linked yet.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("installation_id" = String, Path, description = "Slack installation id"),
-        CursorQuery,
-    ),
-    responses(
-        (status = 200, description = "`{\"members\": [{\"slack_user_id\", \"name\", \"email\", \"o2_user\"}], \"next_cursor\", \"truncated\", \"refreshing\"}` from the last background scan", content_type = "application/json", body = Object),
-        (status = 403, description = "Not an admin, or the OSS build", content_type = "application/json", body = ()),
-        (status = 404, description = "Slack is not enabled for this organization, or unknown installation", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Slack", "operation": "list"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn link_matches(
     Path((org_id, installation_id)): Path<(String, String)>,
     query: Result<Query<CursorQuery>, QueryRejection>,
@@ -168,31 +93,6 @@ pub async fn link_matches(
     }
 }
 
-/// SlackLinkAll
-#[utoipa::path(
-    post,
-    path = "/{org_id}/slack/installations/{installation_id}/link-all",
-    context_path = "/api",
-    tag = "Slack",
-    operation_id = "SlackLinkAll",
-    summary = "Link every matching member",
-    description = "Links every matching member; continues in the background after 60 s. Needs the permission in every connected organization.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("installation_id" = String, Path, description = "Slack installation id"),
-    ),
-    responses(
-        (status = 200, description = "`{\"linked\", \"complete\"}`", content_type = "application/json", body = Object),
-        (status = 403, description = "Not an admin of every connected organization, or the OSS build", content_type = "application/json", body = ()),
-        (status = 404, description = "Slack is not enabled for this organization, or unknown installation", content_type = "application/json", body = ()),
-        (status = 409, description = "A run is already active", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Slack", "operation": "create"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn link_all(
     Path((org_id, installation_id)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,
@@ -209,31 +109,6 @@ pub async fn link_all(
     }
 }
 
-/// SlackChannels
-#[utoipa::path(
-    get,
-    path = "/{org_id}/slack/installations/{installation_id}/channels",
-    context_path = "/api",
-    tag = "Slack",
-    operation_id = "SlackChannels",
-    summary = "List the workspace's channels",
-    description = "Public and private channels the bot can see, filtered by name; cached for five minutes.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("installation_id" = String, Path, description = "Slack installation id"),
-        ChannelsQuery,
-    ),
-    responses(
-        (status = 200, description = "`{\"channels\": [{\"id\", \"name\", \"is_private\", \"is_member\", \"is_shared\"}], \"next_cursor\"}`", content_type = "application/json", body = Object),
-        (status = 403, description = "Not an admin, or the OSS build", content_type = "application/json", body = ()),
-        (status = 404, description = "Slack is not enabled for this organization, or unknown installation", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Slack", "operation": "list"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn channels(
     Path((org_id, installation_id)): Path<(String, String)>,
     query: Result<Query<ChannelsQuery>, QueryRejection>,
@@ -257,30 +132,6 @@ pub async fn channels(
     }
 }
 
-/// SlackChannelDefaults
-#[utoipa::path(
-    get,
-    path = "/{org_id}/slack/installations/{installation_id}/channel-defaults",
-    context_path = "/api",
-    tag = "Slack",
-    operation_id = "SlackChannelDefaults",
-    summary = "List channel defaults",
-    description = "Which organization answers in each channel, and how.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("installation_id" = String, Path, description = "Slack installation id"),
-    ),
-    responses(
-        (status = 200, description = "`{\"defaults\": [{\"channel_id\", \"channel_name\", \"answer_mode\", \"set_from\", \"set_by_this_org\", \"org_id\"?, \"org_name\"?}]}`", content_type = "application/json", body = Object),
-        (status = 403, description = "Not an admin, or the OSS build", content_type = "application/json", body = ()),
-        (status = 404, description = "Slack is not enabled for this organization, or unknown installation", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Slack", "operation": "list"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn channel_defaults(
     Path((org_id, installation_id)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,
@@ -297,30 +148,6 @@ pub async fn channel_defaults(
     }
 }
 
-/// SlackGetChannelDefault
-#[utoipa::path(
-    get,
-    path = "/{org_id}/slack/installations/{installation_id}/channel-defaults/{channel_id}",
-    context_path = "/api",
-    tag = "Slack",
-    operation_id = "SlackGetChannelDefault",
-    summary = "Get one channel default",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("installation_id" = String, Path, description = "Slack installation id"),
-        ("channel_id" = String, Path, description = "Slack channel id"),
-    ),
-    responses(
-        (status = 200, description = "`{\"channel_id\", \"channel_name\", \"answer_mode\", \"set_from\", \"set_by_this_org\", \"org_id\"?, \"org_name\"?}`", content_type = "application/json", body = Object),
-        (status = 403, description = "Not an admin, or the OSS build", content_type = "application/json", body = ()),
-        (status = 404, description = "Slack is not enabled for this organization, unknown installation or no default", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Slack", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn get_channel_default(
     Path((org_id, installation_id, channel_id)): Path<(String, String, String)>,
     Headers(user_email): Headers<UserEmail>,
@@ -337,33 +164,6 @@ pub async fn get_channel_default(
     }
 }
 
-/// SlackPutChannelDefault
-#[utoipa::path(
-    put,
-    path = "/{org_id}/slack/installations/{installation_id}/channel-defaults/{channel_id}",
-    context_path = "/api",
-    tag = "Slack",
-    operation_id = "SlackPutChannelDefault",
-    summary = "Set a channel default",
-    description = "Sets which organization answers in the channel and how. Needs the permission in the row's current organization, and in the target organization when it moves.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("installation_id" = String, Path, description = "Slack installation id"),
-        ("channel_id" = String, Path, description = "Slack channel id"),
-    ),
-    request_body(content = Object, description = "`{\"org_id\", \"answer_mode\": \"thread\" | \"private\"}`", content_type = "application/json"),
-    responses(
-        (status = 200, description = "The channel default", content_type = "application/json", body = Object),
-        (status = 400, description = "Bad body", content_type = "application/json", body = ()),
-        (status = 403, description = "Not an admin of the organization that owns the default, or the OSS build", content_type = "application/json", body = ()),
-        (status = 404, description = "Slack is not enabled for this organization, or unknown installation", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Slack", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn put_channel_default(
     Path((org_id, installation_id, channel_id)): Path<(String, String, String)>,
     Headers(user_email): Headers<UserEmail>,
@@ -387,31 +187,6 @@ pub async fn put_channel_default(
     }
 }
 
-/// SlackDeleteChannelDefault
-#[utoipa::path(
-    delete,
-    path = "/{org_id}/slack/installations/{installation_id}/channel-defaults/{channel_id}",
-    context_path = "/api",
-    tag = "Slack",
-    operation_id = "SlackDeleteChannelDefault",
-    summary = "Remove a channel default",
-    description = "Needs the permission in the organization that owns the default.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("installation_id" = String, Path, description = "Slack installation id"),
-        ("channel_id" = String, Path, description = "Slack channel id"),
-    ),
-    responses(
-        (status = 204, description = "Removed"),
-        (status = 403, description = "Not an admin of the organization that owns the default, or the OSS build", content_type = "application/json", body = ()),
-        (status = 404, description = "Slack is not enabled for this organization, unknown installation or no default", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Slack", "operation": "delete"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn delete_channel_default(
     Path((org_id, installation_id, channel_id)): Path<(String, String, String)>,
     Headers(user_email): Headers<UserEmail>,
@@ -433,30 +208,6 @@ pub async fn delete_channel_default(
     }
 }
 
-/// SlackGetHelpContact
-#[utoipa::path(
-    get,
-    path = "/{org_id}/slack/installations/{installation_id}/help-contact",
-    context_path = "/api",
-    tag = "Slack",
-    operation_id = "SlackGetHelpContact",
-    summary = "Get the help contact",
-    description = "Who a Slack user without O2 access should ask. Any member of the organization may read it.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("installation_id" = String, Path, description = "Slack installation id"),
-    ),
-    responses(
-        (status = 200, description = "`{\"help_contact\"}`", content_type = "application/json", body = Object),
-        (status = 403, description = "Not a member, or the OSS build", content_type = "application/json", body = ()),
-        (status = 404, description = "Slack is not enabled for this organization, or unknown installation", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Slack", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn get_help_contact(
     Path((org_id, installation_id)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,
@@ -473,31 +224,6 @@ pub async fn get_help_contact(
     }
 }
 
-/// SlackPutHelpContact
-#[utoipa::path(
-    put,
-    path = "/{org_id}/slack/installations/{installation_id}/help-contact",
-    context_path = "/api",
-    tag = "Slack",
-    operation_id = "SlackPutHelpContact",
-    summary = "Set the help contact",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("installation_id" = String, Path, description = "Slack installation id"),
-    ),
-    request_body(content = Object, description = "`{\"help_contact\"}`, at most 256 characters", content_type = "application/json"),
-    responses(
-        (status = 200, description = "`{\"help_contact\"}`", content_type = "application/json", body = Object),
-        (status = 400, description = "Longer than 256 characters", content_type = "application/json", body = ()),
-        (status = 403, description = "Not an admin, or the OSS build", content_type = "application/json", body = ()),
-        (status = 404, description = "Slack is not enabled for this organization, or unknown installation", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Slack", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn put_help_contact(
     Path((org_id, installation_id)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,
@@ -519,30 +245,6 @@ pub async fn put_help_contact(
     }
 }
 
-/// SlackOncallUnlinked
-#[utoipa::path(
-    get,
-    path = "/{org_id}/slack/installations/{installation_id}/oncall-unlinked",
-    context_path = "/api",
-    tag = "Slack",
-    operation_id = "SlackOncallUnlinked",
-    summary = "On-call members without a Slack link",
-    description = "Members of this organization's on-call teams who have not linked a Slack account in this workspace, with their next shift and the last reminder.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("installation_id" = String, Path, description = "Slack installation id"),
-    ),
-    responses(
-        (status = 200, description = "`{\"members\": [{\"email\", \"team_id\", \"team_name\", \"next_shift_at\", \"reminded_at\"}]}`; empty when on-call is off", content_type = "application/json", body = Object),
-        (status = 403, description = "Not an admin, or the OSS build", content_type = "application/json", body = ()),
-        (status = 404, description = "Slack is not enabled for this organization, or unknown installation", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Slack", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn oncall_unlinked(
     Path((org_id, installation_id)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,
@@ -559,30 +261,6 @@ pub async fn oncall_unlinked(
     }
 }
 
-/// SlackRemindOncallUnlinked
-#[utoipa::path(
-    post,
-    path = "/{org_id}/slack/installations/{installation_id}/oncall-unlinked/remind",
-    context_path = "/api",
-    tag = "Slack",
-    operation_id = "SlackRemindOncallUnlinked",
-    summary = "Send the pre-shift DM again",
-    description = "DMs every unlinked on-call member of this organization a fresh link prompt; people Slack does not know by email are skipped.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("installation_id" = String, Path, description = "Slack installation id"),
-    ),
-    responses(
-        (status = 200, description = "`{\"sent\"}`, the number of DMs that went out", content_type = "application/json", body = Object),
-        (status = 403, description = "Not an admin, or the OSS build", content_type = "application/json", body = ()),
-        (status = 404, description = "Slack is not enabled for this organization, or unknown installation", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Slack", "operation": "create"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn remind_oncall_unlinked(
     Path((org_id, installation_id)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,

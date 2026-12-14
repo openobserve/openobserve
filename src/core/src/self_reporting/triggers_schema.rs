@@ -43,7 +43,7 @@ pub const REQUIRED_COLUMNS: [&str; 11] = [
 ];
 
 /// `Option` `TriggerData` fields, which a stream lacks until a row set one, as ingest drops nulls.
-pub const OPTIONAL_COLUMNS: [&str; 38] = [
+pub const OPTIONAL_COLUMNS: [&str; 39] = [
     "skipped_alerts_count",
     "error",
     "success_response",
@@ -82,6 +82,7 @@ pub const OPTIONAL_COLUMNS: [&str; 38] = [
     "attachment_type",
     "dashboard_count",
     "scheduled_for",
+    "cleared_firing_started_at",
 ];
 
 pub const HISTORY_COLUMNS: [&str; 9] = [
@@ -304,8 +305,8 @@ mod tests {
         }
 
         // Verify count matches struct fields
-        // 44: 21 original + 2 grouping + 6 value + 2 synthetics + downtime + delivery + rule_value
-        // + 6 report + 4 ack
+        // 45: 21 original + 2 grouping + 6 value + 2 synthetics + downtime + delivery + rule_value
+        // + 6 report + 4 ack + cleared cycle
         // `severity` stays out of the sample; history reads it only once a row carried it.
         let siem_columns = ["siem", "historical", "siem_groups"];
         let enterprise_only = if cfg!(feature = "enterprise") {
@@ -313,7 +314,7 @@ mod tests {
         } else {
             0
         };
-        assert_eq!(field_names.len(), 44 + enterprise_only);
+        assert_eq!(field_names.len(), 45 + enterprise_only);
         for f in siem_columns {
             assert_eq!(
                 field_names.iter().any(|i| i == f),

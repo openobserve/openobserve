@@ -44,7 +44,6 @@ all summary PUT /api/{org_id}/service_streams/config/identity
 all summary GET /api/{org_id}/settings/gen_ai/agent_mapping
 all summary PUT /api/{org_id}/settings/gen_ai/agent_mapping
 all summary DELETE /api/{org_id}/settings/gen_ai/agent_registry
-all response POST /api/{org_id}/slack/link-requests/{request_id}/resend
 all response DELETE /api/{org_id}/synthetics/{id}
 all response PUT /api/{org_id}/synthetics/{id}/enable
 all response POST /api/{org_id}/synthetics/{id}/run

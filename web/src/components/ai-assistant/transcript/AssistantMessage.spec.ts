@@ -1176,6 +1176,35 @@ describe("AssistantMessage", () => {
       expect(cards[0].attributes("data-source")).toBe("navigation");
     });
 
+    it("shows one card when a tool result and a navigation frame link the same dashboard", () => {
+      const wrapper = mountLive([
+        {
+          type: "tool_call",
+          tool: "CreateDashboard",
+          call_id: "call_1",
+          stepState: "done",
+          success: true,
+          navigationAction: {
+            resource_type: "dashboard",
+            action: "navigate_direct",
+            label: raw("View Dashboard"),
+            target: { dashboard_id: "checkout", folder: "default" },
+          },
+        },
+        {
+          type: "link",
+          link: {
+            resourceType: "dashboard",
+            action: "navigate_direct",
+            target: { dashboard_id: "checkout", folder: "f1", name: "Checkout" },
+          },
+        },
+      ]);
+      const cards = wrapper.findAll('[data-test="assistant-link-card"]');
+      expect(cards).toHaveLength(1);
+      expect(cards[0].attributes("data-source")).toBe("navigation");
+    });
+
     describe("a dashboard the turn's approval created", () => {
       const created = (id: string) =>
         [
@@ -1212,10 +1241,11 @@ describe("AssistantMessage", () => {
           },
         }) as never;
       const mountWith = (blocks: NonNullable<ChatMessage["contentBlocks"]>) => {
-        const evidence = fakeEvidence();
+        const message = answer(blocks);
+        const evidence = fakeEvidence({ messages: [message] });
         const host = { pendingId: () => null, currentUser: () => "ada" } as never;
         return mount(AssistantMessage, {
-          props: { message: answer(blocks), turnId: "t1", turn: evidence.turn() },
+          props: { message, turnId: "t1", turn: evidence.turn() },
           attachTo: document.body,
           global: {
             plugins: [fakeRouter(routes)],
@@ -1273,6 +1303,364 @@ describe("AssistantMessage", () => {
         expect(wrapper.findAll('[data-test="assistant-approval-result-open"]')).toHaveLength(1);
         expect(wrapper.findAll('[data-test="assistant-link-card"]')).toHaveLength(1);
       });
+    });
+
+    describe("an approved write and the link its resumed turn sends", () => {
+      const APPROVAL = "apr_0123456789abcdef0123";
+      const chatRoutes = [
+        ...routes,
+        { path: "/dashboards", name: "dashboards", component: { render: () => null } },
+        { path: "/pipeline/edit", name: "pipelineEditor", component: { render: () => null } },
+        { path: "/pipelines", name: "pipelines", component: { render: () => null } },
+      ];
+      const required = (targets: Record<string, unknown>[], tool = "CreateDashboard") => ({
+        type: "confirmation_required",
+        id: APPROVAL,
+        tool,
+        kind: targets.length > 1 ? "update" : "create",
+        targets,
+        args: { request_body: { title: "Home overview" } },
+      });
+      const resolvedFrame = (items: Record<string, unknown>[]) => ({
+        type: "confirmation_resolved",
+        id: APPROVAL,
+        approved: true,
+        outcome: "approved",
+        at: 1,
+        items,
+      });
+      const navigation = (resource_type: string, target: Record<string, unknown>) => ({
+        type: "navigation_action",
+        resource_type,
+        action: "navigate_direct",
+        label: "Open",
+        target,
+      });
+      const stored = (approvalFrames: unknown[], linkFrames: unknown[]): StoredTurn[] => [
+        {
+          turn_id: "t1",
+          user: { text: "make a home dashboard" },
+          frames: [...approvalFrames, { type: "complete" }],
+          status: "completed",
+        } as StoredTurn,
+        {
+          turn_id: "t2",
+          user: { text: `[o2-approval-result ${APPROVAL}]\nThe write ran.` },
+          frames: [
+            ...linkFrames,
+            { type: "message_delta", content: "Done." },
+            { type: "complete" },
+          ],
+          status: "completed",
+        } as StoredTurn,
+      ];
+      // Every answer of the chat, mounted as the transcript shows them, over one session.
+      const mountChat = (
+        messages: ChatMessage[],
+        over: {
+          readonly?: boolean;
+          live?: Record<string, unknown>[];
+          noHost?: boolean;
+          ledger?: Record<string, unknown>[];
+        } = {},
+      ) => {
+        const { readonly = false, live } = over;
+        const evidence = fakeEvidence({ messages });
+        if (live)
+          evidence.store.annotate(evidence.sid, `approval:${APPROVAL}`, {
+            approvalOutcome: { state: "done", at: 1 },
+            approvalResult: { status: "done", items: live, resolvedBy: "ada", resolvedAt: 1 },
+          } as never);
+        if (over.ledger)
+          evidence.store.state.sessions[evidence.sid]!.ledger.push(...(over.ledger as never[]));
+        const host = over.noHost
+          ? {}
+          : {
+              [assistantApprovalsHostKey as symbol]: {
+                pendingId: () => null,
+                currentUser: () => "ada",
+              },
+            };
+        return messages
+          .filter((message) => message.role === "assistant")
+          .map((message) =>
+            mount(AssistantMessage, {
+              props: {
+                message,
+                turnId: message.turnId ?? "t1",
+                turn: evidence.turn({ turnId: message.turnId ?? "t1" }),
+                readonly,
+              },
+              attachTo: document.body,
+              global: {
+                plugins: [fakeRouter(chatRoutes)],
+                provide: { ...evidence.provide, ...host },
+              },
+            }),
+          );
+      };
+      const count = (wrappers: ReturnType<typeof mountChat>, test: string) =>
+        wrappers.reduce((sum, wrapper) => sum + wrapper.findAll(`[data-test="${test}"]`).length, 0);
+      const reload = (turns: StoredTurn[]) => projectRecord(turns, "owner", { timezone: "UTC" });
+      const one = stored(
+        [
+          required([{ type: "dashboard", name: "Home overview" }]),
+          resolvedFrame([{ id: "d1", type: "dashboard", name: "Home overview", status: "done" }]),
+        ],
+        [navigation("dashboard", { dashboard_id: "d1", name: "Home overview", folder: "default" })],
+      );
+
+      it("shows one Open after a reload, the approval's, for the resumed turn's link", async () => {
+        const wrappers = mountChat(reload(one));
+        await flushPromises();
+        expect(count(wrappers, "assistant-approval-result-open")).toBe(1);
+        expect(count(wrappers, "assistant-link-card")).toBe(0);
+      });
+
+      it("shows one Open live, where the approval and the link sit in two messages", async () => {
+        // Live, this tab's decision lives in the session's annotations, not in a recorded answer.
+        const live = reload(one).map((message) => ({
+          ...message,
+          contentBlocks: message.contentBlocks?.filter((block) => block.type !== "approval_result"),
+        }));
+        const wrappers = mountChat(live, {
+          live: [{ id: "d1", type: "dashboard", name: "Home overview", status: "done" }],
+        });
+        await flushPromises();
+        expect(count(wrappers, "assistant-approval-result-open")).toBe(1);
+        expect(count(wrappers, "assistant-link-card")).toBe(0);
+      });
+
+      it("hides the resumed link to an approved pipeline, which the approval opens", async () => {
+        const wrappers = mountChat(
+          reload(
+            stored(
+              [
+                required([{ type: "pipeline", name: "ingest" }], "CreatePipeline"),
+                resolvedFrame([{ id: "p1", type: "pipeline", name: "ingest", status: "done" }]),
+              ],
+              [navigation("pipeline", { pipeline_id: "p1", name: "ingest" })],
+            ),
+          ),
+        );
+        await flushPromises();
+        expect(count(wrappers, "assistant-approval-result-open")).toBe(1);
+        expect(count(wrappers, "assistant-link-card")).toBe(0);
+      });
+
+      it("guard: keeps the link for a reader, who gets no approval Open", async () => {
+        const wrappers = mountChat(reload(one), { readonly: true });
+        await flushPromises();
+        expect(count(wrappers, "assistant-approval-result-open")).toBe(0);
+        expect(count(wrappers, "assistant-link-card")).toBe(1);
+      });
+
+      it("guard: keeps a link per dashboard of a batch, whose result opens only the list", async () => {
+        const wrappers = mountChat(
+          reload(
+            stored(
+              [
+                required(
+                  [
+                    { type: "dashboard", name: "One", id: "d1" },
+                    { type: "dashboard", name: "Two", id: "d2" },
+                  ],
+                  "UpdateDashboard",
+                ),
+                resolvedFrame([
+                  { id: "d1", type: "dashboard", name: "One", status: "done" },
+                  { id: "d2", type: "dashboard", name: "Two", status: "done" },
+                ]),
+              ],
+              [
+                navigation("dashboard", { dashboard_id: "d1", folder: "default" }),
+                navigation("dashboard", { dashboard_id: "d2", folder: "default" }),
+              ],
+            ),
+          ),
+        );
+        await flushPromises();
+        expect(count(wrappers, "assistant-link-card")).toBe(2);
+      });
+
+      it("hides a link to the list when the approval of a create with no id checks that list", async () => {
+        const wrappers = mountChat(
+          reload(
+            stored(
+              [
+                required([{ type: "dashboard", name: "Home overview" }]),
+                resolvedFrame([{ type: "dashboard", name: "Home overview", status: "done" }]),
+              ],
+              [navigation("dashboards", { name: "Home overview" })],
+            ),
+          ),
+        );
+        await flushPromises();
+        expect(count(wrappers, "assistant-approval-result-check-list")).toBe(1);
+        expect(count(wrappers, "assistant-link-card")).toBe(0);
+      });
+
+      it("keeps the link where no approvals host offers the approval's Open", async () => {
+        const wrappers = mountChat(reload(one), { noHost: true });
+        await flushPromises();
+        expect(count(wrappers, "assistant-approval-result-open")).toBe(0);
+        expect(count(wrappers, "assistant-link-card")).toBe(1);
+      });
+
+      it("hides an earlier turn's link once a later approval opens the same dashboard", async () => {
+        const turns: StoredTurn[] = [
+          {
+            turn_id: "t1",
+            user: { text: "find the home dashboard" },
+            frames: [
+              navigation("dashboard", { dashboard_id: "d1", folder: "default" }),
+              { type: "complete" },
+            ],
+            status: "completed",
+          } as StoredTurn,
+          {
+            turn_id: "t2",
+            user: { text: "rename it" },
+            frames: [
+              required([{ type: "dashboard", name: "Home overview", id: "d1" }], "UpdateDashboard"),
+              resolvedFrame([
+                { id: "d1", type: "dashboard", name: "Home overview", status: "done" },
+              ]),
+              { type: "complete" },
+            ],
+            status: "completed",
+          } as StoredTurn,
+        ];
+        const wrappers = mountChat(reload(turns));
+        await flushPromises();
+        expect(count(wrappers, "assistant-approval-result-open")).toBe(1);
+        expect(count(wrappers, "assistant-link-card")).toBe(0);
+      });
+
+      it("keeps the link when a mixed-case result type leaves the approval with no Open", async () => {
+        const wrappers = mountChat(
+          reload(
+            stored(
+              [
+                required([{ type: "dashboard", name: "Home overview" }]),
+                resolvedFrame([
+                  { id: "d1", type: "Dashboard", name: "Home overview", status: "done" },
+                ]),
+              ],
+              [navigation("dashboard", { dashboard_id: "d1", folder: "default" })],
+            ),
+          ),
+        );
+        await flushPromises();
+        expect(count(wrappers, "assistant-approval-result-open")).toBe(0);
+        expect(count(wrappers, "assistant-link-card")).toBe(1);
+      });
+
+      it("keeps the link hidden after an Undo deleted the created dashboard", async () => {
+        const wrappers = mountChat(reload(one), {
+          ledger: [
+            {
+              id: "l1",
+              approvalId: APPROVAL,
+              turnId: "t1",
+              tool: "CreateDashboard",
+              op: "create",
+              resource: { type: "dashboard", id: "d1", name: "Home overview" },
+              status: "undone",
+              undoable: false,
+              at: 1,
+            },
+          ],
+        });
+        await flushPromises();
+        expect(count(wrappers, "assistant-approval-result-open")).toBe(0);
+        expect(count(wrappers, "assistant-link-card")).toBe(0);
+      });
+
+      it("hides the link to the dashboard a new panel's Open lands on", async () => {
+        const wrappers = mountChat(
+          reload(
+            stored(
+              [
+                {
+                  ...required([{ type: "panel", name: "d1", id: "d1" }], "AddPanel"),
+                  args: { dashboard_id: "d1", request_body: { panel: { title: "Errors" } } },
+                },
+                resolvedFrame([{ id: "d1", type: "panel", name: "d1", status: "done" }]),
+              ],
+              [navigation("dashboard", { dashboard_id: "d1", folder: "default" })],
+            ),
+          ),
+        );
+        await flushPromises();
+        expect(count(wrappers, "assistant-approval-result-open")).toBe(1);
+        expect(count(wrappers, "assistant-link-card")).toBe(0);
+      });
+
+      it("hides the link to the object a result opens by its own link, with no id", async () => {
+        const live = reload(one).map((message) => ({
+          ...message,
+          contentBlocks: message.contentBlocks?.filter((block) => block.type !== "approval_result"),
+        }));
+        const wrappers = mountChat(live, {
+          live: [
+            {
+              type: "dashboard",
+              name: "Home overview",
+              status: "done",
+              link: "/dashboards/view?dashboard=d1&folder=default",
+            },
+          ],
+        });
+        await flushPromises();
+        expect(count(wrappers, "assistant-approval-result-open")).toBe(1);
+        expect(count(wrappers, "assistant-link-card")).toBe(0);
+      });
+
+      it("keeps a folder's list link beside Check list, which opens the whole list", async () => {
+        const wrappers = mountChat(
+          reload(
+            stored(
+              [
+                required([{ type: "dashboard", name: "Home overview" }]),
+                resolvedFrame([{ type: "dashboard", name: "Home overview", status: "done" }]),
+              ],
+              [navigation("dashboards", { folder: "f1" })],
+            ),
+          ),
+        );
+        await flushPromises();
+        expect(count(wrappers, "assistant-approval-result-check-list")).toBe(1);
+        expect(count(wrappers, "assistant-link-card")).toBe(1);
+      });
+
+      it.each(["failed", "denied", "skipped"])(
+        "keeps the link to an existing dashboard when the approved write %s",
+        async (outcome) => {
+          const wrappers = mountChat(
+            reload(
+              stored(
+                [
+                  required(
+                    [{ type: "dashboard", name: "Home overview", id: "d1" }],
+                    "UpdateDashboard",
+                  ),
+                  {
+                    ...resolvedFrame([
+                      { id: "d1", type: "dashboard", name: "Home overview", status: "failed" },
+                    ]),
+                    outcome,
+                  },
+                ],
+                [navigation("dashboard", { dashboard_id: "d1", folder: "default" })],
+              ),
+            ),
+          );
+          await flushPromises();
+          expect(count(wrappers, "assistant-approval-result-open")).toBe(0);
+          expect(count(wrappers, "assistant-link-card")).toBe(1);
+        },
+      );
     });
 
     it("renders a redacted link with the fixed label and no query, stream, window or Open", () => {
