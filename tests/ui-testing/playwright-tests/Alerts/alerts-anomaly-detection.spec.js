@@ -414,26 +414,30 @@ test.describe('Anomaly Detection', () => {
       await expect(rows).toHaveCount(initial);
     });
 
-    test('the SQL preview reflects the builder configuration', {
+    // #17703 removed the read-only SQL preview; switching to SQL now seeds the editor with the builder's query.
+    test('switching to SQL carries the builder configuration into the query', {
       tag: ['@anomaly', '@P0', '@smoke', '@all'],
     }, async () => {
       await pm.anomalyDetectionPage.selectDetectionFunction('count');
       await pm.anomalyDetectionPage.setHistogramInterval(5, 'm');
 
-      const sql = await pm.anomalyDetectionPage.getSqlPreviewText();
+      const sql = await pm.anomalyDetectionPage.getBuilderSqlViaSqlMode();
       // The anomaly query must alias its time column as time_bucket and its
-      // measure as value — that contract is what the preview proves.
+      // measure as value — that contract is what the seeded query proves.
       expect(sql).toContain('time_bucket');
+      expect(sql).toContain('value');
       expect(sql).toContain(testStreamName);
     });
 
-    test('the SQL preview is hidden in custom_sql mode', {
+    test('custom_sql mode swaps the builder measure for the SQL editor', {
       tag: ['@anomaly', '@P2', '@functional', '@all'],
     }, async ({ page }) => {
-      await pm.anomalyDetectionPage.showAnomalyMoreOptions();
-      await expect(pm.anomalyDetectionPage.getSqlPreviewLocator()).toBeVisible();
+      await expect(pm.anomalyDetectionPage.getDetectionFunctionLocator()).toBeVisible();
+      await expect(pm.anomalyDetectionPage.getCustomSqlLocator()).toBeHidden();
       await pm.anomalyDetectionPage.selectQueryMode('custom_sql');
-      await expect(pm.anomalyDetectionPage.getSqlPreviewLocator()).toBeHidden();
+      await expect(pm.anomalyDetectionPage.getCustomSqlLocator()).toBeVisible();
+      await expect(pm.anomalyDetectionPage.getMeasureSqlValueLocator()).toHaveText('value');
+      await expect(pm.anomalyDetectionPage.getDetectionFunctionLocator()).toBeHidden();
     });
 
     test('the Detection Function label explains p50/p95/p99 measure a field, not sensitivity', {
@@ -673,11 +677,10 @@ test.describe('Anomaly Detection', () => {
         await expect(pm.anomalyDetectionPage.getNameValueLocator()).toContainText(name);
 
         await pm.anomalyDetectionPage.openConfigTab();
-        // The level readback only exists where the tier controls do; on
-        // older builds the edit-load path is still covered by the name above.
-        if (await pm.anomalyDetectionPage.hasSensitivityTiers()) {
-          expect(await pm.anomalyDetectionPage.getSensitivityLevel()).toBe('3');
-        }
+        // Saved with band width 3, so the edit form must reopen on the tier controls holding that level.
+        expect(await pm.anomalyDetectionPage.hasSensitivityTiers()).toBe(true);
+        expect(await pm.anomalyDetectionPage.getSensitivityLevel()).toBe('3');
+        expect(await pm.anomalyDetectionPage.getActiveSensitivityTier()).toBe(3);
 
         await pm.anomalyDetectionPage.cancel();
       });

@@ -33,11 +33,14 @@ const MonacoEditorHelper = require('../../playwright-tests/utils/MonacoEditorHel
 const { cleanupTestAnomalies: apiCleanupTestAnomalies } = require('../../playwright-tests/utils/api-helper.js');
 const { discardEditorDraftIfAsked } = require('../alertsPages/editorDraftHelpers.js');
 const {
-    expandAlertSettingGroups,
+    expandOptionalSettings,
     expectSaveNamesIssues,
     fillAlertName,
     goToAlertSection,
-    openAlertFilterBuilder,
+    openAlertAdvancedTab,
+    openAnomalyFilterBuilder,
+    openNewAlertForm,
+    selectAlertStreamName,
     selectAlertStreamType,
     settleIntoView,
 } = require('../alertsPages/alertSectionHelpers.js');
@@ -66,9 +69,9 @@ class AnomalyDetectionPage {
             addBtn: '[data-test="alert-list-add-alert-btn"]',
             searchInput: '[data-test="alert-list-search-input"]',
 
-            // The name is typed in step 3; the header only shows it.
-            nameValue: '[data-test="add-alert-header-title"]',
-            nameError: '[data-test="add-alert-details-name-input-error"]',
+            // The name is the header's inline edit: -value shows it, -error carries its message.
+            nameValue: '[data-test="add-alert-header-title-value"]',
+            nameError: '[data-test="add-alert-header-title-error"]',
             streamTypeSelect: '[data-test="add-alert-stream-type-select-dropdown"]',
             streamNameSelect: '[data-test="add-alert-stream-name-select-dropdown"]',
 
@@ -78,17 +81,21 @@ class AnomalyDetectionPage {
 
             // Detection config step
             queryTabs: '[data-test="anomaly-query-tabs"]',
-            writeSqlInstead: '[data-test="add-alert-add-anomalySql"]',
             retrainAdd: '[data-test="add-alert-add-anomalyRetrain"]',
             sensitivityChange: '[data-test="anomaly-sensitivity-row-change"]',
             recordOnlyRow: '[data-test="anomaly-record-only-row"]',
+            recordOnlyRemove: '[data-test="anomaly-record-only-row-remove"]',
             destinationRow: '[data-test="anomaly-destination-row"]',
             filterBuilder: '[data-test="anomaly-filter-builder-root"]',
+            filtersRow: '[data-test="anomaly-filters-row"]',
             customSql: '[data-test="anomaly-custom-sql"]',
             customSqlRequiredError: '[data-test="anomaly-custom-sql-required-error"]',
             customSqlTimestampError: '[data-test="anomaly-custom-sql-timestamp-alias-error"]',
             detectionFunction: '[data-test="anomaly-detection-function"]',
-            detectionFunctionInfo: '[data-test="anomaly-measure-row-info"]',
+            // The explainer is a child-mode OTooltip on the select's wrapper, so hovering the select shows it.
+            detectionFunctionInfo: '[data-test="anomaly-detection-function"]',
+            // In SQL mode the measure is the query's own `value` column instead of a function select.
+            measureSqlValue: '[data-test="anomaly-measure-sql-value"]',
             detectionFunctionField: '[data-test="anomaly-detection-function-field"]',
             histogramIntervalValue: '[data-test="anomaly-histogram-interval-value"]',
             histogramIntervalUnit: '[data-test="anomaly-histogram-interval-unit"]',
@@ -114,7 +121,6 @@ class AnomalyDetectionPage {
             budgetTiers: '[data-test="anomaly-budget-tiers"]',
             budgetCount: '[data-test="anomaly-budget-count"]',
             budgetPeriod: '[data-test="anomaly-budget-period"]',
-            sqlPreview: '[data-test="anomaly-sql-preview"]',
 
             // Alerting step
             prioritySelect: '[data-test="anomaly-priority-select"]',
@@ -222,10 +228,8 @@ class AnomalyDetectionPage {
      * wizard never opens.
      */
     async openAddAnomalyWizard() {
-        const addBtn = this.page.locator(this.selectors.addBtn);
-        await expect(addBtn).toBeEnabled({ timeout: 30000 });
-        await addBtn.click();
-        await this.page.locator(this.selectors.streamTypeSelect).waitFor({ state: 'visible', timeout: 15000 });
+        await openNewAlertForm(this.page);
+        await expect(this.page.locator(this.selectors.streamTypeSelect)).toBeVisible({ timeout: 15000 });
         testLogger.info('Add Anomaly wizard opened');
     }
 
@@ -240,6 +244,7 @@ class AnomalyDetectionPage {
      * to reach one reliably once an org has accumulated rows.
      */
     async _filterOpenSelect(dataTest, term) {
+        // Non-searchable selects (units, priority) render no search box; the option wait after this still fails loudly.
         const search = this.page.locator(`[data-test="${dataTest}-search"]`);
         if (await search.count()) {
             await search.fill(String(term));
@@ -317,7 +322,7 @@ class AnomalyDetectionPage {
     }
 
     async selectStreamName(streamName) {
-        await this.selectOptionByValue(this.selectors.streamNameSelect, streamName);
+        await selectAlertStreamName(this.page, streamName);
     }
 
     async fillBasicSetup(name, streamType, streamName) {
@@ -326,65 +331,38 @@ class AnomalyDetectionPage {
         await this.fillAnomalyName(name);
     }
 
-    // Editor sections: detection config starts in "What should we watch?", alerting is "Who should hear about it?".
+    // Editor sections: the query mode and measure sit in "What should we watch?"; training, schedule and
+    // sensitivity in "When should we alert you?"; destinations in "Who should hear about it?".
 
     async openConfigTab() {
-        await goToAlertSection(this.page, 'condition');
-        await this.page
-            .locator(`${this.selectors.queryTabs}, ${this.selectors.writeSqlInstead}`)
-            .first()
-            .waitFor({ state: 'visible', timeout: 10000 });
+        await goToAlertSection(this.page, 'watch');
+        await expect(this.page.locator(this.selectors.queryTabs)).toBeVisible({ timeout: 10000 });
         await this.openSensitivityRow();
     }
 
-    /** Scrolls to Who to tell; Record only sits behind its More options line. */
     async openAlertingTab() {
         await goToAlertSection(this.page, 'notify');
-        await this.page
-            .locator(`${this.selectors.destinationRow}, ${this.selectors.recordOnlyRow}`)
-            .first()
-            .waitFor({ state: 'visible', timeout: 10000 });
+        await expect(
+            this.page.locator(`${this.selectors.destinationRow}, ${this.selectors.recordOnlyRow}`).first(),
+        ).toBeVisible({ timeout: 10000 });
     }
 
-    /** Shows the settings anomaly tucks behind More options: SQL preview, Record only, priority and tags. */
+    /** Record only folds into the notify section's optional settings. */
     async showAnomalyMoreOptions() {
-        await expandAlertSettingGroups(this.page, ['condition', 'notify']);
+        await expandOptionalSettings(this.page, 'notify');
     }
 
     // Detection config
 
     /**
-     * Select the query mode.
-     *
-     * Per-item data-tests landed with the anomaly revamp; on builds without
-     * them the toggle items are reachable only by their label, so fall back to
-     * that rather than failing on an older deployment.
-     *
+     * Select the query mode; the Filters / SQL toggle always shows in the Watch section.
      * @param {'filters'|'custom_sql'} mode
      */
     async selectQueryMode(mode) {
         const tab = this.page.locator(this.selectors.queryTab(mode));
-        if (!(await tab.count())) {
-            // Tabs appear only after "+ Write SQL instead"; until then the mode is filters.
-            if (mode === 'filters') return;
-            const add = this.page.locator(this.selectors.writeSqlInstead);
-            await settleIntoView(this.page, add);
-            await add.click();
-            await expect(tab).toHaveAttribute('data-state', 'on', { timeout: 5000 });
-            return;
-        }
-        if (await tab.count()) {
-            await tab.click();
-            await expect(tab).toHaveAttribute('data-state', 'on', { timeout: 5000 });
-            return;
-        }
-        const label = mode === 'custom_sql' ? 'SQL' : 'Builder';
-        const legacyTab = this.page
-            .locator(`${this.selectors.queryTabs} button`)
-            .filter({ hasText: label })
-            .first();
-        await legacyTab.click();
-        await expect(legacyTab).toHaveAttribute('data-state', 'on', { timeout: 5000 });
+        await settleIntoView(this.page, tab);
+        await tab.click();
+        await expect(tab).toHaveAttribute('data-state', 'on', { timeout: 5000 });
     }
 
     /**
@@ -421,9 +399,16 @@ class AnomalyDetectionPage {
     }
 
 
-    async getSqlPreviewText() {
-        await this.showAnomalyMoreOptions();
-        return this.monaco.getContent(this.page.locator(this.selectors.sqlPreview));
+    /**
+     * The read-only SQL preview was removed; the builder's SQL now seeds the SQL editor on the switch to SQL mode,
+     * so that seeded text is the builder's query as the server would run it.
+     */
+    async getBuilderSqlViaSqlMode() {
+        await this.selectQueryMode('custom_sql');
+        const editor = this.page.locator(this.selectors.customSql);
+        await expect(editor).toBeVisible({ timeout: 15000 });
+        await expect.poll(async () => ((await this.monaco.getContent(editor)) || '').trim(), { timeout: 15000 }).not.toBe('');
+        return this.monaco.getContent(editor);
     }
 
     async selectDetectionFunction(fn) {
@@ -483,10 +468,11 @@ class AnomalyDetectionPage {
         await this.fillFormInput(this.selectors.trainingWindow, days);
     }
 
-    /** @param {0|1|7|14} days 0 means "Never". */
+    /** @param {0|1|7|14} days 0 means "Never". The row shows once revealed through its "+ add" link. */
     async selectRetrainInterval(days) {
-        const add = this.page.locator(this.selectors.retrainAdd);
-        if (await add.isVisible().catch(() => false)) await add.click();
+        if (!(await this.page.locator(this.selectors.retrainInterval).count())) {
+            await this.page.locator(this.selectors.retrainAdd).click();
+        }
         await this.selectOptionByValue(this.selectors.retrainInterval, days);
     }
 
@@ -506,7 +492,8 @@ class AnomalyDetectionPage {
      * spelling (=, <>, IN, Contains, Is Null, ...); `value` a string, or a list for IN / NOT IN.
      */
     async addFilter(field, operator = '=', value = null) {
-        await openAlertFilterBuilder(this.page);
+        // The filters read as a sentence until "+ Add filters" opens the builder; once open it stays open.
+        if (!(await this.page.locator(this.selectors.filtersRow).count())) await openAnomalyFilterBuilder(this.page);
         const before = await this.getFilterRows().count();
         const id = ANOMALY_OPERATOR_IDS[String(operator).toLowerCase()];
         if (!id) throw new Error(`Unknown anomaly filter operator: ${operator}`);
@@ -526,35 +513,29 @@ class AnomalyDetectionPage {
 
     /**
      * Pick a sensitivity tier: 'auto' (trained k), or Conservative 4, Balanced 3, Aggressive 2.5 (band width in σ).
-     *
-     * The tier toggle arrived with the anomaly revamp; builds before it expose a
-     * plain threshold slider instead. Left at its default there so the flows
-     * that merely pass through this step still run.
-     *
      * @param {'auto'|4|3|2.5} k
-     * @returns {Promise<boolean>} whether the tier control was present
      */
     async selectSensitivityTier(k) {
         await this.openSensitivityRow();
         const tier = this.page.locator(this.selectors.sensitivityTierItem(k));
-        if (!(await tier.count())) {
-            testLogger.info('Sensitivity tiers absent on this build; keeping the default threshold');
-            return false;
-        }
+        await expect(tier).toBeVisible({ timeout: 10000 });
         await tier.click();
         return true;
     }
 
-    /** Sensitivity reads as a sentence row until Change opens the tiers. */
+    /** Sensitivity reads as an "Auto, learned" sentence until its Change opens the tier controls. */
     async openSensitivityRow() {
         const change = this.page.locator(this.selectors.sensitivityChange);
-        if (!(await change.isVisible().catch(() => false))) return;
-        await settleIntoView(this.page, change);
-        await change.click();
-        await this.page.locator(this.selectors.sensitivityTier).first().waitFor({ state: 'visible', timeout: 10000 });
+        if (await change.count()) {
+            await settleIntoView(this.page, change);
+            await change.click();
+        }
+        await expect(
+            this.page.locator(`${this.selectors.sensitivityTier}, ${this.selectors.budgetTiers}`).first(),
+        ).toBeVisible({ timeout: 10000 });
     }
 
-    /** True when the build exposes the tier/level sensitivity controls. */
+    /** True when the opened sensitivity row shows the band-width tiers (budget mode shows budget tiers instead). */
     async hasSensitivityTiers() {
         await this.openSensitivityRow();
         return (await this.page.locator(this.selectors.sensitivityTier).count()) > 0;
@@ -649,14 +630,14 @@ class AnomalyDetectionPage {
 
     // Alerting step
 
-    /** @param {1|2|3|4|5} priority */
+    /** Anomaly priority and tags live on the Advanced tab's Organize card. @param {1|2|3|4|5} priority */
     async selectPriority(priority) {
-        await this.showAnomalyMoreOptions();
+        await openAlertAdvancedTab(this.page);
         await this.selectOptionByValue(this.selectors.prioritySelect, priority);
     }
 
     async addTags(tags) {
-        await this.showAnomalyMoreOptions();
+        await openAlertAdvancedTab(this.page);
         const input = this.page.locator(`${this.selectors.tagsInput} input`).first();
         await input.waitFor({ state: 'visible', timeout: 10000 });
         for (const tag of tags) {
@@ -666,19 +647,18 @@ class AnomalyDetectionPage {
     }
 
     /**
-     * Notify (true) or Record only (false). Record only is a More options switch; once on it reads as a
+     * Notify (true) or Record only (false). The Record only switch sits by the destinations; once on, it reads as a
      * sentence row whose Remove turns notifications back on. Asserts the end state.
      */
     async toggleNotifications(enabled) {
         const recordOnly = this.page.locator(this.selectors.recordOnlyRow);
-        const isRecordOnly = await recordOnly.isVisible().catch(() => false);
+        const isRecordOnly = (await recordOnly.count()) > 0;
         if (isRecordOnly === !enabled) return;
         if (enabled) {
-            await this.page.locator('[data-test="anomaly-record-only-row-remove"]').click();
+            await this.page.locator(this.selectors.recordOnlyRemove).click();
             await expect(this.page.locator(this.selectors.destinationRow)).toBeVisible({ timeout: 5000 });
             return;
         }
-        await this.showAnomalyMoreOptions();
         const root = this.page.locator(this.selectors.alertEnabled);
         await settleIntoView(this.page, root);
         await root.click();
@@ -711,15 +691,10 @@ class AnomalyDetectionPage {
      * until this runs. Await the list response rather than the click, or the
      * next open of the select races the refetch.
      *
-     * Falls back to the button's title on builds predating its data-test.
      */
     async refreshDestinations() {
-        const btn = this.page.locator(this.selectors.refreshDestinations);
-        const target = (await btn.count())
-            ? btn
-            : this.page
-                  .locator('.step-anomaly-alerting button[title="Refresh latest Destinations"]')
-                  .first();
+        const target = this.page.locator(this.selectors.refreshDestinations);
+        await expect(target).toBeVisible({ timeout: 10000 });
         await Promise.all([
             this.page.waitForResponse(
                 (res) =>
@@ -818,7 +793,9 @@ class AnomalyDetectionPage {
     getCustomSqlTimestampErrorLocator() { return this.page.locator(this.selectors.customSqlTimestampError); }
     getCustomSqlRequiredErrorLocator() { return this.page.locator(this.selectors.customSqlRequiredError); }
     getDetectionFunctionFieldLocator() { return this.page.locator(this.selectors.detectionFunctionField); }
-    getSqlPreviewLocator() { return this.page.locator(this.selectors.sqlPreview); }
+    getCustomSqlLocator() { return this.page.locator(this.selectors.customSql); }
+    getMeasureSqlValueLocator() { return this.page.locator(this.selectors.measureSqlValue); }
+    getDetectionFunctionLocator() { return this.page.locator(this.selectors.detectionFunction); }
     getTagsInputLocator() { return this.page.locator(this.selectors.tagsInput); }
     getDestinationLocator() { return this.page.locator(this.selectors.destination); }
     getNameValueLocator() { return this.page.locator(this.selectors.nameValue); }
