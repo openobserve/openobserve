@@ -10,10 +10,7 @@ const { DEST, seedAlertFixturesOnce } = require('../utils/alerts-api-helpers.js'
 const { makeEntry, buildManifest, buildAlertFile, routeLibrary } = require('../fixtures/alertLibraryFixture.js');
 const fx = require('../utils/alert-form-fixtures.js');
 
-const LIB_STREAM = fx.afsStream('lib');
-const SIDE_STREAM = fx.afsStream('libside');
-const OTHER_STREAM = fx.afsStream('nolib');
-const MISSING_STREAM = fx.afsStream('libmissing');
+let LIB_STREAM, SIDE_STREAM, OTHER_STREAM, MISSING_STREAM;
 const DESCRIPTION = 'AFS library description';
 const ROW_TEMPLATE = 'AFS row {cnt}';
 const FILE_TAG = 'team:afs';
@@ -27,6 +24,11 @@ test.describe('Alert form library drawer', { tag: ['@alertsForm', '@alerts', '@a
     const folders = [];
 
     test.beforeAll(async ({ request }) => {
+        // Named per beforeAll: a parallel worker runs this hook again for later tests, after its afterAll deleted the last stream.
+        LIB_STREAM = fx.afsStream('lib');
+        SIDE_STREAM = fx.afsStream('libside');
+        OTHER_STREAM = fx.afsStream('nolib');
+        MISSING_STREAM = fx.afsStream('libmissing');
         const rows = fx.levelRows({ errors: 3, infos: 20, marker: LIB_STREAM });
         await fx.seedLogStream({ request }, LIB_STREAM, rows);
         await fx.seedLogStream({ request }, SIDE_STREAM, rows);
@@ -140,7 +142,7 @@ test.describe('Alert form library drawer', { tag: ['@alertsForm', '@alerts', '@a
         expect(saved.alert.query_condition.sql).toContain(`"${LIB_STREAM}"`);
     });
 
-    test('Keep draft lands on the library alert and the draft dialog does not come back', { tag: ['@P1'] }, async ({ page }) => {
+    test('Keep draft from the list-hosted form lands on the library alert and the draft dialog does not come back', { tag: ['@P1'] }, async ({ page }) => {
         const entry = libEntries[2];
         await afs.openNewFormFromList();
         await afs.nameAlert(fx.afsName('kept'));
@@ -161,15 +163,39 @@ test.describe('Alert form library drawer', { tag: ['@alertsForm', '@alerts', '@a
         expect(saved.alert.stream_name).toBe(LIB_STREAM);
     });
 
+    test('Keep draft on /alerts/add lands on the library alert and the draft dialog does not come back', { tag: ['@P1'] }, async ({ page }) => {
+        const entry = libEntries[0];
+        await afs.openAddRoute();
+        await afs.nameAlert(fx.afsName('kept'));
+        await afs.openLibraryDrawer();
+        await afs.applyLibraryEntry(entry.id);
+        await afs.keepDraftOnLeave();
+
+        await afs.expectStreamPicked('logs', LIB_STREAM);
+        await afs.expectHeaderName(entry.name);
+        await expect(page).toHaveURL(/prefill=library/);
+        // o2-enterprise#4078: Keep draft must not re-open "Unsaved draft" over the applied alert.
+        await afs.expectNoRestoreDialogFor(5000);
+
+        await afs.pickDestination(DEST);
+        const saved = await afs.saveAndReadBack();
+        created.push({ id: saved.id });
+        expect(saved.alert.name).toBe(entry.name);
+        expect(saved.alert.stream_name).toBe(LIB_STREAM);
+    });
+
     test('Stay keeps the edits: the URL drops prefill=library and a reload restores the user form', { tag: ['@P1'] }, async ({ page }) => {
         const mine = fx.afsName('stay');
-        await afs.openNewFormFromList();
+        // On /alerts/add the form stays mounted, so Stay takes the path 2d6b7a7c fixed (prefill cleared from URL and storage).
+        await afs.openAddRoute();
         await afs.nameAlert(mine);
         await afs.pickStream('logs', OTHER_STREAM);
         await afs.waitForStoredDraftContaining(mine);
 
         await afs.openLibraryDrawer();
         await afs.applyLibraryEntry(libEntries[0].id);
+        await afs.expectLeaveDialog();
+        await expect(page).toHaveURL(/prefill=library/);
         await afs.stayOnLeave();
 
         // o2-enterprise#4078 (2d6b7a7c): Stay clears the declined library alert from the URL and storage.

@@ -21,14 +21,16 @@ import {
     openAlertBuilder,
     openNewAlertForm,
     pickAlertDestination,
+    expectNoAlertSaveWithin,
+    isAlertSaveRequest,
     readAlertName,
     selectAlertStreamName,
     selectAlertStreamType,
     settleIntoView,
     waitForAlertForm,
+    watchAlertSaves,
 } from './alertSectionHelpers.js';
 
-const SAVE_URL = /\/api\/v2\/[^/]+\/alerts(\?|$)/;
 const EVALUATE_URL = /\/api\/v2\/[^/]+\/alerts\/evaluate(\?|$)/;
 
 export class AlertFormSectionsPage {
@@ -98,6 +100,13 @@ export class AlertFormSectionsPage {
         await this.page.goto(`/web/alerts?org_identifier=${getOrgIdentifier()}&folder=${folder}`);
         await clearEditorDrafts(this.page);
         await openNewAlertForm(this.page);
+    }
+
+    /** The /alerts/add route itself, which keeps the form mounted when a library alert is applied. */
+    async openAddRoute(folder = 'default') {
+        await this.page.goto(`/web/alerts/add?org_identifier=${getOrgIdentifier()}&folder=${folder}`);
+        await clearEditorDrafts(this.page);
+        await waitForAlertForm(this.page);
     }
 
     async openAnomalyAddRoute() {
@@ -280,7 +289,7 @@ export class AlertFormSectionsPage {
 
     /** Saves a new alert and returns the create answer and the alert as stored (GET by the returned id). */
     async saveAndReadBack() {
-        const created = this.page.waitForResponse((r) => SAVE_URL.test(r.url()) && r.request().method() === 'POST', { timeout: 45000 });
+        const created = this.page.waitForResponse((r) => isAlertSaveRequest(r.request()) && r.request().method() === 'POST', { timeout: 45000 });
         const submit = this.page.locator(ALERT_FORM.submit).first();
         await expect(submit).toBeEnabled({ timeout: 15000 });
         await submit.click();
@@ -295,17 +304,12 @@ export class AlertFormSectionsPage {
         return { id: answer.id, url: response.url(), alert: stored.body };
     }
 
-    /** Clicks Save on a form that must refuse it; returns how many create requests left the page. */
-    async clickSaveExpectingNoRequest() {
-        let posts = 0;
-        const count = (request) => {
-            if (SAVE_URL.test(request.url()) && request.method() === 'POST') posts += 1;
-        };
-        this.page.on('request', count);
+    /** Clicks Save on a form that must refuse it; no alert create or update may leave the page. */
+    async clickSaveExpectingNoSave() {
+        const saves = watchAlertSaves(this.page);
         await this.page.locator(ALERT_FORM.submit).first().click();
         await expect(this.page.locator(ALERT_FORM.saveReason)).toBeVisible({ timeout: 15000 });
-        this.page.off('request', count);
-        return posts;
+        await expectNoAlertSaveWithin(this.page, saves);
     }
 
     async expectSaveBlocked(buttonText, reasonText) {
@@ -313,17 +317,11 @@ export class AlertFormSectionsPage {
         await expect(this.page.locator(ALERT_FORM.saveReason)).toHaveText(reasonText);
     }
 
+    /** The reason link lands on the header Name control, which shows its required error (en-US alerts.nameRequired). */
     async followSaveReasonToName() {
         await this.page.locator(this.l.saveReasonLink).click();
-        await expect(this.page.locator(ALERT_FORM.nameInput)).toBeFocused({ timeout: 10000 });
-    }
-
-    /** Types into the header name editor the Save reason link opened, and commits it. */
-    async typeNameInOpenEditor(name) {
-        const input = this.page.locator(ALERT_FORM.nameInput);
-        await input.fill(name);
-        await input.press('Enter');
-        await expect(this.page.locator(ALERT_FORM.nameValue)).toHaveText(name, { timeout: 5000 });
+        await expect(this.page.locator(ALERT_FORM.nameTrigger)).toBeFocused({ timeout: 10000 });
+        await expect(this.page.locator(ALERT_FORM.nameError)).toHaveText('Alert name is required.');
     }
 
     async expectNoSaveIssues() {
@@ -543,8 +541,14 @@ export class AlertFormSectionsPage {
         await expect(this.page.locator(this.l.orgMenuList)).toBeHidden({ timeout: 10000 });
     }
 
-    async expectStillOnForm() {
+    /** The form's address before a step that must not leave it. */
+    formUrl() {
+        return this.page.url();
+    }
+
+    /** The form is still shown at the same address; the list hosts a new form at /alerts?action=add, not /alerts/add. */
+    async expectStillOnForm(url) {
         await expect(this.page.locator(ALERT_FORM.sections)).toBeVisible();
-        await expect(this.page).toHaveURL(/\/alerts\/add/);
+        await expect(this.page).toHaveURL(url);
     }
 }

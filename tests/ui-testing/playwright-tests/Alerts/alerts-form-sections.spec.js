@@ -8,7 +8,7 @@ const PageManager = require('../../pages/page-manager.js');
 const { DEST, seedAlertFixturesOnce } = require('../utils/alerts-api-helpers.js');
 const fx = require('../utils/alert-form-fixtures.js');
 
-const STREAM = fx.afsStream('sections');
+let STREAM;
 
 test.describe('Alert form sections', { tag: ['@alertsForm', '@alerts', '@all'] }, () => {
     test.describe.configure({ mode: 'parallel' });
@@ -17,6 +17,8 @@ test.describe('Alert form sections', { tag: ['@alertsForm', '@alerts', '@all'] }
     const created = [];
 
     test.beforeAll(async ({ request }) => {
+        // Named per beforeAll: a parallel worker runs this hook again for later tests, after its afterAll deleted the last stream.
+        STREAM = fx.afsStream('sections');
         // 3 error rows beside 20 info rows: Count events picks level = error, the error-like minority.
         await fx.seedLogStream({ request }, STREAM, fx.levelRows({ errors: 3, infos: 20, marker: STREAM }));
     });
@@ -42,14 +44,13 @@ test.describe('Alert form sections', { tag: ['@alertsForm', '@alerts', '@all'] }
     test('a blank form refuses Save, names Name and the watch section, and the link focuses Name', { tag: ['@P1'] }, async ({ page }) => {
         await afs.openNewFormFromList();
 
-        const posts = await afs.clickSaveExpectingNoRequest();
-        expect(posts, 'a refused Save sends no create request').toBe(0);
+        await afs.clickSaveExpectingNoSave();
         // Wording from o2-enterprise#4078 (fixed in 9592baad): the visible section title and Name, count included.
         await afs.expectSaveBlocked('Fix 2 issues', '2 issues in Name and What should we watch?');
         await afs.followSaveReasonToName();
 
         const name = fx.afsName('footer');
-        await afs.typeNameInOpenEditor(name);
+        await afs.nameAlert(name);
         await afs.expectSaveBlocked('Fix 1 issue', '1 issue in What should we watch?');
         expect(await fx.alertIdByName(page, name), 'nothing was saved').toBeNull();
     });

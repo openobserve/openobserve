@@ -8,7 +8,7 @@ const PageManager = require('../../pages/page-manager.js');
 const { DEST, seedAlertFixturesOnce } = require('../utils/alerts-api-helpers.js');
 const fx = require('../utils/alert-form-fixtures.js');
 
-const STREAM = fx.afsStream('flows');
+let STREAM;
 const ERROR_ROWS = 3;
 
 test.describe('Alert form flows', { tag: ['@alertsForm', '@alerts', '@all'] }, () => {
@@ -19,6 +19,8 @@ test.describe('Alert form flows', { tag: ['@alertsForm', '@alerts', '@all'] }, (
     const sinks = [];
 
     test.beforeAll(async ({ request }) => {
+        // Named per beforeAll: a parallel worker runs this hook again for later tests, after its afterAll deleted the last stream.
+        STREAM = fx.afsStream('flows');
         await fx.seedLogStream({ request }, STREAM, fx.levelRows({ errors: ERROR_ROWS, infos: 20, marker: STREAM }));
     });
 
@@ -101,6 +103,7 @@ test.describe('Alert form flows', { tag: ['@alertsForm', '@alerts', '@all'] }, (
         await afs.nameAlert(name);
         await afs.pickStream('logs', STREAM);
 
+        const formUrl = afs.formUrl();
         await afs.openShortcutCheatsheet();
         // o2-enterprise#4078 (dd1fb5ef): the section-jump rows the form never supported are gone.
         await afs.expectCheatsheetRows({
@@ -111,7 +114,7 @@ test.describe('Alert form flows', { tag: ['@alertsForm', '@alerts', '@all'] }, (
         await afs.openCommandPaletteWithShortcut();
         await afs.closeWithEscape('palette');
         await afs.openOrgSwitcherWithShortcut();
-        await afs.expectStillOnForm();
+        await afs.expectStillOnForm(formUrl);
 
         await afs.pickIntent('countWhere');
         await afs.expectSentenceWhere('level', 'error');
