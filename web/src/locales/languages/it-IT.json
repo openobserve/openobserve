@@ -40242,6 +40242,7 @@
       "gateAge": "Non ancora giudicato inutilizzato: lo stream è più recente della finestra di {window} giorni."
     },
     "period": {
+      "patternCoverage": "I modelli di testo coprono {covered} degli ultimi {days} giorni",
       "queries": "Query: ultimi {days} giorni",
       "sizes": "{queries} · Dimensioni: {files} file campionati negli ultimi 7 giorni, {time}",
       "values": "Righe: ultime 24 ore, interrogate quando apri un campo",

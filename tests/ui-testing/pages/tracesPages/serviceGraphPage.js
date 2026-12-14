@@ -516,9 +516,10 @@ export class ServiceGraphPage {
   }
 
   async getOperationsTableRowCount() {
-    const table = this.page.locator(this.operationsTable);
-    await table.locator('[data-test="service-graph-operations-loading-indicator"]').waitFor({ state: 'hidden', timeout: 15000 }).catch(() => {});
-    return await table.locator('tbody tr').count();
+    // OTable skeleton rows carry no data-test, so only loaded operation rows match.
+    const rows = this.page.locator(`${this.operationsTable} tr[data-test^="o2-table-row-"]`);
+    await expect(rows.first(), 'side panel operations must load').toBeVisible({ timeout: 30000 });
+    return await rows.count();
   }
 
   /** Waits for the side panel's first operation row to show `count`, then clicks it to hand off to Traces. */

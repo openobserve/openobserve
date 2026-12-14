@@ -23,6 +23,9 @@ export type FindingKind =
   | "field_count"
   | "unused_field"
   | "index_add"
+  | "index_add_full_text"
+  | "query_use_str_match"
+  | "query_use_match_all"
   | "sensitive_field";
 
 export const FINDING_KINDS: FindingKind[] = [
@@ -30,6 +33,9 @@ export const FINDING_KINDS: FindingKind[] = [
   "unused_field",
   "index_remove",
   "index_add",
+  "index_add_full_text",
+  "query_use_str_match",
+  "query_use_match_all",
   "field_count",
   "sensitive_field",
 ];
@@ -72,6 +78,7 @@ export interface LastRun {
   draw_sampled?: number | null;
   draw_failed?: number | null;
   draw_left?: number | null;
+  pattern_days?: number | null;
 }
 
 export interface AdvisorSummary {
@@ -249,6 +256,7 @@ export type FieldSort =
 
 export interface FindingParams {
   kind?: FindingKind;
+  group?: "index_advice" | "stream_summary";
   stream_type?: AdvisorStreamType;
   stream_name?: string;
   state?: "open" | "ignored" | "all";

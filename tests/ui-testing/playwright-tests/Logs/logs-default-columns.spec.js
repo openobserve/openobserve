@@ -62,7 +62,7 @@ test.describe('Logs default service column', () => {
         [SVC_STREAM, SVC_ROWS],
         [PLAIN_STREAM, PLAIN_ROWS],
       ]) {
-        await ingestCustomData(page, stream, rows);
+        expect((await ingestCustomData(page, stream, rows)).status, `Precondition: ${stream} ingests`).toBe(200);
         expect(
           await waitForStreamData(page, stream, rows.length, 60000),
           `stream ${stream} never became queryable within 60s`,

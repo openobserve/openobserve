@@ -69,6 +69,11 @@ describe("OTimeCell", () => {
     expect(w.find(".tip").text()).toBe("2026-10-21 09:39:02");
   });
 
+  it("tooltipText wraps the full datetime in the caller's sentence", () => {
+    const w = mountCell({ format: "MMM d, HH:mm", tooltipText: (abs: string) => `${abs} by ann` });
+    expect(w.find(".tip").text()).toBe("2026-10-21 09:39:02 by ann");
+  });
+
   it("an empty value still shows the empty label with a format", () => {
     const w = mountCell({ value: null, format: "MMM d, HH:mm" });
     expect(w.text()).toBe("—");
