@@ -1,3 +1,4 @@
+const { randomInt } = require("crypto");
 const {
   test,
   navigateToBase,
@@ -11,7 +12,7 @@ const {
   deleteTraceStream,
 } = require("../../utils/ai-obs-seed-api.js");
 
-const STAMP = `${Date.now()}${Math.floor(Math.random() * 1000)}`;
+const STAMP = `${Date.now()}${randomInt(1000)}`;
 const MIXED_STREAM = `ovn_c_aiu_mixed_${STAMP}`;
 const STALE_STREAM = `ovn_c_aiu_stale_${STAMP}`;
 const LLM_USER = `llm-user-${STAMP}`;
