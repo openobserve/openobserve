@@ -22,7 +22,8 @@ test.describe('Cross-feature navigation (enterprise)', () => {
 
   const ENT_CHILDREN = Object.entries(NAV_ROUTES).filter(([key, r]) => r.ent && r.group && !FLAG_GATED.includes(key));
 
-  for (const [key, route] of ENT_CHILDREN) {
+  // Auto-investigate redirects to Home, so its own test below covers the landing.
+  for (const [key, route] of ENT_CHILDREN.filter(([key]) => key !== 'autoInvestigate')) {
     test(`${route.group} enterprise child ${key} lands on its page`, { tag: [...TAGS, '@P2'] }, async () => {
       test.setTimeout(180000);
       await rail.gotoWithRetry('/');
