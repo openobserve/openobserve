@@ -120,7 +120,7 @@ fn dashboards(refs: Vec<DashboardRef>, folders: &Folders) -> Vec<ResourceSummary
 /// `ALERTS` holds every org's alerts under `org/alert_id`, each with its public folder id.
 fn cached_alerts<'a>(
     org: &str,
-    cached: impl Iterator<Item = (&'a String, &'a (Folder, Alert))>,
+    cached: impl Iterator<Item = (&'a String, &'a (Folder, std::sync::Arc<Alert>))>,
     folders: &Folders,
 ) -> Vec<ResourceSummary> {
     let prefix = format!("{org}/");
@@ -460,7 +460,7 @@ mod tests {
                 description: String::new(),
                 icon: None,
             };
-            (format!("{org}/{id}"), (folder, alert))
+            (format!("{org}/{id}"), (folder, std::sync::Arc::new(alert)))
         };
         let cached = [
             alert("org", "Realtime", "public", true, true),
