@@ -321,9 +321,16 @@ async fn persist(
     if request.pending_period_sec < 0 {
         return Err(CompositeServiceError::NegativePendingPeriod);
     }
+    let saved_template = match request.id.as_deref().filter(|_| update) {
+        Some(id) => get_composite(&request.org, id)
+            .await?
+            .and_then(|saved| saved.definition.template),
+        None => None,
+    };
     crate::alerts::alert::validate_template_and_destinations(
         &request.org,
         request.template.as_deref(),
+        saved_template.as_deref(),
         &request.destinations,
     )
     .await

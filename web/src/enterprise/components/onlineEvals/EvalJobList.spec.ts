@@ -108,3 +108,33 @@ describe("EvalJobList status chips", () => {
     expect(ids()).toBe("a,p,d");
   });
 });
+
+describe("EvalJobList status strip", () => {
+  const mountWithToolbar = (props: Record<string, unknown>) =>
+    mount(EvalJobList, {
+      props: { rows: [], search: "", ...props },
+      global: {
+        stubs: {
+          OTable: { template: "<div><slot name='toolbar' /></div>" },
+          EvalListShell: { template: "<div><slot name='table' /></div>" },
+        },
+      },
+    });
+  const summary = '[data-test="eval-job-list-summary"]';
+
+  it("hides the status chips while the org has no jobs", () => {
+    expect(mountWithToolbar({}).find(summary).exists()).toBe(false);
+  });
+
+  it("shows real counts once a job exists", () => {
+    const wrapper = mountWithToolbar({ rows: [{ id: "d", name: "d", status: "draft" }] });
+    expect(wrapper.get('[data-test="eval-job-summary-draft"]').text()).toContain("1");
+    expect(wrapper.get('[data-test="eval-job-summary-active"]').text()).toContain("0");
+  });
+
+  it("keeps the chips while a search matches nothing, so an active chip stays visible", () => {
+    const wrapper = mountWithToolbar({ search: "zzz" });
+    expect(wrapper.find(summary).exists()).toBe(true);
+    expect(wrapper.get('[data-test="eval-job-summary-all"]').text()).not.toContain("—");
+  });
+});

@@ -66,12 +66,16 @@ def _wait_streaming_aggs(client: OpenObserveClient, stream: str, start: int, end
     # The planner sizes the query from the file list, and a zero-cost query under two days skips the cache.
     flush = client.put("node/flush", prefix="")
     assert flush.status_code == 200, f"node/flush: {flush.status_code} {flush.text}"
-    sql = f"SELECT histogram(_timestamp, '1 hour') AS ts, count(*) AS c FROM \"{stream}\" GROUP BY ts ORDER BY ts DESC"
+    # A distinct alias keeps this probe's cache files apart from the queries under test.
+    sql = f"SELECT histogram(_timestamp, '1 hour') AS ts, count(*) AS probe_c FROM \"{stream}\" GROUP BY ts ORDER BY ts DESC"
 
     def planned() -> bool:
-        body = {"sql": sql, "start_time": start, "end_time": end, "streaming_output": True}
-        resp = client.post("_search_partition", params={"type": "logs"}, json=body)
-        return resp.status_code == 200 and resp.json().get("streaming_aggs") is True
+        body = {"query": {"sql": sql, "start_time": start, "end_time": end, "from": 0, "size": -1}}
+        params = {"type": "logs", "search_type": "ui", "use_cache": "false"}
+        resp = client.post("_search_stream", params=params, json=body)
+        if resp.status_code != 200:
+            return False
+        return any(d.get("streaming_aggs") for e, d in read_sse_frames(resp) if e == "search_response_metadata")
 
     wait_until(
         planned,

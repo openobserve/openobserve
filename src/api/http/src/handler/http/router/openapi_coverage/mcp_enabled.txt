@@ -233,7 +233,6 @@ all GetTraceDetails
 all GetTraceTimeRange
 all GetUserGroups
 all GetUserRoles
-ent ImportDatasetItems
 all JiraDestinationSetup
 all KeepAlertLease
 all ListAlertAcks
@@ -376,7 +375,6 @@ all SaveServiceIdentityConfig
 ent ScorePlaygroundCell
 all SearchAround
 all SearchHistory
-all SearchPartition
 all SearchSQL
 all SearchValues
 all ServiceAccountsList

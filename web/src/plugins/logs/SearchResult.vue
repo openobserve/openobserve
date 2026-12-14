@@ -1215,6 +1215,13 @@ export default defineComponent({
             (_field) => _field !== (this.store?.state?.zoConfig?.timestamp_column || "_timestamp"),
           );
           this.updatedLocalLogFilterField();
+          // Rebuild so the fill-remaining flag moves to the new last column; the moved one gets its resize handle back.
+          const shown = new Set(this.searchObj.data.resultGrid.columns.map((c: any) => c.id));
+          this.updateGridColumns();
+          // The rebuild re-adds a closed _stream_name; a reorder must not bring a column back.
+          this.searchObj.data.resultGrid.columns = this.searchObj.data.resultGrid.columns.filter(
+            (c: any) => shown.has(c.id),
+          );
         }
       }
     },
@@ -1276,12 +1283,17 @@ export default defineComponent({
       // `name`. resultGrid.columns holds column objects, so match on id there and
       // fall back to id for the selectedFields (string) lookup.
       const field = col.name ?? col.id;
-      const RGIndex = this.searchObj.data.resultGrid.columns.findIndex((c: any) => c.id === col.id);
-      if (RGIndex !== -1) this.searchObj.data.resultGrid.columns.splice(RGIndex, 1);
-
       const SFIndex = selectedFields.indexOf(field);
 
-      if (SFIndex !== -1) selectedFields.splice(SFIndex, 1);
+      if (SFIndex !== -1) {
+        selectedFields.splice(SFIndex, 1);
+      } else {
+        // A system column (e.g. _stream_name) is not in selectedFields, so a rebuild would bring it back.
+        const RGIndex = this.searchObj.data.resultGrid.columns.findIndex(
+          (c: any) => c.id === col.id,
+        );
+        if (RGIndex !== -1) this.searchObj.data.resultGrid.columns.splice(RGIndex, 1);
+      }
 
       this.searchObj.data.stream.selectedFields = selectedFields.filter(
         (_field) => _field !== (this.store?.state?.zoConfig?.timestamp_column || "_timestamp"),
@@ -1289,6 +1301,8 @@ export default defineComponent({
 
       this.searchObj.organizationIdentifier = this.store.state.selectedOrganization.identifier;
       this.updatedLocalLogFilterField();
+      // Rebuild after persisting, so the table skips the half-removed state the debounced rebuild used to leave.
+      if (SFIndex !== -1) this.updateGridColumns();
     },
     onChartUpdate({ start, end }: { start: any; end: any }) {
       this.searchObj.meta.showDetailTab = false;
@@ -3429,6 +3443,7 @@ export default defineComponent({
       tableColumns,
       tableRows,
       reorderSelectedFields,
+      updateGridColumns,
       getPaginations,
       refreshPagination,
       refreshJobPagination,

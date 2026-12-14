@@ -14,7 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { flushPromises, mount } from "@vue/test-utils";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import OnCallOverview from "@/components/oncall/OnCallOverview.vue";
 import i18n from "@/locales";
@@ -310,6 +310,12 @@ describe("OnCallOverview", () => {
       wrapper.findComponent({ name: "PreviewAlert" }).vm.$emit("data-state", empty);
       await flushPromises();
     };
+    // The window line gains a date when it crosses midnight, so pin the clock; only Date, as flushPromises needs real timers.
+    const at = (iso: string) => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date(iso));
+    };
+    afterEach(() => vi.useRealTimers());
 
     it("draws a row-count rule as bars and asks nothing more while the chart has points", async () => {
       const wrapper = render({ alert: COUNT_ALERT });
@@ -324,6 +330,7 @@ describe("OnCallOverview", () => {
     });
 
     it("replaces an empty chart with one line naming the window and the last match", async () => {
+      at("2026-12-11T12:00:00Z");
       streamTraceRows.mockResolvedValueOnce([{ zo_last: now() - 3 * 24 * 60 * MIN }]);
       const wrapper = render({ alert: COUNT_ALERT });
       await answer(wrapper, true);
@@ -335,17 +342,27 @@ describe("OnCallOverview", () => {
         }),
       );
       const line = find(wrapper, "chart-empty").text();
-      expect(line).toMatch(/^No matching rows \d{2}:\d{2}–\d{2}:\d{2} · last match 3 days ago$/);
+      expect(line).toBe("No matching rows 10:30–12:00 · last match 3 days ago");
       expect(wrapper.findComponent({ name: "PreviewAlert" }).isVisible()).toBe(false);
     });
 
     it("names only the window when nothing matched in the searched range", async () => {
+      at("2026-12-11T12:00:00Z");
       streamTraceRows.mockResolvedValueOnce([{ zo_last: null }]);
       const wrapper = render({ alert: COUNT_ALERT });
       await answer(wrapper, true);
 
-      expect(find(wrapper, "chart-empty").text()).toMatch(
-        /^No matching rows \d{2}:\d{2}–\d{2}:\d{2}$/,
+      expect(find(wrapper, "chart-empty").text()).toBe("No matching rows 10:30–12:00");
+    });
+
+    it("dates the window's start when the window crosses midnight", async () => {
+      at("2026-12-11T01:00:00Z");
+      streamTraceRows.mockResolvedValueOnce([{ zo_last: null }]);
+      const wrapper = render({ alert: COUNT_ALERT });
+      await answer(wrapper, true);
+
+      expect(find(wrapper, "chart-empty").text()).toBe(
+        "No matching rows Dec 10, 2026, 23:30–01:00",
       );
     });
 

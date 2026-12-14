@@ -7,8 +7,8 @@ internal `zo_sql_num` column. Both need more than one partition. The planner onl
 aggregate when its estimated runtime exceeds `ZO_AGGS_MIN_NUM_PARTITIONS_SECS` (default 3s), which
 test-sized data never does, and the estimate is read from the file list, so rows still in the WAL
 never partition even at 0. The `streaming_aggs_limit` shard sets the threshold to 0 and pushes files
-out of the WAL within seconds; the fixture waits until `_search_partition` sees every row, and each
-test fails if the query was not split and aggregated in streaming mode.
+out of the WAL within seconds; the fixture waits until a streaming GROUP BY runs as several
+streaming-aggs partitions, and each test fails if the query was not split and aggregated in streaming mode.
 """
 
 from __future__ import annotations
@@ -67,47 +67,38 @@ def ns_stream(create_session, base_url):
     else:
         pytest.fail(f"{stream} never reached {ROW_COUNT} rows")
 
+    probe_sql = f'SELECT container, COUNT(*) AS cnt FROM "{stream}" GROUP BY container'
     deadline = time.time() + FILES_UPLOADED_TIMEOUT
     while time.time() < deadline:
-        part = create_session.post(
-            f"{base_url}api/{ORG_ID}/_search_partition?type=logs",
-            json={"sql": f'SELECT COUNT(*) AS cnt FROM "{stream}"', "start_time": start, "end_time": end, "streaming_output": True},
-            timeout=60,
-        )
-        if part.status_code == 200 and part.json().get("records", 0) >= ROW_COUNT:
+        resp = _post_stream(create_session, base_url, probe_sql, now)
+        metas = [d for e, d in read_sse_frames(resp) if e == "search_response_metadata"] if resp.status_code == 200 else []
+        if len(metas) > 1 and any(m.get("streaming_aggs") for m in metas):
             break
         time.sleep(3)
     else:
         pytest.fail(
-            f"{stream}: the file list never held {ROW_COUNT} rows within {FILES_UPLOADED_TIMEOUT}s, so the planner "
-            "cannot partition; the server needs a short ZO_MAX_FILE_RETENTION_TIME"
+            f"{stream}: a GROUP BY never ran as several streaming-aggs partitions within {FILES_UPLOADED_TIMEOUT}s; "
+            "the server needs ZO_AGGS_MIN_NUM_PARTITIONS_SECS=0 and a short ZO_MAX_FILE_RETENTION_TIME"
         )
 
     yield stream, now
     create_session.delete(f"{base_url}api/{ORG_ID}/streams/{stream}?type=logs", timeout=30)
 
 
-def _partition_count(session, base_url, sql: str, now: int) -> int:
+def _post_stream(session, base_url, sql: str, now: int):
     start, end = _window(now)
-    resp = session.post(
-        f"{base_url}api/{ORG_ID}/_search_partition?type=logs",
-        json={"sql": sql, "start_time": start, "end_time": end, "streaming_output": True},
-        timeout=60,
-    )
-    assert resp.status_code == 200, f"_search_partition failed: {resp.status_code} {resp.text[:300]}"
-    return len(resp.json().get("partitions") or [])
-
-
-def _stream_frames(session, base_url, sql: str, now: int) -> tuple[list[dict], list[list[dict]]]:
-    """Metadata frames and per-frame hit lists of one `_search_stream` run."""
-    start, end = _window(now)
-    resp = session.post(
+    return session.post(
         f"{base_url}api/{ORG_ID}/_search_stream?type=logs&search_type=UI&use_cache=false",
         json={"query": {"sql": sql, "start_time": start, "end_time": end, "from": 0, "size": -1}},
         headers={"Accept": "text/event-stream"},
         stream=True,
         timeout=120,
     )
+
+
+def _stream_frames(session, base_url, sql: str, now: int) -> tuple[list[dict], list[list[dict]]]:
+    """Metadata frames and per-frame hit lists of one `_search_stream` run."""
+    resp = _post_stream(session, base_url, sql, now)
     assert resp.status_code == 200, f"streaming search failed: {resp.status_code} {resp.text[:300]}"
     frames = read_sse_frames(resp)
     errors = [d for e, d in frames if e in ("error", "search_error")]
@@ -152,10 +143,8 @@ def test_semicolon_and_single_quoted_stream_group_by_merges_partitions(create_se
     """Trailing `;` + `'stream'` over several partitions: 4 groups of 75, no duplicates, no `zo_sql_num` (ENT#571)."""
     stream, now = ns_stream
     sql = f"SELECT container, count(*) AS cnt FROM '{stream}' GROUP BY container;"
-    partitions = _partition_count(create_session, base_url, sql, now)
-    assert partitions > 1, f"the query ran as {partitions} partition(s), so no cross-partition merge was tested"
-
     metas, hit_frames = _stream_frames(create_session, base_url, sql, now)
+    assert len(metas) > 1, f"the query ran as {len(metas)} partition(s), so no cross-partition merge was tested"
     hits = hit_frames[-1]
     containers = [h["container"] for h in hits]
     assert sorted(containers) == [f"c{i}" for i in range(CONTAINERS)], f"groups wrong or duplicated: {containers}"

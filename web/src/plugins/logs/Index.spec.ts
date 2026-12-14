@@ -1791,6 +1791,39 @@ describe("Logs Index", async () => {
       expect(noStreamSelected().exists()).toBe(true);
     });
 
+    const searchBar = () => wrapper.findComponent({ name: "ComponentSearchSearchBar" });
+
+    it("tells the search bar the org has no data while its only stream is internal", async () => {
+      await setStreams([calibration]);
+
+      expect(searchBar().props("noStreamsInOrg")).toBe(true);
+      const run = wrapper.find('[data-test="logs-search-bar-refresh-btn"]');
+      expect(run.attributes("aria-disabled")).toBe("true");
+      expect(run.attributes("disabled")).toBeUndefined();
+    });
+
+    it("leaves the search bar enabled while the picked stream's fields load", async () => {
+      await setStreams([]);
+      wrapper.vm.searchObj.loadingStream = true;
+      await flushPromises();
+
+      expect(searchBar().props("noStreamsInOrg")).toBe(false);
+    });
+
+    // The first ingested stream arrives through the stream list, so nothing needs a reload.
+    it("enables the search bar again as soon as a user stream appears", async () => {
+      await setStreams([calibration]);
+      expect(searchBar().props("noStreamsInOrg")).toBe(true);
+
+      wrapper.vm.searchObj.data.stream.streamLists = [
+        calibration,
+        { label: "app_logs", value: "app_logs", internal: false },
+      ];
+      await flushPromises();
+
+      expect(searchBar().props("noStreamsInOrg")).toBe(false);
+    });
+
     it("keeps an explicitly selected internal stream out of the empty-org state", async () => {
       await setStreams([calibration], { selectedStream: [calibration.value] });
 
@@ -2454,6 +2487,94 @@ describe("Logs Index", async () => {
       expect(setSqlMode).toHaveBeenCalledWith(false);
       expect(wrapper.vm.searchObj.meta.sqlMode).toBe(false);
       expect(wrapper.find('[data-test="logs-drill-down-sql-mode-text"]').exists()).toBe(false);
+    });
+
+    it("drops the old panels once SQL mode is turned off and the query is cleared", async () => {
+      await enterDrillDown();
+      expect(dashboard().exists()).toBe(true);
+      const { searchObj } = wrapper.vm;
+      searchObj.meta.liveMode = false;
+      searchObj.shouldIgnoreWatcher = false;
+      searchObj.meta.sqlModeManualTrigger = false;
+      searchObj.meta.sqlMode = true;
+      await flushPromises();
+
+      searchObj.meta.sqlMode = false;
+      await flushPromises();
+
+      expect(searchObj.data.query).toBe("");
+      expect(dashboard().exists()).toBe(false);
+      expect(wrapper.vm.drillDownCleared).toBe(true);
+
+      searchObj.meta.logsVisualizeToggle = "logs";
+      await flushPromises();
+      searchObj.meta.logsVisualizeToggle = "drilldown";
+      await flushPromises();
+      expect(dashboard().exists()).toBe(false);
+    });
+
+    it("brings the panels back when the next run finishes", async () => {
+      await enterDrillDown();
+      const { searchObj } = wrapper.vm;
+      searchObj.meta.liveMode = false;
+      searchObj.shouldIgnoreWatcher = false;
+      searchObj.meta.sqlModeManualTrigger = false;
+      searchObj.meta.sqlMode = true;
+      await flushPromises();
+      searchObj.meta.sqlMode = false;
+      await flushPromises();
+      expect(dashboard().exists()).toBe(false);
+
+      const runKey = wrapper.vm.drillDownRunKey;
+      searchObj.loading = true;
+      await flushPromises();
+      searchObj.loading = false;
+      await flushPromises();
+
+      expect(wrapper.vm.drillDownCleared).toBe(false);
+      expect(wrapper.vm.drillDownRunKey).toBe(runKey + 1);
+    });
+
+    it("keeps the panels dropped when a search finished on another tab before SQL mode was turned off", async () => {
+      await enterDrillDown();
+      const { searchObj } = wrapper.vm;
+      searchObj.meta.liveMode = false;
+      searchObj.shouldIgnoreWatcher = false;
+      searchObj.meta.logsVisualizeToggle = "logs";
+      await flushPromises();
+      searchObj.loading = true;
+      await flushPromises();
+      searchObj.loading = false;
+      await flushPromises();
+      searchObj.meta.sqlModeManualTrigger = false;
+      searchObj.meta.sqlMode = true;
+      await flushPromises();
+      searchObj.meta.sqlMode = false;
+      await flushPromises();
+
+      searchObj.meta.logsVisualizeToggle = "drilldown";
+      await flushPromises();
+
+      expect(wrapper.vm.drillDownCleared).toBe(true);
+      expect(dashboard().exists()).toBe(false);
+    });
+
+    it("drops the old panels when SQL mode is turned off on another tab, before Drill down opens", async () => {
+      await enterDrillDown();
+      const { searchObj } = wrapper.vm;
+      searchObj.meta.liveMode = false;
+      searchObj.shouldIgnoreWatcher = false;
+      searchObj.meta.logsVisualizeToggle = "logs";
+      searchObj.meta.sqlModeManualTrigger = false;
+      searchObj.meta.sqlMode = true;
+      await flushPromises();
+      searchObj.meta.sqlMode = false;
+      await flushPromises();
+
+      searchObj.meta.logsVisualizeToggle = "drilldown";
+      await flushPromises();
+
+      expect(dashboard().exists()).toBe(false);
     });
 
     it("asks to run a query when no search has been applied yet", async () => {

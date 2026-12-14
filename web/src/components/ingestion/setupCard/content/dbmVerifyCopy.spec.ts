@@ -99,14 +99,10 @@ describe("the DBM verify step promises the wait each engine really has", () => {
     expect(step?.descriptionKey).toBe("ingestion.setupCard.dbmVerifyFullDesc");
   });
 
-  it("gives MariaDB the variant that discloses the missing sample text", () => {
-    // MariaDB fills Activity and Top queries too (mysqlreceiver's events), so
-    // the generic sentence under-promises, while the MySQL variant names the
-    // 8.0.22 plan floor a MariaDB user has no way to check. MariaDB's own
-    // variant carries the one real gap the receiver discloses — no sampled
-    // statement text — so an empty query column reads as documented.
+  it("gives MariaDB the plain wording, as its activity rows carry their statement", () => {
+    // With performance_schema on, MariaDB activity rows carry the digest text, and MySQL's 8.0.22 plan floor does not apply.
     const step = verifyStepOf(mariadbCard(SUBS, gt));
-    expect(step?.descriptionKey).toBe("ingestion.setupCard.dbmVerifyFullNoSampleTextDesc");
+    expect(step?.descriptionKey).toBe("ingestion.setupCard.dbmVerifyFullPlainPlansDesc");
   });
 
   it("gives SQL Server the full wording with no engine-version caveat", () => {

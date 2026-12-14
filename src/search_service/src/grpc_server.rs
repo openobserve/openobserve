@@ -40,9 +40,10 @@ use {
 
 use crate as SearchService;
 use crate::{
-    input::{RangeLimit, SearchInput},
+    input::{CacheMode, RangeLimit, SearchInput},
+    search, search_by_partitions, search_multi,
     searcher::Searcher,
-    streaming::collect::{self, FailOn, search_by_partitions},
+    streaming::collect::FailOn,
 };
 
 #[tonic::async_trait]
@@ -57,13 +58,11 @@ impl Search for Searcher {
         });
 
         let start = std::time::Instant::now();
-        let req = req.into_inner();
+        let mut req = req.into_inner();
         set_parent_or_trace_id(&tracing::Span::current(), parent_cx, &req.trace_id);
 
-        let mut request = json::from_slice::<search::Request>(&req.request)
+        let request = json::from_slice::<search::Request>(&req.request)
             .map_err(|e| Status::internal(format!("failed to parse search request: {e}")))?;
-        // The sender resolved the permission; an old sender without the field gets redaction.
-        request.raw_streams = Some(search::RawStreams::from(req.raw_streams));
         let stream_type = StreamType::from(req.stream_type.as_str());
 
         // a job's leader runs here, so partition planning and the aggregation cache stay local
@@ -72,7 +71,12 @@ impl Search for Searcher {
         let input = SearchInput::new(&req.trace_id, &req.org_id, stream_type, request)
             .with_user_id(req.user_id.as_deref())
             // A job reads its whole window, and any other sender already cut it.
-            .with_range_limit(RangeLimit::Skip);
+            .with_range_limit(RangeLimit::Skip)
+            // The sender resolved the permission; an old sender without the field gets redaction.
+            .with_raw_streams(search::RawStreams::from(std::mem::take(
+                &mut req.raw_streams,
+            )))
+            .with_cache(CacheMode::from_flags(req.use_cache, req.clear_cache));
 
         let ret = if is_job {
             let res = search_by_partitions(input).await;
@@ -81,8 +85,10 @@ impl Search for Searcher {
                 truncate_job_rows(&mut res, job_size);
                 res
             })
+        } else if req.use_partition {
+            search_by_partitions(input).await
         } else {
-            collect::search(input).await
+            search(input).await
         };
 
         let ret = ret.map(|mut ret| {
@@ -97,6 +103,10 @@ impl Search for Searcher {
                 response: Vec::new(),
                 result_path: Some(result_path),
             }));
+        }
+        if req.use_partition {
+            let ret = ret.map_err(|e| typed_error_status(&e))?;
+            return search_reply(req.trace_id, Ok(ret));
         }
         search_reply(req.trace_id, ret)
     }
@@ -120,7 +130,7 @@ impl Search for Searcher {
 
         let stream_type = StreamType::from(req.stream_type.as_str());
         let raw_streams = search::RawStreams::from(req.raw_streams);
-        let trace_id = SearchService::leader_trace_id(&req.trace_id);
+        let trace_id = SearchService::cluster::leader_trace_id(&req.trace_id);
         // A multi-window alert's `#ResultArray#` VRL compares its windows, so it sees them all at
         // once; the response keeps the rows flat unless the caller asked for one array per query.
         let per_query_response = request.per_query_response;
@@ -132,15 +142,15 @@ impl Search for Searcher {
             query
                 .decode()
                 .map_err(|e| Status::invalid_argument(format!("decode sql error: {e:?}")))?;
-            query.raw_streams = Some(raw_streams.clone());
             inputs.push(
                 SearchInput::new(&trace_id, &req.org_id, stream_type, query)
-                    .with_range_limit(RangeLimit::Skip),
+                    .with_range_limit(RangeLimit::Skip)
+                    .with_cache(CacheMode::from_flags(search::default_use_cache(), false))
+                    .with_raw_streams(raw_streams.clone()),
             );
         }
 
-        let ret =
-            collect::search_multi(inputs, per_query_response, post_vrl, FailOn::FirstQuery).await;
+        let ret = search_multi(inputs, per_query_response, post_vrl, FailOn::FirstQuery).await;
         search_reply(req.trace_id, ret)
     }
 
@@ -263,7 +273,7 @@ impl Search for Searcher {
         use crate as SearchService;
 
         let req = req.into_inner();
-        let res = SearchService::cancel_query(&req.org_id, &req.trace_id)
+        let res = SearchService::query_manager::cancel_query(&req.org_id, &req.trace_id)
             .await
             .map_err(|e| {
                 log::error!("failed to cancel query: {e}");
@@ -509,6 +519,15 @@ fn search_error_status(e: &infra::errors::Error, context: &str) -> Status {
         .unwrap_or_else(|| Status::internal(format!("{context}: {e}")))
 }
 
+/// A partitioned search sends the bare error code JSON, so the caller decodes the same code.
+fn typed_error_status(e: &infra::errors::Error) -> Status {
+    match (e.to_unavailable_status(), e) {
+        (Some(status), _) => status,
+        (None, infra::errors::Error::ErrorCode(code)) => Status::internal(code.to_json()),
+        (None, _) => search_error_status(e, "search failed"),
+    }
+}
+
 /// Writes a job result to storage, so a large one never meets the gRPC size cap.
 async fn store_job_result(trace_id: &str, res: &mut search::Response) -> Result<String, Status> {
     let path = generate_result_path(now_micros(), trace_id, None);
@@ -552,6 +571,56 @@ mod tests {
         let status = search_error_status(&timeout, "search failed");
         assert_eq!(status.code(), tonic::Code::Internal);
         assert_eq!(status.message(), format!("search failed: {timeout}"));
+    }
+
+    async fn search_missing_stream(use_partition: bool) -> Result<SearchResponse, Status> {
+        let request = search::Request {
+            query: search::Query {
+                sql: "SELECT * FROM \"no_such_stream_4025\"".to_string(),
+                start_time: 1,
+                end_time: 2,
+                size: 10,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let req = SearchRequest {
+            trace_id: format!("partition-{use_partition}"),
+            org_id: "org_4025".to_string(),
+            stream_type: "logs".to_string(),
+            request: json::to_vec(&request).unwrap(),
+            use_partition,
+            ..Default::default()
+        };
+
+        Searcher::new()
+            .search(Request::new(req))
+            .await
+            .map(Response::into_inner)
+    }
+
+    #[tokio::test]
+    async fn only_a_partitioned_search_sends_a_typed_error() {
+        let partitioned = search_missing_stream(true).await.unwrap_err();
+        assert!(matches!(
+            ErrorCodes::from_json(partitioned.message()).unwrap(),
+            ErrorCodes::SearchStreamNotFound(stream) if stream == "no_such_stream_4025"
+        ));
+
+        let plain = search_missing_stream(false).await.unwrap_err();
+        assert!(plain.message().starts_with("search failed: "), "{plain:?}");
+    }
+
+    #[test]
+    fn a_typed_error_keeps_503_and_the_plain_message() {
+        let overload = typed_error_status(&Error::ResourceError("full".into()));
+        assert_eq!(overload.code(), tonic::Code::Unavailable);
+
+        let other = Error::Message("node slot wait timed out".into());
+        assert_eq!(
+            typed_error_status(&other).message(),
+            format!("search failed: {other}")
+        );
     }
 
     #[cfg(not(feature = "enterprise"))]

@@ -367,9 +367,9 @@ pub fn protected_stream_refusal<'a>(
         // To anyone but the Chat API, chat history does not exist.
         ProtectedReader::ChatHistory => ErrorCodes::SearchStreamNotFound(name.to_string()),
         // Listed in Streams for its retention, so "not found" would contradict the picker (P3b-D3).
-        ProtectedReader::AlertCalibration
-        | ProtectedReader::AutoResolve
-        | ProtectedReader::TelemetryAdvisor => ErrorCodes::SearchStreamProtected(name.to_string()),
+        ProtectedReader::AlertCalibration | ProtectedReader::AutoResolve => {
+            ErrorCodes::SearchStreamProtected(name.to_string())
+        }
     })
 }
 
@@ -603,6 +603,19 @@ mod tests {
         for code in [unmarked, calibration] {
             assert!(
                 matches!(code, ErrorCodes::SearchStreamNotFound(ref s) if s == "_o2_ai_chat_events"),
+                "{code:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn an_unmarked_query_passes_the_guard_on_the_advisor_streams() {
+        use config::meta::telemetry_advisor::STREAMS;
+        assert!(protected_stream_refusal(STREAMS, None).is_none());
+        for stream in STREAMS {
+            let code = refused_as(resolve_sql(&format!(r#"SELECT * FROM "{stream}""#)).await);
+            assert!(
+                matches!(code, ErrorCodes::SearchStreamNotFound(ref s) if s == stream),
                 "{code:?}"
             );
         }

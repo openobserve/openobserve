@@ -235,7 +235,6 @@ import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OSeparator from "@/lib/core/Separator/OSeparator.vue";
 import BaseImport from "../common/BaseImport.vue";
-import { useEnterpriseUpgradeDialog } from "@/composables/useEnterpriseUpgradeDialog";
 import { functionNameRegex } from "./AddFunction.schema";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import jsTransformService from "@/services/jstransform";
@@ -274,7 +273,6 @@ export default defineComponent({
     const store = useStore();
     const router = useRouter();
     const orgId = useOrgId();
-    const { open: openUpgradeDialog } = useEnterpriseUpgradeDialog();
 
     const baseImportRef = ref<any>(null);
     const isImporting = ref(false);
@@ -321,12 +319,10 @@ export default defineComponent({
         store.state.selectedOrganization?.identifier === "_meta",
     );
 
-    // JavaScript always appears in the dropdown — selectable (not hidden,
-    // not disabled) in builds that don't unlock it, same as the Add form's
-    // toggle; picking it opens the upgrade dialog instead (see updateTransType).
+    // JavaScript is offered only where the build can run it, as in the Add form.
     const transTypeOptions = computed(() => [
       { label: t("function.vrl"), value: "0" },
-      { label: raw("JavaScript"), value: "1" },
+      ...(isJsAllowed.value ? [{ label: raw("JavaScript"), value: "1" }] : []),
     ]);
 
     // Set at each call site, so one declared mutation covers both create and override.
@@ -449,13 +445,8 @@ export default defineComponent({
     };
 
     const updateTransType = (transType: string, index: number) => {
-      // OSelect is controlled (`:model-value`), so refusing to write here is
-      // what keeps the locked JS option from actually getting selected —
-      // picking it opens the upgrade dialog instead.
-      if (transType === "1" && !isJsAllowed.value) {
-        openUpgradeDialog();
-        return;
-      }
+      // Defense in depth: the option is not offered where JS can't run.
+      if (transType === "1" && !isJsAllowed.value) return;
       userSelectedTransType.value[index] = transType;
       writeField(index, "transType", transType);
     };

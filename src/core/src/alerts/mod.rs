@@ -22,10 +22,10 @@ use config::{
     meta::{
         alerts::{
             AggFunction, AlertConditionParams, Condition, ConditionList, Operator, QueryCondition,
-            QueryType, TriggerCondition, TriggerEvalResults, grouping::GroupObservation,
+            QueryType, TriggerCondition, TriggerEvalResults, condition_ops::scalar_text,
+            grouping::GroupObservation,
         },
-        cluster::RoleGroup,
-        search::{SearchEventContext, SearchEventType, SqlQuery},
+        search::{Request, SearchEventContext, SearchEventType, SqlQuery},
         sql::{TableReferenceExt, resolve_stream_names_with_type},
         stream::StreamType,
     },
@@ -39,7 +39,13 @@ use search::utils::is_permissable_function_error;
 use tracing::Instrument;
 use usage_reporting::http_report_metrics;
 
-use crate::{search as SearchService, service::setup_tracing_with_trace_id};
+use crate::{
+    search::{
+        grpc_search::{grpc_search, grpc_search_multi},
+        input::SearchInput,
+    },
+    service::setup_tracing_with_trace_id,
+};
 
 pub mod ack;
 pub mod alert;
@@ -551,7 +557,6 @@ impl QueryConditionExt for QueryCondition {
                 end_time: 0,   // ignored
                 quick_mode: false,
                 track_total_hits: false,
-                uses_zo_fn: false,
                 query_fn: self.vrl_function.clone(),
                 use_index: true,
                 per_query_response: false, // Will return results in single array
@@ -559,16 +564,9 @@ impl QueryConditionExt for QueryCondition {
             log::debug!(
                 "evaluate_scheduled trace_id: {trace_id}, begin to call SearchService::search_multi, {req:?}"
             );
-            SearchService::grpc_search::grpc_search_multi(
-                &trace_id,
-                org_id,
-                stream_type,
-                None,
-                &req,
-                Some(RoleGroup::Background),
-            )
-            .instrument(eval_span)
-            .await
+            grpc_search_multi(&trace_id, org_id, stream_type, None, &req)
+                .instrument(eval_span)
+                .await
             // SearchService::search_multi(&trace_id, org_id, stream_type, None, &req).await
         } else {
             let encode_query_fn = if let Some(v) = &self.vrl_function {
@@ -584,42 +582,19 @@ impl QueryConditionExt for QueryCondition {
                 None
             };
             // fire the query
-            let req = config::meta::search::Request {
-                query: config::meta::search::Query {
-                    sql: sql.clone(),
-                    size,
-                    start_time: start_time.unwrap(),
-                    end_time,
-                    query_fn: encode_query_fn,
-                    ..Default::default()
-                },
-                encoding: config::meta::search::RequestEncoding::Empty,
-                regions: vec![],
-                clusters: vec![],
-                timeout: 0,
-                search_type,
-                search_event_context,
-                use_cache: false,
-                use_index: true,
-                clear_cache: false,
-                local_mode: None,
-                agent_options: None,
-                raw_streams: None,
-            };
+            let req = Request::new(sql.clone(), start_time.unwrap(), end_time)
+                .with_size(size)
+                .with_search_type(search_type)
+                .with_search_event_context(search_event_context)
+                .with_query_fn(encode_query_fn);
             log::debug!(
                 "evaluate_scheduled trace_id: {trace_id}, begin to call SearchService::search, {req:?}"
             );
             // SearchService::search(&trace_id, org_id, stream_type, None, &req).await
-            SearchService::grpc_search::grpc_search(
-                &trace_id,
-                org_id,
-                stream_type,
-                None,
-                &req,
-                Some(RoleGroup::Background),
-            )
-            .instrument(eval_span)
-            .await
+            grpc_search(SearchInput::internal(&trace_id, org_id, stream_type, req))
+                .instrument(eval_span)
+                .await
+                .and_then(|output| output.into_response())
         };
 
         // Resp hits can be of two types -
@@ -902,38 +877,15 @@ async fn run_alert_count_query(
     search_type: Option<SearchEventType>,
     search_event_context: Option<SearchEventContext>,
 ) -> Result<(f64, i64), anyhow::Error> {
-    let req = config::meta::search::Request {
-        query: config::meta::search::Query {
-            sql: config::meta::alerts::level::count_query_sql(sql),
-            // COUNT(*) over a subquery yields exactly one row.
-            size: 1,
-            start_time,
-            end_time,
-            query_fn: None, // guard upstream: hybrid excludes VRL alerts
-            ..Default::default()
-        },
-        encoding: config::meta::search::RequestEncoding::Empty,
-        regions: vec![],
-        clusters: vec![],
-        timeout: 0,
-        search_type,
-        search_event_context,
-        use_cache: false,
-        use_index: true,
-        clear_cache: false,
-        local_mode: None,
-        agent_options: None,
-        raw_streams: None,
-    };
-    let resp = SearchService::grpc_search::grpc_search(
-        trace_id,
-        org_id,
-        stream_type,
-        None,
-        &req,
-        Some(RoleGroup::Background),
-    )
-    .await?;
+    let sql = config::meta::alerts::level::count_query_sql(sql);
+    // COUNT(*) over a subquery yields exactly one row; hybrid alerts exclude VRL upstream.
+    let req = Request::new(sql, start_time, end_time)
+        .with_size(1)
+        .with_search_type(search_type)
+        .with_search_event_context(search_event_context);
+    let resp = grpc_search(SearchInput::internal(trace_id, org_id, stream_type, req))
+        .await
+        .and_then(|output| output.into_response())?;
     alert_count(resp)
 }
 
@@ -1132,7 +1084,8 @@ impl ConditionExt for Condition {
         }
         match val {
             Value::String(v) => {
-                let con_val = self.value.as_str().unwrap_or_default().trim_matches('"');
+                let literal = scalar_text(&self.value).unwrap_or_default();
+                let con_val = literal.trim_matches('"');
                 let (val, con_val) = if self.is_case_insensitive() {
                     (
                         std::borrow::Cow::Owned(v.to_lowercase()),
@@ -1157,49 +1110,11 @@ impl ConditionExt for Condition {
                     _ => false,
                 }
             }
-            Value::Number(_) => {
-                let val = val.as_f64().unwrap_or_default();
-                let con_val = if self.value.is_number() {
-                    self.value.as_f64().unwrap_or_default()
-                } else {
-                    self.value
-                        .as_str()
-                        .unwrap_or_default()
-                        .parse()
-                        .unwrap_or_default()
-                };
-                match self.operator {
-                    Operator::EqualTo => val == con_val,
-                    Operator::NotEqualTo => val != con_val,
-                    Operator::GreaterThan => val > con_val,
-                    Operator::GreaterThanEquals => val >= con_val,
-                    Operator::LessThan => val < con_val,
-                    Operator::LessThanEquals => val <= con_val,
-                    _ => false,
-                }
-            }
-            Value::Bool(v) => {
-                let val = v.to_owned();
-                let con_val = if self.value.is_boolean() {
-                    self.value.as_bool().unwrap_or_default()
-                } else {
-                    self.value
-                        .as_str()
-                        .unwrap_or_default()
-                        .parse()
-                        .unwrap_or_default()
-                };
-                match self.operator {
-                    Operator::EqualTo => val == con_val,
-                    Operator::NotEqualTo => val != con_val,
-                    _ => false,
-                }
-            }
             Value::Null => {
                 matches!(self.operator, Operator::EqualTo)
                     && matches!(&self.value, Value::String(v) if v == "null")
             }
-            _ => false,
+            _ => evaluate_typed(val, &self.operator, &self.value, self.is_case_insensitive()),
         }
     }
 }
@@ -1476,7 +1391,8 @@ fn evaluate_condition(
     match val {
         Value::String(v) => {
             let val = v.as_str();
-            let con_val = condition_value.as_str().unwrap_or_default();
+            let literal = scalar_text(condition_value).unwrap_or_default();
+            let con_val = literal.as_ref();
 
             // Handle case-insensitive comparison
             if ignore_case {
@@ -1507,45 +1423,68 @@ fn evaluate_condition(
                 }
             }
         }
-        Value::Number(_) => {
-            let val = val.as_f64().unwrap_or_default();
-            let con_val = if condition_value.is_number() {
-                condition_value.as_f64().unwrap_or_default()
+        _ => evaluate_typed(val, operator, condition_value, ignore_case),
+    }
+}
+
+/// A non-string field; a literal of another type matches nothing, so only `!=` and `not contains`
+/// hold.
+fn evaluate_typed(val: &Value, operator: &Operator, literal: &Value, ignore_case: bool) -> bool {
+    let unequal = matches!(operator, Operator::NotEqualTo | Operator::NotContains);
+    // A text column stores a number or boolean as its text, which the preview's LIKE then reads.
+    if matches!(val, Value::Number(_) | Value::Bool(_))
+        && matches!(operator, Operator::Contains | Operator::NotContains)
+    {
+        let (Some(text), Some(needle)) = (scalar_text(val), scalar_text(literal)) else {
+            return unequal;
+        };
+        let found = if ignore_case {
+            text.to_lowercase().contains(&needle.to_lowercase())
+        } else {
+            text.contains(needle.as_ref())
+        };
+        return found == matches!(operator, Operator::Contains);
+    }
+    match val {
+        Value::Number(number) => {
+            let val = number.as_f64().unwrap_or_default();
+            let literal = if literal.is_number() {
+                literal.as_f64()
             } else {
-                condition_value
-                    .as_str()
-                    .unwrap_or_default()
-                    .parse()
-                    .unwrap_or_default()
+                literal.as_str().and_then(|v| v.parse().ok())
+            };
+            let Some(literal) = literal else {
+                return unequal;
             };
             match operator {
-                Operator::EqualTo => val == con_val,
-                Operator::NotEqualTo => val != con_val,
-                Operator::GreaterThan => val > con_val,
-                Operator::GreaterThanEquals => val >= con_val,
-                Operator::LessThan => val < con_val,
-                Operator::LessThanEquals => val <= con_val,
+                Operator::EqualTo => val == literal,
+                Operator::NotEqualTo => val != literal,
+                Operator::GreaterThan => val > literal,
+                Operator::GreaterThanEquals => val >= literal,
+                Operator::LessThan => val < literal,
+                Operator::LessThanEquals => val <= literal,
                 _ => false,
             }
         }
-        Value::Bool(v) => {
-            let val = *v;
-            let con_val = if condition_value.is_boolean() {
-                condition_value.as_bool().unwrap_or_default()
+        Value::Bool(val) => {
+            let literal = if literal.is_boolean() {
+                literal.as_bool()
+            } else if ignore_case {
+                literal.as_str().and_then(|v| v.to_lowercase().parse().ok())
             } else {
-                condition_value
-                    .as_str()
-                    .unwrap_or_default()
-                    .parse()
-                    .unwrap_or_default()
+                literal.as_str().and_then(|v| v.parse().ok())
+            };
+            let Some(literal) = literal else {
+                return unequal;
             };
             match operator {
-                Operator::EqualTo => val == con_val,
-                Operator::NotEqualTo => val != con_val,
+                Operator::EqualTo => *val == literal,
+                Operator::NotEqualTo => *val != literal,
                 _ => false,
             }
         }
-        _ => false,
+        Value::Null => false,
+        _ => unequal,
     }
 }
 

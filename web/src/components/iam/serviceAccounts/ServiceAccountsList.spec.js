@@ -1402,4 +1402,74 @@ describe("ServiceAccountsList Component", () => {
       }
     });
   });
+  describe("RBAC affordances by edition", () => {
+    const dialogStub = {
+      name: "ODialog",
+      template: '<div class="o-dialog-stub" v-if="open"><slot /></div>',
+      props: ["open", "persistent", "size", "title", "primaryButtonLabel"],
+    };
+
+    const headers = (w) => w.findAll('th, [role="columnheader"]').map((h) => h.text().trim());
+
+    const mountFor = async (isEnterprise) => {
+      wrapper.unmount();
+      config.isEnterprise = isEnterprise;
+      const w = mount(ServiceAccountsList, {
+        global: {
+          plugins: [[{ platform }], [i18n]],
+          provide: { [routerKey]: mockRouter, store, platform },
+          mocks: { $router: mockRouter, $route: mockRouter.currentRoute.value },
+          stubs: {
+            "router-link": true,
+            "router-view": true,
+            AddServiceAccount: true,
+            Pagination: true,
+            NoData: true,
+            ODialog: dialogStub,
+            ODrawer: dialogStub,
+          },
+        },
+        attachTo: document.body,
+      });
+      await flushPromises();
+      w.vm.serviceToken = "token-123";
+      w.vm.isShowToken = true;
+      await nextTick();
+      return w;
+    };
+
+    afterEach(() => {
+      config.isEnterprise = "true";
+    });
+
+    it("omits the Roles column and the add-to-role/group links on an OSS build", async () => {
+      wrapper = await mountFor("false");
+      expect(wrapper.vm.rbacAccess.visible).toBe(false);
+      expect(headers(wrapper)).not.toContain("Roles");
+      expect(wrapper.find('[data-test="service-accounts-list-token-next-step"]').exists()).toBe(
+        false,
+      );
+      expect(wrapper.find('[data-test="service-accounts-list-token-add-to-role"]').exists()).toBe(
+        false,
+      );
+      expect(wrapper.find('[data-test="service-accounts-list-token-add-to-group"]').exists()).toBe(
+        false,
+      );
+    });
+
+    it("keeps the Roles column and both links on an Enterprise build", async () => {
+      wrapper = await mountFor("true");
+      expect(wrapper.vm.rbacAccess.visible).toBe(true);
+      expect(headers(wrapper)).toContain("Roles");
+      expect(wrapper.find('[data-test="service-accounts-list-token-next-step"]').exists()).toBe(
+        true,
+      );
+      expect(wrapper.find('[data-test="service-accounts-list-token-add-to-role"]').exists()).toBe(
+        true,
+      );
+      expect(wrapper.find('[data-test="service-accounts-list-token-add-to-group"]').exists()).toBe(
+        true,
+      );
+    });
+  });
 });

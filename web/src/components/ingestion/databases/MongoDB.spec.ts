@@ -61,31 +61,44 @@ describe("mongodbCard builder", () => {
       match: "keyword",
       streamName: "mongodb",
     });
-    expect(card.steps.map((s) => s.id)).toEqual([
+    const selfHosted = card.steps
+      .filter((s) => !s.hostings || s.hostings.includes("self-hosted"))
+      .map((s) => s.id);
+    expect(selfHosted).toEqual([
       "prepare",
+      "topology",
+      "slowms",
+      "check",
       "quick-install",
       "install",
       "configure",
       "run",
+      "run-service",
       "verify",
+      "verify-slow-ops",
+      "app-queries",
     ]);
   });
 
-  it("offers mongosh / docker / Compass tabs to create the user", () => {
-    const prepare = mongodbCard(SUBS, gt).steps.find((s) => s.id === "prepare")!;
-    expect(prepare.variants?.map((v) => v.id)).toEqual(["mongosh", "docker", "shell"]);
+  it("offers mongosh and a GUI shell to create the user, on the Docker tab through docker exec", () => {
+    const card = mongodbCard(SUBS, gt);
+    const prepare = card.steps.find((s) => s.id === "prepare")!;
+    expect(prepare.variants?.map((v) => v.id)).toEqual(["mongosh", "gui"]);
     const mongosh = prepare.variants!.find((v) => v.id === "mongosh")!.code;
     expect(mongosh.raw).toContain("mongosh");
     expect(mongosh.raw).toContain("--eval");
     expect(mongosh.raw).toContain("createUser");
     expect(prepare.variants!.every((v) => !!v.icon)).toBe(true);
+    const docker = card.steps.find((s) => s.id === "prepare-docker")!;
+    expect(docker.variants?.map((v) => v.id)).toEqual(["docker", "gui"]);
   });
 
   it("writes a mongodb receiver config with the org's exporter", () => {
     const configure = mongodbCard(SUBS, gt).steps.find((s) => s.id === "configure")!;
-    expect(configure.inputs?.map((i) => i.id)).toEqual(["host", "port"]);
+    expect(configure.inputs?.map((i) => i.id)).toEqual(["host"]);
     const config = configure.variants!.find((v) => v.id === "linux-amd64")!.code.raw;
     expect(config).toContain("mongodb:");
+    expect(config).toContain("- endpoint: {members}");
     expect(config).toContain(`endpoint: ${SUBS.url}/api/${SUBS.org}`);
     expect(config).toContain(`Basic ${SUBS.token}`);
   });

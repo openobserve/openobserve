@@ -181,6 +181,14 @@ describe("PublicDashboard viewer", () => {
     expect(has(w, "dashboards-public-dashboard-error")).toBe(false);
   });
 
+  it("names its panels' unset tooltip times by bucket, as the dashboard page does", async () => {
+    (service.getConfig as any).mockResolvedValue({ data: CONFIG, status: 200 });
+    (service.getData as any).mockResolvedValue(okSnapshot([[{ y: 1 }]]));
+    const w = buildWrapper();
+    await flushPromises();
+    expect(grid(w).props("autoTooltipTimeFormat")).toBe(true);
+  });
+
   it("hands each query's result metadata to the charts as one partition", async () => {
     (service.getConfig as any).mockResolvedValue({ data: CONFIG, status: 200 });
     (service.getData as any).mockResolvedValue({

@@ -2787,7 +2787,6 @@ mod tests {
                 .await
                 .unwrap();
         }
-        infra::cache::file_data::disk::add_result_cache_meta(&disk_cache_keys(org)[0]).await;
         seed_enrichment_and_stats_rows(org).await;
         db::kv::set(org, "orgdel_key", Bytes::from_static(b"v"))
             .await
@@ -2909,7 +2908,6 @@ mod tests {
         let setting_key = &format!("/organization/setting/{org}");
         let enrichment = &format!("{org}/enrichment_tables/orgdel_et");
         let short_id = &short_url_id(org);
-        let query_key = &format!("{org}_logs_kvstream_123");
         let kv_key = &format!("{org}/orgdel_key");
         eventually(&format!("Task 0.17 caches of {org}"), || async move {
             let setting = db::system_settings::get_cached(
@@ -2921,10 +2919,6 @@ mod tests {
             .await;
             let offset =
                 db::compact::files::get_offset_from_cache(org, StreamType::Logs, "kvstream").await;
-            let results = infra::cache::file_data::disk::QUERY_RESULT_CACHE
-                .read()
-                .await
-                .contains_key(query_key);
             [
                 transform::QUERY_FUNCTIONS.contains_key(function),
                 ORGANIZATION_SETTING.read().await.contains_key(setting_key),
@@ -2935,7 +2929,6 @@ mod tests {
                 setting.is_some(),
                 SHORT_URLS.contains_key(short_id),
                 ENRICHMENT_TABLES.contains_key(enrichment),
-                results,
             ]
             .iter()
             .all(|held| *held == present)
@@ -2956,7 +2949,6 @@ mod tests {
         for key in disk_cache_keys(org) {
             infra::cache::file_data::disk::remove(&key).await.unwrap();
         }
-        infra::cache::file_data::disk::remove_result_cache_metas(&disk_cache_keys(org)[..1]).await;
         infra::file_list::del_stream_stats(org, StreamType::Logs, "kvstream")
             .await
             .unwrap();
@@ -5509,13 +5501,32 @@ mod tests {
                 now + 1,
             )
             .await
-            .expect("the Advisor reads its own protected stream");
+            .expect("the Advisor reads its own stream");
             if read.len() == rows.len() {
                 break;
             }
             tokio::time::sleep(tokio::time::Duration::from_millis(500)).await;
         }
         assert_eq!(read.len(), rows.len());
+
+        let body = json!({"query": {
+            "sql": format!("SELECT count(*) AS n FROM \"{FACTS_STREAM}\" WHERE run_id = 'e2e'"),
+            "from": 0,
+            "size": 1,
+            "start_time": now - 3_600_000_000,
+            "end_time": now + 1,
+        }});
+        let (status, body) = make_request(
+            &init_test_router(),
+            Method::POST,
+            "/api/e2e/_search",
+            Some(auth_headers(setup())),
+            Some(body.to_string()),
+        )
+        .await;
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert!(status.is_success(), "{status}: {body}");
+        assert_eq!(body["hits"][0]["n"].as_u64(), Some(rows.len() as u64));
     }
 
     async fn e2e_list_users() {

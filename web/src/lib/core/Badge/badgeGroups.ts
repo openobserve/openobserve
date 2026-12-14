@@ -178,6 +178,32 @@ export const BADGE_GROUPS = {
   },
 
   // Alerts: scheduled vs real-time vs anomaly — distinct colour + icon.
+  // Telemetry Advisor judgments: cost signals amber, use signals blue, risk red, performance teal.
+  advisorFindingKind: {
+    mode: "plain",
+    shape: "pill",
+    values: {
+      unusedstream: { variant: "amber-soft", labelKey: "telemetryAdvisor.kind.unused_stream" },
+      unusedfield: { variant: "amber-soft", labelKey: "telemetryAdvisor.kind.unused_field" },
+      indexremove: { variant: "blue-soft", labelKey: "telemetryAdvisor.kind.index_remove" },
+      indexadd: { variant: "teal-soft", labelKey: "telemetryAdvisor.kind.index_add" },
+      indexaddfulltext: {
+        variant: "teal-soft",
+        labelKey: "telemetryAdvisor.kind.index_add_full_text",
+      },
+      queryusestrmatch: {
+        variant: "teal-soft",
+        labelKey: "telemetryAdvisor.kind.query_use_str_match",
+      },
+      queryusematchall: {
+        variant: "teal-soft",
+        labelKey: "telemetryAdvisor.kind.query_use_match_all",
+      },
+      fieldcount: { variant: "blue-soft", labelKey: "telemetryAdvisor.kind.field_count" },
+      sensitivefield: { variant: "error-soft", labelKey: "telemetryAdvisor.kind.sensitive_field" },
+    },
+    fallback: { variant: "default-soft" },
+  },
   alertType: {
     mode: "icon",
     shape: "pill",

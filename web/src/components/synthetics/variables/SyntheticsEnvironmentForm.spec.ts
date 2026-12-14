@@ -73,6 +73,16 @@ describe("SyntheticsEnvironmentForm — the reserved global name", () => {
     }
   });
 
+  it("lets an edit keep a name the server renamed after a race, but not a create", () => {
+    const renamed = { name: "prod.2Zx9abcdefghijklmnopqrstuvw", description: "kept" };
+    expect(makeSyntheticsEnvironmentFormSchema((key) => key, true).safeParse(renamed).success).toBe(
+      true,
+    );
+    expect(makeSyntheticsEnvironmentFormSchema((key) => key).safeParse(renamed).success).toBe(
+      false,
+    );
+  });
+
   it("shows the server's refusal verbatim", async () => {
     createEnvironment.mockRejectedValueOnce({ response: { data: { message: REFUSAL } } });
     wrapper = mountForm();

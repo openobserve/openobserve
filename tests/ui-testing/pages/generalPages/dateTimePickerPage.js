@@ -55,7 +55,7 @@ export class DateTimePickerPage {
         this.nextShiftBtn = page.locator('[data-test="date-time-next-btn"]');
 
         // Absolute panel fields. OTime renders the data-test on a role=group
-        // wrapper; the value lives on the descendant input[type=time].
+        // wrapper; the value lives on the descendant 24-hour text input.
         this.startTimeInput = page.locator('[data-test="datetime-start-time"] input');
         this.endTimeInput = page.locator('[data-test="datetime-end-time"] input');
 

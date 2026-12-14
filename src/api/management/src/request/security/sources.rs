@@ -28,7 +28,7 @@ use config::{
     meta::{
         function::Transform,
         pipeline::Pipeline,
-        search::{Query as SearchQuery, Request as SearchRequest},
+        search::Request as SearchRequest,
         stream::{SecuritySourceSetting, StreamType, UpdateStreamSettings},
     },
     utils::{sql::quote_identifier, time::now_micros},
@@ -65,6 +65,7 @@ use openobserve_core::{
     pipeline::db::PipelineError,
     security::{admit_security_sources_once, readable_sources_in_mode},
 };
+use search_service::input::SearchInput;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use utoipa::ToSchema;
@@ -873,37 +874,15 @@ async fn search_rows(
     end_time: i64,
     size: i64,
 ) -> Option<Vec<Value>> {
-    search_service::check_search_allowed(org_id, Some((stream, StreamType::Logs))).ok()?;
+    search_service::gate::check_search_allowed(org_id, Some((stream, StreamType::Logs))).ok()?;
     super::guard_stream_reads(org_id, user_id, [stream])
         .await
         .ok()?;
-    let req = SearchRequest {
-        query: SearchQuery {
-            sql,
-            start_time,
-            end_time,
-            from: 0,
-            size,
-            track_total_hits: false,
-            ..Default::default()
-        },
-        regions: vec![],
-        clusters: vec![],
-        timeout: 0,
-        use_cache: false,
-        ..Default::default()
-    };
+    let req = SearchRequest::new(sql, start_time, end_time).with_size(size);
     let trace_id = config::ider::generate_trace_id();
-    search_service::search(
-        &trace_id,
-        org_id,
-        StreamType::Logs,
-        Some(user_id.to_string()),
-        &req,
-    )
-    .await
-    .ok()
-    .map(|res| res.hits)
+    let input =
+        SearchInput::internal(&trace_id, org_id, StreamType::Logs, req).with_user_id(Some(user_id));
+    search_service::search(input).await.ok().map(|res| res.hits)
 }
 
 async fn recent_activity(org_id: &str, user_id: &str, stream: &str, now: i64) -> Option<Activity> {

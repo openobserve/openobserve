@@ -9,6 +9,7 @@ import enUS from "@/locales/languages/en-US.json";
 import { groupNavLinks, NAV_GROUPS, NAV_SUBNAV, GATE_PREDICATES } from "./navGroups";
 import type { NavGateContext } from "./ONavbar.types";
 import type { NavItem, RailEntry } from "./ONavbar.types";
+import { visibleNavChildren } from "./navVisibility";
 
 const link = (name: string, extra: Partial<NavItem> = {}): NavItem => ({
   title: name,
@@ -235,6 +236,7 @@ describe("groupNavLinks", () => {
       "functionList",
       "enrichmentTables",
       "ingestion",
+      "telemetryAdvisor",
       "fleet",
     ]);
   });
@@ -258,6 +260,7 @@ describe("groupNavLinks", () => {
       "functionList",
       "enrichmentTables",
       "ingestion",
+      "telemetryAdvisor",
       "fleet",
     ]);
   });
@@ -721,11 +724,12 @@ describe("groupNavLinks", () => {
     expect(NAV_SUBNAV.traces.some((c) => c.name === "dbmDatabases")).toBe(false);
   });
 
-  it("gates the AI Factory child on its licence feature and keeps it lit on every tab", () => {
+  it("gates the AI Factory child on its licence feature, marks it beta and keeps it lit on every tab", () => {
     const child = NAV_GROUPS.find((g) => g.key === "infra")?.children.find(
       (c) => c.name === "aiFactoryOverview",
     );
     expect(child?.feature).toBe("ai_factory");
+    expect(child?.beta).toBe(true);
     expect(child?.activeOnRoutes).toEqual([
       "aiFactoryFleet",
       "aiFactoryWorkloads",
@@ -961,10 +965,16 @@ describe("GATE_PREDICATES", () => {
   });
 
   it("oncall stays open while the license locks it, so the entries can show the lock", () => {
-    expect(GATE_PREDICATES.oncall(ctx({ oncallEnabled: true }))).toBe(true);
-    expect(GATE_PREDICATES.oncall(ctx({ features: { oncall: "locked" } }))).toBe(true);
-    expect(GATE_PREDICATES.oncall(ctx({ features: { oncall: "hidden" } }))).toBe(false);
-    expect(GATE_PREDICATES.oncall(ctx())).toBe(false);
+    const ent = { isEnterprise: true };
+    expect(GATE_PREDICATES.oncall(ctx({ ...ent, oncallEnabled: true }))).toBe(true);
+    expect(GATE_PREDICATES.oncall(ctx({ ...ent, features: { oncall: "locked" } }))).toBe(true);
+    expect(GATE_PREDICATES.oncall(ctx({ ...ent, features: { oncall: "hidden" } }))).toBe(false);
+    expect(GATE_PREDICATES.oncall(ctx(ent))).toBe(false);
+  });
+
+  it("oncall stays closed on an OSS build, whatever the backend flag or license says", () => {
+    expect(GATE_PREDICATES.oncall(ctx({ oncallEnabled: true }))).toBe(false);
+    expect(GATE_PREDICATES.oncall(ctx({ features: { oncall: "locked" } }))).toBe(false);
   });
 
   it.each([
@@ -1092,5 +1102,109 @@ describe("GATE_PREDICATES", () => {
     expect(GATE_PREDICATES.streamPipelines(ctx({ hiddenMenus: new Set(["pipelines"]) }))).toBe(
       false,
     );
+  });
+});
+
+describe("flyout children of an OSS build", () => {
+  const ossFeature = { isEnterprise: false, isCloud: false, rbac: true };
+  const open: NavGateContext = {
+    isEnterprise: false,
+    isCloud: false,
+    isMeta: false,
+    rbac: false,
+    serviceAccount: true,
+    orgStorage: false,
+    modelPricing: false,
+    serviceStreams: true,
+    onlineEvals: false,
+    oncallEnabled: true,
+    databaseMonitoring: false,
+    downtimesEnabled: true,
+    alertCalibrationEnabled: true,
+    fleetEnabled: false,
+    autoresolveEnabled: false,
+    hiddenMenus: new Set<string>(),
+    features: {},
+  };
+  const children = (names: string[]) =>
+    NAV_GROUPS.flatMap((g) => g.children).filter((c) => names.includes(c.name));
+  const surviving = (names: string[], feature = ossFeature) =>
+    visibleNavChildren(children(names), open, feature, () => true).map((c) => c.name);
+  const gated = [
+    "incidentList",
+    "downtimes",
+    "alertCalibration",
+    "onCallResponses",
+    "onCallTeams",
+    "onCallRouting",
+    "onCallMine",
+    "workflows",
+  ];
+
+  it("leaves no Enterprise-only child, not even a locked one", () => {
+    expect(children(gated).map((c) => c.name)).toEqual(expect.arrayContaining(gated));
+    expect(surviving(gated)).toEqual([]);
+  });
+
+  it("keeps only the named children, none locked, when the OSS backend locks its license features", () => {
+    // What a true OSS /config reports for the five license-gated features.
+    const ossLicense = {
+      ai_assistant: "locked",
+      ai_observability: "locked",
+      incidents: "locked",
+      oncall: "locked",
+      workflows: "locked",
+    } as const;
+    const openOnOss: Record<string, string> = {
+      alertList: "alerting ships in OSS",
+      alertDestinations: "alerting ships in OSS",
+      alertTemplates: "alerting ships in OSS",
+      alertLibrary: "alerting ships in OSS",
+      sloList: "SLOs ship in OSS",
+      logstreams: "streams ship in OSS",
+      pipelines: "stream pipelines ship in OSS",
+      functionList: "functions ship in OSS",
+      enrichmentTables: "enrichment tables ship in OSS",
+      ingestion: "ingestion ships in OSS",
+      dashboards: "dashboards ship in OSS",
+      reports: "reports ship in OSS",
+      RUM: "RUM ships in OSS",
+      synthetics: "synthetics ships in OSS",
+      productAnalytics: "product analytics ships in OSS",
+      settings: "settings ship in OSS",
+      iam: "IAM ships in OSS",
+      dbmDatabases: "database monitoring ships in OSS, its license key is not locked",
+      infraHosts: "host monitoring ships in OSS",
+      infraKubernetes: "kubernetes monitoring ships in OSS",
+      aiFactoryOverview: "route exists only in enterprise builds, hasRoute drops it",
+      "traces:spans": "traces ship in OSS",
+      "traces:traces": "traces ship in OSS",
+      "traces:services-catalog": "service catalog ships in OSS",
+    };
+    const every = [...NAV_GROUPS.flatMap((g) => g.children), ...Object.values(NAV_SUBNAV).flat()];
+    const kept = visibleNavChildren(
+      every,
+      { ...open, databaseMonitoring: true, features: ossLicense },
+      ossFeature,
+      () => true,
+    );
+    const keyOf = (c: { name: string; tab?: string }) => (c.tab ? `${c.name}:${c.tab}` : c.name);
+    expect(kept.map(keyOf).sort()).toEqual(Object.keys(openOnOss).sort());
+    expect(kept.filter((c) => c.locked || c.licenseLocked)).toEqual([]);
+  });
+
+  it("drops the Service Graph tab, gated on the enterprise feature", () => {
+    const serviceGraph = NAV_SUBNAV.traces.filter((c) => c.tab === "service-graph");
+    expect(serviceGraph).toHaveLength(1);
+    expect(
+      visibleNavChildren(serviceGraph, open, ossFeature, () => true).map((c) => c.name),
+    ).toEqual([]);
+  });
+
+  it("keeps the same children, unlocked, on a Cloud build", () => {
+    const cloud = { isEnterprise: false, isCloud: true, rbac: true };
+    const kept = visibleNavChildren(children(gated), { ...open, isCloud: true }, cloud, () => true);
+    expect(kept.map((c) => c.name)).toEqual(gated);
+    expect(kept.every((c) => c.locked === false)).toBe(true);
   });
 });

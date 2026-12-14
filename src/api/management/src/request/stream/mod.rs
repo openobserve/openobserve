@@ -324,7 +324,12 @@ pub async fn update_settings(
                     audit_security_change(&org_id, &stream_name, &user_email.user_id, change).await;
                 }
             }
-            resp
+            let object_id = format!("{stream_type}/{stream_name}");
+            config::meta::audit::AuditChange::created(
+                config::meta::audit::ObjectType::StreamSettings,
+                object_id,
+            )
+            .attach(resp)
         }
         Err(e) => MetaHttpResponse::internal_error(e),
     }
@@ -811,6 +816,7 @@ pub(crate) async fn audit_security_change(
             error_msg: None,
             trace_id: None,
         },
+        v2: Default::default(),
     })
     .await;
 }
@@ -986,7 +992,7 @@ pub async fn delete_stream_cache(
         format!("{org_id}/{stream_type}/{stream_name}")
     };
 
-    match search_service::cluster::cacher::delete_cached_results(path, delete_ts).await {
+    match search_service::cache::delete::delete_cached_results(path, delete_ts).await {
         true => (
             StatusCode::OK,
             Json(MetaHttpResponse::message(

@@ -777,6 +777,7 @@ export default defineComponent({
     const aiAssistantShown = computed(
       () =>
         !focusMode.value &&
+        aiAccess.value.visible &&
         !(aiAssistantState.value === "hidden" && props.store.state.zoConfig?.ai_enabled === true),
     );
 

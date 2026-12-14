@@ -8,6 +8,8 @@ export interface DropdownSubProps {
   descriptionId?: string;
   /** Edge of the trigger the submenu lines up with; `end` grows it upward from a bottom bar. */
   align?: "start" | "center" | "end";
+  /** Opens the submenu with its first item level with the trigger row; overrides `align`. */
+  alignFirstItem?: boolean;
 }
 
 export interface DropdownSubEmits {

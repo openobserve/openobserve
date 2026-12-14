@@ -356,17 +356,18 @@ const applyLogScale = (options: any, panelSchema: any) => {
   }
 };
 
+// A log axis cannot reach 0 or below, so a hard limit there is ignored.
+const usableHardBound = (config: any, value: unknown): number | null => {
+  const bound = toNumber(value);
+  return bound === null || (config.y_axis_scale === "log" && bound <= 0) ? null : bound;
+};
+
 // Runs after the converters, whose y_axis_min/max only widen the axis, so a hard limit always wins.
 const applyHardRange = (options: any, panelSchema: any) => {
   const config = panelSchema?.config ?? {};
   if (isPercentStack(panelSchema)) return;
-  const isLog = config.y_axis_scale === "log";
-  const usable = (value: unknown) => {
-    const bound = toNumber(value);
-    return bound === null || (isLog && bound <= 0) ? null : bound;
-  };
-  const hardMin = usable(config.y_axis_hard_min);
-  const hardMax = usable(config.y_axis_hard_max);
+  const hardMin = usableHardBound(config, config.y_axis_hard_min);
+  const hardMax = usableHardBound(config, config.y_axis_hard_max);
   if (hardMin === null && hardMax === null) return;
   for (const axis of valueAxesOf(options, panelSchema.type)) {
     // A hidden series axis keeps its own scale; pinning it to the visible range would flatten the series.
@@ -580,6 +581,11 @@ const applyTooltipMode = (options: any, panelSchema: any) => {
       formatter(Array.isArray(params) ? params : [params], ...rest);
   }
 };
+
+/** Whether the value-axis max a converter sets is later replaced: by a percent stack's 100 or a usable hard max. */
+export const replacesValueAxisMax = (panelSchema: any): boolean =>
+  isPercentStack(panelSchema) ||
+  usableHardBound(panelSchema?.config ?? {}, panelSchema?.config?.y_axis_hard_max) !== null;
 
 /** Applies the panel-level cartesian settings to converted ECharts options; every setting is a no-op while its key is absent. */
 export const applyCartesianOptions = (options: any, panelSchema: any): void => {

@@ -8,13 +8,13 @@ const { uniqueSuffix } = require('../../playwright-tests/utils/unique-suffix.js'
  * (scheduled runs, runtime errors). Goes through APICleanup's fetch so cloud auth works.
  */
 class PipelineSeedApi {
-  /** @param {import('../apiCleanup.js')} apiCleanup */
-  constructor(apiCleanup) {
+  constructor(apiCleanup, { org } = {}) {
     this.api = apiCleanup;
+    this.org = org ?? apiCleanup.org;
   }
 
   async _call(method, path, body) {
-    const response = await this.api._fetch(`${this.api.baseUrl}/api/${this.api.org}/${path}`, {
+    const response = await this.api._fetch(`${this.api.baseUrl}/api/${this.org}/${path}`, {
       method,
       headers: { Authorization: this.api.authHeader, 'Content-Type': 'application/json' },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -53,12 +53,12 @@ class PipelineSeedApi {
       name,
       description: '',
       source: { source_type: 'scheduled' },
-      org: this.api.org,
+      org: this.org,
       nodes: [
         {
           id: queryId, type: 'input', io_type: 'input', position: { x: 100, y: 100 },
           data: {
-            node_type: 'query', stream_type: 'logs', org_id: this.api.org,
+            node_type: 'query', stream_type: 'logs', org_id: this.org,
             query_condition: { type: 'sql', sql: `SELECT * FROM "${source}"`, search_event_type: 'DerivedStream' },
             trigger_condition: {
               period: 1, operator: '=', threshold: 0, frequency: 1, cron: '', frequency_type: 'minutes', silence: 0,
@@ -67,7 +67,7 @@ class PipelineSeedApi {
         },
         {
           id: outputId, type: 'output', io_type: 'output', position: { x: 300, y: 300 },
-          data: { node_type: 'stream', stream_type: 'logs', stream_name: destination, org_id: this.api.org },
+          data: { node_type: 'stream', stream_type: 'logs', stream_name: destination, org_id: this.org },
         },
       ],
       edges: [{ id: `e-${queryId}-${outputId}`, source: queryId, target: outputId }],
@@ -83,7 +83,7 @@ class PipelineSeedApi {
     const errors = [];
     const del = async (path) => {
       try {
-        const response = await this.api._fetch(`${this.api.baseUrl}/api/${this.api.org}/${path}`, {
+        const response = await this.api._fetch(`${this.api.baseUrl}/api/${this.org}/${path}`, {
           method: 'DELETE',
           headers: { Authorization: this.api.authHeader },
         });
@@ -96,8 +96,29 @@ class PipelineSeedApi {
     };
     for (const id of pipelines) await del(`pipelines/${id}`);
     for (const fn of functions) await del(`functions/${encodeURIComponent(fn)}`);
-    for (const stream of streams) await del(`streams/${encodeURIComponent(stream)}?type=logs&delete_all=true`);
+    for (const stream of streams) {
+      const { name, type } = typeof stream === 'string' ? { name: stream, type: 'logs' } : stream;
+      await del(`streams/${encodeURIComponent(name)}?type=${type}&delete_all=true`);
+    }
     if (errors.length) throw new Error(`cleanup failed: ${errors.join('; ')}`);
+  }
+
+  /** Rows of a `_search` over the last `minutes`; a stream nothing has written yet reads as no rows, any other error throws. */
+  async search(sql, type = 'logs', minutes = 30) {
+    const end = Date.now() * 1000;
+    const body = { query: { sql, start_time: end - minutes * 60e6, end_time: end, from: 0, size: 200 } };
+    try {
+      return (await this._call('POST', `_search?type=${type}`, body)).hits ?? [];
+    } catch (e) {
+      if (/HTTP 400 .*Search stream not found/.test(e.message)) return [];
+      throw e;
+    }
+  }
+
+  async pipelineIdByName(name) {
+    const found = (await this.api.listPipelinesStrict()).find((p) => p.name === name);
+    if (!found) throw new Error(`pipeline ${name} is not listed`);
+    return found.pipeline_id;
   }
 
   async getPipeline(pipelineId) {

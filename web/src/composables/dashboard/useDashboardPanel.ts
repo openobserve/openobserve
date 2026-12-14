@@ -33,8 +33,10 @@ import logsUtils from "../useLogs/logsUtils";
 import {
   buildSQLChartQuery,
   geoMapChart,
+  joinStreamTypeOf,
   mapChart,
   sankeyChartQuery,
+  streamTypeOfAlias,
 } from "@/utils/dashboard/dashboardAutoQueryBuilder";
 import { isCustomSqlPanel, isFlowChart } from "@/utils/dashboard/chartTypeGroups";
 import { usePanelFields } from "@/composables/dashboard/usePanelFields";
@@ -271,15 +273,17 @@ const useDashboardPanelData = (pageKey: string = "dashboard", t: TranslateFn) =>
     return dashboardPanelData.meta.stream.selectedStreamFields ?? [];
   });
 
-  async function loadStreamFields(streamName: string) {
+  async function loadStreamFields(streamName: string, streamType?: string) {
     try {
       if (!streamName) return { name: streamName, schema: [], settings: {} };
 
       // Create a new request and store it in the cache
       return await getStream(
         streamName,
-        dashboardPanelData.data.queries[dashboardPanelData.layout.currentQueryIndex].fields
-          .stream_type ?? "logs",
+        streamType ??
+          dashboardPanelData.data.queries[dashboardPanelData.layout.currentQueryIndex].fields
+            .stream_type ??
+          "logs",
         true,
       );
     } catch (e: any) {
@@ -354,7 +358,10 @@ const useDashboardPanelData = (pageKey: string = "dashboard", t: TranslateFn) =>
         // Fetch stream fields
         const groupedFields = await Promise.all(
           joinsStreams.map(async (stream: any) => {
-            const streamData = await loadStreamFields(stream?.stream);
+            const streamData = await loadStreamFields(
+              stream?.stream,
+              joinStreamTypeOf(stream, activeFields?.stream_type),
+            );
             return {
               ...streamData,
               stream_alias: stream?.streamAlias,
@@ -392,6 +399,7 @@ const useDashboardPanelData = (pageKey: string = "dashboard", t: TranslateFn) =>
       )?.map((join: any) => ({
         stream: join.stream,
         streamAlias: join.streamAlias,
+        streamType: join.streamType,
       })) ?? []),
     ];
   };
@@ -481,7 +489,7 @@ const useDashboardPanelData = (pageKey: string = "dashboard", t: TranslateFn) =>
         ...timeRange,
         fields: [row.name],
         size: 100,
-        type: currentQuery.fields.stream_type,
+        type: streamTypeOfAlias(currentQuery, row.streamAlias),
         no_count: true,
       };
 
@@ -520,8 +528,10 @@ const useDashboardPanelData = (pageKey: string = "dashboard", t: TranslateFn) =>
         ...timeRange,
         fields: [row.field],
         size: 100,
-        type: dashboardPanelData.data.queries[dashboardPanelData.layout.currentQueryIndex].fields
-          .stream_type,
+        type: streamTypeOfAlias(
+          dashboardPanelData.data.queries[dashboardPanelData.layout.currentQueryIndex],
+          row.streamAlias,
+        ),
         no_count: true,
       };
 

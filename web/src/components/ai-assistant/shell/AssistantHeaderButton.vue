@@ -331,6 +331,8 @@ function gateView(): HeaderView | null {
   const gate = capability.gate.value;
   const p = { product };
   if (gate === "loading") return plain("loading", raw(""), raw(""));
+  if (gate === "not_entitled" && capability.value.edition === "oss")
+    return plain("hidden", raw(""), raw(""));
   if (gate === "not_entitled")
     return {
       ...plain(

@@ -178,15 +178,19 @@ const workflowsEnabled = computed(
     workflowsRuntimeEnabled.value,
 );
 // Shown (disabled) instead of hidden outright when the family supports
-// workflows but this edition doesn't unlock them.
+// workflows but this edition doesn't unlock them; a build without them shows nothing.
 const workflowsLicenseLocked = computed(
-  () => props.supportsWorkflows && workflowsLicenseDenied.value,
+  () => props.supportsWorkflows && workflowsAccess.value.visible && workflowsLicenseDenied.value,
 );
 const workflowsLocked = computed(
-  () => props.supportsWorkflows && (!workflowsAccess.value.allowed || workflowsLicenseDenied.value),
+  () =>
+    props.supportsWorkflows &&
+    workflowsAccess.value.visible &&
+    (!workflowsAccess.value.allowed || workflowsLicenseDenied.value),
 );
 
 const { locked: oncallLicenseLocked, lockedReason: oncallLicenseReason } = useLicenseLock("oncall");
+const oncallAccess = useLockedAffordance("oncall");
 const hasOncallTeam = computed(() => !!props.oncallTeam?.trim());
 const statusLocks = computed(() =>
   [
@@ -197,7 +201,7 @@ const statusLocks = computed(() =>
     },
     {
       feature: "oncall",
-      kept: oncallLicenseLocked.value && hasOncallTeam.value,
+      kept: oncallLicenseLocked.value && oncallAccess.value.visible && hasOncallTeam.value,
       reason: oncallLicenseReason.value,
     },
   ].filter((lock) => lock.kept),

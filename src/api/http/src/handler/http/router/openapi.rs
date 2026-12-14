@@ -435,8 +435,6 @@ struct AlertSchemas;
     config::meta::search::ResponseTook,
     config::meta::search::SearchEventType,
     config::meta::search::SearchEventContext,
-    config::meta::search::SearchPartitionRequest,
-    config::meta::search::SearchPartitionResponse,
     config::meta::search::SearchHistoryRequest,
     config::meta::search::CancelQueryResponse,
     config::meta::search::QueryStatusResponse,
@@ -726,7 +724,6 @@ struct CorePaths;
 #[derive(OpenApi)]
 #[openapi(paths(
     openobserve_api_search::search::search,
-    openobserve_api_search::search::search_partition,
     openobserve_api_search::search::query_functions::list,
     openobserve_api_search::search::around_v1,
     openobserve_api_search::search::around_v2,
@@ -854,6 +851,7 @@ struct SearchDashboardPaths;
     service_accounts::delete,
     mcp::handle_mcp_post,
     mcp::handle_mcp_get,
+    mcp::handle_mcp_delete,
     mcp::oauth_authorization_server_metadata,
 ))]
 struct AlertPaths;
@@ -916,8 +914,8 @@ struct AlertPaths;
     openobserve_api_search::search::search_job::get_job_result,
     openobserve_api_search::search::search_job::delete_job,
     openobserve_api_search::search::search_job::retry_job,
-    openobserve_api_search::search::search_stream::search_http2_stream,
-    openobserve_api_search::search::search_stream::values_http2_stream,
+    openobserve_api_search::search::search_stream::search_stream,
+    openobserve_api_search::search::search_stream::values_stream,
     patterns::extract_patterns,
     openobserve_core::traces::service_graph::api::get_current_topology,
     openobserve_api_management::request::db_monitoring::handler::get_dbm_databases,
@@ -1280,7 +1278,6 @@ struct BulkSettingsPaths;
     openobserve_api_search::promql::query_post,
     openobserve_api_search::promql::query_range_post,
     openobserve_api_search::promql::series_post,
-    openobserve_api_search::search::multi_streams::_search_partition_multi,
     openobserve_api_search::search::multi_streams::around_multi,
     openobserve_api_search::search::multi_streams::search_multi,
     openobserve_api_search::search::multi_streams::search_multi_stream,
@@ -1671,6 +1668,8 @@ struct EnterpriseDatasetPaths;
     openobserve_api_management::request::oncall::get_contact,
     openobserve_api_management::request::oncall::get_escalation_preview,
     openobserve_api_management::request::oncall::get_escalation_progress,
+    openobserve_api_management::request::oncall::get_leave_impact,
+    openobserve_api_management::request::oncall::get_team_delete_blocker,
     openobserve_api_management::request::oncall::get_policy,
     openobserve_api_management::request::oncall::get_prior_causes,
     openobserve_api_management::request::oncall::get_resolved_schedule,

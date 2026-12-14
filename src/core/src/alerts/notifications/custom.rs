@@ -53,13 +53,20 @@ fn render_custom(
     // them as it escapes attributes; plain text such as an SNS message gets them as written.
     let json_body =
         (ctx.kind != NotificationKind::Alert || escape_alert) && !is_email && looks_like_json(tpl);
+    // A modifier matches and parses the value, so it must see it unescaped in an email too.
+    let raw_ctx = (is_email && ctx.render_hints.escape_email_attributes).then(|| {
+        let mut raw = ctx.clone();
+        raw.render_hints.escape_email_attributes = false;
+        raw
+    });
+    let lookup_ctx = raw_ctx.as_ref().unwrap_or(ctx);
     let prepared = super::modifiers::prepare_modifiers(
         tpl,
         |field| {
             let placeholder = format!("{{{field}}}");
             // A modifier escapes its own output for a non-email body, so it starts from the raw
             // value.
-            let value = apply_custom_template_plain(&placeholder, ctx, is_email, false);
+            let value = apply_custom_template_plain(&placeholder, lookup_ctx, is_email, false);
             (value != placeholder).then_some(value)
         },
         |field| {
@@ -757,6 +764,22 @@ mod golden {
         assert_eq!(
             apply_custom_template("<h2>{alert_name}</h2>", &ctx, true),
             "<h2>API <prod></h2>"
+        );
+    }
+
+    #[test]
+    fn an_escaped_email_gives_a_modifier_the_raw_value() {
+        let mut ctx = NotificationContext {
+            kind: NotificationKind::Synthetics,
+            alert_name: "R&D <prod>".into(),
+            context_attributes: vec![("check_status".into(), "a&b".into())],
+            ..Default::default()
+        };
+        ctx.render_hints.escape_email_attributes = true;
+        let tpl = r#"<p>{alert_name|map("R&D <prod>"=team)} {check_status|map("a&b"=hit)} {alert_name}</p>"#;
+        assert_eq!(
+            apply_custom_template(tpl, &ctx, true),
+            "<p>team hit R&amp;D &lt;prod&gt;</p>"
         );
     }
 

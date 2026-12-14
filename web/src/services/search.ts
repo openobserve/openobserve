@@ -219,6 +219,8 @@ const search = {
       url = url + `&clusters=${clusters}`;
     }
     const client = http({ headers: { traceparent } });
+    // `_around_multi` is GET-only and reads everything from the URL.
+    if (is_multistream) return signal ? client.get(url, { signal }) : client.get(url);
     return signal ? client.post(url, body, { signal }) : client.post(url, body);
   },
   metrics_query_range: ({
@@ -438,31 +440,6 @@ const search = {
   ) => {
     const url = `/api/${org_identifier}/${stream_name}/traces/${trace_id}/dag?start_time=${start_time}&end_time=${end_time}`;
     return http().get(url);
-  },
-  partition: ({
-    org_identifier,
-    query,
-    page_type = "logs",
-    traceparent,
-    enable_align_histogram,
-  }: {
-    org_identifier: string;
-    query: any;
-    page_type: string;
-    traceparent: string;
-    enable_align_histogram: boolean;
-  }) => {
-    // const url = `/api/${org_identifier}/_search_partition?type=${page_type}`;
-
-    let url = `/api/${org_identifier}/_search_partition?type=${page_type}&enable_align_histogram=${enable_align_histogram}`;
-    if (typeof query.sql != "string") {
-      // this condition will be true for multi-stream search non-sql mode.
-      url = `/api/${org_identifier}/_search_partition_multi?type=${page_type}&enable_align_histogram=true`;
-    }
-
-    return http({
-      headers: { traceparent },
-    }).post(url, query);
   },
   get_running_queries: (org_identifier: string) => {
     const url = `/api/${org_identifier}/query_manager/status`;

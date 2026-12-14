@@ -3,6 +3,7 @@ import { describe, expect, it, beforeEach, afterEach, vi } from "vitest";
 import JsonPreview from "@/plugins/logs/JsonPreview.vue";
 import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
+import config from "@/aws-exports";
 import { nextTick } from "vue";
 import {
   COPY_CONFIRM_MS,
@@ -1423,5 +1424,56 @@ describe("JsonPreview in-place copy", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("JsonPreview on an OSS build", () => {
+  const mockValue = { _timestamp: 1700000000000000, level: "info", message: "hello" };
+  const originalIsEnterprise = config.isEnterprise;
+  const slotted = { template: "<div><slot /></div>" };
+  const mountPreview = () =>
+    mount(JsonPreview, {
+      props: { value: mockValue, mode: "sidebar", streamName: "test-stream" },
+      global: {
+        plugins: [i18n],
+        provide: { store },
+        stubs: {
+          ODropdown: slotted,
+          ODropdownItem: slotted,
+          OButton: { template: "<button><slot name='icon-left' /><slot /></button>" },
+          OIcon: true,
+          OTooltip: slotted,
+          LogsHighLighting: true,
+          ChunkedContent: true,
+          EqualIcon: true,
+          NotEqualIcon: true,
+        },
+      },
+    });
+
+  beforeEach(() => {
+    store.state.zoConfig = { ai_enabled: true, service_streams_enabled: true };
+  });
+
+  afterEach(() => {
+    (config as any).isEnterprise = originalIsEnterprise;
+    store.state.zoConfig = { ai_enabled: true };
+  });
+
+  it("omits View related and the regex-pattern menu item", async () => {
+    (config as any).isEnterprise = "false";
+    const w = mountPreview();
+    await flushPromises();
+    expect(w.find('[data-test="log-correlation-btn"]').exists()).toBe(false);
+    expect(w.find('[data-test="redirect-to-regex-pattern-btn"]').exists()).toBe(false);
+    w.unmount();
+  });
+
+  it("keeps the regex-pattern menu item on Enterprise", async () => {
+    (config as any).isEnterprise = "true";
+    const w = mountPreview();
+    await flushPromises();
+    expect(w.find('[data-test="redirect-to-regex-pattern-btn"]').exists()).toBe(true);
+    w.unmount();
   });
 });
