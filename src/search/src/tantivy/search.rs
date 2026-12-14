@@ -107,44 +107,33 @@ impl TantivyResult {
         limit: usize,
         ascend: bool,
     ) -> anyhow::Result<Self> {
-        let doc_ids = if !ascend
-            && limit > 0
-            && let [segment] = searcher.segment_readers()
-        {
-            let weight = query.weight(EnableScoring::disabled_from_searcher(searcher))?;
-            let mut scorer = weight.scorer(segment, 1.0)?;
-            let alive = segment.alive_bitset();
-            let mut ids = Vec::new();
-            while scorer.doc() != TERMINATED {
-                let doc_id = scorer.doc();
-                if alive.is_none_or(|bits| bits.is_alive(doc_id)) {
-                    ids.push(doc_id);
-                }
-                if ids.len() == limit {
-                    break;
-                }
-                scorer.advance();
-            }
-            ids
-        } else {
+        // Each file holds one immutable segment without deletes, ordered newest first.
+        let segment = searcher.segment_reader(0);
+        let doc_ids = if ascend {
             searcher
                 .search(
                     &query,
                     &TopDocs::with_limit(limit).tweak_score(
                         move |_segment_reader: &tantivy::SegmentReader| {
-                            move |doc_id: DocId, _original_score: Score| {
-                                if ascend {
-                                    doc_id as i64
-                                } else {
-                                    -(doc_id as i64)
-                                }
-                            }
+                            move |doc_id: DocId, _original_score: Score| doc_id as i64
                         },
                     ),
                 )?
                 .into_iter()
                 .map(|(_, doc)| doc.doc_id)
                 .collect()
+        } else {
+            let weight = query.weight(EnableScoring::disabled_from_searcher(searcher))?;
+            let mut scorer = weight.scorer(segment, 1.0)?;
+            let mut ids = Vec::new();
+            while scorer.doc() != TERMINATED {
+                ids.push(scorer.doc());
+                if ids.len() == limit {
+                    break;
+                }
+                scorer.advance();
+            }
+            ids
         };
 
         if doc_ids.is_empty() {
@@ -153,16 +142,13 @@ impl TantivyResult {
 
         // every index file stores _timestamp as a single-valued fast field,
         // one value per doc_id; the caller enforces a single segment
-        let ts_col = searcher.segment_readers()[0]
-            .fast_fields()
-            .i64(TIMESTAMP_COL_NAME)?;
+        let ts_col = segment.fast_fields().i64(TIMESTAMP_COL_NAME)?;
         let candidates = doc_ids
             .into_iter()
             .map(|doc_id| {
                 let ts = ts_col.first(doc_id).ok_or_else(|| {
                     anyhow::anyhow!(
-                        "missing {TIMESTAMP_COL_NAME} fast-field value for doc_id {}",
-                        doc_id
+                        "missing {TIMESTAMP_COL_NAME} fast-field value for doc_id {doc_id}"
                     )
                 })?;
                 Ok((ts, doc_id))
@@ -401,37 +387,40 @@ mod tests {
     }
 
     #[test]
-    fn test_handle_simple_select_skips_deleted_candidates() {
+    fn test_handle_simple_select_limits_term_matches_in_timestamp_order() {
         let mut schema = tantivy::schema::SchemaBuilder::new();
-        let ts_field = schema.add_i64_field(
-            TIMESTAMP_COL_NAME,
-            tantivy::schema::FAST | tantivy::schema::INDEXED,
-        );
+        let ts_field = schema.add_i64_field(TIMESTAMP_COL_NAME, tantivy::schema::FAST);
+        let svc_field = schema.add_text_field("svc", tantivy::schema::STRING);
         let index = tantivy::index::Index::create_in_ram(schema.build());
         let mut writer = index.writer_with_num_threads(1, 15_000_000).unwrap();
-        for ts in [100i64, 90, 80, 70] {
-            writer.add_document(tantivy::doc!(ts_field => ts)).unwrap();
+        for (ts, svc) in [
+            (100i64, "web"),
+            (90, "api"),
+            (80, "web"),
+            (70, "api"),
+            (60, "web"),
+            (50, "api"),
+            (40, "web"),
+        ] {
+            writer
+                .add_document(tantivy::doc!(ts_field => ts, svc_field => svc))
+                .unwrap();
         }
         writer.commit().unwrap();
-        writer.delete_term(tantivy::Term::from_field_i64(ts_field, 100));
-        writer.commit().unwrap();
         let searcher = index.reader().unwrap().searcher();
-        let [segment] = searcher.segment_readers() else {
-            panic!("expected a single segment");
-        };
-        assert!(segment.alive_bitset().is_some());
 
-        let result = TantivyResult::handle_simple_select(
-            &searcher,
-            Box::new(tantivy::query::AllQuery),
-            2,
-            false,
-        )
-        .unwrap();
-        let TantivyResult::SelectCandidates(candidates) = result else {
-            panic!("expected candidates, got {result:?}");
-        };
-        assert_eq!(candidates.as_slice(), &[(90, 1), (80, 2)]);
+        for (ascend, expected) in [(false, [(90, 1), (70, 3)]), (true, [(50, 5), (70, 3)])] {
+            let query = tantivy::query::TermQuery::new(
+                tantivy::Term::from_field_text(svc_field, "api"),
+                tantivy::schema::IndexRecordOption::Basic,
+            );
+            let result =
+                TantivyResult::handle_simple_select(&searcher, Box::new(query), 2, ascend).unwrap();
+            let TantivyResult::SelectCandidates(candidates) = result else {
+                panic!("expected candidates, got {result:?}");
+            };
+            assert_eq!(candidates.as_slice(), expected, "ascend={ascend}");
+        }
     }
 
     #[test]
