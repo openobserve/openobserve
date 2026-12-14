@@ -65,7 +65,6 @@ struct StreamLookups {
     pipelines: HashMap<String, Vec<ExecutablePipeline>>,
     user_defined_schemas: HashMap<String, Option<HashSet<String>>>,
     need_original: HashMap<String, bool>,
-    need_all_values: HashMap<String, bool>,
     partitions: HashMap<String, Vec<StreamPartition>>,
     alerts: HashMap<String, Vec<std::sync::Arc<Alert>>>,
     deleting: HashMap<String, bool>,
@@ -201,7 +200,6 @@ async fn buffer_record(
             &[StreamParams::new(org_id, &stream_name, StreamType::Metrics)],
             &mut lookups.user_defined_schemas,
             &mut lookups.need_original,
-            &mut lookups.need_all_values,
         )
         .await;
     }

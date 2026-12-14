@@ -539,12 +539,6 @@ pub async fn update_stream_settings(
     ) {
         return Ok(MetaHttpResponse::bad_request(message));
     }
-    if let Some(v) = new_settings.index_original_data {
-        settings.index_original_data = v;
-    }
-    if let Some(v) = new_settings.index_all_values {
-        settings.index_all_values = v;
-    }
     if let Some(v) = new_settings.enable_log_patterns_extraction {
         settings.enable_log_patterns_extraction = v;
     }
@@ -1678,7 +1672,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_delete_fields_allows_uds_columns_when_feature_disabled() {
-        // _original is only reserved when store_original_data/index_original_data is set
+        // _original is only reserved when store_original_data is set
         let result = delete_fields(
             "org1",
             "stream1",

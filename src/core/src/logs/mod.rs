@@ -45,7 +45,6 @@ use infra::{
     schema::{SchemaCache, get_partition_time_level},
 };
 use ingestion_common::IngestionStatus;
-use itertools::Itertools;
 use schema::{get_future_discard_error, get_upto_discard_error, stream_schema_exists};
 
 use crate::{
@@ -241,44 +240,6 @@ impl RequestAlerts {
             }
         }
     }
-}
-
-/// Runs after SDR and before the write, so `_all_values` holds only the values SDR left.
-fn insert_all_values(
-    json_data_by_stream: &mut HashMap<String, IngestJsonData>,
-    streams_need_all_values: &HashMap<String, bool>,
-    max_len: usize,
-) {
-    for (stream, (records, _)) in json_data_by_stream.iter_mut() {
-        if !streams_need_all_values.get(stream).is_some_and(|v| *v) {
-            continue;
-        }
-        for (_, record) in records.iter_mut() {
-            let values = all_values_of(record, max_len);
-            record.insert(
-                config::ALL_VALUES_COL_NAME.to_string(),
-                Value::String(values),
-            );
-        }
-    }
-}
-
-/// The `_all_values` concatenation: every field but the derived ones, space-joined.
-fn all_values_of(record: &Map<String, Value>, max_len: usize) -> String {
-    const DERIVED: [&str; 4] = [
-        TIMESTAMP_COL_NAME,
-        config::ID_COL_NAME,
-        config::ORIGINAL_DATA_COL_NAME,
-        config::ALL_VALUES_COL_NAME,
-    ];
-    record
-        .iter()
-        .filter(|(k, v)| {
-            !DERIVED.contains(&k.as_str())
-                && (max_len == 0 || v.as_str().is_none_or(|s| s.len() <= max_len))
-        })
-        .map(|(_, v)| v)
-        .join(" ")
 }
 
 fn parse_bulk_index(v: &Value) -> Option<BulkAction<'_>> {

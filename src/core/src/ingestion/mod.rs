@@ -353,19 +353,16 @@ pub fn check_record_columns_limit(
     stream_name: &str,
     record: &Map<String, Value>,
     limit: usize,
-    pending_columns: &[&str],
 ) -> std::result::Result<(), anyhow::Error> {
     // a column count never exceeds the entry count, so the cheap bound settles most records
-    if record.len() + pending_columns.len() <= limit {
+    if record.len() <= limit {
         return Ok(());
     }
-    let is_column = |key: &str, value: &Value| inferred_column_type(key, value).is_some();
-    let columns = record.iter().filter(|(k, v)| is_column(k, v)).count();
-    let added = pending_columns
+    let columns = record
         .iter()
-        .filter(|name| !record.get(**name).is_some_and(|v| is_column(name, v)))
+        .filter(|(k, v)| inferred_column_type(k, v).is_some())
         .count();
-    check_request_columns_limit(org_id, stream_type, stream_name, columns + added)
+    check_request_columns_limit(org_id, stream_type, stream_name, columns)
 }
 
 /// Whether a value of `inferred` type lands in an `existing` column without a cast or evolution.
@@ -858,7 +855,6 @@ pub async fn get_uds_and_original_data_streams(
     streams: &[StreamParams],
     user_defined_schema_map: &mut HashMap<String, Option<HashSet<String>>>,
     streams_need_original: &mut HashMap<String, bool>,
-    streams_need_all_values: &mut HashMap<String, bool>,
 ) {
     for stream in streams {
         if user_defined_schema_map.contains_key(stream.stream_name.as_str()) {
@@ -870,11 +866,7 @@ pub async fn get_uds_and_original_data_streams(
                 .unwrap_or_default();
         streams_need_original.insert(
             stream.stream_name.to_string(),
-            stream_settings.store_original_data || stream_settings.index_original_data,
-        );
-        streams_need_all_values.insert(
-            stream.stream_name.to_string(),
-            stream_settings.index_all_values,
+            stream_settings.store_original_data,
         );
 
         if !stream_settings.defined_schema_fields.is_empty() {

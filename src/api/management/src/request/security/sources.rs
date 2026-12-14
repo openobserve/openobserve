@@ -811,7 +811,6 @@ async fn store_setting_as(
     .await?;
     let update = UpdateStreamSettings {
         security: Some(stored.clone()),
-        index_all_values: all_values_indexed(stored.as_ref()),
         ..Default::default()
     };
     let resp = stream::update_stream_settings(org_id, stream_name, StreamType::Logs, update)
@@ -824,11 +823,6 @@ async fn store_setting_as(
         crate::request::stream::audit_security_change(org_id, stream_name, by, change).await;
     }
     Ok(stored.unwrap_or_default())
-}
-
-/// `match_all()` needs a full-text field, which vendor logs lack until every value is indexed.
-fn all_values_indexed(setting: Option<&SecuritySourceSetting>) -> Option<bool> {
-    o2_enterprise::enterprise::security::streams::admits_security_read(setting).then_some(true)
 }
 
 fn new_id() -> String {
@@ -1500,30 +1494,6 @@ mod tests {
                 assert_eq!(checker.calls(&user_id).types_access, 0);
             }
         }
-    }
-
-    #[test]
-    fn test_an_admitted_source_indexes_every_value_for_match_all() {
-        let attached = SecuritySourceSetting {
-            pack_id: "okta_system_log".to_string(),
-            ..Default::default()
-        };
-        assert_eq!(all_values_indexed(Some(&attached)), Some(true));
-        let included = SecuritySourceSetting {
-            included: Some(true),
-            ..Default::default()
-        };
-        assert_eq!(all_values_indexed(Some(&included)), Some(true));
-        let classified_only = SecuritySourceSetting {
-            source_type: "github_audit".to_string(),
-            ..Default::default()
-        };
-        assert_eq!(
-            all_values_indexed(Some(&classified_only)),
-            None,
-            "left as the operator set it"
-        );
-        assert_eq!(all_values_indexed(None), None);
     }
 
     #[test]

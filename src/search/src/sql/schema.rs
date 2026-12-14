@@ -80,41 +80,40 @@ pub fn generate_select_star_schema(
             used_schemas.insert(name, Arc::new(SchemaCache::new(projected.clone())));
             continue;
         }
-        let skip_original_column = !has_original_column
-            && !matches!(search_event_type, Some(SearchEventType::DerivedStream))
-            && (schema.contains_field(ORIGINAL_DATA_COL_NAME)
-                || schema.contains_field(ALL_VALUES_COL_NAME));
-        if quick_active || skip_original_column {
-            let fields = if quick_active {
-                let mut columns = columns.get(&name).cloned().unwrap_or_default();
-                if projected.is_some() {
-                    columns.insert(ID_COL_NAME.to_string());
-                }
-                generate_quick_mode_fields(
-                    projected.as_ref().unwrap_or(schema.schema()),
-                    Some(columns),
-                    &fts_fields,
-                    skip_original_column,
-                    need_fst_fields,
-                    table_type,
-                )
-            } else {
-                let mut fields = schema.schema().fields().iter().cloned().collect::<Vec<_>>();
-                if !need_fst_fields {
-                    fields.retain(|field| {
-                        field.name() != ORIGINAL_DATA_COL_NAME
-                            && field.name() != ALL_VALUES_COL_NAME
-                    });
-                }
-                fields
-            };
-            let schema = Arc::new(SchemaCache::new(
-                Schema::new(fields).with_metadata(schema.schema().metadata().clone()),
-            ));
-            used_schemas.insert(name, schema);
+        // Pipelines forward the stored original, so a derived stream's `*` keeps `_original`.
+        let keep_original = has_original_column
+            || matches!(search_event_type, Some(SearchEventType::DerivedStream));
+        let fields = if quick_active {
+            let mut columns = columns.get(&name).cloned().unwrap_or_default();
+            if projected.is_some() {
+                columns.insert(ID_COL_NAME.to_string());
+            }
+            generate_quick_mode_fields(
+                projected.as_ref().unwrap_or(schema.schema()),
+                Some(columns),
+                &fts_fields,
+                need_fst_fields,
+                table_type,
+            )
+        } else if schema
+            .schema()
+            .fields()
+            .iter()
+            .any(|field| is_hidden_field(field.name(), keep_original))
+        {
+            schema.schema().fields().iter().cloned().collect()
         } else {
             used_schemas.insert(name, schema);
-        }
+            continue;
+        };
+        let fields = fields
+            .into_iter()
+            .filter(|field| !is_hidden_field(field.name(), keep_original))
+            .collect::<Vec<_>>();
+        let schema = Arc::new(SchemaCache::new(
+            Schema::new(fields).with_metadata(schema.schema().metadata().clone()),
+        ));
+        used_schemas.insert(name, schema);
     }
     used_schemas
 }
@@ -123,7 +122,6 @@ pub fn generate_quick_mode_fields(
     schema: &Schema,
     columns: Option<HashSet<String>>,
     fts_fields: &[String],
-    skip_original_column: bool,
     need_fst_fields: bool,
     stream_type: StreamType,
 ) -> Vec<Arc<arrow_schema::Field>> {
@@ -158,11 +156,7 @@ pub fn generate_quick_mode_fields(
     };
 
     if cfg.search.feature_query_exclude_all {
-        fields.retain(|field| {
-            field.name() != &cfg.common.column_all
-                && field.name() != ORIGINAL_DATA_COL_NAME
-                && field.name() != ALL_VALUES_COL_NAME
-        });
+        fields.retain(|field| field.name() != &cfg.common.column_all);
     }
     let mut fields_name = fields
         .iter()
@@ -205,8 +199,6 @@ pub fn generate_quick_mode_fields(
                 fields_name.insert(field.name().to_string());
             }
         }
-    } else if fields_name.remove(ALL_VALUES_COL_NAME) {
-        fields.retain(|field| field.name() != ALL_VALUES_COL_NAME);
     }
 
     // check quick mode fields
@@ -227,10 +219,6 @@ pub fn generate_quick_mode_fields(
             fields.push(Arc::new(field.clone()));
             fields_name.insert(field.name().to_string());
         }
-    }
-
-    if !need_fst_fields && skip_original_column && fields_name.remove(ORIGINAL_DATA_COL_NAME) {
-        fields.retain(|field| field.name() != ORIGINAL_DATA_COL_NAME);
     }
     fields
 }
@@ -268,6 +256,9 @@ pub fn generate_schema_fields(
     // 4. generate fields
     let mut fields = Vec::with_capacity(columns.len());
     for column in columns {
+        if is_hidden_field(&column, true) {
+            continue;
+        }
         if let Some(field) = schema.field_with_name(&column) {
             fields.push(field.clone());
         }
@@ -288,6 +279,11 @@ pub fn has_original_column(
         }
     }
     has_original_column
+}
+
+/// `_all_values` never reaches SQL; `_original` only when `keep_original` allows it.
+fn is_hidden_field(name: &str, keep_original: bool) -> bool {
+    name == ALL_VALUES_COL_NAME || (!keep_original && name == ORIGINAL_DATA_COL_NAME)
 }
 
 fn project_user_defined_schema(
@@ -430,7 +426,7 @@ mod tests {
         let schema = Schema::new(fields);
 
         // Mock config - default strategy is "first"
-        let result = generate_quick_mode_fields(&schema, None, &[], false, false, StreamType::Logs);
+        let result = generate_quick_mode_fields(&schema, None, &[], false, StreamType::Logs);
 
         // Should include timestamp and some fields (exact count depends on config)
         assert!(!result.is_empty());
@@ -456,14 +452,8 @@ mod tests {
                 ORIGINAL_DATA_COL_NAME.to_string(),
             ]);
 
-            let result = generate_quick_mode_fields(
-                &schema,
-                Some(columns),
-                &[],
-                false,
-                false,
-                StreamType::Logs,
-            );
+            let result =
+                generate_quick_mode_fields(&schema, Some(columns), &[], false, StreamType::Logs);
 
             for name in [TIMESTAMP_COL_NAME, "selected_field", ORIGINAL_DATA_COL_NAME] {
                 assert_eq!(
@@ -485,7 +475,7 @@ mod tests {
         fields.push(Arc::new(Field::new("service", DataType::Utf8, true)));
         let schema = Schema::new(fields);
 
-        let result = generate_quick_mode_fields(&schema, None, &[], false, false, StreamType::Logs);
+        let result = generate_quick_mode_fields(&schema, None, &[], false, StreamType::Logs);
 
         assert!(result.iter().any(|f| f.name() == "service"));
     }
@@ -508,14 +498,13 @@ mod tests {
         }
         let schema = Schema::new(fields);
 
-        let result =
-            generate_quick_mode_fields(&schema, None, &[], false, false, StreamType::Traces);
+        let result = generate_quick_mode_fields(&schema, None, &[], false, StreamType::Traces);
 
         for name in trace_fields {
             assert!(result.iter().any(|f| f.name() == name), "missing {name}");
         }
 
-        let logs = generate_quick_mode_fields(&schema, None, &[], false, false, StreamType::Logs);
+        let logs = generate_quick_mode_fields(&schema, None, &[], false, StreamType::Logs);
         assert!(!logs.iter().any(|f| f.name() == "span_status"));
     }
 
@@ -535,7 +524,6 @@ mod tests {
             &schema,
             None,
             &["message".to_string(), "service_name".to_string()],
-            false,
             true,
             StreamType::Traces,
         );
@@ -548,57 +536,32 @@ mod tests {
     }
 
     #[test]
-    fn test_generate_quick_mode_fields_skip_original() {
-        let fields = vec![
-            Arc::new(Field::new(TIMESTAMP_COL_NAME, DataType::Int64, false)),
-            Arc::new(Field::new(ORIGINAL_DATA_COL_NAME, DataType::Utf8, true)),
-            Arc::new(Field::new("field1", DataType::Utf8, true)),
-        ];
-        let schema = Schema::new(fields);
-
-        let result = generate_quick_mode_fields(
-            &schema,
-            None,
-            &[],
-            true, // skip_original_column = true
-            false,
-            StreamType::Logs,
-        );
-
-        // Should not include original data column
-        assert!(!result.iter().any(|f| f.name() == ORIGINAL_DATA_COL_NAME));
-        assert!(result.iter().any(|f| f.name() == TIMESTAMP_COL_NAME));
-    }
-
-    #[test]
     fn test_generate_quick_mode_fields_with_fts_fields() {
         let cutoff = get_config().limit.quick_mode_num_fields;
         for position in [0, cutoff, cutoff * 2] {
-            for auxiliary in [ORIGINAL_DATA_COL_NAME, ALL_VALUES_COL_NAME] {
-                let mut fields = (0..cutoff * 2 + 1)
-                    .map(|i| Field::new(format!("field{i}"), DataType::Utf8, true))
-                    .collect::<Vec<_>>();
-                fields.insert(position, Field::new(auxiliary, DataType::Utf8, true));
-                let schema = Schema::new(fields);
+            let auxiliary = "message";
+            let mut fields = (0..cutoff * 2 + 1)
+                .map(|i| Field::new(format!("field{i}"), DataType::Utf8, true))
+                .collect::<Vec<_>>();
+            fields.insert(position, Field::new(auxiliary, DataType::Utf8, true));
+            let schema = Schema::new(fields);
 
-                let result = generate_quick_mode_fields(
-                    &schema,
-                    None,
-                    &[auxiliary.to_string()],
-                    true,
-                    true,
-                    StreamType::Logs,
-                );
+            let result = generate_quick_mode_fields(
+                &schema,
+                None,
+                &[auxiliary.to_string()],
+                true,
+                StreamType::Logs,
+            );
 
-                assert_eq!(
-                    result
-                        .iter()
-                        .filter(|field| field.name() == auxiliary)
-                        .count(),
-                    1,
-                    "{auxiliary} at {position} missing or duplicated"
-                );
-            }
+            assert_eq!(
+                result
+                    .iter()
+                    .filter(|field| field.name() == auxiliary)
+                    .count(),
+                1,
+                "{auxiliary} at {position} missing or duplicated"
+            );
         }
     }
 
@@ -914,8 +877,6 @@ mod tests {
                 Field::new(TIMESTAMP_COL_NAME, DataType::Int64, false),
                 Field::new(ID_COL_NAME, DataType::Utf8, false),
                 Field::new("packed_col", DataType::Utf8, true),
-                Field::new(ORIGINAL_DATA_COL_NAME, DataType::Utf8, true),
-                Field::new(ALL_VALUES_COL_NAME, DataType::Utf8, true),
                 Field::new("message", DataType::Utf8, true),
             ];
             let mut defined = Vec::new();
@@ -926,8 +887,6 @@ mod tests {
             }
             let settings = config::meta::stream::StreamSettings {
                 defined_schema_fields: defined,
-                index_original_data: true,
-                index_all_values: true,
                 full_text_search_keys: vec!["message".to_string()],
                 ..Default::default()
             };
@@ -955,13 +914,7 @@ mod tests {
                     .iter()
                     .map(|f| f.name().as_str())
                     .collect();
-                for required in [
-                    TIMESTAMP_COL_NAME,
-                    ID_COL_NAME,
-                    "message",
-                    ORIGINAL_DATA_COL_NAME,
-                    ALL_VALUES_COL_NAME,
-                ] {
+                for required in [TIMESTAMP_COL_NAME, ID_COL_NAME, "message"] {
                     if !names.contains(required) {
                         failures.push(format!("{required} missing, quick={quick}, width={width}"));
                     }
@@ -1047,5 +1000,45 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn test_search_internal_fields_visibility() {
+        let name = TableReference::bare("logs_stream");
+        let schema = Arc::new(SchemaCache::new(Schema::new(vec![
+            Field::new(TIMESTAMP_COL_NAME, DataType::Int64, false),
+            Field::new("msg", DataType::Utf8, true),
+            Field::new(ORIGINAL_DATA_COL_NAME, DataType::Utf8, true),
+            Field::new(ALL_VALUES_COL_NAME, DataType::Utf8, true),
+        ])));
+        let names = |fields: Vec<FieldRef>| {
+            let mut names = fields.iter().map(|f| f.name().clone()).collect::<Vec<_>>();
+            names.sort();
+            names
+        };
+        for (referenced, event, expected) in [
+            (false, None, vec!["_timestamp", "msg"]),
+            (true, None, vec!["_original", "_timestamp", "msg"]),
+            (
+                false,
+                Some(SearchEventType::DerivedStream),
+                vec!["_original", "_timestamp", "msg"],
+            ),
+        ] {
+            let used = generate_select_star_schema(
+                HashMap::from([(name.clone(), schema.clone())]),
+                &HashMap::new(),
+                HashMap::from([(name.clone(), referenced)]),
+                false,
+                StreamType::Logs,
+                &event,
+                false,
+            );
+            let fields = used[&name].schema().fields().iter().cloned().collect();
+            assert_eq!(names(fields), expected, "referenced={referenced} {event:?}");
+        }
+        let columns = HashSet::from([ORIGINAL_DATA_COL_NAME.into(), ALL_VALUES_COL_NAME.into()]);
+        let fields = generate_schema_fields(columns, &schema, false);
+        assert_eq!(names(fields), ["_original", "_timestamp"]);
     }
 }

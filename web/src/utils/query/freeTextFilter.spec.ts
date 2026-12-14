@@ -848,37 +848,6 @@ describe("freeTextFilter", () => {
       });
     });
 
-    it("keeps _original and _all_values after removeSchemaFields strips them", () => {
-      const { removeSchemaFields } = useStreams((i18nInstance.global as any).t);
-      const original = removeSchemaFields({
-        name: "s",
-        schema: [
-          utf8("_timestamp"),
-          { name: "code", type: "Int64" },
-          utf8("_original"),
-          utf8("_o2_id"),
-        ],
-        settings: { index_original_data: true },
-      });
-      const allValues = removeSchemaFields({
-        name: "s",
-        schema: [utf8("_timestamp"), utf8("_all_values")],
-        settings: { index_all_values: true },
-      });
-      expect(original.schema.map((f: { name: string }) => f.name)).toEqual(["_timestamp", "code"]);
-      expect(streamTextTarget(original, [])).toEqual({
-        mode: "fts",
-        fields: ["_original"],
-      });
-      expect(streamTextTarget(allValues, [])).toEqual({
-        mode: "fts",
-        fields: ["_all_values"],
-      });
-      expect(
-        renderPlan(planFilter("timeout", FIELDS), streamTextTarget(allValues, []), KNOWN),
-      ).toBe("match_all('timeout')");
-    });
-
     it("ranks scan candidates by name, excludes internal and search-time redacted fields", () => {
       const s = stream({
         schema: [

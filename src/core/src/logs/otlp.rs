@@ -189,8 +189,6 @@ pub async fn handle_request(
     let max_ts =
         (Utc::now() + Duration::hours(cfg.limit.ingest_allowed_in_future)).timestamp_micros();
 
-    let index_all_max_value_length = cfg.limit.index_all_max_value_length;
-
     let stream_param = StreamParams::new(org_id, &stream_name, StreamType::Logs);
     // Start retrieve associated pipeline and construct pipeline components
     let executable_pipelines =
@@ -210,12 +208,10 @@ pub async fn handle_request(
     // Start get user defined schema
     let mut user_defined_schema_map: HashMap<String, Option<HashSet<String>>> = HashMap::new();
     let mut streams_need_original_map: HashMap<String, bool> = HashMap::new();
-    let mut streams_need_all_values_map: HashMap<String, bool> = HashMap::new();
     crate::ingestion::get_uds_and_original_data_streams(
         &stream_params,
         &mut user_defined_schema_map,
         &mut streams_need_original_map,
-        &mut streams_need_all_values_map,
     )
     .await;
 
@@ -458,7 +454,6 @@ pub async fn handle_request(
                                 &[stream_params],
                                 &mut user_defined_schema_map,
                                 &mut streams_need_original_map,
-                                &mut streams_need_all_values_map,
                             )
                             .await;
                         }
@@ -668,13 +663,6 @@ pub async fn handle_request(
             }
         }
     }
-
-    super::insert_all_values(
-        &mut json_data_by_stream,
-        &streams_need_all_values_map,
-        index_all_max_value_length,
-    );
-    drop(streams_need_all_values_map);
 
     // OTLP has no field for a deleting-stream skip, so a skipped stream still answers 200
     let mut ingestion_status = IngestionStatus::Record(stream_status.status);

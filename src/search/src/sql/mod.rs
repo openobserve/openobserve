@@ -18,7 +18,7 @@ use std::sync::{Arc, LazyLock as Lazy};
 
 use arrow_schema::{DataType, Field};
 use config::{
-    ORIGINAL_DATA_COL_NAME, TIMESTAMP_COL_NAME,
+    TIMESTAMP_COL_NAME,
     datafusion::request::Request,
     get_config,
     meta::{
@@ -188,7 +188,6 @@ impl Sql {
         let mut column_visitor = ColumnVisitor::new(&total_schemas);
         let _ = statement.visit(&mut column_visitor);
 
-        let is_wildcard = column_visitor.is_wildcard;
         let columns = column_visitor.columns.clone();
         let aliases = column_visitor
             .columns_alias
@@ -239,7 +238,7 @@ impl Sql {
 
         // 8. generate used schema
         let mut used_schemas = HashMap::with_capacity(total_schemas.len());
-        if is_wildcard {
+        if column_visitor.is_wildcard {
             let has_original_column = has_original_column(&columns);
             used_schemas = generate_select_star_schema(
                 total_schemas,
@@ -291,8 +290,8 @@ impl Sql {
         // 13. replace the Utf8 to Utf8View type
         let final_schemas = finalize_schemas(&used_schemas);
 
-        let mut resolved = Sql {
-            sql,
+        Ok(Sql {
+            sql: statement.to_string(),
             is_complex,
             org_id: org_id.to_string(),
             stream_type,
@@ -310,17 +309,7 @@ impl Sql {
             histogram_offset,
             sorted_by_time: need_sort_by_time,
             raw_streams: RawStreams::default(),
-        };
-        if is_wildcard
-            && resolved
-                .columns
-                .values()
-                .any(|names| names.contains(ORIGINAL_DATA_COL_NAME))
-        {
-            rewriter::expand_stream_stars(&mut statement, &resolved).await?;
-        }
-        resolved.sql = statement.to_string();
-        Ok(resolved)
+        })
     }
 
     pub fn get_first_stream_key(&self) -> String {
