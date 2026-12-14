@@ -31,8 +31,8 @@ use super::{
     ledger::{self, Origin},
     response_filter::filter_response,
     tools::{
-        get_pinned_tools, get_shared_http_client, get_tool_metadata, is_read_only,
-        requires_confirmation, tool_search,
+        find_tool_metadata, get_pinned_tools, get_shared_http_client, get_tool_metadata,
+        is_read_only, requires_confirmation, tool_search,
     },
     types::*,
 };
@@ -51,6 +51,7 @@ pub(crate) const MAX_TOOL_RESULT_BYTES: usize = 1024 * 1024;
 const SQL_SIZE_HINT: &str = "For SQL, aggregate (GROUP BY, histogram) or select fewer fields.";
 
 /// A failed request, carrying the JSON-RPC code the client should see.
+#[derive(Debug)]
 struct RpcError {
     code: MCPErrorCode,
     message: String,
@@ -203,15 +204,14 @@ pub async fn route_request(
         MCPMethod::ToolsCall if !mcp_enabled => Err(anyhow!(MCP_DISABLED_MESSAGE).into()),
         MCPMethod::ToolsList => handle_tools_list(access).map_err(RpcError::from),
         MCPMethod::ToolsCall => {
-            let call =
-                handle_tools_call(org_id, request.params, auth_token.clone(), origin, access);
             let session = origin.map(|o| o.session_id.as_str());
-            cancellable(
+            run_tools_call(
                 org_id,
-                auth_token.as_deref(),
-                session,
                 request.id.as_ref(),
-                call,
+                request.params,
+                find_tool_metadata,
+                (auth_token.as_deref(), session),
+                |params| handle_tools_call(org_id, params, auth_token.clone(), origin, access),
             )
             .await
         }
@@ -221,7 +221,10 @@ pub async fn route_request(
         MCPMethod::NotificationsCancelled => {
             if let Some(id) = request.params.get("requestId") {
                 let session = origin.map(|o| o.session_id.as_str());
-                cancel::cancel(org_id, auth_token.as_deref(), session, id);
+                if !cancel::cancel(org_id, auth_token.as_deref(), session, id) {
+                    // The registry is per node and holds reads only, so a miss is not an error.
+                    log::debug!("MCP cancel of request {id} in org {org_id}: no read runs here");
+                }
             }
             Ok(Value::Null)
         }
@@ -562,6 +565,40 @@ async fn handle_tools_call(
     }
 }
 
+/// Only a read may be cancelled: a write dropped mid-flight is applied without its ledger record.
+fn call_reads_only(
+    params: &Value,
+    metadata: impl Fn(&str) -> Option<rmcp_openapi::ToolMetadata>,
+) -> bool {
+    let tool = match params.get("name").and_then(Value::as_str) {
+        Some("tool_search") => return true,
+        Some("tools_call") => params
+            .get("arguments")
+            .and_then(|args| args.get("tool"))
+            .and_then(Value::as_str),
+        name => name,
+    };
+    tool.and_then(metadata).is_some_and(|m| is_read_only(&m))
+}
+
+/// A tools/call whose request id registers for cancel only when the call reads.
+async fn run_tools_call<F, Fut>(
+    org_id: &str,
+    request_id: Option<&Value>,
+    params: Value,
+    metadata: impl Fn(&str) -> Option<rmcp_openapi::ToolMetadata>,
+    (auth_token, session): (Option<&str>, Option<&str>),
+    call: F,
+) -> Result<Value, RpcError>
+where
+    F: FnOnce(Value) -> Fut,
+    Fut: std::future::Future<Output = Result<Value, RpcError>>,
+{
+    let reads = call_reads_only(&params, metadata);
+    let id = request_id.filter(|_| reads);
+    cancellable(org_id, auth_token, session, id, call(params)).await
+}
+
 /// Run `call` until it ends or the caller cancels its request id; a notification has no id.
 async fn cancellable(
     org_id: &str,
@@ -570,14 +607,24 @@ async fn cancellable(
     request_id: Option<&Value>,
     call: impl std::future::Future<Output = Result<Value, RpcError>>,
 ) -> Result<Value, RpcError> {
-    let Some(id) = request_id else {
+    // Without credentials or a session every caller of the org would share one cancel key.
+    let anonymous = auth_token.is_none() && session.is_none();
+    let Some(id) = request_id.filter(|_| !anonymous) else {
         return call.await;
     };
-    let flight = cancel::InFlight::register(org_id, auth_token, session, id);
-    // Dropping the call drops its upstream read, which cancels the search.
-    tokio::select! {
-        result = call => result,
-        () = flight.cancelled() => Err(RpcError {
+    let mut flight = cancel::InFlight::register(org_id, auth_token, session, id);
+    let call = flight.scope(call);
+    let ended = tokio::select! {
+        result = call => Some(result),
+        () = flight.cancelled() => None,
+    };
+    match ended {
+        Some(result) => {
+            flight.finish();
+            result
+        }
+        // `flight` drops unfinished here and stops the search the call sent.
+        None => Err(RpcError {
             code: MCPErrorCode::Custom(REQUEST_CANCELLED_RPC_CODE),
             message: "Request cancelled".to_string(),
             data: None,
@@ -767,6 +814,9 @@ fn signed_client(
     let mut headers = HeaderMap::new();
     if let Some(Ok(value)) = auth_token.map(HeaderValue::from_str) {
         headers.insert(AUTHORIZATION, value);
+    }
+    if let Some(Ok(value)) = cancel::search_trace_id().map(|id| HeaderValue::from_str(&id)) {
+        headers.insert(cancel::TRACE_ID_HEADER, value);
     }
     let method = metadata.method.to_uppercase();
     let now = config::utils::time::now_micros() / 1_000_000;
@@ -999,6 +1049,9 @@ fn refusal_data(refused: &approval::ApprovalRequired) -> Value {
 mod tests {
     use super::*;
     use crate::tools;
+
+    static STOPPED_SEARCHES: std::sync::Mutex<Vec<(String, String)>> =
+        std::sync::Mutex::new(Vec::new());
 
     #[test]
     fn structured_content_is_only_ever_an_object() {
@@ -2414,6 +2467,132 @@ mod tests {
         assert_eq!(error.code, MCPErrorCode::Custom(REQUEST_CANCELLED_RPC_CODE));
     }
 
+    fn cancel_notice(id: u64) -> MCPRequest {
+        MCPRequest {
+            jsonrpc: JSONRPC_VERSION.to_string(),
+            id: None,
+            method: "notifications/cancelled".to_string(),
+            params: json!({"requestId": id}),
+        }
+    }
+
+    /// Runs a read or a write tools/call through the router's wiring and cancels it mid-flight;
+    /// a write is then let finish.
+    async fn cancel_mid_flight(id: u64, reads: bool) -> Result<Value, RpcError> {
+        let auth = "Bearer mid-flight";
+        let tools = [
+            operation("SearchSQL", "POST", "/api/{org_id}/_search"),
+            operation("UpdateAlert", "PUT", "/api/{org_id}/alerts/{alert_id}"),
+        ];
+        let lookup = |name: &str| tools.iter().find(|t| t.name == name).cloned();
+        let tool = if reads { "SearchSQL" } else { "UpdateAlert" };
+        let params = json!({"name": "tools_call", "arguments": {"tool": tool, "args": {}}});
+        let (release, released) = tokio::sync::oneshot::channel::<()>();
+        let request_id = json!(id);
+        let call = |_: Value| async move {
+            let _ = released.await;
+            Ok::<Value, RpcError>(json!("applied"))
+        };
+        let run = run_tools_call(
+            "acme",
+            Some(&request_id),
+            params,
+            lookup,
+            (Some(auth), None),
+            call,
+        );
+        tokio::pin!(run);
+        let first = tokio::time::timeout(std::time::Duration::ZERO, &mut run).await;
+        assert!(first.is_err(), "the call is in flight");
+        route_request(
+            "acme",
+            cancel_notice(id),
+            Some(auth.to_string()),
+            None,
+            ToolAccess::Any,
+        )
+        .await
+        .unwrap();
+        // A released read would race its cancel inside `select!`, so only the write is released.
+        if !reads {
+            let _ = release.send(());
+        }
+        run.await
+    }
+
+    #[test]
+    fn only_read_calls_are_cancellable() {
+        let tools = [
+            operation("SearchSQL", "POST", "/api/{org_id}/_search"),
+            operation("StreamList", "GET", "/api/{org_id}/streams"),
+            operation("UpdateAlert", "PUT", "/api/{org_id}/alerts/{alert_id}"),
+        ];
+        let lookup = |name: &str| tools.iter().find(|t| t.name == name).cloned();
+        let via =
+            |tool: &str| json!({"name": "tools_call", "arguments": {"tool": tool, "args": {}}});
+        let cases = [
+            (
+                "tool_search",
+                json!({"name": "tool_search", "arguments": {"query": "x"}}),
+                true,
+            ),
+            ("search via tools_call", via("SearchSQL"), true),
+            (
+                "pinned GET",
+                json!({"name": "StreamList", "arguments": {}}),
+                true,
+            ),
+            ("write via tools_call", via("UpdateAlert"), false),
+            (
+                "pinned write",
+                json!({"name": "UpdateAlert", "arguments": {}}),
+                false,
+            ),
+            ("unknown tool", via("Nope"), false),
+            ("no name", json!({}), false),
+        ];
+        for (case, params, reads) in cases {
+            assert_eq!(call_reads_only(&params, lookup), reads, "{case}");
+        }
+    }
+
+    /// A write already sent must finish and record its action, so its cancel is ignored.
+    #[tokio::test]
+    async fn a_cancel_is_ignored_for_a_write_and_stops_a_read() {
+        assert_eq!(
+            cancel_mid_flight(51, false).await.ok(),
+            Some(json!("applied"))
+        );
+        let read = cancel_mid_flight(52, true).await;
+        assert_eq!(
+            read.unwrap_err().code,
+            MCPErrorCode::Custom(REQUEST_CANCELLED_RPC_CODE)
+        );
+    }
+
+    /// Callers with neither credentials nor a session would share one key, so none registers.
+    #[tokio::test]
+    async fn an_anonymous_call_cannot_be_cancelled_by_another_caller() {
+        let (release, released) = tokio::sync::oneshot::channel::<()>();
+        let id = json!(53);
+        let run = cancellable("acme", None, None, Some(&id), async move {
+            let _ = released.await;
+            Ok::<Value, RpcError>(json!("done"))
+        });
+        tokio::pin!(run);
+        assert!(
+            tokio::time::timeout(std::time::Duration::ZERO, &mut run)
+                .await
+                .is_err()
+        );
+        assert!(
+            !cancel::cancel("acme", None, None, &id),
+            "nothing to cancel"
+        );
+        let _ = release.send(());
+        assert_eq!(run.await.ok(), Some(json!("done")));
+    }
+
     /// Two clients on one token both run request 41; a cancel from one stops only its own call.
     #[tokio::test]
     async fn a_cancel_reaches_only_the_client_session_that_sent_it() {
@@ -2461,5 +2640,106 @@ mod tests {
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
         assert!(!call_a.is_finished(), "a still runs");
         call_a.abort();
+    }
+
+    fn record_stopped_search(
+        org_id: String,
+        trace_id: String,
+    ) -> futures_util::future::BoxFuture<'static, ()> {
+        STOPPED_SEARCHES.lock().unwrap().push((org_id, trace_id));
+        Box::pin(async {})
+    }
+
+    fn search_stopped(trace_id: &str) -> bool {
+        STOPPED_SEARCHES
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(org, id)| org == "acme" && id == trace_id)
+    }
+
+    /// Dropping a read leaves its search running, so the cancel must stop it by the trace id sent.
+    #[tokio::test]
+    async fn a_cancelled_read_stops_the_search_it_sent() {
+        use tokio::io::AsyncReadExt;
+
+        cancel::set_search_cancel(record_stopped_search);
+        config::cache_stored_grpc_token("instance");
+        let (listener, base) = loopback_listener().await;
+        let (head_tx, head_rx) = tokio::sync::oneshot::channel();
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let (mut head, mut chunk) = (Vec::new(), [0u8; 1024]);
+            while !head.windows(4).any(|w| w == b"\r\n\r\n") {
+                let n = socket.read(&mut chunk).await.unwrap();
+                if n == 0 {
+                    break;
+                }
+                head.extend_from_slice(&chunk[..n]);
+            }
+            let _ = head_tx.send(String::from_utf8_lossy(&head).to_string());
+            let _ = socket.read(&mut chunk).await;
+        });
+        let client = rmcp_openapi::HttpClient::new().with_base_url(base).unwrap();
+        let auth = "Bearer search-cancel";
+        let call = tokio::spawn(async move {
+            let tool = operation("StreamList", "GET", "/api/{org_id}/streams");
+            let run = async {
+                let detail = DetailLevel::default();
+                let result =
+                    execute_tool(&client, "acme", &tool, json!({}), &detail, Some(auth), None)
+                        .await;
+                Ok::<Value, RpcError>(serde_json::to_value(result)?)
+            };
+            cancellable("acme", Some(auth), None, Some(&json!(71)), run).await
+        });
+        let head = tokio::time::timeout(std::time::Duration::from_secs(5), head_rx)
+            .await
+            .expect("the read reaches the search")
+            .unwrap();
+        let trace_id = head
+            .lines()
+            .find_map(|line| line.strip_prefix("x-openobserve-trace-id: "))
+            .unwrap_or_else(|| panic!("no trace id sent: {head}"))
+            .to_string();
+        assert_eq!(trace_id.len(), 32, "{head}");
+        assert!(!search_stopped(&trace_id), "the search still runs");
+
+        route_request(
+            "acme",
+            cancel_notice(71),
+            Some(auth.to_string()),
+            None,
+            ToolAccess::Any,
+        )
+        .await
+        .unwrap();
+        let ended = tokio::time::timeout(std::time::Duration::from_secs(2), call)
+            .await
+            .expect("the call ends on cancel")
+            .unwrap();
+        assert_eq!(
+            ended.unwrap_err().code,
+            MCPErrorCode::Custom(REQUEST_CANCELLED_RPC_CODE)
+        );
+        assert!(search_stopped(&trace_id), "the cancel stops that search");
+    }
+
+    /// A read that ends on its own stops nothing; a call without an id sends no trace id.
+    #[tokio::test]
+    async fn a_finished_read_stops_no_search() {
+        cancel::set_search_cancel(record_stopped_search);
+        let auth = Some("Bearer finished-read");
+        let traced = || async { Ok::<Value, RpcError>(json!(cancel::search_trace_id())) };
+        let sent = cancellable("acme", auth, None, Some(&json!(72)), traced())
+            .await
+            .unwrap();
+        let trace_id = sent
+            .as_str()
+            .expect("a registered read runs under a trace id");
+        assert!(!search_stopped(trace_id));
+
+        let untracked = cancellable("acme", auth, None, None, traced()).await;
+        assert_eq!(untracked.unwrap(), Value::Null);
     }
 }

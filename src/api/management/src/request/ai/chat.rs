@@ -159,7 +159,7 @@ const MAX_TURN_CLIENT_ID_BYTES: usize = 128;
 
 /// The RCA agent's context contract (`RcaContext`, `is_reanalysis`); o2-ai routes on key presence.
 #[cfg(feature = "enterprise")]
-const RCA_CONTEXT_KEYS: [&str; 17] = [
+const RCA_CONTEXT_KEYS: [&str; 18] = [
     "subject_type",
     "subject_id",
     "incident_id",
@@ -173,6 +173,7 @@ const RCA_CONTEXT_KEYS: [&str; 17] = [
     "impact_start_at",
     "first_alert_at_us",
     "window_start_us",
+    "window_end_us",
     "fired_at_us",
     "affected_services",
     "history_reads_allowed",
@@ -1159,6 +1160,10 @@ fn select_chat_agent(
         return (DEFAULT_AGENT_TYPE, context);
     };
     let mut rca_context = serde_json::to_value(rca).expect("RcaContext is plain data");
+    // A case's chat turn gets no earlier analysis, whatever the context builder filled in.
+    if rca_context.get("history_reads_allowed") == Some(&serde_json::Value::Bool(false)) {
+        openobserve_core::alerts::rca_capabilities::block_history(&mut rca_context);
+    }
     if let (Some(obj), Some(client)) = (rca_context.as_object_mut(), context.as_object()) {
         for key in RCA_CHAT_CLIENT_KEYS {
             if let Some(value) = client.get(key) {
@@ -6249,6 +6254,7 @@ mod tests {
         full.stream = Some("s".to_string());
         full.dimensions = Some(serde_json::json!({"k": "v"}));
         full = full.with_window(14 * 3_600_000_000);
+        full.window_end_us = Some(15 * 3_600_000_000);
         full.first_alert_at_us = Some(14 * 3_600_000_000);
         full.fired_at_us = Some(14 * 3_600_000_000);
         full.affected_services = vec!["checkout".into()];
@@ -6289,6 +6295,7 @@ mod tests {
         for key in [
             "impact_start_at",
             "window_start_us",
+            "window_end_us",
             "first_alert_at_us",
             "fired_at_us",
             "affected_services",
@@ -6348,6 +6355,20 @@ mod tests {
                 "client": {"container": "incident", "entry_kind": "door"},
             })
         );
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn a_case_chat_turn_gets_no_earlier_analysis() {
+        let mut rca = incident_rca_context();
+        rca.previous_analysis = Some("earlier report".to_string());
+        rca.history_reads_allowed = Some(false);
+        let (agent, context) = select_chat_agent(serde_json::json!({}), Some(rca));
+        assert_eq!(agent, RCA_AGENT_TYPE);
+        assert_eq!(context["history_reads_allowed"], false);
+        for key in ["previous_analysis", "past_causes"] {
+            assert!(context.get(key).is_none(), "{key}: {context}");
+        }
     }
 
     /// A stand-in o2-ai answering every streamed turn with `status` and `body`, as FastAPI would.

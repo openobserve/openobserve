@@ -29,7 +29,7 @@ use super::{
         EvidenceTarget, Hypothesis, HypothesisStatus, OutcomeReason, Polarity, RcaOutcome,
         Strength, SubmittedVerdict, TimeWindow,
         eligibility::check_label,
-        grading::{cited_change, effective_strength, independent_classes, rules_out},
+        grading::{cited_change, effective_strength, independent_classes, rules_out_at},
         status_rank,
     },
 };
@@ -59,7 +59,7 @@ const PROMETHEUS_TOOLS: [&str; 3] = [
 ];
 
 /// Tools that give context but never count toward the band.
-const CONTEXT_TOOLS: [&str; 9] = [
+const CONTEXT_TOOLS: [&str; 21] = [
     "GetIncident",
     "GetAlert",
     "GetAlertHistory",
@@ -67,9 +67,24 @@ const CONTEXT_TOOLS: [&str; 9] = [
     "StreamList",
     "StreamSchema",
     "ListDashboards",
+    "GetServiceStreamAnalytics",
+    "GetIncidentEvents",
+    "GetAlertHistorySummary",
+    "ListServiceStreams",
+    "ListAnomalyConfigs",
+    "GetAllAnomalyHistory",
+    "GetSloGroups",
+    "ListSyntheticsRuns",
+    "ListServiceDeploys",
+    "GetAnnotations",
+    "PrometheusLabelValues",
+    "PrometheusSeries",
     "correlate_streams",
     "get_dimension_analytics",
 ];
+
+/// Metric reads that are not PromQL queries: exemplars and profile diffs measure the incident.
+const METRIC_READ_TOOLS: [&str; 2] = ["PrometheusQueryExemplars", "ProfilesDiff"];
 
 /// Tool-name prefixes that are not an org AI Toolset MCP server (first-party and shell toolsets).
 const NOT_TOOLSET_SERVERS: [&str; 3] = ["o2", "cli", "custom"];
@@ -774,17 +789,18 @@ pub fn signal_class(tool: &str, input: &serde_json::Value) -> SignalClass {
             _ => SignalClass::Logs,
         };
     }
-    if is_prometheus_tool(tool) {
+    // Before the PromQL check: `PrometheusSeries` is parsed as PromQL but is context.
+    if CONTEXT_TOOLS.contains(&tool) {
+        return SignalClass::Context;
+    }
+    if is_prometheus_tool(tool) || METRIC_READ_TOOLS.contains(&tool) {
         return SignalClass::Metrics;
     }
     if matches!(
         tool,
-        "GetLatestTraces" | "GetServiceGraphEdgeTrend" | "GetTraceDAG"
+        "GetLatestTraces" | "GetServiceGraphEdgeTrend" | "GetTraceDAG" | "GetTraceDetails"
     ) {
         return SignalClass::Traces;
-    }
-    if CONTEXT_TOOLS.contains(&tool) {
-        return SignalClass::Context;
     }
     if tool == "ExecuteCode" || tool.starts_with("custom_") {
         return SignalClass::Unclassified;
@@ -1194,6 +1210,10 @@ pub fn grade_confidence_checked(
             })
     };
 
+    // A run from before the server sent its window falls back to the agent's impact window.
+    let rule_out_at = eligibility
+        .rule_out_at_us
+        .or_else(|| Some(verdict.impact.as_ref()?.window?.start));
     let ruled_out: Vec<String> = hypotheses
         .iter()
         .zip(&verified)
@@ -1202,7 +1222,7 @@ pub fn grade_confidence_checked(
             !graded_ids.contains(i)
                 && h.status == HypothesisStatus::RuledOut
                 && if coverage_aware {
-                    rules_out(h, recs, trust)
+                    rules_out_at(h, recs, trust, rule_out_at)
                 } else {
                     h.evidence.iter().zip(recs.iter()).any(|(item, rec)| {
                         rec.is_some_and(|r| {
@@ -1744,12 +1764,26 @@ mod tests {
             ("SearchValues", json!({"type": "metrics"}), Metrics),
             ("PrometheusQuery", json!({}), Metrics),
             (PROM, json!({}), Metrics),
-            ("PrometheusSeries", json!({}), Metrics),
+            ("PrometheusSeries", json!({}), Context),
+            ("PrometheusLabelValues", json!({}), Context),
+            ("GetServiceStreamAnalytics", json!({}), Context),
+            ("GetIncidentEvents", json!({}), Context),
+            ("GetAlertHistorySummary", json!({}), Context),
+            ("ListServiceStreams", json!({}), Context),
+            ("ListAnomalyConfigs", json!({}), Context),
+            ("GetAllAnomalyHistory", json!({}), Context),
+            ("GetSloGroups", json!({}), Context),
+            ("ListSyntheticsRuns", json!({}), Context),
+            ("ListServiceDeploys", json!({}), Context),
+            ("GetAnnotations", json!({}), Context),
+            ("PrometheusQueryExemplars", json!({}), Metrics),
+            ("ProfilesDiff", json!({}), Metrics),
             ("PrometheusFormatQuery", json!({}), Unclassified),
             ("PrometheusLabels", json!({}), Unclassified),
             (TRACES, json!({}), Traces),
             ("GetServiceGraphEdgeTrend", json!({}), Traces),
             ("GetTraceDAG", json!({}), Traces),
+            ("GetTraceDetails", json!({}), Traces),
             (BASH, cmd("gh pr diff 812"), Change),
             (BASH, cmd("gh api repos/o/r/commits/4f2c1e"), Change),
             (BASH, cmd("gh api repos/o/r/commits"), Unclassified),

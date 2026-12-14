@@ -101,6 +101,8 @@ pub const MAX_TIMELINE_ENTRIES: usize = 20;
 pub const MAX_CAUSE_CHARS: usize = 500;
 pub const MAX_IMPACT_SUMMARY_CHARS: usize = 200;
 pub const MAX_IMPACT_PEAK_CHARS: usize = 100;
+/// Separates a field from its limit in the defect of text the server cut to that limit.
+pub const CUT_DEFECT: &str = ": cut to ";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct RcaSubmit {
@@ -262,7 +264,7 @@ pub fn parse_submit(input: &Value) -> Option<RcaSubmit> {
     for (i, entry) in timeline.iter_mut().enumerate() {
         if cut_to(&mut entry.text, MAX_CAUSE_CHARS) {
             defects.push(format!(
-                "timeline[{i}].text: cut to {MAX_CAUSE_CHARS} characters"
+                "timeline[{i}].text{CUT_DEFECT}{MAX_CAUSE_CHARS} characters"
             ));
         }
     }
@@ -284,7 +286,7 @@ pub fn parse_submit(input: &Value) -> Option<RcaSubmit> {
         }
         for (field, text, max) in fields {
             if cut_to(text, max) {
-                defects.push(format!("{field}: cut to {max} characters"));
+                defects.push(format!("{field}{CUT_DEFECT}{max} characters"));
             }
         }
     }
@@ -552,7 +554,7 @@ fn delivered_verdict(
         .take(MAX_VERDICT_EVIDENCE)
         .collect();
     if delivered.page_recommendation.action != PageAction::Page
-        && (cause_unknown || !advice_bound(v, grade, &graded, hypotheses, eligibility))
+        && (cause_unknown || !advice_bound(v, &graded, hypotheses, eligibility))
     {
         delivered.page_recommendation = PageRecommendation {
             action: PageAction::Page,
@@ -602,23 +604,14 @@ fn graded_causes<'a>(
         .collect()
 }
 
-/// Advice holds only when the agent names the causes it rests on: each a graded cause or an
-/// eligible contributor, and the leading graded cause among them.
+/// Advice holds only when the agent names the causes it rests on: every graded cause, plus
+/// at most eligible contributors, since one recovered root says nothing of another.
 fn advice_bound(
     v: &SubmittedVerdict,
-    grade: &ConfidenceGrade,
     graded: &[&Hypothesis],
     hypotheses: &[Hypothesis],
     eligibility: &CauseEligibility,
 ) -> bool {
-    let leading = grade
-        .subject_id
-        .as_deref()
-        .filter(|id| graded.iter().any(|h| h.id == *id))
-        .or_else(|| graded.first().map(|h| h.id.as_str()));
-    let Some(leading) = leading else {
-        return false;
-    };
     let allowed = |id: &str| {
         graded.iter().any(|h| h.id == id)
             || (eligibility.eligible_contributing.iter().any(|c| c == id)
@@ -627,7 +620,9 @@ fn advice_bound(
                     .any(|h| h.id == id && h.status == HypothesisStatus::Contributing))
     };
     let ids = &v.advice_cause_ids;
-    !ids.is_empty() && ids.iter().any(|id| id == leading) && ids.iter().all(|id| allowed(id))
+    !graded.is_empty()
+        && graded.iter().all(|h| ids.contains(&h.id))
+        && ids.iter().all(|id| allowed(id))
 }
 
 /// The agent's claims, kept for metrics and display only; they never change the graded outcome.
@@ -2762,6 +2757,40 @@ mod tests {
                     "{ids:?}"
                 );
             }
+        }
+
+        #[test]
+        fn advice_must_name_every_graded_root() {
+            let advise = |ids: &[&str]| {
+                let calls = [
+                    checked_as(root_with_two_classes(1, "h1", &[]), PASS),
+                    checked_as(root_with_two_classes(2, "h2", &[]), PASS),
+                    ruled_out_verified(3, "h3"),
+                ];
+                let mut agent = submitted("orders pool exhausted", Confidence::High);
+                agent.page_recommendation.action = PageAction::Suppress;
+                agent.advice_cause_ids = ids.iter().map(|id| id.to_string()).collect();
+                checked_run(&calls, &submit(agent, vec![]), None)
+            };
+            for ids in [&["h1"][..], &["h2"]] {
+                let r = advise(ids);
+                assert_eq!(r.record.grade.as_ref().unwrap().causes.len(), 2);
+                let delivered = r.verdict.unwrap();
+                assert_eq!(
+                    delivered.page_recommendation.action,
+                    PageAction::Page,
+                    "one recovered root says nothing of the other: {ids:?}"
+                );
+                assert_eq!(
+                    delivered.page_recommendation.reason, UNTIED_PAGE_REASON,
+                    "{ids:?}"
+                );
+            }
+            let r = advise(&["h2", "h1"]);
+            assert_eq!(
+                r.verdict.unwrap().page_recommendation.action,
+                PageAction::Suppress
+            );
         }
 
         #[test]

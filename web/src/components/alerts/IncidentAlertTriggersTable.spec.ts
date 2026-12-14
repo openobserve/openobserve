@@ -504,3 +504,33 @@ describe("IncidentAlertTriggersTable per-page options", () => {
     ]);
   });
 });
+
+describe("IncidentAlertTriggersTable with the real table", () => {
+  const mountReal = (triggers: ReturnType<typeof makeAlerts>) =>
+    mount(IncidentAlertTriggersTable, {
+      props: { triggers, isDarkMode: false, tableId: "triggers-real-spec" },
+      global: {
+        plugins: [createStore({ state: { selectedOrganization: { identifier: "myorg" } } })],
+      },
+      attachTo: document.body,
+    });
+  const shownNames = (wrapper: VueWrapper) =>
+    wrapper.findAll('[data-test="alert-name-text"]').map((cell) => cell.text());
+
+  it("keeps the page, sort and selection when a poll hands it equal new rows", async () => {
+    const wrapper = mountReal(makeAlerts(25));
+    await flushPromises();
+    await wrapper.find('[data-test="o2-table-next-page-btn"]').trigger("click");
+    await flushPromises();
+    const pageTwo = shownNames(wrapper);
+    expect(pageTwo).toHaveLength(5);
+    await wrapper.setProps({ selectedRowId: "alert-23:1700000000000022" });
+
+    await wrapper.setProps({ triggers: makeAlerts(25) });
+    await flushPromises();
+
+    expect(shownNames(wrapper)).toEqual(pageTwo);
+    expect(wrapper.find(".\\!bg-table-row-selected-bg").text()).toContain("Alert 23");
+    wrapper.unmount();
+  });
+});

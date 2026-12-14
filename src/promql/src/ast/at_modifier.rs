@@ -113,14 +113,8 @@ pub fn latest_pinned_read(query: &str) -> Result<Option<i64>, String> {
     if !query.contains('@') {
         return Ok(None);
     }
-    let mut expr = crate::parse(query)?;
-    let mut latest = None;
-    for_each_at(&mut expr, true, &mut |at, offset| {
-        if let Some(pinned) = at.as_ref().and_then(at_micros) {
-            latest = latest.max(Some(pinned - offset_micros(offset)));
-        }
-    });
-    Ok(latest)
+    let expr = crate::parse(query)?;
+    Ok(latest_read(&expr, None))
 }
 
 /// The pinned instant in microseconds, `None` while it is still `start()` / `end()`.
@@ -303,6 +297,37 @@ fn for_each_at(
             }
         }
         Expr::NumberLiteral(_) | Expr::StringLiteral(_) | Expr::Extension(_) => {}
+    }
+}
+
+/// The latest read (µs) under `pin`, the last instant an enclosing pinned subquery evaluates;
+/// a selector inside it reads that instant less its own offset, which may be negative.
+fn latest_read(expr: &Expr, pin: Option<i64>) -> Option<i64> {
+    let read = |at: &Option<AtModifier>, offset: &Option<Offset>| {
+        let at = at.as_ref().and_then(at_micros).or(pin)?;
+        Some(at - offset_micros(offset))
+    };
+    match expr {
+        Expr::VectorSelector(vs) => read(&vs.at, &vs.offset),
+        Expr::MatrixSelector(ms) => read(&ms.vs.at, &ms.vs.offset),
+        Expr::Subquery(sq) => {
+            let last = read(&sq.at, &sq.offset);
+            last.max(latest_read(&sq.expr, last))
+        }
+        Expr::Unary(unary) => latest_read(&unary.expr, pin),
+        Expr::Paren(paren) => latest_read(&paren.expr, pin),
+        Expr::Binary(binary) => latest_read(&binary.lhs, pin).max(latest_read(&binary.rhs, pin)),
+        Expr::Aggregate(agg) => {
+            let param = agg.param.as_deref().and_then(|p| latest_read(p, pin));
+            latest_read(&agg.expr, pin).max(param)
+        }
+        Expr::Call(call) => call
+            .args
+            .args
+            .iter()
+            .filter_map(|arg| latest_read(arg, pin))
+            .max(),
+        Expr::NumberLiteral(_) | Expr::StringLiteral(_) | Expr::Extension(_) => None,
     }
 }
 
@@ -641,6 +666,12 @@ mod tests {
         assert_eq!(
             latest_pinned_read("max_over_time((a @ 1600000020)[10m:1m]) + a").unwrap(),
             Some(T + 20_000_000)
+        );
+        // the inner selector runs at the subquery's last step, 1m before T, then 2m ahead
+        assert_eq!(
+            latest_pinned_read("max_over_time((a offset -2m)[1h:1m] @ 1600000000 offset 1m)")
+                .unwrap(),
+            Some(T + 60_000_000)
         );
     }
 }

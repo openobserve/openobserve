@@ -964,8 +964,7 @@ export default defineComponent({
     );
     // The server caps the read; past it, older incidents are missing from rows and counts.
     const truncatedTotal = computed(() => {
-      const data = incidentsList.data.value as { total?: number } | undefined;
-      const total = data?.total ?? 0;
+      const total = incidentsList.data.value?.total ?? 0;
       return total > allIncidents.value.length ? total : null;
     });
 

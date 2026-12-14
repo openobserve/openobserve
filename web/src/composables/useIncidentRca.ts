@@ -5,7 +5,7 @@
 // the Free Software Foundation, either version 3 of the License, or
 // (at your option) any later version.
 
-import { computed, onScopeDispose, ref, shallowRef, watch, type Ref } from "vue";
+import { computed, onScopeDispose, readonly, ref, shallowRef, watch, type Ref } from "vue";
 import { isAxiosError } from "axios";
 import { useQueryClient } from "@tanstack/vue-query";
 import incidentsService, {
@@ -250,6 +250,8 @@ export function useIncidentRca(
 
   // Ignore older detail reads that finish after a newer one.
   let reloadGeneration = 0;
+  // Counts this composable's writes of `rca`, so the owner's slower detail reads can keep them.
+  const rcaWrites = ref(0);
 
   /** Re-read the incident detail and take its `rca`. */
   const reload = async () => {
@@ -262,6 +264,7 @@ export function useIncidentRca(
       if (generation !== reloadGeneration) return;
       if (!isCurrentIncident(org, incident.id) || !incidentRef.value) return;
       incidentRef.value.rca = response.data.rca ?? null;
+      rcaWrites.value += 1;
     } catch (error) {
       // A failed read says nothing about the run; keep the last known state.
       console.error("Failed to refresh RCA state:", error);
@@ -298,6 +301,7 @@ export function useIncidentRca(
       case "rca":
         // The stream is newer than any detail read still in flight.
         reloadGeneration += 1;
+        rcaWrites.value += 1;
         if (incidentRef.value) incidentRef.value.rca = event.data;
         break;
       case "thread":
@@ -331,12 +335,18 @@ export function useIncidentRca(
   let connection: AbortController | null = null;
   let reconnectTimer: number | undefined;
   let reconnects = 0;
+  // True while a stream is open or about to reconnect; it sends every change of `rca`.
+  const streaming = ref(false);
+  const setConnection = (controller: AbortController | null) => {
+    connection = controller;
+    streaming.value = controller !== null;
+  };
 
   const closeLive = () => {
     clearTimeout(reconnectTimer);
     reconnectTimer = undefined;
     connection?.abort();
-    connection = null;
+    setConnection(null);
   };
 
   const setPartStatus = (status: RcaReadStatus) => {
@@ -350,7 +360,7 @@ export function useIncidentRca(
     const incidentId = incidentRef.value?.id;
     if (!incidentId || !liveWanted.value) return;
     const controller = new AbortController();
-    connection = controller;
+    setConnection(controller);
     // Reconnect after a drop, a network error or a 5xx; the wait grows until an event arrives.
     const reconnect = () => {
       if (connection !== controller) return;
@@ -369,7 +379,7 @@ export function useIncidentRca(
       })
       .then(({ ended }) => {
         if (ended) {
-          if (connection === controller) connection = null;
+          if (connection === controller) setConnection(null);
         } else reconnect();
       })
       .catch((error: unknown) => {
@@ -379,7 +389,7 @@ export function useIncidentRca(
             ? error.status
             : 0;
         if (status === 403 || status === 404) {
-          connection = null;
+          setConnection(null);
           thread.value = null;
           runSummary.value = null;
           steering.value = null;
@@ -607,6 +617,8 @@ export function useIncidentRca(
     resuming,
     resumeRunId,
     refusal,
+    rcaWrites: readonly(rcaWrites),
+    streaming: readonly(streaming),
     reload,
     viewRun,
     trigger,

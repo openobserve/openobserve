@@ -22,8 +22,8 @@ use utoipa::ToSchema;
 
 use super::{
     DisproofCheck, DisproofCheckKind, DisproofCheckResult, EvidenceItem, EvidenceLedger,
-    Hypothesis, HypothesisStatus,
-    grading::{GradeTrust, is_runtime_read, reads_claim_scope},
+    Hypothesis, HypothesisStatus, TimeWindow,
+    grading::{GradeTrust, is_runtime_read, promql_unfiltered, reads_claim_scope, sql_window},
 };
 use crate::meta::oncall::confidence::{CallLog, ToolCallRecord};
 
@@ -36,6 +36,9 @@ pub const REQUIRED_CHECKS: [DisproofCheckKind; 4] = [
 ];
 
 const NOTE_STATEMENT_CHARS: usize = 80;
+
+/// Service-graph series are derived from spans, but a collector can also write them directly.
+const SERVICE_GRAPH_METRIC_PREFIX: &str = "traces_service_graph_";
 
 /// Words of a hypothesis that is about missing data, so `silence` applies to it.
 const MISSING_DATA_WORDS: [&str; 12] = [
@@ -60,6 +63,9 @@ pub struct CheckContext {
     pub service_graph_absent: bool,
     /// The symptom's first bad point, microseconds.
     pub symptom_onset_us: Option<i64>,
+    /// The window the server gave the run; an open subject's has no end.
+    pub analysis_window: Option<TimeWindow>,
+    pub first_alert_us: Option<i64>,
 }
 
 impl CheckContext {
@@ -72,11 +78,35 @@ impl CheckContext {
                 .and_then(Value::as_bool)
                 == Some(false)
         };
+        let us = |key: &str| {
+            context_used
+                .and_then(|c| c.get(key))
+                .and_then(Value::as_i64)
+        };
+        let analysis_window = us("window_start_us").map(|start| TimeWindow {
+            start,
+            end: us("window_end_us")
+                .or_else(|| us("fired_at_us"))
+                .filter(|end| *end >= start)
+                .unwrap_or(i64::MAX),
+        });
         Self {
             traces_absent: absent("traces"),
             service_graph_absent: absent("service_graph_edge_trend"),
             symptom_onset_us: None,
+            analysis_window,
+            first_alert_us: us("first_alert_at_us").or_else(|| us("impact_start_at")),
         }
+    }
+
+    /// The point a rival without its own onset must be ruled out across: the symptom onset when
+    /// the server's window holds it, else the first alert. `None` without a server window.
+    pub fn rule_out_at(&self, symptom_onset: Option<i64>) -> Option<i64> {
+        let w = self.analysis_window?;
+        symptom_onset
+            .filter(|at| w.start <= *at && *at <= w.end)
+            .or(self.first_alert_us)
+            .or(Some(w.start))
     }
 }
 
@@ -92,7 +122,7 @@ pub enum DisproofFinding {
     UnsupportedPass,
     /// A `not_applicable` whose condition does not hold.
     InvalidNotApplicable,
-    /// The onset gap is smaller than a downsampled bucket.
+    /// The cause starts after the symptom, or a bucketed read cannot place its onset.
     CoarseOnset,
     /// A `silence` pass with no complete read of the claim's service that returned data at the
     /// cause's onset.
@@ -147,6 +177,8 @@ pub struct CauseEligibility {
     pub ineligible: Vec<DisproofNote>,
     /// Checks that do not count; each caps its cause at medium.
     pub capped: Vec<DisproofNote>,
+    /// From [CheckContext::rule_out_at]; `None` when the run had no server window.
+    pub rule_out_at_us: Option<i64>,
 }
 
 impl CauseEligibility {
@@ -193,6 +225,7 @@ impl CauseEligibility {
 
 struct Judge<'a> {
     calls: &'a CallLog<'a>,
+    tool_log: &'a [ToolCallRecord],
     context: &'a CheckContext,
     trust: &'a GradeTrust,
     symptom_onset: Option<i64>,
@@ -269,8 +302,8 @@ impl Judge<'_> {
         let window = record
             .coverage
             .as_ref()
-            .filter(|c| c.is_complete())
-            .and_then(|c| c.effective_window);
+            .filter(|c| c.reads_presence())
+            .and_then(|c| sql_window(record, c.effective_window?));
         let onset = h.onset_us.or(self.symptom_onset);
         let data = record
             .coverage
@@ -286,26 +319,45 @@ impl Judge<'_> {
             && window.is_some_and(|w| onset.is_none_or(|at| w.start <= at && at <= w.end))
     }
 
-    /// A bucket's time is its end, so precedence needs a gap of at least one bucket.
+    /// The method accepts an onset before or at the symptom's, both read on one bucket grid;
+    /// an unknown onset cannot be placed on a bucketed read.
     fn coarse_onset(&self, h: &Hypothesis, records: &[(&EvidenceItem, &ToolCallRecord)]) -> bool {
-        let Some(bucket) = records
+        let bucketed = records
             .iter()
-            .filter_map(|(_, r)| r.coverage.as_ref()?.bucket_us())
-            .max()
-        else {
-            return false;
-        };
+            .any(|(_, r)| r.coverage.as_ref().and_then(|c| c.bucket_us()).is_some());
         match (h.onset_us, self.symptom_onset) {
-            (Some(cause), Some(symptom)) => symptom.saturating_sub(cause) < bucket,
-            _ => true,
+            (Some(cause), Some(symptom)) => cause > symptom,
+            _ => bucketed,
         }
+    }
+
+    /// Without traces the service graph holds edges only from a collector, so it must be known
+    /// absent or read whole, completely, and empty around the onset.
+    fn path_unreadable(&self, h: &Hypothesis) -> bool {
+        self.context.traces_absent
+            && (self.context.service_graph_absent
+                || self.tool_log.iter().any(|r| self.shows_no_edges(h, r)))
+    }
+
+    fn shows_no_edges(&self, h: &Hypothesis, record: &ToolCallRecord) -> bool {
+        let at = self.context.rule_out_at(h.onset_us.or(self.symptom_onset));
+        record.success
+            && record
+                .target
+                .promql
+                .as_deref()
+                .is_some_and(|q| q.contains(SERVICE_GRAPH_METRIC_PREFIX) && promql_unfiltered(q))
+            && record.coverage.as_ref().is_some_and(|c| {
+                c.reads_presence()
+                    && c.data_shown == Some(false)
+                    && c.effective_window
+                        .is_some_and(|w| at.is_none_or(|at| w.start <= at && at <= w.end))
+            })
     }
 
     fn not_applicable_holds(&self, h: &Hypothesis, kind: DisproofCheckKind) -> bool {
         match kind {
-            DisproofCheckKind::Path => {
-                self.context.traces_absent && self.context.service_graph_absent
-            }
+            DisproofCheckKind::Path => self.path_unreadable(h),
             DisproofCheckKind::Silence => !about_missing_data(h),
             // Only a traced path known to have no callee leaves nothing to amplify.
             DisproofCheckKind::Amplifier => latest(h, DisproofCheckKind::Path).is_some_and(|c| {
@@ -336,11 +388,15 @@ pub fn evaluate(
     });
     let judge = Judge {
         calls: &calls,
+        tool_log,
         context,
         trust,
         symptom_onset,
     };
-    let mut out = CauseEligibility::default();
+    let mut out = CauseEligibility {
+        rule_out_at_us: context.rule_out_at(symptom_onset),
+        ..Default::default()
+    };
     for h in causes(Some(ledger)) {
         let notes: Vec<DisproofNote> = REQUIRED_CHECKS
             .iter()
@@ -411,7 +467,7 @@ mod tests {
             CallCoverage, TimeWindow, call_coverage,
             coverage::Downsample,
             evidence_target,
-            fixtures::{SQL, hyp_input, ledger_of, logs, prom, rec},
+            fixtures::{PROM, SQL, hyp_input, ledger_of, logs, prom, rec},
         },
     };
 
@@ -612,15 +668,23 @@ mod tests {
                 (DisproofCheckKind::Path, DisproofFinding::UnsupportedPass),
             ]
         );
-        // e1 of h2 is a different item: h1 cannot borrow it, and an unrun call is not verified.
+        // h2's e9 cites a verified call, yet h1 cannot borrow it.
         let h2 = json!({"id": "h2", "statement": "s", "status": "likely", "reason": "r",
             "evidence": [ev("e9", "c1", "SearchSQL")]});
+        let borrowing = json!({"checks": ALL_PASS.iter().map(|(check, result)| {
+            json!({"check": check, "result": result, "evidence_ids": ["e9"]})
+        }).collect::<Vec<_>>()});
         let e = eligibility(
-            vec![h2, cause("h1", "root_cause", &ALL_PASS, json!({}))],
-            &[prom("c2", "pool_active", 2)],
+            vec![h2, cause("h1", "root_cause", &[], borrowing)],
+            &log(),
             &CheckContext::default(),
         );
-        assert_eq!(e.capped.len(), 4, "c1 never ran, so no e1 pass counts");
+        assert_eq!(e.capped.len(), 4, "{e:?}");
+        assert!(
+            e.capped
+                .iter()
+                .all(|n| n.finding == DisproofFinding::UnsupportedPass)
+        );
     }
 
     #[test]
@@ -712,7 +776,7 @@ mod tests {
     }
 
     #[test]
-    fn a_downsampled_onset_needs_a_gap_of_one_bucket() {
+    fn a_downsampled_onset_precedes_at_or_before_the_symptom() {
         let bucket = 480_000_000;
         let judge = |cause_onset: i64, symptom: Option<i64>| {
             let ctx = CheckContext {
@@ -730,7 +794,8 @@ mod tests {
             judge(0, Some(bucket)).is_empty(),
             "exactly one bucket apart"
         );
-        assert_eq!(judge(0, Some(bucket - 1)), coarse);
+        assert!(judge(bucket, Some(bucket)).is_empty(), "the same bucket");
+        assert_eq!(judge(bucket * 2, Some(bucket)), coarse, "one bucket later");
         assert_eq!(judge(0, None), coarse, "no symptom onset to compare");
         // A symptom hypothesis' onset stands in for the verdict's.
         let symptom = json!({"id": "h2", "statement": "s", "status": "symptom", "reason": "r",
@@ -1037,6 +1102,84 @@ mod tests {
         }
     }
 
+    /// A range read of `promql` over the hour as the server answers it, coverage parsed.
+    fn graph_read(promql: &str, result: Value, is_partial: bool) -> ToolCallRecord {
+        let input = json!({"query": promql, "start": 0, "end": 3600});
+        let bounds = json!({"effective_window": {"start_us": 0, "end_us": 3_600_000_000_i64}});
+        let body = json!({"is_partial": is_partial, "_o2_request_bounds": bounds,
+            "data": {"result": result}, "_o2_meta": {"_o2_request_bounds": bounds}});
+        let mut record = rec("g1", PROM, promql, input.clone(), 1, true);
+        record.coverage = Some(call_coverage(PROM, &input, &body, &record.target));
+        record
+    }
+
+    #[test]
+    fn path_not_applicable_without_traces_needs_an_empty_whole_graph_read() {
+        let ctx = |traces: bool, graph: bool| {
+            CheckContext::from_context_used(Some(&json!({
+                "capabilities": {"traces": traces, "service_graph_edge_trend": graph},
+                "window_start_us": 0, "window_end_us": 3_600_000_000_i64})))
+        };
+        let path_na = |reads: Vec<ToolCallRecord>, context: &CheckContext| {
+            let mut log = log();
+            log.extend(reads);
+            let input = cause(
+                "h1",
+                "root_cause",
+                &with("path", "not_applicable"),
+                json!({}),
+            );
+            findings(&eligibility(vec![input], &log, context))
+        };
+        let invalid = [(
+            DisproofCheckKind::Path,
+            DisproofFinding::InvalidNotApplicable,
+        )];
+        let graph = "sum by (client, server) (rate(traces_service_graph_request_total[5m]))";
+        let empty = || graph_read(graph, json!([]), false);
+        let traceless = ctx(false, true);
+
+        assert!(
+            path_na(vec![], &ctx(false, false)).is_empty(),
+            "no traces, no graph"
+        );
+        assert_eq!(path_na(vec![], &traceless), invalid, "never looked");
+        assert!(
+            path_na(vec![empty()], &traceless).is_empty(),
+            "complete empty read"
+        );
+        assert_eq!(
+            path_na(vec![graph_read(graph, json!([]), true)], &traceless),
+            invalid,
+            "a partial read proves no absence"
+        );
+        let edges = json!([{"metric": {"client": "a", "server": "b"}, "values": [[1800, "4"]]}]);
+        assert_eq!(
+            path_na(vec![graph_read(graph, edges, false)], &traceless),
+            invalid,
+            "edges exist"
+        );
+        let one_service = "sum(rate(traces_service_graph_request_total{server=\"app\"}[5m]))";
+        assert_eq!(
+            path_na(vec![graph_read(one_service, json!([]), false)], &traceless),
+            invalid,
+            "one service having no edge is a path fail, not an absent graph"
+        );
+        let filled = format!("{graph} or vector(0)");
+        assert_eq!(
+            path_na(vec![graph_read(&filled, json!([]), false)], &traceless),
+            invalid
+        );
+        let mut failed = empty();
+        failed.success = false;
+        assert_eq!(path_na(vec![failed], &traceless), invalid, "a failed read");
+        assert_eq!(
+            path_na(vec![empty()], &ctx(true, true)),
+            invalid,
+            "traces exist, so the path is read from them"
+        );
+    }
+
     #[test]
     fn unchecked_eligibility_admits_every_cause() {
         let calls = [hyp_input(
@@ -1050,5 +1193,121 @@ mod tests {
             CauseEligibility::unchecked(None),
             CauseEligibility::default()
         );
+    }
+
+    /// `log()` with c1 replaced by a SQL read whose coverage is parsed from the server's body.
+    fn with_sql(sql: &str, hits: Value) -> Vec<ToolCallRecord> {
+        let input = json!({"type": "logs", "request_body": {"query": {"sql": sql,
+            "start_time": 0, "end_time": 3_600_000_000_i64}}});
+        let body = json!({"hits": hits, "is_partial": false});
+        let mut log = log();
+        log[0] = rec("c1", SQL, sql, input.clone(), 1, true);
+        log[0].coverage = Some(call_coverage(SQL, &input, &body, &log[0].target));
+        log[0].result_count = Some(1);
+        log
+    }
+
+    fn silence_on(
+        log: &[ToolCallRecord],
+        ids: &[&str],
+    ) -> Vec<(DisproofCheckKind, DisproofFinding)> {
+        let input = json!({"onset": 1_800_000_000_i64, "checks": checks(&[
+            ("temporal_precedence", "pass", &["e1"]),
+            ("path", "pass", &["e1"]),
+            ("amplifier", "pass", &["e1"]),
+            ("silence", "pass", ids),
+        ])});
+        findings(&eligibility(
+            vec![cause("h1", "root_cause", &[], input)],
+            log,
+            &CheckContext::default(),
+        ))
+    }
+
+    #[test]
+    fn presence_is_read_inside_the_sql_time_cut() {
+        let lossy = [(DisproofCheckKind::Silence, DisproofFinding::LossyAbsence)];
+        let rows = json!([{"service_name": "app", "n": 40}]);
+        let whole = "SELECT service_name, count(*) AS n FROM app WHERE service_name = 'app' \
+                     GROUP BY service_name";
+        assert!(silence_on(&with_sql(whole, rows.clone()), &["e1"]).is_empty());
+        let after = "SELECT service_name, count(*) AS n FROM app WHERE service_name = 'app' \
+                     AND _timestamp >= 3000000000 GROUP BY service_name";
+        assert_eq!(
+            silence_on(&with_sql(after, rows), &["e1"]),
+            lossy,
+            "rows from after the recovery"
+        );
+    }
+
+    #[test]
+    fn presence_from_an_in_list_needs_that_service_alone() {
+        let lossy = [(DisproofCheckKind::Silence, DisproofFinding::LossyAbsence)];
+        let read = |selector: &str| {
+            let sql = format!(
+                "SELECT service_name, count(*) AS n FROM app WHERE {selector} GROUP BY service_name"
+            );
+            with_sql(&sql, json!([{"service_name": "payments", "n": 40}]))
+        };
+        assert_eq!(
+            silence_on(&read("service_name IN ('app', 'payments')"), &["e1"]),
+            lossy,
+            "the rows may all be another service's"
+        );
+        assert!(silence_on(&read("service_name IN ('app')"), &["e1"]).is_empty());
+    }
+
+    #[test]
+    fn a_max_downsampled_read_still_shows_presence() {
+        let mut log = log();
+        let input = json!({"query": "pool_active{service=\"app\"}", "start": 0, "end": 3600});
+        let bounds = json!({"effective_window": {"start_us": 0, "end_us": 3_600_000_000_i64}});
+        let body = json!({"is_partial": false, "_o2_request_bounds": bounds,
+            "data": {"result": [{"metric": {}, "values": [[1800, "3"]]}]},
+            "_o2_meta": {"downsample": {"function": "max", "effective_step": "60s"},
+                "_o2_request_bounds": bounds}});
+        log[1].coverage = Some(call_coverage(
+            "PrometheusRangeQuery",
+            &input,
+            &body,
+            &log[1].target,
+        ));
+        assert!(silence_on(&log, &["e2"]).is_empty());
+        log[1]
+            .coverage
+            .as_mut()
+            .unwrap()
+            .downsample
+            .as_mut()
+            .unwrap()
+            .function = "sample".into();
+        assert_eq!(
+            silence_on(&log, &["e2"]),
+            [(DisproofCheckKind::Silence, DisproofFinding::LossyAbsence)]
+        );
+    }
+
+    #[test]
+    fn a_cause_that_starts_after_the_symptom_does_not_precede_it() {
+        let coarse = [(
+            DisproofCheckKind::TemporalPrecedence,
+            DisproofFinding::CoarseOnset,
+        )];
+        let judge = |cause_onset: i64| {
+            let ctx = CheckContext {
+                symptom_onset_us: Some(600_000_000),
+                ..Default::default()
+            };
+            let input = cause("h1", "root_cause", &ALL_PASS, json!({"onset": cause_onset}));
+            findings(&eligibility(vec![input], &log(), &ctx))
+        };
+        assert!(judge(0).is_empty(), "raw reads, the cause first");
+        assert_eq!(
+            judge(1_200_000_000),
+            coarse,
+            "ten minutes after the symptom"
+        );
+        assert!(judge(600_000_000).is_empty(), "at the same instant");
+        assert_eq!(judge(600_000_001), coarse, "one microsecond after");
     }
 }

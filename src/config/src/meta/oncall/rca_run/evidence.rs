@@ -38,11 +38,6 @@ const SQL_TOOLS: [&str; 4] = [
 const GET_LATEST_TRACES: &str = "GetLatestTraces";
 const PROMQL_INSTANT_QUERY: &str = "PrometheusQuery";
 
-/// Where the MCP server puts a SQL result's grading summary, and where o2-ai's `_o2_meta` keeps it.
-const EVIDENCE_KEY: &str = "_o2_evidence";
-const META_KEY: &str = "_o2_meta";
-const META_EVIDENCE_KEY: &str = "evidence";
-
 /// Row fields whose text is a change's diff.
 const CHANGE_DIFF_FIELDS: [&str; 2] = ["config_diff", "diff"];
 /// Prefixes of a row field that holds a value before a change.
@@ -106,18 +101,6 @@ pub struct EvidenceEntry {
     /// call (incident details, topology, a code read) explains a mechanism but never decides one.
     pub decisive: bool,
     pub citations: Vec<Citation>,
-}
-
-/// What grading reads from a SQL result, kept beside a spill pointer that drops the rows.
-#[derive(Debug, Default, Deserialize)]
-struct EvidenceSummary {
-    #[serde(default)]
-    observed: Option<TimeWindow>,
-    #[serde(default)]
-    change_rows: Option<String>,
-    /// The server cut or left out change rows to fit its budget; the kept ones still count.
-    #[serde(default)]
-    truncated: bool,
 }
 
 /// A result's rows; `lossy` when a text table dropped whether a number cell was text.
@@ -257,25 +240,16 @@ pub fn summarize_result(tool: &str, output: &Value) -> (String, Option<u64>) {
 }
 
 /// The SQL result rows that record a change, as JSON lines cut to 4 KB; `None` when no row does.
-/// The server's typed summary decides when present, since a text table loses cell types.
 pub fn change_rows(tool: &str, output: &Value) -> Option<String> {
     if !is_sql_tool(tool) {
         return None;
     }
-    let body = decode_output(output);
-    // A dropped summary held change rows the text cannot be trusted to show: unknown, not none.
-    if summary_dropped(&body) {
-        return None;
-    }
-    match summary_of(&body) {
-        Some(summary) => match summary.change_rows.filter(|rows| !rows.is_empty()) {
-            Some(rows) => Some(rows),
-            // A cut summary that kept no row is no answer, so the rows decide as without one.
-            None if summary.truncated => change_lines(&body),
-            None => None,
-        },
-        None => change_lines(&body),
-    }
+    change_lines(&decode_output(output))
+}
+
+/// A SQL result's rows from its `hits` or its CSV, markdown or ndjson `data`; `None` if unreadable.
+pub(super) fn sql_rows(output: &Value) -> Option<Vec<Map<String, Value>>> {
+    result_rows(&decode_output(output)).map(|rows| rows.rows)
 }
 
 /// Span (µs) of the in-range data timestamps a successful result shows; `None` without a range or
@@ -311,11 +285,7 @@ pub fn observed_window(tool: &str, output: &Value, target: &EvidenceTarget) -> O
             }
         }
     }
-    seen.window.or_else(|| {
-        let window = summary_of(&body).filter(|_| is_sql_tool(tool))?.observed?;
-        ((start..=end).contains(&window.start) && (start..=end).contains(&window.end))
-            .then_some(window)
-    })
+    seen.window
 }
 
 /// The kind label of an entry, from the tool that ran.
@@ -835,42 +805,6 @@ fn change_lines(body: &Value) -> Option<String> {
     (!lines.is_empty()).then(|| cut_bytes(&lines.join("\n"), KEY_ARG_MAX_BYTES).to_string())
 }
 
-/// The grading summary a SQL result carries for when its rows are spilled out of the transcript.
-fn summary_dropped(body: &Value) -> bool {
-    let flagged = |v: &Value| {
-        v.get(META_KEY)
-            .and_then(|m| m.get("evidence_truncated"))
-            .and_then(Value::as_bool)
-            == Some(true)
-    };
-    if flagged(body) {
-        return true;
-    }
-    body.as_str()
-        .or_else(|| body.get("output").and_then(Value::as_str))
-        .is_some_and(|text| {
-            text.lines()
-                .any(|line| serde_json::from_str::<Value>(line.trim()).is_ok_and(|v| flagged(&v)))
-        })
-}
-
-fn summary_of(body: &Value) -> Option<EvidenceSummary> {
-    let from = |v: &Value| {
-        let summary = v
-            .get(EVIDENCE_KEY)
-            .or_else(|| v.get(META_KEY)?.get(META_EVIDENCE_KEY))?;
-        serde_json::from_value::<EvidenceSummary>(summary.clone()).ok()
-    };
-    if let Some(summary) = from(body) {
-        return Some(summary);
-    }
-    let text = body
-        .as_str()
-        .or_else(|| body.get("output").and_then(Value::as_str))?;
-    text.lines()
-        .find_map(|line| from(&serde_json::from_str::<Value>(line.trim()).ok()?))
-}
-
 /// The first word of each command in a shell line.
 fn command_words(command: &str) -> impl Iterator<Item = &str> {
     command
@@ -1011,7 +945,7 @@ mod tests {
             (
                 rec("c", "PrometheusSeries", "up", json!({}), 1, true),
                 "PromQL",
-                SignalClass::Metrics,
+                SignalClass::Context,
             ),
             (
                 rec("c", "GetLatestTraces", "f", json!({}), 1, true),
@@ -1874,115 +1808,5 @@ mod tests {
         assert_eq!(summarize_result(SQL, &out).1, Some(3), "{out}");
         let csv = rendered(&hits, OutputFormat::Csv);
         assert_eq!(summarize_result(SQL, &csv).1, Some(3), "{csv}");
-    }
-
-    /// A spilled result keeps no rows; its `_o2_meta.evidence` still yields the change and window.
-    #[test]
-    fn a_spill_pointer_grades_from_its_evidence_summary() {
-        let (start, end) = (1_792_177_500_000_000_i64, 1_792_180_200_000_000_i64);
-        let target = evidence_target(
-            SQL,
-            &json!({"request_body": {"query": {"sql": "SELECT * FROM deploys",
-                "start_time": start, "end_time": end}}}),
-        );
-        let pointer = "This result was 90000 bytes, so it was written to /w/x.json (3 lines).";
-        let spilled = |observed: Value| {
-            let meta = json!({"_o2_meta": {"rows_cut": false, "evidence": {
-                "observed": observed,
-                "change_rows": r#"{"version":"v2","previous_version":"v1"}"#}}});
-            json!({"output": format!("{pointer}\n{meta}")})
-        };
-        let inside = json!({"start": start + 10, "end": end - 10});
-        let out = spilled(inside);
-        assert!(change_rows(SQL, &out).unwrap().contains("v2"));
-        assert_eq!(
-            observed_window(SQL, &out, &target),
-            Some(TimeWindow {
-                start: start + 10,
-                end: end - 10
-            })
-        );
-        let outside = spilled(json!({"start": start - 10, "end": end}));
-        assert_eq!(observed_window(SQL, &outside, &target), None);
-        assert_eq!(change_rows("GetLatestTraces", &out), None);
-        let direct = json!({"hits": [], "_o2_evidence": {"change_rows": "{\"diff\":\"x\"}"}});
-        assert!(change_rows(SQL, &direct).is_some());
-    }
-
-    /// Markdown reads a numeric delta as possible text; the typed sidecar overrules it either way.
-    #[test]
-    fn the_typed_summary_decides_whether_a_text_table_holds_a_change() {
-        use crate::meta::search::OutputFormat;
-
-        let delta = json!({"service": "api", "old_count": 12, "new_count": 463});
-        let md = rendered(std::slice::from_ref(&delta), OutputFormat::MdTable);
-        assert!(
-            change_rows(SQL, &md).is_some(),
-            "no sidecar: markdown doubt"
-        );
-        let with = |summary: Value| {
-            let mut body: Value = serde_json::from_str(md.as_str().unwrap()).unwrap();
-            body["_o2_evidence"] = summary;
-            body
-        };
-        assert_eq!(
-            change_rows(SQL, &with(json!({}))),
-            None,
-            "an explicit no-change"
-        );
-        assert_eq!(
-            change_rows(SQL, &with(json!({"change_rows": ""}))),
-            None,
-            "an empty change list"
-        );
-        let typed = with(json!({"change_rows": "{\"old_mode\":\"a\",\"mode\":\"b\"}"}));
-        assert_eq!(
-            change_rows(SQL, &typed).as_deref(),
-            Some(r#"{"old_mode":"a","mode":"b"}"#)
-        );
-    }
-
-    /// A summary the server cut keeps its rows; one that kept none never reads as no change.
-    #[test]
-    fn a_cut_typed_summary_is_never_an_explicit_no_change() {
-        use crate::meta::search::OutputFormat;
-
-        let delta = json!({"service": "api", "old_count": 12, "new_count": 463});
-        let md = rendered(std::slice::from_ref(&delta), OutputFormat::MdTable);
-        let with = |summary: Value| {
-            let mut body: Value = serde_json::from_str(md.as_str().unwrap()).unwrap();
-            body["_o2_evidence"] = summary;
-            body
-        };
-        let kept = r#"{"service":"api","diff":"- image: v1…"}"#;
-        assert_eq!(
-            change_rows(SQL, &with(json!({"change_rows": kept, "truncated": true}))).as_deref(),
-            Some(kept)
-        );
-        assert!(change_rows(SQL, &with(json!({"truncated": true}))).is_some());
-        assert_eq!(change_rows(SQL, &with(json!({"truncated": false}))), None);
-    }
-
-    #[test]
-    fn a_dropped_typed_summary_leaves_a_text_table_change_unknown() {
-        use crate::meta::search::OutputFormat;
-
-        let delta = json!({"service": "api", "old_count": 12, "new_count": 463});
-        let md = rendered(std::slice::from_ref(&delta), OutputFormat::MdTable);
-        let mut body: Value = serde_json::from_str(md.as_str().unwrap()).unwrap();
-        body["_o2_meta"] = json!({"evidence_truncated": true});
-        assert_eq!(change_rows(SQL, &body), None, "top-level meta");
-        let text = format!(
-            "{}\n{}",
-            md.as_str().unwrap(),
-            json!({"_o2_meta": {"evidence_truncated": true}})
-        );
-        assert_eq!(
-            change_rows(SQL, &json!({ "output": text })),
-            None,
-            "meta line in text"
-        );
-        body["_o2_meta"] = json!({"evidence_truncated": false});
-        assert!(change_rows(SQL, &body).is_some(), "the flag alone decides");
     }
 }

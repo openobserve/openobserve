@@ -377,7 +377,7 @@ async fn query(
         ("step" = Option<String>, Query, description = "Query resolution step width in duration format or float number of seconds"),
         ("timeout" = Option<String>, Query, description = "Evaluation timeout"),
         ("use_streaming" = Option<bool>, Query, description = "Answer with a server-sent event stream instead of JSON"),
-        ("exact_grid" = Option<bool>, Query, description = "Evaluate on start + k * step exactly, with no step-boundary rounding and no result cache; start and end must be whole milliseconds, and an @ pin must not read past end"),
+        ("exact_grid" = Option<bool>, Query, description = "Evaluate on start + k * step exactly, with no step-boundary rounding and no result cache; start and end must be whole milliseconds, step at least 1s, and an @ pin must not read past end"),
     ),
     responses(
         (status = 200, description = "JSON result, or a server-sent event stream when use_streaming is true", content((config::meta::promql::response_schema::QueryResponseSchema = "application/json", example = json!({
@@ -458,8 +458,14 @@ pub async fn query_range_post(
     headers: HeaderMap,
     axum::Form(form): axum::Form<config::meta::promql::RequestRangeQuery>,
 ) -> Response {
-    let req = if form.query.is_some() { form } else { req };
-    query_range(&org_id, req, &user_email.user_id, &headers, false).await
+    query_range(
+        &org_id,
+        merged_range_request(req, form),
+        &user_email.user_id,
+        &headers,
+        false,
+    )
+    .await
 }
 
 /// prometheus query exemplars
@@ -712,14 +718,8 @@ async fn query_range(
         )
             .into_response();
     }
-    if step == 0 {
-        step = promql::round_step((end - start) / promql::MAX_DATA_POINTS);
-    }
-    if step < promql::micros(promql::MINIMAL_INTERVAL) {
-        step = promql::micros(promql::MINIMAL_INTERVAL);
-    }
     let exact_grid = req.exact_grid.unwrap_or(false);
-    if let Err(e) = validate_exact_grid(exact_grid, start, end) {
+    if let Err(e) = validate_exact_grid(exact_grid, start, end, step) {
         return (
             StatusCode::BAD_REQUEST,
             axum::Json(config::meta::promql::ApiFuncResponse::<()>::err_bad_data(
@@ -728,6 +728,12 @@ async fn query_range(
             )),
         )
             .into_response();
+    }
+    if step == 0 {
+        step = promql::round_step((end - start) / promql::MAX_DATA_POINTS);
+    }
+    if step < promql::micros(promql::MINIMAL_INTERVAL) {
+        step = promql::micros(promql::MINIMAL_INTERVAL);
     }
 
     let timeout = search_timeout(req.timeout);
@@ -1400,10 +1406,29 @@ fn validate_range_window(start: i64, end: i64) -> Result<(), String> {
     Ok(())
 }
 
-/// An exact grid keeps `start` and `end` as sent, so `@ start()` / `@ end()` must not round.
-fn validate_exact_grid(exact_grid: bool, start: i64, end: i64) -> Result<(), String> {
-    if exact_grid && (start % 1_000 != 0 || end % 1_000 != 0) {
+/// Form fields win; `exact_grid` is merged on its own because a form rarely carries it.
+fn merged_range_request(
+    query: config::meta::promql::RequestRangeQuery,
+    form: config::meta::promql::RequestRangeQuery,
+) -> config::meta::promql::RequestRangeQuery {
+    let exact_grid = form.exact_grid.or(query.exact_grid);
+    let mut req = if form.query.is_some() { form } else { query };
+    req.exact_grid = exact_grid;
+    req
+}
+
+/// An exact grid keeps `start`, `end` and a sent `step` (0 when absent) as they are, so
+/// `@ start()` / `@ end()` must not round and a step must not be raised to the minimum.
+fn validate_exact_grid(exact_grid: bool, start: i64, end: i64, step: i64) -> Result<(), String> {
+    if !exact_grid {
+        return Ok(());
+    }
+    if start % 1_000 != 0 || end % 1_000 != 0 {
         return Err("exact_grid needs start and end in whole milliseconds".to_string());
+    }
+    let minimal = promql::micros(promql::MINIMAL_INTERVAL);
+    if step > 0 && step < minimal {
+        return Err(format!("exact_grid needs a step of at least {minimal} µs"));
     }
     Ok(())
 }
@@ -2100,9 +2125,36 @@ mod tests {
         assert_eq!(parse("exact_grid=false").unwrap(), Some(false));
         assert_eq!(parse("start=1").unwrap(), None);
         assert!(parse("exact_grid=maybe").is_err());
-        assert!(validate_exact_grid(true, 1_000, 2_000).is_ok());
-        assert!(validate_exact_grid(true, 1_500, 2_000).is_err());
-        assert!(validate_exact_grid(false, 1_500, 2_001).is_ok());
+        assert!(validate_exact_grid(true, 1_000, 2_000, 0).is_ok());
+        assert!(validate_exact_grid(true, 1_500, 2_000, 0).is_err());
+        assert!(validate_exact_grid(false, 1_500, 2_001, 0).is_ok());
+    }
+
+    /// The clamp to the minimal step would silently change the grid the caller asked for.
+    #[test]
+    fn exact_grid_refuses_a_step_below_the_minimum_instead_of_raising_it() {
+        let minimal = promql::micros(promql::MINIMAL_INTERVAL);
+        assert!(validate_exact_grid(true, 1_000, 2_000_000, minimal / 2).is_err());
+        assert!(validate_exact_grid(true, 1_000, 2_000_000, minimal).is_ok());
+        assert!(validate_exact_grid(false, 1_000, 2_000_000, minimal / 2).is_ok());
+    }
+
+    #[test]
+    fn a_posted_form_keeps_exact_grid_from_the_query_string() {
+        use axum::extract::Query;
+
+        let parse = |q: &str| {
+            let uri: axum::http::Uri = format!("/q?{q}").parse().unwrap();
+            Query::<config::meta::promql::RequestRangeQuery>::try_from_uri(&uri)
+                .unwrap()
+                .0
+        };
+        let merged = merged_range_request(parse("exact_grid=true"), parse("query=up&step=60"));
+        assert_eq!(merged.query.as_deref(), Some("up"));
+        assert_eq!(merged.exact_grid, Some(true));
+        let merged =
+            merged_range_request(parse("exact_grid=true"), parse("query=up&exact_grid=false"));
+        assert_eq!(merged.exact_grid, Some(false), "a form field wins");
     }
 
     /// A 2 h `up @ end()` stream on an exact grid: every partition keeps the request-end pin.

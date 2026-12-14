@@ -584,6 +584,22 @@ describe("IncidentTimeline - submitComment", () => {
     );
   });
 
+  it("a comment posted during the first events read shows without waiting for a poll", async () => {
+    let release!: (value: unknown) => void;
+    (incidentsService.getEvents as any)
+      .mockReturnValueOnce(new Promise((resolve) => (release = resolve)))
+      .mockResolvedValue({ data: { events: [makeEvent({ type: "Comment" })] } });
+    const w = await mountComp({ incidentId: "incident-first-read-comment" });
+    w.vm.commentText = "early";
+    const posting = (w.vm as any).submitComment();
+    await flushPromises();
+    release({ data: { events: [] } });
+    await posting;
+    await flushPromises();
+    expect(incidentsService.getEvents).toHaveBeenCalledTimes(2);
+    expect((w.vm as any).events).toHaveLength(1);
+  });
+
   it("clears commentText after successful submit", async () => {
     const w = await mountComp();
     await flushPromises();

@@ -306,7 +306,7 @@ pub struct RequestRangeQuery {
     /// Use streaming output.
     pub use_streaming: Option<bool>,
     /// Evaluate on `start + k * step` exactly, with no step-boundary rounding and no result cache;
-    /// `start`, `end` and `step` must then be whole milliseconds and `@` pins must not pass `end`.
+    /// `start`, `end` must be whole milliseconds, `step` at least 1s, and `@` must not pass `end`.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
