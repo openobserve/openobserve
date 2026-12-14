@@ -103,7 +103,7 @@ test.describe('Starter Packs · install records', { tag: ['@enterprise', '@start
 
     await packs.openPack(org, 'hosts');
     await expect(packs.finishBtn, 'the reloaded tab owns its stopped run').toBeVisible({ timeout: 30_000 });
-    await expect(packs.drawerSummary).not.toHaveText(packs.busyYouText());
+    await expect(packs.drawerSummary, 'the tab is told its own run stopped, not that it runs elsewhere').toHaveText(packs.interruptedText());
     expect(await packs.retry()).toBe('ready');
     await sp.waitForRecordTracked(request, tracker, org, 'hosts');
     await sp.disposePack(request, org, 'hosts');
