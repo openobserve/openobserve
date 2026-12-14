@@ -8870,6 +8870,90 @@ describe("Index.vue (Main Traces Page)", () => {
       });
     });
 
+    describe("jump to latest data", () => {
+      const picker = { setRelativeTime: vi.fn(), setAbsoluteTime: vi.fn(), setDateType: vi.fn() };
+      const PickerBar = defineComponent({
+        name: "search-bar",
+        setup: () => ({ dateTimeRef: picker }),
+        render: () => h("div"),
+      });
+      let saved: Record<string, any>;
+      const FROM_US = 1_700_000_000_000_000;
+      const TO_US = FROM_US + 3_600_000_000;
+
+      const mountWithPicker = async () => {
+        mockSearchObj.meta.searchMode = "spans";
+        mockSearchObj.meta.sqlMode = false;
+        mockSearchObj.data.editorValue = "";
+        mockSearchObj.data.stream.selectedStream = { label: "default", value: "default" };
+        Object.assign(mockSearchObj.data.datetime, { type: "relative", relativeTimePeriod: "15m" });
+        wrapper = mount(Index, {
+          attachTo: node,
+          global: {
+            plugins: [i18n, router],
+            provide: { store: store },
+            stubs: {
+              "search-bar": PickerBar,
+              StreamFieldPanel: true,
+              "search-result": SearchResultStub,
+              "service-graph": true,
+              "services-catalog": true,
+              SanitizedHtmlRenderer: true,
+            },
+          },
+        });
+        await flushPromises();
+        await vi.waitFor(() => expect(mockSearchObj.loadingStream).toBe(false));
+        await flushPromises();
+        mockFetchQueryDataWithHttpStream.mockClear();
+        Object.values(picker).forEach((fn) => fn.mockClear());
+      };
+
+      beforeEach(() => {
+        saved = {
+          searchMode: mockSearchObj.meta.searchMode,
+          sqlMode: mockSearchObj.meta.sqlMode,
+          editorValue: mockSearchObj.data.editorValue,
+          selectedStream: mockSearchObj.data.stream.selectedStream,
+          datetime: { ...mockSearchObj.data.datetime },
+        };
+      });
+
+      afterEach(() => {
+        mockSearchObj.meta.searchMode = saved.searchMode;
+        mockSearchObj.meta.sqlMode = saved.sqlMode;
+        mockSearchObj.data.editorValue = saved.editorValue;
+        mockSearchObj.data.stream.selectedStream = saved.selectedStream;
+        Object.assign(mockSearchObj.data.datetime, saved.datetime);
+      });
+
+      it("marks the picker absolute and runs one search for the traces jump", async () => {
+        await mountWithPicker();
+        wrapper.vm.onJumpToTracesStreamData(FROM_US, TO_US);
+        await flushPromises();
+
+        expect(picker.setAbsoluteTime).toHaveBeenCalledWith(FROM_US, TO_US);
+        expect(picker.setDateType).toHaveBeenCalledWith("absolute");
+        expect(mockSearchObj.data.datetime.type).toBe("absolute");
+        expect(mockFetchQueryDataWithHttpStream).toHaveBeenCalledTimes(1);
+        const [request] = mockFetchQueryDataWithHttpStream.mock.calls[0] as any[];
+        expect(request.queryReq.query.start_time).toBe(FROM_US);
+        expect(request.queryReq.query.end_time).toBe(TO_US);
+      });
+
+      it("marks the picker absolute for a panel jump without running the traces search", async () => {
+        await mountWithPicker();
+        wrapper.vm.onJumpToPanelStreamData(FROM_US, TO_US);
+        await flushPromises();
+
+        expect(picker.setAbsoluteTime).toHaveBeenCalledWith(FROM_US, TO_US);
+        expect(picker.setDateType).toHaveBeenCalledWith("absolute");
+        expect(mockSearchObj.data.datetime.type).toBe("absolute");
+        expect(mockSearchObj.data.datetime.relativeTimePeriod).toBeNull();
+        expect(mockFetchQueryDataWithHttpStream).not.toHaveBeenCalled();
+      });
+    });
+
     describe("Scope select", () => {
       const ROOT = "(reference_parent_span_id IS NULL OR reference_parent_span_id = '')";
 
