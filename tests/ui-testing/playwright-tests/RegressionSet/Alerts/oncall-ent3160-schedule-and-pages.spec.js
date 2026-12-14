@@ -12,7 +12,6 @@ const {
   uniqueName,
   isOnCallAvailable,
   createTeam,
-  addTeamMembers,
   rotation,
   setTeamSchedule,
   detachPolicyFromRotations,
@@ -59,9 +58,8 @@ test.describe('On-call P2 fixes (o2-enterprise#3160)', {
       // Never logged in as, so a throwaway password means a crashed run leaves no usable admin behind.
       await createOrgUser(page, { email: user, password: `${randomUUID()}Aa1#` });
       made.user = user;
-      made.team = await createTeam(page, { name: `${made.tag}_team` });
-      await addTeamMembers(page, made.team.id, [ROOT_EMAIL, user]);
-      // Adding members provisions a ladder naming their default rotations, which would refuse the schedule replace.
+      made.team = await createTeam(page, { name: `${made.tag}_team`, members: [ROOT_EMAIL, user] });
+      // Creating with members provisions a ladder naming their default rotations, which would refuse the schedule replace.
       await detachPolicyFromRotations(page, made.team.id);
 
       // The peer's rotation comes first so a countdown read off rotations[0] would name the wrong shift.

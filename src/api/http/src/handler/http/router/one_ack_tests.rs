@@ -46,7 +46,7 @@ use infra::table::{
     alert_acks, alert_incidents, alert_states, folders, oncall_policies, oncall_responses,
     org_users, organizations, users, users::UserRecord,
 };
-use o2_enterprise::enterprise::oncall::{escalation, service, token};
+use o2_enterprise::enterprise::oncall::{escalation, routing, service, token};
 use openobserve_core::alerts::{
     ack::{self, Groups, Problem},
     slack_view,
@@ -209,13 +209,19 @@ async fn firing_alert(name: &str) -> String {
 }
 
 async fn team(name: &str, members: &[&str]) -> String {
-    let team = service::create_team(org(), name, "UTC", None)
+    let members: Vec<String> = members.iter().map(|m| m.to_string()).collect();
+    service::create_team(org(), name, "UTC", None, &members)
         .await
-        .unwrap();
-    for m in members {
-        service::add_member(org(), &team.id, m).await.unwrap();
-    }
-    team.id
+        .unwrap()
+        .id
+}
+
+/// A team with nobody on it, as older data can still hold; the service no longer creates one.
+async fn empty_team(name: &str) -> String {
+    infra::table::oncall_teams::create(org(), name, "UTC", None)
+        .await
+        .unwrap()
+        .id
 }
 
 async fn alert_page(alert_id: &str, team_id: Option<&str>) -> Response {
@@ -520,7 +526,7 @@ async fn incident_with_owner_and_impacted_pages(name: &str) -> IncidentFixture {
     .await
     .unwrap()
     .expect("the incident pages its owner");
-    let impacted_team = team(&format!("{name}-impacted"), &[]).await;
+    let impacted_team = empty_team(&format!("{name}-impacted")).await;
     let impacted = oncall_responses::open(
         org(),
         &impacted_subject(SubjectType::Incident, &incident_id, &impacted_team),
@@ -837,7 +843,7 @@ async fn an_impacted_page_acknowledges_the_whole_problem() {
 
     let alert_id = firing_alert("p11-alert").await;
     let owner = alert_page(&alert_id, Some(&team("p11-alert", &[member()]).await)).await;
-    let impacted_team = team("p11-alert-impacted", &[]).await;
+    let impacted_team = empty_team("p11-alert-impacted").await;
     let impacted = impacted_page(&owner, SubjectType::Alert, &impacted_team).await;
     let uri = format!(
         "/api/{}/oncall/responses/{}/acknowledge",
@@ -1229,7 +1235,7 @@ async fn a_leftover_pages_team_is_a_responder() {
         }
     };
     open_page(1, team("d35-old", &[member()]).await).await;
-    let now = open_page(2, team("d35-now", &[]).await).await;
+    let now = open_page(2, empty_team("d35-now").await).await;
     let (status, body) = post(
         member(),
         &format!("/api/{}/oncall/responses/{}/acknowledge", org(), now.id),
@@ -1771,6 +1777,92 @@ async fn a_resent_incident_resolve_repairs_its_pages() {
     assert_eq!(resolved, 1);
 }
 
+/// R4, R5, R7, L3: remove-member says if the team went; leave-impact takes users together.
+async fn the_member_and_leave_impact_routes_answer_in_their_shape() {
+    let base = |team_id: &str| format!("/api/{}/oncall/teams/{team_id}/members", org());
+    let pair = team("rm-pair", &[stranger(), member()]).await;
+    let (status, body) = call_as(
+        admin(),
+        Method::DELETE,
+        &format!("{}?user_email={}", base(&pair), member()),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["team_deleted"], false, "{body}");
+
+    let (status, body) = call_as(
+        admin(),
+        Method::DELETE,
+        &format!("{}?user_email={}", base(&pair), stranger()),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["team_deleted"], true, "{body}");
+    assert_eq!(body["code"], 200, "{body}");
+    assert!(
+        service::get_team(org(), &pair).await.is_err(),
+        "the team went with its last member"
+    );
+
+    team("li-pair", &[stranger(), member()]).await;
+    let uri = format!(
+        "/api/{}/oncall/leave-impact?user_emails={},{}",
+        org(),
+        stranger(),
+        member()
+    );
+    let (status, body) = call_as(admin(), Method::GET, &uri, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let deleted: Vec<&str> = body["deleted_teams"]
+        .as_array()
+        .expect("deleted_teams is a list")
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    assert!(deleted.contains(&"li-pair"), "removed together: {body}");
+    assert!(body["left_empty"].is_array(), "{body}");
+
+    let outsider = openobserve_api_management::request::oncall::get_leave_impact(
+        axum::extract::Path(org().to_string()),
+        axum::extract::Query(
+            openobserve_api_management::request::oncall::LeaveImpactQuery {
+                user_emails: stranger().to_string(),
+            },
+        ),
+        openobserve_api_common::extractors::Headers(openobserve_core::auth::UserEmail {
+            user_id: format!("outsider@{}.test", org()),
+        }),
+    )
+    .await;
+    assert_eq!(outsider.status(), StatusCode::FORBIDDEN);
+
+    let solo = team("db-solo", &[member()]).await;
+    let blocker = |id: &str| format!("/api/{}/oncall/teams/{id}/delete-blocker", org());
+    let (status, body) = call_as(admin(), Method::GET, &blocker(&solo), None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body, json!({"blocked": false, "reason": null}));
+    let prior = infra::table::oncall_routing_config::default_team(org())
+        .await
+        .unwrap();
+    routing::set_default_team(org(), Some(&solo)).await.unwrap();
+    let (status, body) = call_as(admin(), Method::GET, &blocker(&solo), None).await;
+    routing::set_default_team(org(), prior.as_deref())
+        .await
+        .unwrap();
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["blocked"], true, "{body}");
+    assert!(
+        body["reason"]
+            .as_str()
+            .is_some_and(|r| r.contains("db-solo")),
+        "{body}"
+    );
+    let (status, body) = call_as(admin(), Method::GET, &blocker("no-such-team"), None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn one_ack_end_to_end() {
     // Boxed: inline, debug builds give each step its own slot here and overflow a 2 MB thread.
@@ -1819,4 +1911,5 @@ async fn one_ack_end_to_end() {
     Box::pin(a_failed_incident_clear_is_finished_by_resolving_again()).await;
     Box::pin(a_resolve_ends_the_firings_its_page_covered_up_to_its_close()).await;
     Box::pin(a_resent_incident_resolve_repairs_its_pages()).await;
+    Box::pin(the_member_and_leave_impact_routes_answer_in_their_shape()).await;
 }

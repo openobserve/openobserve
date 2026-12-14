@@ -234,6 +234,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           }}</span></template
         >
       </i18n-t>
+      <OnCallLeaveImpactNote :impact="leaveImpact" />
     </ODialog>
 
     <ODialog
@@ -247,6 +248,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       @click:primary="blockUser"
     >
       <p>{{ t("user.confirmBlockMsg", { email: blockUserEmail }) }}</p>
+      <OnCallLeaveImpactNote :impact="leaveImpact" />
     </ODialog>
 
     <ODialog
@@ -284,6 +286,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <p v-if="bulkBlockCount > 0" class="mt-2">
         {{ t("user.deleteUsersBlockNote", { count: bulkBlockCount }) }}
       </p>
+      <OnCallLeaveImpactNote :impact="leaveImpact" />
     </ODialog>
   </OPageLayout>
 </template>
@@ -327,6 +330,9 @@ import AddUser from "@/components/iam/users/AddUser.vue";
 import organizationsService from "@/services/organizations";
 import analytics from "@/services/product_analytics";
 import InviteMembersDialog from "@/components/iam/users/InviteMembersDialog.vue";
+import OnCallLeaveImpactNote from "@/components/oncall/OnCallLeaveImpactNote.vue";
+import oncallService from "@/services/oncall";
+import type { OnCallLeaveImpact } from "@/ts/interfaces/oncall";
 import { splitInviteEmails } from "@/components/iam/users/MemberInvitation.schema";
 import { getImageURL, verifyOrganizationStatus, maskText, validateEmail } from "@/utils/zincutils";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
@@ -358,6 +364,7 @@ export default defineComponent({
     OEmptyState,
     EmptyStateActionCard,
     OSearchInput,
+    OnCallLeaveImpactNote,
   },
   emits: ["updated:fields", "deleted:fields", "updated:dates"],
   setup() {
@@ -371,6 +378,8 @@ export default defineComponent({
     const confirmRevoke = ref<boolean>(false);
     const confirmBlock = ref<boolean>(false);
     const blockUserEmail = ref("");
+    // What the removal does to on-call teams; null keeps the confirm as it was.
+    const leaveImpact = ref<OnCallLeaveImpact | null>(null);
     const verifiedDomains = ref<Set<string>>(new Set());
     const updateSettings = useMutation(() =>
       updateOrgSettingsMutation(store.state.selectedOrganization.identifier),
@@ -1386,7 +1395,23 @@ export default defineComponent({
       });
     };
 
-    const confirmDeleteAction = (row: any) => {
+    /// One read for everyone being removed, since a team they all belong to goes too; a failed read shows the plain confirm.
+    const loadLeaveImpact = async (emails: string[]) => {
+      leaveImpact.value = null;
+      if (!store.state.zoConfig?.oncall_enabled) return;
+      try {
+        const res = await oncallService.leaveImpact({
+          org_identifier: store.state.selectedOrganization.identifier,
+          user_emails: emails,
+        });
+        leaveImpact.value = res.data;
+      } catch {
+        leaveImpact.value = null;
+      }
+    };
+
+    const confirmDeleteAction = async (row: any) => {
+      await loadLeaveImpact([row.email]);
       confirmDelete.value = true;
       deleteUserEmail.value = row.email;
     };
@@ -1438,7 +1463,8 @@ export default defineComponent({
       return !!domain && verifiedDomains.value.has(domain);
     };
 
-    const confirmBlockAction = (row: any) => {
+    const confirmBlockAction = async (row: any) => {
+      await loadLeaveImpact([row.email]);
       confirmBlock.value = true;
       blockUserEmail.value = row.email;
     };
@@ -1585,7 +1611,8 @@ export default defineComponent({
       return isMember ? "" : email;
     });
 
-    const openBulkDeleteDialog = () => {
+    const openBulkDeleteDialog = async () => {
+      await loadLeaveImpact(selectedUsers.value.map((u: any) => u.email));
       bulkDeleteCount.value = selectedUsers.value.length;
       confirmBulkDelete.value = true;
     };
@@ -1773,6 +1800,7 @@ export default defineComponent({
       confirmBlock,
       blockUser,
       blockUserEmail,
+      leaveImpact,
       confirmBlockAction,
       confirmRevoke,
       revokeInvite,
