@@ -4495,7 +4495,9 @@ export class PipelinesPage {
     }
 
     async selectListRow(pipelineName) {
-        await this.pipelineListRow(pipelineName).locator('[data-test="o2-table-select-cell"]').getByRole('checkbox').click();
+        const checkbox = this.pipelineListRow(pipelineName).locator('[data-test="o2-table-select-cell"]').getByRole('checkbox');
+        await checkbox.click();
+        await expect(checkbox).toBeChecked();
     }
 
     /** @param {'pause'|'resume'|'delete'} action - delete is confirmed in its dialog */
