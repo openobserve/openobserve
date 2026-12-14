@@ -12,11 +12,6 @@ const seed = require("../../utils/dashboard-panel-seed.js");
 const PANEL_ID = "p_levels";
 const PANEL_TITLE = "logs by level";
 const LEVELS = ["error", "info"];
-// View Panel is wide, so one-minute bars are thin with gaps between them; probe densely across the plot.
-const VIEW_PANEL_PROBE_X = Array.from(
-  { length: 29 },
-  (_, i) => 0.22 + i * 0.02,
-);
 
 test.describe(
   "Chart point menu in View Panel (#17050)",
@@ -62,13 +57,9 @@ test.describe(
       const explorer = pm.dashboardPointExplorer;
       await explorer.openDashboard(seed.dashboardUrl(dashboardId));
       await explorer.waitForPanelChart(PANEL_TITLE);
-      const viewPanel = await explorer.openViewPanel(PANEL_TITLE);
+      await explorer.openViewPanel(PANEL_TITLE);
 
-      await explorer.rightClickPointIn(viewPanel, "View Panel", {
-        expectedItem: "view-logs",
-        yFraction: 0.8,
-        probeX: VIEW_PANEL_PROBE_X,
-      });
+      await explorer.rightClickViewPanelBar("view-logs");
       const detail = await explorer.menuItemDetailText("view-logs");
       const level = detail.match(
         new RegExp(`level=(${LEVELS.join("|")})`),
