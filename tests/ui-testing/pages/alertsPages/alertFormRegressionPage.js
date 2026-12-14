@@ -15,7 +15,6 @@ export class AlertFormRegressionPage {
     this.cron = page.getByRole('textbox', { name: 'Cron', exact: true });
     this.streamTrigger = page.locator('[data-test="add-alert-stream-name-select-dropdown-trigger"]');
     this.lookBack = page.locator('[data-test="alert-settings-period-input-field"]');
-    this.previewCard = page.locator('[data-test="add-alert-preview-card"]');
     this.previewQueryFailed = page.locator('[data-test="add-alert-preview-query-failed"]');
     this.advancedTab = page.locator('[data-test="add-alert-tab-advanced"]');
     this.addCompareWindow = page.locator('[data-test="multi-time-range-alerts-add-btn"]');
@@ -75,13 +74,26 @@ export class AlertFormRegressionPage {
     await expect(this.lookBack).toHaveValue(String(minutes));
   }
 
+  /** The verdict is looked up page-wide so the check does not depend on the preview card's test id. */
   async expectPreviewVerdict() {
-    await expect(this.previewCard).toContainText(/WOULD (NOT )?TRIGGER/i, { timeout: 60000 });
+    await expect(this.page.getByText(/WOULD (NOT )?TRIGGER/i)).toHaveCount(1, { timeout: 60000 });
   }
 
-  async expectPreviewQueryFailedWithoutVerdict() {
+  /** Resolves once the preview's streamed search for a query containing `fragment` has fully arrived. */
+  async waitForPreviewRun(fragment) {
+    const response = await this.page.waitForResponse(
+      (r) => /\/_search_stream\?/.test(r.url()) && (r.request().postData() || '').includes(fragment),
+      { timeout: 60000 },
+    );
+    await response.finished();
+  }
+
+  async expectNoPreviewVerdict() {
+    await expect(this.page.getByText(/WOULD (NOT )?TRIGGER/i)).toHaveCount(0, { timeout: 10000 });
+  }
+
+  async expectPreviewQueryFailed() {
     await expect(this.previewQueryFailed).toBeVisible({ timeout: 60000 });
-    await expect(this.previewCard).not.toContainText(/WOULD (NOT )?TRIGGER/i);
   }
 
   /** Adds a Compare with Past window and types `minutes` into its Custom box. */

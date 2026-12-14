@@ -57,7 +57,7 @@ test.describe(
       expect(stored.silence).toBe(30);
     });
 
-    test('a preview whose query fails says so and drops the earlier verdict', async () => {
+    test('a preview whose query fails drops the earlier verdict and says Query failed', async () => {
       await pm.alertSaveQueryModePage.openNewAlert();
       await pm.alertSaveQueryModePage.selectStream(STREAM);
       await pm.alertSaveQueryModePage.selectQueryMode('sql');
@@ -66,10 +66,13 @@ test.describe(
       );
       await pm.alertFormRegressionPage.expectPreviewVerdict();
 
+      const failedRun = pm.alertFormRegressionPage.waitForPreviewRun('no_such_fn');
       await pm.alertSaveQueryModePage.setSql(
         `SELECT histogram(_timestamp) AS ts, no_such_fn(level) AS cnt FROM "${STREAM}" GROUP BY ts`,
       );
-      await pm.alertFormRegressionPage.expectPreviewQueryFailedWithoutVerdict();
+      await failedRun;
+      await pm.alertFormRegressionPage.expectNoPreviewVerdict();
+      await pm.alertFormRegressionPage.expectPreviewQueryFailed();
     });
   },
 );
