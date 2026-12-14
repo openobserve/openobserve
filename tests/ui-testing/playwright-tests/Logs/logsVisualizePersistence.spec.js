@@ -513,8 +513,15 @@ test.describe("Logs Visualization State Persistence testcases", () => {
     //    this line proves the reload will genuinely restore a VRL-carrying state.
     await pm.logsPage.waitForVisualizeUrlState({ requireFunctionContent: true });
     await pm.logsPage.startToastRecorder();
+    // The restored panel search streams every row back into the table, and a slow runner's page answers
+    // no check until that search ends (budget as for the chart render).
+    const restoredSearch = page.waitForResponse(
+      (r) => /\/_search(_stream)?\?/.test(r.url()) && r.url().includes('fallback_order_by_col')
+    );
     await page.reload();
     await page.waitForLoadState('domcontentloaded');
+    await restoredSearch;
+    await pm.logsPage.expectNoQueryInFlight(45000);
 
     // 5. Positive end-state: chart repainted after the VRL-carrying restore, and the
     //    VRL body itself came back (useLogs restores tempFunctionContent from the URL).
