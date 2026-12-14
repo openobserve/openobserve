@@ -4330,6 +4330,14 @@ export class LogsPage {
         await this.page.waitForTimeout(1000);
     }
 
+    getCorrelatedTracesView() {
+        return this.page.locator('.telemetry-correlation-traces').first();
+    }
+
+    getCorrelationNoTracesState() {
+        return this.page.locator('[data-test^="correlation-no-traces-state"]');
+    }
+
     /**
      * Clicks on the Correlated Traces tab
      * @returns {Promise<void>}
@@ -10704,6 +10712,10 @@ export class LogsPage {
         ]);
         const result = await anyVisible;
         testLogger.info(`Visualize tab content visible: ${result}`);
+    }
+
+    getVisualizeToggle() {
+        return this.page.locator(this.visualizeToggle);
     }
 
     /**

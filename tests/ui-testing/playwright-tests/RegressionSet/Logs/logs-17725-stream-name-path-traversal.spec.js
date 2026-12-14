@@ -48,9 +48,7 @@ test.describe("Logs schema prefetch keeps a URL stream name inside the streams A
       );
 
       await page.goto("/web/logs");
-      await expect(
-        page.locator('[data-test="logs-search-bar-date-time-dropdown"]'),
-      ).toBeVisible();
+      await pm.logsPage.expectDateTimeButtonVisible();
       expect(new URL(page.url()).pathname).not.toContain("login");
     },
   );

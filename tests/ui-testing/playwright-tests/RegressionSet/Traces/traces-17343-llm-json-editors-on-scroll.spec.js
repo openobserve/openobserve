@@ -6,6 +6,7 @@ const {
 } = require("../../utils/enhanced-baseFixtures.js");
 const testLogger = require("../../utils/test-logger.js");
 const PageManager = require("../../../pages/page-manager.js");
+const { deleteStream } = require("../../utils/traces-api.js");
 
 const MESSAGES = 150;
 // The renderer keeps at most 50 recently viewed editors; one per message froze the tab.
@@ -13,6 +14,7 @@ const MAX_LIVE_EDITORS = 50;
 
 test.describe("LLM Preview mounts JSON message editors as they scroll in (#17343, #17367)", () => {
   let pm;
+  let streamName;
 
   test.beforeEach(async ({ page }, testInfo) => {
     testLogger.testStart(testInfo.title, testInfo.file);
@@ -20,12 +22,17 @@ test.describe("LLM Preview mounts JSON message editors as they scroll in (#17343
     pm = new PageManager(page);
   });
 
+  test.afterEach(async ({ request }) => {
+    if (streamName) await deleteStream(request, streamName);
+    streamName = undefined;
+  });
+
   test(
     "expanding 150 JSON tool results mounts only the editors in view",
     { tag: ["@bug-17343", "@P3", "@regression", "@tracesRegression"] },
     async ({ page }) => {
       const suffix = generateUUID();
-      const streamName = `trace_17343_${suffix}`;
+      streamName = `trace_17343_${suffix}`;
       const spanName = `chat ${suffix}`;
       const messages = Array.from({ length: MESSAGES }, (_, i) => ({
         role: "tool",
@@ -56,25 +63,19 @@ test.describe("LLM Preview mounts JSON message editors as they scroll in (#17343
       await pm.tracesPage.expectPreviewTabVisible();
       await pm.tracesPage.clickLlmExpandButton();
 
-      const pane = pm.tracesPage.getLlmInputPane();
-      const boxes = pane.locator(".message-content-json");
+      const boxes = pm.tracesPage.getLlmInputJsonMessages();
+      const editors = pm.tracesPage.getLlmInputEditors();
       await expect(boxes).toHaveCount(MESSAGES);
-      await expect(pane.locator(".monaco-editor").first()).toBeVisible();
-      expect(await pane.locator(".monaco-editor").count()).toBeLessThanOrEqual(
-        MAX_LIVE_EDITORS,
-      );
+      await expect(editors.first()).toBeVisible();
+      expect(await editors.count()).toBeLessThanOrEqual(MAX_LIVE_EDITORS);
       await expect(
-        pane
-          .locator('[data-test="traces-llm-content-renderer-json-placeholder"]')
-          .first(),
+        pm.tracesPage.getLlmInputJsonPlaceholders().first(),
       ).toBeAttached();
 
       const last = boxes.nth(MESSAGES - 1);
       await last.scrollIntoViewIfNeeded();
-      await expect(last.locator(".monaco-editor")).toBeVisible();
-      expect(await pane.locator(".monaco-editor").count()).toBeLessThanOrEqual(
-        MAX_LIVE_EDITORS,
-      );
+      await expect(pm.tracesPage.getLlmInputEditors(last)).toBeVisible();
+      expect(await editors.count()).toBeLessThanOrEqual(MAX_LIVE_EDITORS);
     },
   );
 });

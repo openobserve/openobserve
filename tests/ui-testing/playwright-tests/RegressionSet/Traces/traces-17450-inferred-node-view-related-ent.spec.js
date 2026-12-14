@@ -78,18 +78,11 @@ test.describe(
           "default",
         );
 
-        const viewRelated = page.locator(
-          '[data-test="service-graph-node-panel-view-related-btn"]',
-        );
-        const tracesItem = page.locator(
-          '[data-test="service-graph-node-panel-view-related-traces-btn"]',
-        );
-        const logsItem = page.locator(
-          '[data-test="service-graph-node-panel-view-related-logs-btn"]',
-        );
+        const tracesItem = pm.serviceGraphPage.getViewRelatedTracesItem();
+        const logsItem = pm.serviceGraphPage.getViewRelatedLogsItem();
 
         await pm.serviceGraphPage.clickNodeByName(CALLER);
-        await viewRelated.click();
+        await pm.serviceGraphPage.openViewRelatedMenu();
         await expect(tracesItem).toBeVisible();
         await expect(logsItem).toBeVisible();
         await page.keyboard.press("Escape");
@@ -98,7 +91,7 @@ test.describe(
         await pm.serviceGraphPage.expectSidePanelServiceName(
           INFERRED_DATASTORE,
         );
-        await viewRelated.click();
+        await pm.serviceGraphPage.openViewRelatedMenu();
         await expect(tracesItem).toBeVisible();
         await expect(logsItem).toHaveCount(0);
       },

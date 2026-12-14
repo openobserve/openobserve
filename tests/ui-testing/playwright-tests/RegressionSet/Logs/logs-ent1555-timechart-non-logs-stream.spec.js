@@ -59,14 +59,10 @@ test.describe("Timechart is off on a traces stream instead of failing with a 400
           logs_visualize_toggle: "visualize",
         }),
       );
-      await expect(
-        page.locator('[data-test="logs-logs-toggle"]'),
-      ).toHaveAttribute("data-state", "on", {
-        timeout: 30000,
-      });
+      await pm.logsPage.expectLogsTabSelected(30000);
       await pm.logsPage.waitForSearchResultRows(60000);
 
-      const timechart = page.locator('[data-test="logs-visualize-toggle"]');
+      const timechart = pm.logsPage.getVisualizeToggle();
       await expect(timechart).toBeDisabled();
       await expect
         .poll(() =>
