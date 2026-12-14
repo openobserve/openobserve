@@ -29,16 +29,12 @@ use std::time::Instant;
 use ::search::datafusion::physical_plan::streaming_aggs_exec;
 use config::{
     cluster::LOCAL_NODE,
-    meta::{
-        search::{
-            CAPPED_RESULTS_MSG, PARTIAL_ERROR_RESPONSE_MESSAGE, Request, Response, StreamResponses,
-        },
-        self_reporting::usage::{RequestStats, UsageType},
+    meta::search::{
+        CAPPED_RESULTS_MSG, PARTIAL_ERROR_RESPONSE_MESSAGE, Request, Response, StreamResponses,
     },
     utils::time::now_micros,
 };
 use tokio::sync::mpsc;
-use usage_reporting::report_request_usage_stats;
 
 pub use self::multi::{QueryError, stream_multi_search};
 use self::{
@@ -51,13 +47,14 @@ use self::{
 pub use crate::vrl::is_result_array_skip_vrl;
 use crate::{
     cache::rows::RowsCacheKey,
-    cluster::{self, StreamingAggs, UsageReport, search_role},
-    input::{SearchInput, SearchMode, Usage},
+    cluster::{self, StreamingAggs, search_role},
+    input::{SearchInput, SearchMode},
     inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
     partition::{
         self, PartitionPlan,
         by_time::{RowsPartition, RowsSource},
     },
+    usage::{Served, report_partition},
     vrl::SearchVrl,
 };
 
@@ -170,11 +167,18 @@ impl<'a> PartitionedSearch<'a> {
                 self.drop_streaming_aggs();
                 return Err(e);
             }
-            if let Some(started_at) = cache_hit_at
-                && self.usage_report().reports(part_req.search_type)
-            {
-                let streams = &self.finish.all_streams;
-                report_cache_hit(input, streams, &part_trace_id, &part_req, &res, started_at).await;
+            if let Some(started_at) = cache_hit_at {
+                let streams = || self.finish.all_streams.clone();
+                report_partition(
+                    input,
+                    &part_trace_id,
+                    &part_req,
+                    &res,
+                    Served::Cached,
+                    streams,
+                    started_at,
+                )
+                .await;
             }
             if !self.send_chunk(res, (start_time, end_time), last).await {
                 break;
@@ -260,19 +264,12 @@ impl<'a> PartitionedSearch<'a> {
             .streaming_id
             .as_deref()
             .map(|id| StreamingAggs { id, slice_only });
-        let mut res = cluster::search(input, trace_id, req, streaming, self.usage_report()).await?;
+        let mut res = cluster::search(input, trace_id, req, streaming).await?;
 
         res.set_took(start.elapsed().as_millis() as usize);
         res.set_trace_id(trace_id.to_string());
         add_partial_error_message(&mut res);
         Ok(res)
-    }
-
-    fn usage_report(&self) -> UsageReport<'a> {
-        match self.input.usage {
-            Usage::Always => UsageReport::Always(self.input.dashboard_info.as_ref()),
-            Usage::ByType => UsageReport::ByType,
-        }
     }
 
     /// Cuts a partition result down to its share of the requested page.
@@ -440,44 +437,6 @@ fn add_partial_error_message(res: &mut Response) {
         res.function_error
             .push(PARTIAL_ERROR_RESPONSE_MESSAGE.to_string());
     }
-}
-
-/// Writes the Search usage row of a partition the row cache served, counting the rows it sent.
-async fn report_cache_hit(
-    input: &SearchInput,
-    all_streams: &str,
-    trace_id: &str,
-    req: &Request,
-    res: &Response,
-    started_at: i64,
-) {
-    let query = &req.query;
-    let req_stats = RequestStats {
-        records: res.hits.len() as i64,
-        response_time: res.took as f64,
-        request_body: Some(query.sql.clone()),
-        function: query.query_fn.clone().filter(|f| !f.is_empty()),
-        user_email: input.user_id.clone(),
-        min_ts: Some(query.start_time),
-        max_ts: Some(query.end_time),
-        search_type: req.search_type,
-        search_event_context: req.search_event_context.clone(),
-        trace_id: Some(trace_id.to_string()),
-        result_cache_ratio: Some(res.result_cache_ratio),
-        dashboard_info: input.dashboard_info.clone(),
-        ..Default::default()
-    };
-    let num_fn = u16::from(req_stats.function.is_some());
-    report_request_usage_stats(
-        req_stats,
-        &input.org_id,
-        all_streams,
-        input.stream_type,
-        UsageType::Search,
-        num_fn,
-        started_at,
-    )
-    .await;
 }
 
 #[cfg(test)]

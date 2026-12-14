@@ -20,12 +20,7 @@ use arrow::array::RecordBatch;
 use config::{
     cluster::LOCAL_NODE,
     get_config, ider,
-    meta::{
-        dashboards::usage_report::DashboardInfo,
-        search,
-        self_reporting::usage::{RequestStats, UsageType},
-        sql::resolve_stream_names,
-    },
+    meta::{search, sql::resolve_stream_names},
     utils::time::now_micros,
 };
 use infra::errors::Error;
@@ -35,7 +30,6 @@ use opentelemetry::trace::TraceContextExt;
 use proto::cluster_rpc::SearchQuery;
 use tracing::Instrument;
 use tracing_opentelemetry::OpenTelemetrySpanExt;
-use usage_reporting::report_request_usage_stats;
 
 use crate::{
     LeaderInfo, SEARCH_SERVER,
@@ -44,40 +38,12 @@ use crate::{
     inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
     partition,
     sql::Sql,
+    usage::{Served, report_partition},
 };
 
 /// The result of search in cluster
 /// data, scan_stats, wait_in_queue, is_partial, partial_err
 pub(crate) type SearchResult = (Vec<RecordBatch>, search::ScanStats, usize, bool, String);
-/// Whether one `search` call writes its own Search usage row.
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum UsageReport<'a> {
-    /// Only for search types that no outer caller reports.
-    ByType,
-    /// Names the dashboard panel that ran the search, if any.
-    Always(Option<&'a DashboardInfo>),
-}
-
-impl UsageReport<'_> {
-    pub(crate) fn reports(self, search_type: Option<search::SearchEventType>) -> bool {
-        match self {
-            Self::Always(_) => true,
-            Self::ByType => search_type.is_some_and(|t| {
-                !matches!(
-                    t,
-                    search::SearchEventType::UI
-                        | search::SearchEventType::Dashboards
-                        | search::SearchEventType::Values
-                        | search::SearchEventType::Other
-                        | search::SearchEventType::Alerts
-                        | search::SearchEventType::DerivedStream
-                        | search::SearchEventType::PublicDashboard
-                )
-            }),
-        }
-    }
-}
-
 /// The streaming aggregation a partition search belongs to; only the engine sets it.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct StreamingAggs<'a> {
@@ -92,7 +58,6 @@ pub(crate) async fn search(
     trace_id: &str,
     in_req: &search::Request,
     streaming: Option<StreamingAggs<'_>>,
-    usage: UsageReport<'_>,
 ) -> Result<search::Response, Error> {
     let (org_id, stream_type) = (input.org_id.as_str(), input.stream_type);
     let user_id = input.user_id.clone();
@@ -126,7 +91,6 @@ pub(crate) async fn search(
     let req_clusters = in_req.clusters.clone();
 
     let query: SearchQuery = in_req.query.clone().try_into()?;
-    let req_query = query.clone();
     let mut request = config::datafusion::request::Request::new(
         trace_id.clone(),
         org_id.to_string(),
@@ -235,59 +199,16 @@ pub(crate) async fn search(
     match res {
         Ok(mut res) => {
             res.set_work_group(work_group.clone());
-            let time = start.elapsed().as_secs_f64();
-            if usage.reports(in_req.search_type) {
-                let stream_name = match resolve_stream_names(&req_query.sql) {
-                    Ok(v) => v.join(","),
-                    Err(e) => {
-                        log::error!("ParseSQLError(report_usage: parse sql error: {e:?})");
-                        "".to_string()
-                    }
-                };
-                let req_stats = RequestStats {
-                    records: res.hits.len() as i64,
-                    response_time: time * 1000.0,
-                    size: res.scan_size as f64,
-                    scan_files: if res.scan_files > 0 {
-                        Some(res.scan_files as i64)
-                    } else {
-                        None
-                    },
-                    request_body: Some(req_query.sql.clone()),
-                    function: if req_query.query_fn.is_empty() {
-                        None
-                    } else {
-                        Some(req_query.query_fn.clone())
-                    },
-                    user_email: user_id,
-                    min_ts: Some(req_query.start_time),
-                    max_ts: Some(req_query.end_time),
-                    cached_ratio: Some(res.cached_ratio),
-                    search_type: in_req.search_type,
-                    search_event_context: in_req.search_event_context.clone(),
-                    trace_id: Some(trace_id),
-                    took_wait_in_queue: Some(res.took_detail.wait_in_queue),
-                    work_group,
-                    result_cache_ratio: Some(res.result_cache_ratio),
-                    dashboard_info: match usage {
-                        UsageReport::Always(dashboard_info) => dashboard_info.cloned(),
-                        _ => None,
-                    },
-                    peak_memory_usage: res.peak_memory_usage,
-                    ..Default::default()
-                };
-                let num_fn = if req_query.query_fn.is_empty() { 0 } else { 1 };
-                report_request_usage_stats(
-                    req_stats,
-                    org_id,
-                    &stream_name,
-                    stream_type,
-                    UsageType::Search,
-                    num_fn,
-                    started_at,
-                )
-                .await;
-            }
+            let response_time = start.elapsed().as_secs_f64() * 1000.0;
+            let served = Served::Searched { response_time };
+            let streams = || match resolve_stream_names(&in_req.query.sql) {
+                Ok(v) => v.join(","),
+                Err(e) => {
+                    log::error!("ParseSQLError(report_usage: parse sql error: {e:?})");
+                    "".to_string()
+                }
+            };
+            report_partition(input, &trace_id, in_req, &res, served, streams, started_at).await;
             Ok(res)
         }
         Err(e) => {
@@ -326,18 +247,6 @@ pub(crate) fn search_role() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn test_usage_report_by_type_skips_types_an_outer_caller_reports() {
-        use config::meta::search::SearchEventType as T;
-        assert!(UsageReport::ByType.reports(Some(T::SearchJob)));
-        assert!(UsageReport::ByType.reports(Some(T::RUM)));
-        assert!(!UsageReport::ByType.reports(Some(T::UI)));
-        assert!(!UsageReport::ByType.reports(Some(T::Alerts)));
-        assert!(!UsageReport::ByType.reports(None));
-        assert!(UsageReport::Always(None).reports(Some(T::Alerts)));
-        assert!(UsageReport::Always(None).reports(None));
-    }
 
     #[test]
     fn test_an_unset_trace_id_gets_a_fresh_one() {
