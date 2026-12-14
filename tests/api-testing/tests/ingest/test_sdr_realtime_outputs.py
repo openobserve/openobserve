@@ -1,17 +1,5 @@
-"""
-Sensitive-data redaction — realtime alerts and realtime pipelines see search-time redaction.
-
-A field protected only at search time is stored raw, so a realtime alert or a realtime
-pipeline that reads records during ingestion must rewrite them the way a redacted search
-returns them: the alert condition, the notification rows and every pipeline output carry
-`[REDACTED]`, and no output carries the raw `_original`.
-
-Notifications are delivered back into this instance's own ingest API (sink streams), as in
-`alerts/test_template_time_millis.py`, so the test reads what was actually sent. Root reads
-the sinks: they carry no association, so root sees exactly what was stored or delivered.
-
-ENTERPRISE ONLY. A build without it has no `re_patterns` routes, so the suite skips.
-"""
+"""Realtime alert and pipeline outputs of a search-time-protected field carry `[REDACTED]`.
+No output carries `_original`. Enterprise only: without `re_patterns` routes the suite skips."""
 
 import base64
 import json
@@ -300,11 +288,8 @@ def _build(session, base_url, cleanup):
 
 
 def _deliver(session, base_url, names):
-    """Ingests the protected record until the alert sink and the pipeline copy both have it.
-
-    A record ingested before the alert or pipeline reached the ingest path cannot reach
-    them, so the record is sent again until both outputs show up.
-    """
+    """Re-sends the protected record until the alert sink and pipeline copy both have it:
+    a record ingested before the alert or pipeline is live never reaches them."""
     record = [{"level": "error", "email": RAW_EMAIL, "msg": "x"}]
 
     def delivered():
