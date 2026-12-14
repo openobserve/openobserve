@@ -80,6 +80,7 @@ export class MetricsExplorerPage {
         this.alertStreamName = '[data-test="add-alert-stream-name-select-dropdown"]';
         this.detailDrilldown = '[data-test="metrics-detail-drilldown"]';
         this.detailDrilldownLock = '[data-test="metrics-detail-drilldown-lock"]';
+        this.detailDrilldownService = '[data-test="metrics-detail-drilldown-service"]';
         this.tooltipContent = '[data-test="o-tooltip-content"]';
         this.breakdownTopk = '[data-test="metrics-breakdown-topk"]';
         this.breakdownBack = '[data-test="metrics-breakdown-back"]';
@@ -144,6 +145,15 @@ export class MetricsExplorerPage {
             .locator(this.explorerRoot)
             .waitFor({ state: 'visible', timeout: 30000 })
             .catch(() => {});
+    }
+
+    /** Navigate to the explorer of a given org, for specs that work in an org of their own. */
+    async gotoExplorerInOrg(org, params = {}) {
+        const url = new URL(`${process.env.ZO_BASE_URL}/web/metrics`);
+        url.searchParams.set('org_identifier', org);
+        for (const [key, value] of Object.entries(params)) url.searchParams.set(key, String(value));
+        await this.page.goto(url.href);
+        await this.page.locator(this.explorerRoot).waitFor({ state: 'visible', timeout: 30000 });
     }
 
     /** Navigate to a fully-formed URL (deep-link cases that must not be rebuilt). */
@@ -513,6 +523,25 @@ export class MetricsExplorerPage {
         await button.locator('xpath=..').hover();
         await expect(this.page.locator(this.tooltipContent)).toContainText(tooltipText, {
             timeout: 10000,
+        });
+    }
+
+    /** Opens the enabled drilldown and returns the body of the `_correlate` request the menu sends. */
+    async openDrilldownAndCaptureCorrelate() {
+        const button = this.page.locator(this.detailDrilldown);
+        await expect(button).toBeEnabled({ timeout: 30000 });
+        const request = this.page.waitForRequest(
+            (r) => r.method() === 'POST' && r.url().includes('/service_streams/_correlate'),
+            { timeout: 30000 },
+        );
+        await button.click();
+        return (await request).postDataJSON();
+    }
+
+    /** The service the drilldown menu says it opens. */
+    async expectDrilldownService(service) {
+        await expect(this.page.locator(this.detailDrilldownService)).toContainText(service, {
+            timeout: 30000,
         });
     }
 
