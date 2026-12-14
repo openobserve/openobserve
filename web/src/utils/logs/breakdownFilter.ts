@@ -44,15 +44,3 @@ export const emptyValueFieldType = (
     .filter((stream) => selected.includes(stream.name))
     .flatMap((stream) => (stream.schema ?? []).filter((f) => f.name === field).map((f) => f.type))
     .find((type) => !STRING_TYPES.includes(type)) ?? listedType;
-
-// The (empty) series counts NULL and "" rows together, so its filter matches both.
-export const getEmptyBreakdownFilter = (
-  field: string,
-  action: "include" | "exclude",
-  quote: (f: string) => string,
-  fieldType?: string,
-): string => {
-  const conditions = emptyValueConditions(field, action, quote, fieldType);
-  const joined = conditions.join(action === "include" ? " OR " : " AND ");
-  return conditions.length > 1 ? `(${joined})` : joined;
-};

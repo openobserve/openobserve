@@ -14,6 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { describe, expect, it } from "vitest";
+import store from "@/stores";
 import {
   buildGroupsDistinctSql,
   buildGroupsSparklineSql,
@@ -234,6 +235,17 @@ describe("groupTerm", () => {
       `("http.method" IS NULL OR "http.method" = '')`,
     );
     expect(groupTerm("ServiceName", "api", "include")).toBe(`"ServiceName" = 'api'`);
+  });
+
+  it("quotes a field name that is an SQL word", () => {
+    const zoConfig = store.state.zoConfig;
+    store.state.zoConfig = { ...zoConfig, sql_reserved_keywords: ["ORDER"] };
+    try {
+      expect(groupTerm("order", "o2", "include")).toBe(`"order" = 'o2'`);
+      expect(groupTerm("service_name", "cart", "include")).toBe("service_name = 'cart'");
+    } finally {
+      store.state.zoConfig = zoConfig;
+    }
   });
 });
 

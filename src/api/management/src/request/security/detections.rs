@@ -39,7 +39,6 @@ use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
 use serde::{Deserialize, Serialize};
 use svix_ksuid::Ksuid;
-use utoipa::ToSchema;
 
 use super::{
     guard_stream_reads, marks_siem, security_allowed,
@@ -56,7 +55,7 @@ const PREVIEW_CONCURRENCY: usize = 8;
 /// Run interval a preview assumes when the draft names none, the create dialog's default.
 const DEFAULT_FREQUENCY_MINUTES: i64 = 15;
 
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize)]
 pub struct UpdateDetectionRequest {
     /// The rule or correlation file, as the author edited it.
     pub rule_yaml: String,
@@ -78,7 +77,7 @@ pub struct UpdateDetectionRequest {
     pub case_options: Option<CaseOptions>,
 }
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
 pub struct UpdatedDetection {
     pub id: String,
     pub name: String,
@@ -89,7 +88,7 @@ pub struct UpdatedDetection {
     pub silence: i64,
 }
 
-#[derive(Debug, Default, Deserialize, ToSchema)]
+#[derive(Debug, Default, Deserialize)]
 pub struct DetectionPreviewRequest {
     /// A pasted rule or correlation file; takes precedence over `rule_id`.
     #[serde(default)]
@@ -113,7 +112,7 @@ pub struct DetectionPreviewRequest {
     pub alert_id: Option<String>,
 }
 
-#[derive(Debug, Default, Serialize, ToSchema)]
+#[derive(Debug, Default, Serialize)]
 pub struct DetectionPreviewResponse {
     /// The range the windows actually covered, in microseconds; may start later than requested.
     pub range_start: i64,
@@ -140,32 +139,6 @@ pub struct DetectionPreviewResponse {
     pub error: Option<String>,
 }
 
-/// UpdateSecurityDetection
-#[utoipa::path(
-    put,
-    path = "/{org_id}/security/detections/{alert_id}",
-    context_path = "/api",
-    tag = "Security",
-    operation_id = "UpdateSecurityDetection",
-    summary = "Edit a detection's Sigma rule, stream and schedule in place",
-    description = "Recompiles the edited Sigma rule on the stream and saves its SQL, stream, schedule and Sigma attributes together, so the stored rule and the query it runs never diverge. The detection keeps its name, history and cases.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("alert_id" = String, Path, description = "The detection's alert id"),
-    ),
-    request_body(content = UpdateDetectionRequest, content_type = "application/json"),
-    responses(
-        (status = 200, description = "The saved detection", content_type = "application/json", body = UpdatedDetection),
-        (status = 400, description = "The rule does not parse or cannot run on the stream", content_type = "application/json"),
-        (status = 403, description = "Needs the Security write grant and the alert's update permission", content_type = "application/json"),
-        (status = 404, description = "Detection not found", content_type = "application/json"),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Security", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    ),
-)]
 pub async fn update_detection(
     Path((org_id, alert_id)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,
@@ -303,29 +276,6 @@ pub async fn update_detection(
     }
 }
 
-/// PreviewSecurityDetection
-#[utoipa::path(
-    post,
-    path = "/{org_id}/security/detections/preview",
-    context_path = "/api",
-    tag = "Security",
-    operation_id = "PreviewSecurityDetection",
-    summary = "Run a draft detection over history the way the scheduler would",
-    description = "Compiles the rule for the stream and evaluates it over the last hour, day or week: a correlation in the scheduler's own sliding windows with its de-duplication, a single-event rule over the whole range. Reports the firings per window and the exact range evaluated. Read-only",
-    security(("Authorization" = [])),
-    params(("org_id" = String, Path, description = "Organization name")),
-    request_body(content = DetectionPreviewRequest, content_type = "application/json"),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = DetectionPreviewResponse),
-        (status = 400, description = "Bad Request", content_type = "application/json"),
-        (status = 403, description = "Forbidden", content_type = "application/json"),
-        (status = 404, description = "Rule not found", content_type = "application/json"),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Security", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    ),
-)]
 pub async fn preview_detection(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
