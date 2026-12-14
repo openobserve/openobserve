@@ -15,13 +15,7 @@ all POST /api/v2/{org_id}/incidents/events | the handler answers serde_json::jso
 all POST /api/v2/{org_id}/incidents/events/{token} | the handler answers serde_json::json!({accepted, rejected, errors}) built in place
 all POST /api/v2/{org_id}/incidents/integrations/{integration_id}/rotate | the handler answers serde_json::json!({token}) built in place
 all GET /api/v2/{org_id}/incidents/integrations/{integration_id}/senders | the handler answers serde_json::json!({senders}) built in place
-ent DELETE /api/{org_id}/ai/chats | the handler answers serde_json::json!({deleted}) built in place
-ent DELETE /api/{org_id}/ai/chats/{session_id} | the handler answers serde_json::json!({deleted}) built in place
-ent PATCH /api/{org_id}/ai/chats/{session_id} | the handler answers serde_json::json!({title}) built in place
-ent POST /api/{org_id}/ai/chats/{session_id}/cancel | the handler answers serde_json::json!({cancelled, active}) built in place
-ent POST /api/{org_id}/ai/confirm/{session_id} | the AI agent's JSON reply is passed through as a serde_json::Value
 ent POST /api/{org_id}/ai/feedback | the AI agent client returns its reply as a serde_json::Value
-ent DELETE /api/{org_id}/ai/shares/{share_id} | the handler answers serde_json::json!({revoked}) built in place
 all POST /api/{org_id}/alerts/destinations/jira/setup | core jira::setup returns a serde_json::Value
 all GET /api/{org_id}/alerts/slo-eligible | the handler answers serde_json::json!({list}) built in place
 all GET /api/{org_id}/announcements | enterprise answers o2-enterprise AnnouncementsResponse, OSS an empty json!({banners, now}); one annotation serves both builds
@@ -130,17 +124,3 @@ ent PUT /api/v2/{org_id}/autoobserve/settings/paging | the handler answers o2-en
 ent GET /api/v2/{org_id}/autoobserve/streams/volume | the handler answers o2-enterprise SeriesList, which derives no schema
 ent GET /api/v2/{org_id}/autoobserve/suggestions | the handler answers the o2-enterprise AutoObserve engine's response, which derives no schema
 all POST /api/v2/{org_id}/alerts/incidents | the handler answers serde_json::json!({incident_id, created}) built in place
-ent GET /api/{org_id}/ai_factory/overview | the AI Factory service assembles this body as a serde_json::Value
-ent GET /api/{org_id}/ai_factory/attribution | the AI Factory service assembles this body as a serde_json::Value
-ent GET /api/{org_id}/ai_factory/racks | the AI Factory service assembles this body as a serde_json::Value
-ent GET /api/{org_id}/ai_factory/racks/{rack} | the AI Factory service assembles this body as a serde_json::Value
-ent GET /api/{org_id}/ai_factory/hosts/{hostname} | the AI Factory service assembles this body as a serde_json::Value
-ent GET /api/{org_id}/ai_factory/gpus/{uuid} | the AI Factory service assembles this body as a serde_json::Value
-ent GET /api/{org_id}/ai_factory/workloads | the AI Factory service assembles this body as a serde_json::Value
-ent GET /api/{org_id}/ai_factory/workloads/{workload_id} | the AI Factory service assembles this body as a serde_json::Value
-ent GET /api/{org_id}/ai_factory/tenants | the AI Factory service assembles this body as a serde_json::Value
-ent GET /api/{org_id}/ai_factory/tenants/{tenant_id} | the AI Factory service assembles this body as a serde_json::Value
-ent GET /api/{org_id}/ai_factory/incidents/{incident_id}/impact | the AI Factory service assembles this body as a serde_json::Value
-ent GET /api/{org_id}/ai_factory/settings | the AI Factory service assembles this body as a serde_json::Value
-ent PUT /api/{org_id}/ai_factory/settings | the AI Factory service validates and returns the settings document as a serde_json::Value
-ent GET /api/{org_id}/ai_factory/dashboards/{name} | the AI Factory dashboard is a stored dashboard definition served as a serde_json::Value
