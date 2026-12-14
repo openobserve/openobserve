@@ -48,8 +48,9 @@ vi.mock("@/lib/feedback/Toast/useToast", () => ({
   toast: vi.fn(),
 }));
 
-// Navigating to "roles" or "editRole" lazy-loads these pages, large import graphs no test renders.
+// The router's first stop (home) and "roles"/"editRole" lazy-load these pages, large graphs no test renders.
 vi.mock("@/layouts/MainLayout.vue", () => ({ default: { render: () => null } }));
+vi.mock("@/views/HomeView.vue", () => ({ default: { render: () => null } }));
 vi.mock("@/views/IdentityAccessManagement.vue", () => ({ default: { render: () => null } }));
 vi.mock("@/components/iam/roles/EditRole.vue", () => ({ default: { render: () => null } }));
 
@@ -186,7 +187,6 @@ describe("AppRoles - start-from deep link", () => {
     expect((wrapper.vm as any).showAddGroup).toBe(true);
     expect((wrapper.vm as any).deepLinkStartFrom).toBe("soc_analyst");
     expect(router.currentRoute.value.query.startFrom).toBeUndefined();
-    wrapper.unmount();
   });
 });
 
@@ -730,7 +730,6 @@ describe("list view state", () => {
     expect(w.vm.currentPage).toBe(2);
     expect(w.vm.sortBy).toBe("role_name");
     expect(w.vm.sortOrder).toBe("desc");
-    w.unmount();
   });
 
   it("saves list state so it survives unmount", async () => {
@@ -784,7 +783,6 @@ describe("AppRoles - editor drafts", () => {
 
     expect(deleteRole).toHaveBeenCalledTimes(1);
     expect(readEditorDraft(draftOf("Admin"))).toBeNull();
-    wrapper.unmount();
   });
 
   it("drops the drafts of the roles a bulk delete removed, and keeps the rest", async () => {
@@ -810,7 +808,6 @@ describe("AppRoles - editor drafts", () => {
 
     expect(deleteRole).toHaveBeenCalledTimes(1);
     expect(readEditorDraft(draftOf("Admin"))).not.toBeNull();
-    wrapper.unmount();
   });
 });
 
