@@ -22,6 +22,8 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use common::meta::http::{ERROR_HEADER, HttpResponse as MetaHttpResponse, error_header_value};
+#[cfg(feature = "enterprise")]
+use config::meta::audit::{ChangeAction, ObjectType};
 use config::meta::{
     pipeline::PipelineDependencyItem,
     stream::{StreamParams, StreamType},
@@ -76,6 +78,20 @@ async fn cleanup_related_resources(
     crate::alerts::alert::delete_many_for_cascade(client, &org_id, &alert_ids)
         .await
         .map_err(alert_cleanup_error)?;
+    #[cfg(feature = "enterprise")]
+    let reason = format!("deleted with stream {stream_type}/{stream_name}");
+    #[cfg(feature = "enterprise")]
+    for alert_id in &alert_ids {
+        audit::record_change(audit::Change {
+            reason: Some(reason.clone()),
+            ..audit::Change::new(
+                &org_id,
+                ObjectType::Alert,
+                &alert_id.to_string(),
+                ChangeAction::Delete,
+            )
+        });
+    }
 
     for pipeline in
         crate::pipeline::db::get_by_stream(&StreamParams::new(&org_id, &stream_name, stream_type))
@@ -98,6 +114,16 @@ async fn cleanup_related_resources(
             )
                 .into_response());
         }
+        #[cfg(feature = "enterprise")]
+        audit::record_change(audit::Change {
+            reason: Some(reason.clone()),
+            ..audit::Change::new(
+                &org_id,
+                ObjectType::Pipeline,
+                &pipeline.id,
+                ChangeAction::Delete,
+            )
+        });
     }
 
     Ok(())
@@ -179,5 +205,46 @@ mod tests {
         assert!(message.contains("'geo'"), "{message}");
         assert!(message.contains("1 pipeline(s)"), "{message}");
         assert!(message.contains("enrich_logs"), "{message}");
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn a_stream_delete_records_each_alert_it_takes_with_it() {
+        static ONCE: tokio::sync::OnceCell<()> = tokio::sync::OnceCell::const_new();
+        if std::env::var("ZO_META_STORE").is_err() {
+            eprintln!("skipped: needs the meta store CI configures through ZO_META_STORE");
+            return;
+        }
+        ONCE.get_or_init(|| async {
+            infra::db_init().await.expect("meta store");
+            infra::table::migrate().await.expect("migrations");
+        })
+        .await;
+        let org = format!("stream_cascade_{}", config::utils::time::now_micros());
+        crate::alerts::alert::create_default_alerts_folder(&org)
+            .await
+            .unwrap();
+        let mut alert = config::meta::alerts::alert::Alert::default();
+        alert.name = "on_checkout".into();
+        alert.stream_name = "checkout".into();
+        let conn = infra::db::get_orm_client_rw().await;
+        let stored = db::alerts::alert::create(conn, &org, "default", alert, false)
+            .await
+            .unwrap();
+        let id = stored.id.unwrap().to_string();
+
+        let capture = audit::capture_changes();
+        let deleted = (id.as_str(), "deleted with stream logs/checkout");
+        for (stream, want) in [("other", vec![]), ("checkout", vec![deleted])] {
+            let cleaned = cleanup_related_resources(org.clone(), stream.into(), StreamType::Logs);
+            assert!(cleaned.await.is_ok(), "{stream}");
+            let rows: Vec<_> = capture.take().into_iter().map(|row| row.v2).collect();
+            let got: Vec<_> = rows
+                .iter()
+                .filter(|row| row.action == Some(ChangeAction::Delete))
+                .filter_map(|row| Some((row.object_id.as_deref()?, row.reason.as_deref()?)))
+                .collect();
+            assert_eq!(got, want, "{stream}");
+        }
     }
 }

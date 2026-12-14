@@ -29,7 +29,6 @@ use infra::table::{
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
 use serde::{Deserialize, Serialize};
-use utoipa::{IntoParams, ToSchema};
 
 use crate::common::meta::http::HttpResponse as MetaHttpResponse;
 
@@ -41,7 +40,7 @@ const MAX_STREAMS: usize = 50;
 const DEFAULT_LIMIT: u64 = 50;
 const MAX_LIMIT: u64 = 200;
 
-#[derive(Deserialize, Serialize, ToSchema)]
+#[derive(Deserialize, Serialize)]
 pub struct QueryHistoryRequest {
     /// `logs`, `traces`, `metrics`, `dbm` or `profiles`; defaults to `metrics`.
     #[serde(default)]
@@ -61,13 +60,13 @@ pub struct QueryHistoryRequest {
     pub context: serde_json::Value,
 }
 
-#[derive(Deserialize, Serialize, ToSchema)]
+#[derive(Deserialize, Serialize)]
 pub struct QueryHistoryStarRequest {
     /// `true` stars the entry, `false` unstars it.
     pub starred: bool,
 }
 
-#[derive(Deserialize, Serialize, ToSchema)]
+#[derive(Deserialize, Serialize)]
 pub struct QueryHistoryEntry {
     /// Entry id.
     pub id: String,
@@ -112,8 +111,7 @@ impl From<Model> for QueryHistoryEntry {
     }
 }
 
-#[derive(Deserialize, IntoParams)]
-#[into_params(parameter_in = Query)]
+#[derive(Deserialize)]
 pub struct QueryHistoryListParams {
     /// Comma list of sources (logs, traces, metrics, dbm, profiles); omitted means metrics.
     pub source: Option<String>,
@@ -137,8 +135,7 @@ pub struct QueryHistoryListParams {
     pub count_only: Option<bool>,
 }
 
-#[derive(Deserialize, IntoParams)]
-#[into_params(parameter_in = Query)]
+#[derive(Deserialize)]
 pub struct QueryHistoryClearParams {
     /// One source or a comma-separated list; all sources when omitted.
     pub source: Option<String>,
@@ -146,55 +143,26 @@ pub struct QueryHistoryClearParams {
     pub include_starred: Option<bool>,
 }
 
-#[derive(Deserialize, Serialize, ToSchema)]
+#[derive(Deserialize, Serialize)]
 pub struct QueryHistoryCountResponse {
     /// Entries matching the filters, ignoring limit and offset.
     pub count: u64,
 }
 
 /// The entries, or with `count_only=true` how many entries match.
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize)]
 #[serde(untagged)]
 pub enum QueryHistoryListResponse {
     Entries(Vec<QueryHistoryEntry>),
     Count(QueryHistoryCountResponse),
 }
 
-#[derive(Deserialize, Serialize, ToSchema)]
+#[derive(Deserialize, Serialize)]
 pub struct QueryHistoryClearResponse {
     /// Number of entries deleted.
     pub deleted: u64,
 }
 
-/// RecordQueryHistory
-
-#[utoipa::path(
-    post,
-    path = "/{org_id}/query_history",
-    context_path = "/api",
-    tag = "Query History",
-    operation_id = "RecordQueryHistory",
-    summary = "Record a query history entry",
-    description = "Records a query the caller ran. A run with the same source and query_key as an existing entry of the caller merges into it: the run count goes up and the latest run time, context and status replace the old ones. Stores nothing and answers 204 when ZO_QUERY_HISTORY_ENABLED is false.",
-    security(
-        ("Authorization"= [])
-    ),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-    ),
-    request_body(content = QueryHistoryRequest, description = "Query and its context", content_type = "application/json"),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = QueryHistoryEntry),
-        (status = 204, description = "Query history is disabled; nothing was stored"),
-        (status = 400, description = "Unknown source or status, query empty, query or context too large, too many streams, or an empty stream name or one with a comma (the message lists them)", content_type = "application/json", body = ()),
-        (status = 413, description = "Request body larger than 128 KB"),
-        (status = 500, description = "Failure", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Query History", "operation": "create"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn record(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
@@ -209,33 +177,6 @@ pub async fn record(
     .await
 }
 
-/// ListQueryHistory
-
-#[utoipa::path(
-    get,
-    path = "/{org_id}/query_history",
-    context_path = "/api",
-    tag = "Query History",
-    operation_id = "ListQueryHistory",
-    summary = "List query history",
-    description = "Lists the caller's query history, most recently run first. With count_only=true it answers {\"count\": n} (QueryHistoryCountResponse), the number of entries the filters match. Empty, or a count of 0, when ZO_QUERY_HISTORY_ENABLED is false.",
-    security(
-        ("Authorization"= [])
-    ),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        QueryHistoryListParams,
-    ),
-    responses(
-        (status = 200, description = "The entries, or with count_only=true the count", content_type = "application/json", body = QueryHistoryListResponse),
-        (status = 400, description = "Unknown source or status, or an offset above 9223372036854775807", content_type = "application/json", body = ()),
-        (status = 500, description = "Failure", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Query History", "operation": "list"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn list(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
@@ -250,33 +191,6 @@ pub async fn list(
     .await
 }
 
-/// ClearQueryHistory
-
-#[utoipa::path(
-    delete,
-    path = "/{org_id}/query_history",
-    context_path = "/api",
-    tag = "Query History",
-    operation_id = "ClearQueryHistory",
-    summary = "Clear the caller's query history",
-    description = "Deletes the caller's query history entries for the given sources, or all sources. Starred entries are kept unless include_starred is true.",
-    security(
-        ("Authorization"= [])
-    ),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        QueryHistoryClearParams,
-    ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = QueryHistoryClearResponse),
-        (status = 400, description = "Unknown source", content_type = "application/json", body = ()),
-        (status = 500, description = "Failure", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Query History", "operation": "delete"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn clear(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
@@ -293,36 +207,6 @@ pub async fn clear(
     }
 }
 
-/// StarQueryHistory
-
-#[utoipa::path(
-    patch,
-    path = "/{org_id}/query_history/{id}",
-    context_path = "/api",
-    tag = "Query History",
-    operation_id = "StarQueryHistory",
-    summary = "Star or unstar a query history entry",
-    description = "Starred entries are kept until deleted. A user can star at most 200 entries per organization, shared across every source (logs, traces, metrics, dbm, profiles).",
-    security(
-        ("Authorization"= [])
-    ),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("id" = String, Path, description = "Entry id"),
-    ),
-    request_body(content = QueryHistoryStarRequest, description = "Starred flag", content_type = "application/json"),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = QueryHistoryEntry),
-        (status = 400, description = "Starred entry limit reached", content_type = "application/json", body = ()),
-        (status = 404, description = "Not found", content_type = "application/json", body = ()),
-        (status = 413, description = "Request body larger than 128 KB"),
-        (status = 500, description = "Failure", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Query History", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn star(
     Path((org_id, id)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,
@@ -338,33 +222,6 @@ pub async fn star(
     }
 }
 
-/// DeleteQueryHistory
-
-#[utoipa::path(
-    delete,
-    path = "/{org_id}/query_history/{id}",
-    context_path = "/api",
-    tag = "Query History",
-    operation_id = "DeleteQueryHistory",
-    summary = "Delete a query history entry",
-    description = "Deletes one of the caller's query history entries.",
-    security(
-        ("Authorization"= [])
-    ),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("id" = String, Path, description = "Entry id"),
-    ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = MetaHttpResponse),
-        (status = 404, description = "Not found", content_type = "application/json", body = ()),
-        (status = 500, description = "Failure", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Query History", "operation": "delete"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn delete(
     Path((org_id, id)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,

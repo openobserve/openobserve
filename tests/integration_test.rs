@@ -1196,7 +1196,7 @@ mod tests {
             .unwrap();
     }
 
-    async fn seed_coverage_rows(org: &str) -> CoverageRows {
+    async fn seed_coverage_rows(org: &str, team: String) -> CoverageRows {
         let check_id = seed_synthetic_with_children(org).await;
         seed_status_page_rows(org, &check_id).await;
         let integration_id = seed_incident_rows(org).await;
@@ -1208,7 +1208,7 @@ mod tests {
             .await
             .unwrap();
         let pricing_model = seed_llm_rows(org).await;
-        let (team_id, response_id, policy_id) = seed_oncall_rows(org).await;
+        let (team_id, response_id, policy_id) = seed_oncall_rows(org, team).await;
         seed_ai_chat_rows(org).await;
         let dek = infra::table::cipher::get_dek(org).await.unwrap();
         CoverageRows {
@@ -1611,29 +1611,26 @@ mod tests {
         row.try_get("", "n").unwrap()
     }
 
-    async fn seed_oncall_rows(org: &str) -> (String, String, String) {
+    /// The org's on-call team, made through the create path, which drops a cached "no team".
+    async fn seed_oncall_team(org: &str) -> String {
+        let name = format!("orgdel {org}");
+        let team = infra::table::oncall_teams::create(org, &name, "UTC", None).await;
+        team.unwrap().id
+    }
+
+    async fn seed_oncall_rows(org: &str, team: String) -> (String, String, String) {
         use infra::table::entity::{
             oncall_delivery_reads, oncall_overrides, oncall_ownership_rules, oncall_policies,
             oncall_response_events, oncall_response_reports, oncall_responses,
-            oncall_routing_config, oncall_schedules, oncall_team_members, oncall_teams,
-            oncall_unavailability, oncall_unrouted_signals, oncall_user_contacts,
+            oncall_routing_config, oncall_schedules, oncall_team_members, oncall_unavailability,
+            oncall_unrouted_signals, oncall_user_contacts,
         };
         use sea_orm::Set;
 
         let now = Utc::now().timestamp_micros();
         let id = config::ider::generate;
         let who = || "oncall@example.com".to_string();
-        let (team, response, policy) = (id(), id(), id());
-        insert_active(oncall_teams::ActiveModel {
-            id: Set(team.clone()),
-            org_id: Set(org.to_string()),
-            name: Set(format!("orgdel {team}")),
-            timezone: Set("UTC".to_string()),
-            created_at: Set(now),
-            updated_at: Set(now),
-            ..Default::default()
-        })
-        .await;
+        let (response, policy) = (id(), id());
         insert_active(oncall_team_members::ActiveModel {
             id: Set(id()),
             team_id: Set(team.clone()),
@@ -3220,6 +3217,11 @@ mod tests {
         )
         .await;
         assert_eq!(status, StatusCode::NOT_FOUND, "a page of a missing org");
+        // The webhook route is enterprise only, so its org guard is called directly.
+        assert!(
+            inactive_org_response(&org).await.is_none(),
+            "an active org's webhook token is accepted"
+        );
 
         db::org_status::broadcast_deleting(&org).await.unwrap();
         let (status, _) = make_request(
@@ -3244,7 +3246,6 @@ mod tests {
             StatusCode::NOT_FOUND,
             "a page cached while its org was active"
         );
-        // The webhook route is enterprise only, so its org guard is called directly.
         let refuses = |r: Option<axum::response::Response>| r.map(|r| r.status());
         assert_eq!(
             refuses(inactive_org_response(&org).await),
@@ -3256,11 +3257,8 @@ mod tests {
             Some(StatusCode::FORBIDDEN),
             "webhook token of a missing org"
         );
+        // Clean-up only: the local coordinator can reorder these events, so nothing reads them.
         db::org_status::set_active(&org).await.unwrap();
-        assert!(
-            inactive_org_response(&org).await.is_none(),
-            "an active org's webhook token is accepted"
-        );
 
         // A probe token whose org row is gone must stop authorizing probe calls (D-11).
         let token =
@@ -3365,6 +3363,8 @@ mod tests {
         // POST /api/organizations generates ids, so the org is created by ingestion instead.
         let org = format!("orgdel{}", run_suffix());
         ingest_one(&app, &headers, &org).await;
+        // Before any alert work, which can cache "org has no team" from a read the insert outruns.
+        let team = seed_oncall_team(&org).await;
 
         // An alert outside the default folder exercises D-05 and the folders FK.
         let (status, body) = make_request(
@@ -3429,8 +3429,9 @@ mod tests {
         let orphan_path = format!("{}{orphan}", get_config().common.data_stream_dir);
         assert!(std::path::Path::new(&orphan_path).exists());
         let kept = format!("orgkeep{}", run_suffix());
-        let gone_rows = seed_coverage_rows(&org).await;
-        let kept_rows = seed_coverage_rows(&kept).await;
+        let kept_team = seed_oncall_team(&kept).await;
+        let gone_rows = seed_coverage_rows(&org, team).await;
+        let kept_rows = seed_coverage_rows(&kept, kept_team).await;
         assert_coverage(&org, &gone_rows, true).await;
         let dashboard_id = seed_raw_routed_rows(&app, &headers, &org).await;
         let shared_templates = seed_shared_templates(&org, &kept).await;
@@ -4028,7 +4029,10 @@ mod tests {
         for writer in writers {
             assert!(writer.await.unwrap());
         }
-        let stored = db::organization::get_org_setting(&org).await.unwrap();
+        // Each writer caches its own copy after its commit, unordered, so read the store.
+        let stored = db::organization::read_org_setting_primary(&org)
+            .await
+            .unwrap();
         assert_eq!(
             stored.cross_links.len(),
             16,
@@ -8600,9 +8604,12 @@ mod tests {
             config::meta::stream::StreamType::EnrichmentTables,
             table_name
         );
-        let stream_schemas = STREAM_SCHEMAS.read().await;
-        assert!(stream_schemas.contains_key(&schema_key));
-        drop(stream_schemas);
+        // Only the schema watcher fills the versions cache, from the stored schema's event.
+        let key = &schema_key;
+        eventually("the schema versions cache", || async move {
+            STREAM_SCHEMAS.read().await.contains_key(key)
+        })
+        .await;
 
         // Verify latest schema cache was updated
         let stream_schemas_latest = STREAM_SCHEMAS_LATEST.read().await;

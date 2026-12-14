@@ -229,6 +229,7 @@ vi.mock("vue-router", async () => {
 import ServicesCatalog from "./ServicesCatalog.vue";
 import config from "@/aws-exports";
 import serviceVersionsService from "@/services/service_versions";
+import { NO_ENV } from "@/services/service_versions.envs";
 import { catalogFilterEmptyText, healthWithheld } from "./servicesCatalogVersions";
 import { serviceKeySql } from "@/utils/serviceCount";
 import { gt } from "@/types/i18n";
@@ -433,7 +434,14 @@ function mountServicesCatalog(
         },
         ServiceGraphNodeSidePanel: {
           template: '<div data-test="services-catalog-node-side-panel" />',
-          props: ["selectedNode", "graphData", "timeRange", "visible", "streamFilter"],
+          props: [
+            "selectedNode",
+            "graphData",
+            "timeRange",
+            "visible",
+            "streamFilter",
+            "catalogEnv",
+          ],
           emits: ["close", "view-traces"],
         },
         OIcon: false,
@@ -4309,6 +4317,80 @@ describe("ServicesCatalog Health of the version serving now", () => {
     await flushPromises();
     const panel = view.findComponent('[data-test="services-catalog-node-side-panel"]');
     expect(panel.props("selectedNode").health_status).toBe("healthy");
+  });
+
+  it.each([
+    { versions: "true", env: "prod", passed: "prod", scope: {} },
+    { versions: "true", env: NO_ENV, passed: NO_ENV, scope: { env: "", no_env: true } },
+    { versions: "true", env: "", passed: "", scope: {} },
+    { versions: "false", env: "prod", passed: "", scope: {} },
+  ])(
+    "gives the panel the env pick $env as $passed when versions are $versions",
+    async ({ versions, env, passed, scope }) => {
+      config.isEnterprise = versions;
+      vi.spyOn(serviceVersionsService, "services").mockResolvedValue({
+        data: {
+          services: [{ ...rollback, ...scope }],
+          envs: [],
+          verdict_status: "ok",
+          registry_status: "ok",
+        },
+      } as any);
+      view = mountServicesCatalog();
+      await flushPromises();
+      await flushPromises();
+      (view.vm as any).selectedServiceRow = (view.vm as any).services[0];
+      (view.vm as any).versionEnv = env;
+      await flushPromises();
+      const panel = view.findComponent('[data-test="services-catalog-node-side-panel"]');
+      expect(panel.props("catalogEnv")).toBe(passed);
+    },
+  );
+
+  it("gives the panel no env for a row without a registry scope, even under No env", async () => {
+    view = mountServicesCatalog();
+    await flushPromises();
+    await flushPromises();
+    (view.vm as any).selectedServiceRow = {
+      ...(view.vm as any).services[0],
+      id: "unscoped",
+      versionScope: undefined,
+    };
+    (view.vm as any).versionEnv = NO_ENV;
+    await flushPromises();
+    const panel = view.findComponent('[data-test="services-catalog-node-side-panel"]');
+    expect(panel.props("catalogEnv")).toBe("");
+  });
+
+  it("drops the env from the panel when a registry reread fails, though the rows keep their scopes", async () => {
+    view = mountServicesCatalog();
+    await flushPromises();
+    await flushPromises();
+    (view.vm as any).selectedServiceRow = (view.vm as any).services[0];
+    (view.vm as any).versionEnv = "prod";
+    await flushPromises();
+    const panel = () => view!.findComponent('[data-test="services-catalog-node-side-panel"]');
+    expect(panel().props("catalogEnv")).toBe("prod");
+    vi.spyOn(serviceVersionsService, "services").mockRejectedValue(new Error("registry down"));
+    await (view.vm as any).registry.refetch();
+    await flushPromises();
+    expect((view.vm as any).registryState).toBe("error");
+    expect(panel().props("catalogEnv")).toBe("");
+  });
+
+  it.each([
+    ["loading", () => new Promise(() => {})],
+    ["failed", () => Promise.reject(new Error("registry down"))],
+  ])("gives the panel no env while the registry is %s", async (_state, read) => {
+    vi.spyOn(serviceVersionsService, "services").mockImplementation(read as never);
+    view = mountServicesCatalog();
+    await flushPromises();
+    await flushPromises();
+    (view.vm as any).selectedServiceRow = (view.vm as any).services[0];
+    (view.vm as any).versionEnv = "prod";
+    await flushPromises();
+    const panel = view.findComponent('[data-test="services-catalog-node-side-panel"]');
+    expect(panel.props("catalogEnv")).toBe("");
   });
 
   it.each([

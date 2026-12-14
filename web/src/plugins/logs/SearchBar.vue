@@ -538,12 +538,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </SavedViewsSubmenu>
 
           <!-- SYNTAX GUIDE -->
-          <div class="flex w-full items-center pe-2">
+          <div
+            class="rounded-default hover:bg-dropdown-item-hover-bg has-[[data-state=open]]:bg-dropdown-item-hover-bg has-[[data-cy=syntax-guide-button]:focus-visible]:bg-dropdown-item-hover-bg has-[[data-cy=syntax-guide-button]:focus-visible]:ring-focus-ring-accent flex w-full items-center pe-3 transition-colors duration-(--duration-control) ease-(--ease-control) ring-inset has-[[data-cy=syntax-guide-button]:focus-visible]:ring-2"
+            data-test="logs-search-bar-menu-syntax-guide-row"
+          >
             <SyntaxGuide
               :sqlmode="searchObj.meta.sqlMode"
               :menuItem="true"
               ref="syntaxGuideRef"
-              class="min-w-0"
               data-test="logs-search-bar-syntax-guide-btn"
             />
             <OButton
@@ -804,50 +806,51 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             </CreateAlertAction>
           </ODropdownGroup>
 
-          <ODropdownSeparator />
-
-          <ODropdownGroup
+          <template
             v-if="
               config.isEnterprise == 'true' &&
               config.isCloud == 'false' &&
               store.state.zoConfig.search_inspector_enabled
             "
-            :label="t('search.menuGroupInspect')"
           >
-            <ODropdownItem data-test="search-inspect-btn" @select="openSearchInspectDialog">
-              <template #icon-left>
-                <span
-                  class="rounded-default bg-section-header-bg text-text-secondary inline-flex h-7 w-7 shrink-0 items-center justify-center"
-                >
-                  <OIcon name="troubleshoot" size="sm" />
-                </span>
-              </template>
-              <span data-test="search-inspect-label">{{ t("search.searchInspect") }}</span>
-            </ODropdownItem>
-          </ODropdownGroup>
+            <ODropdownSeparator />
+            <ODropdownGroup :label="t('search.menuGroupInspect')">
+              <ODropdownItem data-test="search-inspect-btn" @select="openSearchInspectDialog">
+                <template #icon-left>
+                  <span
+                    class="rounded-default bg-section-header-bg text-text-secondary inline-flex h-7 w-7 shrink-0 items-center justify-center"
+                  >
+                    <OIcon name="troubleshoot" size="sm" />
+                  </span>
+                </template>
+                <span data-test="search-inspect-label">{{ t("search.searchInspect") }}</span>
+              </ODropdownItem>
+            </ODropdownGroup>
+          </template>
 
-          <ODropdownSeparator />
-
-          <ODropdownGroup v-if="searchObj.meta.sqlMode" :label="t('search.menuGroupExplain')">
-            <ODropdownItem
-              data-test="logs-search-bar-explain-query-menu-btn"
-              :disabled="
-                !searchObj.data.query ||
-                searchObj.data.query.trim() === '' ||
-                isExplainQuery(searchObj.data.query)
-              "
-              @select="openExplainDialog"
-            >
-              <template #icon-left>
-                <span
-                  class="rounded-default bg-section-header-bg text-text-secondary inline-flex h-7 w-7 shrink-0 items-center justify-center"
-                >
-                  <OIcon name="lightbulb" size="sm" />
-                </span>
-              </template>
-              {{ t("search.explainQuery") }}
-            </ODropdownItem>
-          </ODropdownGroup>
+          <template v-if="searchObj.meta.sqlMode">
+            <ODropdownSeparator />
+            <ODropdownGroup :label="t('search.menuGroupExplain')">
+              <ODropdownItem
+                data-test="logs-search-bar-explain-query-menu-btn"
+                :disabled="
+                  !searchObj.data.query ||
+                  searchObj.data.query.trim() === '' ||
+                  isExplainQuery(searchObj.data.query)
+                "
+                @select="openExplainDialog"
+              >
+                <template #icon-left>
+                  <span
+                    class="rounded-default bg-section-header-bg text-text-secondary inline-flex h-7 w-7 shrink-0 items-center justify-center"
+                  >
+                    <OIcon name="lightbulb" size="sm" />
+                  </span>
+                </template>
+                {{ t("search.explainQuery") }}
+              </ODropdownItem>
+            </ODropdownGroup>
+          </template>
         </ODropdown>
         <ShareButton
           v-if="!shouldMoveShareToMenu"
@@ -2515,8 +2518,11 @@ export default defineComponent({
 
     // Escape in the list hands focus back to the editor, and that focus must not reopen the list.
     let recentFocusDismissed = false;
+    // Set by any Escape close; clearing the editor must not reopen what the user just dismissed.
+    let recentEscaped = false;
     const dismissRecentFocus = () => {
       recentFocusDismissed = true;
+      recentEscaped = true;
       focusEditor();
     };
 
@@ -4807,7 +4813,9 @@ export default defineComponent({
       recentFocusOpen.value = recentsOpenAfterEdit(
         recentFocusOpen.value,
         recentSearchesEnabled.value && isBlank,
+        recentEscaped,
       );
+      recentEscaped = false;
     };
 
     useLogsHistoryRecorder();
@@ -4847,6 +4855,7 @@ export default defineComponent({
       if (!recentFocusOpen.value) return;
       // In full-screen the first Esc only closes the list; the editor's own Esc would also collapse it.
       if (isFocused.value && e.key === "Escape") {
+        recentEscaped = true;
         recentFocusOpen.value = false;
         e.preventDefault();
         e.stopPropagation();
@@ -4856,7 +4865,10 @@ export default defineComponent({
       routeEditorKeyToRecents(
         e,
         recentFocusRef.value,
-        () => (recentFocusOpen.value = false),
+        () => {
+          recentEscaped = true;
+          recentFocusOpen.value = false;
+        },
         !text.trim(),
       );
     };
@@ -5794,7 +5806,7 @@ export default defineComponent({
             }
 
             // Replace an existing condition for this field, or append if none.
-            // Append mode (SearchResult include/exclude) skips the replace so values AND together.
+            // Append mode (a row's Include / Exclude the field's picks cannot take) skips the replace.
             const appendOnlySQL = this.searchObj.data.stream.addToFilterMode === "append";
             const fieldNameSQL = appendOnlySQL ? null : getFieldFromExpression(filter);
             const replaced = fieldNameSQL

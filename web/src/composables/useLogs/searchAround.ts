@@ -70,6 +70,12 @@ export const useSearchAround = () => {
    * ```
    */
   const searchAroundData = (params: SearchAroundParams): void => {
+    // `_around` reads one stream; a multi-stream hit without _stream_name has no button to get here.
+    const isMultiStream = searchObj.data.stream.selectedStream.length > 1;
+    const hitStreamName: string = isMultiStream ? (params.body?.[STREAM_NAME_FIELD] ?? "") : "";
+    if (isMultiStream && !hitStreamName) return;
+    const streamName: string = hitStreamName || searchObj.data.stream.selectedStream[0];
+
     const generation = autoRun.engine.newGeneration({
       lane: "grid",
       kind: "explicit",
@@ -88,17 +94,12 @@ export const useSearchAround = () => {
       let queryContext = "";
       const query: string = searchObj.data.query;
 
-      // The _around endpoint is single-stream, so multi-stream hits use their own _stream_name.
-      const isMultiStream = searchObj.data.stream.selectedStream.length > 1;
-      const hitStreamName: string = isMultiStream ? (params.body?.[STREAM_NAME_FIELD] ?? "") : "";
       const severityRequest: SeverityRequestSnapshot = {
         sqlMode: true,
         quickMode: false,
         interestingFields: [],
         sqlColumns: "all",
-        selectedStreams: hitStreamName
-          ? [hitStreamName]
-          : [...searchObj.data.stream.selectedStream],
+        selectedStreams: [streamName],
       };
 
       if (hitStreamName && searchObj.meta.sqlMode === true) {
@@ -119,52 +120,33 @@ export const useSearchAround = () => {
           queryContext = queryContext.replace("[FIELD_LIST]", "*");
         }
 
-        const streamsData: string[] = hitStreamName
-          ? [hitStreamName]
-          : searchObj.data.stream.selectedStream.filter(
-              (streamName: string) =>
-                !searchObj.data.stream.missingStreamMultiStreamFilter.includes(streamName),
-            );
+        let finalQuery = queryContext.replace("[INDEX_NAME]", streamName);
 
-        let finalQuery = "";
-        streamsData.forEach((streamName: string) => {
-          finalQuery = queryContext.replace("[INDEX_NAME]", streamName);
-
-          const listOfFields: string[] = [];
-          let streamField: StreamField;
-          for (const field of searchObj.data.stream.interestingFieldList) {
-            for (streamField of searchObj.data.stream.selectedStreamFields) {
-              if (streamField?.name === field && streamField?.streams.indexOf(streamName) > -1) {
-                listOfFields.push(field);
-              }
+        const listOfFields: string[] = [];
+        let streamField: StreamField;
+        for (const field of searchObj.data.stream.interestingFieldList) {
+          for (streamField of searchObj.data.stream.selectedStreamFields) {
+            if (streamField?.name === field && streamField?.streams.indexOf(streamName) > -1) {
+              listOfFields.push(field);
             }
           }
+        }
 
-          let queryFieldList = "";
-          if (listOfFields.length > 0) {
-            queryFieldList = "," + listOfFields.join(",");
-          }
+        let queryFieldList = "";
+        if (listOfFields.length > 0) {
+          queryFieldList = "," + listOfFields.join(",");
+        }
 
-          finalQuery = finalQuery.replace(
-            "[FIELD_LIST]",
-            `'${streamName}' as _stream_name` + queryFieldList,
-          );
-          sqlContext.push(b64EncodeUnicode(finalQuery) ?? "");
-        });
+        finalQuery = finalQuery.replace(
+          "[FIELD_LIST]",
+          `'${streamName}' as _stream_name` + queryFieldList,
+        );
+        sqlContext.push(b64EncodeUnicode(finalQuery) ?? "");
       }
 
       let queryFunction = "";
       if (shouldAddFunctionToSearch()) {
         queryFunction = b64EncodeUnicode(searchObj.data.tempFunctionContent) ?? "";
-      }
-
-      let streamName = "";
-      if (hitStreamName) {
-        streamName = hitStreamName;
-      } else if (isMultiStream) {
-        streamName = b64EncodeUnicode(searchObj.data.stream.selectedStream.join(",")) || "";
-      } else {
-        streamName = searchObj.data.stream.selectedStream[0];
       }
 
       const { traceparent, traceId }: TraceContext = generateTraceContext();
@@ -190,7 +172,6 @@ export const useSearchAround = () => {
           clusters: Object.prototype.hasOwnProperty.call(searchObj.meta, "clusters")
             ? searchObj.meta.clusters.join(",")
             : "",
-          is_multistream: isMultiStream && !hitStreamName,
           traceparent,
           signal: controller.signal,
         })

@@ -10496,7 +10496,7 @@
     },
     "queryTypeSelector": {
       "changeQueryMode": "Cambia modalità query",
-      "changeQueryModeConfirm": "Sei sicuro di voler cambiare la modalità query? I dati salvati per l'asse X, l'asse Y e i filtri verranno cancellati."
+      "changeQueryModeConfirm": "Sei sicuro di voler cambiare la modalità query? I campi e i filtri aggiunti verranno cancellati."
     },
     "customChartConfirmDialog": {
       "alsoReplaceQuery": "Sostituisci anche la query con una di esempio",
@@ -10577,6 +10577,9 @@
       "flameGraphTopStacksBody": "La query ha raggiunto il limite di righe, quindi viene disegnato solo il primo {count} stack e il totale conta solo quello. | La query ha raggiunto il limite di righe, quindi vengono disegnati solo i primi {count} stack e il totale conta solo quelli.",
       "flameGraphQueryOrderStacksChip": "{count} stack nell'ordine della query | {count} stack nell'ordine della query",
       "flameGraphQueryOrderStacksBody": "La query ha raggiunto il limite di righe senza ordinare per valore, dal più grande, quindi {count} stack viene disegnato nell'ordine della query, il più grande può mancare e il totale conta solo quello. Ordina per valore, dal più grande, per mantenere i maggiori. | La query ha raggiunto il limite di righe senza ordinare per valore, dal più grande, quindi {count} stack vengono disegnati nell'ordine della query, il più grande può mancare e il totale conta solo quelli. Ordina per valore, dal più grande, per mantenere i maggiori.",
+      "unmappedTextChip": "{count} valore non mappato | {count} valori non mappati",
+      "unmappedTextTitle": "Valori di testo non mappati",
+      "unmappedTextBody": "Il campo valore deve essere numerico o mappato: {count} cella contiene testo senza mappatura dei valori. | Il campo valore deve essere numerico o mappato: {count} celle contengono testo senza mappatura dei valori.",
       "boxplotCappedChip": "Statistiche campionate",
       "boxplotCappedTitle": "Statistiche solo dalle prime righe",
       "boxplotCappedBody": "Statistics use only the first {count} row the query returned. Builder mode gives exact statistics. | Statistics use only the first {count} rows the query returned. Builder mode gives exact statistics.",
@@ -10876,8 +10879,11 @@
       "hostmapNoData": "Nessun dato",
       "hostmapNoGroup": "(nessuno)",
       "hostmapCellCap": "Visualizzazione di {shown} celle su {total}.",
+      "hostmapCellCapAtLeast": "Visualizzazione di {shown} celle su almeno {total}.",
+      "hostmapRowsCut": "I risultati si sono fermati a {rows} righe; alcuni host potrebbero mancare.",
       "hostmapValueNotNumeric": "Il campo valore deve essere numerico o mappato: aggiungi una mappatura dei valori per i suoi valori testuali",
       "hostmapTextUnmapped": "Non è un numero e nessuna mappatura dei valori corrisponde",
+      "hostmapUnmappedText": "Testo non mappato",
       "hostmapGroupHighest": "Più alto: {value}",
       "hostmapDuplicate": "{count} cella condivide questo nome | {count} celle condividono questo nome",
       "hostmapMoreLabels": "+{count} altra etichetta | +{count} altre etichette",
@@ -40125,7 +40131,8 @@
       "metrics": "Metriche",
       "traces": "Tracce",
       "sensitive": "Sensibili",
-      "ignored": "Ignorati"
+      "ignored": "Ignorati",
+      "applied": "Applicate"
     },
     "sub": {
       "usage": "Utilizzo",
@@ -40158,7 +40165,8 @@
       "restore": "Ripristina",
       "shortenRetention": "Riduci la conservazione",
       "streamSettings": "Impostazioni dello stream",
-      "openLogs": "Apri nei log"
+      "openLogs": "Apri nei log",
+      "drop": "Scarta…"
     },
     "off": {
       "title": "Scopri dove va il volume della tua telemetria",
@@ -40388,6 +40396,246 @@
       "storedNote": "I risultati sono archiviati negli stream della stessa organizzazione. L'Advisor non invia notifiche e non modifica nulla da solo.",
       "rulesHeading": "Come vengono determinati i rilevamenti",
       "rulesNote": "Queste regole sono le stesse per ogni organizzazione. Se un rilevamento non si adatta al tuo caso, ignorarlo."
+    },
+    "rule": {
+      "where": "Dove",
+      "and": "e",
+      "field": "Campo",
+      "value": "Valore",
+      "listValue": "Valori, separati da virgole",
+      "removeTerm": "Rimuovi questo termine",
+      "addTerm": "Aggiungi un termine",
+      "operators": {
+        "in": "è uno tra",
+        "not_in": "non è nessuno tra",
+        "contains": "contiene",
+        "not_contains": "non contiene",
+        "re_match": "corrisponde alla regex",
+        "re_not_match": "non corrisponde alla regex",
+        "is_null": "è nullo",
+        "is_not_null": "non è nullo",
+        "is_empty": "è vuoto",
+        "is_not_empty": "non è vuoto"
+      },
+      "title": {
+        "rows": "Scarta righe",
+        "field": "Scarta un campo",
+        "stream": "Scarta una metrica"
+      },
+      "condition": "Condizione",
+      "runAgain": "Anteprima di nuovo",
+      "applied": "L'ho applicata",
+      "existing": "Questa regola è già monitorata: {by} l'ha registrata il {time}.",
+      "openApplied": "Apri Applicate",
+      "volume": "Cosa scarta",
+      "countLine": "{matched} righe su {total} negli ultimi 7 giorni corrispondono ({share}): circa {perDay} righe e {bytes} al giorno.",
+      "countLineNoBytes": "{matched} righe su {total} negli ultimi 7 giorni corrispondono ({share}): circa {perDay} righe al giorno.",
+      "countLinePartial": "{matched} righe su {total} lette finora corrispondono. Il conteggio è stato interrotto, quindi non viene mostrato un valore giornaliero.",
+      "streamLine": "{bytes} e {rows} riga al giorno. | {bytes} e {rows} righe al giorno.",
+      "fieldLine": "Circa {bytes} al giorno, il {share} dei byte archiviati dello stream; vuoto nel {empty} delle righe.",
+      "fieldNoSize": "L'ultimo campione non ha una dimensione per questo campo.",
+      "periodCount": "Conteggio eseguito ora sugli ultimi {days} giorni, con le tue autorizzazioni. I byte usano la dimensione media delle righe dello stream.",
+      "periodSample": "Dimensione del campo stimata dal campione del {time}.",
+      "periodVolume": "Volume dello stream all'esecuzione del {time}.",
+      "dependencies": "Cosa vedrebbe meno dati (ultimi {days} giorni)",
+      "dependenciesWarning": "Alcuni oggetti salvati o query leggono ciò che questa regola scarta. Vedranno meno dati una volta applicata.",
+      "dependenciesNone": "Nulla di ciò che è stato verificato legge ciò che questa regola scarta.",
+      "checked": "Verificati: dashboard, avvisi, pipeline e query degli ultimi {days} giorni.",
+      "checkedObjects": "Verificati: dashboard, avvisi e pipeline.",
+      "why": "Perché",
+      "reason": {
+        "names_field": "Usa un campo della regola",
+        "reads_stream": "Legge questo stream",
+        "unknown_fields": "Legge lo stream; campi sconosciuti",
+        "unparsed": "Impossibile analizzare la query"
+      },
+      "queriesAffected": "Query che filtrano su un campo della regola con un valore che scarta",
+      "searches": "{count} query | {count} query",
+      "counts": {
+        "hiddenObjects": "{count} oggetto salvato che non puoi aprire | {count} oggetti salvati che non puoi aprire",
+        "collapsedObjects": "{count} oggetto salvato legge lo stream senza un campo della regola e perde le righe corrispondenti | {count} oggetti salvati leggono lo stream senza un campo della regola e perdono le righe corrispondenti",
+        "hiddenQueries": "{count} query interessata legge uno stream che non puoi leggere | {count} query interessate leggono stream che non puoi leggere",
+        "unfilteredQueries": "{count} query legge lo stream senza un campo della regola e perde le righe corrispondenti | {count} query leggono lo stream senza un campo della regola e perdono le righe corrispondenti",
+        "disjointQueries": "{count} query filtra su valori che la regola mantiene | {count} query filtrano su valori che la regola mantiene",
+        "unparsedQueries": "{count} query non ha potuto essere analizzata | {count} query non hanno potuto essere analizzate",
+        "streamQueries": "{count} query ha letto questo stream | {count} query hanno letto questo stream",
+        "field": {
+          "filter": "{count} riferimento di filtro al campo | {count} riferimenti di filtro al campo",
+          "group": "{count} query raggruppata o aggregata sul campo | {count} query raggruppate o aggregate sul campo",
+          "select": "{count} query ha selezionato il campo | {count} query hanno selezionato il campo"
+        }
+      },
+      "notChecked": "Non verificato: {kinds}",
+      "queriesTruncated": "Sono state controllate solo le ricerche più frequenti; quelle più rare no.",
+      "queryTextsMissing": "Le ricerche non sono state controllate: i dati di utilizzo non contengono il testo delle ricerche.",
+      "pathTitle": "Dove scartarla",
+      "atSender": "Al mittente",
+      "inPipeline": "In una pipeline",
+      "senderNote": "Risparmia trasferimento e ingestione a consumo. Aggiungi il blocco al mittente, poi torna qui e fai clic su L'ho applicata.",
+      "keys": "Nomi presso il mittente",
+      "keysHelp": "Lo snippet e la modifica di Fleet usano i nomi a destra. Un nome archiviato può differire da quello usato dal tuo mittente; in tal caso correggilo.",
+      "storedName": "Nome archiviato",
+      "senderName": "Nome presso il mittente",
+      "pipelineNote": "Aggiungi alla pipeline in tempo reale dello stream un nodo di condizione che mantiene i record corrispondenti a questa condizione, poi fai clic su L'ho applicata. L'ingestione viene comunque conteggiata.",
+      "vrlNote": "Aggiungi questa funzione alla pipeline in tempo reale dello stream, poi fai clic su L'ho applicata. L'ingestione viene comunque conteggiata.",
+      "writeCondition": "Scarta righe in base a una condizione",
+      "writeConditionHelp": "Scrivi una condizione tua; l'anteprima conta le righe che corrispondono.",
+      "tracked": "La regola è monitorata in Applicate",
+      "trackFailed": "Impossibile registrare la regola: {message}",
+      "saveDraft": "Salva come bozza Fleet",
+      "createPipeline": "Crea la pipeline",
+      "extendPipeline": "Aggiungi alla pipeline",
+      "otherSenders": "Per un mittente che Fleet non gestisce, aggiungi lo stesso blocco a mano.",
+      "pipelineCreate": "L'Advisor crea la pipeline realtime {name}: questo stream, la condizione qui sotto, di nuovo nello stream. Occupa l'unico slot di pipeline dello stream.",
+      "pipelineExtend": "L'Advisor aggiunge la condizione qui sotto alla sua pipeline {name}.",
+      "pipelineAutoNote": "La pipeline mantiene i record che corrispondono a questa condizione; l'ingestione viene comunque conteggiata.",
+      "draftSaved": "Salvata come bozza Fleet e monitorata in Applicate. Pubblica e distribuisci in Fleet.",
+      "pipelineSaved": "La pipeline è salvata e la regola è monitorata in Applicate"
+    },
+    "applied": {
+      "count": "{count} regola monitorata | {count} regole monitorate",
+      "kind": {
+        "rows": "Righe",
+        "field": "Campo",
+        "stream": "Metrica"
+      },
+      "wholeStream": "Intero stream",
+      "path": {
+        "collector_manual": "Al mittente",
+        "pipeline_manual": "In una pipeline",
+        "fleet": "Bozza Fleet",
+        "pipeline": "Pipeline dell'Advisor"
+      },
+      "drops": "Scarta",
+      "where": "Applicata",
+      "registeredBy": "Registrata da",
+      "registeredAt": "Registrata il",
+      "empty": "Nessuna regola monitorata",
+      "emptyHelp": "Una regola compare qui dopo che l'hai applicata e hai fatto clic su L'ho applicata.",
+      "effect": "Effetto",
+      "stop": "Smetti di monitorare",
+      "stopTitle": "Smettere di monitorare questa regola?",
+      "stopMessage": "L'Advisor dimentica la regola. La modifica al mittente o nella pipeline resta; annullala lì.",
+      "stopped": "Monitoraggio della regola interrotto",
+      "stopFailed": "Impossibile interrompere il monitoraggio: {message}",
+      "pending": "In sospeso",
+      "streamDeleted": "Stream eliminato"
+    },
+    "effect": {
+      "titleRows": "Scartato: {rule}",
+      "titleField": "Campo scartato: {field}",
+      "titleStream": "Metrica scartata: {stream}",
+      "meta": "{stream} · {path} · da {by} · registrata {time}",
+      "chart": {
+        "rows": "Righe che soddisfano la condizione, al giorno",
+        "field": "Righe in cui è presente {field}, al giorno",
+        "stream": "Righe ricevute, al giorno"
+      },
+      "dayValue": {
+        "rows": "{count} riga corrispondente | {count} righe corrispondenti",
+        "field": "{count} riga con il campo | {count} righe con il campo",
+        "stream": "{count} riga | {count} righe"
+      },
+      "markRegistered": "La linea tratteggiata indica quando è stata registrata la regola, {time}.",
+      "markRollout": "La linea tratteggiata indica quando è iniziato il rollout, {time}.",
+      "chartEnds": "Il grafico si ferma 30 giorni dopo l'inizio, il {time}; lo stato qui sotto confronta la settimana precedente con l'ultimo giorno.",
+      "cards": {
+        "since": "{count} al giorno da allora",
+        "notYet": "Non ancora misurabile",
+        "before": "{count} al giorno nella settimana precedente",
+        "saved": "Risparmiato",
+        "savedValue": "≈ {bytes} al giorno",
+        "nothingSaved": "Ancora nessun risparmio",
+        "savedFrom": "Stimato dalla settimana precedente, alla dimensione media dello stream.",
+        "savedLater": "Mostrato quando la regola è in vigore.",
+        "others": "Altri dati",
+        "notApplicable": "Non applicabile",
+        "othersNote": {
+          "field": "Una regola sui campi non modifica il numero di righe.",
+          "stream": "L'intera metrica viene rimossa intenzionalmente."
+        },
+        "othersLater": "Verificato quando la regola è in vigore",
+        "othersFell": "Altre righe sono diminuite",
+        "nothingElseLost": "Nient'altro perso"
+      },
+      "openFleet": "Apri in Fleet",
+      "openPipeline": "Apri la pipeline",
+      "streamDeleted": "Lo stream {stream} è stato eliminato, quindi non c'è nulla da misurare. Smetti di monitorare la regola quando non ti serve più.",
+      "leftBehind": {
+        "collector_manual": "Il blocco resta nella configurazione del mittente; rimuovilo lì se nessun mittente scrive più in questo stream.",
+        "pipeline_manual": "La condizione o la funzione resta nella pipeline, che torna ad agire se viene creato uno stream con questo nome; rimuovila lì se non ti serve più.",
+        "fleet": "La modifica resta nella configurazione di Fleet; pubblica una versione senza di essa se non ti serve più.",
+        "pipeline": "La pipeline dell'Advisor non è stata eliminata con lo stream e torna ad agire se viene creato uno stream con questo nome; eliminala in Pipeline se non ti serve più."
+      },
+      "state": {
+        "in_effect": "In vigore",
+        "not_in_effect": "Non in vigore",
+        "unknown": "Sconosciuto",
+        "no_baseline": "Niente da misurare",
+        "too_early": "Troppo presto",
+        "incomplete": "Incompleto"
+      },
+      "explain": {
+        "in_effect": "Ciò che la regola scarta ha smesso di arrivare.",
+        "not_in_effect": "Ciò che la regola scarta arriva ancora. Verifica che la modifica abbia raggiunto ogni mittente e le chiavi dedotte.",
+        "unknown": "Non arriva nulla, ma anche l'intero stream si è fermato, quindi un'interruzione del mittente non è distinguibile da una regola funzionante.",
+        "no_baseline": "Nella settimana prima della registrazione non è memorizzato nulla di ciò che la regola scarta: non è arrivato nulla, oppure quella settimana è oltre la conservazione dello stream.",
+        "too_early": "La regola è stata registrata meno di un'ora fa. Riaprila più tardi.",
+        "incomplete": "Un conteggio è stato interrotto, quindi l'effetto della regola non può essere valutato. Riaprila più tardi.",
+        "unknownStream": "Lo stream si è fermato, cosa che causa anche un mittente guasto. Sarà considerato in vigore quando un rollout Fleet della modifica sarà terminato."
+      },
+      "quantity": {
+        "rows": "Righe corrispondenti al giorno: {before} prima, {after} da allora",
+        "field": "Righe con il campo al giorno: {before} prima, {after} da allora",
+        "stream": "Righe al giorno: {before} prima, {after} da allora"
+      },
+      "others": "Altre righe al giorno: {before} prima, {after} da allora",
+      "collateral": "Le righe che la regola non copre sono calate di oltre la metà. Verifica che la modifica scarti solo ciò che deve.",
+      "period": "Prima: i 7 giorni fino a {registered}, quando la regola è stata registrata. Da allora: a partire da {since}.",
+      "undo": {
+        "collector_manual": "Per annullare, rimuovi il blocco dalla configurazione del mittente.",
+        "pipeline_manual": "Per annullare, rimuovi la condizione o la funzione dalla pipeline dello stream.",
+        "fleet": "Per annullare, pubblica la versione precedente della configurazione in Fleet.",
+        "pipeline": "Per annullare, rimuovi la condizione dalla pipeline dell'Advisor o disattiva la pipeline."
+      },
+      "fleet": {
+        "draft_in_fleet": "Bozza in Fleet",
+        "draft_discarded": "Bozza scartata",
+        "published_not_rolled_out": "Pubblicata, non distribuita",
+        "rolling_out": "Distribuzione in corso",
+        "rolled_out": "Distribuita",
+        "where": "{config} · {pipeline}",
+        "explain": {
+          "draft_in_fleet": "La modifica è nella bozza della configurazione. Pubblicala in Fleet.",
+          "draft_discarded": "Né la bozza né una versione successiva contiene la modifica; è stata scartata o rimossa.",
+          "published_not_rolled_out": "La versione {version} contiene la modifica; nessun fleet la esegue ancora.",
+          "rolling_out": "La versione {version} è in distribuzione dal {time}.",
+          "rolled_out": "La versione {version} è in esecuzione su un fleet dal {time}."
+        }
+      },
+      "tooEarlyRollout": "Il rollout è iniziato meno di un'ora fa. Riaprilo più tardi.",
+      "periodRollout": "Prima: i 7 giorni fino a {registered}, quando è iniziato il rollout. Da allora: da {since}."
+    },
+    "fleet": {
+      "title": "Fleet",
+      "none": "Nessuna configurazione Fleet invia questi dati a OpenObserve.",
+      "pick": "Scegli una configurazione e una pipeline",
+      "option": "{config}: {pipeline}",
+      "blocked": "{config}: {reason}",
+      "present": "{config}: {pipeline} esegue già questa regola",
+      "shared": "{config}: {pipeline} esporta anche verso {others}, quindi non viene proposta",
+      "confirmUnresolved": "Questa pipeline invia a {stream}",
+      "refused": "Nessuna bozza proposta: {reason}. Usa il blocco qui sotto.",
+      "onDraft": "Modifica la tua bozza aperta della configurazione.",
+      "onVersion": "Modifica la versione {version}, l'ultima pubblicata.",
+      "draftNote": "Salvata solo come bozza. Rivedi, pubblica e distribuisci in Fleet."
+    },
+    "objectKinds": {
+      "dashboard": "dashboard",
+      "alert": "avviso",
+      "pipeline": "pipeline",
+      "anomaly_detection": "rilevamento anomalie",
+      "saved_views": "viste salvate"
     }
   }
 }

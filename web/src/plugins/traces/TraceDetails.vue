@@ -1771,7 +1771,7 @@ export default defineComponent({
       value: string;
       operator: "=" | "!=";
     }) => {
-      const term = buildFilterTerm(field, value, operator);
+      const term = buildFilterTerm(quoteSqlIdentifierIfNeeded(field), value, operator);
       localEditorValue.value = applyFilterTerm(term, localEditorValue.value);
       areFiltersAdded.value = true;
 
@@ -3691,7 +3691,7 @@ export default defineComponent({
       value: string;
       operator: "=" | "!=";
     }) => {
-      const term = buildFilterTerm(field, value, operator);
+      const term = buildFilterTerm(quoteSqlIdentifierIfNeeded(field), value, operator);
       // viewTracesWithQuery clears the pending sidebar filters, so they go into the query first.
       const query = mergePendingFilters(localEditorValue.value, searchObj.data.editorValue ?? "");
       viewTracesWithQuery(mergeFilterTerm(term, query));

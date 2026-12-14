@@ -10496,7 +10496,7 @@
     },
     "queryTypeSelector": {
       "changeQueryMode": "Sorgu Modunu Değiştir",
-      "changeQueryModeConfirm": "Sorgu modunu değiştirmek istediğinize emin misiniz? X-Ekseni, Y-Ekseni ve Filtreler için kaydedilen veriler silinecek."
+      "changeQueryModeConfirm": "Sorgu modunu değiştirmek istediğinize emin misiniz? Eklediğiniz alanlar ve filtreler temizlenecek."
     },
     "customChartConfirmDialog": {
       "alsoReplaceQuery": "Ayrıca sorguyu örnek sorgu ile değiştir",
@@ -10577,6 +10577,9 @@
       "flameGraphTopStacksBody": "Sorgu satır sınırına ulaştı; bu nedenle yalnızca ilk {count} yığın çiziliyor ve toplam yalnızca bunu sayıyor. | Sorgu satır sınırına ulaştı; bu nedenle yalnızca ilk {count} yığın çiziliyor ve toplam yalnızca bunları sayıyor.",
       "flameGraphQueryOrderStacksChip": "Sorgu sırasına göre {count} yığın | Sorgu sırasına göre {count} yığın",
       "flameGraphQueryOrderStacksBody": "Sorgu, değere göre en büyükten küçüğe sıralanmadan satır sınırına ulaştı; bu nedenle {count} yığın sorgunun kendi sırasına göre çiziliyor, en büyüğü eksik olabilir ve toplam yalnızca bunu sayıyor. En büyüğünü korumak için değere göre en büyükten küçüğe sıralayın. | Sorgu, değere göre en büyükten küçüğe sıralanmadan satır sınırına ulaştı; bu nedenle {count} yığın sorgunun kendi sırasına göre çiziliyor, en büyüğü eksik olabilir ve toplam yalnızca bunları sayıyor. En büyüğünü korumak için değere göre en büyükten küçüğe sıralayın.",
+      "unmappedTextChip": "{count} eşlenmemiş değer | {count} eşlenmemiş değer",
+      "unmappedTextTitle": "Eşlenmemiş metin değerleri",
+      "unmappedTextBody": "Değer alanı sayısal veya eşlenmiş olmalıdır: {count} hücrede değer eşlemesi olmayan metin var. | Değer alanı sayısal veya eşlenmiş olmalıdır: {count} hücrede değer eşlemesi olmayan metin var.",
       "boxplotCappedChip": "Örneklenmiş istatistikler",
       "boxplotCappedTitle": "Yalnızca ilk satırlardan alınan istatistikler",
       "boxplotCappedBody": "İstatistikler, sorgunun döndürdüğü yalnızca ilk {count} satırı kullanır. Builder modu tam istatistikler verir. | İstatistikler, sorgunun döndürdüğü yalnızca ilk {count} satırı kullanır. Builder modu tam istatistikler verir.",
@@ -10876,8 +10879,11 @@
       "hostmapNoData": "Veri yok",
       "hostmapNoGroup": "(yok)",
       "hostmapCellCap": "{shown} / {total} hücre gösteriliyor.",
+      "hostmapCellCapAtLeast": "En az {total} hücreden {shown} tanesi gösteriliyor.",
+      "hostmapRowsCut": "Sonuçlar {rows} satırda durdu; bazı ana bilgisayarlar eksik olabilir.",
       "hostmapValueNotNumeric": "Değer alanı sayısal veya eşlenmiş olmalıdır: metin değerleri için bir değer eşlemesi ekleyin",
       "hostmapTextUnmapped": "Sayı değil ve hiçbir değer eşlemesiyle eşleşmiyor",
+      "hostmapUnmappedText": "Eşlenmemiş metin",
       "hostmapGroupHighest": "En yüksek: {value}",
       "hostmapDuplicate": "{count} hücre bu adı paylaşıyor | {count} hücre bu adı paylaşıyor",
       "hostmapMoreLabels": "+{count} etiket daha | +{count} etiket daha",
@@ -40125,7 +40131,8 @@
       "metrics": "Metrikler",
       "traces": "İzler",
       "sensitive": "Hassas",
-      "ignored": "Yoksayılan"
+      "ignored": "Yoksayılan",
+      "applied": "Uygulananlar"
     },
     "sub": {
       "usage": "Kullanım",
@@ -40158,7 +40165,8 @@
       "restore": "Geri yükle",
       "shortenRetention": "Saklama süresini kısalt",
       "streamSettings": "Akış ayarları",
-      "openLogs": "Günlüklerde aç"
+      "openLogs": "Günlüklerde aç",
+      "drop": "Bırak…"
     },
     "off": {
       "title": "Telemetri hacminizin nereye gittiğini görün",
@@ -40388,6 +40396,246 @@
       "storedNote": "Sonuçlar bu kuruluşun kendi akışlarında saklanır. Advisor hiçbir bildirim göndermez ve kendi başına hiçbir şeyi değiştirmez.",
       "rulesHeading": "Bulgular nasıl belirlenir",
       "rulesNote": "Bu kurallar her kuruluş için aynıdır. Bir bulgu durumunuza uymuyorsa o bulguyu yok sayın."
+    },
+    "rule": {
+      "where": "Nerede",
+      "and": "ve",
+      "field": "Alan",
+      "value": "Değer",
+      "listValue": "Değerler, virgülle ayrılmış",
+      "removeTerm": "Bu terimi kaldır",
+      "addTerm": "Terim ekle",
+      "operators": {
+        "in": "şunlardan biri",
+        "not_in": "şunların hiçbiri değil",
+        "contains": "içerir",
+        "not_contains": "içermez",
+        "re_match": "normal ifadeyle eşleşir",
+        "re_not_match": "normal ifadeyle eşleşmez",
+        "is_null": "null",
+        "is_not_null": "null değil",
+        "is_empty": "boş",
+        "is_not_empty": "boş değil"
+      },
+      "title": {
+        "rows": "Satırları bırak",
+        "field": "Bir alanı bırak",
+        "stream": "Bir metriği bırak"
+      },
+      "condition": "Koşul",
+      "runAgain": "Yeniden önizle",
+      "applied": "Uyguladım",
+      "existing": "Bu kural zaten izleniyor: {by}, {time} tarihinde kaydetti.",
+      "openApplied": "Uygulananları aç",
+      "volume": "Neyi bıraktığı",
+      "countLine": "Son 7 gündeki {total} satırın {matched} tanesi eşleşiyor ({share}): günde yaklaşık {perDay} satır ve {bytes}.",
+      "countLineNoBytes": "Son 7 gündeki {total} satırın {matched} tanesi eşleşiyor ({share}): günde yaklaşık {perDay} satır.",
+      "countLinePartial": "Şimdiye kadar okunan {total} satırdan {matched} tanesi eşleşiyor. Sayım yarıda kesildi, bu yüzden günlük değer gösterilmiyor.",
+      "streamLine": "Günde {bytes} ve {rows} satır. | Günde {bytes} ve {rows} satır.",
+      "fieldLine": "Günde yaklaşık {bytes}, akışın depolanan baytlarının {share} kadarı; satırların {empty} kadarında boş.",
+      "fieldNoSize": "En son örnekte bu alan için boyut yok.",
+      "periodCount": "Şimdi, izinlerinizle son {days} gün üzerinden sayıldı. Baytlar akışın ortalama satır boyutunu kullanır.",
+      "periodSample": "Alan boyutu, {time} tarihli örnekten tahmin edildi.",
+      "periodVolume": "Akış hacmi, {time} tarihli çalıştırma itibarıyla.",
+      "dependencies": "Neyin daha az veri göreceği (son {days} gün)",
+      "dependenciesWarning": "Kayıtlı nesneler veya sorgular bu kuralın bıraktığı veriyi okuyor. Kural uygulandığında daha az veri görecekler.",
+      "dependenciesNone": "Denetlenenlerin hiçbiri bu kuralın bıraktığı veriyi okumuyor.",
+      "checked": "Denetlenen: panolar, uyarılar, işlem hatları ve son {days} günün sorguları.",
+      "checkedObjects": "Denetlenen: panolar, uyarılar ve işlem hatları.",
+      "why": "Neden",
+      "reason": {
+        "names_field": "Kuralın bir alanını kullanır",
+        "reads_stream": "Bu akışı okur",
+        "unknown_fields": "Akışı okur; alanlar bilinmiyor",
+        "unparsed": "Sorgu ayrıştırılamadı"
+      },
+      "queriesAffected": "Kural alanına, kuralın bıraktığı bir değerle filtre uygulayan sorgular",
+      "searches": "{count} sorgu | {count} sorgu",
+      "counts": {
+        "hiddenObjects": "Açamadığınız {count} kayıtlı nesne | Açamadığınız {count} kayıtlı nesne",
+        "collapsedObjects": "{count} kayıtlı nesne akışı kural alanı olmadan okuyor ve eşleşen satırları kaybediyor | {count} kayıtlı nesne akışı kural alanı olmadan okuyor ve eşleşen satırları kaybediyor",
+        "hiddenQueries": "Etkilenen {count} sorgu, okuyamadığınız bir akışı okuyor | Etkilenen {count} sorgu, okuyamadığınız akışları okuyor",
+        "unfilteredQueries": "{count} sorgu akışı kural alanı olmadan okuyor ve eşleşen satırları kaybediyor | {count} sorgu akışı kural alanı olmadan okuyor ve eşleşen satırları kaybediyor",
+        "disjointQueries": "{count} sorgu, kuralın koruduğu değerlere göre filtreliyor | {count} sorgu, kuralın koruduğu değerlere göre filtreliyor",
+        "unparsedQueries": "{count} sorgu ayrıştırılamadı | {count} sorgu ayrıştırılamadı",
+        "streamQueries": "{count} sorgu bu akışı okudu | {count} sorgu bu akışı okudu",
+        "field": {
+          "filter": "Alana {count} filtre başvurusu | Alana {count} filtre başvurusu",
+          "group": "{count} sorgu alana göre gruplandı veya toplandı | {count} sorgu alana göre gruplandı veya toplandı",
+          "select": "{count} sorgu alanı seçti | {count} sorgu alanı seçti"
+        }
+      },
+      "notChecked": "Denetlenmedi: {kinds}",
+      "queriesTruncated": "Yalnızca en sık yapılan aramalar denetlendi; daha seyrek olanlar denetlenmedi.",
+      "queryTextsMissing": "Aramalar denetlenmedi: kullanım verilerinde arama metni yok.",
+      "pathTitle": "Nerede bırakılacağı",
+      "atSender": "Gönderen tarafında",
+      "inPipeline": "Bir pipeline'da",
+      "senderNote": "Aktarımdan ve ücretlendirilen alımdan tasarruf sağlar. Bloğu gönderene ekleyin, sonra geri dönüp Uyguladım'a tıklayın.",
+      "keys": "Gönderendeki adlar",
+      "keysHelp": "Kod parçası ve Fleet değişikliği sağdaki adları kullanır. Depolanan bir ad, göndericinizin kullandığı addan farklı olabilir; öyleyse düzeltin.",
+      "storedName": "Depolanan ad",
+      "senderName": "Gönderendeki ad",
+      "pipelineNote": "Akışın gerçek zamanlı pipeline'ına bu koşulla eşleşen kayıtları tutan bir koşul düğümü ekleyin, sonra Uyguladım'a tıklayın. Alım hâlâ ücretlendirilir.",
+      "vrlNote": "Bu işlevi akışın gerçek zamanlı pipeline'ına ekleyin, sonra Uyguladım'a tıklayın. Alım hâlâ ücretlendirilir.",
+      "writeCondition": "Satırları bir koşula göre bırak",
+      "writeConditionHelp": "Kendi koşulunuzu yazın; önizleme eşleşen satırları sayar.",
+      "tracked": "Kural Uygulananlar altında izleniyor",
+      "trackFailed": "Kural kaydedilemedi: {message}",
+      "saveDraft": "Fleet taslağı olarak kaydet",
+      "createPipeline": "İşlem hattını oluştur",
+      "extendPipeline": "İşlem hattına ekle",
+      "otherSenders": "Fleet'in yönetmediği bir gönderici için aynı bloğu elle ekleyin.",
+      "pipelineCreate": "Advisor {name} adlı gerçek zamanlı işlem hattını oluşturur: bu akış, aşağıdaki koşul, yeniden akışa. Akışın tek işlem hattı yuvasını kullanır.",
+      "pipelineExtend": "Advisor aşağıdaki koşulu kendi işlem hattı {name} içine ekler.",
+      "pipelineAutoNote": "İşlem hattı bu koşulla eşleşen kayıtları tutar; veri alımı yine de ölçülür.",
+      "draftSaved": "Fleet taslağı olarak kaydedildi ve Uygulananlar altında izleniyor. Fleet'te yayımlayın ve dağıtın.",
+      "pipelineSaved": "İşlem hattı kaydedildi ve kural Uygulananlar altında izleniyor"
+    },
+    "applied": {
+      "count": "{count} izlenen kural | {count} izlenen kural",
+      "kind": {
+        "rows": "Satırlar",
+        "field": "Alan",
+        "stream": "Metrik"
+      },
+      "wholeStream": "Akışın tamamı",
+      "path": {
+        "collector_manual": "Gönderen tarafında",
+        "pipeline_manual": "Bir pipeline'da",
+        "fleet": "Fleet taslağı",
+        "pipeline": "Advisor işlem hattı"
+      },
+      "drops": "Bıraktığı",
+      "where": "Uygulandı",
+      "registeredBy": "Kaydeden",
+      "registeredAt": "Kayıt zamanı",
+      "empty": "İzlenen kural yok",
+      "emptyHelp": "Bir kural, uyguladıktan ve Uyguladım'a tıkladıktan sonra burada görünür.",
+      "effect": "Etki",
+      "stop": "İzlemeyi durdur",
+      "stopTitle": "Bu kuralın izlenmesi durdurulsun mu?",
+      "stopMessage": "Advisor kuralı unutur. Gönderendeki veya pipeline'daki değişiklik kalır; geri almayı orada yapın.",
+      "stopped": "Kuralın izlenmesi durduruldu",
+      "stopFailed": "İzleme durdurulamadı: {message}",
+      "pending": "Beklemede",
+      "streamDeleted": "Akış silindi"
+    },
+    "effect": {
+      "titleRows": "Bırakılan: {rule}",
+      "titleField": "Bırakılan alan: {field}",
+      "titleStream": "Bırakılan metrik: {stream}",
+      "meta": "{stream} · {path} · {by} tarafından · kayıt {time}",
+      "chart": {
+        "rows": "Koşulla eşleşen satırlar, günlük",
+        "field": "{field} alanının bulunduğu satırlar, günlük",
+        "stream": "Alınan satırlar, günlük"
+      },
+      "dayValue": {
+        "rows": "{count} eşleşen satır | {count} eşleşen satır",
+        "field": "Alanı içeren {count} satır | Alanı içeren {count} satır",
+        "stream": "{count} satır | {count} satır"
+      },
+      "markRegistered": "Kesikli çizgi, kuralın kaydedildiği anı gösterir: {time}.",
+      "markRollout": "Kesikli çizgi, dağıtımın başladığı anı gösterir: {time}.",
+      "chartEnds": "Grafik başlangıcından 30 gün sonra, {time} tarihinde biter; aşağıdaki durum önceki haftayı son günle karşılaştırır.",
+      "cards": {
+        "since": "O zamandan beri günde {count}",
+        "notYet": "Henüz ölçülemiyor",
+        "before": "Önceki hafta günde {count}",
+        "saved": "Tasarruf",
+        "savedValue": "Günde ≈ {bytes}",
+        "nothingSaved": "Henüz tasarruf yok",
+        "savedFrom": "Önceki haftadan, akışın ortalama boyutuyla tahmin edildi.",
+        "savedLater": "Kural etkili olduğunda gösterilir.",
+        "others": "Diğer veriler",
+        "notApplicable": "Uygulanamaz",
+        "othersNote": {
+          "field": "Bir alan kuralı satır sayılarını değiştirmez.",
+          "stream": "Metriğin tamamı bilerek kaldırılır."
+        },
+        "othersLater": "Kural etkili olduğunda denetlenir",
+        "othersFell": "Diğer satırlar azaldı",
+        "nothingElseLost": "Başka bir şey kaybolmadı"
+      },
+      "openFleet": "Fleet'te aç",
+      "openPipeline": "İşlem hattını aç",
+      "streamDeleted": "{stream} akışı silindi, bu yüzden ölçülecek bir şey yok. Artık gerekmediğinde kuralın izlenmesini durdurun.",
+      "leftBehind": {
+        "collector_manual": "Blok göndericinin yapılandırmasında kalır; bu akışa artık hiçbir gönderici yazmıyorsa oradan kaldırın.",
+        "pipeline_manual": "Koşul veya işlev pipeline'da kalır ve bu adla bir akış oluşturulursa yeniden çalışır; artık gerekmiyorsa oradan kaldırın.",
+        "fleet": "Değişiklik Fleet yapılandırmasında kalır; artık gerekmiyorsa onu içermeyen bir sürüm yayımlayın.",
+        "pipeline": "Advisor'ın işlem hattı akışla birlikte silinmedi ve bu adla bir akış oluşturulursa yeniden çalışır; artık gerekmiyorsa İşlem hatları bölümünden silin."
+      },
+      "state": {
+        "in_effect": "Etkili",
+        "not_in_effect": "Etkili değil",
+        "unknown": "Bilinmiyor",
+        "no_baseline": "Ölçülecek bir şey yok",
+        "too_early": "Çok erken",
+        "incomplete": "Eksik"
+      },
+      "explain": {
+        "in_effect": "Kuralın bıraktığı veri artık gelmiyor.",
+        "not_in_effect": "Kuralın bıraktığı veri hâlâ geliyor. Değişikliğin her göndericiye ulaştığını ve tahmin edilen anahtarları kontrol edin.",
+        "unknown": "Hiçbir şey gelmiyor, ancak akışın tamamı da durmuş; bu yüzden bir gönderici kesintisi çalışan bir kuraldan ayırt edilemiyor.",
+        "no_baseline": "Kuralın kaydedilmesinden önceki haftada kuralın düşürdüğü hiçbir veri saklanmıyor: hiç veri gelmedi ya da o hafta akışın saklama süresini aştı.",
+        "too_early": "Kural bir saatten kısa süre önce kaydedildi. Daha sonra yeniden açın.",
+        "incomplete": "Bir sayım yarıda kesildi, bu yüzden kuralın etkisi değerlendirilemiyor. Daha sonra yeniden açın.",
+        "unknownStream": "Akış durdu; bozuk bir gönderici de buna yol açar. Değişikliğin Fleet dağıtımı tamamlandığında yürürlükte sayılır."
+      },
+      "quantity": {
+        "rows": "Günlük eşleşen satırlar: önce {before}, sonra {after}",
+        "field": "Günlük alanı içeren satırlar: önce {before}, sonra {after}",
+        "stream": "Günlük satırlar: önce {before}, sonra {after}"
+      },
+      "others": "Günlük diğer satırlar: önce {before}, sonra {after}",
+      "collateral": "Kuralla eşleşmeyen satırlar yarıdan fazla düştü. Değişikliğin yalnızca olması gerekeni bıraktığını kontrol edin.",
+      "period": "Önce: kuralın kaydedildiği {registered} tarihine kadar olan 7 gün. Sonra: {since} tarihinden itibaren.",
+      "undo": {
+        "collector_manual": "Geri almak için bloğu göndericinin yapılandırmasından kaldırın.",
+        "pipeline_manual": "Geri almak için koşulu veya işlevi akışın pipeline'ından kaldırın.",
+        "fleet": "Geri almak için yapılandırmanın önceki sürümünü Fleet'te yayımlayın.",
+        "pipeline": "Geri almak için koşulu Advisor'ın işlem hattından kaldırın veya işlem hattını devre dışı bırakın."
+      },
+      "fleet": {
+        "draft_in_fleet": "Fleet'te taslak",
+        "draft_discarded": "Taslak atıldı",
+        "published_not_rolled_out": "Yayımlandı, dağıtılmadı",
+        "rolling_out": "Dağıtılıyor",
+        "rolled_out": "Dağıtıldı",
+        "where": "{config} · {pipeline}",
+        "explain": {
+          "draft_in_fleet": "Değişiklik yapılandırmanın taslağında. Fleet'te yayımlayın.",
+          "draft_discarded": "Ne taslakta ne de sonraki bir sürümde değişiklik var; atıldı veya kaldırıldı.",
+          "published_not_rolled_out": "{version} sürümünde değişiklik var; henüz hiçbir filo onu çalıştırmıyor.",
+          "rolling_out": "{version} sürümü {time} tarihinden beri dağıtılıyor.",
+          "rolled_out": "{version} sürümü {time} tarihinden beri bir filoda çalışıyor."
+        }
+      },
+      "tooEarlyRollout": "Dağıtım bir saatten kısa süre önce başladı. Daha sonra tekrar açın.",
+      "periodRollout": "Önce: dağıtımın başladığı {registered} anına kadarki 7 gün. Sonra: {since} itibarıyla."
+    },
+    "fleet": {
+      "title": "Fleet",
+      "none": "Hiçbir Fleet yapılandırması bu verileri OpenObserve'e göndermiyor.",
+      "pick": "Bir yapılandırma ve işlem hattı seçin",
+      "option": "{config}: {pipeline}",
+      "blocked": "{config}: {reason}",
+      "present": "{config}: {pipeline} bu kuralı zaten çalıştırıyor",
+      "shared": "{config}: {pipeline} ayrıca {others} hedefine de aktardığı için sunulmuyor",
+      "confirmUnresolved": "Bu işlem hattı {stream} akışına gönderir",
+      "refused": "Taslak sunulmuyor: {reason}. Aşağıdaki bloğu kullanın.",
+      "onDraft": "Yapılandırmanın açık taslağını düzenler.",
+      "onVersion": "Yayımlanan en son sürüm olan {version} sürümünü düzenler.",
+      "draftNote": "Yalnızca taslak olarak kaydedildi. Fleet'te inceleyin, yayımlayın ve dağıtın."
+    },
+    "objectKinds": {
+      "dashboard": "pano",
+      "alert": "uyarı",
+      "pipeline": "işlem hattı",
+      "anomaly_detection": "anomali tespiti",
+      "saved_views": "kayıtlı görünümler"
     }
   }
 }

@@ -1,7 +1,8 @@
 # Routes kept out of the OpenAPI spec. Format: METHOD /path | reason
-# Add a line only for internal, browser-only, third-party callback, agent protocol, second-mount or
-# hidden single-customer feature routes.
+# Add a line only for internal, UI-only backend, browser-only, third-party callback, agent protocol,
+# second-mount or hidden single-customer feature routes.
 
+GET /.well-known/oauth-authorization-server | OAuth discovery document for MCP agents, not an API
 GET /.well-known/oauth-protected-resource | OAuth discovery document for MCP agents, not an API
 GET /.well-known/oauth-protected-resource/{*resource_path} | OAuth discovery document for MCP agents, not an API
 GET /api/public/ai_chats/{token} | backend of the anonymous shared-chat browser page
@@ -12,6 +13,10 @@ POST /api/slack/events | third-party callback from Slack
 POST /api/slack/interactions | third-party callback from Slack
 POST /api/status_pages_public/{slug}/auth | browser-only password gate that sets a cookie
 GET /api/v2/{org_id}/alerts/charts/render | signed image URL embedded in notifications, not an API
+POST /api/v2/{org_id}/autoresolve/runs/{run_id}/consume | internal write-back of o2-ai, needs the run token and the internal secret; rate-limit skip list
+POST /api/v2/{org_id}/autoresolve/runs/{run_id}/outcome | internal write-back of o2-ai, needs the run token and the internal secret; rate-limit skip list
+POST /api/v2/{org_id}/autoresolve/runs/{run_id}/plan | internal write-back of o2-ai, needs the run token and the internal secret; rate-limit skip list
+POST /api/v2/{org_id}/autoresolve/runs/{run_id}/steps/{step_id}/result | internal write-back of o2-ai, needs the run token and the internal secret; rate-limit skip list
 GET /api/v2/{org_id}/oncall/ack | browser-only HTML page behind an emailed link
 POST /api/v2/{org_id}/oncall/ack | browser-only form post of the HTML ack page
 POST /api/v2/{org_id}/oncall/ack/voice/{token} | third-party voice provider callback
@@ -32,12 +37,22 @@ HEAD /api/{org_id}/_ingest/pipeline/{name} | wire-compatibility handshake used b
 POST /api/{org_id}/_ingest/pipeline/{name} | wire-compatibility handshake used by log shipper agents
 GET /api/{org_id}/_license | wire-compatibility handshake used by log shipper agents
 GET /api/{org_id}/_xpack | wire-compatibility handshake used by log shipper agents
+POST /api/{org_id}/alerts/destinations/slack/oauth/exchange | browser-only Slack OAuth flow of the destination editor
+POST /api/{org_id}/alerts/destinations/slack/oauth/start | browser-only Slack OAuth flow of the destination editor
 GET /api/{org_id}/advisor/config | backend of the Telemetry Advisor UI, not a public API
 PUT /api/{org_id}/advisor/config | backend of the Telemetry Advisor UI, not a public API
 GET /api/{org_id}/advisor/findings | backend of the Telemetry Advisor UI, not a public API
 GET /api/{org_id}/advisor/ignores | backend of the Telemetry Advisor UI, not a public API
 POST /api/{org_id}/advisor/ignores | backend of the Telemetry Advisor UI, not a public API
 DELETE /api/{org_id}/advisor/ignores/{ignore_id} | backend of the Telemetry Advisor UI, not a public API
+GET /api/{org_id}/advisor/rules | backend of the Telemetry Advisor UI, not a public API
+POST /api/{org_id}/advisor/rules | backend of the Telemetry Advisor UI, not a public API
+POST /api/{org_id}/advisor/rules/apply | backend of the Telemetry Advisor UI, not a public API
+POST /api/{org_id}/advisor/rules/fleet-diff | backend of the Telemetry Advisor UI, not a public API
+GET /api/{org_id}/advisor/rules/fleet-targets | backend of the Telemetry Advisor UI, not a public API
+POST /api/{org_id}/advisor/rules/preview | backend of the Telemetry Advisor UI, not a public API
+DELETE /api/{org_id}/advisor/rules/{rule_id} | backend of the Telemetry Advisor UI, not a public API
+GET /api/{org_id}/advisor/rules/{rule_id}/effect | backend of the Telemetry Advisor UI, not a public API
 POST /api/{org_id}/advisor/run | backend of the Telemetry Advisor UI, not a public API
 GET /api/{org_id}/advisor/streams | backend of the Telemetry Advisor UI, not a public API
 POST /api/{org_id}/advisor/streams/{stream_type}/{stream_name}/analyse | backend of the Telemetry Advisor UI, not a public API
@@ -53,6 +68,96 @@ DELETE /api/{org_id}/cipher_keys/{key_name} | hidden single-customer feature beh
 GET /api/{org_id}/cipher_keys/{key_name} | hidden single-customer feature behind O2_CIPHER_KEYS_ENABLED
 PUT /api/{org_id}/cipher_keys/{key_name} | hidden single-customer feature behind O2_CIPHER_KEYS_ENABLED
 POST /api/{org_id}/otel/v1/traces | second mount of the published POST /api/{org_id}/v1/traces
+DELETE /api/{org_id}/query_history | backend of the query history of the Logs page, not a public API
+GET /api/{org_id}/query_history | backend of the query history of the Logs page, not a public API
+POST /api/{org_id}/query_history | backend of the query history of the Logs page, not a public API
+DELETE /api/{org_id}/query_history/{id} | backend of the query history of the Logs page, not a public API
+PATCH /api/{org_id}/query_history/{id} | backend of the query history of the Logs page, not a public API
+GET /api/{org_id}/ratelimit/api_modules | backend of the quota page; rate-limit skip list
+GET /api/{org_id}/ratelimit/module_list | backend of the quota page; rate-limit skip list
+GET /api/{org_id}/ratelimit/role_list | backend of the quota page; rate-limit skip list
+PUT /api/{org_id}/ratelimit/update | backend of the quota page; rate-limit skip list
+GET /api/{org_id}/security/access | backend of the Security (SIEM) pages, not a public API
+GET /api/{org_id}/security/allowlists | backend of the Security (SIEM) pages, not a public API
+DELETE /api/{org_id}/security/allowlists/{list_id} | backend of the Security (SIEM) pages, not a public API
+PUT /api/{org_id}/security/allowlists/{list_id} | backend of the Security (SIEM) pages, not a public API
+GET /api/{org_id}/security/audit | backend of the Security (SIEM) pages, not a public API
+POST /api/{org_id}/security/cases | backend of the Security (SIEM) pages, not a public API
+POST /api/{org_id}/security/cases/bulk | backend of the Security (SIEM) pages, not a public API
+GET /api/{org_id}/security/cases/by_alert | backend of the Security (SIEM) pages, not a public API
+POST /api/{org_id}/security/cases/merge | backend of the Security (SIEM) pages, not a public API
+GET /api/{org_id}/security/cases/search | backend of the Security (SIEM) pages, not a public API
+GET /api/{org_id}/security/cases/settings | backend of the Security (SIEM) pages, not a public API
+PUT /api/{org_id}/security/cases/settings | backend of the Security (SIEM) pages, not a public API
+POST /api/{org_id}/security/cases/{case_id}/escalate | backend of the Security (SIEM) pages, not a public API
+POST /api/{org_id}/security/detections/preview | backend of the Security (SIEM) pages, not a public API
+PUT /api/{org_id}/security/detections/{alert_id} | backend of the Security (SIEM) pages, not a public API
+GET /api/{org_id}/security/detections/{alert_id}/evidence | backend of the Security (SIEM) pages, not a public API
+GET /api/{org_id}/security/detections/{alert_id}/exceptions | backend of the Security (SIEM) pages, not a public API
+POST /api/{org_id}/security/detections/{alert_id}/exceptions | backend of the Security (SIEM) pages, not a public API
+DELETE /api/{org_id}/security/detections/{alert_id}/exceptions/{exception_id} | backend of the Security (SIEM) pages, not a public API
+PUT /api/{org_id}/security/detections/{alert_id}/exceptions/{exception_id} | backend of the Security (SIEM) pages, not a public API
+POST /api/{org_id}/security/entities | backend of the Security (SIEM) pages, not a public API
+POST /api/{org_id}/security/entities/detail | backend of the Security (SIEM) pages, not a public API
+POST /api/{org_id}/security/entities/graph | backend of the Security (SIEM) pages, not a public API
+POST /api/{org_id}/security/events/search | backend of the Security (SIEM) pages, not a public API
+POST /api/{org_id}/security/intel/sightings | backend of the Security (SIEM) pages, not a public API
+POST /api/{org_id}/security/intel/sweep | backend of the Security (SIEM) pages, not a public API
+POST /api/{org_id}/security/intel/validate | backend of the Security (SIEM) pages, not a public API
+GET /api/{org_id}/security/mitre/coverage | backend of the Security (SIEM) pages, not a public API
+GET /api/{org_id}/security/sigma/catalog | backend of the Security (SIEM) pages, not a public API
+POST /api/{org_id}/security/sigma/compile | backend of the Security (SIEM) pages, not a public API
+GET /api/{org_id}/security/sources | backend of the Security (SIEM) pages, not a public API
+POST /api/{org_id}/security/sources/classify | backend of the Security (SIEM) pages, not a public API
+POST /api/{org_id}/security/sources/match | backend of the Security (SIEM) pages, not a public API
+GET /api/{org_id}/security/sources/types | backend of the Security (SIEM) pages, not a public API
+POST /api/{org_id}/security/sources/{stream_name}/attach | backend of the Security (SIEM) pages, not a public API
+POST /api/{org_id}/security/sources/{stream_name}/detach | backend of the Security (SIEM) pages, not a public API
+POST /api/{org_id}/security/sources/{stream_name}/include | backend of the Security (SIEM) pages, not a public API
+GET /api/{org_id}/security/sources/{stream_name}/schema | backend of the Security (SIEM) pages, not a public API
+POST /api/{org_id}/security/sources/{stream_name}/source_type | backend of the Security (SIEM) pages, not a public API
+GET /api/{org_id}/security/suppressions | backend of the Security (SIEM) pages, not a public API
+POST /api/{org_id}/security/suppressions | backend of the Security (SIEM) pages, not a public API
+DELETE /api/{org_id}/security/suppressions/{suppression_id} | backend of the Security (SIEM) pages, not a public API
+POST /api/{org_id}/security/ueba | backend of the Security (SIEM) pages, not a public API
+POST /api/{org_id}/slack/connection/confirm | backend of the Slack app setup and account-linking UI, not a public API; rate-limit skip list
+POST /api/{org_id}/slack/connectivity | backend of the Slack app setup and account-linking UI, not a public API
+GET /api/{org_id}/slack/insights-settings | backend of the Slack insights settings page, not a public API
+PUT /api/{org_id}/slack/insights-settings | backend of the Slack insights settings page, not a public API
+POST /api/{org_id}/slack/install/exchange | backend of the Slack app setup and account-linking UI, not a public API; rate-limit skip list
+POST /api/{org_id}/slack/install/start | backend of the Slack app setup and account-linking UI, not a public API
+GET /api/{org_id}/slack/installations | backend of the Slack app setup and account-linking UI, not a public API
+POST /api/{org_id}/slack/installations | backend of the Slack app setup and account-linking UI, not a public API
+DELETE /api/{org_id}/slack/installations/{installation_id} | backend of the Slack app setup and account-linking UI, not a public API
+GET /api/{org_id}/slack/installations/{installation_id}/channel-defaults | backend of the Slack app setup and account-linking UI, not a public API
+DELETE /api/{org_id}/slack/installations/{installation_id}/channel-defaults/{channel_id} | backend of the Slack app setup and account-linking UI, not a public API
+GET /api/{org_id}/slack/installations/{installation_id}/channel-defaults/{channel_id} | backend of the Slack app setup and account-linking UI, not a public API
+PUT /api/{org_id}/slack/installations/{installation_id}/channel-defaults/{channel_id} | backend of the Slack app setup and account-linking UI, not a public API
+GET /api/{org_id}/slack/installations/{installation_id}/channels | backend of the Slack app setup and account-linking UI, not a public API
+DELETE /api/{org_id}/slack/installations/{installation_id}/connection | backend of the Slack app setup and account-linking UI, not a public API
+POST /api/{org_id}/slack/installations/{installation_id}/connection | backend of the Slack app setup and account-linking UI, not a public API; rate-limit skip list
+POST /api/{org_id}/slack/installations/{installation_id}/connection/start | backend of the Slack app setup and account-linking UI, not a public API
+PUT /api/{org_id}/slack/installations/{installation_id}/credentials | backend of the Slack app setup and account-linking UI, not a public API
+GET /api/{org_id}/slack/installations/{installation_id}/help-contact | backend of the Slack app setup and account-linking UI, not a public API
+PUT /api/{org_id}/slack/installations/{installation_id}/help-contact | backend of the Slack app setup and account-linking UI, not a public API
+POST /api/{org_id}/slack/installations/{installation_id}/install-url | backend of the Slack app setup and account-linking UI, not a public API
+POST /api/{org_id}/slack/installations/{installation_id}/link-all | backend of the Slack app setup and account-linking UI, not a public API
+GET /api/{org_id}/slack/installations/{installation_id}/linking | backend of the Slack app setup and account-linking UI, not a public API
+PUT /api/{org_id}/slack/installations/{installation_id}/linking | backend of the Slack app setup and account-linking UI, not a public API
+GET /api/{org_id}/slack/installations/{installation_id}/links/matches | backend of the Slack app setup and account-linking UI, not a public API
+GET /api/{org_id}/slack/installations/{installation_id}/oncall-unlinked | backend of the Slack app setup and account-linking UI, not a public API
+POST /api/{org_id}/slack/installations/{installation_id}/oncall-unlinked/remind | backend of the Slack app setup and account-linking UI, not a public API
+GET /api/{org_id}/slack/installations/{installation_id}/org-access | backend of the Slack app setup and account-linking UI, not a public API
+PUT /api/{org_id}/slack/installations/{installation_id}/org-access | backend of the Slack app setup and account-linking UI, not a public API
+POST /api/{org_id}/slack/installations/{installation_id}/test | backend of the Slack app setup and account-linking UI, not a public API
+POST /api/{org_id}/slack/link-requests/confirm | backend of the Slack app setup and account-linking UI, not a public API; rate-limit skip list
+POST /api/{org_id}/slack/link-requests/{request_id}/resend | backend of the Slack app setup and account-linking UI, not a public API
+POST /api/{org_id}/slack/link-requests/{request_id}/start | backend of the Slack app setup and account-linking UI, not a public API
+GET /api/{org_id}/slack/links | backend of the Slack app setup and account-linking UI, not a public API
+GET /api/{org_id}/slack/links/me | backend of the Slack app setup and account-linking UI, not a public API
+DELETE /api/{org_id}/slack/links/{link_id} | backend of the Slack app setup and account-linking UI, not a public API
+GET /api/{org_id}/slack/manifest | backend of the Slack app setup and account-linking UI, not a public API
+GET /api/{org_id}/slack/prerequisites | backend of the Slack app setup and account-linking UI, not a public API
 POST /api/{org_id}/synthetics/agent/heartbeat | synthetics agent protocol
 POST /api/{org_id}/synthetics/agent/register | synthetics agent protocol
 POST /api/{org_id}/synthetics/jobs/artifact-urls | synthetics runner protocol
@@ -61,7 +166,15 @@ POST /api/{org_id}/traces | second mount of the published POST /api/{org_id}/v1/
 GET /api/{org_id}/v1/opamp | OpAMP agent protocol
 POST /api/{org_id}/v1/opamp | OpAMP agent protocol
 POST /api/{org_id}/v1development/profiles | second mount of POST /api/{org_id}/v1/profiles
+DELETE /api/{org_id}/workflows/{id}/http_trigger | backend of the HTTP trigger settings of the workflow editor
+GET /api/{org_id}/workflows/{id}/http_trigger | backend of the HTTP trigger settings of the workflow editor
+PUT /api/{org_id}/workflows/{id}/http_trigger | backend of the HTTP trigger settings of the workflow editor
+POST /api/{org_id}/workflows/{id}/http_trigger/credentials | backend of the HTTP trigger settings of the workflow editor
+DELETE /api/{org_id}/workflows/{id}/http_trigger/credentials/{cred_id} | backend of the HTTP trigger settings of the workflow editor
+GET /api/{org_id}/workflows/{id}/http_trigger/credentials/{cred_id}/secret | backend of the HTTP trigger settings of the workflow editor
+POST /api/{org_id}/workflows/{id}/http_trigger/test | backend of the HTTP trigger settings of the workflow editor
 GET /auth/login | browser-only login redirect
+GET /auth/presigned-url | presigned login link of the sign-in flow, not an API
 GET /config/ | unauthenticated bootstrap of the browser login page
 GET /config/dex_login | browser-only SSO redirect
 GET /config/dex_refresh | browser-only SSO token refresh
@@ -70,6 +183,7 @@ GET /config/redirect | browser-only SSO redirect
 GET /config/reload | internal node config reload
 POST /config/sso_code/resend | browser-only SSO sign-in code resend
 POST /config/sso_code/verify | browser-only SSO sign-in code check
+POST /config/token | identity-token exchange of the sign-in flow, not an API
 GET /debug/profile/cpu | internal debug profiling
 GET /debug/profile/memory | internal debug profiling
 GET /debug/profile/stats | internal debug profiling

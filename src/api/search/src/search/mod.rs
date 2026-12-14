@@ -1741,11 +1741,6 @@ mod tests {
                 "pub async fn extract_patterns(",
             ),
             (
-                "multi_streams.rs",
-                include_str!("multi_streams.rs"),
-                "pub async fn around_multi(",
-            ),
-            (
                 "context.rs",
                 include_str!("context.rs"),
                 "#[cfg(feature = \"enterprise\")]\npub(crate) async fn authorize(",
@@ -1829,7 +1824,7 @@ mod tests {
         use transform::enrichment::{ENRICHMENT_TABLES, StreamTable};
 
         use super::*;
-        use crate::search::{multi_streams, search_stream, search_stream::values_stream};
+        use crate::search::{multi_streams, search_stream};
 
         const ORG: &str = "qf2_org";
         // 58 bytes, so its base64 ends in padding and the handler adds no trailing ` .`

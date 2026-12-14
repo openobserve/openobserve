@@ -140,6 +140,8 @@ test.describe('On-call pickers and deleted team (o2-enterprise#2749)', {
     await teams.expectListVisible();
     await teams.search(name);
     await teams.deleteTeam(gone.id);
+    // The dialog closes before the DELETE returns, and Back while it is in flight reopens the cached team.
+    await teams.expectRowAbsent(gone.id);
 
     await page.goBack();
 

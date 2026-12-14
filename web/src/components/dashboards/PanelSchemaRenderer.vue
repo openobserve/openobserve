@@ -485,7 +485,7 @@ import { showsMissingValue } from "@/utils/dashboard/tableConfigUtils";
 import useDashboardPanelData from "@/composables/dashboard/useDashboardPanel";
 import { useRoute, useRouter } from "vue-router";
 import useNotifications from "@/composables/useNotifications";
-import { validateSQLPanelFields } from "@/utils/dashboard/panelValidation";
+import { panelAxisLabels, validateSQLPanelFields } from "@/utils/dashboard/panelValidation";
 import { useAnnotationsData } from "@/composables/dashboard/useAnnotationsData";
 import { usePanelAnnotationSources } from "@/composables/dashboard/usePanelAnnotationSources";
 import QueryAnnotationTooltip from "./QueryAnnotationTooltip.vue";
@@ -549,6 +549,7 @@ import type { TreemapNotice } from "@/utils/dashboard/convertTreemapData";
 import type { FunnelNotice } from "@/utils/dashboard/convertFunnelData";
 import type { FlameGraphNotice } from "@/utils/dashboard/convertFlameGraphPanelData";
 import type { BoxplotNotice } from "@/utils/dashboard/convertBoxplotData";
+import type { HostmapNotice } from "@/utils/dashboard/convertHostmapData";
 
 interface CustomChartVariable {
   name: string;
@@ -828,6 +829,7 @@ export default defineComponent({
     "funnel-notice-update",
     "flame-graph-notice-update",
     "boxplot-notice-update",
+    "hostmap-notice-update",
     "panel-diagnostics-update",
     "sparkline-warning-update",
     "is-partial-data-update",
@@ -906,6 +908,7 @@ export default defineComponent({
     const funnelNotice = ref<FunnelNotice | null>(null);
     const flameGraphNotice = ref<FlameGraphNotice | null>(null);
     const boxplotNotice = ref<BoxplotNotice | null>(null);
+    const hostmapNotice = ref<HostmapNotice | null>(null);
 
     const chartPanelStyle = ref({
       height: "100%",
@@ -1612,21 +1615,9 @@ export default defineComponent({
         return errors;
       }
 
-      const currentXLabel =
-        panelSchema?.value?.type == "table"
-          ? t("panel.firstColumn")
-          : panelSchema?.value?.type == "h-bar"
-            ? t("panel.yAxisShort")
-            : t("panel.xAxisShort");
+      const labels = panelAxisLabels(t, panelSchema?.value?.type);
 
-      const currentYLabel =
-        panelSchema?.value?.type == "table"
-          ? t("panel.otherColumn")
-          : panelSchema?.value?.type == "h-bar"
-            ? t("panel.xAxisShort")
-            : t("panel.yAxisShort");
-
-      validateSQLPanelFields(t, panelSchema.value, 0, currentXLabel, currentYLabel, errors, true);
+      validateSQLPanelFields(t, panelSchema.value, 0, labels.x, labels.y, errors, true);
 
       return errors;
     });
@@ -1876,6 +1867,7 @@ export default defineComponent({
           funnelNotice.value = panelData.value?.extras?.funnelNotice ?? null;
           flameGraphNotice.value = panelData.value?.extras?.flameGraphNotice ?? null;
           boxplotNotice.value = panelData.value?.extras?.boxplotNotice ?? null;
+          hostmapNotice.value = panelData.value?.extras?.hostmapNotice ?? null;
 
           // A new run reports its own outcome; with no run left there is nothing to report it.
           if (!showsCustomChartError.value || !customChartRun.value) {
@@ -1896,6 +1888,7 @@ export default defineComponent({
           funnelNotice.value = null;
           flameGraphNotice.value = null;
           boxplotNotice.value = null;
+          hostmapNotice.value = null;
           errorDetail.value = {
             message: error?.message,
             code: error?.code || "",
@@ -1908,6 +1901,7 @@ export default defineComponent({
         funnelNotice.value = null;
         flameGraphNotice.value = null;
         boxplotNotice.value = null;
+        hostmapNotice.value = null;
         // if no data is available, then show the default data
         // if there is an error config in the panel schema, then show the default data on error
         // if no default data on error is set, then show the custom error message
@@ -2327,6 +2321,13 @@ export default defineComponent({
       boxplotNoticeWithCap,
       (value) => {
         emit("boxplot-notice-update", value);
+      },
+      { immediate: true },
+    );
+    watch(
+      hostmapNotice,
+      (value) => {
+        emit("hostmap-notice-update", value);
       },
       { immediate: true },
     );

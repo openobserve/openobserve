@@ -337,11 +337,13 @@ impl TraceColumns {
         } else {
             ("null", "null")
         };
+        // count(DISTINCT) on strings keeps a hash set per trace and OOMs a long duration sort;
+        // approx_distinct keeps a few hashes per trace.
         format!(
             "count(*) AS span_count, \
              sum(CASE WHEN span_status = 'ERROR' THEN 1 ELSE 0 END) AS error_count, \
              max(duration) AS max_duration, \
-             count(DISTINCT {service_key}) AS service_count, \
+             approx_distinct({service_key}) AS service_count, \
              {root_service} AS root_service_name, \
              {root_operation} AS root_operation_name, \
              first_value(service_name ORDER BY {TIMESTAMP_COL_NAME} ASC, end_time DESC) AS first_service_name, \
@@ -486,7 +488,7 @@ mod tests {
             };
             let sql = plan.sql("trace\" stream");
             assert!(sql.contains(
-                "count(DISTINCT COALESCE(infer_service_name, service_name)) AS service_count"
+                "approx_distinct(COALESCE(infer_service_name, service_name)) AS service_count"
             ));
             assert!(
                 sql.contains("reference_parent_span_id IS NULL OR reference_parent_span_id = ''")
@@ -760,5 +762,6 @@ mod tests {
             (pick("root_service_name"), pick("root_service_version")),
             ("Worker".to_string(), "v1".to_string())
         );
+        assert_eq!(pick("service_count"), "3");
     }
 }

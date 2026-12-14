@@ -1700,7 +1700,7 @@ pub async fn correlate_alert_to_incident(
             .flatten();
         let named: Vec<&cases::Entity> = entity.iter().collect();
         record_entity_evaluations(alert, &named, triggered_at).await;
-        return retry_resolved_join(siem, || {
+        let correlated = retry_resolved_join(siem, || {
             correlate_rows(
                 alert,
                 result_row,
@@ -1714,7 +1714,9 @@ pub async fn correlate_alert_to_incident(
                 &scan,
             )
         })
-        .await;
+        .await?;
+        record_correlation(alert, correlated.as_ref());
+        return Ok(correlated);
     }
     let group_window = db::organization::read_org_setting(&alert.org_id, |s| s.security_cases)
         .await
@@ -1750,9 +1752,29 @@ pub async fn correlate_alert_to_incident(
             )
         })
         .await?;
+        record_correlation(alert, correlated.as_ref());
         merged = merge_correlations(merged, correlated);
     }
     Ok(merged)
+}
+
+/// The change row of a firing that opened an incident, joined one as a new alert or raised it.
+fn record_correlation(alert: &Alert, correlated: Option<&CorrelatedIncident>) {
+    use config::meta::audit::ObjectType;
+    let Some((correlated, (action, reason))) =
+        correlated.and_then(|c| Some((c, c.outcome.change(&alert.name)?)))
+    else {
+        return;
+    };
+    audit::record_change(audit::Change {
+        reason: Some(reason),
+        ..audit::Change::new(
+            &alert.org_id,
+            ObjectType::Incident,
+            correlated.outcome.incident_id(),
+            action,
+        )
+    });
 }
 
 /// Runs `correlate` again, once, when a sweep or a person resolved the security case it chose
@@ -2982,10 +3004,11 @@ pub async fn recover_muted_resolves(org_id: &str, alert_id: &str) -> Result<(), 
 /// other `External`-kind alert already linked to that incident is also resolved
 /// in `external_alerts` — a single source clearing shouldn't close an incident
 /// that other still-firing sources are correlated into.
+/// Returns the id of the incident it resolved, if it resolved one.
 pub async fn try_auto_resolve_incident_for_external_alert(
     org_id: &str,
     external_alert_id: &str,
-) -> Result<(), anyhow::Error> {
+) -> Result<Option<String>, anyhow::Error> {
     let Some(incident) = infra::table::alert_incidents::find_open_incident_containing_alert(
         org_id,
         external_alert_id,
@@ -2993,7 +3016,7 @@ pub async fn try_auto_resolve_incident_for_external_alert(
     )
     .await?
     else {
-        return Ok(());
+        return Ok(None);
     };
 
     let links = infra::table::alert_incidents::get_incident_alerts(&incident.id).await?;
@@ -3004,22 +3027,20 @@ pub async fn try_auto_resolve_incident_for_external_alert(
         .collect();
 
     if external_alert_ids.is_empty() {
-        return Ok(());
+        return Ok(None);
     }
 
     let records = infra::table::external_alerts::get_by_ids(org_id, &external_alert_ids).await?;
-    let all_resolved = records.iter().all(|r| r.state == "resolved");
-
-    if all_resolved {
-        update_status(org_id, &incident.id, "resolved", "system@openobserve.ai").await?;
-        log::info!(
-            "[incidents] Auto-resolved incident {} — all {} contributing external alert(s) resolved",
-            incident.id,
-            external_alert_ids.len()
-        );
+    if !records.iter().all(|r| r.state == "resolved") {
+        return Ok(None);
     }
-
-    Ok(())
+    update_status(org_id, &incident.id, "resolved", "system@openobserve.ai").await?;
+    log::info!(
+        "[incidents] Auto-resolved incident {} — all {} contributing external alert(s) resolved",
+        incident.id,
+        external_alert_ids.len()
+    );
+    Ok(Some(incident.id))
 }
 
 /// The lock stripe for one org's security case on `group_values`.
@@ -3504,6 +3525,15 @@ async fn recur_or_reopen(
             ..Default::default()
         });
     };
+    audit::record_change(audit::Change {
+        reason: Some("reopened: its detection fired again".to_string()),
+        ..audit::Change::new(
+            org_id,
+            config::meta::audit::ObjectType::Incident,
+            &reopened.id,
+            config::meta::audit::ChangeAction::Update,
+        )
+    });
     let event = IncidentEvent::reopened(SYSTEM_USER_EMAIL, FIRED_AGAIN_REASON);
     if let Err(e) = crate::incidents::append_event(org_id, &reopened.id, event).await {
         log::error!(
@@ -15837,6 +15867,7 @@ mod tests {
         let week = o2_enterprise::enterprise::security::cases::CaseOptions::default().span_micros();
         let mut cases = Vec::new();
         let mut outcomes = Vec::new();
+        let capture = audit::capture_changes();
         // The production gap: same alert and address, 145 minutes after the case's last event.
         for at in [
             10 * HOUR,
@@ -15853,6 +15884,21 @@ mod tests {
             outcomes.push(correlated.outcome);
         }
         assert_eq!(cases[0], cases[1], "the repeat 145 minutes later joins");
+        let opened = format!("alert {} fired", alert.name);
+        let changes: Vec<_> = capture
+            .take()
+            .into_iter()
+            .map(|row| (row.v2.object_id, row.v2.action, row.v2.reason))
+            .collect();
+        let created = |id: &String| {
+            let action = Some(config::meta::audit::ChangeAction::Create);
+            (Some(id.clone()), action, Some(opened.clone()))
+        };
+        assert_eq!(
+            changes,
+            [created(&cases[0]), created(&cases[2])],
+            "a repeat records nothing"
+        );
         assert!(
             matches!(
                 outcomes[1],
@@ -15913,6 +15959,7 @@ mod tests {
             };
             let alert = siem_alert(&org, "Kerberoasting", "high", attrs);
             let mut fired: Vec<(String, IncidentCorrelationOutcome)> = Vec::new();
+            let capture = audit::capture_changes();
             for (at, history_before) in [(10 * HOUR, None), (second_at, history_before)] {
                 if let Some((first, _)) = fired.first() {
                     infra::table::alert_incidents::update_status(&org, first, "resolved")
@@ -15939,6 +15986,25 @@ mod tests {
                 ));
             }
             let ((first, _), (second, outcome)) = (&fired[0], &fired[1]);
+            let changes: Vec<_> = capture
+                .take()
+                .into_iter()
+                .map(|row| (row.v2.object_id.unwrap_or_default(), row.v2.reason))
+                .collect();
+            let fired_row = format!("alert {} fired", alert.name);
+            let second_change = if live && reopen {
+                "reopened: its detection fired again"
+            } else {
+                fired_row.as_str()
+            };
+            assert_eq!(
+                changes,
+                [
+                    (first.clone(), Some(fired_row.clone())),
+                    (second.clone(), Some(second_change.to_string())),
+                ],
+                "reopen {reopen}, second at {second_at}"
+            );
             let org_id = org.as_str();
             let events = |id: String| async move {
                 infra::table::incident_events::get(org_id, &id)
