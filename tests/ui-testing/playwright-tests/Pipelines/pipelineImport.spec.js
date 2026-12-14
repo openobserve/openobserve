@@ -67,8 +67,17 @@ test.describe("Pipeline Import", { tag: ['@enterprise', '@pipelines', '@pipeline
         await pipelinesEP.goToHomePage();
         await pipelinesEP.gotoPipelinesPageEP();
         await pipelinesEP.importPipeline();
-        // Import JSON Pipeline
-        await pipelinesEP.importPipelineJson('https://raw.githubusercontent.com/ShyamOOAI/pipelines/refs/heads/main/im_real_pipeline');
+        // A stream feeds at most one realtime pipeline, so the hosted JSON's shared "default" source is swapped for this test's own.
+        const realtimeUrl = 'https://raw.githubusercontent.com/ShyamOOAI/pipelines/refs/heads/main/im_real_pipeline';
+        await page.route(realtimeUrl, async (route) => {
+            const response = await route.fetch();
+            const json = await response.json();
+            for (const node of [json.source, ...json.nodes.filter((n) => n.io_type === 'input').map((n) => n.data)]) {
+                node.stream_name = `${randomPipeline}_src`;
+            }
+            await route.fulfill({ response, json });
+        });
+        await pipelinesEP.importPipelineJson(realtimeUrl);
         await page.waitForTimeout(5000);
         await pipelinesEP.importJsonButtonPipeline();
         await pipelinesEP.fillPipelineDetails(randomPipeline, randomFirstFunction, randomSecondFunction);
@@ -114,7 +123,7 @@ test.describe("Pipeline Import", { tag: ['@enterprise', '@pipelines', '@pipeline
         await pipelinesEP.goToHomePage();
         await pipelinesEP.gotoPipelinesPageEP();
         await pipelinesEP.importPipeline();
-        // A stream feeds at most one realtime pipeline, and the URL import test reads "default" in parallel.
+        // A stream feeds at most one realtime pipeline, so this import reads its own source too.
         const realtimeJson = fs.readFileSync(path.join(__dirname, '../../../test-data/pipelineRealTime.json'), 'utf8')
             .replaceAll('"stream_name":"default"', `"stream_name":"${randomPipeline}_src"`);
         await pipelinesEP.setFileInput({ name: 'pipelineRealTime.json', mimeType: 'application/json', buffer: Buffer.from(realtimeJson) });
