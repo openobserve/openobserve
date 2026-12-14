@@ -1395,6 +1395,7 @@ pub async fn config_reload(
         delegated: None,
         fleet_id: None,
         target: None,
+        v2: Default::default(),
     })
     .await;
     (
@@ -1444,6 +1445,7 @@ pub async fn redirect(
         delegated: None,
         fleet_id: None,
         target: None,
+        v2: Default::default(),
     };
 
     let state_cookie = cookies
@@ -1734,6 +1736,7 @@ pub async fn refresh_token_with_dex(
         delegated: None,
         fleet_id: None,
         target: None,
+        v2: Default::default(),
     };
 
     let Some(cookie) = cookies.get("auth_tokens") else {
@@ -2393,6 +2396,7 @@ pub async fn logout(
             delegated: None,
             fleet_id: None,
             target: None,
+            v2: Default::default(),
         })
         .await;
     }

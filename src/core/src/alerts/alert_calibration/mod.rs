@@ -37,7 +37,7 @@ use o2_enterprise::enterprise::{
     alert_calibration_rules::context::DestinationCandidate,
     alert_calibration_service,
 };
-use search_service::grpc_search::grpc_search;
+use search_service::{grpc_search::grpc_search, input::SearchInput};
 
 /// A wait this short only ever expires because another scheduler node is already backfilling.
 const BACKFILL_LOCK_WAIT_SECS: u64 = 5;
@@ -52,10 +52,15 @@ impl AlertCalibrationSearchPort for SearchAdapter {
         request: Request,
     ) -> Pin<Box<dyn Future<Output = Result<Response, anyhow::Error>> + Send>> {
         Box::pin(async move {
-            grpc_search(&ider::generate(), &org_id, StreamType::Logs, None, &request)
-                .await
-                .and_then(|output| output.into_response())
-                .map_err(Into::into)
+            grpc_search(SearchInput::internal(
+                &ider::generate(),
+                &org_id,
+                StreamType::Logs,
+                request,
+            ))
+            .await
+            .and_then(|output| output.into_response())
+            .map_err(Into::into)
         })
     }
 

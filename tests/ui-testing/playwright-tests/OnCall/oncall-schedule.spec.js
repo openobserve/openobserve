@@ -33,7 +33,6 @@ const { getAuthHeaders } = require('../utils/cloud-auth.js');
 const {
   isOnCallAvailable,
   createTeam,
-  addTeamMembers,
   rotation,
   allDayRestriction,
   setTeamSchedule,
@@ -135,10 +134,9 @@ test.describe('On-call schedules and rotations', {
    */
   async function seedAllDayTeam(page, testInfo, { memberEmail }) {
     const name = uniqueName(workerPrefix(testInfo));
-    const team = await createTeam(page, { name });
+    const team = await createTeam(page, { name, members: [memberEmail] });
 
     const rotationId = `${workerPrefix(testInfo)}_rot`;
-    await addTeamMembers(page, team.id, [memberEmail]);
     await setTeamSchedule(page, team.id, {
       rotations: [rotation({
         id: rotationId,
@@ -393,10 +391,9 @@ test.describe('On-call schedules and rotations', {
     }
     const [ana, bo, cy, di] = emails;
 
-    const team = await createTeam(page, { name: uniqueName(prefix) });
+    const team = await createTeam(page, { name: uniqueName(prefix), members: [ana, bo, cy, di] });
     const rotationId = `${prefix}_parity`;
     const now = Date.now() * 1000;
-    await addTeamMembers(page, team.id, [ana, bo, cy, di]);
     // Ana holds the base from an hour ago, so her absence below has a shift to take away.
     await setTeamSchedule(page, team.id, {
       rotations: [rotation({

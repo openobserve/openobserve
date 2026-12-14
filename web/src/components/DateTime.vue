@@ -330,7 +330,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
                   <table
                     v-if="!hideRelativeTime"
-                    class="startEndTime mx-[0.4rem] mt-2 mb-[0.3rem] w-[calc(100%-0.8rem)] px-3"
+                    ref="timeTable"
+                    class="startEndTime mx-[0.4rem] mt-2 mb-[0.3rem] w-[calc(100%-0.8rem)] table-fixed px-3"
                   >
                     <tbody>
                       <tr>
@@ -346,24 +347,36 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         </td>
                       </tr>
                       <tr>
-                        <td class="w-1/2 pe-1.5">
+                        <td class="w-1/2 pe-1.5 align-top">
                           <OTime
+                            :key="`start-${timeFieldsKey}`"
                             class="w-full"
                             v-model="selectedTime.startTime"
                             with-seconds
+                            format24
+                            commit-while-typing
+                            :placeholder="raw('HH:MM:SS')"
                             :aria-label="t('common.startTime')"
                             data-test="datetime-start-time"
                             @blur="resetTime(selectedTime.startTime, selectedTime.endTime)"
+                            @invalid="startTimeRefused = $event"
+                            @change="startTimeRefused = false"
                           />
                         </td>
-                        <td class="w-1/2 ps-1.5">
+                        <td class="w-1/2 ps-1.5 align-top">
                           <OTime
+                            :key="`end-${timeFieldsKey}`"
                             class="w-full"
                             v-model="selectedTime.endTime"
                             :with-seconds="true"
+                            format24
+                            commit-while-typing
+                            :placeholder="raw('HH:MM:SS')"
                             :aria-label="t('common.endTime')"
                             data-test="datetime-end-time"
                             @blur="resetTime(selectedTime.startTime, selectedTime.endTime)"
+                            @invalid="endTimeRefused = $event"
+                            @change="endTimeRefused = false"
                           />
                         </td>
                       </tr>
@@ -406,7 +419,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 variant="primary"
                 size="sm"
                 class="justify-self-end px-6!"
-                :disabled="!rangeInputValid && (gateReason !== null || rangeInputBlocksApply)"
+                :disabled="
+                  !rangeInputValid &&
+                  (gateReason !== null || rangeInputBlocksApply || timeFieldRefused)
+                "
                 @click="onApplyClick"
               >
                 {{ t("common.apply") }}
@@ -846,10 +862,12 @@ export default defineComponent({
       emit("on:timezone-change", selectedTimezone);
     };
 
-    // Fields read in a zone west of the old one can land after now; the applied instants then stay in force.
+    // Fields read in a zone west of the old one can land after now, and a refused field holds only its
+    // last good time; the applied instants then stay in force.
     const saveZoneChange = () => {
       const { startTime, endTime } = datePayload.value as Partial<ConsumableDateTime>;
-      if (gateReason.value === null || typeof startTime !== "number" || typeof endTime !== "number")
+      const keepApplied = gateReason.value !== null || timeFieldRefused.value;
+      if (!keepApplied || typeof startTime !== "number" || typeof endTime !== "number")
         return saveDate("absolute");
       stageAbsolute(startTime, endTime);
       return saveDate("absolute", "host");
@@ -1155,6 +1173,7 @@ export default defineComponent({
           selectedType.value === "absolute" &&
           !isSeedingAbsolute &&
           pendingDay.value === null &&
+          !(source === "user" && timeFieldRefused.value) &&
           store.state.savedViewFlag == false
         ) {
           saveDate("absolute", source);
@@ -1917,6 +1936,15 @@ export default defineComponent({
     const rangeInputBlocksApply = ref(false);
     // Set while the bar holds a valid reading, which Apply submits instead of the panel's draft.
     const rangeInputValid = ref(false);
+    // A field showing text it cannot read keeps its last good value, which nothing may apply.
+    // A valid commit clears the flag at once; the field's own report lands after the date watcher.
+    const startTimeRefused = ref(false);
+    const endTimeRefused = ref(false);
+    const timeFieldsKey = ref(0);
+    const timeTable = ref<HTMLElement | null>(null);
+    const timeFieldRefused = computed(
+      () => selectedType.value === "absolute" && (startTimeRefused.value || endTimeRefused.value),
+    );
 
     const showRangeInput = computed(
       () =>
@@ -2602,12 +2630,19 @@ export default defineComponent({
       if (open) {
         selectionSeq++;
         gateNow.value = Date.now();
+        // Fresh fields and flags on open: a field kept through the exit animation still holds its
+        // refused text, and can report it on a blur that comes after the close handler.
+        timeFieldsKey.value++;
+        startTimeRefused.value = false;
+        endTimeRefused.value = false;
         refreshTooltipNow();
         pendingDay.value = null;
         rangeKeyAtOpen = absoluteRangeKey();
         onBeforeShow();
         onShow();
       } else {
+        // The dismissal's own blur would commit a focused time field after this handler's restore.
+        const typedCommitted = commitFocusedTimeField();
         rangeInputBlocksApply.value = false;
         rangeInputValid.value = false;
         selectionSeq++;
@@ -2618,14 +2653,19 @@ export default defineComponent({
           onHide();
           return;
         }
-        if (props.autoApply && commitPendingDay()) saveDate("absolute");
+        if (props.autoApply && !timeFieldRefused.value && (commitPendingDay() || typedCommitted))
+          saveDate("absolute");
         pendingDay.value = null;
         if (!props.autoApply || selectedType.value !== appliedSelection.selectedType) {
           restoreAppliedSelection();
         } else {
-          // A refused edit that the clock has since made valid was never sent; closing sends it.
-          if (selectionKey(liveSelection()) !== selectionKey(appliedSelection))
+          if (timeFieldRefused.value) {
+            // A refused field holds only its last good time, so closing puts back what was applied.
+            restoreAppliedSelection();
+          } else if (selectionKey(liveSelection()) !== selectionKey(appliedSelection)) {
+            // A refused edit that the clock has since made valid was never sent; closing sends it.
             saveDate(selectedType.value);
+          }
           if (absoluteRangeKey() !== rangeKeyAtOpen) recordAbsoluteRange();
         }
         onBeforeHide();
@@ -2691,6 +2731,20 @@ export default defineComponent({
         isSeedingAbsolute = false;
       });
       return true;
+    };
+
+    // Blurring fires the field's change at once; the caller sends that edit, not the watcher.
+    const commitFocusedTimeField = (): boolean => {
+      const field = document.activeElement;
+      if (selectedType.value !== "absolute" || !(field instanceof HTMLElement)) return false;
+      if (!timeTable.value?.contains(field)) return false;
+      const before = JSON.stringify(selectedTime.value);
+      isSeedingAbsolute = true;
+      field.blur();
+      nextTick(() => {
+        isSeedingAbsolute = false;
+      });
+      return JSON.stringify(selectedTime.value) !== before;
     };
 
     const applyAndClose = () => {
@@ -2788,6 +2842,11 @@ export default defineComponent({
       rangeInput,
       rangeInputBlocksApply,
       rangeInputValid,
+      startTimeRefused,
+      endTimeRefused,
+      timeFieldRefused,
+      timeFieldsKey,
+      timeTable,
       liveLabel,
       shortcutEligible,
       isPrevShiftDisabled,

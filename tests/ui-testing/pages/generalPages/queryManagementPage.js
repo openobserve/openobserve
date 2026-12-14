@@ -21,6 +21,7 @@ export class QueryManagementPage {
     // Query Management rail tab — filtered out on OSS (SectionRail drops `visible !== false` items), so count 0 rather than merely hidden.
     this.queryManagementTab = page.locator('[data-test="query-management-tab"]');
     this.enterpriseLockedPage = page.locator('[data-test="enterprise-feature-locked"]');
+    this.notFoundPage = page.locator('[data-test="error-404-go-home-btn"]');
     this.queryListButton = page.locator('[data-test="queryList-btn"]');
     this.queryDetailsTable = page.locator('[data-test="queryList-table"]');
     this.tooltipBubble = page.locator('[data-test="o-tooltip-content"]');
@@ -111,9 +112,9 @@ export class QueryManagementPage {
     await expect(this.queryManagementTab).toHaveCount(0);
   }
 
-  async expectEnterpriseLockedPage() {
-    await expect(this.enterpriseLockedPage).toBeVisible({ timeout: 15000 });
-    await expect(this.page).toHaveURL(/enterprise-locked\?feature=queryManagement/);
+  async expectNotFoundPage() {
+    await expect(this.notFoundPage).toBeVisible({ timeout: 15000 });
+    await expect(this.enterpriseLockedPage).toHaveCount(0);
   }
 
   async stubRunningQueries(org, queries) {

@@ -30,7 +30,7 @@ use config::{
     get_config,
     meta::{
         downtimes::{CorrectionWindow, TargetModule},
-        search::{Query, Request, RequestEncoding, SearchEventContext},
+        search::{Request, SearchEventContext},
         slo::{
             CountSource, QueryLanguage, SliConfig, Slo,
             alert_uptime::{EvalInterval, UptimeGrid, uptime_slices},
@@ -53,7 +53,7 @@ use super::{
     },
     query::{SLICE_ALIAS, SliQueryPlan, VALUE_ALIAS, group_key, plan},
 };
-use crate::search::grpc_search::grpc_search;
+use crate::search::{grpc_search::grpc_search, input::SearchInput};
 
 /// What one pass did, for logging and for the `triggers` usage record.
 #[derive(Debug, Clone, PartialEq)]
@@ -805,27 +805,13 @@ async fn search(
     end_micros: i64,
     stream_type: StreamType,
 ) -> Result<Vec<json::Value>, anyhow::Error> {
-    let req = Request {
-        query: Query {
-            sql: sql.to_string(),
-            from: 0,
-            // A pass covers at most `recompute_slices + 1` buckets per group,
-            // and group cardinality is capped, so this cannot be unbounded.
-            size: 100_000,
-            start_time: start_micros,
-            end_time: end_micros,
-            quick_mode: false,
-            track_total_hits: false,
-            ..Default::default()
-        },
-        encoding: RequestEncoding::Empty,
-        timeout: 300,
-        use_cache: false,
-        local_mode: Some(false),
-        ..Default::default()
-    };
+    let req = Request::new(sql, start_micros, end_micros)
+        // A pass covers at most `recompute_slices + 1` buckets per group,
+        // and group cardinality is capped, so this cannot be unbounded.
+        .with_size(100_000)
+        .with_timeout(300);
     let trace_id = config::ider::generate_trace_id();
-    let resp = grpc_search(&trace_id, org, stream_type, None, &req)
+    let resp = grpc_search(SearchInput::internal(&trace_id, org, stream_type, req))
         .await
         .and_then(|output| output.into_response())?;
     // A partial response would silently under-count, which reads as a dip in

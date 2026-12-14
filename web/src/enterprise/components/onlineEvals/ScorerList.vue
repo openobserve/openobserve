@@ -32,6 +32,7 @@
             @update:model-value="$emit('update:search', $event as string)"
           />
           <OStatStrip
+            v-if="loading || search || typeCounts.total > 0"
             :items="summaryStats"
             :loading="loading"
             selectable
@@ -382,14 +383,12 @@ const typeCounts = computed(() => {
 });
 const summaryStats = computed<StatItem[]>(() => {
   const c = typeCounts.value;
-  const has = c.total > 0;
-  const v = (n: number): string | number => (has ? n : "—");
-  const share = has ? c.total : undefined;
+  const share = c.total > 0 ? c.total : undefined;
   return [
     {
       key: "llm_judge",
       label: t("onlineEvals.scorer.badgeLlm"),
-      value: v(c.llm),
+      value: c.llm,
       icon: "auto-awesome",
       tone: "blue",
       max: share,
@@ -398,7 +397,7 @@ const summaryStats = computed<StatItem[]>(() => {
     {
       key: "remote",
       label: t("onlineEvals.scorer.badgeRemote"),
-      value: v(c.remote),
+      value: c.remote,
       icon: "cloud",
       tone: "teal",
       max: share,
@@ -407,7 +406,7 @@ const summaryStats = computed<StatItem[]>(() => {
     {
       key: "code",
       label: t("codeScorer.summaryLabel"),
-      value: v(c.code),
+      value: c.code,
       icon: "code",
       tone: "purple",
       max: share,
@@ -416,7 +415,7 @@ const summaryStats = computed<StatItem[]>(() => {
     {
       key: "all",
       label: t("onlineEvals.summaryAll"),
-      value: v(c.total),
+      value: c.total,
       icon: "format-list-bulleted",
       tone: "primary",
       dataTest: "scorer-summary-all",

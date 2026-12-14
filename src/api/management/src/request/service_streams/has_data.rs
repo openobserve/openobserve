@@ -25,7 +25,7 @@ use std::{
 
 use config::{
     meta::{
-        search::{Query as SearchQuery, Request as SearchRequest},
+        search::Request as SearchRequest,
         service_streams::{CorrelationResponse, RelatedStreams, StreamInfo},
         stream::StreamType,
     },
@@ -178,25 +178,12 @@ impl LiveProbe<'_> {
             Some(self.user_id),
         )
         .await;
-        let req = SearchRequest {
-            query: SearchQuery {
-                sql: sql.to_string(),
-                start_time,
-                end_time,
-                from: 0,
-                size: size as i64,
-                track_total_hits: false,
-                ..Default::default()
-            },
-            regions: vec![],
-            clusters: vec![],
-            timeout: BUDGET.as_secs().max(1) as i64,
-            use_cache: false,
-            raw_streams: Some(raw_streams),
-            ..Default::default()
-        };
+        let req = SearchRequest::new(sql, start_time, end_time)
+            .with_size(size as i64)
+            .with_timeout(BUDGET.as_secs().max(1) as i64);
         let input = SearchInput::internal(trace_id, self.org_id, StreamType::Metrics, req)
-            .with_user_id(Some(self.user_id));
+            .with_user_id(Some(self.user_id))
+            .with_raw_streams(raw_streams);
         let res = search_service::search(input).await.ok()?;
         Some((res.hits, res.is_partial))
     }

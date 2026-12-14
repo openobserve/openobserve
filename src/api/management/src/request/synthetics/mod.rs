@@ -23,8 +23,11 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use common::meta::http::HttpResponse as MetaHttpResponse;
+use config::meta::audit::{ChangeAction, ObjectType};
 use infra::table::synthetics_jobs::LEASE_TOKEN_PREFIX;
-use openobserve_api_common::{auth::validator::authenticate_lease, extractors::Headers};
+use openobserve_api_common::{
+    auth::validator::authenticate_lease, extractors::Headers, request::bulk_change,
+};
 use openobserve_synthetics::job_api::{AttemptError, JobCaller, LeasePrincipal, PresentedLease};
 use serde::Deserialize;
 use utoipa::ToSchema;
@@ -111,9 +114,9 @@ async fn require_env_access(
     environments: &[String],
 ) -> Result<(), Response> {
     for id in environments {
-        let name = env_name(org_id, id).await?;
-        if !can_use_env(org_id, user_id, &name).await {
-            return Err(env_forbidden(&name));
+        let env = env_by_id(org_id, id).await?;
+        if !can_use_env(org_id, user_id, env.fga_key()).await {
+            return Err(env_forbidden(&env.name));
         }
     }
     Ok(())
@@ -129,8 +132,8 @@ async fn require_update_env_access(
 ) -> Result<(), Response> {
     require_env_access(org_id, user_id, submitted).await?;
     for id in stored.iter().filter(|id| !submitted.contains(id)) {
-        let name = match openobserve_synthetics::service::get_environment_name(org_id, id).await {
-            Ok(Some(name)) => name,
+        let env = match openobserve_synthetics::service::get_environment_by_id(org_id, id).await {
+            Ok(Some(env)) => env,
             // A deleted environment has nothing left to protect.
             Ok(None) => continue,
             Err(e) => {
@@ -138,8 +141,8 @@ async fn require_update_env_access(
                 return Err(env_load_failed());
             }
         };
-        if !can_use_env(org_id, user_id, &name).await {
-            return Err(env_forbidden(&name));
+        if !can_use_env(org_id, user_id, env.fga_key()).await {
+            return Err(env_forbidden(&env.name));
         }
     }
     Ok(())
@@ -159,14 +162,17 @@ async fn stored_environments(org_id: &str, id: &str) -> Result<Vec<String>, Resp
 }
 
 #[cfg(feature = "enterprise")]
-async fn env_name(org_id: &str, id: &str) -> Result<String, Response> {
-    match openobserve_synthetics::service::get_environment_name(org_id, id).await {
-        Ok(Some(name)) => Ok(name),
+async fn env_by_id(
+    org_id: &str,
+    id: &str,
+) -> Result<openobserve_synthetics::service::SyntheticsEnvironmentRecord, Response> {
+    match openobserve_synthetics::service::get_environment_by_id(org_id, id).await {
+        Ok(Some(env)) => Ok(env),
         Ok(None) => Err(MetaHttpResponse::bad_request(format!(
             "environments: no environment with id '{id}' in this org"
         ))),
         Err(e) => {
-            tracing::error!("[synthetics] env_name: {e}");
+            tracing::error!("[synthetics] env_by_id: {e}");
             Err(MetaHttpResponse::forbidden("Forbidden"))
         }
     }
@@ -174,9 +180,9 @@ async fn env_name(org_id: &str, id: &str) -> Result<String, Response> {
 
 /// Running in an environment hands the check its secrets, so it takes the same PUT that edits them.
 #[cfg(feature = "enterprise")]
-async fn can_use_env(org_id: &str, user_id: &str, name: &str) -> bool {
+async fn can_use_env(org_id: &str, user_id: &str, key: &str) -> bool {
     check_permissions(
-        name,
+        key,
         org_id,
         user_id,
         "synthetic_environment",
@@ -1018,7 +1024,10 @@ pub async fn create_synthetic(
     }
     let created_by = user_email.user_id.as_str();
     match openobserve_synthetics::service::create_synthetic(&org_id, body, created_by).await {
-        Ok(check) => MetaHttpResponse::json(check),
+        Ok(check) => {
+            config::meta::audit::AuditChange::created(ObjectType::SyntheticsCheck, &check.id)
+                .attach(MetaHttpResponse::json(check))
+        }
         Err(e) => {
             let e = match composition_error_response(&org_id, &user_email.user_id, e).await {
                 Ok(resp) => return resp,
@@ -1393,14 +1402,18 @@ pub async fn delete_synthetics_bulk(
     #[cfg(not(feature = "enterprise"))]
     let user_id = "";
 
-    match openobserve_synthetics::service::delete_synthetics_bulk(
+    let mut deleted = Vec::new();
+    let result = openobserve_synthetics::service::delete_synthetics_bulk(
         &org_id,
         &body.ids,
         _folder_query.folder.as_deref(),
+        &mut deleted,
     )
-    .await
-    {
-        Ok(_) => MetaHttpResponse::ok("checks deleted"),
+    .await;
+    let removed = deleted.iter().map(|id| (ObjectType::SyntheticsCheck, id));
+    let change = bulk_change(&org_id, ChangeAction::Delete, removed);
+    match result {
+        Ok(_) => change.attach(MetaHttpResponse::ok("checks deleted")),
         Err(e) => {
             let e = match composition_error_response(&org_id, user_id, e).await {
                 Ok(resp) => return resp,

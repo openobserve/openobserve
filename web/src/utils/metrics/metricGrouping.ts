@@ -369,6 +369,9 @@ export const K8S_METRIC_GROUP_DEFINITIONS: MetricGroupDefinition[] = [
   },
 ];
 
+// How many listed metrics start ticked when no group's defaultMetrics names any of them.
+export const DEFAULT_SELECTION_LIMIT = 6;
+
 /**
  * Return the ordered list of streams that match the defaultMetrics declared on
  * each group definition. Only streams present in `availableStreams` are included.

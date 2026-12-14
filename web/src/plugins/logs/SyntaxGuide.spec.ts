@@ -398,4 +398,16 @@ describe("SyntaxGuide.vue", () => {
     wrapper = createWrapper({ menuItem: true });
     expect(wrapper.findComponent({ name: "OButton" }).props("size")).not.toBe("sm-toolbar");
   });
+
+  // Test 43: the row owns the keyboard ring, so the button draws none of its own
+  it("should drop its own focus ring and outline in the menu-item style", () => {
+    wrapper = mount(SyntaxGuide, {
+      props: { menuItem: true },
+      global: { plugins: [i18n, store] },
+    });
+    const button = wrapper.get('[data-cy="syntax-guide-button"]').element as HTMLElement;
+    expect(button.className).toContain("enabled:focus-visible:outline-0!");
+    expect(button.className).toContain("enabled:focus-visible:ring-0!");
+    wrapper.unmount();
+  });
 });

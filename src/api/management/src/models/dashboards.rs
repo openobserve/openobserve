@@ -688,6 +688,7 @@ mod tests {
     fn chart_parity_panel_config_fields() -> Value {
         let mut fields = serde_json::json!({
             "tooltip_sort": "asc",
+            "tooltip_time_format": "date_time",
             "y_axis_scale": "log",
             "y_axis_log_base": 10.0,
             "y_axis_label": "Requests",

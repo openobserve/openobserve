@@ -32,6 +32,8 @@ import mariadb from "./content/mariadb";
 import mongodb from "./content/mongodb";
 import redis from "./content/redis";
 import oracle from "./content/oracle";
+import clickhouse from "./content/clickhouse";
+import documentdb from "./content/documentdb";
 import aerospike from "./content/aerospike";
 import zookeeper from "./content/zookeeper";
 import snowflake from "./content/snowflake";
@@ -83,6 +85,8 @@ const registry: Record<string, DataSourceCardBuilder> = {
   mongoDB: mongodb,
   redis,
   oracle,
+  clickHouse: clickhouse,
+  documentDB: documentdb,
   aerospike,
   zookeeper,
   snowflake,

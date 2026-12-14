@@ -1,7 +1,8 @@
 # Routes kept out of the OpenAPI spec. Format: METHOD /path | reason
-# Add a line only for internal, browser-only, third-party callback, agent protocol, second-mount or
-# hidden single-customer feature routes.
+# Add a line only for internal, UI-only backend, browser-only, third-party callback, agent protocol,
+# second-mount or hidden single-customer feature routes.
 
+GET /.well-known/oauth-authorization-server | OAuth discovery document for MCP agents, not an API
 GET /.well-known/oauth-protected-resource | OAuth discovery document for MCP agents, not an API
 GET /.well-known/oauth-protected-resource/{*resource_path} | OAuth discovery document for MCP agents, not an API
 GET /api/public/ai_chats/{token} | backend of the anonymous shared-chat browser page
@@ -12,6 +13,10 @@ POST /api/slack/events | third-party callback from Slack
 POST /api/slack/interactions | third-party callback from Slack
 POST /api/status_pages_public/{slug}/auth | browser-only password gate that sets a cookie
 GET /api/v2/{org_id}/alerts/charts/render | signed image URL embedded in notifications, not an API
+POST /api/v2/{org_id}/autoresolve/runs/{run_id}/consume | internal write-back of o2-ai, needs the run token and the internal secret; rate-limit skip list
+POST /api/v2/{org_id}/autoresolve/runs/{run_id}/outcome | internal write-back of o2-ai, needs the run token and the internal secret; rate-limit skip list
+POST /api/v2/{org_id}/autoresolve/runs/{run_id}/plan | internal write-back of o2-ai, needs the run token and the internal secret; rate-limit skip list
+POST /api/v2/{org_id}/autoresolve/runs/{run_id}/steps/{step_id}/result | internal write-back of o2-ai, needs the run token and the internal secret; rate-limit skip list
 GET /api/v2/{org_id}/oncall/ack | browser-only HTML page behind an emailed link
 POST /api/v2/{org_id}/oncall/ack | browser-only form post of the HTML ack page
 POST /api/v2/{org_id}/oncall/ack/voice/{token} | third-party voice provider callback
@@ -32,12 +37,22 @@ HEAD /api/{org_id}/_ingest/pipeline/{name} | wire-compatibility handshake used b
 POST /api/{org_id}/_ingest/pipeline/{name} | wire-compatibility handshake used by log shipper agents
 GET /api/{org_id}/_license | wire-compatibility handshake used by log shipper agents
 GET /api/{org_id}/_xpack | wire-compatibility handshake used by log shipper agents
+POST /api/{org_id}/alerts/destinations/slack/oauth/exchange | browser-only Slack OAuth flow of the destination editor
+POST /api/{org_id}/alerts/destinations/slack/oauth/start | browser-only Slack OAuth flow of the destination editor
 GET /api/{org_id}/advisor/config | backend of the Telemetry Advisor UI, not a public API
 PUT /api/{org_id}/advisor/config | backend of the Telemetry Advisor UI, not a public API
 GET /api/{org_id}/advisor/findings | backend of the Telemetry Advisor UI, not a public API
 GET /api/{org_id}/advisor/ignores | backend of the Telemetry Advisor UI, not a public API
 POST /api/{org_id}/advisor/ignores | backend of the Telemetry Advisor UI, not a public API
 DELETE /api/{org_id}/advisor/ignores/{ignore_id} | backend of the Telemetry Advisor UI, not a public API
+GET /api/{org_id}/advisor/rules | backend of the Telemetry Advisor UI, not a public API
+POST /api/{org_id}/advisor/rules | backend of the Telemetry Advisor UI, not a public API
+POST /api/{org_id}/advisor/rules/apply | backend of the Telemetry Advisor UI, not a public API
+POST /api/{org_id}/advisor/rules/fleet-diff | backend of the Telemetry Advisor UI, not a public API
+GET /api/{org_id}/advisor/rules/fleet-targets | backend of the Telemetry Advisor UI, not a public API
+POST /api/{org_id}/advisor/rules/preview | backend of the Telemetry Advisor UI, not a public API
+DELETE /api/{org_id}/advisor/rules/{rule_id} | backend of the Telemetry Advisor UI, not a public API
+GET /api/{org_id}/advisor/rules/{rule_id}/effect | backend of the Telemetry Advisor UI, not a public API
 POST /api/{org_id}/advisor/run | backend of the Telemetry Advisor UI, not a public API
 GET /api/{org_id}/advisor/streams | backend of the Telemetry Advisor UI, not a public API
 POST /api/{org_id}/advisor/streams/{stream_type}/{stream_name}/analyse | backend of the Telemetry Advisor UI, not a public API
@@ -52,9 +67,16 @@ DELETE /api/{org_id}/cipher_keys/bulk | hidden single-customer feature behind O2
 DELETE /api/{org_id}/cipher_keys/{key_name} | hidden single-customer feature behind O2_CIPHER_KEYS_ENABLED
 GET /api/{org_id}/cipher_keys/{key_name} | hidden single-customer feature behind O2_CIPHER_KEYS_ENABLED
 PUT /api/{org_id}/cipher_keys/{key_name} | hidden single-customer feature behind O2_CIPHER_KEYS_ENABLED
-DELETE /api/{org_id}/mcp | MCP agent protocol session teardown
-GET /api/{org_id}/mcp | MCP agent protocol stream, POST is the published entry point
 POST /api/{org_id}/otel/v1/traces | second mount of the published POST /api/{org_id}/v1/traces
+DELETE /api/{org_id}/query_history | backend of the query history of the Logs page, not a public API
+GET /api/{org_id}/query_history | backend of the query history of the Logs page, not a public API
+POST /api/{org_id}/query_history | backend of the query history of the Logs page, not a public API
+DELETE /api/{org_id}/query_history/{id} | backend of the query history of the Logs page, not a public API
+PATCH /api/{org_id}/query_history/{id} | backend of the query history of the Logs page, not a public API
+GET /api/{org_id}/ratelimit/api_modules | backend of the quota page; rate-limit skip list
+GET /api/{org_id}/ratelimit/module_list | backend of the quota page; rate-limit skip list
+GET /api/{org_id}/ratelimit/role_list | backend of the quota page; rate-limit skip list
+PUT /api/{org_id}/ratelimit/update | backend of the quota page; rate-limit skip list
 POST /api/{org_id}/synthetics/agent/heartbeat | synthetics agent protocol
 POST /api/{org_id}/synthetics/agent/register | synthetics agent protocol
 POST /api/{org_id}/synthetics/jobs/artifact-urls | synthetics runner protocol
@@ -63,7 +85,15 @@ POST /api/{org_id}/traces | second mount of the published POST /api/{org_id}/v1/
 GET /api/{org_id}/v1/opamp | OpAMP agent protocol
 POST /api/{org_id}/v1/opamp | OpAMP agent protocol
 POST /api/{org_id}/v1development/profiles | second mount of POST /api/{org_id}/v1/profiles
+DELETE /api/{org_id}/workflows/{id}/http_trigger | backend of the HTTP trigger settings of the workflow editor
+GET /api/{org_id}/workflows/{id}/http_trigger | backend of the HTTP trigger settings of the workflow editor
+PUT /api/{org_id}/workflows/{id}/http_trigger | backend of the HTTP trigger settings of the workflow editor
+POST /api/{org_id}/workflows/{id}/http_trigger/credentials | backend of the HTTP trigger settings of the workflow editor
+DELETE /api/{org_id}/workflows/{id}/http_trigger/credentials/{cred_id} | backend of the HTTP trigger settings of the workflow editor
+GET /api/{org_id}/workflows/{id}/http_trigger/credentials/{cred_id}/secret | backend of the HTTP trigger settings of the workflow editor
+POST /api/{org_id}/workflows/{id}/http_trigger/test | backend of the HTTP trigger settings of the workflow editor
 GET /auth/login | browser-only login redirect
+GET /auth/presigned-url | presigned login link of the sign-in flow, not an API
 GET /config/ | unauthenticated bootstrap of the browser login page
 GET /config/dex_login | browser-only SSO redirect
 GET /config/dex_refresh | browser-only SSO token refresh
@@ -72,6 +102,7 @@ GET /config/redirect | browser-only SSO redirect
 GET /config/reload | internal node config reload
 POST /config/sso_code/resend | browser-only SSO sign-in code resend
 POST /config/sso_code/verify | browser-only SSO sign-in code check
+POST /config/token | identity-token exchange of the sign-in flow, not an API
 GET /debug/profile/cpu | internal debug profiling
 GET /debug/profile/memory | internal debug profiling
 GET /debug/profile/stats | internal debug profiling

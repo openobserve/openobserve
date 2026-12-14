@@ -8,6 +8,7 @@
 const testLogger = require('./test-logger.js');
 const { rumTestContext } = require('./rum-env.js');
 const { ingestBase } = require('./ingest-url.js');
+const { ingestWithRetry } = require('./ingest-retry.js');
 
 /**
  * Ingest RUM error events to OpenObserve
@@ -195,13 +196,13 @@ async function ingestErrors(page, baseUrl, orgId, rumErrors, email, password) {
 
   let fetchResponse;
   try {
-    fetchResponse = await page.request.post(`${ingestBase(baseUrl)}/api/${orgId}/_rumdata/_json`, {
+    fetchResponse = await ingestWithRetry(() => page.request.post(`${ingestBase(baseUrl)}/api/${orgId}/_rumdata/_json`, {
       headers: {
         'Authorization': `Basic ${basicAuth}`,
         'Content-Type': 'application/json'
       },
       data: rumErrors
-    });
+    }), { label: 'RUM error ingestion' });
   } catch (requestError) {
     return {
       success: false,

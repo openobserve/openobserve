@@ -27,7 +27,7 @@ use common::meta::http::HttpResponse as MetaHttpResponse;
 use config::{
     ider,
     meta::{
-        search::{Query as SearchQuery, Request as SearchRequest, Response as SearchResponse},
+        search::{Request as SearchRequest, Response as SearchResponse},
         stream::StreamType,
     },
     utils::{
@@ -908,18 +908,9 @@ async fn search_at(
     from: i64,
     size: i64,
 ) -> Result<SearchResponse, InfraError> {
-    let request = SearchRequest {
-        query: SearchQuery {
-            sql,
-            start_time,
-            end_time,
-            from,
-            size,
-            ..Default::default()
-        },
-        use_cache: false,
-        ..Default::default()
-    };
+    let request = SearchRequest::new(sql, start_time, end_time)
+        .with_from(from)
+        .with_size(size);
     let trace_id = ider::generate();
     let input = SearchInput::internal(&trace_id, org_id, StreamType::Logs, request);
     // Only these reads apply visibility, so search refuses the digest stream to any other caller.
@@ -1839,16 +1830,7 @@ mod tests {
         let read = latest_alert_findings("ops", None, 0, now).await;
         assert!(matches!(read, Ok(None)), "{read:?}");
         let all = |_: &str| true;
-        let request = SearchRequest {
-            query: SearchQuery {
-                sql: alert_run_sql(&all),
-                start_time: 0,
-                end_time: now,
-                size: 1,
-                ..Default::default()
-            },
-            ..Default::default()
-        };
+        let request = SearchRequest::new(alert_run_sql(&all), 0, now).with_size(1);
         let input = SearchInput::internal("p5b-probe", "ops", StreamType::Logs, request);
         let outside = search_service::search(input).await;
         assert!(

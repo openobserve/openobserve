@@ -22,6 +22,10 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 pub const DEFAULT_STAT_INTERVAL_MS: i64 = 1000;
+/// Reserved rate-limit module of requests that match no published operation.
+pub const FALLBACK_MODULE: &str = "Other";
+/// The operations of [`FALLBACK_MODULE`], one per HTTP method that [`fallback_operation`] maps.
+pub const FALLBACK_OPERATIONS: [&str; 4] = ["get", "create", "update", "delete"];
 
 pub struct CachedUserRoles {
     pub roles: Vec<String>,
@@ -171,6 +175,17 @@ pub fn get_resource_from_params(
     format!("{org}:{rule_type}:{user_role}:{api_group_name}:{api_group_operation}:{user_id}")
 }
 
+/// The [`FALLBACK_MODULE`] operation of an HTTP method; `None` means the fallback never limits it.
+pub fn fallback_operation(method: &str) -> Option<&'static str> {
+    match method {
+        "GET" => Some("get"),
+        "POST" => Some("create"),
+        "PUT" | "PATCH" => Some("update"),
+        "DELETE" => Some("delete"),
+        _ => None,
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum Interval {
     Second,
@@ -223,6 +238,32 @@ mod tests {
     use bytes::Bytes;
 
     use super::*;
+
+    #[test]
+    fn fallback_operation_follows_the_http_method() {
+        for (method, operation) in [
+            ("GET", Some("get")),
+            ("POST", Some("create")),
+            ("PUT", Some("update")),
+            ("PATCH", Some("update")),
+            ("DELETE", Some("delete")),
+            ("HEAD", None),
+            ("OPTIONS", None),
+            ("TRACE", None),
+            ("get", None),
+        ] {
+            assert_eq!(fallback_operation(method), operation, "{method}");
+        }
+    }
+
+    #[test]
+    fn every_fallback_operation_has_a_method() {
+        let mapped: std::collections::BTreeSet<_> = ["GET", "POST", "PUT", "PATCH", "DELETE"]
+            .into_iter()
+            .filter_map(fallback_operation)
+            .collect();
+        assert_eq!(mapped, FALLBACK_OPERATIONS.into_iter().collect());
+    }
 
     #[test]
     fn test_cached_user_roles_creation() {

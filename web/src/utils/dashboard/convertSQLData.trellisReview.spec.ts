@@ -164,16 +164,18 @@ describe("independent label room (items 4, 6, 7, 8, 9)", () => {
     }
   });
 
-  it("never truncates first-column labels when the room is capped (item 8)", async () => {
+  it("never truncates labels when the room is capped (item 8)", async () => {
     const out = await run(
       "bar",
       { axis_width: 0, trellis: independent({ num_of_columns: 16 }) },
       [rowsFor("v1", { a: 1234567890, b: 1234567890, c: 1234567890, d: 1, e: 2, f: 3 })],
       { width: 400 },
     );
-    expect(out.valueAxes[0].axisLabel.width).toBeUndefined();
-    expect(out.valueAxes[0].axisLabel.fontSize).not.toBe(10);
-    expect(out.valueAxes[1].axisLabel.overflow).toBe("truncate");
+    for (const axis of out.valueAxes) {
+      expect(axis.axisLabel.overflow).toBeUndefined();
+      expect(axis.axisLabel.fontSize).toBe(12);
+    }
+    expect(out.valueAxes[1].axisLabel.formatter(1234567890)).toBe("1.23B");
   });
 
   it("sizes the gap from the rounded ticks the axis draws, not the raw data (item 6)", async () => {

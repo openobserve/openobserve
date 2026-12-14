@@ -43,6 +43,7 @@ use infra::errors::Error;
 
 use crate::{
     datafusion::physical_optimizer::sdr_redact::redaction_digest,
+    input::{CacheMode, SearchInput},
     partition::sql_context::PartitionSqlContext,
     sql::{Sql, histogram::mentions_histogram},
 };
@@ -127,11 +128,12 @@ pub fn run_agg_without_cache(
 /// cardinality leaves no cache interval.
 pub(crate) async fn prepare_streaming_aggregate(
     trace_id: &str,
-    req: &search::Request,
+    input: &SearchInput,
     ctx: &PartitionSqlContext,
     agg_cache_fields: &[String],
     raw_streams: &RawStreams,
 ) -> Result<Option<(String, StreamingAggsPartitionStrategy)>, Error> {
+    let req = &input.req;
     let org_id = &ctx.sql.org_id;
     let stream_type = ctx.sql.stream_type;
     // Admission plans only single-stream queries (`plan_cache_point`).
@@ -192,7 +194,7 @@ pub(crate) async fn prepare_streaming_aggregate(
         hashed_query,
     );
 
-    let cache_discovery_result = if !req.use_cache
+    let cache_discovery_result = if input.cache != CacheMode::Use
         || !crate::cache::is_time_range_cacheable(stream_type)
     {
         CacheDiscoveryResult::empty(req.query.start_time, req.query.end_time)

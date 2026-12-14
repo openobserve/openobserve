@@ -185,12 +185,22 @@ const { t } = useI18nTyped();
  * ratio like any Postgres row.
  */
 const ENGINES_WITHOUT_LIMIT = new Set(["mysql", "mariadb"]);
+// No recipe fills SQL Server's limit, so its hint must not send the reader to install one.
+const ENGINES_WITHOUT_PUBLISHED_LIMIT = new Set(["mssql", "clickhouse"]);
 
 /**
  * Engines an OTel receiver recipe exists for — the set the metric catalog
  * (`DBM_INSTANCE_METRICS`) reads. MariaDB rides the mysql receiver.
  */
-const SUPPORTED_METRIC_ENGINES = new Set(["postgresql", "mysql", "mariadb"]);
+const SUPPORTED_METRIC_ENGINES = new Set([
+  "postgresql",
+  "mysql",
+  "mariadb",
+  "mssql",
+  "mongodb",
+  "oracle",
+  "clickhouse",
+]);
 
 const tone = computed(() => {
   const ratio = props.metrics.saturation.ratio;
@@ -256,11 +266,14 @@ const inlineLabel = computed<I18nText>(() =>
  * limit metric merely failed to arrive sends the reader to install something
  * that is not missing.
  */
-const noLimitHint = computed<I18nText>(() =>
-  ENGINES_WITHOUT_LIMIT.has(props.engine.toLowerCase())
-    ? t("dbm.instanceMetrics.noLimitHint")
-    : t("dbm.instanceMetrics.limitUnknownHint"),
-);
+const noLimitHint = computed<I18nText>(() => {
+  const engine = props.engine.toLowerCase();
+  if (ENGINES_WITHOUT_LIMIT.has(engine)) return t("dbm.instanceMetrics.noLimitHint");
+  if (ENGINES_WITHOUT_PUBLISHED_LIMIT.has(engine)) {
+    return t("dbm.instanceMetrics.noLimitPublishedHint");
+  }
+  return t("dbm.instanceMetrics.limitUnknownHint");
+});
 
 /**
  * Each cause names a different fix, so none may collapse into a generic "no
@@ -281,6 +294,10 @@ const absence = computed<{ label: I18nText; hint: I18nText }>(() => {
     loopback: {
       label: t("dbm.instanceMetrics.unmatched.loopback"),
       hint: t("dbm.instanceMetrics.unmatched.loopbackHint"),
+    },
+    ambiguous: {
+      label: t("dbm.instanceMetrics.unmatched.ambiguous"),
+      hint: t("dbm.instanceMetrics.unmatched.ambiguousHint"),
     },
     // "No metrics for this engine" said the same thing to a MySQL fleet
     // missing its receiver (a config step away from data) and to Redis (no

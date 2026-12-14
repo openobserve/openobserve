@@ -318,7 +318,14 @@ const mountGlobal = {
     // makes findComponent({ name: 'PanelSchemaRenderer' }) work.
     PanelSchemaRenderer: {
       name: "PanelSchemaRenderer",
-      props: ["searchType", "panelSchema", "selectedTimeObj", "width", "height"],
+      props: [
+        "searchType",
+        "panelSchema",
+        "selectedTimeObj",
+        "width",
+        "height",
+        "autoTooltipTimeFormat",
+      ],
       template: '<div class="panel-renderer-mock">PanelSchemaRenderer</div>',
     },
   },
@@ -836,6 +843,23 @@ describe("PanelEditor.vue", () => {
 
       const renderer = wrapper.findComponent({ name: "PanelSchemaRenderer" });
       expect(renderer.props("searchType")).toBe("dashboards");
+    });
+  });
+
+  describe("tooltip time format default", () => {
+    beforeEach(() => {
+      mockChartData.value = {};
+    });
+
+    it.each([
+      ["dashboard", true],
+      ["metrics", false],
+      ["logs", false],
+      ["build", false],
+    ] as const)("on the %s page names unset tooltip times by bucket: %s", (pageType, expected) => {
+      wrapper = shallowMount(PanelEditor, { props: { pageType }, global: mountGlobal });
+      const renderer = wrapper.findComponent({ name: "PanelSchemaRenderer" });
+      expect(renderer.props("autoTooltipTimeFormat")).toBe(expected);
     });
   });
 

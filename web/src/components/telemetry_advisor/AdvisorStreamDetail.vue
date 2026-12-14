@@ -73,6 +73,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <span v-if="banner.ignored" class="block">{{ banner.ignoredLine }}</span>
         <template #actions>
           <OButton
+            v-if="dropTargetOf(banner.finding)"
+            variant="outline"
+            size="sm"
+            data-test="telemetry-advisor-banner-drop"
+            @click="openDrop(dropTargetOf(banner.finding)!)"
+          >
+            {{ t("telemetryAdvisor.actions.drop") }}
+          </OButton>
+          <OButton
             v-if="banner.finding.kind === 'unused_stream' && !banner.ignored"
             variant="outline"
             size="sm"
@@ -135,11 +144,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         v-else-if="sub === 'index'"
         :stream-type="streamType"
         :stream="stream"
-        :findings="findings"
-        :loading="findingsQuery.isPending.value"
-        :fetching="findingsQuery.isFetching.value"
         :window-days="windowDays"
-        @refresh="findingsQuery.refetch()"
+        :pattern-days="summaryQuery.data.value?.last_run?.pattern_days"
       />
       <AdvisorStreamSensitive v-else-if="sub === 'sensitive'" :stream="stream" />
       <AdvisorServicesTab
@@ -179,6 +185,7 @@ import {
 } from "@/services/telemetry_advisor.queries";
 import { useAdvisorRights } from "@/composables/telemetryAdvisor/useAdvisorRights";
 import AdvisorIgnoreDialog from "./AdvisorIgnoreDialog.vue";
+import { dropTargetOf, openDrop } from "./advisorRule";
 import AdvisorUsageTab from "./AdvisorUsageTab.vue";
 import AdvisorFieldsTab from "./AdvisorFieldsTab.vue";
 import AdvisorValuesTab from "./AdvisorValuesTab.vue";
@@ -209,10 +216,11 @@ const summaryQuery = useQuery(() =>
 const findingsQuery = useQuery(() =>
   Object.assign(
     advisorFindingsQuery(orgId.value, {
+      group: "stream_summary",
       stream_type: props.streamType,
       stream_name: props.stream,
       state: "all",
-      page_size: 500,
+      page_size: 2,
     }),
     { enabled: !!orgId.value },
   ),

@@ -68,6 +68,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           size="sm"
           @click="openImport"
           data-test="model-pricing-import-btn"
+          icon-left="file-import"
         >
           {{ t("modelPricing.importBtn") }}
         </OButton>

@@ -169,7 +169,7 @@ export class RegexPatternsPage {
 
   async uploadImportFile(filePath) {
     testLogger.info(`Uploading import file: ${filePath}`);
-    const fileInput = this.page.locator('input[type="file"]');
+    const fileInput = this.page.locator('[data-test="regex-pattern-import-json-file-input-field"]');
     await fileInput.setInputFiles(filePath);
   }
 

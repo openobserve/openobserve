@@ -28,7 +28,7 @@ use openobserve_core::authz::{
     },
 };
 use openobserve_core::http::map_error_to_http_response;
-use search_service::input::{RangeLimit, SearchInput};
+use search_service::input::{CacheMode, RangeLimit, SearchInput};
 
 // The models these pull in are named only from enterprise-gated bodies, so the
 // glob is genuinely unused on OSS. Keep the import (enterprise needs it) and
@@ -900,7 +900,7 @@ pub(super) async fn run_stats_search(
     }
 
     let (lo, hi) = stats_read_range(start_time, end_time);
-    let req = rollup::dbm_search_request(sql, lo, hi, STATS_READ_SIZE as i64, 30, false);
+    let req = rollup::dbm_search_request(sql, lo, hi, STATS_READ_SIZE as i64, 30);
 
     // The caller's identity carries the role-derived query-range limit and the attribution of
     // every search task and audit record; it does NOT authorize (see `can_read_stream`).
@@ -924,19 +924,14 @@ pub(super) async fn run_trace_search(
     end_time: i64,
     use_cache: bool,
 ) -> Result<Vec<Value>, anyhow::Error> {
-    let req = rollup::dbm_search_request(
-        sql,
-        start_time,
-        end_time,
-        rollup::SEARCH_SIZE as i64,
-        300,
-        use_cache,
-    );
+    let req =
+        rollup::dbm_search_request(sql, start_time, end_time, rollup::SEARCH_SIZE as i64, 300);
 
     // Identity carries range limits and attribution, not authorization; see `run_stats_search`.
     let trace_id = config::ider::generate();
     let resp = search_service::search(
         SearchInput::new(&trace_id, org_id, StreamType::Traces, req)
+            .with_cache(CacheMode::from_flags(use_cache, false))
             .with_user_id(user_id)
             .with_range_limit(RangeLimit::Skip),
     )
@@ -1765,8 +1760,7 @@ pub(super) async fn run_events_search(
     if !infra::schema::exists(org_id, StreamType::Logs, stream).await {
         return Ok(Vec::new());
     }
-    let req =
-        rollup::dbm_search_request(sql, start_time, end_time, STATS_READ_SIZE as i64, 30, true);
+    let req = rollup::dbm_search_request(sql, start_time, end_time, STATS_READ_SIZE as i64, 30);
     // The caller's identity is carried into the search — see `run_stats_search`
     // for why (query-range limits and attribution, NOT authorization). This
     // function still does not authorize itself: every handler that reaches it
@@ -1774,6 +1768,7 @@ pub(super) async fn run_events_search(
     let trace_id = config::ider::generate();
     let resp = search_service::search(
         SearchInput::new(&trace_id, org_id, StreamType::Logs, req)
+            .with_cache(CacheMode::Use)
             .with_user_id(user_id)
             .with_range_limit(RangeLimit::Skip),
     )

@@ -62,6 +62,19 @@ struct Arms {
     streams: BTreeSet<String>,
 }
 
+impl Arms {
+    /// This arm as `spec` would read it: the reads are the same, only the version picked differs.
+    fn picked(&self, spec: &ArmSpec) -> Self {
+        let version = VersionImage::new(&spec.version, spec.image.as_deref());
+        Self {
+            traces: super::arms::for_version("traces", &version, self.traces.clone()),
+            rum: super::arms::for_version("rum", &version, self.rum.clone()),
+            window: spec.reach.window,
+            streams: spec.streams.clone(),
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 struct ArmReach {
     window: ArmWindow,
@@ -139,6 +152,17 @@ impl ArmSpec {
             detail_from: None,
         }
     }
+
+    /// Whether `other` reads the same series; arm reads carry no version, so only that differs.
+    fn reads_as(&self, other: &Self) -> bool {
+        self.services == other.services
+            && self.place == other.place
+            && self.traces == other.traces
+            && self.rum == other.rum
+            && self.cluster == other.cluster
+            && self.reach.window == other.reach.window
+            && self.reach.local == other.reach.local
+    }
 }
 
 /// The places of the same env a deploy may fall back to for a baseline.
@@ -174,8 +198,10 @@ struct Prepared {
     start: i64,
     prior: Option<Evaluation>,
     env: String,
-    a: Arms,
-    previous: Option<Arms>,
+    a: (ArmSpec, Arms),
+    previous: Option<(ArmSpec, Arms)>,
+    /// A baseline reuses `a` or `previous` only on the grid this clock gave their reads.
+    read_at: i64,
 }
 
 /// Everything a verdict needs before the not-serving check.
@@ -460,20 +486,25 @@ async fn judge_many(
                     .as_deref()
                     .unwrap_or(&transition.where_key),
                 ArmReach {
-                    window: baseline.window.unwrap_or(prepared.a.window),
+                    window: baseline.window.unwrap_or(prepared.a.1.window),
                     local: cluster == transition.cluster,
                 },
                 &summaries,
             )
         })
         .collect();
-    let b_arms = arms_many(org, &specs).await?;
+    let step = o2_enterprise::enterprise::common::config::get_config()
+        .service_signals
+        .window_secs as i64
+        * config::utils::time::SECOND_MICRO_SECS;
+    let now = config::utils::time::now_micros();
+    let b_arms = baseline_arms(org, &prepared, specs, step, now).await?;
     Ok(prepared
         .into_iter()
         .zip(baselines)
         .zip(b_arms)
         .map(|((prepared, (baseline, fanout_complete)), b)| Judged {
-            signal: primary_signal(&prepared.a),
+            signal: primary_signal(&prepared.a.1),
             prepared,
             baseline,
             fanout_complete,
@@ -538,7 +569,9 @@ async fn prepare(
         }
         heads.push((start, prior, env));
     }
-    let mut arms = arms_many(org, &specs).await?.into_iter();
+    let read_at = config::utils::time::now_micros();
+    let read = arms_many(org, &specs, read_at).await?;
+    let mut arms = specs.into_iter().zip(read);
     let mut prepared = Vec::with_capacity(items.len());
     for ((transition, ..), (start, prior, env)) in items.iter().zip(heads) {
         let a = arms.next().ok_or_else(|| anyhow::anyhow!("arm missing"))?;
@@ -552,6 +585,7 @@ async fn prepare(
             env,
             a,
             previous,
+            read_at,
         });
     }
     Ok(prepared)
@@ -614,11 +648,11 @@ fn select(
 ) -> BaselineSelection {
     select_baseline(&BaselineInput {
         transition: &item.0,
-        signal: primary_signal(&prepared.a),
+        signal: primary_signal(&prepared.a.1),
         env: &prepared.env,
         eval_start: prepared.start,
-        window_end: prepared.a.window.end,
-        scope_requests: primary(&prepared.a).total,
+        window_end: prepared.a.1.window.end,
+        scope_requests: primary(&prepared.a.1).total,
         candidates,
         previous: prepared.prior.as_ref().map(|p| &p.baseline),
         fanout_complete,
@@ -632,9 +666,8 @@ fn select(
 
 /// The deploy's own volumes per version, then the version it replaced over the window before it.
 fn own_candidates(transition: &Transition, prepared: &Prepared) -> Vec<BaselineCandidate> {
-    let signal = primary_signal(&prepared.a);
-    let data = primary(&prepared.a);
-    let window = prepared.a.window;
+    let (_, a) = &prepared.a;
+    let (signal, data, window) = (primary_signal(a), primary(a), a.window);
     let mut candidates = Vec::new();
     for (version, (requests, latest_requests)) in &data.volumes {
         candidates.push(BaselineCandidate {
@@ -652,7 +685,7 @@ fn own_candidates(transition: &Transition, prepared: &Prepared) -> Vec<BaselineC
             deploy_at: transition.at,
         });
     }
-    if let (Some(version), Some(previous)) = (transition.from_identity(), &prepared.previous) {
+    if let (Some(version), Some((_, previous))) = (transition.from_identity(), &prepared.previous) {
         candidates.push(BaselineCandidate {
             service: transition.service_name.clone(),
             signal: signal.into(),
@@ -727,7 +760,7 @@ async fn conclude_once(
                 start,
                 prior,
                 env,
-                a,
+                a: (_, a),
                 ..
             },
         signal,
@@ -1013,12 +1046,21 @@ async fn publish_persisted(org: &str, key: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-async fn arms_many(org: &str, specs: &[ArmSpec]) -> anyhow::Result<Vec<Arms>> {
+// `now` is passed in so a reuse check and the reads it gates use one grid.
+async fn arms_many(org: &str, specs: &[ArmSpec], now: i64) -> anyhow::Result<Vec<Arms>> {
+    #[cfg(test)]
+    {
+        if let Ok(read) = tests::READ.try_with(|read| read(specs, now)) {
+            return Ok(read);
+        }
+    }
     let selections: Vec<_> = specs
         .iter()
         .flat_map(|spec| [spec.selection("traces"), spec.selection("rum")])
         .collect();
-    let mut aggregates = api::aggregate_grouped(org, &selections).await?.into_iter();
+    let mut aggregates = api::aggregate_grouped(org, &selections, now)
+        .await?
+        .into_iter();
     Ok(specs
         .iter()
         .map(|spec| Arms {
@@ -1028,6 +1070,43 @@ async fn arms_many(org: &str, specs: &[ArmSpec]) -> anyhow::Result<Vec<Arms>> {
             streams: spec.streams.clone(),
         })
         .collect())
+}
+
+/// Each deploy's baseline arm; one that reads as an arm the deploy already read is not read again.
+async fn baseline_arms(
+    org: &str,
+    prepared: &[Prepared],
+    specs: Vec<ArmSpec>,
+    step: i64,
+    now: i64,
+) -> anyhow::Result<Vec<Arms>> {
+    let held: Vec<Option<Arms>> = prepared
+        .iter()
+        .zip(&specs)
+        .map(|(prepared, spec)| {
+            let window = spec.reach.window;
+            let grid = |at| super::metrics::arm_grid(window.start, window.end, step, at);
+            let same_grid = grid(prepared.read_at) == grid(now);
+            std::iter::once(&prepared.a)
+                .chain(&prepared.previous)
+                .find(|(read, _)| same_grid && read.reads_as(spec))
+                .map(|(_, arms)| arms.picked(spec))
+        })
+        .collect();
+    let unread: Vec<_> = specs
+        .into_iter()
+        .zip(&held)
+        .filter_map(|(spec, held)| held.is_none().then_some(spec))
+        .collect();
+    let mut read = arms_many(org, &unread, now).await?.into_iter();
+    held.into_iter()
+        .map(|held| {
+            held.map_or_else(
+                || read.next().ok_or_else(|| anyhow::anyhow!("arm missing")),
+                Ok,
+            )
+        })
+        .collect()
 }
 
 // A frozen verdict's recheck never moves the windows its headline was judged on.
@@ -1502,9 +1581,9 @@ async fn fallback_for(
             fallback_spec(
                 org,
                 &items[*i].0,
-                primary_signal(&prepared.a),
+                primary_signal(&prepared.a.1),
                 &prepared.env,
-                prepared.a.window,
+                prepared.a.1.window,
                 summaries,
                 local,
             )
@@ -1512,7 +1591,10 @@ async fn fallback_for(
         );
     }
     let selections: Vec<_> = specs.iter().flat_map(FallbackSpec::selections).collect();
-    let mut aggregates = api::aggregate_grouped(org, &selections).await?.into_iter();
+    let now = config::utils::time::now_micros();
+    let mut aggregates = api::aggregate_grouped(org, &selections, now)
+        .await?
+        .into_iter();
     Ok(wanted
         .iter()
         .zip(&specs)
@@ -1590,6 +1672,13 @@ mod tests {
         compute::cast,
         datatypes::DataType,
     };
+
+    tokio::task_local! {
+        // Stands in for the arm search, so a test sees every spec a pass reads.
+        pub(super) static READ: Search;
+    }
+
+    type Search = Box<dyn Fn(&[super::ArmSpec], i64) -> Vec<super::Arms>>;
 
     #[test]
     fn every_baseline_switch_reason_restores() {
@@ -2378,6 +2467,7 @@ mod tests {
             ..Default::default()
         })
         .collect();
+        crate::traces::service_identity::enable_for_tests();
         infra::db::create_table().await.unwrap();
         crate::traces::handle_otlp_request(
             org,
@@ -2655,5 +2745,147 @@ mod tests {
             .collect();
         assert!(packed.is_empty(), "{packed:#?}");
         std::fs::remove_file(path).ok();
+    }
+
+    #[tokio::test]
+    async fn an_identical_read_of_two_arms_in_a_pass_is_issued_once() {
+        use std::{cell::Cell, collections::HashMap, rc::Rc, sync::Arc};
+
+        use config::meta::promql::value::Label;
+        use o2_enterprise::enterprise::service_identity::signals::series::*;
+
+        use super::{Aggregate, ArmReach, ArmSpec, Arms, BaselineRule, Prepared, VersionImage};
+        use crate::service_identity::signals::{arms::aggregate, metrics};
+        fn whole(g: &Aggregate) -> String {
+            use std::collections::BTreeMap;
+            let (t, r, ends) = (&g.traces, &g.rum, g.endpoints.iter());
+            let ends: Vec<_> = ends
+                .map(|e| {
+                    let (o, s, l) = (&e.operation, &e.source_stream, &e.latency);
+                    (o, s, e.requests, e.errors, l)
+                })
+                .collect();
+            let counts = (r.views, r.error_views, r.errors, r.sessions);
+            let vitals = [&r.lcp, &r.inp, &r.cls, &r.loading_time];
+            let types: BTreeMap<_, _> = r.error_types.iter().collect();
+            let evidence: BTreeMap<_, _> = r.error_evidence.iter().collect();
+            let rum = (counts, vitals, types, evidence);
+            let versions: Vec<_> = g.versions.iter().map(|(v, g)| (v, whole(g))).collect();
+            let totals = (g.total, &g.volumes, g.detail_gaps);
+            let spans = (g.traffic_span, g.detail_span, g.hourly);
+            let trace = (t.requests, t.errors, &t.latency);
+            format!("{:?}", (trace, ends, rum, totals, spans, versions))
+        }
+        let (hour, step, day) = (3_600_000_000, 300_000_000, super::DAY);
+        let spec = |cluster: &str, version: &str, place: &str, start: i64| {
+            let window = super::ArmWindow {
+                start,
+                end: start + hour,
+                coverage: super::Coverage::Ok,
+            };
+            let local = cluster == "c";
+            let reach = ArmReach { window, local };
+            let version = VersionImage::new(version, None);
+            ArmSpec::new("api", cluster, &version, place, reach, &[])
+        };
+        let trace_names = [M_REQUESTS, M_DURATION, M_ENDPOINT_REQUESTS];
+        let rum_names = [M_RUM_VIEWS, M_RUM_ERRORS, M_RUM_VITALS, M_RUM_ERROR_TYPES];
+        let mut families = [("traces", HashMap::new()), ("rum", HashMap::new())];
+        let label = |name, value| Arc::new(Label::new(name, value));
+        for (version, n) in [("1.0", 700_u32), ("2.0", 900)] {
+            let mut labels = [L_VERSION, L_OPERATION, L_FINGERPRINT, "error_type"]
+                .map(|k| label(k, version))
+                .to_vec();
+            labels.extend([label(L_STATUS, STATUS_ERROR), label(L_SOURCE, "t")]);
+            labels.extend([label("le", "0.5"), label(L_VITAL, "lcp")]);
+            for ((_, family), names) in families.iter_mut().zip([&trace_names[..], &rum_names]) {
+                for (i, name) in (n..).zip(names) {
+                    let (total, latest, span) =
+                        (f64::from(i), f64::from(i) / 2.0, Some((0, i64::from(i))));
+                    let series = metrics::SeriesIncrease {
+                        labels: labels.clone(),
+                        total,
+                        latest,
+                        span,
+                    };
+                    family.entry(*name).or_insert_with(Vec::new).push(series);
+                }
+            }
+        }
+        // What arms::read returns for the spec's own selection, on the grid of `at`.
+        let read = move |s: &ArmSpec, at| {
+            let window = s.reach.window;
+            let hourly = metrics::arm_grid(window.start, window.end, step, at).hourly;
+            let version = VersionImage::new(&s.version, s.image.as_deref());
+            let [traces, rum] = families.each_ref().map(|(signal, f)| {
+                let mut arm = aggregate(signal, &version, f);
+                arm.hourly = hourly;
+                arm.versions.values_mut().for_each(|v| v.hourly = hourly);
+                arm
+            });
+            let streams = s.streams.clone();
+            Arms {
+                traces,
+                rum,
+                window,
+                streams,
+            }
+        };
+        let stub = |issued: &Rc<Cell<usize>>| -> Search {
+            let (issued, read) = (issued.clone(), read.clone());
+            Box::new(move |specs, at| {
+                issued.set(issued.get() + specs.len());
+                specs.iter().map(|s| read(s, at)).collect()
+            })
+        };
+        let whole_arm = |a: &Arms| (whole(&a.traces), whole(&a.rum), a.window, a.streams.clone());
+        // Baseline arm, (read_at, now), searches; every baseline equals a real read on `now`.
+        let cases = [
+            ("A arm", ("c", "1.0", "w", 0), (0, 0), 0),
+            ("previous arm", ("c", "1.0", "w", -hour), (0, 0), 0),
+            ("horizon reached", ("c", "1.0", "w", 0), (day - 1, day), 0),
+            ("horizon passed", ("c", "1.0", "w", 0), (day, day + 1), 1),
+            ("another place", ("c", "1.0", "w2", 0), (0, 0), 1),
+            ("another region", ("c2", "1.0", "w", 0), (0, 0), 1),
+        ];
+        for (name, (cluster, version, place, start), (read_at, now), searches) in cases {
+            let held = |s: ArmSpec| (read(&s, read_at), s);
+            let ((a, a_spec), (previous, previous_spec)) = (
+                held(spec("c", "2.0", "w", 0)),
+                held(spec("c", "1.0", "w", -hour)),
+            );
+            let prepared = [Prepared {
+                start: 0,
+                prior: None,
+                env: String::new(),
+                a: (a_spec, a),
+                previous: Some((previous_spec, previous)),
+                read_at,
+            }];
+            let b_spec = spec(cluster, version, place, start);
+            let want = (searches, whole_arm(&read(&b_spec, now)));
+            let issued = Rc::new(Cell::new(0));
+            let b = super::baseline_arms("o", &prepared, vec![b_spec], step, now);
+            let b = READ.scope(stub(&issued), b).await.unwrap();
+            assert_eq!((issued.get(), whole_arm(&b[0])), want, "{name}");
+        }
+        let transition: super::Transition = serde_json::from_value(serde_json::json!({
+            "deploy_key":"d","org_id":"o","service_name":"reuse-api","where_key":"w","scope_key":"s","cluster":"c",
+            "to_version":"2.0","to_version_key":"2.0-key","from_version":"1.0","from_version_key":"1.0-key",
+            "kind":"deploy","entry_source":"traffic","at":2 * hour,"share_at_entry":1.0,"serving_versions":[],
+            "overflow_count":0,"source_streams":["traces/t"],"superseded_at":null,"verdict_key":"v",
+            "created_at":0,"updated_at":0
+        }))
+        .unwrap();
+        let ring = super::Ring::new(Vec::new(), 0, 3 * hour, step, Default::default());
+        infra::db::create_table().await.unwrap();
+        let issued = Rc::new(Cell::new(0));
+        let items = [(transition, None, false)];
+        let pass = super::judge_many("o", &ring, &items, None);
+        let judged = READ.scope(stub(&issued), pass).await.unwrap();
+        assert_eq!(
+            (issued.get(), judged[0].baseline.rule),
+            (2, BaselineRule::Previous)
+        );
     }
 }

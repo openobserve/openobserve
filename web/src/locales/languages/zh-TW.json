@@ -9560,6 +9560,10 @@
     "chartTooltipSingle": "單一",
     "chartTooltipAll": "所有序列",
     "tooltipSort": "提示框排序",
+    "tooltipTimeFormat": "提示框時間格式",
+    "tooltipTimeFormatDateTime": "日期和時間",
+    "tooltipTimeFormatDate": "僅日期",
+    "tooltipTimeFormatTime": "僅時間",
     "sortNone": "無",
     "sortUnsorted": "不排序",
     "connectNullsThreshold": "連接間隔上限（秒）",
@@ -10490,7 +10494,7 @@
     },
     "queryTypeSelector": {
       "changeQueryMode": "變更查詢模式",
-      "changeQueryModeConfirm": "您確定要變更查詢模式嗎？為 X 軸、Y 軸和篩選器儲存的資料將被清除。"
+      "changeQueryModeConfirm": "您確定要變更查詢模式嗎？您新增的欄位與篩選器將被清除。"
     },
     "customChartConfirmDialog": {
       "alsoReplaceQuery": "同時用範例查詢取代目前查詢",
@@ -10571,6 +10575,9 @@
       "flameGraphTopStacksBody": "查詢已達到資料列上限，因此只會繪製前 {count} 個堆疊，總數也只計入這些堆疊。 | 查詢已達到資料列上限，因此只會繪製前 {count} 個堆疊，總數也只計入這些堆疊。",
       "flameGraphQueryOrderStacksChip": "{count} 個堆疊（依查詢順序） | {count} 個堆疊（依查詢順序）",
       "flameGraphQueryOrderStacksBody": "查詢已達到資料列上限，且未依值由大到小排序，因此會依查詢順序繪製 {count} 個堆疊，最大的堆疊可能遺漏，總數也只計入這些堆疊。若要保留最大的堆疊，請依值由大到小排序。 | 查詢已達到資料列上限，且未依值由大到小排序，因此會依查詢順序繪製 {count} 個堆疊，最大的堆疊可能遺漏，總數也只計入這些堆疊。若要保留最大的堆疊，請依值由大到小排序。",
+      "unmappedTextChip": "{count} 個未對應的值 | {count} 個未對應的值",
+      "unmappedTextTitle": "未對應的文字值",
+      "unmappedTextBody": "值欄位必須為數字或已對應：{count} 個儲存格含有沒有值對應的文字。 | 值欄位必須為數字或已對應：{count} 個儲存格含有沒有值對應的文字。",
       "boxplotCappedChip": "取樣統計",
       "boxplotCappedTitle": "僅以首批資料列計算的統計",
       "boxplotCappedBody": "統計僅使用查詢回傳的前 {count} 列。建構器模式可提供精確統計。 | 統計僅使用查詢回傳的前 {count} 列。建構器模式可提供精確統計。",
@@ -10870,8 +10877,11 @@
       "hostmapNoData": "無資料",
       "hostmapNoGroup": "（無）",
       "hostmapCellCap": "顯示 {total} 個儲存格中的 {shown} 個。",
+      "hostmapCellCapAtLeast": "顯示至少 {total} 個儲存格中的 {shown} 個。",
+      "hostmapRowsCut": "結果在 {rows} 列處停止；可能缺少部分主機。",
       "hostmapValueNotNumeric": "值欄位必須為數值或已對應：請為其文字值新增值對應",
       "hostmapTextUnmapped": "不是數字，且沒有符合的值對應",
+      "hostmapUnmappedText": "未對應的文字",
       "hostmapGroupHighest": "最高：{value}",
       "hostmapDuplicate": "{count} 個儲存格共用此名稱 | {count} 個儲存格共用此名稱",
       "hostmapMoreLabels": "+{count} 個標籤 | +{count} 個標籤",
@@ -29491,6 +29501,7 @@
         "notAssessed": "未評估"
       },
       "noLimitHint": "此引擎的接收器不會自行發布連線限制，因此僅顯示計數。設定卡片的連線限制配方 (sqlquery/mysql_limits) 會收集 max_connections 並將其轉換為百分比。",
+      "noLimitPublishedHint": "此引擎的接收器不會發布連線上限，因此僅顯示連線數。",
       "trendLabel": "所選時間範圍內的連線數",
       "cacheHit": "快取命中 {percent}",
       "deadlocks": "{count} 個死結 | {count} 個死結",
@@ -29505,7 +29516,7 @@
         "noReceiverHint": "您的應用程式正在查詢此資料庫，但沒有 {engine} 接收器傳送其伺服器指標。將 {engine} 接收器新增至您的收集器以填滿此欄位。",
         "noReceiverMariadbHint": "您的應用程式正在查詢此 MariaDB 伺服器，但沒有項目傳送其伺服器指標。沒有獨立的 MariaDB 接收器 — 將 MySQL 接收器指向此執行個體，其指標即可填滿此欄位。",
         "engineUnsupported": "未為 {engine} 收集",
-        "engineUnsupportedHint": "執行個體指標會為 PostgreSQL、MySQL 和 MariaDB 收集 — 目前沒有為 {engine} 連接任何接收器，因此此欄位保持空白。這是覆蓋範圍說明，而非健康狀態判定。",
+        "engineUnsupportedHint": "執行個體指標會為 PostgreSQL、MySQL、MariaDB、SQL Server 和 MongoDB 收集 — 目前沒有為 {engine} 連接任何接收器，因此此欄位保持空白。這是覆蓋範圍說明，而非健康狀態判定。",
         "unreadable": "無法讀取執行個體指標",
         "unreadableHint": "指標串流存在但無法讀取。這通常是權限問題，而非資料庫本身有問題。"
       },
@@ -30216,7 +30227,6 @@
     "rotationPreviewEmpty": "選擇人員並指定首次交接，即可查看誰在何時值班。",
     "rotationPreviewNow": "現在 – {until}",
     "defaultRotationName": "輪值",
-    "teamCreatedWithoutMembers": "團隊已建立，但無法新增其成員。請在「成員」分頁中新增。",
     "teamCreatedWithoutRotation": "團隊及其成員已建立，但無法儲存輪值。請在「排班」分頁中設定。",
     "membersNextStep": "下一步：開啟「排班」，指定誰是主要值班者及交接頻率。",
     "scheduleNeedsMembers": "請先在「成員」分頁新增人員——輪值只能包含團隊中的人員。",
@@ -40134,7 +40144,8 @@
       "metrics": "指標",
       "traces": "追蹤",
       "sensitive": "敏感",
-      "ignored": "已忽略"
+      "ignored": "已忽略",
+      "applied": "已套用"
     },
     "sub": {
       "usage": "使用量",
@@ -40167,7 +40178,8 @@
       "restore": "還原",
       "shortenRetention": "縮短保留期",
       "streamSettings": "串流設定",
-      "openLogs": "在日誌中開啟"
+      "openLogs": "在日誌中開啟",
+      "drop": "捨棄…"
     },
     "off": {
       "title": "查看您的遙測資料量流向",
@@ -40251,6 +40263,7 @@
       "gateAge": "尚未判定為未使用：此串流的存在時間未滿 {window} 天。"
     },
     "period": {
+      "patternCoverage": "最近 {days} 天中，文字模式統計涵蓋了 {covered} 天",
       "queries": "查詢：最近 {days} 天",
       "sizes": "{queries} · 大小：取樣自最近 7 天的 {files} 個檔案，{time}",
       "values": "資料列：最近 24 小時，開啟欄位時查詢",
@@ -40396,6 +40409,246 @@
       "storedNote": "結果會儲存在此組織自己的串流中。Advisor 不會傳送任何通知，也不會自行變更任何內容。",
       "rulesHeading": "發現項目的判定方式",
       "rulesNote": "這些規則對每個組織都相同。若某個發現項目不符合您的情況，請忽略該發現項目。"
+    },
+    "rule": {
+      "where": "條件",
+      "and": "且",
+      "field": "欄位",
+      "value": "值",
+      "listValue": "值，以逗號分隔",
+      "removeTerm": "移除此條件項",
+      "addTerm": "新增條件項",
+      "operators": {
+        "in": "屬於",
+        "not_in": "不屬於",
+        "contains": "包含",
+        "not_contains": "不包含",
+        "re_match": "符合正規表示式",
+        "re_not_match": "不符合正規表示式",
+        "is_null": "為 null",
+        "is_not_null": "不為 null",
+        "is_empty": "為空",
+        "is_not_empty": "不為空"
+      },
+      "title": {
+        "rows": "捨棄列",
+        "field": "捨棄欄位",
+        "stream": "捨棄指標"
+      },
+      "condition": "條件",
+      "runAgain": "重新預覽",
+      "applied": "我已套用",
+      "existing": "此規則已被追蹤：{by} 於 {time} 註冊。",
+      "openApplied": "開啟「已套用」",
+      "volume": "捨棄的內容",
+      "countLine": "過去 7 天的 {total} 列中有 {matched} 列符合（{share}）：每天約 {perDay} 列和 {bytes}。",
+      "countLineNoBytes": "過去 7 天的 {total} 列中有 {matched} 列符合（{share}）：每天約 {perDay} 列。",
+      "countLinePartial": "目前已讀取的 {total} 列中有 {matched} 列符合。計數被中途截斷，因此不顯示每日數據。",
+      "streamLine": "每天 {bytes} 和 {rows} 列。 | 每天 {bytes} 和 {rows} 列。",
+      "fieldLine": "每天約 {bytes}，占該串流已儲存位元組的 {share}；{empty} 的列為空。",
+      "fieldNoSize": "最新取樣中沒有此欄位的大小。",
+      "periodCount": "已依您的權限即時統計過去 {days} 天。位元組數依串流的平均列大小計算。",
+      "periodSample": "欄位大小根據 {time} 的取樣估算。",
+      "periodVolume": "串流量截至 {time} 的執行。",
+      "dependencies": "將看到較少資料的對象（過去 {days} 天）",
+      "dependenciesWarning": "已儲存物件或查詢會讀取此規則捨棄的資料。規則生效後，它們看到的資料會減少。",
+      "dependenciesNone": "已檢查的內容均未讀取此規則捨棄的資料。",
+      "checked": "已檢查：儀表板、警示、管線，以及過去 {days} 天的查詢。",
+      "checkedObjects": "已檢查：儀表板、警示和管線。",
+      "why": "原因",
+      "reason": {
+        "names_field": "使用了規則的欄位",
+        "reads_stream": "讀取此串流",
+        "unknown_fields": "讀取該串流；欄位未知",
+        "unparsed": "無法解析查詢"
+      },
+      "queriesAffected": "依規則欄位篩選、且篩選值會被捨棄的查詢",
+      "searches": "{count} 個查詢 | {count} 個查詢",
+      "counts": {
+        "hiddenObjects": "{count} 個您無法開啟的已儲存物件 | {count} 個您無法開啟的已儲存物件",
+        "collapsedObjects": "{count} 個已儲存物件在不使用規則欄位的情況下讀取串流，將遺失符合的列 | {count} 個已儲存物件在不使用規則欄位的情況下讀取串流，將遺失符合的列",
+        "hiddenQueries": "{count} 個受影響的查詢讀取了您無權讀取的串流 | {count} 個受影響的查詢讀取了您無權讀取的串流",
+        "unfilteredQueries": "{count} 個查詢在不使用規則欄位的情況下讀取串流，將遺失符合的列 | {count} 個查詢在不使用規則欄位的情況下讀取串流，將遺失符合的列",
+        "disjointQueries": "{count} 個查詢依規則保留的值篩選 | {count} 個查詢依規則保留的值篩選",
+        "unparsedQueries": "{count} 個查詢無法解析 | {count} 個查詢無法解析",
+        "streamQueries": "{count} 個查詢讀取過此串流 | {count} 個查詢讀取過此串流",
+        "field": {
+          "filter": "{count} 處對該欄位的篩選引用 | {count} 處對該欄位的篩選引用",
+          "group": "{count} 個查詢依該欄位分組或彙總 | {count} 個查詢依該欄位分組或彙總",
+          "select": "{count} 個查詢選取了該欄位 | {count} 個查詢選取了該欄位"
+        }
+      },
+      "notChecked": "未檢查：{kinds}",
+      "queriesTruncated": "只檢查了最常見的搜尋，較少見的搜尋未檢查。",
+      "queryTextsMissing": "未檢查搜尋：用量資料中沒有搜尋文字。",
+      "pathTitle": "在哪裡捨棄",
+      "atSender": "在傳送端",
+      "inPipeline": "在 Pipeline 中",
+      "senderNote": "節省傳輸和計量的擷取量。將該區塊加入傳送端，然後回來並點擊「我已套用」。",
+      "keys": "傳送端的名稱",
+      "keysHelp": "程式碼片段和 Fleet 變更使用右側的名稱。已儲存的名稱可能與傳送端使用的名稱不同；如有不同，請更正。",
+      "storedName": "已儲存的名稱",
+      "senderName": "傳送端的名稱",
+      "pipelineNote": "在該串流的即時 Pipeline 中加入一個條件節點，保留符合此條件的記錄，然後點擊「我已套用」。擷取仍會計量。",
+      "vrlNote": "將此函式加入該串流的即時 Pipeline，然後點擊「我已套用」。擷取仍會計量。",
+      "writeCondition": "依條件捨棄列",
+      "writeConditionHelp": "撰寫您自己的條件；預覽會統計其符合的列數。",
+      "tracked": "該規則已在「已套用」中追蹤",
+      "trackFailed": "無法註冊規則：{message}",
+      "saveDraft": "儲存為 Fleet 草稿",
+      "createPipeline": "建立管線",
+      "extendPipeline": "新增到管線",
+      "otherSenders": "對於 Fleet 不管理的傳送端，請手動新增相同的區塊。",
+      "pipelineCreate": "顧問會建立即時管線 {name}：此串流，經下方條件，再寫回該串流。它會佔用該串流唯一的管線名額。",
+      "pipelineExtend": "顧問會將下方條件新增到它的管線 {name}。",
+      "pipelineAutoNote": "管線會保留符合此條件的記錄；擷取量仍會計量。",
+      "draftSaved": "已儲存為 Fleet 草稿，並在「已套用」中追蹤。請在 Fleet 中發佈並推出。",
+      "pipelineSaved": "管線已儲存，規則已在「已套用」中追蹤"
+    },
+    "applied": {
+      "count": "{count} 條被追蹤的規則 | {count} 條被追蹤的規則",
+      "kind": {
+        "rows": "列",
+        "field": "欄位",
+        "stream": "指標"
+      },
+      "wholeStream": "整個串流",
+      "path": {
+        "collector_manual": "在傳送端",
+        "pipeline_manual": "在 Pipeline 中",
+        "fleet": "Fleet 草稿",
+        "pipeline": "顧問管線"
+      },
+      "drops": "捨棄",
+      "where": "套用時間",
+      "registeredBy": "註冊者",
+      "registeredAt": "註冊時間",
+      "empty": "沒有被追蹤的規則",
+      "emptyHelp": "規則在您套用並點擊「我已套用」後會顯示在此處。",
+      "effect": "效果",
+      "stop": "停止追蹤",
+      "stopTitle": "停止追蹤此規則？",
+      "stopMessage": "Advisor 將忘記該規則。傳送端或 Pipeline 中的變更會保留；請在那裡復原。",
+      "stopped": "已停止追蹤該規則",
+      "stopFailed": "無法停止追蹤：{message}",
+      "pending": "待處理",
+      "streamDeleted": "串流已刪除"
+    },
+    "effect": {
+      "titleRows": "已捨棄：{rule}",
+      "titleField": "已捨棄欄位：{field}",
+      "titleStream": "已捨棄指標：{stream}",
+      "meta": "{stream} · {path} · 建立者 {by} · 註冊於 {time}",
+      "chart": {
+        "rows": "每天符合條件的列數",
+        "field": "每天存在 {field} 的列數",
+        "stream": "每天接收的列數"
+      },
+      "dayValue": {
+        "rows": "{count} 列符合 | {count} 列符合",
+        "field": "{count} 列包含該欄位 | {count} 列包含該欄位",
+        "stream": "{count} 列 | {count} 列"
+      },
+      "markRegistered": "虛線標示規則註冊的時間：{time}。",
+      "markRollout": "虛線標示推出開始的時間：{time}。",
+      "chartEnds": "圖表從起點起最多顯示 30 天，截止到 {time}；下面的狀態比較的是註冊前一週和最近一天。",
+      "cards": {
+        "since": "之後每天 {count}",
+        "notYet": "暫時無法測量",
+        "before": "之前一週每天 {count}",
+        "saved": "已節省",
+        "savedValue": "每天 ≈ {bytes}",
+        "nothingSaved": "尚未節省",
+        "savedFrom": "根據前一週的資料，按串流的平均大小估算。",
+        "savedLater": "規則生效後顯示。",
+        "others": "其他資料",
+        "notApplicable": "不適用",
+        "othersNote": {
+          "field": "欄位規則不會改變列數。",
+          "stream": "整個指標是刻意移除的。"
+        },
+        "othersLater": "規則生效後檢查",
+        "othersFell": "其他列數下降",
+        "nothingElseLost": "沒有其他資料遺失"
+      },
+      "openFleet": "在 Fleet 中開啟",
+      "openPipeline": "開啟管線",
+      "streamDeleted": "串流 {stream} 已刪除，因此沒有可測量的內容。不再需要時，請停止追蹤該規則。",
+      "leftBehind": {
+        "collector_manual": "該區塊仍保留在傳送端的設定中；如果已沒有傳送端寫入此串流，請在那裡移除。",
+        "pipeline_manual": "該條件或函式仍保留在 Pipeline 中，如果建立了同名串流，它會再次生效；如不再需要，請在那裡移除。",
+        "fleet": "該變更仍保留在 Fleet 組態中；如不再需要，請發佈一個不含該變更的版本。",
+        "pipeline": "顧問的管線未隨串流一起刪除，如果建立了同名串流，它會再次生效；如不再需要，請在「管線」中刪除。"
+      },
+      "state": {
+        "in_effect": "已生效",
+        "not_in_effect": "未生效",
+        "unknown": "未知",
+        "no_baseline": "無可測量內容",
+        "too_early": "為時過早",
+        "incomplete": "不完整"
+      },
+      "explain": {
+        "in_effect": "規則捨棄的資料已不再到達。",
+        "not_in_effect": "規則捨棄的資料仍在到達。請檢查變更是否已到達每個傳送端，以及推測的金鑰。",
+        "unknown": "沒有任何資料到達，但整個串流也已停止，因此無法區分傳送端故障和規則正常運作。",
+        "no_baseline": "規則註冊前一週沒有儲存任何規則丟棄的資料：要麼沒有資料到達，要麼那一週已超出串流的保留期。",
+        "too_early": "規則註冊還不到一小時。請稍後再開啟。",
+        "incomplete": "有計數被中途截斷，因此無法判斷規則的效果。請稍後再開啟。",
+        "unknownStream": "該 stream 已停止，但傳送端故障也會造成同樣的結果。待該變更的 Fleet 發布完成後，才視為已生效。"
+      },
+      "quantity": {
+        "rows": "每天符合的列數：之前 {before}，之後 {after}",
+        "field": "每天包含該欄位的列數：之前 {before}，之後 {after}",
+        "stream": "每天的列數：之前 {before}，之後 {after}"
+      },
+      "others": "每天其他列數：之前 {before}，之後 {after}",
+      "collateral": "不符合規則的列數下降了一半以上。請檢查變更是否只捨棄了應捨棄的內容。",
+      "period": "之前：截至 {registered} 的 7 天，即規則註冊時。之後：自 {since} 起。",
+      "undo": {
+        "collector_manual": "如需復原，請從傳送端的設定中移除該區塊。",
+        "pipeline_manual": "如需復原，請從串流的 Pipeline 中移除該條件或函式。",
+        "fleet": "如需復原，請在 Fleet 中發佈該組態的上一個版本。",
+        "pipeline": "如需復原，請從顧問的管線中移除該條件，或停用該管線。"
+      },
+      "fleet": {
+        "draft_in_fleet": "Fleet 中的草稿",
+        "draft_discarded": "草稿已捨棄",
+        "published_not_rolled_out": "已發佈，未推出",
+        "rolling_out": "推出中",
+        "rolled_out": "已推出",
+        "where": "{config} · {pipeline}",
+        "explain": {
+          "draft_in_fleet": "變更在該組態的草稿中。請在 Fleet 中發佈。",
+          "draft_discarded": "草稿和後續版本中都沒有此變更；它已被捨棄或移除。",
+          "published_not_rolled_out": "版本 {version} 包含此變更；尚無機群執行它。",
+          "rolling_out": "版本 {version} 自 {time} 起推出中。",
+          "rolled_out": "版本 {version} 自 {time} 起在機群上執行。"
+        }
+      },
+      "tooEarlyRollout": "推出開始不到一小時，請稍後再開啟。",
+      "periodRollout": "之前：推出開始的 {registered} 之前 7 天。之後：從 {since} 起。"
+    },
+    "fleet": {
+      "title": "Fleet",
+      "none": "沒有任何 Fleet 組態將這些資料傳送到 OpenObserve。",
+      "pick": "選擇組態和管線",
+      "option": "{config}：{pipeline}",
+      "blocked": "{config}：{reason}",
+      "present": "{config}：{pipeline} 已在執行此規則",
+      "shared": "{config}：{pipeline} 還會匯出到 {others}，因此不提供",
+      "confirmUnresolved": "此管線傳送到 {stream}",
+      "refused": "不提供草稿：{reason}。請使用下方的區塊。",
+      "onDraft": "編輯該組態目前開啟的草稿。",
+      "onVersion": "編輯版本 {version}，即最新已發佈版本。",
+      "draftNote": "僅儲存為草稿。請在 Fleet 中檢閱、發佈並推出。"
+    },
+    "objectKinds": {
+      "dashboard": "儀表板",
+      "alert": "警示",
+      "pipeline": "管線",
+      "anomaly_detection": "異常偵測",
+      "saved_views": "已儲存的檢視"
     }
   }
 }

@@ -52,8 +52,6 @@ export interface FieldValuesRequest {
   no_count: boolean;
   regions?: string[];
   clusters?: string[];
-  /** Base64 VRL applied before the values are counted. */
-  vrl_fn?: string;
   start_time: number;
   end_time: number;
   timeout: number;

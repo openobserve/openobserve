@@ -22,12 +22,18 @@ use std::{
     ops::Range,
 };
 
+use axum::http::Method;
+use config::meta::ratelimit::FALLBACK_MODULE;
 use openobserve_mcp::tools::{McpExtension, enabled_tool_names};
 use regex::Regex;
 use serde_json::Value;
 use utoipa::OpenApi;
 
 use super::openapi::ApiDoc;
+use crate::router::ratelimit::{
+    path_to_regex,
+    skip_list::{SKIP_ROUTES, is_skipped},
+};
 
 const ROUTER_SOURCE: &str = include_str!("../mod.rs");
 const EXCLUDED_ROUTES: &str = include_str!("excluded_routes.txt");
@@ -143,14 +149,6 @@ const SUCCESS_CONTRACTS: &[ContractRow] = &[
         "all",
         "GET",
         "/api/{org_id}/org_cleanup_tasks/{target_org_id}",
-        "200",
-        JSON,
-        "array",
-    ),
-    (
-        "ent",
-        "GET",
-        "/api/{org_id}/ratelimit/api_modules",
         "200",
         JSON,
         "array",
@@ -624,14 +622,6 @@ const BODY_FIELDS: &[BodyFieldsRow] = &[
         &["message", "subscription"],
     ),
     ("ent", "POST", "/api/license", "request", &["key"], &["key"]),
-    (
-        "ent",
-        "POST",
-        "/config/token",
-        "request",
-        &["token", "token_type"],
-        &["token", "token_type"],
-    ),
     (
         "all",
         "DELETE",
@@ -1677,6 +1667,103 @@ fn ratelimit_exemptions_are_real_and_unlimited() {
 }
 
 #[test]
+fn skip_list_entries_are_real_routes() {
+    let param = Regex::new(r"\{[^}]+\}").unwrap();
+    let routes: Vec<(String, String)> = parsed_routes()
+        .iter()
+        .map(|route| {
+            let path = param.replace_all(&route.path, "x").into_owned();
+            (route.method.clone(), path)
+        })
+        .collect();
+    for entry in SKIP_ROUTES {
+        let real = |method: &str| {
+            routes.iter().any(|(route_method, path)| {
+                let bound = method.is_empty() || route_method == method || route_method == "ANY";
+                bound
+                    && entry.matches(
+                        if method.is_empty() {
+                            route_method
+                        } else {
+                            method
+                        },
+                        path,
+                    )
+            })
+        };
+        let methods = if entry.methods.is_empty() {
+            &[""][..]
+        } else {
+            entry.methods
+        };
+        for method in methods {
+            assert!(
+                real(method),
+                "stale skip entry, no such route: {method} {}",
+                entry.path
+            );
+        }
+        assert!(
+            !entry.reason.is_empty(),
+            "skip entry without a reason: {}",
+            entry.path
+        );
+    }
+}
+
+#[test]
+fn no_published_operation_claims_the_fallback_module() {
+    let spec = published_spec();
+    let claimed: Vec<String> = published_ops(&spec)
+        .iter()
+        .filter(|published| {
+            published.op["x-o2-ratelimit"]["module"]
+                .as_str()
+                .is_some_and(|module| module.eq_ignore_ascii_case(FALLBACK_MODULE))
+        })
+        .map(|published| format!("{} {}", published.method, published.path))
+        .collect();
+    assert!(
+        claimed.is_empty(),
+        "{FALLBACK_MODULE} is reserved for unpublished routes: {claimed:?}"
+    );
+}
+
+/// The limiter takes the first published path that matches, so a captured route would be counted
+/// under that path's module instead of the fallback.
+#[test]
+fn no_excluded_route_is_captured_by_a_published_path() {
+    let spec = published_spec();
+    let published: Vec<(String, String, Regex)> = published_ops(&spec)
+        .into_iter()
+        .map(|op| {
+            let pattern = path_to_regex(&op.path);
+            (op.method, op.path, pattern)
+        })
+        .collect();
+    let param = Regex::new(r"\{[^}]+\}").unwrap();
+    let mut captured = Vec::new();
+    for entry in reasoned_entries(EXCLUDED_ROUTES) {
+        let (method, path) = entry.split_once(' ').unwrap();
+        let request = param.replace_all(path, "x");
+        for (op_method, op_path, pattern) in &published {
+            let same_method = method == "ANY" || method == op_method;
+            if !same_method || !pattern.is_match(&request) {
+                continue;
+            }
+            let op_method = Method::from_bytes(op_method.as_bytes()).unwrap();
+            if !is_skipped(&op_method, &request) {
+                captured.push(format!("{entry} -> {op_method} {op_path}"));
+            }
+        }
+    }
+    assert!(
+        captured.is_empty(),
+        "publish these routes or rename them apart from the capturing path: {captured:#?}"
+    );
+}
+
+#[test]
 fn success_responses_match_their_handlers() {
     let spec = published_spec();
     let ops = published_ops(&spec);
@@ -1712,7 +1799,7 @@ fn success_responses_match_their_handlers() {
             media["schema"]
         );
     }
-    let floor = build_floor(18, 32, 43);
+    let floor = build_floor(18, 31, 42);
     assert!(
         checked >= floor,
         "only {checked} of {floor} contract rows checked"
@@ -1934,7 +2021,7 @@ fn bodies_name_the_fields_their_handlers_use() {
         let needed = sorted_names(needed.map(|name| name.as_str().unwrap().to_string()));
         assert_eq!(needed, *required, "{method} {path} {side}: {schema}");
     }
-    let floor = build_floor(9, 12, 14);
+    let floor = build_floor(9, 11, 13);
     assert!(
         checked >= floor,
         "only {checked} of {floor} body rows checked"
@@ -2144,24 +2231,6 @@ fn org_storage_data_can_be_null() {
     let body = resolved(&spec, &op["responses"]["200"]["content"][JSON]["schema"]);
     assert!(is_nullable(&body["properties"]["data"]), "{body}");
     assert!(is_nullable(&body["properties"]["provider"]), "{body}");
-}
-
-#[cfg(feature = "enterprise")]
-#[test]
-fn token_exchange_answer_names_the_dex_fields() {
-    let spec = published_spec();
-    let ops = published_ops(&spec);
-    let op = find_op(&ops, "POST", "/config/token").unwrap();
-    let schema = resolved(&spec, &op["responses"]["200"]["content"][JSON]["schema"]);
-    let sent = serde_json::to_value(o2_dex::meta::auth::TokenExchangeResponse {
-        access_token: "a".to_string(),
-        token_type: "b".to_string(),
-        expires_in: 1,
-        issued_token_type: "c".to_string(),
-    })
-    .unwrap();
-    let names = |value: &Value| sorted_names(value.as_object().unwrap().keys().cloned());
-    assert_eq!(names(&schema["properties"]), names(&sent), "{schema}");
 }
 
 #[cfg(feature = "enterprise")]

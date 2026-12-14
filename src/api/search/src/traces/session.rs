@@ -16,14 +16,17 @@
 use axum::{extract::Path, http::HeaderMap, response::Response};
 use config::{
     TIMESTAMP_COL_NAME, get_config,
-    meta::{search::PaginatedResponse, stream::StreamType},
+    meta::{
+        search::{PaginatedResponse, Request},
+        stream::StreamType,
+    },
     metrics,
     utils::json,
 };
 use hashbrown::HashMap;
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::{auth::UserEmail, traces};
-use search_service::input::{RangeLimit, SearchInput};
+use search_service::input::{CacheMode, RangeLimit, SearchInput};
 use serde::Serialize;
 use tracing::{Instrument, Span};
 
@@ -261,25 +264,17 @@ pub async fn get_latest_sessions(
     }
     let user_id_opt = Some(user_id.to_string());
 
-    let mut req = config::meta::search::Request {
-        query: config::meta::search::Query {
-            sql: query_sql,
-            from,
-            // Fetch one extra grouped session to determine whether a next page
-            // exists without running a full distinct-session count query.
-            size: size.saturating_add(1),
-            start_time,
-            end_time,
-            ..Default::default()
-        },
-        encoding: config::meta::search::RequestEncoding::Empty,
-        timeout,
-        use_cache: get_use_cache_from_request(&query),
-        ..Default::default()
-    };
+    let mut req = Request::new(query_sql, start_time, end_time)
+        .with_from(from)
+        // Fetch one extra grouped session to determine whether a next page
+        // exists without running a full distinct-session count query.
+        .with_size(size.saturating_add(1))
+        .with_timeout(timeout);
+    let cache = CacheMode::from_flags(get_use_cache_from_request(&query), false);
 
     let resp_page = match search_service::search(
         SearchInput::new(&trace_id, &org_id, stream_type, req.clone())
+            .with_cache(cache)
             .with_user_id(user_id_opt.as_deref())
             .with_range_limit(RangeLimit::Skip),
     )
@@ -340,6 +335,7 @@ pub async fn get_latest_sessions(
     req.query.size = session_ids.len() as i64;
     let resp_summary = match search_service::search(
         SearchInput::new(&trace_id, &org_id, stream_type, req)
+            .with_cache(cache)
             .with_user_id(user_id_opt.as_deref())
             .with_range_limit(RangeLimit::Skip),
     )
@@ -557,7 +553,7 @@ pub async fn get_session_details(
             (validated, session_id_columns)
         }
     };
-    let use_cache = get_use_cache_from_request(&query);
+    let cache = CacheMode::from_flags(get_use_cache_from_request(&query), false);
     let user_id_opt = Some(user_id.to_string());
 
     // Resolve the session through the time index first: it yields the
@@ -606,20 +602,13 @@ pub async fn get_session_details(
         }
     };
 
-    let mut req = config::meta::search::Request {
-        query: config::meta::search::Query {
-            sql: String::new(),
-            from: 0,
-            size,
-            start_time: effective_range.start_time,
-            end_time: effective_range.end_time,
-            ..Default::default()
-        },
-        encoding: config::meta::search::RequestEncoding::Empty,
-        timeout,
-        use_cache,
-        ..Default::default()
-    };
+    let mut req = Request::new(
+        String::new(),
+        effective_range.start_time,
+        effective_range.end_time,
+    )
+    .with_size(size)
+    .with_timeout(timeout);
 
     // trace_id → sort timestamp, ordered like the legacy
     // "ORDER BY zo_sql_timestamp DESC, trace_id ASC". The index timestamp is
@@ -642,6 +631,7 @@ pub async fn get_session_details(
 
         let resp_search = match search_service::search(
             SearchInput::new(&trace_id, &org_id, stream_type, req.clone())
+                .with_cache(cache)
                 .with_user_id(user_id_opt.as_deref())
                 .with_range_limit(RangeLimit::Skip),
         )
@@ -716,6 +706,7 @@ pub async fn get_session_details(
     let hits = match fetch_session_trace_hits(
         &trace_ids,
         &mut req,
+        cache,
         &trace_id,
         &org_id,
         stream_type,
@@ -815,7 +806,8 @@ fn session_trace_page(
 #[allow(clippy::too_many_arguments)]
 async fn fetch_session_trace_hits(
     trace_ids: &[String],
-    req: &mut config::meta::search::Request,
+    req: &mut Request,
+    cache: CacheMode,
     req_trace_id: &str,
     org_id: &str,
     stream_type: StreamType,
@@ -847,6 +839,7 @@ async fn fetch_session_trace_hits(
 
     let resp = search_service::search(
         SearchInput::new(req_trace_id, org_id, stream_type, req.clone())
+            .with_cache(cache)
             .with_user_id(user_id_opt.as_deref())
             .with_range_limit(RangeLimit::Skip),
     )
@@ -889,6 +882,7 @@ async fn fetch_session_trace_hits(
 
         let svc_res = search_service::search(
             SearchInput::new(req_trace_id, org_id, stream_type, req.clone())
+                .with_cache(cache)
                 .with_user_id(user_id_opt.as_deref())
                 .with_range_limit(RangeLimit::Skip),
         )
@@ -964,7 +958,7 @@ fn build_session_trace_details_sql(
         "count(*) AS span_count, \
          sum(CASE WHEN span_status = 'ERROR' THEN 1 ELSE 0 END) AS error_count, \
          max(duration) AS max_duration, \
-         count(DISTINCT {service_key_expr}) AS service_count, \
+         approx_distinct({service_key_expr}) AS service_count, \
          {root_service_name_expr} AS root_service_name, \
          {root_operation_name_expr} AS root_operation_name, \
          first_value(service_name ORDER BY {TIMESTAMP_COL_NAME} ASC) AS first_service_name, \
@@ -1733,13 +1727,14 @@ fn build_latest_sessions_sql(
     };
 
     // Grouping every trace beats a membership semi-join, as in the page query.
+    // Each inner row is one trace, so count(*) is the trace count.
     format!(
         "SELECT session_id, {session_agent_name_expr}\
          min(start_time) as start_time, \
          max(end_time) as end_time, \
          CASE WHEN max(end_time) > min(start_time) \
               THEN max(end_time) - min(start_time) ELSE 0 END as duration, \
-         count(DISTINCT trace_id) as trace_count, \
+         count(*) as trace_count, \
          {session_usage}\
          {session_unpriced_models}\
          sum(error_count) as error_count, \
@@ -2279,7 +2274,7 @@ mod tests {
         assert!(page_sql.contains("HAVING max(session_match_0) = 1"));
         assert!(page_sql.contains("ORDER BY session_last_activity DESC, session_id DESC"));
         assert!(!page_sql.contains("min(start_time) as session_start_time"));
-        assert!(sql.contains("count(DISTINCT trace_id) as trace_count"));
+        assert!(sql.contains("count(*) as trace_count"));
         assert!(sql.contains("GROUP BY session_id"));
         assert!(sql.contains("WHERE session_id IN ('session-1','session''2') GROUP BY session_id"));
         assert!(sql.contains("sum(gen_ai_usage_input_tokens) as gen_ai_usage_input_tokens"));
@@ -2525,7 +2520,7 @@ mod tests {
         }
         // The other session aggregates roll up from the traces.
         for rollup in [
-            "count(DISTINCT trace_id) as trace_count",
+            "count(*) as trace_count",
             "min(start_time) as start_time",
             "max(end_time) as end_time",
             "sum(error_count) as error_count",
@@ -2730,6 +2725,10 @@ mod tests {
         );
         assert!(
             details.ends_with("FROM \"s\" WHERE trace_id IN ('t1') GROUP BY trace_id"),
+            "{details}"
+        );
+        assert!(
+            details.contains("approx_distinct(service_name) AS service_count"),
             "{details}"
         );
         let sessions = build_latest_sessions_sql("s", &["s1".to_string()], &validated);
