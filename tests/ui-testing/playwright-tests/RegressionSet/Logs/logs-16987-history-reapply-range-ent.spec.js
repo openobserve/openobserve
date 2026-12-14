@@ -60,8 +60,9 @@ test.describe("Search History re-apply keeps the run's own time range (#16987)",
 
       await pm.searchHistoryPage.gotoDirect(process.env.ZO_BASE_URL, ORG);
       const reapplied = pm.logsPage.trackSearchRequests({ stream: MARKER });
+      // Each search partition is its own history row; only the histogram search spans the run's whole window.
       // Usage rows publish on ZO_USAGE_PUBLISH_INTERVAL (60s by default), later under load.
-      await pm.searchHistoryPage.reApplyQuery(MARKER, { attempts: 36 });
+      await pm.searchHistoryPage.reApplyQuery(`zo_sql_num FROM "${STREAM}"`, { attempts: 36 });
       await pm.logsPage.getQueryEditorTextWhenReady(MARKER, 30000);
 
       const params = new URL(page.url()).searchParams;
