@@ -142,6 +142,8 @@ import { CrossLinkPage } from "./generalPages/crossLinkPage.js";
 import { ModelPricingPage } from "./generalPages/modelPricingPage.js";
 import { BillingPlansPage } from "./generalPages/billingPlansPage.js";
 import { QueueWorkbenchPage } from "./generalPages/queueWorkbenchPage.js";
+import { AiDatasetsPage } from "./onlineEvalsPages/aiDatasetsPage.js";
+import { AiUsersPage } from "./onlineEvalsPages/aiUsersPage.js";
 import { EditionFeaturesPage } from "./generalPages/editionFeaturesPage.js";
 import { OrganizationManagementPage } from "./generalPages/organizationManagementPage.js";
 import { LogoManagementPage } from "./generalPages/logoManagementPage.js";
@@ -381,6 +383,8 @@ class PageManager {
     this.modelPricingPage = new ModelPricingPage(page);
     this.billingPlansPage = new BillingPlansPage(page);
     this.queueWorkbenchPage = new QueueWorkbenchPage(page);
+    this.aiDatasetsPage = new AiDatasetsPage(page);
+    this.aiUsersPage = new AiUsersPage(page);
     this.editionFeaturesPage = new EditionFeaturesPage(page);
     this.organizationManagementPage = new OrganizationManagementPage(page);
     this.logoManagementPage = new LogoManagementPage(page);

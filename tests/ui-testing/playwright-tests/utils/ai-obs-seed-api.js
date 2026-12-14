@@ -119,6 +119,23 @@ function seedStaleLlmSpan(stream, stamp) {
   }]);
 }
 
+function seedLlmAndPlainUserSpans(stream, stamp, { llmUser, plainUser }) {
+  const plainStart = BigInt(Date.now() - 2000) * 1000000n;
+  const llm = llmChatSpan({ model: 'gpt-4o-mini', offsetMs: 1000 });
+  llm.attributes.push(str('user.id', llmUser));
+  const plain = {
+    traceId: crypto.randomBytes(16).toString('hex'),
+    spanId: crypto.randomBytes(8).toString('hex'),
+    name: 'GET /health',
+    kind: 2,
+    startTimeUnixNano: String(plainStart),
+    endTimeUnixNano: String(plainStart + 50000000n),
+    attributes: [str('http.request.method', 'GET'), str('user.id', plainUser)],
+    status: { code: 1 },
+  };
+  return ingestOtlpTraces(stream, [{ resource: { attributes: [str('service.name', `svc_${stamp}`)] }, scopeSpans: [{ scope: { name: 'ovn-c-aiu' }, spans: [llm, plain] }] }]);
+}
+
 // the UI may send the SQL base64-encoded
 function decodeSearchSql(postData) {
   let parsed;
@@ -153,6 +170,7 @@ module.exports = {
   registeredAgentsFrom,
   seedInsightsPanelSpans,
   seedStaleLlmSpan,
+  seedLlmAndPlainUserSpans,
   decodeSearchSql,
   genAiAgentRecord,
   findPromptByName,

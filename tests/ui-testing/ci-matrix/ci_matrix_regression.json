@@ -208,6 +208,8 @@
       "ui-regression.spec.js",
       "landing-regression.spec.js",
       "internal-route-guards.spec.js",
+      "iam-17062-ingestion-token-mask.spec.js",
+      "iam-17499-oss-user-form-no-password-complexity.spec.js",
       "datetime-paste-invalid-values-14648.spec.js",
       "iam-users-15546-edit-dialog-cancel.spec.js",
       "query-management-sql-tooltip.spec.js",
@@ -308,7 +310,8 @@
       "ai-obs-3145-3154-insights-panels.spec.js",
       "ai-obs-3152-insights-empty-state.spec.js",
       "ai-obs-2642-agent-graph-stale-window.spec.js",
-      "ai-prompts-3241-append.spec.js"
+      "ai-prompts-3241-append.spec.js",
+      "ai-obs-17378-users-llm-only.spec.js"
     ],
     "disabled": []
   },
