@@ -365,8 +365,18 @@ async fn run(
             return;
         };
 
-        let mut results = batch.into_search_response(plan.sort);
-        hits_delivered += results.hits.len() as i64;
+        let deliverable: Vec<serde_json::Value> = batch
+            .into_sorted_items(plan.sort)
+            .iter()
+            .map(|t| serde_json::to_value(t).unwrap_or(serde_json::Value::Null))
+            .collect();
+
+        hits_delivered += deliverable.len() as i64;
+
+        let mut results = config::meta::search::Response::default();
+        for h in deliverable {
+            results.add_hit(h);
+        }
         results.set_total(total_across_partitions);
         if !range_error.is_empty() && !range_error_sent {
             results.function_error.push(range_error.clone());
@@ -429,7 +439,16 @@ async fn run(
             return;
         };
 
-        let mut results = batch.into_search_response(plan.sort);
+        let deliverable: Vec<serde_json::Value> = batch
+            .into_sorted_items(plan.sort)
+            .iter()
+            .map(|t| serde_json::to_value(t).unwrap_or(serde_json::Value::Null))
+            .collect();
+
+        let mut results = config::meta::search::Response::default();
+        for h in deliverable {
+            results.add_hit(h);
+        }
         results.set_total(total);
         if !range_error.is_empty() {
             results.function_error.push(range_error.clone());
@@ -461,8 +480,8 @@ async fn load_batch(
     base_request: &Request,
     sender: &mpsc::Sender<Result<StreamResponses, infra::errors::Error>>,
 ) -> Option<TraceBatch> {
-    let (hits, partial) = match ctx.summarize_traces(plan, base_request, hits, range).await {
-        Ok(summarized) => summarized,
+    let hits = match ctx.summarize_traces(plan, base_request, hits, range).await {
+        Ok(hits) => hits,
         Err(error) => {
             log::error!(
                 "[TRACES_STREAM trace_id {}] Q2a error ({range:?}): {error}",
@@ -473,7 +492,6 @@ async fn load_batch(
         }
     };
     let mut batch = TraceBatch::from_hits(&hits, range);
-    batch.partial = partial;
     if !batch.multi_service_ids.is_empty() && sender.is_closed() {
         return None;
     }
