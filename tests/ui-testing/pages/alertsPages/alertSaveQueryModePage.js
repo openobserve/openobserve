@@ -4,6 +4,7 @@ import { expect } from '@playwright/test';
 const testLogger = require('../../playwright-tests/utils/test-logger.js');
 const { getOrgIdentifier } = require('../../playwright-tests/utils/cloud-auth.js');
 import {
+  expectNoAlertSaveWithin,
   expectSaveNamesIssues,
   fillAlertName,
   goToAlertSection,
@@ -16,8 +17,10 @@ import {
   selectAlertStreamType,
   settleIntoView,
   waitForAlertForm,
+  watchAlertSaves,
 } from './alertSectionHelpers.js';
 const { FilterBuilderDriver } = require('../generalPages/filterBuilderPage.js');
+const MonacoEditorHelper = require('../../playwright-tests/utils/MonacoEditorHelper.js');
 
 /**
  * AlertSaveQueryModePage — the "Choose Query Mode" dialog Save opens when more
@@ -29,6 +32,7 @@ const { FilterBuilderDriver } = require('../generalPages/filterBuilderPage.js');
 export class AlertSaveQueryModePage {
   constructor(page) {
     this.page = page;
+    this.monaco = new MonacoEditorHelper(page);
     // Set by openNewAlert/openEditor: only a new alert shows the intent sentence that hides the mode row.
     this.isNewAlert = false;
     this.locators = {
@@ -110,6 +114,14 @@ export class AlertSaveQueryModePage {
   /** Commits the header name with Enter; the header's Enter only commits, it never submits the form. */
   async setName(name) {
     await fillAlertName(this.page, name);
+  }
+
+  /** Names the alert with Enter and proves the Enter submitted nothing: no save request and no dialog. */
+  async setNameExpectingNoSave(name) {
+    const saves = watchAlertSaves(this.page);
+    await this.setName(name);
+    await expectNoAlertSaveWithin(this.page, saves);
+    await expect(this.page.locator(this.locators.dialog)).toHaveCount(0);
   }
 
   async setThreshold(value) {
@@ -200,6 +212,17 @@ export class AlertSaveQueryModePage {
     await expect(this.page.locator(this.locators.streamTrigger)).toHaveAttribute('data-test-selected-value', table, {
       timeout: 15000,
     });
+  }
+
+  /** A new scheduled alert's switch to SQL seeds the editor with the Filters query (48e220f385); waits for it, then empties it. */
+  async clearSeededSql(seedText) {
+    const editor = this.page.locator(this.locators.queryEditor).first();
+    await expect.poll(async () => (await this.monaco.getValue(editor)) ?? '', { timeout: 20000 }).toContain(seedText);
+    await this.monaco.setContentVerified(editor, '');
+    // The form takes the editor's value on blur, as setSql notes.
+    await this.page.keyboard.press('Escape');
+    await editor.locator('textarea.inputarea').evaluate((el) => el.blur());
+    expect(await this.monaco.getValue(editor)).toBe('');
   }
 
   // ── dialog actions ─────────────────────────────────────────────────────
@@ -301,10 +324,6 @@ export class AlertSaveQueryModePage {
   /** A blocked Save no longer toasts: its button counts the issues and the footer names where they are. */
   async expectValidationToast() {
     await expectSaveNamesIssues(this.page);
-  }
-
-  async expectNoAlertSaveDialog() {
-    await expect(this.page.locator(this.locators.dialog)).toHaveCount(0);
   }
 
   async expectDetailConditionCountOnly() {
