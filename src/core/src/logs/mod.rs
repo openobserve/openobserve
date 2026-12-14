@@ -106,13 +106,14 @@ impl DestinationSettings<'_> {
         if let Some(fields) = self.uds_fields {
             record = crate::ingestion::refactor_map(record, fields);
         }
-        if self.need_original
-            && let Some(original) = original
-        {
-            record.insert(
-                config::ORIGINAL_DATA_COL_NAME.to_string(),
-                Value::String(original.into_owned()),
-            );
+        // searches of such a stream always select `_o2_id`, even on records without an original
+        if self.need_original {
+            if let Some(original) = original {
+                record.insert(
+                    config::ORIGINAL_DATA_COL_NAME.to_string(),
+                    Value::String(original.into_owned()),
+                );
+            }
             let record_id = crate::ingestion::generate_record_id(
                 self.org_id,
                 self.stream_name,
@@ -1157,6 +1158,50 @@ mod tests {
         assert!(acks_after_flush("_o2_ai_factory_rack"));
         assert!(acks_after_flush("_o2_ai_factory_workload_1h"));
         assert!(!acks_after_flush("default"));
+    }
+
+    #[test]
+    fn destination_keeping_originals_gets_an_id_even_without_one() {
+        let settings = DestinationSettings {
+            org_id: "sdr_logs",
+            stream_name: "copy",
+            dbm: false,
+            uds_fields: None,
+            need_original: true,
+        };
+        let record = || json!({"level": "error"}).as_object().unwrap().clone();
+
+        let without = settings.apply(record(), None, None);
+        assert!(without.contains_key(config::ID_COL_NAME));
+        assert!(!without.contains_key(config::ORIGINAL_DATA_COL_NAME));
+
+        let with = settings.apply(record(), Some(Cow::Borrowed("{\"level\":\"error\"}")), None);
+        assert!(with.contains_key(config::ID_COL_NAME));
+        assert_eq!(
+            with[config::ORIGINAL_DATA_COL_NAME],
+            json!("{\"level\":\"error\"}")
+        );
+
+        let plain = DestinationSettings {
+            need_original: false,
+            ..settings
+        };
+        let untouched = plain.apply(record(), Some(Cow::Borrowed("raw")), None);
+        assert_eq!(untouched, record());
+    }
+
+    #[test]
+    fn protected_event_name_is_not_restored_from_the_raw_input() {
+        let raw = || Some(json!("db.server.query_sample"));
+        let unprotected = OutputRedaction::Unprotected.restored_event_name(raw());
+        assert_eq!(unprotected, raw());
+
+        let other = OutputRedaction::Protected(vec!["email".to_string()]);
+        assert_eq!(other.restored_event_name(raw()), raw());
+        let protected = OutputRedaction::Protected(vec![O2_EVENT_NAME.to_string()]);
+        assert_eq!(protected.restored_event_name(raw()), None);
+        let unknown = OutputRedaction::Unavailable("down".to_string());
+        assert_eq!(unknown.restored_event_name(raw()), None);
     }
 
     #[test]

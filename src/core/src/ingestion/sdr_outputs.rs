@@ -758,20 +758,4 @@ mod tests {
         let rows = vec![flat(json!({"email": "a@corp.com"}), 0)];
         assert!(alert_rows(&redaction, ORG, StreamType::Logs, "broken", rows).is_err());
     }
-
-    #[test]
-    fn protected_event_name_is_not_restored_from_the_raw_input() {
-        use crate::db_monitoring::server_vantage::O2_EVENT_NAME;
-
-        let raw = || Some(json!("db.server.query_sample"));
-        let unprotected = OutputRedaction::Unprotected.restored_event_name(raw());
-        assert_eq!(unprotected, raw());
-
-        let other = OutputRedaction::Protected(vec!["email".to_string()]);
-        assert_eq!(other.restored_event_name(raw()), raw());
-        let protected = OutputRedaction::Protected(vec![O2_EVENT_NAME.to_string()]);
-        assert_eq!(protected.restored_event_name(raw()), None);
-        let unknown = OutputRedaction::Unavailable("down".to_string());
-        assert_eq!(unknown.restored_event_name(raw()), None);
-    }
 }

@@ -217,7 +217,9 @@ def _build(session, base_url, cleanup):
     for stream in (names["alert_src"], names["pipeline_src"], names["copy"], names["probe_sink"]):
         resp = session.post(_api(base_url, f"{stream}/_json"), json=[{"level": "seed", "email": "seed@corp.com"}])
         assert resp.status_code == 200, f"seed {stream}: {resp.status_code} {resp.text}"
-    for stream in (names["alert_src"], names["pipeline_src"], names["copy"]):
+    # The copy is not reseeded: only the pipeline's outputs may give it an `_o2_id` column.
+    _keep_original_and_all_values(session, base_url, names["copy"])
+    for stream in (names["alert_src"], names["pipeline_src"]):
         _keep_original_and_all_values(session, base_url, stream)
         # A stream that keeps `_original` but has no `_o2_id` column yet refuses a WHERE query.
         resp = session.post(_api(base_url, f"{stream}/_json"), json=[{"level": "seed", "email": "seed@corp.com"}])
@@ -346,6 +348,8 @@ def test_pipeline_outputs_are_redacted(create_session, base_url, protected):
         assert hit.get("email") == "[REDACTED]", hit
         assert hit.get("leak") == "[REDACTED]", hit
         assert hit.get("_original") is None, hit
+        # The copy keeps originals, so a filtered search of it needs every output to carry an id.
+        assert hit.get("_o2_id"), hit
     assert RAW_EMAIL not in json.dumps(hits)
 
 
