@@ -28,7 +28,7 @@ test.describe("Ingestion token masking regression", () => {
   });
 
   test("the Authorization credential shows masked, reveals on the eye and masks again @bug-17062 @P2 @regression @ingestionTokens", async () => {
-    const token = await pm.ingestionTokensPage.createTokenViaApi(name);
+    const { token } = await pm.ingestionTokensPage.createTokenViaApi(name);
     const credential = Buffer.from(`${name}:${token}`).toString("base64");
 
     await pm.ingestionTokensPage.gotoIamPage();
@@ -46,5 +46,29 @@ test.describe("Ingestion token masking regression", () => {
     await pm.ingestionTokensPage.toggleAuthorizationReveal(name);
     await pm.ingestionTokensPage.expectRowMasked(name, credential);
     testLogger.info(`token ${name} masked, revealed and masked again`);
+  });
+
+  test("the Splunk HEC token shows masked, reveals on its own eye and masks again @bug-17062 @P2 @regression @ingestionTokens", async () => {
+    const { token, splunk_token: splunkToken } =
+      await pm.ingestionTokensPage.createTokenViaApi(name, {
+        splunkToken: true,
+      });
+    expect(splunkToken).toBeTruthy();
+    const credential = Buffer.from(`${name}:${token}`).toString("base64");
+
+    await pm.ingestionTokensPage.gotoIamPage();
+    await pm.ingestionTokensPage.gotoIngestionTokensTab();
+    await pm.ingestionTokensPage.expectRowMasked(name, credential);
+    await pm.ingestionTokensPage.expectSplunkMasked(name, splunkToken);
+
+    await pm.ingestionTokensPage.toggleSplunkReveal(name);
+    await pm.ingestionTokensPage.expectSplunkRevealed(name, splunkToken);
+    await pm.ingestionTokensPage.expectRowMasked(name, credential);
+
+    await pm.ingestionTokensPage.toggleSplunkReveal(name);
+    await pm.ingestionTokensPage.expectSplunkMasked(name, splunkToken);
+    testLogger.info(
+      `token ${name} Splunk column masked, revealed and masked again`,
+    );
   });
 });
