@@ -36,7 +36,6 @@ const {
   MICROS,
   isOnCallAvailable,
   createTeam,
-  addTeamMembers,
   setTeamSchedule,
   rotation,
   seedNotificationDestination,
@@ -69,8 +68,7 @@ const BUDGET_MAX = 600;
  */
 async function stageTeam(page, name, { memberCount = 3 } = {}) {
   const users = await createOrgUsers(page, name, memberCount);
-  const team = await createTeam(page, { name, timezone: 'UTC' });
-  await addTeamMembers(page, team.id, users);
+  const team = await createTeam(page, { name, timezone: 'UTC', members: users });
   await setTeamSchedule(page, team.id, {
     timezone: 'UTC',
     rotations: [rotation({ id: 'Primary', members: users })],
