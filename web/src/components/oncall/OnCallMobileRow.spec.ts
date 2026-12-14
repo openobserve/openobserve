@@ -131,7 +131,7 @@ describe("OnCallMobileRow", () => {
       "error",
     ],
     [
-      refusal(503, "push_off"),
+      refusal(403, "push_off"),
       "Mobile app paging is turned off for this deployment, so no test was sent",
       "error",
     ],

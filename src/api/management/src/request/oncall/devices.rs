@@ -169,7 +169,7 @@ impl TestRefusal {
             Self::InstallMismatch => install_mismatch(),
             Self::NotFound => MetaHttpResponse::not_found("No such device"),
             Self::Disabled => coded(StatusCode::CONFLICT, "device_disabled"),
-            Self::PushOff => coded(StatusCode::SERVICE_UNAVAILABLE, "push_off"),
+            Self::PushOff => coded(StatusCode::FORBIDDEN, "push_off"),
         }
     }
 }
@@ -323,10 +323,9 @@ pub async fn put_my_device(
     ),
     responses(
         (status = 200, description = "Sent; `relay_status` is the relay's answer for this device", content_type = "application/json", body = DeviceTestSent),
-        (status = 403, description = "Not a member, or the app naming another install (`install_mismatch`)", content_type = "application/json", body = Object),
+        (status = 403, description = "Not a member, the app naming another install (`install_mismatch`), or `push_off`", content_type = "application/json", body = Object),
         (status = 404, description = "No such device", content_type = "application/json", body = Object),
         (status = 409, description = "`device_disabled`", content_type = "application/json", body = Object),
-        (status = 503, description = "`push_off`", content_type = "application/json", body = Object),
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "OnCall", "operation": "create"})),
@@ -1032,7 +1031,7 @@ pub(crate) mod tests {
             (TestRefusal::InstallMismatch, StatusCode::FORBIDDEN),
             (TestRefusal::NotFound, StatusCode::NOT_FOUND),
             (TestRefusal::Disabled, StatusCode::CONFLICT),
-            (TestRefusal::PushOff, StatusCode::SERVICE_UNAVAILABLE),
+            (TestRefusal::PushOff, StatusCode::FORBIDDEN),
         ] {
             assert_eq!(refusal.response().status(), status, "{refusal:?}");
         }

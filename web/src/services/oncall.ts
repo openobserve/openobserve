@@ -926,7 +926,7 @@ const oncall = {
       `/api/${org_identifier}/oncall/my/devices/${encodeURIComponent(install_id)}`,
     ),
 
-  /// 409 `device_disabled` and 503 `push_off` carry a `PairingRefusalBody`.
+  /// 409 `device_disabled` and 403 `push_off` carry a `PairingRefusalBody`.
   testMyDevice: ({ org_identifier, install_id }: { org_identifier: string; install_id: string }) =>
     http().post<DeviceTestSent>(
       `/api/${org_identifier}/oncall/my/devices/${encodeURIComponent(install_id)}/test`,

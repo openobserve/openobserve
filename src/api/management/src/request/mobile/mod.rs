@@ -424,7 +424,7 @@ impl AppCall {
         (status = 401, description = "`proof_invalid`, or `proof_clock_skew` with `server_time`", content_type = "application/json", body = PairingError),
         (status = 410, description = "`code_unusable`", content_type = "application/json", body = PairingError),
         (status = 429, description = "Too many calls from this address or for this code", content_type = "application/json", body = Object),
-        (status = 503, description = "`push_off`: push is off, so the app cannot sign in; nothing is read", content_type = "application/json", body = PairingError),
+        (status = 403, description = "`push_off`: push is off, so the app cannot sign in; nothing is read", content_type = "application/json", body = PairingError),
     ),
     extensions(
         ("x-o2-mcp" = json!({"enabled": false}))
@@ -434,7 +434,7 @@ pub async fn pair(ip: Option<Extension<RealIp>>, req: Request) -> Response {
     #[cfg(feature = "enterprise")]
     {
         if !o2_enterprise::enterprise::oncall::push::push_on() {
-            return coded(StatusCode::SERVICE_UNAVAILABLE, "push_off");
+            return coded(StatusCode::FORBIDDEN, "push_off");
         }
         pair_call(ip.map(|Extension(ip)| ip), req, &audit_app_route).await
     }
@@ -488,9 +488,8 @@ pub async fn sign_out(req: Request) -> Response {
         (status = 200, description = "The session's tokens", content_type = "application/json", body = PairTokens),
         (status = 400, description = "`invalid_request`", content_type = "application/json", body = PairingError),
         (status = 401, description = "`invalid_credentials`, `proof_invalid`, or `proof_clock_skew` with `server_time`", content_type = "application/json", body = PairingError),
-        (status = 403, description = "`native_login_disabled` or `password_reset_required`", content_type = "application/json", body = PairingError),
+        (status = 403, description = "`native_login_disabled`, `password_reset_required`, or `push_off` (push is off, so the app cannot sign in; nothing is read)", content_type = "application/json", body = PairingError),
         (status = 429, description = "Too many calls from this address, or the account is locked out", content_type = "application/json", body = Object),
-        (status = 503, description = "`push_off`: push is off, so the app cannot sign in; nothing is read", content_type = "application/json", body = PairingError),
     ),
     extensions(
         ("x-o2-mcp" = json!({"enabled": false}))
@@ -500,7 +499,7 @@ pub async fn login(ip: Option<Extension<RealIp>>, req: Request) -> Response {
     #[cfg(feature = "enterprise")]
     {
         if !o2_enterprise::enterprise::oncall::push::push_on() {
-            return coded(StatusCode::SERVICE_UNAVAILABLE, "push_off");
+            return coded(StatusCode::FORBIDDEN, "push_off");
         }
         login_call(ip.map(|Extension(ip)| ip), req, &audit_app_route).await
     }
@@ -3081,7 +3080,7 @@ pub(crate) mod tests {
         );
     }
 
-    /// Merge gate: while push is off, pair and login answer 503 `push_off` before reading the body.
+    /// Merge gate: while push is off, pair and login answer 403 `push_off` before reading the body.
     #[cfg(feature = "enterprise")]
     #[tokio::test]
     async fn test_pair_and_login_answer_push_off_before_reading_the_body() {
@@ -3093,7 +3092,7 @@ pub(crate) mod tests {
                 .unwrap()
         };
         for res in [pair(None, unread()).await, login(None, unread()).await] {
-            assert_eq!(res.status(), StatusCode::SERVICE_UNAVAILABLE);
+            assert_eq!(res.status(), StatusCode::FORBIDDEN);
             let body = axum::body::to_bytes(res.into_body(), usize::MAX)
                 .await
                 .unwrap();
