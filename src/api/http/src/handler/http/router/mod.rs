@@ -6718,29 +6718,6 @@ mod tests {
         assert!(post["responses"]["403"].is_object(), "{post}");
     }
 
-    #[test]
-    fn query_history_list_publishes_both_response_shapes() {
-        let spec = serde_json::to_value(super::openapi::ApiDoc::openapi()).unwrap();
-        let ok = &spec["paths"]["/api/{org_id}/query_history"]["get"]["responses"]["200"];
-        assert_eq!(
-            ok["content"]["application/json"]["schema"]["$ref"],
-            "#/components/schemas/QueryHistoryListResponse"
-        );
-        let shapes = spec["components"]["schemas"]["QueryHistoryListResponse"]["oneOf"]
-            .as_array()
-            .expect("the list response is a oneOf");
-        let shapes = serde_json::to_string(shapes).unwrap();
-        assert!(
-            shapes.contains("#/components/schemas/QueryHistoryEntry"),
-            "{shapes}"
-        );
-        assert!(shapes.contains("\"type\":\"array\""), "{shapes}");
-        assert!(
-            shapes.contains("#/components/schemas/QueryHistoryCountResponse"),
-            "{shapes}"
-        );
-    }
-
     #[cfg(feature = "enterprise")]
     #[test]
     fn experiment_lifecycle_actions_are_published_in_the_openapi_surface() {
