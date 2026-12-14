@@ -112,6 +112,7 @@ pub async fn exchange_token(
         delegated: None,
         fleet_id: None,
         target: None,
+        v2: Default::default(),
     };
     match result {
         Ok(response) => {

@@ -40242,6 +40242,7 @@
       "gateAge": "Henüz kullanılmıyor olarak değerlendirilmedi: akış {window} günlük pencereden daha yeni."
     },
     "period": {
+      "patternCoverage": "Metin kalıpları son {days} günün {covered} gününü kapsıyor",
       "queries": "Sorgular: son {days} gün",
       "sizes": "{queries} · Boyutlar: son 7 günden {files} dosya örneklendi, {time}",
       "values": "Satırlar: son 24 saat, bir alanı açtığınızda sorgulanır",

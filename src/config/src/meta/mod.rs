@@ -19,6 +19,7 @@ pub mod ai;
 pub mod ai_factory;
 pub mod alerts;
 pub mod anomaly_detection;
+pub mod audit;
 pub mod autoobserve;
 pub mod autoresolve;
 pub mod cluster;

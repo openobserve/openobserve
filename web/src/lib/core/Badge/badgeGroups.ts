@@ -187,6 +187,18 @@ export const BADGE_GROUPS = {
       unusedfield: { variant: "amber-soft", labelKey: "telemetryAdvisor.kind.unused_field" },
       indexremove: { variant: "blue-soft", labelKey: "telemetryAdvisor.kind.index_remove" },
       indexadd: { variant: "teal-soft", labelKey: "telemetryAdvisor.kind.index_add" },
+      indexaddfulltext: {
+        variant: "teal-soft",
+        labelKey: "telemetryAdvisor.kind.index_add_full_text",
+      },
+      queryusestrmatch: {
+        variant: "teal-soft",
+        labelKey: "telemetryAdvisor.kind.query_use_str_match",
+      },
+      queryusematchall: {
+        variant: "teal-soft",
+        labelKey: "telemetryAdvisor.kind.query_use_match_all",
+      },
       fieldcount: { variant: "blue-soft", labelKey: "telemetryAdvisor.kind.field_count" },
       sensitivefield: { variant: "error-soft", labelKey: "telemetryAdvisor.kind.sensitive_field" },
     },

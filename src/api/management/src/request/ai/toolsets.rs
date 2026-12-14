@@ -1645,6 +1645,7 @@ async fn audit_discovery(
         delegated: None,
         fleet_id: None,
         target: None,
+        v2: Default::default(),
     })
     .await;
 }
