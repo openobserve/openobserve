@@ -20,6 +20,9 @@ import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
 import router from "@/test/unit/helpers/router";
 import SearchBar from "@/plugins/logs/SearchBar.vue";
+import { Parser } from "@openobserve/node-sql-parser/build/datafusionsql";
+import { addLogsCellFilter } from "@/components/common/fieldPanel/logs/logsValueFilters";
+import { quoteSqlIdentifierIfNeeded } from "@/utils/query/sqlIdentifiers";
 
 /**
  * Drives the real `addSearchTerm` watcher in SearchBar.vue — the code path that
@@ -419,6 +422,236 @@ describe("SearchBar — adding a filter term to the query", () => {
       wrapper.vm.searchObj.data.query = "-- note";
 
       expect(await addFilterTerm("level='error'")).toBe("level='error'");
+    });
+  });
+
+  describe("a result row's Include / Exclude", () => {
+    const parser = new Parser();
+    const parse = (sql: string) => parser.astify(sql) as { where?: unknown };
+    // Writes a value the way the Logs page does for a text or number field.
+    const expression = (
+      field: string | number,
+      value: string | number | boolean | null | undefined,
+      action: string,
+    ) => {
+      const name = wrapper.vm.searchObj.meta.sqlMode
+        ? quoteSqlIdentifierIfNeeded(String(field))
+        : String(field);
+      if (value === null || value === undefined) {
+        return `${name} ${action === "include" ? "is" : "is not"} null`;
+      }
+      // took is the number field, so its value is written bare.
+      const literal = field === "took" ? String(value) : `'${value}'`;
+      return `${name} ${action === "include" ? "=" : "!="} ${literal}`;
+    };
+    const cell = async (
+      field: string,
+      value: string | number | null,
+      action: "include" | "exclude",
+    ) => {
+      addLogsCellFilter(wrapper.vm.searchObj, parse, expression, field, value, action);
+      await nextTick();
+      return wrapper.vm.searchObj.data.query;
+    };
+
+    beforeEach(() => {
+      wrapper.vm.searchObj.data.stream.selectedStream = ["logs"];
+      wrapper.vm.searchObj.data.stream.selectedStreamFields = [{ name: "level" }, { name: "took" }];
+    });
+
+    afterEach(() => {
+      wrapper.vm.searchObj.data.stream.selectedStream = [];
+      wrapper.vm.searchObj.data.stream.selectedStreamFields = [];
+    });
+
+    it("ORs a second Include on the same field", async () => {
+      expect(await cell("level", "info", "include")).toBe("level = 'info'");
+      expect(await cell("level", "error", "include")).toBe("(level = 'info' OR level = 'error')");
+    });
+
+    it("moves a value from Include to Exclude instead of writing it twice", async () => {
+      wrapper.vm.searchObj.data.query = "(level = 'info' OR level = 'error')";
+      expect(await cell("level", "info", "exclude")).toBe("(level = 'error' AND level != 'info')");
+      expect(await cell("level", "info", "include")).toBe("(level = 'error' OR level = 'info')");
+    });
+
+    it("ANDs a second Exclude on the same field", async () => {
+      wrapper.vm.searchObj.data.query = "level != 'a'";
+      expect(await cell("level", "b", "exclude")).toBe("(level != 'a' AND level != 'b')");
+    });
+
+    it("does not add a value already picked", async () => {
+      wrapper.vm.searchObj.data.query = "level = 'info' and took > 10";
+      expect(await cell("level", "info", "include")).toBe("level = 'info' and took > 10");
+    });
+
+    it("keeps a typed range and ANDs the cell when the field has no picked value", async () => {
+      wrapper.vm.searchObj.data.query = "took > 10";
+      expect(await cell("took", 5, "include")).toBe("took > 10 and took = 5");
+    });
+
+    it("keeps other fields' conditions when it merges", async () => {
+      wrapper.vm.searchObj.data.query = "took > 10 and level = 'info'";
+      expect(await cell("level", "error", "include")).toBe(
+        "took > 10 and (level = 'info' OR level = 'error')",
+      );
+    });
+
+    it("joins an empty or null cell to the OR group by its exact value", async () => {
+      wrapper.vm.searchObj.data.query = "level = 'info'";
+      expect(await cell("level", "", "include")).toBe("(level = 'info' OR level = '')");
+      expect(await cell("level", null, "exclude")).toBe(
+        "((level = 'info' OR level = '') AND level is not null)",
+      );
+      expect(await cell("level", null, "include")).toBe(
+        "(level = 'info' OR level = '' OR level is null)",
+      );
+      expect(await cell("level", "", "exclude")).toBe(
+        "((level = 'info' OR level is null) AND (level != '' OR level is null))",
+      );
+      expect(await cell("level", "", "include")).toBe(
+        "(level = 'info' OR level is null OR level = '')",
+      );
+    });
+
+    it("reads the field list's blank row back as one pick, not as two exact cells", async () => {
+      wrapper.vm.searchObj.data.query = "(level is null OR level = '')";
+      expect(await cell("level", "a", "include")).toBe(
+        "(level is null OR level = '' OR level = 'a')",
+      );
+      expect(await cell("level", null, "exclude")).toBe(
+        "((level = '' OR level = 'a') AND level is not null)",
+      );
+    });
+
+    it("keeps the text null as a value", async () => {
+      wrapper.vm.searchObj.data.query = "level = 'info'";
+      expect(await cell("level", "null", "include")).toBe("(level = 'info' OR level = 'null')");
+    });
+
+    it("ANDs a null cell's Exclude when the field has no picked value", async () => {
+      wrapper.vm.searchObj.data.query = "took > 10";
+      expect(await cell("level", null, "exclude")).toBe("took > 10 and level is not null");
+    });
+
+    it("ANDs the cell when the field's condition is under NOT", async () => {
+      wrapper.vm.searchObj.data.query = "level = 'warn' AND NOT level = 'info'";
+      expect(await cell("level", "error", "include")).toBe(
+        "level = 'warn' AND NOT level = 'info' and level = 'error'",
+      );
+    });
+
+    it("swaps a whole unbracketed OR of the field for the merged group", async () => {
+      wrapper.vm.searchObj.data.query = "level = 'info' OR level = 'warn'";
+      expect(await cell("level", "error", "include")).toBe(
+        "(level = 'info' OR level = 'warn' OR level = 'error')",
+      );
+    });
+
+    it("swaps a whole unbracketed OR of the field in SQL mode", async () => {
+      wrapper.vm.searchObj.meta.sqlMode = true;
+      wrapper.vm.searchObj.data.query = `SELECT * FROM "logs" WHERE level = 'info' OR level = 'warn'`;
+      expect(await cell("level", "error", "include")).toBe(
+        `SELECT * FROM "logs" WHERE (level = 'info' OR level = 'warn' OR level = 'error')`,
+      );
+    });
+
+    it("merges a group that writes an exclusion as <>", async () => {
+      wrapper.vm.searchObj.data.query = "(level = 'a' AND level <> 'b')";
+      expect(await cell("level", "c", "include")).toBe(
+        "((level = 'a' OR level = 'c') AND level != 'b')",
+      );
+    });
+
+    it("appends in SQL mode for a UNION, whose branches hold their own picks", async () => {
+      wrapper.vm.searchObj.meta.sqlMode = true;
+      const base = `SELECT * FROM "a" WHERE level = 'info' UNION ALL SELECT * FROM "b" WHERE level = 'warn'`;
+      wrapper.vm.searchObj.data.query = base;
+      expect(await cell("level", "error", "include")).toBe(
+        `SELECT * FROM "a" WHERE level = 'info' AND level = 'error' UNION ALL  SELECT * FROM "b" WHERE level = 'warn' AND level = 'error'`,
+      );
+    });
+
+    it("merges a boolean cell", async () => {
+      wrapper.vm.searchObj.data.query = "ok is true";
+      const bool = (f: string | number, v: unknown, action: string) =>
+        `${f} ${action === "include" ? "is" : "is not"} ${v}`;
+      addLogsCellFilter(wrapper.vm.searchObj, parse, bool, "ok", false, "include");
+      await nextTick();
+      expect(wrapper.vm.searchObj.data.query).toBe("(ok is true OR ok is false)");
+    });
+
+    it("replaces a negative number's condition", async () => {
+      wrapper.vm.searchObj.data.query = "took = -5";
+      expect(await cell("took", 7, "include")).toBe("(took = -5 OR took = 7)");
+    });
+
+    it("writes is null alone for a blank cell of a non-text field", async () => {
+      wrapper.vm.searchObj.data.stream.selectedStreamFields = [
+        { name: "level" },
+        { name: "took", dataType: "Int64" },
+      ];
+      wrapper.vm.searchObj.data.query = "took = 5";
+      expect(await cell("took", null, "include")).toBe("(took = 5 OR took is null)");
+    });
+
+    it("merges with several streams when SQL Mode is off", async () => {
+      wrapper.vm.searchObj.data.stream.selectedStream = ["a", "b"];
+      wrapper.vm.searchObj.data.query = "level = 'info'";
+      expect(await cell("level", "error", "include")).toBe("(level = 'info' OR level = 'error')");
+    });
+
+    it("merges in SQL mode", async () => {
+      wrapper.vm.searchObj.meta.sqlMode = true;
+      wrapper.vm.searchObj.data.query = `SELECT * FROM "logs" WHERE level = 'info'`;
+      expect(await cell("level", "error", "include")).toBe(
+        `SELECT * FROM "logs" WHERE (level = 'info' OR level = 'error')`,
+      );
+      expect(await cell("level", "info", "exclude")).toBe(
+        `SELECT * FROM "logs" WHERE (level = 'error' AND level != 'info')`,
+      );
+    });
+
+    it("ANDs in SQL mode when the field has no picked value", async () => {
+      wrapper.vm.searchObj.meta.sqlMode = true;
+      wrapper.vm.searchObj.data.query = `SELECT * FROM "logs" WHERE took > 10`;
+      expect(await cell("took", 5, "include")).toBe(
+        `SELECT * FROM "logs" WHERE took > 10 AND took = 5`,
+      );
+    });
+
+    it("merges stream-qualified conditions with several streams in SQL mode", async () => {
+      wrapper.vm.searchObj.meta.sqlMode = true;
+      wrapper.vm.searchObj.data.stream.selectedStream = ["a", "b"];
+      wrapper.vm.searchObj.data.query = `SELECT * FROM "a" WHERE "a".level = 'info'`;
+      expect(await cell("level", "error", "include")).toBe(
+        `SELECT * FROM "a" WHERE ("a".level = 'info' OR "a".level = 'error')`,
+      );
+    });
+
+    it("ANDs the cell in SQL mode for a join, which can hold the field of another table", async () => {
+      wrapper.vm.searchObj.meta.sqlMode = true;
+      wrapper.vm.searchObj.data.stream.selectedStream = ["a", "b"];
+      const base = `SELECT * FROM "a" JOIN "b" ON "a".k="b".k WHERE "b".level = 'info'`;
+      wrapper.vm.searchObj.data.query = base;
+      expect(await cell("level", "error", "include")).toBe(`${base} AND "a".level = 'error'`);
+    });
+
+    it("ANDs the cell in SQL mode for a table alias", async () => {
+      wrapper.vm.searchObj.meta.sqlMode = true;
+      const base = `SELECT * FROM "default" t WHERE t.level = 'info'`;
+      wrapper.vm.searchObj.data.query = base;
+      expect(await cell("level", "error", "include")).toBe(`${base} AND level = 'error'`);
+    });
+
+    it("replaces a re-pick on a stream-qualified dashed name in SQL mode", async () => {
+      wrapper.vm.searchObj.meta.sqlMode = true;
+      wrapper.vm.searchObj.data.stream.selectedStream = ["s", "b"];
+      wrapper.vm.searchObj.data.stream.selectedStreamFields = [{ name: "k8s-pod" }];
+      wrapper.vm.searchObj.data.query = `SELECT * FROM "s" WHERE "s"."k8s-pod" = 'a'`;
+      expect(await cell("k8s-pod", "b", "include")).toBe(
+        `SELECT * FROM "s" WHERE ("s"."k8s-pod" = 'a' OR "s"."k8s-pod" = 'b')`,
+      );
     });
   });
 });

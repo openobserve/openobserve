@@ -95,7 +95,7 @@ test.describe("Traces Groups view testcases", () => {
     await expect(pm.tracesPage.getGroupsMenuItem('open-traces')).toBeVisible();
     await pm.tracesPage.getGroupsMenuItem('exclude-term').click();
 
-    await pm.tracesPage.expectQueryEditorValue(`service_name != '${service}'`);
+    await pm.tracesPage.expectQueryEditorValue(`service_name!='${service}'`);
     await expect(pm.tracesPage.getGroupByValue()).toContainText('Grouped by service_name');
     await expect(pm.tracesPage.getGroupsTable()).toBeVisible();
   });

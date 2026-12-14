@@ -22,21 +22,34 @@ export const fieldGroupPattern = (condPat: string): string => {
 /** Regex source for one condition on `fieldName`, written bare, double-quoted or stream-qualified. */
 export const fieldConditionPattern = (fieldName: string, opPat: string): string => {
   const esc = fieldName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const valPat = `(?:${SQL_STRING}|null|\\d+(?:\\.\\d+)?|true|false)`;
-  // The lookbehind stops `operation_name` from matching inside `db_operation_name`.
-  return `(?<!\\w)(?:"[^"]+"\\.)?(?:"${esc}"|${esc})\\s*${opPat}\\s*${valPat}`;
+  const valPat = `(?:${SQL_STRING}|null|-?\\d+(?:\\.\\d+)?|true|false)`;
+  // The lookbehind stops `operation_name` matching inside `db_operation_name` or `k8s-pod` inside `my-k8s-pod`,
+  // and `level` after a qualifier such as `t.`, which the optional quoted prefix does not cover.
+  return `(?<![\\w.\\-"])(?:"[^"]+"\\.)?(?:"${esc}"|${esc})\\s*${opPat}\\s*${valPat}`;
 };
+
+// A double-quoted name of any characters, or a bare one such as `level`, `a.b` or `k8s-pod`.
+const CONDITION_NAME = `(?:"((?:[^"]|"")+)"|([^\\s"'()=!<>]+)(?![^\\s"'()=!<>]))`;
 
 /**
  * Extracts the field name from a filter expression such as
  * `field='val'`, `field!='val'`, `(field='x' OR field='y')`, etc.
  */
-export const getFieldFromExpression = (expression: string): string | null => {
+export const getFieldFromExpression = (expression: string): string | null =>
+  fieldOfCondition(expression, "(?:=|!=|is)", "(?:=|!=|>=|<=|>|<|is)");
+
+/** The field a condition starts with, quoted, bare or stream-qualified (`"s".f`, `"s"."k8s-pod"`), after any leading brackets. */
+export const fieldOfCondition = (
+  expression: string,
+  qualifiedOperators: string,
+  operators: string,
+): string | null => {
   const cleaned = expression.trim().replace(/^(?:\(\s*)+/, "");
   const match =
-    cleaned.match(/^"[^"]+"\."?(\w+)"?\s*(?:=|!=|is)/i) ||
-    cleaned.match(/^"?(\w+)"?\s*(?:=|!=|>=|<=|>|<|is)/i);
-  return match ? match[1] : null;
+    cleaned.match(new RegExp(`^"[^"]+"\\.${CONDITION_NAME}\\s*${qualifiedOperators}`, "i")) ||
+    cleaned.match(new RegExp(`^${CONDITION_NAME}\\s*${operators}`, "i"));
+  if (!match) return null;
+  return match[1] !== undefined ? match[1].replace(/""/g, '"') : match[2];
 };
 
 /**
