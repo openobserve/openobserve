@@ -5,8 +5,8 @@ helpers/autoresolve_agent_mock.py as its O2_AGENT_URL. The mock stands in for th
 options (a dry run, a change), runs the approved steps and reports `worked`; `[af-step:fail]` and `[af-verdict:worse]`
 in the goal change the ending.
 
-A link to an alert also needs Slack approval: O2_SLACK_ENABLED, O2_SLACK_INSIGHTS_ENABLED and the AutoObserve decision
-routes on the server, with helpers/slack_mock.py as its O2_SLACK_API_BASE_URL (SLACK_MOCK_URL is where it listens).
+A link to an alert needs no Slack: with Slack approval off on the server, or no approvals channel chosen, a run an
+alert starts waits for approval on its page. The ent CI shard runs this suite with Slack off.
 
 A run that waits for an incident analysis needs helpers/o2ai_mock.py (O2AI_MOCK_URL is where it listens) behind the
 agent mock's `--o2ai-url`, because the server has one O2_AGENT_URL for both agents.
@@ -20,21 +20,17 @@ import logging
 import os
 import time
 import uuid
-from urllib.parse import parse_qs, urlparse
 
 import pytest
 import requests
 
-from helpers.slack_mock import member, mock_code
 from support.wait import wait_until
 
 log = logging.getLogger("o2-api.autoresolve")
 
 ORG_ID = os.environ.get("TEST_ORG_ID", "default")
 MOCK_URL = os.environ.get("AUTORESOLVE_AGENT_MOCK_URL", "http://127.0.0.1:5098").rstrip("/")
-SLACK_MOCK_URL = os.environ.get("SLACK_MOCK_URL", "http://127.0.0.1:5099").rstrip("/")
 O2AI_MOCK_URL = os.environ.get("O2AI_MOCK_URL", "http://127.0.0.1:5498").rstrip("/")
-SLACK_CHANNEL = {"id": "C0ARAPI1", "name": "autoresolve-approvals"}
 USER_PASSWORD = "Complexpass#123"
 # The mock answers at once; the slack covers a slow runner.
 RUN_TIMEOUT = 60
@@ -196,7 +192,7 @@ def toolset(root, base):
             "name": name,
             "kind": "mcp",
             "description": "Scripted connection for the AutoResolve API suite",
-            "data": {"url": "https://mcp.autoresolve-api.test/mcp", "headers": {}},
+            "data": {"url": "https://example.com/autoresolve-api/mcp", "headers": {}},
         },
     )
     assert resp.status_code == 200, f"toolset create: {resp.status_code} {resp.text[:300]}"
@@ -214,54 +210,6 @@ def new_run(api, toolset):
         return api.waiting(api.start(goal, [toolset["id"]]))
 
     return start
-
-
-@pytest.fixture(scope="session")
-def slack_channel(root, base):
-    """The Slack channel triggered runs ask in, without which a link to an alert is refused; chosen once, on the mock."""
-    summary = root.get(f"{base}api/v2/{ORG_ID}/autoresolve/summary").json()
-    if not summary["slack_approval_available"]:
-        skip_or_fail("Slack approval is off: the server needs O2_SLACK_ENABLED=true and the Slack mock.")
-    if summary["has_slack_channel"]:
-        yield
-        return
-    team = f"T0AR{uuid.uuid4().hex[:6].upper()}"
-    members = [member("U0ANN", team, "ann", os.environ["ZO_ROOT_USER_EMAIL"]), {**member("U0BOT", team, "bot", None), "is_bot": True}]
-    channel = {**SLACK_CHANNEL, "is_private": False, "is_member": True, "is_shared": False}
-    try:
-        added = requests.post(
-            f"{SLACK_MOCK_URL}/_mock/teams",
-            json={"team_id": team, "team_name": "AutoResolve API", "members": members, "channels": [channel]},
-            timeout=REQUEST_TIMEOUT,
-        )
-        added.raise_for_status()
-    except requests.RequestException as e:
-        skip_or_fail(f"The Slack mock does not answer at {SLACK_MOCK_URL}: {e}.")
-    slack = f"{base}api/{ORG_ID}/slack"
-    created = root.post(
-        f"{slack}/installations",
-        json={"mode": "http", "config_refresh_token": f"xoxe-1-{uuid.uuid4().hex[:8]}", "app_name": "AutoResolve API"},
-    )
-    assert created.status_code == 201, f"slack installation: {created.status_code} {created.text[:300]}"
-    state = parse_qs(urlparse(created.json()["authorize_url"]).query)["state"][0]
-    exchanged = root.post(f"{slack}/install/exchange", json={"code": mock_code(team_id=team), "state": state})
-    assert exchanged.status_code == 200, f"slack install: {exchanged.status_code} {exchanged.text[:300]}"
-    installation = exchanged.json()["installation"]["id"]
-    settings = root.get(f"{slack}/insights-settings")
-    assert settings.status_code == 200, f"insights settings: {settings.status_code} {settings.text[:300]}"
-    chosen = {
-        "channel": {"installation_id": installation, "channel_id": SLACK_CHANNEL["id"], "channel_name": SLACK_CHANNEL["name"]},
-        "digest_time": settings.json()["digest_time"],
-        "digest_time_zone": settings.json().get("digest_time_zone") or "UTC",
-        "post_trial_findings": False,
-        "allow_changes_from_slack": False,
-        "revision": settings.json()["revision"],
-    }
-    saved = root.put(f"{slack}/insights-settings", json=chosen)
-    assert saved.status_code == 200, f"insights channel: {saved.status_code} {saved.text[:300]}"
-    yield
-    root.put(f"{slack}/insights-settings", json={**chosen, "channel": None, "revision": saved.json()["revision"]})
-    root.delete(f"{slack}/installations/{installation}")
 
 
 @pytest.fixture
@@ -336,11 +284,11 @@ def new_alert(root, base):
         alert_id = resp.json()["id"]
         created.append(alert_id)
 
-        def turn_on():
-            resp = root.patch(f"{alerts}/{alert_id}/enable?value=true&folder=default")
+        def switch(on):
+            resp = root.patch(f"{alerts}/{alert_id}/enable?value={str(on).lower()}&folder=default")
             assert resp.status_code == 200, f"alert enable: {resp.status_code} {resp.text[:300]}"
 
-        return {"id": alert_id, "name": name, "turn_on": turn_on}
+        return {"id": alert_id, "name": name, "turn_on": lambda: switch(True), "turn_off": lambda: switch(False)}
 
     yield create
     for alert_id in created:
@@ -383,9 +331,10 @@ def alert_stranger(root, base, toolset):
 
 @pytest.fixture
 def autoresolve_creator(root, base, toolset):
-    """A user who may create AutoResolves and change through the toolset, but may not edit them. Needs OpenFGA."""
+    """A user who may list and create AutoResolves and change through the toolset, but may not edit them. Needs OpenFGA."""
     module = f"autoresolve:_all_{ORG_ID}"
-    grants = [(module, "AllowGet"), (module, "AllowPost"), (f"ai_toolsets:{toolset['id']}", "AllowPut")]
+    listing = [(module, "AllowList"), (module, "AllowGet"), (module, "AllowPost")]
+    grants = [*listing, (f"ai_toolsets:{toolset['id']}", "AllowPut")]
     yield from _user_with_grants(root, base, "create_only", grants)
 
 
