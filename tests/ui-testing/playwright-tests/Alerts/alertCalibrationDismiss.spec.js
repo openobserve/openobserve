@@ -189,7 +189,7 @@ test.describe("Alert Calibration dismiss and reopen", () => {
       await pm.alertCalibrationPage.fillDismissForm({ reason: "expected" });
       await pm.alertCalibrationPage.submitDismiss();
       await pm.alertCalibrationPage.expectDialogClosed();
-      // The Dismissed list re-reads on mount; an out-of-band write before that read lands is lost.
+      // The Dismissed list re-reads once on mount; API writes racing that read leave it stale.
       const listRead = pm.alertCalibrationPage.waitForDismissalsRead();
       await pm.alertCalibrationPage.showDismissed();
       await expect(page.locator(pm.alertCalibrationPage.dismiss.dismissedTable)).toContainText(
