@@ -2519,6 +2519,7 @@ describe("Logs Index", async () => {
 
     it("brings the panels back when the next run finishes", async () => {
       await enterDrillDown();
+      holdGridRuns();
       const { searchObj } = wrapper.vm;
       searchObj.meta.liveMode = false;
       searchObj.shouldIgnoreWatcher = false;
@@ -2566,6 +2567,7 @@ describe("Logs Index", async () => {
 
     it("drops the old panels when SQL mode is turned off on another tab, before Drill down opens", async () => {
       await enterDrillDown();
+      holdGridRuns();
       const { searchObj } = wrapper.vm;
       searchObj.meta.liveMode = false;
       searchObj.shouldIgnoreWatcher = false;
