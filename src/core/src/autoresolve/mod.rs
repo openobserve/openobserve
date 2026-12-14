@@ -341,7 +341,7 @@ pub(crate) fn launch_row(
         turn_deadline_us: Some(turn_deadline_us(now)),
         idempotency_key,
         incident_id,
-        waits_for_analysis: false,
+        analysis_run_id: None,
         now_us: now,
     })
 }

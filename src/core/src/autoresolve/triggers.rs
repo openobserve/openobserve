@@ -25,7 +25,7 @@ use config::meta::{
 use infra::table::{
     autoresolve as table,
     autoresolve_runs::{self, NewRun},
-    entity::autoresolve::Model as AutoResolveRow,
+    entity::{autoresolve::Model as AutoResolveRow, autoresolve_runs::Model as RunRow},
 };
 use sea_orm::DatabaseConnection;
 use serde_json::{Value, json};
@@ -33,8 +33,8 @@ use sha2::{Digest, Sha256};
 use tokio::sync::OnceCell;
 
 use super::{
-    AutoResolveError, analysis_wait, autoresolve_on, incident_refusal, launch_row, record_run_with,
-    require_connections, saved_connections, start_run_for,
+    AutoResolveError, LiveTurns, analysis_wait, autoresolve_on, incident_refusal, launch_row,
+    record_run_with, require_connections, saved_connections, start_run_for,
 };
 
 /// The requester of a run no person started.
@@ -81,8 +81,9 @@ impl Firing {
 /// Starts one saved AutoResolve's run for a firing; tests pass a fake.
 #[async_trait::async_trait]
 pub(crate) trait RunStarter: Send + Sync {
-    /// Whether the firing's incident gets an analysis, so its run starts when that ends.
-    async fn waits_for_analysis(&self, org: &str, firing: &Firing) -> bool;
+    /// The analysis the firing's incident started, which its run starts after; `None` starts it
+    /// now.
+    async fn awaited_analysis(&self, org: &str, firing: &Firing) -> Option<String>;
 
     /// Who a run that waits acts as; refuses one with no MCP left, as [Self::start] does.
     async fn waiting_as(
@@ -90,6 +91,9 @@ pub(crate) trait RunStarter: Send + Sync {
         org: &str,
         flow: &AutoResolveRow,
     ) -> Result<String, AutoResolveError>;
+
+    /// Starts a run that was just recorded waiting, if its analysis already ended.
+    async fn start_if_analysed(&self, db: &DatabaseConnection, run: &RunRow);
 
     /// Starts the run now; `None` when `key` already started a run, on this node or another.
     async fn start(
@@ -106,7 +110,7 @@ pub(crate) trait RunStarter: Send + Sync {
 #[derive(Default)]
 struct LiveStarter {
     identity: OnceCell<String>,
-    waits: OnceCell<bool>,
+    awaited: OnceCell<Option<String>>,
 }
 
 impl LiveStarter {
@@ -118,9 +122,9 @@ impl LiveStarter {
 
 #[async_trait::async_trait]
 impl RunStarter for LiveStarter {
-    async fn waits_for_analysis(&self, org: &str, firing: &Firing) -> bool {
-        let expected = || analysis_wait::expected(org, firing.incident_id.as_deref());
-        *self.waits.get_or_init(expected).await
+    async fn awaited_analysis(&self, org: &str, firing: &Firing) -> Option<String> {
+        let awaited = || analysis_wait::awaited(org, firing.incident_id.as_deref());
+        self.awaited.get_or_init(awaited).await.clone()
     }
 
     async fn waiting_as(
@@ -130,6 +134,11 @@ impl RunStarter for LiveStarter {
     ) -> Result<String, AutoResolveError> {
         require_connections(org, &saved_connections(flow)?, true).await?;
         Ok(self.identity(org).await?.clone())
+    }
+
+    async fn start_if_analysed(&self, db: &DatabaseConnection, run: &RunRow) {
+        let analyses = &analysis_wait::LiveAnalysis;
+        analysis_wait::start_if_ended(db, &LiveTurns, analyses, run).await;
     }
 
     async fn start(
@@ -306,10 +315,11 @@ async fn start_one(
             return;
         }
     }
-    let waits = starter.waits_for_analysis(org, firing).await;
-    let started = match waits {
-        true => park(db, starter, org, flow, firing).await,
-        false => {
+    let awaited = starter.awaited_analysis(org, firing).await;
+    let waits = awaited.is_some();
+    let started = match awaited {
+        Some(analysis_run_id) => park(db, starter, org, flow, firing, analysis_run_id).await,
+        None => {
             let key = firing.key(flow_id);
             starter.start(org, flow, firing, key).await
         }
@@ -329,32 +339,38 @@ async fn start_one(
     }
 }
 
-/// Records the firing's run, which starts when its incident's analysis ends.
+/// Records the firing's run, which starts when the analysis `analysis_run_id` ends; that may
+/// have ended before the row existed, so it is checked once more.
 async fn park(
     db: &DatabaseConnection,
     starter: &dyn RunStarter,
     org: &str,
     flow: &AutoResolveRow,
     firing: &Firing,
+    analysis_run_id: String,
 ) -> Result<Option<String>, AutoResolveError> {
     let key = firing.key(&flow.id);
     let identity = starter.waiting_as(org, flow).await?;
-    let row = waiting_row(org, flow, firing, key, &identity)?;
+    let row = waiting_row(org, flow, firing, key, &identity, analysis_run_id)?;
     match (record_run_with(db, row).await?, &firing.incident_id) {
-        (Some(run), _) => Ok(Some(run.id)),
+        (Some(run), _) => {
+            starter.start_if_analysed(db, &run).await;
+            Ok(Some(run.id))
+        }
         (None, Some(incident_id)) => incident_refusal(db, org, incident_id).await,
         (None, None) => Ok(None),
     }
 }
 
-/// The row of a run that waits for its incident's analysis: recorded now, with no turn and
-/// so no turn deadline.
+/// The row of a run that waits for an incident analysis: recorded now, with no turn and so no
+/// turn deadline.
 fn waiting_row(
     org: &str,
     flow: &AutoResolveRow,
     firing: &Firing,
     key: String,
     identity: &str,
+    analysis_run_id: String,
 ) -> Result<NewRun, AutoResolveError> {
     let row = launch_row(
         org,
@@ -370,7 +386,7 @@ fn waiting_row(
         firing.incident_id.clone(),
     )?;
     Ok(NewRun {
-        waits_for_analysis: true,
+        analysis_run_id: Some(analysis_run_id),
         turn_deadline_us: None,
         ..row
     })
@@ -503,28 +519,43 @@ mod tests {
     use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 
     use super::*;
-    use crate::autoresolve::test_support::{ORG, memory_db};
+    use crate::autoresolve::{
+        analysis_wait::{self, AnalysisState},
+        test_support::{Analyses, ORG, RecordingTurns, completed, memory_db},
+    };
 
     const ALERT: &str = "alert-1";
     const FIRST: i64 = 1_000;
+    const ANALYSIS: &str = "rca-1";
 
     /// Records the row `start_run_for` builds in the test database, without a turn.
     struct DbStarter<'a> {
         db: &'a DatabaseConnection,
-        /// Whether the firing's incident gets an analysis.
-        waits: bool,
+        /// The analysis the firing's incident started.
+        awaits: Option<&'static str>,
+        turns: RecordingTurns,
+        analyses: Analyses,
     }
 
     impl<'a> DbStarter<'a> {
         fn at_once(db: &'a DatabaseConnection) -> Self {
-            Self { db, waits: false }
+            Self::awaiting(db, None)
+        }
+
+        fn awaiting(db: &'a DatabaseConnection, awaits: Option<&'static str>) -> Self {
+            Self {
+                db,
+                awaits,
+                turns: RecordingTurns::default(),
+                analyses: Analyses::default(),
+            }
         }
     }
 
     #[async_trait::async_trait]
     impl RunStarter for DbStarter<'_> {
-        async fn waits_for_analysis(&self, _org: &str, _firing: &Firing) -> bool {
-            self.waits
+        async fn awaited_analysis(&self, _org: &str, _firing: &Firing) -> Option<String> {
+            self.awaits.map(str::to_string)
         }
 
         async fn waiting_as(
@@ -533,6 +564,10 @@ mod tests {
             _flow: &AutoResolveRow,
         ) -> Result<String, AutoResolveError> {
             Ok(SYSTEM_REQUESTER.to_string())
+        }
+
+        async fn start_if_analysed(&self, db: &DatabaseConnection, run: &RunRow) {
+            analysis_wait::start_if_ended(db, &self.turns, &self.analyses, run).await;
         }
 
         async fn start(
@@ -700,9 +735,11 @@ mod tests {
 
     #[tokio::test]
     async fn the_incident_a_firing_opened_gets_one_run() {
-        for waits in [false, true] {
+        for awaits in [None, Some(ANALYSIS)] {
             let db = memory_db().await;
-            let starter = DbStarter { db: &db, waits };
+            let starter = DbStarter::awaiting(&db, awaits);
+            starter.analyses.set(ANALYSIS, AnalysisState::Live);
+            let waits = awaits.is_some();
             let first = linked(&db, "flow-1", "r1", TriggerKind::Alert, true).await;
             linked(&db, "flow-2", "r1", TriggerKind::Alert, true).await;
             let opened = |at: i64, incident: &str| Firing {
@@ -728,9 +765,29 @@ mod tests {
 
     #[tokio::test]
     async fn a_firing_waits_for_the_analysis_of_the_incident_it_opened() {
-        for (waits, state) in [(true, "waiting_analysis"), (false, "investigating")] {
+        let cases = [
+            ("no analysis", None, None, "investigating", false),
+            (
+                "analysis runs",
+                Some(ANALYSIS),
+                Some(AnalysisState::Live),
+                "waiting_analysis",
+                true,
+            ),
+            (
+                "analysis ended first",
+                Some(ANALYSIS),
+                Some(completed(ANALYSIS)),
+                "investigating",
+                false,
+            ),
+        ];
+        for (case, awaits, analysis, state, unturned) in cases {
             let db = memory_db().await;
-            let starter = DbStarter { db: &db, waits };
+            let starter = DbStarter::awaiting(&db, awaits);
+            if let Some(analysis) = analysis {
+                starter.analyses.set(ANALYSIS, analysis);
+            }
             linked(&db, "flow-1", "r1", TriggerKind::Alert, true).await;
             let opened = |at: i64, incident: &str| Firing {
                 incident_id: Some(incident.into()),
@@ -742,14 +799,21 @@ mod tests {
 
             let runs = Runs::find().all(&db).await.unwrap();
             let [run] = runs.as_slice() else {
-                panic!("{state}: one run: {runs:?}");
+                panic!("{case}: one run: {runs:?}");
             };
-            assert_eq!(run.state, state);
-            assert_eq!(run.incident_id.as_deref(), Some("inc-1"), "{state}");
+            assert_eq!(run.state, state, "{case}");
+            assert_eq!(run.incident_id.as_deref(), Some("inc-1"), "{case}");
+            assert_eq!(run.analysis_run_id.as_deref(), awaits, "{case}");
             assert_eq!(
                 run.turn_deadline_us.is_none(),
-                waits,
-                "{state}: no turn runs"
+                unturned,
+                "{case}: no turn runs"
+            );
+            let planned = *starter.turns.planned.lock().unwrap();
+            assert_eq!(
+                planned,
+                usize::from(awaits.is_some() && !unturned),
+                "{case}"
             );
         }
     }

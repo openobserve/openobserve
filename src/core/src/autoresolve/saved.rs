@@ -19,7 +19,7 @@
 use std::{collections::HashMap, str::FromStr};
 
 use config::{
-    meta::autoresolve::{ApprovalChannel, TriggerKind, named_mcp},
+    meta::autoresolve::{ApprovalChannel, RunState, TriggerKind, named_mcp},
     utils::time::now_micros,
 };
 use infra::{
@@ -45,14 +45,20 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use super::{
-    AutoResolveError, ConnectionRefusal, MAX_GOAL_CHARS,
+    AutoResolveError, ConnectionRefusal, MAX_GOAL_CHARS, after_transition, analysis_wait,
     approve::{self, ApproveError, Approver, Seams},
     live::{AutoResolveConnectionRef, connection_ref},
     names_json, saved_connections, start_run_for, validate_connections,
 };
 
+/// The most alerts a new AutoResolve attaches to as it is created; each is one permission check.
+pub const MAX_NEW_TRIGGERS: usize = 10;
+
 const MAX_NAME_CHARS: usize = 100;
 const MCP_KIND: &str = "mcp";
+/// Why a run that waited for its analysis ended once its link was paused or removed.
+const LINK_PAUSED: &str = "Its alert link was paused before this run started.";
+const LINK_REMOVED: &str = "Its alert link was removed before this run started.";
 
 /// `POST …/autoresolve/saved` and `PUT …/saved/{id}`; `triggers` and `from_run_id` are read only
 /// on create.
@@ -61,7 +67,8 @@ pub struct SavedInput {
     pub name: String,
     pub goal: String,
     pub connection_ids: Vec<String>,
-    /// The alerts the new AutoResolve starts from; the caller is recorded as their approver.
+    /// The alerts the new AutoResolve starts from, at most [MAX_NEW_TRIGGERS]; the caller is
+    /// recorded as their approver and must also be allowed to edit AutoResolve.
     #[serde(default)]
     pub triggers: Vec<AttachInput>,
     /// The run this AutoResolve was saved from.
@@ -164,6 +171,8 @@ pub enum SavedError {
         "{name} already starts when this alert fires. An alert that opens incidents can start only one AutoResolve."
     )]
     AlertHasAutoResolve { name: String },
+    #[error("Only someone who may edit AutoResolve can attach it to an alert.")]
+    CannotAttach,
     #[error("This AutoResolve already has a run in progress.")]
     RunInProgress,
     #[error(
@@ -476,6 +485,36 @@ pub async fn triggers_fire_here() -> bool {
     !claim.is_empty() && claim == config::get_cluster_name()
 }
 
+/// Checks a create body's `triggers` before any of their alerts is read: at most
+/// [MAX_NEW_TRIGGERS], and the caller may edit AutoResolve, as the attach route requires.
+pub async fn check_new_triggers(
+    org: &str,
+    email: &str,
+    input: &SavedInput,
+) -> Result<(), SavedError> {
+    check_new_triggers_with(&SavedSeams::live().await, org, email, input).await
+}
+
+pub(crate) async fn check_new_triggers_with(
+    seams: &SavedSeams<'_>,
+    org: &str,
+    email: &str,
+    input: &SavedInput,
+) -> Result<(), SavedError> {
+    if input.triggers.is_empty() {
+        return Ok(());
+    }
+    if input.triggers.len() > MAX_NEW_TRIGGERS {
+        return Err(SavedError::Invalid(format!(
+            "A new AutoResolve attaches to at most {MAX_NEW_TRIGGERS} alerts; attach the others from its page."
+        )));
+    }
+    match approve::may_edit_module_with(&seams.approve, org, email).await? {
+        true => Ok(()),
+        false => Err(SavedError::CannotAttach),
+    }
+}
+
 pub(crate) async fn save_with(
     seams: &SavedSeams<'_>,
     org: &str,
@@ -621,23 +660,41 @@ pub(crate) async fn set_trigger_enabled_with(
     if enabled {
         resume(seams, org, email, &row, &link, now).await?;
     } else if link.enabled {
-        links::pause_with(db, org, &link.id, email.trim(), now).await?;
+        let txn = db.begin().await?;
+        links::pause_with(&txn, org, &link.id, email.trim(), now).await?;
+        let ended = analysis_wait::end_link_wait_with(&txn, &link, LINK_PAUSED, now).await;
+        let ended = ended.map_err(SavedError::Run)?;
+        txn.commit().await?;
+        if let Some(run_id) = ended {
+            after_transition(org, &run_id, RunState::Failed).await;
+        }
     }
     links::get_with(db, org, id, trigger_id)
         .await?
         .ok_or(SavedError::NotFound)
 }
 
-pub(crate) async fn remove_trigger_with<C: ConnectionTrait>(
-    conn: &C,
+/// Removes the link, and ends the run its alert started that still waits for its analysis.
+pub(crate) async fn remove_trigger_with(
+    db: &DatabaseConnection,
     org: &str,
     id: &str,
     trigger_id: &str,
 ) -> Result<(), SavedError> {
-    match links::remove_with(conn, org, id, trigger_id).await? {
-        true => Ok(()),
-        false => Err(SavedError::NotFound),
+    let link = links::get_with(db, org, id, trigger_id)
+        .await?
+        .ok_or(SavedError::NotFound)?;
+    let txn = db.begin().await?;
+    if !links::remove_with(&txn, org, id, trigger_id).await? {
+        return Err(SavedError::NotFound);
     }
+    let ended = analysis_wait::end_link_wait_with(&txn, &link, LINK_REMOVED, now_micros()).await;
+    let ended = ended.map_err(SavedError::Run)?;
+    txn.commit().await?;
+    if let Some(run_id) = ended {
+        after_transition(org, &run_id, RunState::Failed).await;
+    }
+    Ok(())
 }
 
 /// A link someone approved resumes for anyone who may update its alert, because the goal and
@@ -1041,11 +1098,13 @@ mod tests {
     use crate::autoresolve::{
         ConnectionSource,
         approve::{ApproverFacts, Holders, RoleHolder},
-        test_support::{ORG, RecordingTurns, memory_db},
+        test_support::{ORG, RecordingTurns, memory_db, new_run},
     };
 
     const ADA: &str = "ada@example.com";
     const ALICE: &str = "alice@example.com";
+    /// May not edit AutoResolve.
+    const CARL: &str = "carl@example.com";
     const ALERT: &str = "2qJ0Rk1Xh5vBqT2Jd9eM8nV4cWz";
     const OTHER_ALERT: &str = "2qJ0Rk1Xh5vBqT2Jd9eM8nV4cWo";
     const REAL_TIME_ALERT: &str = "2qJ0Rk1Xh5vBqT2Jd9eM8nV4cWr";
@@ -1118,8 +1177,8 @@ mod tests {
             Ok(true)
         }
 
-        async fn may_edit_module(&self, _org: &str, _email: &str) -> anyhow::Result<bool> {
-            Ok(true)
+        async fn may_edit_module(&self, _org: &str, email: &str) -> anyhow::Result<bool> {
+            Ok(email != CARL)
         }
 
         async fn holders(&self, _org: &str, _ids: &[String]) -> anyhow::Result<Holders> {
@@ -1625,5 +1684,86 @@ mod tests {
         let links = links_of(&db, &id).await;
         assert_eq!(links.len(), 2);
         assert!(links.iter().all(on_by_ada), "no link goes off: {links:?}");
+    }
+
+    #[tokio::test]
+    async fn attaching_in_the_create_body_needs_the_right_to_edit_autoresolve() {
+        let db = memory_db().await;
+        let (org, turns) = (Org::with(ON), RecordingTurns::default());
+        let seams = seams(&db, &turns, &org);
+        let with = |count: usize| SavedInput {
+            triggers: vec![attach(ALERT, TriggerKind::Alert); count],
+            ..input(false, &["c1"])
+        };
+        let check = |who: &'static str, count: usize| {
+            let seams = &seams;
+            async move { check_new_triggers_with(seams, ORG, who, &with(count)).await }
+        };
+
+        let carl = check(CARL, 1).await;
+        assert!(matches!(carl, Err(SavedError::CannotAttach)), "{carl:?}");
+        assert!(
+            check(CARL, 0).await.is_ok(),
+            "creating alone needs no edit right"
+        );
+        assert!(check(ADA, MAX_NEW_TRIGGERS).await.is_ok());
+        let many = check(ADA, MAX_NEW_TRIGGERS + 1).await;
+        assert!(matches!(many, Err(SavedError::Invalid(_))), "{many:?}");
+    }
+
+    #[tokio::test]
+    async fn pausing_or_removing_a_link_ends_the_run_its_alert_left_waiting() {
+        use TriggerKind::Alert;
+        for (case, reason) in [("pause", LINK_PAUSED), ("remove", LINK_REMOVED)] {
+            let db = memory_db().await;
+            let (org, turns) = (Org::with(ON), RecordingTurns::default());
+            let seams = seams(&db, &turns, &org);
+            let both = SavedInput {
+                triggers: vec![attach(ALERT, Alert), attach(OTHER_ALERT, Alert)],
+                ..input(false, &["c1"])
+            };
+            let flow = save_with(&seams, ORG, ADA, both).await.unwrap();
+            let links = links_of(&db, &flow.id).await;
+            let parked = autoresolve_runs::NewRun {
+                autoresolve_id: Some(flow.id.clone()),
+                trigger_kind: Alert,
+                trigger_context: Some(serde_json::json!({"subject_id": ALERT}).to_string()),
+                analysis_run_id: Some("rca-1".into()),
+                ..new_run("waiting")
+            };
+            autoresolve_runs::insert_with(&db, parked).await.unwrap();
+            let change = |alert: &str| {
+                let link = links
+                    .iter()
+                    .find(|l| l.alert_id == alert)
+                    .unwrap()
+                    .id
+                    .clone();
+                let (seams, flow) = (&seams, &flow.id);
+                async move {
+                    match case {
+                        "pause" => set_trigger_enabled_with(seams, ORG, ADA, flow, &link, false)
+                            .await
+                            .map(|_| ()),
+                        _ => remove_trigger_with(seams.approve.db, ORG, flow, &link).await,
+                    }
+                }
+            };
+            let run = || async {
+                let run = autoresolve_runs::get_with(&db, ORG, "waiting").await;
+                let run = run.unwrap().unwrap();
+                (run.state, run.error)
+            };
+
+            change(OTHER_ALERT).await.unwrap();
+            assert_eq!(
+                run().await.0,
+                "waiting_analysis",
+                "{case}: another alert's link"
+            );
+            change(ALERT).await.unwrap();
+            let ended = ("failed".to_string(), Some(reason.to_string()));
+            assert_eq!(run().await, ended, "{case}");
+        }
     }
 }

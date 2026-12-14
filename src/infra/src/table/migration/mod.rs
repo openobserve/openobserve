@@ -333,6 +333,7 @@ mod m20261231_000011_unique_realtime_pipeline_source;
 mod m20261231_000012_create_alert_incident_links;
 mod m20261231_000010_create_autoresolve_triggers;
 mod m20261231_000011_extend_autoresolve_live_indexes;
+mod m20261231_000012_add_autoresolve_run_analysis_run_id;
 /// Shared body of the two `folder_id` migrations above; not a migration itself.
 mod workflow_folder_id;
 
@@ -767,6 +768,12 @@ pub(crate) fn autoresolve_live_indexes_migration_for_test()
     m20261231_000011_extend_autoresolve_live_indexes::Migration
 }
 
+#[cfg(any(test, feature = "test-utils"))]
+pub(crate) fn autoresolve_run_analysis_run_id_migration_for_test()
+-> m20261231_000012_add_autoresolve_run_analysis_run_id::Migration {
+    m20261231_000012_add_autoresolve_run_analysis_run_id::Migration
+}
+
 /// Run the v1 run-pointer backfill over the current rows, for tests in any crate.
 #[cfg(any(test, feature = "test-utils"))]
 pub(crate) async fn backfill_v1_rca_pointer(db: &sea_orm::DatabaseConnection) -> Result<(), DbErr> {
@@ -1137,6 +1144,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261231_000012_create_alert_incident_links::Migration),
             Box::new(m20261231_000010_create_autoresolve_triggers::Migration),
             Box::new(m20261231_000011_extend_autoresolve_live_indexes::Migration),
+            Box::new(m20261231_000012_add_autoresolve_run_analysis_run_id::Migration),
         ]
     }
 }
@@ -1322,6 +1330,7 @@ mod tests {
         (197, "m20261231_000012_create_alert_incident_links"),
         (195, "m20261231_000010_create_autoresolve_triggers"),
         (196, "m20261231_000011_extend_autoresolve_live_indexes"),
+        (197, "m20261231_000012_add_autoresolve_run_analysis_run_id"),
     ];
 
     // Two branches that each claim the next version merge cleanly, so a reused number must fail

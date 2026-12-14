@@ -343,18 +343,42 @@ def test_a_link_to_an_alert_that_is_gone_is_refused_and_an_unknown_link_is_a_404
     assert resp.json()["message"] == "The chosen alert no longer exists."
     inline = api.post("saved", {**body, "name": unique("ar-api-saved"), "triggers": [gone]})
     assert inline.status_code == 400, inline.text
+    too_many = api.post("saved", {**body, "name": unique("ar-api-saved"), "triggers": [gone] * 11})
+    assert too_many.status_code == 400, too_many.text
+    assert "at most 10 alerts" in too_many.json()["message"]
     assert api.put(f"saved/{saved['id']}/triggers/nope", {"enabled": False}).status_code == 404
     assert api.delete(f"saved/{saved['id']}/triggers/nope").status_code == 404
 
 
-def test_a_user_who_may_not_update_the_alert_cannot_attach_to_it(api, toolset, saved_ids, alert, alert_stranger):
+def test_a_user_who_may_not_update_the_alert_cannot_attach_pause_resume_or_remove_its_link(api, toolset, saved_ids, alert, alert_stranger, slack_channel):
     saved, _ = _person_saved(api, toolset, saved_ids)
+    link = {"alert_id": alert["id"], "kind": "alert"}
+    stranger = api.as_user(alert_stranger)
 
-    resp = api.as_user(alert_stranger).post(f"saved/{saved['id']}/triggers", {"alert_id": alert["id"], "kind": "alert"})
+    resp = stranger.post(f"saved/{saved['id']}/triggers", link)
 
     assert resp.status_code == 403, resp.text
     assert resp.json()["message"] == "You cannot update this alert."
     assert api.get(f"saved/{saved['id']}").json()["triggers"] == []
+    [trigger] = api.post(f"saved/{saved['id']}/triggers", link).json()["triggers"]
+    path = f"saved/{saved['id']}/triggers/{trigger['id']}"
+    for refused in (stranger.put(path, {"enabled": False}), stranger.put(path, {"enabled": True}), stranger.delete(path)):
+        assert refused.status_code == 403, refused.text
+        assert refused.json()["message"] == "You cannot update this alert."
+    assert [t["enabled"] for t in api.get(f"saved/{saved['id']}").json()["triggers"]] == [True]
+
+
+def test_a_user_who_may_not_edit_autoresolve_cannot_attach_one_as_it_is_created(api, toolset, alert, autoresolve_creator):
+    creator = api.as_user(autoresolve_creator)
+    body = {"name": unique("ar-api-saved"), "goal": "Keep the checkout error rate down", "connection_ids": [toolset["id"]]}
+    # OpenFGA tuple writes are not read-your-writes: the module grant is what opens the route.
+    wait_until(lambda: creator.get("saved").status_code == 200, timeout=60, msg="the module grant never reached the user")
+
+    resp = creator.post("saved", {**body, "triggers": [{"alert_id": alert["id"], "kind": "alert"}]})
+
+    assert resp.status_code == 403, resp.text
+    assert resp.json()["message"] == "Only someone who may edit AutoResolve can attach it to an alert."
+    assert body["name"] not in [s["name"] for s in api.get("saved").json()["autoresolve"]]
 
 
 def test_the_routes_o2_ai_reports_through_refuse_a_person(api, new_run):

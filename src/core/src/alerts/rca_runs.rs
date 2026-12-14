@@ -259,8 +259,8 @@ pub async fn update_run(org_id: &str, run_id: &str, patch: RunUpdate) -> anyhow:
     };
     let written = write_run(org_id, run_id, patch, incident_id.as_deref()).await?;
     // Every write that ends an analysis carries an event, so its incident is known here.
-    if let (true, true, Some(incident_id)) = (written, ends, &incident_id) {
-        crate::autoresolve::analysis_wait::on_incident_analysed(org_id, incident_id);
+    if written && ends && incident_id.is_some() {
+        crate::autoresolve::analysis_wait::on_analysis_ended(org_id, run_id);
     }
     Ok(written)
 }

@@ -37221,6 +37221,7 @@
       "reconnecting": "Reconnecting…",
       "working": "Working…",
       "waitingAnalysis": "This run starts when the incident's analysis ends.",
+      "stopWaiting": "Stop this run",
       "investigating": "Investigating",
       "investigatingNote": "Calls that only look go straight through. The run asks you before the first change.",
       "investigated": "Investigated",

@@ -156,7 +156,7 @@ impl RunState {
     pub fn can_move_to(self, next: RunState) -> bool {
         use RunState::*;
         match self {
-            WaitingAnalysis => matches!(next, Investigating | Failed),
+            WaitingAnalysis => matches!(next, Investigating | Failed | Declined),
             Investigating => matches!(next, WaitingApproval | NoChange | Failed),
             WaitingApproval => matches!(next, Proceeding | Declined | Lapsed | Investigating),
             Proceeding => matches!(
@@ -1140,6 +1140,8 @@ mod tests {
             (Worked, Proceeding, false),
             (Lapsed, Proceeding, false),
             (Declined, Investigating, false),
+            (WaitingAnalysis, Declined, true),
+            (WaitingAnalysis, WaitingApproval, false),
         ];
         for (from, to, ok) in cases {
             assert_eq!(from.can_move_to(to), ok, "{from:?} -> {to:?}");

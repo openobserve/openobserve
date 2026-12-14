@@ -81,7 +81,7 @@ test.describe('AutoResolve person run', { tag: ['@autoresolve', '@enterprise'] }
     savedId = await autoresolve.saveAsAutoResolve();
     const saved = await autoresolve.getSaved(request, savedId);
     expect(saved.goal).toBe(goal);
-    expect(saved.trigger.kind).toBe('person');
+    expect(saved.triggers).toEqual([]);
     expect(saved.from_run_id).toBe(sourceRunId);
     expect(saved.connections.map((c) => c.id)).toEqual([connectionId]);
 

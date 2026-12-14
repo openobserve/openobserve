@@ -453,8 +453,8 @@ pub async fn approve(
     approve_with(&seams, org, run_id, email, option_id, fingerprint).await
 }
 
-/// Ends a waiting run without running anything; the requester or any approver may decline.
-/// A given `fingerprint` must name the plan still waiting.
+/// Ends a run that waits for approval, or for its incident analysis, without running anything;
+/// the requester or any approver may decline. A given `fingerprint` must name the plan waiting.
 pub async fn decline(
     org: &str,
     run_id: &str,
@@ -537,6 +537,15 @@ pub(crate) async fn edit_refusal_with(
         }
     }
     Ok(None)
+}
+
+/// Whether the person may edit AutoResolve, as its PUT routes require.
+pub(crate) async fn may_edit_module_with(
+    seams: &Seams<'_>,
+    org: &str,
+    email: &str,
+) -> Result<bool, ApproveError> {
+    Caller::new(seams, org, email).await.may_edit_module().await
 }
 
 /// The first of `connection_ids` the person may not approve changes through.
@@ -646,7 +655,7 @@ pub(crate) async fn decline_with(
 ) -> Result<(), ApproveError> {
     let run = autoresolve_runs::get_with(seams.db, org, run_id)
         .await?
-        .filter(|r| waiting_in_time(r, now_micros()))
+        .filter(|r| declinable(r, now_micros()))
         .ok_or(ApproveError::NotWaiting)?;
     same_plan(&run, fingerprint)?;
     authorize_decision(seams, &run, email).await?;
@@ -654,7 +663,7 @@ pub(crate) async fn decline_with(
     let txn = seams.db.begin().await?;
     let current = locked_unchanged(&txn, &run).await?;
     same_plan(&current, fingerprint)?;
-    let from = [RunState::WaitingApproval];
+    let from = [RunState::WaitingApproval, RunState::WaitingAnalysis];
     let patch = RunPatch {
         declined_by: Some(email.trim().to_string()),
         ..Default::default()
@@ -863,6 +872,11 @@ fn check_decidable(run: &RunRow, fingerprint: &str, now_us: i64) -> Result<(), A
         return Err(ApproveError::NotWaiting);
     }
     same_plan(run, Some(fingerprint))
+}
+
+/// A run nothing has run for yet: its plan waits for a decision, or it waits for its analysis.
+fn declinable(run: &RunRow, now_us: i64) -> bool {
+    waiting_in_time(run, now_us) || run.state == RunState::WaitingAnalysis.as_str()
 }
 
 /// A decision that names a plan applies only while that plan is the one waiting.
@@ -1626,6 +1640,38 @@ mod tests {
         assert_eq!(declined.state, "declined");
         assert_eq!(declined.declined_by.as_deref(), Some(ADA));
         assert_eq!(declined.ended_at_us, Some(declined.updated_at_us));
+    }
+
+    #[tokio::test]
+    async fn a_run_waiting_for_its_analysis_is_declined_only_by_an_approver() {
+        let db = memory_db().await;
+        let parked = autoresolve_runs::NewRun {
+            requester: "system".into(),
+            analysis_run_id: Some("rca-1".into()),
+            ..new_run(RUN)
+        };
+        autoresolve_runs::insert_with(&db, parked).await.unwrap();
+        let turns = RecordingTurns::default();
+        let seams = Seams {
+            db: &db,
+            turns: &turns,
+            connections: &BOTH,
+            facts: &FACTS,
+        };
+
+        let stranger = decline_with(&seams, ORG, RUN, "eve@example.com", None).await;
+        assert!(
+            matches!(stranger, Err(ApproveError::NoPermission { .. })),
+            "{stranger:?}"
+        );
+        assert_eq!(run_state(&db).await, "waiting_analysis");
+        decline_with(&seams, ORG, RUN, ADA, None).await.unwrap();
+        let declined = autoresolve_runs::get_with(&db, ORG, RUN).await;
+        let declined = declined.unwrap().unwrap();
+        assert_eq!(declined.state, "declined");
+        assert_eq!(declined.declined_by.as_deref(), Some(ADA));
+        let again = decline_with(&seams, ORG, RUN, ADA, None).await;
+        assert!(matches!(again, Err(ApproveError::NotWaiting)), "{again:?}");
     }
 
     /// Puts one history entry for revision 1 on the run, as an accepted plan would.

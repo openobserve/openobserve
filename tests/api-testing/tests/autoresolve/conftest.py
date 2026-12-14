@@ -297,13 +297,26 @@ def alert(root, base):
 @pytest.fixture
 def alert_stranger(root, base, toolset):
     """A user who may edit AutoResolve and change through the toolset, but holds nothing on alerts. Needs OpenFGA."""
+    module = f"autoresolve:_all_{ORG_ID}"
+    grants = [(module, "AllowGet"), (module, "AllowPost"), (module, "AllowPut"), (f"ai_toolsets:{toolset['id']}", "AllowPut")]
+    yield from _user_with_grants(root, base, "no_alerts", grants)
+
+
+@pytest.fixture
+def autoresolve_creator(root, base, toolset):
+    """A user who may create AutoResolves and change through the toolset, but may not edit them. Needs OpenFGA."""
+    module = f"autoresolve:_all_{ORG_ID}"
+    grants = [(module, "AllowGet"), (module, "AllowPost"), (f"ai_toolsets:{toolset['id']}", "AllowPut")]
+    yield from _user_with_grants(root, base, "create_only", grants)
+
+
+def _user_with_grants(root, base, label, grants):
+    """A new user holding one new role with `grants`; both are deleted afterwards."""
     if root.get(f"{base}api/{ORG_ID}/roles").status_code != 200:
         skip_or_fail("The roles API is unavailable: OpenFGA is not enabled.")
     tag = unique("ar_api").replace("-", "_")
-    role = f"{tag}_no_alerts"
+    role = f"{tag}_{label}"
     email = f"{tag}@automation.local"
-    module = f"autoresolve:_all_{ORG_ID}"
-    grants = [(module, "AllowGet"), (module, "AllowPost"), (module, "AllowPut"), (f"ai_toolsets:{toolset['id']}", "AllowPut")]
     resp = root.post(
         f"{base}api/{ORG_ID}/users",
         json={"email": email, "password": USER_PASSWORD, "first_name": "Auto", "last_name": "Resolve", "role": "user"},

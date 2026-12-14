@@ -100,14 +100,34 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             @added="reread"
           />
 
-          <p
-            v-if="run.state === 'waiting_analysis'"
-            role="status"
-            class="text-text-body m-0 text-sm"
-            data-test="autoresolve-run-waiting-analysis"
-          >
-            {{ t("autoresolve.run.waitingAnalysis") }}
-          </p>
+          <div v-if="run.state === 'waiting_analysis'" class="flex flex-col gap-2">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <p
+                role="status"
+                class="text-text-body m-0 text-sm"
+                data-test="autoresolve-run-waiting-analysis"
+              >
+                {{ t("autoresolve.run.waitingAnalysis") }}
+              </p>
+              <OButton
+                variant="ghost"
+                size="sm-action"
+                :loading="decline.isPending.value"
+                data-test="autoresolve-run-stop-waiting"
+                @click="onDecline"
+              >
+                {{ t("autoresolve.run.stopWaiting") }}
+              </OButton>
+            </div>
+            <OInlineNotice
+              v-if="actionNotice"
+              :variant="actionNotice.variant"
+              wrap
+              :text="actionNotice.text"
+              class="self-start"
+              data-test="autoresolve-run-stop-waiting-notice"
+            />
+          </div>
 
           <section
             v-if="run.state === 'investigating'"

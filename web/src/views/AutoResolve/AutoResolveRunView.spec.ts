@@ -57,7 +57,17 @@ vi.mock("@/composables/useAutoResolveRun", () => ({
   }),
 }));
 
+// vi.mock is hoisted above the imports, so its factory has to load the helper itself.
+vi.mock("@/services/autoresolve", async (importOriginal) => {
+  const { overlayServiceMock } = await import("@/test/unit/helpers/mockService");
+  return overlayServiceMock(await importOriginal(), { default: { declineRun: vi.fn() } });
+});
+
+import autoresolve from "@/services/autoresolve";
+import { autoresolveRefusal } from "@/test/unit/helpers/alertAutoResolve";
 import AutoResolveRunView from "./AutoResolveRunView.vue";
+
+const service = vi.mocked(autoresolve);
 
 const PageLayoutStub = {
   props: ["title", "subtitle", "back", "icon"],
@@ -428,22 +438,23 @@ describe("AutoResolveRunView", () => {
     });
   });
 
+  const waitingRun = () =>
+    autoresolveRun({
+      state: "waiting_analysis",
+      trigger: {
+        kind: "alert",
+        label: "Started by the alert Gateway 5xx",
+        by: "the alert Gateway 5xx",
+        alert_id: "a-5xx",
+      },
+      plan: null,
+      approval_deadline_us: null,
+      thread: rcaThread({ active: false, steps: [] }),
+      autoresolve: { id: "s1", name: "Restart payments pods" },
+    });
+
   it("a run that waits for the incident's analysis says when it starts and asks for nothing", () => {
-    const w = mountView(
-      autoresolveRun({
-        state: "waiting_analysis",
-        trigger: {
-          kind: "alert",
-          label: "Started by the alert Gateway 5xx",
-          by: "the alert Gateway 5xx",
-          alert_id: "a-5xx",
-        },
-        plan: null,
-        approval_deadline_us: null,
-        thread: rcaThread({ active: false, steps: [] }),
-        autoresolve: { id: "s1", name: "Restart payments pods" },
-      }),
-    );
+    const w = mountView(waitingRun());
 
     expect(w.get('[data-test="autoresolve-run-state"]').text()).toBe(
       "Waits for the incident analysis",
@@ -460,5 +471,21 @@ describe("AutoResolveRunView", () => {
     ]) {
       expect(w.find(`[data-test="${part}"]`).exists()).toBe(false);
     }
+  });
+
+  it("a person stops a run that waits for the incident's analysis and hears why when refused", async () => {
+    service.declineRun.mockRejectedValueOnce(
+      autoresolveRefusal(403, "Only an approver can stop this run."),
+    );
+    const run = waitingRun();
+    const w = mountView(run);
+
+    await w.get('[data-test="autoresolve-run-stop-waiting"]').trigger("click");
+    await flushPromises();
+
+    expect(service.declineRun).toHaveBeenCalledWith(expect.any(String), run.id, null);
+    expect(w.get('[data-test="autoresolve-run-stop-waiting-notice"]').text()).toContain(
+      "Only an approver can stop this run.",
+    );
   });
 });

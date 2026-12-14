@@ -475,8 +475,8 @@ pub async fn approve_run(
     context_path = "/api",
     tag = "AutoResolve",
     operation_id = "AutoResolveDeclineRun",
-    summary = "Decline a run's plan",
-    description = "Ends a run waiting for approval without running anything. The requester or anyone who may approve on one of its connections can decline.",
+    summary = "Decline a run",
+    description = "Ends a run waiting for approval, or one waiting for its incident analysis, without running anything. The requester or anyone who may approve on one of its connections can decline.",
     security(("Authorization" = [])),
     params(
         ("org_id" = String, Path, description = "Organization name"),
@@ -488,7 +488,7 @@ pub async fn approve_run(
         (status = 400, description = "The body is not valid", content_type = "application/json", body = Object),
         (status = 403, description = "The caller may not decide; `approvers` lists who may", content_type = "application/json", body = Object),
         (status = 404, description = "AutoResolve is not enabled", content_type = "application/json", body = Object),
-        (status = 409, description = "The run is not waiting for a decision, or the plan changed", content_type = "application/json", body = Object),
+        (status = 409, description = "The run is not waiting for a decision or for its analysis, or the plan changed", content_type = "application/json", body = Object),
         (status = 500, description = "Internal error", content_type = "application/json", body = Object),
     ),
     extensions(

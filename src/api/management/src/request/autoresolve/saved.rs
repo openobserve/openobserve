@@ -124,14 +124,14 @@ pub async fn list_saved(
     tag = "AutoResolve",
     operation_id = "AutoResolveCreateSaved",
     summary = "Save an AutoResolve",
-    description = "Saves a goal with its connections. The caller must be allowed to make changes through every connection. Each of `triggers` attaches it to an alert the caller may update: the link starts on, approved by the caller, and needs the Slack channel for approvals.",
+    description = "Saves a goal with its connections. The caller must be allowed to make changes through every connection. Each of `triggers`, at most 10, attaches it to an alert the caller may update, and needs the caller to be allowed to edit AutoResolve: the link starts on, approved by the caller, and needs the Slack channel for approvals.",
     security(("Authorization" = [])),
     params(("org_id" = String, Path, description = "Organization name")),
     request_body(content = openobserve_core::autoresolve::saved::SavedInput, description = "The AutoResolve", content_type = "application/json"),
     responses(
         (status = 201, description = "Saved", content_type = "application/json", body = openobserve_core::autoresolve::saved::SavedView),
-        (status = 400, description = "The body is not valid, an alert of `triggers` is gone or real-time, or the connections are not valid: none, more than the summary's `max_connections`, an unknown one, or one named in `connection` (removed, or not an MCP connection)", content_type = "application/json", body = Object),
-        (status = 403, description = "The caller may not update an alert of `triggers`, or may not make changes through a connection; `connection` and `approvers` say which and who may", content_type = "application/json", body = Object),
+        (status = 400, description = "The body is not valid, `triggers` names more than 10 alerts or an alert that is gone or real-time, or the connections are not valid: none, more than the summary's `max_connections`, an unknown one, or one named in `connection` (removed, or not an MCP connection)", content_type = "application/json", body = Object),
+        (status = 403, description = "With `triggers`: the caller may not edit AutoResolve or update one of the alerts. Or the caller may not make changes through a connection; `connection` and `approvers` say which and who may", content_type = "application/json", body = Object),
         (status = 404, description = "AutoResolve is not enabled", content_type = "application/json", body = Object),
         (status = 409, description = "An AutoResolve with this name already exists, or an alert of `triggers` opens incidents and already starts another AutoResolve", content_type = "application/json", body = Object),
         (status = 422, description = "With `triggers`: Slack approval is off on this deployment, or no Slack channel is chosen for approvals", content_type = "application/json", body = Object),
@@ -155,6 +155,9 @@ pub async fn create_saved(
         Ok(input) => input,
         Err(bad) => return bad,
     };
+    if let Err(e) = saved::check_new_triggers(&org_id, &user.user_id, &input).await {
+        return saved_error("save", e);
+    }
     for link in &input.triggers {
         if let Err(refused) = guard_alert_update(&org_id, &user.user_id, &link.alert_id).await {
             return refused;
@@ -639,6 +642,7 @@ fn saved_error(context: &str, e: SavedError) -> Response {
             (StatusCode::FORBIDDEN, Json(body)).into_response()
         }
         SavedError::Invalid(_) => refusal(StatusCode::BAD_REQUEST, message),
+        SavedError::CannotAttach => refusal(StatusCode::FORBIDDEN, message),
         SavedError::NotFound => MetaHttpResponse::not_found(message),
         SavedError::NameTaken
         | SavedError::Changed

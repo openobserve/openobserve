@@ -59,8 +59,9 @@ pub struct NewRun {
     /// The incident the run works on; a second live run on it fails with
     /// `DbError::UniqueViolation`.
     pub incident_id: Option<String>,
-    /// The run starts when its incident's analysis ends, not now.
-    pub waits_for_analysis: bool,
+    /// The incident analysis the run starts after; with one, the run is recorded as
+    /// `waiting_analysis` and starts no turn now.
+    pub analysis_run_id: Option<String>,
     pub now_us: i64,
 }
 
@@ -165,9 +166,9 @@ pub async fn insert_with<C: ConnectionTrait + TransactionTrait>(
     run: NewRun,
 ) -> Result<Model, Error> {
     let chosen: Vec<String> = serde_json::from_str(&run.connection_ids)?;
-    let state = match run.waits_for_analysis {
-        true => RunState::WaitingAnalysis,
-        false => RunState::Investigating,
+    let state = match run.analysis_run_id {
+        Some(_) => RunState::WaitingAnalysis,
+        None => RunState::Investigating,
     };
     let txn = conn.begin().await?;
     let row = ActiveModel {
@@ -210,6 +211,7 @@ pub async fn insert_with<C: ConnectionTrait + TransactionTrait>(
         plan_history: Set(None),
         incident_id: Set(run.incident_id),
         declined_by: Set(None),
+        analysis_run_id: Set(run.analysis_run_id),
     }
     .insert(&txn)
     .await
@@ -314,32 +316,47 @@ pub async fn live_for_incident_with<C: ConnectionTrait>(
         .await?)
 }
 
-/// The run of `region` that waits for this incident's analysis, if any.
-pub async fn waiting_analysis_for_incident_with<C: ConnectionTrait>(
+/// The run of `region` that waits for this incident analysis, if any.
+pub async fn waiting_for_analysis_with<C: ConnectionTrait>(
     conn: &C,
     org: &str,
     region: &str,
-    incident_id: &str,
+    analysis_run_id: &str,
 ) -> Result<Option<Model>, Error> {
     Ok(Entity::find()
         .filter(Column::Org.eq(org))
         .filter(Column::Region.eq(region))
-        .filter(Column::IncidentId.eq(incident_id))
+        .filter(Column::AnalysisRunId.eq(analysis_run_id))
         .filter(Column::State.eq(RunState::WaitingAnalysis.as_str()))
         .one(conn)
         .await?)
 }
 
-/// `region`'s runs that wait for an incident's analysis, longest-waiting first.
+/// One page of `region`'s runs that wait for an incident analysis, longest-waiting first;
+/// `after` is the last run of the previous page.
 pub async fn list_waiting_analysis_with<C: ConnectionTrait>(
     conn: &C,
     region: &str,
+    after: Option<&Model>,
     limit: u64,
 ) -> Result<Vec<Model>, Error> {
-    Ok(Entity::find()
+    let mut query = Entity::find()
         .filter(Column::Region.eq(region))
-        .filter(Column::State.eq(RunState::WaitingAnalysis.as_str()))
+        .filter(Column::State.eq(RunState::WaitingAnalysis.as_str()));
+    if let Some(last) = after {
+        query = query.filter(
+            Condition::any()
+                .add(Column::CreatedAtUs.gt(last.created_at_us))
+                .add(
+                    Condition::all()
+                        .add(Column::CreatedAtUs.eq(last.created_at_us))
+                        .add(Column::Id.gt(last.id.as_str())),
+                ),
+        );
+    }
+    Ok(query
         .order_by_asc(Column::CreatedAtUs)
+        .order_by_asc(Column::Id)
         .limit(limit)
         .all(conn)
         .await?)
@@ -550,6 +567,9 @@ pub async fn create_tables_for_tests(
         .await?;
     crate::table::migration::autoresolve_live_indexes_migration_for_test()
         .up(&SchemaManager::new(db))
+        .await?;
+    crate::table::migration::autoresolve_run_analysis_run_id_migration_for_test()
+        .up(&SchemaManager::new(db))
         .await
 }
 
@@ -675,7 +695,7 @@ mod tests {
             turn_deadline_us: None,
             idempotency_key: format!("key-{id}"),
             incident_id: None,
-            waits_for_analysis: false,
+            analysis_run_id: None,
             now_us: 1,
         }
     }
@@ -711,7 +731,7 @@ mod tests {
             let parked = NewRun {
                 autoresolve_id: Some("f1".into()),
                 incident_id: Some("i1".into()),
-                waits_for_analysis: true,
+                analysis_run_id: Some("a1".into()),
                 ..new_run("r1")
             };
             let row = insert_with(&db, parked).await.unwrap();
@@ -735,13 +755,19 @@ mod tests {
             assert_eq!(id(of_flow.unwrap()), r1, "{backend}");
             let of_incident = live_for_incident_with(&db, "acme", "i1").await;
             assert_eq!(id(of_incident.unwrap()), r1, "{backend}");
-            let here = waiting_analysis_for_incident_with(&db, "acme", "default", "i1").await;
+            let here = waiting_for_analysis_with(&db, "acme", "default", "a1").await;
             assert_eq!(id(here.unwrap()), r1, "{backend}");
-            let elsewhere = waiting_analysis_for_incident_with(&db, "acme", "eu", "i1").await;
+            let elsewhere = waiting_for_analysis_with(&db, "acme", "eu", "a1").await;
             assert_eq!(
                 id(elsewhere.unwrap()),
                 None,
                 "{backend}: another region's run"
+            );
+            let re_analysis = waiting_for_analysis_with(&db, "acme", "default", "a2").await;
+            assert_eq!(
+                id(re_analysis.unwrap()),
+                None,
+                "{backend}: another analysis"
             );
 
             let with_result = r#"{"analysis":{"run_id":"a1"}}"#;
@@ -757,8 +783,35 @@ mod tests {
             assert!(!second.unwrap(), "{backend}: a second node starts nothing");
             let started = get_with(&db, "acme", "r1").await.unwrap().unwrap();
             assert_eq!(started.trigger_context.as_deref(), Some(with_result));
-            let waiting = list_waiting_analysis_with(&db, "default", 10).await;
+            let waiting = list_waiting_analysis_with(&db, "default", None, 10).await;
             assert!(waiting.unwrap().is_empty(), "{backend}");
+            drop_schema(schema).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn the_waiting_runs_page_through_runs_created_at_the_same_time() {
+        for (backend, db, schema) in backends().await {
+            for id in ["r3", "r1", "r2"] {
+                let parked = NewRun {
+                    analysis_run_id: Some(format!("a-{id}")),
+                    ..new_run(id)
+                };
+                insert_with(&db, parked).await.unwrap();
+            }
+            insert_with(&db, new_run("r4")).await.unwrap();
+            let mut seen = Vec::new();
+            let mut last = None;
+            loop {
+                let page = list_waiting_analysis_with(&db, "default", last.as_ref(), 2).await;
+                let page = page.unwrap();
+                seen.extend(page.iter().map(|r| r.id.clone()));
+                if page.len() < 2 {
+                    break;
+                }
+                last = page.last().cloned();
+            }
+            assert_eq!(seen, ["r1", "r2", "r3"], "{backend}");
             drop_schema(schema).await;
         }
     }

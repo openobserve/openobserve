@@ -227,8 +227,6 @@ class AutoResolvePage {
         name,
         goal,
         connection_ids: connectionIds,
-        trigger_kind: 'person',
-        trigger_alert_id: null,
         from_run_id: null,
       },
     });
