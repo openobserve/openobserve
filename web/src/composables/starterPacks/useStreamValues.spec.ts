@@ -70,4 +70,10 @@ describe("useStreamValues", () => {
     expect(queryReq.end_time).toBeGreaterThanOrEqual(before);
     expect(queryReq.end_time - queryReq.start_time).toBe(DAY_US);
   });
+
+  it("sends one values request per field", async () => {
+    fake.requests.length = 0;
+    await reader().readValues("events", ["service_name", "host"]);
+    expect(fake.requests.map((r) => r.queryReq.fields)).toEqual([["service_name"], ["host"]]);
+  });
 });

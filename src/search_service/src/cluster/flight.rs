@@ -662,23 +662,25 @@ pub async fn get_file_id_lists(
     org_id: &str,
     stream_type: StreamType,
     stream_names: &[TableReference],
-    mut time_range: (i64, i64),
+    time_range: (i64, i64),
 ) -> Result<HashMap<TableReference, Vec<FileId>>> {
     let mut file_lists = HashMap::with_capacity(stream_names.len());
     for stream in stream_names {
         let name = stream.stream_name();
         let stream_type = stream.get_stream_type(stream_type);
-        // if stream is enrich, rewrite the time_range
-        if let Some(schema) = stream.schema()
+
+        // An enrichment table is read whole, so only its own stream gets the wider range.
+        let stream_range = if let Some(schema) = stream.schema()
             && (schema == "enrich" || schema == "enrichment_tables")
         {
             let start = infra::table::enrichment_tables::get_start_time(org_id, &name).await;
-            let end = now_micros();
-            time_range = (start, end);
-        }
-        // get file list
+            (start, now_micros())
+        } else {
+            time_range
+        };
+
         let file_id_list =
-            crate::file_list::query_ids(trace_id, org_id, stream_type, &name, time_range).await?;
+            crate::file_list::query_ids(trace_id, org_id, stream_type, &name, stream_range).await?;
         file_lists.insert(stream.clone(), file_id_list);
     }
     Ok(file_lists)

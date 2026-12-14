@@ -219,6 +219,8 @@ const search = {
       url = url + `&clusters=${clusters}`;
     }
     const client = http({ headers: { traceparent } });
+    // `_around_multi` is GET-only and reads everything from the URL.
+    if (is_multistream) return client.get(url, signal ? { signal } : undefined);
     return signal ? client.post(url, body, { signal }) : client.post(url, body);
   },
   metrics_query_range: ({
