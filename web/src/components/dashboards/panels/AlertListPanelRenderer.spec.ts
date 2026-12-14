@@ -216,6 +216,7 @@ describe("AlertListPanelRenderer", () => {
     });
     const view = await mountPanel();
 
+    // en-US alerts.composite.childrenCount reads "{count} alerts" since 48e220f385.
     expect(view.findAll("tbody tr")[0].findAll("td")[0].text()).toContain("3 alerts");
   });
 

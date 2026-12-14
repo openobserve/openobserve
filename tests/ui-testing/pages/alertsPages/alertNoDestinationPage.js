@@ -83,7 +83,7 @@ export class AlertNoDestinationPage {
     await clearAlertDestinations(this.page);
   }
 
-  /** Copy from 48e220f385 (alerts.alertSettings.noDestinationNote). */
+  /** en-US alerts.alertSettings.noDestinationNote, worded so in 48e220f385. */
   async expectNoDestinationNote() {
     await expect(this.page.locator(this.locators.noDestinationNote)).toHaveText(
       'Without one, nobody is notified. Firings show only in Alert history.',

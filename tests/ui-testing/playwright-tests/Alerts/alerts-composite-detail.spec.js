@@ -132,7 +132,7 @@ test.describe('Composite alerts — detail', {
     await pm.compositeAlertsPage.openDetail(parent.id);
 
     await expect(pm.compositeAlertsPage.detailConfig()).toBeVisible();
-    // The detail shows the policy's label since 48e220f385; the stored code stays treat_as_false.
+    // The detail shows en-US alerts.composite.treatStaleFalse (48e220f385); the stored code stays treat_as_false.
     await expect(pm.compositeAlertsPage.detailStalePolicy()).toHaveText('Count as not firing');
     const saved = await pm.compositeAlertsPage.savedCompositeCondition(parent.id);
     expect(saved.stale_child_policy).toBe('treat_as_false');

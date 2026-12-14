@@ -308,7 +308,7 @@ test.describe("Alerts Regression Bugs — Batch 1", () => {
     expect(enteredValue, 'Bug #4342: name input should accept %').toContain('%');
     expect(enteredValue, 'Bug #4342: name input should accept :').toContain(':');
 
-    // On commit the header turns each run the server refuses into one "_" (utils/alerts/alertName.ts savedAlertName).
+    // On commit the header turns each run the server refuses into one "_" (alertName.ts savedAlertName, 48e220f385).
     await pm.alertsPage.commitAlertNameDraft();
     await expect(pm.alertsPage.getAlertNameValueLocator()).toHaveText('test_special_alert_chars');
 
