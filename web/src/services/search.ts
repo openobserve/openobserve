@@ -220,7 +220,7 @@ const search = {
     }
     const client = http({ headers: { traceparent } });
     // `_around_multi` is GET-only and reads everything from the URL.
-    if (is_multistream) return client.get(url, signal ? { signal } : undefined);
+    if (is_multistream) return signal ? client.get(url, { signal }) : client.get(url);
     return signal ? client.post(url, body, { signal }) : client.post(url, body);
   },
   metrics_query_range: ({
