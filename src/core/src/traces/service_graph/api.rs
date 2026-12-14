@@ -18,7 +18,7 @@
 //! HTTP handlers for the service graph, read from the v4 metrics.
 
 #[cfg(feature = "enterprise")]
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 #[cfg(any(feature = "enterprise", test))]
 use std::future::Future;
 
@@ -689,9 +689,11 @@ fn prune_to_services(
 fn add_neighbourhood(
     nodes: &mut Vec<ServiceNode>,
     edges: &mut Vec<ServiceEdge>,
-    mut pruned: Vec<ServiceNode>,
+    pruned: Vec<ServiceNode>,
     (built_nodes, built_edges): Graph,
 ) {
+    let mut pruned: HashMap<String, ServiceNode> =
+        pruned.into_iter().map(|n| (n.id.clone(), n)).collect();
     let live: HashSet<(Option<&str>, &str)> = edges
         .iter()
         .map(|e| (e.from.as_deref(), e.to.as_str()))
@@ -718,8 +720,8 @@ fn add_neighbourhood(
         if !endpoints.contains(node.id.as_str()) {
             continue;
         }
-        let node = match pruned.iter().position(|p| p.id == node.id) {
-            Some(i) => pruned.swap_remove(i),
+        let node = match pruned.remove(&node.id) {
+            Some(restored) => restored,
             None => ServiceNode {
                 id: node.id,
                 label: node.label,

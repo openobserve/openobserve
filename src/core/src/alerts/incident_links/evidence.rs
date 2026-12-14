@@ -42,6 +42,8 @@ pub struct ScopeData {
     pub entries: Vec<EdgeSeries>,
     /// Positions in `calls` by unordered service pair, without self edges.
     pairs: HashMap<(String, String), Vec<usize>>,
+    calls_carried: Vec<Carried>,
+    entries_carried: Vec<Carried>,
 }
 
 impl ScopeData {
@@ -54,21 +56,42 @@ impl ScopeData {
             failed: vec![],
             entries: vec![],
             pairs: HashMap::new(),
+            calls_carried: vec![],
+            entries_carried: vec![],
         }
     }
 
     /// The edges between `a` and `b`, either way, that carried calls in the day up to `at`.
     pub fn edges_between(&self, a: &str, b: &str, at: i64) -> Vec<&EdgeSeries> {
+        let Some(day) = self.grid.slices_between(at - DAY, at) else {
+            return vec![];
+        };
         self.pairs
             .get(&unordered(a, b))
             .into_iter()
             .flatten()
+            .filter(|i| self.calls_carried[**i].any(day))
             .map(|i| &self.calls[*i])
-            .filter(|e| carried_in_day(&self.grid, &e.calls, at))
             .collect()
     }
 
-    fn index_pairs(&mut self) {
+    /// The edges and entry traffic that carried calls in the day up to `at`, each with whether
+    /// it is entry traffic.
+    pub fn carried_in_day(&self, at: i64) -> impl Iterator<Item = (&EdgeSeries, bool)> {
+        let day = self.grid.slices_between(at - DAY, at);
+        let edges = self
+            .calls
+            .iter()
+            .zip(&self.calls_carried)
+            .map(|(e, c)| (e, c, false));
+        let entries = self.entries.iter().zip(&self.entries_carried);
+        edges
+            .chain(entries.map(|(e, c)| (e, c, true)))
+            .filter(move |(_, carried, _)| day.is_some_and(|day| carried.any(day)))
+            .map(|(e, _, entry)| (e, entry))
+    }
+
+    fn index(&mut self) {
         let edges = self.calls.iter().enumerate();
         for (i, e) in edges.filter(|(_, e)| e.key.client != e.key.server) {
             self.pairs
@@ -76,11 +99,36 @@ impl ScopeData {
                 .or_default()
                 .push(i);
         }
+        self.calls_carried = self.calls.iter().map(|e| Carried::new(&e.calls)).collect();
+        self.entries_carried = self
+            .entries
+            .iter()
+            .map(|e| Carried::new(&e.calls))
+            .collect();
     }
 
     fn failed_of(&self, edge: &EdgeSeries) -> Option<&[f64]> {
         let found = self.failed.iter().find(|f| f.key == edge.key);
         found.map(|f| f.calls.as_slice())
+    }
+}
+
+/// How many slices carried calls before each index, so a span's answer is one subtraction.
+#[derive(Clone, Debug)]
+struct Carried(Vec<u32>);
+
+impl Carried {
+    fn new(calls: &[f64]) -> Self {
+        let counts = calls.iter().scan(0, |n, c| {
+            *n += u32::from(*c > 0.0);
+            Some(*n)
+        });
+        Self(std::iter::once(0).chain(counts).collect())
+    }
+
+    /// Whether any slice in `lo..=hi` carried calls.
+    fn any(&self, (lo, hi): (usize, usize)) -> bool {
+        self.0[hi + 1] > self.0[lo]
     }
 }
 
@@ -111,7 +159,7 @@ pub fn split_scopes(slices: EdgeSlices) -> BTreeMap<(String, String), ScopeData>
             scope.failed.push(edge);
         }
     }
-    scopes.values_mut().for_each(ScopeData::index_pairs);
+    scopes.values_mut().for_each(ScopeData::index);
     scopes
 }
 
@@ -128,12 +176,6 @@ pub fn judge_edge(
     let first_whole = window_start + SLICE_MICROS - 1;
     let span = scope.grid.slices_between(first_whole, at)?;
     errors_evidence(&scope.grid, baseline_end, (&edge.calls, failed), span)
-}
-
-/// Whether `calls` carried any in the slices of the day up to `at`.
-pub fn carried_in_day(grid: &Grid, calls: &[f64], at: i64) -> bool {
-    grid.slices_between(at - DAY, at)
-        .is_some_and(|(lo, hi)| calls[lo..=hi].iter().any(|c| *c > 0.0))
 }
 
 /// Failed calls over the window's slices, held to the thresholds and to the edge's share in the
@@ -379,6 +421,17 @@ mod tests {
         let mut calls = tail(12, 100.0);
         calls[hour().0 - 1] = 1.0;
         assert!(errors(&calls, &tail(12, 25.0)).is_some());
+    }
+
+    #[test]
+    fn carried_tells_whether_a_span_had_calls() {
+        let carried = Carried::new(&[0.0, 3.0, 0.0, 0.0, 1.0]);
+        assert!(!carried.any((0, 0)));
+        assert!(carried.any((0, 1)));
+        assert!(carried.any((1, 1)));
+        assert!(!carried.any((2, 3)));
+        assert!(carried.any((3, 4)));
+        assert!(carried.any((4, 4)));
     }
 
     #[test]

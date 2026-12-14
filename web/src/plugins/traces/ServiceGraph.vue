@@ -1066,18 +1066,13 @@ export default defineComponent({
       // No manual dispatch needed — ECharts triggers it on mouseover automatically.
       if (resolvedVizType.value !== "graph") return false;
 
-      // A merge replaces the whole links array, so the incident arrows ride along unchanged.
-      const incidentLinks = (chartData.value.options?.series?.[0]?.links ?? []).filter(
-        (link: any) => link.is_incident_link,
-      );
-      chart.setOption(
-        {
-          series: [
-            { links: [...hoverLinks(dedupedHoverEdges(), hoveredNodeId), ...incidentLinks] },
-          ],
-        },
-        { notMerge: false, lazyUpdate: false },
-      );
+      const links: unknown[] = hoverLinks(dedupedHoverEdges(), hoveredNodeId);
+      // A merge replaces the whole links array, so the incident arrows must ride along.
+      if (overlayDraw.value?.links.length) {
+        const drawn = chartData.value.options?.series?.[0]?.links ?? [];
+        links.push(...drawn.filter((link: any) => link.is_incident_link));
+      }
+      chart.setOption({ series: [{ links }] }, { notMerge: false, lazyUpdate: false });
       return true;
     };
 

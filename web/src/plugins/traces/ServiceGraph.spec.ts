@@ -17,6 +17,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { mount, VueWrapper, flushPromises } from "@vue/test-utils";
 import { defineComponent, h, nextTick, reactive } from "vue";
 import ServiceGraph from "./ServiceGraph.vue";
+import { dedupeHoverEdges, hoverLinks } from "./composables/useGraphEdgeHover";
 import i18n from "@/locales";
 
 // Stub for the in-house ODialog that mirrors its public surface
@@ -2903,6 +2904,34 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
         key: "dataZoomSelect",
         dataZoomSelectActive: false,
       });
+    });
+
+    it("hands a hover the call-edge links alone, reading no drawn link, outside an incident view", async () => {
+      const fake = makeChart([
+        [0, 0],
+        [100, 0],
+      ]);
+      await mountWith(fake.chart, { vizType: "graph" });
+      const series = wrapper.vm.chartData.options.series[0];
+      const drawn = series.links;
+      let reads = 0;
+      Object.defineProperty(series, "links", {
+        configurable: true,
+        get: () => {
+          reads++;
+          return drawn;
+        },
+      });
+      fake.chart.setOption.mockClear();
+
+      fake.fire("mouseover", { dataType: "node", data: { id: "service-a" } });
+      await frame();
+
+      expect(wrapper.vm.chartData.options.series[0]).toBe(series);
+      expect(reads).toBe(0);
+      expect(fake.chart.setOption.mock.calls[0][0].series[0].links).toEqual(
+        hoverLinks(dedupeHoverEdges(wrapper.vm.filteredGraphData.edges), "service-a"),
+      );
     });
 
     it("applies one edge restyle per dispatch and skips the node already shown", async () => {

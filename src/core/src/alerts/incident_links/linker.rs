@@ -29,7 +29,7 @@ use o2_enterprise::enterprise::alerts::incident_membership::evidence::{
 };
 
 use super::{
-    evidence::{ScopeData, carried_in_day, judge_edge, split_scopes},
+    evidence::{ScopeData, judge_edge, split_scopes},
     rules::{
         EdgeVerdict, Limits, LinkIncident, LocationRule, Outcome, baseline_end, evidence_window,
         is_older_open, location_rule, outcome, pair_verdict,
@@ -244,18 +244,17 @@ struct Found {
 fn seen_up_to(scopes: &BTreeMap<ScopeKey, ScopeData>, at: i64) -> Vec<GraphEdge> {
     scopes
         .values()
-        .flat_map(|scope| {
-            let edges = scope.calls.iter().map(|e| (e, e.key.client.as_str()));
-            let entries = scope.entries.iter().map(|e| (e, ENTRY_CLIENT));
-            edges
-                .chain(entries)
-                .filter(|(e, _)| carried_in_day(&scope.grid, &e.calls, at))
-                .map(|(e, client)| GraphEdge {
-                    env: e.key.agent_env.clone(),
-                    stream: e.key.trace_stream.clone(),
-                    client: client.to_string(),
-                    server: e.key.server.clone(),
-                })
+        .flat_map(|scope| scope.carried_in_day(at))
+        .map(|(e, entry)| GraphEdge {
+            env: e.key.agent_env.clone(),
+            stream: e.key.trace_stream.clone(),
+            client: if entry {
+                ENTRY_CLIENT
+            } else {
+                e.key.client.as_str()
+            }
+            .to_string(),
+            server: e.key.server.clone(),
         })
         .collect()
 }
