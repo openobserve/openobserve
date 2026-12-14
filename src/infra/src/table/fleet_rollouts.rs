@@ -15,6 +15,8 @@
 
 //! Fleet rollouts and their members; a member's live state is derived from its collector.
 
+use std::collections::{HashMap, HashSet};
+
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseBackend, EntityTrait, FromQueryResult, QueryFilter,
     QueryOrder, QuerySelect, Set, TransactionTrait,
@@ -163,6 +165,56 @@ pub async fn list_for_config_with<C: ConnectionTrait>(
         .into_tuple()
         .all(conn)
         .await?)
+}
+
+/// `(id, fleet_id, to_version, status, events)` of every rollout of one config, newest first.
+pub async fn events_for_config_with<C: ConnectionTrait>(
+    conn: &C,
+    org_id: &str,
+    config_id: &str,
+) -> Result<Vec<(String, String, i64, String, String)>, Error> {
+    Ok(Entity::find()
+        .select_only()
+        .columns([
+            Column::Id,
+            Column::FleetId,
+            Column::ToVersion,
+            Column::Status,
+            Column::Events,
+        ])
+        .filter(Column::OrgId.eq(org_id))
+        .filter(Column::ConfigId.eq(config_id))
+        .order_by_desc(Column::StartedAt)
+        .order_by_desc(Column::Id)
+        .into_tuple()
+        .all(conn)
+        .await?)
+}
+
+/// The members that ran each rollout among `ids`, as their frozen states record; all-skipped ones
+/// are absent.
+pub async fn ran_by_with<C: ConnectionTrait>(
+    conn: &C,
+    org_id: &str,
+    ids: &[String],
+) -> Result<HashMap<String, HashSet<String>>, Error> {
+    let mut ran: HashMap<String, HashSet<String>> = HashMap::new();
+    for chunk in ids.chunks(ID_CHUNK) {
+        let rows: Vec<(String, String)> = MemberEntity::find()
+            .select_only()
+            .column(MemberColumn::RolloutId)
+            .column(MemberColumn::CollectorId)
+            .filter(MemberColumn::OrgId.eq(org_id))
+            .filter(MemberColumn::RolloutId.is_in(chunk.iter().map(String::as_str)))
+            .filter(MemberColumn::State.eq("running"))
+            .into_tuple()
+            .all(conn)
+            .await?;
+        for (rollout, collector) in rows {
+            ran.entry(rollout).or_default().insert(collector);
+        }
+    }
+    Ok(ran)
 }
 
 /// The fence: bumps `rev` only if nobody moved the row since `rev` was read; 0 lost the race.
@@ -442,6 +494,19 @@ mod tests {
                 (1, "completed".to_string(), 10)
             ]
         );
+        let events: Vec<(String, i64, String)> = events_for_config_with(&db, "o1", "edge")
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|(id, _, version, status, _)| (id, version, status))
+            .collect();
+        assert_eq!(
+            events,
+            vec![
+                ("r2".to_string(), 1, "in_progress".to_string()),
+                ("r1".to_string(), 1, "completed".to_string())
+            ]
+        );
     }
 
     #[tokio::test]
@@ -505,6 +570,12 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(members_with(&db, "r1").await.unwrap()[1].state, "running");
+        let asked = ids(&["r1", "r9"]);
+        assert_eq!(
+            ran_by_with(&db, "o1", &asked).await.unwrap(),
+            HashMap::from([("r1".to_string(), HashSet::from(["b".to_string()]))])
+        );
+        assert!(ran_by_with(&db, "o2", &asked).await.unwrap().is_empty());
 
         row.strategy = serde_json::json!({"verify": true}).to_string();
         row.status = "halted".to_string();
