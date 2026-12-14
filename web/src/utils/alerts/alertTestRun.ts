@@ -91,9 +91,9 @@ export interface TestRunDay {
 }
 
 export type DayVerdict =
-  | { state: "fired"; count: number; groups: number }
-  | { state: "quiet" }
-  | { state: "noData" }
+  | { state: "fired"; count: number; groups: number; span?: number }
+  | { state: "quiet"; span?: number }
+  | { state: "noData"; span?: number }
   | { state: "failed"; reason: I18nText | null };
 
 /** Text colour per tone for a dry-run line in a list row. */
@@ -762,9 +762,10 @@ export function dayVerdict(r: EvaluateAlertResponse): DayVerdict {
     return { state: "failed", reason: message ? raw(message) : null };
   }
   const day = testRunDay(r);
-  if (!checks || day.events === 0) return { state: "noData" };
-  if (day.fired === 0) return { state: "quiet" };
-  return { state: "fired", count: day.fired, groups: r.summary.groups_fired_total ?? 0 };
+  const span = testedMinutes(r) ?? undefined;
+  if (!checks || day.events === 0) return { state: "noData", span };
+  if (day.fired === 0) return { state: "quiet", span };
+  return { state: "fired", count: day.fired, groups: r.summary.groups_fired_total ?? 0, span };
 }
 
 /** The one wording and tone every list uses for a row's 24-hour dry run. */
@@ -780,8 +781,38 @@ export function dayVerdictLine(
         : t("alertStarter.dayTest.failed"),
     };
   }
-  if (v.state === "noData") return { tone: "warning", text: t("alertStarter.dayTest.noData") };
-  if (v.state === "quiet") return { tone: "secondary", text: t("alertStarter.dayTest.quiet") };
+  const span = v.span === undefined ? undefined : spanWords(v.span, t);
+  if (v.state === "noData") {
+    return {
+      tone: "warning",
+      text: span
+        ? t("alertStarter.dayTest.noDataSpan", { span })
+        : t("alertStarter.dayTest.noData"),
+    };
+  }
+  if (v.state === "quiet") {
+    return {
+      tone: "secondary",
+      text: span ? t("alertStarter.dayTest.quietSpan", { span }) : t("alertStarter.dayTest.quiet"),
+    };
+  }
+  if (span) {
+    return {
+      tone: "secondary",
+      text:
+        v.groups > 1
+          ? t(
+              "alertStarter.dayTest.firedGroupsSpan",
+              { count: formatNumber(v.groups), span },
+              v.groups,
+            )
+          : t(
+              "alertStarter.dayTest.firedTimesSpan",
+              { count: formatNumber(v.count), span },
+              v.count,
+            ),
+    };
+  }
   return {
     tone: "secondary",
     text:

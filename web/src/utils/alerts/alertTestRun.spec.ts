@@ -450,10 +450,29 @@ describe("dayVerdict", () => {
     summary: { ...errorsTruncated.summary, errors: errorsTruncated.checks.length },
   };
   const singleGroup = { ...grouped, summary: { ...grouped.summary, groups_fired_total: 1 } };
+  it("says how much of the day a cut-short run that fired covered", () => {
+    const r = { ...grouped, truncated: true } as EvaluateAlertResponse;
+    const line = String(dayVerdictLine({ state: "fired", count: 3, groups: 0, span: 480 }, t).text);
+    expect(line).toBe("Would have fired 3 times in the last 8 hours");
+    expect(dayVerdict(r).state).toBe("fired");
+  });
   it.each([
     ["two groups fired", grouped, "fired", "secondary", "Would have fired for 2 groups in 24 h"],
     ["one group fired", singleGroup, "fired", "secondary", "Would have fired 3 times in 24 h"],
-    ["some checks failed, none fired", errorsTruncated, "quiet", "secondary", "Quiet in 24 h"],
+    [
+      "some checks failed, none fired",
+      { ...errorsTruncated, truncated: false },
+      "quiet",
+      "secondary",
+      "Quiet in 24 h",
+    ],
+    [
+      "a cut-short run that fired nothing",
+      errorsTruncated,
+      "quiet",
+      "secondary",
+      "Quiet in the last 30 minutes",
+    ],
     ["no matching data", noSeries, "noData", "warning", "No data in 24 h"],
     ["every check failed", allFailed, "failed", "error", "Couldn't test: Search timed out"],
   ])("%s", (_name, r, state, tone, text) => {

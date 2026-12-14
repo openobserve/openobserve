@@ -38060,6 +38060,10 @@
       "firedGroups": "Would have fired for {count} group in 24 h | Would have fired for {count} groups in 24 h",
       "quiet": "Quiet in 24 h",
       "noData": "No data in 24 h",
+      "firedTimesSpan": "Would have fired {count} time in the last {span} | Would have fired {count} times in the last {span}",
+      "firedGroupsSpan": "Would have fired for {count} group in the last {span} | Would have fired for {count} groups in the last {span}",
+      "quietSpan": "Quiet in the last {span}",
+      "noDataSpan": "No data in the last {span}",
       "failed": "Couldn't test",
       "failedReason": "Couldn't test: {reason}"
     },
