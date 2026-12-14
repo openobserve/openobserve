@@ -5,14 +5,15 @@ const {
 } = require("../utils/enhanced-baseFixtures.js");
 const testLogger = require("../utils/test-logger.js");
 const PageManager = require("../../pages/page-manager.js");
+const { getAuthHeaders, getOrgIdentifier } = require("../utils/cloud-auth.js");
 const {
   ingestRows,
   waitForSearchable,
+  deleteStreamOrFail,
 } = require("../utils/auto-run-helpers.js");
 
-// Own org, so no other spec's newer stream or persisted pick can decide what Logs preselects.
-const ORG = `e2e_defstream_${Date.now()}`;
-const NEWER_STREAM = "zz_newest_stream";
+const ORG = getOrgIdentifier() || "default";
+const NEWER_STREAM = `e2e_defstream_${Date.now()}`;
 const MINUTE_US = 60 * 1000 * 1000;
 
 const NOW_US = Date.now() * 1000;
@@ -27,19 +28,46 @@ const rows = (stream, newestUs) =>
     message: `${stream} row ${i}`,
   }));
 
+async function logsStreamExists(request, name) {
+  const base = process.env.INGESTION_URL || process.env.ZO_BASE_URL;
+  const response = await request.get(
+    `${base.replace(/\/$/, "")}/api/${ORG}/streams?type=logs`,
+    { headers: getAuthHeaders() },
+  );
+  expect(response.ok(), `stream list: ${response.status()}`).toBe(true);
+  const body = await response.json();
+  return (body.list || []).some((entry) => entry.name === name);
+}
+
 test.describe("Logs preselects the default stream on a first visit (#17369)", () => {
   let pm;
 
   test.beforeAll(async ({ request }) => {
-    for (const [stream, newestUs] of Object.entries(DOC_TIME_MAX)) {
-      await ingestRows(request, ORG, stream, rows(stream, newestUs));
-      await waitForSearchable(request, ORG, stream, 3);
+    // A shared org's existing default stream is used as is; it is created, and left behind, only when missing.
+    if (!(await logsStreamExists(request, "default"))) {
+      await ingestRows(
+        request,
+        ORG,
+        "default",
+        rows("default", DOC_TIME_MAX.default),
+      );
+      await waitForSearchable(request, ORG, "default", 3);
     }
+    await ingestRows(
+      request,
+      ORG,
+      NEWER_STREAM,
+      rows(NEWER_STREAM, DOC_TIME_MAX[NEWER_STREAM]),
+    );
+    await waitForSearchable(request, ORG, NEWER_STREAM, 3);
+  });
+
+  test.afterAll(async ({ request }) => {
+    await deleteStreamOrFail(request, ORG, NEWER_STREAM);
   });
 
   test.beforeEach(async ({ page }, testInfo) => {
     testLogger.testStart(testInfo.title, testInfo.file);
-    await navigateToBase(page);
     pm = new PageManager(page);
   });
 
@@ -65,25 +93,30 @@ test.describe("Logs preselects the default stream on a first visit (#17369)", ()
           },
         });
       });
-      // Stream stats land only after the WAL flushes to storage, minutes later, so the list carries the seeded times.
+      // Only the two seeded streams are listed, so other specs' newer streams in the shared org cannot win the pick.
       await page.route(/\/api\/[^/]+\/streams(\?|$)/, async (route) => {
-        if (route.request().method() !== "GET") return route.continue();
+        const request = route.request();
+        if (request.method() !== "GET" || !request.url().includes("type=logs"))
+          return route.continue();
         const response = await route.fetch();
         const body = await response.json().catch(() => null);
         if (!body || !Array.isArray(body.list))
           return route.fulfill({ response });
-        for (const entry of body.list) {
-          const max = DOC_TIME_MAX[entry.name];
-          if (max)
-            entry.stats = {
+        // Stream stats land only after the WAL flushes to storage, minutes later, so the list carries the seeded times.
+        body.list = body.list
+          .filter((entry) => DOC_TIME_MAX[entry.name])
+          .map((entry) => ({
+            ...entry,
+            stats: {
               ...(entry.stats || {}),
-              doc_time_min: max - 2e6,
-              doc_time_max: max,
-            };
-        }
+              doc_time_min: DOC_TIME_MAX[entry.name] - 2e6,
+              doc_time_max: DOC_TIME_MAX[entry.name],
+            },
+          }));
         return route.fulfill({ response, json: body });
       });
 
+      await navigateToBase(page);
       await page.goto(`/web/logs?org_identifier=${ORG}`);
       await pm.logsPage.expectSelectedStreamLabel("default");
     },
