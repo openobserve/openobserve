@@ -248,7 +248,7 @@ test.describe("Logs filter bar and query editor (#17052)", () => {
   );
 
   test(
-    "#17052 P3: recent searches show short times and stay closed when an edit empties the editor",
+    "#17052 P3: recent searches show short times, reopen when an edit empties the editor and stay closed after Escape",
     { tag: ["@bug-17052", "@P3", "@regression", "@logsRegression"] },
     async ({ page }) => {
       await pm.logsPage.openLogsInQueryEditor(STREAM);
@@ -266,19 +266,43 @@ test.describe("Logs filter bar and query editor (#17052)", () => {
       for (const time of times)
         expect(time).toMatch(/^(now|in \d+[a-z]{1,2}|\d+[a-z]{1,2} ago)$/);
 
+      // Escape in the list closes it and hands focus back to the editor.
+      await pm.logsPage.focusFirstRecentSearchRow();
+      await page.keyboard.press("Escape");
+      await expect(dropdown).toBeHidden();
+      await pm.logsPage.startCountingRecentSearchesDropdownShows();
+      // A blank editor counts as empty, so a space is an edit that leaves it empty.
+      await page.keyboard.type(" ");
+      await page.keyboard.type("x");
+      await expect.poll(() => pm.logsPage.getQueryEditorText()).toBe(" x");
+      expect(
+        await pm.logsPage.recentSearchesDropdownShowCount(),
+        "an edit that leaves the editor empty right after Escape keeps recent searches closed",
+      ).toBe(0);
+      await page.keyboard.press("Backspace");
+      await page.keyboard.press("Backspace");
+      expect(await pm.logsPage.getQueryEditorText()).toBe("");
+      await expect(
+        dropdown,
+        "the next edit ends the Escape dismissal, so emptying reopens the list",
+      ).toBeVisible();
+
       await page.keyboard.type("level = ", { delay: 30 });
       await expect(dropdown).toBeHidden();
       expect(await pm.logsPage.getQueryEditorText()).toBe("level = ");
-      await pm.logsPage.startCountingRecentSearchesDropdownShows();
+      const shownBeforeClear =
+        await pm.logsPage.recentSearchesDropdownShowCount();
       for (let i = 0; i < "level = ".length; i++)
         await page.keyboard.press("Backspace");
       expect(await pm.logsPage.getQueryEditorText()).toBe("");
-      await page.keyboard.type("x");
-      await expect.poll(() => pm.logsPage.getQueryEditorText()).toBe("x");
+      await expect(
+        dropdown,
+        "emptying the editor reopens recent searches",
+      ).toBeVisible();
       expect(
-        await pm.logsPage.recentSearchesDropdownShowCount(),
-        "emptying the editor does not reopen recent searches",
-      ).toBe(0);
+        (await pm.logsPage.recentSearchesDropdownShowCount()) -
+          shownBeforeClear,
+      ).toBe(1);
     },
   );
 });

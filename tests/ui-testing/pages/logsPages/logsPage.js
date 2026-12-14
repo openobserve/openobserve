@@ -15417,6 +15417,12 @@ export class LogsPage {
         return this.page.locator('[data-test="recent-searches-focus-dropdown"]');
     }
 
+    /** ArrowDown from an empty editor hands keyboard focus to the first recent-searches row. */
+    async focusFirstRecentSearchRow() {
+        await this.page.keyboard.press('ArrowDown');
+        await expect(this.recentSearchesFocusDropdown().locator('[data-recent-row]:focus')).toHaveCount(1);
+    }
+
     async getRecentFocusRowTimes() {
         const rows = this.recentSearchesFocusDropdown().locator('[data-test^="recent-searches-row-"]');
         await expect(rows.first()).toBeVisible({ timeout: 15000 });
