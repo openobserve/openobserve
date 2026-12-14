@@ -396,12 +396,21 @@ pub fn run_score_fn(
     source: &str,
     args: &[json::Value],
 ) -> Result<json::Value, String> {
+    run_score_fn_within(source, args, Some(SCORE_FN_TIMEOUT))
+}
+
+/// [`run_score_fn`] under `timeout`; `None` runs it without a wall-clock deadline.
+fn run_score_fn_within(
+    source: &str,
+    args: &[json::Value],
+    timeout: Option<Duration>,
+) -> Result<json::Value, String> {
     check_js_security(source).map_err(|e| e.to_string())?;
     let args =
         serde_json::to_string(args).map_err(|e| format!("Failed to serialize arguments: {e}"))?;
     let rt = score_runtime()?;
     let context = Context::full(&rt).map_err(|e| format!("Failed to create JS context: {e}"))?;
-    let result = eval_score_fn(&context, source, &args);
+    let result = eval_score_fn(&context, source, &args, timeout);
     drop(context);
     // A pending job keeps the dropped context alive and a failed call may have filled the heap.
     if result.is_err() || rt.is_job_pending() {
@@ -424,7 +433,12 @@ fn score_runtime() -> Result<Runtime, String> {
     })
 }
 
-fn eval_score_fn(context: &Context, source: &str, args: &str) -> Result<json::Value, String> {
+fn eval_score_fn(
+    context: &Context,
+    source: &str,
+    args: &str,
+    timeout: Option<Duration>,
+) -> Result<json::Value, String> {
     context.with(|ctx| {
         ctx.globals()
             .set("scoreArgs", args)
@@ -445,12 +459,14 @@ fn eval_score_fn(context: &Context, source: &str, args: &str) -> Result<json::Va
                 }})();
             "#
         );
-        let guard = JsDeadlineGuard::new(SCORE_FN_TIMEOUT);
+        let guard = timeout.map(|limit| (limit, JsDeadlineGuard::new(limit)));
         let result = ctx.eval::<String, _>(code).catch(&ctx);
-        if guard.expired() {
+        if let Some((limit, guard)) = &guard
+            && guard.expired()
+        {
             return Err(format!(
                 "Code scorer exceeded the {} ms time limit",
-                SCORE_FN_TIMEOUT.as_millis()
+                limit.as_millis()
             ));
         }
         let memory_error = || {
@@ -1364,16 +1380,11 @@ for (var i = 0; i < filtered.length; i++) {
 
     #[test]
     fn test_score_fn_names_memory_and_non_finite_failures() {
-        // Large chunks so a slow runner hits the memory limit well before the time limit.
+        // No deadline: a runner paused past it after the OOM would report the time limit instead.
+        let failed = |source: &str| run_score_fn_within(source, &[json!("x")], None).unwrap_err();
         let hog = "function score(o) { var a = []; for (var i = 0; i < 100000; i++) a.push(new Array(10000).fill(i)); return a.length > 0; }";
-        let err = run_score_fn("score_org", hog, &[json!("x")]).unwrap_err();
-        assert_eq!(err, "Code scorer exceeded the 10 MB memory limit");
-        let big = run_score_fn(
-            "score_org",
-            "function score(o) { return 'x'.repeat(20 * 1024 * 1024).length; }",
-            &[json!("x")],
-        )
-        .unwrap_err();
+        assert_eq!(failed(hog), "Code scorer exceeded the 10 MB memory limit");
+        let big = failed("function score(o) { return 'x'.repeat(20 * 1024 * 1024).length; }");
         assert_eq!(big, "Code scorer exceeded the 10 MB memory limit");
         // The next call runs normally.
         assert_eq!(
