@@ -501,7 +501,7 @@ test.describe('Anomaly Detection', () => {
       await pm.anomalyDetectionPage.cancel();
     });
 
-    test('the preview caption appears once a stream is chosen and points at Detection results', {
+    test('the preview caption appears once a stream is chosen and says unusual values are marked after training', {
       tag: ['@anomaly', '@P1', '@functional', '@all'],
     }, async () => {
       await pm.anomalyDetectionPage.openAddAnomalyWizard();
@@ -513,7 +513,9 @@ test.describe('Anomaly Detection', () => {
 
       const caption = pm.anomalyDetectionPage.getDataPreviewCaptionLocator();
       await expect(caption).toBeVisible();
-      await expect(caption).toContainText('Detection results');
+      // en-US alerts.anomaly.previewCaption, reworded in 48e220f385 (no longer points at Detection results).
+      await expect(caption).toContainText('A sample of the data this alert will watch');
+      await expect(caption).toContainText('Unusual values are marked after training finishes.');
 
       await pm.anomalyDetectionPage.cancel();
     });
@@ -1446,16 +1448,18 @@ test.describe('Anomaly Detection', () => {
 
       const error = pm.anomalyDetectionPage.getDetectionWindowErrorLocator();
       await expect(error).toBeVisible();
-      await expect(error).toContainText('at least 1h 5m');
+      // en-US alerts.anomaly.lookBackWindowFloor, reworded in 48e220f385.
+      await expect(error).toContainText('Look back over 1h 5m at least');
       // Rejected save keeps the wizard open — it did not create a config.
       await expect(pm.anomalyDetectionPage.getSaveBtnLocator()).toBeVisible();
     });
 
-    test('a new config defaults the detection window to 3 hours', {
+    test('a new config defaults the detection window to 30 minutes', {
       tag: ['@anomaly', '@anomaly-detection-lookback-window', '@P1', '@functional', '@all'],
     }, async () => {
-      expect(await pm.anomalyDetectionPage.getDetectionWindowValue()).toBe('3');
-      expect(await pm.anomalyDetectionPage.getDetectionWindowUnit()).toBe('h');
+      // 48e220f385: anomalySchedule() in utils/alerts/alertIntents.ts, 2 × (5m check + 5m bucket) + 10m = 30m.
+      expect(await pm.anomalyDetectionPage.getDetectionWindowValue()).toBe('30');
+      expect(await pm.anomalyDetectionPage.getDetectionWindowUnit()).toBe('m');
     });
 
     test('a window exactly at the floor is accepted', {
