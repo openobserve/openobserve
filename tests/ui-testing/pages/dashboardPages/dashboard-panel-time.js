@@ -381,18 +381,18 @@ export default class DashboardPanelTime {
       return;
     }
 
-    // force: Reka's popper wrapper can intercept pointer events mid-re-render; the loop below re-picks if it was swallowed.
-    await timeOptionLocator.click({ force: true, timeout: 15000 });
+    // No force: a forced click in the menu's opening frames can land outside it, which dismisses the menu without a pick.
+    await timeOptionLocator.click({ timeout: 15000 });
 
-    // A deferred pick leaves no URL change to detect a swallowed force click; the preset's selected class is the only proof it landed.
+    // A deferred pick leaves no URL change to detect a swallowed click; the preset's selected class is the only proof it landed.
     await expect(async () => {
-      // A force click on the popper wrapper dismisses the popover, so reopen it before re-picking.
+      // A pick closes the popover, so reopen it before checking or re-picking.
       if (!(await this.dateTimeMenu.isVisible())) {
         await this.clickPanelTimePicker(panelId);
         await this.dateTimeMenu.waitFor({ state: "visible", timeout: 5000 });
       }
       if (!/bg-button-primary!/.test((await timeOptionLocator.getAttribute("class")) ?? "")) {
-        await timeOptionLocator.click({ force: true, timeout: 5000 });
+        await timeOptionLocator.click({ timeout: 5000 });
       }
       await expect(timeOptionLocator).toHaveClass(/bg-button-primary!/, { timeout: 2000 });
     }).toPass({ timeout: 20000, intervals: [500, 1000, 2000] });
