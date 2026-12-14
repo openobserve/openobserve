@@ -202,6 +202,23 @@ mod tests {
         (ctx, sql)
     }
 
+    async fn assert_projection(query: &str, expected: &[&str]) {
+        let (ctx, sql) = resolve(SearchQuery {
+            sql: query.into(),
+            ..Default::default()
+        })
+        .await;
+        let plan = ctx.state().create_logical_plan(&sql.sql).await.unwrap();
+        let names = plan
+            .schema()
+            .fields()
+            .iter()
+            .map(|f| f.name().as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(names, expected, "{query}");
+        ctx.state().optimize(&plan).unwrap();
+    }
+
     #[tokio::test]
     async fn stream_stars_hide_search_inputs_before_binding() {
         let visible = ["_o2_id", "_timestamp", "msg"];
@@ -254,20 +271,47 @@ mod tests {
                 &["_all_values"],
             ),
         ] {
-            let (ctx, sql) = resolve(SearchQuery {
-                sql: query.into(),
-                ..Default::default()
-            })
-            .await;
-            let plan = ctx.state().create_logical_plan(&sql.sql).await.unwrap();
-            let names = plan
-                .schema()
-                .fields()
-                .iter()
-                .map(|f| f.name().as_str())
-                .collect::<Vec<_>>();
-            assert_eq!(names, expected, "{query}");
-            ctx.state().optimize(&plan).unwrap();
+            assert_projection(query, expected).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn joined_stars_preserve_native_projection() {
+        let visible = ["_o2_id", "_timestamp", "msg"];
+        for (query, expected) in [
+            (
+                "WITH vals AS (SELECT 1 AS _original) SELECT * FROM logs_a a CROSS JOIN vals WHERE a._original IS NOT NULL",
+                &["_o2_id", "_timestamp", "msg", "_original"][..],
+            ),
+            (
+                "SELECT j.* FROM (logs_a a CROSS JOIN (SELECT 1 AS extra)) j WHERE j._original IS NOT NULL",
+                &["_o2_id", "_timestamp", "msg", "extra"],
+            ),
+            (
+                "SELECT a.* FROM (logs_a a JOIN logs_b b ON a.msg = b.msg) WHERE a._original IS NOT NULL",
+                &visible[..],
+            ),
+            (
+                "SELECT * FROM logs_a a JOIN logs_b b USING (msg) WHERE a._original IS NOT NULL",
+                &[
+                    "_o2_id",
+                    "_timestamp",
+                    "msg",
+                    "_o2_id",
+                    "_timestamp",
+                    "other",
+                ],
+            ),
+            (
+                "SELECT * FROM logs_a a LEFT SEMI JOIN logs_b b ON a.msg = b.msg WHERE a._original IS NOT NULL",
+                &visible,
+            ),
+            (
+                "SELECT * FROM logs_a a CROSS JOIN (SELECT 1 AS extra) WHERE a._original IS NOT NULL",
+                &["_o2_id", "_timestamp", "msg", "extra"],
+            ),
+        ] {
+            assert_projection(query, expected).await;
         }
     }
 

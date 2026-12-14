@@ -291,15 +291,8 @@ impl Sql {
         // 13. replace the Utf8 to Utf8View type
         let final_schemas = finalize_schemas(&used_schemas);
 
-        if is_wildcard
-            && columns
-                .values()
-                .any(|names| names.contains(ORIGINAL_DATA_COL_NAME))
-        {
-            let _ = statement.visit(&mut rewriter::StreamWildcards(&final_schemas));
-        }
-        Ok(Sql {
-            sql: statement.to_string(),
+        let mut resolved = Sql {
+            sql,
             is_complex,
             org_id: org_id.to_string(),
             stream_type,
@@ -317,7 +310,17 @@ impl Sql {
             histogram_offset,
             sorted_by_time: need_sort_by_time,
             raw_streams: RawStreams::default(),
-        })
+        };
+        if is_wildcard
+            && resolved
+                .columns
+                .values()
+                .any(|names| names.contains(ORIGINAL_DATA_COL_NAME))
+        {
+            rewriter::expand_stream_stars(&mut statement, &resolved).await?;
+        }
+        resolved.sql = statement.to_string();
+        Ok(resolved)
     }
 
     pub fn get_first_stream_key(&self) -> String {
