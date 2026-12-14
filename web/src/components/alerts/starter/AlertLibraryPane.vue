@@ -302,6 +302,7 @@ import type { DayVerdict } from "@/utils/alerts/alertTestRun";
 import type { AlreadySetUp } from "@/utils/alerts/librarySuggest.types";
 import { buildPrefillFromLibrary } from "@/utils/alerts/prefill/fromLibrary";
 import {
+  entriesInScope,
   entryInScope,
   scopeKey,
   scopePrefill,
@@ -430,15 +431,14 @@ const scopeOption = computed(() =>
 const text = (value: unknown) => (typeof value === "string" ? value : "");
 const needle = computed(() => search.value.trim().toLowerCase());
 const searched = computed(() =>
-  ready.value.filter(
+  entriesInScope(ready.value, scope.value, scopeOption.value).filter(
     (entry) =>
-      entryInScope(entry, scope.value, scopeOption.value) &&
-      (!needle.value ||
-        [entry.title, entry.id, entry.description, entry.stream]
-          .map(text)
-          .join(" ")
-          .toLowerCase()
-          .includes(needle.value)),
+      !needle.value ||
+      [entry.title, entry.id, entry.description, entry.stream]
+        .map(text)
+        .join(" ")
+        .toLowerCase()
+        .includes(needle.value),
   ),
 );
 const filtered = computed(() =>

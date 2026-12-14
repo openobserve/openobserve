@@ -192,6 +192,13 @@ export function entryInScope(
   return !!held && streams.some((name) => held.has(name));
 }
 
+/** The entries a scope lists; the Alert Library drawer and the form's button both count from this. */
+export const entriesInScope = <T extends ScopeEntry>(
+  entries: readonly T[],
+  scope: StarterScope,
+  option?: Pick<ScopeOption, "streams"> | null,
+): T[] => entries.filter((entry) => entryInScope(entry, scope, option));
+
 /** Each scope field the stream holds, or its alias the stream holds; all of them when the schema is unknown. */
 const resolveFields = (
   dimensions: Record<string, string>,

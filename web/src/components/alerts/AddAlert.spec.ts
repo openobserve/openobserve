@@ -65,6 +65,19 @@ vi.mock("@/composables/useBreakpoint", async (importOriginal) => {
   return { ...actual, default: () => ({ ...actual.default(), lgUp: breakpoint.lgUp }) };
 });
 
+const readinessOverride = vi.hoisted(() => ({ ready: null as { value: unknown[] } | null }));
+vi.mock("@/components/alerts/starter/libraryPaneData", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("@/components/alerts/starter/libraryPaneData")>();
+  return {
+    ...actual,
+    useLibraryReadiness: (...args: Parameters<typeof actual.useLibraryReadiness>) => {
+      const real = actual.useLibraryReadiness(...args);
+      return readinessOverride.ready ? { ...real, ready: readinessOverride.ready } : real;
+    },
+  };
+});
+
 vi.mock("@/composables/useStreams", () => ({
   default: () => ({
     getStream: getStreamMock,
@@ -2598,6 +2611,18 @@ describe("AddAlert (OForm owner)", () => {
       expect(wrapper.vm.libraryOpen).toBe(false);
       await link.trigger("click");
       expect(wrapper.vm.libraryOpen).toBe(true);
+    });
+
+    it("the library button counts the entries the drawer lists for the picked stream", async () => {
+      const entry = (id: string, stream: string) => ({ id, stream, stream_type: "logs" });
+      readinessOverride.ready = ref([entry("a", "app"), entry("b", "app"), entry("c", "other")]);
+      onTestFinished(() => (readinessOverride.ready = null));
+      wrapper = mountAlert();
+      await flushPromises();
+      wrapper.vm.form.setFieldValue("stream_type", "logs");
+      wrapper.vm.form.setFieldValue("stream_name", "app");
+      await flushPromises();
+      expect(wrapper.find('[data-test="add-alert-library-link"]').text()).toContain("(2)");
     });
 
     it("Apply to Form keeps the folder chosen in the header", async () => {

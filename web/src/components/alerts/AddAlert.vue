@@ -1429,8 +1429,8 @@ import { buildAlertAutoName } from "@/utils/autoName";
 import { savedAlertName, suggestedAlertName, unusedAlertName } from "@/utils/alerts/alertName";
 import { useQuery as useServerQuery } from "@tanstack/vue-query";
 import { alertDependenciesQuery, alertsListQuery } from "@/services/alerts.queries";
-import { librarySuggestionsQuery } from "@/services/alert_library.queries";
-import { suggestionArea, useAnomalyLibraryAccess } from "@/composables/alerts/useAlertLibrary";
+import { entriesInScope } from "@/utils/alerts/starterScope";
+import { useLibraryReadiness } from "@/components/alerts/starter/libraryPaneData";
 import OPageHeader from "@/lib/core/PageHeader/OPageHeader.vue";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
@@ -1944,32 +1944,18 @@ export default defineComponent({
       },
       set: (value) => (libraryScopePick.value = value),
     });
-    // Ready-made alerts that fit the picked stream, counted on the Browse Alert Library button.
-    const anomalyLibraryAccess = useAnomalyLibraryAccess();
-    const librarySuggestions = useServerQuery(
-      computed(() => {
-        const fd = alertForm.formData.value;
-        const org = store.state.selectedOrganization?.identifier ?? "";
-        return {
-          ...librarySuggestionsQuery(org, {
-            stream_type: fd.stream_type as "logs" | "metrics" | "traces",
-            stream_name: fd.stream_name,
-          }),
-          enabled: showsLibraryLink.value && !!fd.stream_name && !!org,
-        };
-      }),
-    );
+    // The drawer lists exactly this set for the picked stream, so the button counts it the same way.
+    const libraryReadiness = useLibraryReadiness(() => "scheduled");
+    watch(showsLibraryLink, (shown) => shown && libraryReadiness.load(), { immediate: true });
     const libraryMatchCount = computed(() => {
-      if (!alertForm.formData.value.stream_name) return 0;
-      const area = suggestionArea(
-        {
-          pending: librarySuggestions.isPending.value,
-          error: librarySuggestions.error.value,
-          data: librarySuggestions.data.value,
-        },
-        anomalyLibraryAccess.value,
-      );
-      return area.state === "ready" ? area.total : 0;
+      const fd = alertForm.formData.value;
+      if (!fd.stream_name) return 0;
+      const scope: StarterScope = {
+        kind: "stream",
+        streamType: fd.stream_type as "logs" | "metrics" | "traces",
+        streamName: fd.stream_name,
+      };
+      return entriesInScope(libraryReadiness.ready.value, scope).length;
     });
     // The picked stream's list row already carries when it last received data.
     const pickedStreamStats = computed(
