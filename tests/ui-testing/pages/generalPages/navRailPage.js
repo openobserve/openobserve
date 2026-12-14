@@ -33,6 +33,7 @@ export const NAV_ROUTES = {
   autoInvestigate: { tile: '/alerts', group: 'reliability', child: 'autoInvestigate', path: '/', title: 'Home', indicator: 'home-page', ent: true },
   sloList: { tile: '/alerts', group: 'reliability', child: 'sloList', path: '/slos', title: 'SLOs', indicator: 'slos-slolist-title' },
   incidentList: { tile: '/alerts', group: 'reliability', child: 'incidentList', path: '/incidents', title: 'Incidents', indicator: 'incident-list', ent: true },
+  incidentMap: { tile: '/alerts', group: 'reliability', child: 'incidentMap', path: '/incident-map', title: 'Incident Map', indicator: 'incident-map-page', ent: true },
   downtimes: { tile: '/alerts', group: 'reliability', child: 'downtimes', path: '/downtimes', title: 'Downtimes', indicator: 'downtime-list-page', ent: true },
   onCallRouting: { tile: '/alerts', group: 'reliability', child: 'onCallRouting', path: '/oncall/routing', title: 'On-call routing', indicator: 'oncall-routing-page', ent: true },
   autoresolve: { tile: '/alerts', group: 'reliability', child: 'autoresolve', path: '/autoresolve', title: null, indicator: 'autoresolve-home-page', ent: true },
