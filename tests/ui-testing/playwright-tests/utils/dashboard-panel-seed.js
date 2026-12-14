@@ -113,6 +113,17 @@ function countPerMinuteQuery(stream, streamType) {
   );
 }
 
+function dailyCountQuery(stream, streamType) {
+  const x = builderField("x_axis_1", "_timestamp", "histogram");
+  x.args.push({ type: "histogramInterval", value: "1 day" });
+  return builderQuery(
+    stream,
+    streamType,
+    `SELECT histogram(_timestamp, '1 day') as "x_axis_1", count(_timestamp) as "y_axis_1" FROM "${stream}" GROUP BY x_axis_1 ORDER BY x_axis_1 ASC`,
+    { x: [x], y: [builderField("y_axis_1", "_timestamp", "count")] },
+  );
+}
+
 let layoutSeq = 0;
 function panel(
   id,
@@ -300,6 +311,7 @@ module.exports = {
   builderQuery,
   customQuery,
   countPerMinuteQuery,
+  dailyCountQuery,
   panel,
   createDashboard,
   getDashboard,

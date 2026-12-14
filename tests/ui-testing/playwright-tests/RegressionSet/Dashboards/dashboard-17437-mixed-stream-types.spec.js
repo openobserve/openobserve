@@ -96,11 +96,9 @@ test.describe(
       expect(byType.traces).not.toContain(`"${logsStream}"`);
 
       await pm.dashboardPointExplorer.waitForPanelChart(PANEL_TITLE);
-      await expect(
-        pm.dashboardPointExplorer
-          .panel(PANEL_TITLE)
-          .locator(pm.dashboardNotices.errorIcon),
-      ).toHaveCount(0);
+      await expect(pm.dashboardNotices.panelErrorIcon(PANEL_TITLE)).toHaveCount(
+        0,
+      );
     });
   },
 );

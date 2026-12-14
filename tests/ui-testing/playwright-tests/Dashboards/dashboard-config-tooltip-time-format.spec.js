@@ -28,21 +28,10 @@ test.describe(
       await seed.ingestSpreadLogRows(stream, 20, (i) => ({
         message: `${run} row ${i}`,
       }));
-      const query = seed.builderQuery(
-        stream,
-        "logs",
-        `SELECT histogram(_timestamp, '1 day') as "x_axis_1", count(_timestamp) as "y_axis_1" FROM "${stream}" GROUP BY x_axis_1 ORDER BY x_axis_1 ASC`,
-        {
-          x: [seed.builderField("x_axis_1", "_timestamp", "histogram")],
-          y: [seed.builderField("y_axis_1", "_timestamp", "count")],
-        },
-      );
-      query.fields.x[0].args = [
-        { type: "field", value: { field: "_timestamp", streamAlias: null } },
-        { type: "histogramInterval", value: "1 day" },
-      ];
       dashboardId = await seed.createDashboard(`${run}_dash`, [
-        seed.panel(PANEL_ID, PANEL_TITLE, "bar", [query]),
+        seed.panel(PANEL_ID, PANEL_TITLE, "bar", [
+          seed.dailyCountQuery(stream, "logs"),
+        ]),
       ]);
     });
 
