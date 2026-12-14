@@ -4025,6 +4025,8 @@ export default defineComponent({
     watch(() => dashboardPanelData.data, debouncedUpdateChartConfig, {
       deep: true,
     });
+    // The panel data is shared with the next logs page, so a queued copy must not land on it.
+    onBeforeUnmount(() => debouncedUpdateChartConfig.cancel());
 
     // Sync searchObj.data.query to build page's dashboardPanelData when in custom query mode
     // This ensures edited queries are reflected in the panel schema immediately

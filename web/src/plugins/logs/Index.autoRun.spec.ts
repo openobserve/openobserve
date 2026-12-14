@@ -647,14 +647,9 @@ describe("Logs Index — first landing and URL loads (item 2)", { timeout: 30000
       });
 
       it("closes the run as failed when the toggle flow throws after opening it", async () => {
-        // An Index an earlier test unmounted can still run its debounced chart-config copy here,
-        // so fail the lookup made while the toggle's run is open, not the second call.
-        (getStreamFromQuery as Mock).mockImplementation(async () => {
-          const autoRun = useLogsAutoRun();
-          const live = autoRun.engine.currentGeneration("grid");
-          if (live && autoRun.hasPanelRun(live.id)) throw new Error("stream lookup failed");
-          return "k8s_json";
-        });
+        (getStreamFromQuery as Mock)
+          .mockResolvedValueOnce("k8s_json")
+          .mockRejectedValueOnce(new Error("stream lookup failed"));
         const run = await toggleToVisualize();
         expect(run.op).toBe("visualize");
         await vi.waitFor(() =>
