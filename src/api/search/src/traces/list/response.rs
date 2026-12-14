@@ -13,11 +13,13 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use config::utils::json;
+use config::{meta::search::Response as SearchResponse, utils::json};
 use hashbrown::HashMap;
 use serde::Serialize;
 
 use super::plan::TraceSort;
+
+pub const INCOMPLETE_SUMMARY_WARNING: &str = "Some trace summaries are incomplete because part of the search failed; retry to get full values";
 
 #[derive(Debug, Serialize)]
 pub struct TraceResponseItem {
@@ -54,6 +56,7 @@ pub struct TraceBatch {
     pub multi_service_ids: Vec<String>,
     pub multi_service_total: i64,
     pub range: (i64, i64),
+    pub partial: bool,
 }
 
 impl TraceBatch {
@@ -63,6 +66,7 @@ impl TraceBatch {
             multi_service_ids: Vec::new(),
             multi_service_total: 0,
             range,
+            partial: false,
         };
         for item in hits {
             let trace_id = item
@@ -117,6 +121,24 @@ impl TraceBatch {
         let mut traces = self.traces.into_values().collect::<Vec<_>>();
         sort.sort(&mut traces);
         traces
+    }
+
+    pub fn into_search_response(self, sort: TraceSort) -> SearchResponse {
+        let warning = self.summary_warning();
+        let mut results = SearchResponse::default();
+        for trace in self.into_sorted_items(sort) {
+            results.add_hit(json::to_value(trace).unwrap_or(json::Value::Null));
+        }
+
+        if let Some(warning) = warning {
+            results.is_partial = true;
+            results.function_error.push(warning.to_string());
+        }
+        results
+    }
+
+    pub fn summary_warning(&self) -> Option<&'static str> {
+        self.partial.then_some(INCOMPLETE_SUMMARY_WARNING)
     }
 
     fn expand_range(&mut self, start: i64, end: i64) {
@@ -259,6 +281,34 @@ fn insert_summary(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_page_with_missing_summaries_is_partial_and_says_why() {
+        let keys_only = [json::json!({"trace_id": "t", "trace_start_time": 1_000,
+            "trace_end_time": 2_000})];
+        let sort = TraceSort {
+            by_duration: true,
+            ascending: false,
+        };
+        for partial in [false, true] {
+            let mut batch = TraceBatch::from_hits(&keys_only, (0, 1));
+            batch.partial = partial;
+            assert_eq!(
+                batch.summary_warning(),
+                partial.then_some(INCOMPLETE_SUMMARY_WARNING)
+            );
+
+            let results = batch.into_search_response(sort);
+            assert_eq!(results.hits.len(), 1);
+            assert_eq!(results.is_partial, partial);
+            let expected: Vec<String> = if partial {
+                vec![INCOMPLETE_SUMMARY_WARNING.to_string()]
+            } else {
+                Vec::new()
+            };
+            assert_eq!(results.function_error, expected);
+        }
+    }
 
     #[test]
     fn test_trace_service_name_item_default() {

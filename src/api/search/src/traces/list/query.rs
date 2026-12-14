@@ -24,7 +24,7 @@ use config::{
     },
     utils::json,
 };
-use hashbrown::HashMap;
+use hashbrown::{HashMap, HashSet};
 use infra::errors::Error;
 use search_service::{
     input::{RangeLimit, SearchInput},
@@ -79,19 +79,20 @@ impl TraceSearchContext {
     }
 
     /// Swaps each hit's partial aggregates for its trace's aggregates over every indexed span.
+    /// The flag is true when some summary may be missing or incomplete.
     pub async fn summarize_traces(
         &self,
         plan: &TraceListPlan,
         base_request: &Request,
         hits: Vec<json::Value>,
         range: (i64, i64),
-    ) -> Result<Vec<json::Value>, Error> {
+    ) -> Result<(Vec<json::Value>, bool), Error> {
         let ids = sanitize_trace_ids(
             hits.iter()
                 .filter_map(|hit| hit.get("trace_id").and_then(json::Value::as_str)),
         );
         if ids.is_empty() {
-            return Ok(hits);
+            return Ok((hits, false));
         }
         let lookup_started = std::time::Instant::now();
         let indexed = self.index_ranges(&ids, range).await;
@@ -100,15 +101,17 @@ impl TraceSearchContext {
         let summary_window = scope.as_ref().map(|(_, window)| *window);
         let mut recomputed = 0;
         let mut summary_took = Duration::ZERO;
+        let mut partial = false;
         let hits = match scope {
             Some((selected, window)) => {
                 recomputed = selected.len();
-                let request =
-                    plan.summary_request(&self.stream_name, base_request, &selected, window);
                 let summary_started = std::time::Instant::now();
-                let response = self.search(&request).await?;
+                let (full, incomplete) = self
+                    .fetch_summaries(plan, base_request, &selected, window)
+                    .await?;
                 summary_took = summary_started.elapsed();
-                merge_summaries(hits, response.hits)
+                partial = incomplete;
+                merge_summaries(hits, full)
             }
             None => hits,
         };
@@ -123,7 +126,7 @@ impl TraceSearchContext {
             indexed.len(),
             recomputed,
         );
-        Ok(hits)
+        Ok((hits, partial))
     }
 
     pub async fn fill_services(
@@ -140,6 +143,29 @@ impl TraceSearchContext {
         let response = self.search(&request).await?;
         batch.fill_services(response.hits);
         Ok(())
+    }
+
+    // Recomputed pages carry only ranking keys in Q1, so a row Q2a drops must be flagged.
+    async fn fetch_summaries(
+        &self,
+        plan: &TraceListPlan,
+        base_request: &Request,
+        selected: &[String],
+        window: (i64, i64),
+    ) -> Result<(Vec<json::Value>, bool), Error> {
+        let request = plan.summary_request(&self.stream_name, base_request, selected, window);
+        let response = self.search(&request).await?;
+
+        let missing = missing_ids(selected, &response.hits);
+        if !missing.is_empty() {
+            log::warn!(
+                "[TRACES_LIST trace_id {}] summary missing for {} of {} traces",
+                self.trace_id,
+                missing.len(),
+                selected.len()
+            );
+        }
+        Ok((response.hits, response.is_partial || !missing.is_empty()))
     }
 
     // An unanswered lookup degrades to the aggregates already in hand, never to an error.
@@ -335,7 +361,19 @@ fn summary_scope(
     (!selected.is_empty()).then_some((selected, scope))
 }
 
-// A hit missing from the full summary keeps its Q1 row rather than vanishing.
+fn missing_ids(selected: &[String], full: &[json::Value]) -> Vec<String> {
+    let found = full
+        .iter()
+        .filter_map(|hit| hit.get("trace_id").and_then(json::Value::as_str))
+        .collect::<HashSet<_>>();
+    selected
+        .iter()
+        .filter(|id| !found.contains(id.as_str()))
+        .cloned()
+        .collect()
+}
+
+// A hit missing from the full summary keeps its Q1 row rather than vanishing; the page is partial.
 fn merge_summaries(hits: Vec<json::Value>, full: Vec<json::Value>) -> Vec<json::Value> {
     let mut full = full
         .into_iter()
@@ -490,6 +528,18 @@ mod tests {
             build_partition_query("evil\" x"),
             "SELECT * FROM \"evil\"\" x\""
         );
+    }
+
+    #[test]
+    fn a_trace_the_summary_drops_is_reported_missing() {
+        let selected = ["t".to_string(), "gone".to_string()];
+        let full = vec![
+            json::json!({"trace_id": "t", "span_count": 2}),
+            json::json!({"trace_id": "other", "span_count": 9}),
+        ];
+        assert_eq!(missing_ids(&selected, &full), ["gone"]);
+        assert!(missing_ids(&selected[..1], &full).is_empty());
+        assert_eq!(missing_ids(&selected, &[]), selected);
     }
 
     #[test]

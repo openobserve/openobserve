@@ -317,6 +317,14 @@ pub async fn get_latest_traces(
         list::TraceListResult::Empty(response) => return MetaHttpResponse::json(response),
         list::TraceListResult::Complete(batch) => batch,
     };
+    let mut function_error = plan.options.range_error.clone();
+    if let Some(warning) = batch.summary_warning() {
+        if !function_error.is_empty() {
+            function_error.push_str("; ");
+        }
+        function_error.push_str(warning);
+    }
+
     let traces = batch.into_sorted_items(plan.sort);
     let time = start.elapsed().as_secs_f64();
     record_latest_traces_metrics(&org_id, "200", time);
@@ -330,7 +338,7 @@ pub async fn get_latest_traces(
             .map(|trace| json::to_value(trace).unwrap())
             .collect(),
         trace_id,
-        function_error: plan.options.range_error.clone(),
+        function_error,
     })
 }
 
