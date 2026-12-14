@@ -143,6 +143,13 @@ pub enum ConnectionRefusal {
     Db(anyhow::Error),
 }
 
+impl ConnectionRefusal {
+    /// A name for the refusal that outlives a reworded sentence; `None` for a failed read.
+    pub fn reason(&self) -> Option<&'static str> {
+        (!matches!(self, Self::Db(_))).then_some("invalid_mcps")
+    }
+}
+
 /// Looks up a connection by id or connection key; tests pass a fixture that needs no
 /// encryption keys.
 #[async_trait::async_trait]
@@ -255,6 +262,7 @@ pub async fn start_person_run(
         autoresolve_runs::new_run_id(),
         None,
         incident_id,
+        None,
     )
     .await?;
     started.ok_or_else(|| AutoResolveError::Db(anyhow::anyhow!("a new run id was already taken")))
@@ -275,6 +283,7 @@ pub async fn start_run_for(
     idempotency_key: String,
     autoresolve_id: Option<String>,
     incident_id: Option<String>,
+    alert_id: Option<String>,
 ) -> Result<Option<String>, AutoResolveError> {
     if !autoresolve_on() {
         return Err(AutoResolveError::NotEnabled);
@@ -292,6 +301,7 @@ pub async fn start_run_for(
         idempotency_key,
         autoresolve_id,
         incident_id.clone(),
+        alert_id,
     )?;
     let db = infra::db::get_orm_client_rw().await;
     let Some(run) = record_run_with(db, new).await? else {
@@ -321,6 +331,7 @@ pub(crate) fn launch_row(
     idempotency_key: String,
     autoresolve_id: Option<String>,
     incident_id: Option<String>,
+    alert_id: Option<String>,
 ) -> Result<NewRun, AutoResolveError> {
     let ids: Vec<&str> = connections.iter().map(|c| c.id.as_str()).collect();
     let now = now_micros();
@@ -342,6 +353,7 @@ pub(crate) fn launch_row(
         idempotency_key,
         incident_id,
         analysis_run_id: None,
+        alert_id,
         now_us: now,
     })
 }

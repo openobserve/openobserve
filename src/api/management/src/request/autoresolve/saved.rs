@@ -37,12 +37,12 @@ use openobserve_core::{
     },
 };
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Value, json};
 use svix_ksuid::Ksuid;
 use utoipa::{IntoParams, ToSchema};
 
 use super::{
-    autoresolve_error, connection_refusal, disabled, failed, parse_body, refusal,
+    autoresolve_error, connection_refusal, disabled, failed, parse_body, reasoned, refusal,
     runs::{StartedRun, approve_error},
 };
 use crate::{
@@ -124,7 +124,7 @@ pub async fn list_saved(
     tag = "AutoResolve",
     operation_id = "AutoResolveCreateSaved",
     summary = "Save an AutoResolve",
-    description = "Saves a goal with its connections. The caller must be allowed to make changes through every connection. Each of `triggers`, at most 10, attaches it to an alert the caller may update, and needs the caller to be allowed to edit AutoResolve: the link starts on, approved by the caller, and needs the Slack channel for approvals.",
+    description = "Saves a goal with its connections. The caller must be allowed to make changes through every connection. Each of `triggers`, at most 10, attaches it to an alert the caller may update, and needs the caller to be allowed to edit AutoResolve: the link starts on, approved by the caller. A refusal carries `reason`, a word that stays the same when the sentence is reworded.",
     security(("Authorization" = [])),
     params(("org_id" = String, Path, description = "Organization name")),
     request_body(content = openobserve_core::autoresolve::saved::SavedInput, description = "The AutoResolve", content_type = "application/json"),
@@ -134,9 +134,7 @@ pub async fn list_saved(
         (status = 403, description = "With `triggers`: the caller may not edit AutoResolve or update one of the alerts. Or the caller may not make changes through a connection; `connection` and `approvers` say which and who may", content_type = "application/json", body = Object),
         (status = 404, description = "AutoResolve is not enabled", content_type = "application/json", body = Object),
         (status = 409, description = "An AutoResolve with this name already exists, or an alert of `triggers` opens incidents and already starts another AutoResolve", content_type = "application/json", body = Object),
-        (status = 422, description = "With `triggers`: Slack approval is off on this deployment, or no Slack channel is chosen for approvals", content_type = "application/json", body = Object),
         (status = 500, description = "Internal error", content_type = "application/json", body = Object),
-        (status = 503, description = "With `triggers`: the Slack settings could not be read", content_type = "application/json", body = Object),
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "AutoResolve", "operation": "create"})),
@@ -291,7 +289,7 @@ pub async fn delete_saved(Path((org_id, autoresolve_id)): Path<(String, String)>
     tag = "AutoResolve",
     operation_id = "AutoResolveAddSavedTrigger",
     summary = "Attach a saved AutoResolve to an alert",
-    description = "Adds a link from an alert: kind `alert` runs the AutoResolve each time the alert fires, kind `incident` proposes it in Slack when the alert opens an incident. The caller must be allowed to update the alert and to make changes through every connection, and is recorded as the link's approver. Needs the Slack channel for approvals.",
+    description = "Adds a link from an alert: kind `alert` runs the AutoResolve each time the alert fires, kind `incident` proposes it when the alert opens an incident. The caller must be allowed to update the alert and to make changes through every connection, and is recorded as the link's approver. Slack is not needed: without a Slack channel for approvals, a run the link starts waits for approval on its page. A refusal carries `reason`: `already_linked`, `second_automatic`, `changed_since_read`, `alert_gone`, `realtime_alert`, `no_mcp_rights`, `no_alert_rights` or `invalid_mcps`.",
     security(("Authorization" = [])),
     params(
         ("org_id" = String, Path, description = "Organization name"),
@@ -304,9 +302,7 @@ pub async fn delete_saved(Path((org_id, autoresolve_id)): Path<(String, String)>
         (status = 403, description = "The caller may not update the alert, or may not make changes through a connection; `connection` and `approvers` say which and who may", content_type = "application/json", body = Object),
         (status = 404, description = "Not found, or AutoResolve is not enabled", content_type = "application/json", body = Object),
         (status = 409, description = "It already starts from this alert, it changed since it was read, or the alert opens incidents and already starts another AutoResolve", content_type = "application/json", body = Object),
-        (status = 422, description = "Slack approval is off on this deployment, or no Slack channel is chosen for approvals", content_type = "application/json", body = Object),
         (status = 500, description = "Internal error", content_type = "application/json", body = Object),
-        (status = 503, description = "The Slack settings could not be read", content_type = "application/json", body = Object),
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "AutoResolve", "operation": "update"})),
@@ -342,7 +338,7 @@ pub async fn add_saved_trigger(
     tag = "AutoResolve",
     operation_id = "AutoResolveSetSavedTriggerEnabled",
     summary = "Pause or resume one alert of a saved AutoResolve",
-    description = "Switches one link. The caller must be allowed to update the link's alert. Pausing needs nothing more. Resuming needs the Slack channel for approvals; a link nobody approved also needs the right to make changes through every connection, and records the caller.",
+    description = "Switches one link. The caller must be allowed to update the link's alert. Pausing needs nothing more. Resuming a link nobody approved also needs the right to make changes through every connection, and records the caller.",
     security(("Authorization" = [])),
     params(
         ("org_id" = String, Path, description = "Organization name"),
@@ -356,9 +352,7 @@ pub async fn add_saved_trigger(
         (status = 403, description = "The caller may not update the alert, or may not make changes through a connection; `connection` and `approvers` say which and who may", content_type = "application/json", body = Object),
         (status = 404, description = "The AutoResolve or the link is not found, or AutoResolve is not enabled", content_type = "application/json", body = Object),
         (status = 409, description = "On resume: the AutoResolve changed since it was read, or the alert opens incidents and already starts another AutoResolve", content_type = "application/json", body = Object),
-        (status = 422, description = "On resume: Slack approval is off on this deployment, or no Slack channel is chosen for approvals", content_type = "application/json", body = Object),
         (status = 500, description = "Internal error", content_type = "application/json", body = Object),
-        (status = 503, description = "On resume: the Slack settings could not be read", content_type = "application/json", body = Object),
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "AutoResolve", "operation": "update"})),
@@ -609,9 +603,12 @@ async fn guard_alert_update(org_id: &str, user_id: &str, alert_id: &str) -> Resu
         alert_id, org_id, user_id, "alerts", "PUT", folder, false, true, false,
     );
     if !allowed.await {
-        return Err(refusal(
+        let message = "You cannot update this alert.".to_string();
+        return Err(reasoned(
             StatusCode::FORBIDDEN,
-            "You cannot update this alert.",
+            message,
+            Some("no_alert_rights"),
+            Value::Null,
         ));
     }
     let siem = security::marks_siem(alert.context_attributes.as_ref());
@@ -620,38 +617,31 @@ async fn guard_alert_update(org_id: &str, user_id: &str, alert_id: &str) -> Resu
 
 /// A 403 names the connection and who may approve on it, so the person knows whom to ask.
 fn saved_error(context: &str, e: SavedError) -> Response {
-    let message = e.to_string();
-    match e {
-        SavedError::Db(e) => failed(context, e),
-        SavedError::Run(e) => autoresolve_error(context, e),
+    let (message, reason) = (e.to_string(), e.reason());
+    let (status, more) = match e {
+        SavedError::Db(e) => return failed(context, e),
+        SavedError::Run(e) => return autoresolve_error(context, e),
+        SavedError::Connections(e) => return connection_refusal(context, e),
         SavedError::NoPermission {
             connection,
             approvers,
         } => {
-            let body = json!({
-                "code": 403,
-                "message": message,
-                "connection": connection,
-                "approvers": approvers,
-            });
-            (StatusCode::FORBIDDEN, Json(body)).into_response()
+            let more = json!({ "connection": connection, "approvers": approvers });
+            (StatusCode::FORBIDDEN, more)
         }
-        SavedError::Connections(e) => connection_refusal(context, e),
         SavedError::NotListable(connection) => {
-            let body = json!({ "code": 403, "message": message, "connection": connection });
-            (StatusCode::FORBIDDEN, Json(body)).into_response()
+            (StatusCode::FORBIDDEN, json!({ "connection": connection }))
         }
-        SavedError::Invalid(_) => refusal(StatusCode::BAD_REQUEST, message),
-        SavedError::CannotAttach => refusal(StatusCode::FORBIDDEN, message),
-        SavedError::NotFound => MetaHttpResponse::not_found(message),
+        SavedError::Invalid(_) | SavedError::AlertGone | SavedError::RealTimeAlert => {
+            (StatusCode::BAD_REQUEST, Value::Null)
+        }
+        SavedError::CannotAttach => (StatusCode::FORBIDDEN, Value::Null),
+        SavedError::NotFound => (StatusCode::NOT_FOUND, Value::Null),
         SavedError::NameTaken
         | SavedError::Changed
         | SavedError::RunInProgress
         | SavedError::AlreadyLinked
-        | SavedError::AlertHasAutoResolve { .. } => refusal(StatusCode::CONFLICT, message),
-        SavedError::SlackOff | SavedError::NoSlackChannel => {
-            refusal(StatusCode::UNPROCESSABLE_ENTITY, message)
-        }
-        SavedError::SlackUnreadable => refusal(StatusCode::SERVICE_UNAVAILABLE, message),
-    }
+        | SavedError::AlertHasAutoResolve { .. } => (StatusCode::CONFLICT, Value::Null),
+    };
+    reasoned(status, message, reason, more)
 }

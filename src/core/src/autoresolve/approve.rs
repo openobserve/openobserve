@@ -719,6 +719,7 @@ pub(crate) async fn replan_with(
                 option_title: option.and_then(|id| option_title(&run, id)),
                 note,
                 created_by: email.trim().to_lowercase(),
+                alert_id: run.alert_id.clone(),
                 created_at_us: now,
                 active: input.remember && run.autoresolve_id.is_some(),
             })

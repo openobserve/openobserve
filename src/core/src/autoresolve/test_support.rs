@@ -66,21 +66,33 @@ impl TurnLauncher for RecordingTurns {
     }
 }
 
-/// Incident analyses by run id, each in the state the test set; one never set is gone.
+/// Incident analyses by run id, each in the state the test set; one never set is gone. Every
+/// waiting run is still wanted until the test calls [Analyses::overtake].
 #[derive(Default)]
-pub(crate) struct Analyses(Mutex<HashMap<String, AnalysisState>>);
+pub(crate) struct Analyses {
+    states: Mutex<HashMap<String, AnalysisState>>,
+    overtaken: Mutex<Option<&'static str>>,
+}
 
 impl Analyses {
     pub(crate) fn set(&self, run_id: &str, state: AnalysisState) {
         self.0.lock().unwrap().insert(run_id.to_string(), state);
+    }
+
+    pub(crate) fn overtake(&self, reason: &'static str) {
+        *self.overtaken.lock().unwrap() = Some(reason);
     }
 }
 
 #[async_trait::async_trait]
 impl AnalysisSource for Analyses {
     async fn state(&self, _org: &str, run_id: &str) -> anyhow::Result<AnalysisState> {
-        let state = self.0.lock().unwrap().get(run_id).cloned();
+        let state = self.states.lock().unwrap().get(run_id).cloned();
         Ok(state.unwrap_or(AnalysisState::Ended(None)))
+    }
+
+    async fn overtaken(&self, _run: &RunRow) -> anyhow::Result<Option<&'static str>> {
+        Ok(*self.overtaken.lock().unwrap())
     }
 }
 
@@ -116,6 +128,7 @@ pub(crate) fn new_run(id: &str) -> NewRun {
         idempotency_key: id.into(),
         incident_id: None,
         analysis_run_id: None,
+        alert_id: None,
         now_us: 1,
     }
 }

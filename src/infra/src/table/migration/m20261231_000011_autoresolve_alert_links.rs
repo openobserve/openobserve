@@ -370,6 +370,7 @@ mod tests {
             idempotency_key: format!("key-{id}"),
             incident_id: waits.then(|| "i1".into()),
             analysis_run_id: waits.then(|| "a1".into()),
+            alert_id: None,
             now_us: 1,
         }
     }
@@ -447,14 +448,8 @@ mod tests {
                 }
                 found
             };
-            let second_live_run = || async {
-                let second = NewRun {
-                    id: "r2".into(),
-                    idempotency_key: "key-r2".into(),
-                    ..run("r2", false)
-                };
-                autoresolve_runs::insert_with(&db, second).await
-            };
+            let second_live_run =
+                || async { autoresolve_runs::insert_with(&db, run("r2", false)).await };
 
             Migration.up(&manager).await.unwrap();
             Migration.up(&manager).await.unwrap();

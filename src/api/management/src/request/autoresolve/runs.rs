@@ -71,6 +71,8 @@ pub struct RunsQuery {
     pub q: Option<String>,
     /// Only the runs of this saved AutoResolve.
     pub autoresolve_id: Option<String>,
+    /// Only the runs this alert started.
+    pub alert_id: Option<String>,
     /// 1-based; 1 when absent.
     pub page: Option<u64>,
     /// 1 to 100; 25 when absent.
@@ -689,6 +691,7 @@ fn run_filter(query: RunsQuery, now_us: i64) -> Result<(RunFilter, u64, u64), Re
         requester: query.requester.filter(|r| !r.trim().is_empty()),
         connection_id: query.connection.filter(|c| !c.trim().is_empty()),
         autoresolve_id: query.autoresolve_id.filter(|a| !a.trim().is_empty()),
+        alert_id: query.alert_id.filter(|a| !a.trim().is_empty()),
         from_us,
         to_us: query.to_us,
         q: query.q.filter(|q| !q.trim().is_empty()),

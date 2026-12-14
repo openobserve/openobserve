@@ -76,6 +76,11 @@ impl Firing {
         );
         format!("{:x}", Sha256::digest(text.as_bytes()))
     }
+
+    /// The alert a run of this firing records as what started it; an incident proposal has none.
+    fn started_by(&self) -> Option<String> {
+        (self.kind == TriggerKind::Alert).then(|| self.alert_id.clone())
+    }
 }
 
 /// Starts one saved AutoResolve's run for a firing; tests pass a fake.
@@ -84,6 +89,10 @@ pub(crate) trait RunStarter: Send + Sync {
     /// The analysis the firing's incident started, which its run starts after; `None` starts it
     /// now.
     async fn awaited_analysis(&self, org: &str, firing: &Firing) -> Option<String>;
+
+    /// Where the firing's run asks for approval: in Slack too when the org chose a channel
+    /// there, else on its run page only.
+    async fn asks_in(&self, org: &str) -> ApprovalChannel;
 
     /// Who a run that waits acts as; refuses one with no MCP left, as [Self::start] does.
     async fn waiting_as(
@@ -111,6 +120,7 @@ pub(crate) trait RunStarter: Send + Sync {
 struct LiveStarter {
     identity: OnceCell<String>,
     awaited: OnceCell<Option<String>>,
+    asks_in: OnceCell<ApprovalChannel>,
 }
 
 impl LiveStarter {
@@ -125,6 +135,16 @@ impl RunStarter for LiveStarter {
     async fn awaited_analysis(&self, org: &str, firing: &Firing) -> Option<String> {
         let awaited = || analysis_wait::awaited(org, firing.incident_id.as_deref());
         self.awaited.get_or_init(awaited).await.clone()
+    }
+
+    async fn asks_in(&self, org: &str) -> ApprovalChannel {
+        let chosen = || async {
+            match super::saved::has_slack_channel(org).await {
+                true => ApprovalChannel::Slack,
+                false => ApprovalChannel::Screen,
+            }
+        };
+        *self.asks_in.get_or_init(chosen).await
     }
 
     async fn waiting_as(
@@ -158,10 +178,11 @@ impl RunStarter for LiveStarter {
             identity,
             firing.kind,
             Some(firing.context.clone()),
-            ApprovalChannel::Slack,
+            self.asks_in(org).await,
             key,
             Some(flow.id.clone()),
             firing.incident_id.clone(),
+            firing.started_by(),
         )
         .await
     }
@@ -351,7 +372,8 @@ async fn park(
 ) -> Result<Option<String>, AutoResolveError> {
     let key = firing.key(&flow.id);
     let identity = starter.waiting_as(org, flow).await?;
-    let row = waiting_row(org, flow, firing, key, &identity, analysis_run_id)?;
+    let asks_in = starter.asks_in(org).await;
+    let row = waiting_row(org, flow, firing, key, &identity, analysis_run_id, asks_in)?;
     match (record_run_with(db, row).await?, &firing.incident_id) {
         (Some(run), _) => {
             starter.start_if_analysed(db, &run).await;
@@ -371,6 +393,7 @@ fn waiting_row(
     key: String,
     identity: &str,
     analysis_run_id: String,
+    asks_in: ApprovalChannel,
 ) -> Result<NewRun, AutoResolveError> {
     let row = launch_row(
         org,
@@ -380,10 +403,11 @@ fn waiting_row(
         identity,
         firing.kind,
         Some(firing.context.clone()),
-        ApprovalChannel::Slack,
+        asks_in,
         key,
         Some(flow.id.clone()),
         firing.incident_id.clone(),
+        firing.started_by(),
     )?;
     Ok(NewRun {
         analysis_run_id: Some(analysis_run_id),
@@ -533,6 +557,7 @@ mod tests {
         db: &'a DatabaseConnection,
         /// The analysis the firing's incident started.
         awaits: Option<&'static str>,
+        asks: ApprovalChannel,
         turns: RecordingTurns,
         analyses: Analyses,
     }
@@ -546,6 +571,7 @@ mod tests {
             Self {
                 db,
                 awaits,
+                asks: ApprovalChannel::Screen,
                 turns: RecordingTurns::default(),
                 analyses: Analyses::default(),
             }
@@ -556,6 +582,10 @@ mod tests {
     impl RunStarter for DbStarter<'_> {
         async fn awaited_analysis(&self, _org: &str, _firing: &Firing) -> Option<String> {
             self.awaits.map(str::to_string)
+        }
+
+        async fn asks_in(&self, _org: &str) -> ApprovalChannel {
+            self.asks
         }
 
         async fn waiting_as(
@@ -585,10 +615,11 @@ mod tests {
                 SYSTEM_REQUESTER,
                 firing.kind,
                 Some(firing.context.clone()),
-                ApprovalChannel::Slack,
+                self.asks,
                 key,
                 Some(flow.id.clone()),
                 firing.incident_id.clone(),
+                firing.started_by(),
             )?;
             Ok(record_run_with(self.db, new).await?.map(|run| run.id))
         }
@@ -782,9 +813,14 @@ mod tests {
                 false,
             ),
         ];
-        for (case, awaits, analysis, state, unturned) in cases {
+        let channels = [ApprovalChannel::Screen, ApprovalChannel::Slack];
+        let cases = cases
+            .into_iter()
+            .flat_map(|case| channels.map(|asks| (case.clone(), asks)));
+        for ((case, awaits, analysis, state, unturned), asks) in cases {
             let db = memory_db().await;
-            let starter = DbStarter::awaiting(&db, awaits);
+            let mut starter = DbStarter::awaiting(&db, awaits);
+            starter.asks = asks;
             if let Some(analysis) = analysis {
                 starter.analyses.set(ANALYSIS, analysis);
             }
@@ -804,6 +840,9 @@ mod tests {
             assert_eq!(run.state, state, "{case}");
             assert_eq!(run.incident_id.as_deref(), Some("inc-1"), "{case}");
             assert_eq!(run.analysis_run_id.as_deref(), awaits, "{case}");
+            // Started or waiting, the run names its alert and where its approval is asked.
+            assert_eq!(run.alert_id.as_deref(), Some(ALERT), "{case}");
+            assert_eq!(run.approval_channel, asks.as_str(), "{case}");
             assert_eq!(
                 run.turn_deadline_us.is_none(),
                 unturned,

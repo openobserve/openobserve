@@ -103,7 +103,21 @@ pub struct SavedTrigger {
     /// Who switched this link off, and when; null while it is on or when nobody is recorded.
     pub paused_by: Option<String>,
     pub paused_at_us: Option<i64>,
+    /// The newest run this alert's firings started; null for an `incident` link and before one.
+    pub last_run: Option<TriggerLastRun>,
 }
+
+/// A run as an alert's row shows it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct TriggerLastRun {
+    pub id: String,
+    pub state: String,
+    pub created_at_us: i64,
+    pub ended_at_us: Option<i64>,
+}
+
+/// The newest run of each pair of saved AutoResolve and alert.
+type LastRuns = HashMap<(String, String), TriggerLastRun>;
 
 /// One saved AutoResolve as its page shows it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
@@ -142,6 +156,10 @@ pub struct SavedList {
 pub enum SavedError {
     #[error("{0}")]
     Invalid(String),
+    #[error("The chosen alert no longer exists.")]
+    AlertGone,
+    #[error("A real-time alert cannot start an AutoResolve.")]
+    RealTimeAlert,
     #[error(transparent)]
     Connections(ConnectionRefusal),
     #[error("Saved AutoResolve not found.")]
@@ -156,14 +174,6 @@ pub enum SavedError {
         connection: AutoResolveConnectionRef,
         approvers: Vec<Approver>,
     },
-    #[error(
-        "Slack approval is not available on this deployment, so an AutoResolve cannot be attached to an alert."
-    )]
-    SlackOff,
-    #[error("Choose a Slack channel for approvals in the Slack app settings.")]
-    NoSlackChannel,
-    #[error("Slack settings could not be read; try again.")]
-    SlackUnreadable,
     #[error("This AutoResolve changed; reload it and try again.")]
     Changed,
     #[error("This AutoResolve already starts from this alert.")]
@@ -185,6 +195,29 @@ pub enum SavedError {
     Run(AutoResolveError),
     #[error(transparent)]
     Db(anyhow::Error),
+}
+
+impl SavedError {
+    /// A name for the refusal that stays the same when its sentence is reworded, so a client can
+    /// branch on it; `None` for errors that are not a refusal of this request.
+    pub fn reason(&self) -> Option<&'static str> {
+        Some(match self {
+            Self::Invalid(_) => "invalid",
+            Self::AlertGone => "alert_gone",
+            Self::RealTimeAlert => "realtime_alert",
+            Self::Connections(e) => return e.reason(),
+            Self::NotFound => "not_found",
+            Self::NameTaken => "name_taken",
+            Self::NoPermission { .. } => "no_mcp_rights",
+            Self::Changed => "changed_since_read",
+            Self::AlreadyLinked => "already_linked",
+            Self::AlertHasAutoResolve { .. } => "second_automatic",
+            Self::CannotAttach => "cannot_attach",
+            Self::RunInProgress => "run_in_progress",
+            Self::NotListable(_) => "mcp_not_listable",
+            Self::Run(_) | Self::Db(_) => return None,
+        })
+    }
 }
 
 impl From<InfraError> for SavedError {
@@ -223,10 +256,6 @@ impl From<ApproveError> for SavedError {
 /// What a save checks outside the AutoResolve tables; tests pass a fixture.
 #[async_trait::async_trait]
 pub(crate) trait SavedFacts: Send + Sync {
-    /// Slack runs on this deployment; a super cluster or the Slack flag turns it off.
-    fn slack_on(&self, org: &str) -> bool;
-    /// The org chose a Slack channel, where triggered runs ask for approval.
-    async fn has_slack_channel(&self, org: &str) -> anyhow::Result<bool>;
     /// `None` when the org has no such alert.
     async fn alert(&self, org: &str, alert_id: &str) -> Option<AlertFacts>;
 }
@@ -240,20 +269,11 @@ pub(crate) struct AlertFacts {
     pub creates_incident: bool,
 }
 
-/// The production [SavedFacts]: the Slack insights settings and the alert store.
+/// The production [SavedFacts]: the alert store.
 pub(crate) struct LiveSavedFacts;
 
 #[async_trait::async_trait]
 impl SavedFacts for LiveSavedFacts {
-    fn slack_on(&self, org: &str) -> bool {
-        slack_approval_available(org)
-    }
-
-    async fn has_slack_channel(&self, org: &str) -> anyhow::Result<bool> {
-        let (settings, _) = slack_settings::load(&LiveKv, org).await?;
-        Ok(settings.channel.is_some())
-    }
-
     async fn alert(&self, org: &str, alert_id: &str) -> Option<AlertFacts> {
         let id = svix_ksuid::Ksuid::from_str(alert_id).ok()?;
         let alert = crate::alerts::alert::get_by_id_db(org, id).await.ok()?;
@@ -433,6 +453,7 @@ pub async fn run_saved(
         autoresolve_runs::new_run_id(),
         Some(row.id),
         incident_id,
+        None,
     )
     .await
     .map_err(SavedError::Run)?;
@@ -452,15 +473,24 @@ fn first_unlisted<'a>(
         .find(|c| !approve::is_permitted(org, &c.id, permitted))
 }
 
-/// Whether triggered runs can ask for approval in Slack on this deployment.
+/// Whether a run a firing starts can also ask for approval in Slack on this deployment.
 pub fn slack_approval_available(org: &str) -> bool {
     ent_slack::enabled_for(org)
 }
 
-/// Whether the org chose the Slack channel triggered runs ask in; false when Slack is off or
-/// its settings cannot be read.
+/// Whether the org chose the Slack channel such a run also asks in; false when Slack is off or
+/// its settings cannot be read. Without one, the run asks on its run page only.
 pub async fn has_slack_channel(org: &str) -> bool {
-    require_slack_channel(&LiveSavedFacts, org).await.is_ok()
+    if !slack_approval_available(org) {
+        return false;
+    }
+    match slack_settings::load(&LiveKv, org).await {
+        Ok((settings, _)) => settings.channel.is_some(),
+        Err(e) => {
+            log::error!("[autoresolve] Slack settings of org {org} could not be read: {e}");
+            false
+        }
+    }
 }
 
 /// Whether this region holds the scheduler claim, as `jobs` reads it; only for the notice,
@@ -544,13 +574,7 @@ pub(crate) async fn save_with(
             attach.push(link);
         }
     }
-    if !attach.is_empty() {
-        require_slack(seams.facts, org)?;
-    }
     require_approve(seams, org, email, &valid.connections).await?;
-    if !attach.is_empty() {
-        require_slack_channel(seams.facts, org).await?;
-    }
     let now = now_micros();
     let email = email.trim().to_string();
     let new = NewAutoResolve {
@@ -624,9 +648,7 @@ pub(crate) async fn add_trigger_on(
     let db = seams.approve.db;
     let connections = stored_connections(seams, org, &row).await?;
     let link = check_attach(seams, org, &input, Some(&row.id)).await?;
-    require_slack(seams.facts, org)?;
     require_approve(seams, org, email, &connections).await?;
-    require_slack_channel(seams.facts, org).await?;
     let now = now_micros();
     let txn = db.begin().await?;
     let row = write_unchanged(&txn, org, &row, touched(now)).await?;
@@ -729,15 +751,12 @@ async fn resume(
     if link.kind == TriggerKind::Alert.as_str() {
         single_automatic(db, org, &link.alert_id, &alert, Some(&row.id)).await?;
     }
-    require_slack(seams.facts, org)?;
     if link.approved_by.is_some() {
-        require_slack_channel(seams.facts, org).await?;
         links::resume_with(db, org, &link.id, None, now).await?;
         return Ok(());
     }
     let connections = stored_connections(seams, org, row).await?;
     require_approve(seams, org, email, &connections).await?;
-    require_slack_channel(seams.facts, org).await?;
     let txn = db.begin().await?;
     write_unchanged(&txn, org, row, touched(now)).await?;
     let approved = Some((email.trim(), now));
@@ -831,26 +850,6 @@ async fn write_unchanged<C: ConnectionTrait>(
         .ok_or(SavedError::NotFound)
 }
 
-/// With Slack off no channel setting helps, and a triggered run would only lapse.
-fn require_slack(facts: &dyn SavedFacts, org: &str) -> Result<(), SavedError> {
-    match facts.slack_on(org) {
-        true => Ok(()),
-        false => Err(SavedError::SlackOff),
-    }
-}
-
-async fn require_slack_channel(facts: &dyn SavedFacts, org: &str) -> Result<(), SavedError> {
-    require_slack(facts, org)?;
-    match facts.has_slack_channel(org).await {
-        Ok(true) => Ok(()),
-        Ok(false) => Err(SavedError::NoSlackChannel),
-        Err(e) => {
-            log::error!("[autoresolve] Slack settings of org {org} could not be read: {e}");
-            Err(SavedError::SlackUnreadable)
-        }
-    }
-}
-
 /// The alert a link names: it must exist, and a real-time alert never starts a run.
 async fn require_alert(
     facts: &dyn SavedFacts,
@@ -858,10 +857,10 @@ async fn require_alert(
     alert_id: &str,
 ) -> Result<AlertFacts, SavedError> {
     let Some(alert) = facts.alert(org, alert_id).await else {
-        return Err(invalid("The chosen alert no longer exists."));
+        return Err(SavedError::AlertGone);
     };
     if alert.is_real_time {
-        return Err(invalid("A real-time alert cannot start an AutoResolve."));
+        return Err(SavedError::RealTimeAlert);
     }
     Ok(alert)
 }
@@ -1021,7 +1020,8 @@ pub(crate) async fn views(
     let ids: Vec<String> = rows.iter().map(|row| row.id.clone()).collect();
     let links = links::list_for_autoresolves(org, &ids).await?;
     let alerts = linked_alerts(org, &links).await?;
-    let mut linked = saved_triggers(links, &alerts);
+    let last_runs = last_runs(org, &ids).await?;
+    let mut linked = saved_triggers(links, &alerts, last_runs);
     let mut out = Vec::with_capacity(rows.len());
     for row in rows {
         let triggers = linked.remove(&row.id).unwrap_or_default();
@@ -1049,21 +1049,50 @@ async fn linked_alerts(
     Ok(rows.into_iter().map(|a| (a.id.clone(), facts(a))).collect())
 }
 
-/// Each AutoResolve's links, in the order read, each with its alert from `alerts`.
+/// The newest run each alert started for each of the AutoResolves `ids`, in one read.
+async fn last_runs(org: &str, ids: &[String]) -> Result<LastRuns, SavedError> {
+    let mut out = LastRuns::new();
+    for run in autoresolve_runs::last_by_alert(org, ids).await? {
+        let (Some(flow), Some(alert)) = (run.autoresolve_id, run.alert_id) else {
+            continue;
+        };
+        let last = TriggerLastRun {
+            id: run.id,
+            state: run.state,
+            created_at_us: run.created_at_us,
+            ended_at_us: run.ended_at_us,
+        };
+        out.entry((flow, alert)).or_insert(last);
+    }
+    Ok(out)
+}
+
+/// Each AutoResolve's links, in the order read, each with its alert from `alerts` and the
+/// newest run that alert started.
 fn saved_triggers(
     links: Vec<TriggerRow>,
     alerts: &HashMap<String, AlertFacts>,
+    mut last_runs: LastRuns,
 ) -> HashMap<String, Vec<SavedTrigger>> {
     let mut out: HashMap<String, Vec<SavedTrigger>> = HashMap::new();
     for link in links {
         let alert = alerts.get(&link.alert_id);
+        // Only an `alert` link starts runs; an `incident` link's proposal is run by a person.
+        let last_run = match link.kind == TriggerKind::Alert.as_str() {
+            true => last_runs.remove(&(link.autoresolve_id.clone(), link.alert_id.clone())),
+            false => None,
+        };
         let of_row = out.entry(link.autoresolve_id.clone()).or_default();
-        of_row.push(saved_trigger(link, alert));
+        of_row.push(saved_trigger(link, alert, last_run));
     }
     out
 }
 
-fn saved_trigger(link: TriggerRow, alert: Option<&AlertFacts>) -> SavedTrigger {
+fn saved_trigger(
+    link: TriggerRow,
+    alert: Option<&AlertFacts>,
+    last_run: Option<TriggerLastRun>,
+) -> SavedTrigger {
     SavedTrigger {
         id: link.id,
         kind: link.kind,
@@ -1075,6 +1104,7 @@ fn saved_trigger(link: TriggerRow, alert: Option<&AlertFacts>) -> SavedTrigger {
         approved_at_us: link.approved_at_us,
         paused_by: link.paused_by,
         paused_at_us: link.paused_at_us,
+        last_run,
     }
 }
 
@@ -1138,25 +1168,12 @@ mod tests {
     const REAL_TIME_ALERT: &str = "2qJ0Rk1Xh5vBqT2Jd9eM8nV4cWr";
     const PAUSED_ALERT: &str = "2qJ0Rk1Xh5vBqT2Jd9eM8nV4cWp";
     const INCIDENT_ALERT: &str = "2qJ0Rk1Xh5vBqT2Jd9eM8nV4cWi";
-    const ON: Slack = Slack::Channel;
-    const OFF: Slack = Slack::NoChannel;
-    const UNREADABLE: Slack = Slack::Unreadable;
-    const SLACK_OFF: Slack = Slack::Off;
 
     /// `c1` "github" and `c2` "k8s" unless `removed`; Alice holds approve on c1 alone, Ada is an
     /// org admin.
+    #[derive(Default)]
     struct Org {
-        slack: Slack,
         removed: Option<&'static str>,
-    }
-
-    impl Org {
-        fn with(slack: Slack) -> Self {
-            Self {
-                slack,
-                removed: None,
-            }
-        }
     }
 
     #[async_trait::async_trait]
@@ -1223,18 +1240,6 @@ mod tests {
 
     #[async_trait::async_trait]
     impl SavedFacts for Org {
-        fn slack_on(&self, _org: &str) -> bool {
-            self.slack != Slack::Off
-        }
-
-        async fn has_slack_channel(&self, _org: &str) -> anyhow::Result<bool> {
-            match self.slack {
-                Slack::NoChannel => Ok(false),
-                Slack::Unreadable => Err(anyhow::anyhow!("settings store down")),
-                Slack::Channel | Slack::Off => Ok(true),
-            }
-        }
-
         async fn alert(&self, _org: &str, alert_id: &str) -> Option<AlertFacts> {
             let known = [
                 ALERT,
@@ -1261,15 +1266,6 @@ mod tests {
     }
 
     type Check = fn(&Result<AutoResolveRow, SavedError>, &[TriggerRow]) -> bool;
-
-    /// The org's Slack: a channel chosen, none, settings unreadable, or Slack off with a channel.
-    #[derive(Clone, Copy, PartialEq, Eq)]
-    enum Slack {
-        Channel,
-        NoChannel,
-        Unreadable,
-        Off,
-    }
 
     fn attach(alert_id: &str, kind: TriggerKind) -> AttachInput {
         AttachInput {
@@ -1364,22 +1360,19 @@ mod tests {
     #[tokio::test]
     async fn save_needs_permission_on_every_connection_and_an_edit_moves_no_link() {
         #[rustfmt::skip]
-        let cases: [(&str, &str, bool, Slack, Then, Check); 10] = [
-            ("permission on both", ADA, false, OFF, Then::Nothing, |got, links| got.is_ok() && links.is_empty()),
-            ("lacks one", ALICE, false, OFF, Then::Nothing, denied_on_c2),
-            ("linked with channel", ADA, true, ON, Then::Nothing, saved_on_by_ada),
-            ("linked without channel", ADA, true, OFF, Then::Nothing, |got, _| matches!(got, Err(SavedError::NoSlackChannel))),
-            ("linked with Slack off", ADA, true, SLACK_OFF, Then::Nothing, |got, _| matches!(got, Err(SavedError::SlackOff))),
-            ("slack settings unreadable", ADA, true, UNREADABLE, Then::Nothing, |got, _| matches!(got, Err(SavedError::SlackUnreadable))),
-            ("goal edited", ADA, true, ON, Then::EditGoal, |got, links| saved_on_by_ada(got, links) && got.as_ref().is_ok_and(|f| f.goal == "restart it twice")),
-            ("connections edited", ADA, true, ON, Then::EditConnections, |got, links| saved_on_by_ada(got, links) && got.as_ref().is_ok_and(|f| f.connection_ids == r#"["c1"]"#)),
-            ("connection removed since the save", ADA, false, OFF, Then::EditAfterRemoval, |got, _| matches!(got, Err(SavedError::Connections(ConnectionRefusal::Removed { connections }))
+        let cases: [(&str, &str, bool, Then, Check); 7] = [
+            ("permission on both", ADA, false, Then::Nothing, |got, links| got.is_ok() && links.is_empty()),
+            ("lacks one", ALICE, false, Then::Nothing, denied_on_c2),
+            ("linked", ADA, true, Then::Nothing, saved_on_by_ada),
+            ("goal edited", ADA, true, Then::EditGoal, |got, links| saved_on_by_ada(got, links) && got.as_ref().is_ok_and(|f| f.goal == "restart it twice")),
+            ("connections edited", ADA, true, Then::EditConnections, |got, links| saved_on_by_ada(got, links) && got.as_ref().is_ok_and(|f| f.connection_ids == r#"["c1"]"#)),
+            ("connection removed since the save", ADA, false, Then::EditAfterRemoval, |got, _| matches!(got, Err(SavedError::Connections(ConnectionRefusal::Removed { connections }))
                 if matches!(connections.as_slice(), [c] if c.id == "c2" && c.name == "k8s" && c.removed))),
-            ("more connections than the cap", ADA, false, OFF, Then::EditOverCap, |got, _| got.as_ref().is_err_and(|e| e.to_string() == "Choose at most 20 MCPs.")),
+            ("more connections than the cap", ADA, false, Then::EditOverCap, |got, _| got.as_ref().is_err_and(|e| e.to_string() == "Choose at most 20 MCPs.")),
         ];
-        for (name, saver, linked, slack, then, check) in cases {
+        for (name, saver, linked, then, check) in cases {
             let db = memory_db().await;
-            let (org, turns) = (Org::with(slack), RecordingTurns::default());
+            let (org, turns) = (Org::default(), RecordingTurns::default());
             let seams = seams(&db, &turns, &org);
             let saved = save_with(&seams, ORG, saver, input(linked, &["c1", "c2"])).await;
             if saved.is_err() {
@@ -1401,7 +1394,6 @@ mod tests {
                 }
                 (Ok(flow), Then::EditAfterRemoval) => {
                     let org = Org {
-                        slack,
                         removed: Some("c2"),
                     };
                     let seams = self::seams(&db, &turns, &org);
@@ -1429,41 +1421,40 @@ mod tests {
     #[tokio::test]
     async fn a_link_is_added_only_by_someone_who_may_change_through_every_mcp() {
         type Refused = fn(&SavedError) -> bool;
-        // (case, who, the org's Slack, an MCP removed since the save, the link, the refusal)
+        // (case, who, an MCP removed since the save, the link, the refusal and its reason)
         type Case = (
             &'static str,
             &'static str,
-            Slack,
             Option<&'static str>,
             AttachInput,
-            Option<Refused>,
+            Option<(Refused, &'static str)>,
         );
         #[rustfmt::skip]
-        let cases: [Case; 9] = [
-            ("allowed on every MCP", ADA, ON, None, attach(ALERT, TriggerKind::Alert), None),
-            ("suggested in Slack", ADA, ON, None, attach(ALERT, TriggerKind::Incident), None),
-            ("lacks one MCP", ALICE, ON, None, attach(ALERT, TriggerKind::Alert), Some(|e| e.to_string() == "You need permission to make changes through the k8s MCP.")),
-            ("alert gone", ADA, ON, None, attach("gone", TriggerKind::Alert), Some(|e| e.to_string() == "The chosen alert no longer exists.")),
-            ("real-time alert", ADA, ON, None, attach(REAL_TIME_ALERT, TriggerKind::Incident), Some(|e| e.to_string() == "A real-time alert cannot start an AutoResolve.")),
-            ("Slack off", ADA, SLACK_OFF, None, attach(ALERT, TriggerKind::Alert), Some(|e| matches!(e, SavedError::SlackOff))),
-            ("no approvals channel", ADA, OFF, None, attach(ALERT, TriggerKind::Alert), Some(|e| matches!(e, SavedError::NoSlackChannel))),
-            ("an MCP was removed", ADA, ON, Some("c2"), attach(ALERT, TriggerKind::Alert), Some(|e| matches!(e, SavedError::Connections(ConnectionRefusal::Removed { .. })))),
-            ("no link kind", ADA, ON, None, attach(ALERT, TriggerKind::Person), Some(|e| matches!(e, SavedError::Invalid(_)))),
+        let cases: [Case; 7] = [
+            ("allowed on every MCP", ADA, None, attach(ALERT, TriggerKind::Alert), None),
+            ("suggested in Slack", ADA, None, attach(ALERT, TriggerKind::Incident), None),
+            ("lacks one MCP", ALICE, None, attach(ALERT, TriggerKind::Alert), Some((|e| e.to_string() == "You need permission to make changes through the k8s MCP.", "no_mcp_rights"))),
+            ("alert gone", ADA, None, attach("gone", TriggerKind::Alert), Some((|e| e.to_string() == "The chosen alert no longer exists.", "alert_gone"))),
+            ("real-time alert", ADA, None, attach(REAL_TIME_ALERT, TriggerKind::Incident), Some((|e| e.to_string() == "A real-time alert cannot start an AutoResolve.", "realtime_alert"))),
+            ("an MCP was removed", ADA, Some("c2"), attach(ALERT, TriggerKind::Alert), Some((|e| matches!(e, SavedError::Connections(ConnectionRefusal::Removed { .. })), "invalid_mcps"))),
+            ("no link kind", ADA, None, attach(ALERT, TriggerKind::Person), Some((|e| matches!(e, SavedError::Invalid(_)), "invalid"))),
         ];
-        for (name, who, slack, removed, link, refused) in cases {
+        for (name, who, removed, link, refused) in cases {
             let db = memory_db().await;
-            let (saver, turns) = (Org::with(OFF), RecordingTurns::default());
+            let (saver, turns) = (Org::default(), RecordingTurns::default());
             let saving = seams(&db, &turns, &saver);
             let flow = save_with(&saving, ORG, ADA, input(false, &["c1", "c2"])).await;
             let flow = flow.unwrap();
-            let org = Org { slack, removed };
+            let org = Org { removed };
             let seams = seams(&db, &turns, &org);
             let kind = link.kind;
             let got = add_trigger_with(&seams, ORG, who, &flow.id, link).await;
             let links = links_of(&db, &flow.id).await;
             match refused {
-                Some(is_expected) => {
+                Some((is_expected, reason)) => {
                     assert!(got.as_ref().is_err_and(is_expected), "{name}: {got:?}");
+                    let named = got.as_ref().err().and_then(SavedError::reason);
+                    assert_eq!(named, Some(reason), "{name}");
                     assert!(links.is_empty(), "{name}: nothing attached");
                 }
                 None => {
@@ -1479,6 +1470,8 @@ mod tests {
                         matches!(again, Err(SavedError::AlreadyLinked)),
                         "{name}: {again:?}"
                     );
+                    let named = again.as_ref().err().and_then(SavedError::reason);
+                    assert_eq!(named, Some("already_linked"), "{name}");
                 }
             }
         }
@@ -1487,7 +1480,7 @@ mod tests {
     #[tokio::test]
     async fn a_link_is_not_added_over_an_edit_nobody_checked() {
         let db = memory_db().await;
-        let (org, turns) = (Org::with(ON), RecordingTurns::default());
+        let (org, turns) = (Org::default(), RecordingTurns::default());
         let seams = seams(&db, &turns, &org);
         let read = save_with(&seams, ORG, ADA, input(false, &["c1", "c2"])).await;
         let read = read.unwrap();
@@ -1505,33 +1498,22 @@ mod tests {
     #[tokio::test]
     async fn a_link_pauses_for_anyone_and_resumes_without_approval_once_someone_approved_it() {
         let db = memory_db().await;
-        let (org, turns) = (Org::with(ON), RecordingTurns::default());
+        let (org, turns) = (Org::default(), RecordingTurns::default());
         let seams = seams(&db, &turns, &org);
         let flow = save_with(&seams, ORG, ADA, input(true, &["c1", "c2"])).await;
         let flow = flow.unwrap();
         let link = links_of(&db, &flow.id).await.remove(0);
-        let switch = |who: &'static str, slack: Slack, on: bool| {
-            let (db, turns, flow, link) = (&db, &turns, &flow.id, &link.id);
-            async move {
-                let org = Org::with(slack);
-                let seams = self::seams(db, turns, &org);
-                set_trigger_enabled_with(&seams, ORG, who, flow, link, on).await
-            }
+        let switch = |who: &'static str, on: bool| {
+            let (seams, flow, link) = (&seams, &flow.id, &link.id);
+            async move { set_trigger_enabled_with(seams, ORG, who, flow, link, on).await }
         };
 
-        let paused = switch(ALICE, SLACK_OFF, false).await.unwrap();
+        let paused = switch(ALICE, false).await.unwrap();
         assert!(!paused.enabled && paused.approved_by.as_deref() == Some(ADA));
         assert!(paused.paused_by.as_deref() == Some(ALICE) && paused.paused_at_us.is_some());
-        let again = switch(ADA, SLACK_OFF, false).await.unwrap();
+        let again = switch(ADA, false).await.unwrap();
         assert_eq!(again, paused, "a second pause keeps the first");
-        let no_channel = switch(ALICE, OFF, true).await;
-        assert!(matches!(no_channel, Err(SavedError::NoSlackChannel)));
-        let slack_off = switch(ALICE, SLACK_OFF, true).await;
-        assert!(
-            matches!(slack_off, Err(SavedError::SlackOff)),
-            "{slack_off:?}"
-        );
-        let resumed = switch(ALICE, ON, true).await.unwrap();
+        let resumed = switch(ALICE, true).await.unwrap();
         assert!(on_by_ada(&resumed), "Ada's approval stands: {resumed:?}");
         assert_eq!((&resumed.paused_by, resumed.paused_at_us), (&None, None));
 
@@ -1548,7 +1530,7 @@ mod tests {
     #[tokio::test]
     async fn a_link_nobody_approved_resumes_only_as_an_approval() {
         let db = memory_db().await;
-        let (org, turns) = (Org::with(ON), RecordingTurns::default());
+        let (org, turns) = (Org::default(), RecordingTurns::default());
         let seams = seams(&db, &turns, &org);
         let flow = save_with(&seams, ORG, ADA, input(false, &["c1", "c2"])).await;
         let flow = flow.unwrap();
@@ -1599,7 +1581,7 @@ mod tests {
     async fn a_real_time_alert_starts_no_autoresolve() {
         for kind in [TriggerKind::Alert, TriggerKind::Incident] {
             let db = memory_db().await;
-            let (org, turns) = (Org::with(ON), RecordingTurns::default());
+            let (org, turns) = (Org::default(), RecordingTurns::default());
             let seams = seams(&db, &turns, &org);
             let inline = named("inline", vec![attach(REAL_TIME_ALERT, kind)]);
             let saved = save_with(&seams, ORG, ADA, inline).await;
@@ -1639,7 +1621,7 @@ mod tests {
             (None, None),
         ];
         for (alert, want) in cases {
-            let shown = saved_trigger(link("l1"), alert.as_ref());
+            let shown = saved_trigger(link("l1"), alert.as_ref(), None);
             assert_eq!(shown.alert_enabled, want);
             assert_eq!(shown.alert_name.is_some(), want.is_some());
             assert!(shown.enabled && shown.id == "l1");
@@ -1651,7 +1633,7 @@ mod tests {
         use TriggerKind::{Alert, Incident};
         let refused = |e: &SavedError| matches!(e, SavedError::AlertHasAutoResolve { .. });
         let db = memory_db().await;
-        let (org, turns) = (Org::with(ON), RecordingTurns::default());
+        let (org, turns) = (Org::default(), RecordingTurns::default());
         let seams = seams(&db, &turns, &org);
         let first = named("first", vec![attach(INCIDENT_ALERT, Alert)]);
         let first = save_with(&seams, ORG, ADA, first).await.unwrap();
@@ -1689,7 +1671,7 @@ mod tests {
     async fn an_edit_reaches_every_alert_and_needs_rights_on_every_mcp() {
         use TriggerKind::Alert;
         let db = memory_db().await;
-        let (org, turns) = (Org::with(ON), RecordingTurns::default());
+        let (org, turns) = (Org::default(), RecordingTurns::default());
         let seams = seams(&db, &turns, &org);
         let both = SavedInput {
             triggers: vec![attach(ALERT, Alert), attach(OTHER_ALERT, Alert)],
@@ -1717,7 +1699,7 @@ mod tests {
     #[tokio::test]
     async fn attaching_in_the_create_body_needs_the_right_to_edit_autoresolve() {
         let db = memory_db().await;
-        let (org, turns) = (Org::with(ON), RecordingTurns::default());
+        let (org, turns) = (Org::default(), RecordingTurns::default());
         let seams = seams(&db, &turns, &org);
         let with = |count: usize| SavedInput {
             triggers: vec![attach(ALERT, TriggerKind::Alert); count],
@@ -1744,7 +1726,7 @@ mod tests {
         use TriggerKind::Alert;
         for (case, reason) in [("pause", LINK_PAUSED), ("remove", LINK_REMOVED)] {
             let db = memory_db().await;
-            let (org, turns) = (Org::with(ON), RecordingTurns::default());
+            let (org, turns) = (Org::default(), RecordingTurns::default());
             let seams = seams(&db, &turns, &org);
             let both = SavedInput {
                 triggers: vec![attach(ALERT, Alert), attach(OTHER_ALERT, Alert)],
@@ -1755,7 +1737,7 @@ mod tests {
             let parked = autoresolve_runs::NewRun {
                 autoresolve_id: Some(flow.id.clone()),
                 trigger_kind: Alert,
-                trigger_context: Some(serde_json::json!({"subject_id": ALERT}).to_string()),
+                alert_id: Some(ALERT.into()),
                 analysis_run_id: Some("rca-1".into()),
                 ..new_run("waiting")
             };
@@ -1799,7 +1781,7 @@ mod tests {
     async fn deleting_an_autoresolve_ends_the_run_it_left_waiting() {
         use TriggerKind::Alert;
         let db = memory_db().await;
-        let (org, turns) = (Org::with(ON), RecordingTurns::default());
+        let (org, turns) = (Org::default(), RecordingTurns::default());
         let seams = seams(&db, &turns, &org);
         let gone = named("Restart", vec![attach(ALERT, Alert)]);
         let gone = save_with(&seams, ORG, ADA, gone).await.unwrap();
@@ -1809,7 +1791,7 @@ mod tests {
             let parked = autoresolve_runs::NewRun {
                 autoresolve_id: Some(flow.id.clone()),
                 trigger_kind: Alert,
-                trigger_context: Some(serde_json::json!({"subject_id": alert}).to_string()),
+                alert_id: Some(alert.into()),
                 analysis_run_id: Some(format!("rca-{run}")),
                 ..new_run(run)
             };
@@ -1866,29 +1848,50 @@ mod tests {
             (ALERT.to_string(), alert("Checkout errors", true)),
             (PAUSED_ALERT.to_string(), alert("Queue depth", false)),
         ]);
+        let incident = TriggerRow {
+            kind: "incident".into(),
+            ..link("l5", "scale", PAUSED_ALERT)
+        };
         let links = vec![
             link("l1", "restart", ALERT),
             link("l2", "restart", PAUSED_ALERT),
             link("l3", "scale", ALERT),
             link("l4", "scale", OTHER_ALERT),
+            incident,
         ];
+        let ran = |id: &str| TriggerLastRun {
+            id: id.into(),
+            state: "worked".into(),
+            created_at_us: 5,
+            ended_at_us: Some(9),
+        };
+        let pair = |flow: &str, alert: &str| (flow.to_string(), alert.to_string());
+        let last_runs = LastRuns::from([
+            (pair("restart", ALERT), ran("r1")),
+            (pair("scale", OTHER_ALERT), ran("r2")),
+            (pair("scale", PAUSED_ALERT), ran("r3")),
+        ]);
 
-        let shown = saved_triggers(links, &alerts);
+        let shown = saved_triggers(links, &alerts, last_runs);
 
-        let of = |flow: &str| -> Vec<(String, Option<String>, Option<bool>)> {
+        type Shown = (String, Option<String>, Option<bool>, Option<String>);
+        let of = |flow: &str| -> Vec<Shown> {
             let links = shown.get(flow).unwrap().iter();
+            let last = |t: &SavedTrigger| t.last_run.as_ref().map(|run| run.id.clone());
             links
-                .map(|t| (t.id.clone(), t.alert_name.clone(), t.alert_enabled))
+                .map(|t| (t.id.clone(), t.alert_name.clone(), t.alert_enabled, last(t)))
                 .collect()
         };
-        let name = |name: &str| Some(name.to_string());
+        let some = |text: &str| Some(text.to_string());
         let restart = [
             ("l1".to_string(), name("Checkout errors"), Some(true)),
             ("l2".to_string(), name("Queue depth"), Some(false)),
         ];
+        // `l5` proposes on incidents, so the run its alert started for another link is not its own.
         let scale = [
-            ("l3".to_string(), name("Checkout errors"), Some(true)),
-            ("l4".to_string(), None, None),
+            ("l3".to_string(), some("Checkout errors"), Some(true), None),
+            ("l4".to_string(), None, None, some("r2")),
+            ("l5".to_string(), some("Queue depth"), Some(false), None),
         ];
         assert_eq!(of("restart"), restart);
         assert_eq!(of("scale"), scale);

@@ -522,7 +522,8 @@ async fn turn_inputs(
     let active = match &run.autoresolve_id {
         Some(flow) => {
             let limit = CONTEXT_CORRECTIONS as u64;
-            autoresolve_corrections::active_for_autoresolve(&run.org, flow, limit).await?
+            let alert = run.alert_id.as_deref();
+            autoresolve_corrections::active_for_alert(&run.org, flow, alert, limit).await?
         }
         None => Vec::new(),
     };
@@ -1531,6 +1532,7 @@ mod tests {
             created_by: "rita@example.com".into(),
             created_at_us: i,
             active: true,
+            alert_id: None,
         };
         let many: Vec<String> = (0..cap + 5).map(|i| format!("pg{i:02}")).rev().collect();
         let mut sorted = many.clone();

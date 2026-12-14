@@ -84,7 +84,11 @@ pub async fn sweep(now_us: i64) -> SweepCounts {
     let region = crate::downtimes::notify::this_region();
     let (mut counts, _) = sweep_with(db, Arc::new(LiveTurns), &region, now_us).await;
     match autoresolve_on() {
-        true => counts.started_after_analysis = analysis_wait::sweep(now_us).await,
+        true => {
+            let (started, ended) = analysis_wait::sweep(now_us).await;
+            counts.started_after_analysis = started;
+            counts.failed += ended;
+        }
         false => counts.failed += analysis_wait::end_all_waiting(now_us).await,
     }
     counts

@@ -28,7 +28,7 @@ use axum::{
 };
 use openobserve_core::autoresolve::{AutoResolveError, ConnectionRefusal, autoresolve_on};
 use serde::de::DeserializeOwned;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::common::meta::http::HttpResponse as MetaHttpResponse;
 
@@ -42,6 +42,19 @@ fn disabled() -> Option<Response> {
 
 fn refusal(status: StatusCode, message: impl ToString) -> Response {
     (status, Json(MetaHttpResponse::error(status, message))).into_response()
+}
+
+/// A refusal the page tells apart by `reason`, a word that outlives a reworded sentence; `more`
+/// adds the fields that refusal carries.
+fn reasoned(status: StatusCode, message: String, reason: Option<&str>, more: Value) -> Response {
+    let mut body = json!({ "code": status.as_u16(), "message": message });
+    if let Some(fields) = body.as_object_mut() {
+        fields.extend(reason.map(|reason| ("reason".to_string(), json!(reason))));
+        if let Value::Object(more) = more {
+            fields.extend(more);
+        }
+    }
+    (status, Json(body)).into_response()
 }
 
 fn status_of(code: u16) -> StatusCode {
@@ -77,18 +90,17 @@ fn autoresolve_error(context: &str, e: AutoResolveError) -> Response {
 
 /// A 400 for a chosen connection list; `connection` names the one to take out.
 fn connection_refusal(context: &str, e: ConnectionRefusal) -> Response {
-    let message = e.to_string();
-    let connection = match e {
+    let (message, reason) = (e.to_string(), e.reason());
+    let more = match e {
         ConnectionRefusal::Db(e) => return failed(context, e),
         ConnectionRefusal::NotMcp { connection } => {
-            json!({ "id": connection.id, "name": connection.name })
+            json!({ "connection": { "id": connection.id, "name": connection.name } })
         }
         // `connection` keeps naming one MCP, as the API documents it; the message names them all.
-        ConnectionRefusal::Removed { connections } => json!(connections.first()),
-        _ => return refusal(StatusCode::BAD_REQUEST, message),
+        ConnectionRefusal::Removed { connections } => json!({ "connection": connections.first() }),
+        _ => Value::Null,
     };
-    let body = json!({ "code": 400, "message": message, "connection": connection });
-    (StatusCode::BAD_REQUEST, Json(body)).into_response()
+    reasoned(StatusCode::BAD_REQUEST, message, reason, more)
 }
 
 /// A person's request: the parser's text names internal fields, so it is only logged.

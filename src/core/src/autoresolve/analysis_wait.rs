@@ -18,11 +18,11 @@
 //! ends.
 
 use config::meta::{
-    alerts::rca_runs::RunState as AnalysisRunState,
+    alerts::{incidents::IncidentStatus, rca_runs::RunState as AnalysisRunState},
     autoresolve::{RunState, TriggerKind},
 };
 use infra::table::{
-    alert_incidents,
+    alert_incidents, alerts,
     autoresolve_runs::{self, RunPatch},
     entity::{autoresolve_runs::Model as RunRow, autoresolve_triggers::Model as TriggerRow},
     rca_runs,
@@ -38,6 +38,10 @@ use super::{
 
 /// Why a waiting run ended once AutoResolve was turned off.
 const TURNED_OFF: &str = "AutoResolve was turned off before this run started.";
+/// Why a waiting run ended once what it would have worked for was gone.
+const ALERT_DELETED: &str = "Its alert was deleted before this run started.";
+const ALERT_OFF: &str = "Its alert was switched off before this run started.";
+const INCIDENT_RESOLVED: &str = "Its incident was resolved before this run started.";
 // Waiting runs read per query; the sweep pages through every one of them.
 const SWEEP_BATCH: u64 = 200;
 /// The longest cause the Slack card quotes.
@@ -60,10 +64,15 @@ pub(crate) enum AnalysisState {
     Ended(Option<Analysis>),
 }
 
-/// Reads an incident analysis by its run id; tests pass a fake.
+/// Reads the incident analysis a run waits for, and whether the run is still wanted; tests pass
+/// a fake.
 #[async_trait::async_trait]
 pub(crate) trait AnalysisSource: Send + Sync {
     async fn state(&self, org: &str, analysis_run_id: &str) -> anyhow::Result<AnalysisState>;
+
+    /// Why a waiting run must not start any more: its alert is deleted or switched off, or its
+    /// incident is resolved. `None` while it is still wanted.
+    async fn overtaken(&self, run: &RunRow) -> anyhow::Result<Option<&'static str>>;
 }
 
 /// The production [AnalysisSource].
@@ -84,6 +93,33 @@ impl AnalysisSource for LiveAnalysis {
         };
         Ok(state_of(state, analysis))
     }
+
+    async fn overtaken(&self, run: &RunRow) -> anyhow::Result<Option<&'static str>> {
+        if let Some(alert_id) = &run.alert_id {
+            let db = infra::db::get_orm_client_ro().await;
+            let alerts = alerts::link_rows_by_ids(db, &run.org, &[alert_id.as_str()]).await?;
+            match alerts.first() {
+                None => return Ok(Some(ALERT_DELETED)),
+                Some(alert) if !alert.enabled => return Ok(Some(ALERT_OFF)),
+                Some(_) => {}
+            }
+        }
+        let Some(incident_id) = &run.incident_id else {
+            return Ok(None);
+        };
+        let incident = alert_incidents::get_rw(&run.org, incident_id).await?;
+        let resolved = IncidentStatus::Resolved.to_string();
+        let resolved = incident.is_some_and(|i| i.status == resolved);
+        Ok(resolved.then_some(INCIDENT_RESOLVED))
+    }
+}
+
+/// What the sweep, or the end of an analysis, did with one waiting run.
+#[derive(Debug, PartialEq, Eq)]
+enum Swept {
+    Started,
+    Ended,
+    Waits,
 }
 
 /// Starts, in the background, the run that waits for this analysis, now that it ended; never
@@ -146,7 +182,9 @@ pub(crate) async fn start_if_ended(
     run: &RunRow,
 ) -> bool {
     match analysis_of(analyses, run).await {
-        Ok(AnalysisState::Ended(analysis)) => start_with(db, turns, run, analysis).await,
+        Ok(AnalysisState::Ended(analysis)) => {
+            start_or_end(db, turns, analyses, run, analysis).await == Swept::Started
+        }
         Ok(AnalysisState::Live) => false,
         Err(e) => {
             log::warn!("[autoresolve] analysis behind run {} not read: {e}", run.id);
@@ -155,7 +193,9 @@ pub(crate) async fn start_if_ended(
     }
 }
 
-pub(crate) async fn sweep(now_us: i64) -> u64 {
+/// How many waiting runs the sweep started, and how many it ended because their alert or
+/// incident no longer wants them.
+pub(crate) async fn sweep(now_us: i64) -> (u64, u64) {
     let db = infra::db::get_orm_client_rw().await;
     let region = crate::downtimes::notify::this_region();
     let longest_us = longest_wait_us(
@@ -165,8 +205,8 @@ pub(crate) async fn sweep(now_us: i64) -> u64 {
     sweep_with(db, &LiveTurns, &LiveAnalysis, &region, longest_us, now_us).await
 }
 
-/// Starts `region`'s waiting runs whose analysis ended unseen or ran past `longest_us`; returns
-/// how many started.
+/// Starts `region`'s waiting runs whose analysis ended unseen or ran past `longest_us`, and ends
+/// the ones no longer wanted; returns how many started and how many ended.
 pub(crate) async fn sweep_with(
     db: &DatabaseConnection,
     turns: &dyn TurnLauncher,
@@ -174,14 +214,16 @@ pub(crate) async fn sweep_with(
     region: &str,
     longest_us: i64,
     now_us: i64,
-) -> u64 {
-    let mut started = 0;
+) -> (u64, u64) {
+    let (mut started, mut ended) = (0, 0);
     let mut last: Option<RunRow> = None;
     while let Some(page) = waiting_page(db, region, last.as_ref()).await {
         for run in &page {
             let waited_us = now_us.saturating_sub(run.created_at_us);
-            if start_if_over(db, turns, analyses, run, waited_us > longest_us).await {
-                started += 1;
+            match start_if_over(db, turns, analyses, run, waited_us > longest_us).await {
+                Swept::Started => started += 1,
+                Swept::Ended => ended += 1,
+                Swept::Waits => {}
             }
         }
         last = full_page_last(page);
@@ -189,7 +231,7 @@ pub(crate) async fn sweep_with(
             break;
         }
     }
-    started
+    (started, ended)
 }
 
 /// Ends every waiting run of `region` as failed, because AutoResolve is off; returns how many.
@@ -237,7 +279,7 @@ pub(crate) async fn end_link_wait_with<C: ConnectionTrait>(
         return Ok(None);
     }
     let waiting = waiting_run_with(conn, &link.org, &link.autoresolve_id).await?;
-    let Some(run) = waiting.filter(|run| fired_by(run).as_deref() == Some(link.alert_id.as_str()))
+    let Some(run) = waiting.filter(|run| run.alert_id.as_deref() == Some(link.alert_id.as_str()))
     else {
         return Ok(None);
     };
@@ -302,14 +344,15 @@ fn full_page_last(page: Vec<RunRow>) -> Option<RunRow> {
     }
 }
 
-/// Starts the waiting `run` when its analysis ended, or without the analysis once `overdue`.
+/// Starts the waiting `run` when its analysis ended, or without the analysis once `overdue`;
+/// while it still waits, ends it when it is no longer wanted.
 async fn start_if_over(
     db: &DatabaseConnection,
     turns: &dyn TurnLauncher,
     analyses: &dyn AnalysisSource,
     run: &RunRow,
     overdue: bool,
-) -> bool {
+) -> Swept {
     // An analysis that cannot be read still releases the run once it is overdue.
     let analysis = analysis_of(analyses, run).await.unwrap_or_else(|e| {
         log::warn!("[autoresolve] analysis behind run {} not read: {e}", run.id);
@@ -318,9 +361,14 @@ async fn start_if_over(
     let result = match analysis {
         AnalysisState::Ended(result) => result,
         AnalysisState::Live if overdue => None,
-        AnalysisState::Live => return false,
+        AnalysisState::Live => {
+            return match end_if_overtaken(db, analyses, run).await {
+                true => Swept::Ended,
+                false => Swept::Waits,
+            };
+        }
     };
-    start_with(db, turns, run, result).await
+    start_or_end(db, turns, analyses, run, result).await
 }
 
 async fn analysis_of(analyses: &dyn AnalysisSource, run: &RunRow) -> anyhow::Result<AnalysisState> {
@@ -403,12 +451,6 @@ async fn end_waiting_with<C: ConnectionTrait>(
     };
     let (from, to) = ([RunState::WaitingAnalysis], RunState::Failed);
     transition_with(conn, &run.org, &run.id, &from, to, patch).await
-}
-
-/// The alert whose firing started `run`, as its trigger context names it.
-fn fired_by(run: &RunRow) -> Option<String> {
-    let context: Value = serde_json::from_str(run.trigger_context.as_deref()?).ok()?;
-    context.get("subject_id")?.as_str().map(str::to_string)
 }
 
 /// The firing's context with the analysis under `analysis`, where the planning turn reads it.
@@ -553,11 +595,11 @@ mod tests {
             parked(&db, "r1").await;
 
             let elsewhere = sweep_with(&db, &turns, &analyses, "r2", LONGEST, now).await;
-            assert_eq!(elsewhere, 0, "{case}: another region's run");
+            assert_eq!(elsewhere, (0, 0), "{case}: another region's run");
             let started = sweep_with(&db, &turns, &analyses, REGION, LONGEST, now).await;
-            assert_eq!(started, u64::from(starts), "{case}");
+            assert_eq!(started, (u64::from(starts), 0), "{case}");
             let again = sweep_with(&db, &turns, &analyses, REGION, LONGEST, now).await;
-            assert_eq!(again, 0, "{case}: a second scheduler node");
+            assert_eq!(again, (0, 0), "{case}: a second scheduler node");
             let planned = *turns.planned.lock().unwrap();
             assert_eq!(planned, usize::from(starts), "{case}");
             let want = if starts {

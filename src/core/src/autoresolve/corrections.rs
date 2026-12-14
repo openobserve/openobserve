@@ -75,10 +75,14 @@ pub struct AutoResolveCorrection {
     pub created_at_us: i64,
     /// When the run it was sent on started; null once that run is gone.
     pub run_started_at_us: Option<i64>,
+    /// The alert that started the run it was sent on; null when a person started that run.
+    pub alert_id: Option<String>,
+    /// Null when a person started the run, and once the alert is gone.
+    pub alert_name: Option<String>,
 }
 
 impl AutoResolveCorrection {
-    fn new(row: CorrectionRow, run_started_at_us: Option<i64>) -> Self {
+    fn new(row: CorrectionRow, run_started_at_us: Option<i64>, alert_name: Option<String>) -> Self {
         Self {
             id: row.id,
             kind: row.kind,
@@ -89,6 +93,8 @@ impl AutoResolveCorrection {
             created_by: row.created_by,
             created_at_us: row.created_at_us,
             run_started_at_us,
+            alert_id: row.alert_id,
+            alert_name,
         }
     }
 }
@@ -124,6 +130,7 @@ pub async fn list(
     let total = autoresolve_corrections::count_active_with(db, org, autoresolve_id).await?;
     let run_ids = distinct_ids(rows.iter().map(|r| r.run_id.as_str()));
     let started = autoresolve_runs::created_at_by_ids_with(db, org, &run_ids).await?;
+    let alert_names = alert_names(db, org, &rows).await?;
     let connections = saved_connections(&flow)?;
     // The list is readable without the remove right, so a failed check only hides Remove.
     let can_remove = match edit_refusal_with(&seams, org, email, &connections, REMOVE_ACTION).await
@@ -138,7 +145,8 @@ pub async fn list(
         .into_iter()
         .map(|row| {
             let started_at = started.get(&row.run_id).copied();
-            AutoResolveCorrection::new(row, started_at)
+            let alert_name = row.alert_id.as_ref().and_then(|id| alert_names.get(id));
+            AutoResolveCorrection::new(row, started_at, alert_name.cloned())
         })
         .collect();
     Ok(CorrectionList {
@@ -272,6 +280,18 @@ pub(crate) async fn record_verdict_with(
     }
     authorize_decision(seams, &run, email).await?;
     write_verdict(seams, &run, state, email).await
+}
+
+/// The name of each alert whose runs these corrections were sent on, in one read.
+async fn alert_names(
+    db: &sea_orm::DatabaseConnection,
+    org: &str,
+    rows: &[CorrectionRow],
+) -> Result<HashMap<String, String>, ApproveError> {
+    let ids = distinct_ids(rows.iter().filter_map(|row| row.alert_id.as_deref()));
+    let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+    let alerts = infra::table::alerts::link_rows_by_ids(db, org, &ids).await?;
+    Ok(alerts.into_iter().map(|a| (a.id, a.name)).collect())
 }
 
 /// Lands only while the run is still in `state` at the revision read.
@@ -618,14 +638,6 @@ mod tests {
 
     #[async_trait::async_trait]
     impl SavedFacts for Org {
-        fn slack_on(&self, _org: &str) -> bool {
-            true
-        }
-
-        async fn has_slack_channel(&self, _org: &str) -> anyhow::Result<bool> {
-            Ok(true)
-        }
-
         async fn alert(&self, _org: &str, alert_id: &str) -> Option<saved::AlertFacts> {
             (alert_id == ALERT).then(|| saved::AlertFacts {
                 name: "Checkout errors".to_string(),
@@ -760,6 +772,7 @@ mod tests {
                 note: "use the replica".into(),
                 option_title: None,
                 created_by: RITA.into(),
+                alert_id: None,
                 created_at_us: 1,
                 active: true,
             };
