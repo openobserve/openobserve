@@ -2797,6 +2797,20 @@ export default defineComponent({
     // another tab or alert type, and anomaly starters (whose controls only section 1 shows) use the rows.
     // Build It Myself was pressed, so the default count no longer reads as the Count events chip.
     const builtByHand = ref(false);
+    // A form that arrives with a filter (Logs, a library alert) opens in the builder, which shows every condition.
+    const carriesFilter = (g: any): boolean =>
+      !!g?.conditions?.some((c: any) => (c?.conditions ? carriesFilter(c) : true));
+    let filterChecked = false;
+    watch(
+      showsIntentStart,
+      (shown) => {
+        if (!shown || filterChecked) return;
+        filterChecked = true;
+        if (carriesFilter(alertForm.formData.value.query_condition?.conditions))
+          builtByHand.value = true;
+      },
+      { immediate: true },
+    );
     // The form's default condition, a plain count of matching events.
     const plainCount = computed(() => {
       const fd = alertForm.formData.value;

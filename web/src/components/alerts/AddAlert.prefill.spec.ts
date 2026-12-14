@@ -429,4 +429,23 @@ describe("AddAlert — a logs search prefill", () => {
     expect(data.trigger_condition.threshold).toBe(1);
     expect(data.trigger_condition.operator).toBe(">=");
   });
+
+  it("opens a form carrying one filter in Build It Myself with the condition shown", async () => {
+    await openWithLogs({});
+    expect(wrapper.find('[data-test="add-alert-intent-sentence"]').exists()).toBe(false);
+    expect(wrapper.vm.formData.query_condition.conditions.conditions).toHaveLength(1);
+    expect(wrapper.html()).toContain("k8s_cluster");
+  });
+
+  it("opens a form carrying two filters in Build It Myself with both shown", async () => {
+    sessionStorage.clear();
+    await openWithLogs({
+      rawQuery: "k8s_cluster = 'prod' AND value = 'a'",
+      resolvedSql: "select * from \"k8s_events\" WHERE k8s_cluster = 'prod' AND value = 'a'",
+    });
+    expect(wrapper.find('[data-test="add-alert-intent-sentence"]').exists()).toBe(false);
+    expect(wrapper.vm.formData.query_condition.conditions.conditions).toHaveLength(2);
+    expect(wrapper.html()).toContain("k8s_cluster");
+    expect(wrapper.html()).toContain("value");
+  });
 });

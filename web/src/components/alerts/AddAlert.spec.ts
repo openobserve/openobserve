@@ -2658,6 +2658,34 @@ describe("AddAlert (OForm owner)", () => {
       });
     });
 
+    it("a blank new alert still opens on the sentence view", async () => {
+      wrapper = mountAlert();
+      await flushPromises();
+      wrapper.vm.form.setFieldValue("stream_name", "app_logs");
+      wrapper.vm.form.setFieldValue("stream_type", "logs");
+      await flushPromises();
+      expect(wrapper.vm.defaultCount).toBe(true);
+      expect(wrapper.find('[data-test="add-alert-intent-sentence"]').exists()).toBe(true);
+    });
+
+    it("a filter written after arrival keeps a blank new alert on the sentence view", async () => {
+      wrapper = mountAlert();
+      await flushPromises();
+      wrapper.vm.form.setFieldValue("stream_name", "app_logs");
+      wrapper.vm.form.setFieldValue("stream_type", "logs");
+      await flushPromises();
+      wrapper.vm.form.setFieldValue("query_condition.conditions", {
+        filterType: "group",
+        logicalOperator: "AND",
+        conditions: [
+          { column: "level", operator: "=", value: "error", values: [], ignore_case: false },
+        ],
+      });
+      await flushPromises();
+      expect(wrapper.vm.defaultCount).toBe(true);
+      expect(wrapper.find('[data-test="add-alert-intent-sentence"]').exists()).toBe(true);
+    });
+
     it("re-applying a starter keeps it applied throughout, so step 1's sentence never drops the field being typed in", async () => {
       wrapper = mountAlert();
       await flushPromises();
