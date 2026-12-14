@@ -88,6 +88,9 @@ pub fn generate_select_star_schema(
             if projected.is_some() {
                 columns.insert(ID_COL_NAME.to_string());
             }
+            if keep_original {
+                columns.insert(ORIGINAL_DATA_COL_NAME.to_string());
+            }
             generate_quick_mode_fields(
                 projected.as_ref().unwrap_or(schema.schema()),
                 Some(columns),
@@ -1089,6 +1092,35 @@ mod tests {
             );
             let schema = used[&name].schema();
             assert!(schema.field_with_name("other").is_err(), "{event:?}");
+            let has_original = schema.field_with_name(ORIGINAL_DATA_COL_NAME).is_ok();
+            assert_eq!(has_original, keeps_original, "{event:?}");
+        }
+    }
+
+    #[test]
+    fn test_quick_mode_keeps_original_only_for_derived_streams() {
+        let name = TableReference::bare("logs_stream");
+        let cutoff = get_config().limit.quick_mode_num_fields;
+        let mut fields = vec![Field::new(TIMESTAMP_COL_NAME, DataType::Int64, false)];
+        fields.extend((0..=cutoff).map(|i| Field::new(format!("f{i}"), DataType::Utf8, true)));
+        fields.push(Field::new(ORIGINAL_DATA_COL_NAME, DataType::Utf8, true));
+        let schema = Arc::new(SchemaCache::new(Schema::new(fields)));
+        for (event, keeps_original) in [(Some(SearchEventType::DerivedStream), true), (None, false)]
+        {
+            let used = generate_select_star_schema(
+                HashMap::from([(name.clone(), schema.clone())]),
+                &HashMap::new(),
+                HashMap::from([(name.clone(), false)]),
+                true,
+                StreamType::Logs,
+                &event,
+                false,
+            );
+            let schema = used[&name].schema();
+            assert!(
+                schema.fields().len() < cutoff + 3,
+                "{event:?} was not truncated"
+            );
             let has_original = schema.field_with_name(ORIGINAL_DATA_COL_NAME).is_ok();
             assert_eq!(has_original, keeps_original, "{event:?}");
         }
