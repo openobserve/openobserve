@@ -50,8 +50,10 @@ pub fn generate_select_star_schema(
             .iter()
             .filter(|field| schema.contains_field(field))
             .count();
-        let has_original_column = *has_original_column.get(&name).unwrap_or(&false);
-        if has_original_column {
+        // Pipelines forward the stored original, so a derived stream's `*` keeps `_original`.
+        let keep_original = *has_original_column.get(&name).unwrap_or(&false)
+            || matches!(search_event_type, Some(SearchEventType::DerivedStream));
+        if keep_original {
             uds_fields.insert(ORIGINAL_DATA_COL_NAME.to_string());
         }
         let need_all_column = columns
@@ -80,9 +82,6 @@ pub fn generate_select_star_schema(
             used_schemas.insert(name, Arc::new(SchemaCache::new(projected.clone())));
             continue;
         }
-        // Pipelines forward the stored original, so a derived stream's `*` keeps `_original`.
-        let keep_original = has_original_column
-            || matches!(search_event_type, Some(SearchEventType::DerivedStream));
         let keep_all_values = fts_fields.iter().any(|field| field == ALL_VALUES_COL_NAME);
         let fields = if quick_active {
             let mut columns = columns.get(&name).cloned().unwrap_or_default();
@@ -1053,5 +1052,45 @@ mod tests {
         }
         let fields = generate_schema_fields(HashSet::from(["msg".into()]), &schema, true);
         assert!(names(fields).iter().any(|name| name == ALL_VALUES_COL_NAME));
+    }
+
+    #[test]
+    fn test_uds_select_star_keeps_original_only_for_derived_streams() {
+        let name = TableReference::bare("logs_stream");
+        let settings = config::meta::stream::StreamSettings {
+            store_original_data: true,
+            defined_schema_fields: vec!["msg".to_string()],
+            ..Default::default()
+        };
+        let metadata = std::collections::HashMap::from([(
+            "settings".to_string(),
+            config::utils::json::to_string(&settings).unwrap(),
+        )]);
+        let schema = Arc::new(SchemaCache::new(Schema::new_with_metadata(
+            vec![
+                Field::new(TIMESTAMP_COL_NAME, DataType::Int64, false),
+                Field::new("msg", DataType::Utf8, true),
+                Field::new("other", DataType::Utf8, true),
+                Field::new(ORIGINAL_DATA_COL_NAME, DataType::Utf8, true),
+            ],
+            metadata,
+        )));
+        let columns = HashMap::from([(name.clone(), HashSet::from(["msg".to_string()]))]);
+        for (event, keeps_original) in [(Some(SearchEventType::DerivedStream), true), (None, false)]
+        {
+            let used = generate_select_star_schema(
+                HashMap::from([(name.clone(), schema.clone())]),
+                &columns,
+                HashMap::from([(name.clone(), false)]),
+                false,
+                StreamType::Logs,
+                &event,
+                false,
+            );
+            let schema = used[&name].schema();
+            assert!(schema.field_with_name("other").is_err(), "{event:?}");
+            let has_original = schema.field_with_name(ORIGINAL_DATA_COL_NAME).is_ok();
+            assert_eq!(has_original, keeps_original, "{event:?}");
+        }
     }
 }
