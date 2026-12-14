@@ -626,6 +626,18 @@ export class ServiceGraphPage {
     await this.page.locator(selector).click();
   }
 
+  async openViewRelatedMenu() {
+    await this.page.locator(this.sidePanelViewRelatedBtn).click();
+  }
+
+  getViewRelatedLogsItem() {
+    return this.page.locator(this.sidePanelViewRelatedLogsBtn);
+  }
+
+  getViewRelatedTracesItem() {
+    return this.page.locator(this.sidePanelViewRelatedTracesBtn);
+  }
+
   /** The traces page keeps its filter base64-encoded in ?query=, with '.' standing in for '=' padding. */
   async getTracesUrlQuery() {
     const encoded = new URL(this.page.url()).searchParams.get('query') || '';

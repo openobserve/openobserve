@@ -3022,6 +3022,23 @@ export class TracesPage {
     return this.page.locator(this.llmIoSection).nth(1);
   }
 
+  getLlmInputJsonMessages() {
+    return this.getLlmInputPane().locator('.message-content-json');
+  }
+
+  /** Monaco editors mounted inside `scope` (default: the whole LLM Input pane). */
+  getLlmInputEditors(scope = this.getLlmInputPane()) {
+    return scope.locator('.monaco-editor');
+  }
+
+  getLlmInputJsonPlaceholders() {
+    return this.getLlmInputPane().locator('[data-test="traces-llm-content-renderer-json-placeholder"]');
+  }
+
+  getLlmInputScriptTags() {
+    return this.getLlmInputPane().locator('script');
+  }
+
   /**
    * Open the sidebar for the span whose trace-tree operation name contains
    * `operationName`, by clicking that span row's select button.
@@ -4173,6 +4190,10 @@ export class TracesPage {
 
   getSqlResultTable() {
     return this.page.locator('[data-test="traces-sql-result-table"]');
+  }
+
+  getSqlResultFirstCell() {
+    return this.getSqlResultTable().locator('[data-test^="o2-table-row-"]').first().locator('td').first();
   }
 
   // The caption lives in the tooltip of the info icon after the Rate chart title.

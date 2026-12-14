@@ -419,7 +419,8 @@
       "logspage.spec.js",
       "logsquickmode.spec.js",
       "searchPatternsMultiStream.spec.js",
-      "streamsExploreLogsTypePersistence.spec.js"
+      "streamsExploreLogsTypePersistence.spec.js",
+      "logsDefaultStreamPreselect.spec.js"
     ],
     "disabled": [
       {

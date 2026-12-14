@@ -65,7 +65,10 @@
       "logs-large-field-load-more.spec.js",
       "logs-download-last-run.spec.js",
       "logs-query-function-state.spec.js",
-      "logs-short-link-login-redirect.spec.js"
+      "logs-short-link-login-redirect.spec.js",
+      "logs-17725-stream-name-path-traversal.spec.js",
+      "logs-17289-url-stream-type-not-remembered.spec.js",
+      "logs-17755-bracketed-sql-mode.spec.js"
     ],
     "disabled": []
   },
@@ -207,7 +210,11 @@
       "traces-16288-rum-span-error-tab.spec.js",
       "traces-16529-leave-mid-load.spec.js",
       "traces-16941-sidebar-filters.spec.js",
-      "traces-16961-span-links-paging.spec.js"
+      "traces-16961-span-links-paging.spec.js",
+      "traces-16661-llm-angle-bracket-placeholders.spec.js",
+      "traces-17343-llm-json-editors-on-scroll.spec.js",
+      "traces-17326-sql-mode-guards.spec.js",
+      "traces-17365-sql-mode-duration-alias.spec.js"
     ],
     "disabled": []
   },
@@ -293,7 +300,12 @@
       "logs-search-around-download.spec.js",
       "logs-return-restores-search.spec.js",
       "logs-relative-range-pagination.spec.js",
-      "logs-histogram-brush-range.spec.js"
+      "logs-histogram-brush-range.spec.js",
+      "logs-ent1555-timechart-non-logs-stream.spec.js",
+      "logs-17418-add-to-dashboard-chart-switch.spec.js",
+      "logs-17216-capped-value-list-hint.spec.js",
+      "logs-17324-field-names-next-to-brackets.spec.js",
+      "logs-17546-histogram-partition-buckets.spec.js"
     ],
     "disabled": []
   },
