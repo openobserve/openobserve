@@ -5,14 +5,15 @@ import { PipelineDestinations } from '../../pages/pipelinesPages/pipelineDestina
 import testLogger from '../utils/test-logger.js';
 const fs = require('fs');
 const path = require('path');
+const { randomUUID } = require('crypto');
 const { isCloudEnvironment } = require('../../pages/cloudPages/cloud-env.js');
 const { pipelinesWithMissingFunctions } = require('../utils/pipeline-import-fixtures.js');
 
 test.describe.configure({ mode: 'parallel' });
 
 const IMPORT_ORG = process.env["ORGNAME"] || "default";
-// Parallel tests create functions and destinations in one org, where a 1-in-1000 suffix repeats.
-const suffix = () => Math.floor(Math.random() * 1e9);
+// Names in the shared org carry a test-owned prefix and a UUID, so cleanup.spec sweeps only what this spec creates.
+const testName = (kind) => `pw_pipeimport_${kind}_${randomUUID().replaceAll('-', '')}`;
 
 // Use stored authentication state from global setup instead of logging in each test
 const authFile = path.join(__dirname, '../utils/auth/user.json');
@@ -54,9 +55,9 @@ test.describe("Pipeline Import", { tag: ['@enterprise', '@pipelines', '@pipeline
     test("Import RealTime Pipeline from URL, download and delete imported pipeline", async ({ page }) => {
         test.skip(isCloudEnvironment(), 'Pipeline import not functional on cloud — imported pipelines do not appear in list');
 
-        const randomPipeline = `realurl${suffix()}`;
-        const randomFirstFunction = `first${suffix()}`;
-        const randomSecondFunction = `second${suffix()}`;
+        const randomPipeline = testName('realurl');
+        const randomFirstFunction = testName('fn1');
+        const randomSecondFunction = testName('fn2');
 
 
         await pipelinesEP.gotoPipelinesPageEP();
@@ -101,9 +102,9 @@ test.describe("Pipeline Import", { tag: ['@enterprise', '@pipelines', '@pipeline
     test("Import RealTime Pipeline from JSON file, download and delete imported pipeline", async ({ page }) => {
         test.skip(isCloudEnvironment(), 'Pipeline import not functional on cloud — imported pipelines do not appear in list');
 
-        const randomPipeline = `realfile${suffix()}`;
-        const randomFirstFunction = `first${suffix()}`;
-        const randomSecondFunction = `second${suffix()}`;
+        const randomPipeline = testName('realfile');
+        const randomFirstFunction = testName('fn1');
+        const randomSecondFunction = testName('fn2');
 
 
         await pipelinesEP.gotoPipelinesPageEP();
@@ -136,9 +137,9 @@ test.describe("Pipeline Import", { tag: ['@enterprise', '@pipelines', '@pipeline
     test("Import Scheduled Pipeline from URL, download and delete imported pipeline", async ({ page }) => {
         test.skip(isCloudEnvironment(), 'Pipeline import not functional on cloud — imported pipelines do not appear in list');
 
-        const randomPipeline = `scheurl${suffix()}`;
-        const randomFirstFunction = `first${suffix()}`;
-        const randomPipelineDestination = `destination${suffix()}`;
+        const randomPipeline = testName('scheurl');
+        const randomFirstFunction = testName('fn1');
+        const randomPipelineDestination = testName('dest');
         importPrerequisites = { functionName: randomFirstFunction, destinationName: randomPipelineDestination };
         
         await pipelineDestinations.navigateToManagement();
@@ -173,9 +174,9 @@ test.describe("Pipeline Import", { tag: ['@enterprise', '@pipelines', '@pipeline
     test("Import Scheduled Pipeline from JSON file, download and delete imported pipeline", async ({ page }) => {
         test.skip(isCloudEnvironment(), 'Pipeline import not functional on cloud — imported pipelines do not appear in list');
 
-        const randomPipeline = `schefile${suffix()}`;
-        const randomFirstFunction = `first${suffix()}`;
-        const randomPipelineDestination = `destination${suffix()}`;
+        const randomPipeline = testName('schefile');
+        const randomFirstFunction = testName('fn1');
+        const randomPipelineDestination = testName('dest');
         importPrerequisites = { functionName: randomFirstFunction, destinationName: randomPipelineDestination };
         
         await pipelineDestinations.navigateToManagement();
