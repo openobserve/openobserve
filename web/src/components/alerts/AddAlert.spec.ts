@@ -2600,6 +2600,26 @@ describe("AddAlert (OForm owner)", () => {
       expect(wrapper.vm.libraryOpen).toBe(true);
     });
 
+    it("Apply to Form keeps the folder chosen in the header", async () => {
+      wrapper = mountAlert();
+      await flushPromises();
+      const push = vi.spyOn(router, "push").mockResolvedValue(undefined as any);
+      onTestFinished(() => push.mockRestore());
+      wrapper.vm.activeFolderId = "folder_x";
+      await flushPromises();
+      wrapper.vm.pickFromLibrary({
+        version: 1,
+        source: "library",
+        sourceLabel: "x",
+        streamType: "logs",
+        streamName: "app",
+        queryType: "sql",
+        sql: "SELECT 1",
+        warnings: [],
+      });
+      expect(push.mock.calls[0][0].query.folder).toBe("folder_x");
+    });
+
     it("the library drawer is scoped to the picked stream", async () => {
       wrapper = mountAlert();
       await flushPromises();

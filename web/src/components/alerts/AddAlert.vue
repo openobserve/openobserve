@@ -1918,7 +1918,8 @@ export default defineComponent({
     const { openAlertCreation } = useAlertCreation();
     // Same route, so the open form asks before it is replaced.
     const pickFromLibrary = (prefill: AlertPrefill) => {
-      if (openAlertCreation(prefill)) libraryOpen.value = false;
+      if (openAlertCreation(prefill, { folder: alertForm.activeFolderId.value }))
+        libraryOpen.value = false;
     };
     // Opens on the form's stream; a pick inside the drawer holds until it closes.
     const libraryScopePick = ref<StarterScope | null>(null);
