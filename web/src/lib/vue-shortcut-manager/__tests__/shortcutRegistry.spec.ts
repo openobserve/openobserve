@@ -490,20 +490,9 @@ describe("cheatsheet with the assistant", () => {
 });
 
 describe("alert editor paging entries", () => {
-  const page = SHORTCUT_REGISTRY.find((g) => g.scope === "sectioned-form");
-
-  it("lists them under Alerts in the cheatsheet, not Global", () => {
-    const moduleOf = (key: string) => SHORTCUT_MODULES.find((m) => m.pages.includes(key as never));
-    expect(page?.pageKey).toBe("shortcuts.pages.alertEditor");
-    expect(moduleOf("shortcuts.pages.alertEditor")?.titleKey).toBe("shortcuts.modules.alerts");
-    expect(
-      SHORTCUT_MODULES.find((m) => m.titleKey === "shortcuts.modules.global")?.pages,
-    ).not.toContain("shortcuts.pages.alertEditor");
-  });
-
-  it("yields to dialogs, drawers, popovers and fields", () => {
-    for (const e of page?.shortcuts ?? []) {
-      expect(getShortcutDef(e.id)?.skipInOverlay, e.id).toBe(true);
-    }
+  it("are gone, since the alert form does not snap", () => {
+    expect(SHORTCUT_REGISTRY.find((g) => g.scope === "sectioned-form")).toBeUndefined();
+    expect(getShortcutDef("sectionedFormNextStop")).toBeUndefined();
+    expect(SHORTCUT_MODULES.flatMap((m) => m.pages)).not.toContain("shortcuts.pages.alertEditor");
   });
 });

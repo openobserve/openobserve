@@ -27103,7 +27103,6 @@
       "assistant": "@:{'brand.autobot'}"
     },
     "pages": {
-      "alertEditor": "Alert editor",
       "global": "Global",
       "home": "Home",
       "kubernetes": "Kubernetes",
@@ -27169,10 +27168,6 @@
       "queryEditor": "Query editor"
     },
     "actions": {
-      "sectionedFormNextStop": "Scroll to the next part of the form",
-      "sectionedFormPrevStop": "Scroll to the previous part of the form",
-      "sectionedFormNextSection": "Jump to the next section",
-      "sectionedFormPrevSection": "Jump to the previous section",
       "openCheatsheet": "Open keyboard shortcuts cheatsheet",
       "openOrgSwitcher": "Open the organization switcher",
       "closeDialog": "Close any dialog, drawer, or modal",

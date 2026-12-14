@@ -1,14 +1,13 @@
 <!-- Copyright 2026 OpenObserve Inc. -->
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import type {
   OSnapScrollEmits,
   OSnapScrollExpose,
   OSnapScrollProps,
   OSnapScrollSlots,
 } from "./OSnapScroll.types";
-import { useShortcuts } from "@/lib/vue-shortcut-manager";
 
 const props = withDefaults(defineProps<OSnapScrollProps>(), {
   snap: true,
@@ -35,9 +34,6 @@ const SETTLE_MS = 150;
 // A jump re-aims this many times at most when content above its section keeps growing.
 const MAX_RETARGETS = 2;
 const REDUCED_MOTION = "(prefers-reduced-motion: reduce)";
-
-const BUTTON_LIKE =
-  'button, summary, [role="button"], [role="switch"], [role="checkbox"], [role="radio"], [role="tab"]';
 
 const reducedMotion = (): boolean =>
   typeof window !== "undefined" && window.matchMedia?.(REDUCED_MOTION)?.matches === true;
@@ -312,28 +308,6 @@ const onOwnScroll = (): void => {
   clearTimeout(settleTimer);
   settleTimer = setTimeout(settle, SETTLE_MS);
 };
-
-const onPageKey = (e: KeyboardEvent | undefined, run: () => void): void => {
-  const focused = document.activeElement;
-  // The shortcut swallowed Space, so a focused button still has to be pressed.
-  if (e?.key === " " && focused instanceof HTMLElement && focused.matches(BUTTON_LIKE)) {
-    // A held Space presses a native button once, not once per key repeat.
-    if (!e.repeat) focused.click();
-    return;
-  }
-  run();
-};
-
-useShortcuts(
-  [
-    { id: "sectionedFormNextStop", handler: (e) => onPageKey(e, () => pageStop(1)) },
-    { id: "sectionedFormPrevStop", handler: (e) => onPageKey(e, () => pageStop(-1)) },
-    { id: "sectionedFormNextSection", handler: (e) => onPageKey(e, () => pageSection(1)) },
-    { id: "sectionedFormPrevSection", handler: (e) => onPageKey(e, () => pageSection(-1)) },
-  ],
-  undefined,
-  { active: computed(() => props.snap) },
-);
 
 let resizeObserver: ResizeObserver | null = null;
 onMounted(() => {

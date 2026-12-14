@@ -158,7 +158,6 @@ export const SHORTCUT_MODULES: ShortcutModule[] = [
     pages: [
       "shortcuts.pages.alerts",
       "createStarter.shortcuts.page",
-      "shortcuts.pages.alertEditor",
       "shortcuts.pages.alertDestinations",
       "shortcuts.pages.alertSources",
       "shortcuts.pages.alertTemplates",
@@ -698,40 +697,6 @@ export const SHORTCUT_REGISTRY: ShortcutGroup[] = [
         display: "K / ↑",
         descriptionKey: "shortcuts.actions.tracePrevVisibleSpan",
         allowInDialog: true,
-      },
-    ],
-  },
-
-  // ── Alert editor (OSnapScroll) ─────────────────────────────────────────
-  {
-    pageKey: "shortcuts.pages.alertEditor",
-    scope: "sectioned-form",
-    shortcuts: [
-      {
-        id: "sectionedFormNextStop",
-        keys: ["pagedown", "space"],
-        display: "PgDn / Space",
-        descriptionKey: "shortcuts.actions.sectionedFormNextStop",
-        skipInOverlay: true,
-      },
-      {
-        id: "sectionedFormPrevStop",
-        keys: ["pageup", "shift+space"],
-        display: "PgUp / ⇧ Space",
-        descriptionKey: "shortcuts.actions.sectionedFormPrevStop",
-        skipInOverlay: true,
-      },
-      {
-        id: "sectionedFormNextSection",
-        key: "alt+down",
-        descriptionKey: "shortcuts.actions.sectionedFormNextSection",
-        skipInOverlay: true,
-      },
-      {
-        id: "sectionedFormPrevSection",
-        key: "alt+up",
-        descriptionKey: "shortcuts.actions.sectionedFormPrevSection",
-        skipInOverlay: true,
       },
     ],
   },
