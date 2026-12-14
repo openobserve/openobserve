@@ -8,6 +8,9 @@ in the goal change the ending.
 A link to an alert also needs Slack approval: O2_SLACK_ENABLED, O2_SLACK_INSIGHTS_ENABLED and the AutoObserve decision
 routes on the server, with helpers/slack_mock.py as its O2_SLACK_API_BASE_URL (SLACK_MOCK_URL is where it listens).
 
+A run that waits for an incident analysis needs helpers/o2ai_mock.py (O2AI_MOCK_URL is where it listens) behind the
+agent mock's `--o2ai-url`, because the server has one O2_AGENT_URL for both agents.
+
 AUTORESOLVE_REQUIRED=1 (set in ent CI) turns every skip of this suite into a failure, so a closed gate or a
 missing mock cannot pass as silent skips. AUTORESOLVE_AGENT_MOCK_URL is where the agent mock listens.
 """
@@ -30,6 +33,7 @@ log = logging.getLogger("o2-api.autoresolve")
 ORG_ID = os.environ.get("TEST_ORG_ID", "default")
 MOCK_URL = os.environ.get("AUTORESOLVE_AGENT_MOCK_URL", "http://127.0.0.1:5098").rstrip("/")
 SLACK_MOCK_URL = os.environ.get("SLACK_MOCK_URL", "http://127.0.0.1:5099").rstrip("/")
+O2AI_MOCK_URL = os.environ.get("O2AI_MOCK_URL", "http://127.0.0.1:5498").rstrip("/")
 SLACK_CHANNEL = {"id": "C0ARAPI1", "name": "autoresolve-approvals"}
 USER_PASSWORD = "Complexpass#123"
 # The mock answers at once; the slack covers a slow runner.
@@ -98,6 +102,12 @@ class AutoResolveApi:
         resp = self.get(f"runs/{run_id}", timeout=POLL_REQUEST_TIMEOUT)
         assert resp.status_code == 200, f"get run: {resp.status_code} {resp.text[:300]}"
         return resp.json()
+
+    def runs_of(self, saved_id):
+        """The runs of one saved AutoResolve, newest first."""
+        resp = self.get("runs", params={"autoresolve_id": saved_id}, timeout=POLL_REQUEST_TIMEOUT)
+        assert resp.status_code == 200, f"list runs: {resp.status_code} {resp.text[:300]}"
+        return resp.json()["runs"]
 
     def start(self, goal, connection_ids):
         resp = self.post("runs", {"goal": goal, "connection_ids": connection_ids})
@@ -263,14 +273,9 @@ def saved_ids(api):
         api.delete(f"saved/{saved_id}")
 
 
-@pytest.fixture
-def alert(root, base):
-    """A scheduled alert, switched off and with no destination; one ingested row creates its stream."""
-    stream = "ar_api_stream"
-    resp = root.post(f"{base}api/{ORG_ID}/{stream}/_json", json=[{"level": "error", "message": "checkout failed"}])
-    assert resp.status_code == 200, f"ingest: {resp.status_code} {resp.text[:300]}"
-    name = unique("ar_api_alert").replace("-", "_")
-    body = {
+def _quiet_alert(name, stream):
+    """A scheduled alert that is switched off, so it never fires."""
+    return {
         "name": name,
         "stream_type": "logs",
         "stream_name": stream,
@@ -287,11 +292,85 @@ def alert(root, base):
         },
         "destinations": [], "context_attributes": {}, "row_template": "", "enabled": False,
     }
-    resp = root.post(f"{base}api/v2/{ORG_ID}/alerts?folder=default", json=body)
-    assert resp.status_code == 200, f"alert create: {resp.status_code} {resp.text[:300]}"
-    alert_id = resp.json()["id"]
-    yield {"id": alert_id, "name": name}
-    root.delete(f"{base}api/v2/{ORG_ID}/alerts/{alert_id}?folder=default")
+
+
+def _firing_alert(name, stream):
+    """A scheduled alert that fires on its stream's one error row, checked every minute; off until a test turns it on."""
+    return {
+        "name": name,
+        "stream_type": "logs",
+        "stream_name": stream,
+        "is_real_time": False,
+        "query_condition": {
+            "type": "sql", "conditions": None, "promql": "", "promql_condition": None,
+            "sql": f'SELECT service_name, count(*) AS cnt FROM "{stream}" WHERE level = \'error\' GROUP BY service_name',
+            "search_event_type": "ui", "vrl_function": None, "multi_time_range": [],
+        },
+        "trigger_condition": {
+            "period": 10, "operator": ">=", "threshold": 1, "frequency": 1, "cron": "", "silence": 0,
+            "frequency_type": "minutes", "timezone": "UTC", "tolerance_in_secs": 0,
+        },
+        "destinations": [], "context_attributes": {}, "row_template": "", "enabled": False,
+    }
+
+
+@pytest.fixture
+def new_alert(root, base):
+    """Creates scheduled alerts with no destination, switched off; each is switched off again and deleted afterwards.
+
+    `fires=True` gives the alert its own stream and a query that matches the one row in it, so it fires once a test
+    switches it on with `turn_on`. Other keywords replace fields of the alert body.
+    """
+    alerts = f"{base}api/v2/{ORG_ID}/alerts"
+    created = []
+
+    def create(fires=False, **changes):
+        name = unique("ar_api_alert").replace("-", "_")
+        stream = unique("ar_api_fire").replace("-", "_") if fires else "ar_api_stream"
+        row = {"level": "error", "service_name": f"svc_{name}", "message": "checkout failed"}
+        resp = root.post(f"{base}api/{ORG_ID}/{stream}/_json", json=[row])
+        assert resp.status_code == 200, f"ingest: {resp.status_code} {resp.text[:300]}"
+        body = {**(_firing_alert if fires else _quiet_alert)(name, stream), **changes}
+        resp = root.post(f"{alerts}?folder=default", json=body)
+        assert resp.status_code == 200, f"alert create: {resp.status_code} {resp.text[:300]}"
+        alert_id = resp.json()["id"]
+        created.append(alert_id)
+
+        def turn_on():
+            resp = root.patch(f"{alerts}/{alert_id}/enable?value=true&folder=default")
+            assert resp.status_code == 200, f"alert enable: {resp.status_code} {resp.text[:300]}"
+
+        return {"id": alert_id, "name": name, "turn_on": turn_on}
+
+    yield create
+    for alert_id in created:
+        root.patch(f"{alerts}/{alert_id}/enable?value=false&folder=default")
+        root.delete(f"{alerts}/{alert_id}?folder=default")
+
+
+@pytest.fixture
+def alert(new_alert):
+    """A scheduled alert, switched off and with no destination; one ingested row creates its stream."""
+    return new_alert()
+
+
+@pytest.fixture
+def analysis():
+    """Scripts the next incident analysis: `analysis(cause, hold_secs)` makes it end with that cause after that long."""
+    try:
+        health = requests.get(f"{MOCK_URL}/_mock/health", timeout=3).json()
+        requests.get(f"{O2AI_MOCK_URL}/_mock/health", timeout=3).raise_for_status()
+    except (requests.RequestException, ValueError) as e:
+        skip_or_fail(f"The o2-ai mock does not answer at {O2AI_MOCK_URL}: {e}.")
+    if not health.get("forwards_to_o2ai"):
+        skip_or_fail("The agent mock was started without --o2ai-url, so no incident analysis reaches the o2-ai mock.")
+
+    def script(cause, hold_secs=0):
+        answer = {"report": f"# Analysis\n\n{cause}\n", "probable_cause": cause, "hold_secs": hold_secs}
+        resp = requests.post(f"{O2AI_MOCK_URL}/_mock/script", json={"responses": [answer]}, timeout=REQUEST_TIMEOUT)
+        resp.raise_for_status()
+
+    return script
 
 
 @pytest.fixture
