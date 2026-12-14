@@ -540,7 +540,6 @@ import {
   readFieldShapes,
   shapeQuerySql,
   slotFields,
-  slotsFromConditions,
   slotsFromForm,
   thresholdPaths,
   withCaseVariants,
@@ -1319,11 +1318,7 @@ const helpText = computed(() => {
 
 // The form is the source of truth: what step 2 changed in a starter's query reads back here.
 const formSlots = computed(() =>
-  props.applied && props.active
-    ? slotsFromForm(props.active, read, slots)
-    : props.defaultPick && !isMetrics.value
-      ? slotsFromConditions(read)
-      : {},
+  props.applied && props.active ? slotsFromForm(props.active, read, slots) : {},
 );
 watch(
   () => JSON.stringify(formSlots.value, (_, v) => (v === undefined ? null : v)),

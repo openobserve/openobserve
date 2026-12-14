@@ -77,15 +77,11 @@ vi.mock("@/composables/alerts/useStreamDiscovery", async (importOriginal) => {
 });
 
 // Stands in for AddAlert: it writes what a chip fills into the form and folds step 1 away and back.
-const mountStep = (
-  stream: "metrics" | "logs" = "metrics",
-  formContext?: object,
-  carried?: Record<string, unknown>,
-) => {
-  const values = reactive<Record<string, unknown>>({ ...carried });
+const mountStep = (stream: "metrics" | "logs" = "metrics", formContext?: object) => {
+  const values = reactive<Record<string, unknown>>({});
   const form = { useStore: <R>(pick: (s: any) => R) => computed(() => pick({ values })) };
   const shown = ref(true);
-  const active = ref<string | null>(carried ? "countWhere" : null);
+  const active = ref<string | null>(null);
   const applied = ref(false);
   const fills: IntentFill[] = [];
   const Host = defineComponent({
@@ -108,7 +104,6 @@ const mountStep = (
               showLibrary: false,
               active: active.value,
               applied: applied.value,
-              defaultPick: !!carried && !applied.value,
               onApply: ({ fill }: { fill: IntentFill }) => {
                 fills.push(fill);
                 Object.entries(fill.values).forEach(([path, v]) => set(values, path, v));
@@ -198,33 +193,6 @@ describe("AlertIntentStart", () => {
     await flushPromises();
     expect(conditionWaits.value).toBeNull();
     wrapper.unmount();
-  });
-
-  it("shows the filter and threshold a form arrives with, not a hold on the empty sentence", async () => {
-    const conditionWaits = ref<unknown>(null);
-    const { wrapper, select } = mountStep(
-      "logs",
-      { conditionWaits },
-      {
-        query_condition: {
-          type: "custom",
-          conditions: {
-            filterType: "group",
-            logicalOperator: "AND",
-            groupId: "g",
-            conditions: [
-              { filterType: "condition", column: "level", operator: "=", value: "error", id: "c" },
-            ],
-          },
-        },
-        trigger_condition: { operator: ">=", threshold: 1 },
-      },
-    );
-    await flushPromises();
-    expect(select("field").props("modelValue")).toBe("level");
-    expect(select("value").props("modelValue")).toEqual(["error"]);
-    expect(wrapper.find('[data-test="add-alert-intent-threshold-waits"]').exists()).toBe(false);
-    expect(conditionWaits.value).toBeNull();
   });
 
   it("leaves which events a per-event alert fires on to the user, and flags a typed value no event carried", async () => {

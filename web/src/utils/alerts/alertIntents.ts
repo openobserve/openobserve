@@ -1011,18 +1011,6 @@ export function slotsFromForm(
   return intent === "metricAbove" ? { agg: aggregation.function, groups } : {};
 }
 
-/** The one plain filter a form arrived with (from Logs or a saved alert), so the sentence shows what will save. */
-export function slotsFromConditions(read: (path: string) => unknown): Partial<IntentSlots> {
-  const list = read("query_condition.conditions.conditions");
-  const one = Array.isArray(list) && list.length === 1 ? list[0] : null;
-  if (!one || one.filterType !== "condition" || !one.column) return {};
-  if (one.operator === "=" && typeof one.value === "string")
-    return { field: one.column, values: [one.value] };
-  if (one.operator === "in" && Array.isArray(one.value))
-    return { field: one.column, values: one.value.map(String) };
-  return {};
-}
-
 export interface ThresholdPaths {
   operator: string;
   value: string;
