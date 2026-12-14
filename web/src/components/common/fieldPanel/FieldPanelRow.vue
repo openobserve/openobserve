@@ -102,29 +102,8 @@
         </OButton>
       </template>
     </template>
-    <template v-if="showInteresting || valuesStatus" #trailing>
-      <span v-if="valuesStatus" class="contents">
-        <span
-          v-if="valuesStatus === 'refreshing'"
-          class="inline-flex h-6 w-6 shrink-0 items-center justify-center"
-          :data-test="`field-panel-row-values-updating-${field.name}`"
-        >
-          <OSpinner size="xs" instant />
-        </span>
-        <OButton
-          v-else
-          variant="ghost-warning"
-          size="icon"
-          class="gap-0!"
-          :aria-label="refreshLabel"
-          :data-test="`field-panel-row-refresh-values-${field.name}`"
-          @click.stop="emit('refresh-values', field.name)"
-        >
-          <OIcon name="refresh" size="sm" />
-          <OTooltip :content="refreshLabel" />
-        </OButton>
-      </span>
-      <span v-if="showInteresting" class="contents">
+    <template v-if="showInteresting" #trailing>
+      <span class="contents">
         <OButton
           :data-test="`log-search-index-list-interesting-${field.name}-field-btn`"
           variant="ghost-neutral"
@@ -149,8 +128,7 @@ import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OFieldRow from "@/lib/lists/FieldList/OFieldRow.vue";
 import OFieldLabel from "@/lib/lists/FieldList/OFieldLabel.vue";
-import OSpinner from "@/lib/feedback/Spinner/OSpinner.vue";
-import type { ChipSpec, FieldAction, FieldValuesStatus, PanelField } from "./fieldPanel.types";
+import type { ChipSpec, FieldAction, PanelField } from "./fieldPanel.types";
 
 // Pages whose e2e suites address rows by the logs ids; any other page's rows are scoped by its prefix.
 const LOGS_ROW_ID_PAGES = new Set([
@@ -177,7 +155,6 @@ const props = withDefaults(
     filterBlocked?: boolean;
     groupBy?: boolean;
     grouped?: boolean;
-    valuesStatus?: FieldValuesStatus | null;
   }>(),
   {
     expandable: false,
@@ -192,7 +169,6 @@ const props = withDefaults(
     filterBlocked: false,
     groupBy: false,
     grouped: false,
-    valuesStatus: null,
   },
 );
 
@@ -202,7 +178,6 @@ const emit = defineEmits<{
   "toggle-interesting": [field: PanelField];
   chip: [field: PanelField, target: string];
   "group-by": [name: string];
-  "refresh-values": [name: string];
 }>();
 
 const { t } = useI18nTyped();
@@ -243,10 +218,6 @@ const showLockedColumn = computed(
 
 const showInteresting = computed(
   () => props.actions.includes("interesting") && props.field.isSchemaField && !isTimestamp.value,
-);
-
-const refreshLabel = computed(() =>
-  props.valuesStatus === "failed" ? t("search.retryCountsRefresh") : t("search.refreshStaleCounts"),
 );
 
 const columnLabel = computed(() =>
