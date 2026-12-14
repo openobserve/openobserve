@@ -111,6 +111,10 @@ pub struct CreateTeamRequest {
     pub timezone: String,
     #[serde(default)]
     pub description: Option<String>,
+    /// Defaulted so a missing list reaches the service and is refused as a 400, not a 422.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub members: Vec<String>,
 }
 
 fn default_timezone() -> String {
@@ -519,6 +523,47 @@ pub struct RemoveMemberQuery {
     pub user_email: String,
 }
 
+/// The UI leaves a team's page on `team_deleted`; its own roster may be stale.
+#[derive(Debug, serde::Serialize, utoipa::ToSchema)]
+pub struct RemoveMemberResponse {
+    pub code: u16,
+    pub message: String,
+    pub team_deleted: bool,
+}
+
+/// Everyone being removed from the org, comma-separated, read as one removal.
+#[derive(Debug, Deserialize)]
+pub struct LeaveImpactQuery {
+    pub user_emails: String,
+}
+
+impl LeaveImpactQuery {
+    pub fn emails(&self) -> Vec<String> {
+        self.user_emails
+            .split(',')
+            .map(str::trim)
+            .filter(|e| !e.is_empty())
+            .map(String::from)
+            .collect()
+    }
+}
+
+/// Whether a team could be deleted now; `reason` is the refusal `delete_team` would give.
+#[derive(Debug, PartialEq, serde::Serialize, utoipa::ToSchema)]
+pub struct DeleteBlockerResponse {
+    pub blocked: bool,
+    pub reason: Option<String>,
+}
+
+impl From<Option<String>> for DeleteBlockerResponse {
+    fn from(reason: Option<String>) -> Self {
+        Self {
+            blocked: reason.is_some(),
+            reason,
+        }
+    }
+}
+
 #[derive(Debug, Default, Deserialize)]
 pub struct UnroutedQuery {
     /// A dismissed entry is kept, not deleted — the evidence matters — so asking back is opt-in.
@@ -633,6 +678,7 @@ fn to_response(e: anyhow::Error) -> Response {
         | Some(OncallError::TeamNamedByAlerts { .. })
         | Some(OncallError::TeamNamedByIntegrations { .. })
         | Some(OncallError::TeamHasOpenPages { .. })
+        | Some(OncallError::LastMemberStays { .. })
         | Some(OncallError::PathTaken(_)) => StatusCode::CONFLICT,
         Some(OncallError::Invalid(_)) => StatusCode::BAD_REQUEST,
         Some(OncallError::Verification(refusal)) => return refusal_response(refusal),
@@ -790,14 +836,26 @@ fn unchanged() -> serde_json::Value {
     serde_json::json!({ "changed": false })
 }
 
-/// The page record with the verb's answer beside it under `ack`.
+/// The page record with the verb's answer beside it under `ack`; a press that changed nothing
+/// is marked so its audit row carries no `action`.
 #[cfg(feature = "enterprise")]
-async fn page_with_ack(org_id: &str, response_id: &str, ack: serde_json::Value) -> Response {
+async fn page_with_ack(
+    org_id: &str,
+    response_id: &str,
+    ack: serde_json::Value,
+    action: config::meta::audit::ChangeAction,
+) -> Response {
+    let changed = ack.get("changed").and_then(serde_json::Value::as_bool);
+    let change = config::meta::audit::AuditChange {
+        action: Some(action),
+        ..Default::default()
+    }
+    .if_changed(changed.unwrap_or(true));
     match infra::table::oncall_responses::get(org_id, response_id).await {
         Ok(Some(record)) => {
             let mut body = serde_json::to_value(record.for_reader()).unwrap_or_default();
             body["ack"] = ack;
-            MetaHttpResponse::json(body)
+            change.attach(MetaHttpResponse::json(body))
         }
         Ok(None) => MetaHttpResponse::not_found("Response not found"),
         Err(e) => internal_error("page read", &e),
@@ -895,10 +953,15 @@ pub async fn create_team(
             &body.name,
             &body.timezone,
             body.description,
+            &body.members,
         )
         .await
         {
-            Ok(team) => MetaHttpResponse::json(team),
+            Ok(team) => config::meta::audit::AuditChange::created(
+                config::meta::audit::ObjectType::OncallTeam,
+                &team.id,
+            )
+            .attach(MetaHttpResponse::json(team)),
             Err(e) => to_response(e),
         }
     }
@@ -1178,7 +1241,10 @@ pub async fn add_member(
         ("team_id" = String, Path, description = "Team ID"),
         ("user_email" = String, Query, description = "Member email"),
     ),
-    responses((status = 200, description = "Success", content_type = "application/json", body = MetaHttpResponse)),
+    responses(
+        (status = 200, description = "Success", content_type = "application/json", body = RemoveMemberResponse),
+        (status = 409, description = "The last member of a team that cannot be deleted", content_type = "application/json", body = Object),
+    ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "OnCall", "operation": "delete"})),
         ("x-o2-mcp" = json!({"enabled": false}))
@@ -1201,14 +1267,24 @@ pub async fn remove_member(
         )
         .await
         {
-            Ok(released_pages) => {
+            Ok(removed) => {
                 openobserve_core::alerts::ack::release_leaver_pages(
                     &org_id,
-                    &released_pages,
+                    &removed.released_pages,
                     &q.user_email,
+                    "left the team",
                 )
                 .await;
-                MetaHttpResponse::ok("Member removed")
+                let message = if removed.team_deleted {
+                    "Member removed; they were the team's last member, so the team was deleted"
+                } else {
+                    "Member removed"
+                };
+                MetaHttpResponse::json(RemoveMemberResponse {
+                    code: StatusCode::OK.as_u16(),
+                    message: message.to_string(),
+                    team_deleted: removed.team_deleted,
+                })
             }
             Err(e) => to_response(e),
         }
@@ -1216,6 +1292,88 @@ pub async fn remove_member(
     #[cfg(not(feature = "enterprise"))]
     {
         let _ = (org_id, team_id, q);
+        MetaHttpResponse::forbidden("Not Supported")
+    }
+}
+
+// The body type exists only in the enterprise crate.
+#[cfg_attr(feature = "enterprise", utoipa::path(
+    get,
+    path = "/{org_id}/oncall/leave-impact",
+    context_path = "/api",
+    tag = "OnCall",
+    operation_id = "GetOnCallLeaveImpact",
+    summary = "What removing a user from the org does to its on-call teams",
+    security(("Authorization" = [])),
+    params(
+        ("org_id" = String, Path, description = "Organization name"),
+        ("user_emails" = String, Query, description = "Comma-separated emails of everyone being removed together"),
+    ),
+    responses((status = 200, description = "Teams deleted and teams left empty", content_type = "application/json", body = o2_enterprise::enterprise::oncall::service::LeaveImpact)),
+    extensions(
+        ("x-o2-ratelimit" = json!({"module": "OnCall", "operation": "get"})),
+        ("x-o2-mcp" = json!({"enabled": false}))
+    )
+))]
+pub async fn get_leave_impact(
+    Path(org_id): Path<String>,
+    Query(q): Query<LeaveImpactQuery>,
+    #[cfg(feature = "enterprise")] Headers(user_email): Headers<UserEmail>,
+) -> Response {
+    #[cfg(feature = "enterprise")]
+    {
+        if !allowed(&org_id, &user_email.user_id, CONFIG, "GET").await {
+            return MetaHttpResponse::forbidden("Forbidden");
+        }
+        match o2_enterprise::enterprise::oncall::service::leave_impact(&org_id, &q.emails()).await {
+            Ok(impact) => MetaHttpResponse::json(impact),
+            Err(e) => to_response(e),
+        }
+    }
+    #[cfg(not(feature = "enterprise"))]
+    {
+        let _ = (org_id, q);
+        MetaHttpResponse::forbidden("Not Supported")
+    }
+}
+
+#[utoipa::path(
+    get,
+    path = "/{org_id}/oncall/teams/{team_id}/delete-blocker",
+    context_path = "/api",
+    tag = "OnCall",
+    operation_id = "GetOnCallTeamDeleteBlocker",
+    summary = "Why an on-call team cannot be deleted now, if it cannot",
+    security(("Authorization" = [])),
+    params(
+        ("org_id" = String, Path, description = "Organization name"),
+        ("team_id" = String, Path, description = "Team ID"),
+    ),
+    responses((status = 200, description = "Whether the team is blocked from deletion, and why", content_type = "application/json", body = DeleteBlockerResponse)),
+    extensions(
+        ("x-o2-ratelimit" = json!({"module": "OnCall", "operation": "get"})),
+        ("x-o2-mcp" = json!({"enabled": false}))
+    )
+)]
+pub async fn get_team_delete_blocker(
+    Path((org_id, team_id)): Path<(String, String)>,
+    #[cfg(feature = "enterprise")] Headers(user_email): Headers<UserEmail>,
+) -> Response {
+    #[cfg(feature = "enterprise")]
+    {
+        if !allowed(&org_id, &user_email.user_id, CONFIG, "GET").await {
+            return MetaHttpResponse::forbidden("Forbidden");
+        }
+        match o2_enterprise::enterprise::oncall::service::team_delete_blocker(&org_id, &team_id)
+            .await
+        {
+            Ok(reason) => MetaHttpResponse::json(DeleteBlockerResponse::from(reason)),
+            Err(e) => to_response(e),
+        }
+    }
+    #[cfg(not(feature = "enterprise"))]
+    {
+        let _ = (org_id, team_id);
         MetaHttpResponse::forbidden("Not Supported")
     }
 }
@@ -2150,6 +2308,63 @@ fn ack_status_refusal(
     }
 }
 
+/// Acknowledges a linked page as the link's user; true when the ack changed something.
+#[cfg(feature = "enterprise")]
+async fn ack_from_link(
+    claims: &o2_enterprise::enterprise::oncall::token::AckClaims,
+    problem: Option<&openobserve_core::alerts::ack::Problem>,
+) -> Result<bool, Response> {
+    use config::meta::audit::{AuditCtx, Channel, audit_ctx};
+
+    let ctx = AuditCtx::user(
+        claims.user_email.clone(),
+        Channel::Link,
+        config::ider::generate_trace_id(),
+    );
+    audit_ctx::scope(ctx, async {
+        let ack = acknowledge_page(
+            &claims.org_id,
+            &claims.response_id,
+            problem,
+            &claims.user_email,
+            openobserve_core::alerts::ack::Verb::Acknowledge,
+            config::meta::alerts::ack::AckSource::Oncall,
+        )
+        .await?;
+        let changed = ack["changed"].as_bool() == Some(true);
+        if changed {
+            record_page_change(
+                &claims.org_id,
+                &claims.response_id,
+                problem,
+                config::meta::audit::ChangeAction::Ack,
+                "acknowledged from the emailed link",
+            );
+        }
+        Ok(changed)
+    })
+    .await
+}
+
+/// The change row of a page action taken by link or phone: on its alert or incident, else the page.
+#[cfg(feature = "enterprise")]
+fn record_page_change(
+    org_id: &str,
+    response_id: &str,
+    problem: Option<&openobserve_core::alerts::ack::Problem>,
+    action: config::meta::audit::ChangeAction,
+    reason: &str,
+) {
+    let (object_type, object_id) = problem.map_or(
+        (config::meta::audit::ObjectType::OncallResponse, response_id),
+        crate::request::alerts::ack::problem_object,
+    );
+    audit::record_change(audit::Change {
+        reason: Some(format!("{reason} (page {response_id})")),
+        ..audit::Change::new(org_id, object_type, object_id, action)
+    });
+}
+
 /// The team a linked record belongs to, for its name and zone; unreadable is only logged.
 #[cfg(feature = "enterprise")]
 async fn team_of(record: &config::meta::oncall::Response) -> Option<config::meta::oncall::Team> {
@@ -2239,17 +2454,8 @@ pub async fn acknowledge(
             };
             match page_is_closed(&claims.org_id, &claims.response_id).await {
                 Ok(true) => false,
-                Ok(false) => match acknowledge_page(
-                    &claims.org_id,
-                    &claims.response_id,
-                    problem.as_ref(),
-                    &claims.user_email,
-                    openobserve_core::alerts::ack::Verb::Acknowledge,
-                    config::meta::alerts::ack::AckSource::Oncall,
-                )
-                .await
-                {
-                    Ok(ack) => ack["changed"].as_bool() == Some(true),
+                Ok(false) => match ack_from_link(&claims, problem.as_ref()).await {
+                    Ok(changed) => changed,
                     Err(resp) => return resp,
                 },
                 Err(e) => return crate::request::alerts::ack::error_response(e),
@@ -2453,7 +2659,7 @@ async fn voice_ack_if_active(
         .into_response()
 }
 
-/// A phone key acts under the one rule, as the page's buttons do; a refusal is heard, not thrown.
+/// A phone key acts as the called user, so its change rows name them and the phone.
 #[cfg(feature = "enterprise")]
 async fn act_by_phone(
     org_id: String,
@@ -2461,7 +2667,29 @@ async fn act_by_phone(
     actor: String,
     action: o2_enterprise::enterprise::oncall::notify::PhoneAction,
 ) -> Result<o2_enterprise::enterprise::oncall::notify::PressOutcome, anyhow::Error> {
-    use o2_enterprise::enterprise::oncall::{notify::PhoneAction, service};
+    use config::meta::audit::{AuditCtx, Channel, audit_ctx};
+
+    let ctx = AuditCtx::user(
+        actor.clone(),
+        Channel::Phone,
+        config::ider::generate_trace_id(),
+    );
+    audit_ctx::scope(ctx, press_by_phone(org_id, response_id, actor, action)).await
+}
+
+/// A phone key acts under the one rule, as the page's buttons do; a refusal is heard, not thrown.
+#[cfg(feature = "enterprise")]
+async fn press_by_phone(
+    org_id: String,
+    response_id: String,
+    actor: String,
+    action: o2_enterprise::enterprise::oncall::notify::PhoneAction,
+) -> Result<o2_enterprise::enterprise::oncall::notify::PressOutcome, anyhow::Error> {
+    use config::meta::audit::ChangeAction;
+    use o2_enterprise::enterprise::oncall::{
+        notify::{PhoneAction, PressOutcome},
+        service,
+    };
     use openobserve_core::alerts::ack::{self, AckError};
 
     let problem = match page_problem_of(&org_id, &response_id, &actor, ack::Act::Ack).await {
@@ -2490,28 +2718,75 @@ async fn act_by_phone(
         PhoneAction::Acknowledge => {
             let source = config::meta::alerts::ack::AckSource::Oncall;
             let acked = match problem.as_ref() {
-                Some(p) => ack::acknowledge(p, &actor, source).await.map(|_| ()),
-                None => o2_enterprise::enterprise::oncall::escalation::acknowledge_as(
+                Some(p) => ack::acknowledge(p, &actor, source)
+                    .await
+                    .map(|ack| ack.changed),
+                None => orphan_ack_by_phone(&org_id, &response_id, &actor)
+                    .await
+                    .map_err(|e| AckError::Internal(e.to_string())),
+            };
+            match acked {
+                Ok(true) => record_page_change(
                     &org_id,
                     &response_id,
-                    &actor,
-                )
-                .await
-                .map(|after| responded_to(&after))
-                .map_err(|e| AckError::Internal(e.to_string())),
-            };
-            if let Err(e) = acked {
-                anyhow::bail!("acknowledge by phone: {e:?}");
+                    problem.as_ref(),
+                    ChangeAction::Ack,
+                    "acknowledged by phone",
+                ),
+                Ok(false) => {}
+                Err(e) => anyhow::bail!("acknowledge by phone: {e:?}"),
             }
             service::phone_ack_outcome(&org_id, &response_id, &actor).await
         }
         PhoneAction::Resolve => {
             let outcome = service::phone_resolve(&org_id, &response_id, &actor).await?;
             end_ack_by_phone(&org_id, &response_id, problem.as_ref(), &actor).await?;
+            // Key 6 resolves the page and ends the problem's ack; the incident stays open.
+            if outcome == PressOutcome::Resolved {
+                record_page_change(
+                    &org_id,
+                    &response_id,
+                    None,
+                    ChangeAction::Resolve,
+                    "resolved by phone",
+                );
+            }
             Ok(outcome)
         }
-        PhoneAction::Escalate => service::phone_escalate(&org_id, &response_id, &actor).await,
+        PhoneAction::Escalate => {
+            let outcome = service::phone_escalate(&org_id, &response_id, &actor).await?;
+            if matches!(
+                outcome,
+                PressOutcome::Escalated
+                    | PressOutcome::EscalatedToNobody
+                    | PressOutcome::EscalationFailed
+            ) {
+                record_page_change(
+                    &org_id,
+                    &response_id,
+                    None,
+                    ChangeAction::Update,
+                    "escalated by phone",
+                );
+            }
+            Ok(outcome)
+        }
     }
+}
+
+/// Acknowledges a page whose alert or incident is gone; true when its holder changed.
+#[cfg(feature = "enterprise")]
+async fn orphan_ack_by_phone(
+    org_id: &str,
+    response_id: &str,
+    actor: &str,
+) -> Result<bool, anyhow::Error> {
+    let before = infra::table::oncall_responses::get(org_id, response_id).await?;
+    let after =
+        o2_enterprise::enterprise::oncall::escalation::acknowledge_as(org_id, response_id, actor)
+            .await?;
+    responded_to(&after);
+    Ok(before.is_some_and(|b| (b.acked_by, b.acked_at) != (after.acked_by, after.acked_at)))
 }
 
 /// Press 6 ends the problem's ack once the page is closed; a page whose alert is gone has none.
@@ -2924,7 +3199,11 @@ pub async fn resolve_response(
                 return error_response(e);
             }
         }
-        MetaHttpResponse::json(record.for_reader())
+        let change = config::meta::audit::AuditChange {
+            action: Some(config::meta::audit::ChangeAction::Resolve),
+            ..Default::default()
+        };
+        change.attach(MetaHttpResponse::json(record.for_reader()))
     }
     #[cfg(not(feature = "enterprise"))]
     {
@@ -3283,7 +3562,15 @@ pub async fn acknowledge_response(
                 Err(resp) => return resp,
             };
         match page_is_closed(&org_id, &response_id).await {
-            Ok(true) => return page_with_ack(&org_id, &response_id, unchanged()).await,
+            Ok(true) => {
+                return page_with_ack(
+                    &org_id,
+                    &response_id,
+                    unchanged(),
+                    config::meta::audit::ChangeAction::Ack,
+                )
+                .await;
+            }
             Ok(false) => {}
             Err(e) => return crate::request::alerts::ack::error_response(e),
         }
@@ -3298,7 +3585,15 @@ pub async fn acknowledge_response(
         )
         .await
         {
-            Ok(ack) => page_with_ack(&org_id, &response_id, ack).await,
+            Ok(ack) => {
+                page_with_ack(
+                    &org_id,
+                    &response_id,
+                    ack,
+                    config::meta::audit::ChangeAction::Ack,
+                )
+                .await
+            }
             Err(resp) => resp,
         }
     }
@@ -3360,7 +3655,15 @@ pub async fn unacknowledge_response(
             Err(resp) => return resp,
         };
         match page_is_closed(&org_id, &response_id).await {
-            Ok(true) => return page_with_ack(&org_id, &response_id, unchanged()).await,
+            Ok(true) => {
+                return page_with_ack(
+                    &org_id,
+                    &response_id,
+                    unchanged(),
+                    config::meta::audit::ChangeAction::Update,
+                )
+                .await;
+            }
             Ok(false) => {}
             Err(e) => return error_response(e),
         }
@@ -3374,7 +3677,13 @@ pub async fn unacknowledge_response(
             },
             None => unchanged(),
         };
-        page_with_ack(&org_id, &response_id, ack).await
+        page_with_ack(
+            &org_id,
+            &response_id,
+            ack,
+            config::meta::audit::ChangeAction::Update,
+        )
+        .await
     }
     #[cfg(not(feature = "enterprise"))]
     {
@@ -6304,6 +6613,65 @@ mod tests {
             .await
             .unwrap();
         assert!(String::from_utf8_lossy(&body).contains("grafana"));
+    }
+
+    /// R4: the last member of a team that cannot be deleted is a conflict naming why.
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn test_a_last_member_who_stays_is_a_conflict_naming_the_blocker() {
+        use o2_enterprise::enterprise::oncall::service::OncallError;
+        let e = OncallError::LastMemberStays {
+            user_email: "ana@x.io".to_string(),
+            team: "Payments".to_string(),
+            blocker: Box::new(OncallError::IsDefaultTeam("Payments".to_string())),
+        };
+        let resp = to_response(e.into());
+        assert_eq!(resp.status(), StatusCode::CONFLICT);
+        let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let text = String::from_utf8_lossy(&body);
+        assert!(
+            text.contains("ana@x.io") && text.contains("Payments"),
+            "{text}"
+        );
+    }
+
+    /// R7: one query names everyone removed together; blanks and spaces are not people.
+    #[test]
+    fn test_leave_impact_reads_every_named_email() {
+        let cases = [
+            ("a@x.io", vec!["a@x.io"]),
+            (" a@x.io , b@y.io ", vec!["a@x.io", "b@y.io"]),
+            ("a@x.io,,", vec!["a@x.io"]),
+            ("", vec![]),
+        ];
+        for (raw, want) in cases {
+            let q = LeaveImpactQuery {
+                user_emails: raw.to_string(),
+            };
+            assert_eq!(q.emails(), want, "{raw:?}");
+        }
+    }
+
+    /// L3: a reason means blocked, and the reason is passed through as is.
+    #[test]
+    fn test_a_delete_blocker_is_blocked_exactly_when_there_is_a_reason() {
+        let cases = [
+            (None, false),
+            (Some("Payments is the org's default team".to_string()), true),
+        ];
+        for (reason, blocked) in cases {
+            let got = DeleteBlockerResponse::from(reason.clone());
+            assert_eq!(got, DeleteBlockerResponse { blocked, reason });
+        }
+    }
+
+    /// R2: a body without `members` reaches the service, which refuses it as a 400.
+    #[test]
+    fn test_a_create_body_without_members_reads_as_an_empty_list() {
+        let body: CreateTeamRequest = serde_json::from_str(r#"{"name":"sre"}"#).unwrap();
+        assert!(body.members.is_empty());
     }
 
     async fn ack_replies(org: &str) -> Vec<(axum::http::StatusCode, Vec<u8>)> {

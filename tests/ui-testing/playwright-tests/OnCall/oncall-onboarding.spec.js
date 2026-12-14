@@ -39,8 +39,7 @@ const {
   isOnCallAvailable,
   createTeam,
   listTeams,
-  addTeamMembers,
-  removeTeamMember,
+  detachPolicyFromRotations,
   setTeamSchedule,
   rotation,
   createOwnershipRule,
@@ -60,6 +59,7 @@ const {
   requireMailSink,
   extractLinks,
   deleteAlertById,
+  deleteOrgUser,
 } = require('../utils/oncall-seed-ext.js');
 const { withFreshOrg } = require('../utils/first-event-helpers.js');
 
@@ -117,8 +117,7 @@ test.describe('On-call onboarding', {
   }, async ({ page }, testInfo) => {
     const prefix = uniqueName(`${workerPrefix(testInfo)}_preset`);
     const emails = await createOrgUsers(page, prefix, 4);
-    const team = await createTeam(page, { name: `${prefix}_team` });
-    await addTeamMembers(page, team.id, emails);
+    const team = await createTeam(page, { name: `${prefix}_team`, members: emails });
 
     const before = await getTeamSchedule(page, team.id);
     testLogger.info('TS-06.07 schedule before Quick start', {
@@ -223,9 +222,12 @@ test.describe('On-call onboarding', {
         await expect(list.getSetupCollapse(),
           'with no pages the checklist is the whole screen, so it offers nothing to hide it behind').toHaveCount(0);
 
+        // A team can no longer be empty, so "nobody staffed" is a member on no rotation.
         const team = await createTeam(page, { name: `${prefix}_team` });
+        await detachPolicyFromRotations(page, team.id);
+        await setTeamSchedule(page, team.id, { timezone: 'UTC', rotations: [] });
         await reload();
-        await expectSteps({ team: true, rotation: false }, 'a team with nobody in it');
+        await expectSteps({ team: true, rotation: false }, 'a team with nobody on a rotation');
 
         await deleteTeamById(page, team.id);
         await expect.poll(async () => (await listTeams(page)).length, { timeout: 30000 }).toBe(0);
@@ -233,8 +235,7 @@ test.describe('On-call onboarding', {
         await expectSteps({ team: false }, 'the only team was deleted, so a remembered tick would be stale');
 
         const [member] = await createOrgUsers(page, prefix, 1);
-        const staffed = await createTeam(page, { name: `${prefix}_staffed` });
-        await addTeamMembers(page, staffed.id, [member]);
+        const staffed = await createTeam(page, { name: `${prefix}_staffed`, members: [member] });
         await reload();
         await expectSteps({ team: true, rotation: true, policy: true, routing: false },
           'a staffed team with its default ladder, but nothing routed');
@@ -253,7 +254,8 @@ test.describe('On-call onboarding', {
         await expect(checklist, 'a fully configured org must draw no checklist').toHaveCount(0);
         await expect(list.getSetupBanner(), 'and no setup banner either').toHaveCount(0);
 
-        await removeTeamMember(page, staffed.id, member);
+        // Removing the last member of a team an alert names is refused, so the only member leaves the org instead.
+        await deleteOrgUser(page, member);
         await list.goto(stagedOrg);
         await expect(list.getSetupBanner(),
           'the only on-call person left the team, so the setup is unfinished again and must say so over the live list')
@@ -294,11 +296,10 @@ test.describe('On-call onboarding', {
     const users = await createOrgUsers(page, name, 2);
     const TEAM_ZONE = 'Asia/Kolkata';
 
-    const team = await createTeam(page, { name, timezone: TEAM_ZONE });
+    const team = await createTeam(page, { name, timezone: TEAM_ZONE, members: users });
     // A handover at a known absolute instant: 2026-03-04T00:00:00Z, which is
     // 05:30 the same day in Asia/Kolkata and never 00:00 in any other zone.
     const anchorMicros = Date.UTC(2026, 2, 4, 0, 0, 0) * 1000;
-    await addTeamMembers(page, team.id, users);
     await setTeamSchedule(page, team.id, {
       timezone: TEAM_ZONE,
       rotations: [rotation({ id: 'Primary', members: users, anchorMicros })],
@@ -416,8 +417,7 @@ test.describe('On-call onboarding', {
     await requireMailSink(test);
     const prefix = uniqueName(`${workerPrefix(testInfo)}_ack`);
     const emails = await createOrgUsers(page, prefix, 1);
-    const team = await createTeam(page, { name: `${prefix}_team` });
-    await addTeamMembers(page, team.id, emails);
+    const team = await createTeam(page, { name: `${prefix}_team`, members: emails });
     await setTeamSchedule(page, team.id, {
       timezone: 'UTC',
       rotations: [rotation({ id: 'Primary', members: emails })],

@@ -207,7 +207,8 @@ pub type RwBTreeMap<K, V> = tokio::sync::RwLock<BTreeMap<K, V>>;
 // 193: drop the old secret store tables and columns incl. organizations.org_incarnation;
 // rename `credential_values` back to `llm_secrets`.
 // 194: create org_secrets and org_secret_backends, the secret store tables.
-pub const DB_SCHEMA_VERSION: u64 = 194;
+// 195: add org_secret_backends.external_id for mapped AWS backends.
+pub const DB_SCHEMA_VERSION: u64 = 195;
 pub const DB_SCHEMA_KEY: &str = "/db_schema_version/";
 
 // global version variables
@@ -3139,13 +3140,6 @@ pub struct Limit {
     pub query_partition_by_secs: usize,
     #[env_config(name = "ZO_QUERY_PARTITION_MAX_NUM", default = 100)] // max number of partitions
     pub query_partition_max_num: usize,
-    // Default Config: Run Query Recommendation Analysis for last one hour for every hour
-    #[env_config(name = "ZO_QUERY_RECOMMENDATION_DURATION", default = 3600000000)] // microseconds
-    pub query_recommendation_duration: i64,
-    #[env_config(name = "ZO_QUERY_RECOMMENDATION_INTERVAL", default = 3600)] // seconds
-    pub query_recommendation_analysis_interval: i64,
-    #[env_config(name = "ZO_QUERY_RECOMMENDATION_TOP_K", default = 128)]
-    pub query_recommendation_top_k: usize,
     #[env_config(name = "ZO_INGEST_ALLOWED_UPTO", default = 5)] // in hours - in past
     pub ingest_allowed_upto: i64,
     pub ingest_allowed_upto_micro: i64,
@@ -3378,12 +3372,6 @@ pub struct Limit {
         help = "Max anomaly-detection jobs pulled per cycle and the worker-pool size. Only used when ZO_SCHEDULER_PER_MODULE_PULLERS=true. 0 inherits ZO_ALERT_SCHEDULE_CONCURRENCY."
     )]
     pub scheduler_anomaly_concurrency: i64,
-    #[env_config(
-        name = "ZO_SCHEDULER_QUERY_RECO_CONCURRENCY",
-        default = 0,
-        help = "Max query-recommendation jobs pulled per cycle and the worker-pool size. Only used when ZO_SCHEDULER_PER_MODULE_PULLERS=true. 0 inherits ZO_ALERT_SCHEDULE_CONCURRENCY."
-    )]
-    pub scheduler_query_reco_concurrency: i64,
     // Per-module poll cadence in seconds. 0 = inherit ZO_ALERT_SCHEDULE_INTERVAL (the alert pull
     // frequency). Only used when ZO_SCHEDULER_PER_MODULE_PULLERS=true. One var per module so each
     // puller can poll at its own rate (e.g. backfill slower, synthetics faster). The alert lane
@@ -3430,12 +3418,6 @@ pub struct Limit {
         help = "Poll cadence in seconds for the anomaly-detection puller. Only used when ZO_SCHEDULER_PER_MODULE_PULLERS=true. 0 inherits ZO_ALERT_SCHEDULE_INTERVAL."
     )]
     pub scheduler_anomaly_interval: i64,
-    #[env_config(
-        name = "ZO_SCHEDULER_QUERY_RECO_INTERVAL",
-        default = 0, // seconds
-        help = "Poll cadence in seconds for the query-recommendation puller. Only used when ZO_SCHEDULER_PER_MODULE_PULLERS=true. 0 inherits ZO_ALERT_SCHEDULE_INTERVAL."
-    )]
-    pub scheduler_query_reco_interval: i64,
     #[env_config(
         name = "ZO_SCHEDULER_ALERT_CALIBRATION_INTERVAL",
         default = 0, // seconds

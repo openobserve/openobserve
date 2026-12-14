@@ -49,6 +49,23 @@ describe("ODropdown", () => {
     expect(wrapper.find('[data-testid="content"]').exists()).toBe(true);
   });
 
+  const CAP = "max-h-[var(--reka-popper-available-height,75vh)]";
+  it.each([
+    [false, [`max-lg:${CAP}`, "max-lg:overflow-y-auto"], CAP],
+    [true, [CAP, "overflow-y-auto"], `max-lg:${CAP}`],
+  ])(
+    "caps the menu height on desktop only with fitViewport (%s)",
+    (fitViewport, present, absent) => {
+      const wrapper = mount(ODropdown, {
+        props: { open: true, fitViewport },
+        slots: { trigger: "<button>Open</button>", default: "<div>Menu</div>" },
+      });
+      const menu = wrapper.findAll('[role="menu"]').find((el) => el.classes().includes("min-w-40"));
+      expect(menu?.classes()).toEqual(expect.arrayContaining(present));
+      expect(menu?.classes()).not.toContain(absent);
+    },
+  );
+
   // A caller that opens a popover from an item must be able to stop focus going back to the trigger.
   it("forwards the content's close-auto-focus event", async () => {
     const wrapper = mount(ODropdown, {

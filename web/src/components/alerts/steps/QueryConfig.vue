@@ -845,6 +845,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       :searchable="false"
                       @update:model-value="onFrequencyUnitChange"
                     />
+                    <template v-if="checkEveryLookBackNote">
+                      <OIcon
+                        name="info"
+                        size="sm"
+                        class="text-text-secondary cursor-pointer"
+                        :label="checkEveryLookBackNote"
+                        data-test="alert-check-every-lookback-note"
+                      />
+                      <OTooltip :content="checkEveryLookBackNote" side="right" />
+                    </template>
 
                     <!-- Timezone (only for cron, inline) -->
                     <template v-if="frequencyMode === 'cron'">
@@ -1300,6 +1310,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       :searchable="false"
                       @update:model-value="onFrequencyUnitChange"
                     />
+                    <template v-if="checkEveryLookBackNote">
+                      <OIcon
+                        name="info"
+                        size="sm"
+                        class="text-text-secondary cursor-pointer"
+                        :label="checkEveryLookBackNote"
+                        data-test="alert-check-every-lookback-note"
+                      />
+                      <OTooltip :content="checkEveryLookBackNote" side="right" />
+                    </template>
                     <template v-if="frequencyMode === 'cron'">
                       <span class="inline-block max-w-37.5 min-w-37.5">
                         <OFormSelect
@@ -2914,6 +2934,19 @@ export default defineComponent({
 
     const frequencyMode = ref<"minutes" | "hours" | "cron">(initialFrequencyMode);
 
+    // AlertSettings records what the look back window put here; the note goes once the value changes.
+    // It names the shown value, which is in hours when the unit is hours.
+    const checkEveryLookBackNote = computed(() => {
+      const matched = fv("_ui.matchedLookBack")?.frequency;
+      const follows =
+        frequencyMode.value !== "cron" &&
+        matched !== undefined &&
+        Number(fv("trigger_condition.frequency")) === matched;
+      return follows
+        ? t("alerts.alertSettings.matchesLookBack", { value: checkEveryFrequency.value })
+        : "";
+    });
+
     // Seed the DISPLAY from the stored minutes at setup. The sync watcher below
     // is `immediate: false`, so loading a saved alert (frequency: 120) would
     // otherwise leave the input showing the default until trigger_condition next
@@ -3948,6 +3981,7 @@ export default defineComponent({
       removePromqlWarning,
       promqlValueError,
       checkEveryError,
+      checkEveryLookBackNote,
       havingValueError,
       filteredTimezones,
       timezoneSelectOptions,

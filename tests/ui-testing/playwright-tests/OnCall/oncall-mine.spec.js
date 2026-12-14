@@ -39,7 +39,6 @@ const {
   MICROS,
   isOnCallAvailable,
   createTeam,
-  addTeamMembers,
   setTeamSchedule,
   rotation,
   detachPolicyFromRotations,
@@ -139,8 +138,7 @@ test.describe('On-call — my duty, my inbox, my history', {
     expect(me, 'the suite runs as a real identity and the duty list is keyed on it').toBeTruthy();
 
     // One team that resolves and puts the caller on call.
-    const staffed = await createTeam(page, { name: `${name}_ok`, timezone: 'UTC' });
-    await addTeamMembers(page, staffed.id, [me]);
+    const staffed = await createTeam(page, { name: `${name}_ok`, timezone: 'UTC', members: [me] });
     await setTeamSchedule(page, staffed.id, {
       timezone: 'UTC',
       rotations: [rotation({ id: STAFFED_ROTATION, members: [me] })],
@@ -148,8 +146,7 @@ test.describe('On-call — my duty, my inbox, my history', {
 
     // And one the caller is on that staffs nobody — genuinely off duty, which
     // must be reported as such and NOT as unknown.
-    const idle = await createTeam(page, { name: `${name}_idle`, timezone: 'UTC' });
-    await addTeamMembers(page, idle.id, [me]);
+    const idle = await createTeam(page, { name: `${name}_idle`, timezone: 'UTC', members: [me] });
     await detachPolicyFromRotations(page, idle.id);
     await setTeamSchedule(page, idle.id, { timezone: 'UTC', rotations: [] });
 
@@ -236,8 +233,7 @@ test.describe('On-call — my duty, my inbox, my history', {
     test.setTimeout(420_000);
     const prefix = uniqueName(`${workerPrefix(testInfo)}_inbox`);
     const me = process.env.ZO_ROOT_USER_EMAIL;
-    const team = await createTeam(page, { name: `${prefix}_team`, timezone: 'UTC' });
-    await addTeamMembers(page, team.id, [me]);
+    const team = await createTeam(page, { name: `${prefix}_team`, timezone: 'UTC', members: [me] });
     await setTeamSchedule(page, team.id, {
       timezone: 'UTC',
       rotations: [rotation({ id: 'Primary', members: [me] })],
@@ -306,8 +302,7 @@ test.describe('On-call — my duty, my inbox, my history', {
     test.setTimeout(420_000);
     const prefix = uniqueName(`${workerPrefix(testInfo)}_iso`);
     const [mine, theirs] = await createOrgUsers(page, prefix, 2);
-    const team = await createTeam(page, { name: `${prefix}_team` });
-    await addTeamMembers(page, team.id, [mine, theirs]);
+    const team = await createTeam(page, { name: `${prefix}_team`, members: [mine, theirs] });
     // A rotation pages one person at a time; a whole-team first rung puts this one page in both inboxes.
     await setTeamPolicy(page, team.id, {
       rungs: [{ priority: 2, steps: [{ after_micros: 0, targets: [{ kind: 'whole_team' }] }], channels: ['email'] }],
@@ -414,8 +409,7 @@ test.describe('On-call — my duty, my inbox, my history', {
     test.setTimeout(900_000);
     const prefix = uniqueName(`${workerPrefix(testInfo)}_hist`);
     const emails = await createOrgUsers(page, prefix, 2);
-    const team = await createTeam(page, { name: `${prefix}_team` });
-    await addTeamMembers(page, team.id, emails);
+    const team = await createTeam(page, { name: `${prefix}_team`, members: emails });
     await setTeamSchedule(page, team.id, {
       timezone: 'UTC',
       rotations: [rotation({ id: 'Primary', members: emails })],

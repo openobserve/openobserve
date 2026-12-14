@@ -86,6 +86,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               @filter-builder-growth="filterBuilderGrowth = $event"
               @drill-down="onDrillDownTab"
               :drill-down-analyzing="drillDownAnalyzing"
+              :no-streams-in-org="
+                streamListLoaded &&
+                !searchObj.loadingStream &&
+                searchObj.data.stream.streamLists.length === 0
+              "
               :drill-down-active="drillDownActive || drillDownHeldBySql"
               @cancel-drill-down="searchResultRef?.cancelDrillDown()"
               :assistant-set="assistantSet"
@@ -178,6 +183,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       data-test="traces-search-index-list"
                       class="h-full"
                     >
+                      <template #no-stream>
+                        <div class="mt-1 w-full">
+                          <OEmptyState
+                            data-test="traces-search-no-stream-selected"
+                            preset="no-stream-selected"
+                            size="inline"
+                            icon="database"
+                          />
+                        </div>
+                      </template>
                       <template v-if="assistantSet.has('stream')" #picker-after>
                         <OTag
                           variant="primary-soft"
@@ -853,7 +868,8 @@ let pageGeneration = 0;
 let pageLoaded = false;
 // A landing claimed by a load the page left mid-way, replayed by the next load.
 let pendingLanding: { run: boolean } | null = null;
-let streamListLoaded = false;
+// Only a list this page loaded can prove the org empty; a pending or failed fetch keeps Run.
+const streamListLoaded = ref(false);
 // The view (stream, mode, query) whose results last landed; a failed re-run of the same view keeps them on screen.
 let lastSettledViewKey = "";
 // The page the rows on screen were read with; a failed refresh puts the pager back on it with them.
@@ -923,7 +939,7 @@ async function getStreamList(): Promise<{ fieldsReady: Promise<void> } | null> {
   try {
     const res = await getStreams("traces", false);
     if (generation !== pageGeneration) return null;
-    streamListLoaded = true;
+    streamListLoaded.value = true;
     searchObj.data.streamResults = res;
 
     if (res.list.length > 0) {
@@ -2123,7 +2139,7 @@ const isAutoRunOff = () => !!store.state.zoConfig?.auto_query_enabled && !search
 
 // Until this page has the list, an empty one means "not loaded yet"; a loaded list refreshes behind the results.
 const beginStreamLoad = () => {
-  if (!streamListLoaded || !searchObj.data.stream.streamLists.length) {
+  if (!streamListLoaded.value || !searchObj.data.stream.streamLists.length) {
     searchObj.loadingStream = true;
   }
 };
@@ -2278,6 +2294,7 @@ async function initializePage() {
   const leftOrg = lastOrg && lastOrg !== store.state.selectedOrganization.identifier ? lastOrg : "";
   if (leftOrg) {
     resetSearchObj();
+    streamListLoaded.value = false;
   }
   holdDrillDownFromUrl();
   restoreUrlQueryParams();
@@ -2381,6 +2398,7 @@ onActivated(async () => {
   if (searchObj.organizationIdentifier != store.state.selectedOrganization.identifier) {
     const leftOrg = searchObj.organizationIdentifier;
     resetSearchObj();
+    streamListLoaded.value = false;
     restoreUrlQueryParams();
     await loadPageData({ leftOrg });
     if (left()) return;

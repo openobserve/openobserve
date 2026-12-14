@@ -17,6 +17,7 @@ use std::sync::Arc;
 
 use config::{
     INDEX_FIELD_NAME_FOR_ALL, get_config,
+    meta::inverted_index::is_alphanumeric,
     tantivy::{query::contains_query::ContainsQuery, tokenizer::o2_collect_search_tokens},
 };
 use datafusion::{
@@ -42,8 +43,8 @@ use tantivy::{
 
 use super::physical::{
     conjunction, create_like_expr_with_not_null, create_str_match_expr, disjunction,
-    get_physical_column_name, get_physical_value, get_scalar_value, is_alphanumeric,
-    is_physical_column, is_physical_value, like_contains_pattern,
+    get_physical_column_name, get_physical_value, get_scalar_value, is_physical_column,
+    is_physical_value, like_contains_pattern,
 };
 use crate::datafusion::udf::{
     MATCH_FIELD_IGNORE_CASE_UDF_NAME, MATCH_FIELD_UDF_NAME, STR_MATCH_UDF_IGNORE_CASE_NAME,

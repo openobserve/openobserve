@@ -70,6 +70,27 @@ describe("formatAxisTickValue", () => {
     expect(formatAxisTickValue(1 / 3, "", "", 0)).toBe("0.333");
   });
 
+  it("without the axis step, keeps main's label for tiny ticks", () => {
+    expect(ticks([0, 2e-7, 1e-6, 1.2e-6], "", 2)).toEqual([
+      "0.00",
+      "0.00000",
+      "0.00000",
+      "0.00000",
+    ]);
+    expect(formatAxisTickValue(1.5e-9, "custom", " req", 2)).toBe("0.00000 req");
+  });
+
+  it("keeps main's labels for tiny ticks outside the named allowlist", () => {
+    expect(ticks([1e-12], "bytes", 2)).toEqual(["0.00B"]);
+    expect(ticks([1e-12], "percent", 2)).toEqual(["0.00%"]);
+    expect(ticks([1e-12], "currency-dollar", 2)).toEqual(["$0.00"]);
+    expect(formatAxisTickValue(1e-12, "bytes", "", 2, 5e-13)).toBe("0.00B");
+    expect(formatAxisTickValue(1e-12, "percent", "", 2, 5e-13)).toBe("0.00%");
+    expect(ticks([1.5e-9], "bytes", 2)).toEqual(["0.00000B"]);
+    expect(ticks([1.5e-9], "milliseconds", 2)).toEqual(["0.0015ns"]);
+    expect(ticks([1.5e-9], "percent", 2)).toEqual(["0.00000%"]);
+  });
+
   it("formats at the highest Decimals values without throwing", () => {
     for (const decimals of [94, 97, 100]) {
       expect(() => formatAxisTickValue(1 / 3, "", "", decimals), String(decimals)).not.toThrow();
@@ -84,6 +105,52 @@ describe("formatAxisTickValue", () => {
     expect(formatAxisTickValue(true, "boolean", "", 0)).toBe(
       formatUnitValue(getUnitValue(true, "boolean", "", 0)),
     );
+  });
+});
+
+describe("formatAxisTickValue with the axis step", () => {
+  const axis = (values: number[], step: number, unit = "", customUnit = "") =>
+    values.map((v) => formatAxisTickValue(v, unit, customUnit, 2, step));
+
+  it("switches to significant digits when the capped decimals cannot tell tiny ticks apart", () => {
+    expect(axis([0, 5e-10, 1e-9, 1.5e-9], 5e-10)).toEqual(["0.00", "5e-10", "1e-9", "1.5e-9"]);
+    expect(axis([-1.5e-9, 1.25e-9], 2.5e-10, "default")).toEqual(["-1.5e-9", "1.25e-9"]);
+    expect(axis([1.5e-9], 5e-10, "custom", " req")).toEqual(["1.5e-9 req"]);
+    expect(formatAxisTickValue(1.5e-9, "numbers", "", 0, 5e-10)).toBe("1.5e-9");
+  });
+
+  it("reads float noise far below the step as zero", () => {
+    expect(axis([-2.7755575615628914e-17, 0.2], 0.2)).toEqual(["0.00", "0.20"]);
+    expect(axis([-2.7755575615628914e-17], 0.2, "custom", " req")).toEqual(["0.00 req"]);
+    expect(axis([-2.7755575615628914e-17], 0.2, "bytes")).toEqual(["0.00B"]);
+  });
+
+  it("uses exponent form for every tick when the step needs it", () => {
+    expect(axis([0, 2e-7, 4e-7, 6e-7, 8e-7, 1e-6, 1.2e-6], 2e-7)).toEqual([
+      "0.00",
+      "2e-7",
+      "4e-7",
+      "6e-7",
+      "8e-7",
+      "1e-6",
+      "1.2e-6",
+    ]);
+    expect(axis([0, 5e-6, 1e-5, 1.5e-5, 2e-5], 5e-6)).toEqual([
+      "0.00",
+      "5e-6",
+      "1e-5",
+      "1.5e-5",
+      "2e-5",
+    ]);
+    expect(axis([2e-7, 1e-6], 2e-7, "custom", " req")).toEqual(["2e-7 req", "1e-6 req"]);
+  });
+
+  it("uses plain notation for every tick when the step has it", () => {
+    expect(axis([0, 3e-7, 1e-4, 2e-4], 1e-4)).toEqual(["0.00", "0.0000003", "0.0001", "0.0002"]);
+  });
+
+  it("leaves values far from a mispredicted step to the per-value rule", () => {
+    expect(axis([0.2, 1], 5e-10)).toEqual(["0.20", "1.00"]);
   });
 });
 

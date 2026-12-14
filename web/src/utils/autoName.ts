@@ -359,3 +359,11 @@ export function buildAlertAutoName(
 
   return name("streamAlert", { stream });
 }
+
+/** `name`, or the first free `name_2`, `name_3`, ... when `taken` already holds it. */
+export function withUniqueSuffix(name: string, taken: readonly string[]): string {
+  if (!name || !taken.includes(name)) return name;
+  let n = 2;
+  while (taken.includes(`${name}_${n}`)) n += 1;
+  return `${name}_${n}`;
+}

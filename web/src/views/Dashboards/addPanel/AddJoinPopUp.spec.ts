@@ -1,43 +1,48 @@
 import { mount, flushPromises } from "@vue/test-utils";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import AddJoinPopUp from "@/views/Dashboards/addPanel/AddJoinPopUp.vue";
+import OSelect from "@/lib/forms/Select/OSelect.vue";
 import { createStore } from "vuex";
 import { createI18n } from "vue-i18n";
 
+const STREAMS_BY_TYPE: Record<string, { name: string; storage_type: string }[]> = {
+  logs: [
+    { name: "stream1", storage_type: "disk" },
+    { name: "stream2", storage_type: "memory" },
+  ],
+  metrics: [
+    { name: "aaa_metric", storage_type: "disk" },
+    { name: "iv_9945_cpu", storage_type: "disk" },
+  ],
+  traces: [{ name: "default_traces", storage_type: "disk" }],
+};
+const listStreams = async (type: string) => ({ list: STREAMS_BY_TYPE[type] ?? [] });
+const getStreamsMock = vi.hoisted(() => vi.fn());
+getStreamsMock.mockImplementation(listStreams);
+
 // Mock composables
 vi.mock("@/composables/useStreams", () => ({
-  default: () => ({
-    getStreams: vi.fn().mockResolvedValue({
-      list: [
-        { name: "stream1", storage_type: "disk" },
-        { name: "stream2", storage_type: "memory" },
+  default: () => ({ getStreams: getStreamsMock }),
+}));
+
+const panelMock = vi.hoisted(() => ({
+  dashboardPanelData: {
+    data: {
+      queries: [
+        {
+          fields: { stream: "default_stream", stream_type: "logs" },
+          joins: [] as any[],
+        },
       ],
-    }),
-  }),
+    },
+    layout: {
+      currentQueryIndex: 0,
+    },
+  },
 }));
 
 vi.mock("@/composables/dashboard/useDashboardPanel", () => ({
-  default: () => ({
-    dashboardPanelData: {
-      data: {
-        queries: [
-          {
-            fields: { stream: "default_stream", stream_type: "logs" },
-            joins: [],
-          },
-        ],
-      },
-      layout: {
-        currentQueryIndex: 0,
-      },
-    },
-  }),
-}));
-
-vi.mock("@/composables/useLoading", () => ({
-  useLoading: (fn: any) => ({
-    execute: fn,
-  }),
+  default: () => panelMock,
 }));
 
 // Create i18n instance
@@ -399,5 +404,279 @@ describe("AddJoinPopUp", () => {
 
   it("verifies join index prop is passed correctly", () => {
     expect(wrapper.props().joinIndex).toBe(0);
+  });
+});
+
+describe("AddJoinPopUp — the joined stream's type (#9945)", () => {
+  let wrapper: any;
+  const condition = () => ({
+    leftField: { streamAlias: "", field: "host" },
+    rightField: { streamAlias: "stream_0", field: "host" },
+    logicalOperator: "AND",
+    operation: "=",
+  });
+  const mountJoin = (join: Record<string, unknown>, joinIndex = 0, pageKey = "dashboard") =>
+    mount(AddJoinPopUp, {
+      global: {
+        plugins: [createStore({ state: { theme: "light" } }), i18n],
+        provide: { dashboardPanelDataPageKey: pageKey },
+        stubs: {
+          LeftJoinSvg: true,
+          LeftJoinTypeSvg: true,
+          RightJoinSvg: true,
+          RightJoinTypeSvg: true,
+          InnerJoinTypeSvg: true,
+          StreamFieldSelect: true,
+        },
+      },
+      props: {
+        mainStream: "default_stream",
+        joinIndex,
+        modelValue: {
+          stream: "stream1",
+          streamAlias: "stream_0",
+          joinType: "left",
+          conditions: [condition()],
+          ...join,
+        },
+      },
+    });
+  const selectNamed = (name: string) =>
+    wrapper
+      .findAllComponents(OSelect)
+      .find((select: any) => select.vm.$attrs["data-test"] === name);
+  const typeSelect = () => selectNamed("dashboard-config-panel-join-stream-type");
+  const streamSelect = () => selectNamed("dashboard-config-panel-join-to");
+  const listedStreams = () =>
+    streamSelect()
+      ?.props("options")
+      .map((option: any) => option.value);
+  const pickType = async (type: string) => {
+    typeSelect()?.vm.$emit("update:modelValue", type);
+    await flushPromises();
+  };
+  // Each list waits until the test lands it, the way an uncached stream list does.
+  const holdStreamLists = () => {
+    const land: Record<string, () => void> = {};
+    getStreamsMock.mockImplementation(
+      (type: string) => new Promise((resolve) => (land[type] = () => resolve(listStreams(type)))),
+    );
+    return async (type: string) => {
+      land[type]();
+      await flushPromises();
+    };
+  };
+
+  afterEach(() => {
+    wrapper?.unmount();
+    wrapper = null;
+    panelMock.dashboardPanelData.data.queries[0].joins = [];
+    getStreamsMock.mockImplementation(listStreams);
+    vi.clearAllMocks();
+  });
+
+  it("offers a stream type that defaults to the panel's", async () => {
+    wrapper = mountJoin({});
+    await flushPromises();
+
+    expect(typeSelect()?.props("modelValue")).toBe("logs");
+    expect(
+      typeSelect()
+        ?.props("options")
+        .map((option: any) => option.value),
+    ).toEqual(["logs", "metrics", "traces", "enrichment_tables"]);
+    expect(getStreamsMock).toHaveBeenCalledWith("logs", false);
+    const panelType = selectNamed("dashboard-config-panel-join-from-stream-type");
+    expect(panelType?.props("modelValue")).toBe("logs");
+    expect(panelType?.props("disabled")).toBe(true);
+  });
+
+  it("puts the type select before the stream select, as the panel's own picker does", async () => {
+    wrapper = mountJoin({});
+    await flushPromises();
+
+    const type = wrapper.find('[data-test="dashboard-config-panel-join-stream-type-trigger"]');
+    const stream = wrapper.find('[data-test="dashboard-config-panel-join-to-trigger"]');
+    expect(
+      type.element.compareDocumentPosition(stream.element) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it("lists the picked type's streams and keeps the type on the join", async () => {
+    wrapper = mountJoin({});
+    await flushPromises();
+
+    await pickType("metrics");
+
+    expect(getStreamsMock).toHaveBeenLastCalledWith("metrics", false);
+    expect(listedStreams()).toEqual(["aaa_metric", "iv_9945_cpu"]);
+    expect(wrapper.props().modelValue).toMatchObject({
+      stream: "aaa_metric",
+      streamType: "metrics",
+    });
+  });
+
+  it("keeps the join's stream when the picked type lists it", async () => {
+    getStreamsMock.mockImplementation(async (type: string) => ({
+      list: [...(STREAMS_BY_TYPE[type] ?? []), { name: "shared", storage_type: "disk" }],
+    }));
+    wrapper = mountJoin({ stream: "shared" });
+    await flushPromises();
+
+    await pickType("metrics");
+
+    expect(wrapper.props().modelValue).toMatchObject({
+      stream: "shared",
+      streamType: "metrics",
+    });
+  });
+
+  it("drops the key when the panel's own type is picked again", async () => {
+    wrapper = mountJoin({ stream: "iv_9945_cpu", streamType: "metrics" });
+    await flushPromises();
+
+    await pickType("logs");
+
+    expect("streamType" in wrapper.props().modelValue).toBe(false);
+    expect(wrapper.props().modelValue.stream).toBe("stream1");
+  });
+
+  it("clears the stream when the picked type has no streams", async () => {
+    wrapper = mountJoin({});
+    await flushPromises();
+
+    await pickType("enrichment_tables");
+
+    expect(listedStreams()).toEqual([]);
+    expect(wrapper.props().modelValue).toMatchObject({
+      stream: "",
+      streamType: "enrichment_tables",
+    });
+  });
+
+  it("clears the stream when the picked type's list fails to load", async () => {
+    wrapper = mountJoin({});
+    await flushPromises();
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+    getStreamsMock.mockRejectedValueOnce(new Error("offline"));
+
+    await pickType("traces");
+    quiet.mockRestore();
+
+    expect(wrapper.props().modelValue).toMatchObject({ stream: "", streamType: "traces" });
+  });
+
+  it("fetches a type picked while the first list is still loading", async () => {
+    const land = holdStreamLists();
+    wrapper = mountJoin({});
+    await flushPromises();
+
+    await pickType("metrics");
+    expect(getStreamsMock).toHaveBeenLastCalledWith("metrics", false);
+    await land("logs");
+    await land("metrics");
+
+    expect(listedStreams()).toEqual(["aaa_metric", "iv_9945_cpu"]);
+    expect(wrapper.props().modelValue).toMatchObject({
+      stream: "aaa_metric",
+      streamType: "metrics",
+    });
+  });
+
+  it("shows the list of the last of two quick type picks", async () => {
+    const land = holdStreamLists();
+    wrapper = mountJoin({});
+    await flushPromises();
+    await land("logs");
+
+    await pickType("metrics");
+    await pickType("traces");
+    await land("traces");
+    await land("metrics");
+
+    expect(typeSelect()?.props("modelValue")).toBe("traces");
+    expect(listedStreams()).toEqual(["default_traces"]);
+    expect(wrapper.props().modelValue).toMatchObject({
+      stream: "default_traces",
+      streamType: "traces",
+    });
+  });
+
+  it("offers no stream of the old type while the new type's list loads", async () => {
+    const land = holdStreamLists();
+    wrapper = mountJoin({});
+    await flushPromises();
+    await land("logs");
+
+    await pickType("metrics");
+
+    expect(typeSelect()?.props("modelValue")).toBe("metrics");
+    expect(listedStreams()).toEqual([]);
+    expect(streamSelect()?.props("loading")).toBe(true);
+    expect(wrapper.props().modelValue).toMatchObject({ stream: "stream1" });
+    expect("streamType" in wrapper.props().modelValue).toBe(false);
+
+    await land("metrics");
+
+    expect(streamSelect()?.props("loading")).toBe(false);
+    expect(listedStreams()).toEqual(["aaa_metric", "iv_9945_cpu"]);
+  });
+
+  it("opens a saved cross-type join on its own type's streams", async () => {
+    wrapper = mountJoin({ stream: "iv_9945_cpu", streamType: "metrics" });
+    await flushPromises();
+
+    expect(typeSelect()?.props("modelValue")).toBe("metrics");
+    expect(getStreamsMock).toHaveBeenCalledWith("metrics", false);
+    expect(getStreamsMock).not.toHaveBeenCalledWith("logs", false);
+    expect(wrapper.props().modelValue.stream).toBe("iv_9945_cpu");
+  });
+
+  it("replaces a saved join stream its type's list does not hold, as on main", async () => {
+    wrapper = mountJoin({ stream: "gone_stream" });
+    await flushPromises();
+
+    expect(wrapper.props().modelValue.stream).toBe("stream1");
+  });
+
+  it("hands each stream's type to the clause field pickers", async () => {
+    panelMock.dashboardPanelData.data.queries[0].joins = [
+      { stream: "iv_9945_cpu", streamAlias: "stream_0", streamType: "metrics" },
+      { stream: "stream2", streamAlias: "stream_1" },
+    ];
+    wrapper = mountJoin(
+      { stream: "iv_9945_cpu", streamAlias: "stream_1", streamType: "metrics" },
+      1,
+    );
+    await flushPromises();
+
+    const [left, right] = wrapper.findAllComponents({ name: "StreamFieldSelect" });
+    expect(left.props("streams")).toEqual([
+      { stream: "default_stream" },
+      { stream: "iv_9945_cpu", streamAlias: "stream_0", streamType: "metrics" },
+    ]);
+    expect(right.props("streams")).toEqual([
+      { stream: "iv_9945_cpu", streamAlias: "stream_1", streamType: "metrics" },
+    ]);
+  });
+
+  describe("outside dashboards (logs Build), as on main", () => {
+    it("offers no stream type and lists the panel's type", async () => {
+      wrapper = mountJoin({}, 0, "build");
+      await flushPromises();
+
+      expect(typeSelect()).toBeUndefined();
+      expect(selectNamed("dashboard-config-panel-join-from-stream-type")).toBeUndefined();
+      expect(getStreamsMock).toHaveBeenCalledTimes(1);
+      expect(getStreamsMock).toHaveBeenCalledWith("logs", false);
+      expect(listedStreams()).toEqual(["stream1", "stream2"]);
+    });
+
+    it("still replaces a join stream the list does not hold with the first one", async () => {
+      wrapper = mountJoin({ stream: "gone_stream" }, 0, "build");
+      await flushPromises();
+
+      expect(wrapper.props().modelValue.stream).toBe("stream1");
+    });
   });
 });

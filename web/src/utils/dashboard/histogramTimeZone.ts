@@ -14,6 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { getTimezoneOffset, toZonedTime } from "date-fns-tz";
+import type { BucketWidth } from "./dateTimeUtils";
 
 type Span = { start: number; end: number };
 
@@ -101,6 +102,28 @@ const outerProjection = (code: string): Span | null => {
 
 const ALIAS = /\s(?:as\s+)?(?:"((?:[^"]|"")+)"|([A-Za-z_][\w$]*))\s*$/i;
 
+// A literal histogram interval runs through arrow's interval cast; these are its fixed-length units from a second up.
+const INTERVAL_UNIT_SECONDS = new Map<string, number>([
+  ...["second", "seconds", "s", "secs", "sec"].map((unit) => [unit, 1] as const),
+  ...["minute", "minutes", "m", "mins", "min"].map((unit) => [unit, 60] as const),
+  ...["hour", "hours", "h", "hrs", "hr"].map((unit) => [unit, 3600] as const),
+  ...["day", "days", "d"].map((unit) => [unit, 86400] as const),
+  ...["week", "weeks", "w"].map((unit) => [unit, 604800] as const),
+]);
+
+// Months and years vary in length, but each of their buckets starts at a midnight.
+const CALENDAR_INTERVAL_UNITS = new Set([
+  "mon",
+  "mons",
+  "month",
+  "months",
+  "y",
+  "yr",
+  "yrs",
+  "year",
+  "years",
+]);
+
 const sameAlias = (quoted: string | undefined, bare: string | undefined, alias: string) =>
   quoted !== undefined
     ? quoted.replace(/""/g, '"') === alias
@@ -138,14 +161,19 @@ const literalTimeZone = (value: unknown): string | null => {
   return fixedOffsetSeconds(zone) !== null || isNamedTimeZone(zone) ? zone : null;
 };
 
-/** Milliseconds east of UTC, resolved like the backend's parse_timezone_to_offset_at. */
-export const zoneOffsetMs = (zone: string, referenceMs: number): number => {
-  const fixed = fixedOffsetSeconds(zone);
-  return fixed !== null ? fixed * 1000 : getTimezoneOffset(zone, new Date(referenceMs));
+// An interval given as a variable or an expression is not known until the backend reads it.
+const literalWidth = (value: string): BucketWidth => {
+  const literal = /^\s*(?:interval\s+)?'\s*(\d+)\s*([a-z]+)\s*'\s*$/i.exec(value);
+  const count = literal ? Number(literal[1]) : 0;
+  const unit = literal?.[2].toLowerCase() ?? "";
+  if (count === 0) return null;
+  if (CALENDAR_INTERVAL_UNITS.has(unit)) return "months";
+  const unitSeconds = INTERVAL_UNIT_SECONDS.get(unit);
+  return unitSeconds === undefined ? null : count * unitSeconds * 1000;
 };
 
-/** The zone of the outermost SELECT's `histogram(field, interval, time_zone) AS <xAlias>`; null when it has none or the match is not certain. */
-export const sqlHistogramTimeZone = (sql: unknown, xAlias: unknown): string | null => {
+// The argument texts of the outermost SELECT's `histogram(...) AS <xAlias>`; null when the match is not certain.
+const xHistogramArgs = (sql: unknown, xAlias: unknown): string[] | null => {
   if (typeof sql !== "string" || typeof xAlias !== "string" || xAlias === "") return null;
   const code = maskNonCode(sql);
   const projection = outerProjection(code);
@@ -160,10 +188,32 @@ export const sqlHistogramTimeZone = (sql: unknown, xAlias: unknown): string | nu
     const openParen = item.start + call[0].length - 1;
     const closeParen = item.start + expression.trimEnd().length - 1;
     if (matchingParen(code, openParen) !== closeParen) return null;
-    const args = topLevelItems(code, openParen + 1, closeParen);
-    return args.length >= 3 ? literalTimeZone(sql.slice(args[2].start, args[2].end)) : null;
+    return topLevelItems(code, openParen + 1, closeParen).map((arg) =>
+      sql.slice(arg.start, arg.end),
+    );
   }
   return null;
+};
+
+const executedOrSaved = (executedSql: unknown, savedSql: unknown): unknown =>
+  typeof executedSql === "string" && executedSql !== "" ? executedSql : savedSql;
+
+/** Milliseconds east of UTC, resolved like the backend's parse_timezone_to_offset_at. */
+export const zoneOffsetMs = (zone: string, referenceMs: number): number => {
+  const fixed = fixedOffsetSeconds(zone);
+  return fixed !== null ? fixed * 1000 : getTimezoneOffset(zone, new Date(referenceMs));
+};
+
+/** The zone of the outermost SELECT's `histogram(field, interval, time_zone) AS <xAlias>`; null when it has none or the match is not certain. */
+export const sqlHistogramTimeZone = (sql: unknown, xAlias: unknown): string | null => {
+  const args = xHistogramArgs(sql, xAlias);
+  return args && args.length >= 3 ? literalTimeZone(args[2]) : null;
+};
+
+/** The literal interval of that same histogram; null when it is automatic or not a literal. */
+export const sqlHistogramWidth = (sql: unknown, xAlias: unknown): BucketWidth => {
+  const args = xHistogramArgs(sql, xAlias);
+  return args && args.length >= 2 ? literalWidth(args[1]) : null;
 };
 
 /** The x-axis histogram's zone, read from the executed SQL (variables filled in), else from the saved SQL. */
@@ -171,11 +221,14 @@ export const histogramTimeZone = (
   xAlias: unknown,
   executedSql: unknown,
   savedSql: unknown,
-): string | null =>
-  sqlHistogramTimeZone(
-    typeof executedSql === "string" && executedSql !== "" ? executedSql : savedSql,
-    xAlias,
-  );
+): string | null => sqlHistogramTimeZone(executedOrSaved(executedSql, savedSql), xAlias);
+
+/** The x-axis histogram's literal interval, read from the same SQL as its zone. */
+export const histogramWidth = (
+  xAlias: unknown,
+  executedSql: unknown,
+  savedSql: unknown,
+): BucketWidth => sqlHistogramWidth(executedOrSaved(executedSql, savedSql), xAlias);
 
 /** The backend shifts every bucket by the zone's single offset at the query end, so the key is shifted back by that same offset. */
 export const histogramKeyToChartDate = (

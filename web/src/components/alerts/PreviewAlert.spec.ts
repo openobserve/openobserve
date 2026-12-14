@@ -2957,6 +2957,103 @@ describe("PreviewAlert - schema fetch failure logging", () => {
   });
 });
 
+// A verdict describes one query: the old one's must not sit next to an edited or failing query.
+describe("PreviewAlert - verdict belongs to the current query", () => {
+  const QUERY = "SELECT count(*) AS c FROM \"default\" WHERE level = 'error'";
+  const mountSql = async () => {
+    const w = await mountComp({
+      query: QUERY,
+      selectedTab: "sql",
+      formData: {
+        ...baseFormData(),
+        is_real_time: false,
+        trigger_condition: { period: 10, threshold: 3, operator: ">=" },
+      },
+    });
+    await flushPromises();
+    await emitResultMetadata(w, [[{ total: 12, is_partial: false }]]);
+    expect(w.vm.evaluationStatus?.wouldTrigger).toBe(true);
+    return w;
+  };
+  const emitPanelError = async (w: VueWrapper<any>, message: string) => {
+    w.findComponent({ name: "PanelSchemaRenderer" }).vm.$emit("error", { message, code: "" });
+    await nextTick();
+  };
+
+  afterEach(() => vi.clearAllMocks());
+
+  it("withdraws the verdict as soon as the query text changes", async () => {
+    const w = await mountSql();
+
+    await w.setProps({ query: "SELECT FROM WHERE oops" });
+
+    expect(w.vm.evaluationStatus).toBeNull();
+    w.unmount();
+  });
+
+  it("ignores a result the chart still produces for the old query", async () => {
+    const w = await mountSql();
+    await w.setProps({ query: "SELECT FROM WHERE oops" });
+
+    await emitResultMetadata(w, [[{ total: 12, is_partial: false }]]);
+    expect(w.vm.evaluationStatus).toBeNull();
+
+    w.vm.refreshData();
+    await flushPromises();
+    await emitResultMetadata(w, [[{ total: 1, is_partial: false }]]);
+    expect(w.vm.evaluationStatus?.wouldTrigger).toBe(false);
+    w.unmount();
+  });
+
+  it("ignores an old-query result that lands while the new chart is still being built", async () => {
+    const w = await mountSql();
+    let resolveSchema!: (value: unknown) => void;
+    vi.mocked(searchService.result_schema).mockImplementationOnce(
+      () => new Promise((resolve) => (resolveSchema = resolve)) as any,
+    );
+    await w.setProps({ query: "SELECT count(*) AS c FROM \"default\" WHERE level = 'warn'" });
+
+    w.vm.refreshData();
+    await flushPromises();
+    await emitResultMetadata(w, [[{ total: 12, is_partial: false }]]);
+    expect(w.vm.evaluationStatus).toBeNull();
+
+    resolveSchema({ data: { group_by: [], projections: [], timeseries_field: null } });
+    await flushPromises();
+    await emitResultMetadata(w, [[{ total: 1, is_partial: false }]]);
+    expect(w.vm.evaluationStatus?.wouldTrigger).toBe(false);
+    w.unmount();
+  });
+
+  it("reports a failed query instead of a verdict, until a query runs cleanly", async () => {
+    const w = await mountSql();
+
+    await emitPanelError(w, "Search stream not found: where");
+    expect(w.vm.evaluationStatus).toBeNull();
+    expect(w.vm.queryFailed).toBe(true);
+
+    await emitPanelError(w, "");
+    expect(w.vm.queryFailed).toBe(false);
+    w.unmount();
+  });
+
+  it("ignores a failure the old query reports after the text changed", async () => {
+    const w = await mountSql();
+    await w.setProps({ query: "SELECT count(*) AS c FROM \"default\" WHERE level = 'warn'" });
+
+    await emitPanelError(w, "Search stream not found: where");
+    expect(w.vm.queryFailed).toBe(false);
+    expect(w.emitted("query-error")).toEqual([["Search stream not found: where"]]);
+
+    w.vm.refreshData();
+    await flushPromises();
+    await emitResultMetadata(w, [[{ total: 1, is_partial: false }]]);
+    expect(w.vm.queryFailed).toBe(false);
+    expect(w.vm.evaluationStatus?.wouldTrigger).toBe(false);
+    w.unmount();
+  });
+});
+
 describe("PreviewAlert metric unit", () => {
   const mountMetric = async (name: string, selectedTab = "promql") => {
     const w = await mountComp({

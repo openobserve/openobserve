@@ -16,21 +16,29 @@
 import { calculateWidthText, calculateDynamicNameGap } from "../../chartDimensionUtils";
 import { formatUnitValue, getUnitValue } from "../../convertDataIntoUnitValue";
 import { formatAxisTickValue } from "../../axisTickFormat";
+import { resolveNoDataText } from "../../noDataText";
+import { replacesValueAxisMax } from "../../cartesianOptions";
 import { getTrellisGrid, type TrellisGrid } from "../../calculateGridForSubPlot";
 import { breakdownValueLabel } from "../../sqlProcessData";
 import { deepCopy } from "@/utils/zincutils";
 import { chartAxisTextColor } from "@/utils/chartTheme";
+import { gt } from "@/types/i18n";
 import {
+  TRELLIS_MIN_PLOT_WIDTH_PX,
   TRELLIS_VALUE_LABEL_ROW_PX,
+  compactTrellisTickLabel,
   fitTrellisCellAxis,
   isIndependentTrellisYAxis,
   isTrellisValueAxisEdge,
   seriesValueExtent,
+  sharedTrellisMin,
+  trellisAxisTickStep,
   trellisCellExtent,
   trellisCellLabelRoom,
   trellisCellSplitNumber,
   trellisIndependentAxisLabel,
   trellisTickLabelWidth,
+  trellisTitleShift,
   type TrellisSeries,
   type TrellisValueAxis,
 } from "../../trellisValueAxis";
@@ -50,6 +58,53 @@ export interface TrellisDeps {
   getSeriesMarkArea: () => any;
   largestLabel: (data: any) => any;
 }
+
+// ECharts' default tick count hint for a value axis that sets none.
+const ECHARTS_SPLIT_NUMBER = 5;
+
+type TickFormat = (value: number, step?: number) => string;
+
+// Value labels sit beside the plot, full or compact, or inside it once compact ones would squeeze it.
+type TrellisLabelFit = "full" | "compact" | "inside";
+
+interface TrellisCellLayout {
+  gridData: TrellisGrid;
+  labelGap: number;
+  tickFormat: TickFormat;
+  fit: TrellisLabelFit;
+}
+
+/** The message centred in a cell whose series hold no number, over the same span as its title. */
+const noDataTitle = (
+  text: string,
+  cell: TrellisGrid["gridArray"][number],
+  shift: number,
+  panelWidth: number,
+) => ({
+  text,
+  left: `${parseFloat(cell.left) + parseFloat(cell.width) / 2 - (shift / panelWidth) * 50}%`,
+  top: `${parseFloat(cell.top) + parseFloat(cell.height) / 2}%`,
+  textAlign: "center",
+  textVerticalAlign: "middle",
+  textStyle: {
+    fontSize: 12,
+    fontWeight: "normal",
+    color: chartAxisTextColor(),
+    width: (parseFloat(cell.width) * panelWidth) / 100 + shift,
+    overflow: "truncate",
+  },
+});
+
+// An empty cell draws no gridlines under its message, whatever bounds are set.
+const hideEmptyCellGridlines = (axis: TrellisValueAxis) => {
+  axis.splitLine = { ...axis.splitLine, show: false };
+};
+
+// An independent empty cell's labels scale nothing else, so they go too.
+const hideEmptyCellAxis = (axis: TrellisValueAxis) => {
+  axis.axisLabel = { ...axis.axisLabel, show: false };
+  hideEmptyCellGridlines(axis);
+};
 
 /**
  * Creates the four trellis-layout helper functions.
@@ -89,24 +144,25 @@ export function createTrellisHelpers(deps: TrellisDeps) {
     );
   };
 
-  /**
-   * This method is used to configure trellis layout for the chart, it will update the yAxis label properties
-   * @param yAxisNameGap
-   * @param gridData
-   */
-  const updateYAxisOption = (yAxisNameGap: number, gridData: null | any = null) => {
+  /** Sets each cell's value-axis labels, written by tickFormat with the cell's tick step; independent cells
+   * go to updateIndependentYAxisOption, which also places them by fit. */
+  const updateYAxisOption = (
+    yAxisNameGap: number,
+    gridData: null | any = null,
+    tickFormat: TickFormat = formatValueTick,
+    fit: TrellisLabelFit = "full",
+  ) => {
     if (isIndependentTrellisYAxis(panelSchema.config) && gridData) {
-      updateIndependentYAxisOption(yAxisNameGap, gridData);
+      updateIndependentYAxisOption(yAxisNameGap, gridData, tickFormat, fit);
       return;
     }
 
+    const values: number[] = yAxisKeys
+      .map((key: any) => getAxisDataFromKey(key))
+      .flat()
+      .filter((value: any) => typeof value === "number");
     const maxYValue = getUnitValue(
-      Math.max(
-        ...yAxisKeys
-          .map((key: any) => getAxisDataFromKey(key))
-          .flat()
-          .filter((value: any) => typeof value === "number"),
-      ),
+      Math.max(...values),
       "null", // We don't need to add unit, as we are only calculating the max value. Unit will format the value
       panelSchema.config?.unit_custom,
       panelSchema.config?.decimals,
@@ -123,31 +179,43 @@ export function createTrellisHelpers(deps: TrellisDeps) {
     // It ensures that the max property of the yAxis is only updated with valid numeric values.
     const addMaxValue =
       maxYValue.value === parseInt(num) + (decimals === undefined ? "" : `.${decimals}`);
+    const sharedMin = sharedTrellisMin(values);
+    const paddedMaxStays = addMaxValue && !replacesValueAxisMax(panelSchema);
+    const panelExtent = seriesValueExtent(options.series);
+    const isLog = panelSchema.config?.y_axis_scale === "log";
 
     options.yAxis.forEach((it: any, index: number) => {
       if (addMaxValue) {
         const rounedMaxValue = Math.ceil(parseFloat(maxYValue.value));
         it.max = rounedMaxValue + rounedMaxValue * 0.1; // Add 10% to the max value, to ensure that the max value is not at the top of the chart
       }
-
-      it.axisLabel = {
-        color: chartAxisTextColor(),
-        formatter: function (value: any) {
-          return formatAxisTickValue(
-            value,
-            panelSchema.config?.unit,
-            panelSchema.config?.unit_custom,
-            panelSchema.config?.decimals,
-          );
-        },
-      };
-
       const showAxisLabel = isTrellisValueAxisEdge(
         index,
         options.yAxis.length,
         gridData.gridNoOfCol,
         isHorizontalChart,
       );
+      const extent = trellisCellExtent(options.series, "yAxisIndex", index);
+      // Without one min each cell picks its own zero line. A soft min already spans every cell.
+      if (sharedMin !== undefined && it.min === undefined && extent) {
+        it.min = sharedMin;
+      }
+      // ECharts labels an empty axis only with both bounds set, so an empty edge cell takes its row's
+      // floor to keep the row's labels. A log axis has no floor at zero.
+      if (!extent && showAxisLabel && it.min === undefined && !isLog) it.min = sharedMin ?? 0;
+      const step = trellisAxisTickStep(
+        it,
+        panelSchema.config,
+        extent ?? panelExtent,
+        ECHARTS_SPLIT_NUMBER,
+      );
+
+      it.axisLabel = {
+        color: chartAxisTextColor(),
+        formatter: (value: number) => tickFormat(value, step),
+        // The max+10% bound carries no data, and on a vertical cell its label runs into the cell title.
+        ...(paddedMaxStays && !isHorizontalChart ? { showMaxLabel: false } : {}),
+      };
 
       // Here we are setting the axis label properties, if showAxisLabel is false then we are hiding the axis label
       it.nameGap = showAxisLabel ? (isHorizontalChart ? 25 : yAxisNameGap) : 0;
@@ -156,21 +224,26 @@ export function createTrellisHelpers(deps: TrellisDeps) {
       it.nameTextStyle.fontSize = 12;
       it.axisLabel.show = showAxisLabel;
       if (!showAxisLabel) it.name = "";
+      if (!extent) hideEmptyCellGridlines(it);
     });
   };
 
-  const formatValueTick = (value: number): string =>
+  const formatValueTick = (value: number, step?: number): string =>
     String(
       formatAxisTickValue(
         value,
         panelSchema.config?.unit,
         panelSchema.config?.unit_custom,
         panelSchema.config?.decimals,
+        step,
       ),
     );
 
+  const formatCompactTick = (value: number, step?: number): string =>
+    compactTrellisTickLabel(value, panelSchema.config?.unit, panelSchema.config?.unit_custom, step);
+
   // Cells are measured as the layout below builds them: one per series, or one per breakdown value when grouped.
-  const independentLabelWidth = (groupByYAxis: boolean): number => {
+  const independentLabelWidth = (groupByYAxis: boolean, tickFormat: TickFormat): number => {
     const series: (TrellisSeries & { originalSeriesName?: unknown })[] = options.series;
     const cells = new Map<unknown, TrellisSeries[]>();
     series.forEach((s, index) => {
@@ -178,35 +251,96 @@ export function createTrellisHelpers(deps: TrellisDeps) {
       cells.set(key, [...(cells.get(key) ?? []), s]);
     });
     const extents = Array.from(cells.values()).map((cell) => seriesValueExtent(cell));
-    return trellisTickLabelWidth(extents, panelSchema.config, formatValueTick);
+    return trellisTickLabelWidth(extents, panelSchema.config, tickFormat);
   };
 
-  const updateIndependentYAxisOption = (labelWidth: number, gridData: TrellisGrid) => {
+  // One label form for every cell keeps neighbouring scales alike, so one squeezed cell moves all of them
+  // to compact labels, then into the plots once compact ones would take a plot below the minimum width.
+  const layOutCells = (
+    numGrids: number,
+    customCols: number,
+    groupByYAxis: boolean,
+    yAxisNameGap: number,
+  ): TrellisCellLayout => {
+    const independent = isIndependentTrellisYAxis(panelSchema.config);
+    const layOut = (labelGap: number, axisWidth = panelSchema.config?.axis_width) =>
+      getTrellisGrid(
+        chartPanelRef.value.offsetWidth,
+        chartPanelRef.value.offsetHeight,
+        numGrids,
+        labelGap,
+        customCols,
+        axisWidth,
+        !independent
+          ? {}
+          : isHorizontalChart
+            ? { bottom: TRELLIS_VALUE_LABEL_ROW_PX }
+            : { left: labelGap, minPlotWidth: TRELLIS_MIN_PLOT_WIDTH_PX },
+      );
+    if (!independent || isHorizontalChart) {
+      const gridData = layOut(yAxisNameGap);
+      return { gridData, labelGap: yAxisNameGap, tickFormat: formatValueTick, fit: "full" };
+    }
+    const fits = (gridData: TrellisGrid, labelGap: number) =>
+      gridData.gridArray.every(
+        (_, index) => (trellisCellLabelRoom(gridData, index) ?? labelGap) >= labelGap,
+      );
+    // An independent vertical cell draws its own rounded ticks, which can be wider than the raw data.
+    const labelGap = Math.max(yAxisNameGap, independentLabelWidth(groupByYAxis, formatValueTick));
+    const gridData = layOut(labelGap);
+    if (fits(gridData, labelGap)) {
+      return { gridData, labelGap, tickFormat: formatValueTick, fit: "full" };
+    }
+    const compactGap = independentLabelWidth(groupByYAxis, formatCompactTick);
+    const compactGrid = layOut(compactGap);
+    if (fits(compactGrid, compactGap)) {
+      return {
+        gridData: compactGrid,
+        labelGap: compactGap,
+        tickFormat: formatCompactTick,
+        fit: "compact",
+      };
+    }
+    // Labels inside the plots need no column, so only an axis width the panel sets keeps one.
+    return {
+      gridData: layOut(0, panelSchema.config?.axis_width ?? null),
+      labelGap: compactGap,
+      tickFormat: formatCompactTick,
+      fit: "inside",
+    };
+  };
+
+  const updateIndependentYAxisOption = (
+    labelWidth: number,
+    gridData: TrellisGrid,
+    tickFormat: TickFormat,
+    fit: TrellisLabelFit,
+  ) => {
     const panelWidth = chartPanelRef?.value?.offsetWidth ?? 0;
     const panelHeight = gridData.panelHeight ?? 0;
+    const inside = fit === "inside";
     const axes: TrellisValueAxis[] = options.yAxis;
     axes.forEach((it, index) => {
-      fitTrellisCellAxis(
-        it,
-        panelSchema.config,
-        trellisCellExtent(options.series, "yAxisIndex", index),
-      );
+      const extent = trellisCellExtent(options.series, "yAxisIndex", index);
+      fitTrellisCellAxis(it, panelSchema.config, extent);
 
       const cell = gridData.gridArray[index];
       const cellLengthPx = isHorizontalChart
         ? (parseFloat(cell?.width ?? "0") * panelWidth) / 100
         : (parseFloat(cell?.height ?? "0") * panelHeight) / 100;
       it.splitNumber = trellisCellSplitNumber(cellLengthPx, isHorizontalChart ? 70 : 30);
+      const step = trellisAxisTickStep(it, panelSchema.config, extent, it.splitNumber);
+      // Labels inside a plot may run on into the empty gap before the next column.
+      const labelRoom = inside
+        ? (parseFloat(cell?.width ?? "0") * panelWidth) / 100 +
+          (gridData.valueLabelRoom?.otherColumns ?? 0)
+        : trellisCellLabelRoom(gridData, index);
 
       it.axisLabel = {
         color: chartAxisTextColor(),
         fontSize: 12,
-        formatter: formatValueTick,
-        ...trellisIndependentAxisLabel(
-          isHorizontalChart,
-          labelWidth,
-          trellisCellLabelRoom(gridData, index),
-        ),
+        formatter: (value: number) => tickFormat(value, step),
+        ...trellisIndependentAxisLabel(isHorizontalChart, labelWidth, labelRoom, inside),
       };
 
       // The axis name stays on one edge only, so it does not repeat in every cell.
@@ -216,9 +350,10 @@ export function createTrellisHelpers(deps: TrellisDeps) {
         gridData.gridNoOfCol ?? 1,
         isHorizontalChart,
       );
-      it.nameGap = showAxisName ? (isHorizontalChart ? 25 : labelWidth) : 0;
+      it.nameGap = showAxisName && !inside ? (isHorizontalChart ? 25 : labelWidth) : 0;
       it.nameTextStyle = { ...it.nameTextStyle, fontSize: 12 };
       if (!showAxisName) it.name = "";
+      if (!extent) hideEmptyCellAxis(it);
     });
   };
 
@@ -304,26 +439,16 @@ export function createTrellisHelpers(deps: TrellisDeps) {
       const group_by_y_axis = panelSchema.config.trellis?.group_by_y_axis;
 
       // Calculate grid layout for trellis charts
-      const independent = isIndependentTrellisYAxis(panelSchema.config);
-      // An independent vertical cell draws its own rounded ticks, which can be wider than the raw data.
-      const valueLabelGap =
-        independent && !isHorizontalChart
-          ? Math.max(yAxisNameGap, independentLabelWidth(Boolean(group_by_y_axis)))
-          : yAxisNameGap;
-      const cellLabelRoom = !independent
-        ? {}
-        : isHorizontalChart
-          ? { bottom: TRELLIS_VALUE_LABEL_ROW_PX }
-          : { left: valueLabelGap };
-
-      const gridData = getTrellisGrid(
-        chartPanelRef.value.offsetWidth,
-        chartPanelRef.value.offsetHeight,
+      const {
+        gridData,
+        labelGap: valueLabelGap,
+        tickFormat,
+        fit,
+      } = layOutCells(
         group_by_y_axis ? options.series.length / yAxisKeys.length : options.series.length,
-        valueLabelGap,
         customCols,
-        panelSchema.config?.axis_width,
-        cellLabelRoom,
+        Boolean(group_by_y_axis),
+        yAxisNameGap,
       );
 
       options.grid = gridData.gridArray;
@@ -335,6 +460,13 @@ export function createTrellisHelpers(deps: TrellisDeps) {
       options.yAxis = [options.yAxis];
 
       options.title = [];
+
+      // A narrow cell's plot alone is too short for its title, so the title also spans the room on its left.
+      const titleShifts = gridData.gridArray.map((_, index) =>
+        fit === "full"
+          ? 0
+          : trellisTitleShift(valueLabelGap, trellisCellLabelRoom(gridData, index)),
+      );
 
       // Store original series
       const originalSeries = [...options.series];
@@ -395,6 +527,7 @@ export function createTrellisHelpers(deps: TrellisDeps) {
 
         // Add title for each chart
         if (existingSeriesIndex === -1) {
+          const titleShift = titleShifts[gridIndex];
           options.title.push({
             text:
               group_by_y_axis && series.originalSeriesName !== undefined
@@ -405,7 +538,8 @@ export function createTrellisHelpers(deps: TrellisDeps) {
               width:
                 parseInt(gridData.gridArray[gridIndex].width) *
                   (chartPanelRef.value.offsetWidth / 100) -
-                8,
+                8 +
+                titleShift,
               overflow: "truncate",
               ellipsis: "...",
             },
@@ -413,12 +547,24 @@ export function createTrellisHelpers(deps: TrellisDeps) {
               parseFloat(gridData.gridArray[gridIndex].top) -
               (20 / (gridData.panelHeight as number)) * 100 +
               "%",
-            left: gridData.gridArray[gridIndex].left,
+            left: titleShift
+              ? `${parseFloat(gridData.gridArray[gridIndex].left) - (titleShift / chartPanelRef.value.offsetWidth) * 100}%`
+              : gridData.gridArray[gridIndex].left,
           });
         }
       });
 
-      updateYAxisOption(valueLabelGap, gridData);
+      // The converter gets no variable values, so variables in the panel's empty text stay unresolved.
+      const noDataText = resolveNoDataText(panelSchema.config, null) ?? gt("panel.noData");
+      gridData.gridArray.forEach((cell, index) => {
+        if (!trellisCellExtent(options.series, "yAxisIndex", index)) {
+          options.title.push(
+            noDataTitle(noDataText, cell, titleShifts[index], chartPanelRef.value.offsetWidth),
+          );
+        }
+      });
+
+      updateYAxisOption(valueLabelGap, gridData, tickFormat, fit);
       updateXAxisOption(yAxisNameGap, gridData);
 
       options.legend.show = false;

@@ -162,6 +162,7 @@ pub async fn init() -> Result<(), anyhow::Error> {
         && meta.version == existing_model.version
     {
         log::info!("[OFGA:Local] model already exists & no changes required");
+        sweep_environment_grants(&meta.version, &existing_model.store_id);
         if !init_tuples.is_empty() {
             match update_tuples(init_tuples, vec![]).await {
                 Ok(_) => {
@@ -267,6 +268,18 @@ pub async fn init() -> Result<(), anyhow::Error> {
         return Err(e);
     }
 
+    // Environment grants move from name to id before 0.0.76 is saved, so a failed move denies
+    // nobody for good: the next start sees the old version and retries.
+    if let Some(existing) = existing_meta.as_ref()
+        && moves_environment_grants(&existing.version, &db::ofga::embedded_model_version().await)
+        && let Err(e) = move_environment_grants(&existing.store_id).await
+    {
+        dist_lock::unlock(&locker)
+            .await
+            .expect("Failed to release lock");
+        return Err(e);
+    }
+
     match db::ofga::set_ofga_model(existing_meta).await {
         Ok((store_id, latest_model_version, matched)) => {
             if store_id.is_empty() {
@@ -296,6 +309,7 @@ pub async fn init() -> Result<(), anyhow::Error> {
             }
 
             if matched {
+                sweep_environment_grants(&latest_model_version, "");
                 // No further openfga init required, as the meta table version was already updated
                 // by some other node. Hence simply unlock and return from here.
                 dist_lock::unlock(&locker)
@@ -676,6 +690,44 @@ fn holds_retired_secret_store_types(existing: &str) -> bool {
     at_least("0.0.71").unwrap_or(false) && below.unwrap_or(false)
 }
 
+/// From 0.0.76 environment grants sit on `synthetic_environment:<id>`. A store older than 0.0.48
+/// has no environment type, so it holds nothing to move.
+fn moves_environment_grants(existing: &str, latest: &str) -> bool {
+    let cmp = |a: &str, b, op| version_compare::compare_to(a, b, op).unwrap_or(false);
+    cmp(latest, "0.0.76", version_compare::Cmp::Ge)
+        && cmp(existing, "0.0.48", version_compare::Cmp::Ge)
+        && cmp(existing, "0.0.76", version_compare::Cmp::Lt)
+}
+
+/// Best effort on every start once 0.0.76 is live: moves name grants the one-time move could not
+/// see, such as an environment still replicating from another region, or one an older node made
+/// during the rollout. Each start finds less to move, so a failure is only logged.
+/// `store_id` is set when the caller has not registered the store yet; empty keeps the current one.
+fn sweep_environment_grants(latest: &str, store_id: &str) {
+    if !version_compare::compare_to(latest, "0.0.76", version_compare::Cmp::Ge).unwrap_or(false) {
+        return;
+    }
+    if !store_id.is_empty() {
+        o2_openfga::config::OFGA_STORE_ID.insert("store_id".to_owned(), store_id.to_owned());
+    }
+    tokio::spawn(async {
+        if let Err(e) = migrations::migrate_synthetic_environment_ids().await {
+            log::warn!("[OFGA:Local] synthetics environment grant sweep failed: {e}");
+        }
+    });
+}
+
+/// Runs against the existing store before the new model is written; re-runnable.
+async fn move_environment_grants(store_id: &str) -> Result<(), anyhow::Error> {
+    if store_id.is_empty() {
+        return Ok(());
+    }
+    o2_openfga::config::OFGA_STORE_ID.insert("store_id".to_owned(), store_id.to_owned());
+    migrations::migrate_synthetic_environment_ids()
+        .await
+        .map_err(|e| anyhow::anyhow!("moving synthetics environment grants to ids failed: {e}"))
+}
+
 /// Runs against the existing store before the new model is written; re-runnable.
 async fn delete_retired_secret_store_tuples(
     store_id: &str,
@@ -921,6 +973,16 @@ fn pending_migrations(latest: &str, existing: &str) -> PendingMigrations {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_environment_grants_move_once_when_the_model_reaches_0_0_76() {
+        assert!(moves_environment_grants("0.0.75", "0.0.76"));
+        assert!(moves_environment_grants("0.0.48", "0.0.77"));
+        assert!(!moves_environment_grants("0.0.76", "0.0.76"));
+        assert!(!moves_environment_grants("0.0.47", "0.0.76"));
+        // A 0.0.75 model never moves grants before the code that reads them by id ships.
+        assert!(!moves_environment_grants("0.0.70", "0.0.75"));
+    }
 
     #[test]
     fn test_query_history_back_fill_below_0_0_53() {

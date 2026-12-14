@@ -30,6 +30,8 @@
 
 use std::collections::HashMap;
 
+#[cfg(feature = "enterprise")]
+use config::meta::audit::{ChangeAction, ObjectType};
 use config::{
     cluster::LOCAL_NODE,
     get_config,
@@ -267,8 +269,10 @@ async fn sweep_alert(
             .filter_map(|key| Some((key.clone(), tracked.get(key)?.firing_started_at?)))
             .collect();
         db::alerts::alert_states::delete_groups(alert_id, &stale).await?;
-        // A deleted alert already reported its clears when it was deleted.
+        // A deleted alert already reported its clears and its change when it was deleted.
         if let Some(a) = alert {
+            #[cfg(feature = "enterprise")]
+            record_eviction(&a.org_id, alert_id, n);
             let cleared =
                 lifecycle::deleted_clears(&firing, now_micros(), ClearKind::GroupUntracked);
             lifecycle::on_all_cleared(&a.org_id, alert_id, &cleared).await;
@@ -364,6 +368,22 @@ where
         }
     }
     out
+}
+
+#[cfg(feature = "enterprise")]
+fn record_eviction(org_id: &str, alert_id: &str, deleted: usize) {
+    if deleted > 0 {
+        let reason = format!("alert no longer multi-group: {deleted} group states deleted");
+        record_alert_change(org_id, alert_id, ChangeAction::Delete, reason);
+    }
+}
+
+#[cfg(feature = "enterprise")]
+fn record_alert_change(org_id: &str, alert_id: &str, action: ChangeAction, reason: String) {
+    audit::record_change(audit::Change {
+        reason: Some(reason),
+        ..audit::Change::new(org_id, ObjectType::Alert, alert_id, action)
+    });
 }
 
 /// The firing cycles the committed M-7 resolves ended, as reaper clears.
@@ -632,6 +652,38 @@ mod tests {
         assert_eq!(write.resolved.len(), 1);
         assert_eq!(write.closed, vec![close_of("host=a")]);
         assert!(write.error.is_some());
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn an_opt_out_eviction_is_recorded_only_when_it_deleted_a_group() {
+        let capture = audit::capture_changes();
+        let deleted = Some("alert no longer multi-group: 2 group states deleted");
+        let delete = (
+            Some("alert"),
+            Some("a1"),
+            Some(ChangeAction::Delete),
+            deleted,
+        );
+        for (n, want) in [(0, vec![]), (2, vec![delete])] {
+            record_eviction("acme", "a1", n);
+            let rows: Vec<_> = capture.take().into_iter().map(|row| row.v2).collect();
+            let got: Vec<_> = rows.iter().map(alert_change).collect();
+            assert_eq!(got, want, "{n} deleted");
+        }
+    }
+
+    #[cfg(feature = "enterprise")]
+    fn alert_change(
+        row: &o2_enterprise::enterprise::common::auditor::AuditFieldsV2,
+    ) -> (
+        Option<&str>,
+        Option<&str>,
+        Option<ChangeAction>,
+        Option<&str>,
+    ) {
+        let (kind, id) = (row.object_type.as_deref(), row.object_id.as_deref());
+        (kind, id, row.action, row.reason.as_deref())
     }
 
     #[tokio::test]

@@ -8,6 +8,7 @@ const testLogger = require('./test-logger.js');
 const { getAuthHeaders, getOrgIdentifier } = require('./cloud-auth.js');
 const { ingestBase } = require('./ingest-url.js');
 const { waitForSearch } = require('./traces-api.js');
+const { ingestWithRetry } = require('./ingest-retry.js');
 
 /**
  * Generate a random hex string of specified byte length
@@ -264,16 +265,17 @@ async function ingestTraces(page, traceCount = 10, options = {}) {
 
   const results = [];
   const traceIds = [];
+  const retryDeadline = Date.now() + (options.retryBudgetMs || 0);
 
   for (let i = 1; i <= traceCount; i++) {
     const traceData = generateTrace(i, options);
     traceIds.push(traceData.resourceSpans[0].scopeSpans[0].spans[0].traceId);
 
     try {
-      const response = await page.request.post(`${ingestBase(baseUrl)}/api/${orgId}/v1/traces`, {
+      const response = await ingestWithRetry(() => page.request.post(`${ingestBase(baseUrl)}/api/${orgId}/v1/traces`, {
         headers,
         data: traceData
-      });
+      }), { label: `trace ${i}`, deadline: retryDeadline });
 
       const status = response.status();
       let data = null;

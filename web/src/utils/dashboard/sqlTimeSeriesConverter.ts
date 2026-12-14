@@ -16,7 +16,18 @@
 import { toZonedTime } from "date-fns-tz";
 import { formatUnitValue, getUnitValue } from "./convertDataIntoUnitValue";
 import { calculateDynamicNameGap } from "./chartDimensionUtils";
-import { formatDate, isTimeSeries, isTimeStamp } from "./dateTimeUtils";
+import {
+  bucketFormat,
+  FULL_TIME_FORMAT,
+  formatBucketPointer,
+  formatBucketTime,
+  formatDate,
+  isTimeSeries,
+  isTimeStamp,
+  namesBucketTimes,
+  type BucketFormat,
+  type BucketWidth,
+} from "./dateTimeUtils";
 import { chartColor } from "../chartTheme";
 import { escapeHtml } from "@/utils/html";
 import { createSeriesOverrideLookup } from "./seriesOverrides";
@@ -26,9 +37,17 @@ import {
   histogramKeyToChartDate,
   histogramReferenceMs,
   histogramTimeZone,
+  histogramWidth,
+  zoneOffsetMs,
 } from "./histogramTimeZone";
 
 type TimeAxisValue = Date | number;
+
+/** An x value's chart date, and its bucket start as the bucket's zone reads it, written as UTC ms. */
+type BucketStart = { chart: Date; wallMs: number };
+
+/** A chart's time format, held so a multi-query merge can replace it after the formatters are built. */
+export type BucketLabel = { format: BucketFormat };
 
 // A histogram bucket is keyed at the rounded-down start, so it can sit before the query start.
 const earlierAxisBound = (
@@ -52,6 +71,47 @@ const earlierAxisBound = (
   return earliest;
 };
 
+// A histogram key is the bucket start on its zone's clock.
+const histogramStart = (
+  key: string,
+  bucketZone: string | null,
+  viewerZone: string,
+  gapMs: number,
+  referenceMs: number,
+): BucketStart => ({
+  chart: histogramKeyToChartDate(key, bucketZone, viewerZone, gapMs, referenceMs),
+  wallMs: new Date(key + "Z").getTime() + gapMs,
+});
+
+// A raw timestamp names no zone, so its bucket start is read in UTC.
+const timestampStart = (
+  micros: number | string,
+  viewerZone: string,
+  timeGap: number,
+): BucketStart => {
+  const ms = (new Date(micros).getTime() + timeGap) / 1000;
+  return { chart: toZonedTime(ms, viewerZone), wallMs: ms };
+};
+
+// A single-mode tooltip triggers on items, so ECharts does not snap its crosshair to a point.
+const crosshairSnaps = (panelSchema: { config?: { tooltip_mode?: string } }): boolean =>
+  panelSchema?.config?.tooltip_mode !== "single";
+
+// histogramKeyToChartDate shifts every key by the zone's offset at one instant, so days and the grid are read with it.
+const bucketStartsFormat = (
+  starts: BucketStart[],
+  widthMs: BucketWidth,
+  viewerZone: string,
+  bucketZone: string | null,
+  referenceMs: number,
+): BucketFormat => {
+  const wallMs = starts.map((it) => it.wallMs);
+  const bucketOffsetMs =
+    bucketZone === null ? 0 : zoneOffsetMs(bucketZone, referenceMs || wallMs[0] || 0);
+  const clock = { viewerZone, bucketOffsetMs };
+  return bucketFormat(wallMs, widthMs, clock, (wallMs[0] ?? 0) - bucketOffsetMs);
+};
+
 /**
  * Handles auto SQL time series conversion.
  * Detects histogram / timestamp x-axis fields and converts series data and
@@ -62,6 +122,8 @@ const earlierAxisBound = (
  * @param store              - The Vuex store object.
  * @param metadata           - Query metadata (startTime, endTime, queries, timeRangeGap ΓÇª).
  * @param hoveredSeriesState - Ref tracking the currently-hovered series.
+ * @param onBucketLabel      - Receives the chart's time format, which a multi-query merge may replace.
+ * @param autoTooltipTimeFormat - Names an unset tooltip time by its bucket; only dashboard panels set it.
  * @returns {boolean}        - true if time-series mode was activated, false otherwise.
  */
 export const applyAutoSQLTimeSeries = (
@@ -70,6 +132,8 @@ export const applyAutoSQLTimeSeries = (
   store: any,
   metadata: any,
   hoveredSeriesState: any,
+  onBucketLabel?: (label: BucketLabel) => void,
+  autoTooltipTimeFormat = false,
 ): boolean => {
   // auto SQL: if x axis has time series
   if (
@@ -98,11 +162,6 @@ export const applyAutoSQLTimeSeries = (
 
     //if x axis has time series
     if (field || timestampField) {
-      // if timezone is UTC then simply return x axis value which will be in UTC (note that need to remove Z from timezone string)
-      // else check if xaxis value is integer(ie time will be in milliseconds)
-      // if yes then return to convert into other timezone
-      // if no then create new datetime object and get in milliseconds using getTime method
-      const timeStringCache: any = {};
       const bucketZone = field
         ? histogramTimeZone(
             field.alias,
@@ -110,48 +169,39 @@ export const applyAutoSQLTimeSeries = (
             panelSchema.queries[0].query,
           )
         : null;
+      const referenceMs = histogramReferenceMs(metadata?.queries?.[0]);
+      const timeGap = metadata?.queries?.[0]?.timeRangeGap?.seconds ?? 0;
+      const xStarts: BucketStart[] = options.xAxis[0].data.map((key: string | number) =>
+        field
+          ? histogramStart(String(key), bucketZone, store.state.timezone, timeGap, referenceMs)
+          : timestampStart(key, store.state.timezone, timeGap),
+      );
       options?.series?.forEach((seriesObj: any) => {
         // if value field is not present in the data than use null
-        if (field) {
-          seriesObj.data = seriesObj?.data?.map((it: any, index: any) => {
-            const xKey = options.xAxis[0].data[index] + "Z";
-            let x;
-            if (timeStringCache[xKey]) {
-              x = timeStringCache[xKey];
-            } else {
-              const gap = metadata?.queries[0]?.timeRangeGap.seconds ?? 0;
-              // need to consider time range gap
-              x = histogramKeyToChartDate(
-                options.xAxis[0].data[index],
-                bucketZone,
-                store.state.timezone,
-                gap,
-                histogramReferenceMs(metadata?.queries?.[0]),
-              );
-              timeStringCache[xKey] = x;
-            }
-            return [x, it ?? null];
-          });
-        } else if (timestampField) {
-          seriesObj.data = seriesObj?.data?.map((it: any, index: any) => {
-            const xKey = options.xAxis[0].data[index].toString();
-            let x;
-            if (timeStringCache[xKey]) {
-              x = timeStringCache[xKey];
-            } else {
-              // need to consider time range gap
-              x = toZonedTime(
-                (new Date(options.xAxis[0].data[index]).getTime() +
-                  (metadata?.queries[0]?.timeRangeGap.seconds ?? 0)) /
-                  1000,
-                store.state.timezone,
-              );
-              timeStringCache[xKey] = x;
-            }
-            return [x, it ?? null];
-          });
-        }
+        seriesObj.data = seriesObj?.data?.map((it: any, index: any) => [
+          xStarts[index]?.chart,
+          it ?? null,
+        ]);
       });
+      const bucketLabel: BucketLabel = {
+        format: namesBucketTimes(panelSchema.config, autoTooltipTimeFormat)
+          ? bucketStartsFormat(
+              xStarts,
+              field
+                ? histogramWidth(
+                    field.alias,
+                    metadata?.queries?.[0]?.query,
+                    panelSchema.queries[0].query,
+                  )
+                : null,
+              store.state.timezone,
+              bucketZone,
+              referenceMs,
+            )
+          : FULL_TIME_FORMAT,
+      };
+      onBucketLabel?.(bucketLabel);
+      const snapped = crosshairSnaps(panelSchema);
 
       // Trellis has multiple x axis
       if (panelSchema.config.trellis?.layout) {
@@ -195,7 +245,6 @@ export const applyAutoSQLTimeSeries = (
       // timeGap is already in ms — adding it shifts the past range to the current period.
       const queryStartMs = parseInt(metadata?.queries[0]?.startTime?.toString() ?? "0") / 1000;
       const queryEndMs = parseInt(metadata?.queries[0]?.endTime?.toString() ?? "0") / 1000;
-      const timeGap = metadata?.queries[0]?.timeRangeGap?.seconds ?? 0;
       if (queryStartMs > 0 && queryEndMs > 0) {
         options.xAxis[0].min = earlierAxisBound(
           toZonedTime(queryStartMs + timeGap, store.state.timezone),
@@ -274,7 +323,7 @@ export const applyAutoSQLTimeSeries = (
           seriesOverrides,
           (it: any) => it.data?.[1],
         );
-        return `${formatDate(date)} <br/> ${[...totals, ...hoverText].join("<br/>")}`;
+        return `${formatBucketTime(bucketLabel.format, date, panelSchema?.config)} <br/> ${[...totals, ...hoverText].join("<br/>")}`;
       };
 
       options.tooltip.axisPointer = {
@@ -295,7 +344,12 @@ export const applyAutoSQLTimeSeries = (
                   ),
                 );
               return Number.isInteger(params?.value)
-                ? formatDate(new Date(params?.value))
+                ? formatBucketPointer(
+                    bucketLabel.format,
+                    params?.value,
+                    snapped,
+                    panelSchema?.config,
+                  )
                 : params?.value;
             } catch (error) {
               return params?.value ?? "";
@@ -331,6 +385,8 @@ export const applyAutoSQLTimeSeries = (
  * @param store              - The Vuex store object.
  * @param metadata           - Query metadata (startTime, endTime, queries, timeRangeGap ΓÇª).
  * @param hoveredSeriesState - Ref tracking the currently-hovered series.
+ * @param onBucketLabel      - Receives the chart's time format, which a multi-query merge may replace.
+ * @param autoTooltipTimeFormat - Names an unset tooltip time by its bucket; only dashboard panels set it.
  * @returns {boolean}        - true if time-series mode was activated, false otherwise.
  */
 export const applyCustomSQLTimeSeries = (
@@ -339,6 +395,8 @@ export const applyCustomSQLTimeSeries = (
   store: any,
   metadata: any,
   hoveredSeriesState: any,
+  onBucketLabel?: (label: BucketLabel) => void,
+  autoTooltipTimeFormat = false,
 ): boolean => {
   //custom SQL: check if it is timeseries or not
   if (
@@ -365,34 +423,39 @@ export const applyCustomSQLTimeSeries = (
         metadata?.queries?.[0]?.query,
         panelSchema.queries[0].query,
       );
+      const referenceMs = histogramReferenceMs(metadata?.queries?.[0]);
+      const timeGap = metadata?.queries?.[0]?.timeRangeGap?.seconds ?? 0;
+      const xStarts: BucketStart[] = options.xAxis[0].data.map((key: string | number) =>
+        isTimeSeriesData
+          ? histogramStart(String(key), bucketZone, store.state.timezone, timeGap, referenceMs)
+          : timestampStart(key, store.state.timezone, timeGap),
+      );
       options?.series?.forEach((seriesObj: any) => {
         // if value field is not present in the data than use null
-        if (isTimeSeriesData) {
-          const gap = metadata?.queries[0]?.timeRangeGap.seconds ?? 0;
-          seriesObj.data = seriesObj?.data?.map((it: any, index: any) => [
-            // need to consider time range gap
-            histogramKeyToChartDate(
-              options.xAxis[0].data[index],
-              bucketZone,
-              store.state.timezone,
-              gap,
-              histogramReferenceMs(metadata?.queries?.[0]),
-            ),
-            it ?? null,
-          ]);
-        } else if (isTimeStampData) {
-          seriesObj.data = seriesObj?.data?.map((it: any, index: any) => [
-            // need to consider time range gap
-            toZonedTime(
-              (new Date(options.xAxis[0].data[index]).getTime() +
-                (metadata?.queries[0]?.timeRangeGap.seconds ?? 0)) /
-                1000,
-              store.state.timezone,
-            ),
-            it ?? null,
-          ]);
-        }
+        seriesObj.data = seriesObj?.data?.map((it: any, index: any) => [
+          xStarts[index]?.chart,
+          it ?? null,
+        ]);
       });
+      const bucketLabel: BucketLabel = {
+        format: namesBucketTimes(panelSchema.config, autoTooltipTimeFormat)
+          ? bucketStartsFormat(
+              xStarts,
+              isTimeSeriesData
+                ? histogramWidth(
+                    panelSchema.queries[0].fields?.x?.[0]?.alias,
+                    metadata?.queries?.[0]?.query,
+                    panelSchema.queries[0].query,
+                  )
+                : null,
+              store.state.timezone,
+              isTimeSeriesData ? bucketZone : null,
+              referenceMs,
+            )
+          : FULL_TIME_FORMAT,
+      };
+      onBucketLabel?.(bucketLabel);
+      const snapped = crosshairSnaps(panelSchema);
 
       // Trellis has multiple x axis
       if (panelSchema.config.trellis?.layout) {
@@ -436,7 +499,6 @@ export const applyCustomSQLTimeSeries = (
       // timeGap is already in ms — adding it shifts the past range to the current period.
       const queryStartMs = parseInt(metadata?.queries[0]?.startTime?.toString() ?? "0") / 1000;
       const queryEndMs = parseInt(metadata?.queries[0]?.endTime?.toString() ?? "0") / 1000;
-      const timeGap = metadata?.queries[0]?.timeRangeGap?.seconds ?? 0;
       if (queryStartMs > 0 && queryEndMs > 0) {
         options.xAxis[0].min = earlierAxisBound(
           toZonedTime(queryStartMs + timeGap, store.state.timezone),
@@ -514,7 +576,7 @@ export const applyCustomSQLTimeSeries = (
             seriesOverrides,
             (it: any) => it?.data?.[1],
           );
-          return `${formatDate(date)} <br/> ${[...totals, ...hoverText].join("<br/>")}`;
+          return `${formatBucketTime(bucketLabel.format, date, panelSchema?.config)} <br/> ${[...totals, ...hoverText].join("<br/>")}`;
         } catch (error) {
           return "";
         }
@@ -536,7 +598,12 @@ export const applyCustomSQLTimeSeries = (
                     panelSchema.config?.decimals,
                   ),
                 );
-              return formatDate(new Date(params?.value))?.toString() ?? "";
+              return formatBucketPointer(
+                bucketLabel.format,
+                params?.value,
+                snapped,
+                panelSchema?.config,
+              );
             } catch (error) {
               return params?.value ?? "";
             }

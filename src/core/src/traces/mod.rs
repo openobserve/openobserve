@@ -4397,6 +4397,7 @@ mod tests {
         stream: &str,
         request: opentelemetry_proto::tonic::collector::trace::v1::ExportTraceServiceRequest,
     ) -> axum::http::StatusCode {
+        super::service_identity::enable_for_tests();
         infra::db::create_table().await.unwrap();
         super::handle_otlp_request(
             org_id,

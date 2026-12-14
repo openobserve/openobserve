@@ -35,7 +35,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           size="sm"
           @click="showAddUpdateFn(null)"
         >
-          {{ t(`function.addEnrichmentTable`) }}
+          {{ t("emptyState.noEnrichmentTables.action") }}
         </OButton>
       </template>
       <div class="min-h-0 w-full flex-1 overflow-hidden">

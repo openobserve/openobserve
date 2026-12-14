@@ -31,6 +31,7 @@ use config::{
             priority::AlertPriority,
             state::{AlertState, StateUpdate},
         },
+        audit::ChangeAction,
         folder::{Folder, FolderType},
         oncall::{
             ResponderRole, SubjectRef, SubjectType,
@@ -46,7 +47,7 @@ use infra::table::{
     alert_acks, alert_incidents, alert_states, folders, oncall_policies, oncall_responses,
     org_users, organizations, users, users::UserRecord,
 };
-use o2_enterprise::enterprise::oncall::{escalation, service, token};
+use o2_enterprise::enterprise::oncall::{escalation, routing, service, token};
 use openobserve_core::alerts::{
     ack::{self, Groups, Problem},
     slack_view,
@@ -209,13 +210,19 @@ async fn firing_alert(name: &str) -> String {
 }
 
 async fn team(name: &str, members: &[&str]) -> String {
-    let team = service::create_team(org(), name, "UTC", None)
+    let members: Vec<String> = members.iter().map(|m| m.to_string()).collect();
+    service::create_team(org(), name, "UTC", None, &members)
         .await
-        .unwrap();
-    for m in members {
-        service::add_member(org(), &team.id, m).await.unwrap();
-    }
-    team.id
+        .unwrap()
+        .id
+}
+
+/// A team with nobody on it, as older data can still hold; the service no longer creates one.
+async fn empty_team(name: &str) -> String {
+    infra::table::oncall_teams::create(org(), name, "UTC", None)
+        .await
+        .unwrap()
+        .id
 }
 
 async fn alert_page(alert_id: &str, team_id: Option<&str>) -> Response {
@@ -520,7 +527,7 @@ async fn incident_with_owner_and_impacted_pages(name: &str) -> IncidentFixture {
     .await
     .unwrap()
     .expect("the incident pages its owner");
-    let impacted_team = team(&format!("{name}-impacted"), &[]).await;
+    let impacted_team = empty_team(&format!("{name}-impacted")).await;
     let impacted = oncall_responses::open(
         org(),
         &impacted_subject(SubjectType::Incident, &incident_id, &impacted_team),
@@ -837,7 +844,7 @@ async fn an_impacted_page_acknowledges_the_whole_problem() {
 
     let alert_id = firing_alert("p11-alert").await;
     let owner = alert_page(&alert_id, Some(&team("p11-alert", &[member()]).await)).await;
-    let impacted_team = team("p11-alert-impacted", &[]).await;
+    let impacted_team = empty_team("p11-alert-impacted").await;
     let impacted = impacted_page(&owner, SubjectType::Alert, &impacted_team).await;
     let uri = format!(
         "/api/{}/oncall/responses/{}/acknowledge",
@@ -1061,12 +1068,12 @@ async fn a_press_on_a_closed_page_answers_from_the_page() {
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     let link = token_for(&response.id, admin(), token::TokenPurpose::Link).await;
-    let (status, body) = post_form(
+    let ((status, body), changes) = changes_of(post_form(
         &format!("/api/v2/{}/oncall/ack", org()),
         &format!("token={link}"),
-    )
-    .await;
+    ));
     assert_eq!(status, StatusCode::OK, "the outcome page: {body}");
+    assert_eq!(changes, [], "a press on a closed page changes nothing");
     let voice = token_for(&response.id, stranger(), token::TokenPurpose::Voice).await;
     let (status, body) = post_form(
         &format!("/api/v2/{}/oncall/ack/voice/{voice}", org()),
@@ -1076,13 +1083,13 @@ async fn a_press_on_a_closed_page_answers_from_the_page() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body.contains("can&apos;t be changed by phone"), "{body}");
     let voice = token_for(&response.id, admin(), token::TokenPurpose::Voice).await;
-    let (status, body) = post_form(
+    let ((status, body), changes) = changes_of(post_form(
         &format!("/api/v2/{}/oncall/ack/voice/{voice}", org()),
         "Digits=4",
-    )
-    .await;
+    ));
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body.contains("already resolved"), "{body}");
+    assert_eq!(changes, [], "a press on a closed page changes nothing");
 }
 
 /// R3-2: a press on the older of two open pages of an alert that stopped firing stops that page.
@@ -1229,7 +1236,7 @@ async fn a_leftover_pages_team_is_a_responder() {
         }
     };
     open_page(1, team("d35-old", &[member()]).await).await;
-    let now = open_page(2, team("d35-now", &[]).await).await;
+    let now = open_page(2, empty_team("d35-now").await).await;
     let (status, body) = post(
         member(),
         &format!("/api/{}/oncall/responses/{}/acknowledge", org(), now.id),
@@ -1345,6 +1352,25 @@ enum Surface {
     PhoneKey,
 }
 
+/// `step`'s output and what it records on this thread, as (object type, object id, action).
+fn changes_of<T>(
+    step: impl std::future::Future<Output = T>,
+) -> (T, Vec<(String, String, Option<ChangeAction>)>) {
+    let capture = o2_enterprise::enterprise::common::auditor::capture_changes();
+    // The capture is per thread, so the step runs to its end on this one.
+    let out = tokio::task::block_in_place(|| tokio::runtime::Handle::current().block_on(step));
+    let field = |value: Option<String>| value.unwrap_or_default();
+    let changes = capture
+        .take()
+        .into_iter()
+        .map(|row| {
+            let (object_type, object_id) = (row.v2.object_type, row.v2.object_id);
+            (field(object_type), field(object_id), row.v2.action)
+        })
+        .collect();
+    (out, changes)
+}
+
 /// Presses Acknowledge on one surface as the paged member.
 async fn press(surface: Surface, f: &IncidentFixture) {
     let ok = |status: StatusCode, body: &str| {
@@ -1405,7 +1431,21 @@ async fn every_surface_reaches_the_one_ack() {
         Surface::PhoneKey,
     ] {
         let f = incident_with_owner_and_impacted_pages(&format!("ak2-{surface:?}")).await;
-        press(surface, &f).await;
+        let (_, changes) = changes_of(press(surface, &f));
+        let recorded = match surface {
+            Surface::EmailLink | Surface::PhoneKey => {
+                vec![(
+                    "incident".into(),
+                    f.incident_id.clone(),
+                    Some(ChangeAction::Ack),
+                )]
+            }
+            _ => vec![],
+        };
+        assert_eq!(
+            changes, recorded,
+            "{surface:?}: a route's change is its request row"
+        );
         assert_eq!(
             incident_holder(&f.incident_id).await,
             ("acknowledged".to_string(), Some(member().to_string())),
@@ -1423,6 +1463,31 @@ async fn every_surface_reaches_the_one_ack() {
                 "{surface:?}: {id}"
             );
         }
+    }
+}
+
+/// R-B12: releasing a leaver records each page it cleared, and nothing once they hold none.
+async fn a_leaver_release_records_the_page_it_cleared() {
+    let f = incident_with_owner_and_impacted_pages("leaver").await;
+    press(Surface::PageRoute, &f).await;
+    let pages = std::slice::from_ref(&f.owner);
+    let reason = format!("page released: {} left the team", member());
+    let update = Some(ChangeAction::Update);
+    let released = (
+        "oncall_response".to_string(),
+        f.owner.clone(),
+        update,
+        reason,
+    );
+    let capture = o2_enterprise::enterprise::common::auditor::capture_changes();
+    for want in [vec![released], vec![]] {
+        let release = ack::release_leaver_pages(org(), pages, member(), "left the team");
+        tokio::task::block_in_place(|| tokio::runtime::Handle::current().block_on(release));
+        let rows = capture.take().into_iter().map(|row| row.v2);
+        let got: Vec<_> = rows
+            .filter_map(|row| Some((row.object_type?, row.object_id?, row.action, row.reason?)))
+            .collect();
+        assert_eq!(got, want);
     }
 }
 
@@ -1539,7 +1604,15 @@ async fn every_resolve_ends_the_acknowledgement() {
         let ack = format!("/api/v2/{}/alerts/{}/ack", org(), f.alert_id);
         let (status, body) = post(member(), &ack, json!({})).await;
         assert_eq!(status, StatusCode::OK, "{surface:?}: {body}");
-        resolve_on(surface, &f).await;
+        let (_, changes) = changes_of(resolve_on(surface, &f));
+        let recorded = match surface {
+            Surface::PhoneKey => {
+                let resolved = Some(ChangeAction::Resolve);
+                vec![("oncall_response".into(), f.owner.clone(), resolved)]
+            }
+            _ => vec![],
+        };
+        assert_eq!(changes, recorded, "{surface:?}");
         assert_eq!(row_holder(&f.alert_id).await, None, "{surface:?}");
         assert_eq!(
             incident_holder(&f.incident_id).await.0,
@@ -1771,6 +1844,92 @@ async fn a_resent_incident_resolve_repairs_its_pages() {
     assert_eq!(resolved, 1);
 }
 
+/// R4, R5, R7, L3: remove-member says if the team went; leave-impact takes users together.
+async fn the_member_and_leave_impact_routes_answer_in_their_shape() {
+    let base = |team_id: &str| format!("/api/{}/oncall/teams/{team_id}/members", org());
+    let pair = team("rm-pair", &[stranger(), member()]).await;
+    let (status, body) = call_as(
+        admin(),
+        Method::DELETE,
+        &format!("{}?user_email={}", base(&pair), member()),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["team_deleted"], false, "{body}");
+
+    let (status, body) = call_as(
+        admin(),
+        Method::DELETE,
+        &format!("{}?user_email={}", base(&pair), stranger()),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["team_deleted"], true, "{body}");
+    assert_eq!(body["code"], 200, "{body}");
+    assert!(
+        service::get_team(org(), &pair).await.is_err(),
+        "the team went with its last member"
+    );
+
+    team("li-pair", &[stranger(), member()]).await;
+    let uri = format!(
+        "/api/{}/oncall/leave-impact?user_emails={},{}",
+        org(),
+        stranger(),
+        member()
+    );
+    let (status, body) = call_as(admin(), Method::GET, &uri, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let deleted: Vec<&str> = body["deleted_teams"]
+        .as_array()
+        .expect("deleted_teams is a list")
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    assert!(deleted.contains(&"li-pair"), "removed together: {body}");
+    assert!(body["left_empty"].is_array(), "{body}");
+
+    let outsider = openobserve_api_management::request::oncall::get_leave_impact(
+        axum::extract::Path(org().to_string()),
+        axum::extract::Query(
+            openobserve_api_management::request::oncall::LeaveImpactQuery {
+                user_emails: stranger().to_string(),
+            },
+        ),
+        openobserve_api_common::extractors::Headers(openobserve_core::auth::UserEmail {
+            user_id: format!("outsider@{}.test", org()),
+        }),
+    )
+    .await;
+    assert_eq!(outsider.status(), StatusCode::FORBIDDEN);
+
+    let solo = team("db-solo", &[member()]).await;
+    let blocker = |id: &str| format!("/api/{}/oncall/teams/{id}/delete-blocker", org());
+    let (status, body) = call_as(admin(), Method::GET, &blocker(&solo), None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body, json!({"blocked": false, "reason": null}));
+    let prior = infra::table::oncall_routing_config::default_team(org())
+        .await
+        .unwrap();
+    routing::set_default_team(org(), Some(&solo)).await.unwrap();
+    let (status, body) = call_as(admin(), Method::GET, &blocker(&solo), None).await;
+    routing::set_default_team(org(), prior.as_deref())
+        .await
+        .unwrap();
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["blocked"], true, "{body}");
+    assert!(
+        body["reason"]
+            .as_str()
+            .is_some_and(|r| r.contains("db-solo")),
+        "{body}"
+    );
+    let (status, body) = call_as(admin(), Method::GET, &blocker("no-such-team"), None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn one_ack_end_to_end() {
     // Boxed: inline, debug builds give each step its own slot here and overflow a 2 MB thread.
@@ -1803,6 +1962,7 @@ async fn one_ack_end_to_end() {
     Box::pin(a_failed_release_stops_the_hand_off()).await;
     Box::pin(a_hand_off_to_a_person_clears_the_ack()).await;
     Box::pin(every_surface_reaches_the_one_ack()).await;
+    Box::pin(a_leaver_release_records_the_page_it_cleared()).await;
     Box::pin(the_phone_and_the_link_refuse_someone_the_rule_refuses()).await;
     Box::pin(openfga_edit_on_any_alert_of_an_incident_admits()).await;
     Box::pin(a_page_whose_alert_is_gone_can_be_taken_over()).await;
@@ -1819,4 +1979,5 @@ async fn one_ack_end_to_end() {
     Box::pin(a_failed_incident_clear_is_finished_by_resolving_again()).await;
     Box::pin(a_resolve_ends_the_firings_its_page_covered_up_to_its_close()).await;
     Box::pin(a_resent_incident_resolve_repairs_its_pages()).await;
+    Box::pin(the_member_and_leave_impact_routes_answer_in_their_shape()).await;
 }

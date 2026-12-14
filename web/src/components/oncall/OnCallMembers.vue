@@ -133,7 +133,7 @@
             class="max-md:hidden"
             :aria-label="t('oncall.removeMember')"
             :data-test="`oncall-members-remove-${row.id}`"
-            @click.stop="memberToRemove = row"
+            @click.stop="askToRemove(row)"
           >
             <OTooltip side="bottom" :content="t('oncall.removeMember')" />
           </OButton>
@@ -173,7 +173,7 @@
               variant="destructive"
               class="md:hidden"
               :data-test="`oncall-members-remove-${row.id}-menu`"
-              @select="memberToRemove = row"
+              @select="askToRemove(row)"
             >
               <span>{{ t("oncall.removeMember") }}</span>
             </ODropdownItem>
@@ -290,15 +290,43 @@
     />
 
     <ConfirmDialog
-      :model-value="!!memberToRemove"
+      :model-value="!!memberToRemove && removeBlocker === null"
       :title="removeTitle"
       :message="removeMessage"
-      :ok-label="t('oncall.removeMemberConfirm')"
+      :ok-label="
+        isLastMember(memberToRemove)
+          ? t('oncall.removeLastMemberConfirm')
+          : t('oncall.removeMemberConfirm')
+      "
       ok-variant="destructive"
       focus-cancel
       @update:ok="confirmRemoveMember"
       @update:cancel="memberToRemove = null"
     />
+
+    <ODialog
+      :open="!!memberToRemove && removeBlocker !== null"
+      size="sm"
+      :title="removeTitle"
+      :primary-button-label="t('common.close')"
+      data-test="oncall-members-remove-blocked-dialog"
+      @update:open="(open: boolean) => !open && (memberToRemove = null)"
+      @click:primary="memberToRemove = null"
+    >
+      <div class="flex flex-col gap-2">
+        <OText variant="body">
+          {{
+            t("oncall.removeLastMemberBlocked", {
+              email: raw(memberToRemove?.user_email ?? ""),
+              team: raw(teamName),
+            })
+          }}
+        </OText>
+        <OText variant="meta" data-test="oncall-members-remove-blocked-reason">
+          {{ removeBlocker }}
+        </OText>
+      </div>
+    </ODialog>
   </div>
 </template>
 
@@ -344,6 +372,7 @@ import type {
   Unavailability,
 } from "@/ts/interfaces/oncall";
 import { MICROS_PER_DAY } from "@/ts/interfaces/oncall";
+import oncallService from "@/services/oncall";
 import { licenseDeniedFeatures } from "@/utils/featureGate";
 import { formatInZone, listInLocale, rotationMembers } from "@/utils/oncall";
 import { serverMessageOf, statusOf } from "@/utils/slackLink";
@@ -385,6 +414,8 @@ const props = withDefaults(
 );
 const emit = defineEmits<{
   changed: [];
+  /** The last member was removed, and the team with them. */
+  "team-deleted": [];
   "open-schedule": [];
   licenseDenied: [features: string[]];
 }>();
@@ -909,6 +940,26 @@ function placementMessage(emails: string[], before: Rotation[], after: Rotation[
 }
 
 const memberToRemove = ref<OnCallTeamMember | null>(null);
+/** Why the team must stay, when removing its only member would have to delete it; null opens the usual confirm. */
+const removeBlocker = ref<string | null>(null);
+
+/// Opens the remove dialog; for the only member it first asks whether the team may go, so a refusal is said before the click.
+async function askToRemove(member: OnCallTeamMember) {
+  removeBlocker.value = null;
+  if (isLastMember(member)) {
+    try {
+      const res = await oncallService.teamDeleteBlocker({
+        org_identifier: orgId.value,
+        team_id: props.teamId,
+      });
+      if (res.data?.blocked) removeBlocker.value = res.data.reason ?? "";
+    } catch (err: unknown) {
+      // The usual confirm still opens; the server refuses the remove with the reason if it must.
+      console.warn("on-call delete-blocker read failed", err);
+    }
+  }
+  memberToRemove.value = member;
+}
 
 // The title names who and from where, so the body can spend its words on what happens next.
 const removeTitle = computed<I18nText>(() => {
@@ -918,8 +969,20 @@ const removeTitle = computed<I18nText>(() => {
     : t("oncall.removeMemberTitlePerson", { name });
 });
 
+/// Whether the loaded roster says removing `member` empties the team; only the confirm's warning reads it.
+function isLastMember(member: OnCallTeamMember | null): boolean {
+  const email = member?.user_email.toLowerCase();
+  return !!email && props.members.every((m) => m.user_email.toLowerCase() === email);
+}
+
 /// Who takes the removed person's current shifts (a cover is not the roster handing over), and which rotations reorder.
 const removeMessage = computed<I18nText>(() => {
+  if (isLastMember(memberToRemove.value)) {
+    return t("oncall.removeLastMemberDeletesTeam", {
+      email: raw(memberToRemove.value?.user_email ?? ""),
+      team: raw(props.teamName),
+    });
+  }
   const email = memberToRemove.value?.user_email.toLowerCase() ?? "";
   const leaving = raw(nameOf(memberToRemove.value?.user_email ?? ""));
   const held = props.onCallNow.filter(
@@ -952,7 +1015,16 @@ async function confirmRemoveMember() {
   memberToRemove.value = null;
   if (!member) return;
   try {
-    await removeMemberWrite.mutateAsync(member.user_email);
+    const res = await removeMemberWrite.mutateAsync(member.user_email);
+    // The server's answer, not the roster: someone may have joined since it loaded.
+    if (res.data?.team_deleted) {
+      toast({
+        variant: "success",
+        message: t("oncall.teamDeletedWithLastMember", { team: raw(props.teamName) }),
+      });
+      emit("team-deleted");
+      return;
+    }
     emit("changed");
     await reportOnCallAfterRemove(member.user_email);
   } catch (err: unknown) {

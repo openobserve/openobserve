@@ -39,7 +39,6 @@ const { getAuthHeaders } = require('../utils/cloud-auth.js');
 const {
   isOnCallAvailable,
   createTeam,
-  addTeamMembers,
   detachPolicyFromRotations,
   setTeamSchedule,
   getTeamSchedule,
@@ -123,8 +122,7 @@ test.describe('On-call Quick start', {
       email: oncallUserEmail(uniqueName(workerPrefix(testInfo)), 'qs'),
     });
 
-    const team = await createTeam(page, { name: uniqueName(workerPrefix(testInfo)) });
-    await addTeamMembers(page, team.id, [memberEmail]);
+    const team = await createTeam(page, { name: uniqueName(workerPrefix(testInfo)), members: [memberEmail] });
     await detachPolicyFromRotations(page, team.id);
     await setTeamSchedule(page, team.id, { rotations: [] });
     // ADDRESSES, not user objects — callers pass these straight to the pickers.
@@ -257,19 +255,18 @@ test.describe('On-call Quick start', {
     });
     // No schedule write: the auto-staffed default rotation is enough to make
     // this a replacement.
-    const team = await createTeam(page, { name: uniqueName(workerPrefix(testInfo)) });
-    await addTeamMembers(page, team.id, [memberEmail]);
+    const team = await createTeam(page, { name: uniqueName(workerPrefix(testInfo)), members: [memberEmail] });
 
     const stored = await getTeamSchedule(page, team.id);
-    // An ASSERTION, not a skip: putting the FIRST member on a team with no
-    // schedule auto-provisions a `source: "default"` rotation — verified against
+    // An ASSERTION, not a skip: creating a team with its FIRST member
+    // auto-provisions a `source: "default"` rotation — verified against
     // this build, where the team goes 0 -> 1 rotations on that write. So an empty
     // schedule here is that auto-provisioning having regressed, which is the
     // precondition Quick start's replace guard exists for; skipping would retire
     // the case exactly when it started mattering.
     expect(
       (stored?.rotations ?? []).length,
-      'adding the first member must auto-provision a rotation for Quick start to replace',
+      'creating the team with its first member must auto-provision a rotation for Quick start to replace',
     ).toBeGreaterThan(0);
 
     await openQuickStartOn(team.id);

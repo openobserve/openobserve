@@ -34,6 +34,7 @@
             @update:model-value="$emit('update:search', $event as string)"
           />
           <OStatStrip
+            v-if="loading || search || statusCounts.total > 0"
             :items="summaryStats"
             :loading="loading"
             selectable
@@ -602,14 +603,12 @@ const statusCounts = computed(() => {
 // "archived" has no tile: nothing in the UI archives a job, so it would always read zero.
 const summaryStats = computed<StatItem[]>(() => {
   const c = statusCounts.value;
-  const has = c.total > 0;
-  const v = (n: number): string | number => (has ? n : "—");
-  const share = has ? c.total : undefined;
+  const share = c.total > 0 ? c.total : undefined;
   return [
     {
       key: "paused",
       label: t("onlineEvals.jobStatus.paused"),
-      value: v(c.paused),
+      value: c.paused,
       icon: "pause",
       tone: "warning",
       max: share,
@@ -618,7 +617,7 @@ const summaryStats = computed<StatItem[]>(() => {
     {
       key: "active",
       label: t("onlineEvals.jobStatus.active"),
-      value: v(c.active),
+      value: c.active,
       icon: "play-arrow",
       tone: "success",
       max: share,
@@ -627,7 +626,7 @@ const summaryStats = computed<StatItem[]>(() => {
     {
       key: "draft",
       label: t("onlineEvals.jobStatus.draft"),
-      value: v(c.draft),
+      value: c.draft,
       icon: "draft",
       tone: "neutral",
       max: share,
@@ -636,7 +635,7 @@ const summaryStats = computed<StatItem[]>(() => {
     {
       key: "all",
       label: t("onlineEvals.summaryAll"),
-      value: v(c.total),
+      value: c.total,
       icon: "format-list-bulleted",
       tone: "primary",
       dataTest: "eval-job-summary-all",
