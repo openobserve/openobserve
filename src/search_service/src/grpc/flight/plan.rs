@@ -16,19 +16,11 @@
 use std::sync::Arc;
 
 use ::datafusion::{
-    common::{ScalarValue, tree_node::TreeNode},
-    datasource::TableProvider,
-    physical_expr::PhysicalExpr,
-    physical_plan::{
-        ExecutionPlan,
-        expressions::{Column, Literal},
-        projection::{ProjectionExec, ProjectionExpr},
-    },
+    common::tree_node::TreeNode, datasource::TableProvider, physical_plan::ExecutionPlan,
     prelude::SessionContext,
 };
 use arrow_schema::SchemaRef;
 use config::{
-    ALL_VALUES_COL_NAME,
     cluster::LOCAL_NODE,
     datafusion::request::FlightSearchRequest,
     get_config,
@@ -55,6 +47,7 @@ use crate::{
         exec::{DataFusionContextBuilder, register_udf},
         physical_optimizer::{
             index_optimizer::index_aggregate_rewrite::aggregate_optimize_rewrite,
+            null_all_values::NullAllValuesRule,
             sdr_redact::{LiftRedaction, scan_filters, wrap_with_redaction},
         },
         physical_plan::empty_exec::{NewEmptyExecVisitor, ReplaceTableScanExec},
@@ -305,34 +298,9 @@ pub(super) fn apply_pushdown_rules(
         );
     }
 
+    physical_plan =
+        NullAllValuesRule::new().optimize(physical_plan, ctx.state().config_options())?;
     Ok(physical_plan)
-}
-
-/// The match_all fallback filters on `_all_values`, but no search may return its values.
-pub(super) fn null_out_all_values(
-    plan: Arc<dyn ExecutionPlan>,
-) -> Result<Arc<dyn ExecutionPlan>, Error> {
-    let schema = plan.schema();
-    if schema.index_of(ALL_VALUES_COL_NAME).is_err() {
-        return Ok(plan);
-    }
-    let exprs = schema
-        .fields()
-        .iter()
-        .enumerate()
-        .map(|(index, field)| {
-            let expr: Arc<dyn PhysicalExpr> = if field.name() == ALL_VALUES_COL_NAME {
-                Arc::new(Literal::new(ScalarValue::try_from(field.data_type())?))
-            } else {
-                Arc::new(Column::new(field.name(), index))
-            };
-            Ok(ProjectionExpr {
-                expr,
-                alias: field.name().clone(),
-            })
-        })
-        .collect::<::datafusion::common::Result<Vec<_>>>()?;
-    Ok(Arc::new(ProjectionExec::try_new(exprs, plan)?))
 }
 
 fn find_empty_exec(plan: &Arc<dyn ExecutionPlan>) -> Result<NewEmptyExecVisitor, Error> {
@@ -389,33 +357,6 @@ mod tests {
                 assert!(batches.iter().all(|batch| batch.num_rows() == 0));
             }
         }
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn test_null_out_all_values_keeps_the_filter_and_hides_the_values()
-    -> datafusion::common::Result<()> {
-        let schema = Arc::new(Schema::new(vec![
-            Field::new("_timestamp", DataType::Int64, false),
-            Field::new(ALL_VALUES_COL_NAME, DataType::Utf8, true),
-        ]));
-        let batch = arrow::record_batch::RecordBatch::try_new(
-            schema.clone(),
-            vec![
-                Arc::new(arrow::array::Int64Array::from(vec![1, 2])),
-                Arc::new(arrow::array::StringArray::from(vec!["a timeout", "ok"])),
-            ],
-        )?;
-        let ctx = SessionContext::new();
-        let table = datafusion::datasource::MemTable::try_new(schema, vec![vec![batch]])?;
-        ctx.register_table("t", Arc::new(table))?;
-        let sql = "SELECT * FROM t WHERE _all_values LIKE '%timeout%'";
-        let plan = ctx.sql(sql).await?.create_physical_plan().await?;
-        let plan = null_out_all_values(plan).unwrap();
-        let batches = collect(plan, ctx.task_ctx()).await?;
-        assert_eq!(batches.iter().map(|b| b.num_rows()).sum::<usize>(), 1);
-        let column = batches[0].column_by_name(ALL_VALUES_COL_NAME).unwrap();
-        assert_eq!(column.null_count(), column.len());
         Ok(())
     }
 }

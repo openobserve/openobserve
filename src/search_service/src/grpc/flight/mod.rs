@@ -30,7 +30,7 @@ use infra::errors::Error;
 
 use self::{
     index::apply_index_rules,
-    plan::{apply_pushdown_rules, decode_plan, null_out_all_values, replace_table_scan},
+    plan::{apply_pushdown_rules, decode_plan, replace_table_scan},
     scan::{StreamSearchSettings, collect_table_providers, split_scan_files},
 };
 use crate::{
@@ -101,7 +101,6 @@ pub async fn search(
         aggregates,
         &mut scan_stats,
     )?;
-    let physical_plan = null_out_all_values(physical_plan)?;
     log::info!(
         "{}",
         search_inspector_fields(

@@ -22,6 +22,7 @@ pub mod enrichment;
 pub mod index_optimizer;
 pub mod join_reorder;
 pub mod leader_scan_check;
+pub mod null_all_values;
 pub mod remote_scan;
 pub mod sdr_redact;
 pub mod shared_subplan;
