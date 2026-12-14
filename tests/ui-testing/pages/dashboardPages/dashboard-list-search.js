@@ -1,6 +1,7 @@
 // Page object for the dashboards list search box, its All folders scope and its no-match state.
 
 import { expect } from "@playwright/test";
+const { getOrgIdentifier } = require("../../playwright-tests/utils/cloud-auth.js");
 
 const TITLE_SEARCH = /\/api\/[^/]+\/dashboards\?.*\btitle=/;
 
@@ -25,7 +26,7 @@ export default class DashboardListSearchPage {
   }
 
   async open() {
-    const org = process.env.ORGNAME || "default";
+    const org = getOrgIdentifier() || "default";
     await this.page.goto(`/web/dashboards?org_identifier=${org}`);
     await this.tableSettled.waitFor({ state: "visible", timeout: 30000 });
   }
