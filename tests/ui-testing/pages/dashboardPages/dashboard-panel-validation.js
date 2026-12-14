@@ -2,7 +2,9 @@
 
 import { expect } from "@playwright/test";
 const { clickDashboardMenuItem } = require("./dashboard-selectors.js");
-const { getOrgIdentifier } = require("../../playwright-tests/utils/cloud-auth.js");
+const {
+  getOrgIdentifier,
+} = require("../../playwright-tests/utils/cloud-auth.js");
 
 const ORG = () => getOrgIdentifier() || "default";
 
@@ -98,7 +100,10 @@ export default class DashboardPanelValidationPage {
     const saves = [];
     this.page.on("request", (request) => {
       const path = new URL(request.url()).pathname;
-      if (request.method() === "PUT" && path.endsWith(`/dashboards/${dashboardId}`)) {
+      if (
+        request.method() === "PUT" &&
+        path.endsWith(`/dashboards/${dashboardId}`)
+      ) {
         saves.push(request.url());
       }
     });
@@ -118,6 +123,8 @@ export default class DashboardPanelValidationPage {
     );
     await this.saveJson();
     const response = await saved;
-    expect(response.status(), "the dashboard save was accepted").toBeLessThan(400);
+    expect(response.status(), "the dashboard save was accepted").toBeLessThan(
+      400,
+    );
   }
 }

@@ -1,7 +1,9 @@
 // Page object for the dashboards list search box, its All folders scope and its no-match state.
 
 import { expect } from "@playwright/test";
-const { getOrgIdentifier } = require("../../playwright-tests/utils/cloud-auth.js");
+const {
+  getOrgIdentifier,
+} = require("../../playwright-tests/utils/cloud-auth.js");
 
 const TITLE_SEARCH = /\/api\/[^/]+\/dashboards\?.*\btitle=/;
 
