@@ -9,7 +9,7 @@ const { DEST, seedAlertFixturesOnce } = require('../utils/alerts-api-helpers.js'
 const { makeEntry, buildManifest, buildAlertFile, routeLibrary } = require('../fixtures/alertLibraryFixture.js');
 const fx = require('../utils/alert-form-fixtures.js');
 
-const LIB_STREAM = fx.afsStream('libanom');
+let LIB_STREAM;
 
 test.describe('Alert form library drawer on the anomaly form', { tag: ['@alertsForm', '@alerts', '@all'] }, () => {
     let pm;
@@ -18,6 +18,8 @@ test.describe('Alert form library drawer on the anomaly form', { tag: ['@alertsF
     const created = [];
 
     test.beforeAll(async ({ request }) => {
+        // Named per beforeAll: a parallel worker runs this hook again for later tests, after its afterAll deleted the last stream.
+        LIB_STREAM = fx.afsStream('libanom');
         await fx.seedLogStream({ request }, LIB_STREAM, fx.levelRows({ errors: 3, infos: 20, marker: LIB_STREAM }));
     });
 

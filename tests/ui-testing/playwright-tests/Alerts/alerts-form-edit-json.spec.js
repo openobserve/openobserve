@@ -7,8 +7,7 @@ const PageManager = require('../../pages/page-manager.js');
 const { DEST, seedAlertFixturesOnce } = require('../utils/alerts-api-helpers.js');
 const fx = require('../utils/alert-form-fixtures.js');
 
-const STREAM = fx.afsStream('json');
-const METRIC = fx.afsStream('jsonmetric');
+let STREAM, METRIC;
 
 test.describe('Alert form Edit JSON', { tag: ['@alertsForm', '@alerts', '@all'] }, () => {
     test.describe.configure({ mode: 'parallel' });
@@ -17,6 +16,9 @@ test.describe('Alert form Edit JSON', { tag: ['@alertsForm', '@alerts', '@all'] 
     const created = [];
 
     test.beforeAll(async ({ request }) => {
+        // Named per beforeAll: a parallel worker runs this hook again for later tests, after its afterAll deleted the last stream.
+        STREAM = fx.afsStream('json');
+        METRIC = fx.afsStream('jsonmetric');
         await fx.seedLogStream({ request }, STREAM, fx.levelRows({ errors: 3, infos: 20, marker: STREAM }));
         await fx.seedGaugeMetric({ request }, METRIC);
     });
