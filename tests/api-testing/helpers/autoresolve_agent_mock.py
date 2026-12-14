@@ -34,6 +34,8 @@ O2_TIMEOUT_SECS = 15
 FORWARD_TIMEOUT_SECS = 900
 # Headers that describe one connection, not the message, so they are not copied across the hand-over.
 HOP_HEADERS = ("transfer-encoding", "connection", "content-length", "host")
+# The only answer headers the hand-over passes back: a fixed list, so no header name comes from the answer.
+ANSWER_HEADERS = ("Content-Type", "Cache-Control")
 NEEDS_MARKER = re.compile(r"\[af-needs(?::([a-z0-9_-]+))?\]")
 STEP_FAIL_MARKER = re.compile(r"\[af-step:fail\]")
 VERDICT_MARKER = re.compile(r"\[af-verdict:(worse)\]")
@@ -325,9 +327,11 @@ class AgentMockHandler(BaseHTTPRequestHandler):
             log.warning("the o2-ai mock at %s did not answer %s: %s", self.o2ai_url, self.path, exc)
             return self.reply(502, {"error": "o2ai_mock_unreachable"})
         self.send_response(answer.status)
-        for key, value in answer.getheaders():
-            if key.lower() not in HOP_HEADERS:
-                self.send_header(key, value)
+        for name in ANSWER_HEADERS:
+            value = answer.getheader(name)
+            if value is not None:
+                # A header value must stay on one line, or it could start a header of its own.
+                self.send_header(name, value.replace("\r", "").replace("\n", ""))
         self.send_header("Connection", "close")
         self.end_headers()
         try:
