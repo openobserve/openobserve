@@ -9,7 +9,6 @@ const TAGS = ['@crossFeatureNav', '@navigation', '@all'];
 const WALK_PARTS = 3;
 const GROUPS = ['reliability', 'data', 'dashboards', 'infra', 'experience', 'settings'];
 const FLYOUT_PARTS = { reliability: 2, data: 2 };
-const partsOf = (group) => FLYOUT_PARTS[group] || 1;
 
 test.describe('Cross-feature navigation', () => {
   let rail;
@@ -21,7 +20,6 @@ test.describe('Cross-feature navigation', () => {
     errors = collectConsoleErrors(page);
   });
 
-  const landed = (route, label, opts) => rail.landed(route, errors, label, opts);
 
   const HOME_CASES = [
     { tab: 'overview', card: 'logs', route: 'logs' },
@@ -51,7 +49,7 @@ test.describe('Cross-feature navigation', () => {
         await rail.openHomeTab(c.tab);
         if (c.tab === 'overview') await rail.expectOverviewCards();
         const empty = await rail.clickHomeCard(c.card);
-        await landed(NAV_ROUTES[empty ? c.emptyRoute : c.route], c.card);
+        await rail.landed(NAV_ROUTES[empty ? c.emptyRoute : c.route], errors, c.card);
       });
     }
   });
@@ -69,20 +67,20 @@ test.describe('Cross-feature navigation', () => {
   test('Streams Explore opens Logs with the stream carried over', { tag: [...TAGS, '@P0'] }, async ({ page }) => {
     await rail.gotoWithRetry('/streams');
     await rail.exploreStreamFromList('e2e_automate');
-    await landed(NAV_ROUTES.logs, 'explore');
+    await rail.landed(NAV_ROUTES.logs, errors, 'explore');
     await expect.poll(() => new URL(page.url()).searchParams.get('stream')).toBe('e2e_automate');
   });
 
   test('Functions to Dashboards and Alerts to Dashboards via the rail', { tag: [...TAGS, '@P0'] }, async ({ page }) => {
     await rail.gotoWithRetry('/pipeline/functions');
-    await landed(NAV_ROUTES.functionList, 'functions start');
+    await rail.landed(NAV_ROUTES.functionList, errors, 'functions start');
     await rail.clickTile('/dashboards');
-    await landed(NAV_ROUTES.dashboards, 'functions -> dashboards');
+    await rail.landed(NAV_ROUTES.dashboards, errors, 'functions -> dashboards');
 
     await rail.gotoWithRetry('/alerts');
-    await landed(NAV_ROUTES.alertList, 'alerts start');
+    await rail.landed(NAV_ROUTES.alertList, errors, 'alerts start');
     await rail.clickTile('/dashboards');
-    await landed(NAV_ROUTES.dashboards, 'alerts -> dashboards');
+    await rail.landed(NAV_ROUTES.dashboards, errors, 'alerts -> dashboards');
     const params = new URL(page.url()).searchParams;
     for (const stale of ['query', 'tab', 'search']) expect(params.has(stale), `no stale ${stale} param`).toBe(false);
   });
@@ -90,32 +88,32 @@ test.describe('Cross-feature navigation', () => {
   test('Back and Forward over three rail hops restore each page', { tag: [...TAGS, '@P0'] }, async () => {
     await rail.gotoWithRetry('/logs');
     await rail.clickTile('/metrics');
-    await landed(NAV_ROUTES.metrics, 'hop to metrics');
+    await rail.landed(NAV_ROUTES.metrics, errors, 'hop to metrics');
     await rail.clickTile('/dashboards');
-    await landed(NAV_ROUTES.dashboards, 'hop to dashboards');
+    await rail.landed(NAV_ROUTES.dashboards, errors, 'hop to dashboards');
     await rail.back();
-    await landed(NAV_ROUTES.metrics, 'back to metrics');
+    await rail.landed(NAV_ROUTES.metrics, errors, 'back to metrics');
     await rail.back();
-    await landed(NAV_ROUTES.logs, 'back to logs');
+    await rail.landed(NAV_ROUTES.logs, errors, 'back to logs');
     await rail.forward();
-    await landed(NAV_ROUTES.metrics, 'forward to metrics');
+    await rail.landed(NAV_ROUTES.metrics, errors, 'forward to metrics');
     await rail.forward();
-    await landed(NAV_ROUTES.dashboards, 'forward to dashboards');
+    await rail.landed(NAV_ROUTES.dashboards, errors, 'forward to dashboards');
   });
 
   test('Back and Forward across a flyout hop keep the owning tile lit', { tag: [...TAGS, '@P0'] }, async () => {
     await rail.gotoWithRetry('/pipeline/functions');
-    await landed(NAV_ROUTES.functionList, 'start');
+    await rail.landed(NAV_ROUTES.functionList, errors, 'start');
     await rail.openFlyoutAndClick('reliability', 'alertList');
-    await landed(NAV_ROUTES.alertList, 'flyout to alerts');
+    await rail.landed(NAV_ROUTES.alertList, errors, 'flyout to alerts');
     await rail.back();
-    await landed(NAV_ROUTES.functionList, 'back to functions');
+    await rail.landed(NAV_ROUTES.functionList, errors, 'back to functions');
     await rail.forward();
-    await landed(NAV_ROUTES.alertList, 'forward to alerts');
+    await rail.landed(NAV_ROUTES.alertList, errors, 'forward to alerts');
   });
 
   for (const group of GROUPS) {
-    const parts = partsOf(group);
+    const parts = FLYOUT_PARTS[group] || 1;
     for (let part = 0; part < parts; part++) {
       test(`Flyout walk: every ${group} child lands on its page, part ${part + 1} of ${parts}`, { tag: [...TAGS, '@P1'] }, async () => {
         test.setTimeout(180000);
@@ -135,9 +133,9 @@ test.describe('Cross-feature navigation', () => {
       test.setTimeout(180000);
       await rail.gotoWithRetry('/');
       await rail.openFlyoutAndClick(g1, c1);
-      await landed(NAV_ROUTES[c1], `${g1}/${c1}`);
+      await rail.landed(NAV_ROUTES[c1], errors, `${g1}/${c1}`);
       await rail.openFlyoutAndClick(g2, c2);
-      await landed(NAV_ROUTES[c2], `${g2}/${c2}`);
+      await rail.landed(NAV_ROUTES[c2], errors, `${g2}/${c2}`);
     });
   }
 
@@ -149,7 +147,7 @@ test.describe('Cross-feature navigation', () => {
     for (const tab of tabs) {
       await test.step(`traces tab ${tab}`, async () => {
         await rail.openFlyoutAndClick('traces', `traces-${tab}`);
-        await landed(NAV_ROUTES.traces, `traces/${tab}`);
+        await rail.landed(NAV_ROUTES.traces, errors, `traces/${tab}`);
         await expect.poll(() => new URL(page.url()).searchParams.get('tab')).toBe(tab);
         await rail.expectChildActive('traces', `traces-${tab}`);
       });
@@ -161,11 +159,11 @@ test.describe('Cross-feature navigation', () => {
 
   test('Back from a rail hop restores the Logs query param', { tag: [...TAGS, '@P1'] }, async ({ page }) => {
     await rail.gotoWithRetry('/logs?stream_type=logs&stream=e2e_automate');
-    await landed(NAV_ROUTES.logs, 'logs with stream');
+    await rail.landed(NAV_ROUTES.logs, errors, 'logs with stream');
     await rail.clickTile('/metrics');
-    await landed(NAV_ROUTES.metrics, 'hop to metrics');
+    await rail.landed(NAV_ROUTES.metrics, errors, 'hop to metrics');
     await rail.back();
-    await landed(NAV_ROUTES.logs, 'back to logs');
+    await rail.landed(NAV_ROUTES.logs, errors, 'back to logs');
     await expect.poll(() => new URL(page.url()).searchParams.get('stream')).toBe('e2e_automate');
   });
 

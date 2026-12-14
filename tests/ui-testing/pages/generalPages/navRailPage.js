@@ -30,6 +30,7 @@ export const NAV_ROUTES = {
   alertLibrary: { tile: '/alerts', group: 'reliability', child: 'alertLibrary', path: '/alert-library', title: 'Alert Library', indicator: 'alert-library-title' },
   alertSources: { tile: '/alerts', group: 'reliability', child: 'alertSources', path: '/alert-sources', title: 'External Alert Sources', indicator: 'alert-sources-list-title', ent: true },
   alertCalibration: { tile: '/alerts', group: 'reliability', child: 'alertCalibration', path: '/alert-calibration', title: 'Alert Calibration', indicator: 'alert-calibration-dashboard-page', ent: true },
+  autoInvestigate: { tile: '/alerts', group: 'reliability', child: 'autoInvestigate', path: '/', title: 'Home', indicator: 'home-page', ent: true },
   sloList: { tile: '/alerts', group: 'reliability', child: 'sloList', path: '/slos', title: 'SLOs', indicator: 'slos-slolist-title' },
   incidentList: { tile: '/alerts', group: 'reliability', child: 'incidentList', path: '/incidents', title: 'Incidents', indicator: 'incident-list', ent: true },
   downtimes: { tile: '/alerts', group: 'reliability', child: 'downtimes', path: '/downtimes', title: 'Downtimes', indicator: 'downtime-list-page', ent: true },
@@ -277,7 +278,6 @@ export class NavRailPage {
     return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
   }
 
-  // Move onto a group tile and let the pointer rest until its flyout is open.
   async restOn(locator, groupKey) {
     // On short viewports the tile can sit below the rail's visible area, so its centre would be off-screen.
     await locator.scrollIntoViewIfNeeded();
