@@ -113,16 +113,7 @@
       "dashboard-16935-treemap.spec.js",
       "dashboard-2140-pin-after-move.spec.js",
       "dashboard-2120-import-folder-lock.spec.js",
-      "dashboard-17724-panel-id-link.spec.js"
-    ],
-    "disabled": []
-  },
-  {
-    "testfolder": "Dashboard-Regression-Panels",
-    "_comment": "Panel, panel-editor and list regressions that seed their own streams and dashboards; a second lane over RegressionSet/Dashboards so Dashboard-Regression does not grow past its run time.",
-    "actual_folder": "RegressionSet/Dashboards",
-    "browser": "chrome",
-    "run_files": [
+      "dashboard-17724-panel-id-link.spec.js",
       "dashboard-17437-mixed-stream-types.spec.js",
       "dashboard-17639-leave-loading-panel.spec.js",
       "dashboard-17770-join-metrics-stream.spec.js",
