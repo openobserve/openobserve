@@ -80,7 +80,7 @@ impl TraceListPlan {
         let mut request = base_request.clone();
         request.query.sql = format!(
             "{} WHERE trace_id IN ({}) GROUP BY trace_id",
-            self.select_sql(stream_name, false),
+            self.select_sql(stream_name),
             trace_id_list_sql(trace_ids)
         );
         request.query.from = 0;
@@ -100,7 +100,12 @@ impl TraceListPlan {
     }
 
     fn sql(&self, stream_name: &str) -> String {
-        let sql = self.select_sql(stream_name, self.sort.ranks_by_candidate(self.mode));
+        let sql = if self.recompute_all() {
+            self.ranking_sql(stream_name)
+        } else {
+            self.select_sql(stream_name)
+        };
+
         let filter = self.filter();
         let order = self.sort.sql(self.mode);
         if filter.is_empty() {
@@ -110,12 +115,19 @@ impl TraceListPlan {
         }
     }
 
-    // Only the streamed descending duration Q1 reads the candidate; Q2a and other sorts skip it.
-    fn select_sql(&self, stream_name: &str, with_candidate: bool) -> String {
-        let mut extra_selects = self.columns.aggregate_selects();
-        if with_candidate {
-            extra_selects = format!("{DURATION_CANDIDATE_SELECT}, {extra_selects}");
-        }
+    // Q2a replaces every aggregate of these pages, so Q1 keeps only what ranks and pages them.
+    fn ranking_sql(&self, stream_name: &str) -> String {
+        let candidate = if self.sort.ranks_by_candidate(self.mode) {
+            DURATION_CANDIDATE_SELECT
+        } else {
+            ""
+        };
+
+        build_trace_query(stream_name, candidate)
+    }
+
+    fn select_sql(&self, stream_name: &str) -> String {
+        let extra_selects = self.columns.aggregate_selects();
         match &self.llm_schema {
             Some(llm_schema) => build_llm_trace_query(stream_name, llm_schema, &extra_selects),
             None => build_trace_query(stream_name, &extra_selects),
@@ -486,13 +498,19 @@ mod tests {
                 llm_schema: None,
                 mode,
             };
-            let sql = plan.sql("trace\" stream");
-            assert!(sql.contains(
+            let summary = plan
+                .summary_request("traces", &Request::default(), &["a".to_string()], (1, 2))
+                .query
+                .sql;
+            assert!(summary.contains(
                 "count(DISTINCT COALESCE(infer_service_name, service_name)) AS service_count"
             ));
             assert!(
-                sql.contains("reference_parent_span_id IS NULL OR reference_parent_span_id = ''")
+                summary
+                    .contains("reference_parent_span_id IS NULL OR reference_parent_span_id = ''")
             );
+
+            let sql = plan.sql("trace\" stream");
             assert!(sql.ends_with("FROM \"trace\"\" stream\" WHERE service_name = 'api' OR span_status = 'ERROR' GROUP BY trace_id ORDER BY zo_sql_duration ASC"));
         }
     }
@@ -658,6 +676,72 @@ mod tests {
                     expected,
                     "{sort_by} {filter:?} {mode:?}"
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn recomputed_pages_rank_on_keys_and_other_pages_keep_the_aggregates() {
+        let schema = Schema::new(vec![
+            Field::new("reference_parent_span_id", DataType::Utf8, true),
+            Field::new(O2_SERVICE_VERSION, DataType::Utf8, true),
+        ]);
+        let llm_schemas = [
+            None,
+            Some(schema_compat::ValidatedLlmSchema::fallback(true)),
+            Some(schema_compat::ValidatedLlmSchema::fallback(false)),
+        ];
+        for (sort_by, sort_order, filter) in [
+            ("start_time", "desc", ""),
+            ("start_time", "asc", "service_name = 'api'"),
+            ("duration", "desc", ""),
+            ("duration", "asc", ""),
+            ("duration", "desc", "service_name = 'api'"),
+        ] {
+            let mut query = query();
+            query.insert("sort_by".to_string(), sort_by.to_string());
+            query.insert("sort_order".to_string(), sort_order.to_string());
+            query.insert("filter".to_string(), filter.to_string());
+            for mode in [TraceListMode::Complete, TraceListMode::Streaming] {
+                for llm_schema in llm_schemas.clone() {
+                    let plan = TraceListPlan {
+                        options: TraceListOptions::parse(&query, mode).unwrap(),
+                        sort: TraceSort::parse(&query).unwrap(),
+                        columns: TraceColumns::from_schema(Some(&schema)),
+                        llm_schema,
+                        mode,
+                    };
+                    let sql = plan.sql("traces");
+                    let keys_only = plan.recompute_all();
+                    assert!(keys_only || !plan.sort.ranks_by_candidate(mode));
+
+                    for aggregate in [
+                        "count(DISTINCT",
+                        "first_value(",
+                        "count(*) AS span_count",
+                        "gen_ai_usage_details_total",
+                    ] {
+                        let expected = !keys_only
+                            && (aggregate != "gen_ai_usage_details_total"
+                                || plan.llm_schema.is_some());
+                        assert_eq!(sql.contains(aggregate), expected, "{aggregate}: {sql}");
+                    }
+                    for key in ["zo_sql_timestamp", "trace_start_time", "zo_sql_duration"] {
+                        assert!(sql.contains(key), "{key}: {sql}");
+                    }
+                    if keys_only {
+                        let candidate = if plan.sort.ranks_by_candidate(mode) {
+                            format!(", {DURATION_CANDIDATE_SELECT}")
+                        } else {
+                            String::new()
+                        };
+                        assert!(sql.starts_with(&format!(
+                            "SELECT trace_id, min(_timestamp) as zo_sql_timestamp, \
+                             min(start_time) as trace_start_time, max(end_time) as trace_end_time, \
+                             (max(end_time) - min(start_time)) as zo_sql_duration{candidate} FROM \"traces\""
+                        )), "{sql}");
+                    }
+                }
             }
         }
     }

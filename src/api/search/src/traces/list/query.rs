@@ -254,11 +254,16 @@ pub fn build_llm_trace_query(
 }
 
 pub fn build_trace_query(stream_name: &str, extra_selects: &str) -> String {
+    let extra_selects = if extra_selects.is_empty() {
+        String::new()
+    } else {
+        format!(", {extra_selects}")
+    };
+
     format!(
         "SELECT trace_id, min({TIMESTAMP_COL_NAME}) as zo_sql_timestamp, \
         min(start_time) as trace_start_time, max(end_time) as trace_end_time, \
-        (max(end_time) - min(start_time)) as zo_sql_duration, \
-        {extra_selects} \
+        (max(end_time) - min(start_time)) as zo_sql_duration{extra_selects} \
         FROM {}",
         quote_identifier(stream_name)
     )
@@ -330,7 +335,7 @@ fn summary_scope(
     (!selected.is_empty()).then_some((selected, scope))
 }
 
-// A hit missing from the full summary keeps its filtered aggregates rather than vanishing.
+// A hit missing from the full summary keeps its Q1 row rather than vanishing.
 fn merge_summaries(hits: Vec<json::Value>, full: Vec<json::Value>) -> Vec<json::Value> {
     let mut full = full
         .into_iter()
