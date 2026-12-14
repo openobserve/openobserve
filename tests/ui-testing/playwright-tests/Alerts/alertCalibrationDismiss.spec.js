@@ -210,12 +210,17 @@ test.describe("Alert Calibration dismiss and reopen", () => {
         .locator("tr")
         .filter({ hasText: alertName })
         .locator(pm.alertCalibrationPage.dismiss.reopen);
+      const refreshed = pm.alertCalibrationPage.waitForStaleReopenRefresh();
       await mine.click();
       await pm.alertCalibrationPage.expectToast(
         "warning",
         "This dismissal changed since you loaded it.",
       );
+      // The row only carries the new revision once the re-read the 409 starts has landed.
+      await refreshed;
+      const retry = pm.alertCalibrationPage.waitForReopenRequest();
       await mine.click();
+      expect((await retry).postDataJSON()).toEqual({ expected_revision: 3 });
       await pm.alertCalibrationPage.expectToast(
         "success",
         "Undone. The finding is shown again.",
