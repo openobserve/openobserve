@@ -84,6 +84,16 @@ struct StreamWildcards {
 }
 
 impl StreamWildcards {
+    fn new() -> DFResult<Self> {
+        let template = Parser::new(&PostgreSqlDialect {})
+            .try_with_sql("SELECT *")?
+            .parse_query()?;
+        Ok(Self {
+            template,
+            expanded: Mutex::default(),
+        })
+    }
+
     fn resolve(&self, select: &mut Select, ctx: &mut dyn RelationPlannerContext) -> DFResult<()> {
         for item in &select.projection {
             let Some(span) = star_span(item) else {
@@ -106,6 +116,8 @@ impl StreamWildcards {
             };
             let hidden = hidden_columns(&select.from, &plan.input, ctx)?;
             if hidden.is_empty() {
+                // An unchanged star must also stop a parent from planning its subtree twice.
+                self.expanded.lock().insert(span, vec![item.clone()]);
                 continue;
             }
             let dialect = CustomDialectBuilder::new()
@@ -159,7 +171,7 @@ impl VisitorMut for StreamWildcards {
             .projection
             .iter()
             .any(|item| star_span(item).is_some())
-            || select.from.is_empty()
+            || !select.from.iter().any(has_stream_source)
         {
             return ControlFlow::Continue(());
         }
@@ -213,16 +225,12 @@ impl VisitorMut for ExpandedStars<'_> {
 }
 
 pub(super) async fn expand_stream_stars(statement: &mut Statement, sql: &Sql) -> Result<()> {
-    let template = Parser::new(&PostgreSqlDialect {})
-        .try_with_sql("SELECT *")
-        .and_then(|mut parser| parser.parse_query())
-        .map_err(DataFusionError::from)?;
     let mut probe = statement.clone();
-    let mut planner = StreamWildcards {
-        template,
-        expanded: Mutex::default(),
-    };
+    let mut planner = StreamWildcards::new()?;
     let _ = probe.visit(&mut planner);
+    if probe == *statement {
+        return Ok(());
+    }
     let mut ctx = SessionContext::new_with_config(create_session_config(FileSortOrder::None, 2)?);
     register_udf(&ctx, &sql.org_id)?;
     datafusion_functions_json::register_all(&mut ctx)?;
@@ -278,6 +286,17 @@ fn o2_id_is_needed(
             let stream_setting = unwrap_stream_settings(schema.schema());
             stream_setting
                 .is_some_and(|setting| setting.store_original_data || setting.index_original_data)
+        })
+}
+
+fn has_stream_source(from: &TableWithJoins) -> bool {
+    std::iter::once(&from.relation)
+        .chain(from.joins.iter().map(|join| &join.relation))
+        .any(|source| {
+            matches!(
+                source,
+                TableFactor::Table { args: None, .. } | TableFactor::NestedJoin { .. }
+            )
         })
 }
 
@@ -376,5 +395,82 @@ fn source_join(plan: &LogicalPlan) -> DFResult<&Join> {
         _ => Err(DataFusionError::Plan(
             "Expected a joined wildcard source".into(),
         )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use arrow_schema::{DataType, Field, Schema};
+    use datafusion::datasource::empty::EmptyTable;
+
+    use super::*;
+
+    #[derive(Debug, Default)]
+    struct CountTablePlans(AtomicUsize);
+
+    impl RelationPlanner for CountTablePlans {
+        fn plan_relation(
+            &self,
+            relation: TableFactor,
+            _: &mut dyn RelationPlannerContext,
+        ) -> DFResult<RelationPlanning> {
+            if let TableFactor::Table { name, .. } = &relation
+                && name.to_string() == "logs_a"
+            {
+                self.0.fetch_add(1, Ordering::Relaxed);
+            }
+            Ok(RelationPlanning::Original(Box::new(relation)))
+        }
+    }
+
+    async fn count_base_plans(prefix: &str, star: &str, suffix: &str) -> DFResult<Vec<usize>> {
+        let ctx = SessionContext::new();
+        let schema = Schema::new(vec![Field::new(
+            ORIGINAL_DATA_COL_NAME,
+            DataType::Utf8,
+            true,
+        )]);
+        ctx.register_table("logs_a", Arc::new(EmptyTable::new(Arc::new(schema))))?;
+        let mut sql = "SELECT _original FROM logs_a".to_string();
+        let mut counts = Vec::new();
+        for _ in 0..=5 {
+            let mut statement =
+                Parser::parse_sql(&PostgreSqlDialect {}, &format!("{prefix}{sql}"))?.remove(0);
+            let mut planner = StreamWildcards::new()?;
+            let _ = statement.visit(&mut planner);
+            let counter = Arc::new(CountTablePlans::default());
+            let mut state = ctx.state();
+            state.register_relation_planner(counter.clone())?;
+            state.register_relation_planner(Arc::new(planner))?;
+            let plan = state
+                .statement_to_plan(DFStatement::Statement(Box::new(statement)))
+                .await?;
+            assert_eq!(plan.schema().fields()[0].name(), ORIGINAL_DATA_COL_NAME);
+            counts.push(counter.0.load(Ordering::Relaxed));
+            sql = format!("SELECT {star} FROM ({sql}) s{suffix}");
+        }
+        Ok(counts)
+    }
+
+    #[tokio::test]
+    async fn derived_stars_plan_the_base_table_once() -> DFResult<()> {
+        assert_eq!(count_base_plans("", "*", "").await?, [1; 6]);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn unchanged_join_stars_bound_base_table_plans() -> DFResult<()> {
+        let counts =
+            count_base_plans("WITH v AS (SELECT 1 AS id) ", "s.*", " CROSS JOIN v").await?;
+        assert!(
+            counts
+                .iter()
+                .enumerate()
+                .all(|(depth, &n)| (1..=depth + 1).contains(&n)),
+            "{counts:?}"
+        );
+        Ok(())
     }
 }
