@@ -3002,6 +3002,41 @@ mod tests {
     const READ_WRITE_COST: f64 = READ_ONLY_COST + 100.0 * 3.75e-6;
 
     #[test]
+    fn test_claude_code_llm_request_is_priced_from_plain_token_attributes() {
+        let mut span = attrs(&[
+            ("gen_ai.request.model", json::json!("claude-cache[1m]")),
+            ("model", json::json!("claude-cache[1m]")),
+            ("input_tokens", json::json!("200")),
+            ("output_tokens", json::json!("100")),
+            ("cache_read_tokens", json::json!("700")),
+            ("cache_creation_tokens", json::json!("100")),
+        ]);
+        process_ctx(
+            &mut span,
+            None,
+            SpanContext {
+                name: "claude_code.llm_request",
+                ..Default::default()
+            },
+            &cache_pricing(),
+        );
+
+        for (key, tokens) in [
+            (GenAiAttributes::USAGE_INPUT_TOKENS, 200),
+            (GenAiAttributes::USAGE_OUTPUT_TOKENS, 100),
+            (GenAiAttributes::USAGE_CACHE_READ_INPUT_TOKENS, 700),
+            (GenAiAttributes::USAGE_CACHE_CREATION_INPUT_TOKENS, 100),
+            (GenAiAttributes::USAGE_TOTAL_TOKENS, 1100),
+        ] {
+            assert_eq!(get_i64(&span, key), Some(tokens), "{key}");
+        }
+        let cost = get_f64(&span, GenAiAttributes::USAGE_COST).unwrap();
+        assert!((cost - READ_WRITE_COST).abs() < 1e-9, "{cost}");
+        // `[1m]` is not part of the model id, so the price is not an approximate one.
+        assert_eq!(get_str(&span, GenAiExtensions::USAGE_COST_STATUS), None);
+    }
+
+    #[test]
     fn test_openinference_cache_tokens_priced_at_cache_rates() {
         // OpenInference's prompt count includes the cache details.
         let cost = cached_cost(

@@ -98,6 +98,9 @@ impl GenAiAttributes {
     pub const USAGE_CACHE_READ_INPUT_TOKENS: &'static str = "gen_ai.usage.cache_read.input_tokens";
     pub const USAGE_CACHE_CREATION_INPUT_TOKENS: &'static str =
         "gen_ai.usage.cache_creation.input_tokens";
+    /// Current spec name for cache writes; `cache_creation` above is its older spelling.
+    pub const USAGE_CACHE_WRITE_INPUT_TOKENS: &'static str =
+        "gen_ai.usage.cache_write.input_tokens";
     pub const USAGE_CACHE_READ_TOKENS: &'static str = "gen_ai.usage.cache_read_tokens";
     pub const USAGE_CACHE_WRITE_TOKENS: &'static str = "gen_ai.usage.cache_write_tokens";
     pub const USAGE_CACHED_TOKENS: &'static str = "gen_ai.usage.cached_tokens";

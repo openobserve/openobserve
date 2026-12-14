@@ -124,7 +124,10 @@ impl UsageExtractor {
         ) {
             set_val_if_not_zero(&mut usage, "cache_read_input_tokens".to_string(), num);
             input_includes_cache = true;
-        } else if let Some(num) = extract_i64_any(attributes, &["cache_read_input_tokens"]) {
+        } else if let Some(num) = extract_i64_any(
+            attributes,
+            &["cache_read_input_tokens", "cache_read_tokens"],
+        ) {
             set_val_if_not_zero(&mut usage, "cache_read_input_tokens".to_string(), num);
             input_includes_cache = false;
         } else if let Some(num) = extract_i64_any(
@@ -174,11 +177,16 @@ impl UsageExtractor {
             &[
                 GenAiAttributes::USAGE_CACHE_CREATION_INPUT_TOKENS,
                 "gen_ai_usage_cache_creation_input_tokens",
+                GenAiAttributes::USAGE_CACHE_WRITE_INPUT_TOKENS,
+                "gen_ai_usage_cache_write_input_tokens",
             ],
         ) {
             set_val_if_not_zero(&mut usage, "cache_creation_input_tokens".to_string(), num);
             input_includes_cache = true;
-        } else if let Some(num) = extract_i64_any(attributes, &["cache_creation_input_tokens"]) {
+        } else if let Some(num) = extract_i64_any(
+            attributes,
+            &["cache_creation_input_tokens", "cache_creation_tokens"],
+        ) {
             set_val_if_not_zero(&mut usage, "cache_creation_input_tokens".to_string(), num);
             input_includes_cache = false;
         } else if let Some(num) = extract_i64_any(
@@ -373,6 +381,20 @@ impl UsageExtractor {
                     }
                 }
             }
+        }
+
+        // Claude Code's own span attributes, read last so any `gen_ai.usage.*` count wins.
+        // Its `input_tokens` leaves the cache tokens out.
+        if !usage.contains_key("input")
+            && let Some(num) = extract_i64_any(attributes, &["input_tokens"])
+        {
+            set_val_if_not_zero(&mut usage, "input".to_string(), num);
+            input_includes_cache = false;
+        }
+        if !usage.contains_key("output")
+            && let Some(num) = extract_i64_any(attributes, &["output_tokens"])
+        {
+            set_val_if_not_zero(&mut usage, "output".to_string(), num);
         }
 
         UsageDetails {
@@ -822,6 +844,50 @@ mod tests {
             !details
                 .usage
                 .contains_key("prompt_tokens_details_cached_tokens")
+        );
+        assert!(details.input_includes_cache);
+    }
+
+    #[test]
+    fn test_extract_usage_claude_code_plain_attributes() {
+        // Claude Code sends its counts as strings under plain names.
+        let attrs = attrs_of(&[
+            ("input_tokens", json::json!("2")),
+            ("output_tokens", json::json!("285")),
+            ("cache_read_tokens", json::json!("649")),
+            ("cache_creation_tokens", json::json!("202673")),
+        ]);
+        let details = UsageExtractor.extract_usage_details(&attrs, "");
+        assert_eq!(details.usage.get("input"), Some(&2));
+        assert_eq!(details.usage.get("output"), Some(&285));
+        assert_eq!(details.usage.get("cache_read_input_tokens"), Some(&649));
+        assert_eq!(
+            details.usage.get("cache_creation_input_tokens"),
+            Some(&202_673)
+        );
+        assert!(!details.input_includes_cache);
+    }
+
+    #[test]
+    fn test_extract_usage_gen_ai_counts_win_over_plain_attributes() {
+        // A collector added the spec fields: their input count includes both cache counts.
+        let attrs = attrs_of(&[
+            ("gen_ai.usage.input_tokens", json::json!("8367")),
+            ("gen_ai.usage.output_tokens", json::json!("370")),
+            ("gen_ai.usage.cache_read.input_tokens", json::json!("649")),
+            ("gen_ai.usage.cache_write.input_tokens", json::json!("7716")),
+            ("input_tokens", json::json!("2")),
+            ("output_tokens", json::json!("370")),
+            ("cache_read_tokens", json::json!("649")),
+            ("cache_creation_tokens", json::json!("7716")),
+        ]);
+        let details = UsageExtractor.extract_usage_details(&attrs, "");
+        assert_eq!(details.usage.get("input"), Some(&8367));
+        assert_eq!(details.usage.get("output"), Some(&370));
+        assert_eq!(details.usage.get("cache_read_input_tokens"), Some(&649));
+        assert_eq!(
+            details.usage.get("cache_creation_input_tokens"),
+            Some(&7716)
         );
         assert!(details.input_includes_cache);
     }
