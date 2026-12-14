@@ -74,7 +74,13 @@ test.describe("Metrics drilldown names the filtered service under service_option
   test(
     "the _correlate request carries the filtered service as a source dimension",
     {
-      tag: ["@bug-ent3834", "@P1", "@regression", "@metricsRegression"],
+      tag: [
+        "@bug-ent3834",
+        "@P1",
+        "@regression",
+        "@metricsRegression",
+        "@enterprise",
+      ],
     },
     async ({ page }) => {
       const explorer = new PageManager(page).metricsExplorerPage;

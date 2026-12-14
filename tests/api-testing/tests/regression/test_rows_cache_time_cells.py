@@ -9,7 +9,7 @@ import subprocess
 import time
 from collections.abc import Generator
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 
 import pytest
 import requests
@@ -39,6 +39,7 @@ class _Server:
         self.auth = (os.environ["ZO_ROOT_USER_EMAIL"], os.environ["ZO_ROOT_USER_PASSWORD"])
         self.data_dir, self.log_path = data_dir, log_path
         self.proc: subprocess.Popen | None = None
+        self.log: IO[bytes] | None = None
 
     def start(self, **env_overrides: str) -> None:
         env = {k: v for k, v in os.environ.items() if not k.startswith(("ZO_", "O2_"))}
@@ -53,9 +54,11 @@ class _Server:
                 **env_overrides,
             }
         )
-        log = open(self.log_path, "ab")
+        self.log = open(self.log_path, "ab")
         # cwd is the data dir so a repo-root .env is never picked up.
-        self.proc = subprocess.Popen([str(BINARY)], cwd=self.data_dir, env=env, stdout=log, stderr=subprocess.STDOUT)
+        self.proc = subprocess.Popen(
+            [str(BINARY)], cwd=self.data_dir, env=env, stdout=self.log, stderr=subprocess.STDOUT
+        )
         wait_until(self._healthy, timeout=STARTUP_TIMEOUT, interval=1, msg=f"server did not start: {self.log_tail()}")
 
     def _healthy(self) -> bool:
@@ -74,6 +77,9 @@ class _Server:
             except subprocess.TimeoutExpired:
                 self.proc.kill()
                 self.proc.wait()
+        if self.log:
+            self.log.close()
+            self.log = None
 
     def log_tail(self) -> str:
         return self.log_path.read_text(errors="replace")[-3000:]

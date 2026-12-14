@@ -41,10 +41,14 @@ def _stored(client: OpenObserveClient, name: str) -> dict[str, Any] | None:
 def _with_source(pipeline: dict[str, Any], stream: str) -> dict[str, Any]:
     moved = dict(pipeline)
     moved["source"] = {**pipeline["source"], "stream_name": stream}
-    nodes = [dict(n) for n in pipeline["nodes"]]
-    nodes[0] = {**nodes[0], "data": {**nodes[0]["data"], "stream_name": stream}}
-    moved["nodes"] = nodes
+    moved["nodes"] = [
+        {**n, "data": {**n["data"], "stream_name": stream}} if n["io_type"] == "input" else n for n in pipeline["nodes"]
+    ]
     return moved
+
+
+def _source_node(pipeline: dict[str, Any]) -> dict[str, Any]:
+    return next(n for n in pipeline["nodes"] if n["io_type"] == "input")
 
 
 @pytest.fixture
@@ -83,7 +87,7 @@ def test_realtime_pipeline_moves_to_a_free_stream_but_not_a_taken_one(
     moved = _stored(client, mover)
     assert moved is not None
     assert moved["source"]["stream_name"] == streams["b"], moved["source"]
-    assert moved["nodes"][0]["data"]["stream_name"] == streams["b"], moved["nodes"][0]
+    assert _source_node(moved)["data"]["stream_name"] == streams["b"], moved["nodes"]
 
     resp = client.put("pipelines", json=_with_source(moved, streams["c"]))
     assert resp.status_code == 400, f"moving onto another pipeline's stream must be refused: {resp.text}"

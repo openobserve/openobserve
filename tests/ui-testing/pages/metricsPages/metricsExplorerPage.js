@@ -80,7 +80,6 @@ export class MetricsExplorerPage {
         this.alertStreamName = '[data-test="add-alert-stream-name-select-dropdown"]';
         this.detailDrilldown = '[data-test="metrics-detail-drilldown"]';
         this.detailDrilldownLock = '[data-test="metrics-detail-drilldown-lock"]';
-        this.detailDrilldownService = '[data-test="metrics-detail-drilldown-service"]';
         this.tooltipContent = '[data-test="o-tooltip-content"]';
         this.breakdownTopk = '[data-test="metrics-breakdown-topk"]';
         this.breakdownBack = '[data-test="metrics-breakdown-back"]';
@@ -536,13 +535,6 @@ export class MetricsExplorerPage {
         );
         await button.click();
         return (await request).postDataJSON();
-    }
-
-    /** The service the drilldown menu says it opens. */
-    async expectDrilldownService(service) {
-        await expect(this.page.locator(this.detailDrilldownService)).toContainText(service, {
-            timeout: 30000,
-        });
     }
 
     async expectAlertFormStream(metric) {
