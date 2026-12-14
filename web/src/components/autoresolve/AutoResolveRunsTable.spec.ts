@@ -87,11 +87,12 @@ describe("AutoResolveRunsTable", () => {
         triggers_fire_here: true,
       }),
     );
+    // Page 1 holds two runs, not 25: every filter change re-renders its rows, and none of them is checked.
     service.listRuns.mockImplementation(async (_org: string, q: AutoResolveRunQuery) =>
       axiosReply(
         q.page === 2
           ? { runs: [{ ...run("r-26"), state: "no_change", cant_fix: true }], total: 26 }
-          : { runs: Array.from({ length: 25 }, (_, i) => run(`r-${i}`)), total: 26 },
+          : { runs: [run("r-0"), run("r-1")], total: 26 },
       ),
     );
     wrapper = mount(AutoResolveRunsTable, {
