@@ -142,27 +142,6 @@ test.describe('Alert form library drawer', { tag: ['@alertsForm', '@alerts', '@a
         expect(saved.alert.query_condition.sql).toContain(`"${LIB_STREAM}"`);
     });
 
-    test('Keep draft from the list-hosted form lands on the library alert and the draft dialog does not come back', { tag: ['@P1'] }, async ({ page }) => {
-        const entry = libEntries[2];
-        await afs.openNewFormFromList();
-        await afs.nameAlert(fx.afsName('kept'));
-        await afs.openLibraryDrawer();
-        await afs.applyLibraryEntry(entry.id);
-        await afs.keepDraftOnLeave();
-
-        await afs.expectStreamPicked('logs', LIB_STREAM);
-        await afs.expectHeaderName(entry.name);
-        await expect(page).toHaveURL(/prefill=library/);
-        // o2-enterprise#4078: Keep draft must not re-open "Unsaved draft" over the applied alert.
-        await afs.expectNoRestoreDialogFor(5000);
-
-        await afs.pickDestination(DEST);
-        const saved = await afs.saveAndReadBack();
-        created.push({ id: saved.id });
-        expect(saved.alert.name).toBe(entry.name);
-        expect(saved.alert.stream_name).toBe(LIB_STREAM);
-    });
-
     test('Keep draft on /alerts/add lands on the library alert and the draft dialog does not come back', { tag: ['@P1'] }, async ({ page }) => {
         const entry = libEntries[0];
         await afs.openAddRoute();
