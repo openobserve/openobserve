@@ -53,8 +53,8 @@ export const SCOPE_STREAM_TYPES: readonly ScopeStreamType[] = ["logs", "metrics"
 /** The dry runs a pane may have in flight at once. */
 const DRY_RUN_CONCURRENCY = 3;
 const DRY_RUN_TTL_MS = 10 * 60_000;
-/** A dry run still unanswered after this says nothing, so no row loads forever. */
-const DRY_RUN_TIMEOUT_MS = 60_000;
+/** Past the server's 60 s dry run deadline, so its own answer lands first; unanswered after this says nothing. */
+const DRY_RUN_TIMEOUT_MS = 75_000;
 const FAILED: DayVerdict = { state: "failed", reason: null };
 
 /** Kept across pane opens, so reopening the starter repeats no dry run. */
