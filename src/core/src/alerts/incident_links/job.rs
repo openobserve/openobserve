@@ -165,8 +165,9 @@ where
 {
     let db = infra::db::get_db().await;
     let key = format!("{LAST_PASS_PREFIX}{org}");
-    let last = db.get_if_exists(&key).await?;
-    let last = last.and_then(|v| String::from_utf8_lossy(&v).parse::<i64>().ok());
+    // A lagging replica could miss the marker another node just wrote.
+    let last = db.get_with_revision_primary(&key).await?;
+    let last = last.and_then(|(v, _)| String::from_utf8_lossy(&v).parse::<i64>().ok());
     if last.is_some_and(|last| now - last < LINK_INTERVAL_SECS as i64 * 1_000_000) {
         return Ok(Ran::Recent);
     }

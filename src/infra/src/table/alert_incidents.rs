@@ -4755,18 +4755,27 @@ mod tests {
             display_name: None,
         };
 
+        let legacy_edge = config::meta::alerts::incidents::AlertEdge {
+            from_node_index: 0,
+            to_node_index: 1,
+            edge_type: config::meta::alerts::incidents::EdgeType::Temporal,
+        };
         let topology = config::meta::alerts::incidents::IncidentTopology {
             nodes: vec![node1, node2],
-            edges: vec![],
+            edges: vec![legacy_edge],
             related_incident_ids: vec![],
         };
 
         let json = topology_for_storage(&topology).unwrap();
         assert_eq!(json["nodes"][0]["alert_id"], "alert_cpu_high");
         assert_eq!(json["nodes"][1]["service_name"], "database");
-        // Released nodes declare `edges` without a default, so a row lacking it fails to parse.
+        // Released nodes require `edges`; legacy indices may point at rebuilt nodes, so it is
+        // empty.
         let linked = with_link(None, RELATED_IDS_KEY, "inc-1");
-        assert!(json.get("edges").is_some() && linked.get("edges").is_some());
+        assert_eq!(
+            (&json["edges"], &linked["edges"]),
+            (&serde_json::json!([]), &serde_json::json!([]))
+        );
     }
 
     #[tokio::test]

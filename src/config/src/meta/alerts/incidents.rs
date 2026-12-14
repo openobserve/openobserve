@@ -291,8 +291,8 @@ impl DimensionRelationship {
 pub struct IncidentTopology {
     /// Alert nodes - each unique (service, alert) pair
     pub nodes: Vec<AlertNode>,
-    /// Left empty now, but always written: released nodes fail to parse a topology without it.
-    #[serde(default)]
+    /// Released nodes require this key to parse the topology.
+    #[serde(default, serialize_with = "empty_edges")]
     pub edges: Vec<AlertEdge>,
     /// Related incident IDs (for cross-incident correlation)
     pub related_incident_ids: Vec<String>,
@@ -1764,6 +1764,11 @@ pub fn manual_reopen_awaits_firing(events: &[IncidentEvent]) -> bool {
         }
     }
     false
+}
+
+/// Legacy edges index nodes that may since have been rebuilt, so none are written back.
+fn empty_edges<S: serde::Serializer>(_: &[AlertEdge], serializer: S) -> Result<S::Ok, S::Error> {
+    serde::ser::SerializeSeq::end(serializer.serialize_seq(Some(0))?)
 }
 
 fn truncate_utf8(s: &str, max: usize) -> &str {
