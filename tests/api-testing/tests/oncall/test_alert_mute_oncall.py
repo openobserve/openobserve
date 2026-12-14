@@ -118,7 +118,10 @@ def _until_clear_ends_on_the_clear(oncall: OnCallClient, team_id: str, keep_firi
                msg="the recovery reaches the destination")
     wait_until(lambda: oncall.get_response(page["id"]).json()["response"]["state"] == "resolved",
                timeout=180, interval=5, msg="the on-call page closes")
-    return row, _history(oncall, alert_id)
+    # Run history is flushed in batches, so the clear run's row can land after its page closes.
+    history = wait_until(lambda: (h := _history(oncall, alert_id)) and h[0]["timestamp"] >= row["cancelled_at"] and h,
+                         timeout=60, interval=2, msg="the clear run reaches the alert history")
+    return row, history
 
 
 def test_until_it_clears_on_a_single_row_alert_lets_the_recovery_through_and_closes_the_page(
