@@ -708,6 +708,7 @@ export default class DashboardPanelTime {
     const timeOptionBtn = this.timeRangeBtn(timeRange);
     await timeOptionBtn.waitFor({ state: "visible", timeout: 5000 });
     await timeOptionBtn.click();
-    await this.dismissDateTimePicker();
+    // The view panel picker closes itself on a pick; an Escape after that closes the view panel dialog.
+    await this.dateTimeMenu.waitFor({ state: "hidden", timeout: 5000 });
   }
 }
