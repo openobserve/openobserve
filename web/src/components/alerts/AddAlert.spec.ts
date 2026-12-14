@@ -1005,7 +1005,7 @@ describe("AddAlert (OForm owner)", () => {
         const condition = wrapper.vm.sectionItems.find((item: any) => item.id === "condition");
         expect(condition.state).toBe("error");
         expect(wrapper.get('[data-test="add-alert-save-reason"]').text()).toContain(
-          i18n.global.t("alerts.sections.condition.nav"),
+          i18n.global.t("alerts.sections.condition.title"),
         );
       } finally {
         restore();
@@ -2541,7 +2541,7 @@ describe("AddAlert (OForm owner)", () => {
       const condition = wrapper.vm.sectionItems.find((item: any) => item.id === "condition");
       expect(condition.state).toBe("error");
       expect(wrapper.get('[data-test="add-alert-save-reason"]').text()).toContain(
-        i18n.global.t("alerts.sections.condition.nav"),
+        i18n.global.t("alerts.sections.condition.title"),
       );
       expect(alertsService.update_by_alert_id).not.toHaveBeenCalled();
     });
@@ -3063,11 +3063,27 @@ describe("AddAlert (OForm owner)", () => {
         ),
       );
       const reason = wrapper.get('[data-test="add-alert-save-reason"]');
-      expect(reason.text()).toContain(i18n.global.t("alerts.sections.notify.nav"));
+      expect(reason.text()).toContain(i18n.global.t("alerts.sections.notify.title"));
       (document.activeElement as HTMLElement | null)?.blur();
       await reason.get('[data-test="add-alert-save-reason-link"]').trigger("click");
       await flushPromises();
       expect(document.activeElement).toBe(input);
+    });
+
+    it("names the Name field beside Save so the count matches the places named", async () => {
+      wrapper = mountAlert();
+      await flushPromises();
+      wrapper.vm.form.setFieldMeta("name", (meta: object) => ({
+        ...meta,
+        isDirty: true,
+        isBlurred: true,
+        errorMap: { onSubmit: "invalid" },
+      }));
+      await vi.waitFor(() =>
+        expect(wrapper.get('[data-test="add-alert-save-reason"]').text()).toContain(
+          i18n.global.t("alerts.sections.details.name"),
+        ),
+      );
     });
 
     it("focuses an error in any section, since every section is always shown", async () => {

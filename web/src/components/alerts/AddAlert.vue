@@ -2317,9 +2317,11 @@ export default defineComponent({
     );
     // Names beside Save the sections it will not save yet; the link goes where the first fix is.
     const issueSections = computed(() => {
+      // The titles the user sees on the sections, not the nav labels, which no screen shows.
       const titles = sectionItems.value
         .filter((item) => (errorCounts.value[item.id as AlertSectionId] ?? 0) > 0)
-        .map((item) => item.title);
+        .map((item) => alertForm.t(`alerts.sections.${item.id}.title`));
+      if (nameFieldError.value) titles.unshift(alertForm.t("alerts.sections.details.name"));
       return titles.length
         ? raw(new Intl.ListFormat(getIntlLocale(), { type: "conjunction" }).format(titles))
         : "";
