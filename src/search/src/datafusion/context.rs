@@ -544,6 +544,29 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn positional_set_names_follow_left_projection() {
+        let left = "SELECT 0 AS x, *, 0 AS y FROM logs_a WHERE _original IS NOT NULL";
+        for right in [
+            "UNION ALL SELECT 1, *, 1 FROM logs_a",
+            "UNION SELECT 1, *, 1 FROM logs_a",
+            "INTERSECT SELECT 1, *, 1 FROM logs_a",
+            "EXCEPT SELECT 1, *, 1 FROM logs_a",
+            "UNION ALL (SELECT 1, *, 1 FROM logs_a LIMIT 5)",
+        ] {
+            assert_projection(
+                &format!("{left} {right}"),
+                &["x", "_o2_id", "_timestamp", "msg", "y"],
+            )
+            .await;
+        }
+        let by_name = format!("{left} UNION ALL BY NAME SELECT 1, *, 1 FROM logs_a");
+        let Err(err) = plan_query(&by_name).await else {
+            panic!("BY NAME requires distinct output names")
+        };
+        assert!(err.to_string().contains("unique expression names"), "{err}");
+    }
+
+    #[tokio::test]
     async fn internal_column_cannot_be_bound() {
         for query in [
             "SELECT _all_values FROM logs_a",

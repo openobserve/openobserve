@@ -46,8 +46,8 @@ use parking_lot::Mutex;
 use proto::cluster_rpc::SearchQuery;
 use sqlparser::{
     ast::{
-        Expr, Join as SqlJoin, Query, Select, SelectItem, SetExpr, Statement, TableFactor,
-        TableWithJoins, VisitMut, VisitorMut,
+        Expr, Join as SqlJoin, OrderBy, Query, Select, SelectItem, SetExpr, SetOperator, Statement,
+        TableFactor, TableWithJoins, VisitMut, VisitorMut,
     },
     dialect::PostgreSqlDialect,
     parser::Parser,
@@ -94,7 +94,40 @@ impl StreamWildcards {
         })
     }
 
-    fn resolve(&self, select: &mut Select, ctx: &mut dyn RelationPlannerContext) -> DFResult<()> {
+    fn wrap(&self, body: &mut Box<SetExpr>, order: &mut Option<OrderBy>) {
+        if !prepare_set(body) {
+            return;
+        }
+        let mut inner = self.template.clone();
+        std::mem::swap(body, &mut inner.body);
+        inner.order_by = order.take();
+        let SetExpr::Select(wrapper) = body.as_mut() else {
+            unreachable!("template is SELECT *")
+        };
+        wrapper.from = vec![TableWithJoins {
+            relation: TableFactor::TableFunction {
+                expr: Expr::Subquery(inner),
+                alias: None,
+            },
+            joins: vec![],
+        }];
+    }
+
+    fn resolve(&self, body: &mut SetExpr, ctx: &mut dyn RelationPlannerContext) -> DFResult<()> {
+        let select = match body {
+            SetExpr::Select(select) => select,
+            SetExpr::Query(query) if query.with.is_none() => {
+                return self.resolve(&mut query.body, ctx);
+            }
+            SetExpr::SetOperation { left, right, .. } => {
+                self.resolve(left, ctx)?;
+                return self.resolve(right, ctx);
+            }
+            _ => return Ok(()),
+        };
+        if !needs_expansion(select) {
+            return Ok(());
+        }
         for item in &select.projection {
             let Some(span) = star_span(item) else {
                 continue;
@@ -151,10 +184,7 @@ impl RelationPlanner for StreamWildcards {
         else {
             return Ok(RelationPlanning::Original(Box::new(relation)));
         };
-        let SetExpr::Select(select) = query.body.as_mut() else {
-            return Err(DataFusionError::Plan("Expected a wildcard SELECT".into()));
-        };
-        self.resolve(select, ctx)?;
+        self.resolve(&mut query.body, ctx)?;
         // The probe needs only the bound schema. Its star must not deduplicate USING keys twice.
         let schema = ctx.plan(derived(query))?.schema().clone();
         let input = LogicalPlan::EmptyRelation(EmptyRelation {
@@ -173,41 +203,28 @@ impl RelationPlanner for StreamWildcards {
 impl VisitorMut for StreamWildcards {
     type Break = ();
 
-    fn post_visit_select(&mut self, select: &mut Select) -> ControlFlow<Self::Break> {
-        if !select
-            .projection
-            .iter()
-            .any(|item| star_span(item).is_some())
-            || !select.from.iter().any(has_stream_source)
-        {
-            return ControlFlow::Continue(());
-        }
-        let mut query = self.template.clone();
-        let SetExpr::Select(inner) = query.body.as_mut() else {
-            unreachable!("template is SELECT *")
-        };
-        std::mem::swap(inner.as_mut(), select);
-        select.from = vec![TableWithJoins {
-            relation: TableFactor::TableFunction {
-                expr: Expr::Subquery(query),
-                alias: None,
-            },
-            joins: vec![],
-        }];
-        ControlFlow::Continue(())
-    }
-
     fn post_visit_query(&mut self, query: &mut Query) -> ControlFlow<Self::Break> {
-        // ORDER BY can reference a base field omitted from the star.
-        if let SetExpr::Select(select) = query.body.as_mut()
-            && let [from] = select.from.as_mut_slice()
-            && let TableFactor::TableFunction {
-                expr: Expr::Subquery(inner),
-                alias: None,
-            } = &mut from.relation
+        // Recursive UNION must stay at the CTE root so DataFusion installs its working table.
+        if let Some(with) = &mut query.with
+            && with.recursive
         {
-            inner.order_by = query.order_by.take();
+            for cte in &mut with.cte_tables {
+                unwrap_probe(&mut cte.query);
+                if let SetExpr::SetOperation {
+                    op: SetOperator::Union,
+                    left,
+                    right,
+                    ..
+                } = cte.query.body.as_mut()
+                {
+                    self.wrap(left, &mut None);
+                    self.wrap(right, &mut None);
+                } else {
+                    self.wrap(&mut cte.query.body, &mut cte.query.order_by);
+                }
+            }
         }
+        self.wrap(&mut query.body, &mut query.order_by);
         ControlFlow::Continue(())
     }
 }
@@ -294,6 +311,44 @@ fn o2_id_is_needed(
             stream_setting
                 .is_some_and(|setting| setting.store_original_data || setting.index_original_data)
         })
+}
+
+// Parentheses alone must not separate an operand from the left projection's field names.
+fn prepare_set(body: &mut SetExpr) -> bool {
+    match body {
+        SetExpr::Select(select) => needs_expansion(select),
+        SetExpr::SetOperation { left, right, .. } => {
+            let left = prepare_set(left);
+            let right = prepare_set(right);
+            left || right
+        }
+        SetExpr::Query(query) if query.with.is_none() => {
+            unwrap_probe(query);
+            prepare_set(&mut query.body)
+        }
+        _ => false,
+    }
+}
+
+fn unwrap_probe(query: &mut Query) {
+    if let SetExpr::Select(wrapper) = query.body.as_mut()
+        && let [source] = wrapper.from.as_mut_slice()
+        && let TableFactor::TableFunction {
+            expr: Expr::Subquery(inner),
+            alias: None,
+        } = &mut source.relation
+    {
+        query.order_by = inner.order_by.take();
+        query.body = inner.body.clone();
+    }
+}
+
+fn needs_expansion(select: &Select) -> bool {
+    select
+        .projection
+        .iter()
+        .any(|item| star_span(item).is_some())
+        && select.from.iter().any(has_stream_source)
 }
 
 fn has_stream_source(from: &TableWithJoins) -> bool {
