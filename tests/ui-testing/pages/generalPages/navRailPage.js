@@ -1,7 +1,8 @@
 // Page object for the left rail, its hover flyouts and the mobile drawer nav.
 
-import { expect } from '@playwright/test';
+import { expect, test } from '@playwright/test';
 const testLogger = require('../../playwright-tests/utils/test-logger.js');
+const { getAuthHeaders } = require('../../playwright-tests/utils/cloud-auth.js');
 
 const FRAME_MS = 16;
 // Minimum-jerk profile: the bell-shaped velocity of a real aimed hand movement.
@@ -11,6 +12,10 @@ const RAIL_FADE_REM = 3;
 // Below ONavGroup OPEN_DELAY (120 ms): a longer gap between two moves reads to the app as a rest.
 const STALL_MS = 80;
 const SCAN_ATTEMPTS = 3;
+const ACTIVE_TILE = '[data-test^="menu-link-"][aria-current="page"]';
+const CORE_TILES = ['/', '/logs', '/metrics', '/traces', '/alerts', '/dashboards', '/streams', '/settings'];
+
+export const tileLink = (dataTest) => dataTest.replace(/^menu-link-/, '').replace(/-item$/, '');
 
 // Every rail destination: tile = rail link, group/child = flyout owner and row, path matches as a prefix.
 export const NAV_ROUTES = {
@@ -24,6 +29,7 @@ export const NAV_ROUTES = {
   alertTemplates: { tile: '/alerts', group: 'reliability', child: 'alertTemplates', path: '/alert-templates', title: 'Destination Templates', indicator: 'template-list-add-btn' },
   alertLibrary: { tile: '/alerts', group: 'reliability', child: 'alertLibrary', path: '/alert-library', title: 'Alert Library', indicator: 'alert-library-title' },
   alertSources: { tile: '/alerts', group: 'reliability', child: 'alertSources', path: '/alert-sources', title: 'External Alert Sources', indicator: 'alert-sources-list-title', ent: true },
+  alertCalibration: { tile: '/alerts', group: 'reliability', child: 'alertCalibration', path: '/alert-calibration', title: 'Alert Calibration', indicator: 'alert-calibration-dashboard-page', ent: true },
   sloList: { tile: '/alerts', group: 'reliability', child: 'sloList', path: '/slos', title: 'SLOs', indicator: 'slos-slolist-title' },
   incidentList: { tile: '/alerts', group: 'reliability', child: 'incidentList', path: '/incidents', title: 'Incidents', indicator: 'incident-list', ent: true },
   downtimes: { tile: '/alerts', group: 'reliability', child: 'downtimes', path: '/downtimes', title: 'Downtimes', indicator: 'downtime-list-page', ent: true },
@@ -89,6 +95,26 @@ const HOME_CARDS = {
   dataHealth: 'overview-data-health-view-all',
 };
 
+const apiBase = () => (process.env.ZO_BASE_URL || '').replace(/\/+$/, '');
+
+// Home offers starter packs instead of the Overview cards while the org has no function, dashboard, alert or pipeline.
+export async function seedOverviewResource(request) {
+  const org = process.env.ORGNAME || 'default';
+  const name = `e2e_nav_home_${Date.now().toString(36)}_${Math.floor(Math.random() * 1e6)}`;
+  const res = await request.post(`${apiBase()}/api/${org}/functions`, {
+    headers: getAuthHeaders(),
+    data: { name, function: '.nav = 1', params: 'row', transType: 0 },
+  });
+  expect(res.ok(), `create function ${name}: ${res.status()}`).toBe(true);
+  return name;
+}
+
+export async function removeOverviewResource(request, name) {
+  const org = process.env.ORGNAME || 'default';
+  const res = await request.delete(`${apiBase()}/api/${org}/functions/${name}`, { headers: getAuthHeaders() });
+  expect(res.ok(), `delete function ${name}: ${res.status()}`).toBe(true);
+}
+
 export class NavRailPage {
   constructor(page) {
     this.page = page;
@@ -112,7 +138,7 @@ export class NavRailPage {
 
   async goto(path = '/') {
     await this.page.goto(this.url(path), { waitUntil: 'domcontentloaded' });
-    await this.nav.locator('.nav-menu-item--active').first().waitFor({ state: 'attached', timeout: 60000 });
+    await this.nav.locator(ACTIVE_TILE).first().waitFor({ state: 'attached', timeout: 60000 });
     // Config-driven tiles settle a beat after the first paint.
     await this.page.waitForTimeout(1000);
   }
@@ -141,7 +167,7 @@ export class NavRailPage {
   }
 
   groupTile(key) {
-    return this.nav.locator(`[data-test="nav-group-${key}"] .nav-menu-item`);
+    return this.nav.locator(`[data-test="nav-group-${key}"] [data-test^="menu-link-"]`);
   }
 
   flyout(key) {
@@ -174,9 +200,9 @@ export class NavRailPage {
   }
 
   async railState() {
-    return this.page.evaluate((fadeRem) => {
+    return this.page.evaluate(({ fadeRem, activeSel }) => {
       const nav = document.querySelector('[data-test="navbar-main-nav"]');
-      const active = nav.querySelector('.nav-menu-item--active');
+      const active = nav.querySelector(activeSel);
       const r = nav.getBoundingClientRect();
       const a = active ? active.getBoundingClientRect() : null;
       const content = document.querySelector('.o2-content-scroll');
@@ -193,7 +219,7 @@ export class NavRailPage {
         activeBox: a ? { top: a.top, bottom: a.bottom } : null,
         fadePx: fadeRem * parseFloat(getComputedStyle(document.documentElement).fontSize),
       };
-    }, RAIL_FADE_REM);
+    }, { fadeRem: RAIL_FADE_REM, activeSel: ACTIVE_TILE });
   }
 
   // Whether a tile sits fully inside the rail and outside any drawn fade band.
@@ -211,7 +237,9 @@ export class NavRailPage {
     // In RTL the rail hugs the right edge, so the bottom-right corner would rest the pointer on a tile.
     const x = rail && rail.x + rail.width / 2 > vp.width / 2 ? 40 : vp.width - 40;
     await this.page.mouse.move(x, vp.height - 40);
-    await this.page.waitForTimeout(500);
+    await expect
+      .poll(async () => (await this.openFlyoutKeys()).length, { message: 'no flyout stays open once the pointer leaves' })
+      .toBe(0);
   }
 
   async centre(locator) {
@@ -219,13 +247,13 @@ export class NavRailPage {
     return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
   }
 
-  // Move onto a tile and let the pointer rest until the flyout is open.
-  async restOn(locator) {
+  // Move onto a group tile and let the pointer rest until its flyout is open.
+  async restOn(locator, groupKey) {
     // On short viewports the tile can sit below the rail's visible area, so its centre would be off-screen.
     await locator.scrollIntoViewIfNeeded();
     const c = await this.centre(locator);
     await this.page.mouse.move(c.x, c.y);
-    await this.page.waitForTimeout(450);
+    await expect(this.flyout(groupKey)).toBeVisible();
   }
 
   // Straight travel at ~60 Hz with a human velocity profile (or constant speed); onStep samples each frame.
@@ -327,7 +355,7 @@ export class NavRailPage {
 
   // A loaded shared env can serve a blank shell, so reload once if the rail has not drawn.
   async gotoWithRetry(path = '/') {
-    const active = this.nav.locator('.nav-menu-item--active').first();
+    const active = this.nav.locator(ACTIVE_TILE).first();
     await this.page.goto(this.url(path), { waitUntil: 'domcontentloaded' }).catch(() =>
       this.page.goto(this.url(path), { waitUntil: 'domcontentloaded' }),
     );
@@ -347,7 +375,6 @@ export class NavRailPage {
 
   // A page's late query rewrite overrides a rail click, so let it settle first.
   async settle() {
-    await this.page.waitForLoadState('networkidle', { timeout: 10000 }).catch(() => {});
     await this.waitUrlStable(1500);
   }
 
@@ -380,12 +407,14 @@ export class NavRailPage {
     return this.flyout(groupKey).locator(`[data-test="nav-group-item-${child}"]`);
   }
 
-  // Rests on the group tile until its flyout opens, then clicks the row.
+  flyoutOwner(groupKey) {
+    return groupKey === 'traces' ? this.tile('/traces') : this.groupTile(groupKey);
+  }
+
   async openFlyoutAndClick(groupKey, child) {
     await this.settle();
     await this.resetPointer();
-    const owner = groupKey === 'traces' ? this.tile('/traces') : this.groupTile(groupKey);
-    await this.restOn(owner);
+    await this.restOn(this.flyoutOwner(groupKey), groupKey);
     const row = this.childRow(groupKey, child);
     await expect(row).toBeVisible();
     await row.click();
@@ -394,7 +423,7 @@ export class NavRailPage {
 
   async flyoutChildren(groupKey) {
     await this.resetPointer();
-    await this.restOn(groupKey === 'traces' ? this.tile('/traces') : this.groupTile(groupKey));
+    await this.restOn(this.flyoutOwner(groupKey), groupKey);
     await expect(this.flyoutItems(groupKey).first()).toBeVisible();
     const names = await this.flyoutItems(groupKey).evaluateAll((els) =>
       els.map((e) => e.getAttribute('data-test').replace('nav-group-item-', '')),
@@ -418,7 +447,7 @@ export class NavRailPage {
 
   async expectChildActive(groupKey, child) {
     await this.resetPointer();
-    await this.restOn(groupKey === 'traces' ? this.tile('/traces') : this.groupTile(groupKey));
+    await this.restOn(this.flyoutOwner(groupKey), groupKey);
     await expect(this.childRow(groupKey, child)).toHaveAttribute('aria-current', 'page');
     await this.resetPointer();
   }
@@ -444,6 +473,71 @@ export class NavRailPage {
       .toBe(true);
   }
 
+  async landed(route, errors, label, opts) {
+    await this.expectLanded(route, opts);
+    errors.expectNone(label || route.path);
+  }
+
+  // Infra's tile lands on Databases or Hosts depending on the DBM gate.
+  routeForTile(link) {
+    if (link === '/infra/databases') {
+      return this.pathOf().startsWith('/infra/databases') ? NAV_ROUTES.dbmDatabases : NAV_ROUTES.infraHosts;
+    }
+    const key = TILE_LANDING[link];
+    return key ? NAV_ROUTES[key] : null;
+  }
+
+  async walkTiles(order, part, parts, errors) {
+    const links = (await this.railTiles()).map((t) => tileLink(t.dataTest));
+    for (const core of CORE_TILES) expect(links, `core tile ${core} present`).toContain(core);
+    const ordered = order === 'reverse' ? [...links].reverse() : links;
+    const size = Math.ceil(ordered.length / parts);
+    const slice = ordered.slice(part * size, (part + 1) * size);
+    expect(slice.length, `rail tiles in part ${part + 1}`).toBeGreaterThan(0);
+    let visited = 0;
+    for (const link of slice) {
+      await test.step(`rail tile ${link}`, async () => {
+        await this.clickTile(link);
+        if (link === '/infra/databases') await expect.poll(() => this.pathOf()).toMatch(/^\/infra\//);
+        const route = this.routeForTile(link);
+        expect(route, `rail tile ${link} has a TILE_LANDING entry`).toBeTruthy();
+        await this.landed(route, errors, `tile ${link}`, { tile: link });
+        visited++;
+      });
+    }
+    expect(visited, `tiles visited in part ${part + 1}`).toBe(slice.length);
+  }
+
+  // Rows owned by the ENT spec are left out; a row with no NAV_ROUTES entry fails the walk.
+  async flyoutWalkRows(group) {
+    const children = await this.flyoutChildren(group);
+    expect(children.length, `${group} flyout has rows`).toBeGreaterThan(0);
+    const rows = [];
+    for (const child of children) {
+      const route = NAV_ROUTES[child] || Object.values(NAV_ROUTES).find((r) => r.group === group && r.child === child);
+      expect(route, `${group} flyout row ${child} has a NAV_ROUTES entry`).toBeTruthy();
+      if (!route.ent) rows.push({ child, route });
+    }
+    return rows;
+  }
+
+  async walkFlyout(group, part, parts, errors) {
+    const rows = await this.flyoutWalkRows(group);
+    const size = Math.ceil(rows.length / parts);
+    const slice = rows.slice(part * size, (part + 1) * size);
+    expect(slice.length, `${group} rows in part ${part + 1}`).toBeGreaterThan(0);
+    let visited = 0;
+    for (const { child, route } of slice) {
+      await test.step(`${group} -> ${child}`, async () => {
+        await this.openFlyoutAndClick(group, child);
+        await this.landed(route, errors, `${group}/${child}`);
+        await this.expectChildActive(group, child);
+        visited++;
+      });
+    }
+    expect(visited, `${group} children visited in part ${part + 1}`).toBe(slice.length);
+  }
+
   async expectLanded(route, { tile = route.tile, org } = {}) {
     await expect
       .poll(() => (pathMatches(this.pathOf(), route.path) ? route.path : this.pathOf()), { message: `path for ${route.path}`, timeout: 30000 })
@@ -456,16 +550,13 @@ export class NavRailPage {
     await this.waitUrlStable();
   }
 
-
   async openHomeTab(id) {
     await this.page.locator(`[data-test="home-tab-${id}"]`).click();
   }
 
-  async homeOverviewOrOffer() {
-    const canvas = this.page.locator('[data-test="overview-canvas"]');
-    const offer = this.page.locator('[data-test="home-pack-hero"]');
-    await expect.poll(async () => (await canvas.isVisible()) || (await offer.isVisible()), { message: 'Home shows the Overview or the starter pack offer', timeout: 30000 }).toBe(true);
-    return offer.isVisible();
+  async expectOverviewCards() {
+    await expect(this.page.locator('[data-test="overview-canvas"]')).toBeVisible({ timeout: 30000 });
+    await expect(this.page.locator('[data-test="home-pack-hero"]')).toHaveCount(0);
   }
 
   async clickHomeCard(key) {
@@ -476,34 +567,11 @@ export class NavRailPage {
     return empty;
   }
 
-
   async exploreStreamFromList(name) {
-    await this.page.locator('[data-test="streams-search-stream-input"] input').fill(name);
-    const row = this.page.locator('[data-test="o2-table-row-0"]');
-    await expect(row).toContainText(name);
+    await this.page.locator('[data-test="streams-search-stream-input-field"]').fill(name);
+    const row = this.page.locator('[data-test^="o2-table-row-"]').filter({ has: this.page.getByText(name, { exact: true }) });
+    await expect(row).toHaveCount(1);
     await row.locator('[data-test="log-stream-explore-btn"]').click();
-  }
-
-
-  async otherOrgId() {
-    await this.page.locator('[data-test="navbar-organizations-select-trigger"]').click();
-    const options = this.page.locator('[data-test="organization-menu-item-label-item-label"]');
-    await expect(options.first()).toBeVisible();
-    const current = process.env.ORGNAME || 'default';
-    const ids = await options.evaluateAll((els) => els.map((e) => e.getAttribute('data-test-org-identifier')));
-    await this.page.keyboard.press('Escape');
-    return ids.find((id) => id && id !== current && id !== '_meta') || null;
-  }
-
-  async switchToOtherOrg() {
-    await this.page.locator('[data-test="navbar-organizations-select-trigger"]').click();
-    const options = this.page.locator('[data-test="organization-menu-item-label-item-label"]');
-    await expect(options.first()).toBeVisible();
-    const current = process.env.ORGNAME || 'default';
-    const ids = await options.evaluateAll((els) => els.map((e) => e.getAttribute('data-test-org-identifier')));
-    const idx = ids.findIndex((id) => id && id !== current && id !== '_meta');
-    if (idx < 0) throw new Error('no second organization to switch to');
-    await options.nth(idx).click();
   }
 
   async clickDrawerTile(link) {
@@ -513,23 +581,8 @@ export class NavRailPage {
 
   // Drawer group tiles expand inline instead of opening a flyout.
   async clickDrawerGroupChild(groupKey, child) {
-    await this.drawerNav.locator(`[data-test="nav-group-${groupKey}"] .nav-menu-item`).click();
+    await this.drawerNav.locator(`[data-test="nav-group-${groupKey}"] [data-test^="menu-link-"]`).click();
     await this.drawerNav.locator(`[data-test="nav-group-inline-${groupKey}"] [data-test="nav-group-item-${child}"]`).click();
-  }
-
-  lockedTiles() {
-    return this.nav.locator('[data-test$="-item-locked"]');
-  }
-
-  async expectLockedMarkup(locator) {
-    expect(await locator.evaluate((el) => el.tagName), 'locked tile is not a link').not.toBe('A');
-    await expect(locator).not.toHaveAttribute('href', /.+/);
-  }
-
-  async expectInert(locator) {
-    const before = this.page.url();
-    await locator.click();
-    await expect.poll(() => this.page.url()).toBe(before);
   }
 
   async isEnterprise() {

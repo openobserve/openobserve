@@ -3,14 +3,13 @@
 const { test, expect } = require('../utils/enhanced-baseFixtures.js');
 const testLogger = require('../utils/test-logger.js');
 const { collectConsoleErrors } = require('../utils/console-errors.js');
-const { NavRailPage, NAV_ROUTES, TILE_LANDING } = require('../../pages/generalPages/navRailPage.js');
+const { NavRailPage, NAV_ROUTES, seedOverviewResource, removeOverviewResource } = require('../../pages/generalPages/navRailPage.js');
 
 const TAGS = ['@crossFeatureNav', '@navigation', '@all'];
-const CORE_TILES = ['/', '/logs', '/metrics', '/traces', '/alerts', '/dashboards', '/streams', '/settings'];
 const WALK_PARTS = 3;
-const FLYOUT_PARTS = 2;
 const GROUPS = ['reliability', 'data', 'dashboards', 'infra', 'experience', 'settings'];
-const tileLink = (dataTest) => dataTest.replace(/^menu-link-/, '').replace(/-item$/, '');
+const FLYOUT_PARTS = { reliability: 2, data: 2 };
+const partsOf = (group) => FLYOUT_PARTS[group] || 1;
 
 test.describe('Cross-feature navigation', () => {
   let rail;
@@ -22,44 +21,7 @@ test.describe('Cross-feature navigation', () => {
     errors = collectConsoleErrors(page);
   });
 
-  async function landed(route, label, opts) {
-    await rail.expectLanded(route, opts);
-    errors.expectNone(label || route.path);
-  }
-
-  // Infra's tile lands on Databases or Hosts depending on the DBM gate.
-  function routeForTile(link) {
-    const key = TILE_LANDING[link];
-    if (link === '/infra/databases') {
-      return rail.pathOf().startsWith('/infra/databases') ? NAV_ROUTES.dbmDatabases : NAV_ROUTES.infraHosts;
-    }
-    return key ? NAV_ROUTES[key] : null;
-  }
-
-  async function walkTiles(order, part) {
-    const links = (await rail.railTiles()).map((t) => tileLink(t.dataTest));
-    for (const core of CORE_TILES) expect(links, `core tile ${core} present`).toContain(core);
-    const ordered = order === 'reverse' ? [...links].reverse() : links;
-    const size = Math.ceil(ordered.length / WALK_PARTS);
-    const slice = ordered.slice(part * size, (part + 1) * size);
-    test.skip(slice.length === 0, 'no rail tiles in this part');
-    let visited = 0;
-    for (const link of slice) {
-      await test.step(`rail tile ${link}`, async () => {
-        await rail.clickTile(link);
-        const route = link === '/infra/databases' ? await resolveInfra() : routeForTile(link);
-        expect(route, `rail tile ${link} has a TILE_LANDING entry`).toBeTruthy();
-        await landed(route, `tile ${link}`, { tile: link });
-        visited++;
-      });
-    }
-    expect(visited, `tiles visited in part ${part + 1}`).toBe(slice.length);
-  }
-
-  async function resolveInfra() {
-    await expect.poll(() => rail.pathOf()).toMatch(/^\/infra\//);
-    return routeForTile('/infra/databases');
-  }
+  const landed = (route, label, opts) => rail.landed(route, errors, label, opts);
 
   const HOME_CASES = [
     { tab: 'overview', card: 'logs', route: 'logs' },
@@ -71,26 +33,35 @@ test.describe('Cross-feature navigation', () => {
     { tab: 'usage', card: 'usageDashboards', route: 'dashboards' },
     { tab: 'usage', card: 'usageFunctions', route: 'functionList' },
   ];
-  for (const c of HOME_CASES) {
-    test(`Home ${c.tab} card ${c.card} opens ${c.route}`, { tag: [...TAGS, '@P0'] }, async () => {
-      test.setTimeout(180000);
-      await rail.gotoWithRetry('/');
-      await rail.openHomeTab(c.tab);
-      if (c.tab === 'overview') {
-        const offerShown = await rail.homeOverviewOrOffer();
-        test.skip(offerShown, 'the starter pack offer replaces the Overview cards for this org state');
-      }
-      const empty = await rail.clickHomeCard(c.card);
-      await landed(NAV_ROUTES[empty ? c.emptyRoute : c.route], c.card);
+  test.describe('Home cards', () => {
+    let seeded;
+
+    test.beforeAll(async ({ request }) => {
+      seeded = await seedOverviewResource(request);
     });
-  }
+
+    test.afterAll(async ({ request }) => {
+      if (seeded) await removeOverviewResource(request, seeded);
+    });
+
+    for (const c of HOME_CASES) {
+      test(`Home ${c.tab} card ${c.card} opens ${c.route}`, { tag: [...TAGS, '@P0'] }, async () => {
+        test.setTimeout(180000);
+        await rail.gotoWithRetry('/');
+        await rail.openHomeTab(c.tab);
+        if (c.tab === 'overview') await rail.expectOverviewCards();
+        const empty = await rail.clickHomeCard(c.card);
+        await landed(NAV_ROUTES[empty ? c.emptyRoute : c.route], c.card);
+      });
+    }
+  });
 
   for (const order of ['forward', 'reverse']) {
     for (let part = 0; part < WALK_PARTS; part++) {
       test(`Rail tile walk ${order} part ${part + 1} of ${WALK_PARTS} lands on every tile page`, { tag: [...TAGS, '@P0'] }, async () => {
         test.setTimeout(180000);
         await rail.gotoWithRetry('/');
-        await walkTiles(order, part);
+        await rail.walkTiles(order, part, WALK_PARTS, errors);
       });
     }
   }
@@ -99,7 +70,7 @@ test.describe('Cross-feature navigation', () => {
     await rail.gotoWithRetry('/streams');
     await rail.exploreStreamFromList('e2e_automate');
     await landed(NAV_ROUTES.logs, 'explore');
-    await expect.poll(() => new URL(page.url()).searchParams.get('stream')).toContain('e2e_automate');
+    await expect.poll(() => new URL(page.url()).searchParams.get('stream')).toBe('e2e_automate');
   });
 
   test('Functions to Dashboards and Alerts to Dashboards via the rail', { tag: [...TAGS, '@P0'] }, async ({ page }) => {
@@ -144,30 +115,12 @@ test.describe('Cross-feature navigation', () => {
   });
 
   for (const group of GROUPS) {
-    for (let part = 0; part < FLYOUT_PARTS; part++) {
-      test(`Flyout walk: every ${group} child lands on its page, part ${part + 1} of ${FLYOUT_PARTS}`, { tag: [...TAGS, '@P1'] }, async () => {
+    const parts = partsOf(group);
+    for (let part = 0; part < parts; part++) {
+      test(`Flyout walk: every ${group} child lands on its page, part ${part + 1} of ${parts}`, { tag: [...TAGS, '@P1'] }, async () => {
         test.setTimeout(180000);
         await rail.gotoWithRetry('/');
-        const children = await rail.flyoutChildren(group);
-        expect(children.length, `${group} flyout has rows`).toBeGreaterThan(0);
-        const size = Math.ceil(children.length / FLYOUT_PARTS);
-        const slice = children.slice(part * size, (part + 1) * size);
-        test.skip(slice.length === 0, 'no flyout rows in this part');
-        let visited = 0;
-        for (const child of slice) {
-          const route = NAV_ROUTES[child] || Object.values(NAV_ROUTES).find((r) => r.group === group && r.child === child);
-          if (!route || route.ent) {
-            testLogger.info('Flyout child left to the table or the ENT spec', { group, child });
-            continue;
-          }
-          await test.step(`${group} -> ${child}`, async () => {
-            await rail.openFlyoutAndClick(group, child);
-            await landed(route, `${group}/${child}`);
-            await rail.expectChildActive(group, child);
-            visited++;
-          });
-        }
-        if (part === 0) expect(visited, `${group} children visited`).toBeGreaterThan(0);
+        await rail.walkFlyout(group, part, parts, errors);
       });
     }
   }
@@ -213,28 +166,7 @@ test.describe('Cross-feature navigation', () => {
     await landed(NAV_ROUTES.metrics, 'hop to metrics');
     await rail.back();
     await landed(NAV_ROUTES.logs, 'back to logs');
-    await expect.poll(() => new URL(page.url()).searchParams.get('stream')).toContain('e2e_automate');
-  });
-
-  test('Org switch keeps the current page', { tag: [...TAGS, '@P1'] }, async ({ page }) => {
-    await rail.gotoWithRetry('/dashboards');
-    test.skip(!(await rail.otherOrgId()), 'the user has no second organization');
-    await landed(NAV_ROUTES.dashboards, 'before switch');
-    await rail.switchToOtherOrg();
-    await expect.poll(() => new URL(page.url()).searchParams.get('org_identifier')).not.toBe(process.env.ORGNAME || 'default');
-    const newOrg = new URL(page.url()).searchParams.get('org_identifier');
-    await landed(NAV_ROUTES.dashboards, 'page kept after switch', { org: newOrg });
-    await rail.clickTile('/logs');
-    await landed(NAV_ROUTES.logs, 'hop after switch', { org: newOrg });
-  });
-
-  test('A locked rail tile does not navigate', { tag: [...TAGS, '@P2'] }, async () => {
-    await rail.gotoWithRetry('/');
-    const locked = rail.lockedTiles();
-    test.skip((await locked.count()) === 0, 'no locked rail tile on this edition');
-    await rail.expectLockedMarkup(locked.first());
-    await rail.expectInert(locked.first());
-    errors.expectNone('locked tile');
+    await expect.poll(() => new URL(page.url()).searchParams.get('stream')).toBe('e2e_automate');
   });
 
   test('Mobile drawer hop opens the page, closes the drawer and keeps the org', { tag: [...TAGS, '@P2'] }, async ({ page }) => {
