@@ -267,7 +267,8 @@ pub async fn instant(
     query: &str,
     at_micros: i64,
 ) -> Result<Vec<InstantValue>, anyhow::Error> {
-    Ok(instant_fetched(org, query, at_micros).await?.value)
+    let fetched = instant_fetched(org, query, at_micros, CallerKind::Interactive).await?;
+    Ok(fetched.value)
 }
 
 /// [instant] with the engine's warnings, for a reader that must not act on a partial result.
@@ -275,8 +276,9 @@ pub async fn instant_fetched(
     org: &str,
     query: &str,
     at_micros: i64,
+    kind: CallerKind,
 ) -> Result<Fetched<Vec<InstantValue>>, anyhow::Error> {
-    instant_within(org, query, at_micros, 0).await
+    instant_within(org, query, (at_micros, kind), 0).await
 }
 
 /// Runs one range query over `[start, end]` evaluated every `step` microseconds.
@@ -319,7 +321,9 @@ pub async fn fetch_neighbourhood(
     at: i64,
     (source, budget): (Source, ReadBudget),
 ) -> Result<Fetched<Vec<MetricEdge>>, anyhow::Error> {
-    let run = |q: String| async move { instant_within(org, &q, at, budget.timeout_secs).await };
+    let run = |q: String| async move {
+        instant_within(org, &q, (at, CallerKind::Interactive), budget.timeout_secs).await
+    };
     fetch_neighbourhood_with(filter, services, (source, budget.max_series), run).await
 }
 
@@ -343,11 +347,11 @@ pub async fn fetch_edge_slices(
 async fn instant_within(
     org: &str,
     query: &str,
-    at_micros: i64,
+    (at_micros, kind): (i64, CallerKind),
     timeout_secs: i64,
 ) -> Result<Fetched<Vec<InstantValue>>, anyhow::Error> {
     let at = (at_micros, at_micros, INSTANT_STEP_MICROS);
-    let response = run_query(org, query, at, CallerKind::Interactive, timeout_secs).await?;
+    let response = run_query(org, query, at, kind, timeout_secs).await?;
     let value = match response.value {
         Value::Vector(v) => v,
         Value::Instant(i) => vec![i],

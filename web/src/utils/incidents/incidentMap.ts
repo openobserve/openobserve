@@ -233,9 +233,8 @@ export function incidentMapWindow(
     : recentMapWindow(nowUs);
 }
 
-// Badges and arrows for the nodes left after filtering and collapsing: a node folded into a
-// boundary node hands it its badges and links, on every boundary that holds it; a filtered-out
-// one has none.
+// Badges and arrows for the nodes left after filtering and collapsing: each boundary takes those
+// of every node folded into it, and a filtered-out node has none.
 export function overlayView(
   overlay: Pick<IncidentOverlay, "incidents" | "links">,
   shown: { nodes: GraphNodeRef[] },

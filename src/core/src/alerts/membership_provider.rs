@@ -21,6 +21,7 @@ use o2_enterprise::enterprise::{
     ai::client::AiCaller,
     alerts::incident_membership::{MembershipProvider, evidence::GraphEdge},
 };
+use promql_service::search::CallerKind;
 
 use crate::traces::service_graph::v4::read::{
     Fetched, count, edge_pairs_from, instant, instant_fetched, q_edge_failures, q_edge_pairs,
@@ -59,7 +60,9 @@ impl MembershipProvider for ServerProvider {
     }
 
     async fn graph_edges(&self, org_id: &str, at: i64) -> anyhow::Result<Vec<GraphEdge>> {
-        Ok(graph_edges_fetched(org_id, at).await?.value)
+        Ok(graph_edges_fetched(org_id, at, CallerKind::Interactive)
+            .await?
+            .value)
     }
 
     async fn edge_failures(
@@ -87,8 +90,12 @@ impl MembershipProvider for ServerProvider {
 }
 
 /// The edges that carried calls in the last 24 hours, with the engine's warnings.
-pub async fn graph_edges_fetched(org_id: &str, at: i64) -> anyhow::Result<Fetched<Vec<GraphEdge>>> {
-    let rows = instant_fetched(org_id, &q_edge_pairs(GRAPH_RANGE_SECS), at).await?;
+pub async fn graph_edges_fetched(
+    org_id: &str,
+    at: i64,
+    kind: CallerKind,
+) -> anyhow::Result<Fetched<Vec<GraphEdge>>> {
+    let rows = instant_fetched(org_id, &q_edge_pairs(GRAPH_RANGE_SECS), at, kind).await?;
     let value = edge_pairs_from(&rows.value)
         .into_iter()
         .map(|[env, stream, client, server]| GraphEdge {

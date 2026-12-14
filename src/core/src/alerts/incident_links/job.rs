@@ -27,6 +27,7 @@ use infra::{
     },
 };
 use o2_enterprise::enterprise::super_cluster::queue::{IncidentLinkMessage, incident_link};
+use promql_service::search::CallerKind;
 
 use super::{
     linker::{Linker, PairLink},
@@ -275,7 +276,8 @@ async fn judge(
     let filter = v4::read::ReadFilter::default();
     let slices = v4::read::fetch_edge_slices(org, &filter, &services, grid, SLICE_READ).await?;
     let slices = whole(slices, "edge slice")?;
-    let hub_edges = whole(graph_edges_fetched(org, now).await?, "hub")?;
+    let hub_edges = graph_edges_fetched(org, now, CallerKind::Background).await?;
+    let hub_edges = whole(hub_edges, "hub")?;
     let mut linker = Linker::new(slices, hub_edges);
     Ok(known
         .into_iter()
