@@ -10496,7 +10496,7 @@
     },
     "queryTypeSelector": {
       "changeQueryMode": "Abfragemodus ändern",
-      "changeQueryModeConfirm": "Sind Sie sicher, dass Sie den Abfragemodus ändern möchten? Die für X-Achse, Y-Achse und Filter gespeicherten Daten werden gelöscht."
+      "changeQueryModeConfirm": "Sind Sie sicher, dass Sie den Abfragemodus ändern möchten? Die hinzugefügten Felder und Filter werden entfernt."
     },
     "customChartConfirmDialog": {
       "alsoReplaceQuery": "Abfrage auch durch Beispielabfrage ersetzen",
@@ -10577,6 +10577,9 @@
       "flameGraphTopStacksBody": "Die Abfrage hat das Zeilenlimit erreicht, daher wird nur der Top-{count}-Stack gezeichnet und die Summe berücksichtigt nur diesen. | Die Abfrage hat das Zeilenlimit erreicht, daher werden nur die Top-{count}-Stacks gezeichnet und die Summe berücksichtigt nur diese.",
       "flameGraphQueryOrderStacksChip": "{count} Stack in Abfragereihenfolge | {count} Stacks in Abfragereihenfolge",
       "flameGraphQueryOrderStacksBody": "Die Abfrage hat das Zeilenlimit erreicht, ohne nach Wert (größter zuerst) zu sortieren, daher wird {count} Stack in der Reihenfolge der Abfrage gezeichnet, der größte kann fehlen, und die Summe berücksichtigt nur diesen. Sortieren Sie nach Wert, größter zuerst, um den größten zu behalten. | Die Abfrage hat das Zeilenlimit erreicht, ohne nach Wert (größter zuerst) zu sortieren, daher werden {count} Stacks in der Reihenfolge der Abfrage gezeichnet, die größten können fehlen, und die Summe berücksichtigt nur diese. Sortieren Sie nach Wert, größter zuerst, um die größten zu behalten.",
+      "unmappedTextChip": "{count} nicht zugeordneter Wert | {count} nicht zugeordnete Werte",
+      "unmappedTextTitle": "Nicht zugeordnete Textwerte",
+      "unmappedTextBody": "Das Wertfeld muss numerisch oder zugeordnet sein: {count} Zelle enthält Text ohne Wertzuordnung. | Das Wertfeld muss numerisch oder zugeordnet sein: {count} Zellen enthalten Text ohne Wertzuordnung.",
       "boxplotCappedChip": "Stichprobenstatistiken",
       "boxplotCappedTitle": "Statistik nur aus den ersten Zeilen",
       "boxplotCappedBody": "Die Statistik verwendet nur die ersten {count} Zeile, die die Abfrage zurückgegeben hat. Der Builder-Modus liefert exakte Statistiken. | Die Statistik verwendet nur die ersten {count} Zeilen, die die Abfrage zurückgegeben hat. Der Builder-Modus liefert exakte Statistiken.",
@@ -10876,8 +10879,11 @@
       "hostmapNoData": "Keine Daten",
       "hostmapNoGroup": "(keine)",
       "hostmapCellCap": "{shown} von {total} Zellen werden angezeigt.",
+      "hostmapCellCapAtLeast": "{shown} von mindestens {total} Zellen werden angezeigt.",
+      "hostmapRowsCut": "Ergebnisse wurden bei {rows} Zeilen abgeschnitten; einige Hosts fehlen möglicherweise.",
       "hostmapValueNotNumeric": "Das Wertfeld muss numerisch oder zugeordnet sein: Fügen Sie eine Wertzuordnung für seine Textwerte hinzu.",
       "hostmapTextUnmapped": "Wert ist keine Zahl, und keine Wertzuordnung passt.",
+      "hostmapUnmappedText": "Nicht zugeordneter Text",
       "hostmapGroupHighest": "Höchster Wert: {value}",
       "hostmapDuplicate": "{count} Zelle teilt diesen Namen | {count} Zellen teilen diesen Namen",
       "hostmapMoreLabels": "+{count} weitere Beschriftung | +{count} weitere Beschriftungen",

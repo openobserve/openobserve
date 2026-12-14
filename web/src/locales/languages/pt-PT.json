@@ -10496,7 +10496,7 @@
     },
     "queryTypeSelector": {
       "changeQueryMode": "Alterar Modo de Consulta",
-      "changeQueryModeConfirm": "Tem a certeza de que pretende alterar o modo de consulta? Os dados guardados para o Eixo X, Eixo Y e Filtros serão apagados."
+      "changeQueryModeConfirm": "Tem a certeza de que pretende alterar o modo de consulta? Os campos e filtros que adicionou serão limpos."
     },
     "customChartConfirmDialog": {
       "alsoReplaceQuery": "Substituir consulta também por consulta de exemplo",
@@ -10577,6 +10577,9 @@
       "flameGraphTopStacksBody": "A consulta atingiu o limite de linhas, pelo que apenas {count} stack principal é desenhada e o total conta apenas essa. | A consulta atingiu o limite de linhas, pelo que apenas {count} stacks principais são desenhadas e o total conta apenas essas.",
       "flameGraphQueryOrderStacksChip": "{count} stack pela ordem da consulta | {count} stacks pela ordem da consulta",
       "flameGraphQueryOrderStacksBody": "A consulta atingiu o limite de linhas sem ordenar por valor, do maior para o menor, pelo que {count} stack é desenhada pela ordem da consulta, a maior pode faltar e o total conta apenas essa. Ordene por valor, do maior para o menor, para manter a maior. | A consulta atingiu o limite de linhas sem ordenar por valor, do maior para o menor, pelo que {count} stacks são desenhadas pela ordem da consulta, a maior pode faltar e o total conta apenas essas. Ordene por valor, do maior para o menor, para manter a maior.",
+      "unmappedTextChip": "{count} valor não mapeado | {count} valores não mapeados",
+      "unmappedTextTitle": "Valores de texto não mapeados",
+      "unmappedTextBody": "O campo de valor tem de ser numérico ou mapeado: {count} célula tem texto sem mapeamento de valores. | O campo de valor tem de ser numérico ou mapeado: {count} células têm texto sem mapeamento de valores.",
       "boxplotCappedChip": "Estatísticas amostradas",
       "boxplotCappedTitle": "Estatísticas apenas das primeiras linhas",
       "boxplotCappedBody": "As estatísticas utilizam apenas a primeira {count} linha devolvida pela consulta. O modo Builder fornece estatísticas exatas. | As estatísticas utilizam apenas as primeiras {count} linhas devolvidas pela consulta. O modo Builder fornece estatísticas exatas.",
@@ -10876,8 +10879,11 @@
       "hostmapNoData": "Sem dados",
       "hostmapNoGroup": "(nenhum)",
       "hostmapCellCap": "A mostrar {shown} de {total} células.",
+      "hostmapCellCapAtLeast": "A mostrar {shown} de pelo menos {total} células.",
+      "hostmapRowsCut": "Os resultados pararam em {rows} linhas; alguns hosts podem estar em falta.",
       "hostmapValueNotNumeric": "O campo de valor tem de ser numérico ou estar mapeado: adicione um mapeamento de valores para os respetivos valores de texto.",
       "hostmapTextUnmapped": "Não é um número e não corresponde a nenhum mapeamento de valores",
+      "hostmapUnmappedText": "Texto não mapeado",
       "hostmapGroupHighest": "Valor mais alto: {value}",
       "hostmapDuplicate": "{count} célula partilha este nome | {count} células partilham este nome",
       "hostmapMoreLabels": "+{count} etiqueta adicional | +{count} etiquetas adicionais",

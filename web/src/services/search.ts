@@ -181,7 +181,6 @@ const search = {
     stream_type,
     regions,
     clusters,
-    is_multistream,
     traceparent,
     body,
     signal,
@@ -195,18 +194,11 @@ const search = {
     stream_type: string;
     regions: string;
     clusters: string;
-    is_multistream: boolean;
     traceparent: string;
     body: any;
     signal?: AbortSignal;
   }) => {
-    // let url = `/api/${org_identifier}/${index}/_around?key=${key}&size=${size}&sql=${query_context}&type=${stream_type}`;
-    let url: string = "";
-    if (is_multistream) {
-      url = `/api/${org_identifier}/${index}/_around_multi?key=${key}&size=${size}&sql=${query_context}&type=${stream_type}`;
-    } else {
-      url = `/api/${org_identifier}/${index}/_around?key=${key}&size=${size}&sql=${query_context}&type=${stream_type}`;
-    }
+    let url = `/api/${org_identifier}/${index}/_around?key=${key}&size=${size}&sql=${query_context}&type=${stream_type}`;
     if (query_fn.trim() != "") {
       url = url + `&query_fn=${query_fn}`;
     }
@@ -219,8 +211,6 @@ const search = {
       url = url + `&clusters=${clusters}`;
     }
     const client = http({ headers: { traceparent } });
-    // `_around_multi` is GET-only and reads everything from the URL.
-    if (is_multistream) return signal ? client.get(url, { signal }) : client.get(url);
     return signal ? client.post(url, body, { signal }) : client.post(url, body);
   },
   metrics_query_range: ({
