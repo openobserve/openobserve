@@ -635,21 +635,6 @@ pub async fn handle_mcp_get(
 /// RFC 8414: https://datatracker.ietf.org/doc/html/rfc8414
 /// Public (no auth) — describes the Dex authorization server, 404 when Dex is off.
 #[cfg(feature = "enterprise")]
-#[utoipa::path(
-    get,
-    path = "/.well-known/oauth-authorization-server",
-    context_path = "",
-    tag = "MCP",
-    operation_id = "OAuthServerMetadata",
-    responses(
-        (status = 200, description = "Success", content_type = "application/json"),
-        (status = 404, description = "Not Found - OAuth discovery requires Dex to be enabled", content_type = "application/json"),
-    ),
-    security(),
-    extensions(
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn oauth_authorization_server_metadata() -> Response {
     if !oauth_discovery_available().await {
         return oauth_discovery_unavailable();
@@ -674,20 +659,6 @@ pub async fn oauth_authorization_server_metadata() -> Response {
 /// RFC 8414: https://datatracker.ietf.org/doc/html/rfc8414
 /// This endpoint provides discovery information for OAuth clients
 #[cfg(not(feature = "enterprise"))]
-#[utoipa::path(
-    get,
-    path = "/.well-known/oauth-authorization-server",
-    context_path = "",
-    tag = "MCP",
-    operation_id = "OAuthServerMetadata",
-    responses(
-        (status = 404, description = "Not Found - OAuth discovery is only available in enterprise edition", content_type = "application/json"),
-    ),
-    security(),
-    extensions(
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn oauth_authorization_server_metadata() -> Response {
     Response::builder()
         .status(StatusCode::NOT_FOUND)

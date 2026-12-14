@@ -425,6 +425,24 @@ describe("QueryTypeSelector", () => {
       expect(dialog.find('[data-test="dialog-title"]').text()).toBe("Change Query Mode");
     });
 
+    it.each(["hostmap", "table", "metric", "geomap", "maps", "sankey"])(
+      "names no chart axis in the %s warning",
+      async (chartType) => {
+        mockDashboardPanelData.data.type = chartType;
+        mockDashboardPanelData.data.queries[0].query = "SELECT * FROM table";
+        wrapper = createWrapper();
+
+        wrapper.vm.confirmQueryModeChangeDialog = true;
+        await wrapper.vm.$nextTick();
+
+        const message = wrapper.find('[data-test="dialog-message"]').text();
+        expect(message).toBe(
+          "Are you sure you want to change the query mode? The fields and filters you added will be cleared.",
+        );
+        expect(message).not.toMatch(/X-Axis|Y-Axis/);
+      },
+    );
+
     it("should handle confirmation dialog OK", async () => {
       mockDashboardPanelData.data.queries[0].query = "SELECT * FROM table";
       wrapper = createWrapper();

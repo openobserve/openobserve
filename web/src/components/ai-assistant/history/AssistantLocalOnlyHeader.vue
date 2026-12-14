@@ -57,7 +57,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           data-test="assistant-local-clear-on-signout"
           @update:model-value="(value) => emit('update:clearOnSignOut', value === true)"
         />
-        <template v-if="isAdmin">
+        <template v-if="showAdminHelp">
           <OText variant="meta" as="p" data-test="assistant-local-info-admin">
             {{ t("assistant.history.localOnly.adminHelp") }}
           </OText>
@@ -100,6 +100,7 @@ export const NEAR_CAP = 95;
 <script setup lang="ts">
 import { computed, ref } from "vue";
 
+import config from "@/aws-exports";
 import { assistantGlyph } from "@/components/ai-assistant/common/glyphs";
 import { SETUP_DOCS_URL } from "@/components/ai-assistant/gate/AssistantGateState.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
@@ -119,6 +120,8 @@ const emit = defineEmits<{ "update:clearOnSignOut": [value: boolean] }>();
 const { t } = useI18nTyped();
 const infoOpen = ref(false);
 
+// Cloud admins cannot change server settings, so the env-var advice is not theirs to act on.
+const showAdminHelp = computed(() => props.isAdmin && config.isCloud !== "true");
 const near = computed(() => props.count >= NEAR_CAP);
 const line = computed(() =>
   near.value

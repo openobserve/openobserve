@@ -179,7 +179,7 @@ read it once, it is the backbone of everything below.
    - **Shadow — one scale, and colour is a SEPARATE axis.** Elevation is
      `shadow-xs / sm / md / lg`; the directional roles are `--shadow-sticky-*`,
      `--shadow-rail`, `--shadow-ring-hairline`, `--shadow-scroll-*`, `--shadow-glow-*`.
-     A focus/selection ring is `ring-2 ring-<token>/40`, not a shadow. A 1px hairline
+     A field's focus ring is 1px (`ring-[0.0625rem]` with the focus border colour); `ring-2` is only for offset keyboard-focus rings on non-field controls (checkbox, radio, slider). Neither is a shadow. A 1px hairline
      is `border-b border-<token>`, not a shadow.
      **Banned and CI-enforced (`arbShadow`) in all three spellings:**
      `shadow-[0_4px_12px_…]`, `box-shadow: <literal>` in CSS, and
