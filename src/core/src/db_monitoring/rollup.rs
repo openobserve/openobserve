@@ -280,7 +280,7 @@ struct RecentIngestedTraceStream {
 
 /// The shared §5.1 metric block: batch-aware statement count, call/error
 /// counts, total/percentile/max latency (ns — `start_time`/`end_time` are
-/// nanoseconds), distinct traces, and (schema-gated) row-count columns.
+/// nanoseconds), approximate distinct traces, and (schema-gated) row-count columns.
 ///
 /// `db_response_returned_rows` is a user span attribute, so its column type is
 /// whatever ingestion produced. OTLP stores every attribute value as a string,
@@ -295,6 +295,8 @@ fn metric_block(has_rows_col: bool) -> String {
     } else {
         ""
     };
+    // Exact COUNT(DISTINCT trace_id) holds every id per group and partition and
+    // OOM-killed queriers on cold scans (#15736); the HLL is bounded and within ~2%.
     format!(
         "SUM(COALESCE(o2_db_batch_multiplier, 1)) AS statements,\n    \
          COUNT(*) AS calls,\n    \
@@ -304,7 +306,7 @@ fn metric_block(has_rows_col: bool) -> String {
          CAST(approx_percentile_cont(end_time - start_time, 0.95) AS BIGINT) AS p95_ns,\n    \
          CAST(approx_percentile_cont(end_time - start_time, 0.99) AS BIGINT) AS p99_ns,\n    \
          MAX(end_time - start_time) AS max_ns,\n    \
-         COUNT(DISTINCT trace_id) AS traces{rows}"
+         approx_distinct(trace_id) AS traces{rows}"
     )
 }
 
@@ -1334,7 +1336,7 @@ SELECT
     CAST(approx_percentile_cont(end_time - start_time, 0.95) AS BIGINT) AS p95_ns,
     CAST(approx_percentile_cont(end_time - start_time, 0.99) AS BIGINT) AS p99_ns,
     MAX(end_time - start_time) AS max_ns,
-    COUNT(DISTINCT trace_id) AS traces,
+    approx_distinct(trace_id) AS traces,
     SUM(COALESCE(TRY_CAST(db_response_returned_rows AS BIGINT), 0)) AS rows_returned,
     COUNT(TRY_CAST(db_response_returned_rows AS BIGINT)) AS rows_emitting_calls
 FROM "otel_demo"
@@ -1468,7 +1470,7 @@ GROUP BY o2_db_fingerprint, o2_db_system, o2_db_namespace, o2_db_instance, o2_db
         let sql = build_rank_sql("s", 50, false, 0);
         assert!(!sql.contains("db_response_returned_rows"));
         assert!(!sql.contains("rows_returned"));
-        assert!(sql.contains("COUNT(DISTINCT trace_id) AS traces\nFROM \"s\""));
+        assert!(sql.contains("approx_distinct(trace_id) AS traces\nFROM \"s\""));
         assert!(sql.ends_with(") AS ranked WHERE rnk <= 50"));
     }
 

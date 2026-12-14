@@ -58,7 +58,7 @@ pub(crate) fn build_endpoints_sql(
     COUNT(*) FILTER (WHERE dbspan.span_status = 'ERROR') AS errors,
     SUM(dbspan.end_time - dbspan.start_time) AS total_time_ns,
     CAST(approx_percentile_cont(dbspan.end_time - dbspan.start_time, 0.95) AS BIGINT) AS p95_ns,
-    COUNT(DISTINCT dbspan.trace_id) AS traces
+    approx_distinct(dbspan.trace_id) AS traces
 FROM "{stream}" AS dbspan
 LEFT JOIN "{stream}" AS root
     ON dbspan.trace_id = root.trace_id
