@@ -248,12 +248,64 @@ pub async fn set(
     start: i64,
     end: i64,
     step: i64,
+    range_values: Vec<RangeValue>,
+    update: bool,
+) -> Result<()> {
+    let now = now_micros();
+    set_at(
+        trace_id,
+        org,
+        query,
+        start,
+        end,
+        step,
+        range_values,
+        update,
+        now,
+    )
+    .await
+}
+
+/// Removes this node's cached metrics results of an org: the disk files, then their index entries.
+pub async fn remove_org_results(org_id: &str) -> Result<()> {
+    let dirs = infra::cache::file_data::disk::get_dirs().await;
+    let org = org_id.to_string();
+    let files = tokio::task::spawn_blocking(move || org_result_files(&dirs, &org))
+        .await
+        .map_err(|e| Error::Message(format!("cache file scan task: {e}")))??;
+    let mut keys = Vec::with_capacity(files.len());
+    let mut paths = Vec::with_capacity(files.len());
+    for (path, key) in files {
+        infra::cache::file_data::disk::remove(&key)
+            .await
+            .map_err(|e| Error::Message(format!("remove {key}: {e}")))?;
+        paths.push(path);
+        keys.push(key);
+    }
+    // The index removes only files it holds, so an unindexed one goes by path.
+    tokio::task::spawn_blocking(move || remove_result_paths(&paths))
+        .await
+        .map_err(|e| Error::Message(format!("cache file removal task: {e}")))??;
+    remove_evicted_files(keys).await;
+    Ok(())
+}
+
+/// [`set`] as of `now`, the clock its retention cut reads.
+#[allow(clippy::too_many_arguments)]
+async fn set_at(
+    trace_id: &str,
+    org: &str,
+    query: &str,
+    start: i64,
+    end: i64,
+    step: i64,
     mut range_values: Vec<RangeValue>,
     update: bool,
+    now: i64,
 ) -> Result<()> {
     // check time range, if over ZO_MAX_FILE_RETENTION_TIME, return
     let cfg = get_config();
-    let max_ts = now_micros() - second_micros(cfg.limit.cache_delay_secs);
+    let max_ts = now - second_micros(cfg.limit.cache_delay_secs);
     let new_end = if end > max_ts { max_ts } else { end };
     if range_values.is_empty() || start >= max_ts || new_end <= start + step {
         // all of the data in retention time, no need to store
@@ -376,30 +428,6 @@ pub async fn set(
         log::debug!("[trace_id {trace_id}] promql->search->cache: evicted {evicted} index entries");
     }
 
-    Ok(())
-}
-
-/// Removes this node's cached metrics results of an org: the disk files, then their index entries.
-pub async fn remove_org_results(org_id: &str) -> Result<()> {
-    let dirs = infra::cache::file_data::disk::get_dirs().await;
-    let org = org_id.to_string();
-    let files = tokio::task::spawn_blocking(move || org_result_files(&dirs, &org))
-        .await
-        .map_err(|e| Error::Message(format!("cache file scan task: {e}")))??;
-    let mut keys = Vec::with_capacity(files.len());
-    let mut paths = Vec::with_capacity(files.len());
-    for (path, key) in files {
-        infra::cache::file_data::disk::remove(&key)
-            .await
-            .map_err(|e| Error::Message(format!("remove {key}: {e}")))?;
-        paths.push(path);
-        keys.push(key);
-    }
-    // The index removes only files it holds, so an unindexed one goes by path.
-    tokio::task::spawn_blocking(move || remove_result_paths(&paths))
-        .await
-        .map_err(|e| Error::Message(format!("cache file removal task: {e}")))??;
-    remove_evicted_files(keys).await;
     Ok(())
 }
 
@@ -1025,32 +1053,35 @@ mod tests {
 
         let expected_value = range_values.first().unwrap().clone();
 
-        // Test setting cache
-        let before = now_micros();
-        let set_result = set(trace_id, org, query, start, end, step, range_values, false).await;
-        let after = now_micros();
-        assert!(set_result.is_ok());
+        // The cut lands on the third sample from the end, and set keeps only those before it.
+        let n = expected_value.samples.len();
+        let cut = expected_value.samples[n - 3].timestamp;
+        let now = cut + second_micros(get_config().limit.cache_delay_secs);
+        let set_result = set_at(
+            trace_id,
+            org,
+            query,
+            start,
+            end,
+            step,
+            range_values,
+            false,
+            now,
+        );
+        assert!(set_result.await.is_ok());
 
         // Test getting cache
         let get_result = get(org, query, start, end, step).await;
         assert!(get_result.is_ok());
 
         if let Ok(Some((new_start, cached_range_values))) = get_result {
-            assert!(!cached_range_values.is_empty());
-            assert_eq!(
-                cached_range_values[0].samples[0].value,
-                expected_value.samples[0].value
-            );
-            // set cuts at its own clock read less the delay, taken between before and after.
-            let delay = second_micros(get_config().limit.cache_delay_secs);
-            let last_kept = |now: i64| {
-                let kept = expected_value.samples.iter().map(|s| s.timestamp);
-                kept.filter(|ts| *ts < now - delay).max().unwrap()
-            };
-            assert!(
-                (last_kept(before)..=last_kept(after)).contains(&(new_start - step)),
-                "{new_start}"
-            );
+            let kept = cached_range_values[0]
+                .samples
+                .iter()
+                .map(|s| (s.time, s.value));
+            let expected = expected_value.samples[..n - 3].iter();
+            assert!(kept.eq(expected.map(|s| (s.timestamp, s.value))));
+            assert_eq!(new_start, cut);
         } else {
             panic!("Failed to get cached values");
         }
