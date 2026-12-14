@@ -2640,16 +2640,20 @@ pub(super) mod tests {
                 ("p1".to_string(), Class::Transient),
                 ("p2".to_string(), Class::Transient),
             ]);
+            // Held so a refresh cannot replace the file before the read loads the body.
+            engine.hold_builds();
             let first = read_at(engine, flights, &link, &edited, range, now + SECOND).await;
             assert!(
                 data(&first).refreshing,
                 "the edit itself bypasses the backoff"
             );
+            engine.release_builds();
             settle(flights).await;
             let h = header(&link, &range).await;
             assert_eq!((h.fail_streak, h.has_body()), (1, true));
             assert!(h.next_retry_at.unwrap() > now + 2 * SECOND);
             assert_eq!(engine.builds.load(Ordering::SeqCst), 2);
+            engine.hold_builds();
             let next = read_at(engine, flights, &link, &edited, range, now + 2 * SECOND).await;
             let next = data(&next).clone();
             let shown = next
@@ -2664,6 +2668,7 @@ pub(super) mod tests {
                 .count();
             assert_eq!(shown, usize::from(!rebuilds), "{edit:?}");
             assert_eq!(next.refreshing, rebuilds, "{edit:?}");
+            engine.release_builds();
             settle(flights).await;
             let builds = if rebuilds { 3 } else { 2 };
             assert_eq!(engine.builds.load(Ordering::SeqCst), builds, "{edit:?}");
