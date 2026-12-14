@@ -84,8 +84,6 @@ ent DELETE /api/{org_id}/oncall/unrouted/{signal_id} | with_description serializ
 all POST /api/{org_id}/prometheus/api/v1/parse_tree | ApiFuncResponse envelope around the PromQL parse tree, built as a serde_json::Value
 all GET /api/{org_id}/prometheus/api/v1/series | ApiFuncResponse<Vec<serde_json::Value>>: core get_series builds each series label map as a serde_json::Value
 all POST /api/{org_id}/prometheus/api/v1/series | ApiFuncResponse<Vec<serde_json::Value>>: core get_series builds each series label map as a serde_json::Value
-all GET /api/{org_id}/ratelimit/module_list | o2_ratelimit API group info, an enterprise type; OSS publishes this op too
-all GET /api/{org_id}/ratelimit/role_list | o2_ratelimit API group info, an enterprise type; OSS publishes this op too
 all GET /api/{org_id}/roles/{role_id}/permissions | o2_openfga permission lookups, an enterprise type; OSS publishes this op too
 all GET /api/{org_id}/roles/{role_id}/permissions/{resource} | o2_openfga permission lookups, an enterprise type; OSS publishes this op too
 all POST /api/{org_id}/settings | the handler answers serde_json::json!({successful}) built in place

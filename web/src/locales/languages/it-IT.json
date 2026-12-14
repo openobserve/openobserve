@@ -10496,7 +10496,7 @@
     },
     "queryTypeSelector": {
       "changeQueryMode": "Cambia modalità query",
-      "changeQueryModeConfirm": "Sei sicuro di voler cambiare la modalità query? I dati salvati per l'asse X, l'asse Y e i filtri verranno cancellati."
+      "changeQueryModeConfirm": "Sei sicuro di voler cambiare la modalità query? I campi e i filtri aggiunti verranno cancellati."
     },
     "customChartConfirmDialog": {
       "alsoReplaceQuery": "Sostituisci anche la query con una di esempio",
@@ -10577,6 +10577,9 @@
       "flameGraphTopStacksBody": "La query ha raggiunto il limite di righe, quindi viene disegnato solo il primo {count} stack e il totale conta solo quello. | La query ha raggiunto il limite di righe, quindi vengono disegnati solo i primi {count} stack e il totale conta solo quelli.",
       "flameGraphQueryOrderStacksChip": "{count} stack nell'ordine della query | {count} stack nell'ordine della query",
       "flameGraphQueryOrderStacksBody": "La query ha raggiunto il limite di righe senza ordinare per valore, dal più grande, quindi {count} stack viene disegnato nell'ordine della query, il più grande può mancare e il totale conta solo quello. Ordina per valore, dal più grande, per mantenere i maggiori. | La query ha raggiunto il limite di righe senza ordinare per valore, dal più grande, quindi {count} stack vengono disegnati nell'ordine della query, il più grande può mancare e il totale conta solo quelli. Ordina per valore, dal più grande, per mantenere i maggiori.",
+      "unmappedTextChip": "{count} valore non mappato | {count} valori non mappati",
+      "unmappedTextTitle": "Valori di testo non mappati",
+      "unmappedTextBody": "Il campo valore deve essere numerico o mappato: {count} cella contiene testo senza mappatura dei valori. | Il campo valore deve essere numerico o mappato: {count} celle contengono testo senza mappatura dei valori.",
       "boxplotCappedChip": "Statistiche campionate",
       "boxplotCappedTitle": "Statistiche solo dalle prime righe",
       "boxplotCappedBody": "Statistics use only the first {count} row the query returned. Builder mode gives exact statistics. | Statistics use only the first {count} rows the query returned. Builder mode gives exact statistics.",
@@ -10876,8 +10879,11 @@
       "hostmapNoData": "Nessun dato",
       "hostmapNoGroup": "(nessuno)",
       "hostmapCellCap": "Visualizzazione di {shown} celle su {total}.",
+      "hostmapCellCapAtLeast": "Visualizzazione di {shown} celle su almeno {total}.",
+      "hostmapRowsCut": "I risultati si sono fermati a {rows} righe; alcuni host potrebbero mancare.",
       "hostmapValueNotNumeric": "Il campo valore deve essere numerico o mappato: aggiungi una mappatura dei valori per i suoi valori testuali",
       "hostmapTextUnmapped": "Non è un numero e nessuna mappatura dei valori corrisponde",
+      "hostmapUnmappedText": "Testo non mappato",
       "hostmapGroupHighest": "Più alto: {value}",
       "hostmapDuplicate": "{count} cella condivide questo nome | {count} celle condividono questo nome",
       "hostmapMoreLabels": "+{count} altra etichetta | +{count} altre etichette",
