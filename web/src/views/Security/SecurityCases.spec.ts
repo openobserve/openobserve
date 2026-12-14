@@ -724,84 +724,95 @@ describe("SecurityCases", () => {
       await settle();
       expect(w.findComponent({ name: "SecurityRecordDrawer" }).exists()).toBe(false);
       expect(router.currentRoute.value.query.case).toBeUndefined();
-      // Holds the next navigation, so a page write is still pending when the URL changes from outside.
-      const holdNext = () => {
-        let release!: () => void;
-        const held = new Promise<void>((resolve) => (release = resolve));
-        let first = true;
-        const remove = router.beforeEach(() => (first ? ((first = false), held) : true));
-        return () => (release(), remove());
-      };
-      const drawer = () => w.findComponent({ name: "SecurityRecordDrawer" });
-      vi.useFakeTimers({ shouldAdvanceTime: true });
-      onTestFinished(() => {
-        vi.useRealTimers();
-      });
-      const pastDebounce = () => vi.advanceTimersByTimeAsync(350);
-      let done = holdNext();
-      await w.find('[data-test="security-cases-search"] input').setValue("svc");
-      await pastDebounce();
-      await router.push({ query: { org_identifier: "default", case: "inc-carol-mfa" } });
-      await settle();
-      done();
-      await settle();
-      expect(drawer().exists()).toBe(true);
-      const searchBox = () =>
-        (w.find('[data-test="security-cases-search"] input').element as HTMLInputElement).value;
-      await pastDebounce();
-      await settle();
-      expect(router.currentRoute.value.query).toEqual({
-        org_identifier: "default",
-        case: "inc-carol-mfa",
-        q: "svc",
-      });
-      expect(searchBox()).toBe("svc");
-      done = holdNext();
-      drawer().vm.$emit("close");
-      await flushPromises();
-      const rows = w.findAll('[data-test="security-cases-table"] tbody tr');
-      await rows.find((r) => r.text().includes(incident().title))!.trigger("click");
-      await settle();
-      expect(router.currentRoute.value.query.case).toBe("inc-svc-deploy");
-      await router.push({ query: { org_identifier: "default", q: "svc" } });
-      await settle();
-      done();
-      await settle();
-      expect(drawer().exists()).toBe(false);
-      expect(router.currentRoute.value.query.case).toBeUndefined();
-      const row = (title: string) =>
-        w
-          .findAll('[data-test="security-cases-table"] tbody tr')
-          .find((r) => r.text().includes(title))!;
-      await router.push({ query: { org_identifier: "default", q: "svc", case: "inc-carol-mfa" } });
-      await settle();
-      const listCalls = () =>
-        vi.mocked(securityCases.searchCases).mock.calls.filter(([, p]) => p.limit !== 1).length;
-      const before = listCalls();
-      done = holdNext();
-      await row(incident().title).trigger("click");
-      await router.push({
-        query: { org_identifier: "default", q: "x", priority: "P1", case: "inc-carol-mfa" },
-      });
-      await settle();
-      done();
-      await settle();
-      expect(router.currentRoute.value.query).toMatchObject({
-        case: "inc-carol-mfa",
-        q: "x",
-        priority: "P1",
-      });
-      expect(searchBox()).toBe("x");
-      await pastDebounce();
-      expect(listCalls()).toBe(before + 1);
-      expect(vi.mocked(securityCases.searchCases).mock.lastCall?.[1]).toMatchObject({
-        q: "x",
-        priority: ["P1"],
-      });
-      expect(row(okta.title).classes()).toContain("!bg-table-row-selected-bg");
-      expect(row(incident().title).classes()).not.toContain("!bg-table-row-selected-bg");
     },
   );
+
+  it("lets an outside URL win over a held page write, keeping typed search across a case link", async () => {
+    const w = await mountView("/security/cases?org_identifier=default");
+    // Holds the next navigation, so a page write is still pending when the URL changes from outside.
+    const holdNext = () => {
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => (release = resolve));
+      let first = true;
+      const remove = router.beforeEach(() => (first ? ((first = false), held) : true));
+      return () => (release(), remove());
+    };
+    const drawer = () => w.findComponent({ name: "SecurityRecordDrawer" });
+    // Time moves only when the test advances it; on the wall clock, CI load stretches every wait
+    // and can fire the debounce mid-step.
+    vi.useFakeTimers();
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const pastDebounce = () => vi.advanceTimersByTimeAsync(350);
+    const settleFake = async () => {
+      await flushPromises();
+      await vi.advanceTimersByTimeAsync(60);
+      await flushPromises();
+    };
+    let done = holdNext();
+    await w.find('[data-test="security-cases-search"] input').setValue("svc");
+    await pastDebounce();
+    await router.push({ query: { org_identifier: "default", case: "inc-carol-mfa" } });
+    await settleFake();
+    done();
+    await settleFake();
+    expect(drawer().exists()).toBe(true);
+    const searchBox = () =>
+      (w.find('[data-test="security-cases-search"] input').element as HTMLInputElement).value;
+    await pastDebounce();
+    await settleFake();
+    expect(router.currentRoute.value.query).toEqual({
+      org_identifier: "default",
+      case: "inc-carol-mfa",
+      q: "svc",
+    });
+    expect(searchBox()).toBe("svc");
+    done = holdNext();
+    drawer().vm.$emit("close");
+    await flushPromises();
+    const rows = w.findAll('[data-test="security-cases-table"] tbody tr');
+    await rows.find((r) => r.text().includes(incident().title))!.trigger("click");
+    await settleFake();
+    expect(router.currentRoute.value.query.case).toBe("inc-svc-deploy");
+    await router.push({ query: { org_identifier: "default", q: "svc" } });
+    await settleFake();
+    done();
+    await settleFake();
+    expect(drawer().exists()).toBe(false);
+    expect(router.currentRoute.value.query.case).toBeUndefined();
+    const row = (title: string) =>
+      w
+        .findAll('[data-test="security-cases-table"] tbody tr')
+        .find((r) => r.text().includes(title))!;
+    await router.push({ query: { org_identifier: "default", q: "svc", case: "inc-carol-mfa" } });
+    await settleFake();
+    const listCalls = () =>
+      vi.mocked(securityCases.searchCases).mock.calls.filter(([, p]) => p.limit !== 1).length;
+    const before = listCalls();
+    done = holdNext();
+    await row(incident().title).trigger("click");
+    await router.push({
+      query: { org_identifier: "default", q: "x", priority: "P1", case: "inc-carol-mfa" },
+    });
+    await settleFake();
+    done();
+    await settleFake();
+    expect(router.currentRoute.value.query).toMatchObject({
+      case: "inc-carol-mfa",
+      q: "x",
+      priority: "P1",
+    });
+    expect(searchBox()).toBe("x");
+    await pastDebounce();
+    expect(listCalls()).toBe(before + 1);
+    expect(vi.mocked(securityCases.searchCases).mock.lastCall?.[1]).toMatchObject({
+      q: "x",
+      priority: ["P1"],
+    });
+    expect(row(okta.title).classes()).toContain("!bg-table-row-selected-bg");
+    expect(row(incident().title).classes()).not.toContain("!bg-table-row-selected-bg");
+  });
 
   it.each([
     { newer: "ok", older: "fail" },
@@ -860,11 +871,11 @@ describe("SecurityCases", () => {
     expect(w.findComponent({ name: "SecurityCaseSettingsDialog" }).props("readOnly")).toBe(true);
   });
   it("searches every page on the server with the filters and keeps them in the URL", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
+    await mountView("/security/cases?priority=P1,P2&assignee=none&detection=alert-stop-logging");
+    // Time moves only when the test advances it; on the wall clock, CI load stretches every wait
+    // and can fire the debounce mid-step.
+    vi.useFakeTimers();
     try {
-      const w = await mountView(
-        "/security/cases?priority=P1,P2&assignee=none&detection=alert-stop-logging",
-      );
       expect(securityCases.searchCases).toHaveBeenCalledWith("default", {
         status: ["open", "acknowledged"],
         priority: ["P1", "P2"],
@@ -873,7 +884,6 @@ describe("SecurityCases", () => {
         limit: 50,
         offset: 0,
       });
-      const firstTag = router.options.history.state.casesWrite;
       const box = (name: string) => wrapper!.find(`[data-test="security-cases-${name}"] input`);
       const listCalls = () =>
         vi.mocked(securityCases.searchCases).mock.calls.filter(([, p]) => p.limit !== 1);
@@ -927,18 +937,29 @@ describe("SecurityCases", () => {
       await flushPromises();
       expect((box("search").element as HTMLInputElement).value).toBe("abc");
       expect(router.currentRoute.value.query).toMatchObject({ q: "abc", case: "inc-carol-mfa" });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("takes a URL carrying an earlier mount's write tag as written from outside", async () => {
+    const w = await mountView("/security/cases?q=svc");
+    const firstTag = router.options.history.state.casesWrite;
+    vi.useFakeTimers();
+    try {
       // A second app keeps the router started, as the real app does while the page remounts.
       wrapper = mount(SecurityCases, { global: { provide: { store }, plugins: [store, router] } });
       w.unmount();
       await flushPromises();
-      await box("search").setValue("zz");
+      const box = wrapper.find('[data-test="security-cases-search"] input');
+      await box.setValue("zz");
       await router.replace({
         query: { ...router.currentRoute.value.query, q: "ext" },
         state: { casesWrite: firstTag },
       });
       await vi.advanceTimersByTimeAsync(400);
       await flushPromises();
-      expect((box("search").element as HTMLInputElement).value).toBe("ext");
+      expect((box.element as HTMLInputElement).value).toBe("ext");
       expect(router.currentRoute.value.query.q).toBe("ext");
     } finally {
       vi.useRealTimers();
