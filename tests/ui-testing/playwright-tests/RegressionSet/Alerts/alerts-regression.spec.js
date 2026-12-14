@@ -190,15 +190,12 @@ test.describe("Alerts Regression Bugs", () => {
     await page.waitForLoadState('networkidle', { timeout: 10000 }).catch(() => {});
 
     // Select a metrics stream using page object (handles retry and fallback)
-    const streamSelected = await pm.alertsPage.selectMetricsStream(METRICS_STREAM);
-    if (!streamSelected) {
-      testLogger.warn('No metrics streams available - skipping test');
-      test.skip(true, 'No metrics streams available on environment');
-      return;
-    }
+    await pm.alertsPage.selectMetricsStream(METRICS_STREAM);
 
     // Select Scheduled alert type using page object
     await pm.alertsPage.selectScheduledAlertType();
+    // The mode tabs sit behind the default "Count events" sentence until the query rows show.
+    await pm.alertsPage.showQueryRows();
 
     // ✅ COVERAGE: P1 - QueryConfig tabs are visible directly in v3 single-pane UI (no step navigation)
     await pm.alertsPage.expectPromqlTabVisible();
@@ -304,47 +301,12 @@ test.describe("Alerts Regression Bugs", () => {
     await expect(groupByLabel).toBeVisible({ timeout: 5000 });
     testLogger.info('✓ Group By section visible');
 
-    // Click the Group By "add" button to create a field combobox
-    // Find the add button within the Group By row (button next to "Group by" label)
-    // Try alternative: find the button directly by its icon content
-    const groupByRow = pm.alertsPage.getGroupByRow();
-    const addBtn = groupByRow.locator('button').first();
-    await addBtn.waitFor({ state: 'visible', timeout: 5000 });
-    await addBtn.click();
-    // The new QSelect needs time for Vue to mount the component fully.
-    // Without this, the DOM element exists but the QSelect isn't interactive yet.
-    await page.waitForTimeout(3000);
-    await page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => {});
-    testLogger.info('✓ Clicked Group By add button');
-
-    // After clicking add, the group-by OSelect trigger button appears (data-test="alert-group-by-select-0-trigger")
-    const groupByTrigger = pm.alertsPage.getGroupBySelectTrigger();
-    await expect(groupByTrigger).toBeVisible({ timeout: 5000 });
-    testLogger.info('✓ Found Group By OSelect trigger');
-
-    // Click the OSelect trigger to open the autocomplete dropdown
-    await groupByTrigger.click();
-    await page.waitForTimeout(1000);
-
+    // "Per" is one multi-select of the stream's fields; opening it lists them as suggestions.
+    await pm.alertsPage.openGroupByPicker();
     const suggestions = pm.alertsPage.getGroupBySuggestions();
-    const suggestionCount = await suggestions.count();
-    testLogger.info(`Autocomplete suggestions: ${suggestionCount}`);
-
-    if (suggestionCount === 0) {
-      // Try one more click after a pause
-      await page.waitForTimeout(2000);
-      await groupByTrigger.click();
-      await page.waitForTimeout(1000);
-    }
-
+    await expect(suggestions.first()).toBeVisible({ timeout: 10000 });
     const finalSuggestionCount = await suggestions.count();
-    testLogger.info(`Autocomplete suggestions after retry: ${finalSuggestionCount}`);
-
-    if (finalSuggestionCount === 0) {
-      testLogger.warn('Dropdown could not be opened. Skipping Group By autocomplete verification.');
-      test.skip(true, 'Group By dropdown did not open in v3 UI');
-      return;
-    }
+    testLogger.info(`Autocomplete suggestions: ${finalSuggestionCount}`);
 
     // PRIMARY ASSERTION: Autocomplete should show suggestions
     expect(finalSuggestionCount, 'Bug #10899: Group By autocomplete should show suggestions').toBeGreaterThan(0);
@@ -535,19 +497,6 @@ test.describe("Alerts Regression Bugs", () => {
     await pm.alertsPage.selectRealtimeAlertType();
     testLogger.info('✓ Selected real-time alert type');
 
-    // ==================== CONDITIONS ====================
-    // In v3 single-page UI, conditions section is directly visible after stream selection.
-    // Verify conditions section is accessible (no need to fully configure conditions
-    // for the template override test).
-    const addCondBtn = pm.alertsPage.getAddConditionButton();
-    if (await addCondBtn.isVisible({ timeout: 3000 }).catch(() => false)) {
-      await addCondBtn.click();
-      await page.waitForTimeout(300);
-      testLogger.info('✓ Added condition row');
-    } else {
-      testLogger.info('Conditions section loaded (no add button visible)');
-    }
-
     // ==================== ADVANCED TAB ====================
     // Template override is in the Advanced tab in v3 single-page UI
     await pm.alertsPage.clickAdvancedTab();
@@ -556,24 +505,13 @@ test.describe("Alerts Regression Bugs", () => {
 
     // Use the Advanced tab template override select (more specific locator)
     const templateSelect = pm.alertsPage.getAdvancedTemplateOverrideSelect();
-    if (!(await templateSelect.isVisible({ timeout: 3000 }).catch(() => false))) {
-      testLogger.warn('Template override select not found in Advanced tab — skipping');
-      test.skip(true, 'Template override field not available in current UI');
-      return;
-    }
+    await expect(templateSelect, 'Template override select should be on the Advanced tab').toBeVisible({ timeout: 10000 });
     testLogger.info('✓ Template override field visible');
 
-    // Click the template select to open dropdown
-    await templateSelect.click();
-    await page.waitForTimeout(500);
-
-    // Select first available template from the visible dropdown menu (scoped to avoid matching other QSelect menus)
+    // The Add button needs a template, so the override always offers at least one.
+    await pm.alertsPage.openAdvancedTemplateOverrideSelect();
     const templateOption = pm.alertsPage.getFirstMenuItem();
-    if (!(await templateOption.isVisible({ timeout: 3000 }).catch(() => false))) {
-      testLogger.warn('No template options available — skipping');
-      test.skip(true, 'No template options available');
-      return;
-    }
+    await expect(templateOption, 'Template override should offer a template').toBeVisible({ timeout: 5000 });
     const templateText = await templateOption.textContent();
     await templateOption.click();
     await page.waitForTimeout(300);

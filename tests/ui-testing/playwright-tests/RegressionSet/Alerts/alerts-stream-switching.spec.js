@@ -446,8 +446,8 @@ test.describe("Alerts Stream Switching Regression", () => {
     const alertName = await pm.alertsPage.getAlertName();
     testLogger.info(`Saving alert: ${alertName}`);
 
-    // Select destination using POM locator
-    await pm.alertsPage.selectFirstDestination();
+    // The destination beforeAll created, by name: a "first available" pick could be another spec's, deleted mid-run.
+    await pm.alertsPage.selectDestinationByName(DESTINATION_NAME);
     testLogger.info(`Selected destination`);
     await page.waitForTimeout(500);
     await pm.alertsPage.getBodyLocator().click({ position: { x: 10, y: 10 } });

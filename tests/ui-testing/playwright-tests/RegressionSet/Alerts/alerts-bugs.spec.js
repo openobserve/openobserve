@@ -5,10 +5,10 @@
  *
  * Tests run in PARALLEL.
  *
- * Note: The alert editor is one scrolling column of five sections, NOT a
- * multi-step wizard. Template Override is a "+ add" link in "Who should
- * hear about it?"; the preview chart appears automatically in the right
- * rail when stream type + name are selected.
+ * Note: The alert editor is NOT a multi-step wizard: an Alert Rules tab of
+ * three sections plus an Advanced tab. Template Override is on the Advanced
+ * tab; the preview chart appears automatically in the right rail when stream
+ * type + name are selected.
  */
 
 const { test, expect, navigateToBase } = require('../../utils/enhanced-baseFixtures.js');
@@ -199,18 +199,10 @@ test.describe("Alerts Regression Bugs — Batch 1", () => {
     await pm.alertsPage.selectStreamByName('e2e_automate');
     testLogger.info('✓ Selected stream: e2e_automate');
 
-    // Add a condition
-    await pm.alertsPage.openFilterBuilder();
-    const addConditionBtn = pm.alertsPage.getAddConditionButtonLocator();
-    if (await addConditionBtn.isVisible({ timeout: 3000 }).catch(() => false)) {
-      await addConditionBtn.click();
-      testLogger.info('✓ Added condition');
-    }
-
-    // Template Override sits in the "Who should hear about it?" section, behind its "+ add" link
-    await expect(pm.alertsPage.getAlertSectionNavItemLocator('notify'), 'Notify section should be listed').toBeVisible({ timeout: 3000 });
+    // Template Override lives on the Advanced tab beside Alert Rules.
+    await expect(pm.alertsPage.getAdvancedTabLocator(), 'Advanced tab should be visible').toBeVisible({ timeout: 3000 });
     await pm.alertsPage.clickAdvancedTab();
-    testLogger.info('✓ Opened the notify section settings');
+    testLogger.info('✓ Switched to Advanced tab');
 
     const templateOverrideSelect = pm.alertsPage.getAdvancedTemplateOverrideSelect();
     await expect(templateOverrideSelect, 'Template override select should be visible').toBeVisible({ timeout: 3000 });
@@ -282,11 +274,9 @@ test.describe("Alerts Regression Bugs — Batch 1", () => {
     // Bug verification: no premature "already exists" error before import
     const errorMessages = pm.alertsPage.getErrorOrNegativeElements()
       .filter({ hasText: /already exists|duplicate/i });
-    const hasPrematureError = await errorMessages.first().isVisible({ timeout: 2000 }).catch(() => false);
-
-    expect(hasPrematureError,
+    await expect(errorMessages.filter({ visible: true }),
       'Bug #11315: Import dialog should not show "already exists" error before import'
-    ).toBeFalsy();
+    ).toHaveCount(0);
 
     testLogger.info('PASSED: Bulk alert import dialog opens without premature errors');
   });
@@ -310,17 +300,17 @@ test.describe("Alerts Regression Bugs — Batch 1", () => {
 
     // Enter alert name with characters that triggered bug #4342: #, %, :
     const specialName = 'test#special%alert:chars';
-    await pm.alertsPage.fillAlertName(specialName);
-    await page.waitForTimeout(500);
-
-    // Read back the value from the inner OInput field
-    const nameInput = pm.alertsPage.getAlertNameInputFieldLocator();
-    const enteredValue = await nameInput.inputValue().catch(() => '');
+    const nameInput = await pm.alertsPage.typeAlertNameDraft(specialName);
+    const enteredValue = await nameInput.inputValue();
     testLogger.info(`Alert name entered: "${enteredValue}"`);
 
     expect(enteredValue, 'Bug #4342: name input should accept #').toContain('#');
     expect(enteredValue, 'Bug #4342: name input should accept %').toContain('%');
     expect(enteredValue, 'Bug #4342: name input should accept :').toContain(':');
+
+    // On commit the header turns each run the server refuses into one "_" (utils/alerts/alertName.ts savedAlertName).
+    await pm.alertsPage.commitAlertNameDraft();
+    await expect(pm.alertsPage.getAlertNameValueLocator()).toHaveText('test_special_alert_chars');
 
     testLogger.info('PASSED: Alert name with special chars accepted');
   });
