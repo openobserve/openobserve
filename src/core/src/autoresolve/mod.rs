@@ -81,6 +81,9 @@ pub enum AutoResolveError {
     NoConnections,
     #[error("This AutoResolve's MCPs were deleted; edit it to choose others.")]
     ConnectionsGone,
+    /// Every MCP of the run names a secret that could not be used; the field is the store's code.
+    #[error("A secret the run's MCPs name could not be used ({0}).")]
+    SecretRefused(&'static str),
     #[error(transparent)]
     Connections(ConnectionRefusal),
     #[error("{0}")]
@@ -279,7 +282,7 @@ pub async fn start_run_for(
         return Err(AutoResolveError::NotEnabled);
     }
     let ids: Vec<String> = connections.iter().map(|c| c.id.clone()).collect();
-    match turn::load_tools(org, &ids).await {
+    let loaded = match turn::load_tools(org, &ids).await {
         Err(AutoResolveError::NoConnections) if autoresolve_id.is_some() => {
             return Err(AutoResolveError::ConnectionsGone);
         }
@@ -305,7 +308,7 @@ pub async fn start_run_for(
             None => Ok(None),
         };
     };
-    if let Err(e) = spawn_planning_turn(&run, None, true).await {
+    if let Err(e) = spawn_planning_turn(&run, None, true, Some(loaded)).await {
         fail_unstarted(&run, &e).await;
         return Err(e);
     }
