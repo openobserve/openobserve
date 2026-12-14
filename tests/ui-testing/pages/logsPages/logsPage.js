@@ -6323,6 +6323,8 @@ export class LogsPage {
         } else {
             testLogger.info('Quick Mode is already OFF');
             await this.page.keyboard.press('Escape').catch(() => {});
+            // The closed menu hands focus back to its trigger a timer tick after it unmounts; a menu opened before that loses focus and closes.
+            await expect(this.page.locator(this.utilitiesMenuButton)).toBeFocused();
         }
 
         // Check if there's a direct include button (newer UI)
