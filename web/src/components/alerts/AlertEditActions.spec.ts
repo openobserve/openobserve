@@ -15,8 +15,18 @@ const ItemStub = defineComponent({
 describe("AlertEditActions clone", () => {
   it("pre-fills a default name the server accepts: no spaces", async () => {
     const wrapper = mount(AlertEditActions, {
-      props: { header: { setFireOpen() {}, fireOpen: false, fireNow() {}, clone() {} } as any, name: "cpu_high" },
-      global: { stubs: { ODropdownItem: ItemStub, ODropdown: { template: "<div><slot name=\"trigger\" /><slot /></div>" }, ODialog: { template: "<div><slot /></div>" }, ExportResourceDialog: true } },
+      props: {
+        header: { setFireOpen() {}, fireOpen: false, fireNow() {}, clone() {} } as any,
+        name: "cpu_high",
+      },
+      global: {
+        stubs: {
+          ODropdownItem: ItemStub,
+          ODropdown: { template: '<div><slot name="trigger" /><slot /></div>' },
+          ODialog: { template: "<div><slot /></div>" },
+          ExportResourceDialog: true,
+        },
+      },
     });
     await wrapper.find('[data-test="add-alert-more-clone"]').trigger("click");
     const input = wrapper.findComponent({ name: "OInput" });
