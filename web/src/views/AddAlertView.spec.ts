@@ -16,6 +16,8 @@ import {
   writeEditorDraft,
   type EditorDraftScope,
 } from "@/utils/drafts/editorDraftStore";
+import { clearAlertPrefill, writeAlertPrefill } from "@/utils/alerts/alertPrefillStorage";
+import { ALERT_PREFILL_VERSION, type AlertPrefill } from "@/ts/interfaces/alertPrefill";
 
 vi.mock("@/lib/feedback/Toast/useToast", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/feedback/Toast/useToast")>()),
@@ -233,6 +235,83 @@ describe("AddAlertView.vue", () => {
       });
     },
   );
+
+  describe("cancel from a prefilled form", () => {
+    const dashboardPath = "/dashboards/view?org_identifier=test-org&dashboard=d1&folder=f1&tab=t1";
+    const panelPrefill = (overrides: Partial<AlertPrefill> = {}): AlertPrefill => ({
+      version: ALERT_PREFILL_VERSION,
+      source: "panel",
+      sourceLabel: "CPU",
+      streamType: "logs",
+      streamName: "k8s_logs",
+      queryType: "sql",
+      sql: 'SELECT * FROM "k8s_logs"',
+      warnings: [],
+      returnTo: dashboardPath,
+      ...overrides,
+    });
+
+    const cancelAt = async (url: string) => {
+      vi.mocked(destinationService.list).mockResolvedValue({ data: [] } as unknown as Awaited<
+        ReturnType<typeof destinationService.list>
+      >);
+      router.addRoute({
+        path: "/alerts/add",
+        name: "addAlert",
+        component: { template: "<div />" },
+      });
+      router.addRoute({ path: "/dashboards/view", component: { template: "<div />" } });
+      await router.push(url);
+      const pushSpy = vi.spyOn(router, "push");
+      const wrapper = mount(AddAlertView, {
+        global: {
+          plugins: [store, router],
+          stubs: { AddAlert: { name: "AddAlert", template: '<div class="add-alert-stub"></div>' } },
+        },
+      });
+      await flushPromises();
+      wrapper.findComponent({ name: "AddAlert" }).vm.$emit("cancel:hideform");
+      await flushPromises();
+      return pushSpy;
+    };
+
+    const alertListPush = {
+      name: "alertList",
+      query: {
+        org_identifier: "test-org",
+        folder: "default",
+        tab: "all",
+        state: ALERT_LIST_ALL_STATES,
+      },
+    };
+
+    beforeEach(() => clearAlertPrefill());
+
+    it("returns to the dashboard the panel alert was started from", async () => {
+      writeAlertPrefill(panelPrefill());
+      const pushSpy = await cancelAt("/alerts/add?prefill=panel");
+      expect(pushSpy).toHaveBeenCalledWith(dashboardPath);
+      expect(pushSpy).not.toHaveBeenCalledWith(alertListPush);
+    });
+
+    it("opens the alert list when the prefill names no return path", async () => {
+      writeAlertPrefill(panelPrefill({ returnTo: undefined }));
+      const pushSpy = await cancelAt("/alerts/add?prefill=panel");
+      expect(pushSpy).toHaveBeenCalledWith(alertListPush);
+    });
+
+    it("ignores a stored return path when the URL carries no prefill", async () => {
+      writeAlertPrefill(panelPrefill());
+      const pushSpy = await cancelAt("/alerts/add");
+      expect(pushSpy).toHaveBeenCalledWith(alertListPush);
+    });
+
+    it("never follows a return path that leaves the app", async () => {
+      writeAlertPrefill(panelPrefill({ returnTo: "//evil.example/x" }));
+      const pushSpy = await cancelAt("/alerts/add?prefill=panel");
+      expect(pushSpy).toHaveBeenCalledWith(alertListPush);
+    });
+  });
 
   it("should refresh destinations when event is emitted", async () => {
     vi.mocked(destinationService.list).mockResolvedValue({
