@@ -700,7 +700,8 @@
       "enrichment.spec.js",
       "schema.spec.js",
       "first-event-status.spec.js",
-      "ingestion-setup-card-tracing.spec.js"
+      "ingestion-setup-card-tracing.spec.js",
+      "ingestion-network-devices.spec.js"
     ],
     "disabled": []
   },

@@ -307,7 +307,8 @@
       "enrichment-explore-context.spec.js",
       "pipeline-default-destination-guard.spec.js",
       "function-import-non-object-entry.spec.js",
-      "function-import-rejection-prompt.spec.js"
+      "function-import-rejection-prompt.spec.js",
+      "pipeline-17217-unknown-io-type-node.spec.js"
     ],
     "disabled": []
   },
