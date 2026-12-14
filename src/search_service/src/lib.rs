@@ -736,7 +736,8 @@ pub async fn query_status() -> Result<search::QueryStatusResponse, Error> {
             return Err(server_internal_error("no querier node online"));
         }
     };
-    // sort nodes by node_id this will improve hit cache ratio
+    // dedup_by only drops adjacent duplicates, so sort by the same key first.
+    nodes.sort_by(|a, b| a.grpc_addr.cmp(&b.grpc_addr));
     nodes.dedup_by(|a, b| a.grpc_addr == b.grpc_addr);
     let nodes = nodes;
 
@@ -869,7 +870,8 @@ pub async fn cancel_query(
             return Err(server_internal_error("no querier node online"));
         }
     };
-    // sort nodes by node_id this will improve hit cache ratio
+    // dedup_by only drops adjacent duplicates, so sort by the same key first.
+    nodes.sort_by(|a, b| a.grpc_addr.cmp(&b.grpc_addr));
     nodes.dedup_by(|a, b| a.grpc_addr == b.grpc_addr);
     let nodes = nodes;
 
