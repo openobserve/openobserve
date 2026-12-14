@@ -20,6 +20,7 @@ still waiting for approval is declined.
 import os
 import time
 
+import pytest
 import requests
 
 from helpers.autoresolve_agent_mock import STEP_FAILURE
@@ -41,6 +42,12 @@ OVERTAKEN_HOLD_SECS = 20
 # The sweep that ends a waiting run nobody wants any more runs every 30 s.
 SWEEP_TIMEOUT = 90
 ONE_AUTOMATIC = "{} already starts when this alert fires. An alert that opens incidents can start only one AutoResolve."
+# How a run that waits for its analysis is ended, and the state and reason it ends with.
+WAIT_ENDED_BY = {
+    "a person cancels it": ("declined", "Cancelled by {who} while it waited for the incident analysis"),
+    "its link is paused": ("failed", "Its alert link was paused before this run started."),
+    "its link is removed": ("failed", "Its alert link was removed before this run started."),
+}
 
 
 def _now_us():
@@ -549,9 +556,7 @@ def test_a_correction_remembered_on_an_alerts_run_names_that_alert(api, toolset,
     note = {"kind": "wrong_fix", "remember": True}
 
     by_alert = _replanned(api, by_alert, {**note, "note": "Add replicas instead of restarting."})
-    # A saved AutoResolve has one live run at a time, so a person starts theirs once the alert's run has ended.
-    assert api.decline(by_alert).status_code == 204
-    api.wait_for(by_alert["id"], ("declined",))
+    # The alert's run still waits for approval: a person's run of the same AutoResolve starts beside it.
     started = api.post(f"saved/{saved['id']}/run")
     assert started.status_code == 201, started.text
     api.started.append(started.json()["run_id"])
@@ -605,6 +610,89 @@ def test_a_run_waiting_for_its_analysis_ends_when_its_alert_is_switched_off(api,
     assert ended["outcome"]["error"] == "Its alert was switched off before this run started."
     turns = requests.get(f"{MOCK_URL}/_mock/requests", timeout=10).json()["turns"]
     assert [t for t in turns if t["run_id"] == run_id] == [], "the run was ended before any planning turn"
+
+
+def test_two_alerts_each_start_their_own_run_of_one_autoresolve(api, toolset, saved_ids, new_alert):
+    first, second = new_alert(fires=True), new_alert(fires=True)
+    saved, _ = _person_saved(api, toolset, saved_ids)
+    for alert in (first, second):
+        assert api.post(f"saved/{saved['id']}/triggers", {"alert_id": alert["id"], "kind": "alert"}).status_code == 200
+
+    first["turn_on"]()
+    second["turn_on"]()
+
+    def both_started():
+        runs = api.runs_of(saved["id"])
+        return runs if len(runs) >= 2 else None
+
+    runs = wait_until(both_started, timeout=FIRING_TIMEOUT, interval=1, msg="the two alerts did not each start a run")
+    api.started.extend(r["id"] for r in runs)
+    first["turn_off"]()
+    second["turn_off"]()
+    # Neither waited for the other to end: both runs are live at once, one per alert.
+    assert {r["trigger"]["alert_id"] for r in runs} == {first["id"], second["id"]}
+    assert len(runs) == 2, [r["trigger"] for r in runs]
+    assert all(api.waiting(r["id"])["state"] == WAITING for r in runs)
+    shown = api.get(f"saved/{saved['id']}").json()["triggers"]
+    assert {t["alert_id"]: t["last_run"]["id"] for t in shown} == {r["trigger"]["alert_id"]: r["id"] for r in runs}
+    # A person's run takes the one place no alert holds; a second person's run is refused.
+    by_person = api.post(f"saved/{saved['id']}/run")
+    assert by_person.status_code == 201, by_person.text
+    api.started.append(by_person.json()["run_id"])
+    again = api.post(f"saved/{saved['id']}/run")
+    assert (again.status_code, again.json()["reason"]) == (409, "run_in_progress"), again.text
+
+
+@pytest.mark.parametrize("how", WAIT_ENDED_BY)
+def test_a_run_waiting_for_its_analysis_ends_at_once(api, toolset, saved_ids, new_alert, analysis, how):
+    analysis("checkout ran out of memory", hold_secs=OVERTAKEN_HOLD_SECS)
+    opens_incidents = new_alert(fires=True, creates_incident=True)
+    saved, _ = _person_saved(api, toolset, saved_ids)
+    added = api.post(f"saved/{saved['id']}/triggers", {"alert_id": opens_incidents["id"], "kind": "alert"})
+    assert added.status_code == 200, added.text
+    link = f"saved/{saved['id']}/triggers/{added.json()['triggers'][0]['id']}"
+    opens_incidents["turn_on"]()
+    run_id = _run_started_by_a_firing(api, saved["id"])
+    held = api.run(run_id)
+
+    ending = {
+        "a person cancels it": lambda: api.post(f"runs/{run_id}/decline"),
+        "its link is paused": lambda: api.put(link, {"enabled": False}),
+        "its link is removed": lambda: api.delete(link),
+    }[how]()
+
+    assert held["state"] == "waiting_analysis", f"the run did not wait for the analysis: {held['state']}"
+    assert ending.status_code in (200, 204), ending.text
+    state, reason = WAIT_ENDED_BY[how]
+    ended = api.run(run_id)
+    assert ended["state"] == state, f"{how}: {ended['state']} {ended.get('outcome')}"
+    assert ended["outcome"]["error"].lower() == reason.format(who=ROOT_EMAIL).lower()
+    if state == "declined":
+        assert ended["declined_by"].lower() == ROOT_EMAIL
+    turns = requests.get(f"{MOCK_URL}/_mock/requests", timeout=10).json()["turns"]
+    assert [t for t in turns if t["run_id"] == run_id] == [], "the run was ended before any planning turn"
+
+
+def test_a_user_who_may_not_approve_cannot_cancel_a_run_that_waits_for_its_analysis(
+    api, toolset, saved_ids, new_alert, analysis, rbac
+):
+    analysis("checkout ran out of memory", hold_secs=OVERTAKEN_HOLD_SECS)
+    opens_incidents = new_alert(fires=True, creates_incident=True)
+    saved, _ = _person_saved(api, toolset, saved_ids)
+    link = {"alert_id": opens_incidents["id"], "kind": "alert"}
+    assert api.post(f"saved/{saved['id']}/triggers", link).status_code == 200
+    user = api.as_user(rbac["session"])
+    # OpenFGA tuple writes are not read-your-writes: the module grant is what opens the routes.
+    wait_until(lambda: user.get("summary").status_code == 200, timeout=60, msg="the module grant never reached the user")
+    opens_incidents["turn_on"]()
+    run_id = _run_started_by_a_firing(api, saved["id"])
+
+    refused = user.post(f"runs/{run_id}/decline")
+    after = api.run(run_id)
+
+    assert refused.status_code == 403, refused.text
+    assert {"kind": "org_admins", "name": "Org admins"} in refused.json()["approvers"]
+    assert after["state"] == "waiting_analysis", f"a refused cancel ended the run: {after['state']}"
 
 
 def test_the_routes_o2_ai_reports_through_refuse_a_person(api, new_run):
