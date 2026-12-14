@@ -132,6 +132,7 @@ import { advisorFindingsQuery, advisorSummaryQuery } from "@/services/telemetry_
 import AdvisorIgnoreDialog from "./AdvisorIgnoreDialog.vue";
 import AdvisorTarget from "./AdvisorTarget.vue";
 import { streamLocation, streamSettingsLocation, subTabFor } from "./advisorRoute";
+import { dropTargetOf, openDrop } from "./advisorRule";
 import { useAdvisorSort } from "./useAdvisorSort";
 
 const PAGE_SIZES = [20, 50, 100];
@@ -210,6 +211,17 @@ const rowActions = computed(() => [
           subTabFor(row.kind, row.stream_type),
         ),
       ),
+  },
+  {
+    id: "drop",
+    label: t("telemetryAdvisor.actions.drop"),
+    icon: "block" as const,
+    inline: true,
+    visible: (row: FindingView) => !!dropTargetOf(row),
+    onSelect: (row: FindingView) => {
+      const target = dropTargetOf(row);
+      if (target) openDrop(target);
+    },
   },
   {
     id: "retention",

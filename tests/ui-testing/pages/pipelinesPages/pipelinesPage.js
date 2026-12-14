@@ -4372,9 +4372,13 @@ export class PipelinesPage {
         return this.page.locator('[data-test="pipeline-history-details-dialog"]');
     }
 
+    get historyTableRows() {
+        return this.page.locator('[data-test="pipeline-history-table"] tbody:not([data-test="o2-table-skeleton-body"]):not([data-test-stale]) tr');
+    }
+
     /** History rows of one pipeline; rows carry no per-row test id, so they are matched by name. */
     historyRowsFor(pipelineName) {
-        return this.page.locator('[data-test="pipeline-history-table"] tbody tr').filter({ hasText: pipelineName });
+        return this.historyTableRows.filter({ hasText: pipelineName });
     }
 
     historyRowWithStatus(pipelineName, status) {
@@ -4394,7 +4398,15 @@ export class PipelinesPage {
         const select = this.page.locator('[data-test="pipeline-history-search-select"]');
         await select.click();
         await this.page.keyboard.type(pipelineName);
+        const filteredHistory = this.page.waitForResponse((r) => {
+            const url = new URL(r.url());
+            return url.pathname.endsWith('/pipelines/history') && url.searchParams.has('pipeline_id') && r.request().method() === 'GET';
+        }, { timeout: 20000 });
         await this.page.getByRole('option', { name: pipelineName, exact: true }).click();
+        expect((await filteredHistory).ok()).toBe(true);
+        // The table keeps the old rows until the fetch settles; matching earlier would click a row that then moves.
+        await expect(this.page.locator('[data-test="pipeline-history-table"] [data-test="o2-table"]')).toHaveAttribute('data-test-loading', 'false', { timeout: 15000 });
+        await expect(this.historyTableRows.filter({ hasNotText: pipelineName })).toHaveCount(0, { timeout: 15000 });
     }
 
     // ========== Pipeline JSON editor ==========
