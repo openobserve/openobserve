@@ -14,9 +14,10 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { flushPromises, mount } from "@vue/test-utils";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createStore } from "vuex";
 
+import config from "@/aws-exports";
 import i18n from "@/locales";
 import { raw } from "@/types/i18n";
 
@@ -52,6 +53,12 @@ const mountCycle = (features: Record<string, string>) =>
   });
 
 describe("DbmDeadlockCycle fix button", () => {
+  const edition = { isEnterprise: config.isEnterprise, isCloud: config.isCloud };
+  beforeEach(() => {
+    config.isEnterprise = "true";
+  });
+  afterEach(() => Object.assign(config, edition));
+
   it("keeps the locked Suggest fix button without the license, and the door with it", async () => {
     const locked = mountCycle({ ai_assistant: "locked" });
     await flushPromises();
@@ -62,5 +69,13 @@ describe("DbmDeadlockCycle fix button", () => {
     await flushPromises();
     expect(enabled.find('[data-test="dbm-deadlock-cycle-ask-ai-locked"]').exists()).toBe(false);
     expect(enabled.find('[data-test="ai-entry-dbm-finding-fix"]').exists()).toBe(true);
+  });
+
+  it("renders no locked Suggest fix button on an OSS build", async () => {
+    config.isEnterprise = "false";
+    config.isCloud = "false";
+    const oss = mountCycle({ ai_assistant: "locked" });
+    await flushPromises();
+    expect(oss.find('[data-test="dbm-deadlock-cycle-ask-ai-locked"]').exists()).toBe(false);
   });
 });

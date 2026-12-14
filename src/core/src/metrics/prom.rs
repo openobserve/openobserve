@@ -27,7 +27,7 @@ use config::{
     meta::{
         alerts::alert,
         promql::*,
-        search::default_use_cache,
+        search::{Request, default_use_cache},
         self_reporting::usage::UsageType,
         stream::{StreamParams, StreamPartition, StreamStats, StreamType},
     },
@@ -51,7 +51,10 @@ use promql::utils::absent_label_rejects_all;
 use promql_parser::{label::MatchOp, parser};
 use proto::prometheus_rpc;
 use schema::stream_schema_exists;
-use search_service;
+use search_service::{
+    self,
+    input::{CacheMode, SearchInput},
+};
 
 use super::{
     columnar, ingest,
@@ -884,30 +887,9 @@ fn normalize_series_time_range(start: i64, end: i64) -> (i64, i64) {
     (start, end)
 }
 
-fn metadata_search_request(sql: String, start: i64, end: i64) -> config::meta::search::Request {
+fn metadata_search_request(sql: String, start: i64, end: i64) -> Request {
     let (start, end) = normalize_series_time_range(start, end);
-    config::meta::search::Request {
-        query: config::meta::search::Query {
-            sql,
-            from: 0,
-            size: 1000,
-            start_time: start,
-            end_time: end,
-            ..Default::default()
-        },
-        encoding: config::meta::search::RequestEncoding::Empty,
-        regions: vec![],
-        clusters: vec![],
-        timeout: 0,
-        search_type: None,
-        search_event_context: None,
-        use_cache: default_use_cache(),
-        use_index: true,
-        clear_cache: false,
-        local_mode: None,
-        agent_options: None,
-        raw_streams: None,
-    }
+    Request::new(sql, start, end).with_size(1000)
 }
 
 pub async fn get_series(
@@ -937,7 +919,9 @@ pub async fn get_series(
     };
 
     let req = metadata_search_request(sql, start, end);
-    let series = match search_service::search("", org_id, StreamType::Metrics, None, &req).await {
+    let input = SearchInput::internal("", org_id, StreamType::Metrics, req)
+        .with_cache(CacheMode::from_flags(default_use_cache(), false));
+    let series = match search_service::search(input).await {
         Err(err) => {
             log::error!("search series error: org_id: {org_id}, error: {err}");
             return Err(err);
@@ -1098,7 +1082,9 @@ pub async fn get_label_values(
     let sql = metadata_sql(&metric_name, &[&label_name], &schema, selector.as_ref());
 
     let req = metadata_search_request(sql, start, end);
-    let mut label_values = match search_service::search("", org_id, stream_type, None, &req).await {
+    let input = SearchInput::internal("", org_id, stream_type, req)
+        .with_cache(CacheMode::from_flags(default_use_cache(), false));
+    let mut label_values = match search_service::search(input).await {
         Ok(resp) => resp
             .hits
             .iter()

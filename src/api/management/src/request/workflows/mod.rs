@@ -31,7 +31,7 @@ use config::{
         destinations::{Destination, Module},
         folder::DEFAULT_FOLDER,
         pipeline::components::{Edge, Node, NodeData},
-        search::{Query as SearchQuery, Request as SearchRequest},
+        search::Request as SearchRequest,
         self_reporting::{error::NodeErrors, usage::TRIGGERS_STREAM},
         stream::StreamType,
     },
@@ -47,7 +47,7 @@ use openobserve_api_common::extractors::Headers;
 #[cfg(feature = "enterprise")]
 use openobserve_core::auth::check_permissions;
 use openobserve_core::{auth::UserEmail, self_reporting::triggers_schema as trigger_stream};
-use search_service::{self as SearchService, query_range::get_settings_max_query_range};
+use search_service::{input::SearchInput, query_range::get_settings_max_query_range};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use utoipa::ToSchema;
@@ -1248,29 +1248,12 @@ pub async fn get_workflow_history(
     };
     let data_sql = history_sql(&org_id, &workflow_id, start_time, end_time, &schema);
 
-    let data_req = SearchRequest {
-        query: SearchQuery {
-            sql: data_sql,
-            start_time,
-            end_time,
-            from: 0,
-            size: -1,
-            ..Default::default()
-        },
-        use_cache: false,
-        ..Default::default()
-    };
+    let data_req = SearchRequest::new(data_sql, start_time, end_time).with_size(-1);
 
     // Execute search against organization's own triggers stream
-    let search_result = match SearchService::search(
-        &trace_id,
-        &org_id,
-        StreamType::Logs,
-        Some(user_email.user_id.clone()),
-        &data_req,
-    )
-    .await
-    {
+    let input = SearchInput::internal(&trace_id, &org_id, StreamType::Logs, data_req)
+        .with_user_id(Some(user_email.user_id.as_str()));
+    let search_result = match search_service::search(input).await {
         Ok(result) => result,
         Err(e) => {
             let msg = e.to_string().to_lowercase();

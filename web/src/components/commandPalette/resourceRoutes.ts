@@ -153,7 +153,8 @@ export function resourceRoute(hit: ResourceHit, org: string): RouteLocationRaw |
     case "function":
       return { name: "functionList", query: { ...query, action: "update", name: safe.id } };
     case "pipeline":
-      return { name: "pipelineEditor", query: { ...query, id: safe.id } };
+      // The editor title reads the name from the URL, as the pipelines list Edit link sets it.
+      return { name: "pipelineEditor", query: { ...query, id: safe.id, name: safe.name } };
     case "synthetic":
       return syntheticsResultsRoute(
         { orgIdentifier: org, folderId: safe.route_ref.folder_id },

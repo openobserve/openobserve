@@ -449,7 +449,7 @@ fn server_error() -> Response {
 /// A closed licence search gate serves the viewer nothing, warm results included; meta passes.
 fn search_refused(org: &str) -> Option<Response> {
     // The gate's own message names the licence id, which an anonymous viewer must not see.
-    search_service::check_org_search_allowed(org)
+    search_service::gate::check_org_search_allowed(org)
         .err()
         .map(|_| too_many_requests(READ_WINDOW))
 }

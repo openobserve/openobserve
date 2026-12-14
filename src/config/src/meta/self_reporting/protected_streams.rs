@@ -20,7 +20,6 @@ use crate::meta::{
     alerts::alert_calibration::DIGEST_STREAM,
     autoresolve::AUTORESOLVE_RUNS_STREAM,
     sql::{TableReferenceExt, resolve_stream_names_with_type},
-    telemetry_advisor::{FACTS_STREAM, FINDINGS_STREAM},
 };
 
 tokio::task_local! {
@@ -36,8 +35,6 @@ pub enum ProtectedReader {
     AlertCalibration,
     /// AutoResolve run records; no reader exists yet, so every search is refused.
     AutoResolve,
-    /// The Telemetry Advisor API, which filters rows by the caller's readable streams.
-    TelemetryAdvisor,
 }
 
 impl ProtectedReader {
@@ -47,7 +44,6 @@ impl ProtectedReader {
             AI_CHAT_EVENTS_STREAM => Some(Self::ChatHistory),
             DIGEST_STREAM => Some(Self::AlertCalibration),
             AUTORESOLVE_RUNS_STREAM => Some(Self::AutoResolve),
-            FACTS_STREAM | FINDINGS_STREAM => Some(Self::TelemetryAdvisor),
             _ => None,
         }
     }
@@ -107,13 +103,9 @@ mod tests {
             ProtectedReader::of("_o2_autoresolve_runs"),
             Some(ProtectedReader::AutoResolve)
         );
-        for name in [FACTS_STREAM, FINDINGS_STREAM] {
-            assert_eq!(
-                ProtectedReader::of(name),
-                Some(ProtectedReader::TelemetryAdvisor)
-            );
-        }
         for name in [
+            crate::meta::telemetry_advisor::FACTS_STREAM,
+            crate::meta::telemetry_advisor::FINDINGS_STREAM,
             "_o2_service_graph",
             "default",
             "_o2_alert_calibration_digests_x",

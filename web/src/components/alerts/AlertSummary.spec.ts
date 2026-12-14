@@ -15,8 +15,10 @@
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { mount } from "@vue/test-utils";
+import { createStore } from "vuex";
 import AlertSummary from "./AlertSummary.vue";
 import i18n from "@/locales";
+import config from "@/aws-exports";
 
 describe("AlertSummary", () => {
   let mockFormData: any;
@@ -235,5 +237,42 @@ describe("AlertSummary", () => {
     });
 
     expect(wrapper.props("generatedSqlQuery")).toBe(generatedSqlQuery);
+  });
+});
+
+// Creates Incident only counts where the org can open incidents, the same gate as its toggle.
+describe("AlertSummary — Creates Incident", () => {
+  const formData = {
+    stream_type: "logs",
+    stream_name: "default",
+    is_real_time: "false",
+    query_condition: { type: "custom", conditions: [] },
+    trigger_condition: { period: 10, operator: ">=", threshold: 3, silence: 10 },
+    destinations: [],
+    creates_incident: true,
+  };
+  const mountWith = (incidentsEnabled: boolean) => {
+    const store = createStore({
+      state: { zoConfig: { incidents_enabled: incidentsEnabled } },
+    });
+    return mount(AlertSummary, {
+      props: { formData, destinations: [] },
+      global: { plugins: [i18n, store] },
+    });
+  };
+  const opensIncident = i18n.global.t("alerts.summary.opensIncident");
+
+  it.each([
+    ["names the incident when the org has incidents on", true, true],
+    ["leaves it out when incidents are off", false, false],
+  ])("%s", (_case, enabled, shown) => {
+    const isEnterprise = config.isEnterprise;
+    config.isEnterprise = "true";
+    try {
+      const text = mountWith(enabled).find('[data-test="alerts-alert-summary-text"]').text();
+      expect(text.includes(opensIncident)).toBe(shown);
+    } finally {
+      config.isEnterprise = isEnterprise;
+    }
   });
 });

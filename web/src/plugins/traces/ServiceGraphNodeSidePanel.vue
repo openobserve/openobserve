@@ -414,9 +414,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 >{{ dependencies.length }}</OTag
               ></OTab
             >
-            <!-- Agent behavior (loops/failures) — only for agent nodes;
-                   locked without an Enterprise/Cloud edition. See Agent
-                   Signals design §4b. -->
+            <!-- An OSS build omits this tab; Cloud/RBAC-off may still show it locked. -->
             <OTab
               v-if="isAgentBehaviorContext"
               name="behavior"
@@ -1094,6 +1092,13 @@ import { requestLogsReapply } from "@/utils/queryHistory/logs";
 import OAgentBadges from "@/components/shared/OAgentBadges.vue";
 import { serviceHealthFromErrorRate, serviceNodeErrorRate } from "@/utils/traces/serviceHealth";
 import { getIntlLocale } from "@/locales";
+import {
+  SAMPLING_WEIGHT_COLUMN,
+  samplingWeight,
+  weightedCount,
+  weightedPercentile,
+  weightedTotal,
+} from "@/utils/traces/samplingWeight";
 import DeployedCode from "@/components/icons/DeployedCode.vue";
 import { gt, useI18nTyped, raw, type I18nText, type I18nKey } from "@/types/i18n";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
@@ -1900,6 +1905,7 @@ export default defineComponent({
     // and inferredTabConfigs. Declared here (ahead of serviceNameField) so the
     // computed can read it without a temporal-dead-zone error at mount.
     const streamFieldSet = ref<Set<string>>(new Set());
+    const sampledStream = computed(() => streamFieldSet.value.has(SAMPLING_WEIGHT_COLUMN));
     const schemaResolved = ref(false);
     const schemaFailed = ref(false);
     // Bumped on every schema reset so a read that settles after a stream, node or org change is dropped.
@@ -2079,6 +2085,7 @@ export default defineComponent({
       const convertedDashboard = convertDashboardSchemaVersion(deepCopy(metrics));
       const catalogServiceFilter = serviceFilter();
       const interval = chartInterval(props.timeRange.startTime, props.timeRange.endTime);
+      const weight = sampledStream.value ? samplingWeight() : undefined;
       const redPanels = convertedDashboard.tabs[0].panels;
       redPanels.push(durationP95Panel(redPanels[0], t("serviceVersions.panel.durationP95")));
 
@@ -2105,13 +2112,16 @@ export default defineComponent({
           panel.config.decimals = 1;
         }
 
-        // Use count(*) instead of approx_distinct(trace_id)
+        // Count spans, not traces, weighted like the operations table so the charts agree with it.
         query = query
           .replace(
             /approx_distinct\(trace_id\)\s+filter\s*\(where\s+span_status\s*=\s*'ERROR'\)/gi,
-            "count(*) FILTER (WHERE span_status = 'ERROR')",
+            () => weightedCount("span_status = 'ERROR'", weight),
           )
-          .replace(/approx_distinct\(trace_id\)/gi, "count(*)");
+          .replace(/approx_distinct\(trace_id\)/gi, () => weightedTotal(weight))
+          .replace("approx_percentile_cont(duration, 0.95)", () =>
+            weightedPercentile("duration", 0.95, weight),
+          );
 
         convertedDashboard.tabs[0].panels[index]["queries"][0].query = query;
       });
@@ -2408,6 +2418,7 @@ export default defineComponent({
           props.visible,
           serviceNameField.value,
           panelWhereKey.value,
+          sampledStream.value,
         ] as const,
       ([, , , visible, , whereKey]) => {
         if (visible && props.selectedNode) {
@@ -2517,17 +2528,16 @@ export default defineComponent({
       () => props.selectedNode?.name || props.selectedNode?.label || props.selectedNode?.id || "",
     );
 
-    // The Behavior tab (loop/failure signals) is relevant only for agent
-    // nodes, and only when a concrete stream is selected (the signals stream
-    // is per-source-stream) — independent of edition, so it drives the tab's
-    // VISIBILITY. Actually unlocking it is a separate, edition-gated check.
+    const agentBehaviorAccess = useLockedAffordance("agentBehavior");
+    // The Behavior tab (loop/failure signals) is for agent nodes on a concrete
+    // stream (the signals stream is per-source-stream), in editions that offer it.
     const isAgentBehaviorContext = computed(
       () =>
+        agentBehaviorAccess.value.visible &&
         props.selectedNode?.service_type === "agent" &&
         props.streamFilter !== "all" &&
         !!props.streamFilter,
     );
-    const agentBehaviorAccess = useLockedAffordance("agentBehavior");
     // The AgentNodeBehaviorTab itself degrades gracefully to a "feature off"
     // hint if the rollup is disabled, so the panel only needs to mount once
     // both the context is right AND the edition allows it.
@@ -2998,6 +3008,20 @@ export default defineComponent({
       },
     ]);
 
+    // Weighted like the catalog row this panel opens from, so the two show the same counts.
+    const spanMetrics = (alias = "") => {
+      const weight = sampledStream.value ? samplingWeight(alias) : undefined;
+      const percentile = (p: number) => weightedPercentile(`${alias}duration`, p, weight);
+      return [
+        `${weightedTotal(weight)} as request_count`,
+        `${weightedCount(`${alias}span_status = 'ERROR'`, weight)} as error_count`,
+        `${percentile(0.5)} as p50_latency`,
+        `${percentile(0.75)} as p75_latency`,
+        `${percentile(0.95)} as p95_latency`,
+        `${percentile(0.99)} as p99_latency`,
+      ].join(", ");
+    };
+
     // Fetch aggregated operations (grouped by operation_name with percentiles).
     // For inferred services we also GROUP BY service_name so the caller is visible.
     const fetchAggregatedOperations = async () => {
@@ -3018,7 +3042,7 @@ export default defineComponent({
         const isGenAiChild = st === "tool" || st === "model";
         const isInf = isInferred.value;
 
-        const metrics = `count(*) as request_count, count(*) FILTER (WHERE ${isGenAiChild ? "c." : ""}span_status = 'ERROR') as error_count, approx_percentile_cont(${isGenAiChild ? "c." : ""}duration, 0.50) as p50_latency, approx_percentile_cont(${isGenAiChild ? "c." : ""}duration, 0.75) as p75_latency, approx_percentile_cont(${isGenAiChild ? "c." : ""}duration, 0.95) as p95_latency, approx_percentile_cont(${isGenAiChild ? "c." : ""}duration, 0.99) as p99_latency`;
+        const metrics = spanMetrics(isGenAiChild ? "c." : "");
 
         let sql: string;
         if (isGenAiChild) {
@@ -3076,6 +3100,8 @@ export default defineComponent({
         // wrong column and returns "No operations found".
         serviceNameField.value,
         panelWhereKey.value,
+        // The schema read settles after the first fetch and may add the sampling weight.
+        sampledStream.value,
       ],
       () => {
         if (!props.visible || !props.selectedNode || props.streamFilter === "all") return;
@@ -3114,7 +3140,7 @@ export default defineComponent({
           ? `(${buildNullCheck(config.fields)})`
           : `${groupField} IS NOT NULL`;
 
-        const sql = `SELECT ${groupField} as ${alias}, count(*) as request_count, count(*) FILTER (WHERE span_status = 'ERROR') as error_count, approx_percentile_cont(duration, 0.50) as p50_latency, approx_percentile_cont(duration, 0.75) as p75_latency, approx_percentile_cont(duration, 0.95) as p95_latency, approx_percentile_cont(duration, 0.99) as p99_latency FROM "${streamName}" WHERE ${serviceFilter()} AND ${nullClause} GROUP BY ${alias} ORDER BY request_count DESC`;
+        const sql = `SELECT ${groupField} as ${alias}, ${spanMetrics()} FROM "${streamName}" WHERE ${serviceFilter()} AND ${nullClause} GROUP BY ${alias} ORDER BY request_count DESC`;
 
         const hits = await streamTraceRows<any>({
           org: store.state.selectedOrganization.identifier,

@@ -28,6 +28,8 @@ use anyhow::Result;
 use chrono::Utc;
 #[cfg(feature = "enterprise")]
 use config::meta::anomaly_detection::{LEGACY_VALUE_COLUMNS, TIMESTAMP_COLUMNS};
+#[cfg(feature = "enterprise")]
+use config::meta::search::{AgentOptions, AgentSearchMode, Request, SearchEventType};
 use config::{
     meta::{
         folder::{DEFAULT_FOLDER, FolderType},
@@ -42,6 +44,8 @@ use infra::{
     table::anomaly_detection::config as anomaly_config_table,
 };
 use sea_orm::{IntoActiveModel, Set};
+#[cfg(feature = "enterprise")]
+use search_service::{grpc_search::grpc_search, input::SearchInput};
 use serde::{Deserialize, Serialize};
 use sqlparser::{
     ast::{
@@ -3436,20 +3440,10 @@ pub async fn execute_anomaly_query(
     let trace_id = config::ider::generate_trace_id();
     let req = anomaly_search_request(query_sql, start_time, end_time, size);
     let stream_type = StreamType::from(stream_type);
-    let timeout_secs = config::get_config()
-        .limit
-        .query_timeout
-        .saturating_mul(10)
-        .max(3600);
-    let resp = search_service::grpc_search::grpc_search_partitioned(
-        &trace_id,
-        org_id,
-        stream_type,
-        &req,
-        timeout_secs,
-    )
-    .await
-    .map_err(|e| anyhow::anyhow!("[anomaly_detection {anomaly_id}] search failed: {e}"))?;
+    let resp = grpc_search(SearchInput::internal(&trace_id, org_id, stream_type, req))
+        .await
+        .and_then(|output| output.into_response())
+        .map_err(|e| anyhow::anyhow!("[anomaly_detection {anomaly_id}] search failed: {e}"))?;
 
     log::info!(
         "[anomaly_detection {anomaly_id}] trace_id {trace_id}: search returned {} hits, took {} ms",
@@ -3482,39 +3476,22 @@ fn anomaly_search_size(metadata: Option<&QueryMetadata>, start_time: i64, end_ti
 
 /// The anomaly search request; only the window and size vary.
 #[cfg(feature = "enterprise")]
-fn anomaly_search_request(
-    query_sql: &str,
-    start_time: i64,
-    end_time: i64,
-    size: i64,
-) -> config::meta::search::Request {
-    config::meta::search::Request {
-        query: config::meta::search::Query {
-            sql: query_sql.to_string(),
-            from: 0,
-            size,
-            start_time,
-            end_time,
-            track_total_hits: false,
-            uses_zo_fn: false,
-            query_fn: None,
-            ..Default::default()
-        },
-        encoding: config::meta::search::RequestEncoding::Empty,
-        regions: vec![],
-        clusters: vec![],
-        timeout: 0,
+fn anomaly_search_request(query_sql: &str, start_time: i64, end_time: i64, size: i64) -> Request {
+    let timeout = config::get_config()
+        .limit
+        .query_timeout
+        .saturating_mul(10)
+        .max(3600) as i64;
+    // Uncached: late data never invalidates a cached window, so every run rescans its window.
+    Request::new(query_sql, start_time, end_time)
+        .with_size(size)
+        .with_timeout(timeout)
         // Untagged, this multi-day training scan routes to the interactive nodes serving the UI.
-        search_type: Some(config::meta::search::SearchEventType::DerivedStream),
-        search_event_context: None,
-        // Late data never invalidates a cached window, so every run rescans its window.
-        use_cache: false,
-        use_index: true,
-        clear_cache: false,
-        local_mode: None,
-        agent_options: None,
-        raw_streams: None,
-    }
+        .with_search_type(SearchEventType::DerivedStream)
+        .with_agent_options(AgentOptions {
+            mode: AgentSearchMode::Partition,
+            ..Default::default()
+        })
 }
 
 /// The config snapshot one run reads; `None` on lookup failure keeps the legacy fallback.

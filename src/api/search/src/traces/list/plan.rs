@@ -17,12 +17,13 @@ use arrow_schema::Schema;
 use config::{
     TIMESTAMP_COL_NAME, get_config,
     meta::{
-        search::{Query, Request, SearchEventType},
+        search::{Request, SearchEventType},
         service_identity::O2_SERVICE_VERSION,
     },
     utils::time::now_micros,
 };
 use hashbrown::HashMap;
+use search_service::input::CacheMode;
 
 use super::{
     query::{
@@ -50,23 +51,20 @@ pub struct TraceListPlan {
 
 impl TraceListPlan {
     pub fn request(&self, stream_name: &str) -> Request {
-        Request {
-            query: Query {
-                sql: self.sql(stream_name),
-                from: self.options.from,
-                size: self.options.size,
-                start_time: self.options.range.0,
-                end_time: self.options.range.1,
-                ..Default::default()
-            },
-            timeout: self.options.timeout,
-            use_cache: self.options.use_cache,
-            search_type: match self.mode {
-                TraceListMode::Complete => None,
-                TraceListMode::Streaming => Some(SearchEventType::UI),
-            },
-            ..Default::default()
-        }
+        let search_type = match self.mode {
+            TraceListMode::Complete => None,
+            TraceListMode::Streaming => Some(SearchEventType::UI),
+        };
+
+        Request::new(
+            self.sql(stream_name),
+            self.options.range.0,
+            self.options.range.1,
+        )
+        .with_from(self.options.from)
+        .with_size(self.options.size)
+        .with_timeout(self.options.timeout)
+        .with_search_type(search_type)
     }
 
     /// Re-aggregates the selected traces over all their spans in `range`, without the filter.
@@ -142,7 +140,7 @@ pub struct TraceListOptions {
     pub size: i64,
     pub range: (i64, i64),
     timeout: i64,
-    pub use_cache: bool,
+    pub cache: CacheMode,
     pub range_error: String,
 }
 
@@ -180,7 +178,7 @@ impl TraceListOptions {
             timeout: query
                 .get("timeout")
                 .map_or(0, |v| v.parse::<i64>().unwrap_or(0)),
-            use_cache: get_use_cache_from_request(query),
+            cache: CacheMode::from_flags(get_use_cache_from_request(query), false),
             range_error: String::new(),
         };
         let trace_time = query

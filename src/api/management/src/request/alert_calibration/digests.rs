@@ -27,7 +27,7 @@ use common::meta::http::HttpResponse as MetaHttpResponse;
 use config::{
     ider,
     meta::{
-        search::{Query as SearchQuery, Request as SearchRequest, Response as SearchResponse},
+        search::{Request as SearchRequest, Response as SearchResponse},
         stream::StreamType,
     },
     utils::{
@@ -52,6 +52,7 @@ use openobserve_core::alerts::{
     alert_calibration::{dismissals::DismissalKv, sink::DIGEST_STREAM},
     scheduler::{LastRun, last_run},
 };
+use search_service::input::SearchInput;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use utoipa::{IntoParams, ToSchema};
@@ -907,23 +908,15 @@ async fn search_at(
     from: i64,
     size: i64,
 ) -> Result<SearchResponse, InfraError> {
-    let request = SearchRequest {
-        query: SearchQuery {
-            sql,
-            start_time,
-            end_time,
-            from,
-            size,
-            ..Default::default()
-        },
-        use_cache: false,
-        ..Default::default()
-    };
+    let request = SearchRequest::new(sql, start_time, end_time)
+        .with_from(from)
+        .with_size(size);
     let trace_id = ider::generate();
+    let input = SearchInput::internal(&trace_id, org_id, StreamType::Logs, request);
     // Only these reads apply visibility, so search refuses the digest stream to any other caller.
     config::meta::self_reporting::protected_streams::as_reader(
         config::meta::self_reporting::protected_streams::ProtectedReader::AlertCalibration,
-        search_service::search(&trace_id, org_id, StreamType::Logs, None, &request),
+        search_service::search(input),
     )
     .await
 }
@@ -1375,7 +1368,7 @@ mod tests {
     #[test]
     fn digests_stay_gated_while_search_is_blocked() {
         // OTLP ingest accepts customer writes here, so it must never join the allowlist
-        assert!(!search_service::is_operational_stream(DIGEST_STREAM));
+        assert!(!search_service::gate::is_operational_stream(DIGEST_STREAM));
     }
 
     fn schema(columns: &[&str]) -> Schema {
@@ -1837,18 +1830,9 @@ mod tests {
         let read = latest_alert_findings("ops", None, 0, now).await;
         assert!(matches!(read, Ok(None)), "{read:?}");
         let all = |_: &str| true;
-        let request = SearchRequest {
-            query: SearchQuery {
-                sql: alert_run_sql(&all),
-                start_time: 0,
-                end_time: now,
-                size: 1,
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        let outside =
-            search_service::search("p5b-probe", "ops", StreamType::Logs, None, &request).await;
+        let request = SearchRequest::new(alert_run_sql(&all), 0, now).with_size(1);
+        let input = SearchInput::internal("p5b-probe", "ops", StreamType::Logs, request);
+        let outside = search_service::search(input).await;
         assert!(
             matches!(
                 outside,

@@ -912,6 +912,7 @@ import OSeparator from "@/lib/core/Separator/OSeparator.vue";
 import { isCrossLinkingEnabledForStream } from "@/utils/crossLinking";
 import { inheritedRetentionDays } from "@/utils/dataRetention";
 import type { AcceptableValue } from "reka-ui";
+import { useRoute } from "vue-router";
 
 const defaultValue: any = () => {
   return {
@@ -996,8 +997,7 @@ export default defineComponent({
     const store = useStore();
     const { isDark } = useTheme();
     // The "SDR" (Sensitive Data Redaction) column is the same capability as
-    // Settings → Regex Patterns, surfaced per-field here — shown locked (not
-    // hidden) in builds that don't unlock it.
+    // Settings → Regex Patterns, surfaced per-field here.
     const sdrAccess = computed(() =>
       checkFeatureAccess("regexPatterns", buildFeatureGateContext(store.state.zoConfig)),
     );
@@ -1056,7 +1056,10 @@ export default defineComponent({
     const newSchemaFields = newSchemaFieldsForm.useStore(
       (s: any) => s.values.newSchemaFields ?? [],
     );
-    const activeMainTab = ref("schemaSettings");
+    const route = useRoute();
+    const activeMainTab = ref(
+      route?.query.dialog_tab === "configuration" ? "configuration" : "schemaSettings",
+    );
     let previousSchemaVersion: any = null;
     const approxPartition = ref(false);
     const dynamicPartition = ref(false);
@@ -1983,19 +1986,21 @@ export default defineComponent({
         size: 220,
         meta: { align: "left" },
       },
-      // SDR column — shown locked (not hidden) in builds that don't unlock
-      // the regex-pattern association feature; see sdrAccess.
-      {
-        id: "patterns",
-        header: raw("SDR"),
-        accessorKey: "patterns",
-        sortable: false,
-        size: COL.template,
-        meta: {
-          align: "left",
-          headerTooltip: sdrAccess.value.allowed ? undefined : sdrAccess.value.message,
-        },
-      },
+      ...(sdrAccess.value.visible
+        ? [
+            {
+              id: "patterns",
+              header: raw("SDR"),
+              accessorKey: "patterns",
+              sortable: false,
+              size: COL.template,
+              meta: {
+                align: "left" as const,
+                headerTooltip: sdrAccess.value.allowed ? undefined : sdrAccess.value.message,
+              },
+            },
+          ]
+        : []),
     ];
 
     const redBtnColumns: OTableColumnDef<any>[] = [

@@ -94,6 +94,44 @@ describe("ODropdownSub", () => {
     );
   });
 
+  it.each([
+    [true, -5],
+    [false, 0],
+  ])(
+    "lifts the submenu to its first item only on request (alignFirstItem %s)",
+    async (on, offset) => {
+      wrapper = mount(ODropdown, {
+        attachTo: document.body,
+        props: { open: true },
+        slots: {
+          trigger: () => h("button", "Menu"),
+          default: () =>
+            h(
+              ODropdownSub,
+              { "data-test": "sub", textValue: raw("Download"), alignFirstItem: on },
+              {
+                trigger: () => "Download",
+                default: () => h(ODropdownItem, { "data-test": "inner" }, () => "CSV"),
+              },
+            ),
+        },
+      });
+      await flushPromises();
+      const sub = document.querySelector<HTMLElement>('[data-test="sub"]')!;
+      sub.focus();
+      sub.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+      await vi.waitFor(() => expect(document.querySelector('[data-test="inner"]')).not.toBeNull());
+      expect(wrapper.findComponent({ name: "DropdownMenuSubContent" }).props("alignOffset")).toBe(
+        offset,
+      );
+      // The lift is measured from the trigger's top edge, so the panel must not fall back to centre.
+      if (on) {
+        const placed = document.querySelector('[data-test="inner"]')?.closest("[data-align]");
+        expect(placed?.getAttribute("data-align")).toBe("start");
+      }
+    },
+  );
+
   it("stays open when the pointer comes back onto its own trigger", async () => {
     wrapper = mount(ODropdown, {
       attachTo: document.body,

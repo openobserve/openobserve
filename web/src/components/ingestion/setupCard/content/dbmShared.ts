@@ -712,6 +712,13 @@ const MSSQL_DEADLOG_RECEIVER = `  sqlquery/mssql_deadlocks:
                    g.value('(deadlock/victim-list/victimProcess/@id)[1]','varchar(64)') AS victim_id
             FROM dl
             WHERE dl_ts > DATEADD(minute, -5, SYSUTCDATETIME())
+              -- Only deadlocks newer than the last row already sent: the
+              -- 5-minute window above is re-read every 30s, and without this
+              -- each deadlock arrived up to 10 times (measured: 4 deadlocks in
+              -- system_health, 34 on the Deadlocks page). @p1 is the
+              -- tracking_column value of the previous run's LAST row, hence
+              -- the ORDER BY below.
+              AND dl_ts > CONVERT(datetime2, @p1, 126)
           )
           SELECT CONVERT(VARCHAR(30), v.dl_ts, 126)                                      AS mssql_dl_ts,
                  CAST(p.value('@spid','int') AS VARCHAR(20))                             AS mssql_spid,
@@ -727,6 +734,9 @@ const MSSQL_DEADLOG_RECEIVER = `  sqlquery/mssql_deadlocks:
                  'mssql_deadlock'                                                        AS o2_recipe
           FROM v
           CROSS APPLY v.g.nodes('deadlock/process-list/process') AS t(p)
+          ORDER BY v.dl_ts
+        tracking_column: mssql_dl_ts
+        tracking_start_value: "1900-01-01T00:00:00"
         logs:
           - body_column: mssql_query
             attribute_columns:
@@ -1463,6 +1473,332 @@ CREATE EXTENSION IF NOT EXISTS pg_stat_statements;`;
  * mysqld-auto.cnf and survives; it needs SYSTEM_VARIABLES_ADMIN (or SUPER).
  */
 export const MYSQL_DBM_GRANT_SQL = `SET PERSIST innodb_print_all_deadlocks = ON;`;
+
+// ── MySQL, hosting-aware card ─────────────────────────────────────────────────
+
+/** One MySQL server setting the card asks for, and the reason it is asked for. */
+export interface MysqlDbmParam {
+  name: string;
+  value: string;
+  level: "required" | "recommended";
+  /** Static: the server must restart before it takes effect. */
+  restart: boolean;
+  /** "log": only matters where the collector tails the error log. */
+  scope: "all" | "log";
+  why: string;
+}
+
+// Verified on MySQL 8.4: the deadlock dump is written at Note level, so log_error_verbosity 2 (the default) writes nothing.
+export const MYSQL_DBM_PARAMS: readonly MysqlDbmParam[] = [
+  {
+    name: "performance_schema",
+    value: "ON",
+    level: "required",
+    restart: true,
+    scope: "all",
+    why: "activity, top queries and blocked queries all read performance_schema",
+  },
+  {
+    name: "max_digest_length",
+    value: "4096",
+    level: "recommended",
+    restart: true,
+    scope: "all",
+    why: "the 1024-byte default cuts long statements before their WHERE clause",
+  },
+  {
+    name: "performance_schema_max_digest_length",
+    value: "4096",
+    level: "recommended",
+    restart: true,
+    scope: "all",
+    why: "must match max_digest_length",
+  },
+  {
+    name: "performance_schema_max_sql_text_length",
+    value: "4096",
+    level: "recommended",
+    restart: true,
+    scope: "all",
+    why: "activity samples keep the full statement text",
+  },
+  {
+    name: "innodb_print_all_deadlocks",
+    value: "ON",
+    level: "required",
+    restart: false,
+    scope: "log",
+    why: "without it InnoDB keeps only the most recent deadlock",
+  },
+  {
+    name: "log_error_verbosity",
+    value: "3",
+    level: "required",
+    restart: false,
+    scope: "log",
+    why: "InnoDB writes the deadlock dump at Note level, which the default 2 drops",
+  },
+];
+
+/** The two performance_schema consumers the receivers read; the statements one is on by default, the waits one is not. */
+export const MYSQL_DBM_CONSUMERS: readonly { name: string; level: "required" | "recommended" }[] = [
+  { name: "events_statements_current", level: "required" },
+  { name: "events_waits_current", level: "recommended" },
+];
+
+export const MYSQL_DBM_LOG_DIR = "/var/log/mysql";
+export const MYSQL_DBM_LOG_FILE = `${MYSQL_DBM_LOG_DIR}/error.log`;
+
+/** One-shot `docker run` that readies the error-log volume: writable by mysqld, readable by a collector that is not root. */
+export function mysqlDockerLogVolumePrep(volume: string, image: string): string {
+  // A pre-created file keeps the volume non-empty, so Docker never re-copies the image's own (MariaDB: 2750) directory over it.
+  return `docker run --rm -v ${volume}:${MYSQL_DBM_LOG_DIR} --entrypoint sh ${image} -c 'install -d -o mysql -g mysql -m 755 ${MYSQL_DBM_LOG_DIR} && touch ${MYSQL_DBM_LOG_FILE} && chown mysql:mysql ${MYSQL_DBM_LOG_FILE} && chmod 644 ${MYSQL_DBM_LOG_FILE}'`;
+}
+
+const mysqlParamTag = (p: MysqlDbmParam) =>
+  `${p.level}${p.restart ? ", restart" : ""}${p.scope === "log" ? ", Deadlocks page" : ""}`;
+
+/** The [mysqld] section for a server with a config file: every setting, the consumers, and an error-log file to tail. */
+export function mysqlParamsCnf(): string {
+  return [
+    "[mysqld]",
+    ...MYSQL_DBM_PARAMS.flatMap((p) => [
+      `# ${mysqlParamTag(p)}: ${p.why}`,
+      `${p.name} = ${p.value}`,
+    ]),
+    "# Consumers are startup options here; on a managed server they need the scheduled event instead.",
+    ...MYSQL_DBM_CONSUMERS.map(
+      (c) => `performance-schema-consumer-${c.name.replaceAll("_", "-")} = ON`,
+    ),
+    "# A file the collector can tail; the parser expects the default UTC timestamps.",
+    `log_error = ${MYSQL_DBM_LOG_FILE}`,
+    "log_timestamps = UTC",
+  ].join("\n");
+}
+
+/** The same settings as `mysqld` flags after the image name, for a server started with `docker run`. */
+export function mysqlParamsDockerFlags(): string {
+  return [
+    ...MYSQL_DBM_PARAMS.map((p) => `  --${p.name.replaceAll("_", "-")}=${p.value}`),
+    ...MYSQL_DBM_CONSUMERS.map(
+      (c) => `  --performance-schema-consumer-${c.name.replaceAll("_", "-")}=ON`,
+    ),
+    `  --log-error=${MYSQL_DBM_LOG_FILE}`,
+  ].join(" \\\n");
+}
+
+// In a cluster the error log stays inside the database pod, so the log-file settings are left out there.
+const mysqlClusterFlags = () => [
+  ...MYSQL_DBM_PARAMS.filter((p) => p.scope === "all").map(
+    (p) => `--${p.name.replaceAll("_", "-")}=${p.value}`,
+  ),
+  ...MYSQL_DBM_CONSUMERS.map(
+    (c) => `--performance-schema-consumer-${c.name.replaceAll("_", "-")}=ON`,
+  ),
+];
+
+/** `args:` for the mysql container of a StatefulSet running the official image. */
+export function mysqlParamsArgsYaml(): string {
+  return `# containers[].args on the mysql container; the pod restarts to apply them.
+args:
+${mysqlClusterFlags()
+  .map((f) => `  - ${f}`)
+  .join("\n")}`;
+}
+
+/** values.yaml for the bitnami/mysql chart (verified key: primary.extraFlags), then helm upgrade. */
+export function mysqlParamsBitnamiValues(): string {
+  return `# values.yaml for the bitnami/mysql chart, then helm upgrade
+primary:
+  extraFlags: "${mysqlClusterFlags().join(" ")}"`;
+}
+
+// A managed server reads only parameters: the log-file settings do nothing there, and the scheduler runs the consumer event.
+const MYSQL_MANAGED_PARAMS = [
+  ...MYSQL_DBM_PARAMS.filter((p) => p.scope === "all"),
+  {
+    name: "event_scheduler",
+    value: "ON",
+    level: "required",
+    restart: false,
+    scope: "all",
+    why: "runs the event that keeps the consumers on after every restart",
+  } satisfies MysqlDbmParam,
+];
+
+/** The `--parameters` JSON for `aws rds modify-db-parameter-group` / `modify-db-cluster-parameter-group`. */
+export function mysqlParamsRdsJson(): string {
+  const items = MYSQL_MANAGED_PARAMS.map(
+    (p) =>
+      // RDS types the switches as 0/1 booleans, except event_scheduler, an ON/OFF enum there.
+      `  {"ParameterName": "${p.name}", "ParameterValue": "${p.value === "ON" && p.name !== "event_scheduler" ? "1" : p.value}", "ApplyMethod": "${p.restart ? "pending-reboot" : "immediate"}"}`,
+  );
+  return `[\n${items.join(",\n")}\n]`;
+}
+
+/** The `--database-flags` value for `gcloud sql instances patch`. */
+export function mysqlParamsGcloudFlags(): string {
+  return MYSQL_MANAGED_PARAMS.map((p) => `${p.name}=${p.value.toLowerCase()}`).join(",");
+}
+
+/** `az mysql flexible-server parameter set` per setting Azure exposes: performance_schema and the scheduler. */
+export function mysqlParamsAzCommands(): string {
+  return MYSQL_MANAGED_PARAMS.filter(
+    (p) => p.name === "performance_schema" || p.name === "event_scheduler",
+  )
+    .map(
+      (p) =>
+        `# ${mysqlParamTag(p)}: ${p.why}\naz mysql flexible-server parameter set -g {azureRg} -s {azureServer} --name ${p.name} --value ${p.value}`,
+    )
+    .join("\n");
+}
+
+// Verified on MySQL 8.4: after a restart the event re-enables events_waits_current within one minute.
+/** Consumers reset on restart and a managed server has no config file, so an event turns them back on every minute. */
+export const MYSQL_CONSUMERS_EVENT_SQL = `-- Consumers reset on every restart; this event turns them back on within a minute (needs event_scheduler = ON).
+CREATE DATABASE IF NOT EXISTS o2mon;
+CREATE EVENT IF NOT EXISTS o2mon.enable_consumers
+  ON SCHEDULE EVERY 1 MINUTE
+  DO UPDATE performance_schema.setup_consumers SET ENABLED = 'YES'
+     WHERE NAME IN (${MYSQL_DBM_CONSUMERS.map((c) => `'${c.name}'`).join(", ")});`;
+
+const mysqlCheckRow = (name: string, ok: string, fail: string) =>
+  `SELECT '${name}' AS check_name, IF(${ok}, 'OK', '${fail}') AS result`;
+
+const mysqlGranted = (where: string) =>
+  `EXISTS (SELECT 1 FROM information_schema.${where} AND GRANTEE LIKE '''{user}''@%')`;
+
+/** Readiness rows, OK or FAIL with the fix; log rows only where the collector tails the error log, event rows only where consumers cannot be configured. */
+export function mysqlCheckSql(opts: { log: boolean; event: boolean }): string {
+  const consumer = (name: string) =>
+    `(SELECT ENABLED FROM performance_schema.setup_consumers WHERE NAME = '${name}') = 'YES'`;
+  const rows = [
+    mysqlCheckRow(
+      "performance_schema is on",
+      "@@performance_schema = 1",
+      "FAIL: set performance_schema = ON and restart",
+    ),
+    ...MYSQL_DBM_CONSUMERS.map((c) =>
+      mysqlCheckRow(
+        `${c.name} consumer${c.level === "recommended" ? " (recommended)" : ""}`,
+        consumer(c.name),
+        c.level === "recommended"
+          ? "FAIL: recommended only; enable it for wait events on Activity"
+          : "FAIL: enable the consumer (parameters step)",
+      ),
+    ),
+    ...MYSQL_DBM_PARAMS.filter((p) => p.scope === "all" && p.value === "4096").map((p) =>
+      mysqlCheckRow(
+        `${p.name} >= 4096 (recommended)`,
+        `@@${p.name} >= 4096`,
+        `FAIL: recommended only; set ${p.name} = 4096 and restart`,
+      ),
+    ),
+    mysqlCheckRow(
+      "{user} can read other sessions (PROCESS)",
+      mysqlGranted("USER_PRIVILEGES WHERE PRIVILEGE_TYPE = 'PROCESS'"),
+      "FAIL: run the monitoring-user step",
+    ),
+    mysqlCheckRow(
+      "{user} reads performance_schema",
+      mysqlGranted(
+        "SCHEMA_PRIVILEGES WHERE TABLE_SCHEMA = 'performance_schema' AND PRIVILEGE_TYPE = 'SELECT'",
+      ),
+      "FAIL: run the monitoring-user step",
+    ),
+    ...(opts.event
+      ? [
+          mysqlCheckRow(
+            "consumer event is scheduled",
+            "@@event_scheduler = 'ON' AND EXISTS (SELECT 1 FROM information_schema.EVENTS WHERE EVENT_SCHEMA = 'o2mon' AND EVENT_NAME = 'enable_consumers' AND STATUS = 'ENABLED')",
+            "FAIL: set event_scheduler = ON and run the monitoring-user step",
+          ),
+        ]
+      : []),
+    ...(opts.log
+      ? [
+          mysqlCheckRow(
+            "innodb_print_all_deadlocks is on",
+            "@@innodb_print_all_deadlocks = 1",
+            "FAIL: set innodb_print_all_deadlocks = ON",
+          ),
+          mysqlCheckRow(
+            "log_error_verbosity = 3",
+            "@@log_error_verbosity = 3",
+            "FAIL: set log_error_verbosity = 3; at 2 no deadlock is written",
+          ),
+          mysqlCheckRow(
+            "error log is a file",
+            "@@log_error <> 'stderr'",
+            "FAIL: set log_error to a file the collector can read",
+          ),
+          mysqlCheckRow(
+            "log timestamps are UTC",
+            "@@log_timestamps = 'UTC'",
+            "FAIL: set log_timestamps = UTC; the deadlock parser expects it",
+          ),
+        ]
+      : []),
+  ];
+  return `${rows.join("\nUNION ALL\n")};`;
+}
+
+/** The MySQL metrics receivers, on the same credentials as the Database Monitoring ones so one file runs on one pair of env vars. */
+const MYSQL_METRICS_RECEIVERS = `  mysql:
+    endpoint: "{host}:{port}"
+    username: \${env:MYSQL_USER}
+    password: \${env:MYSQL_PASSWORD}
+    collection_interval: 10s
+    initial_delay: 1s
+    # Off by default in the receiver; instance health reads it for replica lag.
+    metrics:
+      mysql.replica.time_behind_source:
+        enabled: true
+  sqlquery/mysql_limits:
+    driver: mysql
+    datasource: "\${env:MYSQL_USER}:\${env:MYSQL_PASSWORD}@tcp({host}:{port})/{database}"
+    collection_interval: 60s
+    queries:
+      - sql: "SELECT @@max_connections AS max_connections, '{host}:{port}' AS mysql_instance_endpoint"
+        metrics:
+          - metric_name: mysql.connection.max
+            value_column: max_connections
+            attribute_columns: [mysql_instance_endpoint]
+            value_type: int
+            data_type: gauge`;
+
+export interface MysqlDbmSetupOptions {
+  /** Card input that holds the endpoint; `{host}` in every recipe is renamed to it so each hosting tab keeps its own value. */
+  hostId: string;
+  /** Card input holding the error-log path; omit to drop the log receiver (hosts whose log a collector cannot read). */
+  logPathId?: string;
+  /** "require": TLS without certificate verification, as a cloud CA is rarely in the collector's trust store. */
+  tls: "disable" | "require";
+}
+
+// Verified on MySQL 8.4: with no default database every receiver works, so the connection needs no privilege on any schema.
+/** One config.yaml for a MySQL hosting tab: metrics plus every Database Monitoring recipe the host can serve. */
+export function mysqlDbmSetupConfig(opts: MysqlDbmSetupOptions): string {
+  const tlsBlock =
+    opts.tls === "require"
+      ? "    tls:\n      insecure: false\n      insecure_skip_verify: true"
+      : "    tls:\n      insecure: true";
+  const dsnTls = opts.tls === "require" ? "?tls=skip-verify" : "";
+  return dbmConfig("mysql", {
+    logFile: opts.logPathId !== undefined,
+    metrics: {
+      receiver: MYSQL_METRICS_RECEIVERS,
+      name: "mysql, sqlquery/mysql_limits",
+      exporter: PG_METRICS_EXPORTER,
+      exporterName: "otlphttp/openobserve",
+    },
+  })
+    .replaceAll('/{database}"', `/${dsnTls}"`)
+    .replaceAll("\n    database: {database}", "")
+    .replaceAll('    endpoint: "{host}:{port}"', `    endpoint: "{host}:{port}"\n${tlsBlock}`)
+    .replaceAll("{host}", `{${opts.hostId}}`)
+    .replaceAll("{logpath}", `{${opts.logPathId ?? "logpath"}}`);
+}
 /**
  * MariaDB has no `SET PERSIST` — it is a MySQL 8.0 feature that MariaDB never
  * adopted. So the runtime flag is set for the current server lifetime and the
@@ -1492,6 +1828,66 @@ export const MSSQL_DBM_GRANT_SQL = `GRANT VIEW SERVER STATE TO otel;
 -- SQL Server 2022+ also needs VIEW SERVER PERFORMANCE STATE to read the deadlock history.
 ${MSSQL_2022_PLUS}
   EXEC('GRANT VIEW SERVER PERFORMANCE STATE TO otel');`;
+
+/** How the collector's SQL Server connections are encrypted; measured against a self-signed SQL Server 2022. */
+export type MssqlTls = "trust" | "verify";
+// No `encrypt` key leaves everything after the login unencrypted, and `encrypt=false`/`true` alone refuse a self-signed certificate.
+export const MSSQL_TLS: Record<MssqlTls, string> = {
+  trust: "encrypt=true;TrustServerCertificate=true",
+  verify: "encrypt=true",
+};
+
+const MSSQL_METRICS_RECEIVER = `  sqlserver:
+    datasource: "server={host};port={port};user id=\${env:MSSQL_USER};password=\${env:MSSQL_PASSWORD};{mssqltls}"
+    collection_interval: 10s`;
+
+const MSSQL_METRICS_EXPORTER = `  otlphttp/openobserve:
+    endpoint: {url}/api/{org}
+    headers:
+      Authorization: Basic {token}
+      stream-name: default`;
+
+export interface MssqlDbmSetupOptions {
+  /** Card input that holds the endpoint; `{host}` in every recipe is renamed to it. */
+  hostId: string;
+  tls: MssqlTls;
+  /** Azure SQL Database: no system_health files to read, and every connection names its database. */
+  azureSqlDatabase?: boolean;
+}
+
+/** One config.yaml for a SQL Server hosting tab: metrics plus every Database Monitoring recipe the host can serve. */
+export function mssqlDbmSetupConfig(opts: MssqlDbmSetupOptions): string {
+  const tls = MSSQL_TLS[opts.tls];
+  const events = `  sqlserver/dbm_events:
+    server: "{host}"
+    port: {port}
+    username: \${env:MSSQL_USER}
+    password: \${env:MSSQL_PASSWORD}
+`;
+  // The datasource form is the only one that carries the encryption keys; Azure SQL Database scopes its DMVs to the connected database.
+  const eventsDatasource = `  sqlserver/dbm_events:
+    datasource: "server={host};port={port};user id=\${env:MSSQL_USER};password=\${env:MSSQL_PASSWORD};${opts.azureSqlDatabase ? "database={database};" : ""}${tls}"
+`;
+  let config = dbmConfig("mssql", {
+    metrics: {
+      receiver: MSSQL_METRICS_RECEIVER,
+      name: "sqlserver",
+      exporter: MSSQL_METRICS_EXPORTER,
+      exporterName: "otlphttp/openobserve",
+    },
+  });
+  // Before the TLS rewrite below, which changes the receiver text this match needs.
+  if (opts.azureSqlDatabase) {
+    config = config
+      .replace(`${MSSQL_DEADLOG_RECEIVER}\n`, "")
+      .replace("sqlquery/mssql_deadlocks, ", "");
+  }
+  return config
+    .replace(events, eventsDatasource)
+    .replaceAll('database={database}"', `database={database};${tls}"`)
+    .replaceAll("{mssqltls}", opts.azureSqlDatabase ? `database={database};${tls}` : tls)
+    .replaceAll("{host}", `{${opts.hostId}}`);
+}
 
 /**
  * Postgres server settings the deadlock recipe DEPENDS ON. Unlike the grant
@@ -1527,6 +1923,8 @@ log_lock_waits = on
 # 0 logs EVERYTHING -- every COMMIT, every ping -- which is a diagnosis
 # setting, not a monitoring one. -1 (the default) reports nothing.
 log_min_duration_statement = 100ms
+# The collector runs as another user; the default 0600 hides every log line from it.
+log_file_mode = 0644
 # Server top queries read pg_stat_statements, which must be PRELOADED — append
 # it if this line already lists other libraries. Takes effect only on RESTART
 # (not reloadable), same as the logging settings above.
@@ -1878,6 +2276,13 @@ export const PG_DBM_LOG_SETTINGS: readonly { name: string; value: string }[] = [
   { name: "deadlock_timeout", value: "500ms" },
   { name: "log_lock_waits", value: "on" },
   { name: "log_min_duration_statement", value: "100ms" },
+  { name: "log_file_mode", value: "0644" },
+];
+
+/** Every log_line_prefix the card sets: the parameters step's, and the auto_explain step's with `qid=%Q`. */
+export const PG_DBM_LOG_LINE_PREFIXES: readonly string[] = [
+  PG_DBM_LOG_SETTINGS[0].value,
+  `${PG_DBM_LOG_SETTINGS[0].value}qid=%Q `,
 ];
 
 /** The log settings as `-c` flags; the prefix is double-quoted because it ends in a space the shell would drop. */
@@ -1892,7 +2297,7 @@ export const PG_DBM_LOG_DIRECTORY = "/var/log/postgresql";
 
 // logging_collector = on moves the log under the data directory, where no default path on the card would find it.
 export const PG_DBM_LOG_DIRECTORY_CONF = `# Keep the log where the collector's default path expects it. Debian/Ubuntu ship this
-# directory; elsewhere create it first: sudo install -d -o postgres -g postgres -m 750 ${PG_DBM_LOG_DIRECTORY}
+# directory; elsewhere create it first: sudo install -d -o postgres -g postgres -m 755 ${PG_DBM_LOG_DIRECTORY}
 log_directory = '${PG_DBM_LOG_DIRECTORY}'`;
 
 /** Everything a self-hosted postgresql.conf needs for the full Database Monitoring surface, in one block. */
@@ -1901,8 +2306,10 @@ export const PG_DBM_SELF_HOSTED_CONF = `${pgParamsConf({ preload: false })}\n${P
 /** Postgres log directory under PGDATA when `logging_collector` is on with the default `log_directory`; the docker tab's log path. */
 export const PG_DOCKER_LOG_GLOB = "/var/lib/docker/volumes/pgdata/_data/log/postgresql-*.log";
 
+const pgSqlLiteral = (s: string) => `'${s.replace(/'/g, "''")}'`;
+
 const pgCheckRow = (label: string, test: string, fix: string) =>
-  `SELECT '${label}' AS check, CASE WHEN ${test} THEN 'OK' ELSE 'FAIL: ${fix}' END AS result`;
+  `SELECT ${pgSqlLiteral(label)} AS check, CASE WHEN ${test} THEN 'OK' ELSE ${pgSqlLiteral(`FAIL: ${fix}`)} END AS result`;
 
 /** A base-unit `pg_settings` read: SHOW would answer `4kB`, which no comparison survives. */
 const pgSetting = (name: string) => `(SELECT setting FROM pg_settings WHERE name = '${name}')`;
@@ -1910,9 +2317,9 @@ const pgSetting = (name: string) => `(SELECT setting FROM pg_settings WHERE name
 const pgCheckRows = (extra: string[] = []) =>
   [
     pgCheckRow(
-      "pg_stat_statements extension",
-      "EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'pg_stat_statements')",
-      "CREATE EXTENSION pg_stat_statements",
+      "pg_stat_statements extension in the postgres database",
+      "current_database() = 'postgres' AND EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'pg_stat_statements')",
+      "connect to the postgres database and CREATE EXTENSION pg_stat_statements: server top queries read it there",
     ),
     pgCheckRow(
       "pg_stat_statements preloaded",
@@ -1942,8 +2349,13 @@ const pgCheckRows = (extra: string[] = []) =>
     ...extra,
   ].join("\nUNION ALL\n");
 
+/** The receiver reads server top queries from the `postgres` database whatever `databases:` lists, so the check runs there. */
+export const PG_TOP_QUERY_DATABASE = "postgres";
+
+const PG_CHECK_HEADER = `-- Run in the ${PG_TOP_QUERY_DATABASE} database: server top queries read pg_stat_statements there.\n`;
+
 /** Readiness self-check for the network signals; every row answers OK or names its fix. */
-export const PG_DBM_CHECK_SQL = `${pgCheckRows()};`;
+export const PG_DBM_CHECK_SQL = `${PG_CHECK_HEADER}${pgCheckRows()};`;
 
 /** The same check plus the logging contract the deadlock parser depends on, then the volume settings from PG_DBM_LOGGING_VERIFY_SQL. */
 export function pgCheckLoggingSql(opts: { logDirectory?: string } = {}): string {
@@ -1956,11 +2368,11 @@ export function pgCheckLoggingSql(opts: { logDirectory?: string } = {}): string 
         ),
       ]
     : [];
-  return `${pgCheckRows([
+  return `${PG_CHECK_HEADER}${pgCheckRows([
     pgCheckRow(
       "log_line_prefix matches the parser",
-      `${pgSetting("log_line_prefix")} = '${PG_DBM_LOG_SETTINGS[0].value}'`,
-      "set the exact log_line_prefix from the parameters step and restart",
+      `${pgSetting("log_line_prefix")} IN (${PG_DBM_LOG_LINE_PREFIXES.map(pgSqlLiteral).join(", ")})`,
+      "set the exact log_line_prefix from the parameters (or auto_explain) step and restart",
     ),
     pgCheckRow(
       "logging_collector = on",
@@ -1971,6 +2383,11 @@ export function pgCheckLoggingSql(opts: { logDirectory?: string } = {}): string 
       "log_min_duration_statement is set",
       `${pgSetting("log_min_duration_statement")}::int >= 0`,
       "-1 logs no statement; set 100ms",
+    ),
+    pgCheckRow(
+      "log_file_mode lets the collector read the log",
+      `right(${pgSetting("log_file_mode")}, 1) IN ('4', '5', '6', '7')`,
+      "set log_file_mode = 0644 and restart: the collector runs as another user",
     ),
     ...logDirectoryRow,
   ])};
@@ -2002,7 +2419,15 @@ const PG_METRICS_RECEIVER = `  postgresql:
       max_idle_time: 10m
       max_lifetime: 0
       max_idle: 2
-      max_open: 5`;
+      max_open: 5
+    # Off by default in the receiver; instance health reads them for cache hit and deadlocks.
+    metrics:
+      postgresql.blks_hit:
+        enabled: true
+      postgresql.blks_read:
+        enabled: true
+      postgresql.deadlocks:
+        enabled: true`;
 
 const PG_METRICS_EXPORTER = `  otlphttp/openobserve:
     endpoint: {url}/api/{org}
@@ -2030,6 +2455,189 @@ export function pgDbmSetupConfig(opts: PgDbmSetupOptions): string {
       exporterName: "otlphttp/openobserve",
     },
   })
+    .replaceAll("{host}", `{${opts.hostId}}`)
+    .replaceAll("{logpath}", `{${opts.logPathId ?? "logpath"}}`);
+}
+
+// ── MariaDB, hosting-aware card ───────────────────────────────────────────────
+
+// Verified on MariaDB 10.6 and 11.4: every flag is accepted, and a deadlock dump is written at the default log_warnings = 2.
+/** MySQL's performance_schema settings (MariaDB ships it OFF) plus the deadlock flag; MariaDB has no log_error_verbosity or log_timestamps. */
+export const MARIADB_DBM_PARAMS: readonly MysqlDbmParam[] = [
+  ...MYSQL_DBM_PARAMS.filter((p) => p.scope === "all").map((p) =>
+    p.name === "performance_schema"
+      ? { ...p, why: "MariaDB ships it OFF; activity and top queries read it" }
+      : p.name === "performance_schema_max_sql_text_length"
+        ? { ...p, why: "performance_schema keeps longer statement text" }
+        : p,
+  ),
+  {
+    name: "innodb_print_all_deadlocks",
+    value: "ON",
+    level: "required",
+    restart: false,
+    scope: "log",
+    why: "without it InnoDB keeps only the most recent deadlock",
+  },
+];
+
+/** The [mysqld] section for a MariaDB server with a config file: every setting, the consumers, and an error-log file to tail. */
+export function mariadbParamsCnf(): string {
+  return [
+    "[mysqld]",
+    ...MARIADB_DBM_PARAMS.flatMap((p) => [
+      `# ${mysqlParamTag(p)}: ${p.why}`,
+      `${p.name} = ${p.value}`,
+    ]),
+    "# Consumers are startup options here; on a managed server they need the scheduled event instead.",
+    ...MYSQL_DBM_CONSUMERS.map(
+      (c) => `performance-schema-consumer-${c.name.replaceAll("_", "-")} = ON`,
+    ),
+    "# A file the collector can tail; it is stamped in local time, which the collector reads in its own time zone.",
+    `log_error = ${MYSQL_DBM_LOG_FILE}`,
+  ].join("\n");
+}
+
+/** The same settings as `mariadbd` flags after the image name, for a server started with `docker run`. */
+export function mariadbParamsDockerFlags(): string {
+  return [
+    ...MARIADB_DBM_PARAMS.map((p) => `  --${p.name.replaceAll("_", "-")}=${p.value}`),
+    ...MYSQL_DBM_CONSUMERS.map(
+      (c) => `  --performance-schema-consumer-${c.name.replaceAll("_", "-")}=ON`,
+    ),
+    `  --log-error=${MYSQL_DBM_LOG_FILE}`,
+  ].join(" \\\n");
+}
+
+const mariadbClusterFlags = () => [
+  ...MARIADB_DBM_PARAMS.filter((p) => p.scope === "all").map(
+    (p) => `--${p.name.replaceAll("_", "-")}=${p.value}`,
+  ),
+  ...MYSQL_DBM_CONSUMERS.map(
+    (c) => `--performance-schema-consumer-${c.name.replaceAll("_", "-")}=ON`,
+  ),
+];
+
+/** `args:` for the mariadb container of a StatefulSet running the official image. */
+export function mariadbParamsArgsYaml(): string {
+  return `# containers[].args on the mariadb container; the pod restarts to apply them.
+args:
+${mariadbClusterFlags()
+  .map((f) => `  - ${f}`)
+  .join("\n")}`;
+}
+
+/** values.yaml for the bitnami/mariadb chart (primary.extraFlags), then helm upgrade. */
+export function mariadbParamsBitnamiValues(): string {
+  return `# values.yaml for the bitnami/mariadb chart, then helm upgrade
+primary:
+  extraFlags: "${mariadbClusterFlags().join(" ")}"`;
+}
+
+/** The `--parameters` JSON for `aws rds modify-db-parameter-group` on RDS for MariaDB: the network settings plus event_scheduler. */
+export function mariadbParamsRdsJson(): string {
+  const items = [
+    ...MARIADB_DBM_PARAMS.filter((p) => p.scope === "all"),
+    MYSQL_MANAGED_PARAMS.find((p) => p.name === "event_scheduler")!,
+  ].map(
+    (p) =>
+      `  {"ParameterName": "${p.name}", "ParameterValue": "${p.value === "ON" && p.name !== "event_scheduler" ? "1" : p.value}", "ApplyMethod": "${p.restart ? "pending-reboot" : "immediate"}"}`,
+  );
+  return `[\n${items.join(",\n")}\n]`;
+}
+
+/** MariaDB readiness rows, OK or FAIL with the fix; log rows only where the collector tails the error log, the event row only where it is created. */
+export function mariadbCheckSql(opts: { log: boolean; event: boolean }): string {
+  const consumer = (name: string) =>
+    `(SELECT ENABLED FROM performance_schema.setup_consumers WHERE NAME = '${name}') = 'YES'`;
+  const rows = [
+    mysqlCheckRow(
+      "performance_schema is on",
+      "@@performance_schema = 1",
+      "FAIL: MariaDB ships it OFF; set performance_schema = ON and restart",
+    ),
+    ...MYSQL_DBM_CONSUMERS.map((c) =>
+      mysqlCheckRow(
+        `${c.name} consumer${c.level === "recommended" ? " (recommended)" : ""}`,
+        consumer(c.name),
+        c.level === "recommended"
+          ? "FAIL: recommended only; enable it for wait events on Activity"
+          : "FAIL: enable the consumer (performance_schema step)",
+      ),
+    ),
+    ...MARIADB_DBM_PARAMS.filter((p) => p.value === "4096").map((p) =>
+      mysqlCheckRow(
+        `${p.name} >= 4096 (recommended)`,
+        `@@${p.name} >= 4096`,
+        `FAIL: recommended only; set ${p.name} = 4096 and restart`,
+      ),
+    ),
+    mysqlCheckRow(
+      "{user} can read other sessions (PROCESS)",
+      mysqlGranted("USER_PRIVILEGES WHERE PRIVILEGE_TYPE = 'PROCESS'"),
+      "FAIL: run the monitoring-user step",
+    ),
+    mysqlCheckRow(
+      "{user} reads performance_schema",
+      mysqlGranted(
+        "SCHEMA_PRIVILEGES WHERE TABLE_SCHEMA = 'performance_schema' AND PRIVILEGE_TYPE = 'SELECT'",
+      ),
+      "FAIL: run the monitoring-user step",
+    ),
+    ...(opts.event
+      ? [
+          mysqlCheckRow(
+            "consumer event is scheduled",
+            "@@event_scheduler = 'ON' AND EXISTS (SELECT 1 FROM information_schema.EVENTS WHERE EVENT_SCHEMA = 'o2mon' AND EVENT_NAME = 'enable_consumers' AND STATUS = 'ENABLED')",
+            "FAIL: set event_scheduler = ON and run the monitoring-user step",
+          ),
+        ]
+      : []),
+    ...(opts.log
+      ? [
+          mysqlCheckRow(
+            "innodb_print_all_deadlocks is on",
+            "@@innodb_print_all_deadlocks = 1",
+            "FAIL: set innodb_print_all_deadlocks = ON",
+          ),
+          mysqlCheckRow(
+            "error log is a file",
+            "@@log_error <> ''",
+            "FAIL: set log_error to a file the collector can read",
+          ),
+        ]
+      : []),
+  ];
+  return `${rows.join("\nUNION ALL\n")};`;
+}
+
+/** One config.yaml for a MariaDB hosting tab: metrics plus every MariaDB Database Monitoring recipe the host can serve. */
+export function mariadbDbmSetupConfig(opts: MysqlDbmSetupOptions): string {
+  const tlsBlock =
+    opts.tls === "require"
+      ? "    tls:\n      insecure: false\n      insecure_skip_verify: true"
+      : "    tls:\n      insecure: true";
+  const dsnTls = opts.tls === "require" ? "?tls=skip-verify" : "";
+  return dbmConfig("mariadb", {
+    logFile: opts.logPathId !== undefined,
+    metrics: {
+      receiver: MYSQL_METRICS_RECEIVERS,
+      name: "mysql, sqlquery/mysql_limits",
+      exporter: PG_METRICS_EXPORTER,
+      exporterName: "otlphttp/openobserve",
+    },
+  })
+    .replaceAll('/{database}"', `/${dsnTls}"`)
+    .replaceAll("\n    database: {database}", "")
+    .replaceAll('    endpoint: "{host}:{port}"', `    endpoint: "{host}:{port}"\n${tlsBlock}`)
+    .replace(
+      "  batch:\n",
+      "  # mysqlreceiver cannot tell MariaDB from MySQL, so the metrics carry the engine for the Databases pages.\n  resource/mariadb_engine:\n    attributes:\n      - key: db.system.name\n        value: mariadb\n        action: upsert\n  batch:\n",
+    )
+    .replace(
+      "receivers: [mysql, sqlquery/mysql_limits]\n      processors: [memory_limiter, batch]",
+      "receivers: [mysql, sqlquery/mysql_limits]\n      processors: [memory_limiter, resource/mariadb_engine, batch]",
+    )
     .replaceAll("{host}", `{${opts.hostId}}`)
     .replaceAll("{logpath}", `{${opts.logPathId ?? "logpath"}}`);
 }

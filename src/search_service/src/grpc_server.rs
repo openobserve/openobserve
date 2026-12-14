@@ -40,9 +40,10 @@ use {
 
 use crate as SearchService;
 use crate::{
-    input::{RangeLimit, SearchInput},
+    input::{CacheMode, RangeLimit, SearchInput},
+    search, search_by_partitions, search_multi,
     searcher::Searcher,
-    streaming::collect::{self, FailOn, search_by_partitions},
+    streaming::collect::FailOn,
 };
 
 #[tonic::async_trait]
@@ -57,13 +58,11 @@ impl Search for Searcher {
         });
 
         let start = std::time::Instant::now();
-        let req = req.into_inner();
+        let mut req = req.into_inner();
         set_parent_or_trace_id(&tracing::Span::current(), parent_cx, &req.trace_id);
 
-        let mut request = json::from_slice::<search::Request>(&req.request)
+        let request = json::from_slice::<search::Request>(&req.request)
             .map_err(|e| Status::internal(format!("failed to parse search request: {e}")))?;
-        // The sender resolved the permission; an old sender without the field gets redaction.
-        request.raw_streams = Some(search::RawStreams::from(req.raw_streams));
         let stream_type = StreamType::from(req.stream_type.as_str());
 
         // a job's leader runs here, so partition planning and the aggregation cache stay local
@@ -72,7 +71,12 @@ impl Search for Searcher {
         let input = SearchInput::new(&req.trace_id, &req.org_id, stream_type, request)
             .with_user_id(req.user_id.as_deref())
             // A job reads its whole window, and any other sender already cut it.
-            .with_range_limit(RangeLimit::Skip);
+            .with_range_limit(RangeLimit::Skip)
+            // The sender resolved the permission; an old sender without the field gets redaction.
+            .with_raw_streams(search::RawStreams::from(std::mem::take(
+                &mut req.raw_streams,
+            )))
+            .with_cache(CacheMode::from_flags(req.use_cache, req.clear_cache));
 
         let ret = if is_job {
             let res = search_by_partitions(input).await;
@@ -84,7 +88,7 @@ impl Search for Searcher {
         } else if req.use_partition {
             search_by_partitions(input).await
         } else {
-            collect::search(input).await
+            search(input).await
         };
 
         let ret = ret.map(|mut ret| {
@@ -126,7 +130,7 @@ impl Search for Searcher {
 
         let stream_type = StreamType::from(req.stream_type.as_str());
         let raw_streams = search::RawStreams::from(req.raw_streams);
-        let trace_id = SearchService::leader_trace_id(&req.trace_id);
+        let trace_id = SearchService::cluster::leader_trace_id(&req.trace_id);
         // A multi-window alert's `#ResultArray#` VRL compares its windows, so it sees them all at
         // once; the response keeps the rows flat unless the caller asked for one array per query.
         let per_query_response = request.per_query_response;
@@ -138,15 +142,15 @@ impl Search for Searcher {
             query
                 .decode()
                 .map_err(|e| Status::invalid_argument(format!("decode sql error: {e:?}")))?;
-            query.raw_streams = Some(raw_streams.clone());
             inputs.push(
                 SearchInput::new(&trace_id, &req.org_id, stream_type, query)
-                    .with_range_limit(RangeLimit::Skip),
+                    .with_range_limit(RangeLimit::Skip)
+                    .with_cache(CacheMode::from_flags(search::default_use_cache(), false))
+                    .with_raw_streams(raw_streams.clone()),
             );
         }
 
-        let ret =
-            collect::search_multi(inputs, per_query_response, post_vrl, FailOn::FirstQuery).await;
+        let ret = search_multi(inputs, per_query_response, post_vrl, FailOn::FirstQuery).await;
         search_reply(req.trace_id, ret)
     }
 
@@ -269,7 +273,7 @@ impl Search for Searcher {
         use crate as SearchService;
 
         let req = req.into_inner();
-        let res = SearchService::cancel_query(&req.org_id, &req.trace_id)
+        let res = SearchService::query_manager::cancel_query(&req.org_id, &req.trace_id)
             .await
             .map_err(|e| {
                 log::error!("failed to cancel query: {e}");

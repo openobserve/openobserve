@@ -280,6 +280,8 @@ struct ConfigResponse<'a> {
     downtimes_enabled: bool,
     fleet_enabled: bool,
     alert_calibration_enabled: bool,
+    /// O2_TELEMETRY_ADVISOR_ENABLED and a licence with the feature; off, the Advisor's pages hide.
+    telemetry_advisor_enabled: bool,
     autoresolve_enabled: bool,
     service_streams_enabled: bool,
     model_pricing_enabled: bool,
@@ -640,6 +642,11 @@ pub async fn zo_config(
         false,
         o2cfg.alert_calibration.enabled && check_features(&[Feature::Alerts])
     );
+    let telemetry_advisor_enabled = enterprise_value!(
+        false,
+        o2_enterprise::enterprise::telemetry_advisor::is_enabled()
+            && o2_enterprise::enterprise::telemetry_advisor::is_licensed()
+    );
     // Incident analysis needs RCA on and an agent to answer.
     let incidents_rca_enabled = enterprise_value!(
         false,
@@ -864,6 +871,7 @@ pub async fn zo_config(
         downtimes_enabled,
         fleet_enabled,
         alert_calibration_enabled,
+        telemetry_advisor_enabled,
         autoresolve_enabled,
         service_streams_enabled,
         model_pricing_enabled: cfg.common.model_pricing_enabled,
@@ -1353,6 +1361,7 @@ pub async fn config_reload(
         delegated: None,
         fleet_id: None,
         target: None,
+        v2: Default::default(),
     })
     .await;
     (
@@ -1402,6 +1411,7 @@ pub async fn redirect(
         delegated: None,
         fleet_id: None,
         target: None,
+        v2: Default::default(),
     };
 
     let state_cookie = cookies
@@ -1692,6 +1702,7 @@ pub async fn refresh_token_with_dex(
         delegated: None,
         fleet_id: None,
         target: None,
+        v2: Default::default(),
     };
 
     let Some(cookie) = cookies.get("auth_tokens") else {
@@ -2351,6 +2362,7 @@ pub async fn logout(
             delegated: None,
             fleet_id: None,
             target: None,
+            v2: Default::default(),
         })
         .await;
     }

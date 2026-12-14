@@ -1,0 +1,133 @@
+// Copyright 2026 OpenObserve Inc.
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+import { onScopeDispose, ref, shallowRef } from "vue";
+import useHttpStreaming from "@/composables/useStreamingSearch";
+import { b64EncodeUnicode, generateTraceContext } from "@/utils/zincutils";
+import {
+  groupSql,
+  keepTop,
+  READ_CAP,
+  toGroups,
+  type LiveGroup,
+} from "@/components/telemetry_advisor/advisorFormat";
+
+export type { LiveGroup };
+
+const DAY_MICROS = 86_400_000_000;
+const TOP_VALUES = 20;
+const TOP_SERVICES = 200;
+
+export type LiveState = "idle" | "running" | "done" | "error";
+
+/** One live panel's GROUP BY over the last 24 hours, cut to its `keep` largest groups. */
+export interface LiveSearch {
+  streamType: "logs" | "traces";
+  stream: string;
+  column: string;
+  errors: boolean;
+  keep: number;
+}
+
+export const valuesSearch = (stream: string, field: string): LiveSearch => ({
+  streamType: "logs",
+  stream,
+  column: field,
+  errors: false,
+  keep: TOP_VALUES,
+});
+
+export const traceVolumeSearch = (stream: string): LiveSearch => ({
+  streamType: "traces",
+  stream,
+  column: "service_name",
+  errors: true,
+  keep: TOP_SERVICES,
+});
+
+/** Runs one Advisor live search at a time; a new run or leaving the page cancels the last. */
+export function useAdvisorLiveSearch(org: () => string) {
+  const { fetchQueryDataWithHttpStream, cancelStreamQueryBasedOnRequestId } = useHttpStreaming();
+  const groups = shallowRef<LiveGroup[]>([]);
+  const state = ref<LiveState>("idle");
+  const partial = ref(false);
+  const error = ref("");
+  let running = "";
+
+  const cancel = () => {
+    if (!running) return;
+    cancelStreamQueryBasedOnRequestId({ trace_id: running, org_id: org() });
+    running = "";
+  };
+
+  const run = (search: LiveSearch) => {
+    cancel();
+    const traceId = generateTraceContext()?.traceId ?? "";
+    running = traceId;
+    groups.value = [];
+    partial.value = false;
+    error.value = "";
+    state.value = "running";
+    const mine = () => running === traceId;
+    const end = Date.now() * 1000;
+    fetchQueryDataWithHttpStream(
+      {
+        queryReq: {
+          query: {
+            sql: b64EncodeUnicode(groupSql(search.stream, search.column, search.errors)),
+            start_time: end - DAY_MICROS,
+            end_time: end,
+            from: 0,
+            size: READ_CAP,
+          },
+          encoding: "base64",
+        },
+        type: "search",
+        traceId,
+        org_id: org(),
+        pageType: search.streamType,
+        // The Advisor leaves its own searches out of query history, so a look is not a use.
+        searchType: "telemetry_advisor",
+      },
+      {
+        data: (_request, response) => {
+          if (!mine()) return;
+          const results = response.content?.results;
+          if (results?.is_partial) partial.value = true;
+          if (response.type !== "search_response_hits") return;
+          // Every aggregate page holds all groups so far, so the newest one replaces the last.
+          const hits = results?.hits ?? [];
+          if (hits.length >= READ_CAP) partial.value = true;
+          groups.value = keepTop(toGroups(hits), search.keep);
+        },
+        error: (_request, response) => {
+          if (!mine()) return;
+          error.value = String(response?.content?.message ?? response?.message ?? "");
+          state.value = "error";
+          running = "";
+        },
+        complete: (_request, end) => {
+          if (!mine()) return;
+          if (end.partial) partial.value = true;
+          state.value = "done";
+          running = "";
+        },
+      },
+    );
+  };
+
+  onScopeDispose(cancel);
+  return { groups, state, partial, error, run, cancel };
+}

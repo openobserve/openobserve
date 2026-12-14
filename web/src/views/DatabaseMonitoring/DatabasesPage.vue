@@ -486,6 +486,7 @@ import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import { useDbmTracePresence } from "@/composables/dbm/useDbmTracePresence";
 import { tabCountProps } from "@/composables/dbm/useDbmTabCounts";
 import { useDbmListPage } from "@/composables/dbm/useDbmListPage";
+import { useDbmFleetInstances } from "@/composables/dbm/useDbmFleetInstances";
 import { useDbmOwnFilterSync } from "@/composables/dbm/useDbmScopeFilters";
 import { createDbmContextProvider } from "@/composables/contextProviders";
 import { buildDatabaseBreakdown, rowNamespace, type DbmBreakdown } from "@/utils/dbm/breakdown";
@@ -516,7 +517,11 @@ import { createDbmFilterEntry, optionsFrom } from "@/utils/dbm/filters";
 import useStreams from "@/composables/useStreams";
 import { foldServerInstanceMetrics } from "@/utils/dbm/instanceMetricsRead";
 import type { DbmInstanceMetricSet, DbmRowMetrics } from "@/utils/dbm/instanceMetrics";
-import { unionFleetRows, type DbmServerInstanceRef } from "@/utils/dbm/fleetRows";
+import {
+  dedupeServerInstanceRefs,
+  unionFleetRows,
+  type DbmServerInstanceRef,
+} from "@/utils/dbm/fleetRows";
 import { healthColumnSortValue } from "@/utils/dbm/healthIssues";
 import { APP_SOURCE_QUALIFIER } from "@/utils/dbm/overlapMetrics";
 import DbmOverlapValue from "@/components/dbm/DbmOverlapValue.vue";
@@ -616,6 +621,7 @@ const instanceMetrics = ref<Map<string, DbmInstanceMetricSet>>(new Map());
 const metricsLoading = ref(false);
 /** Streams that errored, so an unmatched row can blame the read and not the DBA. */
 const failedMetricStreams = ref<string[]>([]);
+const fleet = useDbmFleetInstances();
 /**
  * The query read's own rows, kept so the metrics read can rebuild the table
  * when it lands without refetching them.
@@ -1064,22 +1070,13 @@ const fillOpenBreakdowns = () => {
 // the watcher's own arguments cannot land in a parameter.
 watch(expandedIds, () => fillOpenBreakdowns());
 
-/**
- * Every instance the SERVER vantage has named, read off the shell's shared
- * badge snapshot. The snapshot derives the list once, from every
- * `_o2_dbm_server`-fed member it holds — activity samples, blocking samples, and
- * the zero-trace fallback's statement lists — and the fallback tab badge
- * counts the SAME list, so the tile over this table and the badge beside it
- * cannot disagree. No new request: the shell already paid for these to draw
- * the badges, and a second read over the same window could disagree with them.
- *
- * Identity only. The union must not carry any figure from these rows onto the
- * overview — the server vantage measured no query traffic, and the fleet union
- * marks what it adds as `trafficless` for exactly that reason. A statement row
- * names its engine but no host; the union degrades it to one engine-only row.
- */
-const serverKnownInstances = computed<DbmServerInstanceRef[]>(
-  () => tabCountsContext.counts.value.serverInstanceRefs,
+// Identity only, rendered as trafficless rows. `/instances` is the complete list; the badge refs
+// come from capped activity/blocking samples and alone dropped every engine the cap crowded out.
+const serverKnownInstances = computed<DbmServerInstanceRef[]>(() =>
+  dedupeServerInstanceRefs([
+    ...fleet.hits.value,
+    ...tabCountsContext.counts.value.serverInstanceRefs,
+  ]),
 );
 
 // The shell's fan-out lands on its own schedule — often after this page's own
@@ -1246,6 +1243,11 @@ const load = () =>
       // is already correct, so it must not be ahead of the breakdown fetches in
       // the browser's connection queue.
       void loadInstanceMetrics(token);
+      void fleet.load({
+        org: org.value,
+        startTime: current.value.startTime,
+        endTime: current.value.endTime,
+      });
       // The sibling badges are NOT fetched here. DbmShell watches the window
       // and the `system` filter in the URL — both of which this page publishes
       // via `syncUrl` — and refetches them itself, once for every tab. A call
@@ -1266,6 +1268,7 @@ const load = () =>
         breakdownFailed.value = false;
         instanceMetrics.value = new Map();
         failedMetricStreams.value = [];
+        fleet.hits.value = [];
       },
       reset: () => {
         rows.value = [];

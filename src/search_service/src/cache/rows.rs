@@ -22,12 +22,19 @@ use bytes::Bytes;
 use config::{
     get_config,
     meta::{
-        search::{Request, Response},
+        search::{RawStreams, Response},
+        sql::TableReferenceExt,
         stream::StreamType,
     },
     utils::hash::sum64,
 };
 use infra::cache::file_data::disk;
+
+use crate::{
+    datafusion::physical_optimizer::sdr_redact::redaction_digest,
+    input::{CacheMode, SearchInput},
+    sql::Sql,
+};
 
 /// Bump whenever a cached entry's layout or meaning changes, so older files stop matching.
 const ROWS_CACHE_VERSION: &str = "rows-v1";
@@ -52,15 +59,16 @@ impl RowsCacheKey {
         org_id: &str,
         stream_type: StreamType,
         stream_name: &str,
-        req: &Request,
+        input: &SearchInput,
         redaction_digest: Option<&str>,
         is_descending: bool,
         sql_limit: i64,
     ) -> Option<Self> {
+        let req = &input.req;
         let query = &req.query;
         // Startup turns the result cache off whenever the disk cache is off. A later page skips
         // `from` rows across partitions, so its partitions fetch more than a first-page cell holds.
-        if !req.use_cache
+        if input.cache == CacheMode::Skip
             || query.from != 0
             || !get_config().common.result_cache_enabled
             || query.track_total_hits
@@ -70,18 +78,17 @@ impl RowsCacheKey {
             return None;
         }
 
-        // Serialized as one JSON value so no field's text can shift into another's.
+        // Serialized as one JSON value so no field's text can shift into another's. The engine runs
+        // the VRL after reading the rows, so it shapes none of them.
         let body = serde_json::json!([
             ROWS_CACHE_VERSION,
             query.sql,
-            query.query_fn,
             query.quick_mode,
             query.timezone,
             query.size,
             req.regions,
             req.clusters,
             req.local_mode,
-            query.uses_zo_fn,
             redaction_digest,
         ]);
         let hash = sum64(&body.to_string());
@@ -92,6 +99,49 @@ impl RowsCacheKey {
             cell_rows: query.size,
             sql_limit,
         })
+    }
+
+    /// The key of a planned request and the cells it already holds in the SQL's window, or `None`
+    /// when the request may not be cached.
+    pub(crate) async fn lookup(
+        sql: &Sql,
+        is_descending: bool,
+        planned: &SearchInput,
+        raw_streams: &RawStreams,
+        step: i64,
+    ) -> Option<(Self, Vec<[i64; 2]>)> {
+        let stream = sql.stream_names.first()?;
+        // A `"traces"."foo"` table names its own type, which can differ from the request's.
+        let stream_type = stream.get_stream_type(sql.stream_type);
+        let digest = redaction_digest(
+            &sql.org_id,
+            sql.stream_type,
+            &sql.stream_names,
+            Some(raw_streams),
+        );
+        let key = Self::new(
+            &sql.org_id,
+            stream_type,
+            stream.table(),
+            planned,
+            digest.as_deref(),
+            is_descending,
+            // The context parses the SQL with no request size, so a limit here is the SQL's own.
+            sql.limit.max(0),
+        )?;
+
+        let (start, end) = sql.time_range;
+        // A cleared cache still writes the cells it searches, so the next search reads them.
+        let cached = if planned.cache == CacheMode::Refresh {
+            key.clear(start, end).await;
+            Vec::new()
+        } else {
+            let retained_from =
+                infra::cache::stats::get_stream_stats(&sql.org_id, stream.table(), stream_type)
+                    .doc_time_min;
+            key.cached_ranges((start, end), retained_from, step).await
+        };
+        Some((key, cached))
     }
 
     /// The disjoint cached cells inside `[start, end)`, oldest first; longer cells win overlaps.
@@ -309,15 +359,9 @@ mod tests {
         }
     }
 
-    fn page(sql: &str, size: i64, from: i64) -> Request {
-        let mut req = Request {
-            use_cache: true,
-            ..Default::default()
-        };
-        req.query.sql = sql.to_string();
-        req.query.size = size;
-        req.query.from = from;
-        req
+    fn page(sql: &str, size: i64, from: i64) -> SearchInput {
+        let req = Request::new(sql, 0, 0).with_size(size).with_from(from);
+        SearchInput::new("t", "o", StreamType::Logs, req).with_cache(CacheMode::Use)
     }
 
     fn disk_key(sql_limit: i64) -> RowsCacheKey {
@@ -350,7 +394,8 @@ mod tests {
 
     #[test]
     fn only_the_first_page_is_cached_and_keyed_by_its_size() {
-        let key = |req: &Request| RowsCacheKey::new("o", StreamType::Logs, "t", req, None, true, 0);
+        let key =
+            |req: &SearchInput| RowsCacheKey::new("o", StreamType::Logs, "t", req, None, true, 0);
         let first = key(&page("SELECT * FROM t", 50, 0)).unwrap();
 
         assert_eq!(first.cell_rows(), 50);
@@ -529,34 +574,33 @@ mod tests {
 
     #[test]
     fn the_key_skips_uncacheable_requests_and_tracks_what_shapes_the_rows() {
-        let mut req = page("SELECT * FROM t", 50, 0);
-        let key = |req: &Request, t| RowsCacheKey::new("o", t, "t", req, None, true, 0);
+        let mut input = page("SELECT * FROM t", 50, 0);
+        let key = |input: &SearchInput, t| RowsCacheKey::new("o", t, "t", input, None, true, 0);
 
-        let plain = key(&req, StreamType::Logs).unwrap();
-        assert!(key(&req, StreamType::EnrichmentTables).is_none());
+        let plain = key(&input, StreamType::Logs).unwrap();
+        assert!(key(&input, StreamType::EnrichmentTables).is_none());
 
-        req.query.query_fn = Some(".a = 1".to_string());
-        assert_ne!(key(&req, StreamType::Logs).unwrap(), plain);
-        let with_vrl = key(&req, StreamType::Logs).unwrap();
-        req.local_mode = Some(true);
-        assert_ne!(key(&req, StreamType::Logs).unwrap(), with_vrl);
-        req.local_mode = None;
-        req.query.uses_zo_fn = true;
-        assert_ne!(key(&req, StreamType::Logs).unwrap(), with_vrl);
-        req.query.uses_zo_fn = false;
+        input.req.query.query_fn = Some(".a = 1".to_string());
+        assert_eq!(key(&input, StreamType::Logs).unwrap(), plain);
+        input.req.local_mode = Some(true);
+        assert_ne!(key(&input, StreamType::Logs).unwrap(), plain);
+        input.req.local_mode = None;
 
-        let (mut regions, mut clusters) = (req.clone(), req.clone());
-        regions.regions = vec!["a".to_string()];
-        clusters.clusters = vec!["a".to_string()];
+        let (mut regions, mut clusters) = (
+            page("SELECT * FROM t", 50, 0),
+            page("SELECT * FROM t", 50, 0),
+        );
+        regions.req.regions = vec!["a".to_string()];
+        clusters.req.clusters = vec!["a".to_string()];
         assert_ne!(
             key(&regions, StreamType::Logs).unwrap(),
             key(&clusters, StreamType::Logs).unwrap()
         );
 
-        req.query.track_total_hits = true;
-        assert!(key(&req, StreamType::Logs).is_none());
-        req.query.track_total_hits = false;
-        req.use_cache = false;
-        assert!(key(&req, StreamType::Logs).is_none());
+        input.req.query.track_total_hits = true;
+        assert!(key(&input, StreamType::Logs).is_none());
+        input.req.query.track_total_hits = false;
+        input.cache = CacheMode::Skip;
+        assert!(key(&input, StreamType::Logs).is_none());
     }
 }

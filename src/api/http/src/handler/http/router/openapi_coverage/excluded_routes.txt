@@ -52,8 +52,6 @@ DELETE /api/{org_id}/cipher_keys/bulk | hidden single-customer feature behind O2
 DELETE /api/{org_id}/cipher_keys/{key_name} | hidden single-customer feature behind O2_CIPHER_KEYS_ENABLED
 GET /api/{org_id}/cipher_keys/{key_name} | hidden single-customer feature behind O2_CIPHER_KEYS_ENABLED
 PUT /api/{org_id}/cipher_keys/{key_name} | hidden single-customer feature behind O2_CIPHER_KEYS_ENABLED
-DELETE /api/{org_id}/mcp | MCP agent protocol session teardown
-GET /api/{org_id}/mcp | MCP agent protocol stream, POST is the published entry point
 POST /api/{org_id}/otel/v1/traces | second mount of the published POST /api/{org_id}/v1/traces
 POST /api/{org_id}/synthetics/agent/heartbeat | synthetics agent protocol
 POST /api/{org_id}/synthetics/agent/register | synthetics agent protocol

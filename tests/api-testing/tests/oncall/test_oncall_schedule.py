@@ -111,17 +111,16 @@ def one_rotation(rotation_id: str, members: list[str], **kw) -> list[dict]:
 def team_with_one_rotation(oncall: OnCallClient, member: str) -> tuple[str, str]:
     """A staffed team, and the id of the rotation it already has.
 
-    Adding the first member auto-provisions a rotation AND repoints the
+    Creating a team with a member auto-provisions a rotation AND points the
     escalation policy's rungs at it, so a `PUT /schedule` that invents a fresh
     rotation id drops the one the ladder names and is refused — a refusal about
     the ladder, which has nothing to do with what §8 is testing. Editing the
     rotation the team already has is both what the UI does and the only way a
     restriction assertion is about the restriction.
     """
-    team = oncall.team_id(uniq("oncall_pt_sched"))
-    assert oncall.add_member(team, member).status_code == 200
+    team = oncall.team_id(uniq("oncall_pt_sched"), members=[member])
     rotation_id = oncall.primary_rotation_id(team)
-    assert rotation_id, "adding a member must auto-provision a rotation to edit"
+    assert rotation_id, "creating with a member must auto-provision a rotation to edit"
     return team, rotation_id
 
 
@@ -173,8 +172,7 @@ def test_a_shift_rule_with_no_members_is_refused(
     which is precisely why it has to be refused at write rather than discovered
     at 3am.
     """
-    team = oncall.team_id(uniq("oncall_pt_norota"))
-    assert oncall.add_member(team, rota_member).status_code == 200
+    team = oncall.team_id(uniq("oncall_pt_norota"), members=[rota_member])
     resp = oncall.set_schedule(team, one_rotation(uniq("rot"), []))
     assert resp.status_code == 400, f"{resp.status_code} {resp.text}"
     # Named for the same reason as §8.2: this write is also refusable for having

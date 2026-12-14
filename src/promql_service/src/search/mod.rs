@@ -47,7 +47,7 @@ use promql::{
 };
 use promql_parser::parser;
 use proto::cluster_rpc;
-use search_service::{LeaderInfo, SEARCH_SERVER, server_internal_error};
+use search_service::{LeaderInfo, SEARCH_SERVER};
 use tracing::{Instrument, info_span};
 #[cfg(feature = "enterprise")]
 use {
@@ -87,7 +87,7 @@ pub async fn search(
     timeout: i64,
     is_super_cluster: bool,
 ) -> Result<SearchResponse> {
-    let trace_id = search_service::leader_trace_id(trace_id);
+    let trace_id = search_service::cluster::leader_trace_id(trace_id);
     let trace_id = trace_id.as_str();
     // callers such as Grafana share one trace_id across concurrent requests
     let registration = SEARCH_SERVER.register_leader(
@@ -554,9 +554,9 @@ async fn search_in_cluster(
     } else if result_type == "exemplars" {
         merge_exemplars_query(&series_data, &req.org_id, &mut warnings).await?
     } else {
-        return Err(server_internal_error(format!(
+        return Err(Error::ErrorCode(ErrorCodes::ServerInternalError(format!(
             "invalid result type: {result_type}"
-        )));
+        ))));
     };
     let took = start_ins.elapsed().as_millis() as f64;
     log::info!(

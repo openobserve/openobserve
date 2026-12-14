@@ -308,6 +308,10 @@
      this was previously the same 230px written five different ways. */
   --spacing-rail: 14.375rem;
 
+  /* Shared by the Logs, Traces and Metrics toolbars and the AI side panel's header,
+     so their dividers stay one line: change it and both move. */
+  --spacing-toolbar-row: calc(2.875rem + var(--spacing-px));
+
   /* Spacing — dialog/drawer surfaces share the SAME horizontal grid line as
      pages (--spacing-page-edge): the header title, body content and footer
      actions inside an ODialog/ODrawer land on one line, and a `bleed` body
@@ -1797,6 +1801,7 @@
   --spacing-page-edge: var(--spacing-page-edge);
   --spacing-table-edge: var(--spacing-table-edge);
   --spacing-rail: var(--spacing-rail);
+  --spacing-toolbar-row: var(--spacing-toolbar-row);
   --spacing-dialog-header-px: var(--spacing-dialog-header-px);
   --spacing-dialog-header-py: var(--spacing-dialog-header-py);
   --spacing-dialog-content-px: var(--spacing-dialog-content-px);

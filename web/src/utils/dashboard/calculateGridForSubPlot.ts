@@ -86,8 +86,9 @@ export function getTrellisGrid(
   leftMargin: number,
   numOfColumns: number = -1,
   axisWidth: number | null = 10,
-  // Extra gap before every used column but the first (left) and after every row but the last (bottom).
-  cellLabelRoom: { left?: number; bottom?: number } = {},
+  // Extra gap before every used column but the first (left) and after every row but the last (bottom);
+  // label room never takes a plot below minPlotWidth px.
+  cellLabelRoom: { left?: number; bottom?: number; minPlotWidth?: number } = {},
 ): TrellisGrid {
   if (width <= 0) {
     throw new Error("Width and height must be positive numbers");
@@ -122,15 +123,32 @@ export function getTrellisGrid(
     console.error("Error in calculateGridPositions:", err?.message);
   }
 
-  const leftPaddingInPx = Math.max(leftMargin, axisWidth || 0) + SPACING_CONFIG.padding.extraLeft;
+  // Only columns that hold a cell need label room; trailing empty columns of a custom layout do not.
+  const usedCols = Math.max(1, Math.min(numCols, numGrids));
+  // Each used column's share of the width left once every plot has its minimum.
+  const labelBudget =
+    cellLabelRoom.left === undefined || cellLabelRoom.minPlotWidth === undefined
+      ? Infinity
+      : Math.max(
+          0,
+          Math.floor(
+            (width -
+              SPACING_CONFIG.padding.right -
+              SPACING_CONFIG.padding.extraLeft -
+              SPACING_CONFIG.horizontal * (numCols - 1) -
+              cellLabelRoom.minPlotWidth * numCols) /
+              usedCols,
+          ),
+        );
+
+  const leftPaddingInPx =
+    Math.max(Math.min(leftMargin, labelBudget), axisWidth || 0) + SPACING_CONFIG.padding.extraLeft;
 
   const plainCellWidthPx =
     (width -
       (SPACING_CONFIG.padding.right + leftPaddingInPx) -
       SPACING_CONFIG.horizontal * (numCols - 1)) /
     numCols;
-  // Only columns that hold a cell need label room; trailing empty columns of a custom layout do not.
-  const usedCols = Math.max(1, Math.min(numCols, numGrids));
   // A set axis width widens every column gap the same way it widens the first column.
   const labelRoomLeft =
     cellLabelRoom.left === undefined
@@ -138,7 +156,11 @@ export function getTrellisGrid(
       : Math.max(
           0,
           axisWidth || 0,
-          Math.min(cellLabelRoom.left, Math.floor(plainCellWidthPx * MAX_LABEL_ROOM_SHARE)),
+          Math.min(
+            cellLabelRoom.left,
+            Math.floor(plainCellWidthPx * MAX_LABEL_ROOM_SHARE),
+            labelBudget,
+          ),
         );
   const horizontalGap = SPACING_CONFIG.horizontal + labelRoomLeft;
   const verticalGap = SPACING_CONFIG.vertical + (cellLabelRoom.bottom ?? 0);

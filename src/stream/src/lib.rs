@@ -986,12 +986,22 @@ async fn delete_associated_metadata_streams(
             continue;
         }
 
-        if let Err(e) =
-            db::schema::delete(org_id, &metadata_stream, Some(StreamType::Metadata)).await
-        {
-            log::warn!(
+        match db::schema::delete(org_id, &metadata_stream, Some(StreamType::Metadata)).await {
+            Ok(()) => {
+                #[cfg(feature = "enterprise")]
+                audit::record_change(audit::Change {
+                    reason: Some(format!("deleted with stream {stream_type}/{source_stream}")),
+                    ..audit::Change::new(
+                        org_id,
+                        config::meta::audit::ObjectType::Stream,
+                        &format!("{}/{metadata_stream}", StreamType::Metadata),
+                        config::meta::audit::ChangeAction::Delete,
+                    )
+                });
+            }
+            Err(e) => log::warn!(
                 "failed to delete associated metadata stream schema {org_id}/{metadata_stream}: {e}"
-            );
+            ),
         }
         if let Err(e) = db::compact::retention::delete_stream(
             org_id,
@@ -1745,6 +1755,38 @@ mod tests {
             infra::schema::exists("org1", StreamType::Logs, &name).await,
             !bounded
         );
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn a_stream_delete_records_each_metadata_stream_it_takes_with_it() {
+        infra::db::create_table().await.unwrap();
+        let name = format!("with_meta_{}", now_micros());
+        let distinct = get_distinct_stream_name(StreamType::Logs, &name);
+        let fields = Schema::new(vec![Field::new("count", DataType::Int64, true)]);
+        db::schema::merge("org1", &distinct, StreamType::Metadata, &fields, None)
+            .await
+            .unwrap();
+
+        let capture = audit::capture_changes();
+        let deleted = (
+            format!("metadata/{distinct}"),
+            format!("deleted with stream logs/{name}"),
+        );
+        for want in [vec![deleted], vec![]] {
+            delete_associated_metadata_streams("org1", &name, StreamType::Logs).await;
+            let rows: Vec<_> = capture.take().into_iter().map(|row| row.v2).collect();
+            let got: Vec<_> = rows
+                .into_iter()
+                .map(|r| (r.object_type, r.object_id, r.action, r.reason))
+                .collect();
+            let delete = Some(config::meta::audit::ChangeAction::Delete);
+            let want: Vec<_> = want
+                .into_iter()
+                .map(|(id, reason)| (Some("stream".to_string()), Some(id), delete, Some(reason)))
+                .collect();
+            assert_eq!(got, want);
+        }
     }
 
     async fn create_update_fields_test_stream(name: &str) {

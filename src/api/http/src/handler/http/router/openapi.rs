@@ -851,6 +851,7 @@ struct SearchDashboardPaths;
     service_accounts::delete,
     mcp::handle_mcp_post,
     mcp::handle_mcp_get,
+    mcp::handle_mcp_delete,
     mcp::oauth_authorization_server_metadata,
 ))]
 struct AlertPaths;
@@ -913,8 +914,8 @@ struct AlertPaths;
     openobserve_api_search::search::search_job::get_job_result,
     openobserve_api_search::search::search_job::delete_job,
     openobserve_api_search::search::search_job::retry_job,
-    openobserve_api_search::search::search_stream::search_http2_stream,
-    openobserve_api_search::search::search_stream::values_http2_stream,
+    openobserve_api_search::search::search_stream::search_stream,
+    openobserve_api_search::search::search_stream::values_stream,
     patterns::extract_patterns,
     openobserve_core::traces::service_graph::api::get_current_topology,
     openobserve_api_management::request::db_monitoring::handler::get_dbm_databases,
@@ -1667,6 +1668,8 @@ struct EnterpriseDatasetPaths;
     openobserve_api_management::request::oncall::get_contact,
     openobserve_api_management::request::oncall::get_escalation_preview,
     openobserve_api_management::request::oncall::get_escalation_progress,
+    openobserve_api_management::request::oncall::get_leave_impact,
+    openobserve_api_management::request::oncall::get_team_delete_blocker,
     openobserve_api_management::request::oncall::get_policy,
     openobserve_api_management::request::oncall::get_prior_causes,
     openobserve_api_management::request::oncall::get_resolved_schedule,

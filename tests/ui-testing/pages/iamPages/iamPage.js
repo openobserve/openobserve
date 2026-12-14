@@ -117,6 +117,13 @@ export class IamPage {
         this.systemRowCheckbox = this.systemRowSelectCell.locator('button[role="checkbox"]');
     }
 
+    // The unauthenticated /config is what the store's zoConfig.build_type is loaded from.
+    async detectBuildType() {
+        const base = (process.env.ZO_BASE_URL || 'http://localhost:5080').replace(/\/+$/, '');
+        const response = await this.page.request.get(`${base}/config`);
+        return (await response.json()).build_type;
+    }
+
     async gotoIamPage() {
         await openNavFlyoutChild(this.page, 'iam');
         // An org switch issued before this navigation commits reuses the old path and cancels it.

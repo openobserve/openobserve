@@ -20,8 +20,14 @@ use axum::{
     http::StatusCode,
     response::Response,
 };
-use config::{ider, meta::pipeline::Pipeline};
-use openobserve_api_common::extractors::Headers;
+use config::{
+    ider,
+    meta::{
+        audit::{ChangeAction, ObjectType},
+        pipeline::Pipeline,
+    },
+};
+use openobserve_api_common::{extractors::Headers, request::bulk_change};
 use openobserve_core::auth::UserEmail;
 #[cfg(feature = "enterprise")]
 use openobserve_core::auth::check_permissions;
@@ -162,11 +168,15 @@ pub async fn save_pipeline(
     #[cfg(not(feature = "enterprise"))]
     let saved = pipeline::save_user_pipeline(pipeline).await;
     match saved {
-        Ok(()) => MetaHttpResponse::json(
+        Ok(()) => config::meta::audit::AuditChange::created(
+            config::meta::audit::ObjectType::Pipeline,
+            &pipeline_id,
+        )
+        .attach(MetaHttpResponse::json(
             MetaHttpResponse::message(StatusCode::OK, "Pipeline created successfully")
                 .with_id(pipeline_id)
                 .with_name(pipeline_name),
-        ),
+        )),
         Err(e) => e.into(),
     }
 }
@@ -472,11 +482,14 @@ pub async fn delete_pipeline_bulk(
         }
     }
 
-    MetaHttpResponse::json(BulkDeleteResponse {
-        successful,
-        unsuccessful,
-        err,
-    })
+    let deleted = successful.iter().map(|id| (ObjectType::Pipeline, id));
+    bulk_change(&org_id, ChangeAction::Delete, deleted).attach(MetaHttpResponse::json(
+        BulkDeleteResponse {
+            successful,
+            unsuccessful,
+            err,
+        },
+    ))
 }
 
 /// UpdatePipeline
@@ -531,6 +544,12 @@ pub async fn update_pipeline(
     {
         return MetaHttpResponse::forbidden("Unauthorized Access");
     }
+    // The route has no id; the body names the pipeline.
+    let change = config::meta::audit::AuditChange {
+        object_type: Some(ObjectType::Pipeline),
+        object_id: Some(pipeline.id.clone()),
+        ..Default::default()
+    };
     #[cfg(feature = "enterprise")]
     let check = StreamReadCheck {
         org_id: &org_id,
@@ -541,10 +560,10 @@ pub async fn update_pipeline(
     #[cfg(not(feature = "enterprise"))]
     let updated = pipeline::update_user_pipeline(&org_id, pipeline).await;
     match updated {
-        Ok(()) => MetaHttpResponse::json(MetaHttpResponse::message(
+        Ok(()) => change.attach(MetaHttpResponse::json(MetaHttpResponse::message(
             StatusCode::OK,
             "Pipeline updated successfully",
-        )),
+        ))),
         Err(e) => e.into(),
     }
 }
@@ -609,7 +628,15 @@ pub async fn enable_pipeline(
                 "Pipeline successfully {}",
                 if enable { "enabled" } else { "disabled" }
             );
-            MetaHttpResponse::json(MetaHttpResponse::message(StatusCode::OK, resp_msg))
+            let change = config::meta::audit::AuditChange::toggled(
+                config::meta::audit::ObjectType::Pipeline,
+                &pipeline_id,
+                enable,
+            );
+            change.attach(MetaHttpResponse::json(MetaHttpResponse::message(
+                StatusCode::OK,
+                resp_msg,
+            )))
         }
         Err(e) => e.into(),
     }
@@ -702,11 +729,14 @@ pub async fn enable_pipeline_bulk(
             }
         }
     }
-    MetaHttpResponse::json(PipelineBulkEnableResponse {
-        successful,
-        unsuccessful,
-        err,
-    })
+    let toggled = successful.iter().map(|id| (ObjectType::Pipeline, id));
+    bulk_change(&org_id, ChangeAction::toggle(enable), toggled).attach(MetaHttpResponse::json(
+        PipelineBulkEnableResponse {
+            successful,
+            unsuccessful,
+            err,
+        },
+    ))
 }
 
 #[cfg(feature = "enterprise")]

@@ -50,6 +50,14 @@ describe("SearchBar — Ask AI while the filter builder shows", () => {
     });
 
   it("offers the AI button beside the builder and hands the click to the query editor", async () => {
+    const originalIsEnterprise = config.isEnterprise;
+    const originalAiEnabled = store.state.zoConfig.ai_enabled;
+    (config as any).isEnterprise = "true";
+    store.state.zoConfig.ai_enabled = true;
+    onTestFinished(() => {
+      (config as any).isEnterprise = originalIsEnterprise;
+      store.state.zoConfig.ai_enabled = originalAiEnabled;
+    });
     wrapper = mountSearchBar();
     await flushPromises();
     expect(wrapper.find(dt("logs-search-bar-filter-builder")).exists()).toBe(true);

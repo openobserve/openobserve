@@ -22,8 +22,7 @@ use axum::{
 };
 use config::{
     meta::{
-        search::{Query as SearchQuery, Request as SearchRequest},
-        self_reporting::usage::TRIGGERS_STREAM,
+        search::Request as SearchRequest, self_reporting::usage::TRIGGERS_STREAM,
         stream::StreamType,
     },
     utils::sql::quote_like_pattern,
@@ -38,6 +37,7 @@ use o2_enterprise::enterprise::security::sigma::{
 };
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::{alerts::alert::get_by_id, auth::UserEmail};
+use search_service::input::SearchInput;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use utoipa::{IntoParams, ToSchema};
@@ -547,32 +547,12 @@ pub(super) async fn search_rows(
     end_time: i64,
     size: i64,
 ) -> Option<Vec<Value>> {
-    search_service::check_search_allowed(org_id, Some((stream, StreamType::Logs))).ok()?;
-    let req = SearchRequest {
-        query: SearchQuery {
-            sql,
-            start_time,
-            end_time,
-            from: 0,
-            size,
-            track_total_hits: false,
-            ..Default::default()
-        },
-        timeout: 0,
-        use_cache: false,
-        ..Default::default()
-    };
+    search_service::gate::check_search_allowed(org_id, Some((stream, StreamType::Logs))).ok()?;
+    let req = SearchRequest::new(sql, start_time, end_time).with_size(size);
     let trace_id = config::ider::generate_trace_id();
-    search_service::search(
-        &trace_id,
-        org_id,
-        StreamType::Logs,
-        Some(user_id.to_string()),
-        &req,
-    )
-    .await
-    .ok()
-    .map(|res| res.hits)
+    let input =
+        SearchInput::internal(&trace_id, org_id, StreamType::Logs, req).with_user_id(Some(user_id));
+    search_service::search(input).await.ok().map(|res| res.hits)
 }
 
 /// The org's SIEM detections, as the matrix reads them, from the alert cache.

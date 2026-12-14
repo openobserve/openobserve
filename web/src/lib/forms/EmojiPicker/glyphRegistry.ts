@@ -128,6 +128,8 @@ import oracleUrl from "@/assets/images/ingestion/oracle.svg";
 import sqlserverUrl from "@/assets/images/ingestion/sqlserver.png";
 import zookeeperUrl from "@/assets/images/ingestion/zookeeper.png";
 import databricksUrl from "@/assets/images/ingestion/databricks.svg";
+import clickhouseUrl from "@/assets/images/ingestion/clickhouse.svg";
+import documentdbUrl from "@/assets/images/ingestion/documentdb.svg";
 import iisUrl from "@/assets/images/ingestion/microsoft-iis.svg";
 import airbyteUrl from "@/assets/images/ingestion/airbyte.svg";
 import fluentdUrl from "@/assets/images/ingestion/fluentd_icon.svg";
@@ -183,6 +185,8 @@ export const GLYPH_REGISTRY = {
   sqlserver: sqlserverUrl,
   zookeeper: zookeeperUrl,
   databricks: databricksUrl,
+  clickhouse: clickhouseUrl,
+  documentdb: documentdbUrl,
 
   // Message queues & streaming
   kafka: Kafka,

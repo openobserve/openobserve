@@ -64,7 +64,7 @@ function namespaceTablePanel(id, key, where = '') {
   };
 }
 
-async function createDashboard(title, { panels, variables = [] }) {
+async function createDashboard(title, { panels, variables = [], tabs }) {
   const res = await fetch(`${BASE}/api/${ORG()}/dashboards?folder=default`, {
     method: 'POST',
     headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
@@ -73,7 +73,7 @@ async function createDashboard(title, { panels, variables = [] }) {
       title,
       description: 'auto run e2e',
       variables: { list: variables, showDynamicFilters: false },
-      tabs: [{ tabId: 'default', name: 'Default', panels }],
+      tabs: tabs || [{ tabId: 'default', name: 'Default', panels }],
     }),
   });
   const body = await res.json().catch(() => ({}));

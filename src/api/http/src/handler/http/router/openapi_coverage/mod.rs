@@ -22,12 +22,14 @@ use std::{
     ops::Range,
 };
 
+use config::meta::ratelimit::FALLBACK_MODULE;
 use openobserve_mcp::tools::{McpExtension, enabled_tool_names};
 use regex::Regex;
 use serde_json::Value;
 use utoipa::OpenApi;
 
 use super::openapi::ApiDoc;
+use crate::router::ratelimit::skip_list::SKIP_ROUTES;
 
 const ROUTER_SOURCE: &str = include_str!("../mod.rs");
 const EXCLUDED_ROUTES: &str = include_str!("excluded_routes.txt");
@@ -1632,6 +1634,69 @@ fn ratelimit_exemptions_are_real_and_unlimited() {
             "stale exemption, the route is rate limited: {entry}"
         );
     }
+}
+
+#[test]
+fn skip_list_entries_are_real_routes() {
+    let param = Regex::new(r"\{[^}]+\}").unwrap();
+    let routes: Vec<(String, String)> = parsed_routes()
+        .iter()
+        .map(|route| {
+            let path = param.replace_all(&route.path, "x").into_owned();
+            (route.method.clone(), path)
+        })
+        .collect();
+    for entry in SKIP_ROUTES {
+        let real = |method: &str| {
+            routes.iter().any(|(route_method, path)| {
+                let bound = method.is_empty() || route_method == method || route_method == "ANY";
+                bound
+                    && entry.matches(
+                        if method.is_empty() {
+                            route_method
+                        } else {
+                            method
+                        },
+                        path,
+                    )
+            })
+        };
+        let methods = if entry.methods.is_empty() {
+            &[""][..]
+        } else {
+            entry.methods
+        };
+        for method in methods {
+            assert!(
+                real(method),
+                "stale skip entry, no such route: {method} {}",
+                entry.path
+            );
+        }
+        assert!(
+            !entry.reason.is_empty(),
+            "skip entry without a reason: {}",
+            entry.path
+        );
+    }
+}
+
+#[test]
+fn no_published_operation_claims_the_fallback_module() {
+    let spec = published_spec();
+    let claimed: Vec<String> = published_ops(&spec)
+        .iter()
+        .filter(|published| {
+            published.op["x-o2-ratelimit"]["module"]
+                .as_str()
+                .is_some_and(|module| module.eq_ignore_ascii_case(FALLBACK_MODULE))
+        })
+        .map(|published| format!("{} {}", published.method, published.path))
+        .collect();
+    assert!(
+        claimed.is_empty(),
+        "{FALLBACK_MODULE} is reserved for unpublished routes: {claimed:?}"
+    );
 }
 
 #[test]

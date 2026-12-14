@@ -27,7 +27,7 @@ use search::{
     sql::histogram::{convert_to_histogram_query, resolve_histogram_breakdown_field},
     utils::is_permissable_function_error,
 };
-use search_service::input::SearchInput;
+use search_service::input::{CacheMode, SearchInput};
 
 #[cfg(feature = "enterprise")]
 use crate::search::utils::check_cipher_key_permissions;
@@ -66,6 +66,8 @@ pub(crate) struct SearchCtx {
     pub(crate) trace_id: String,
     pub(crate) stream_type: StreamType,
     pub(crate) url_query: HashMap<String, String>,
+    /// What the URL's `use_cache` and `clear_cache` flags ask for.
+    pub(crate) cache: CacheMode,
     /// Set on a streaming request, whose handler answers before the search it audits ends.
     #[cfg(feature = "enterprise")]
     audit: Option<AuditContext>,
@@ -101,6 +103,10 @@ impl SearchCtx {
 
         Ok(Self {
             stream_type: get_stream_type_from_request(&url_query).unwrap_or_default(),
+            cache: CacheMode::from_flags(
+                get_use_cache_from_request(&url_query),
+                get_clear_cache_from_request(&url_query),
+            ),
             org_id,
             user_id: user.user_id,
             trace_id,
@@ -111,11 +117,72 @@ impl SearchCtx {
     }
 
     /// The search of `req` this request asks for, with the options its URL carries.
-    pub(crate) fn search_input(&self, req: Request) -> SearchInput {
+    pub(crate) fn search_input(&self, req: Request, cache: CacheMode) -> SearchInput {
         SearchInput::new(&self.trace_id, &self.org_id, self.stream_type, req)
+            .with_cache(cache)
             .with_user_id(Some(self.user_id.as_str()))
             .with_fallback_order_by_col(get_fallback_order_by_col_from_request(&self.url_query))
             .with_dashboard_info(get_dashboard_info_from_request(&self.url_query))
+    }
+
+    /// Reads, authorizes and field-checks a search request into its search, its page shape and
+    /// the streams its SQL reads, which a failed search's suggestions use.
+    pub(crate) async fn check(
+        &self,
+        mut req: Request,
+        resource: fn(Option<SearchEventType>) -> StreamPermissionResourceType,
+    ) -> Result<(SearchInput, PageShape, Vec<String>), Refusal> {
+        let stream_names = self.read_request(&mut req)?;
+
+        let histogram = if get_is_ui_histogram_from_request(&self.url_query) {
+            let converted = convert_ui_histogram(self, &stream_names, &mut req).await;
+            Some(converted.map_err(|e| Refusal::error(e, &self.trace_id))?)
+        } else {
+            None
+        };
+
+        let clear_cache = (self.cache == CacheMode::Refresh).then_some(stream_names.as_slice());
+        let query_fn = req.query.query_fn.as_deref();
+        authorize(
+            self,
+            resource(req.search_type),
+            &req.query.sql,
+            query_fn.as_slice(),
+            clear_cache,
+        )
+        .await?;
+
+        if get_bool_from_request(&self.url_query, "validate") {
+            for stream_name in &stream_names {
+                validate_query_fields(&self.org_id, stream_name, self.stream_type, &req.query.sql)
+                    .await
+                    .map_err(|e| Refusal::error(e, &self.trace_id))?;
+            }
+        }
+
+        let is_ui = req.search_type == Some(SearchEventType::UI);
+        let shape = PageShape { is_ui, histogram };
+        Ok((self.search_input(req, self.cache), shape, stream_names))
+    }
+
+    /// Decodes `req`, applies the URL's search type, and returns the streams it reads.
+    pub(crate) fn read_request(&self, req: &mut Request) -> Result<Vec<String>, Refusal> {
+        let (trace_id, url_query) = (&self.trace_id, &self.url_query);
+        req.decode()
+            .map_err(|e| Refusal::error(e.into(), trace_id))?;
+
+        let stream_names =
+            resolve_stream_names(&req.query.sql).map_err(|e| Refusal::error(e.into(), trace_id))?;
+        req.search_type = get_client_search_type(req.search_type, url_query)
+            .map_err(|e| Refusal::error(e.into(), trace_id))?;
+
+        if req.search_event_context.is_none() {
+            req.search_event_context = req.search_type.as_ref().and_then(|event_type| {
+                get_search_event_context_from_request(event_type, url_query)
+            });
+        }
+
+        Ok(stream_names)
     }
 
     /// Audits this request as a POST to `route` (the path after `/api/{org_id}/`) with `body`.
@@ -241,81 +308,6 @@ struct UiHistogram {
     breakdown_field: Option<String>,
 }
 
-/// A `_search` or `_search_stream` request that passed every check and is ready to run.
-pub(crate) struct Prepared {
-    pub(crate) input: SearchInput,
-    pub(crate) shape: PageShape,
-    /// The streams the SQL reads, for the field suggestions of a failed search.
-    pub(crate) stream_names: Vec<String>,
-}
-
-/// Prepares, authorizes and, with `validate`, field-checks a `_search` or `_search_stream`
-/// request, converting a UI histogram. `resource` picks the grant from the resolved search type.
-pub(crate) async fn prepare_search(
-    ctx: &SearchCtx,
-    mut req: Request,
-    resource: fn(Option<SearchEventType>) -> StreamPermissionResourceType,
-) -> Result<Prepared, Refusal> {
-    let stream_names = prepare(ctx, &mut req)?;
-
-    let histogram = if get_is_ui_histogram_from_request(&ctx.url_query) {
-        let converted = convert_ui_histogram(ctx, &stream_names, &mut req).await;
-        Some(converted.map_err(|e| Refusal::error(e, &ctx.trace_id))?)
-    } else {
-        None
-    };
-
-    let clear_cache = req.clear_cache.then_some(stream_names.as_slice());
-    let query_fn = req.query.query_fn.as_deref();
-    authorize(
-        ctx,
-        resource(req.search_type),
-        &req.query.sql,
-        query_fn.as_slice(),
-        clear_cache,
-    )
-    .await?;
-
-    if get_bool_from_request(&ctx.url_query, "validate") {
-        for stream_name in &stream_names {
-            validate_query_fields(&ctx.org_id, stream_name, ctx.stream_type, &req.query.sql)
-                .await
-                .map_err(|e| Refusal::error(e, &ctx.trace_id))?;
-        }
-    }
-
-    let is_ui = req.search_type == Some(SearchEventType::UI);
-    Ok(Prepared {
-        input: ctx.search_input(req),
-        shape: PageShape { is_ui, histogram },
-        stream_names,
-    })
-}
-
-/// Decodes `req`, applies the URL's cache flags and search type, and returns the streams it reads.
-pub(crate) fn prepare(ctx: &SearchCtx, req: &mut Request) -> Result<Vec<String>, Refusal> {
-    let (trace_id, url_query) = (&ctx.trace_id, &ctx.url_query);
-    req.decode()
-        .map_err(|e| Refusal::error(e.into(), trace_id))?;
-
-    req.clear_cache = get_clear_cache_from_request(url_query);
-    req.use_cache = get_use_cache_from_request(url_query) && !req.clear_cache;
-
-    let stream_names =
-        resolve_stream_names(&req.query.sql).map_err(|e| Refusal::error(e.into(), trace_id))?;
-    req.search_type = get_client_search_type(req.search_type, url_query)
-        .map_err(|e| Refusal::error(e.into(), trace_id))?;
-
-    if req.search_event_context.is_none() {
-        req.search_event_context = req
-            .search_type
-            .as_ref()
-            .and_then(|event_type| get_search_event_context_from_request(event_type, url_query));
-    }
-
-    Ok(stream_names)
-}
-
 /// Rewrites a UI histogram request into its histogram query.
 async fn convert_ui_histogram(
     ctx: &SearchCtx,
@@ -425,7 +417,7 @@ mod tests {
     use hashbrown::HashMap;
     use openobserve_core::auth::UserEmail;
 
-    use super::{SearchCtx, prepare_search};
+    use super::SearchCtx;
     use crate::search::utils::StreamPermissionResourceType;
 
     static SEEN: Mutex<Option<Option<SearchEventType>>> = Mutex::new(None);
@@ -450,7 +442,7 @@ mod tests {
         let mut req = Request::default();
         req.query.sql = "SELECT * FROM logs".to_string();
 
-        assert!(prepare_search(&ctx, req, record).await.is_ok());
+        assert!(ctx.check(req, record).await.is_ok());
         assert_eq!(*SEEN.lock().unwrap(), Some(Some(SearchEventType::Insights)));
     }
 }
