@@ -57,25 +57,6 @@
       >
         <OTooltip :content="t('traces.serviceGraph.healthTiersInfo', healthRanges)" />
       </OButton>
-      <OSwitch
-        v-if="idleCount > 0"
-        :model-value="showIdle"
-        size="sm"
-        :label="t('traces.serviceGraph.showIdle', { count: idleCount })"
-        data-test="service-graph-show-idle"
-        @update:model-value="onShowIdleChange"
-      >
-        <template #tooltip>
-          <OTooltip :content="t('traces.serviceGraph.showIdleInfo')" />
-        </template>
-      </OSwitch>
-      <OInlineNotice
-        v-for="note in notes"
-        :key="note.key"
-        variant="warning"
-        :text="note.text"
-        :data-test="`service-graph-note-${note.key}`"
-      />
       <div class="flex-1" />
       <!-- "Show types" filter: the total entity count, the layout mode and each kind's count + show/hide. -->
       <ODropdown side="bottom" align="end">
@@ -178,7 +159,7 @@
                 <OButton
                   variant="outline"
                   size="sm-action"
-                  @click="refresh"
+                  @click="loadServiceGraph"
                   class="mt-4"
                   icon-left="refresh"
                 >
@@ -187,7 +168,7 @@
               </div>
             </div>
             <div
-              v-else-if="!drawableGraph.nodes.length"
+              v-else-if="!graphData.nodes.length"
               class="flex h-full items-center justify-center"
             >
               <slot name="empty">
@@ -223,14 +204,6 @@
                     class="border-text-secondary h-3 w-3 flex-none rounded-full border-2 border-dashed bg-transparent"
                   />
                   <span>{{ t("traces.serviceGraph.dashedRingInferred") }}</span>
-                </div>
-                <div
-                  v-if="hasSilent"
-                  class="flex items-center gap-1.5"
-                  data-test="sg-legend-silent"
-                >
-                  <span class="border-text-secondary w-5 flex-none border-t-2 border-dotted" />
-                  <span>{{ t("traces.serviceGraph.legendSilent") }}</span>
                 </div>
                 <div
                   v-if="incidentOverlay && resolvedVizType === 'graph'"
@@ -276,12 +249,11 @@
                 :agent-scope="agentScope"
                 :container-el="graphContainerRef"
                 :width="sidePanelWidth"
-                :traces-navigable="tracesNavigable"
+                :traces-navigable="!incidents"
                 @close="handleCloseSidePanel"
                 @view-traces="$emit('view-traces', $event)"
               >
                 <template #before-content>
-                  <ServiceGraphNodeStateNote v-if="selectedRawNode" :node="selectedRawNode" />
                   <IncidentMapNodeIncidents
                     v-if="incidentOverlay"
                     :overlay="incidentOverlay"
@@ -328,13 +300,13 @@ import {
   nextTick,
   shallowRef,
   markRaw,
-  getCurrentInstance,
   type PropType,
 } from "vue";
 import { useStore } from "vuex";
 import useTheme from "@/composables/useTheme";
 import useBreakpoint from "@/composables/useBreakpoint";
 import { raw, useI18nTyped } from "@/types/i18n";
+import serviceGraphService from "@/services/service_graph";
 import ChartRenderer from "@/components/dashboards/panels/ChartRenderer.vue";
 import ServiceGraphSidePanel from "./ServiceGraphNodeSidePanel.vue";
 import {
@@ -369,31 +341,16 @@ import OCardSection from "@/lib/core/Card/OCardSection.vue";
 import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
 import OStatStrip from "@/lib/data/StatStrip/OStatStrip.vue";
 import type { StatItem, StatTone } from "@/lib/data/StatStrip/OStatStrip.types";
+import type { ServiceHealthStatus } from "@/utils/traces/serviceHealth";
 import {
-  HEALTH_FILTER_KEYS,
+  HEALTH_TIERS,
   countNodesByHealth,
   countNodesByKind,
   filterServiceGraph,
-  type HealthFilterKey,
 } from "@/utils/traces/serviceGraphHealthFilter";
-import {
-  isSilent,
-  rememberedIdleCount,
-  withoutRememberedIdle,
-} from "@/utils/traces/serviceGraphStates";
-import {
-  mapTopologyResponse,
-  topologyNotes,
-  type TopologyMeta,
-  type TopologyResponse,
-} from "@/utils/traces/serviceGraphTopology";
+import { mapTopologyResponse, type TopologyResponse } from "@/utils/traces/serviceGraphTopology";
 import { overlayView, type IncidentOverlay } from "@/utils/incidents/incidentMap";
-import OInlineNotice from "@/lib/feedback/InlineNotice/OInlineNotice.vue";
-import { queryClient } from "@/composables/query/queryClient";
-import { serviceGraphTopologyQuery } from "@/services/service_graph.queries";
 import IncidentMapNodeIncidents from "@/components/alerts/incidentMap/IncidentMapNodeIncidents.vue";
-import ServiceGraphNodeStateNote from "./ServiceGraphNodeStateNote.vue";
-import OSwitch from "@/lib/forms/Switch/OSwitch.vue";
 import OCheckbox from "@/lib/forms/Checkbox/OCheckbox.vue";
 import OToggleGroup from "@/lib/core/ToggleGroup/OToggleGroup.vue";
 import OToggleGroupItem from "@/lib/core/ToggleGroup/OToggleGroupItem.vue";
@@ -428,10 +385,7 @@ export default defineComponent({
     OCheckbox,
     OToggleGroup,
     OToggleGroupItem,
-    OSwitch,
-    OInlineNotice,
     ServiceGraphNoDataState,
-    ServiceGraphNodeStateNote,
     IncidentMapNodeIncidents,
   },
   props: {
@@ -554,8 +508,6 @@ export default defineComponent({
     const { xl2Up } = useBreakpoint();
     const { getStreams } = useStreams(t);
     const { searchObj } = useTraces();
-    // The panel forwards `view-traces` always, so only a parent's own listener makes the action live.
-    const tracesNavigable = !!getCurrentInstance()?.vnode.props?.onViewTraces;
 
     // Resolved visualization + layout type. A parent that owns its own type
     // selection (the Agent Graph page) passes `vizType`/`layoutType` props;
@@ -645,24 +597,6 @@ export default defineComponent({
     const incidentOverlay = shallowRef<IncidentOverlay | null>(null);
     // Below 2xl a 36% panel is too narrow for its header, so it takes the Traces width.
     const sidePanelWidth = computed(() => (incidentOverlay.value && xl2Up.value ? 36 : 60));
-    const topologyMeta = ref<TopologyMeta | undefined>();
-    const notes = computed(() =>
-      topologyNotes(topologyMeta.value).map((note) =>
-        note.kind === "quiet_streams"
-          ? {
-              key: "quiet-streams",
-              text: t(
-                "traces.serviceGraph.noteQuietStreams",
-                { streams: raw(note.streams.join(", ")) },
-                note.streams.length,
-              ),
-            }
-          : {
-              key: `remembered-${note.status}`,
-              text: t(`traces.serviceGraph.noteRemembered.${note.status}`),
-            },
-      ),
-    );
 
     // A refreshed deep link arrives before the graph nodes load, so the panel opens once its node appears.
     watch(
@@ -746,20 +680,8 @@ export default defineComponent({
 
     const stats = ref<any>(null);
 
-    // Remembered idle services and calls stay off the graph until asked for.
-    const showIdle = ref(false);
-    // An incident's node stays drawn even while idle, or the incident would show nowhere.
-    const incidentServices = computed(
-      () => new Set((incidentOverlay.value?.incidents ?? []).flatMap((i) => i.service ?? [])),
-    );
-    const drawableGraph = computed(() =>
-      showIdle.value
-        ? graphData.value
-        : withoutRememberedIdle(graphData.value, incidentServices.value),
-    );
-
-    // Counts what the graph can draw, so a boundary node never counts as one entity and collapse state never changes the totals.
-    const kindCounts = computed(() => countNodesByKind(drawableGraph.value.nodes || []));
+    // Counts the raw topology, so a boundary node never counts as one entity and collapse state never changes the totals.
+    const kindCounts = computed(() => countNodesByKind(graphData.value.nodes || []));
 
     const entityCountLabel = computed(() =>
       lastRunAt.value === null
@@ -772,16 +694,15 @@ export default defineComponent({
     );
 
     const healthCounts = computed(() => countNodesByHealth(graphData.value.nodes || []));
-    const healthFilters = ref<HealthFilterKey[]>([]);
-    const HEALTH_TONES: Record<HealthFilterKey, StatTone> = {
+    const healthFilters = ref<ServiceHealthStatus[]>([]);
+    const HEALTH_TONES: Record<ServiceHealthStatus, StatTone> = {
       healthy: "success",
       degraded: "warning",
       warning: "orange",
       critical: "error",
-      silent: "neutral",
     };
     const healthStats = computed<StatItem[]>(() =>
-      HEALTH_FILTER_KEYS.map((tier) => ({
+      HEALTH_TIERS.map((tier) => ({
         key: tier,
         label: t(`traces.serviceGraph.status.${tier}`),
         value: healthCounts.value[tier],
@@ -796,28 +717,10 @@ export default defineComponent({
       critical: t("traces.serviceGraph.range.critical"),
     }));
     const onHealthFiltersUpdate = (keys: string[]) => {
-      healthFilters.value = HEALTH_FILTER_KEYS.filter((tier) => keys.includes(tier));
+      healthFilters.value = HEALTH_TIERS.filter((tier) => keys.includes(tier));
       lastChartOptions = null;
       applyFilters();
     };
-
-    const idleCount = computed(() => rememberedIdleCount(graphData.value, incidentServices.value));
-    const onShowIdleChange = (value: unknown) => {
-      showIdle.value = value === true;
-      lastChartOptions = null;
-      applyFilters();
-    };
-    const hasSilent = computed(
-      () =>
-        filteredGraphData.value.nodes.some(isSilent) ||
-        filteredGraphData.value.edges.some(isSilent),
-    );
-    // The side panel's state note reads the loaded node, which carries `last_seen` and `expected`.
-    const selectedRawNode = computed(() => {
-      const id = selectedNode.value?.id;
-      const node = id ? graphData.value.nodes.find((n: any) => n.id === id) : null;
-      return node?.state ? node : null;
-    });
     const overlayDraw = computed(() =>
       incidentOverlay.value
         ? overlayView(incidentOverlay.value, filteredGraphData.value, graphData.value)
@@ -1488,6 +1391,13 @@ export default defineComponent({
 
         resetToTextTooltip();
 
+        // Its numbers are zero placeholders, so only the reason shows.
+        if (edge.no_traffic) {
+          tooltipEl.textContent = t("serviceVersions.catalog.healthNoTraffic");
+          positionTooltip(mouseX, mouseY);
+          return;
+        }
+
         const total = edge.total_requests || 0;
         const failed = edge.failed_requests || 0;
         const errRate = edge.error_rate ?? (total > 0 ? (failed / total) * 100 : 0);
@@ -1843,51 +1753,12 @@ export default defineComponent({
         props.aroundIncidents,
       ]);
     };
-    // /topology/current reads the rollup metrics, so a load never re-scans raw traces.
-    const fetchTopology = async (
-      orgId: string,
-      startTime: number,
-      endTime: number,
-      fresh: boolean,
-    ): Promise<TopologyResponse> => {
-      const streamName =
-        selectedStreamFilter.value && selectedStreamFilter.value !== "all"
-          ? selectedStreamFilter.value
-          : undefined;
-      const options = serviceGraphTopologyQuery(orgId, {
-        streamName,
-        startTime,
-        endTime,
-        // ENV-ONLY: forward agent id/name/env for agent-scoped topology.
-        // agent_version is intentionally never sent (version-agnostic graph).
-        agentId: props.agentId,
-        agentName: props.agentName,
-        agentEnv: props.agentEnv,
-        // The Agent Graph keeps its live-only graph.
-        remembered: !props.agentHighlight,
-        around: props.around,
-        incidents: props.incidents,
-        aroundIncidents: props.incidents && props.aroundIncidents,
-      });
-      if (fresh) {
-        await queryClient.invalidateQueries({
-          queryKey: options.queryKey,
-          exact: true,
-          refetchType: "none",
-        });
-      }
-      return (await queryClient.fetchQuery(options)) ?? {};
-    };
     // Inputs of the last load that returned a graph, so a picker re-stamping the same window does not fetch twice.
     let loadedInputs: string | null = null;
-    // Set by a user refresh; the next load that starts reads the server, not the cache.
-    let refreshRequested = false;
     const loadServiceGraph = async (): Promise<void> => {
       // A call made mid-load joins it; the load reruns only if its inputs moved meanwhile.
       if (loading.value) return;
       const inputs = loadInputsKey();
-      const fresh = refreshRequested;
-      refreshRequested = false;
 
       loading.value = true;
       error.value = null;
@@ -1903,16 +1774,34 @@ export default defineComponent({
         }
 
         const { startTime, endTime } = effectiveTimeRange();
-        const response = await fetchTopology(orgId, startTime, endTime, fresh);
-        const { nodes, edges } = mapTopologyResponse(response);
+
+        // /topology/current reads the rollup metrics, so a load never re-scans raw traces.
+        const streamName =
+          selectedStreamFilter.value && selectedStreamFilter.value !== "all"
+            ? selectedStreamFilter.value
+            : undefined;
+        const response = await serviceGraphService.getCurrentTopology(orgId, {
+          streamName,
+          startTime,
+          endTime,
+          // ENV-ONLY: forward agent id/name/env for agent-scoped topology.
+          // agent_version is intentionally never sent (version-agnostic graph).
+          agentId: props.agentId,
+          agentName: props.agentName,
+          agentEnv: props.agentEnv,
+          around: props.around,
+          incidents: props.incidents,
+          aroundIncidents: props.incidents && props.aroundIncidents,
+        });
+        const raw: TopologyResponse = response?.data ?? {};
+        const { nodes, edges } = mapTopologyResponse(raw);
 
         graphData.value = {
           nodes,
           edges,
         };
-        topologyMeta.value = response.meta;
-        incidentOverlay.value = props.incidents ? (response.incidents ?? null) : null;
-        emit("incidents-loaded", incidentOverlay.value, response.meta);
+        incidentOverlay.value = props.incidents ? (raw.incidents ?? null) : null;
+        emit("incidents-loaded", incidentOverlay.value, raw.meta);
         sidePanelTimeRange.value = { startTime, endTime };
 
         // The side panel reads the clicked node's numbers, so it follows the refreshed node or closes when the node is gone.
@@ -1969,13 +1858,7 @@ export default defineComponent({
       } finally {
         loading.value = false;
       }
-      if (!unmounted && (loadInputsKey() !== inputs || refreshRequested)) await loadServiceGraph();
-    };
-    // The tick lets a window the parent just re-anchored reach the props, and its own load, before this one starts.
-    const refresh = async (): Promise<void> => {
-      refreshRequested = true;
-      await nextTick();
-      await loadServiceGraph();
+      if (!unmounted && loadInputsKey() !== inputs) await loadServiceGraph();
     };
 
     const onStreamFilterChange = (stream: SelectModelValue) => {
@@ -1983,7 +1866,7 @@ export default defineComponent({
     };
 
     const applyFilters = () => {
-      const { nodes, edges } = filterServiceGraph<GNode, GEdge>(drawableGraph.value, {
+      const { nodes, edges } = filterServiceGraph<GNode, GEdge>(graphData.value, {
         search: searchFilter.value ?? "",
         tiers: healthFilters.value,
       });
@@ -2061,8 +1944,6 @@ export default defineComponent({
     watch(
       () => searchObj.data.stream.selectedStream.value,
       (newStream) => {
-        // A pinned stream, like the map's "all", is not Traces' to change.
-        if (props.streamFilter) return;
         if (newStream && newStream !== selectedStreamFilter.value) {
           selectedStreamFilter.value = newStream;
           localStorage.setItem("serviceGraph_streamFilter", newStream);
@@ -2163,14 +2044,14 @@ export default defineComponent({
       // Don't clear selectedNode immediately to allow smooth close animation
       const closedId = selectedNode.value?.id;
       setTimeout(() => {
-        // A selection made during the delay is not the one that was closed.
-        if (!showSidePanel.value && selectedNode.value?.id === closedId) selectedNode.value = null;
+        // An incident view's focus can open another node during the delay, so that panel stays.
+        if (props.incidents && (showSidePanel.value || selectedNode.value?.id !== closedId)) return;
+        selectedNode.value = null;
       }, 300);
     };
 
     onMounted(async () => {
-      // A pinned stream with no selector never reads the list, so topology need not wait on it.
-      if (!(props.streamFilter && props.hideStreamSelector)) await loadTraceStreams();
+      await loadTraceStreams();
       loadServiceGraph();
     });
 
@@ -2179,7 +2060,7 @@ export default defineComponent({
     // `onStreamFilterChange` — it owns its own stream list because `expose()`
     // unwraps refs, which would hand the parent a non-reactive snapshot).
     expose({
-      refresh,
+      refresh: loadServiceGraph,
       loading,
       lastRunAt,
       onStreamFilterChange,
@@ -2196,7 +2077,6 @@ export default defineComponent({
       lastRunAt,
       error,
       graphData,
-      drawableGraph,
       filteredGraphData,
       kindCounts,
       entityCountLabel,
@@ -2206,11 +2086,6 @@ export default defineComponent({
       healthFilters,
       healthRanges,
       onHealthFiltersUpdate,
-      showIdle,
-      idleCount,
-      onShowIdleChange,
-      hasSilent,
-      selectedRawNode,
       stats,
       showSettings,
       lastUpdated,
@@ -2224,8 +2099,6 @@ export default defineComponent({
       searchObj,
       resolvedVizType,
       loadServiceGraph,
-      refresh,
-      notes,
       incidentOverlay,
       sidePanelWidth,
       formatNumber,
@@ -2246,7 +2119,6 @@ export default defineComponent({
       fitToScreen,
       // Node side panel
       selectedNode,
-      tracesNavigable,
       showSidePanel,
       sidePanelTimeRange,
       handleNodeClick,
@@ -2271,8 +2143,8 @@ export default defineComponent({
   }
 }
 
-/* Silent edges and incident links carry no flow, so they stay still. They are marked by their round
-   cap: zrender rescales a dash with the view, so its value cannot identify them. */
+/* Incident links carry no flow, so they stay still. They are marked by their round cap:
+   zrender rescales a dash with the view, so its value cannot identify them. */
 .graph-container :deep(svg path[stroke-dasharray]:not([stroke-linecap="round"])),
 .graph-container :deep(svg path[style*="stroke-dasharray"]:not([stroke-linecap="round"])) {
   animation: sg-edge-flow 0.5s linear infinite;

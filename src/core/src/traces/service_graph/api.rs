@@ -25,15 +25,13 @@ use std::future::Future;
 use axum::response::Response as HttpResponse;
 use common::meta::http::HttpResponse as MetaHttpResponse;
 #[cfg(feature = "enterprise")]
-use config::meta::service_graph::{
-    ItemMemory, RememberedStatus, ServiceEdge, ServiceNode, TopologyInput,
-};
+use config::meta::service_graph::{NeighbourhoodStatus, ServiceEdge, ServiceNode, TopologyInput};
 #[cfg(any(feature = "enterprise", test))]
 use config::meta::stream::StreamType;
 use serde::Deserialize;
 
 #[cfg(feature = "enterprise")]
-use super::v4::remembered::{RememberedRead, compute_states, seen_edges, seen_nodes};
+use super::v4::read::{Fetched, ReadBudget, ReadFilter, Source, TooManySeries};
 #[cfg(feature = "enterprise")]
 use crate::alerts::incident_links::{Listed, listed_in_window, overlay, services_of};
 #[cfg(any(feature = "enterprise", test))]
@@ -48,15 +46,13 @@ use crate::authz::{
 
 #[cfg(feature = "enterprise")]
 const EDGE_HISTORY_WINDOW_MICROS: i64 = 24 * 60 * 60 * 1_000_000;
-/// Past this many live edges the remembered read is skipped; the view must be narrowed.
+/// Past this many rows the neighbourhood read is not converted; it is checked after the engine
+/// merged them, so it bounds the response, while narrowing to the services bounds the scan.
 #[cfg(feature = "enterprise")]
-const REMEMBERED_MAX_LIVE_EDGES: usize = 1_000;
-/// Past this many history series, edge variants and nodes together, the read is not converted.
+const NEIGHBOURHOOD_MAX_ROWS: usize = 3_000;
+/// A narrowed view waits on the neighbourhood read, so the engine gives it up early.
 #[cfg(feature = "enterprise")]
-const REMEMBERED_MAX_SERIES: usize = 3_000;
-/// Every graph load waits on the remembered read, so past this it comes back without it.
-#[cfg(feature = "enterprise")]
-const REMEMBERED_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+const NEIGHBOURHOOD_TIMEOUT_SECS: i64 = 10;
 // Allows clock skew while keeping every bound far from i64 overflow in the step alignment.
 #[cfg(any(feature = "enterprise", test))]
 const MAX_FUTURE_MICROS: i64 = 24 * 60 * 60 * 1_000_000;
@@ -84,8 +80,6 @@ pub struct ServiceGraphQuery {
     pub agent_id: Option<String>,
     pub agent_name: Option<String>,
     pub agent_env: Option<String>,
-    /// Adds the nodes and edges seen in the last fourteen days, and the state of each.
-    pub remembered: Option<bool>,
     /// Comma-separated service names; narrows the reads to edges touching them.
     pub around: Option<String>,
     /// Adds the incidents active in the window, placed on the nodes, and the links among them.
@@ -128,19 +122,6 @@ struct StreamScope {
     visible_streams: Option<Vec<String>>,
 }
 
-/// What the remembered states are judged against.
-#[cfg(feature = "enterprise")]
-struct RememberedContext {
-    at: i64,
-    flush_secs: i64,
-    env_scoped: bool,
-    node_only_services: bool,
-    /// A node outside it, read only through edges, gets no state.
-    around: Option<Vec<String>>,
-    /// Live nodes outside the neighbourhood; one the history brings back keeps its live record.
-    pruned: Vec<ServiceNode>,
-}
-
 /// GetCurrentTopology
 #[utoipa::path(
     get,
@@ -158,8 +139,7 @@ struct RememberedContext {
         ("start_time" = Option<i64>, Query, description = "Start of the window (microseconds); with end_time, replaces the last 60 minutes"),
         ("end_time" = Option<i64>, Query, description = "End of the window (microseconds); with start_time, replaces the last 60 minutes"),
         ("stream_name" = Option<String>, Query, description = "Optional stream name to filter service graph topology"),
-        ("remembered" = Option<bool>, Query, description = "Also return the nodes and edges seen in the fourteen days before end_time, with silent and idle states"),
-        ("around" = Option<String>, Query, description = "Comma-separated service names; only edges touching them are read"),
+        ("around" = Option<String>, Query, description = "Comma-separated service names; only edges touching them are read, and their dependencies of the day before end_time are added without traffic"),
         ("incidents" = Option<bool>, Query, description = "Also return the incidents active in the window, placed on the nodes, and the links among them; needs the permission to list incidents"),
         ("around_incidents" = Option<bool>, Query, description = "With incidents: read only the edges touching the incidents' services"),
     ),
@@ -216,9 +196,9 @@ pub async fn get_current_topology(
     let nothing_to_draw =
         around.is_none() && query.around_incidents == Some(true) && listed.is_some();
     let data = if nothing_to_draw {
-        Ok(empty_graph(&query))
+        Ok(empty_graph())
     } else {
-        topology_v4(org_id, &filter, &query, around, (start_time, end_time)).await
+        topology_v4(org_id, &filter, around, (start_time, end_time)).await
     };
     let mut data = match data {
         Ok(data) => data,
@@ -540,24 +520,25 @@ fn narrowing(query: &ServiceGraphQuery, listed: Option<&Listed>) -> Option<Vec<S
 }
 
 #[cfg(feature = "enterprise")]
-fn empty_graph(query: &ServiceGraphQuery) -> config::meta::service_graph::ServiceGraphData {
+fn empty_graph() -> config::meta::service_graph::ServiceGraphData {
     config::meta::service_graph::ServiceGraphData {
         nodes: vec![],
         edges: vec![],
         meta: Some(config::meta::service_graph::TopologyMeta {
             source: "v4".to_string(),
-            remembered: (query.remembered == Some(true)).then_some(RememberedStatus::Ok),
+            neighbourhood: Some(NeighbourhoodStatus::Ok),
             ..Default::default()
         }),
         incidents: None,
     }
 }
 
+/// The live graph, and when narrowed to `around`, its one-hop dependencies of the day before
+/// `end_time` that carried no calls in the window.
 #[cfg(feature = "enterprise")]
 async fn topology_v4(
     org_id: &str,
-    filter: &super::v4::read::ReadFilter,
-    query: &ServiceGraphQuery,
+    filter: &ReadFilter,
     around: Option<Vec<String>>,
     (start_time, end_time): (i64, i64),
 ) -> Result<config::meta::service_graph::ServiceGraphData, anyhow::Error> {
@@ -566,28 +547,13 @@ async fn topology_v4(
     use super::v4::read::fetch_topology;
 
     let (input, mut meta, source) = fetch_topology(org_id, filter, start_time, end_time).await?;
-    let node_only_services = input.node_only_services;
     let (mut nodes, mut edges, pruned) = build_live(input, around.as_deref());
-    if query.remembered == Some(true) {
-        let flush_secs = super::v4::Settings::from_config().flush_secs as i64;
-        let read = if edges.len() > REMEMBERED_MAX_LIVE_EDGES {
-            Err(RememberedStatus::SkippedLarge)
-        } else {
-            let at = (end_time, flush_secs);
-            remembered_read(org_id, filter, around.as_deref(), at, source).await
-        };
-        meta.remembered = Some(match read {
-            Ok(read) => {
-                let ctx = RememberedContext {
-                    at: end_time,
-                    flush_secs,
-                    env_scoped: filter.agent_env.is_some(),
-                    node_only_services,
-                    around: around.clone(),
-                    pruned,
-                };
-                meta.quiet_streams = apply_remembered(&read, &ctx, &mut nodes, &mut edges);
-                RememberedStatus::Ok
+    if let Some(names) = &around {
+        let built = neighbourhood(org_id, filter, names, end_time, source).await;
+        meta.neighbourhood = Some(match built {
+            Ok(built) => {
+                add_neighbourhood(&mut nodes, &mut edges, pruned, built);
+                NeighbourhoodStatus::Ok
             }
             Err(status) => status,
         });
@@ -600,60 +566,52 @@ async fn topology_v4(
     })
 }
 
-/// A truncated or partial read would show services as silent that are not, so it is left out.
+/// The graph of the edges touching `names` in the day before `end_time`, read from the series
+/// the live read used.
 #[cfg(feature = "enterprise")]
-async fn remembered_read(
+async fn neighbourhood(
     org_id: &str,
-    filter: &super::v4::read::ReadFilter,
-    around: Option<&[String]>,
-    at: (i64, i64),
-    source: super::v4::read::Source,
-) -> Result<RememberedRead, RememberedStatus> {
-    let opts = super::v4::read::RememberedOpts {
-        max_series: Some(REMEMBERED_MAX_SERIES),
-        timeout_secs: Some(REMEMBERED_TIMEOUT.as_secs() as i64),
-        ..super::v4::read::RememberedOpts::new(source)
+    filter: &ReadFilter,
+    names: &[String],
+    end_time: i64,
+    source: Source,
+) -> Result<(Vec<ServiceNode>, Vec<ServiceEdge>), NeighbourhoodStatus> {
+    let budget = ReadBudget {
+        max_series: NEIGHBOURHOOD_MAX_ROWS,
+        timeout_secs: NEIGHBOURHOOD_TIMEOUT_SECS,
     };
-    let read = super::v4::read::fetch_remembered(org_id, filter, around, at, opts);
-    remembered_within(org_id, REMEMBERED_TIMEOUT, read).await
+    let read =
+        super::v4::read::fetch_neighbourhood(org_id, filter, names, end_time, (source, budget))
+            .await;
+    let edges = settle_neighbourhood(org_id, read)?;
+    Ok(o2_enterprise::enterprise::service_graph::build_topology_v4(
+        TopologyInput {
+            edges,
+            ..Default::default()
+        },
+    ))
 }
 
+/// A truncated or partial read could leave dependencies out unseen, so it is not used.
 #[cfg(feature = "enterprise")]
-async fn remembered_within(
+fn settle_neighbourhood<T>(
     org_id: &str,
-    budget: std::time::Duration,
-    read: impl Future<Output = anyhow::Result<super::v4::read::Fetched<RememberedRead>>>,
-) -> Result<RememberedRead, RememberedStatus> {
-    let Ok(read) = tokio::time::timeout(budget, read).await else {
-        log::warn!(
-            "[ServiceGraph] remembered read for org '{org_id}' ran past {budget:?}, left out"
-        );
-        return Err(RememberedStatus::Failed);
-    };
+    read: anyhow::Result<Fetched<T>>,
+) -> Result<T, NeighbourhoodStatus> {
     match read {
         Ok(fetched) if fetched.warnings.is_empty() => Ok(fetched.value),
         Ok(fetched) => {
             log::warn!(
-                "[ServiceGraph] remembered read for org '{org_id}' left out: {:?}",
+                "[ServiceGraph] neighbourhood read for org '{org_id}' left out: {:?}",
                 fetched.warnings
             );
-            Err(RememberedStatus::Truncated)
+            Err(NeighbourhoodStatus::Truncated)
         }
-        Err(e) if e.is::<super::v4::read::TooManySeries>() => Err(RememberedStatus::SkippedLarge),
+        Err(e) if e.is::<TooManySeries>() => Err(NeighbourhoodStatus::SkippedLarge),
         Err(e) => {
-            log::warn!("[ServiceGraph] remembered read failed for org '{org_id}': {e}");
-            Err(RememberedStatus::Failed)
+            log::warn!("[ServiceGraph] neighbourhood read failed for org '{org_id}': {e}");
+            Err(NeighbourhoodStatus::Failed)
         }
-    }
-}
-
-#[cfg(feature = "enterprise")]
-fn take_verdict(memory: &mut ItemMemory, verdict: Option<&ItemMemory>) {
-    if let Some(v) = verdict {
-        *memory = ItemMemory {
-            remembered: memory.remembered,
-            ..v.clone()
-        };
     }
 }
 
@@ -695,60 +653,58 @@ fn prune_to_services(
     pruned
 }
 
-/// Adds what the live graph lacks and the state of every node and edge; returns the quiet streams.
+/// Adds the built service edges the live graph lacks, and their missing endpoints, as carrying
+/// no traffic; an endpoint the pruning dropped comes back with its own health instead.
 #[cfg(feature = "enterprise")]
-fn apply_remembered(
-    read: &RememberedRead,
-    ctx: &RememberedContext,
+fn add_neighbourhood(
     nodes: &mut Vec<ServiceNode>,
     edges: &mut Vec<ServiceEdge>,
-) -> Vec<String> {
-    use o2_enterprise::enterprise::service_graph::build_remembered_v4;
-
-    let states = compute_states(
-        read,
-        ctx.at,
-        ctx.flush_secs,
-        ctx.env_scoped,
-        ctx.around.as_deref(),
-    );
-    let (new_nodes, new_edges) = build_remembered_v4(
-        &seen_edges(read),
-        &seen_nodes(read),
-        nodes,
-        edges,
-        ctx.node_only_services,
-    );
-    let remembered = ItemMemory {
-        remembered: true,
-        ..Default::default()
-    };
-    nodes.extend(new_nodes.into_iter().map(
-        |n| match ctx.pruned.iter().find(|live| live.id == n.id) {
-            Some(live) => live.clone(),
+    mut pruned: Vec<ServiceNode>,
+    (built_nodes, built_edges): (Vec<ServiceNode>, Vec<ServiceEdge>),
+) {
+    let live: HashSet<(Option<&str>, &str)> = edges
+        .iter()
+        .map(|e| (e.from.as_deref(), e.to.as_str()))
+        .collect();
+    let quiet: Vec<ServiceEdge> = built_edges
+        .into_iter()
+        .filter(|e| e.from.is_some() && !live.contains(&(e.from.as_deref(), e.to.as_str())))
+        .map(|e| ServiceEdge {
+            from: e.from,
+            to: e.to,
+            connection_type: e.connection_type,
+            no_traffic: true,
+            ..Default::default()
+        })
+        .collect();
+    let drawn: HashSet<String> = nodes.iter().map(|n| n.id.clone()).collect();
+    let endpoints: HashSet<&str> = quiet
+        .iter()
+        .flat_map(|e| [e.from.as_deref(), Some(e.to.as_str())])
+        .flatten()
+        .filter(|id| !drawn.contains(*id))
+        .collect();
+    for node in built_nodes {
+        if !endpoints.contains(node.id.as_str()) {
+            continue;
+        }
+        let node = match pruned.iter().position(|p| p.id == node.id) {
+            Some(i) => pruned.swap_remove(i),
             None => ServiceNode {
-                memory: remembered.clone(),
-                ..n
+                id: node.id,
+                label: node.label,
+                stream_name: node.stream_name,
+                service_type: node.service_type,
+                kind: node.kind,
+                no_traffic: true,
+                ..Default::default()
             },
-        },
-    ));
-    edges.extend(new_edges.into_iter().map(|e| ServiceEdge {
-        memory: remembered.clone(),
-        ..e
-    }));
-    for node in nodes.iter_mut() {
-        take_verdict(&mut node.memory, states.nodes.get(&node.id));
+        };
+        nodes.push(node);
     }
-    for edge in edges.iter_mut() {
-        let pair = edge.from.clone().map(|from| (from, edge.to.clone()));
-        take_verdict(
-            &mut edge.memory,
-            pair.and_then(|pair| states.edges.get(&pair)),
-        );
-    }
+    edges.extend(quiet);
     nodes.sort_by(|a, b| a.id.cmp(&b.id));
     edges.sort_by(|a, b| (&a.from, &a.to).cmp(&(&b.from, &b.to)));
-    states.quiet_streams
 }
 
 #[cfg(feature = "enterprise")]
@@ -2092,13 +2048,10 @@ mod tests {
     }
 
     #[test]
-    fn test_remembered_and_around_come_from_the_query_string() {
-        let uri: axum::http::Uri = "/x?remembered=true&around=%20checkout,payments,,checkout"
-            .parse()
-            .unwrap();
+    fn test_around_comes_from_the_query_string() {
+        let uri: axum::http::Uri = "/x?around=%20checkout,payments,,checkout".parse().unwrap();
         let axum::extract::Query(query) =
             axum::extract::Query::<ServiceGraphQuery>::try_from_uri(&uri).unwrap();
-        assert_eq!(query.remembered, Some(true));
         assert_eq!(
             query.around_services(),
             Some(vec!["checkout".to_string(), "payments".to_string()])
@@ -2106,7 +2059,7 @@ mod tests {
         let uri: axum::http::Uri = "/x?around=,".parse().unwrap();
         let axum::extract::Query(query) =
             axum::extract::Query::<ServiceGraphQuery>::try_from_uri(&uri).unwrap();
-        assert_eq!((query.remembered, query.around_services()), (None, None));
+        assert_eq!(query.around_services(), None);
     }
 
     #[cfg(feature = "enterprise")]
@@ -2150,7 +2103,7 @@ mod tests {
                 (asked.incidents, asked.around_incidents),
                 (Some(true), Some(true))
             );
-            let plain = query("/x?remembered=true");
+            let plain = query("/x?around=checkout");
             assert_eq!((plain.incidents, plain.around_incidents), (None, None));
         }
 
@@ -2195,201 +2148,59 @@ mod tests {
         }
 
         #[test]
-        fn test_an_empty_graph_reports_the_remembered_read_only_when_asked() {
-            let graph = empty_graph(&query("/x?remembered=true"));
+        fn test_an_empty_narrowed_graph_reports_its_neighbourhood_as_read() {
+            let graph = empty_graph();
             assert!(graph.nodes.is_empty() && graph.edges.is_empty());
-            assert_eq!(graph.meta.unwrap().remembered, Some(RememberedStatus::Ok));
-            assert!(empty_graph(&query("/x")).meta.unwrap().remembered.is_none());
+            assert_eq!(
+                graph.meta.unwrap().neighbourhood,
+                Some(NeighbourhoodStatus::Ok)
+            );
         }
 
         #[test]
         fn test_a_response_without_the_overlay_keeps_its_shape() {
-            let json = serde_json::to_value(empty_graph(&query("/x"))).unwrap();
+            let json = serde_json::to_value(empty_graph()).unwrap();
             assert!(json.get("incidents").is_none());
         }
     }
 
     #[cfg(feature = "enterprise")]
-    mod remembered {
-        use config::meta::service_graph::{GraphState, MetricEdge, MetricNode};
+    mod neighbourhood {
+        use config::meta::service_graph::{MetricEdge, MetricNode};
 
         use super::*;
-        use crate::traces::service_graph::v4::remembered::{EdgeKey, EdgeSeries, Grid, NodeSeries};
 
-        const STREAM: &str = "default";
-
-        fn end() -> i64 {
-            // a Wednesday noon
-            1_796_817_600_000_000
-        }
-
-        fn edge(client: &str, server: &str, connection_type: &str, calls: Vec<f64>) -> EdgeSeries {
-            EdgeSeries {
-                key: EdgeKey {
-                    trace_stream: STREAM.to_string(),
-                    agent_env: String::new(),
-                    client: client.to_string(),
-                    server: server.to_string(),
-                },
-                client_type: String::new(),
-                connection_type: connection_type.to_string(),
-                calls,
+        fn metric_edge(client: &str, server: &str, requests: f64) -> MetricEdge {
+            MetricEdge {
+                client: client.to_string(),
+                server: server.to_string(),
+                requests,
+                ..Default::default()
             }
         }
 
-        fn read(edges: Vec<EdgeSeries>, nodes: Vec<NodeSeries>) -> RememberedRead {
-            let grid = Grid::ending_at(end());
-            RememberedRead {
-                grid,
+        fn built(edges: Vec<MetricEdge>) -> (Vec<ServiceNode>, Vec<ServiceEdge>) {
+            o2_enterprise::enterprise::service_graph::build_topology_v4(TopologyInput {
                 edges,
-                nodes,
-                v4_only: true,
-                coverage: [(STREAM.to_string(), vec![true; grid.len])].into(),
-                stream_totals: Default::default(),
-            }
-            .with_edge_totals()
-        }
-
-        fn silent_tail(grid: &Grid) -> Vec<f64> {
-            let mut calls = vec![20.0; grid.len];
-            calls[grid.len - 1] = 0.0;
-            calls
+                ..Default::default()
+            })
         }
 
         fn live_graph() -> (Vec<ServiceNode>, Vec<ServiceEdge>) {
-            let (nodes, edges) =
-                o2_enterprise::enterprise::service_graph::build_topology_v4(TopologyInput {
-                    edges: vec![MetricEdge {
-                        client: "a".to_string(),
-                        server: "b".to_string(),
-                        requests: 10.0,
-                        ..Default::default()
-                    }],
-                    nodes: vec![MetricNode {
-                        server: "b".to_string(),
-                        requests_server: 10.0,
-                        ..Default::default()
-                    }],
-                    node_only_services: true,
-                    ..Default::default()
-                });
-            (nodes, edges)
+            let mut edge = metric_edge("a", "b", 10.0);
+            edge.errors = 2.0;
+            built(vec![edge])
         }
 
-        fn ctx(node_only_services: bool) -> RememberedContext {
-            RememberedContext {
-                at: end(),
-                flush_secs: 60,
-                env_scoped: false,
-                node_only_services,
-                around: None,
-                pruned: vec![],
-            }
-        }
-
-        #[test]
-        fn test_apply_remembered_adds_what_the_live_graph_lacks() {
-            let grid = Grid::ending_at(end());
-            let read = read(
-                vec![
-                    edge("a", "b", "", silent_tail(&grid)),
-                    edge("a", "db", "database", silent_tail(&grid)),
-                ],
-                vec![NodeSeries {
-                    trace_stream: STREAM.to_string(),
-                    server: "d".to_string(),
-                    calls: silent_tail(&grid),
-                }],
-            );
-            let (mut nodes, mut edges) = live_graph();
-            let quiet = apply_remembered(&read, &ctx(true), &mut nodes, &mut edges);
-            assert_eq!(quiet, vec![STREAM.to_string()]);
-
-            let ids: Vec<_> = nodes.iter().map(|n| n.id.as_str()).collect();
-            assert_eq!(ids, ["a", "b", "d", "db"]);
-            let db = nodes.iter().find(|n| n.id == "db").unwrap();
-            assert!(db.memory.remembered);
-            assert_eq!(db.kind, "database");
-            assert_eq!(db.requests, 0);
-            let live = nodes.iter().find(|n| n.id == "b").unwrap();
-            assert!(!live.memory.remembered);
-            assert_eq!(live.memory.state, Some(GraphState::Silent));
-            assert_eq!(db.memory.state, Some(GraphState::Silent));
-
-            let live_edge = edges.iter().find(|e| e.to == "b").unwrap();
-            assert!(!live_edge.memory.remembered);
-            assert_eq!(live_edge.memory.state, Some(GraphState::Silent));
-            assert_eq!(live_edge.total_requests, 10);
-            let added = edges.iter().find(|e| e.to == "db").unwrap();
-            assert!(added.memory.remembered);
-            assert_eq!(added.total_requests, 0);
-            assert_eq!(added.connection_type.as_deref(), Some("database"));
-            assert_eq!(added.memory.state, Some(GraphState::Silent));
-            assert_eq!(added.memory.last_seen, Some(grid.slice_end(grid.len - 2)));
-        }
-
-        #[test]
-        fn test_apply_remembered_adds_server_only_nodes_unless_env_scoped() {
-            let grid = Grid::ending_at(end());
-            let nodes_of = |node_only_services| {
-                let read = read(
-                    vec![],
-                    vec![NodeSeries {
-                        trace_stream: STREAM.to_string(),
-                        server: "d".to_string(),
-                        calls: silent_tail(&grid),
-                    }],
-                );
-                let (mut nodes, mut edges) = live_graph();
-                apply_remembered(&read, &ctx(node_only_services), &mut nodes, &mut edges);
-                nodes.len()
-            };
-            assert_eq!(nodes_of(true), 3);
-            assert_eq!(nodes_of(false), 2);
-        }
-
-        #[test]
-        fn test_apply_remembered_reports_quiet_streams() {
-            let grid = Grid::ending_at(end());
-            let read = read(
-                vec![
-                    edge("a", "b", "", {
-                        let mut c = silent_tail(&grid);
-                        c.iter_mut().for_each(|v| *v = v.min(6.0));
-                        c
-                    }),
-                    edge("b", "c", "", {
-                        let mut c = silent_tail(&grid);
-                        c.iter_mut().for_each(|v| *v = v.min(6.0));
-                        c
-                    }),
-                ],
-                vec![],
-            );
-            let (mut nodes, mut edges) = live_graph();
-            let quiet = apply_remembered(&read, &ctx(true), &mut nodes, &mut edges);
-            assert_eq!(quiet, vec![STREAM.to_string()]);
-            let narrowed = RememberedContext {
-                around: Some(vec!["a".to_string()]),
-                ..ctx(true)
-            };
-            let quiet = apply_remembered(&read, &narrowed, &mut nodes, &mut edges);
-            assert_eq!(quiet, vec![STREAM.to_string()]);
-            let mut busy = read;
-            busy.stream_totals
-                .insert(STREAM.to_string(), vec![500.0; grid.len]);
-            let quiet = apply_remembered(&busy, &narrowed, &mut nodes, &mut edges);
-            assert!(quiet.is_empty(), "the stream's own total decides");
+        fn ids(nodes: &[ServiceNode]) -> Vec<&str> {
+            nodes.iter().map(|n| n.id.as_str()).collect()
         }
 
         #[test]
         fn test_build_live_prunes_to_the_neighbourhood_after_building_the_whole_graph() {
             let edge = |client: &str, server: &str, errors: f64| MetricEdge {
-                client: client.to_string(),
-                server: server.to_string(),
-                requests: 100.0,
                 errors,
-                ..Default::default()
+                ..metric_edge(client, server, 100.0)
             };
             let node = |server: &str| MetricNode {
                 server: server.to_string(),
@@ -2412,88 +2223,119 @@ mod tests {
             assert_eq!(health(&whole), 100);
             let (nodes, edges, pruned) = build_live(input, Some(&["a".to_string()]));
             assert_eq!(health(&nodes), 100, "x's failing calls still count for b");
-            let ids: Vec<_> = nodes.iter().map(|n| n.id.as_str()).collect();
-            assert_eq!(ids, ["a", "b"]);
+            assert_eq!(ids(&nodes), ["a", "b"]);
             assert_eq!(edges.len(), 1);
-            let dropped: Vec<_> = pruned.iter().map(|n| n.id.as_str()).collect();
-            assert_eq!(dropped, ["c", "p", "q", "x"]);
+            assert_eq!(ids(&pruned), ["c", "p", "q", "x"]);
         }
 
         #[test]
-        fn test_a_node_the_history_brings_back_keeps_its_live_record() {
+        fn test_dependencies_of_the_day_without_traffic_in_the_window_are_added_as_such() {
+            let (mut nodes, mut edges) = live_graph();
+            let mut db = metric_edge("b", "db", 4.0);
+            db.connection_type = "database".to_string();
+            let mut entry = metric_edge("user", "b", 9.0);
+            entry.client_type = "user".to_string();
+            let day = built(vec![
+                metric_edge("a", "b", 50.0),
+                db,
+                metric_edge("c", "b", 3.0),
+                entry,
+            ]);
+            add_neighbourhood(&mut nodes, &mut edges, vec![], day);
+
+            assert_eq!(ids(&nodes), ["a", "b", "c", "db"]);
+            let live = nodes.iter().find(|n| n.id == "b").unwrap();
+            assert!(!live.no_traffic);
+            assert_eq!(live.errors, 2);
+            let quiet_db = nodes.iter().find(|n| n.id == "db").unwrap();
+            assert!(quiet_db.no_traffic);
+            assert_eq!((quiet_db.kind.as_str(), quiet_db.requests), ("database", 0));
+            assert!(nodes.iter().find(|n| n.id == "c").unwrap().no_traffic);
+
+            let pairs: Vec<_> = edges
+                .iter()
+                .map(|e| (e.from.as_deref(), e.to.as_str(), e.no_traffic))
+                .collect();
+            assert_eq!(
+                pairs,
+                [
+                    (Some("a"), "b", false),
+                    (Some("b"), "db", true),
+                    (Some("c"), "b", true)
+                ]
+            );
+            let live_edge = &edges[0];
+            assert_eq!(
+                (live_edge.total_requests, live_edge.failed_requests),
+                (10, 2)
+            );
+            let added = &edges[1];
+            assert_eq!(added.connection_type.as_deref(), Some("database"));
+            assert_eq!((added.total_requests, added.p95_latency_ns), (0, 0));
+        }
+
+        #[test]
+        fn test_a_dependency_the_pruning_dropped_keeps_its_window_health() {
             let input = TopologyInput {
                 edges: vec![
                     MetricEdge {
-                        client: "x".to_string(),
-                        server: "b".to_string(),
-                        requests: 40.0,
                         errors: 4.0,
-                        ..Default::default()
+                        ..metric_edge("x", "b", 40.0)
                     },
-                    MetricEdge {
-                        client: "b".to_string(),
-                        server: "c".to_string(),
-                        requests: 40.0,
-                        ..Default::default()
-                    },
+                    metric_edge("b", "c", 40.0),
                 ],
-                nodes: vec![MetricNode {
-                    server: "b".to_string(),
-                    requests_server: 40.0,
-                    ..Default::default()
-                }],
                 node_only_services: true,
                 ..Default::default()
             };
-            let around = vec!["a".to_string()];
-            let (mut nodes, mut edges, pruned) = build_live(input, Some(&around));
+            let (mut nodes, mut edges, pruned) = build_live(input, Some(&["a".to_string()]));
             assert!(nodes.is_empty() && edges.is_empty());
             let live_b = pruned.iter().find(|n| n.id == "b").unwrap().clone();
             assert!(live_b.requests > 0);
-            let grid = Grid::ending_at(end());
-            let read = read(vec![edge("a", "b", "", silent_tail(&grid))], vec![]);
-            let ctx = RememberedContext {
-                around: Some(around),
+            add_neighbourhood(
+                &mut nodes,
+                &mut edges,
                 pruned,
-                ..ctx(true)
-            };
-            apply_remembered(&read, &ctx, &mut nodes, &mut edges);
+                built(vec![metric_edge("a", "b", 7.0)]),
+            );
             let b = nodes.iter().find(|n| n.id == "b").unwrap();
-            assert!(!b.memory.remembered);
+            assert!(!b.no_traffic);
             assert_eq!(
                 (b.requests, b.errors, b.error_rate),
                 (live_b.requests, live_b.errors, live_b.error_rate)
             );
-            let a = nodes.iter().find(|n| n.id == "a").unwrap();
-            assert!(a.memory.remembered);
-            assert!(edges.iter().all(|e| e.memory.remembered));
-        }
-
-        #[tokio::test(start_paused = true)]
-        async fn test_a_remembered_read_past_its_budget_is_left_out_as_failed() {
-            let budget = std::time::Duration::from_secs(1);
-            let slow = async {
-                tokio::time::sleep(budget * 2).await;
-                Ok(crate::traces::service_graph::v4::read::Fetched {
-                    value: read(vec![], vec![]),
-                    warnings: vec![],
-                })
-            };
-            let got = remembered_within("org", budget, slow).await;
-            assert_eq!(got, Err(RememberedStatus::Failed));
+            assert!(nodes.iter().find(|n| n.id == "a").unwrap().no_traffic);
+            assert!(edges.iter().all(|e| e.no_traffic));
+            assert_eq!(ids(&nodes), ["a", "b"]);
         }
 
         #[test]
-        fn test_a_response_without_remembered_keeps_its_shape() {
+        fn test_a_partial_large_or_failed_read_is_left_out_with_its_status() {
+            let fetched = |warnings: Vec<String>| -> anyhow::Result<Fetched<i32>> {
+                Ok(Fetched { value: 7, warnings })
+            };
+            assert_eq!(settle_neighbourhood("org", fetched(vec![])), Ok(7));
+            assert_eq!(
+                settle_neighbourhood("org", fetched(vec!["partial".to_string()])),
+                Err(NeighbourhoodStatus::Truncated)
+            );
+            let large: anyhow::Result<Fetched<i32>> = Err(TooManySeries(3_001).into());
+            assert_eq!(
+                settle_neighbourhood("org", large),
+                Err(NeighbourhoodStatus::SkippedLarge)
+            );
+            let down: anyhow::Result<Fetched<i32>> = Err(anyhow::anyhow!("timeout"));
+            assert_eq!(
+                settle_neighbourhood("org", down),
+                Err(NeighbourhoodStatus::Failed)
+            );
+        }
+
+        #[test]
+        fn test_a_response_without_a_neighbourhood_keeps_its_shape() {
             let (nodes, edges) = live_graph();
             let json = serde_json::to_value((&nodes, &edges)).unwrap();
-            let keys = |v: &serde_json::Value| -> Vec<String> {
-                v.as_object().unwrap().keys().cloned().collect()
-            };
-            for key in ["state", "remembered", "last_seen", "expected"] {
-                assert!(!keys(&json[0][0]).iter().any(|k| k == key));
-                assert!(!keys(&json[1][0]).iter().any(|k| k == key));
-            }
+            assert!(json[0][0].get("no_traffic").is_none());
+            assert!(json[1][0].get("no_traffic").is_none());
         }
     }
 }

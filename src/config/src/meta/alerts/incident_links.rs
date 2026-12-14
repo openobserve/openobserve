@@ -53,20 +53,10 @@ pub enum LinkKind {
     PossiblyRelated,
 }
 
-/// Which side of an edge went silent, or `edge` when the evidence names no side.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum SilentSide {
-    Server,
-    Client,
-    Edge,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum EvidenceKind {
     Errors,
-    Silence,
 }
 
 /// What one edge shows; times are microseconds. A flat struct, because serde's tagged enums
@@ -77,16 +67,9 @@ pub struct LinkEvidence {
     pub kind: EvidenceKind,
     /// Start of the first slice in the evidence window that showed it.
     pub since: i64,
-    /// Errors only.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub failed: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub total: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub ratio: Option<f64>,
-    /// Silence only.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub silent: Option<SilentSide>,
+    pub failed: u64,
+    pub total: u64,
+    pub ratio: f64,
 }
 
 impl LinkEvidence {
@@ -94,21 +77,9 @@ impl LinkEvidence {
         Self {
             kind: EvidenceKind::Errors,
             since,
-            failed: Some(failed),
-            total: Some(total),
-            ratio: Some(failed as f64 / total.max(1) as f64),
-            silent: None,
-        }
-    }
-
-    pub fn silence(silent: SilentSide, since: i64) -> Self {
-        Self {
-            kind: EvidenceKind::Silence,
-            since,
-            failed: None,
-            total: None,
-            ratio: None,
-            silent: Some(silent),
+            failed,
+            total,
+            ratio: failed as f64 / total.max(1) as f64,
         }
     }
 }
@@ -242,8 +213,7 @@ mod tests {
         serde_json::json!([{
             "client": "checkout", "server": "payments", "trace_stream": "default",
             "evidence": [
-                {"type": "errors", "failed": 40, "total": 100, "ratio": 0.4, "since": 7},
-                {"type": "silence", "silent": "server", "since": 9}
+                {"type": "errors", "failed": 40, "total": 100, "ratio": 0.4, "since": 7}
             ]
         }])
         .to_string()
@@ -277,7 +247,7 @@ mod tests {
         let edge = &json["path"][0];
         assert!(edge.get("agent_env").is_none());
         assert_eq!(edge["evidence"][0]["type"], "errors");
-        assert_eq!(edge["evidence"][1]["silent"], "server");
+        assert_eq!(edge["evidence"][0]["failed"], 40);
         assert_eq!(json["kind"], "likely_cause");
     }
 
@@ -328,8 +298,7 @@ mod tests {
             "path": [{
                 "client": "checkout", "server": "payments", "trace_stream": "default",
                 "evidence": [
-                    {"type": "errors", "failed": 40, "total": 100, "ratio": 0.4, "since": 7},
-                    {"type": "silence", "silent": "server", "since": 9}
+                    {"type": "errors", "failed": 40, "total": 100, "ratio": 0.4, "since": 7}
                 ]
             }]
         })

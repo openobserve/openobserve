@@ -65,43 +65,15 @@ pub struct ServiceNode {
     /// Agent nodes only: upper bound on the distinct instances seen in the range.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instances: Option<u64>,
-    #[serde(flatten)]
-    pub memory: ItemMemory,
-}
-
-/// What the fourteen-day read adds to a node or edge; all omitted unless `remembered=true`.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, ToSchema)]
-pub struct ItemMemory {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub state: Option<GraphState>,
-    /// Missing from the live result; comes only from the fourteen-day read.
+    /// A one-hop dependency of an incident service with no calls in the window; counts are zero.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub remembered: bool,
-    /// Microseconds; end of the last 5-minute slice that carried calls.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub last_seen: Option<i64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub expected: Option<Expected>,
+    pub no_traffic: bool,
 }
 
+/// How the neighbourhood read of a narrowed view ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
-pub enum GraphState {
-    Silent,
-    Idle,
-}
-
-/// The silence window and the calls expected in it.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, ToSchema)]
-pub struct Expected {
-    pub window_minutes: u32,
-    pub calls: f64,
-}
-
-/// How the remembered read ended; set only when it was asked for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum RememberedStatus {
+pub enum NeighbourhoodStatus {
     Ok,
     SkippedLarge,
     Truncated,
@@ -120,11 +92,9 @@ pub struct TopologyMeta {
     /// Non-essential queries that failed and were read as empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub degraded: Vec<String>,
+    /// Set only when the view is narrowed to some services.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub remembered: Option<RememberedStatus>,
-    /// Trace streams with no recent calls while expected to carry some.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub quiet_streams: Vec<String>,
+    pub neighbourhood: Option<NeighbourhoodStatus>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, ToSchema, PartialEq)]
@@ -137,7 +107,6 @@ pub struct UnresolvedCounts {
 
 /// Edge in service graph
 #[derive(Clone, Debug, Default, Serialize, Deserialize, ToSchema)]
-#[serde(into = "ServiceEdgeWire")]
 pub struct ServiceEdge {
     /// Source service; None for entry-point services
     pub from: Option<String>,
@@ -145,12 +114,8 @@ pub struct ServiceEdge {
     pub total_requests: u64,
     pub failed_requests: u64,
     pub error_rate: f64,
-    /// Omitted on the wire for an edge that only the fourteen-day read holds.
-    #[serde(default)]
     pub p50_latency_ns: u64,
-    #[serde(default)]
     pub p95_latency_ns: u64,
-    #[serde(default)]
     pub p99_latency_ns: u64,
     /// Baseline Pxx from the previous time slot (same duration, one slot older).
     /// None when this edge had no data in the previous slot.
@@ -165,55 +130,9 @@ pub struct ServiceEdge {
     /// service-to-service edges. Presence signals the UI to draw a dotted edge.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub connection_type: Option<String>,
-    #[serde(flatten)]
-    pub memory: ItemMemory,
-}
-
-#[derive(Serialize)]
-struct ServiceEdgeWire {
-    from: Option<String>,
-    to: String,
-    total_requests: u64,
-    failed_requests: u64,
-    error_rate: f64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    p50_latency_ns: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    p95_latency_ns: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    p99_latency_ns: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    baseline_p50_latency_ns: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    baseline_p95_latency_ns: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    baseline_p99_latency_ns: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    connection_type: Option<String>,
-    #[serde(flatten)]
-    memory: ItemMemory,
-}
-
-impl From<ServiceEdge> for ServiceEdgeWire {
-    fn from(edge: ServiceEdge) -> Self {
-        let remembered = edge.memory.remembered;
-        let live = |latency: u64| (!remembered).then_some(latency);
-        Self {
-            from: edge.from,
-            to: edge.to,
-            total_requests: edge.total_requests,
-            failed_requests: edge.failed_requests,
-            error_rate: edge.error_rate,
-            p50_latency_ns: live(edge.p50_latency_ns),
-            p95_latency_ns: live(edge.p95_latency_ns),
-            p99_latency_ns: live(edge.p99_latency_ns),
-            baseline_p50_latency_ns: edge.baseline_p50_latency_ns,
-            baseline_p95_latency_ns: edge.baseline_p95_latency_ns,
-            baseline_p99_latency_ns: edge.baseline_p99_latency_ns,
-            connection_type: edge.connection_type,
-            memory: edge.memory,
-        }
-    }
+    /// A one-hop dependency of an incident service with no calls in the window; counts are zero.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_traffic: bool,
 }
 
 /// One edge identity of the v4 metrics, summed over `trace_stream` and `agent_env`.
@@ -637,84 +556,40 @@ mod tests {
         assert!(node.p50_server_ns.is_none());
         assert!(node.unattributed_inbound.is_none());
         assert!(node.instances.is_none());
-        assert_eq!(node.memory, ItemMemory::default());
+        assert!(!node.no_traffic);
     }
 
     #[test]
-    fn test_item_memory_is_flattened_and_omitted_when_empty() {
-        let node = ServiceNode::default();
-        let val = serde_json::to_value(&node).unwrap();
-        for key in ["state", "remembered", "last_seen", "expected", "memory"] {
-            assert!(val.get(key).is_none(), "{key} must be omitted");
-        }
+    fn test_no_traffic_is_omitted_unless_set() {
+        let node = serde_json::to_value(ServiceNode::default()).unwrap();
+        assert!(node.get("no_traffic").is_none());
         let edge = ServiceEdge {
-            memory: ItemMemory {
-                state: Some(GraphState::Silent),
-                remembered: true,
-                last_seen: Some(1_700_000_000_000_000),
-                expected: Some(Expected {
-                    window_minutes: 15,
-                    calls: 12.5,
-                }),
-            },
+            no_traffic: true,
             ..Default::default()
         };
         let val = serde_json::to_value(&edge).unwrap();
-        assert_eq!(val["state"], "silent");
-        assert_eq!(val["remembered"], true);
-        assert_eq!(val["last_seen"], 1_700_000_000_000_000_i64);
-        assert_eq!(val["expected"]["window_minutes"], 15);
-        assert_eq!(val["expected"]["calls"], 12.5);
+        assert_eq!(val["no_traffic"], true);
+        assert_eq!(val["p95_latency_ns"], 0);
         let back: ServiceEdge = serde_json::from_value(val).unwrap();
-        assert_eq!(back.memory, edge.memory);
-        let idle = serde_json::to_value(GraphState::Idle).unwrap();
-        assert_eq!(idle, "idle");
+        assert!(back.no_traffic);
     }
 
     #[test]
-    fn test_a_remembered_only_edge_carries_no_latency_but_a_live_edge_keeps_its_shape() {
-        let edge = |remembered| ServiceEdge {
-            from: Some("a".to_string()),
-            to: "b".to_string(),
-            memory: ItemMemory {
-                remembered,
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        let live = serde_json::to_value(edge(false)).unwrap();
-        for key in ["p50_latency_ns", "p95_latency_ns", "p99_latency_ns"] {
-            assert_eq!(live[key], 0, "{key}");
-        }
-        let kept = serde_json::to_value(edge(true)).unwrap();
-        for key in ["p50_latency_ns", "p95_latency_ns", "p99_latency_ns"] {
-            assert!(kept.get(key).is_none(), "{key}");
-        }
-        assert_eq!(kept["total_requests"], 0);
-        assert_eq!(kept["remembered"], true);
-        let back: ServiceEdge = serde_json::from_value(kept).unwrap();
-        assert_eq!(back.p95_latency_ns, 0);
-    }
-
-    #[test]
-    fn test_topology_meta_remembered_fields() {
+    fn test_topology_meta_neighbourhood_status() {
         let val = serde_json::to_value(TopologyMeta::default()).unwrap();
-        assert!(val.get("remembered").is_none());
-        assert!(val.get("quiet_streams").is_none());
+        assert!(val.get("neighbourhood").is_none());
         for (status, name) in [
-            (RememberedStatus::Ok, "ok"),
-            (RememberedStatus::SkippedLarge, "skipped_large"),
-            (RememberedStatus::Truncated, "truncated"),
-            (RememberedStatus::Failed, "failed"),
+            (NeighbourhoodStatus::Ok, "ok"),
+            (NeighbourhoodStatus::SkippedLarge, "skipped_large"),
+            (NeighbourhoodStatus::Truncated, "truncated"),
+            (NeighbourhoodStatus::Failed, "failed"),
         ] {
             let meta = TopologyMeta {
-                remembered: Some(status),
-                quiet_streams: vec!["default".to_string()],
+                neighbourhood: Some(status),
                 ..Default::default()
             };
             let val = serde_json::to_value(&meta).unwrap();
-            assert_eq!(val["remembered"], name);
-            assert_eq!(val["quiet_streams"][0], "default");
+            assert_eq!(val["neighbourhood"], name);
         }
     }
 }

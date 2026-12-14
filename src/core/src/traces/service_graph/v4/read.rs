@@ -16,7 +16,7 @@
 //! Read side of service graph v4: instant PromQL over the `traces_service_graph_*` metrics.
 
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeMap, HashMap},
     future::Future,
 };
 
@@ -26,29 +26,26 @@ use config::meta::{
         EdgeIdentity, MetricEdge, MetricNode, TopologyInput, TopologyMeta, UnresolvedCounts,
     },
 };
-use promql_service::search::ResultCache;
+use promql_service::search::CallerKind;
 
 use super::{
     PROCESSED_TIMESTAMP_STREAM,
-    remembered::{EdgeKey, EdgeSeries, Grid, NodeSeries, RememberedRead, processed_slices},
     resolve::{
         CLIENT_TYPE_USER, CLIENT_USER, REASON_AMBIGUOUS, REASON_CARDINALITY, REASON_IP_ONLY,
         REASON_NO_PEER,
     },
+    slices::{EdgeKey, EdgeSeries, EdgeSlices, Grid, SLICE_MICROS},
     writer::{
         LABEL_TRACE_STREAM, M_AGENT_INSTANCES, M_CLIENT_SECONDS, M_REQUEST_FAILED_TOTAL,
         M_REQUEST_TOTAL, M_SERVER_FAILED_TOTAL, M_SERVER_SECONDS, M_UNRESOLVED_TOTAL,
     },
 };
 
-/// The remembered read's step; one slice per point.
-const SLICE_STEP_MICROS: i64 = 300_000_000;
-/// The slices of the first stream-totals read: the last hour and the slice before it, since the
-/// linker judges up to an hour before the read's end.
-const RECENT_SLICES: usize = 13;
 /// The extra millisecond makes consecutive slices meet, as in the live read.
 const SLICE_RANGE: &str = "300001ms";
 const SLICE_EDGE_BY: &str = "trace_stream, agent_env, client, server, client_type, connection_type";
+/// The day before a narrowed view's end, plus the millisecond the live read adds.
+const NEIGHBOURHOOD_RANGE_MS: i64 = 86_400_001;
 const EDGE_BY: &str = "client, client_type, server, connection_type";
 const EDGE_BY_ENV: &str = "client, client_type, server, connection_type, agent_env";
 const LABEL_AGENT_ENV: &str = "agent_env";
@@ -173,42 +170,24 @@ pub struct Fetched<T> {
     pub warnings: Vec<String>,
 }
 
-/// A remembered read that returned more series than the caller allows; none was converted.
+/// A read that returned more series than its caller allows; none was converted.
 #[derive(Debug, thiserror::Error)]
-#[error("the remembered read returned {0} series")]
+#[error("the read returned {0} series, past its cap")]
 pub struct TooManySeries(pub usize);
 
-/// Which series a read uses: the v4 rollup's, or the collector connector's when the org has no
-/// v4 output.
+/// Which series the live read used: the v4 rollup's, or the collector connector's when the org
+/// has no v4 output.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Source {
-    /// Decide from what the read finds.
-    Detect,
     V4,
     Collector,
 }
 
-/// How a remembered read is made.
+/// The most series a read may return, and each of its queries' engine timeout in seconds.
 #[derive(Clone, Copy, Debug)]
-pub struct RememberedOpts {
-    pub source: Source,
-    /// Past this many series the read fails with [TooManySeries] before converting any.
-    pub max_series: Option<usize>,
-    /// The earliest time that needs its fourteen-day baseline, when before the usual grid's.
-    pub baseline_from: Option<i64>,
-    /// Each query's engine timeout in seconds; the engine's default when none.
-    pub timeout_secs: Option<i64>,
-}
-
-impl RememberedOpts {
-    pub fn new(source: Source) -> Self {
-        Self {
-            source,
-            max_series: None,
-            baseline_from: None,
-            timeout_secs: None,
-        }
-    }
+pub struct ReadBudget {
+    pub max_series: usize,
+    pub timeout_secs: i64,
 }
 
 /// Every edge with traffic in the range per environment and trace stream, where names repeat.
@@ -297,16 +276,78 @@ pub async fn instant_fetched(
     query: &str,
     at_micros: i64,
 ) -> Result<Fetched<Vec<InstantValue>>, anyhow::Error> {
-    let step = INSTANT_STEP_MICROS;
-    let response = run_query(
-        org,
-        query,
-        (at_micros, at_micros, step),
-        None,
-        ResultCache::Use,
-        0,
-    )
-    .await?;
+    instant_within(org, query, at_micros, 0).await
+}
+
+/// Runs one range query over `[start, end]` evaluated every `step` microseconds.
+pub async fn range(
+    org: &str,
+    query: &str,
+    start: i64,
+    end: i64,
+    step: i64,
+) -> Result<Vec<RangeValue>, anyhow::Error> {
+    let response = run_query(org, query, (start, end, step), CallerKind::Interactive, 0).await?;
+    Ok(matrix_of(response, query)?.value)
+}
+
+/// Sum of a scalar-shaped result (`sum(...)`); no rows or NaN read as zero.
+pub fn scalar_sum(rows: &[InstantValue]) -> f64 {
+    rows.iter().map(|r| count(r.sample.value)).sum()
+}
+
+/// Reads the current graph plus the previous same-length range for baselines, and says which
+/// series it came from.
+pub async fn fetch_topology(
+    org: &str,
+    filter: &ReadFilter,
+    start: i64,
+    end: i64,
+) -> Result<(TopologyInput, TopologyMeta, Source), anyhow::Error> {
+    fetch_topology_with(filter, start, end, |q, at| async move {
+        instant(org, &q, at).await
+    })
+    .await
+}
+
+/// The edges touching `services` that carried calls in the day before `at`, from `source`'s
+/// series. Past `budget.max_series` rows it fails with [TooManySeries].
+pub async fn fetch_neighbourhood(
+    org: &str,
+    filter: &ReadFilter,
+    services: &[String],
+    at: i64,
+    (source, budget): (Source, ReadBudget),
+) -> Result<Fetched<Vec<MetricEdge>>, anyhow::Error> {
+    let run = |q: String| async move { instant_within(org, &q, at, budget.timeout_secs).await };
+    fetch_neighbourhood_with(filter, services, (source, budget.max_series), run).await
+}
+
+/// Calls and failed calls per slice of the v4 edges touching `services`, read on background
+/// queriers. Past `budget.max_series` series it fails with [TooManySeries].
+pub async fn fetch_edge_slices(
+    org: &str,
+    filter: &ReadFilter,
+    services: &[String],
+    grid: Grid,
+    budget: ReadBudget,
+) -> Result<Fetched<EdgeSlices>, anyhow::Error> {
+    let run = |q: String| async move {
+        let range = (grid.start, grid.end(), SLICE_MICROS);
+        range_background(org, &q, range, budget.timeout_secs).await
+    };
+    fetch_edge_slices_with(filter, services, (grid, budget.max_series), run).await
+}
+
+/// [instant_fetched] with an engine timeout in seconds; 0 is the engine's default.
+async fn instant_within(
+    org: &str,
+    query: &str,
+    at_micros: i64,
+    timeout_secs: i64,
+) -> Result<Fetched<Vec<InstantValue>>, anyhow::Error> {
+    let at = (at_micros, at_micros, INSTANT_STEP_MICROS);
+    let response = run_query(org, query, at, CallerKind::Interactive, timeout_secs).await?;
     let value = match response.value {
         Value::Vector(v) => v,
         Value::Instant(i) => vec![i],
@@ -322,37 +363,15 @@ pub async fn instant_fetched(
     })
 }
 
-/// Runs one range query over `[start, end]` evaluated every `step` microseconds. The engine's
-/// warnings (a truncated or partial result) come back with the series.
-pub async fn range(
-    org: &str,
-    query: &str,
-    start: i64,
-    end: i64,
-    step: i64,
-    use_cache: Option<bool>,
-) -> Result<Fetched<Vec<RangeValue>>, anyhow::Error> {
-    let response = run_query(
-        org,
-        query,
-        (start, end, step),
-        use_cache,
-        ResultCache::Use,
-        0,
-    )
-    .await?;
-    matrix_of(response, query)
-}
-
-/// [range] for a read that remembers its own result: the engine's result cache is neither read
-/// nor written. A `timeout_secs` of 0 is the engine's default.
-async fn range_uncached(
+/// [range] past the result cache, which would keep the zeros of slices the rollup has not
+/// written yet.
+async fn range_background(
     org: &str,
     query: &str,
     range: (i64, i64, i64),
     timeout_secs: i64,
 ) -> Result<Fetched<Vec<RangeValue>>, anyhow::Error> {
-    let response = run_query(org, query, range, None, ResultCache::Bypass, timeout_secs).await?;
+    let response = run_query(org, query, range, CallerKind::Background, timeout_secs).await?;
     matrix_of(response, query)
 }
 
@@ -375,232 +394,75 @@ fn matrix_of(
     })
 }
 
-/// Sum of a scalar-shaped result (`sum(...)`); no rows or NaN read as zero.
-pub fn scalar_sum(rows: &[InstantValue]) -> f64 {
-    rows.iter().map(|r| count(r.sample.value)).sum()
-}
-
-/// Reads the current graph plus the previous same-length range for baselines, and says which
-/// series it came from.
-pub async fn fetch_topology(
-    org: &str,
+async fn fetch_neighbourhood_with<F, Fut>(
     filter: &ReadFilter,
-    start: i64,
-    end: i64,
-) -> Result<(TopologyInput, TopologyMeta, Source), anyhow::Error> {
-    fetch_topology_with(filter, start, end, |q, at| async move {
-        instant(org, &q, at).await
-    })
-    .await
-}
-
-/// Reads fourteen days of call, node and coverage slices ending at `end`, narrowed to edges
-/// touching `services` when given. Internal callers pass no viewer, as `instant` does. A result
-/// with warnings comes back empty, and one past `max_series` fails with [TooManySeries]; neither
-/// is converted to dense arrays.
-pub async fn fetch_remembered(
-    org: &str,
-    filter: &ReadFilter,
-    services: Option<&[String]>,
-    (end, flush_secs): (i64, i64),
-    opts: RememberedOpts,
-) -> Result<Fetched<RememberedRead>, anyhow::Error> {
-    let timeout_secs = opts.timeout_secs.unwrap_or(0);
-    let run = |query: String, grid: Grid| async move {
-        let range = (grid.start, grid.end(), SLICE_STEP_MICROS);
-        range_uncached(org, &query, range, timeout_secs).await
-    };
-    fetch_remembered_with(filter, services, (end, flush_secs), opts, run).await
-}
-
-/// Failed calls per slice on the grid of `read`, read like its call totals.
-pub async fn fetch_failed(
-    org: &str,
-    filter: &ReadFilter,
-    services: Option<&[String]>,
-    read: &RememberedRead,
-) -> Result<Fetched<Vec<EdgeSeries>>, anyhow::Error> {
-    let grid = &read.grid;
-    let run = |q: String| async move {
-        let range = (grid.start, grid.end(), SLICE_STEP_MICROS);
-        range_uncached(org, &q, range, 0).await
-    };
-    fetch_failed_with(filter, services, read.v4_only, grid, run).await
-}
-
-async fn fetch_failed_with<F, Fut>(
-    filter: &ReadFilter,
-    services: Option<&[String]>,
-    v4_only: bool,
-    grid: &Grid,
+    services: &[String],
+    (source, max_series): (Source, usize),
     run: F,
-) -> Result<Fetched<Vec<EdgeSeries>>, anyhow::Error>
+) -> Result<Fetched<Vec<MetricEdge>>, anyhow::Error>
 where
     F: Fn(String) -> Fut,
-    Fut: Future<Output = Result<Fetched<Vec<RangeValue>>, anyhow::Error>>,
+    Fut: Future<Output = Result<Fetched<Vec<InstantValue>>, anyhow::Error>>,
 {
-    let queries = q_edge_slices(M_REQUEST_FAILED_TOTAL, filter, services, v4_only)
-        .map_err(anyhow::Error::msg)?;
-    let rows = run_all(&queries, run).await?;
-    let Fetched { value, warnings } = rows;
+    let queries =
+        q_neighbourhood(filter, services, source == Source::V4).map_err(anyhow::Error::msg)?;
+    let Fetched {
+        value: mut rows,
+        warnings,
+    } = run_all(&queries, run).await?;
+    ensure_series(rows.len(), max_series)?;
+    if let Some(env) = filter.agent_env.as_deref() {
+        rows.retain(|r| in_env(r, env));
+    }
     Ok(Fetched {
-        value: edge_series_from(value, grid, filter.agent_env.as_deref()),
+        value: neighbourhood_edges(&rows),
         warnings,
     })
 }
 
-async fn fetch_remembered_with<F, Fut>(
+async fn fetch_edge_slices_with<F, Fut>(
     filter: &ReadFilter,
-    services: Option<&[String]>,
-    (end, flush_secs): (i64, i64),
-    RememberedOpts {
-        source,
-        max_series,
-        baseline_from,
-        ..
-    }: RememberedOpts,
-    run_on: F,
-) -> Result<Fetched<RememberedRead>, anyhow::Error>
+    services: &[String],
+    (grid, max_series): (Grid, usize),
+    run: F,
+) -> Result<Fetched<EdgeSlices>, anyhow::Error>
 where
-    F: Fn(String, Grid) -> Fut,
+    F: Fn(String) -> Fut,
     Fut: Future<Output = Result<Fetched<Vec<RangeValue>>, anyhow::Error>>,
 {
-    let grid = Grid::reaching_back(end, baseline_from);
-    let recent = grid.tail(RECENT_SLICES);
+    let queries = |metric| q_edge_slices(metric, filter, services).map_err(anyhow::Error::msg);
+    let (calls_queries, failed_queries) =
+        (queries(M_REQUEST_TOTAL)?, queries(M_REQUEST_FAILED_TOTAL)?);
+    let (calls, failed) = futures::future::join(
+        run_all(&calls_queries, &run),
+        run_all(&failed_queries, &run),
+    )
+    .await;
+    let (calls, failed) = (calls?, failed?);
+    ensure_series(calls.value.len() + failed.value.len(), max_series)?;
     let env = filter.agent_env.as_deref();
-    let run = |q: String| run_on(q, grid);
-    let edge_queries = |v4_only| q_edge_slices(M_REQUEST_TOTAL, filter, services, v4_only);
-    let mut v4_only = source != Source::Collector;
-    let (mut edges, coverage, totals) = if v4_only {
-        let coverage_query = q_coverage(filter).map_err(anyhow::Error::msg)?;
-        let totals_query = q_stream_totals(filter, None).map_err(anyhow::Error::msg)?;
-        let (edges, coverage, totals) = futures::future::join3(
-            run_all(&edge_queries(true).map_err(anyhow::Error::msg)?, &run),
-            run_all(&[coverage_query], &run),
-            run_all(&[totals_query], |q| run_on(q, recent)),
-        )
-        .await;
-        (edges?, coverage?, totals?)
-    } else {
-        let edges = run_all(&edge_queries(false).map_err(anyhow::Error::msg)?, &run).await?;
-        (edges, Fetched::default(), Fetched::default())
-    };
-    let no_v4_output = edges.value.is_empty() && coverage.value.is_empty();
-    if source == Source::Detect && filter.reads_every_stream() && no_v4_output {
-        v4_only = false;
-        edges = run_all(&edge_queries(false).map_err(anyhow::Error::msg)?, &run).await?;
-    }
-    let unread = |warnings: Vec<String>| Fetched {
-        value: RememberedRead {
-            grid,
-            edges: vec![],
-            nodes: vec![],
-            v4_only,
-            coverage: BTreeMap::new(),
-            stream_totals: BTreeMap::new(),
-        },
-        warnings,
-    };
-    let warnings: Vec<String> = [&edges.warnings, &coverage.warnings, &totals.warnings]
-        .into_iter()
-        .flatten()
-        .cloned()
-        .collect();
-    if !warnings.is_empty() {
-        return Ok(unread(warnings));
-    }
-    let edge_rows = edges.value.len();
-    ensure_series(edge_rows, max_series)?;
-    let edge_series = edge_series_from(edges.value, &grid, env);
-    let node_query =
-        q_node_slices(filter, services, &edge_series, v4_only).map_err(anyhow::Error::msg)?;
-    let nodes = run_all(&[node_query], &run).await?;
-    if !nodes.warnings.is_empty() {
-        return Ok(unread(nodes.warnings));
-    }
-    ensure_series(edge_rows + nodes.value.len(), max_series)?;
-    let coverage = coverage_from(coverage.value, &grid, flush_secs);
-    let recent_totals = stream_totals_from(totals.value, &recent);
-    let unproven = streams_to_total(&coverage, &recent_totals);
-    let totals = run_totals(filter, &unproven, &run).await?;
-    if !totals.warnings.is_empty() {
-        return Ok(unread(totals.warnings));
-    }
     Ok(Fetched {
-        value: RememberedRead {
+        value: EdgeSlices {
             grid,
-            edges: edge_series,
-            nodes: node_series_from(nodes.value, &grid),
-            v4_only,
-            coverage,
-            stream_totals: stream_totals_from(totals.value, &grid),
+            calls: edge_series_from(calls.value, &grid, env),
+            failed: edge_series_from(failed.value, &grid, env),
         },
-        warnings: vec![],
+        warnings: [calls.warnings, failed.warnings].concat(),
     })
 }
 
-/// The fourteen-day totals of `streams`, none when there are none to read.
-async fn run_totals<F, Fut>(
-    filter: &ReadFilter,
-    streams: &[String],
-    run: F,
-) -> Result<Fetched<Vec<RangeValue>>, anyhow::Error>
+fn ensure_series(rows: usize, max: usize) -> Result<(), TooManySeries> {
+    if rows > max {
+        return Err(TooManySeries(rows));
+    }
+    Ok(())
+}
+
+/// Runs every query to completion, so none is dropped mid-search, then joins their rows.
+async fn run_all<T, F, Fut>(queries: &[String], run: F) -> Result<Fetched<Vec<T>>, anyhow::Error>
 where
     F: Fn(String) -> Fut,
-    Fut: Future<Output = Result<Fetched<Vec<RangeValue>>, anyhow::Error>>,
-{
-    if streams.is_empty() {
-        return Ok(Fetched::default());
-    }
-    let query = q_stream_totals(filter, Some(streams)).map_err(anyhow::Error::msg)?;
-    run_all(&[query], run).await
-}
-
-/// Streams with a processed slice whose recent calls do not prove they are busy at every
-/// reference slice a view of the read can use; only these can read quiet.
-fn streams_to_total(
-    coverage: &BTreeMap<String, Vec<bool>>,
-    recent: &BTreeMap<String, Vec<f64>>,
-) -> Vec<String> {
-    coverage
-        .iter()
-        .filter(|(stream, processed)| {
-            !recent
-                .get(*stream)
-                .is_some_and(|c| busy_throughout(processed, c))
-        })
-        .map(|(stream, _)| stream.clone())
-        .collect()
-}
-
-/// Whether the last processed slice at or before each of `calls`' slices, the tail of
-/// `processed`, lies inside it and carried calls.
-fn busy_throughout(processed: &[bool], calls: &[f64]) -> bool {
-    let first = processed.len().saturating_sub(calls.len());
-    (first..processed.len()).all(|cap| {
-        let reference = processed[..=cap].iter().rposition(|p| *p);
-        reference
-            .and_then(|i| i.checked_sub(first))
-            .and_then(|i| calls.get(i))
-            .is_some_and(|c| *c > 0.0)
-    })
-}
-
-fn ensure_series(rows: usize, max: Option<usize>) -> Result<(), TooManySeries> {
-    match max {
-        Some(max) if rows > max => Err(TooManySeries(rows)),
-        _ => Ok(()),
-    }
-}
-
-/// Runs every query to completion, so none is dropped mid-search, then joins their series.
-async fn run_all<F, Fut>(
-    queries: &[String],
-    run: F,
-) -> Result<Fetched<Vec<RangeValue>>, anyhow::Error>
-where
-    F: Fn(String) -> Fut,
-    Fut: Future<Output = Result<Fetched<Vec<RangeValue>>, anyhow::Error>>,
+    Fut: Future<Output = Result<Fetched<Vec<T>>, anyhow::Error>>,
 {
     let mut joined = Fetched {
         value: vec![],
@@ -799,12 +661,12 @@ fn assemble(
     Ok((input, meta))
 }
 
+/// A `timeout_secs` of 0 is the engine's default.
 async fn run_query(
     org: &str,
     query: &str,
     (start, end, step): (i64, i64, i64),
-    use_cache: Option<bool>,
-    result_cache: ResultCache,
+    kind: CallerKind,
     timeout_secs: i64,
 ) -> Result<promql_service::search::SearchResponse, anyhow::Error> {
     let req = promql_service::MetricsQueryRequest {
@@ -813,7 +675,7 @@ async fn run_query(
         end,
         step,
         query_exemplars: false,
-        use_cache,
+        use_cache: None,
         search_type: Some(config::meta::search::SearchEventType::Other),
         search_event_context: None,
         regions: vec![],
@@ -827,7 +689,7 @@ async fn run_query(
         .enabled;
     let trace_id = config::ider::generate_trace_id();
     let caller = ("", timeout_secs, is_super_cluster);
-    Ok(promql_service::search::search_with(&trace_id, org, &req, caller, result_cache).await?)
+    Ok(promql_service::search::search_with(&trace_id, org, &req, caller, kind).await?)
 }
 
 /// PromQL string-literal escaping; control characters other than newline are refused.
@@ -982,22 +844,14 @@ fn q_org_server_count(org_matcher: &str, range_ms: i64) -> String {
     )
 }
 
-/// One query per side when narrowed to `services`: a selector cannot match client or server.
+/// One query per side: a selector cannot match client or server.
 fn q_edge_slices(
     metric: &str,
     filter: &ReadFilter,
-    services: Option<&[String]>,
-    v4_only: bool,
+    services: &[String],
 ) -> Result<Vec<String>, String> {
-    let base = filter.edge_matcher(v4_only)?;
-    let matchers = match services {
-        Some(names) => ["client", "server"]
-            .into_iter()
-            .map(|label| Ok(join_matchers(&base, &label_in(label, names)?)))
-            .collect::<Result<Vec<_>, String>>()?,
-        None => vec![base],
-    };
-    Ok(matchers
+    let sides = narrowed_sides(&filter.edge_matcher(true)?, services)?;
+    Ok(sides
         .iter()
         .map(|m| {
             format!(
@@ -1008,55 +862,26 @@ fn q_edge_slices(
         .collect())
 }
 
-/// Nodes of `services` and of every edge endpoint read, so neighbours carry a state too.
-fn q_node_slices(
+/// The live read's request counts over the day before the view's end, one query per side.
+fn q_neighbourhood(
     filter: &ReadFilter,
-    services: Option<&[String]>,
-    edges: &[EdgeSeries],
+    services: &[String],
     v4_only: bool,
-) -> Result<String, String> {
-    let base = filter.node_matcher(v4_only)?;
-    let matcher = match services {
-        Some(names) => {
-            let mut wanted: BTreeSet<&String> = names.iter().collect();
-            for e in edges {
-                wanted.extend(
-                    [&e.key.client, &e.key.server]
-                        .into_iter()
-                        .filter(|n| !n.is_empty()),
-                );
-            }
-            let wanted: Vec<String> = wanted.into_iter().cloned().collect();
-            join_matchers(&base, &label_in("server", &wanted)?)
-        }
-        None => base,
-    };
-    Ok(format!(
-        "sum by ({LABEL_TRACE_STREAM}, server) (increase({}[{SLICE_RANGE}]))",
-        selector(&format!("{M_SERVER_SECONDS}_count"), &matcher)
-    ))
+) -> Result<Vec<String>, String> {
+    let sides = narrowed_sides(&filter.edge_matcher(v4_only)?, services)?;
+    let by_env = filter.agent_env.is_some();
+    Ok(sides
+        .iter()
+        .map(|m| q_requests(m, by_env, NEIGHBOURHOOD_RANGE_MS))
+        .collect())
 }
 
-/// The rollup's marks per slice, one series per trace stream; it carries no `agent_env`.
-fn q_coverage(filter: &ReadFilter) -> Result<String, String> {
-    Ok(format!(
-        "count_over_time({}[5m])",
-        selector(PROCESSED_TIMESTAMP_STREAM, &filter.node_matcher(true)?)
-    ))
-}
-
-/// Calls per slice of each trace stream, or of `only`, over every service and environment, so a
-/// read narrowed to some services still sees whether the stream is busy.
-fn q_stream_totals(filter: &ReadFilter, only: Option<&[String]>) -> Result<String, String> {
-    let matcher = filter.stream_matcher(true)?.unwrap_or_default();
-    let matcher = match only {
-        Some(streams) => join_matchers(&matcher, &label_in(LABEL_TRACE_STREAM, streams)?),
-        None => matcher,
-    };
-    Ok(format!(
-        "sum by ({LABEL_TRACE_STREAM}) (increase({}[{SLICE_RANGE}]))",
-        selector(M_REQUEST_TOTAL, &matcher)
-    ))
+/// `base` narrowed to edges whose client, then whose server, is one of `services`.
+fn narrowed_sides(base: &str, services: &[String]) -> Result<[String; 2], String> {
+    Ok([
+        join_matchers(base, &label_in("client", services)?),
+        join_matchers(base, &label_in("server", services)?),
+    ])
 }
 
 fn join_matchers(a: &str, b: &str) -> String {
@@ -1133,50 +958,30 @@ fn merge_variants(
     }
 }
 
-fn node_series_from(rows: Vec<RangeValue>, grid: &Grid) -> Vec<NodeSeries> {
-    let mut nodes: BTreeMap<(String, String), Vec<f64>> = BTreeMap::new();
-    for row in rows {
-        let key = (
-            row.labels.get_value(LABEL_TRACE_STREAM),
-            row.labels.get_value("server"),
-        );
-        if !key.1.is_empty() {
-            nodes.insert(key, dense(row.samples, grid));
-        }
-    }
-    nodes
+/// One edge per identity; a series that both sides of the narrowed read returned counts once.
+fn neighbourhood_edges(rows: &[InstantValue]) -> Vec<MetricEdge> {
+    let series: BTreeMap<(EdgeIdentity, String), f64> = edge_stream_rows(rows)
         .into_iter()
-        .map(|((trace_stream, server), calls)| NodeSeries {
-            trace_stream,
-            server,
-            calls,
-        })
-        .collect()
-}
-
-fn coverage_from(
-    rows: Vec<RangeValue>,
-    grid: &Grid,
-    flush_secs: i64,
-) -> BTreeMap<String, Vec<bool>> {
-    rows.into_iter()
-        .filter_map(|row| {
-            let stream = row.labels.get_value(LABEL_TRACE_STREAM);
-            let counts = dense(row.samples, grid);
-            (!stream.is_empty()).then(|| (stream, processed_slices(&counts, grid, flush_secs)))
-        })
-        .collect()
-}
-
-fn stream_totals_from(rows: Vec<RangeValue>, grid: &Grid) -> BTreeMap<String, Vec<f64>> {
-    rows.into_iter()
-        .map(|row| {
-            (
-                row.labels.get_value(LABEL_TRACE_STREAM),
-                dense(row.samples, grid),
-            )
-        })
-        .filter(|(stream, _)| !stream.is_empty())
+        .filter(|(id, ..)| drawn(id))
+        .map(|(id, stream, v)| ((id, stream), count(v)))
+        .collect();
+    let mut edges: BTreeMap<EdgeIdentity, MetricEdge> = BTreeMap::new();
+    for ((id, stream), v) in series {
+        let e = edges.entry(id).or_default();
+        e.requests += v;
+        add_stream(&mut e.streams, stream, v);
+    }
+    edges
+        .into_iter()
+        .map(
+            |((client, client_type, server, connection_type), e)| MetricEdge {
+                client,
+                client_type,
+                server,
+                connection_type,
+                ..e
+            },
+        )
         .collect()
 }
 
@@ -1267,14 +1072,16 @@ pub(super) fn secs_to_ns(v: f64) -> Option<u64> {
 /// The engine skips a matcher on a label the stream never stored, so the filter is re-applied here.
 fn scope_to_env(results: &mut [Vec<InstantValue>], env: &str) {
     for idx in IDX_EDGE_FAMILY {
-        results[idx].retain(|r| {
-            r.labels
-                .iter()
-                .find(|l| l.name == LABEL_AGENT_ENV)
-                .map_or("", |l| l.value.as_str())
-                == env
-        });
+        results[idx].retain(|r| in_env(r, env));
     }
+}
+
+fn in_env(r: &InstantValue, env: &str) -> bool {
+    r.labels
+        .iter()
+        .find(|l| l.name == LABEL_AGENT_ENV)
+        .map_or("", |l| l.value.as_str())
+        == env
 }
 
 fn count_map(rows: &[(String, f64)]) -> HashMap<String, f64> {
@@ -1470,6 +1277,7 @@ mod tests {
     const ISSUED_FILTERED: usize = 12;
     /// Where the two org-scope queries start among the issued queries of a filtered read.
     const ISSUED_ORG: usize = ISSUED_FILTERED - 2;
+    const WEDNESDAY_NOON: i64 = 1_796_817_600 * SECOND;
 
     /// One `request_total` series per `(client, agent_env)`; `None` env writes a null label cell.
     struct RequestTotalProvider {
@@ -2949,7 +2757,9 @@ mod tests {
         assert_eq!(expand_quantiles(unfiltered).len(), PLAN_LEN_UNFILTERED);
     }
 
-    const WEDNESDAY_NOON: i64 = 1_796_817_600 * SECOND;
+    fn day_grid() -> Grid {
+        Grid::spanning(WEDNESDAY_NOON - 24 * 3600 * SECOND, WEDNESDAY_NOON)
+    }
 
     fn slice_row(labels: &[(&str, &str)], grid: &Grid, points: &[(usize, f64)]) -> RangeValue {
         RangeValue {
@@ -2985,36 +2795,24 @@ mod tests {
         ]
     }
 
-    /// Answers each query by its metric and records the text.
-    #[derive(Default)]
-    struct Canned {
-        edges: Vec<RangeValue>,
-        /// Answers the per-stream total query.
-        totals: Vec<RangeValue>,
-        /// Answers an edge query that carries no `trace_stream` matcher.
-        collector: Vec<RangeValue>,
-        nodes: Vec<RangeValue>,
-        coverage: Vec<RangeValue>,
+    /// Answers the call and failed-call queries from canned rows and records the text.
+    struct Canned<T> {
+        calls: Vec<T>,
+        failed: Vec<T>,
         warnings: Vec<String>,
         asked: Mutex<Vec<String>>,
     }
 
-    impl Canned {
-        async fn answer(&self, query: String) -> Result<Fetched<Vec<RangeValue>>, anyhow::Error> {
-            self.asked.lock().unwrap().push(query.clone());
-            let value = if query.starts_with("sum by (trace_stream) (") {
-                self.totals.clone()
-            } else if query.contains(PROCESSED_TIMESTAMP_STREAM) {
-                self.coverage.clone()
-            } else if query.contains(M_SERVER_SECONDS) {
-                self.nodes.clone()
-            } else if query.contains("trace_stream!=\"\"") || query.contains("trace_stream=~") {
-                self.edges.clone()
-            } else {
-                self.collector.clone()
-            };
+    impl<T: Clone> Canned<T> {
+        async fn answer(&self, query: String) -> Result<Fetched<Vec<T>>, anyhow::Error> {
+            let failed = query.contains(M_REQUEST_FAILED_TOTAL);
+            self.asked.lock().unwrap().push(query);
             Ok(Fetched {
-                value,
+                value: if failed {
+                    self.failed.clone()
+                } else {
+                    self.calls.clone()
+                },
                 warnings: self.warnings.clone(),
             })
         }
@@ -3024,72 +2822,65 @@ mod tests {
         }
     }
 
-    async fn remembered(
-        canned: &Canned,
-        filter: &ReadFilter,
-        services: Option<&[String]>,
-    ) -> Result<Fetched<RememberedRead>, anyhow::Error> {
-        remembered_from(canned, filter, services, Source::Detect).await
+    impl<T> Default for Canned<T> {
+        fn default() -> Self {
+            Self {
+                calls: vec![],
+                failed: vec![],
+                warnings: vec![],
+                asked: Mutex::new(vec![]),
+            }
+        }
     }
 
-    async fn remembered_from(
-        canned: &Canned,
+    async fn slices(
+        canned: &Canned<RangeValue>,
         filter: &ReadFilter,
-        services: Option<&[String]>,
-        source: Source,
-    ) -> Result<Fetched<RememberedRead>, anyhow::Error> {
-        let at = (WEDNESDAY_NOON, 60);
-        let opts = RememberedOpts::new(source);
-        fetch_remembered_with(filter, services, at, opts, |q, _| canned.answer(q)).await
+        max_series: usize,
+    ) -> Result<Fetched<EdgeSlices>, anyhow::Error> {
+        let services = ["b".to_string()];
+        let budget = (day_grid(), max_series);
+        fetch_edge_slices_with(filter, &services, budget, |q| canned.answer(q)).await
+    }
+
+    async fn neighbourhood(
+        canned: &Canned<InstantValue>,
+        filter: &ReadFilter,
+        (source, max_series): (Source, usize),
+    ) -> Result<Fetched<Vec<MetricEdge>>, anyhow::Error> {
+        let services = ["b".to_string()];
+        let budget = (source, max_series);
+        fetch_neighbourhood_with(filter, &services, budget, |q| canned.answer(q)).await
     }
 
     #[test]
-    fn test_remembered_queries_read_slices_on_the_meeting_range() {
-        let queries = q_edge_slices(M_REQUEST_TOTAL, &filter(None, None), None, true).unwrap();
-        assert_eq!(
-            queries,
-            [format!(
-                "sum by (trace_stream, agent_env, client, server, client_type, connection_type) \
-                 (increase({M_REQUEST_TOTAL}{{trace_stream!=\"\"}}[300001ms]))"
-            )]
-        );
+    fn test_edge_slice_queries_read_both_sides_of_v4_edges_on_the_meeting_range() {
+        let services = ["x".to_string(), "y.z".to_string()];
         let narrowed = q_edge_slices(
             M_REQUEST_FAILED_TOTAL,
             &filter(Some("a"), Some("prod")),
-            Some(&["x".to_string(), "y.z".to_string()]),
-            true,
+            &services,
         )
         .unwrap();
-        assert_eq!(narrowed.len(), 2);
-        assert!(
-            narrowed[0].contains(
-                "{trace_stream=\"a\",agent_env=\"prod\",client=~\"x|y\\\\.z\"}[300001ms]"
-            )
-        );
-        assert!(narrowed[1].contains(",server=~\"x|y\\\\.z\"}"));
-        assert!(narrowed[0].starts_with("sum by (trace_stream, agent_env"));
-        let coverage = q_coverage(&visible(None)).unwrap();
         assert_eq!(
-            coverage,
-            format!("count_over_time({PROCESSED_TIMESTAMP_STREAM}{{{VISIBLE}}}[5m])")
+            narrowed,
+            ["client", "server"].map(|side| format!(
+                "sum by (trace_stream, agent_env, client, server, client_type, connection_type) \
+                 (increase({M_REQUEST_FAILED_TOTAL}{{trace_stream=\"a\",agent_env=\"prod\",\
+                 {side}=~\"x|y\\\\.z\"}}[300001ms]))"
+            ))
         );
-        let nodes = q_node_slices(&filter(Some("a"), Some("prod")), None, &[], true).unwrap();
-        assert_eq!(
-            nodes,
-            format!(
-                "sum by (trace_stream, server) \
-                 (increase({M_SERVER_SECONDS}_count{{trace_stream=\"a\"}}[300001ms]))"
-            )
-        );
-        assert!(label_in("server", &[]).is_err());
+        let whole = q_edge_slices(M_REQUEST_TOTAL, &filter(None, None), &services).unwrap();
+        assert!(whole.iter().all(|q| q.contains(V4_ONLY)));
+        assert!(q_edge_slices(M_REQUEST_TOTAL, &filter(None, None), &[]).is_err());
     }
 
     #[tokio::test]
-    async fn test_remembered_read_builds_slices_coverage_and_scope() {
-        let grid = Grid::ending_at(WEDNESDAY_NOON);
+    async fn test_edge_slices_convert_rows_and_drop_what_is_not_drawn() {
+        let grid = day_grid();
         let last = grid.len - 1;
         let canned = Canned {
-            edges: vec![
+            calls: vec![
                 slice_row(
                     &edge_labels("s", "a", "b", "", ""),
                     &grid,
@@ -3102,7 +2893,7 @@ mod tests {
                     &[(last, 4.0), (last - 1, 1.0), (last - 2, f64::NAN)],
                 ),
                 slice_row(
-                    &edge_labels("s", "user", "a", "user", ""),
+                    &edge_labels("s", "user", "b", "user", ""),
                     &grid,
                     &[(last, 5.0)],
                 ),
@@ -3117,26 +2908,21 @@ mod tests {
                     &[(last, 9.0)],
                 ),
             ],
-            nodes: vec![slice_row(
-                &[("trace_stream", "s"), ("server", "b")],
+            failed: vec![slice_row(
+                &edge_labels("s", "a", "b", "", ""),
                 &grid,
-                &[(last, 7.0)],
-            )],
-            coverage: vec![slice_row(
-                &[("trace_stream", "s")],
-                &grid,
-                &[(last, 5.0), (last - 1, 4.0)],
+                &[(last, 3.0)],
             )],
             ..Default::default()
         };
-        let read = remembered(&canned, &filter(None, None), None)
+        let read = slices(&canned, &filter(None, None), 100)
             .await
             .unwrap()
             .value;
 
         assert_eq!(read.grid, grid);
-        assert_eq!(read.edges.len(), 2);
-        let ab = &read.edges[0];
+        assert_eq!(read.calls.len(), 2);
+        let ab = &read.calls[0];
         assert_eq!((ab.key.client.as_str(), ab.key.server.as_str()), ("a", "b"));
         assert_eq!(ab.calls[last], 4.0);
         // 2.6 rounds to 3 and the other variant adds 1; the NaN point reads as no calls
@@ -3146,19 +2932,19 @@ mod tests {
             (ab.client_type.as_str(), ab.connection_type.as_str()),
             ("queue", "rpc")
         );
-        let entry = &read.edges[1];
-        assert!(entry.is_entry());
-        assert_eq!(read.nodes.len(), 1);
-        assert_eq!(read.nodes[0].calls[last], 7.0);
-        assert!(read.coverage["s"][last]);
-        assert!(!read.coverage["s"][last - 1]);
-        // edges, coverage, the recent totals, the nodes, and the totals of `s`, processed once
-        assert_eq!(canned.asked().len(), 5);
+        assert!(read.calls[1].is_entry());
+        assert_eq!(read.failed.len(), 1);
+        assert_eq!(read.failed[0].calls[last], 3.0);
+        // both sides of both metrics
+        let asked = canned.asked();
+        assert_eq!(asked.len(), 4);
+        let failed = asked.iter().filter(|q| q.contains(M_REQUEST_FAILED_TOTAL));
+        assert_eq!(failed.count(), 2);
     }
 
     #[test]
     fn test_edge_series_move_one_variant_and_sum_several() {
-        let grid = Grid::ending_at(WEDNESDAY_NOON);
+        let grid = day_grid();
         let row = |types: (&str, &str), at: usize, v: f64| {
             slice_row(
                 &edge_labels("s", "a", "b", types.0, types.1),
@@ -3182,360 +2968,138 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_remembered_read_totals_cover_every_service_and_environment_of_a_stream() {
-        let grid = Grid::ending_at(WEDNESDAY_NOON);
-        let canned = Canned {
-            totals: vec![slice_row(
-                &[("trace_stream", "s")],
-                &grid,
-                &[(grid.len - 1, 80.0)],
-            )],
-            coverage: vec![slice_row(
-                &[("trace_stream", "s")],
-                &grid,
-                &[(grid.len - 1, 5.0)],
-            )],
-            ..Default::default()
-        };
-        let services = ["b".to_string()];
-        let read = remembered(&canned, &filter(Some("s"), Some("prod")), Some(&services))
-            .await
-            .unwrap()
-            .value;
-        assert_eq!(read.stream_totals["s"][grid.len - 1], 80.0);
-        let asked = canned.asked();
-        let queries: Vec<_> = asked
-            .iter()
-            .filter(|q| q.starts_with("sum by (trace_stream) ("))
-            .collect();
-        let totals = |matcher: &str| {
-            format!("sum by (trace_stream) (increase({M_REQUEST_TOTAL}{{{matcher}}}[300001ms]))")
-        };
-        assert_eq!(
-            queries,
-            [
-                &totals("trace_stream=\"s\""),
-                &totals("trace_stream=\"s\",trace_stream=~\"s\"")
-            ]
-        );
-    }
-
-    /// Answers the totals by the grid asked and notes the length of each totals grid.
-    async fn remembered_noting_totals(canned: &Canned) -> (RememberedRead, Vec<usize>) {
-        let totals_grids = Mutex::new(vec![]);
-        let read = fetch_remembered_with(
-            &visible(None),
-            None,
-            (WEDNESDAY_NOON, 60),
-            RememberedOpts::new(Source::V4),
-            |q, grid| {
-                if q.starts_with("sum by (trace_stream) (") {
-                    totals_grids.lock().unwrap().push(grid.len);
-                }
-                canned.answer(q)
-            },
-        )
-        .await
-        .unwrap()
-        .value;
-        (read, totals_grids.into_inner().unwrap())
-    }
-
-    fn processed_everywhere(stream: &str, grid: &Grid) -> RangeValue {
-        let all: Vec<(usize, f64)> = (0..grid.len).map(|i| (i, 5.0)).collect();
-        slice_row(&[("trace_stream", stream)], grid, &all)
-    }
-
-    #[tokio::test]
-    async fn test_a_busy_stream_is_not_read_for_fourteen_days() {
-        let grid = Grid::ending_at(WEDNESDAY_NOON);
-        let busy: Vec<(usize, f64)> = (0..grid.len).map(|i| (i, 40.0)).collect();
-        let canned = Canned {
-            totals: vec![slice_row(&[("trace_stream", "s")], &grid, &busy)],
-            coverage: vec![processed_everywhere("s", &grid)],
-            ..Default::default()
-        };
-        let (read, totals_grids) = remembered_noting_totals(&canned).await;
-        assert_eq!(totals_grids, [RECENT_SLICES]);
-        assert!(read.stream_totals.is_empty());
-        let states = super::super::remembered::compute_service_states(&read, grid.end(), 60, false);
-        assert!(states.quiet_streams.is_empty());
-    }
-
-    #[tokio::test]
-    async fn test_a_stream_zero_at_its_reference_slice_still_reads_quiet() {
-        let grid = Grid::ending_at(WEDNESDAY_NOON);
-        let history =
-            |until: usize| -> Vec<(usize, f64)> { (0..until).map(|i| (i, 40.0)).collect() };
-        let canned = Canned {
-            totals: vec![
-                slice_row(&[("trace_stream", "s")], &grid, &history(grid.len - 1)),
-                slice_row(&[("trace_stream", "busy")], &grid, &history(grid.len)),
-            ],
-            coverage: vec![
-                processed_everywhere("s", &grid),
-                processed_everywhere("busy", &grid),
-            ],
-            ..Default::default()
-        };
-        let (read, totals_grids) = remembered_noting_totals(&canned).await;
-        assert_eq!(totals_grids, [RECENT_SLICES, grid.len]);
-        let asked = canned.asked();
-        let second = asked
-            .iter()
-            .filter(|q| q.starts_with("sum by (trace_stream) ("))
-            .nth(1)
-            .unwrap();
-        assert!(second.contains("trace_stream=~\"s\"") && !second.contains("busy"));
-        let states = super::super::remembered::compute_service_states(&read, grid.end(), 60, false);
-        assert_eq!(states.quiet_streams, ["s"]);
-    }
-
-    #[test]
-    fn test_a_stream_is_busy_only_if_every_reference_slice_in_the_tail_carried_calls() {
-        let busy = vec![3.0; 4];
-        assert!(busy_throughout(&[true; 10], &busy));
-        // an unprocessed slice is judged at the processed one before it
-        let mut gap = vec![true; 10];
-        gap[8] = false;
-        assert!(busy_throughout(&gap, &busy));
-        let mut quiet = busy.clone();
-        quiet[1] = 0.0;
-        assert!(!busy_throughout(&[true; 10], &quiet));
-        // the reference of the first slice lies before the tail
-        gap[6] = false;
-        assert!(!busy_throughout(&gap, &busy));
-        assert!(!busy_throughout(&[false; 10], &busy));
-    }
-
-    #[tokio::test]
-    async fn test_remembered_read_keeps_only_the_selected_environment() {
-        let grid = Grid::ending_at(WEDNESDAY_NOON);
+    async fn test_edge_slices_keep_only_the_selected_environment() {
+        let grid = day_grid();
         let with_env = |env: &str| {
             let mut labels = edge_labels("s", "a", "b", "", "");
             labels.push(("agent_env", env));
             slice_row(&labels, &grid, &[(grid.len - 1, 3.0)])
         };
         let canned = Canned {
-            edges: vec![
-                with_env("prod"),
-                with_env("dev"),
-                slice_row(&edge_labels("s", "a", "c", "", ""), &grid, &[(0, 1.0)]),
-            ],
+            calls: vec![with_env("prod"), with_env("dev")],
             ..Default::default()
         };
-        let read = remembered(&canned, &filter(None, Some("prod")), None)
+        let read = slices(&canned, &filter(None, Some("prod")), 100)
             .await
             .unwrap()
             .value;
-        assert_eq!(read.edges.len(), 1);
-        assert_eq!(read.edges[0].key.agent_env, "prod");
+        assert_eq!(read.calls.len(), 1);
+        assert_eq!(read.calls[0].key.agent_env, "prod");
     }
 
     #[tokio::test]
-    async fn test_remembered_read_narrowed_to_services_reads_both_sides_and_their_nodes() {
-        let grid = Grid::ending_at(WEDNESDAY_NOON);
+    async fn test_edge_slices_past_the_series_cap_are_not_converted() {
+        let grid = day_grid();
+        let rows = ["a", "c"]
+            .map(|c| slice_row(&edge_labels("s", c, "b", "", ""), &grid, &[(0, 2.0)]))
+            .to_vec();
         let canned = Canned {
-            edges: vec![slice_row(
-                &edge_labels("s", "a", "b", "", ""),
-                &grid,
-                &[(0, 1.0)],
-            )],
+            failed: rows[..1].to_vec(),
+            calls: rows,
             ..Default::default()
         };
-        let services = ["b".to_string()];
-        remembered(&canned, &filter(None, None), Some(&services))
-            .await
-            .unwrap();
-        let asked = canned.asked();
-        let edge_queries: Vec<_> = asked
-            .iter()
-            .filter(|q| q.contains(M_REQUEST_TOTAL) && !q.starts_with("sum by (trace_stream) ("))
-            .collect();
-        assert_eq!(edge_queries.len(), 2);
-        assert!(edge_queries[0].contains("client=~\"b\""));
-        assert!(edge_queries[1].contains("server=~\"b\""));
-        let node_query = asked.iter().find(|q| q.contains(M_SERVER_SECONDS)).unwrap();
-        assert!(node_query.contains("server=~\"a|b\""));
+        // each side answers both rows, and the failed-call side one
+        let err = slices(&canned, &visible(None), 5).await.unwrap_err();
+        assert_eq!(err.downcast_ref::<TooManySeries>().unwrap().0, 6);
+        let read = slices(&canned, &visible(None), 6).await.unwrap().value;
+        assert_eq!((read.calls.len(), read.failed.len()), (2, 1));
     }
 
     #[tokio::test]
-    async fn test_remembered_read_falls_back_to_collector_series_only_without_v4_output() {
-        let grid = Grid::ending_at(WEDNESDAY_NOON);
-        let collector = vec![slice_row(
-            &[("client", "a"), ("server", "b")],
-            &grid,
-            &[(0, 2.0)],
-        )];
+    async fn test_edge_slices_pass_the_engine_warnings_through() {
         let canned = Canned {
-            collector: collector.clone(),
-            ..Default::default()
-        };
-        let read = remembered(&canned, &filter(None, None), None)
-            .await
-            .unwrap()
-            .value;
-        assert_eq!(read.edges.len(), 1);
-        assert_eq!(read.edges[0].key.trace_stream, "");
-        assert!(read.coverage.is_empty());
-        assert!(!read.v4_only);
-
-        for v4_only in [read.v4_only, true] {
-            let failed_canned = Canned::default();
-            fetch_failed_with(&filter(None, None), None, v4_only, &read.grid, |q| {
-                failed_canned.answer(q)
-            })
-            .await
-            .unwrap();
-            let asked = failed_canned.asked();
-            assert!(asked[0].contains(M_REQUEST_FAILED_TOTAL));
-            assert_eq!(asked[0].contains(V4_ONLY), v4_only);
-        }
-
-        // a viewer limited to some streams never reads the unlabelled series
-        let canned = Canned {
-            collector,
-            ..Default::default()
-        };
-        let read = remembered(&canned, &visible(None), None)
-            .await
-            .unwrap()
-            .value;
-        assert!(read.edges.is_empty());
-        assert!(
-            canned
-                .asked()
-                .iter()
-                .all(|q| !q.contains(M_REQUEST_TOTAL) || q.contains("trace_stream=~"))
-        );
-    }
-
-    #[tokio::test]
-    async fn test_remembered_read_follows_the_source_the_live_read_chose() {
-        let grid = Grid::ending_at(WEDNESDAY_NOON);
-        let canned = Canned {
-            collector: vec![slice_row(
-                &[("client", "a"), ("server", "b")],
-                &grid,
-                &[(0, 2.0)],
-            )],
-            ..Default::default()
-        };
-        let v4 = remembered_from(&canned, &filter(None, None), None, Source::V4)
-            .await
-            .unwrap()
-            .value;
-        assert!(v4.v4_only && v4.edges.is_empty());
-
-        let canned = Canned {
-            collector: canned.collector.clone(),
-            ..Default::default()
-        };
-        let collector = remembered_from(&canned, &filter(None, None), None, Source::Collector)
-            .await
-            .unwrap()
-            .value;
-        assert!(!collector.v4_only);
-        assert_eq!(collector.edges.len(), 1);
-        let asked = canned.asked();
-        assert!(asked.iter().all(|q| !q.contains(V4_ONLY)));
-        assert!(
-            asked
-                .iter()
-                .all(|q| !q.contains(PROCESSED_TIMESTAMP_STREAM))
-        );
-    }
-
-    #[tokio::test]
-    async fn test_remembered_read_passes_the_engine_warnings_through() {
-        let grid = Grid::ending_at(WEDNESDAY_NOON);
-        let canned = Canned {
-            edges: vec![slice_row(
-                &edge_labels("s", "a", "b", "", ""),
-                &grid,
-                &[(0, 2.0)],
-            )],
             warnings: vec!["PromQL result truncated from 9 to 3 series".to_string()],
             ..Default::default()
         };
-        let fetched = remembered(&canned, &visible(None), None).await.unwrap();
-        assert_eq!(fetched.warnings.len(), 3);
+        let fetched = slices(&canned, &visible(None), 100).await.unwrap();
+        assert_eq!(fetched.warnings.len(), 4);
         assert!(fetched.warnings[0].contains("truncated"));
-        assert!(fetched.value.edges.is_empty() && fetched.value.nodes.is_empty());
     }
 
-    #[tokio::test]
-    async fn test_remembered_read_starts_fourteen_days_before_the_earliest_baseline_time() {
-        let from = WEDNESDAY_NOON - 5 * 3600 * SECOND;
-        let canned = Canned::default();
-        let grids = Mutex::new(vec![]);
-        let opts = RememberedOpts {
-            baseline_from: Some(from),
-            ..RememberedOpts::new(Source::V4)
-        };
-        let at = (WEDNESDAY_NOON, 60);
-        fetch_remembered_with(&visible(None), None, at, opts, |q, grid| {
-            grids.lock().unwrap().push(grid);
-            canned.answer(q)
-        })
-        .await
-        .unwrap();
-        let grids = grids.lock().unwrap();
-        assert!(!grids.is_empty());
-        assert!(
-            grids
-                .iter()
-                .filter(|g| g.len > RECENT_SLICES)
-                .all(|g| g.start <= from - 14 * 24 * 3600 * SECOND)
+    #[test]
+    fn test_neighbourhood_queries_read_a_day_of_requests_on_both_sides() {
+        let services = ["b".to_string()];
+        let v4 = q_neighbourhood(&filter(Some("a"), None), &services, true).unwrap();
+        assert_eq!(
+            v4,
+            ["client", "server"].map(|side| q_requests(
+                &format!("trace_stream=\"a\",{side}=~\"b\""),
+                false,
+                86_400_001
+            ))
         );
+        let collector = q_neighbourhood(&filter(None, None), &services, false).unwrap();
+        assert!(collector.iter().all(|q| !q.contains(V4_ONLY)));
+        assert!(collector[0].contains("{client=~\"b\"}[86400001ms]"));
+        let by_env = q_neighbourhood(&filter(None, Some("prod")), &services, true).unwrap();
+        assert!(by_env[1].starts_with(&format!("sum by ({EDGE_BY_ENV}, trace_stream)")));
     }
 
     #[tokio::test]
-    async fn test_remembered_read_past_the_series_cap_is_not_converted() {
-        let grid = Grid::ending_at(WEDNESDAY_NOON);
-        let rows = ["a", "b", "c"]
-            .map(|c| slice_row(&edge_labels("s", c, "z", "", ""), &grid, &[(0, 2.0)]))
-            .to_vec();
+    async fn test_neighbourhood_counts_a_series_both_sides_returned_once() {
+        // b calls c and is called by a; a series of b's own edges comes back from both sides
         let canned = Canned {
-            edges: rows,
+            calls: vec![
+                edge_in("a", "b", "s", 40.0),
+                edge_in("a", "b", "t", 2.0),
+                edge_in("b", "c", "s", 7.0),
+                edge("b", "unknown", COLLECTOR_VIRTUAL_NODE, 3.0),
+            ],
             ..Default::default()
         };
-        let filter = visible(None);
-        let read = |max| {
-            fetch_remembered_with(
-                &filter,
-                None,
-                (WEDNESDAY_NOON, 60),
-                RememberedOpts {
-                    max_series: max,
-                    ..RememberedOpts::new(Source::V4)
-                },
-                |q, _| canned.answer(q),
-            )
-        };
-        let err = read(Some(2)).await.unwrap_err();
-        assert_eq!(err.downcast_ref::<TooManySeries>().unwrap().0, 3);
-        assert_eq!(read(Some(3)).await.unwrap().value.edges.len(), 3);
+        let read = neighbourhood(&canned, &visible(None), (Source::V4, 100))
+            .await
+            .unwrap();
+        assert!(read.warnings.is_empty());
+        let edges: Vec<_> = read
+            .value
+            .iter()
+            .map(|e| (e.client.as_str(), e.server.as_str(), e.requests))
+            .collect();
+        assert_eq!(edges, [("a", "b", 42.0), ("b", "c", 7.0)]);
+        assert_eq!(
+            read.value[0].streams,
+            [("s".to_string(), 40.0), ("t".to_string(), 2.0)]
+        );
+        assert_eq!(canned.asked().len(), 2);
     }
 
     #[tokio::test]
-    async fn test_remembered_read_fails_when_a_query_fails() {
-        let result = fetch_remembered_with(
-            &visible(None),
-            None,
-            (WEDNESDAY_NOON, 60),
-            RememberedOpts::new(Source::Detect),
-            |q, _| async move {
-                if q.contains(PROCESSED_TIMESTAMP_STREAM) {
-                    anyhow::bail!("coverage down")
-                }
-                Ok(Fetched {
-                    value: vec![],
-                    warnings: vec![],
-                })
-            },
-        )
-        .await;
-        assert!(result.unwrap_err().to_string().contains("coverage down"));
+    async fn test_neighbourhood_keeps_the_selected_environment_and_its_cap() {
+        let in_env = |client: &str, env: &str| {
+            row(
+                &[("client", client), ("server", "b"), ("agent_env", env)],
+                5.0,
+            )
+        };
+        let canned = Canned {
+            calls: vec![in_env("a", "prod"), in_env("x", "dev")],
+            ..Default::default()
+        };
+        let prod = filter(None, Some("prod"));
+        let read = neighbourhood(&canned, &prod, (Source::V4, 4))
+            .await
+            .unwrap();
+        assert_eq!(read.value.len(), 1);
+        assert_eq!(read.value[0].client, "a");
+        // the cap counts the rows of both sides before any is dropped
+        let err = neighbourhood(&canned, &prod, (Source::V4, 3))
+            .await
+            .unwrap_err();
+        assert_eq!(err.downcast_ref::<TooManySeries>().unwrap().0, 4);
+    }
+
+    #[tokio::test]
+    async fn test_neighbourhood_reads_the_series_the_live_read_used() {
+        let canned = Canned::<InstantValue>::default();
+        neighbourhood(&canned, &filter(None, None), (Source::Collector, 100))
+            .await
+            .unwrap();
+        assert!(canned.asked().iter().all(|q| !q.contains(V4_ONLY)));
+        let canned = Canned::<InstantValue>::default();
+        neighbourhood(&canned, &filter(None, None), (Source::V4, 100))
+            .await
+            .unwrap();
+        assert!(canned.asked().iter().all(|q| q.contains(V4_ONLY)));
     }
 }

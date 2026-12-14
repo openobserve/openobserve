@@ -68,16 +68,23 @@ pub struct SearchResponse {
     pub warnings: Vec<String>,
 }
 
-/// Whether a search reads and writes the result cache, whatever its `use_cache` says.
+/// Which queriers run an internal search; a background one also skips the result cache.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ResultCache {
-    Use,
-    Bypass,
+pub enum CallerKind {
+    Interactive,
+    Background,
 }
 
-impl ResultCache {
-    fn applies(self, enabled: bool) -> bool {
-        enabled && self == Self::Use
+impl CallerKind {
+    fn role_group(self) -> RoleGroup {
+        match self {
+            Self::Interactive => RoleGroup::Interactive,
+            Self::Background => RoleGroup::Background,
+        }
+    }
+
+    fn uses_result_cache(self, enabled: bool) -> bool {
+        enabled && self == Self::Interactive
     }
 }
 
@@ -104,7 +111,7 @@ pub async fn search(
         org_id,
         req,
         (user_email, timeout, is_super_cluster),
-        ResultCache::Use,
+        CallerKind::Interactive,
     )
     .await
 }
@@ -115,7 +122,7 @@ pub async fn search_with(
     org_id: &str,
     req: &MetricsQueryRequest,
     (user_email, timeout, is_super_cluster): (&str, i64, bool),
-    result_cache: ResultCache,
+    kind: CallerKind,
 ) -> Result<SearchResponse> {
     let trace_id = search_service::cluster::leader_trace_id(trace_id);
     let trace_id = trace_id.as_str();
@@ -164,7 +171,7 @@ pub async fn search_with(
         trace_id,
         &req.org_id,
         "metrics/",
-        Some(RoleGroup::Interactive),
+        Some(kind.role_group()),
     )
     .await?;
     let nodes: Vec<_> = nodes.into_iter().filter(|node| node.is_querier()).collect();
@@ -255,7 +262,7 @@ pub async fn search_with(
     let trace_id_move = trace_id.to_string();
     let user_email_move = user_email.to_string();
     let query_task = DATAFUSION_RUNTIME.spawn(async move {
-        search_in_cluster(&trace_id_move, req, &user_email_move, &nodes, result_cache).await
+        search_in_cluster(&trace_id_move, req, &user_email_move, &nodes, kind).await
     });
     tokio::pin!(query_task);
 
@@ -303,7 +310,7 @@ async fn search_in_cluster(
     req: cluster_rpc::MetricsQueryRequest,
     user_email: &str,
     nodes: &[Node],
-    result_cache: ResultCache,
+    kind: CallerKind,
 ) -> Result<SearchResponse> {
     let start_ins = std::time::Instant::now();
     let started_at = now_micros();
@@ -333,7 +340,7 @@ async fn search_in_cluster(
     // cache enabled if result cache is enabled and use_cache is true and start != end
     // the cache keys on the output range, but a pinned value follows the data at `T` (#14688)
     // the cache key ignores the query type, so exemplar results never share it with samples
-    let cacheable = result_cache.applies(cfg.common.result_cache_enabled)
+    let cacheable = kind.uses_result_cache(cfg.common.result_cache_enabled)
         && window.pinned.is_none()
         && !query_exemplars;
     let use_cache = cacheable && req.use_cache && start != end;
@@ -902,10 +909,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_bypassing_search_neither_reads_nor_writes_the_result_cache() {
-        assert!(ResultCache::Use.applies(true));
-        assert!(!ResultCache::Use.applies(false));
-        assert!(!ResultCache::Bypass.applies(true));
+    fn a_background_search_skips_the_result_cache_and_runs_on_background_queriers() {
+        assert!(CallerKind::Interactive.uses_result_cache(true));
+        assert!(!CallerKind::Interactive.uses_result_cache(false));
+        assert!(!CallerKind::Background.uses_result_cache(true));
+        assert_eq!(CallerKind::Interactive.role_group(), RoleGroup::Interactive);
+        assert_eq!(CallerKind::Background.role_group(), RoleGroup::Background);
     }
 
     #[test]

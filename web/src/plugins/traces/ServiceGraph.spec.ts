@@ -90,9 +90,12 @@ vi.mock("@/services/service_graph", async (importOriginal) => {
   });
 });
 
-const mockGetStreams = vi.hoisted(() => vi.fn());
 vi.mock("@/composables/useStreams", () => ({
-  default: () => ({ getStreams: mockGetStreams }),
+  default: () => ({
+    getStreams: vi.fn().mockResolvedValue({
+      list: [{ name: "default" }, { name: "stream1" }, { name: "stream2" }],
+    }),
+  }),
 }));
 
 const breakpoint = vi.hoisted(() => ({ xl2Up: null as { value: boolean } | null }));
@@ -158,11 +161,6 @@ vi.mock("@/utils/date", () => ({
 import serviceGraphService from "@/services/service_graph";
 import searchService from "@/services/search";
 import streamService from "@/services/stream";
-import { queryClient } from "@/composables/query/queryClient";
-
-// The load tests mount over one shared window; only the caching tests want the real stale time.
-const realFetchQuery = queryClient.fetchQuery.bind(queryClient);
-let readThroughCache = false;
 
 // Mock store
 const createMockStore = (overrides = {}) => ({
@@ -246,13 +244,6 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    mockGetStreams.mockResolvedValue({
-      list: [{ name: "default" }, { name: "stream1" }, { name: "stream2" }],
-    });
-    queryClient.clear();
-    readThroughCache = false;
-    vi.spyOn(queryClient, "fetchQuery").mockImplementation(((options: any) =>
-      realFetchQuery(readThroughCache ? options : { ...options, staleTime: 0 })) as any);
     mockRoute.query = {};
     // Clear persisted stream filter so localStorage does not bleed between tests.
     // Without this, a previous test that wrote "stream2" to localStorage causes
@@ -307,7 +298,6 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
     if (wrapper) {
       wrapper.unmount();
     }
-    vi.mocked(queryClient.fetchQuery).mockRestore();
   });
 
   describe("Initialization", () => {
@@ -625,21 +615,6 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
       await flushPromises();
 
       expect(serviceGraphService.getCurrentTopology).not.toHaveBeenCalled();
-    });
-
-    it("skips the trace-stream list when the stream is pinned and the selector hidden", async () => {
-      wrapper = createWrapper({}, { streamFilter: "all", hideStreamSelector: true });
-      await flushPromises();
-
-      expect(mockGetStreams).not.toHaveBeenCalled();
-      expect(serviceGraphService.getCurrentTopology).toHaveBeenCalled();
-    });
-
-    it("still reads the trace-stream list when the selector is shown", async () => {
-      wrapper = createWrapper({}, { streamFilter: "all" });
-      await flushPromises();
-
-      expect(mockGetStreams).toHaveBeenCalledTimes(1);
     });
 
     // Both graph pages read /topology/current (the rollup metrics), never raw traces.
@@ -3016,57 +2991,37 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
     });
   });
 
-  describe("remembered topology and incidents", () => {
-    const expected = { window_minutes: 5, calls: 120 };
-    const rememberedResponse = {
+  describe("incident views", () => {
+    const topologyResponse = {
       nodes: [
         { id: "web", label: "web", requests: 100, errors: 0, error_rate: 0 },
-        {
-          id: "payments",
-          label: "payments",
-          requests: 10,
-          errors: 4,
-          error_rate: 40,
-          state: "silent",
-          last_seen: 1_700_000_000_000_000,
-          expected,
-        },
-        { id: "live-idle", label: "live-idle", requests: 3, errors: 0, state: "idle" },
-        { id: "nightly", label: "nightly", state: "idle", remembered: true },
-        { id: "gone", label: "gone", state: "silent", remembered: true },
+        { id: "payments", label: "payments", requests: 10, errors: 4, error_rate: 40 },
+        { id: "search", label: "search", requests: 3, errors: 0 },
+        { id: "ledger", label: "ledger", no_traffic: true },
       ],
       edges: [
-        { from: "web", to: "payments", total_requests: 10, state: "silent", expected },
-        { from: "web", to: "live-idle", total_requests: 3, state: "idle" },
-        { from: "web", to: "nightly", total_requests: 0, state: "idle", remembered: true },
+        { from: "web", to: "payments", total_requests: 10 },
+        { from: "web", to: "search", total_requests: 3 },
+        { from: "payments", to: "ledger", no_traffic: true },
       ],
-      meta: { remembered: "ok" },
+      meta: { neighbourhood: "ok" },
     };
     const respondWith = (data: unknown) =>
       vi.mocked(serviceGraphService.getCurrentTopology).mockResolvedValue({ data } as any);
     const sent = () => vi.mocked(serviceGraphService.getCurrentTopology).mock.calls.at(-1)![1]!;
-    const ids = (nodes: { id: string }[]) => nodes.map((n) => n.id).sort();
 
-    it("asks the Traces graph for the remembered read, and never for incidents", async () => {
+    it("asks the Traces graph for neither incidents nor a narrowed read", async () => {
       wrapper = createWrapper();
       await flushPromises();
 
-      expect(sent()).toMatchObject({ remembered: true, incidents: false, aroundIncidents: false });
+      expect(sent()).toMatchObject({ incidents: false, aroundIncidents: false });
       expect(sent().around).toEqual([]);
-    });
-
-    it("leaves the Agent Graph on its live read", async () => {
-      wrapper = createWrapper({}, { agentHighlight: true });
-      await flushPromises();
-
-      expect(sent().remembered).toBe(false);
     });
 
     it("asks the Incident Map for incidents around them, and a tab for its own services", async () => {
       wrapper = createWrapper({}, { incidents: true, aroundIncidents: true, streamFilter: "all" });
       await flushPromises();
       expect(sent()).toMatchObject({
-        remembered: true,
         incidents: true,
         aroundIncidents: true,
         streamName: undefined,
@@ -3106,153 +3061,24 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
       expect(vi.mocked(serviceGraphService.getCurrentTopology).mock.calls.length).toBe(calls);
     });
 
-    it("keeps the Show idle hint out of the toolbar until it is asked for", async () => {
-      respondWith(rememberedResponse);
-      wrapper = createWrapper();
+    it("keeps the no-traffic mark on the loaded nodes and edges", async () => {
+      respondWith(topologyResponse);
+      wrapper = createWrapper({}, { incidents: true, around: ["payments"] });
       await flushPromises();
 
-      const toggle = wrapper.get('[data-test="service-graph-show-idle"]');
-      expect(toggle.text()).not.toContain("quiet");
-      expect(toggle.text()).toBe("Show idle (1)");
-    });
-
-    it("keeps the state fields on the loaded nodes and edges", async () => {
-      respondWith(rememberedResponse);
-      wrapper = createWrapper();
-      await flushPromises();
-
-      const payments = wrapper.vm.graphData.nodes.find((n: any) => n.id === "payments");
-      expect(payments).toMatchObject({ state: "silent", expected, remembered: false });
-      expect(wrapper.vm.graphData.edges.find((e: any) => e.to === "payments").state).toBe("silent");
-    });
-
-    it("hides remembered idle items until Show idle is on, and counts them", async () => {
-      respondWith(rememberedResponse);
-      wrapper = createWrapper();
-      await flushPromises();
-
-      expect(wrapper.vm.idleCount).toBe(1);
-      expect(ids(wrapper.vm.filteredGraphData.nodes)).toEqual([
-        "gone",
-        "live-idle",
-        "payments",
-        "web",
-      ]);
-      expect(wrapper.vm.filteredGraphData.edges.map((e: any) => e.to).sort()).toEqual([
-        "live-idle",
-        "payments",
-      ]);
-      const toggle = wrapper.find('[data-test="service-graph-show-idle"]');
-      expect(toggle.exists()).toBe(true);
-      expect(toggle.text()).toContain("Show idle (1)");
-
-      wrapper.vm.onShowIdleChange(true);
-      await flushPromises();
-
-      expect(ids(wrapper.vm.filteredGraphData.nodes)).toContain("nightly");
-      expect(wrapper.vm.filteredGraphData.edges.map((e: any) => e.to)).toContain("nightly");
-
-      wrapper.vm.onShowIdleChange(false);
-      expect(ids(wrapper.vm.filteredGraphData.nodes)).not.toContain("nightly");
-    });
-
-    it("offers no Show idle switch when nothing remembered is idle", async () => {
-      respondWith({ ...rememberedResponse, nodes: rememberedResponse.nodes.slice(0, 3) });
-      wrapper = createWrapper();
-      await flushPromises();
-
-      expect(wrapper.vm.idleCount).toBe(0);
-      expect(wrapper.find('[data-test="service-graph-show-idle"]').exists()).toBe(false);
-    });
-
-    it("shows the empty state, not a blank canvas, when every node is a hidden remembered idle one", async () => {
-      respondWith({
-        nodes: [{ id: "nightly", label: "nightly", state: "idle", remembered: true }],
-        edges: [],
-        meta: { remembered: "ok" },
-      });
-      wrapper = createWrapper();
-      await flushPromises();
-
-      expect(wrapper.vm.graphData.nodes).toHaveLength(1);
-      expect(wrapper.find('[data-test="service-graph-no-data-state"]').exists()).toBe(true);
-    });
-
-    it("keeps a pinned stream when Traces changes its own", async () => {
-      wrapper = createWrapper({}, { streamFilter: "all", incidents: true });
-      await flushPromises();
-
-      mockSearchObj.data.stream.selectedStream.value = "stream2";
-      await flushPromises();
-
-      expect(wrapper.vm.selectedStreamFilter).toBe("all");
-    });
-
-    it("counts silent nodes in the Silent chip and filters to them", async () => {
-      respondWith(rememberedResponse);
-      wrapper = createWrapper();
-      await flushPromises();
-
-      const silent = wrapper.vm.healthStats.find((s: any) => s.key === "silent");
-      expect(silent).toMatchObject({ value: 2 });
-      expect(wrapper.vm.healthStats.find((s: any) => s.key === "critical").value).toBe(1);
-
-      wrapper.vm.onHealthFiltersUpdate(["silent"]);
-      await flushPromises();
-      wrapper.vm.onShowIdleChange(true);
-
-      expect(ids(wrapper.vm.filteredGraphData.nodes)).toEqual(["gone", "payments", "web"]);
-    });
-
-    it("lists Silent in the legend only while a silent item is drawn", async () => {
-      mockSearchObj.meta.serviceGraphVisualizationType = "graph";
-      respondWith(rememberedResponse);
-      wrapper = createWrapper();
-      await flushPromises();
-      expect(wrapper.vm.hasSilent).toBe(true);
-
-      respondWith({ ...rememberedResponse, nodes: [rememberedResponse.nodes[0]], edges: [] });
-      await wrapper.vm.loadServiceGraph();
-      await flushPromises();
-      expect(wrapper.vm.hasSilent).toBe(false);
-    });
-
-    it("notes a quiet trace stream and a remembered read that did not run", async () => {
-      respondWith({
-        ...rememberedResponse,
-        meta: { remembered: "skipped_large", quiet_streams: ["default"] },
-      });
-      wrapper = createWrapper();
-      await flushPromises();
-
-      expect(wrapper.find('[data-test="service-graph-note-quiet-streams"]').text()).toContain(
-        "No recent trace data from this stream: default",
+      expect(wrapper.vm.graphData.nodes.find((n: any) => n.id === "ledger").no_traffic).toBe(true);
+      expect(wrapper.vm.graphData.edges.find((e: any) => e.to === "ledger").no_traffic).toBe(true);
+      expect(wrapper.vm.graphData.nodes.find((n: any) => n.id === "web")).not.toHaveProperty(
+        "no_traffic",
       );
-      expect(
-        wrapper.find('[data-test="service-graph-note-remembered-skipped_large"]').exists(),
-      ).toBe(true);
     });
 
-    it.each([
-      ["truncated", "Idle and silent services are not shown"],
-      ["failed", "could not be loaded"],
-    ])("says a remembered read that %s", async (status, text) => {
-      respondWith({ ...rememberedResponse, meta: { remembered: status } });
-      wrapper = createWrapper();
+    it("leaves a no-traffic node out of the health counts", async () => {
+      respondWith(topologyResponse);
+      wrapper = createWrapper({}, { incidents: true, around: ["payments"] });
       await flushPromises();
 
-      expect(
-        wrapper.find(`[data-test="service-graph-note-remembered-${status}"]`).text(),
-      ).toContain(text);
-      expect(wrapper.find('[data-test="service-graph-note-quiet-streams"]').exists()).toBe(false);
-    });
-
-    it("shows no note when the remembered read went well", async () => {
-      respondWith(rememberedResponse);
-      wrapper = createWrapper();
-      await flushPromises();
-
-      expect(wrapper.vm.notes).toEqual([]);
+      expect(wrapper.vm.healthStats.find((s: any) => s.key === "healthy").value).toBe(2);
     });
 
     describe("incident overlay", () => {
@@ -3283,12 +3109,12 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
 
       it("hands the incidents block to its parent and keeps it for the badges", async () => {
         mockSearchObj.meta.serviceGraphVisualizationType = "graph";
-        respondWith({ ...rememberedResponse, incidents });
+        respondWith({ ...topologyResponse, incidents });
         wrapper = createWrapper({}, { incidents: true, vizType: "graph", layoutType: "layered" });
         await flushPromises();
 
         expect(wrapper.emitted("incidents-loaded")![0][0]).toEqual(incidents);
-        expect(wrapper.emitted("incidents-loaded")![0][1]).toEqual({ remembered: "ok" });
+        expect(wrapper.emitted("incidents-loaded")![0][1]).toEqual({ neighbourhood: "ok" });
         expect(wrapper.vm.incidentOverlay).toEqual(incidents);
         const payments = graphOptions().data.find((n: any) => n.id === "payments");
         expect(atob(payments.symbol.split(",")[1])).toContain(">P1<");
@@ -3302,7 +3128,7 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
       describe("the node panel's width", () => {
         const panelWidth = async (withOverlay: boolean, xl2Up: boolean) => {
           breakpoint.xl2Up!.value = xl2Up;
-          respondWith(withOverlay ? { ...rememberedResponse, incidents } : rememberedResponse);
+          respondWith(withOverlay ? { ...topologyResponse, incidents } : topologyResponse);
           wrapper = createWrapper(
             {},
             {
@@ -3375,7 +3201,7 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
       });
 
       it("draws no incident mark in tree view, nor when the view asks for none", async () => {
-        respondWith({ ...rememberedResponse, incidents });
+        respondWith({ ...topologyResponse, incidents });
         wrapper = createWrapper({}, { incidents: true });
         await flushPromises();
         expect(wrapper.vm.chartData.options.series[0].type).toBe("tree");
@@ -3387,62 +3213,6 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
         await flushPromises();
         expect(wrapper.vm.incidentOverlay).toBeNull();
         expect(wrapper.emitted("incidents-loaded")![0][0]).toBeNull();
-      });
-
-      describe("a remembered idle service", () => {
-        const onNightly = {
-          incidents: [incident("n", "nightly", "P1")],
-          more: 0,
-          links: [],
-          not_on_graph: [],
-        };
-
-        it("stays drawn, with its badge, while it carries an incident", async () => {
-          respondWith({ ...rememberedResponse, incidents: onNightly });
-          wrapper = createWrapper({}, { incidents: true, vizType: "graph", layoutType: "layered" });
-          await flushPromises();
-
-          expect(ids(wrapper.vm.filteredGraphData.nodes)).toContain("nightly");
-          const nightly = graphOptions().data.find((n: any) => n.id === "nightly");
-          expect(atob(nightly.symbol.split(",")[1])).toContain(">P1<");
-        });
-
-        it("leaves Show idle only its idle call, as the node is already drawn", async () => {
-          respondWith({ ...rememberedResponse, incidents: onNightly });
-          wrapper = createWrapper({}, { incidents: true, vizType: "graph", layoutType: "layered" });
-          await flushPromises();
-
-          expect(wrapper.vm.idleCount).toBe(1);
-          expect(wrapper.vm.filteredGraphData.edges.map((e: any) => e.to)).not.toContain("nightly");
-        });
-
-        it("is still hidden when no incident is on it", async () => {
-          respondWith({
-            ...rememberedResponse,
-            incidents: { ...onNightly, incidents: [incident("w", "web")] },
-          });
-          wrapper = createWrapper({}, { incidents: true, vizType: "graph", layoutType: "layered" });
-          await flushPromises();
-
-          expect(ids(wrapper.vm.filteredGraphData.nodes)).not.toContain("nightly");
-        });
-      });
-    });
-
-    describe("entity count", () => {
-      it("counts what is drawn, so hidden remembered idle nodes add nothing until shown", async () => {
-        respondWith(rememberedResponse);
-        wrapper = createWrapper();
-        await flushPromises();
-
-        expect(wrapper.vm.kindCounts.total).toBe(4);
-        expect(wrapper.vm.entityCountLabel).toContain("4");
-
-        wrapper.vm.onShowIdleChange(true);
-        await flushPromises();
-
-        expect(wrapper.vm.kindCounts.total).toBe(5);
-        expect(wrapper.vm.entityCountLabel).toContain("5");
       });
     });
 
@@ -3507,7 +3277,7 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
         await flushPromises();
         await wrapper.setProps({ around: ["payments", "ledger"] });
 
-        settle({ data: rememberedResponse });
+        settle({ data: topologyResponse });
         await flushPromises();
 
         const calls = vi.mocked(serviceGraphService.getCurrentTopology).mock.calls;
@@ -3524,49 +3294,11 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
         await flushPromises();
         await wrapper.setProps({ aroundIncidents: true });
 
-        settle({ data: rememberedResponse });
+        settle({ data: topologyResponse });
         await flushPromises();
 
         expect(vi.mocked(serviceGraphService.getCurrentTopology).mock.calls).toHaveLength(2);
         expect(sent().aroundIncidents).toBe(true);
-      });
-    });
-
-    describe("the topology cache", () => {
-      const reads = () => vi.mocked(serviceGraphService.getCurrentTopology).mock.calls.length;
-
-      it("serves a repeated load from the cache and reads the server on a refresh", async () => {
-        readThroughCache = true;
-        wrapper = createWrapper();
-        await flushPromises();
-        expect(reads()).toBe(1);
-
-        await wrapper.vm.loadServiceGraph();
-        expect(reads()).toBe(1);
-
-        await wrapper.vm.refresh();
-        expect(reads()).toBe(2);
-
-        await wrapper.vm.loadServiceGraph();
-        expect(reads()).toBe(2);
-      });
-
-      it("forces the read of a window the parent re-anchored in the same tick as the refresh", async () => {
-        readThroughCache = true;
-        wrapper = createWrapper({}, { timeRange: { startTime: 1_000_000, endTime: 2_000_000 } });
-        await flushPromises();
-        expect(reads()).toBe(1);
-
-        await wrapper.setProps({ timeRange: { startTime: 3_000_000, endTime: 4_000_000 } });
-        await flushPromises();
-        expect(reads()).toBe(2);
-
-        // The window goes back to one the cache holds, in the same tick as the refresh.
-        await wrapper.setProps({ timeRange: { startTime: 1_000_000, endTime: 2_000_000 } });
-        await wrapper.vm.refresh();
-        await flushPromises();
-
-        expect(reads()).toBe(3);
       });
     });
 
@@ -3584,7 +3316,7 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
           dispatchAction: vi.fn(),
           setOption: vi.fn(),
         };
-        respondWith(rememberedResponse);
+        respondWith(topologyResponse);
         wrapper = createWrapper(
           {},
           { vizType: "graph", layoutType: "layered" },
@@ -3609,8 +3341,8 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
       it("shows no call stats of an unrelated edge under its arrow", async () => {
         const { tooltip, hover } = await mountWithChart();
 
-        // Only web calls live-idle, so the stats lookup would fall back to that edge.
-        hover({ source: "payments", target: "live-idle", is_incident_link: true });
+        // Only web calls search, so the stats lookup would fall back to that edge.
+        hover({ source: "payments", target: "search", is_incident_link: true });
 
         expect(tooltip.style.display).not.toBe("block");
         expect(tooltip.innerHTML).toBe("");
@@ -3623,11 +3355,20 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
 
         expect(tooltip.style.display).toBe("block");
       });
+
+      it("shows only the reason over a call with no traffic in the window", async () => {
+        const { tooltip, hover } = await mountWithChart();
+
+        hover({ source: "payments", target: "ledger" });
+
+        expect(tooltip.style.display).toBe("block");
+        expect(tooltip.textContent).toBe("No traffic in the window");
+      });
     });
 
     describe("a focused node", () => {
       it("opens its panel by replacing the route entry, not adding one", async () => {
-        respondWith(rememberedResponse);
+        respondWith(topologyResponse);
         wrapper = createWrapper({}, { focusNode: "payments" });
         await flushPromises();
 
@@ -3640,7 +3381,7 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
 
       it("leaves a panel the URL already names, so a reload keeps the user's own", async () => {
         mockRoute.query = { panel: "operations", panelSvc: "web" };
-        respondWith(rememberedResponse);
+        respondWith(topologyResponse);
         wrapper = createWrapper({}, { focusNode: "payments" });
         await flushPromises();
 
@@ -3652,7 +3393,7 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
 
       it("moves an open panel to a different focus", async () => {
         mockRoute.query = { panel: "operations", panelSvc: "payments" };
-        respondWith(rememberedResponse);
+        respondWith(topologyResponse);
         wrapper = createWrapper({}, { focusNode: "payments" });
         await flushPromises();
         expect(wrapper.vm.selectedNode.id).toBe("payments");
@@ -3667,7 +3408,7 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
       });
 
       it("opens a clicked node's panel as a new entry", async () => {
-        respondWith(rememberedResponse);
+        respondWith(topologyResponse);
         wrapper = createWrapper();
         await flushPromises();
 
@@ -3677,8 +3418,8 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
       });
 
       it("does not let a closed panel's delayed clear unmount the next focus's panel", async () => {
-        respondWith(rememberedResponse);
-        wrapper = createWrapper({}, { focusNode: "payments" });
+        respondWith(topologyResponse);
+        wrapper = createWrapper({}, { focusNode: "payments", incidents: true });
         await flushPromises();
         expect(wrapper.vm.selectedNode.id).toBe("payments");
 
@@ -3698,18 +3439,18 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
 
       describe("the panel's Traces action", () => {
         const panelProps = async (props: Record<string, unknown>) => {
-          respondWith(rememberedResponse);
+          respondWith(topologyResponse);
           wrapper = createWrapper({}, { focusNode: "payments", ...props });
           await flushPromises();
           return wrapper.findComponent({ name: "ServiceGraphSidePanel" }).props();
         };
 
-        it("is off when the host has no view-traces listener", async () => {
-          expect((await panelProps({})).tracesNavigable).toBe(false);
+        it("is off in an incident view, which handles no view-traces", async () => {
+          expect((await panelProps({ incidents: true })).tracesNavigable).toBe(false);
         });
 
-        it("is on when the host handles view-traces", async () => {
-          expect((await panelProps({ onViewTraces: vi.fn() })).tracesNavigable).toBe(true);
+        it("is on elsewhere", async () => {
+          expect((await panelProps({})).tracesNavigable).toBe(true);
         });
       });
 
@@ -3734,7 +3475,7 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
           });
           const chart = makeChart();
           charts = [chart];
-          respondWith(rememberedResponse);
+          respondWith(topologyResponse);
           wrapper = createWrapper(
             {},
             { focusNode, vizType: "graph", layoutType: "layered", ...extraProps },
@@ -3769,10 +3510,7 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
           await settleCentring();
           expect(roams(chart)).toBe(1);
 
-          await wrapper.vm.refresh();
-          await flushPromises();
-          await settleCentring();
-          wrapper.vm.onShowIdleChange(true);
+          await wrapper.vm.loadServiceGraph();
           await flushPromises();
           await settleCentring();
 
@@ -3833,7 +3571,7 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
           await mountCentred("payments", undefined, {}, true);
           await settleCentring();
 
-          await wrapper.vm.refresh();
+          await wrapper.vm.loadServiceGraph();
           await flushPromises();
           await settleCentring();
 
@@ -3861,7 +3599,7 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
           await settleCentring();
           expect(roams(chart)).toBe(0);
 
-          await wrapper.vm.refresh();
+          await wrapper.vm.loadServiceGraph();
           await flushPromises();
           await settleCentring();
 

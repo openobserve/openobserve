@@ -34,9 +34,13 @@ export interface MapIncident {
 /** Likely cause runs from → to as cause → effect; possibly related has no direction. */
 export type IncidentLinkKind = "likely_cause" | "possibly_related";
 
-export type LinkEvidence =
-  | { type: "errors"; failed: number; total: number; ratio: number; since: number }
-  | { type: "silence"; silent: "server" | "client" | "edge"; since: number };
+export type LinkEvidence = {
+  type: "errors";
+  failed: number;
+  total: number;
+  ratio: number;
+  since: number;
+};
 
 export interface LinkPathHop {
   client: string;
@@ -203,12 +207,7 @@ export function linkEvidenceText(
       server: raw(hop.server),
       time: raw(formatClockTime(Math.floor(evidence.since / 1000), timeZone)),
     };
-    if (evidence.type === "errors") return t("alerts.incidents.map.evidence.errors", params);
-    if (evidence.silent === "server")
-      return t("alerts.incidents.map.evidence.silentServer", params);
-    if (evidence.silent === "client")
-      return t("alerts.incidents.map.evidence.silentClient", params);
-    return t("alerts.incidents.map.evidence.silentEdge", params);
+    return t("alerts.incidents.map.evidence.errors", params);
   }
   return null;
 }

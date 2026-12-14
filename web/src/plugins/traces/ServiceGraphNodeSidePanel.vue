@@ -1104,7 +1104,6 @@ import { streamNameListQuery } from "@/services/stream.queries";
 import { requestLogsReapply } from "@/utils/queryHistory/logs";
 import OAgentBadges from "@/components/shared/OAgentBadges.vue";
 import { serviceHealthFromErrorRate, serviceNodeErrorRate } from "@/utils/traces/serviceHealth";
-import { hasNoTier } from "@/utils/traces/serviceGraphStates";
 import { getIntlLocale } from "@/locales";
 import {
   SAMPLING_WEIGHT_COLUMN,
@@ -2757,12 +2756,12 @@ export default defineComponent({
       };
     });
 
-    // The canvas draws a grey, tier-less ring for a remembered node with no calls; the badge agrees.
+    // The canvas draws a grey, tier-less ring for a node with no traffic in the window; the badge agrees.
     const healthWithheld = computed(() => {
       const node = props.selectedNode;
       if (node?.health_withheld) return true;
       const loaded = props.graphData?.nodes?.find((n: any) => n.id === node?.id);
-      return !!node && hasNoTier(loaded ?? node);
+      return !!node && !!(loaded ?? node).no_traffic;
     });
 
     // Computed: Service Health

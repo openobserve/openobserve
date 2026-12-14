@@ -732,7 +732,7 @@ use crate::{db::organization, search::search};
 use search_service::time_windows as partition;
 
 async fn promql() { promql_service::search::search(&t, org, &req, "", 0, false).await; }
-async fn uncached() { promql_service::search::search_with(&t, org, &req, caller, cache).await; }
+async fn background() { promql_service::search::search_with(&t, org, &req, caller, kind).await; }
 async fn aliased() { search::search(&t, org, st, None, &req).await; }
 async fn crate_path() { crate::search::search(&t, org, st, None, &req).await; }
 async fn imported() { search("", &org, st, None, &req).await; }
@@ -742,11 +742,11 @@ async fn not_a_search() { meta_search::Request::default(); self.search(); client
 "#;
     let expected = [
         "aliased",
+        "background",
         "crate_path",
         "imported",
         "promql",
         "renamed",
-        "uncached",
     ];
     assert_eq!(
         call_sites(fixture),

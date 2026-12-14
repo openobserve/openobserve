@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-//! Links one pair of incidents along the remembered call graph.
+//! Links one pair of incidents along the calls of the day before their evidence ends.
 
 use std::{
     collections::{BTreeMap, HashMap},
@@ -29,19 +29,15 @@ use o2_enterprise::enterprise::alerts::incident_membership::evidence::{
 };
 
 use super::{
-    evidence::{EdgeJudgement, ScopeData, judge_edge, scope_states, split_scopes},
+    evidence::{ScopeData, carried_in_day, judge_edge, split_scopes},
     rules::{
         EdgeVerdict, Limits, LinkIncident, LocationRule, Outcome, evidence_window, is_older_open,
         location_rule, outcome, pair_verdict,
     },
 };
-use crate::traces::service_graph::v4::remembered::{
-    EdgeSeries, Grid, RememberedRead, RememberedStates, reference_slice,
-};
+use crate::traces::service_graph::v4::slices::{EdgeSeries, EdgeSlices, Grid};
 
 type ScopeKey = (String, String);
-/// A scope and the slice its states are judged at.
-pub type StatesKey = (ScopeKey, usize);
 
 /// What the rules found between two incidents.
 #[derive(Clone, Debug, PartialEq)]
@@ -51,28 +47,20 @@ pub struct PairLink {
     pub path: Vec<LinkPathEdge>,
 }
 
-/// The fourteen-day read and the 24-hour graph shape, ready to judge pairs.
+/// The edge slices and the 24-hour graph shape, ready to judge pairs.
 pub struct Linker {
     scopes: BTreeMap<ScopeKey, ScopeData>,
-    /// Where each service sits, by the slice a pair's evidence ends at: only edges seen up to it.
+    /// Where each service sits, by the slice a pair's evidence ends at: only edges with calls in
+    /// the day up to it.
     graphs: HashMap<usize, GraphScopes>,
     hubs: HashMap<ScopeKey, GraphShape>,
     fields: Arc<GroupFields>,
-    flush_secs: i64,
-    /// The silent and idle states of the scope and slice last judged; one at a time, so pairs
-    /// that share them should be judged together.
-    states: Option<(StatesKey, RememberedStates)>,
     grid: Grid,
 }
 
 impl Linker {
     /// `hub_edges` are the edges that carried calls in the last 24 hours, whole graph.
-    pub fn new(
-        read: RememberedRead,
-        failed: Vec<EdgeSeries>,
-        hub_edges: Vec<GraphEdge>,
-        flush_secs: i64,
-    ) -> Self {
+    pub fn new(slices: EdgeSlices, hub_edges: Vec<GraphEdge>) -> Self {
         let mut by_scope: HashMap<ScopeKey, Vec<(String, String)>> = HashMap::new();
         for e in hub_edges {
             by_scope
@@ -84,17 +72,15 @@ impl Linker {
             FieldAlias::new("service", "Service", &["service"]),
             FieldAlias::new("environment", "Environment", &["environment"]),
         ];
-        let grid = read.grid;
+        let grid = slices.grid;
         Self {
-            scopes: split_scopes(read, failed),
+            scopes: split_scopes(slices),
             graphs: HashMap::new(),
             hubs: by_scope
                 .into_iter()
                 .map(|(scope, edges)| (scope, GraphShape::new(edges)))
                 .collect(),
             fields: Arc::new(GroupFields::new(&groups)),
-            flush_secs,
-            states: None,
             grid,
         }
     }
@@ -121,7 +107,7 @@ impl Linker {
         let verdict = pair_verdict(
             &found
                 .iter()
-                .map(|f| (f.edge.client.as_str(), f.edge.server.as_str(), f.verdict))
+                .map(|f| (f.edge.server.as_str(), f.verdict))
                 .collect::<Vec<_>>(),
         );
         let limits = Limits {
@@ -146,16 +132,6 @@ impl Linker {
         Some(PairLink { cause, path })
     }
 
-    /// The states a pair is judged with, if it sits in one scope; pairs with the same key share
-    /// them.
-    pub fn states_key(&mut self, x: &LinkIncident, y: &LinkIncident) -> Option<StatesKey> {
-        let (_, window_end) = evidence_window(x, y);
-        let at = window_end.min(self.grid.end());
-        let scope = self.picked_scope(x, y, at).ok()?;
-        let slice = self.scopes.get(&scope)?.read.grid.floor_index(at);
-        Some((scope, slice))
-    }
-
     /// The one scope holding both services, by the edges seen up to `at`.
     fn picked_scope(
         &mut self,
@@ -169,14 +145,14 @@ impl Linker {
         let graph = self
             .graphs
             .entry(slice)
-            .or_insert_with(|| GraphScopes::new(seen_up_to(scopes, slice)));
+            .or_insert_with(|| GraphScopes::new(seen_up_to(scopes, at)));
         graph.pick(&fx, &fy).map(|(scope, _)| scope.clone())
     }
 
     /// Both services sit in one scope: the edges between them there, judged, and whether either
     /// is a hub of it.
     fn in_scope(
-        &mut self,
+        &self,
         key: &ScopeKey,
         (a, b): (&str, &str),
         (window_start, at): (i64, i64),
@@ -188,26 +164,17 @@ impl Linker {
             .hubs
             .get(key)
             .is_some_and(|shape| shape.is_hub(a) || shape.is_hub(b));
-        let ref_idx = reference_slice(&scope.read, &scope.stream, at);
-        let last = ref_idx.unwrap_or_else(|| scope.read.grid.floor_index(at));
-        let edges = scope.edges_between(a, b, last);
-        if edges.is_empty() {
-            return (vec![], hub);
-        }
-        let states_key = (key.clone(), scope.read.grid.floor_index(at));
-        if self.states.as_ref().is_some_and(|(k, _)| *k != states_key) {
-            self.states = None;
-        }
-        let (_, states) = self
-            .states
-            .get_or_insert_with(|| (states_key, scope_states(scope, at, self.flush_secs)));
-        let found = edges
+        let found = scope
+            .edges_between(a, b, at)
             .into_iter()
             .map(|edge| {
-                let EdgeJudgement { evidence, verdict } =
-                    judge_edge(scope, edge, states, (window_start, at));
+                let evidence = judge_edge(scope, edge, (window_start, at));
+                let verdict = match evidence {
+                    Some(_) => EdgeVerdict::Errors,
+                    None => EdgeVerdict::NoEvidence,
+                };
                 Found {
-                    edge: path_edge(scope, edge, evidence),
+                    edge: path_edge(scope, edge, evidence.into_iter().collect()),
                     verdict,
                 }
             })
@@ -229,8 +196,7 @@ impl Linker {
             if env.is_some_and(|env| env != scope.env) {
                 continue;
             }
-            let last = scope.read.grid.floor_index(at);
-            for edge in scope.edges_between(a, b, last) {
+            for edge in scope.edges_between(a, b, at) {
                 found.push(Found {
                     edge: path_edge(scope, edge, vec![]),
                     verdict: EdgeVerdict::NoEvidence,
@@ -266,18 +232,14 @@ struct Found {
     verdict: EdgeVerdict,
 }
 
-fn seen_up_to(scopes: &BTreeMap<ScopeKey, ScopeData>, slice: usize) -> Vec<GraphEdge> {
+fn seen_up_to(scopes: &BTreeMap<ScopeKey, ScopeData>, at: i64) -> Vec<GraphEdge> {
     scopes
         .values()
         .flat_map(|scope| {
-            let read = &scope.read;
-            read.edges
+            scope
+                .calls
                 .iter()
-                .filter(|e| !e.is_entry())
-                .filter(|e| {
-                    read.last_seen_slice(&e.key.trace_stream, &e.calls, slice)
-                        .is_some()
-                })
+                .filter(|e| !e.is_entry() && carried_in_day(&scope.grid, &e.calls, at))
                 .map(|e| GraphEdge {
                     env: e.key.agent_env.clone(),
                     stream: e.key.trace_stream.clone(),
@@ -301,33 +263,27 @@ fn path_edge(scope: &ScopeData, edge: &EdgeSeries, evidence: Vec<LinkEvidence>) 
 #[cfg(test)]
 mod tests {
     use chrono::{TimeZone, Utc};
-    use config::meta::alerts::incident_links::SilentSide;
 
     use super::*;
-    use crate::traces::service_graph::v4::remembered::{EdgeKey, Grid, NodeSeries};
+    use crate::traces::service_graph::v4::slices::EdgeKey;
 
     const STREAM: &str = "traces";
     const MIN: i64 = 60_000_000;
 
-    /// A Wednesday at noon, with ten weekdays of history behind it.
+    /// A Wednesday at noon.
     fn wednesday() -> i64 {
         Utc.with_ymd_and_hms(2026, 12, 9, 12, 0, 0)
             .unwrap()
             .timestamp_micros()
     }
 
+    /// Thirty hours ending at the view's end: every window here, and the day before it.
     fn grid() -> Grid {
-        Grid::ending_at(wednesday())
+        Grid::spanning(wednesday() - 30 * 60 * MIN, wednesday())
     }
 
     fn steady(per_slice: f64) -> Vec<f64> {
         vec![per_slice; grid().len]
-    }
-
-    fn zero_tail(slices: usize, mut calls: Vec<f64>) -> Vec<f64> {
-        let n = calls.len();
-        calls[n - slices..].fill(0.0);
-        calls
     }
 
     /// `per_slice` failed calls in the last hour.
@@ -352,42 +308,17 @@ mod tests {
         }
     }
 
-    /// Keeps the stream from reading quiet when the edge under test goes silent.
-    fn busy_elsewhere() -> EdgeSeries {
-        edge(STREAM, "a", "b", steady(50.0))
-    }
-
-    fn node(name: &str, calls: Vec<f64>) -> NodeSeries {
-        NodeSeries {
-            trace_stream: STREAM.to_string(),
-            server: name.to_string(),
-            calls,
-        }
-    }
-
-    fn read_of(edges: Vec<EdgeSeries>, nodes: Vec<NodeSeries>) -> RememberedRead {
-        let streams: Vec<String> = edges.iter().map(|e| e.key.trace_stream.clone()).collect();
-        RememberedRead {
-            grid: grid(),
-            edges,
-            nodes,
-            v4_only: true,
-            coverage: streams
-                .into_iter()
-                .map(|s| (s, vec![true; grid().len]))
-                .collect(),
-            stream_totals: BTreeMap::new(),
-        }
-        .with_edge_totals()
-    }
-
     fn linker(
-        edges: Vec<EdgeSeries>,
+        calls: Vec<EdgeSeries>,
         failed: Vec<EdgeSeries>,
-        nodes: Vec<NodeSeries>,
         hub_edges: Vec<GraphEdge>,
     ) -> Linker {
-        Linker::new(read_of(edges, nodes), failed, hub_edges, 60)
+        let slices = EdgeSlices {
+            grid: grid(),
+            calls,
+            failed,
+        };
+        Linker::new(slices, hub_edges)
     }
 
     fn incident(id: &str, service: &str, onset_ago_min: i64) -> LinkIncident {
@@ -431,7 +362,7 @@ mod tests {
 
     #[test]
     fn errors_on_the_called_service_make_its_incident_the_likely_cause() {
-        let mut l = linker(checkout_calls_payments(), payments_fails(), vec![], vec![]);
+        let mut l = linker(checkout_calls_payments(), payments_fails(), vec![]);
         let (checkout, payments) = checkout_and_payments();
         let found = l
             .link(&checkout, &payments)
@@ -444,31 +375,26 @@ mod tests {
         );
         assert_eq!(edge.trace_stream, STREAM);
         assert_eq!(edge.evidence.len(), 1);
-        assert_eq!(edge.evidence[0].failed, Some(360));
+        assert_eq!(edge.evidence[0].failed, 360);
         // the same pair asked the other way round gives the same answer
         assert_eq!(l.link(&payments, &checkout), Some(found));
     }
 
     #[test]
-    fn a_pair_with_no_edge_computes_no_states() {
-        let edges = vec![
+    fn errors_both_ways_make_the_pair_possibly_related() {
+        let calls = vec![
             edge(STREAM, "checkout", "payments", steady(100.0)),
-            edge(STREAM, "ledger", "orders", steady(100.0)),
+            edge(STREAM, "payments", "checkout", steady(100.0)),
         ];
-        let mut l = linker(edges, vec![], vec![], vec![]);
-        let (checkout, ledger) = (
-            incident("checkout-inc", "checkout", 30),
-            incident("ledger-inc", "ledger", 20),
-        );
-        assert!(
-            l.states_key(&checkout, &ledger).is_some(),
-            "one scope holds both"
-        );
-        assert!(l.link(&checkout, &ledger).is_none());
-        assert!(l.states.is_none());
+        let failed = vec![
+            edge(STREAM, "checkout", "payments", failing_hour(30.0)),
+            edge(STREAM, "payments", "checkout", failing_hour(30.0)),
+        ];
+        let mut l = linker(calls, failed, vec![]);
         let (checkout, payments) = checkout_and_payments();
-        l.link(&checkout, &payments);
-        assert!(l.states.is_some());
+        let found = l.link(&checkout, &payments).unwrap();
+        assert_eq!(found.cause, None);
+        assert!(found.path.iter().all(|e| e.evidence.len() == 1));
     }
 
     #[test]
@@ -480,12 +406,12 @@ mod tests {
         failed[n - 26..n - 16].fill(30.0);
         let mut later = vec![0.0; grid().len];
         later[n - 6..].fill(50.0);
-        let edges = vec![
+        let calls = vec![
             edge(STREAM, "checkout", "payments", steady(100.0)),
             edge("other", "ledger", "payments", later),
         ];
         let failed = vec![edge(STREAM, "checkout", "payments", failed)];
-        let mut l = linker(edges, failed, vec![], vec![]);
+        let mut l = linker(calls, failed, vec![]);
         let checkout = incident("checkout-inc", "checkout", 120);
         let payments = incident("payments-inc", "payments", 110);
         let found = l.link(&checkout, &payments).unwrap();
@@ -497,19 +423,8 @@ mod tests {
     }
 
     #[test]
-    fn counters_of_a_named_stream_without_coverage_marks_name_no_cause() {
-        let mut read = read_of(checkout_calls_payments(), vec![]);
-        read.coverage.clear();
-        let mut l = Linker::new(read, payments_fails(), vec![], 60);
-        let (checkout, payments) = checkout_and_payments();
-        let found = l.link(&checkout, &payments).unwrap();
-        assert_eq!(found.cause, None);
-        assert!(found.path[0].evidence.is_empty());
-    }
-
-    #[test]
     fn an_edge_with_no_evidence_is_possibly_related() {
-        let mut l = linker(checkout_calls_payments(), vec![], vec![], vec![]);
+        let mut l = linker(checkout_calls_payments(), vec![], vec![]);
         let (checkout, payments) = checkout_and_payments();
         let found = l.link(&checkout, &payments).unwrap();
         assert_eq!(found.cause, None);
@@ -519,7 +434,7 @@ mod tests {
 
     #[test]
     fn no_edge_between_the_services_gives_no_link() {
-        let mut l = linker(checkout_calls_payments(), vec![], vec![], vec![]);
+        let mut l = linker(checkout_calls_payments(), vec![], vec![]);
         let checkout = incident("a", "checkout", 30);
         assert!(l.link(&checkout, &incident("b", "ledger", 20)).is_none());
         assert!(l.link(&checkout, &incident("c", "checkout", 20)).is_none());
@@ -529,17 +444,27 @@ mod tests {
     }
 
     #[test]
+    fn a_dependency_with_no_calls_in_the_day_before_the_evidence_ends_does_not_link() {
+        let mut calls = vec![0.0; grid().len];
+        let n = calls.len();
+        // the last calls ended 25 hours before the view's end
+        calls[n - 301..n - 300].fill(40.0);
+        let mut l = linker(
+            vec![edge(STREAM, "checkout", "payments", calls)],
+            vec![],
+            vec![],
+        );
+        let (checkout, payments) = checkout_and_payments();
+        assert!(l.link(&checkout, &payments).is_none());
+    }
+
+    #[test]
     fn a_hub_at_either_end_needs_evidence() {
         let (checkout, payments) = checkout_and_payments();
         let hub_edges = callers_of("payments", 6);
-        let mut quiet = linker(checkout_calls_payments(), vec![], vec![], hub_edges.clone());
+        let mut quiet = linker(checkout_calls_payments(), vec![], hub_edges.clone());
         assert!(quiet.link(&checkout, &payments).is_none());
-        let mut failing = linker(
-            checkout_calls_payments(),
-            payments_fails(),
-            vec![],
-            hub_edges,
-        );
+        let mut failing = linker(checkout_calls_payments(), payments_fails(), hub_edges);
         let found = failing
             .link(&checkout, &payments)
             .expect("errors link a hub");
@@ -548,12 +473,12 @@ mod tests {
 
     #[test]
     fn a_service_in_two_trace_streams_is_possibly_related_whatever_the_errors() {
-        let edges = vec![
+        let calls = vec![
             edge(STREAM, "checkout", "payments", steady(100.0)),
             edge("other", "checkout", "payments", steady(100.0)),
         ];
         let failed = vec![edge(STREAM, "checkout", "payments", failing_hour(30.0))];
-        let mut l = linker(edges, failed, vec![], vec![]);
+        let mut l = linker(calls, failed, vec![]);
         let (checkout, payments) = checkout_and_payments();
         let found = l.link(&checkout, &payments).unwrap();
         assert_eq!(found.cause, None);
@@ -569,7 +494,7 @@ mod tests {
         stage.key.agent_env = "stage".to_string();
         let mut failed = edge(STREAM, "checkout", "payments", failing_hour(30.0));
         failed.key.agent_env = "prod".to_string();
-        let mut l = linker(vec![prod, stage], vec![failed], vec![], vec![]);
+        let mut l = linker(vec![prod, stage], vec![failed], vec![]);
         let (mut checkout, mut payments) = checkout_and_payments();
         checkout.environment = Some("prod".to_string());
         let found = l.link(&checkout, &payments).unwrap();
@@ -586,7 +511,7 @@ mod tests {
         prod.key.agent_env = "prod".to_string();
         let mut stage = edge(STREAM, "checkout", "payments", steady(100.0));
         stage.key.agent_env = "stage".to_string();
-        let mut l = linker(vec![prod, stage], vec![], vec![], vec![]);
+        let mut l = linker(vec![prod, stage], vec![], vec![]);
         let (mut checkout, mut payments) = checkout_and_payments();
         assert!(l.link(&checkout, &payments).is_some());
         checkout.environment = Some("prod".to_string());
@@ -597,36 +522,8 @@ mod tests {
     }
 
     #[test]
-    fn the_linker_holds_the_states_of_one_scope_and_slice_at_a_time() {
-        let in_env = |env: &str| {
-            let mut e = edge(STREAM, "checkout", "payments", steady(100.0));
-            e.key.agent_env = env.to_string();
-            e
-        };
-        let mut l = linker(
-            vec![in_env("prod"), in_env("stage")],
-            vec![],
-            vec![],
-            vec![],
-        );
-        let (mut checkout, mut payments) = checkout_and_payments();
-        let mut in_scope = |env: &str| {
-            checkout.environment = Some(env.to_string());
-            payments.environment = Some(env.to_string());
-            assert!(l.link(&checkout, &payments).is_some());
-            let key = l.states_key(&checkout, &payments).unwrap();
-            assert_eq!(l.states.as_ref().map(|(k, _)| k), Some(&key));
-            key
-        };
-        let prod = in_scope("prod");
-        let stage = in_scope("stage");
-        assert_eq!((prod.0.0.as_str(), stage.0.0.as_str()), ("prod", "stage"));
-        assert_eq!(prod.1, stage.1);
-    }
-
-    #[test]
     fn a_cluster_on_one_incident_only_caps_the_link_at_possibly_related() {
-        let mut l = linker(checkout_calls_payments(), payments_fails(), vec![], vec![]);
+        let mut l = linker(checkout_calls_payments(), payments_fails(), vec![]);
         let (mut checkout, mut payments) = checkout_and_payments();
         checkout.cluster = Some("c1".to_string());
         let found = l.link(&checkout, &payments).unwrap();
@@ -639,102 +536,9 @@ mod tests {
     }
 
     #[test]
-    fn a_service_that_stopped_answering_is_the_cause_while_its_caller_lives() {
-        let calls = zero_tail(1, steady(20.0));
-        let nodes = vec![
-            node("payments", calls.clone()),
-            node("checkout", steady(20.0)),
-        ];
-        let edges = vec![
-            edge(STREAM, "checkout", "payments", calls),
-            busy_elsewhere(),
-        ];
-        let mut l = linker(edges, vec![], nodes, vec![]);
-        let (checkout, payments) = checkout_and_payments();
-        let found = l.link(&checkout, &payments).unwrap();
-        assert_eq!(found.cause.as_deref(), Some("payments-inc"));
-        assert_eq!(found.path[0].evidence[0].silent, Some(SilentSide::Server));
-    }
-
-    #[test]
-    fn a_narrowed_read_keeps_silence_evidence_while_the_stream_is_busy_elsewhere() {
-        let edges = vec![edge(
-            STREAM,
-            "checkout",
-            "payments",
-            zero_tail(1, steady(20.0)),
-        )];
-        let nodes = vec![node("payments", steady(20.0))];
-        let (checkout, payments) = checkout_and_payments();
-        let narrowed = read_of(edges.clone(), nodes.clone());
-        let found = Linker::new(narrowed, vec![], vec![], 60)
-            .link(&checkout, &payments)
-            .unwrap();
-        assert!(
-            found.path[0].evidence.is_empty(),
-            "the narrowed sum is quiet"
-        );
-        let mut whole = read_of(edges, nodes);
-        whole
-            .stream_totals
-            .insert(STREAM.to_string(), steady(500.0));
-        let found = Linker::new(whole, vec![], vec![], 60)
-            .link(&checkout, &payments)
-            .unwrap();
-        assert_eq!(found.cause.as_deref(), Some("checkout-inc"));
-        assert_eq!(found.path[0].evidence[0].silent, Some(SilentSide::Client));
-    }
-
-    #[test]
-    fn a_dependency_last_seen_before_the_fourteen_days_does_not_link() {
-        let mut calls = vec![0.0; grid().len];
-        calls[12] = 40.0;
-        let mut l = linker(
-            vec![edge(STREAM, "checkout", "payments", calls)],
-            vec![],
-            vec![],
-            vec![],
-        );
-        let (checkout, payments) = checkout_and_payments();
-        assert!(l.link(&checkout, &payments).is_none());
-    }
-
-    #[test]
-    fn a_caller_that_stopped_sending_is_the_cause_while_the_called_service_lives() {
-        let edges = vec![
-            edge(STREAM, "checkout", "payments", zero_tail(1, steady(20.0))),
-            busy_elsewhere(),
-        ];
-        let nodes = vec![node("payments", steady(20.0))];
-        let mut l = linker(edges, vec![], nodes, vec![]);
-        let (checkout, payments) = checkout_and_payments();
-        let found = l.link(&checkout, &payments).unwrap();
-        assert_eq!(found.cause.as_deref(), Some("checkout-inc"));
-    }
-
-    #[test]
-    fn errors_outrank_silence_when_the_edge_shows_both() {
-        let calls = zero_tail(1, steady(20.0));
-        let mut failed = vec![0.0; grid().len];
-        let n = failed.len();
-        failed[n - 6..n - 1].fill(8.0);
-        let edges = vec![
-            edge(STREAM, "checkout", "payments", calls),
-            busy_elsewhere(),
-        ];
-        let failed = vec![edge(STREAM, "checkout", "payments", failed)];
-        let mut l = linker(edges, failed, vec![node("payments", steady(20.0))], vec![]);
-        let (checkout, payments) = checkout_and_payments();
-        let found = l.link(&checkout, &payments).unwrap();
-        // silence alone blames the caller; the errors blame the called service
-        assert_eq!(found.cause.as_deref(), Some("payments-inc"));
-        assert_eq!(found.path[0].evidence.len(), 2);
-    }
-
-    #[test]
     fn evidence_after_the_later_onset_plus_half_an_hour_is_not_read() {
         // both incidents opened three hours ago; the failures are in the last hour
-        let mut l = linker(checkout_calls_payments(), payments_fails(), vec![], vec![]);
+        let mut l = linker(checkout_calls_payments(), payments_fails(), vec![]);
         let (checkout, payments) = (
             incident("checkout-inc", "checkout", 190),
             incident("payments-inc", "payments", 180),
@@ -748,10 +552,10 @@ mod tests {
     fn an_incident_left_open_for_days_links_only_as_a_likely_cause() {
         let old = incident("old-inc", "checkout", 330);
         let payments = incident("payments-inc", "payments", 20);
-        let mut quiet = linker(checkout_calls_payments(), vec![], vec![], vec![]);
+        let mut quiet = linker(checkout_calls_payments(), vec![], vec![]);
         assert!(quiet.link(&old, &payments).is_none());
         let failed = vec![edge(STREAM, "checkout", "payments", failing_hour(40.0))];
-        let mut failing = linker(checkout_calls_payments(), failed, vec![], vec![]);
+        let mut failing = linker(checkout_calls_payments(), failed, vec![]);
         let found = failing.link(&old, &payments).unwrap();
         assert_eq!(found.cause.as_deref(), Some("payments-inc"));
         let mut resolved = old.clone();

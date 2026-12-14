@@ -14,45 +14,24 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { describe, expect, it } from "vitest";
-import { mapTopologyResponse, topologyNotes } from "./serviceGraphTopology";
+import { mapTopologyResponse } from "./serviceGraphTopology";
 
 describe("mapTopologyResponse", () => {
-  it("copies state, remembered, last_seen and expected from nodes and edges", () => {
-    const expected = { window_minutes: 15, calls: 42.5 };
+  it("keeps the no-traffic mark on nodes and edges, and adds none where the response has none", () => {
     const { nodes, edges } = mapTopologyResponse({
       nodes: [
-        { id: "payments", requests: 10, state: "silent", last_seen: 1_000, expected },
-        { id: "nightly", remembered: true, state: "idle", last_seen: 2_000 },
+        { id: "ledger", no_traffic: true },
         { id: "web", requests: 5 },
       ],
       edges: [
-        { from: "web", to: "payments", state: "silent", last_seen: 1_000, expected },
-        { from: "nightly", to: "payments", remembered: true, state: "idle" },
-        { from: "web", to: "nightly" },
+        { from: "web", to: "ledger", no_traffic: true },
+        { from: null, to: "web" },
       ],
     });
-    const byId = Object.fromEntries(nodes.map((n) => [n.id, n]));
-    expect(byId.payments).toMatchObject({ state: "silent", last_seen: 1_000, expected });
-    expect(byId.payments.remembered).toBe(false);
-    expect(byId.nightly).toMatchObject({ state: "idle", remembered: true, last_seen: 2_000 });
-    expect(byId.nightly.expected).toBeNull();
-    expect(edges.find((e) => e.from === "web" && e.to === "payments")).toMatchObject({
-      state: "silent",
-      expected,
-    });
-    expect(edges.find((e) => e.from === "nightly")).toMatchObject({
-      state: "idle",
-      remembered: true,
-    });
-  });
-
-  it("leaves state empty when the response carries none", () => {
-    const { nodes, edges } = mapTopologyResponse({
-      nodes: [{ id: "a" }, { id: "b" }],
-      edges: [{ from: "a", to: "b" }],
-    });
-    expect(nodes[0]).toMatchObject({ state: null, remembered: false, last_seen: null });
-    expect(edges[0]).toMatchObject({ state: null, remembered: false, expected: null });
+    expect(nodes.find((n) => n.id === "ledger")).toMatchObject({ no_traffic: true, requests: 0 });
+    expect(nodes.find((n) => n.id === "web")).not.toHaveProperty("no_traffic");
+    expect(edges.find((e) => e.to === "ledger")).toMatchObject({ no_traffic: true });
+    expect(edges.find((e) => e.to === "web")).not.toHaveProperty("no_traffic");
   });
 
   it("fills the numeric fields the graph reads and the node label", () => {
@@ -92,28 +71,5 @@ describe("mapTopologyResponse", () => {
 
   it("accepts an empty response", () => {
     expect(mapTopologyResponse({})).toEqual({ nodes: [], edges: [] });
-  });
-});
-
-describe("topologyNotes", () => {
-  it("says nothing when the read was not asked for or went well", () => {
-    expect(topologyNotes(undefined)).toEqual([]);
-    expect(topologyNotes({})).toEqual([]);
-    expect(topologyNotes({ remembered: "ok" })).toEqual([]);
-    expect(topologyNotes({ quiet_streams: [] })).toEqual([]);
-  });
-
-  it.each(["skipped_large", "truncated", "failed"] as const)(
-    "notes a remembered read that was %s",
-    (status) => {
-      expect(topologyNotes({ remembered: status })).toEqual([{ kind: "remembered", status }]);
-    },
-  );
-
-  it("notes the quiet trace streams, before the remembered status", () => {
-    expect(topologyNotes({ remembered: "failed", quiet_streams: ["default", "edge"] })).toEqual([
-      { kind: "quiet_streams", streams: ["default", "edge"] },
-      { kind: "remembered", status: "failed" },
-    ]);
   });
 });

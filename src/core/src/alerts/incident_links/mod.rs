@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-//! Links between incidents on services one call apart, drawn from the remembered call graph.
+//! Links between incidents on services one call apart, drawn from the service graph's calls.
 
 mod evidence;
 mod job;

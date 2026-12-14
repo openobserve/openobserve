@@ -49,17 +49,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 })
           }}
         </p>
-        <OInlineNotice
-          v-if="rememberedStatus"
-          class="mx-page-edge"
-          wrap
-          :text="t(`traces.serviceGraph.noteRemembered.${rememberedStatus}`)"
-          :data-test="`incident-map-remembered-${rememberedStatus}`"
-        />
       </div>
       <!-- Kept mounted behind a reason, so a new window or a refresh still reads the graph. -->
       <div v-show="!forbidden && !unplaced" class="flex min-h-0 flex-1 flex-col">
-        <!-- Graph view only: tree view draws a spanning tree, which drops silent edges and link arrows. -->
+        <!-- Graph view only: tree view draws a spanning tree, which drops edges and link arrows. -->
         <ServiceGraph
           ref="graphRef"
           viz-type="graph"
@@ -99,18 +92,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
-import { computed, defineAsyncComponent, ref, shallowRef } from "vue";
+import { computed, defineAsyncComponent, nextTick, ref, shallowRef } from "vue";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import OInlineNotice from "@/lib/feedback/InlineNotice/OInlineNotice.vue";
 import IncidentMapNotOnGraph from "./IncidentMapNotOnGraph.vue";
 import { useMapIncidentNav } from "./useMapIncidentNav";
 import type { IncidentOverlay, MapIncident } from "@/utils/incidents/incidentMap";
-import {
-  topologyNotes,
-  type RememberedStatus,
-  type TopologyMeta,
-} from "@/utils/traces/serviceGraphTopology";
+import type { NeighbourhoodStatus, TopologyMeta } from "@/utils/traces/serviceGraphTopology";
 
 const props = withDefaults(
   defineProps<{
@@ -138,19 +127,11 @@ const overlay = shallowRef<IncidentOverlay | null>(null);
 const emit = defineEmits<{ (e: "loaded"): void }>();
 
 const forbidden = ref(false);
-const remembered = ref<RememberedStatus>();
-
-// The graph's own note is hidden behind a reason, so the reason repeats it when the history read fell short.
-const rememberedStatus = computed(
-  () =>
-    topologyNotes({ remembered: remembered.value }).flatMap((n) =>
-      n.kind === "remembered" ? [n.status] : [],
-    )[0],
-);
+const neighbourhood = ref<NeighbourhoodStatus>();
 
 const onLoaded = (value: IncidentOverlay | null, meta?: TopologyMeta) => {
   overlay.value = value;
-  remembered.value = meta?.remembered;
+  neighbourhood.value = meta?.neighbourhood;
   forbidden.value = false;
   emit("loaded");
 };
@@ -158,7 +139,7 @@ const onLoaded = (value: IncidentOverlay | null, meta?: TopologyMeta) => {
 // A failed read leaves no overlay, so an earlier reason cannot hide the error state.
 const onLoadFailed = (status?: number) => {
   overlay.value = null;
-  remembered.value = undefined;
+  neighbourhood.value = undefined;
   forbidden.value = status === 403;
 };
 
@@ -196,11 +177,23 @@ const emptyCopy = computed(() => {
 });
 
 const notices = computed<{ key: string; text: I18nText }[]>(() => {
+  const list: { key: string; text: I18nText }[] = [];
   const more = overlay.value?.more ?? 0;
-  return more > 0
-    ? [{ key: "more", text: t("alerts.incidents.map.more", { count: more }, more) }]
-    : [];
+  if (more > 0) {
+    list.push({ key: "more", text: t("alerts.incidents.map.more", { count: more }, more) });
+  }
+  // Any status but ok returns the live graph alone, so quiet neighbours are missing from it.
+  if (neighbourhood.value && neighbourhood.value !== "ok") {
+    list.push({ key: "neighbourhood", text: t("alerts.incidents.map.neighbourhoodMissing") });
+  }
+  return list;
 });
 
-defineExpose({ refresh: () => graphRef.value?.refresh?.() });
+// The tick lets a window the parent re-anchored in the same call reach the graph, which then reads it once.
+defineExpose({
+  refresh: async () => {
+    await nextTick();
+    await graphRef.value?.refresh?.();
+  },
+});
 </script>

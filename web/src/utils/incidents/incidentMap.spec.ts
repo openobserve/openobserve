@@ -172,24 +172,10 @@ describe("incidentLabel", () => {
 });
 
 describe("linkEvidenceText", () => {
-  const withEvidence = (evidence: IncidentLinkView["path"][number]["evidence"]) => ({
-    ...link("a", "b"),
-    path: [{ client: "checkout", server: "payments", trace_stream: "default", evidence }],
-  });
-
   it("says when the calls started failing", () => {
     expect(linkEvidenceText(gt, link("a", "b"), "UTC")).toBe(
       "Calls from checkout to payments failing since 08:02.",
     );
-  });
-
-  it.each([
-    ["edge", "Calls from checkout to payments stopped at 08:00."],
-    ["server", "payments has been silent since 08:00."],
-    ["client", "checkout has been silent since 08:00."],
-  ] as const)("says which side of a silent %s went quiet", (silent, text) => {
-    const view = withEvidence([{ type: "silence", silent, since: T0 }]);
-    expect(linkEvidenceText(gt, view, "UTC")).toBe(text);
   });
 
   it("uses the first hop that carries evidence, and none when no hop does", () => {

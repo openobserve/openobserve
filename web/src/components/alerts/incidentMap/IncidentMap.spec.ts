@@ -21,6 +21,7 @@ import type { IncidentOverlay, MapIncident } from "@/utils/incidents/incidentMap
 
 const push = vi.fn();
 const requests: unknown[] = [];
+const refreshes: unknown[] = [];
 vi.mock("vue-router", () => ({ useRouter: () => ({ push }) }));
 
 // The map reads its graph through the service graph; this stub stands in for it.
@@ -44,7 +45,7 @@ vi.mock("@/plugins/traces/ServiceGraph.vue", async () => {
       },
       emits: ["incidents-loaded", "open-incident", "load-failed"],
       setup(props, { expose, slots }) {
-        expose({ refresh: vi.fn() });
+        expose({ refresh: () => refreshes.push(props.timeRange) });
         // A read per new `around` identity, as a watcher on the array itself would make.
         watch(
           () => props.around,
@@ -100,7 +101,7 @@ describe("IncidentMap", () => {
   const load = async (
     graph: VueWrapper<any>,
     value: IncidentOverlay | null,
-    meta?: { remembered?: string },
+    meta?: { neighbourhood?: string },
   ) => {
     graph.vm.$emit("incidents-loaded", value, meta);
     await flushPromises();
@@ -221,6 +222,25 @@ describe("IncidentMap", () => {
     expect(wrapper.find('[data-test="incident-map-notice-more"]').exists()).toBe(false);
   });
 
+  it("says quiet dependencies are missing above the page's map too", async () => {
+    const graph = await mountMap();
+    await load(graph, overlay(), { neighbourhood: "failed" });
+
+    expect(wrapper.find('[data-test="incident-map-notice-neighbourhood"]').exists()).toBe(true);
+    expect(graphShown()).toBe(true);
+  });
+
+  it("refreshes with a window the parent re-anchored in the same call", async () => {
+    await mountMap();
+    refreshes.length = 0;
+    const later = { startTime: 2_000_000, endTime: 902_000_000 };
+
+    void wrapper.setProps({ timeRange: later });
+    await wrapper.vm.refresh();
+
+    expect(refreshes).toEqual([later]);
+  });
+
   it("opens an incident from the map", async () => {
     const graph = await mountMap();
     graph.vm.$emit("open-incident", incident("pay", "payments"));
@@ -267,40 +287,36 @@ describe("IncidentMap", () => {
       expect(graphShown()).toBe(false);
     });
 
-    it.each([
-      ["failed", "Idle and silent services could not be loaded."],
-      [
-        "skipped_large",
-        "Idle and silent services are not shown: the graph is too large to compare with its past.",
-      ],
-      ["truncated", "Idle and silent services are not shown: reading the past was cut short."],
-    ])(
-      "adds the graph's note beside the reason when the history read is %s",
-      async (status, text) => {
+    it.each(["failed", "skipped_large", "truncated"])(
+      "says quiet dependencies are missing when the neighbourhood read is %s",
+      async (status) => {
         const graph = await mountMap({ subject });
         await load(
           graph,
           overlay({ not_on_graph: [{ incident: subject.incident, reason: "not_in_graph" }] }),
-          { remembered: status },
+          { neighbourhood: status },
         );
 
-        expect(wrapper.get(`[data-test="incident-map-remembered-${status}"]`).text()).toBe(text);
+        expect(wrapper.get('[data-test="incident-map-notice-neighbourhood"]').text()).toBe(
+          "Dependencies with no traffic in this window couldn't be loaded, so they aren't shown.",
+        );
         expect(wrapper.find('[data-test="incident-map-unplaced-not_in_graph"]').exists()).toBe(
           true,
         );
       },
     );
 
-    it.each([["ok"], [undefined]])("adds no note when the history read is %s", async (status) => {
-      const graph = await mountMap({ subject });
-      await load(
-        graph,
-        overlay({ not_on_graph: [{ incident: subject.incident, reason: "not_in_graph" }] }),
-        status ? { remembered: status } : undefined,
-      );
+    it.each([["ok"], [undefined]])(
+      "adds no neighbourhood notice when the read is %s",
+      async (status) => {
+        const graph = await mountMap({ subject });
+        await load(graph, overlay(), status ? { neighbourhood: status } : undefined);
 
-      expect(wrapper.find('[data-test^="incident-map-remembered-"]').exists()).toBe(false);
-    });
+        expect(wrapper.find('[data-test="incident-map-notice-neighbourhood"]').exists()).toBe(
+          false,
+        );
+      },
+    );
 
     it("keeps the graph mounted behind the reason, so a new window still reads it", async () => {
       const graph = await mountMap({ subject });

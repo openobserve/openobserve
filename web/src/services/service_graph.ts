@@ -23,8 +23,6 @@ export interface ServiceGraphParams {
   agentId?: string | null;
   agentName?: string | null;
   agentEnv?: string | null;
-  /** Adds idle and silent states and the services seen in the last fourteen days. */
-  remembered?: boolean;
   /** Narrows the read to edges that touch these service names. */
   around?: readonly string[];
   /** Adds the incidents placed on the graph, their links and those not on it. */
@@ -70,9 +68,6 @@ const serviceGraphService = {
     }
     if (options?.agentEnv) {
       params.agent_env = options.agentEnv;
-    }
-    if (options?.remembered) {
-      params.remembered = "true";
     }
     if (options?.around?.length) {
       params.around = options.around.join(",");

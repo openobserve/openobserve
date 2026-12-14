@@ -21,6 +21,9 @@ use std::collections::HashSet;
 use infra::table::alert_incident_links::IncidentSummary;
 
 pub const MICROS_PER_MINUTE: i64 = 60_000_000;
+/// An edge is a dependency when it carried calls in the day before the evidence ends, and the
+/// errors on it are held to its share in the day before the window.
+pub const DAY: i64 = 24 * 60 * MICROS_PER_MINUTE;
 const FOUR_HOURS: i64 = 240 * MICROS_PER_MINUTE;
 /// A resolved incident stays a candidate this long.
 pub const RESOLVED_GRACE: i64 = 30 * MICROS_PER_MINUTE;
@@ -76,28 +79,19 @@ pub enum LocationRule {
     Never,
 }
 
-/// Which end of an edge the evidence names as the cause.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Cause {
-    /// The called service fails, or stopped answering.
-    Server,
-    /// The caller stopped sending.
-    Client,
-}
-
 /// What the evidence on one edge points to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EdgeVerdict {
     NoEvidence,
-    Undirected,
-    Directed(Cause),
+    /// The called service fails its callers, so it is the cause.
+    Errors,
 }
 
 /// What the evidence on all the edges between two services points to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PairVerdict {
     NoEvidence,
-    /// Evidence with no direction, or pointing both ways.
+    /// Errors that name each service of the pair.
     Undirected,
     /// All of it names this service as the cause.
     Directed(String),
@@ -167,7 +161,7 @@ pub fn candidates<'a>(
     tried
 }
 
-/// The span the evidence is read over, before the rollup's processed time cuts its end:
+/// The span the evidence is read over, before the read's end cuts it:
 /// `[max(earlier onset, later onset - 4 h) - 30 min, later onset + 30 min]`.
 pub fn evidence_window(a: &LinkIncident, b: &LinkIncident) -> (i64, i64) {
     let (earlier, later) = (a.onset.min(b.onset), a.onset.max(b.onset));
@@ -181,27 +175,22 @@ pub fn is_older_open(a: &LinkIncident, b: &LinkIncident) -> bool {
     earlier.unresolved && later.onset - earlier.onset > FOUR_HOURS
 }
 
-/// Edges as `(client, server, verdict)`; errors already took precedence over silence on each.
-pub fn pair_verdict(edges: &[(&str, &str, EdgeVerdict)]) -> PairVerdict {
+/// Edges as `(server, verdict)`; errors on an edge name its called service.
+pub fn pair_verdict(edges: &[(&str, EdgeVerdict)]) -> PairVerdict {
     let mut cause: Option<&str> = None;
-    let mut seen = false;
-    for (client, server, verdict) in edges {
-        let named = match verdict {
+    for (server, verdict) in edges {
+        match verdict {
             EdgeVerdict::NoEvidence => continue,
-            EdgeVerdict::Undirected => return PairVerdict::Undirected,
-            EdgeVerdict::Directed(Cause::Server) => *server,
-            EdgeVerdict::Directed(Cause::Client) => *client,
-        };
-        seen = true;
+            EdgeVerdict::Errors => {}
+        }
         match cause {
-            Some(other) if other != named => return PairVerdict::Undirected,
-            _ => cause = Some(named),
+            Some(other) if other != *server => return PairVerdict::Undirected,
+            _ => cause = Some(*server),
         }
     }
-    match (seen, cause) {
-        (true, Some(service)) => PairVerdict::Directed(service.to_string()),
-        _ => PairVerdict::NoEvidence,
-    }
+    cause.map_or(PairVerdict::NoEvidence, |service| {
+        PairVerdict::Directed(service.to_string())
+    })
 }
 
 /// A likely cause needs directed evidence; possibly related needs only the edge, and never has
@@ -387,36 +376,23 @@ mod tests {
     }
 
     #[test]
-    fn evidence_that_all_names_one_service_directs_the_pair() {
-        use Cause::{Client, Server};
-        use EdgeVerdict::{Directed, NoEvidence, Undirected};
-        let verdict = |edges: &[(&str, &str, EdgeVerdict)]| pair_verdict(edges);
-        assert_eq!(verdict(&[("p", "s", NoEvidence)]), PairVerdict::NoEvidence);
+    fn errors_that_all_name_one_service_direct_the_pair() {
+        use EdgeVerdict::{Errors, NoEvidence};
+        assert_eq!(pair_verdict(&[("s", NoEvidence)]), PairVerdict::NoEvidence);
+        assert_eq!(pair_verdict(&[]), PairVerdict::NoEvidence);
         assert_eq!(
-            verdict(&[("p", "s", Directed(Server))]),
+            pair_verdict(&[("s", Errors)]),
             PairVerdict::Directed("s".into())
         );
+        // two edges into the same service, and one with no errors beside it
         assert_eq!(
-            verdict(&[("p", "s", Directed(Client))]),
-            PairVerdict::Directed("p".into())
-        );
-        // calls both ways, both blaming the same service
-        assert_eq!(
-            verdict(&[("p", "s", Directed(Server)), ("s", "p", Directed(Client))]),
+            pair_verdict(&[("s", Errors), ("s", Errors), ("p", NoEvidence)]),
             PairVerdict::Directed("s".into())
         );
-        // blaming each other, and a directed edge beside an undirected one
+        // calls both ways, each failing: they blame each other
         assert_eq!(
-            verdict(&[("p", "s", Directed(Server)), ("s", "p", Directed(Server))]),
+            pair_verdict(&[("s", Errors), ("p", Errors)]),
             PairVerdict::Undirected
-        );
-        assert_eq!(
-            verdict(&[("p", "s", Directed(Server)), ("s", "p", Undirected)]),
-            PairVerdict::Undirected
-        );
-        assert_eq!(
-            verdict(&[("p", "s", Directed(Server)), ("s", "p", NoEvidence)]),
-            PairVerdict::Directed("s".into())
         );
     }
 

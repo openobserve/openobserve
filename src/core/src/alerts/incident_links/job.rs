@@ -30,11 +30,15 @@ use o2_enterprise::enterprise::super_cluster::queue::{IncidentLinkMessage, incid
 
 use super::{
     linker::{Linker, PairLink},
-    rules::{LinkIncident, MICROS_PER_MINUTE, RESOLVED_GRACE, candidates, evidence_window},
+    rules::{DAY, LinkIncident, MICROS_PER_MINUTE, RESOLVED_GRACE, candidates, evidence_window},
 };
 use crate::{
     alerts::membership_provider::graph_edges_fetched,
-    traces::service_graph::v4::{self, read::Fetched},
+    traces::service_graph::v4::{
+        self,
+        read::{Fetched, ReadBudget},
+        slices::Grid,
+    },
 };
 
 /// An incident is linked in the passes of its first hour.
@@ -46,6 +50,11 @@ const EVIDENCE_PAD: i64 = 30 * MICROS_PER_MINUTE;
 /// The pass interval; each org runs at most once in it across all scheduler nodes.
 pub const LINK_INTERVAL_SECS: u64 = 300;
 const LAST_PASS_PREFIX: &str = "/incident_links/last_pass/";
+/// Bounds the pass's read; past either limit the pass fails and its stored links stay as they are.
+const SLICE_READ: ReadBudget = ReadBudget {
+    max_series: 3_000,
+    timeout_secs: 30,
+};
 
 type Pair = (String, String);
 
@@ -251,31 +260,23 @@ async fn judge(
 ) -> anyhow::Result<BTreeMap<Pair, Option<PairLink>>> {
     let by_id: HashMap<&str, &LinkIncident> = pool.iter().map(|i| (i.id.as_str(), i)).collect();
     let Askable {
-        mut known,
+        known,
         services,
         skipped,
     } = askable(pairs, &by_id);
     if !skipped.is_empty() {
         log::warn!("[INCIDENT_LINKS] {org}: services {skipped:?} cannot be named in a query");
     }
-    if known.is_empty() {
+    let Some(earliest) = known.iter().map(|(_, x, y)| evidence_window(x, y).0).min() else {
         return Ok(BTreeMap::new());
-    }
-    let end = now.min(latest_cohort_onset + EVIDENCE_PAD);
-    let flush_secs = v4::Settings::from_config().flush_secs as i64;
-    let filter = v4::read::ReadFilter::default();
-    let at = (end, flush_secs);
-    let opts = v4::read::RememberedOpts {
-        baseline_from: known.iter().map(|(_, x, y)| evidence_window(x, y).0).min(),
-        ..v4::read::RememberedOpts::new(v4::read::Source::Detect)
     };
-    let read = v4::read::fetch_remembered(org, &filter, Some(&services), at, opts).await?;
-    let read = whole(read, "remembered")?;
-    let failed = v4::read::fetch_failed(org, &filter, Some(&services), &read).await?;
-    let failed = whole(failed, "failed-call")?;
+    let end = now.min(latest_cohort_onset + EVIDENCE_PAD);
+    let grid = Grid::spanning(earliest - DAY, end);
+    let filter = v4::read::ReadFilter::default();
+    let slices = v4::read::fetch_edge_slices(org, &filter, &services, grid, SLICE_READ).await?;
+    let slices = whole(slices, "edge slice")?;
     let hub_edges = whole(graph_edges_fetched(org, now).await?, "hub")?;
-    let mut linker = Linker::new(read, failed, hub_edges, flush_secs);
-    known.sort_by_cached_key(|(_, x, y)| linker.states_key(x, y));
+    let mut linker = Linker::new(slices, hub_edges);
     Ok(known
         .into_iter()
         .map(|(pair, x, y)| (pair.clone(), linker.link(x, y)))

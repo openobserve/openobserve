@@ -15,9 +15,11 @@
 
 import { describe, expect, it, vi } from "vitest";
 import "@/locales";
-import { convertServiceGraphToNetwork, convertServiceGraphToTree } from "./convertTraceData";
-import { hoverLinks } from "@/plugins/traces/composables/useGraphEdgeHover";
-import { SILENT_EDGE_DASH, SILENT_EDGE_WIDTH, STILL_EDGE_CAP } from "./serviceGraphStates";
+import {
+  convertServiceGraphToNetwork,
+  convertServiceGraphToTree,
+  STILL_EDGE_CAP,
+} from "./convertTraceData";
 import serviceGraphSource from "@/plugins/traces/ServiceGraph.vue?raw";
 
 // The vendor logos are fetched assets, absent from a clean checkout.
@@ -47,16 +49,12 @@ const edge = (from: string | null, to: string, extra: Record<string, unknown> = 
 const graph = {
   nodes: [
     node("web"),
-    node("payments", { state: "silent", error_rate: 40, requests: 10, errors: 4 }),
-    node("batch", { state: "silent", remembered: true, requests: 0 }),
-    node("nightly", { state: "idle", remembered: true, requests: 0 }),
-    node("cron", { state: "idle", remembered: false }),
+    node("payments", { error_rate: 40, requests: 10, errors: 4 }),
+    node("ledger", { no_traffic: true, requests: 0 }),
   ],
   edges: [
-    edge("web", "payments", { state: "silent" }),
-    edge("web", "batch", { state: "silent", remembered: true, total_requests: 0 }),
-    edge("web", "nightly", { state: "idle", remembered: true, total_requests: 0 }),
-    edge("web", "cron", { state: "idle", remembered: false }),
+    edge("web", "payments"),
+    edge("payments", "ledger", { no_traffic: true, total_requests: 0 }),
   ],
 };
 
@@ -75,77 +73,17 @@ const network = (overlay = {}) =>
 const dataOf = (id: string) => network().data.find((n: any) => n.id === id);
 const linkTo = (target: string) => network().links.find((l: any) => l.target === target);
 
-describe("silent and idle marks in graph view", () => {
-  it("draws a silent edge thin and dotted, and a normal edge as before", () => {
-    expect(linkTo("payments").lineStyle).toMatchObject({
-      width: SILENT_EDGE_WIDTH,
-      type: SILENT_EDGE_DASH,
-    });
-    expect(linkTo("payments").emphasis.lineStyle).toMatchObject({ type: SILENT_EDGE_DASH });
-    expect(linkTo("cron").lineStyle).toMatchObject({ width: 4, type: "solid", opacity: 0.6 });
+describe("a node with no traffic in the window", () => {
+  it("shows the reason in its tooltip, and none of its zero numbers", () => {
+    const tooltip = dataOf("ledger").tooltip.formatter;
+    expect(tooltip).toContain("No traffic in the window");
+    expect(tooltip).not.toContain("Requests");
+    expect(dataOf("web").tooltip.formatter).toContain("Requests");
+    expect(dataOf("web").tooltip.formatter).not.toContain("No traffic");
   });
 
-  it("fades a silent node's icon and writes 'silent' under its name", () => {
-    const silent = dataOf("payments");
-    expect(svgOf(silent.symbol)).toContain('opacity="0.3"');
-    expect(svgOf(dataOf("web").symbol)).not.toContain('opacity="0.3"');
-    expect(network().label.formatter).toBeTypeOf("function");
-    expect(silent.label.formatter({ data: silent })).toBe("{name|payments}\n{silent|silent}");
-    expect(dataOf("web").label.formatter).toBeUndefined();
-  });
-
-  it("keeps a silent node's tier colour, and greys the ring when it has no calls", () => {
-    expect(svgOf(dataOf("payments").symbol)).not.toContain('stroke="#9ca3af"');
-    expect(svgOf(dataOf("batch").symbol)).toContain('stroke="#9ca3af"');
-    expect(svgOf(dataOf("web").symbol)).not.toContain('stroke="#9ca3af"');
-  });
-
-  it("fades a remembered idle item, and draws a live idle one as today", () => {
-    expect(dataOf("nightly").itemStyle.opacity).toBe(0.35);
-    expect(linkTo("nightly").lineStyle.opacity).toBe(0.25);
-    expect(dataOf("cron").itemStyle.opacity).toBe(1);
-    expect(linkTo("cron").lineStyle.opacity).toBe(0.6);
-  });
-
-  it("says silent in the node tooltip", () => {
-    expect(dataOf("payments").tooltip.formatter).toContain("Silent");
-    expect(dataOf("web").tooltip.formatter).not.toContain("Silent");
-  });
-});
-
-describe("silent and idle marks in tree view", () => {
-  const roots = () => convertServiceGraphToTree(graph, "horizontal", false).options.series[0].data;
-  const flatten = (items: any[]): any[] => items.flatMap((i) => [i, ...flatten(i.children ?? [])]);
-  const find = (items: any[], name: string): any => flatten(items).find((i) => i.name === name);
-
-  it("marks a silent node, and leaves its edge as every other tree edge", () => {
-    const payments = find(roots(), "payments");
-    expect(payments.label.formatter({ name: "payments" })).toBe("{name|payments}\n{silent|silent}");
-    expect(svgOf(payments.symbol)).toContain('opacity="0.3"');
-    expect(payments.lineStyle).toEqual(find(roots(), "cron").lineStyle);
-    expect(payments.lineStyle.width).toBe(2);
-  });
-
-  it("fades a remembered idle node", () => {
-    expect(find(roots(), "nightly").itemStyle.opacity).toBe(0.35);
-    expect(find(roots(), "cron").itemStyle.opacity).toBeUndefined();
-  });
-});
-
-describe("hover on silent edges", () => {
-  const edges = graph.edges.map((e) => ({ ...e }));
-
-  it("leaves a silent edge dotted while a node is hovered", () => {
-    const [silent] = hoverLinks(edges, "payments");
-    expect(silent.lineStyle).toMatchObject({ width: SILENT_EDGE_WIDTH, type: SILENT_EDGE_DASH });
-    const rest = hoverLinks(edges, null)[0];
-    expect(rest.lineStyle.type).toEqual(SILENT_EDGE_DASH);
-  });
-
-  it("still dashes the live edges next to the hovered node", () => {
-    const links = hoverLinks(edges, "cron");
-    expect(links[3].lineStyle).toMatchObject({ width: 4, type: "dashed", opacity: 1 });
-    expect(links[1].lineStyle.type).toEqual(SILENT_EDGE_DASH);
+  it("draws its call like every other call edge", () => {
+    expect(linkTo("ledger").lineStyle).toEqual(linkTo("payments").lineStyle);
   });
 });
 
@@ -157,27 +95,14 @@ describe("edges that never animate", () => {
     ],
   };
 
-  it("marks a silent edge, and no live one, with the round cap", () => {
-    expect(linkTo("payments").lineStyle.cap).toBe(STILL_EDGE_CAP);
-    expect(linkTo("payments").emphasis.lineStyle.cap).toBe(STILL_EDGE_CAP);
-    expect(linkTo("cron").lineStyle.cap).toBeUndefined();
-    expect(linkTo("cron").emphasis.lineStyle.cap).toBeUndefined();
-  });
-
-  it("marks both kinds of incident link", () => {
+  it("marks both kinds of incident link, and no call edge", () => {
     const links = network(overlay).links.filter((l: any) => l.is_incident_link);
     expect(links).toHaveLength(2);
     for (const link of links) {
       expect(link.lineStyle.cap).toBe(STILL_EDGE_CAP);
       expect(link.emphasis.lineStyle.cap).toBe(STILL_EDGE_CAP);
     }
-  });
-
-  it("keeps the mark on a silent edge while a node is hovered, and off a live one", () => {
-    const edges = graph.edges.map((e) => ({ ...e }));
-    const links = hoverLinks(edges, "cron");
-    expect(links[0].lineStyle.cap).toBe(STILL_EDGE_CAP);
-    expect(links[3].lineStyle.cap).toBeUndefined();
+    expect(linkTo("payments").lineStyle.cap).toBeUndefined();
   });
 
   describe("the flow animation rule", () => {
@@ -209,19 +134,20 @@ describe("edges that never animate", () => {
   });
 });
 
-describe("the ring of a node with no calls", () => {
+describe("the ring of a node with no traffic", () => {
   it("reads the semantic border token, not a grey ramp step", () => {
     const root = document.documentElement.style;
     root.setProperty("--color-border-strong", "#112233");
     root.setProperty("--color-grey-400", "#445566");
     try {
-      expect(svgOf(dataOf("batch").symbol)).toContain('stroke="#112233"');
-      expect(svgOf(dataOf("batch").symbol)).not.toContain("#445566");
+      expect(svgOf(dataOf("ledger").symbol)).toContain('stroke="#112233"');
+      expect(svgOf(dataOf("ledger").symbol)).not.toContain("#445566");
+      expect(svgOf(dataOf("web").symbol)).not.toContain('stroke="#112233"');
       const tree = convertServiceGraphToTree(graph, "horizontal", false).options.series[0].data;
       const flatten = (items: any[]): any[] =>
         items.flatMap((i) => [i, ...flatten(i.children ?? [])]);
-      const batch = flatten(tree).find((i) => i.name === "batch");
-      expect(svgOf(batch.symbol)).toContain('stroke="#112233"');
+      const ledger = flatten(tree).find((i) => i.name === "ledger");
+      expect(svgOf(ledger.symbol)).toContain('stroke="#112233"');
     } finally {
       root.removeProperty("--color-border-strong");
       root.removeProperty("--color-grey-400");
@@ -262,7 +188,7 @@ describe("incident badges and links in graph view", () => {
 
   describe("on a node drawn with a branded model symbol", () => {
     const modelGraph = {
-      nodes: [node("gpt-4o", { service_type: "model", state: "silent" })],
+      nodes: [node("gpt-4o", { service_type: "model" })],
       edges: [],
     };
     const modelSymbol = (count: number) =>
@@ -280,12 +206,11 @@ describe("incident badges and links in graph view", () => {
         ).options.series[0].data[0] as any
       ).symbol as string;
 
-    it("draws the badge on the logo, and fades the logo when silent", () => {
+    it("draws the badge on the logo", () => {
       const svg = svgOf(modelSymbol(3));
       expect(svg).toContain("<image");
       expect(svg).toContain(">P2<");
       expect(svg).toContain(">3<");
-      expect(svg).toContain('opacity="0.3"');
     });
   });
 
@@ -301,19 +226,16 @@ describe("incident badges and links in graph view", () => {
     expect(badge(100)).not.toContain(">99<");
   });
 
-  it("reads the badge text and silent word colours from semantic tokens", () => {
+  it("reads the badge text colour from a semantic token", () => {
     const root = document.documentElement.style;
     root.setProperty("--color-text-inverse", "#abcdef");
-    root.setProperty("--color-text-muted", "#123456");
     try {
       const withBadge = network({
         badges: new Map([["payments", { count: 1, severity: "P1" as const }]]),
       }).data.find((n: any) => n.id === "payments");
       expect(svgOf(withBadge.symbol)).toContain('fill="#abcdef"');
-      expect(dataOf("payments").label.rich.silent.color).toBe("#123456");
     } finally {
       root.removeProperty("--color-text-inverse");
-      root.removeProperty("--color-text-muted");
     }
   });
 

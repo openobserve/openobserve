@@ -426,22 +426,20 @@ describe("ServiceGraphNodeSidePanel", () => {
   // -------------------------------------------------------------------------
 
   describe("health badge", () => {
-    it("shows no tier for a remembered node with no calls, as its canvas ring does", () => {
-      const remembered = { ...healthyNode, remembered: true };
+    it("shows no tier for a node with no traffic in the window, as its canvas ring does", () => {
       wrapper = mountPanel({
-        selectedNode: { ...remembered, value: 0 },
-        graphData: { nodes: [{ ...remembered, requests: 0 }], edges: [] },
+        selectedNode: { ...healthyNode, value: 0 },
+        graphData: { nodes: [{ ...healthyNode, requests: 0, no_traffic: true }], edges: [] },
       });
 
       expect(wrapper.find('[data-test="service-health-badge"]').exists()).toBe(false);
       expect(wrapper.find('[data-test="service-health-none"]').exists()).toBe(true);
     });
 
-    it("still rates a remembered node that has calls", () => {
-      const remembered = { ...healthyNode, remembered: true };
+    it("still rates a node with no calls that carries no such mark", () => {
       wrapper = mountPanel({
-        selectedNode: remembered,
-        graphData: { nodes: [{ ...remembered, requests: 40 }], edges: [] },
+        selectedNode: { ...healthyNode, value: 0 },
+        graphData: { nodes: [{ ...healthyNode, requests: 0 }], edges: [] },
       });
 
       expect(wrapper.find('[data-test="service-health-badge"]').text()).toBe("Healthy");

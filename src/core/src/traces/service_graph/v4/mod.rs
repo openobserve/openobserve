@@ -17,10 +17,10 @@
 
 pub mod history;
 pub mod read;
-pub mod remembered;
 pub mod resolution;
 pub mod resolve;
 pub mod schedule;
+pub mod slices;
 pub mod sql;
 pub mod state;
 pub mod writer;
