@@ -38,7 +38,6 @@ export default class DashboardNotices {
     return this.page.locator(`[data-test="panel-notice-chip-${id}"]`);
   }
 
-  /** One dashboard panel's container, by its title. */
   panelByTitle(title) {
     return this.page.locator(`[data-test="dashboard-panel-container"][data-test-panel-title="${title}"]`);
   }

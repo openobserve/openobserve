@@ -77,7 +77,7 @@ function builderQuery(stream, streamType, query, { x, y, breakdown = [] }) {
   };
 }
 
-/** A custom-SQL query whose result columns are `xAliases` then `yAliases`. */
+/** A custom-SQL query whose result columns are the `x` aliases, then `y`, then `breakdown`. */
 function customQuery(
   stream,
   streamType,
@@ -101,7 +101,6 @@ function customQuery(
   };
 }
 
-/** Builder count-per-minute query over `stream`. */
 function countPerMinuteQuery(stream, streamType) {
   return builderQuery(
     stream,
