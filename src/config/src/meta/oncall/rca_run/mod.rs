@@ -175,6 +175,12 @@ pub struct TimeWindow {
     pub end: i64,
 }
 
+impl TimeWindow {
+    pub fn contains(&self, at: i64) -> bool {
+        self.start <= at && at <= self.end
+    }
+}
+
 /// One entry of the causal timeline.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct TimelineEntry {

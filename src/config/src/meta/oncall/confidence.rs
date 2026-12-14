@@ -1222,7 +1222,7 @@ pub fn grade_confidence_checked(
             !graded_ids.contains(i)
                 && h.status == HypothesisStatus::RuledOut
                 && if coverage_aware {
-                    rules_out_at(h, recs, trust, rule_out_at)
+                    rules_out_at(h, recs, trust, rule_out_at, eligibility.analysis_window)
                 } else {
                     h.evidence.iter().zip(recs.iter()).any(|(item, rec)| {
                         rec.is_some_and(|r| {

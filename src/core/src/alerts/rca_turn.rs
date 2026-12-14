@@ -421,9 +421,10 @@ async fn start_turn(
     // A cancel may have ended the run since the decision to continue it.
     let mut recorded_context = None;
     if run.session_id.is_some() {
-        match runs_table::get_rw(&run.org_id, &run.run_id).await {
+        let stored_session = match runs_table::get_rw(&run.org_id, &run.run_id).await {
             Ok(Some(row)) if runs_table::to_item(&row).state == RunState::Running => {
                 recorded_context = runs_table::decode(row.context_used.as_deref());
+                row.session_id
             }
             Ok(_) => {
                 return Err(RcaTurnError::Other(format!(
@@ -432,8 +433,8 @@ async fn start_turn(
                 )));
             }
             Err(e) => return Err(RcaTurnError::Other(format!("{e:#}"))),
-        }
-        guard_case_history(&mut run, recorded_context.as_ref()).await?;
+        };
+        guard_case_history(&mut run, recorded_context.as_ref(), stored_session).await?;
     }
     let prompt = prompt.render();
     // The turn acts as the org's SRE agent, so that account's grants bound what it loads.
@@ -626,6 +627,7 @@ async fn start_turn(
 async fn guard_case_history(
     run: &mut RcaTurnRun,
     recorded: Option<&Value>,
+    stored_session: Option<String>,
 ) -> Result<(), RcaTurnError> {
     let incident_id = match &run.subject {
         RunSubject::Incident(id) => id,
@@ -650,9 +652,35 @@ async fn guard_case_history(
             "[RCA_TURN] run {} continues on a fresh session: its session may hold case history",
             run.run_id
         );
-        run.session_id = None;
     }
+    run.session_id = case_session(
+        &run.context,
+        recorded,
+        run.session_id.take(),
+        stored_session,
+    );
     Ok(())
+}
+
+/// Once the record blocks history, only its stored session is clean: a start that failed after
+/// saving a fresh session must not send its retry back to the old one.
+fn case_session(
+    context: &Value,
+    recorded: Option<&Value>,
+    session: Option<String>,
+    stored: Option<String>,
+) -> Option<String> {
+    if history_newly_blocked(context, recorded) {
+        None
+    } else if recorded.is_some_and(blocks_history) {
+        stored
+    } else {
+        session
+    }
+}
+
+fn blocks_history(context: &Value) -> bool {
+    context.get("history_reads_allowed") == Some(&Value::Bool(false))
 }
 
 /// Bound the agent health probe independently of the streaming timeout.
@@ -2666,8 +2694,7 @@ pub(crate) async fn start_resumed_turn(
 
 /// `context` blocks history that the run's recorded first context did not block.
 pub(crate) fn history_newly_blocked(context: &Value, recorded: Option<&Value>) -> bool {
-    let blocks = |v: &Value| v.get("history_reads_allowed") == Some(&Value::Bool(false));
-    blocks(context) && !recorded.is_some_and(blocks)
+    blocks_history(context) && !recorded.is_some_and(blocks_history)
 }
 
 /// [history_newly_blocked] against `run_id`'s record; an unreadable record allowed history.
@@ -2951,6 +2978,12 @@ async fn end_lost_turn(
         );
         return Ok(false);
     }
+    // An interrupted turn was closed by an end that meant to continue but deferred unfenced.
+    let resume = if turn.status == ai_chat_turns::TURN_INTERRUPTED {
+        turn_run_of(&run).await.ok()
+    } else {
+        None
+    };
     let end = TurnEnd {
         result,
         committed_seq: turn.end_seq.unwrap_or(ai_chat_sessions::NO_SEQ),
@@ -2967,7 +3000,7 @@ async fn end_lost_turn(
         run.run_id,
         turn.turn_id.clone(),
         end,
-        None,
+        resume,
         writer,
     )
     .await)
@@ -3271,7 +3304,9 @@ mod tests {
         };
         let mut run = turn_run(json!({"past_causes": ["c"], "previous_analysis": "p"}));
         let first = context_used(&run.context, &[], &[], &TurnMemory::default());
-        guard_case_history(&mut run, Some(&first)).await.unwrap();
+        guard_case_history(&mut run, Some(&first), Some("ses-old".to_string()))
+            .await
+            .unwrap();
         assert_eq!(run.session_id, None);
         assert_eq!(run.context["history_reads_allowed"], false);
         assert!(run.context.get("past_causes").is_none());
@@ -3280,8 +3315,30 @@ mod tests {
         let blocked = json!({"history_reads_allowed": false});
         let first = context_used(&blocked, &[], &[], &TurnMemory::default());
         let mut run = turn_run(blocked);
-        guard_case_history(&mut run, Some(&first)).await.unwrap();
+        guard_case_history(&mut run, Some(&first), Some("ses-old".to_string()))
+            .await
+            .unwrap();
         assert_eq!(run.session_id.as_deref(), Some("ses-old"));
+    }
+
+    /// A retry after a start saved the block and a fresh session must not go back to the old one.
+    #[test]
+    fn a_retried_case_continuation_keeps_the_stored_fresh_session() {
+        let blocked = json!({"history_reads_allowed": false});
+        let saved = context_used(&blocked, &[], &[], &TurnMemory::default());
+        let allowed = context_used(&json!({}), &[], &[], &TurnMemory::default());
+        let old = || Some("ses-old".to_string());
+        let fresh = || Some("ses-new".to_string());
+        assert_eq!(case_session(&blocked, Some(&allowed), old(), old()), None);
+        assert_eq!(
+            case_session(&blocked, Some(&saved), old(), fresh()),
+            fresh()
+        );
+        assert_eq!(case_session(&blocked, Some(&saved), old(), old()), old());
+        assert_eq!(
+            case_session(&json!({}), Some(&allowed), old(), fresh()),
+            old()
+        );
     }
 
     fn panicking_finalizer(
@@ -6523,6 +6580,36 @@ mod tests {
         let run = stored(&org, &run_id).await;
         assert_eq!(run.state, RunState::Failed);
         assert!(run.report.is_none());
+    }
+
+    /// An orphan's end deferred on a failed fence; the later sweep still tries its continuation.
+    #[tokio::test]
+    async fn a_swept_interrupted_turn_still_gets_its_continuation() {
+        let _db = db().await;
+        let timeout = get_o2_config().incidents.rca_timeout_secs;
+        let now = now_micros();
+        let sec = 1_000_000;
+        let (org, inc) = new_incident(None).await;
+        let run_id = start(&org, &inc, RunTrigger::Manual).await;
+        with_session(&org, &run_id, "ses-deferred").await;
+        crate::alerts::rca_runs::tests::age(&org, &inc, &run_id, 300).await;
+        add_turn(
+            &org,
+            turn(
+                "ses-deferred",
+                "t1",
+                ai_chat_turns::TURN_INTERRUPTED,
+                now - 300 * sec,
+                Some(now - 200 * sec),
+                Some(STREAM_INTERRUPTED),
+            ),
+        )
+        .await;
+
+        let run = runs_table::get_rw(&org, &run_id).await.unwrap().unwrap();
+        assert!(sweep_run(run, now, timeout).await.unwrap());
+        let row = runs_table::get_rw(&org, &run_id).await.unwrap().unwrap();
+        assert_eq!(row.continuations, 1, "the run tried its one continuation");
     }
 
     /// The superseded-turn guard: a turn followed by a continuation no longer ends the run.
