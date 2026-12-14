@@ -42,18 +42,12 @@ test.describe(
       }
     });
 
-    test.afterAll(async ({ browser }) => {
+    test.afterAll(async () => {
       if (!orgId) return;
-      const page = await browser.newPage();
-      try {
-        await authedRequest(
-          page,
-          "delete",
-          `${base()}/api/organizations/${orgId}`,
-        ).catch(() => {});
-      } finally {
-        await page.close();
-      }
+      // Only Cloud has an org delete API, and Cloud skips this spec before creating one.
+      testLogger.info("Empty org left behind: no org delete API here", {
+        orgId,
+      });
     });
 
     test("Logs disables Run query once the org is known to have no streams, and says why", async ({

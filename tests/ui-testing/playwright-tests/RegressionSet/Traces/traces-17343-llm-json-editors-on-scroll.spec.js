@@ -67,7 +67,9 @@ test.describe("LLM Preview mounts JSON message editors as they scroll in (#17343
       const editors = pm.tracesPage.getLlmInputEditors();
       await expect(boxes).toHaveCount(MESSAGES);
       await expect(editors.first()).toBeVisible();
-      expect(await editors.count()).toBeLessThanOrEqual(MAX_LIVE_EDITORS);
+      await expect
+        .poll(() => editors.count())
+        .toBeLessThanOrEqual(MAX_LIVE_EDITORS);
       await expect(
         pm.tracesPage.getLlmInputJsonPlaceholders().first(),
       ).toBeAttached();
@@ -75,7 +77,9 @@ test.describe("LLM Preview mounts JSON message editors as they scroll in (#17343
       const last = boxes.nth(MESSAGES - 1);
       await last.scrollIntoViewIfNeeded();
       await expect(pm.tracesPage.getLlmInputEditors(last)).toBeVisible();
-      expect(await editors.count()).toBeLessThanOrEqual(MAX_LIVE_EDITORS);
+      await expect
+        .poll(() => editors.count())
+        .toBeLessThanOrEqual(MAX_LIVE_EDITORS);
     },
   );
 });

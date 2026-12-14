@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from collections.abc import Generator
 
 import pytest
@@ -52,4 +53,8 @@ def test_hec_batch_over_the_columns_limit_is_a_400_and_a_normal_batch_is_200(
     assert resp.status_code == 200, resp.text
     assert resp.json()["text"] == "Success", resp.text
     wait_until(lambda: _count(client, normal) == 3, timeout=30, msg=f"{normal} did not store 3 rows")
-    assert not client.streams.exists(wide) or _count(client, wide) == 0, "the refused batch must not be stored"
+    # A late write of the refused batch would show up within a few flushes, so watch for a while.
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        assert not client.streams.exists(wide) or _count(client, wide) == 0, "the refused batch must not be stored"
+        time.sleep(1)

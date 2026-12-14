@@ -12,8 +12,10 @@ const {
 
 // Inferred nodes appear only after the service graph daemon finalises the peer, minutes after ingest.
 const TOPOLOGY_WAIT_MS = 480000;
-const INFERRED_DATASTORE = "cart";
-const CALLER = "checkout-service";
+// Per-run names, so nodes left in the shared default stream by earlier runs cannot satisfy the wait.
+const RUN = Date.now().toString(36);
+const INFERRED_DATASTORE = `cart-${RUN}`;
+const CALLER = `checkout-${RUN}`;
 
 async function waitForNodes(pm, names) {
   await expect
@@ -48,7 +50,18 @@ test.describe(
       const page = await context.newPage();
       try {
         const traces = Array.from({ length: 4 }, (_, i) =>
-          generateUninstrumentedDependencyTrace({ peerService: i % 2 === 0 }),
+          generateUninstrumentedDependencyTrace({
+            clientService: CALLER,
+            dependencies: [
+              {
+                name: INFERRED_DATASTORE,
+                system: "redis",
+                host: "redis.internal",
+                kind: "database",
+              },
+            ],
+            peerService: i % 2 === 0,
+          }),
         );
         const result = await ingestTraces(page, traces, { delayMs: 50 });
         expect(result.successful, "all fixture traces must ingest").toBe(

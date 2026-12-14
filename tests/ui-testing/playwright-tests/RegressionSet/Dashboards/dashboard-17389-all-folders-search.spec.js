@@ -84,7 +84,10 @@ test.describe(
       await list.typeQuery(titles[0]);
 
       await expect(list.nameCell(titles[0])).toBeVisible({ timeout: 20000 });
+      await hold.firstDone;
+      await list.nextFrames();
       await list.tableSettled.waitFor({ state: "visible", timeout: 15000 });
+      await expect(list.nameCell(titles[0])).toBeVisible();
       await expect(list.nameCell(titles[1])).toHaveCount(0);
       testLogger.info("Title searches sent", { titles: hold.titles });
     });
