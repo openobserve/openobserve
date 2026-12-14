@@ -186,6 +186,18 @@ mod tests {
                 SchemaCache::new(schema),
             );
         }
+        for stream_type in ["logs", "traces"] {
+            let fields = vec![
+                Field::new("_timestamp", DataType::Int64, false),
+                Field::new(ORIGINAL_DATA_COL_NAME, DataType::Utf8, true),
+                Field::new(stream_type, DataType::Utf8, true),
+            ];
+            schema::insert_latest(
+                &mut cache,
+                format!("{org}/{stream_type}/events"),
+                SchemaCache::new(Schema::new(fields)),
+            );
+        }
         drop(cache);
         let sql = Sql::new(&query, &org, StreamType::Logs, None)
             .await
@@ -193,6 +205,9 @@ mod tests {
         let mut cache = schema::STREAM_SCHEMAS_LATEST.write().await;
         for stream in ["logs_a", "logs_b"] {
             schema::remove_latest(&mut cache, &format!("{org}/logs/{stream}"));
+        }
+        for stream_type in ["logs", "traces"] {
+            schema::remove_latest(&mut cache, &format!("{org}/{stream_type}/events"));
         }
         drop(cache);
         let ctx =
@@ -384,6 +399,44 @@ mod tests {
             &["_o2_id", "_timestamp", "msg", "n"],
         )
         .await;
+    }
+
+    #[tokio::test]
+    async fn joins_retain_explicit_lateral_projection() {
+        assert_projection(
+            "SELECT * FROM logs_a a CROSS JOIN LATERAL (SELECT a._original AS raw) b",
+            &["_o2_id", "_timestamp", "msg", "raw"],
+        )
+        .await;
+        assert_projection(
+            "SELECT * FROM logs_a a CROSS JOIN LATERAL (SELECT a._original AS _original) b",
+            &["_o2_id", "_timestamp", "msg", "_original"],
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn joins_keep_derived_fields_when_hidden_input_is_on_excluded_side() {
+        assert_projection(
+            "SELECT j.* FROM ((SELECT 'shown' AS _original) v LEFT SEMI JOIN logs_a a ON v._original = a._original) j",
+            &["_original"],
+        ).await;
+    }
+
+    #[tokio::test]
+    async fn joins_follow_nested_positional_names() {
+        assert_projection(
+            "SELECT j.* FROM (logs_a a CROSS JOIN LATERAL (SELECT a._original AS raw) b) AS j(id, hidden, ts, val, _original)",
+            &["id", "ts", "val", "_original"],
+        ).await;
+    }
+
+    #[tokio::test]
+    async fn joins_retain_stream_type_qualifiers() {
+        assert_projection(
+            "SELECT * FROM logs.events JOIN traces.events ON logs.events._timestamp = traces.events._timestamp WHERE logs.events._original IS NOT NULL",
+            &["_timestamp", "logs", "_timestamp", "traces"],
+        ).await;
     }
 
     #[tokio::test]
