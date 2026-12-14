@@ -80,8 +80,22 @@ impl PageState {
         }
     }
 
+    /// Rows a partition still has to fetch: the requested ones plus those still to skip.
+    pub(crate) fn rows_to_fetch(&self, size: i64, streaming_aggs: bool) -> i64 {
+        if size <= 0 {
+            return size;
+        }
+
+        let left = if self.req_size != -1 && !streaming_aggs {
+            size - self.curr_res_size
+        } else {
+            size
+        };
+        left + self.hits_to_skip
+    }
+
     pub(crate) fn is_full(&self) -> bool {
-        self.req_size != -1 && self.req_size != 0 && self.curr_res_size >= self.req_size
+        self.req_size > 0 && self.curr_res_size >= self.req_size
     }
 
     pub(crate) fn budget_spent(&self) -> bool {
@@ -165,11 +179,8 @@ pub(crate) async fn search_window(
         req.query.start_time = start_time;
         req.query.end_time = end_time;
         req.query.streaming_slice_only &= is_streaming_aggs && idx + 1 != partition_num;
-        if page.req_size != -1 && !is_streaming_aggs {
-            req.query.size -= page.curr_res_size;
-        }
         // fetch the rows still to skip plus the requested ones, from the partition start
-        req.query.size += page.hits_to_skip;
+        req.query.size = page.rows_to_fetch(req.query.size, is_streaming_aggs);
         req.query.from = 0;
 
         let trace_id = if !page.numbered && partition_num == 1 {
@@ -483,6 +494,57 @@ mod tests {
             total: n,
             ..Default::default()
         }
+    }
+
+    fn page_state(size: i64, from: i64) -> PageState {
+        let mut req = config::meta::search::Request::default();
+        req.query.sql = "SELECT * FROM t".to_string();
+        req.query.size = size;
+        req.query.from = from;
+        req.search_type = Some(SearchEventType::UI);
+        PageState::new(&req, OrderBy::Desc)
+    }
+
+    #[test]
+    fn unlimited_page_keeps_fetching_across_partitions() {
+        let mut page = page_state(config::QUERY_WITH_NO_LIMIT, 3);
+        assert_eq!(
+            page.rows_to_fetch(config::QUERY_WITH_NO_LIMIT, false),
+            config::QUERY_WITH_NO_LIMIT
+        );
+        assert_eq!(
+            page.rows_to_fetch(config::QUERY_WITH_NO_LIMIT, true),
+            config::QUERY_WITH_NO_LIMIT
+        );
+
+        page.curr_res_size = 50;
+        assert!(!page.is_full());
+        assert_eq!(
+            page.rows_to_fetch(config::QUERY_WITH_NO_LIMIT, false),
+            config::QUERY_WITH_NO_LIMIT
+        );
+    }
+
+    #[test]
+    fn default_limit_sizes_survive_offsets_and_partitions() {
+        for size in [-998, -1, 0] {
+            let mut page = page_state(size, 3);
+            page.curr_res_size = 5;
+            assert_eq!(page.rows_to_fetch(size, false), size);
+            assert!(!page.is_full());
+        }
+    }
+
+    #[test]
+    fn positive_page_fetches_rest_plus_skip_and_fills() {
+        let mut page = page_state(10, 3);
+        assert_eq!(page.rows_to_fetch(10, false), 13);
+        page.hits_to_skip = 0;
+        page.curr_res_size = 4;
+        assert_eq!(page.rows_to_fetch(10, false), 6);
+        assert_eq!(page.rows_to_fetch(10, true), 10);
+        page.curr_res_size = 10;
+        assert!(page.is_full());
     }
 
     #[test]
