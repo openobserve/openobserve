@@ -794,6 +794,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         {{ t("alerts.incidents.noAlertDetailsAvailable") }}
                       </div>
 
+                      <!-- An external alert, or one deleted since it fired, has no definition here. -->
+                      <div
+                        v-else-if="selectedAlertId !== null && !selectedAlert"
+                        :class="'text-text-muted'"
+                        class="mt-8 text-center text-sm italic"
+                        data-test="incident-trigger-definition-unavailable"
+                      >
+                        {{ t("alerts.incidents.alertDefinitionUnavailable") }}
+                      </div>
+
                       <!-- No trigger selected -->
                       <div
                         v-else-if="!selectedAlert"
@@ -1730,9 +1740,8 @@ export default defineComponent({
     const alertListRows = computed(() => liveRowsOf(alertRows.data.value));
     const locale = getIntlLocale();
 
-    /// Newest firing wins: an incident can page more than once, and the panel
-    /// answers "who has it now". A failure leaves the panel hidden rather than
-    /// claiming nobody was paged.
+    /// Newest firing wins: the panel answers "who has it now". A failed read keeps the
+    /// last answer, so one bad poll does not hide it, and never claims nobody was paged.
     async function loadOnCallResponse(org: string, incidentId: string) {
       // With on-call off the route is unregistered, and cloud answers it with a 401 that logs the user out.
       if (store.state.zoConfig?.oncall_enabled !== true) return;
@@ -1746,9 +1755,7 @@ export default defineComponent({
           records.find((record) => record.responder_role !== "impacted") ?? records[0] ?? null;
         await loadOnCallTeamNames(org, records);
       } catch {
-        if (incidentDetails.value?.id !== incidentId) return;
-        oncallResponse.value = null;
-        oncallResponses.value = [];
+        // The panel is cleared with the shown incident, not here.
       }
     }
 
@@ -2003,21 +2010,20 @@ export default defineComponent({
       return cluster && namespace ? `k8s:${cluster}/${namespace}` : undefined;
     });
     // Computed properties for TelemetryCorrelationDashboard
-    const telemetryTimeRange = computed(() => {
-      if (!incidentDetails.value) {
-        return { startTime: 0, endTime: 0 };
-      }
-
+    // The panels reload on any new range object, and every poll replaces the incident.
+    const telemetryTimeRange = computed<{ startTime: number; endTime: number }>((previous) => {
       // Expand time range to ensure we capture relevant telemetry
       // If first_alert_at == last_alert_at (single alert), expand ±15 minutes
       const FIFTEEN_MINUTES_MICROS = 15 * 60 * 1000000;
-      const startTime = incidentDetails.value.first_alert_at - FIFTEEN_MINUTES_MICROS;
-      const endTime = incidentDetails.value.last_alert_at + FIFTEEN_MINUTES_MICROS;
-
-      return {
-        startTime,
-        endTime,
-      };
+      const startTime = incidentDetails.value
+        ? incidentDetails.value.first_alert_at - FIFTEEN_MINUTES_MICROS
+        : 0;
+      const endTime = incidentDetails.value
+        ? incidentDetails.value.last_alert_at + FIFTEEN_MINUTES_MICROS
+        : 0;
+      return previous?.startTime === startTime && previous.endTime === endTime
+        ? previous
+        : { startTime, endTime };
     });
 
     const serviceRoute = (service: string, tab: "services-catalog" | "service-graph") => {
@@ -2176,6 +2182,8 @@ export default defineComponent({
       resuming: rcaResuming,
       resumeRunId: rcaResumeRunId,
       refusal: rcaRefusal,
+      rcaWrites,
+      streaming: rcaStreaming,
       reload: reloadRca,
       viewRun: viewRcaRun,
       trigger: triggerRca,
@@ -2555,22 +2563,24 @@ export default defineComponent({
     });
 
     // Computed property for SRE chat incident context
-    const incidentContextData = computed(() => {
+    const contextOf = (details: IncidentWithAlerts) => ({
+      id: details.id,
+      title: details.title,
+      status: details.status,
+      severity: details.severity,
+      alert_count: details.alert_count,
+      first_alert_at: details.first_alert_at,
+      last_alert_at: details.last_alert_at,
+      group_values: details.group_values,
+      topology_context: details.topology_context,
+      triggers: triggers.value,
+      rca_analysis: rcaReportText.value,
+    });
+    // A poll hands over equal data in new objects; each new one re-registers the assistant context.
+    const incidentContextData = computed<ReturnType<typeof contextOf> | null>((previous) => {
       if (!incidentDetails.value) return null;
-
-      return {
-        id: incidentDetails.value.id,
-        title: incidentDetails.value.title,
-        status: incidentDetails.value.status,
-        severity: incidentDetails.value.severity,
-        alert_count: incidentDetails.value.alert_count,
-        first_alert_at: incidentDetails.value.first_alert_at,
-        last_alert_at: incidentDetails.value.last_alert_at,
-        group_values: incidentDetails.value.group_values,
-        topology_context: incidentDetails.value.topology_context,
-        triggers: triggers.value,
-        rca_analysis: rcaReportText.value,
-      };
+      const next = contextOf(incidentDetails.value);
+      return previous && JSON.stringify(previous) === JSON.stringify(next) ? previous : next;
     });
 
     // The three telemetry tabs say the same thing when the incident has nothing to correlate by.
@@ -2614,8 +2624,17 @@ export default defineComponent({
       incidentDetails.value = null;
       triggers.value = [];
       alerts.value = [];
+      oncallResponse.value = null;
+      oncallResponses.value = [];
     };
     let detailRequest = 0;
+    // A write voids detail reads still in flight, which would paint the old value back.
+    // Null once another incident shows: the write must not land on it.
+    const fenceDetailReads = (incidentId: string) => {
+      if (incidentDetails.value?.id !== incidentId) return null;
+      detailRequest++;
+      return incidentDetails.value;
+    };
     // Only the load that raised the spinner may lower it; a refresh or poll can supersede its read.
     let spinnerRequest = 0;
     // "load" opens an incident; "refresh" and "poll" re-read it in place, so a failure keeps it shown.
@@ -2624,6 +2643,7 @@ export default defineComponent({
       const request = ++detailRequest;
       const isShown = () => router.currentRoute.value.params.id === incidentId;
       const isCurrent = () => request === detailRequest && isShown();
+      const rcaWritesAtStart = rcaWrites.value;
       if (mode === "load") {
         spinnerRequest = request;
         loading.value = true;
@@ -2639,6 +2659,12 @@ export default defineComponent({
         const response = await incidentsService.get(org, incidentId);
         if (!isCurrent()) return;
 
+        const previous = incidentDetails.value?.id === incidentId ? incidentDetails.value : null;
+        // The live stream and the RCA re-reads are newer than this read's `rca`,
+        // and replacing it with an older state would close the stream.
+        if (previous && (rcaStreaming.value || rcaWrites.value !== rcaWritesAtStart)) {
+          response.data.rca = previous.rca;
+        }
         incidentDetails.value = response.data;
         loadError.value = null;
         lastLoadedAt.value = Date.now();
@@ -2646,7 +2672,14 @@ export default defineComponent({
         void nextTick(() => {
           if (isCurrent()) applyPendingRun(incidentId);
         });
-        void loadOnCallResponse(org, incidentId);
+        // A poll that changed nothing does not ask on-call again.
+        if (
+          mode !== "poll" ||
+          previous?.status !== response.data.status ||
+          previous.updated_at !== response.data.updated_at
+        ) {
+          void loadOnCallResponse(org, incidentId);
+        }
         triggers.value = response.data.triggers || [];
         // Composites have no `alerts` row, so the live-definition resolver
         // returns them under `composite_alerts`; merge so the id-based
@@ -2670,14 +2703,18 @@ export default defineComponent({
       } catch (error) {
         if (!isCurrent()) return;
         console.error("Failed to load incident details:", error);
+        const notFound = isAxiosError(error) && error.response?.status === 404;
+        // An incident deleted elsewhere must not stay on screen, polled forever.
+        if (notFound && mode !== "load") {
+          clearShownIncident();
+          loadError.value = "notFound";
+          return;
+        }
         if (mode === "poll") return;
         if (mode === "load") {
           if (pendingRun?.incidentId === incidentId) pendingRun = null;
           licenseDenied.value = licenseDeniedFeatures(error);
-          if (!licenseDenied.value) {
-            loadError.value =
-              isAxiosError(error) && error.response?.status === 404 ? "notFound" : "failed";
-          }
+          if (!licenseDenied.value) loadError.value = notFound ? "notFound" : "failed";
           return;
         }
         toast({
@@ -2921,26 +2958,26 @@ export default defineComponent({
 
     const updateStatus = async (newStatus: "open" | "acknowledged" | "resolved") => {
       if (!incidentDetails.value) return;
+      const id = incidentDetails.value.id;
       updating.value = true;
       try {
         const response = await updateIncidentStatus.mutateAsync({
-          id: incidentDetails.value.id,
+          id,
           status: newStatus,
           from: incidentDetails.value.status,
         });
-        // A read that started before the write would paint the old status over it.
-        detailRequest++;
+        const shown = fenceDetailReads(id);
         const updated = response.data;
-        if (updated) {
-          incidentDetails.value.status = updated.status;
-          incidentDetails.value.acknowledged_by = updated.acknowledged_by;
-          incidentDetails.value.acknowledged_at = updated.acknowledged_at;
-          incidentDetails.value.resolved_at = updated.resolved_at ?? undefined;
-          incidentDetails.value.updated_at = updated.updated_at || Date.now() * 1000;
+        if (shown && updated) {
+          shown.status = updated.status;
+          shown.acknowledged_by = updated.acknowledged_by;
+          shown.acknowledged_at = updated.acknowledged_at;
+          shown.resolved_at = updated.resolved_at ?? undefined;
+          shown.updated_at = updated.updated_at || Date.now() * 1000;
           editableStatus.value = updated.status;
-        } else {
+        } else if (shown) {
           // The write stood but its read-back failed: read the incident again.
-          void loadDetails(incidentDetails.value.id, "refresh");
+          void loadDetails(id, "refresh");
         }
         toast(
           statusToastOf(newStatus, response) ?? {
@@ -2951,11 +2988,9 @@ export default defineComponent({
         // Mark data as stale so incident list will refresh when navigating back
         store.dispatch("incidents/setShouldRefresh", true);
         emit("status-updated");
+        if (!shown) return;
         // The one ack stopped or restarted the incident's pages; the write expired their read.
-        void loadOnCallResponse(
-          store.state.selectedOrganization.identifier,
-          incidentDetails.value.id,
-        );
+        void loadOnCallResponse(store.state.selectedOrganization.identifier, id);
 
         // Refresh events in timeline if Activity tab is active
         if (activeTab.value === "activity") {
@@ -3046,13 +3081,15 @@ export default defineComponent({
       }
 
       try {
+        const id = incidentDetails.value.id;
         const response = await updateIncident.mutateAsync({
-          id: incidentDetails.value.id,
+          id,
           updates: { title: nextTitle },
         });
 
         // Update local state with the actual title from the API response
-        incidentDetails.value.title = response.data.title;
+        const shown = fenceDetailReads(id);
+        if (shown) shown.title = response.data.title;
         isEditingTitle.value = false;
 
         toast({
@@ -3271,16 +3308,18 @@ export default defineComponent({
 
         const data = response.data;
 
-        // Update local state with the actual severity from the API response
-        incidentDetails.value.severity = data.severity;
-        editableSeverity.value = data.severity;
-
         toast({
           variant: "success",
           message: t("toastMessages.alerts.incidentSeverityUpdatedTo", { severity: data.severity }),
         });
         // Mark data as stale so incident list will refresh
         store.dispatch("incidents/setShouldRefresh", true);
+
+        // Update local state with the actual severity from the API response
+        const shown = fenceDetailReads(incidentId);
+        if (!shown) return;
+        shown.severity = data.severity;
+        editableSeverity.value = data.severity;
 
         // Handle reanalysis prompt based on in-flight state
         if ("analysis_in_flight" in data) {
@@ -3317,7 +3356,7 @@ export default defineComponent({
           message: error?.response?.data?.message || t("alerts.incidents.severityUpdateFailed"),
         });
         // Revert on error
-        editableSeverity.value = incidentDetails.value.severity;
+        if (incidentDetails.value) editableSeverity.value = incidentDetails.value.severity;
       } finally {
         updating.value = false;
       }

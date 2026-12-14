@@ -152,6 +152,7 @@ import store from "@/test/unit/helpers/store";
 import router from "@/test/unit/helpers/router";
 import { labelRows } from "@/components/shared/ServiceNameLabel.fixtures";
 import { queryClient } from "@/composables/query/queryClient";
+import { contextRegistry } from "@/composables/contextProviders";
 import {
   rcaRunSummaryLive,
   rcaSteering,
@@ -2382,7 +2383,9 @@ describe("IncidentDetailDrawer.vue", () => {
       wrapper = await createWrapper({}, {}, "1");
       await flushPromises();
       expect(wrapper.vm.loading).toBe(true);
+      const calls = (incidentsService.get as any).mock.calls.length;
       await wrapper.vm.refreshDetails();
+      expect(incidentsService.get).toHaveBeenCalledTimes(calls);
       groups.release({ data: [] });
       await flushPromises();
       expect(wrapper.vm.loading).toBe(false);
@@ -2397,9 +2400,11 @@ describe("IncidentDetailDrawer.vue", () => {
         });
         wrapper = await createWrapper({}, {}, "1");
         await flushPromises();
+        const calls = (incidentsService.get as any).mock.calls.length;
         const poll = held();
         (incidentsService.get as any).mockReturnValueOnce(poll.promise);
         await vi.advanceTimersByTimeAsync(30_000);
+        expect(incidentsService.get).toHaveBeenCalledTimes(calls + 1);
         (incidentsService.updateStatus as any).mockResolvedValueOnce({
           data: createIncident({ id: "1", status: "resolved" }),
         });
@@ -2574,10 +2579,15 @@ describe("IncidentDetailDrawer.vue", () => {
     it("selecting one firing highlights that firing, not every firing of its alert", async () => {
       wrapper = await createWrapper({}, {}, "1");
       await flushPromises();
+      wrapper.vm.activeTab = "alertTriggers";
+      await flushPromises();
+      const table = () => wrapper.findComponent({ name: "IncidentAlertTriggersTable" });
       wrapper.vm.handleTriggerRowClick("a1", 5, "a1:5");
-      expect(wrapper.vm.selectedTriggerRowId).toBe("a1:5");
+      await flushPromises();
+      expect(table().props("selectedRowId")).toBe("a1:5");
       wrapper.vm.handleTriggerRowClick("a1", 9, "a1:9");
-      expect(wrapper.vm.selectedTriggerRowId).toBe("a1:9");
+      await flushPromises();
+      expect(table().props("selectedRowId")).toBe("a1:9");
     });
 
     it("Unacknowledge from the status menu asks with its own dialog", async () => {
@@ -3425,6 +3435,284 @@ describe("IncidentDetailDrawer.vue", () => {
       expect(wrapper.find('[data-test="incident-autoresolve"]').exists()).toBe(true);
       expect(wrapper.find(COMPOSER).exists()).toBe(false);
       replace.mockRestore();
+    });
+  });
+
+  describe("polling keeps what the page already shows", () => {
+    const held = () => {
+      let release!: (value: unknown) => void;
+      const promise = new Promise((resolve) => (release = resolve));
+      return { promise, release };
+    };
+    let visibility: { mockRestore: () => void };
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+      visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    });
+    afterEach(() => {
+      visibility.mockRestore();
+      vi.useRealTimers();
+    });
+    const tick = () => vi.advanceTimersByTimeAsync(30_000);
+    const holdNextPoll = async () => {
+      const poll = held();
+      (incidentsService.get as any).mockReturnValueOnce(poll.promise);
+      await tick();
+      return poll;
+    };
+    const getCalls = () => (incidentsService.get as any).mock.calls.length;
+
+    it("a poll with the same firing times keeps the telemetry range, a new firing moves it", async () => {
+      (incidentsService.get as any).mockImplementation(() =>
+        Promise.resolve({
+          data: createIncidentWithAlerts({ id: "1", last_alert_at: 1700000000000000 }),
+        }),
+      );
+      wrapper = await createWrapper({}, {}, "1");
+      await flushPromises();
+      const ranges = vi.fn();
+      wrapper.vm.$watch("telemetryTimeRange", ranges);
+      const before = wrapper.vm.telemetryTimeRange;
+      const calls = getCalls();
+
+      await tick();
+      await flushPromises();
+      expect(getCalls()).toBe(calls + 1);
+      expect(wrapper.vm.telemetryTimeRange).toBe(before);
+      expect(ranges).not.toHaveBeenCalled();
+
+      (incidentsService.get as any).mockResolvedValue({
+        data: createIncidentWithAlerts({ id: "1", last_alert_at: 1700000600000000 }),
+      });
+      await tick();
+      await flushPromises();
+      expect(ranges).toHaveBeenCalledTimes(1);
+      expect(wrapper.vm.telemetryTimeRange.endTime).toBe(1700000600000000 + 15 * 60 * 1000000);
+    });
+
+    it("a poll that started before a severity write does not paint the old severity back", async () => {
+      (incidentsService.get as any).mockResolvedValue({
+        data: createIncidentWithAlerts({ id: "1", severity: "P3" }),
+      });
+      wrapper = await createWrapper({}, {}, "1");
+      await flushPromises();
+      const poll = await holdNextPoll();
+      (incidentsService.updateIncident as any).mockResolvedValueOnce({ data: { severity: "P1" } });
+      await wrapper.vm.updateSeverity("P1");
+      poll.release({ data: createIncidentWithAlerts({ id: "1", severity: "P3" }) });
+      await flushPromises();
+      expect(wrapper.vm.incidentDetails.severity).toBe("P1");
+      expect(wrapper.vm.editableSeverity).toBe("P1");
+    });
+
+    it("a poll that started before a title write does not paint the old title back", async () => {
+      (incidentsService.get as any).mockResolvedValue({
+        data: createIncidentWithAlerts({ id: "1", title: "Old" }),
+      });
+      wrapper = await createWrapper({}, {}, "1");
+      await flushPromises();
+      const poll = await holdNextPoll();
+      (incidentsService.updateIncident as any).mockResolvedValueOnce({ data: { title: "New" } });
+      await wrapper.vm.saveTitleEdit("New");
+      poll.release({ data: createIncidentWithAlerts({ id: "1", title: "Old" }) });
+      await flushPromises();
+      expect(wrapper.vm.incidentDetails.title).toBe("New");
+    });
+
+    it("a poll that started before an RCA re-read keeps the newer run state", async () => {
+      (incidentsService.get as any).mockResolvedValue({
+        data: createIncidentWithAlerts({ id: "1", status: "open" }),
+      });
+      wrapper = await createWrapper({}, {}, "1");
+      await flushPromises();
+      const poll = await holdNextPoll();
+      const started = rcaSummary({ state: "completed", current_run: rcaRun({ run_id: "run-9" }) });
+      (incidentsService.get as any).mockResolvedValueOnce({
+        data: createIncidentWithAlerts({ id: "1", rca: started }),
+      });
+      await wrapper.vm.reloadRca();
+      expect(wrapper.vm.incidentDetails.rca).toEqual(started);
+      poll.release({ data: createIncidentWithAlerts({ id: "1", alert_count: 9, rca: null }) });
+      await flushPromises();
+      expect(wrapper.vm.incidentDetails.alert_count).toBe(9);
+      expect(wrapper.vm.incidentDetails.rca).toEqual(started);
+    });
+
+    it("a poll does not replace the run state while its live stream is open", async () => {
+      const running = rcaSummary({ state: "running", run_id: "run-2" });
+      (incidentsService.get as any).mockResolvedValue({
+        data: createIncidentWithAlerts({ id: "1", rca: running }),
+      });
+      wrapper = await createWrapper({}, {}, "1");
+      await flushPromises();
+      const streams = connections.length;
+      expect(streams).toBeGreaterThan(0);
+      (incidentsService.get as any).mockResolvedValue({
+        data: createIncidentWithAlerts({
+          id: "1",
+          alert_count: 9,
+          rca: rcaSummary({ state: "completed", run_id: "run-1" }),
+        }),
+      });
+      await tick();
+      await flushPromises();
+      expect(wrapper.vm.incidentDetails.alert_count).toBe(9);
+      expect(wrapper.vm.incidentDetails.rca.state).toBe("running");
+      expect(connections.length).toBe(streams);
+    });
+
+    it("a status write that lands after switching incidents leaves the new incident alone", async () => {
+      (incidentsService.get as any).mockImplementation((_org: string, id: string) =>
+        Promise.resolve({ data: createIncidentWithAlerts({ id, status: "open" }) }),
+      );
+      wrapper = await createWrapper({}, {}, "sw-A");
+      await flushPromises();
+      const write = held();
+      (incidentsService.updateStatus as any).mockReturnValueOnce(write.promise);
+      mockConfirm.mockResolvedValueOnce(true);
+      const resolving = wrapper.vm.handleStatusChange("resolved");
+      await flushPromises();
+      const nextLoad = held();
+      (incidentsService.get as any).mockReturnValueOnce(nextLoad.promise);
+      router.currentRoute.value = { ...router.currentRoute.value, params: { id: "sw-B" } } as any;
+      await flushPromises();
+      write.release({ data: createIncident({ id: "sw-A", status: "resolved" }) });
+      await resolving;
+      nextLoad.release({ data: createIncidentWithAlerts({ id: "sw-B", status: "open" }) });
+      await flushPromises();
+      expect(wrapper.vm.incidentDetails?.id).toBe("sw-B");
+      expect(wrapper.vm.incidentDetails.status).toBe("open");
+    });
+
+    it("a poll that finds the incident deleted shows Incident not found", async () => {
+      (incidentsService.get as any).mockResolvedValue({
+        data: createIncidentWithAlerts({ id: "1" }),
+      });
+      wrapper = await createWrapper({}, {}, "1");
+      await flushPromises();
+      (incidentsService.get as any).mockRejectedValueOnce({
+        isAxiosError: true,
+        response: { status: 404 },
+      });
+      await tick();
+      await flushPromises();
+      expect(wrapper.vm.incidentDetails).toBeNull();
+      expect(wrapper.find('[data-test="incident-detail-not-found"]').exists()).toBe(true);
+    });
+
+    it("a firing whose alert definition is missing says so instead of asking for a click", async () => {
+      (incidentsService.get as any).mockResolvedValue({
+        data: {
+          ...createIncidentWithAlerts({ id: "1" }),
+          alerts: [{ id: "a1", name: "cpu_high", stream_type: "metrics" }],
+        },
+      });
+      wrapper = await createWrapper({}, {}, "1");
+      await flushPromises();
+      wrapper.vm.activeTab = "alertTriggers";
+      wrapper.vm.handleTriggerRowClick("gone", 1700000000000000, "gone:1");
+      await flushPromises();
+      const body = wrapper.find('[data-test="incident-trigger-details-body"]');
+      expect(body.find('[data-test="incident-trigger-definition-unavailable"]').text()).toBe(
+        "Alert definition unavailable",
+      );
+      expect(body.text()).not.toContain("Click on a trigger");
+    });
+
+    it("a poll with nothing new does not re-register the assistant context", async () => {
+      (incidentsService.get as any).mockImplementation(() =>
+        Promise.resolve({ data: createIncidentWithAlerts({ id: "1" }) }),
+      );
+      wrapper = await createWrapper({}, {}, "1");
+      await flushPromises();
+      const register = vi.spyOn(contextRegistry, "register");
+      try {
+        await tick();
+        await flushPromises();
+        expect(register).not.toHaveBeenCalled();
+        (incidentsService.get as any).mockResolvedValue({
+          data: createIncidentWithAlerts({ id: "1", title: "Renamed elsewhere" }),
+        });
+        await tick();
+        await flushPromises();
+        expect(register).toHaveBeenCalledTimes(1);
+      } finally {
+        register.mockRestore();
+      }
+    });
+
+    describe("on-call", () => {
+      beforeEach(() => {
+        store.state.zoConfig.oncall_enabled = true;
+      });
+      afterEach(() => {
+        delete store.state.zoConfig.oncall_enabled;
+      });
+      const responder = (id: string) => ({
+        id,
+        org_id: "default",
+        subject: { subject_type: "alert", source_id: "alert-1", firing: 1 },
+        team_id: null,
+        priority: 2,
+        state: "triggered",
+        opened_at: 1700000000000000,
+        responder_role: "owner",
+      });
+
+      it("keeps the last answer across a failed poll read and drops it with the incident", async () => {
+        (incidentsService.get as any).mockImplementation((_org: string, id: string) =>
+          Promise.resolve({
+            data: createIncidentWithAlerts({ id, updated_at: 1700000000000001 }),
+          }),
+        );
+        const fetchSpy = vi.spyOn(queryClient, "fetchQuery");
+        try {
+          fetchSpy.mockResolvedValueOnce([responder("resp-keep")]);
+          wrapper = await createWrapper({}, {}, "oc-keep");
+          await flushPromises();
+          expect(wrapper.vm.oncallResponse?.id).toBe("resp-keep");
+
+          (incidentsService.get as any).mockImplementation((_org: string, id: string) =>
+            Promise.resolve({
+              data: createIncidentWithAlerts({ id, updated_at: 1700000000000002 }),
+            }),
+          );
+          fetchSpy.mockRejectedValueOnce(new Error("blip"));
+          await tick();
+          await flushPromises();
+          expect(fetchSpy).toHaveBeenCalledTimes(2);
+          expect(wrapper.vm.oncallResponse?.id).toBe("resp-keep");
+
+          const next = held();
+          (incidentsService.get as any).mockReturnValueOnce(next.promise);
+          router.currentRoute.value = {
+            ...router.currentRoute.value,
+            params: { id: "oc-other" },
+          } as any;
+          await flushPromises();
+          expect(wrapper.vm.oncallResponse).toBeNull();
+        } finally {
+          fetchSpy.mockRestore();
+        }
+      });
+
+      it("a poll that changed nothing does not ask on-call again", async () => {
+        (incidentsService.get as any).mockImplementation(() =>
+          Promise.resolve({ data: createIncidentWithAlerts({ id: "oc-same" }) }),
+        );
+        const fetchSpy = vi.spyOn(queryClient, "fetchQuery").mockResolvedValue([]);
+        try {
+          wrapper = await createWrapper({}, {}, "oc-same");
+          await flushPromises();
+          const reads = fetchSpy.mock.calls.length;
+          await tick();
+          await flushPromises();
+          expect(getCalls()).toBeGreaterThan(1);
+          expect(fetchSpy).toHaveBeenCalledTimes(reads);
+        } finally {
+          fetchSpy.mockRestore();
+        }
+      });
     });
   });
 });

@@ -286,6 +286,7 @@ pub async fn list_incidents(
 pub async fn get_incident(
     Path((org_id, incident_id)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,
+    headers: axum::http::HeaderMap,
 ) -> Response {
     match openobserve_core::alerts::incidents::get_incident_with_alerts(
         &org_id,
@@ -310,6 +311,9 @@ pub async fn get_incident(
                     Ok(links) => links,
                     Err(resp) => return resp,
                 };
+            if case_history_hidden(&org_id, &incident_id, &headers, &user_email.user_id).await {
+                incident.incident.rca = None;
+            }
             MetaHttpResponse::json(incident)
         }
         Ok(None) => MetaHttpResponse::not_found("Incident not found"),
@@ -1088,11 +1092,18 @@ pub async fn cancel_incident_rca(
 pub async fn list_incident_rca_runs(
     Path((org_id, incident_id)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,
+    headers: axum::http::HeaderMap,
     Query(query): Query<ListRcaRunsQuery>,
 ) -> Response {
     if let Err(resp) = security::guard_case(&org_id, &user_email.user_id, "GET", &incident_id).await
     {
         return resp;
+    }
+    if case_history_hidden(&org_id, &incident_id, &headers, &user_email.user_id).await {
+        return MetaHttpResponse::json(config::meta::alerts::rca_runs::ListRcaRunsResponse {
+            runs: Vec::new(),
+            has_more: false,
+        });
     }
     let incident = match infra::table::alert_incidents::get(&org_id, &incident_id).await {
         Ok(Some(incident)) => incident,
@@ -1305,6 +1316,31 @@ fn steer_error_response(
         error.code(),
         error.retry_after_secs(),
     )
+}
+
+/// An AI agent's read of a security case gets no earlier analysis. MCP tool calls carry the
+/// loopback marker; a forged one only hides more from its sender.
+#[cfg(feature = "enterprise")]
+async fn case_history_hidden(
+    org_id: &str,
+    incident_id: &str,
+    headers: &axum::http::HeaderMap,
+    user_id: &str,
+) -> bool {
+    let ai_originated = headers.contains_key(config::utils::mcp_marker::HEADER)
+        || openobserve_core::organization::is_system_service_account(user_id);
+    if !ai_originated {
+        return false;
+    }
+    let ids = [incident_id.to_string()];
+    // The primary, so a case marked a moment ago is already hidden; an unreadable marker hides.
+    match infra::table::alert_incidents::security_cases_of(org_id, &ids).await {
+        Ok(cases) => cases.get(incident_id).copied().unwrap_or(false),
+        Err(e) => {
+            log::error!("[INCIDENTS] reading the case marker of {org_id}/{incident_id}: {e}");
+            true
+        }
+    }
 }
 
 #[cfg(feature = "enterprise")]
@@ -1812,15 +1848,15 @@ pub async fn get_incident_rca_live_stream(
 pub async fn get_incident_events(
     Path((org_id, incident_id)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,
+    headers: axum::http::HeaderMap,
 ) -> Response {
     if let Err(resp) = security::guard_case(&org_id, &user_email.user_id, "GET", &incident_id).await
     {
         return resp;
     }
-    // The analysis agent reads a case without history access; earlier runs' questions stay hidden.
+    // An agent reads a case without history access; earlier runs' questions stay hidden.
     let hide_analysis =
-        openobserve_core::organization::is_system_service_account(&user_email.user_id)
-            && security::incident_touches_siem(&org_id, &incident_id).await;
+        case_history_hidden(&org_id, &incident_id, &headers, &user_email.user_id).await;
     let mut events = match infra::table::incident_events::get(&org_id, &incident_id).await {
         Ok(events) => events,
         Err(e) => return MetaHttpResponse::internal_error(format!("Failed to get events: {e}")),
@@ -2141,6 +2177,9 @@ pub async fn resume_incident_rca_run(
 
 #[cfg(test)]
 mod tests {
+    #[cfg(feature = "enterprise")]
+    use axum::http::HeaderMap;
+
     use super::*;
 
     #[test]
@@ -3452,7 +3491,9 @@ mod tests {
                 .unwrap()
                 .unwrap();
             assert_eq!(run.state, "failed");
-            assert_eq!(run.error.as_ref().unwrap()["code"], "usage_denied");
+            let error =
+                infra::table::rca_runs::decode::<serde_json::Value>(run.error.as_deref()).unwrap();
+            assert_eq!(error["code"], "usage_denied");
             assert!(run.ended_at.is_some());
             assert_eq!(trial_quota::get_used(&org), 0);
             let guidance = infra::table::rca_steering::list_for_run(&org, &run_id)
@@ -5123,8 +5164,8 @@ mod tests {
         };
 
         let refused = [
-            get_incident_events(case(), stranger()).await,
-            list_incident_rca_runs(case(), stranger(), runs()).await,
+            get_incident_events(case(), stranger(), HeaderMap::new()).await,
+            list_incident_rca_runs(case(), stranger(), HeaderMap::new(), runs()).await,
             cancel_incident_rca(case(), stranger()).await,
             get_incident_rca_run(
                 Path((org.clone(), sid(&org, "case"), "run".to_string())),
@@ -5136,7 +5177,12 @@ mod tests {
             assert_eq!(resp.status(), StatusCode::FORBIDDEN);
         }
 
-        let ops = get_incident_events(Path((org.clone(), sid(&org, "ops"))), stranger()).await;
+        let ops = get_incident_events(
+            Path((org.clone(), sid(&org, "ops"))),
+            stranger(),
+            HeaderMap::new(),
+        )
+        .await;
         assert_eq!(ops.status(), StatusCode::OK);
 
         let admin = format!("admin-{org}");
@@ -5211,22 +5257,62 @@ mod tests {
                 .map(|e| e["type"].as_str().unwrap().to_string())
                 .collect::<Vec<_>>()
         };
-        let read = |user: &str, name: &str| {
+        let mut tool_call = HeaderMap::new();
+        tool_call.insert(
+            config::utils::mcp_marker::HEADER,
+            "v1.marker".parse().unwrap(),
+        );
+        let read = |user: &str, name: &str, headers: &HeaderMap| {
             get_incident_events(
                 Path((org.clone(), sid(&org, name))),
                 Headers(UserEmail {
                     user_id: user.to_string(),
                 }),
+                headers.clone(),
             )
         };
 
-        let case = types(read(agent.as_str(), "case").await).await;
-        assert!(case.contains(&"Comment".to_string()));
-        assert!(!case.iter().any(|t| t.starts_with("ai_analysis")));
-        for (user, name) in [(agent.as_str(), "ops"), (ANALYST, "case")] {
-            let events = types(read(user, name).await).await;
+        // A person's chat turn calls tools with their own credential; the marker tells it apart.
+        for (user, headers) in [
+            (agent.as_str(), HeaderMap::new()),
+            (ANALYST, tool_call.clone()),
+        ] {
+            let case = types(read(user, "case", &headers).await).await;
+            assert!(case.contains(&"Comment".to_string()));
+            assert!(!case.iter().any(|t| t.starts_with("ai_analysis")), "{user}");
+        }
+        for (user, name, headers) in [
+            (agent.as_str(), "ops", HeaderMap::new()),
+            (ANALYST, "ops", tool_call.clone()),
+            (ANALYST, "case", HeaderMap::new()),
+        ] {
+            let events = types(read(user, name, &headers).await).await;
             assert!(events.contains(&"ai_analysis_needs_input".to_string()));
         }
+
+        steering_run(conn, &org, "case_run", "case", "completed").await;
+        let runs = |headers: HeaderMap| {
+            list_incident_rca_runs(
+                Path((org.clone(), sid(&org, "case"))),
+                Headers(UserEmail {
+                    user_id: ANALYST.to_string(),
+                }),
+                headers,
+                Query(ListRcaRunsQuery {
+                    limit: None,
+                    before: None,
+                }),
+            )
+        };
+        let listed = |response: Response| async move {
+            let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            body["runs"].as_array().unwrap().len()
+        };
+        assert_eq!(listed(runs(tool_call).await).await, 0);
+        assert_eq!(listed(runs(HeaderMap::new()).await).await, 1);
     }
     #[cfg(feature = "enterprise")]
     #[tokio::test]

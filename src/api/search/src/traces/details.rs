@@ -64,7 +64,7 @@ struct TraceDetailsResponse {
 }
 
 /// Spans of one trace in `(start_time, span_id)` order, a total order, after the optional cursor,
-/// started no later than the optional cutoff (ns).
+/// started and ended by the optional cutoff (ns), so `has_more` counts only kept spans.
 fn details_sql(
     stream: &str,
     trace_id: &str,
@@ -78,7 +78,7 @@ fn details_sql(
         })
         .unwrap_or_default();
     let cutoff = cutoff_ns
-        .map(|ns| format!(" AND start_time <= {ns}"))
+        .map(|ns| format!(" AND start_time <= {ns} AND end_time <= {ns}"))
         .unwrap_or_default();
     format!(
         "SELECT * FROM {} WHERE trace_id = {}{cursor}{cutoff} ORDER BY start_time, span_id",
@@ -599,7 +599,9 @@ mod tests {
         assert_eq!(cut_range(widened, None).unwrap().end_time, widened.end_time);
         assert!(
             details_sql("t", "abc", None, Some(1_700_000_100_000_000_000))
-                .contains(" AND start_time <= 1700000100000000000 ORDER BY")
+                .contains(
+                    " AND start_time <= 1700000100000000000 AND end_time <= 1700000100000000000 ORDER BY"
+                )
         );
         assert_eq!(
             parse_cutoff(&params(&[("cutoff_time", "0")]))

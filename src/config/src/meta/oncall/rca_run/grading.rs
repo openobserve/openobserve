@@ -30,6 +30,11 @@ use crate::{
     utils::sql::quote_identifier,
 };
 
+/// Labels that carry a metric's service identity.
+const SERVICE_LABELS: [&str; 2] = ["service", "service_name"];
+/// PromQL that yields a series when its selector matched nothing.
+const PROMQL_FILLERS: [&str; 5] = ["absent", "absent_over_time", "or", "unless", "vector"];
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct GradeTrust {
     pub super_cluster: bool,
@@ -43,7 +48,7 @@ enum ServiceSelector {
 }
 
 pub(crate) fn cited_change(reference: &str, record: &ToolCallRecord) -> bool {
-    if record.signal != SignalClass::Change || evidence_truncated(record) {
+    if record.signal != SignalClass::Change {
         return false;
     }
     let native = record.tool == COMPARE_SERVICE_VERSIONS;
@@ -70,7 +75,6 @@ pub(crate) fn effective_strength(item: &EvidenceItem, record: &ToolCallRecord) -
         };
     };
     let lead = coverage.insufficient == Some(true)
-        || coverage.evidence_truncated
         || (record.tool == COMPARE_SERVICE_VERSIONS
             && !coverage
                 .comparison
@@ -127,10 +131,13 @@ pub(crate) fn independent_classes(decisive: &[&ToolCallRecord]) -> usize {
     classes.len()
 }
 
-pub(crate) fn rules_out(
+/// A claim scope rules out only where the cause could have begun: across its own onset, else
+/// across `symptom_at`, so a short read elsewhere in the incident proves nothing.
+pub(crate) fn rules_out_at(
     h: &Hypothesis,
     records: &[Option<&ToolCallRecord>],
     trust: &GradeTrust,
+    symptom_at: Option<i64>,
 ) -> bool {
     let usable: Vec<(&EvidenceItem, &ToolCallRecord)> = h
         .evidence
@@ -147,7 +154,11 @@ pub(crate) fn rules_out(
         })
         .collect();
     usable.iter().any(|(item, _)| {
-        let Some(scope) = item.claim_scope.as_ref() else {
+        let Some(scope) = item
+            .claim_scope
+            .as_ref()
+            .filter(|scope| spans_onset(scope, h.onset_us.or(symptom_at)))
+        else {
             return false;
         };
         let windows: Vec<TimeWindow> = usable
@@ -157,7 +168,7 @@ pub(crate) fn rules_out(
                     .claim_scope
                     .as_ref()
                     .is_some_and(|s| s.selectors_eq(scope))
-                    && scope_selects(scope, record, trust)
+                    && scope_selects(scope, record, trust, false)
             })
             .filter_map(|(_, record)| {
                 sql_window(record, record.coverage.as_ref()?.effective_window?)
@@ -167,33 +178,28 @@ pub(crate) fn rules_out(
     })
 }
 
-/// A read pinned to the claim's service, and to its stream when the claim names one.
+/// A read pinned to the claim's service alone, and to its stream when the claim names one.
 pub(crate) fn reads_claim_scope(
     scope: &ClaimScope,
     record: &ToolCallRecord,
     trust: &GradeTrust,
 ) -> bool {
-    let Some(service) = scope.service.as_deref().filter(|s| !s.is_empty()) else {
-        return false;
-    };
-    match record.target.promql.as_deref() {
-        Some(promql) => {
-            region_served(scope, trust)
-                && scope
-                    .stream
-                    .as_deref()
-                    .is_none_or(|metric| promql_names(promql, metric))
-                && promql_pins(promql, service)
-        }
-        None => scope_selects(scope, record, trust),
-    }
+    scope.service.as_deref().is_some_and(|s| !s.is_empty())
+        && scope_selects(scope, record, trust, true)
 }
 
-pub(crate) fn evidence_truncated(record: &ToolCallRecord) -> bool {
-    record
-        .coverage
-        .as_ref()
-        .is_some_and(|c| c.evidence_truncated)
+/// The read's window cut by its own `_timestamp` bounds; `None` when a bound cannot be proven.
+pub(crate) fn sql_window(record: &ToolCallRecord, window: TimeWindow) -> Option<TimeWindow> {
+    let Some(sql) = record_sql(record) else {
+        return Some(window);
+    };
+    let query = single_stream(&sql, None)?;
+    match query.where_clause {
+        Some(selection) => time_bounded(&parse_expr(&selection)?, window),
+        // A WHERE the parser could not keep may hold a time bound.
+        None if query.has_where => None,
+        None => Some(window),
+    }
 }
 
 pub(crate) fn is_runtime_read(record: &ToolCallRecord) -> bool {
@@ -201,6 +207,18 @@ pub(crate) fn is_runtime_read(record: &ToolCallRecord) -> bool {
         record.signal,
         SignalClass::Logs | SignalClass::Metrics | SignalClass::Traces
     )
+}
+
+/// No label matcher and no filler, so an empty result is the whole metric's, not a selection's.
+pub(crate) fn promql_unfiltered(promql: &str) -> bool {
+    let filler = promql
+        .split(|c: char| !is_promql_ident(c))
+        .any(|token| PROMQL_FILLERS.contains(&token));
+    !filler
+        && promql
+            .split('{')
+            .skip(1)
+            .all(|rest| rest.trim_start().starts_with('}'))
 }
 
 fn native_reference(reference: &str) -> Option<Result<(&str, &str), ()>> {
@@ -217,7 +235,26 @@ fn native_reference(reference: &str) -> Option<Result<(&str, &str), ()>> {
     })
 }
 
-fn scope_selects(scope: &ClaimScope, record: &ToolCallRecord, trust: &GradeTrust) -> bool {
+/// `exact`: the read selects the service alone, so its rows are that service's.
+fn scope_selects(
+    scope: &ClaimScope,
+    record: &ToolCallRecord,
+    trust: &GradeTrust,
+    exact: bool,
+) -> bool {
+    if (scope.service.is_none() && scope.stream.is_none()) || !region_served(scope, trust) {
+        return false;
+    }
+    if let Some(promql) = record.target.promql.as_deref() {
+        return scope
+            .stream
+            .as_deref()
+            .is_none_or(|metric| promql_names(promql, metric))
+            && scope
+                .service
+                .as_deref()
+                .is_none_or(|service| promql_pins(promql, service));
+    }
     let stream = scope
         .stream
         .as_deref()
@@ -225,8 +262,12 @@ fn scope_selects(scope: &ClaimScope, record: &ToolCallRecord, trust: &GradeTrust
     let service = scope
         .service
         .as_deref()
-        .is_none_or(|service| service_selected(record, service));
-    stream && service && region_served(scope, trust)
+        .is_none_or(|service| service_selected(record, service, exact));
+    stream && service
+}
+
+fn spans_onset(scope: &ClaimScope, onset: Option<i64>) -> bool {
+    onset.is_some_and(|at| scope.start_us <= at && at <= scope.end_us)
 }
 
 fn region_served(scope: &ClaimScope, trust: &GradeTrust) -> bool {
@@ -245,24 +286,35 @@ fn promql_names(promql: &str, metric: &str) -> bool {
         .any(|t| t == metric)
 }
 
-/// Some label matcher is `label="service"`; `!=`, `=~` and other values do not pin it.
+/// A service label matcher is `service="x"`; `!=`, `=~`, other labels and fillers do not pin it.
 fn promql_pins(promql: &str, service: &str) -> bool {
+    if promql
+        .split(|c: char| !is_promql_ident(c))
+        .any(|token| PROMQL_FILLERS.contains(&token))
+    {
+        return false;
+    }
     ['"', '\''].iter().any(|q| {
         let quoted = format!("{q}{service}{q}");
         promql.match_indices(&quoted).any(|(at, _)| {
             let before = promql[..at].trim_end();
-            before.strip_suffix('=').is_some_and(|label| {
-                label
-                    .trim_end()
-                    .chars()
-                    .next_back()
-                    .is_some_and(is_promql_ident)
-            })
+            before
+                .strip_suffix('=')
+                .is_some_and(|label| SERVICE_LABELS.contains(&last_ident(label.trim_end())))
         })
     })
 }
 
-fn service_selected(record: &ToolCallRecord, service: &str) -> bool {
+fn last_ident(text: &str) -> &str {
+    let start = text
+        .char_indices()
+        .rev()
+        .find(|(_, c)| !is_promql_ident(*c))
+        .map_or(0, |(at, c)| at + c.len_utf8());
+    &text[start..]
+}
+
+fn service_selected(record: &ToolCallRecord, service: &str, exact: bool) -> bool {
     if service.is_empty() {
         return false;
     }
@@ -279,8 +331,12 @@ fn service_selected(record: &ToolCallRecord, service: &str) -> bool {
     else {
         return false;
     };
-    parse_expr(&selection)
-        .is_some_and(|expr| matches!(service_selector(&expr, service), ServiceSelector::Covered))
+    parse_expr(&selection).is_some_and(|expr| {
+        matches!(
+            service_selector(&expr, service, exact),
+            ServiceSelector::Covered
+        )
+    })
 }
 
 fn record_sql(record: &ToolCallRecord) -> Option<String> {
@@ -304,17 +360,6 @@ fn parse_expr(sql: &str) -> Option<Expr> {
         .ok()?
         .parse_expr()
         .ok()
-}
-
-/// The read's window cut by its own `_timestamp` bounds; `None` when a bound cannot be proven.
-fn sql_window(record: &ToolCallRecord, window: TimeWindow) -> Option<TimeWindow> {
-    let Some(sql) = record_sql(record) else {
-        return Some(window);
-    };
-    match single_stream(&sql, None)?.where_clause {
-        Some(selection) => time_bounded(&parse_expr(&selection)?, window),
-        None => Some(window),
-    }
 }
 
 fn time_bounded(expr: &Expr, window: TimeWindow) -> Option<TimeWindow> {
@@ -355,17 +400,18 @@ fn time_bounded(expr: &Expr, window: TimeWindow) -> Option<TimeWindow> {
     }
 }
 
-fn service_selector(expr: &Expr, service: &str) -> ServiceSelector {
+/// `exact` rejects an IN list naming other services too, whose rows may all be theirs.
+fn service_selector(expr: &Expr, service: &str, exact: bool) -> ServiceSelector {
     match expr {
-        Expr::Nested(inner) => service_selector(inner, service),
+        Expr::Nested(inner) => service_selector(inner, service, exact),
         Expr::BinaryOp {
             left,
             op: BinaryOperator::And,
             right,
         } => {
             match (
-                service_selector(left, service),
-                service_selector(right, service),
+                service_selector(left, service, exact),
+                service_selector(right, service, exact),
             ) {
                 (ServiceSelector::Unproven, _) | (_, ServiceSelector::Unproven) => {
                     ServiceSelector::Unproven
@@ -386,8 +432,8 @@ fn service_selector(expr: &Expr, service: &str) -> ServiceSelector {
             right,
         } => {
             match (
-                service_selector(left, service),
-                service_selector(right, service),
+                service_selector(left, service, exact),
+                service_selector(right, service, exact),
             ) {
                 (ServiceSelector::Covered, ServiceSelector::Covered) => ServiceSelector::Covered,
                 (ServiceSelector::Unrelated, ServiceSelector::Unrelated) => {
@@ -415,6 +461,7 @@ fn service_selector(expr: &Expr, service: &str) -> ServiceSelector {
             list,
             negated: false,
         } if service_column(expr)
+            && (!exact || list.len() == 1)
             && list.iter().all(|value| sql_string(value).is_some())
             && list.iter().any(|value| sql_string(value) == Some(service)) =>
         {
@@ -492,8 +539,8 @@ mod tests {
     use crate::meta::oncall::{
         confidence::call_ref,
         rca_run::{
-            call_coverage,
-            fixtures::{hyp, hypothesis, ledger_of, prom, shell},
+            LedgerCall, call_coverage,
+            fixtures::{SQL, hyp, hypothesis, ledger_of, prom, rec},
         },
     };
 
@@ -509,65 +556,276 @@ mod tests {
         record
     }
 
-    fn rules_out_on(record: &ToolCallRecord) -> bool {
-        let calls = [hyp(
+    /// The window the analysis searched.
+    const INCIDENT: TimeWindow = TimeWindow {
+        start: 0,
+        end: 100_000_000,
+    };
+    /// The symptom's onset inside [INCIDENT].
+    const SYMPTOM_AT: i64 = 50_000_000;
+
+    /// h2 ruled out by item e1 citing c1 over `scope`.
+    fn ruled_out_by(scope: Value, onset: Option<i64>) -> LedgerCall {
+        let mut call = hyp(
             1,
             "h2",
             "ruled_out",
             vec![json!({"id": "e1", "tool": PROM_TOOL, "ref": call_ref("c1"),
                 "polarity": "rules_out", "strength": "decisive", "observation": "flat",
-                "claim_scope": {"start_us": 10_000_000, "end_us": 90_000_000}})],
-        )];
-        let ledger = ledger_of(&calls).unwrap();
-        rules_out(
+                "claim_scope": scope})],
+        );
+        if let Some(onset) = onset {
+            call.input["onset"] = json!(onset);
+        }
+        call
+    }
+
+    fn rules_out_with(
+        record: &ToolCallRecord,
+        scope: Value,
+        onset: Option<i64>,
+        symptom_at: Option<i64>,
+    ) -> bool {
+        let ledger = ledger_of(&[ruled_out_by(scope, onset)]).unwrap();
+        rules_out_at(
             hypothesis(&ledger, "h2"),
             &[Some(record)],
             &GradeTrust::default(),
+            symptom_at,
         )
     }
 
-    #[test]
-    fn a_dropped_evidence_summary_establishes_no_change() {
-        let mut diff = shell("d1", "gh pr diff 812", 1, true);
-        assert!(cited_change("PR #812", &diff));
-        let item = hypothesis(
-            &ledger_of(&[hyp(
-                1,
-                "h1",
-                "root_cause",
-                vec![json!({"id": "e1", "tool": "bash", "ref": call_ref("d1"),
-                    "polarity": "supports", "strength": "decisive", "observation": "o"})],
-            )])
-            .unwrap(),
-            "h1",
-        )
-        .evidence[0]
-            .clone();
-        assert_eq!(effective_strength(&item, &diff), Strength::Decisive);
-        diff.coverage = Some(call_coverage(
-            "bash",
-            &json!({}),
-            &json!({"output": "diff", "_o2_meta": {"evidence_truncated": true}}),
-            &diff.target,
-        ));
-        assert!(diff.coverage.as_ref().unwrap().evidence_truncated);
-        assert!(!cited_change("PR #812", &diff), "unknown, never a change");
-        assert_eq!(effective_strength(&item, &diff), Strength::Supporting);
+    fn rules_out_on(record: &ToolCallRecord) -> bool {
+        let scope = json!({"stream": "up", "start_us": 10_000_000, "end_us": 90_000_000});
+        rules_out_with(record, scope, None, Some(SYMPTOM_AT))
+    }
+
+    /// A SQL read the server marked complete over `0..=100 s`.
+    fn sql_read(sql: &str) -> ToolCallRecord {
+        let input = json!({"type": "logs", "request_body": {"query": {"sql": sql,
+            "start_time": 0, "end_time": 100_000_000}}});
+        let mut record = rec("c1", SQL, sql, input.clone(), 1, true);
+        let body = json!({"hits": [], "is_partial": false, "_o2_meta": {}});
+        record.coverage = Some(call_coverage(SQL, &input, &body, &record.target));
+        record
     }
 
     #[test]
     fn only_a_result_that_shows_absence_can_rule_out() {
         assert!(rules_out_on(&read(json!({"is_partial": false}))));
-        assert!(rules_out_on(&read(
-            json!({"is_partial": false, "downsample": {"function": "max", "effective_step": "60s"}})
-        )));
         for meta in [
+            json!({"is_partial": false, "downsample": {"function": "max", "effective_step": "60s"}}),
+            json!({"is_partial": false, "downsample": {"function": "avg", "effective_step": "60s"}}),
             json!({"is_partial": false, "downsample": {"function": "sample", "lossy": true}}),
             json!({"is_partial": false, "series_omitted": ["pod=a"]}),
             json!({"is_partial": false, "rows_cut": true}),
             json!({"is_partial": true}),
         ] {
             assert!(!rules_out_on(&read(meta.clone())), "{meta}");
+        }
+    }
+
+    #[test]
+    fn a_rule_out_counts_only_over_a_selected_scope_at_the_incident() {
+        let record = sql_read("SELECT count(*) AS n FROM app WHERE service_name = 'checkout'");
+        let scope =
+            |start: i64, end: i64| json!({"service": "checkout", "start_us": start, "end_us": end});
+        assert!(rules_out_with(
+            &record,
+            scope(10_000_000, 90_000_000),
+            None,
+            Some(SYMPTOM_AT)
+        ));
+        assert!(
+            !rules_out_with(&record, scope(10_000_000, 90_000_000), None, None),
+            "no onset and no symptom onset to tie it to"
+        );
+        assert!(
+            !rules_out_with(
+                &record,
+                scope(10_000_000, 90_000_000),
+                None,
+                Some(95_000_000)
+            ),
+            "the claim misses the symptom onset"
+        );
+        assert!(
+            !rules_out_with(
+                &record,
+                scope(60_000_000, 61_000_000),
+                None,
+                Some(SYMPTOM_AT)
+            ),
+            "a minute elsewhere in the incident"
+        );
+        assert!(rules_out_with(
+            &record,
+            scope(40_000_000, 50_000_000),
+            Some(45_000_000),
+            None
+        ));
+        assert!(
+            !rules_out_with(
+                &record,
+                scope(60_000_000, 61_000_000),
+                Some(45_000_000),
+                Some(SYMPTOM_AT)
+            ),
+            "a minute after the onset"
+        );
+        let unselected = json!({"start_us": 10_000_000, "end_us": 90_000_000});
+        assert!(
+            !rules_out_with(&record, unselected, None, Some(SYMPTOM_AT)),
+            "a scope with neither service nor stream"
+        );
+    }
+
+    #[test]
+    fn an_unreadable_where_clause_bounds_no_window() {
+        let subquery = "SELECT count(*) AS n FROM app WHERE _timestamp >= 90000000 \
+                        AND host IN (SELECT host FROM hosts)";
+        let record = sql_read(subquery);
+        assert_eq!(sql_window(&record, INCIDENT), None);
+        let scope = json!({"stream": "app", "start_us": 0, "end_us": 100_000_000});
+        assert!(!rules_out_with(
+            &record,
+            scope.clone(),
+            None,
+            Some(SYMPTOM_AT)
+        ));
+        let plain = sql_read("SELECT count(*) AS n FROM app WHERE host = 'a'");
+        assert_eq!(sql_window(&plain, INCIDENT), Some(INCIDENT));
+        assert!(rules_out_with(&plain, scope, None, Some(SYMPTOM_AT)));
+    }
+
+    /// What the grader rules out when rival h2, with no onset of its own, is read over `scope`.
+    fn graded_rule_out(scope: Value, context: Value, impact: Option<TimeWindow>) -> Vec<String> {
+        use std::collections::BTreeMap;
+
+        use crate::meta::oncall::{
+            agent::Confidence,
+            confidence::grade_confidence_checked,
+            rca_run::{CheckContext, Impact, eligibility::evaluate, fixtures::submitted},
+        };
+
+        let item = json!({"id": "e1", "tool": SQL, "ref": call_ref("c1"),
+            "polarity": "rules_out", "strength": "decisive", "observation": "no errors",
+            "claim_scope": scope});
+        let ledger = ledger_of(&[hyp(1, "h2", "ruled_out", vec![item])]).unwrap();
+        let log = [sql_read(
+            "SELECT count(*) AS n FROM app WHERE service_name = 'checkout'",
+        )];
+        let mut verdict = submitted("pool exhausted", Confidence::High);
+        verdict.impact = impact.map(|window| Impact {
+            summary: "errors".into(),
+            peak: None,
+            window: Some(window),
+        });
+        let trust = GradeTrust::default();
+        let context = CheckContext::from_context_used(Some(&context));
+        let eligibility = evaluate(&ledger, &log, &context, &trust);
+        grade_confidence_checked(
+            &verdict,
+            Some(&ledger),
+            &[],
+            &log,
+            &BTreeMap::new(),
+            &trust,
+            &eligibility,
+        )
+        .ruled_out
+    }
+
+    #[test]
+    fn a_rival_is_ruled_out_across_the_first_alert_of_the_server_window() {
+        let server = json!({"window_start_us": 0, "first_alert_at_us": 60_000_000_i64,
+            "impact_start_at": 60_000_000_i64});
+        let scope =
+            |start: i64, end: i64| json!({"service": "checkout", "start_us": start, "end_us": end});
+        assert_eq!(
+            graded_rule_out(scope(10_000_000, 90_000_000), server.clone(), None),
+            ["h2 statement"],
+            "no impact window in the submit"
+        );
+        assert!(
+            graded_rule_out(scope(20_000_000, 30_000_000), server, Some(INCIDENT)).is_empty(),
+            "a short read elsewhere in the incident"
+        );
+    }
+
+    #[test]
+    fn a_run_without_a_server_window_rules_out_across_the_impact_start() {
+        let impact = TimeWindow {
+            start: 40_000_000,
+            end: 100_000_000,
+        };
+        let scope =
+            |start: i64, end: i64| json!({"service": "checkout", "start_us": start, "end_us": end});
+        assert_eq!(
+            graded_rule_out(scope(30_000_000, 50_000_000), json!({}), Some(impact)),
+            ["h2 statement"]
+        );
+        assert!(graded_rule_out(scope(60_000_000, 70_000_000), json!({}), Some(impact)).is_empty());
+        assert!(graded_rule_out(scope(30_000_000, 50_000_000), json!({}), None).is_empty());
+    }
+
+    #[test]
+    fn presence_needs_the_service_alone_while_a_rule_out_takes_a_superset() {
+        let scope: ClaimScope = serde_json::from_value(
+            json!({"service": "checkout", "start_us": 0, "end_us": 100_000_000}),
+        )
+        .unwrap();
+        let trust = GradeTrust::default();
+        let read = |selector: &str| {
+            sql_read(&format!(
+                "SELECT service_name, count(*) AS n FROM app WHERE {selector} GROUP BY service_name"
+            ))
+        };
+        for (selector, presence, rule_out) in [
+            ("service_name = 'checkout'", true, true),
+            ("service_name IN ('checkout')", true, true),
+            ("service_name IN ('checkout', 'payments')", false, true),
+            ("service_name NOT IN ('payments')", false, false),
+            (
+                "service_name = 'checkout' OR service_name = 'payments'",
+                false,
+                false,
+            ),
+        ] {
+            let record = read(selector);
+            assert_eq!(
+                reads_claim_scope(&scope, &record, &trust),
+                presence,
+                "{selector}"
+            );
+            assert_eq!(
+                scope_selects(&scope, &record, &trust, false),
+                rule_out,
+                "{selector}"
+            );
+        }
+    }
+
+    #[test]
+    fn promql_pins_the_service_label_and_never_a_filler() {
+        for (query, pinned) in [
+            ("up{service=\"checkout\"}", true),
+            (
+                "rate(http_requests_total{ service_name = 'checkout' }[5m])",
+                true,
+            ),
+            ("up{client=\"checkout\"}", false),
+            ("up{peer_service=\"checkout\"}", false),
+            ("up{service!=\"checkout\"}", false),
+            ("absent(up{service=\"checkout\"})", false),
+            ("absent_over_time(up{service=\"checkout\"}[5m])", false),
+            ("up{service=\"checkout\"} or vector(1)", false),
+            (
+                "up{service=\"checkout\"} unless up{service=\"other\"}",
+                false,
+            ),
+        ] {
+            assert_eq!(promql_pins(query, "checkout"), pinned, "{query}");
         }
     }
 }

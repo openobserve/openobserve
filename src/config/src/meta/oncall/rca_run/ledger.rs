@@ -316,14 +316,29 @@ impl Cuts {
     fn total(&self) -> u32 {
         self.0.iter().sum()
     }
+
+    /// An update's cuts: a text field it sent takes the new count; evidence keeps the larger,
+    /// since items it did not resend stay.
+    fn update(&mut self, new: &Cuts, text_sent: &[usize]) {
+        for field in [F_EVIDENCE, F_OBSERVATION, F_QUERY] {
+            self.0[field] = self.0[field].max(new.0[field]);
+        }
+        for &field in text_sent {
+            self.0[field] = new.0[field];
+        }
+    }
 }
 
+/// A call whose `id` is already recorded may omit any field: it keeps the stored value.
 #[derive(Deserialize)]
 struct HypothesisInput {
     id: String,
-    statement: String,
-    status: HypothesisStatus,
-    reason: String,
+    #[serde(default)]
+    statement: Option<String>,
+    #[serde(default)]
+    status: Option<HypothesisStatus>,
+    #[serde(default)]
+    reason: Option<String>,
     #[serde(default)]
     evidence: Vec<EvidenceInput>,
     #[serde(default)]
@@ -402,7 +417,7 @@ impl CitedItem {
 #[derive(Default)]
 struct Builder {
     hypotheses: Vec<Hypothesis>,
-    /// Truncations of the call that set each hypothesis (last call wins).
+    /// Truncations of each hypothesis, merged per update by [Cuts::update].
     hypothesis_cuts: Vec<Cuts>,
     hypothesis_index: HashMap<String, usize>,
     blind_spots: Vec<BlindSpot>,
@@ -452,6 +467,14 @@ impl Builder {
         };
         let slot = match self.hypothesis_index.get(&input.id) {
             Some(&i) => Some(i),
+            // Only an update may omit fields; an id's first record carries the whole hypothesis.
+            None if input.statement.is_none()
+                || input.status.is_none()
+                || input.reason.is_none() =>
+            {
+                self.invalid_hypothesis_calls += 1;
+                return false;
+            }
             None if self.hypotheses.len() < MAX_HYPOTHESES => None,
             None => {
                 if self
@@ -465,87 +488,125 @@ impl Builder {
         };
 
         let mut cuts = Cuts::default();
-        if input.evidence.len() > MAX_EVIDENCE_ITEMS {
-            cuts.0[F_EVIDENCE] += (input.evidence.len() - MAX_EVIDENCE_ITEMS) as u32;
+        let stored = slot
+            .map(|i| std::mem::take(&mut self.hypotheses[i].evidence))
+            .unwrap_or_default();
+        let evidence = self.merge_evidence(stored, input.evidence, call.seq, &mut cuts);
+        let mut text_sent = vec![];
+        if input.statement.is_some() {
+            text_sent.push(F_STATEMENT);
         }
-        let evidence: Vec<EvidenceItem> = input
-            .evidence
-            .into_iter()
-            .take(MAX_EVIDENCE_ITEMS)
-            .map(|e| {
-                let query = cut_bytes(e.query, MAX_QUERY_BYTES, F_QUERY, &mut cuts);
-                let observation =
-                    cut_chars(e.observation, MAX_TEXT_CHARS, F_OBSERVATION, &mut cuts);
-                // The first definition of an id with this tool and cited call sets its observation.
-                let cited = CitedItem::of(&e.id, &e.tool, e.call_ref.as_deref(), &query);
-                let (first_cited_seq, observation) = self.cite(cited, call.seq, observation);
-                EvidenceItem {
-                    first_cited_seq,
-                    id: e.id,
-                    tool: e.tool,
-                    call_ref: e.call_ref,
-                    query,
-                    polarity: e.polarity,
-                    strength: e.strength,
-                    observation,
-                    claim_scope: e.claim_scope,
-                }
-            })
-            .collect();
-        let statement = cut_chars(input.statement, MAX_TEXT_CHARS, F_STATEMENT, &mut cuts);
+        if input.reason.is_some() || input.prediction.is_some() || input.refutation.is_some() {
+            text_sent.push(F_REASON);
+        }
+        let statement = input
+            .statement
+            .map(|s| cut_chars(s, MAX_TEXT_CHARS, F_STATEMENT, &mut cuts));
         let prediction = input
             .prediction
             .map(|p| cut_chars(p, MAX_PREDICTION_CHARS, F_REASON, &mut cuts));
         let refutation = input
             .refutation
             .map(|r| cut_chars(r, MAX_PREDICTION_CHARS, F_REASON, &mut cuts));
-        let reason = cut_chars(input.reason, MAX_TEXT_CHARS, F_REASON, &mut cuts);
+        let reason = input
+            .reason
+            .map(|r| cut_chars(r, MAX_TEXT_CHARS, F_REASON, &mut cuts));
         let trigger_steer_id = input.trigger_steer_id.filter(|s| !s.trim().is_empty());
-        let change = StatusChange {
+        let change = |status| StatusChange {
             at_us: call.at_us,
-            status: input.status,
+            status,
             run_ended: false,
             trigger_steer_id,
         };
 
-        match slot {
-            Some(i) => {
-                let h = &mut self.hypotheses[i];
-                if h.status != input.status {
-                    h.history.push(change);
-                }
-                h.statement = statement;
-                h.status = input.status;
-                h.reason = reason;
-                h.evidence = evidence;
-                h.lead_ids = input.lead_ids;
-                h.onset_us = input.onset;
-                h.prediction = prediction;
-                h.refutation = refutation;
-                h.checks = fold_checks(h.checks.take(), input.checks);
-                self.hypothesis_cuts[i] = cuts;
-            }
-            None => {
-                self.hypothesis_index
-                    .insert(input.id.clone(), self.hypotheses.len());
-                self.hypotheses.push(Hypothesis {
-                    id: input.id,
-                    statement,
-                    status: input.status,
-                    reason,
-                    evidence,
-                    lead_ids: input.lead_ids,
-                    first_seen_seq: call.seq,
-                    onset_us: input.onset,
-                    history: vec![change],
-                    prediction,
-                    refutation,
-                    checks: fold_checks(None, input.checks),
-                });
-                self.hypothesis_cuts.push(cuts);
+        let Some(i) = slot else {
+            let (Some(statement), Some(status), Some(reason)) = (statement, input.status, reason)
+            else {
+                return false;
+            };
+            self.hypothesis_index
+                .insert(input.id.clone(), self.hypotheses.len());
+            self.hypotheses.push(Hypothesis {
+                id: input.id,
+                statement,
+                status,
+                reason,
+                evidence,
+                lead_ids: input.lead_ids,
+                first_seen_seq: call.seq,
+                onset_us: input.onset,
+                history: vec![change(status)],
+                prediction,
+                refutation,
+                checks: fold_checks(None, input.checks),
+            });
+            self.hypothesis_cuts.push(cuts);
+            return true;
+        };
+        let h = &mut self.hypotheses[i];
+        if let Some(status) = input.status
+            && h.status != status
+        {
+            h.history.push(change(status));
+            h.status = status;
+        }
+        if let Some(statement) = statement {
+            h.statement = statement;
+        }
+        if let Some(reason) = reason {
+            h.reason = reason;
+        }
+        h.evidence = evidence;
+        for lead in input.lead_ids {
+            if !h.lead_ids.contains(&lead) {
+                h.lead_ids.push(lead);
             }
         }
+        h.onset_us = input.onset.or(h.onset_us);
+        h.prediction = prediction.or(h.prediction.take());
+        h.refutation = refutation.or(h.refutation.take());
+        h.checks = fold_checks(h.checks.take(), input.checks);
+        self.hypothesis_cuts[i].update(&cuts, &text_sent);
         true
+    }
+
+    /// Merges by evidence id: a known id is replaced in place and a new one appended while there
+    /// is room, so a full resend and an update of only new items fold to the same list.
+    fn merge_evidence(
+        &mut self,
+        mut kept: Vec<EvidenceItem>,
+        incoming: Vec<EvidenceInput>,
+        seq: i64,
+        cuts: &mut Cuts,
+    ) -> Vec<EvidenceItem> {
+        for e in incoming {
+            let at = kept.iter().position(|k| k.id == e.id);
+            if at.is_none() && kept.len() >= MAX_EVIDENCE_ITEMS {
+                cuts.0[F_EVIDENCE] += 1;
+                continue;
+            }
+            let query = cut_bytes(e.query, MAX_QUERY_BYTES, F_QUERY, cuts);
+            let observation = cut_chars(e.observation, MAX_TEXT_CHARS, F_OBSERVATION, cuts);
+            // The first definition of an id with this tool and cited call sets its observation.
+            let cited = CitedItem::of(&e.id, &e.tool, e.call_ref.as_deref(), &query);
+            let (first_cited_seq, observation) = self.cite(cited, seq, observation);
+            let item = EvidenceItem {
+                first_cited_seq,
+                id: e.id,
+                tool: e.tool,
+                call_ref: e.call_ref,
+                query,
+                polarity: e.polarity,
+                strength: e.strength,
+                observation,
+                claim_scope: e.claim_scope,
+            };
+            match at {
+                Some(i) => kept[i] = item,
+                None => kept.push(item),
+            }
+        }
+        kept
     }
 
     fn apply_blind_spot(&mut self, call: &LedgerCall) {
@@ -883,10 +944,141 @@ mod tests {
         assert_eq!(h2.status, HypothesisStatus::RootCause);
         assert_eq!(h2.reason, "seq 12 reason");
         assert_eq!(h2.lead_ids, ["stg_1"]);
-        assert_eq!(h2.evidence.len(), 1, "an upsert, not a patch: e1 is gone");
-        assert_eq!(h2.evidence[0].id, "e2");
-        assert_eq!(h2.evidence[0].first_cited_seq, 12);
+        let evidence: Vec<_> = h2.evidence.iter().map(|e| e.id.as_str()).collect();
+        assert_eq!(evidence, ["e1", "e2"], "items merge by id; none is removed");
+        assert_eq!(h2.evidence[1].first_cited_seq, 12);
         assert_eq!(hypothesis(&l, "h1").first_seen_seq, 9);
+    }
+
+    fn first_record() -> LedgerCall {
+        hyp_input(
+            1,
+            json!({"id": "h1", "statement": "pool exhausted", "status": "testing",
+                   "reason": "r1", "onset": 5, "prediction": "p", "lead_ids": ["stg_1"],
+                   "evidence": [item("e1", PROM, "q1", "supports", "supporting")]}),
+        )
+    }
+
+    /// An update with only `id` and what changed: the agent's new delta form.
+    fn delta() -> LedgerCall {
+        hyp_input(
+            2,
+            json!({"id": "h1", "status": "root_cause",
+                   "evidence": [item("e2", PROM, "q2", "supports", "decisive")],
+                   "checks": [{"check": "path", "result": "pass", "evidence_ids": ["e2"]}]}),
+        )
+    }
+
+    /// The same update as an older agent sends it: the whole hypothesis again.
+    fn full_resend() -> LedgerCall {
+        hyp_input(
+            2,
+            json!({"id": "h1", "statement": "pool exhausted", "status": "root_cause",
+                   "reason": "r1", "onset": 5, "prediction": "p", "lead_ids": ["stg_1"],
+                   "evidence": [item("e1", PROM, "q1", "supports", "supporting"),
+                                item("e2", PROM, "q2", "supports", "decisive")],
+                   "checks": [{"check": "path", "result": "pass", "evidence_ids": ["e2"]}]}),
+        )
+    }
+
+    #[test]
+    fn a_partial_update_merges_into_the_stored_hypothesis() {
+        let (l, _, counts) = build_ledger(&[first_record(), delta()], None);
+        let l = l.unwrap();
+        let h1 = hypothesis(&l, "h1");
+        assert_eq!(h1.statement, "pool exhausted");
+        assert_eq!(h1.reason, "r1");
+        assert_eq!(h1.status, HypothesisStatus::RootCause);
+        assert_eq!(h1.history.len(), 2);
+        assert_eq!(
+            (h1.onset_us, h1.prediction.as_deref()),
+            (Some(5), Some("p"))
+        );
+        assert_eq!(h1.lead_ids, ["stg_1"]);
+        let evidence: Vec<_> = h1.evidence.iter().map(|e| e.id.as_str()).collect();
+        assert_eq!(evidence, ["e1", "e2"]);
+        assert_eq!(h1.checks.as_ref().map(Vec::len), Some(1));
+        assert!(counts.invalid_calls.is_empty());
+
+        // A resent item replaces its stored one in place.
+        let mut changed = item("e1", PROM, "q1", "contradicts", "decisive");
+        changed["observation"] = json!("e1 again");
+        let replace = hyp_input(3, json!({"id": "h1", "evidence": [changed]}));
+        let l = ledger(&[first_record(), delta(), replace]);
+        let h1 = hypothesis(&l, "h1");
+        assert_eq!(h1.evidence.len(), 2);
+        assert_eq!(
+            (h1.evidence[0].id.as_str(), h1.evidence[0].polarity),
+            ("e1", Polarity::Contradicts)
+        );
+    }
+
+    #[test]
+    fn a_full_resend_folds_as_before_and_grades_like_the_delta() {
+        let full = ledger(&[first_record(), full_resend()]);
+        let h1 = hypothesis(&full, "h1");
+        assert_eq!(
+            (h1.status, h1.reason.as_str()),
+            (HypothesisStatus::RootCause, "r1")
+        );
+        assert_eq!(h1.evidence.len(), 2);
+        let merged = ledger(&[first_record(), delta()]);
+        assert_eq!(merged, full);
+        let context = super::super::eligibility::CheckContext::default();
+        let trust = super::super::grading::GradeTrust::default();
+        assert_eq!(
+            super::super::eligibility::evaluate(&merged, &[], &context, &trust),
+            super::super::eligibility::evaluate(&full, &[], &context, &trust),
+        );
+    }
+
+    #[test]
+    fn a_partial_first_record_of_an_unknown_id_is_invalid() {
+        let (l, _, counts) = build_ledger(&[delta()], None);
+        assert_eq!(l.unwrap().hypotheses, vec![]);
+        assert_eq!(
+            counts.invalid_calls,
+            vec![("record_hypothesis".to_string(), 1)]
+        );
+        // An update of another, recorded id does not make this one known.
+        let other = hyp(1, "h2", "testing", vec![]);
+        let (l, _, counts) = build_ledger(&[other, delta()], None);
+        assert_eq!(ids(&l.unwrap()), ["h2"]);
+        assert_eq!(counts.invalid_calls.len(), 1);
+    }
+
+    #[test]
+    fn merged_evidence_past_the_cap_is_cut_and_counted() {
+        let items = |range: std::ops::RangeInclusive<i32>| -> Vec<serde_json::Value> {
+            range
+                .map(|n| {
+                    item(
+                        &format!("e{n}"),
+                        PROM,
+                        &format!("q{n}"),
+                        "supports",
+                        "supporting",
+                    )
+                })
+                .collect()
+        };
+        let calls = [
+            hyp(1, "h1", "testing", items(1..=8)),
+            hyp_input(2, json!({"id": "h1", "evidence": items(7..=12)})),
+            hyp_input(3, json!({"id": "h1", "status": "likely"})),
+        ];
+        let (l, _, counts) = build_ledger(&calls, None);
+        let kept: Vec<String> = hypothesis(&l.unwrap(), "h1")
+            .evidence
+            .iter()
+            .map(|e| e.id.clone())
+            .collect();
+        assert_eq!(kept, (1..=10).map(|n| format!("e{n}")).collect::<Vec<_>>());
+        assert_eq!(
+            counts.truncated,
+            vec![("evidence", 2)],
+            "a later update keeps the count"
+        );
     }
 
     /// A cause's onset is kept as given; one that is not an integer is dropped, not the call.
@@ -907,12 +1099,14 @@ mod tests {
         assert_eq!(hypothesis(&l, "h1").onset_us, Some(1_700_000_000_000_000));
         assert_eq!(hypothesis(&l, "h2").onset_us, None);
         assert_eq!(hypothesis(&l, "h3").onset_us, None);
-        // The last call sets it, like every other field.
+        // A later call without an onset keeps it; one with an onset replaces it.
         let l = ledger(&[
             with_onset(1, "h1", json!(5)),
             hyp(2, "h1", "root_cause", vec![]),
         ]);
-        assert_eq!(hypothesis(&l, "h1").onset_us, None);
+        assert_eq!(hypothesis(&l, "h1").onset_us, Some(5));
+        let l = ledger(&[with_onset(1, "h1", json!(5)), with_onset(2, "h1", json!(7))]);
+        assert_eq!(hypothesis(&l, "h1").onset_us, Some(7));
     }
 
     /// One evidence id on two hypotheses keeps both items with one first seq.

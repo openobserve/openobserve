@@ -56,6 +56,9 @@ pub struct RcaContext {
     pub impact_start_at: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub window_start_us: Option<i64>,
+    /// Set only for a resolved subject, so an open one keeps the legacy wire bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window_end_us: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub first_alert_at_us: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -89,6 +92,7 @@ impl RcaContext {
             evidence: None,
             impact_start_at: None,
             window_start_us: None,
+            window_end_us: None,
             first_alert_at_us: None,
             fired_at_us: None,
             affected_services: Vec::new(),
@@ -97,9 +101,25 @@ impl RcaContext {
         }
     }
 
+    /// A non-positive anchor is no time at all, so it sets no window.
     pub fn with_window(mut self, impact_start_at: i64) -> Self {
+        if impact_start_at <= 0 {
+            return self;
+        }
         self.impact_start_at = Some(impact_start_at);
         self.window_start_us = Some(impact_start_at.saturating_sub(CONTEXT_LEAD_US));
+        self
+    }
+
+    /// Ends the window the same lead after the subject resolved; an open or unknown end sets none.
+    pub fn with_window_end(mut self, resolved_at: Option<i64>) -> Self {
+        let Some(resolved_at) = resolved_at.filter(|at| *at > 0) else {
+            return self;
+        };
+        let end = resolved_at.saturating_add(CONTEXT_LEAD_US);
+        if self.window_start_us.is_none_or(|start| start < end) {
+            self.window_end_us = Some(end);
+        }
         self
     }
 }
@@ -217,6 +237,7 @@ mod tests {
         for key in [
             "impact_start_at",
             "window_start_us",
+            "window_end_us",
             "first_alert_at_us",
             "fired_at_us",
             "affected_services",
@@ -230,7 +251,8 @@ mod tests {
     #[test]
     fn rca_context_json_sends_each_new_field_when_set_and_never_null() {
         let mut context = RcaContext::new(SubjectType::Incident, "inc_1", "default")
-            .with_window(14 * 3_600_000_000);
+            .with_window(14 * 3_600_000_000)
+            .with_window_end(Some(15 * 3_600_000_000));
         context.first_alert_at_us = Some(14 * 3_600_000_000);
         context.fired_at_us = Some(14 * 3_600_000_000);
         context.affected_services = vec!["checkout".into()];
@@ -240,6 +262,7 @@ mod tests {
         for key in [
             "impact_start_at",
             "window_start_us",
+            "window_end_us",
             "first_alert_at_us",
             "fired_at_us",
             "affected_services",
@@ -249,7 +272,8 @@ mod tests {
             assert!(!json[key].is_null(), "{key}: {json}");
         }
         assert_eq!(json["history_reads_allowed"], false);
-        assert!(json.get("serving_region").is_none());
+        assert_eq!(json["capabilities"]["serving_region"], LOCAL_SERVING_REGION);
+        assert_eq!(json.as_object().unwrap().len(), 12, "{json}");
     }
 
     #[test]
@@ -261,6 +285,31 @@ mod tests {
         assert_eq!(incident.window_start_us, Some(12 * 3_600_000_000));
         let alert = RcaContext::new(SubjectType::Alert, "al_1#1", "default").with_window(onset);
         assert_eq!(alert.window_start_us, incident.window_start_us);
+    }
+
+    #[test]
+    fn a_non_positive_anchor_sets_no_window() {
+        for anchor in [0, -1] {
+            let context = RcaContext::new(SubjectType::Incident, "inc_1", "default")
+                .with_window(anchor)
+                .with_window_end(Some(anchor));
+            assert_eq!(context.impact_start_at, None);
+            assert_eq!(context.window_start_us, None);
+            assert_eq!(context.window_end_us, None);
+        }
+    }
+
+    #[test]
+    fn a_resolved_subject_ends_its_window_one_lead_after_it_resolved() {
+        let hour = 3_600_000_000;
+        let open = RcaContext::new(SubjectType::Incident, "inc_1", "default")
+            .with_window(14 * hour)
+            .with_window_end(None);
+        assert_eq!(open.window_end_us, None);
+        let resolved = open.clone().with_window_end(Some(15 * hour));
+        assert_eq!(resolved.window_end_us, Some(17 * hour));
+        let before_start = open.with_window_end(Some(9 * hour));
+        assert_eq!(before_start.window_end_us, None);
     }
 
     #[test]

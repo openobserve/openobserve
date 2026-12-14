@@ -13781,6 +13781,7 @@
       "findingNote": "AutoObserve opened this incident from a stream finding, so there is no alert rule to show.",
       "findingNoteNoFacts": "AutoObserve opened this incident from a stream finding. Its stream details are not available.",
       "clickOnTriggerToViewDetails": "Click on a trigger in the table to view details",
+      "alertDefinitionUnavailable": "Alert definition unavailable",
       "refreshCorrelatedData": "Refresh correlated data",
       "showingCorrelatedTraces": "Showing correlated traces from incident timeframe",
       "incidentTitleUpdatedSuccess": "Incident title updated successfully",

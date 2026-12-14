@@ -38,10 +38,10 @@ use config::{
             agent::{Confidence, PageAction, PageRecommendation},
             confidence::{GradeTrust, min_band},
             rca_run::{
-                BlindSpot, CauseEligibility, CheckContext, DisproofNote, EndedBy, EvidenceLedger,
-                Hypothesis, HypothesisStatus, LedgerTool, MAX_CAUSE_CHARS, RcaOutcome,
-                RcaRunRecord, RcaSubmit, RunEndInput, RunEndOptions, RunEndResult, SavedBy,
-                SubmittedVerdict, UNKNOWN_CAUSE, VerdictSource, build_ledger,
+                BlindSpot, CUT_DEFECT, CauseEligibility, CheckContext, DisproofNote, EndedBy,
+                EvidenceLedger, Hypothesis, HypothesisStatus, LedgerTool, MAX_CAUSE_CHARS,
+                RcaOutcome, RcaRunRecord, RcaSubmit, RunEndInput, RunEndOptions, RunEndResult,
+                SavedBy, SubmittedVerdict, UNKNOWN_CAUSE, VerdictSource, build_ledger,
                 eligibility::{self, check_label},
                 protocol_stage, record_run_end, record_run_end_checked, stage_index,
             },
@@ -146,6 +146,16 @@ const FILLED_PAGE_REASON: &str =
 /// ends with no report rather than one a late batch could contradict.
 const FENCE_RETRY_US: i64 = 600_000_000;
 const UNFENCED_DETAILS: &str = "transcript: a late batch of the turn could not be fenced";
+/// `with_report_ref` fills an empty report reference, so its absence is not an invalid call.
+const REPORT_REF_FILLED: &str = "verdict.report_ref: missing, used empty";
+/// The server's analysis window, kept in `context_used` for the grader.
+const WINDOW_KEYS: [&str; 5] = [
+    "window_start_us",
+    "window_end_us",
+    "first_alert_at_us",
+    "impact_start_at",
+    "fired_at_us",
+];
 
 /// The user text of an RCA turn.
 #[derive(Debug, Clone, PartialEq)]
@@ -369,6 +379,17 @@ pub struct ForkedSession {
     pub stage: Option<String>,
 }
 
+/// What the sweeper's probe of a session's fence found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Fence {
+    /// The epoch moved: no batch of an ended turn can commit.
+    Fenced,
+    /// Another node holds the turn lease and works the session, so this one backs off.
+    Busy,
+    /// Not proven; retried until [FENCE_RETRY_US] passes.
+    Failed,
+}
+
 /// Persist the session before admission; the detached turn always runs its finalizer.
 pub async fn start_rca_turn(
     run: RcaTurnRun,
@@ -412,6 +433,7 @@ async fn start_turn(
             }
             Err(e) => return Err(RcaTurnError::Other(format!("{e:#}"))),
         }
+        guard_case_history(&mut run, recorded_context.as_ref()).await?;
     }
     let prompt = prompt.render();
     // The turn acts as the org's SRE agent, so that account's grants bound what it loads.
@@ -599,6 +621,40 @@ async fn start_turn(
     Ok(started)
 }
 
+/// A continuation on an incident that became a security case gets no history, and a fresh
+/// session when the old one may already hold it.
+async fn guard_case_history(
+    run: &mut RcaTurnRun,
+    recorded: Option<&Value>,
+) -> Result<(), RcaTurnError> {
+    let incident_id = match &run.subject {
+        RunSubject::Incident(id) => id,
+        RunSubject::Alert {
+            incident_id: Some(id),
+            ..
+        } => id,
+        RunSubject::Alert { .. } => return Ok(()),
+    };
+    // The primary: a replica may not show a case marked a moment ago.
+    let cases = infra::table::alert_incidents::security_cases_of(
+        &run.org_id,
+        std::slice::from_ref(incident_id),
+    )
+    .await
+    .map_err(|e| RcaTurnError::Other(format!("cannot read the case marker: {e}")))?;
+    if cases.get(incident_id).copied().unwrap_or(false) {
+        super::rca_capabilities::block_history(&mut run.context);
+    }
+    if history_newly_blocked(&run.context, recorded) {
+        log::warn!(
+            "[RCA_TURN] run {} continues on a fresh session: its session may hold case history",
+            run.run_id
+        );
+        run.session_id = None;
+    }
+    Ok(())
+}
+
 /// Bound the agent health probe independently of the streaming timeout.
 async fn probe_health<E: std::fmt::Display>(
     probe: impl Future<Output = Result<HealthResponse, E>>,
@@ -663,6 +719,16 @@ fn context_used(
     // The grader trusts the capabilities the run was given, not the finalizer's own.
     if let Some(capabilities) = context.get("capabilities") {
         used["capabilities"] = capabilities.clone();
+    }
+    // A rival is ruled out across the server's window, not the agent's impact window.
+    for key in WINDOW_KEYS {
+        if let Some(value) = context.get(key) {
+            used[key] = value.clone();
+        }
+    }
+    // A later turn resumes this session only while its history stays blocked.
+    if context.get("history_reads_allowed") == Some(&Value::Bool(false)) {
+        used["history_reads_allowed"] = Value::Bool(false);
     }
     used
 }
@@ -741,17 +807,36 @@ fn spawn_finalize(run: RcaTurnRun, turn_id: String, end: TurnEnd) {
         );
         return;
     };
-    let (org_id, run_id) = (run.org_id.clone(), run.run_id.clone());
-    // Boxed: the finalizer may start a turn whose end spawns the finalizer again.
-    let task: Pin<Box<dyn Future<Output = bool> + Send>> = Box::pin(finalize(
-        org_id,
-        run_id,
-        turn_id,
-        end,
-        Some(run),
-        Writer::Reported,
-    ));
-    runtime.spawn(task);
+    let run_id = run.run_id.clone();
+    runtime.spawn(retry_after_panic(run_id, move || {
+        let (org_id, run_id) = (run.org_id.clone(), run.run_id.clone());
+        // Boxed: the finalizer may start a turn whose end spawns the finalizer again.
+        let task: Pin<Box<dyn Future<Output = bool> + Send>> = Box::pin(finalize(
+            org_id,
+            run_id,
+            turn_id.clone(),
+            end.clone(),
+            Some(run.clone()),
+            Writer::Reported,
+        ));
+        task
+    }));
+}
+
+/// A panicked finalizer runs once more on a fresh task instead of waiting for the sweeper; a
+/// retry after a started continuation stops at "followed by another one".
+async fn retry_after_panic<F>(run_id: String, attempt: F) -> bool
+where
+    F: Fn() -> Pin<Box<dyn Future<Output = bool> + Send>>,
+{
+    for tries in 1..=2 {
+        match tokio::spawn(attempt()).await {
+            Ok(ended) => return ended,
+            Err(e) => log::error!("[RCA_TURN] finalizer of run {run_id} failed (try {tries}): {e}"),
+        }
+    }
+    log::error!("[RCA_TURN] finalizer of run {run_id} gave up; the sweeper ends the run");
+    false
 }
 
 /// A committed report wins; cancellation permits only stats updates.
@@ -925,22 +1010,7 @@ impl RunEnd {
     ) -> Option<RunState> {
         let transcript = self.transcript.as_ref();
         let deadline_closed = self.run.deadline_closed_at.is_some();
-        // Only an incident run waits; once its deadline closed it never waits again.
-        if self.item.subject_type == RunSubjectType::Incident
-            && !deadline_closed
-            && let Some(question) = transcript.and_then(|t| t.open_question.as_ref())
-        {
-            if self.run.questions_asked < MAX_QUESTIONS {
-                self.wait_for_answer(question).await;
-                return None;
-            }
-            return self.close_deadline_now(question, resume).await;
-        }
-        if let Some(transcript) = transcript
-            && let Some(submit) = transcript.submit.as_ref()
-        {
-            return self.complete(transcript, submit).await;
-        }
+        // Checked first: a batch still in flight may carry a later report or question.
         if !self.settled && self.unfenced {
             log::warn!(
                 "[RCA_TURN] turn {turn_id} of run {} could not be fenced; it ends with no report",
@@ -958,6 +1028,22 @@ impl RunEnd {
                 self.run.run_id
             );
             return None;
+        }
+        // Only an incident run waits; once its deadline closed it never waits again.
+        if self.item.subject_type == RunSubjectType::Incident
+            && !deadline_closed
+            && let Some(question) = transcript.and_then(|t| t.open_question.as_ref())
+        {
+            if self.run.questions_asked < MAX_QUESTIONS {
+                self.wait_for_answer(question).await;
+                return None;
+            }
+            return self.close_deadline_now(question, resume).await;
+        }
+        if let Some(transcript) = transcript
+            && let Some(submit) = transcript.submit.as_ref()
+        {
+            return self.complete(transcript, submit).await;
         }
         if deadline_closed {
             return self.complete_at_deadline().await;
@@ -1444,18 +1530,35 @@ impl RunEnd {
     }
 
     fn report_defects(&self, submit: &RcaSubmit) {
-        if submit.defects.is_empty() {
+        let defects: Vec<&str> = submit
+            .defects
+            .iter()
+            .map(String::as_str)
+            .filter(|defect| *defect != REPORT_REF_FILLED)
+            .collect();
+        if defects.is_empty() {
             return;
         }
         log::warn!(
             "[RCA_TURN] org {} run {}: the submitted report needed repair: {}",
             self.org_id,
             self.run.run_id,
-            submit.defects.join("; ")
+            defects.join("; ")
         );
-        RCA_LEDGER_INVALID_CALL_TOTAL
-            .with_label_values(&[self.org_id.as_str(), SUBMIT_REPORT])
-            .inc_by(submit.defects.len() as u64);
+        // Text cut to its limit is kept, so it counts as a truncation, not as an invalid call.
+        let (cuts, invalid): (Vec<&str>, Vec<&str>) = defects
+            .into_iter()
+            .partition(|defect| defect.contains(CUT_DEFECT));
+        for cut in cuts {
+            RCA_LEDGER_TRUNCATED_TOTAL
+                .with_label_values(&[self.org_id.as_str(), cut_field(cut).as_str()])
+                .inc();
+        }
+        if !invalid.is_empty() {
+            RCA_LEDGER_INVALID_CALL_TOTAL
+                .with_label_values(&[self.org_id.as_str(), SUBMIT_REPORT])
+                .inc_by(invalid.len() as u64);
+        }
     }
 
     async fn resume(&self, run: RcaTurnRun, turn_id: &str) -> Option<bool> {
@@ -2031,6 +2134,22 @@ fn record_json(run_id: &str, record: &RcaRunRecord) -> Option<Value> {
     }
 }
 
+/// The truncation label of a report cut defect: its field path without entry indexes.
+fn cut_field(defect: &str) -> String {
+    let field = defect.split(CUT_DEFECT).next().unwrap_or_default();
+    let mut label = String::with_capacity(field.len());
+    let mut in_index = false;
+    for c in field.chars() {
+        match c {
+            '[' => in_index = true,
+            ']' => in_index = false,
+            c if !in_index => label.push(c),
+            _ => {}
+        }
+    }
+    label
+}
+
 /// The verdict and ledger counts of a run whose end this finalizer wrote, once per run.
 fn count_record(org_id: &str, trigger: RunTrigger, end: &RunEndResult) {
     let record = &end.record;
@@ -2545,6 +2664,25 @@ pub(crate) async fn start_resumed_turn(
     start_rca_turn(turn_run, prompt).await
 }
 
+/// `context` blocks history that the run's recorded first context did not block.
+pub(crate) fn history_newly_blocked(context: &Value, recorded: Option<&Value>) -> bool {
+    let blocks = |v: &Value| v.get("history_reads_allowed") == Some(&Value::Bool(false));
+    blocks(context) && !recorded.is_some_and(blocks)
+}
+
+/// [history_newly_blocked] against `run_id`'s record; an unreadable record allowed history.
+pub(crate) async fn history_newly_blocked_since(
+    org_id: &str,
+    run_id: &str,
+    context: &Value,
+) -> bool {
+    let recorded = match runs_table::get_rw(org_id, run_id).await {
+        Ok(Some(row)) => runs_table::decode::<Value>(row.context_used.as_deref()),
+        _ => None,
+    };
+    history_newly_blocked(context, recorded.as_ref())
+}
+
 pub(crate) fn count_question_end(org_id: &str, result: &str, run: &RunRow) {
     RCA_QUESTIONS_TOTAL
         .with_label_values(&[org_id, result])
@@ -2716,59 +2854,7 @@ async fn sweep_run(run: RunRow, now: i64, timeout_secs: u64) -> anyhow::Result<b
                 }
                 return Ok(false);
             };
-            if turn.status == ai_chat_turns::TURN_RUNNING
-                && let Err(e) = ai_chat_turns::finish(
-                    &run.org_id,
-                    &session_id,
-                    &turn.turn_id,
-                    ai_chat_turns::TURN_INTERRUPTED,
-                    Some(STREAM_INTERRUPTED),
-                    None,
-                    turn.end_seq,
-                    now,
-                )
-                .await
-            {
-                log::warn!(
-                    "[RCA_TURN] could not close the dead turn {} of run {}: {e}",
-                    turn.turn_id,
-                    run.run_id
-                );
-            }
-            // A writer past its grace may still be committing; only a moved epoch proves it can't.
-            let settled = fence_session(&run.org_id, &session_id, now).await;
-            let closed_at = match turn.status.as_str() {
-                ai_chat_turns::TURN_RUNNING => now,
-                _ => turn.ended_at.unwrap_or(turn.started_at),
-            };
-            let unfenced = !settled && now.saturating_sub(closed_at) > FENCE_RETRY_US;
-            if !settled && !unfenced {
-                log::warn!(
-                    "[RCA_TURN] cannot fence session {session_id} of run {}; the sweeper retries",
-                    run.run_id
-                );
-                return Ok(false);
-            }
-            let end = TurnEnd {
-                result,
-                committed_seq: turn.end_seq.unwrap_or(ai_chat_sessions::NO_SEQ),
-                error_message: None,
-                settled,
-            };
-            let writer = if unfenced {
-                Writer::Unfenced
-            } else {
-                Writer::Reported
-            };
-            return Ok(finalize(
-                run.org_id,
-                run.run_id,
-                turn.turn_id.clone(),
-                end,
-                None,
-                writer,
-            )
-            .await);
+            return end_lost_turn(run, &session_id, turn, result, now).await;
         }
     }
     // No turn row: admission never finished, so the stale rule applies.
@@ -2814,6 +2900,77 @@ async fn sweep_run(run: RunRow, now: i64, timeout_secs: u64) -> anyhow::Result<b
     }
     ending.reconcile(Some(RunState::Failed)).await;
     Ok(true)
+}
+
+/// Ends a turn whose node never finalized it, once no late batch of it can commit.
+async fn end_lost_turn(
+    run: RunRow,
+    session_id: &str,
+    turn: &ai_chat_turns::Model,
+    result: TurnResult,
+    now: i64,
+) -> anyhow::Result<bool> {
+    if turn.status == ai_chat_turns::TURN_RUNNING
+        && let Err(e) = ai_chat_turns::finish(
+            &run.org_id,
+            session_id,
+            &turn.turn_id,
+            ai_chat_turns::TURN_INTERRUPTED,
+            Some(STREAM_INTERRUPTED),
+            None,
+            turn.end_seq,
+            now,
+        )
+        .await
+    {
+        log::warn!(
+            "[RCA_TURN] could not close the dead turn {} of run {}: {e}",
+            turn.turn_id,
+            run.run_id
+        );
+    }
+    // A writer past its grace may still be committing; only a moved epoch proves it can't.
+    let fence = fence_session(&run.org_id, session_id, now).await;
+    if fence == Fence::Busy {
+        log::info!(
+            "[RCA_TURN] session {session_id} of run {} is held by another node",
+            run.run_id
+        );
+        return Ok(false);
+    }
+    let settled = fence == Fence::Fenced;
+    let closed_at = match turn.status.as_str() {
+        ai_chat_turns::TURN_RUNNING => now,
+        _ => turn.ended_at.unwrap_or(turn.started_at),
+    };
+    let unfenced = !settled && now.saturating_sub(closed_at) > FENCE_RETRY_US;
+    if !settled && !unfenced {
+        log::warn!(
+            "[RCA_TURN] cannot fence session {session_id} of run {}; the sweeper retries",
+            run.run_id
+        );
+        return Ok(false);
+    }
+    let end = TurnEnd {
+        result,
+        committed_seq: turn.end_seq.unwrap_or(ai_chat_sessions::NO_SEQ),
+        error_message: None,
+        settled,
+    };
+    let writer = if unfenced {
+        Writer::Unfenced
+    } else {
+        Writer::Reported
+    };
+    Ok(finalize(
+        run.org_id,
+        run.run_id,
+        turn.turn_id.clone(),
+        end,
+        None,
+        writer,
+    )
+    .await)
 }
 
 /// A `running` turn whose session lease is free lost its node (a restart or a crash): a live
@@ -2876,15 +3033,19 @@ async fn end_orphaned_turn(
     .await)
 }
 
-/// Moves the session's epoch under its turn lease so no batch of an ended turn can commit;
-/// `false` when that is not proven.
-async fn fence_session(org_id: &str, session_id: &str, now: i64) -> bool {
-    let Some(lease) = free_turn_lease(org_id, session_id).await else {
-        return false;
+/// Moves the session's epoch under its turn lease so no batch of an ended turn can commit.
+async fn fence_session(org_id: &str, session_id: &str, now: i64) -> Fence {
+    let lease = match lease::acquire(org_id, session_id, 1).await {
+        Ok(lease) => lease,
+        Err(LeaseError::Busy) => return Fence::Busy,
+        Err(e) => {
+            log::warn!("[RCA_TURN] cannot probe the turn lease of {org_id}/{session_id}: {e}");
+            return Fence::Failed;
+        }
     };
     let fenced = fence_held(org_id, session_id, now).await;
     lease.release().await;
-    fenced
+    if fenced { Fence::Fenced } else { Fence::Failed }
 }
 
 /// The caller holds the turn lease, so no live turn's epoch moves.
@@ -2972,7 +3133,10 @@ fn lost_turn_result(
 
 #[cfg(test)]
 mod tests {
-    use config::meta::oncall::{AnalysisStatus, rca_run::LedgerCall};
+    use config::meta::oncall::{
+        AnalysisStatus,
+        rca_run::{LedgerCall, TimeWindow},
+    };
     use infra::table::entity::ai_chat_turns as turn_rows;
     use parking_lot::Mutex;
     use sea_orm::{ActiveModelTrait, EntityTrait};
@@ -3035,6 +3199,33 @@ mod tests {
     }
 
     #[test]
+    fn the_run_grades_against_the_window_it_was_given() {
+        let context = json!({"window_start_us": 1_000, "window_end_us": 9_000,
+            "first_alert_at_us": 3_000, "impact_start_at": 3_000, "past_causes": []});
+        let used = context_used(&context, &[], &[], &TurnMemory::default());
+        let checks = run_check_context(Some(&used.to_string()));
+        assert_eq!(
+            checks.analysis_window,
+            Some(TimeWindow {
+                start: 1_000,
+                end: 9_000
+            })
+        );
+        assert_eq!(checks.rule_out_at(None), Some(3_000));
+        assert_eq!(checks.rule_out_at(Some(5_000)), Some(5_000));
+        assert_eq!(
+            checks.rule_out_at(Some(9_001)),
+            Some(3_000),
+            "outside the window"
+        );
+        let legacy = context_used(&json!({}), &[], &[], &TurnMemory::default());
+        assert_eq!(
+            run_check_context(Some(&legacy.to_string())).rule_out_at(None),
+            None
+        );
+    }
+
+    #[test]
     fn the_run_grades_with_the_capabilities_it_was_given() {
         let capabilities = json!({"super_cluster": false, "serving_region": "east"});
         let used = context_used(
@@ -3046,6 +3237,85 @@ mod tests {
         let trust = run_grade_trust(Some(&used.to_string()), "org");
         assert_eq!(trust.serving_region.as_deref(), Some("east"));
         assert!(!trust.super_cluster);
+    }
+
+    #[test]
+    fn only_a_block_the_first_turn_lacked_is_new() {
+        let blocked = json!({"history_reads_allowed": false});
+        let recorded = context_used(&blocked, &[], &[], &TurnMemory::default());
+        assert_eq!(recorded["history_reads_allowed"], false);
+        let allowed = context_used(&json!({}), &[], &[], &TurnMemory::default());
+        assert!(allowed.get("history_reads_allowed").is_none());
+        assert!(!history_newly_blocked(&blocked, Some(&recorded)));
+        assert!(history_newly_blocked(&blocked, Some(&allowed)));
+        assert!(history_newly_blocked(&blocked, None));
+        assert!(!history_newly_blocked(&json!({}), None));
+    }
+
+    /// A continuation after the incident became a case drops history and the old session.
+    #[tokio::test]
+    async fn a_continuation_on_a_new_case_gets_no_history_and_a_fresh_session() {
+        let _db = db().await;
+        let (org, inc) = new_incident(None).await;
+        infra::table::alert_incidents::mark_security_case(&org, &inc)
+            .await
+            .unwrap();
+        let turn_run = |context: Value| RcaTurnRun {
+            org_id: org.clone(),
+            run_id: "run".to_string(),
+            subject: RunSubject::Incident(inc.clone()),
+            trigger: RunTrigger::Manual,
+            mode: RunMode::Fresh,
+            context,
+            session_id: Some("ses-old".to_string()),
+        };
+        let mut run = turn_run(json!({"past_causes": ["c"], "previous_analysis": "p"}));
+        let first = context_used(&run.context, &[], &[], &TurnMemory::default());
+        guard_case_history(&mut run, Some(&first)).await.unwrap();
+        assert_eq!(run.session_id, None);
+        assert_eq!(run.context["history_reads_allowed"], false);
+        assert!(run.context.get("past_causes").is_none());
+        assert!(run.context.get("previous_analysis").is_none());
+
+        let blocked = json!({"history_reads_allowed": false});
+        let first = context_used(&blocked, &[], &[], &TurnMemory::default());
+        let mut run = turn_run(blocked);
+        guard_case_history(&mut run, Some(&first)).await.unwrap();
+        assert_eq!(run.session_id.as_deref(), Some("ses-old"));
+    }
+
+    fn panicking_finalizer(
+        panics: usize,
+        calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    ) -> impl Fn() -> Pin<Box<dyn Future<Output = bool> + Send>> {
+        move || -> Pin<Box<dyn Future<Output = bool> + Send>> {
+            let calls = calls.clone();
+            Box::pin(async move {
+                let call = calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                assert!(call >= panics, "finalizer panic {call}");
+                true
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn a_panicked_finalizer_runs_once_more_without_the_sweeper() {
+        let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let ended = retry_after_panic("run".to_string(), panicking_finalizer(1, calls.clone()));
+        assert!(ended.await);
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn a_finalizer_that_panics_twice_is_left_to_the_sweeper() {
+        let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let ended = retry_after_panic("run".to_string(), panicking_finalizer(5, calls.clone()));
+        assert!(!ended.await);
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 2);
+
+        let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        assert!(retry_after_panic("run".to_string(), panicking_finalizer(0, calls.clone())).await);
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
     use crate::{
         ai_chat::{
@@ -3767,9 +4037,8 @@ mod tests {
         e5
     }
 
-    /// [ledger_session] whose root cause h1 is re-recorded with every disproof check passed;
-    /// its silence check rests on a complete log read (e5).
-    fn checked_session(stages: &[&str]) -> Session {
+    /// [ledger_session] plus the complete log read a silence check cites (e5).
+    fn complete_read_session(stages: &[&str]) -> Session {
         let mut s = ledger_session(stages);
         let mut read = search_sql(SQL_COMPLETE);
         read["request_body"]["query"]["start_time"] = json!(1_792_175_400_000_000_i64);
@@ -3784,6 +4053,13 @@ mod tests {
             3_000,
             3_010,
         );
+        s
+    }
+
+    /// [complete_read_session] whose root cause h1 is re-recorded with every disproof check
+    /// passed; its silence check rests on the complete log read (e5).
+    fn checked_session(stages: &[&str]) -> Session {
+        let mut s = complete_read_session(stages);
         let mut h1 = hypothesis(
             "h1",
             H1,
@@ -4234,7 +4510,49 @@ mod tests {
         let default_ref = format!("{inc}/rca/{run_id}");
         assert_eq!(stored_ref, default_ref);
         assert_eq!(delivered_ref, default_ref);
-        assert_eq!(submit_defects(&org), 1);
+        assert_eq!(
+            submit_defects(&org),
+            0,
+            "the server fills report_ref itself"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_missing_report_ref_is_not_counted_but_another_repair_is() {
+        let _db = db().await;
+        let (org, inc) = new_incident(None).await;
+        let run_id = start(&org, &inc, RunTrigger::Manual).await;
+        let mut v = verdict(H1, "high", "root_cause_identified");
+        v.as_object_mut().unwrap().remove("report_ref");
+        v.as_object_mut().unwrap().remove("claimed_confidence");
+        let input = json!({"markdown": SECOND_REPORT, "verdict": v});
+        let parsed = config::meta::oncall::rca_run::parse_submit(&input).unwrap();
+        assert!(parsed.defects.iter().any(|d| d == REPORT_REF_FILLED));
+        assert_eq!(parsed.defects.len(), 2, "{:?}", parsed.defects);
+
+        complete_with(&org, &run_id, input).await;
+        assert_eq!(submit_defects(&org), 1, "only the other repair counts");
+    }
+
+    #[tokio::test]
+    async fn a_cut_impact_summary_counts_as_a_truncation_not_an_invalid_call() {
+        let _db = db().await;
+        let (org, inc) = new_incident(None).await;
+        let run_id = start(&org, &inc, RunTrigger::Manual).await;
+        let mut v = verdict(H1, "high", "root_cause_identified");
+        v["impact"] = json!({"summary": "x".repeat(config::meta::oncall::rca_run::MAX_IMPACT_SUMMARY_CHARS + 40)});
+        let input = json!({"markdown": SECOND_REPORT, "verdict": v});
+
+        complete_with(&org, &run_id, input).await;
+        assert_eq!(submit_defects(&org), 0);
+        let truncated = RCA_LEDGER_TRUNCATED_TOTAL
+            .with_label_values(&[org.as_str(), "verdict.impact.summary"])
+            .get();
+        assert_eq!(truncated, 1);
+        assert_eq!(
+            cut_field("timeline[3].text: cut to 500 characters"),
+            "timeline.text"
+        );
     }
 
     // ---- saves from the ledger (R10) and markdown-only submits (R9b) ----
@@ -4550,7 +4868,16 @@ mod tests {
         let _db = db().await;
         let (org, inc) = new_incident(None).await;
         let run_id = start(&org, &inc, RunTrigger::Manual).await;
-        let mut s = checked_session(&ALL_STAGES);
+        // A resend merges by evidence id, so the fixture's decisive h1 record (prt_h1b) would
+        // stay cited; it fails here instead, leaving h1 weak.
+        let mut s = complete_read_session(&ALL_STAGES);
+        for e in s
+            .events
+            .iter_mut()
+            .filter(|e| e.data["part"]["id"] == "prt_h1b")
+        {
+            e.data["part"]["state"]["status"] = json!("error");
+        }
         let mut h1 = hypothesis(
             "h1",
             H1,
@@ -6081,6 +6408,7 @@ mod tests {
             ("ses-fence-ok", now - 121 * sec),
             ("ses-fence-wait", now - 121 * sec),
             ("ses-fence-gone", now - FENCE_RETRY_US - 121 * sec),
+            ("ses-fence-busy", now - FENCE_RETRY_US - 121 * sec),
         ] {
             let incident = if runs.is_empty() {
                 inc.clone()
@@ -6096,9 +6424,23 @@ mod tests {
             add_turn(&org, closed(session, ended)).await;
             runs.push(run_id);
         }
-        // A writer that still holds the lease leaves the fence unproven.
-        let _wait = lease::acquire(&org, "ses-fence-wait", 1).await.unwrap();
-        let _gone = lease::acquire(&org, "ses-fence-gone", 1).await.unwrap();
+        // The epoch of an inactive chat never moves, so its fence is never proven.
+        for session in ["ses-fence-wait", "ses-fence-gone"] {
+            use infra::table::entity::ai_chat_sessions as sessions;
+            use sea_orm::{ColumnTrait, QueryFilter, sea_query::Expr};
+
+            sessions::Entity::update_many()
+                .col_expr(
+                    sessions::Column::Status,
+                    Expr::value(ai_chat_sessions::STATUS_DELETED),
+                )
+                .filter(sessions::Column::SessionId.eq(session))
+                .exec(infra::db::get_orm_client_rw().await)
+                .await
+                .unwrap();
+        }
+        // Another node working the session holds its lease: that is no failed fence.
+        let _busy = lease::acquire(&org, "ses-fence-busy", 1).await.unwrap();
         let reports = without_report_total(&org);
 
         let sweep = |run_id: String| {
@@ -6131,6 +6473,9 @@ mod tests {
         assert_eq!(error.code, ERROR_NO_REPORT);
         assert_eq!(error.details.as_deref(), Some(UNFENCED_DETAILS));
         assert_eq!(without_report_total(&org), reports + 2);
+
+        assert!(!sweep(runs[3].clone()).await);
+        assert_eq!(stored(&org, &runs[3]).await.state, RunState::Running);
     }
 
     /// An end that can never be proven settled saves nothing from its ledger.
@@ -6153,6 +6498,31 @@ mod tests {
         let error = run.error.unwrap();
         assert_eq!(error.code, ERROR_TIMEOUT);
         assert_eq!(error.details.as_deref(), Some(UNFENCED_DETAILS));
+    }
+
+    /// A committed report is not delivered while a later batch may still land after it.
+    #[tokio::test]
+    async fn an_unsettled_end_never_completes_on_a_committed_report() {
+        let _db = db().await;
+        let (org, inc) = new_incident(None).await;
+        let run_id = start(&org, &inc, RunTrigger::Manual).await;
+        let events = one_report("# Report");
+        assert!(decode_run(&events).submit.is_some());
+        let unsettled = RunEnd {
+            settled: false,
+            ..ending(&org, &run_id, &events).await
+        };
+        assert!(!unsettled.end(TurnResult::Persisted, "turn-1", None).await);
+        assert_eq!(stored(&org, &run_id).await.state, RunState::Running);
+        let unfenced = RunEnd {
+            settled: false,
+            unfenced: true,
+            ..ending(&org, &run_id, &events).await
+        };
+        assert!(unfenced.end(TurnResult::Persisted, "turn-1", None).await);
+        let run = stored(&org, &run_id).await;
+        assert_eq!(run.state, RunState::Failed);
+        assert!(run.report.is_none());
     }
 
     /// The superseded-turn guard: a turn followed by a continuation no longer ends the run.

@@ -77,9 +77,10 @@ mod tests {
         for subject in [SubjectType::Incident, SubjectType::Alert] {
             let context = RcaContext::new(subject, "subject", "org");
             let mut json = serde_json::to_value(&context).unwrap();
+            // An older context put the region at the top level; only the capabilities keep it.
+            json["serving_region"] = Value::String("east".to_string());
             enrich_context(&mut json, &rca_capabilities("org"));
-            assert!(json["capabilities"].is_object());
-            assert!(json.get("serving_region").is_none());
+            assert!(json.get("serving_region").is_none(), "{json}");
             assert_eq!(
                 json["capabilities"],
                 serde_json::to_value(rca_capabilities("org")).unwrap()
@@ -125,5 +126,10 @@ mod tests {
         assert_eq!(context.impact_start_at, Some(fired_at));
         assert_eq!(context.window_start_us, Some(12 * 3_600_000_000));
         assert_eq!(context.capabilities, Some(rca_capabilities("org")));
+        let unknown = alert_context("org", "alert", 0);
+        assert_eq!(
+            (unknown.impact_start_at, unknown.window_start_us),
+            (None, None)
+        );
     }
 }

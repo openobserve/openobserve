@@ -13,23 +13,35 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-//! `notifications/cancelled` stops the caller's in-flight `tools/call` with that request id.
+//! `notifications/cancelled` stops the caller's in-flight read `tools/call` served by this node.
 //! The transport is stateless, so a call is known by org, credentials, client session and id.
 
 use std::{
     collections::HashMap,
     sync::{
-        Arc, LazyLock, Mutex,
+        Arc, LazyLock, Mutex, OnceLock,
         atomic::{AtomicU64, Ordering},
     },
 };
 
+use futures_util::future::BoxFuture;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use tokio::sync::Notify;
+use tokio::{sync::Notify, task::futures::TaskLocalFuture};
+
+tokio::task_local! {
+    static SEARCH_TRACE_ID: String;
+}
+
+/// The search handlers take this header as the search's trace id.
+pub(crate) const TRACE_ID_HEADER: &str = "x-openobserve-trace-id";
 
 static IN_FLIGHT: LazyLock<Mutex<HashMap<CallKey, Entry>>> = LazyLock::new(Default::default);
 static NEXT_SERIAL: AtomicU64 = AtomicU64::new(0);
+static SEARCH_CANCEL: OnceLock<SearchCancel> = OnceLock::new();
+
+/// Stops the searches running under a trace id in an org; registered by the enterprise build.
+pub type SearchCancel = fn(String, String) -> BoxFuture<'static, ()>;
 
 /// A registered in-flight call; dropping it forgets the call.
 #[derive(Debug)]
@@ -37,6 +49,8 @@ pub(crate) struct InFlight {
     key: CallKey,
     serial: u64,
     cancel: Arc<Notify>,
+    trace_id: String,
+    finished: bool,
 }
 
 impl InFlight {
@@ -58,6 +72,8 @@ impl InFlight {
             key,
             serial,
             cancel,
+            trace_id: config::ider::generate_trace_id(),
+            finished: false,
         }
     }
 
@@ -65,17 +81,39 @@ impl InFlight {
     pub(crate) async fn cancelled(&self) {
         self.cancel.notified().await;
     }
+
+    /// Runs `call` so the searches it sends carry this call's trace id.
+    pub(crate) fn scope<F: std::future::Future>(&self, call: F) -> TaskLocalFuture<String, F> {
+        SEARCH_TRACE_ID.scope(self.trace_id.clone(), call)
+    }
+
+    /// The call ended on its own, so its searches are done and nothing is stopped on drop.
+    pub(crate) fn finish(&mut self) {
+        self.finished = true;
+    }
 }
 
 impl Drop for InFlight {
     fn drop(&mut self) {
-        let mut calls = lock();
-        // A reused id may have registered a newer call under the same key.
-        if calls
-            .get(&self.key)
-            .is_some_and(|e| e.serial == self.serial)
         {
-            calls.remove(&self.key);
+            let mut calls = lock();
+            // A reused id may have registered a newer call under the same key.
+            if calls
+                .get(&self.key)
+                .is_some_and(|e| e.serial == self.serial)
+            {
+                calls.remove(&self.key);
+            }
+        }
+        if self.finished {
+            return;
+        }
+        // Dropping the call leaves its search running in spawned tasks; only a cancel stops them.
+        if let (Some(stop), Ok(runtime)) =
+            (SEARCH_CANCEL.get(), tokio::runtime::Handle::try_current())
+        {
+            let trace_id = std::mem::take(&mut self.trace_id);
+            runtime.spawn(stop(self.key.org_id.clone(), trace_id));
         }
     }
 }
@@ -127,6 +165,18 @@ pub(crate) fn cancel(
         }
         None => false,
     }
+}
+
+/// Installs how a cancelled or abandoned read stops its search on every node.
+pub fn set_search_cancel(stop: SearchCancel) {
+    if SEARCH_CANCEL.set(stop).is_err() {
+        log::warn!("[MCP] search cancel already set; keeping the first one");
+    }
+}
+
+/// The trace id the current registered call sends its searches under.
+pub(crate) fn search_trace_id() -> Option<String> {
+    SEARCH_TRACE_ID.try_with(Clone::clone).ok()
 }
 
 fn lock() -> std::sync::MutexGuard<'static, HashMap<CallKey, Entry>> {
@@ -190,6 +240,17 @@ mod tests {
             cancel("acme", token, Some("session-a"), &json!(1)),
             "a is still known"
         );
+    }
+
+    #[tokio::test]
+    async fn a_call_that_panics_is_forgotten() {
+        let ended = tokio::spawn(async {
+            let _call = InFlight::register("acme", Some("Bearer p"), None, &json!("boom"));
+            panic!("tool failed");
+        })
+        .await;
+        assert!(ended.is_err());
+        assert!(!cancel("acme", Some("Bearer p"), None, &json!("boom")));
     }
 
     #[tokio::test]

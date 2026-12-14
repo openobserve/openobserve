@@ -277,6 +277,7 @@ async fn run() -> Result<(), anyhow::Error> {
                 }
                 openobserve_api_management::request::ai::grants::register_grant_check();
                 openobserve_api_common::auth::support_session::register();
+                openobserve_api_http::handler::http::request::mcp::register_search_cancel();
             }
 
             // init enterprise

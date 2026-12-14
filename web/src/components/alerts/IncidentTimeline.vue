@@ -172,6 +172,10 @@ const scrollToBottom = async () => {
 
 const fetchEvents = async () => {
   if (!props.incidentId) return;
+  // Before the first answer a refetch joins the running read, which began before this change.
+  if (eventsQuery.data.value === undefined && eventsQuery.isFetching.value) {
+    await eventsQuery.refetch();
+  }
   await eventsQuery.refetch();
 };
 

@@ -27,6 +27,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :row-key="rowId"
       :row-class="selectedRowClass"
       pagination="client"
+      keep-page-on-data-change
       :page-size="20"
       :page-size-options="[20, 50, 100, 250, 500]"
       sorting="client"
