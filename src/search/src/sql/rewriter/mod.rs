@@ -22,14 +22,17 @@ pub mod match_all_raw;
 pub mod remove_dashboard_placeholder;
 pub mod track_total_hits;
 
-use std::sync::Arc;
+use std::{ops::ControlFlow, sync::Arc};
 
-use config::meta::search::SearchEventType;
-use datafusion::common::TableReference;
+use config::{ALL_VALUES_COL_NAME, ORIGINAL_DATA_COL_NAME, meta::search::SearchEventType};
+use datafusion::{common::TableReference, sql::planner::object_name_to_table_reference};
 use hashbrown::HashMap;
 use infra::schema::{SchemaCache, unwrap_stream_settings};
 use proto::cluster_rpc::SearchQuery;
-use sqlparser::ast::{Statement, VisitMut};
+use sqlparser::ast::{
+    Expr, Ident, ObjectName, Select, SelectItem, SelectItemQualifiedWildcardKind as Star,
+    Statement, TableFactor, VisitMut, VisitorMut,
+};
 
 use self::{
     add_o2_id::AddO2IdVisitor, add_timestamp::AddTimestampVisitor,
@@ -45,6 +48,89 @@ use self::{
 /// in. Built from `registered_function_names()` alone, the catalog would
 /// silently drop functions users rely on today.
 pub const REWRITER_FUNCTION_ALIASES: &[&str] = &["match_all_raw", "match_all_raw_ignore_case"];
+
+// An explicit reference keeps _original bindable. Only stars on its base stream must omit it.
+pub(super) struct StreamWildcards<'a>(pub &'a HashMap<TableReference, Arc<SchemaCache>>);
+
+impl StreamWildcards<'_> {
+    fn expand(
+        &self,
+        source: &TableFactor,
+        qualifier: Option<&ObjectName>,
+        out: &mut Vec<SelectItem>,
+    ) {
+        let (name, schema) = match source {
+            TableFactor::Table { name, alias, .. } => {
+                let table = object_name_to_table_reference(name.clone(), true);
+                let schema = table.as_ref().ok().and_then(|t| self.0.get(t));
+                let qualifier = alias
+                    .as_ref()
+                    .map_or_else(|| name.clone(), |a| ObjectName::from(a.name.clone()));
+                (qualifier, schema)
+            }
+            TableFactor::Derived {
+                alias: Some(alias), ..
+            } => (ObjectName::from(alias.name.clone()), None),
+            _ => return,
+        };
+        if qualifier.is_some_and(|q| !same_relation(&name, q)) {
+            return;
+        }
+        let Some(schema) = schema.filter(|s| s.contains_field(ORIGINAL_DATA_COL_NAME)) else {
+            out.push(SelectItem::QualifiedWildcard(
+                Star::ObjectName(name),
+                Default::default(),
+            ));
+            return;
+        };
+        let prefix = name
+            .0
+            .iter()
+            .filter_map(|p| p.as_ident().cloned())
+            .collect::<Vec<_>>();
+        for field in schema.schema().fields() {
+            if matches!(
+                field.name().as_str(),
+                ORIGINAL_DATA_COL_NAME | ALL_VALUES_COL_NAME
+            ) {
+                continue;
+            }
+            let mut idents = prefix.clone();
+            idents.push(Ident::with_quote('"', field.name()));
+            out.push(SelectItem::UnnamedExpr(Expr::CompoundIdentifier(idents)));
+        }
+    }
+}
+
+impl VisitorMut for StreamWildcards<'_> {
+    type Break = ();
+
+    fn pre_visit_select(&mut self, select: &mut Select) -> ControlFlow<Self::Break> {
+        let mut projection = Vec::new();
+        for item in std::mem::take(&mut select.projection) {
+            let qualifier = match &item {
+                SelectItem::Wildcard(_) => None,
+                SelectItem::QualifiedWildcard(Star::ObjectName(name), _) => Some(name),
+                _ => {
+                    projection.push(item);
+                    continue;
+                }
+            };
+            let start = projection.len();
+            for from in &select.from {
+                self.expand(&from.relation, qualifier, &mut projection);
+                for join in &from.joins {
+                    self.expand(&join.relation, qualifier, &mut projection);
+                }
+            }
+            if projection.len() == start {
+                projection.push(item);
+            }
+        }
+        select.projection = projection;
+        ControlFlow::Continue(())
+    }
+}
 
 /// The canonical function each alias is rewritten to.
 pub fn rewriter_alias_target(alias: &str) -> Option<&'static str> {
@@ -88,4 +174,14 @@ fn o2_id_is_needed(
             stream_setting
                 .is_some_and(|setting| setting.store_original_data || setting.index_original_data)
         })
+}
+
+fn same_relation(name: &ObjectName, qualifier: &ObjectName) -> bool {
+    let Ok(name) = object_name_to_table_reference(name.clone(), true) else {
+        return false;
+    };
+    let Ok(qualifier) = object_name_to_table_reference(qualifier.clone(), true) else {
+        return false;
+    };
+    name.resolved_eq(&qualifier)
 }

@@ -25,9 +25,9 @@ pub mod utils;
 
 use std::{collections::HashMap, sync::Arc};
 
+use config::datafusion::request::Request;
 #[cfg(feature = "enterprise")]
 use config::meta::sql::TableReferenceExt;
-use config::{ALL_VALUES_COL_NAME, ORIGINAL_DATA_COL_NAME, datafusion::request::Request};
 use datafusion::{
     common::{Result, TableReference},
     execution::context::SQLOptions,
@@ -86,13 +86,9 @@ use crate::{
     datafusion::{
         optimizer::{
             add_sort_and_limit::AddSortAndLimitRule,
-            analyzer::{
-                remove_index_fields::RemoveIndexFieldsRule, shared_subplan::MarkSharedSubplanRule,
-            },
-            like_to_str_match::RewriteLikeToStrMatch,
-            limit_join_right_side::LimitJoinRightSide,
-            rewrite_histogram::RewriteHistogram,
-            shared_subplan::StripDivergedSharedSubplanRule,
+            analyzer::shared_subplan::MarkSharedSubplanRule,
+            like_to_str_match::RewriteLikeToStrMatch, limit_join_right_side::LimitJoinRightSide,
+            rewrite_histogram::RewriteHistogram, shared_subplan::StripDivergedSharedSubplanRule,
         },
         physical_optimizer::{
             aggregate_topk::AggregateTopkRule,
@@ -109,16 +105,8 @@ use crate::{
     sql::Sql,
 };
 
-pub fn generate_analyzer_rules(sql: &Sql) -> Vec<Arc<dyn AnalyzerRule + Send + Sync>> {
-    let mut rules: Vec<Arc<dyn AnalyzerRule + Send + Sync>> =
-        vec![Arc::new(RemoveIndexFieldsRule::new(
-            sql.columns
-                .iter()
-                .any(|(_, columns)| columns.contains(ORIGINAL_DATA_COL_NAME)),
-            sql.columns
-                .iter()
-                .any(|(_, columns)| columns.contains(ALL_VALUES_COL_NAME)),
-        ))];
+pub fn generate_analyzer_rules() -> Vec<Arc<dyn AnalyzerRule + Send + Sync>> {
+    let mut rules: Vec<Arc<dyn AnalyzerRule + Send + Sync>> = Vec::new();
     if config::get_config().search.feature_shared_cte_enabled {
         rules.push(Arc::new(MarkSharedSubplanRule::new()));
     }

@@ -60,7 +60,7 @@ impl SearchContextBuilder {
     }
 
     pub async fn build(self, req: &Request, sql: &Arc<Sql>) -> Result<SessionContext> {
-        let analyzer_rules = generate_analyzer_rules(sql);
+        let analyzer_rules = generate_analyzer_rules();
         let optimizer_rules = generate_optimizer_rules(req, sql);
         let physical_optimizer_rules = generate_physical_optimizer_rules(req, sql, self.contexts);
         let mut ctx = DataFusionContextBuilder::new()
@@ -105,6 +105,7 @@ pub async fn register_table(ctx: &SessionContext, sql: &Sql) -> Result<()> {
         let stream_name = stream.to_quoted_string();
         let table = Arc::new(
             NewEmptyTable::new(&stream_name, Arc::new(schema))
+                .with_sql_columns(sql.columns.get(stream))?
                 .with_partitions(ctx.state().config().target_partitions())
                 .with_sort_order(FileSortOrder::from_sorted_by_time(sql.sorted_by_time)),
         );
@@ -112,4 +113,270 @@ pub async fn register_table(ctx: &SessionContext, sql: &Sql) -> Result<()> {
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use arrow::{
+        array::{ArrayRef, Int64Array, StringArray},
+        compute::cast,
+        record_batch::RecordBatch,
+    };
+    use arrow_schema::{DataType, Field, Schema};
+    use config::{
+        ALL_VALUES_COL_NAME, ORIGINAL_DATA_COL_NAME,
+        meta::stream::{StreamSettings, StreamType},
+    };
+    use datafusion::{
+        common::tree_node::TreeNode,
+        datasource::{MemTable, TableProvider},
+        physical_optimizer::PhysicalOptimizerRule,
+        physical_plan::collect,
+    };
+    use infra::schema::{self, SchemaCache};
+    use proto::cluster_rpc::SearchQuery;
+
+    use super::*;
+    use crate::datafusion::{
+        exec::create_session_config,
+        physical_optimizer::index_optimizer::rewrite_match::RewriteMatchPhysical,
+        physical_plan::empty_exec::{NewEmptyExecVisitor, ReplaceTableScanExec},
+        udf::fulltext::match_all::MATCH_ALL_UDF,
+    };
+
+    async fn resolve(query: SearchQuery) -> (SessionContext, Sql) {
+        let org = config::ider::generate();
+        let mut cache = schema::STREAM_SCHEMAS_LATEST.write().await;
+        for stream in ["logs_a", "logs_b"] {
+            let settings = StreamSettings {
+                store_original_data: true,
+                index_original_data: stream == "logs_a",
+                index_all_values: stream == "logs_a",
+                full_text_search_keys: vec!["msg".into()],
+                defined_schema_fields: if stream == "logs_b" {
+                    vec!["msg".into(), "other".into()]
+                } else {
+                    vec![]
+                },
+                ..Default::default()
+            };
+            let mut fields = vec![
+                Field::new("_timestamp", DataType::Int64, false),
+                Field::new("_o2_id", DataType::Utf8, false),
+                Field::new("msg", DataType::Utf8, true),
+                Field::new(ORIGINAL_DATA_COL_NAME, DataType::Utf8, true),
+            ];
+            fields.push(Field::new(
+                if stream == "logs_a" {
+                    ALL_VALUES_COL_NAME
+                } else {
+                    "other"
+                },
+                DataType::Utf8,
+                true,
+            ));
+            let metadata = Metadata::from([(
+                "settings".to_string(),
+                config::utils::json::to_string(&settings).unwrap(),
+            )]);
+            let schema = Schema::new_with_metadata(fields, metadata);
+            schema::insert_latest(
+                &mut cache,
+                format!("{org}/logs/{stream}"),
+                SchemaCache::new(schema),
+            );
+        }
+        drop(cache);
+        let sql = Sql::new(&query, &org, StreamType::Logs, None)
+            .await
+            .unwrap();
+        let mut cache = schema::STREAM_SCHEMAS_LATEST.write().await;
+        for stream in ["logs_a", "logs_b"] {
+            schema::remove_latest(&mut cache, &format!("{org}/logs/{stream}"));
+        }
+        drop(cache);
+        let ctx =
+            SessionContext::new_with_config(create_session_config(FileSortOrder::None, 2).unwrap());
+        ctx.register_udf(MATCH_ALL_UDF.clone());
+        register_table(&ctx, &sql).await.unwrap();
+        (ctx, sql)
+    }
+
+    #[tokio::test]
+    async fn stream_stars_hide_search_inputs_before_binding() {
+        let visible = ["_o2_id", "_timestamp", "msg"];
+        for (query, expected) in [
+            (
+                "SELECT * FROM logs_a WHERE _original IS NOT NULL",
+                &visible[..],
+            ),
+            ("SELECT a.* FROM logs_a a ORDER BY a._original", &visible),
+            (
+                "SELECT b.* FROM logs_b b WHERE b._original IS NOT NULL",
+                &["_o2_id", "_timestamp", "msg", "other"],
+            ),
+            (
+                "SELECT a.*, b._original AS raw FROM logs_a a JOIN logs_b b ON a.msg = b.msg",
+                &["_o2_id", "_timestamp", "msg", "raw"],
+            ),
+            (
+                "SELECT * FROM (SELECT _original FROM logs_a) s",
+                &["_original"],
+            ),
+            ("SELECT * FROM logs_a WHERE _ORIGINAL IS NULL", &visible),
+            (
+                "SELECT * FROM logs_a WHERE _original IS NOT NULL UNION ALL BY NAME SELECT msg AS _original FROM logs_b",
+                &["_o2_id", "_timestamp", "msg", "_original"],
+            ),
+            ("SELECT * FROM logs_a WHERE match_all('x')", &visible),
+            (
+                "SELECT *, _original AS raw FROM logs_a",
+                &["_o2_id", "_timestamp", "msg", "raw"],
+            ),
+            (
+                "SELECT _original FROM logs_a",
+                &["_o2_id", "_timestamp", "_original"],
+            ),
+            (
+                "SELECT * FROM logs_a WHERE match_all('x') UNION ALL BY NAME SELECT * FROM logs_b",
+                &["_o2_id", "_timestamp", "msg", "other"],
+            ),
+            (
+                "SELECT * FROM (SELECT msg AS _original FROM logs_a) s",
+                &["_original"],
+            ),
+            (
+                "SELECT * FROM (SELECT count(*) AS _original FROM logs_a) s",
+                &["_original"],
+            ),
+            (
+                "SELECT * FROM (SELECT msg AS _all_values FROM logs_a) s",
+                &["_all_values"],
+            ),
+        ] {
+            let (ctx, sql) = resolve(SearchQuery {
+                sql: query.into(),
+                ..Default::default()
+            })
+            .await;
+            let plan = ctx.state().create_logical_plan(&sql.sql).await.unwrap();
+            let names = plan
+                .schema()
+                .fields()
+                .iter()
+                .map(|f| f.name().as_str())
+                .collect::<Vec<_>>();
+            assert_eq!(names, expected, "{query}");
+            ctx.state().optimize(&plan).unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn internal_column_cannot_be_bound() {
+        for query in [
+            "SELECT _all_values FROM logs_a",
+            "SELECT a._all_values AS raw FROM logs_a a WHERE match_all('x')",
+            "SELECT * FROM logs_a WHERE match_all('x') AND _all_values IS NULL",
+            "SELECT _original FROM (SELECT * FROM logs_a WHERE match_all('x')) s",
+        ] {
+            let (ctx, sql) = resolve(SearchQuery {
+                sql: query.into(),
+                ..Default::default()
+            })
+            .await;
+            let err = ctx.state().create_logical_plan(&sql.sql).await.unwrap_err();
+            assert!(err.to_string().contains("No field named"), "{query}: {err}");
+        }
+    }
+
+    #[tokio::test]
+    async fn match_inputs_are_not_distinct_keys() {
+        for (query, track_total_hits, expected) in [
+            (
+                "SELECT count(*) FROM (SELECT DISTINCT * FROM logs_a WHERE match_all('needle')) s",
+                false,
+                1,
+            ),
+            (
+                "SELECT DISTINCT * FROM logs_a WHERE match_all('needle')",
+                true,
+                1,
+            ),
+            (
+                "SELECT count(*) FROM logs_a WHERE match_all('needle')",
+                false,
+                2,
+            ),
+            (
+                "SELECT count(*) FROM logs_b WHERE match_all('needle')",
+                false,
+                0,
+            ),
+        ] {
+            let (ctx, sql) = resolve(SearchQuery {
+                sql: query.into(),
+                track_total_hits,
+                ..Default::default()
+            })
+            .await;
+            let plan = ctx
+                .sql(&sql.sql)
+                .await
+                .unwrap()
+                .create_physical_plan()
+                .await
+                .unwrap();
+            let settings =
+                schema::unwrap_stream_settings(sql.schemas.values().next().unwrap().schema());
+            let mut scan = NewEmptyExecVisitor::new();
+            plan.visit(&mut scan).unwrap();
+            let full = scan.plan().full_schema();
+            let fields = schema::get_stream_setting_fts_fields(&settings)
+                .into_iter()
+                .filter_map(|name| {
+                    full.field_with_name(&name)
+                        .ok()
+                        .map(|field| (name, field.data_type().clone()))
+                })
+                .collect();
+            let plan = RewriteMatchPhysical::new(fields)
+                .optimize(plan, ctx.state().config_options())
+                .unwrap();
+            plan.visit(&mut scan).unwrap();
+            let columns = full
+                .fields()
+                .iter()
+                .map(|field| -> ArrayRef {
+                    let values = match field.name().as_str() {
+                        "_timestamp" => return Arc::new(Int64Array::from(vec![1, 1])),
+                        ORIGINAL_DATA_COL_NAME => ["needle", "b"],
+                        ALL_VALUES_COL_NAME => ["a", "needle"],
+                        _ => ["same", "same"],
+                    };
+                    cast(&StringArray::from(Vec::from(values)), field.data_type()).unwrap()
+                })
+                .collect();
+            let batch = RecordBatch::try_new(full.clone(), columns).unwrap();
+            let table = MemTable::try_new(full, vec![vec![batch]]).unwrap();
+            let input = table
+                .scan(&ctx.state(), scan.plan().projection(), &[], None)
+                .await
+                .unwrap();
+            let plan = plan
+                .rewrite(&mut ReplaceTableScanExec::new(input))
+                .unwrap()
+                .data;
+            let rows = collect(plan, ctx.task_ctx()).await.unwrap();
+            assert_eq!(
+                rows[0]
+                    .column(0)
+                    .as_any()
+                    .downcast_ref::<Int64Array>()
+                    .unwrap()
+                    .value(0),
+                expected,
+                "{query}"
+            );
+        }
+    }
 }

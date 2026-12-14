@@ -18,7 +18,7 @@ use std::sync::{Arc, LazyLock as Lazy};
 
 use arrow_schema::{DataType, Field};
 use config::{
-    TIMESTAMP_COL_NAME,
+    ORIGINAL_DATA_COL_NAME, TIMESTAMP_COL_NAME,
     datafusion::request::Request,
     get_config,
     meta::{
@@ -188,6 +188,7 @@ impl Sql {
         let mut column_visitor = ColumnVisitor::new(&total_schemas);
         let _ = statement.visit(&mut column_visitor);
 
+        let is_wildcard = column_visitor.is_wildcard;
         let columns = column_visitor.columns.clone();
         let aliases = column_visitor
             .columns_alias
@@ -238,7 +239,7 @@ impl Sql {
 
         // 8. generate used schema
         let mut used_schemas = HashMap::with_capacity(total_schemas.len());
-        if column_visitor.is_wildcard {
+        if is_wildcard {
             let has_original_column = has_original_column(&columns);
             used_schemas = generate_select_star_schema(
                 total_schemas,
@@ -290,6 +291,13 @@ impl Sql {
         // 13. replace the Utf8 to Utf8View type
         let final_schemas = finalize_schemas(&used_schemas);
 
+        if is_wildcard
+            && columns
+                .values()
+                .any(|names| names.contains(ORIGINAL_DATA_COL_NAME))
+        {
+            let _ = statement.visit(&mut rewriter::StreamWildcards(&final_schemas));
+        }
         Ok(Sql {
             sql: statement.to_string(),
             is_complex,

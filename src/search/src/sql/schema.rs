@@ -51,6 +51,9 @@ pub fn generate_select_star_schema(
             .filter(|field| schema.contains_field(field))
             .count();
         let has_original_column = *has_original_column.get(&name).unwrap_or(&false);
+        if has_original_column {
+            uds_fields.insert(ORIGINAL_DATA_COL_NAME.to_string());
+        }
         let need_all_column = columns
             .get(&name)
             .is_some_and(|cols| cols.contains(&cfg.common.column_all));
