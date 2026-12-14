@@ -7,8 +7,41 @@ const testLogger = require("../../utils/test-logger.js");
 const PageManager = require("../../../pages/page-manager.js");
 const { getOrgIdentifier } = require("../../utils/cloud-auth.js");
 const { decodeSearchSql } = require("../../utils/auto-run-helpers.js");
+const {
+  ingestOtlpTraces,
+  waitForStreamRows,
+  deleteStream,
+} = require("../../utils/traces-api.js");
 
 const ORG = getOrgIdentifier() || "default";
+const KIND_STREAM = `trace_17326_${Date.now()}`;
+const SPAN_KINDS = [2, 2, 2, 3, 3];
+
+function spanKindPayload() {
+  const endNs = BigInt(Date.now() - 60000) * 1000000n;
+  const spans = SPAN_KINDS.map((kind, i) => ({
+    traceId: `17326${String(i).padStart(27, "0")}`,
+    spanId: `17326${String(i).padStart(11, "0")}`,
+    name: `kind ${kind} span ${i}`,
+    kind,
+    startTimeUnixNano: String(endNs - 5000000n),
+    endTimeUnixNano: String(endNs),
+    attributes: [],
+    status: {},
+  }));
+  return {
+    resourceSpans: [
+      {
+        resource: {
+          attributes: [
+            { key: "service.name", value: { stringValue: "svc-17326" } },
+          ],
+        },
+        scopeSpans: [{ scope: { name: "e2e" }, spans }],
+      },
+    ],
+  };
+}
 
 // Traces sends its SQL base64-encoded, so a request body is only searchable once decoded.
 function trackSearchSql(page) {
@@ -93,4 +126,41 @@ test.describe("Traces Spans view SQL Mode guards (#17326)", () => {
       await pm.tracesPage.expectQueryEditorValue("");
     },
   );
+
+  test.describe("span_kind ticks", () => {
+    test.beforeAll(async ({ request }) => {
+      await ingestOtlpTraces(request, KIND_STREAM, spanKindPayload());
+      await waitForStreamRows(request, KIND_STREAM, SPAN_KINDS.length);
+    });
+
+    test.afterAll(async ({ request }) => {
+      await deleteStream(request, KIND_STREAM);
+    });
+
+    test(
+      "ticking a span_kind value in SQL Mode writes its stored value and finds its spans",
+      { tag: ["@bug-17326", "@P2", "@regression", "@tracesRegression"] },
+      async () => {
+        await pm.tracesPage.navigateToTracesUrlWithStream(KIND_STREAM);
+        await pm.tracesPage.setTimeRange("15m");
+        await pm.tracesPage.switchToSpansMode();
+        await pm.tracesPage.toggleSqlModeFromToolbar();
+        await pm.tracesPage.expectSqlMode(true);
+        await pm.tracesPage.setQueryEditorValue(
+          `SELECT * FROM "${KIND_STREAM}"`,
+        );
+        expect(await pm.tracesPage.expandTraceField("span_kind", 20000)).toBe(
+          true,
+        );
+        expect(
+          await pm.tracesPage.selectFieldValue("span_kind", "Server"),
+        ).toBe(true);
+        await expect
+          .poll(() => pm.tracesPage.getQueryEditorContent(), { timeout: 10000 })
+          .toMatch(/span_kind\s*(=\s*'2'|IN\s*\(\s*'2'\s*\))/);
+        await pm.tracesPage.runSearch();
+        await pm.tracesPage.expectSpansFoundCount(3);
+      },
+    );
+  });
 });
