@@ -651,7 +651,11 @@ describe("AddAlertView.vue", () => {
       vi.mocked(destinationService.list).mockResolvedValue({ data: [] } as unknown as Awaited<
         ReturnType<typeof destinationService.list>
       >);
-      router.addRoute({ path: "/alerts/add", name: "addAlert", component: { template: "<div />" } });
+      router.addRoute({
+        path: "/alerts/add",
+        name: "addAlert",
+        component: { template: "<div />" },
+      });
       await router.push("/alerts/add?prefill=library&folder=f1");
       writeAlertPrefill({
         version: ALERT_PREFILL_VERSION,
