@@ -403,6 +403,8 @@ async fn get_remote_batch(
         .with_node_profile(recorder);
 
     let mut stream = FlightDecoderStream::new(stream, schema.clone(), metrics, query_context);
+    // The client still borrows `org_id`, so the stream owns its own copy.
+    let stream_org_id = org_id.clone();
     let stream = async_stream::stream! {
         let timeout = tokio::time::sleep(tokio::time::Duration::from_secs(timeout));
         pin_mut!(timeout);
@@ -410,7 +412,7 @@ async fn get_remote_batch(
             tokio::select! {
                 batch = stream.next() => {
                     if let Some(batch) = batch {
-                        yield batch.map_err(|e| stream_error(e, &org_id))
+                        yield batch.map_err(|e| stream_error(e, &stream_org_id))
                     } else {
                         break;
                     }
