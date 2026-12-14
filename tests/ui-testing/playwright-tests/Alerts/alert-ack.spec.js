@@ -189,6 +189,9 @@ test.describe('Alert acknowledge and mute — alert screens', { tag: ['@alerts',
 
     await ack.rowExtend(alert.name, '30m');
     await expect.poll(async () => (await listItem(page, alert.name)).active_downtime?.version, { timeout: 15000 }).toBeGreaterThan(first.version);
+    // The extend reloads the list: ending the mute mid-reload acts on the stale row, or the press lands
+    // as the reload makes row actions inert and the release becomes a row click that opens the alert.
+    await expect(ack.listMuted(alert.name)).toHaveText(/ends in 1 h \d+ min/, { timeout: 15000 });
     const extended = (await listItem(page, alert.name)).active_downtime;
     expect(extended.ends_at - first.ends_at).toBeGreaterThanOrEqual(30 * 60 * 1e6 - 5e6);
 
