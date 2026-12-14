@@ -276,37 +276,108 @@ describe("AlertAutoResolveAddBox", () => {
     expect((w.find(`${sel("goal")} textarea`).element as HTMLTextAreaElement).value).toBe("");
   });
 
-  it("Swap instead removes the running one's link, then adds the new one", async () => {
-    service.removeSavedTrigger.mockResolvedValue(axiosReply(autoresolveSaved({ id: "s-runner" })));
-    service.createSaved.mockResolvedValue(axiosReply(autoresolveSaved({ id: "s-new" })));
-    const w = await mountBox({ alert: OPENS_INCIDENTS, attached: [RUNNER] });
+  // The typed goal on an alert that opens incidents and already runs RUNNER, about to be swapped.
+  const swapping = async (saved: AutoResolveSaved[] = []) => {
+    const w = await mountBox({ alert: OPENS_INCIDENTS, attached: [RUNNER], saved });
     await type(w, GOAL);
-
+    return w;
+  };
+  const swap = async (w: Box) => {
     await w.find(sel("swap-instead")).trigger("click");
     await flushPromises();
+  };
+  const NEW = autoresolveSaved({ id: "s-new" });
+  const THIS_ALERT = { alert_id: "a-5xx", kind: "alert" };
 
+  it("Swap instead saves the new one, removes the running one's link, then attaches the new one", async () => {
+    service.createSaved.mockResolvedValue(axiosReply(NEW));
+    service.removeSavedTrigger.mockResolvedValue(axiosReply(autoresolveSaved({ id: "s-runner" })));
+    service.addSavedTrigger.mockResolvedValue(axiosReply(NEW));
+    const w = await swapping();
+
+    await swap(w);
+
+    // The server allows the alert one AutoResolve, so the new one is saved with no link first.
+    expect(service.createSaved.mock.calls[0][1]).toMatchObject({ goal: GOAL, triggers: [] });
     expect(service.removeSavedTrigger.mock.calls).toEqual([["default", "s-runner", "t-runner"]]);
-    expect(service.createSaved.mock.calls[0][1]).toMatchObject({
-      goal: GOAL,
-      triggers: [{ alert_id: "a-5xx", kind: "alert" }],
-    });
-    expect(service.removeSavedTrigger.mock.invocationCallOrder[0]).toBeLessThan(
-      service.createSaved.mock.invocationCallOrder[0],
+    expect(service.addSavedTrigger.mock.calls).toEqual([["default", "s-new", THIS_ALERT]]);
+    const order = [service.createSaved, service.removeSavedTrigger, service.addSavedTrigger].map(
+      (call) => call.mock.invocationCallOrder[0],
     );
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+    expect(service.deleteSaved).not.toHaveBeenCalled();
+    expect(w.emitted("added")).toHaveLength(1);
   });
 
-  it("Swap instead adds nothing when the remove is refused", async () => {
+  it("Swap instead with a typed name that is taken says so under the box and changes nothing", async () => {
+    // The name is typed before the box learns the alert already runs one; the notice then hides it.
+    const saved = [autoresolveSaved({ name: "Restart payments pods" })];
+    const w = await mountBox({ alert: OPENS_INCIDENTS, saved });
+    await type(w, GOAL);
+    await w.find(sel("rename")).trigger("click");
+    await w.find(`${sel("name-input")} input`).setValue("Restart payments pods");
+    await w.find(`${sel("name-input")} input`).trigger("keydown", { key: "Enter" });
+    service.listSaved.mockImplementation(async (_org, filter) =>
+      axiosReply({ autoresolve: filter?.alertId ? [RUNNER] : saved }),
+    );
+    await queryClient.refetchQueries();
+    await flushPromises();
+
+    await swap(w);
+
+    expect(w.find(sel("refusal")).text()).toBe("An AutoResolve with this name already exists.");
+    expect(service.createSaved).not.toHaveBeenCalled();
+    expect(service.removeSavedTrigger).not.toHaveBeenCalled();
+  });
+
+  it("Swap instead keeps the running one when the new one cannot be saved", async () => {
+    service.createSaved.mockRejectedValue(
+      autoresolveRefusal(409, "An AutoResolve with this name already exists."),
+    );
+    const w = await swapping();
+
+    await swap(w);
+
+    expect(service.removeSavedTrigger).not.toHaveBeenCalled();
+    expect(service.addSavedTrigger).not.toHaveBeenCalled();
+    expect(w.find(sel("refusal")).text()).toBe("An AutoResolve with this name already exists.");
+    expect(w.emitted("added")).toBeUndefined();
+  });
+
+  it("Swap instead takes the new one back when the running one's link cannot be removed", async () => {
+    service.createSaved.mockResolvedValue(axiosReply(NEW));
     service.removeSavedTrigger.mockRejectedValue(
       autoresolveRefusal(403, "You cannot update this alert."),
     );
-    const w = await mountBox({ alert: OPENS_INCIDENTS, attached: [RUNNER] });
-    await type(w, GOAL);
+    service.deleteSaved.mockResolvedValue(axiosReply({}));
+    const w = await swapping();
 
-    await w.find(sel("swap-instead")).trigger("click");
-    await flushPromises();
+    await swap(w);
 
-    expect(service.createSaved).not.toHaveBeenCalled();
+    expect(service.addSavedTrigger).not.toHaveBeenCalled();
+    expect(service.deleteSaved.mock.calls).toEqual([["default", "s-new"]]);
     expect(w.find(sel("refusal")).text()).toBe("You cannot update this alert.");
+    expect(w.emitted("added")).toBeUndefined();
+  });
+
+  it("Swap instead puts the running one back when the new one cannot be attached", async () => {
+    service.createSaved.mockResolvedValue(axiosReply(NEW));
+    service.removeSavedTrigger.mockResolvedValue(axiosReply(autoresolveSaved({ id: "s-runner" })));
+    service.addSavedTrigger
+      .mockRejectedValueOnce(autoresolveRefusal(400, "The chosen alert no longer exists."))
+      .mockResolvedValueOnce(axiosReply(RUNNER));
+    service.deleteSaved.mockResolvedValue(axiosReply({}));
+    const w = await swapping();
+
+    await swap(w);
+
+    expect(service.addSavedTrigger.mock.calls).toEqual([
+      ["default", "s-new", THIS_ALERT],
+      ["default", "s-runner", THIS_ALERT],
+    ]);
+    expect(service.deleteSaved.mock.calls).toEqual([["default", "s-new"]]);
+    expect(w.find(sel("refusal")).text()).toBe("The chosen alert no longer exists.");
+    expect(w.emitted("added")).toBeUndefined();
   });
 
   it("a paused link or an incident link does not take the alert's one run", async () => {

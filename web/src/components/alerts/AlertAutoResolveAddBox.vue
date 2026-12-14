@@ -241,9 +241,11 @@ import {
   type AutoResolveSaved,
 } from "@/services/autoresolve";
 import {
+  addAutoResolveSavedTriggerMutation,
   autoresolveSavedListQuery,
   autoresolveSummaryQuery,
   createAutoResolveSavedMutation,
+  deleteAutoResolveSavedMutation,
   removeAutoResolveSavedTriggerMutation,
 } from "@/services/autoresolve.queries";
 import productAnalytics from "@/services/product_analytics";
@@ -392,7 +394,15 @@ const onNameKeydown = (event: KeyboardEvent) => {
 
 const create = useMutation(() => createAutoResolveSavedMutation(orgId.value));
 const remove = useMutation(() => removeAutoResolveSavedTriggerMutation(orgId.value));
-const busy = computed(() => create.isPending.value || remove.isPending.value);
+const attach = useMutation(() => addAutoResolveSavedTriggerMutation(orgId.value));
+const discard = useMutation(() => deleteAutoResolveSavedMutation(orgId.value));
+const busy = computed(
+  () =>
+    create.isPending.value ||
+    remove.isPending.value ||
+    attach.isPending.value ||
+    discard.isPending.value,
+);
 const refusal = ref<I18nText | null>(null);
 
 // DR-7: an alert that opens incidents runs one AutoResolve, so a second one can only replace it.
@@ -414,24 +424,43 @@ const reset = () => {
   refusal.value = null;
 };
 
-const createAttached = async () => {
+// The swap notice takes the name's place, so a name problem is then said under the box.
+const sayName = (problem: I18nText) => {
+  if (runner.value) refusal.value = problem;
+  else nameError.value = problem;
+};
+
+const nameIsTaken = () => {
+  if (customName.value === null || !taken.value.includes(customName.value)) return false;
+  sayName(t("alerts.autoresolve.add.nameTaken"));
+  return true;
+};
+
+const thisAlert = () => ({ alert_id: props.alert.id, kind: "alert" as const });
+
+/** Saves what is typed, linked to the alert when `linked`; a refusal is shown and gives null. */
+const save = async (linked: boolean) => {
   try {
-    const view = await create.mutateAsync({
+    return await create.mutateAsync({
       name: name.value,
       goal: goal.value.trim(),
       connection_ids: [...connectionIds.value],
-      triggers: [{ alert_id: props.alert.id, kind: "alert" }],
+      triggers: linked ? [thisAlert()] : [],
       from_run_id: null,
     });
-    productAnalytics.track("autoresolve_saved", { from_run: false });
-    reset();
-    emit("added", view);
   } catch (err) {
-    // On an alert that opens no incidents, the only 409 a new AutoResolve gets is its name.
-    if (autoresolveErrorStatus(err) === 409 && !props.alert.creates_incident) {
-      nameError.value = savedRefusal(err, t);
-    } else refusal.value = savedRefusal(err, t);
+    // Only a link to an alert that opens incidents adds a second 409; any other one is the name.
+    const second = linked && props.alert.creates_incident;
+    if (autoresolveErrorStatus(err) === 409 && !second) sayName(savedRefusal(err, t));
+    else refusal.value = savedRefusal(err, t);
+    return null;
   }
+};
+
+const added = (view: AutoResolveSaved) => {
+  productAnalytics.track("autoresolve_saved", { from_run: false });
+  reset();
+  emit("added", view);
 };
 
 const add = async () => {
@@ -439,25 +468,42 @@ const add = async () => {
   keepName();
   refusal.value = null;
   nameError.value = null;
-  if (customName.value !== null && taken.value.includes(customName.value)) {
-    nameError.value = t("alerts.autoresolve.add.nameTaken");
-    return;
-  }
-  await createAttached();
+  if (nameIsTaken()) return;
+  const view = await save(true);
+  if (view) added(view);
 };
+
+// A swap that fails part-way leaves no unattached AutoResolve behind; the delete is best effort.
+const undoSave = (id: string) => discard.mutateAsync(id).catch(() => undefined);
 
 const swapInstead = async () => {
   const old = runner.value;
   const link = old ? linkForAlert(old, props.alert.id) : null;
   if (!old || !link || !ready.value || busy.value) return;
+  keepName();
   refusal.value = null;
+  nameError.value = null;
+  if (nameIsTaken()) return;
+  // The server refuses a second AutoResolve on this alert, so the new one is saved unattached
+  // first: a refused save removes nothing.
+  const view = await save(false);
+  if (!view) return;
   try {
     await remove.mutateAsync({ id: old.id, triggerId: link.id });
   } catch (err) {
     refusal.value = savedRefusal(err, t);
+    await undoSave(view.id);
     return;
   }
-  await createAttached();
+  try {
+    added(await attach.mutateAsync({ id: view.id, alertId: props.alert.id, kind: "alert" }));
+  } catch (err) {
+    refusal.value = savedRefusal(err, t);
+    // The old link is already gone: put it back so the alert keeps an AutoResolve.
+    const back = { id: old.id, alertId: props.alert.id, kind: "alert" as const };
+    await attach.mutateAsync(back).catch(() => undefined);
+    await undoSave(view.id);
+  }
 };
 
 const openToolsets = () => void router.push(toolsetsRoute(orgId.value));
