@@ -68,11 +68,7 @@ describe("FEATURE_GATES completeness", () => {
     // One pass for all keys: scanning every file once per key is too slow for the 5 s timeout.
     const called = new Set<string>();
     for (const [file, text] of SOURCE_TEXT) {
-      // The registry file itself only ever *defines* keys (object property
-      // syntax), never calls `checkFeatureAccess`/`withFeatureGate` with a
-      // literal of its own keys, so it's safe to include — but excluding
-      // this spec file matters, since its own patterns-as-strings above
-      // would otherwise "use" every key trivially.
+      // This spec's own text spells out the call shapes, so it must never count as a call site.
       if (file.endsWith("enterpriseFeatures.completeness.spec.ts")) continue;
       for (const match of text.matchAll(CALL_SITE)) called.add(match[1]);
     }
