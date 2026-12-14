@@ -133,6 +133,8 @@ test.describe(
       );
 
       await pm.dashboardTreemap.openPanelEditor(id, "p_treemap");
+      // Apply validates whatever panel the editor holds, a blank default until the saved panel has loaded.
+      await pm.dashboardTreemap.waitForTiles(expect, null);
       await pm.dashboardPanelActions.applyDashboardBtn();
       await expect(
         pm.dashboardTreemap.editorError(ONE_QUERY_ERROR),
