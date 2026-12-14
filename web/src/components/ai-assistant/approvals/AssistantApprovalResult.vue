@@ -273,14 +273,8 @@ import {
   approvalFailureText,
   approvalOutcomeOf,
   approvalHeading,
-  approvalName,
   approvalNoun,
-  approvalObjectId,
-  approvalFolderId,
-  approvalStream,
-  approvalTargetRoute,
   remoteApprovalState,
-  approvalToolEntity,
   approvalTotal,
   approvalVerb,
   assistantEvidenceHostKey,
@@ -314,6 +308,13 @@ import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import { formatOrgTime } from "@/utils/formatters";
 
 import AssistantApprovalDiff from "./AssistantApprovalDiff.vue";
+import {
+  approvalListTo,
+  approvalOpenName,
+  approvalOpenOf,
+  OPEN_STATES,
+  resolvedState,
+} from "./approvalOpens";
 import AssistantUndoControl from "./AssistantUndoControl.vue";
 import {
   approvalActionPhrase,
@@ -321,7 +322,6 @@ import {
   lowerFirst,
   isBareId,
   panelDashboardId,
-  panelTabId,
   pauseUntil,
   readableCard,
 } from "./approvalText";
@@ -856,9 +856,12 @@ const action = computed<{
       label: t("assistant.approval.retry"),
       run: () => host.sendAgain(current, id),
     };
-  if (state === "approved" || state === "done" || state === "editing" || state === "standing") {
+  if (state && OPEN_STATES.has(state)) {
     if (createUndone.value) return null;
-    const to = targetTo();
+    const opens = card.value
+      ? approvalOpenOf(card.value, view.value?.result?.items ?? [], org.value)
+      : null;
+    const to = opens?.open;
     const href = to && hrefOf(to);
     if (to && href)
       return {
@@ -869,7 +872,7 @@ const action = computed<{
         to,
       };
     // A create whose result names no id or link is found by its name in the list.
-    const listed = madeWithoutId() ? listHref() : null;
+    const listed = opens?.checkList ? hrefOf(opens.checkList) : null;
     return listed
       ? {
           id: "check-list",
@@ -925,69 +928,8 @@ function hrefOf(to: RouteLocationRaw): string | null {
   }
 }
 
-// What the write answered with wins over what the card asked for; a new panel opens its dashboard.
-function targetTo(): RouteLocationRaw | null {
-  const facts = cardFacts();
-  if (!facts || facts.kind === "delete") return null;
-  if (total.value > 1) return listTo();
-  const made = createdTo(facts);
-  if (made) return made;
-  const folder = approvalFolderId(facts) ?? undefined;
-  const dashboard = panelDashboardId(facts);
-  if (dashboard)
-    return approvalTargetRoute(org.value, {
-      type: "dashboard",
-      id: dashboard,
-      folder,
-      tab: panelTabId(facts) ?? undefined,
-    });
-  const id = approvalObjectId(facts);
-  const type = facts.targets[0]?.type ?? approvalToolEntity(facts);
-  if (type === "stream") {
-    const stream = approvalStream(facts);
-    return stream
-      ? approvalTargetRoute(org.value, { type, id: stream.name, streamType: stream.type })
-      : null;
-  }
-  if (!id || !type) return null;
-  return approvalTargetRoute(org.value, { type, id, name: targetName(), folder });
-}
-
-// Only a same-origin link: the record is model-influenced, and Open never leaves the app.
-function createdTo(facts: NonNullable<ReturnType<typeof cardFacts>>): RouteLocationRaw | null {
-  const items = view.value?.result?.items ?? [];
-  const item = items.length === 1 && items[0].status === "done" ? items[0] : null;
-  if (!item) return null;
-  if (item.link) {
-    try {
-      const url = new URL(item.link, window.location.origin);
-      // A pathname of "//host" would be a protocol-relative href off the app.
-      const path = "/" + url.pathname.replace(/^\/+/, "");
-      if (url.origin === window.location.origin) return path + url.search + url.hash;
-    } catch {
-      // An unparsable link falls through to the id.
-    }
-  }
-  const type = item.type || card.value?.targets?.[0]?.type;
-  return item.id && type
-    ? approvalTargetRoute(org.value, {
-        type,
-        id: item.id,
-        name: item.name,
-        folder: approvalFolderId(facts) ?? undefined,
-      })
-    : null;
-}
-
-function madeWithoutId(): boolean {
-  const items = view.value?.result?.items ?? [];
-  return items.length === 1 && items[0].status === "done" && !items[0].id && !items[0].link;
-}
-
 function targetName(): string {
-  const facts = cardFacts();
-  const name = facts ? (approvalName(facts) ?? "") : "";
-  return isBareId(name) ? "" : name;
+  return card.value ? approvalOpenName(card.value) : "";
 }
 
 // A record read back without its card has no heading; the server's detail is a reason, never the name of what was denied.
@@ -1004,13 +946,8 @@ function headingText(): I18nText {
   return facts ? approvalHeading(t, facts, total.value) : raw("");
 }
 
-function listTo(): RouteLocationRaw | null {
-  const type = approvalEntity(card.value ?? { targets: [] });
-  return type === "alert" || type === "dashboard" ? approvalTargetRoute(org.value, { type }) : null;
-}
-
 function listHref(): string | null {
-  const to = listTo();
+  const to = card.value ? approvalListTo(card.value, org.value) : null;
   return to && hrefOf(to);
 }
 
@@ -1043,26 +980,6 @@ function grantedCard(block: ResolvedBlockData | null): ApprovalBlockData | null 
     question: "",
     typed: true,
   };
-}
-
-// An approval the server could not carry out changed nothing, wherever it was given; a reopened chat's decision is its own.
-function resolvedState(
-  block: ResolvedBlockData,
-): Exclude<ApprovalResultState, "waiting_elsewhere"> {
-  if (block.expired) return "expired";
-  if (block.withdrawn) return "withdrawn";
-  if (block.answer !== undefined) return "answered";
-  if (block.approved && (block.outcome === "failed" || block.outcome === "denied")) return "failed";
-  if (block.approved && block.outcome === "skipped") return "skipped";
-  if (block.approved && block.by === "grant") return "standing";
-  if (block.approved && block.outcome === "partial") return "partial";
-  const applied =
-    block.outcome === "approved" &&
-    block.items?.length &&
-    block.items.every((item) => item.status === "done");
-  if (block.approved && (block.recorded || applied)) return "done";
-  if (block.recorded) return "declined";
-  return block.approved ? "approved_elsewhere" : "declined_elsewhere";
 }
 
 // The server's approval row of a replayed card reads as a decision of this user, never as another tab's.
