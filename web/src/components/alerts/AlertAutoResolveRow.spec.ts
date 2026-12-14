@@ -36,6 +36,7 @@ vi.mock("@/services/autoresolve", async (importOriginal) => {
 });
 
 import autoresolve, {
+  type AutoResolveRunQuery,
   type AutoResolveRunRow,
   type AutoResolveSaved,
   type AutoResolveSummary,
@@ -66,12 +67,16 @@ const mountRow = async (
     alert?: AlertAutoResolveTarget;
     canAct?: boolean;
     summary?: Partial<AutoResolveSummary>;
-    runs?: AutoResolveRunRow[];
+    /** The rows, or what the server answers for one query. */
+    runs?: AutoResolveRunRow[] | ((query: AutoResolveRunQuery) => AutoResolveRunRow[]);
   } = {},
 ) => {
   const runs = options.runs ?? [];
   service.getSummary.mockResolvedValue(axiosReply(autoresolveSummary(options.summary)));
-  service.listRuns.mockResolvedValue(axiosReply({ runs, total: runs.length }));
+  service.listRuns.mockImplementation(async (_org: string, query: AutoResolveRunQuery) => {
+    const found = typeof runs === "function" ? runs(query) : runs;
+    return axiosReply({ runs: found, total: found.length });
+  });
   wrapper = mount(AlertAutoResolveRow, {
     props: {
       saved: options.saved ?? SAVED,
@@ -324,6 +329,28 @@ describe("AlertAutoResolveRow", () => {
     expect(push).toHaveBeenCalledWith({
       name: "autoresolveRun",
       params: { id: "r-7" },
+      query: { org_identifier: "default" },
+    });
+  });
+
+  it("an AutoResolve that is live for another alert shows this alert's own last run", async () => {
+    const push = vi.spyOn(router, "push");
+    const other = autoresolveRunRow({ id: "r-p99", state: "investigating", ended_at_us: null });
+    const own = autoresolveRunRow({ id: "r-5xx", state: "no_change" });
+    const w = await mountRow({
+      saved: autoresolveSaved({ triggers: [HERE, ELSEWHERE] }),
+      // The AutoResolve's newest run is the other alert's; this alert's own run ended earlier.
+      runs: (query) => (query.alert_id === ALERT.id ? [own] : [other, own]),
+    });
+
+    const attached = w.find(sel("attached")).text();
+    expect(attached).toContain("No change");
+    expect(attached).not.toContain("Investigating");
+
+    await w.find(sel("open-run")).trigger("click");
+    expect(push).toHaveBeenCalledWith({
+      name: "autoresolveRun",
+      params: { id: "r-5xx" },
       query: { org_identifier: "default" },
     });
   });

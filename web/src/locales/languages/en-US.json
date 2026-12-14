@@ -37225,7 +37225,7 @@
       "reconnecting": "Reconnecting…",
       "working": "Working…",
       "waitingAnalysis": "This run starts when the incident's analysis ends.",
-      "stopWaiting": "Stop this run",
+      "cancel": "Cancel",
       "investigating": "Investigating",
       "investigatingNote": "Calls that only look go straight through. The run asks you before the first change.",
       "investigated": "Investigated",
@@ -37252,6 +37252,7 @@
       "planChanged": "The plan changed; review it again",
       "approveFailed": "The approval could not be saved. Try again.",
       "declineFailed": "The request could not be declined. Try again.",
+      "cancelFailed": "The run could not be cancelled. Try again.",
       "replanFailed": "A new plan could not be requested. Try again.",
       "notice": {
         "stepFailed": "Step {step} failed. Ran: {ran}. Did not run: {notRun}.",
@@ -37304,6 +37305,7 @@
         "planningAgain": "Planning again",
         "markedFixed": "Marked fixed by {name}",
         "declined": "Declined by {name}",
+        "cancelled": "Cancelled by {name}",
         "replanned": "{name} asked for a different plan"
       },
       "facts": {
@@ -37315,6 +37317,7 @@
         "option": "Option",
         "approval": "Approval",
         "declinedBy": "Declined by",
+        "cancelledBy": "Cancelled by",
         "check": "Check",
         "outcome": "Outcome",
         "notChosen": "Not chosen yet",

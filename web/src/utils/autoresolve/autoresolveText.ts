@@ -98,7 +98,7 @@ const VERDICT_STATES: ReadonlySet<AutoResolveRunState> = new Set([
   "worse",
 ]);
 
-/** Ends a run reaches only after it asked for approval. */
+/** Ends a run reaches after it asked for approval; a cancelled wait is declined without asking. */
 const ASKED_ENDS: ReadonlySet<AutoResolveRunState> = new Set(["declined", "lapsed"]);
 
 /** A step of the current plan in one of these ran, so the run can no longer take a connection. */
@@ -421,14 +421,21 @@ export function checkRan(run: Pick<AutoResolveRun, "state" | "steps">): boolean 
   return run.state === "no_change" && run.steps.some((s) => RAN_STEP_STATES.has(s.state));
 }
 
+/** A person cancelled the run while it waited for its incident's analysis: declined, never planned. */
+export const isCancelledWait = (run: Pick<AutoResolveRun, "state" | "plan">): boolean =>
+  run.state === "declined" && !run.plan;
+
 /** Keys of the stages an ended run never reached; its stepper shows them skipped, not done. */
 export function skippedStages(
-  run: Pick<AutoResolveRun, "state" | "steps" | "approved_at_us" | "approval_deadline_us">,
+  run: Pick<AutoResolveRun, "state" | "steps" | "approved_at_us" | "approval_deadline_us" | "plan">,
 ): string[] {
   if (!isTerminalRunState(run.state)) return [];
   const proceeded =
     run.approved_at_us !== null || run.steps.some((s) => RAN_STEP_STATES.has(s.state));
-  const asked = proceeded || run.approval_deadline_us !== null || ASKED_ENDS.has(run.state);
+  const asked =
+    proceeded ||
+    run.approval_deadline_us !== null ||
+    (ASKED_ENDS.has(run.state) && !isCancelledWait(run));
   const reached = { ask: asked, proceed: proceeded, check: checkRan(run) };
   return Object.entries(reached)
     .filter(([, yes]) => !yes)

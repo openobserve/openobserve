@@ -272,9 +272,14 @@ const resumeBlocked = computed(() => {
   return !!s && (!s.slack_approval_available || !s.has_slack_channel);
 });
 
+// One AutoResolve can run for several alerts at once, so the row reads only its own alert's runs.
 const runs = useQuery(() =>
   Object.assign(
-    autoresolveRunsQuery(orgId.value, { autoresolve_id: props.saved.id, page_size: 1 }),
+    autoresolveRunsQuery(orgId.value, {
+      autoresolve_id: props.saved.id,
+      alert_id: props.alert.id,
+      page_size: 1,
+    }),
     {
       enabled: !!orgId.value,
     },

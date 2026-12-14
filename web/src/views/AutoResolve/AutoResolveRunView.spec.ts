@@ -19,6 +19,7 @@ import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
 import router from "@/test/unit/helpers/router";
+import { axiosReply } from "@/test/unit/helpers/mockService";
 import type { AutoResolveOutcome, AutoResolveRun } from "@/services/autoresolve";
 import {
   autoresolveOption,
@@ -45,6 +46,8 @@ for (const [name, path] of [
 }
 
 const shown = ref<AutoResolveRun | null>(null);
+// What the server answers when the page reads the run again after an action.
+const nextRead = ref<AutoResolveRun | null>(null);
 vi.mock("@/composables/useAutoResolveRun", () => ({
   useAutoResolveRun: () => ({
     run: shown,
@@ -52,7 +55,10 @@ vi.mock("@/composables/useAutoResolveRun", () => ({
     reconnecting: ref(false),
     error: ref(null),
     errorStatus: ref(null),
-    refresh: vi.fn(() => Promise.resolve()),
+    refresh: vi.fn(() => {
+      if (nextRead.value) shown.value = nextRead.value;
+      return Promise.resolve();
+    }),
     retry: vi.fn(),
   }),
 }));
@@ -142,6 +148,7 @@ const mountView = (run: AutoResolveRun) => {
 afterEach(() => {
   wrapper?.unmount();
   shown.value = null;
+  nextRead.value = null;
 });
 
 describe("AutoResolveRunView", () => {
@@ -473,19 +480,57 @@ describe("AutoResolveRunView", () => {
     }
   });
 
-  it("a person stops a run that waits for the incident's analysis and hears why when refused", async () => {
+  it("someone who may not cancel a waiting run hears why from the server", async () => {
     service.declineRun.mockRejectedValueOnce(
-      autoresolveRefusal(403, "Only an approver can stop this run."),
+      autoresolveRefusal(403, "Only an approver can cancel this run."),
     );
     const run = waitingRun();
     const w = mountView(run);
 
-    await w.get('[data-test="autoresolve-run-stop-waiting"]').trigger("click");
+    await w.get('[data-test="autoresolve-run-cancel-waiting"]').trigger("click");
     await flushPromises();
 
     expect(service.declineRun).toHaveBeenCalledWith(expect.any(String), run.id, null);
-    expect(w.get('[data-test="autoresolve-run-stop-waiting-notice"]').text()).toContain(
-      "Only an approver can stop this run.",
+    expect(w.get('[data-test="autoresolve-run-cancel-waiting-notice"]').text()).toContain(
+      "Only an approver can cancel this run.",
+    );
+  });
+
+  it("Cancel ends a run that waits for the incident's analysis; the page then says who cancelled it and why", async () => {
+    const run = waitingRun();
+    const at = RCA_T0 + sec(90);
+    const reason = "Cancelled by ada@example.com while it waited for the incident analysis";
+    nextRead.value = {
+      ...run,
+      state: "declined",
+      ended_at_us: at,
+      declined_by: "ada@example.com",
+      declined_at_us: at,
+      outcome: {
+        verdict: null,
+        prior_verdict: null,
+        system_summary: "",
+        explanation: null,
+        error: reason,
+      },
+    };
+    service.declineRun.mockResolvedValueOnce(axiosReply(undefined));
+    const w = mountView(run);
+
+    const cancel = w.get('[data-test="autoresolve-run-cancel-waiting"]');
+    expect(cancel.text()).toBe("Cancel");
+    await cancel.trigger("click");
+    await flushPromises();
+
+    expect(service.declineRun).toHaveBeenCalledWith(expect.any(String), run.id, null);
+    expect(w.find('[data-test="autoresolve-run-cancel-waiting"]').exists()).toBe(false);
+    expect(w.get('[data-test="autoresolve-run-notice-declined"]').text()).toContain(reason);
+    const fact = w.get('[data-test="autoresolve-run-declined-fact"]').text();
+    expect(fact).toContain("Cancelled by");
+    expect(fact).toContain("ada@example.com");
+    expect(fact).not.toContain("Declined by");
+    expect(w.get('[data-test="autoresolve-run-timeline-declined"]').text()).toContain(
+      "Cancelled by ada@example.com",
     );
   });
 });

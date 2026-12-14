@@ -106,6 +106,8 @@ export interface AutoResolveRunRow {
 export interface AutoResolveRunQuery {
   /** Only the runs of this saved AutoResolve. */
   autoresolve_id?: string;
+  /** Only the runs this alert started. */
+  alert_id?: string;
   /** Any of these states; sent as one comma list. */
   state?: AutoResolveRunState[];
   requester?: string;
@@ -704,7 +706,8 @@ const autoresolve = {
   removeSavedTrigger: (org: string, id: string, triggerId: string) =>
     http().delete<AutoResolveSaved>(savedTriggerPath(org, id, triggerId), rendersForbidden),
 
-  /** With `incidentId` the run becomes the incident's run; 409 while that incident has a live one. */
+  /** 409 while a run no alert started is live for it; an alert's live run does not refuse it.
+   *  With `incidentId` the run becomes the incident's run; 409 while that incident has a live one. */
   runSaved: (org: string, id: string, incidentId?: string) =>
     http().post<{ run_id: string }>(
       `${savedPath(org, id)}/run`,

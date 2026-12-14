@@ -462,6 +462,7 @@ describe("autoresolveText", () => {
     ["a no-change run whose check ran", { state: "no_change", ...RAN_ON }, []],
     ["a run no MCP can fix", { state: "no_change", ...UNASKED }, ALL],
     ["a declined run", { state: "declined", ...UNASKED }, ["proceed", "check"]],
+    ["a wait cancelled before any plan", { state: "declined", plan: null, ...UNASKED }, ALL],
     ["a lapsed run", { state: "lapsed" }, ["proceed", "check"]],
     ["a run whose step failed", { state: "step_failed", ...RAN_ON }, ["check"]],
     ["a run that failed before its plan", { state: "failed", ...UNASKED }, ALL],
