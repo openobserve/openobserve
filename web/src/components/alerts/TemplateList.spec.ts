@@ -425,26 +425,32 @@ describe("TemplateList pagination persistence", () => {
   it("seeds currentPage from the URL's page query param", async () => {
     (router as any).currentRoute.value.query = { page: "3" };
     // Mocked so the clamp's own URL rewrite (covered below) never becomes a real navigation that leaks into later tests.
+    let rewritten!: () => void;
+    const clamped = new Promise<void>((resolve) => (rewritten = resolve));
     const replaceSpy = vi
       .spyOn(router, "replace")
-      .mockImplementation((() => Promise.resolve()) as any);
+      .mockImplementation((() => (rewritten(), Promise.resolve())) as any);
     wrapper = mountComponent();
 
     // Read before the fetch settles: once it does, a page past the end is clamped.
     expect((wrapper.vm as any).currentPage).toBe(3);
 
-    await vi.waitFor(() => expect((wrapper.vm as any).currentPage).toBe(1));
+    await clamped;
+    expect((wrapper.vm as any).currentPage).toBe(1);
     replaceSpy.mockRestore();
   });
 
   it("falls back to page 1 once the list loads shorter than the URL's page", async () => {
     (router as any).currentRoute.value.query = { page: "3" };
+    let rewritten!: () => void;
+    const clamped = new Promise<void>((resolve) => (rewritten = resolve));
     const replaceSpy = vi
       .spyOn(router, "replace")
-      .mockImplementation((() => Promise.resolve()) as any);
+      .mockImplementation((() => (rewritten(), Promise.resolve())) as any);
     wrapper = mountComponent();
-    // The restore runs in a setTimeout(0) after the fetch lands, so poll rather than guess the delay.
-    await vi.waitFor(() => expect((wrapper.vm as any).currentPage).toBe(1));
+    // The clamp's URL rewrite follows the fetch and a setTimeout(0); a polling cap would race CI load.
+    await clamped;
+    expect((wrapper.vm as any).currentPage).toBe(1);
 
     expect(replaceSpy).toHaveBeenCalledWith(
       expect.objectContaining({ query: expect.objectContaining({ page: "1" }) }),
