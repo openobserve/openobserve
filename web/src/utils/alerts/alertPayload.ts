@@ -16,6 +16,7 @@ import { trimRunbookUrl } from "@/components/alerts/AddAlert.schema";
 import { isUnaryOperator } from "./conditionsFormatter";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { raw, type TranslateFn, type I18nText } from "@/types/i18n";
+import type { RouteLocationRaw } from "vue-router";
 
 export interface PayloadFormData {
   name: string;
@@ -95,12 +96,22 @@ export interface PayloadContext {
   beingUpdated: boolean;
 }
 
+/** Where a new alert's form goes instead of the list, and what it says there. */
+export interface AlertAfterCreate {
+  to: RouteLocationRaw;
+  message: I18nText;
+}
+
+/** The host's step between a new alert's write and the form leaving; a result keeps it off the list. */
+export type AlertAfterCreateStep = (alert: { id: string }) => Promise<AlertAfterCreate | undefined>;
+
 export interface SaveAlertContext {
   store: any;
   t: TranslateFn;
   props: any;
   emit: any;
   router: any;
+  afterCreate?: AlertAfterCreateStep;
   activeFolderId: { value: string };
   handleAlertError: (err: any) => void;
   /** The `If-Match` of the alert being edited; a save moves it to the version it wrote. */
@@ -543,18 +554,24 @@ export const prepareAndSaveAlert = async (
           : t("alerts.messages.alertUpdatedNoDestination"),
       });
     } else {
-      await alertsService.create_by_alert_id(
+      const res = await alertsService.create_by_alert_id(
         store.state.selectedOrganization.identifier,
         payload,
         activeFolderId.value,
       );
-      emit("update:list", activeFolderId.value);
-      toast({
-        variant: "success",
-        message: hasDeliveryTarget(payload)
-          ? t("toastMessages.alerts.alertSavedSuccessfully")
-          : t("alerts.messages.alertSavedNoDestination"),
-      });
+      const elsewhere = await context.afterCreate?.({ id: String(res?.data?.id ?? "") });
+      emit("update:list", activeFolderId.value, elsewhere && { navigate: false });
+      if (elsewhere) {
+        toast({ variant: "warning", message: elsewhere.message });
+        void context.router.replace(elsewhere.to);
+      } else {
+        toast({
+          variant: "success",
+          message: hasDeliveryTarget(payload)
+            ? t("toastMessages.alerts.alertSavedSuccessfully")
+            : t("alerts.messages.alertSavedNoDestination"),
+        });
+      }
     }
     dismiss();
     return true;

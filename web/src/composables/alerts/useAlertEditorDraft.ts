@@ -53,7 +53,8 @@ export interface AlertEditorDraft {
   /** Bumped when a draft is continued, so step components re-read the restored form. */
   formKey: Ref<number>;
   start: (options?: { keepStored?: boolean }) => Promise<void>;
-  handleSaved: (folderId?: string) => void;
+  /** `options` is set by a save whose form goes somewhere other than the host's list. */
+  handleSaved: (folderId?: string, options?: AlertSavedOptions) => void;
   /** Whether this alert has a stored draft, continued or kept; read after `start`. */
   hasStoredDraft: () => boolean;
   applyProgrammaticChange: EditorDraftController["applyProgrammaticChange"];
@@ -188,7 +189,7 @@ export const useAlertEditorDraft = ({
     await draft.start(options);
   };
 
-  const handleSaved = (folderId?: string) => {
+  const handleSaved = (folderId?: string, options: AlertSavedOptions = { navigate: true }) => {
     closedBySave = true;
     if (leaveSave) {
       leaveSave.saved = true;
@@ -196,7 +197,7 @@ export const useAlertEditorDraft = ({
       return;
     }
     draft.markSaved();
-    onSaved(folderId, { navigate: true });
+    onSaved(folderId, options);
   };
 
   const hasStoredDraft = () => {

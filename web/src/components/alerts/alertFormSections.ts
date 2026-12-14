@@ -15,7 +15,7 @@
 
 import type { I18nKey } from "@/types/i18n";
 
-export type AlertSectionId = "watch" | "condition" | "notify";
+export type AlertSectionId = "watch" | "condition" | "notify" | "autoresolve";
 
 /** Slots in the sectioned alert editor that step components teleport a slice of themselves into. */
 export type AlertSectionSlot =
@@ -68,6 +68,12 @@ export const ALERT_SECTIONS: readonly AlertSectionDef[] = [
   { id: "notify", titleKey: "alerts.sections.notify.title" },
 ];
 
+/** How should we fix it? Listed after the three above only where AutoResolve is enabled. */
+export const ALERT_AUTORESOLVE_SECTION: AlertSectionDef = {
+  id: "autoresolve",
+  titleKey: "alerts.sections.autoresolve.title",
+};
+
 /** Change-tracking key for the measure on/off switch, which lives beside the form values. */
 export const AGGREGATION_ENABLED_FIELD = "aggregation_enabled";
 
@@ -97,6 +103,7 @@ const FIELD_SECTION_PREFIXES: ReadonlyArray<[string, AlertSectionId]> = [
   ["pending_period_sec", "condition"],
   ["_ui.forecast", "condition"],
   ["_ui.pendingPeriod", "condition"],
+  ["_ui.autoresolve", "autoresolve"],
   ["trigger_condition.silence", "condition"],
   ["row_template", "notify"],
   ["trigger_condition", "condition"],

@@ -34,6 +34,7 @@ export const ALERT_SUGGESTION_ORDER: Record<AlertSectionId, readonly AlertSugges
   watch: [],
   condition: ["ruleExpression", "holdFor", "keepFiring"],
   notify: ["recovery", "oncall", "priority"],
+  autoresolve: [],
 };
 
 export const RESOLVING_PLATFORMS = ["pagerduty", "opsgenie", "servicenow"] as const;

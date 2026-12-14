@@ -86,6 +86,7 @@ import {
   editVersionOf,
   isEditConflict,
   versionAfterSave,
+  type AlertAfterCreateStep,
   type PayloadContext,
   type PayloadFormData,
   type SaveAlertContext,
@@ -141,6 +142,8 @@ import { isIngestArtifact } from "@/composables/alerts/useStreamDiscovery";
 import { anomalySchedule, compareRule } from "@/utils/alerts/alertIntents";
 import { makeAddAlertSchema, defaultAddAlertMeta } from "@/components/alerts/AddAlert.schema";
 import type { AlertSectionId } from "@/components/alerts/alertFormSections";
+import type { AlertSavedOptions } from "@/utils/alerts/alertEditorDraft";
+import { noAlertAutoResolvePending } from "@/utils/autoresolve/alertAutoResolve";
 import {
   anomalyBandWidthPrefill,
   anomalyBudgetPerDay,
@@ -587,7 +590,7 @@ export interface AlertFormProps {
 }
 
 export interface AlertFormEmit {
-  (e: "update:list", folderId?: string): void;
+  (e: "update:list", folderId?: string, options?: AlertSavedOptions): void;
   (e: "cancel:hideform"): void;
   (e: "refresh:destinations"): void;
   (e: "refresh:templates"): void;
@@ -618,6 +621,8 @@ export interface AlertFormHooks {
   showTab?: (tab: string) => void;
   /** A section whose own check, outside the schema, still holds Save there; undefined lets it save. */
   heldSaveSection?: () => AlertSectionId | undefined;
+  /** Writes what the form holds beside the alert, once a new alert has its id. */
+  afterCreate?: AlertAfterCreateStep;
 }
 
 export function useAlertForm(
@@ -693,6 +698,7 @@ export function useAlertForm(
       _ui: {
         checkEvery: frequencyDisplay(base).checkEvery,
         pendingPeriod: pendingPeriodDisplay(base).value,
+        autoresolve: noAlertAutoResolvePending(),
       },
       _meta: defaultAddAlertMeta({
         frequencyMode: frequencyDisplay(base).mode,
@@ -721,6 +727,7 @@ export function useAlertForm(
         pendingPeriod: pendingPeriodDisplay(obj).value,
         forecast: formForecastOf(obj),
         lockedTargetNames,
+        autoresolve: noAlertAutoResolvePending(),
       },
       _meta:
         obj?._meta ??
@@ -2161,6 +2168,7 @@ export function useAlertForm(
       props,
       emit,
       router,
+      afterCreate: hooks.afterCreate,
       activeFolderId: {
         value: Array.isArray(activeFolderId.value) ? activeFolderId.value[0] : activeFolderId.value,
       },
@@ -2925,19 +2933,25 @@ export function useAlertForm(
 
       // Same as the update branch: returned below so isSubmitting spans the request.
       const request = callAlert
-        .then((res: { data: any }) => {
+        .then(async (res: { data: any }) => {
           invalidateSiemDetections();
-          emit("update:list", activeFolderId.value);
+          // Read before the form is reset or left: the step writes what the form still holds.
+          const elsewhere = await hooks.afterCreate?.({ id: String(res?.data?.id ?? "") });
+          emit("update:list", activeFolderId.value, elsewhere && { navigate: false });
           addAlertForm.value?.resetValidation();
           dismiss();
-          toast({
-            variant: "success",
-            message: sendsNowhere
-              ? t("alerts.messages.alertSavedNoDestination")
-              : t("alerts.messages.alertSaved"),
-          });
+          if (elsewhere) toast({ variant: "warning", message: elsewhere.message });
+          else {
+            toast({
+              variant: "success",
+              message: sendsNowhere
+                ? t("alerts.messages.alertSavedNoDestination")
+                : t("alerts.messages.alertSaved"),
+            });
+          }
           noteSavedDraft(target.org, savedDraft);
           showSaveWarnings(res);
+          if (elsewhere) void router.replace(elsewhere.to);
         })
         .catch((err: any) => {
           dismiss();

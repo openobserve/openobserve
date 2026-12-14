@@ -230,5 +230,36 @@ describe("sectionOfField", () => {
     expect(sectionOfField("name")).toBe("notify");
     expect(sectionOfField("row_template_type")).toBe("notify");
     expect(sectionOfField("trigger_condition.silence")).toBe("condition");
+    expect(sectionOfField("_ui.autoresolve.goal")).toBe("autoresolve");
+  });
+  it("lists How should we fix it? last, and only where AutoResolve is enabled", () => {
+    const input = {
+      fieldMeta: ref({}),
+      formData: ref(scheduled({ name: "errors", stream_name: "default", destinations: ["d"] })),
+      anomalyConfig: ref({}),
+      isAnomalyMode: ref(false),
+      isAggregationEnabled: ref(false),
+      isEditing: ref(false),
+      t,
+    };
+    const off = useAlertFormSections(input);
+    const on = useAlertFormSections({
+      ...input,
+      autoResolve: ref(t("alerts.sections.autoresolve.none")),
+    });
+
+    expect(off.items.value.map((item) => item.id)).toEqual(["watch", "condition", "notify"]);
+    expect(on.sections.value.map((section) => section.id)).toEqual([
+      "watch",
+      "condition",
+      "notify",
+      "autoresolve",
+    ]);
+    // It is optional, so it never reads as missing, as an error or as done.
+    expect(byId(on.items.value, "autoresolve")).toMatchObject({
+      title: "How to fix it",
+      summary: "No AutoResolve",
+      state: "none",
+    });
   });
 });

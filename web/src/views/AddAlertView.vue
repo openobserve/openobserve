@@ -275,6 +275,21 @@ export default defineComponent({
       void router.replace({ query });
     });
 
+    // The add and edit routes share this view, so a move between them keeps it mounted:
+    // a save that opens its new alert to edit, or New alert from an edit.
+    watch(
+      () => route.params.alert_id,
+      (alertId, was) => {
+        if (alertId === was) return;
+        if (alertId) void loadAlertForEdit();
+        else if (route.name === "addAlert") {
+          editedAlert.value = undefined;
+          isUpdated.value = false;
+          formKey.value += 1;
+        }
+      },
+    );
+
     onBeforeMount(() => {
       // In parallel: the form needs destinations and templates either way, and edit mode
       // needs the alert. Sequencing them would make editing feel slower than

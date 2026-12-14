@@ -102,6 +102,7 @@ export function useAlertFormSections(input: AlertFormSectionsInput): {
       watch: 0,
       condition: 0,
       notify: 0,
+      autoresolve: 0,
     };
     for (const [name, meta] of Object.entries(fieldMeta.value ?? {})) {
       // The name is set in the page header, which shows its own error.
