@@ -1971,7 +1971,7 @@ export default defineComponent({
     );
 
     // Set by the intent starter; a backtest of a half-built condition would contradict Alert when.
-    const conditionWaits = ref<string | null>(null);
+    const conditionWaits = ref<I18nText | null>(null);
     const showsBacktest = computed(
       () =>
         !conditionWaits.value &&
