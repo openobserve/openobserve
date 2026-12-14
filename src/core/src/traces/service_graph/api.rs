@@ -53,6 +53,9 @@ const EDGE_HISTORY_WINDOW_MICROS: i64 = 24 * 60 * 60 * 1_000_000;
 /// merged them, so it bounds the response, while narrowing to the services bounds the scan.
 #[cfg(feature = "enterprise")]
 const NEIGHBOURHOOD_MAX_ROWS: usize = 3_000;
+/// Past this many services the neighbourhood is not read: its selector and scan grow with them.
+#[cfg(feature = "enterprise")]
+const NEIGHBOURHOOD_MAX_SERVICES: usize = 500;
 /// A narrowed view waits on the neighbourhood read, so the engine gives it up early.
 #[cfg(feature = "enterprise")]
 const NEIGHBOURHOOD_TIMEOUT_SECS: i64 = 10;
@@ -599,6 +602,14 @@ async fn neighbourhood(
     end_time: i64,
     (source, live_warnings): (Source, &[String]),
 ) -> Result<Graph, NeighbourhoodStatus> {
+    if names.len() > NEIGHBOURHOOD_MAX_SERVICES {
+        log::warn!(
+            "[ServiceGraph] neighbourhood of {} services for org '{org_id}' left out, past \
+             {NEIGHBOURHOOD_MAX_SERVICES}",
+            names.len()
+        );
+        return Err(NeighbourhoodStatus::SkippedLarge);
+    }
     if !live_warnings.is_empty() {
         log::warn!(
             "[ServiceGraph] live read for org '{org_id}' may be partial, neighbourhood left out: \
@@ -2415,6 +2426,27 @@ mod tests {
             );
             assert!(graph.edges.iter().all(|e| !e.no_traffic));
             assert!(graph.nodes.iter().all(|n| !n.no_traffic));
+        }
+
+        #[tokio::test]
+        async fn test_a_neighbourhood_of_too_many_services_is_not_read() {
+            let names: Vec<String> = (0..=NEIGHBOURHOOD_MAX_SERVICES)
+                .map(|i| format!("svc{i}"))
+                .collect();
+            let read = (Source::V4, [].as_slice());
+            let built = neighbourhood("org", &ReadFilter::default(), &names, 0, read).await;
+            assert!(matches!(built, Err(NeighbourhoodStatus::SkippedLarge)));
+            let (nodes, edges) = live_graph();
+            let graph = graph_with_neighbourhood(
+                (nodes, edges, vec![]),
+                TopologyMeta::default(),
+                Some(built),
+            );
+            assert_eq!(
+                graph.meta.unwrap().neighbourhood,
+                Some(NeighbourhoodStatus::SkippedLarge)
+            );
+            assert!(graph.edges.iter().all(|e| !e.no_traffic));
         }
 
         #[test]
