@@ -104,7 +104,6 @@ export class AlertsPage {
             // Step 2: Query/Conditions selectors
             queryTabsContainer: '[data-test="step2-query-tabs"]',
             viewEditorButton: '[data-test="step2-view-editor-btn"]',
-            conditionsTabsContainer: '[data-test="scheduled-alert-tabs"]',
             // The shared condition builder (FilterBuilder, prefix "alert-conditions"): one chip per
             // condition with -field / -operator / -value / -remove parts; the picker adds new ones.
             conditionColumnSelect: '[data-test^="alert-conditions-chip-"][data-test$="-field"]',
@@ -121,7 +120,6 @@ export class AlertsPage {
             // Step 3: Compare with Past (Scheduled only)
             multiTimeRangeAddButton: '[data-test="multi-time-range-alerts-add-btn"]',
             multiTimeRangeDeleteButton: '[data-test="multi-time-range-alerts-delete-btn"]',
-            goToViewEditorButton: '[data-test="go-to-view-editor-btn"]',
 
             // Step 5: Advanced settings
             contextAttributesAddButton: '[data-test="alert-variables-add-btn"]',
@@ -201,7 +199,6 @@ export class AlertsPage {
             arrowDropDownText: 'arrow_drop_down',
 
             // Clone dialog selectors
-            cloneAlertTitle: '[data-test="clone-alert-title"]',
             cloneAlertName: '[data-test="to-be-clone-alert-name"]',
             cloneStreamType: '[data-test="to-be-clone-stream-type"]',
             cloneStreamName: '[data-test="to-be-clone-stream-name"]',
@@ -267,9 +264,7 @@ export class AlertsPage {
             noTriggersMessage: '[data-test="no-triggers-message"]',
             alertNameCell: '[data-test="alert-name-cell"]',
             alertNameText: '[data-test="alert-name-text"]',
-            firedAtCell: '[data-test="fired-at-cell"]',
             firedAtTimestamp: '[data-test="fired-at-timestamp"]',
-            correlationReasonCell: '[data-test="correlation-reason-cell"]',
             correlationReasonBadge: '[data-test="correlation-reason-badge"]',
 
             // Incident detail — Overview tab locators
@@ -1164,12 +1159,9 @@ export class AlertsPage {
 
     // ==================== FULL EDITOR MODAL METHODS ====================
 
-    /**
-     * Click "Open full editor" button to expand the query editor to full-screen modal.
-     * Uses data-test="step2-view-editor-btn" or "go-to-view-editor-btn".
-     */
+    /** Click "Open full editor" to expand the query editor into its drawer. */
     async clickOpenFullEditor() {
-        const openBtn = this.page.locator('[data-test="step2-view-editor-btn"], [data-test="go-to-view-editor-btn"]').first();
+        const openBtn = this.page.locator(this.locators.viewEditorButton).first();
         await openBtn.waitFor({ state: 'visible', timeout: 10000 });
         await openBtn.click();
         await this.page.waitForTimeout(1000);
@@ -3802,53 +3794,14 @@ export class AlertsPage {
 
     // ==================== VRL ENCODING METHODS ====================
 
-    /**
-     * Navigate to the VRL editor in alert wizard by opening the query editor dialog
-     * The VRL editor is inside the query editor dialog (not a separate tab)
-     */
+    /** The VRL editor lives in the query editor drawer, which SQL and PromQL modes open from "Open full editor". */
     async navigateToVrlEditor() {
-        // In v3 UI, no Continue button needed — flat tab layout
-        // Try multiple selectors for View Editor button
-        const viewEditorSelectors = [
-            this.locators.viewEditorButton,           // [data-test="step2-view-editor-btn"]
-            this.locators.goToViewEditorButton,       // [data-test="go-to-view-editor-btn"]
-            '[data-test="alert-view-editor-btn"]',    // Alternative selector
-            'button:has-text("View Editor")',         // Text-based fallback
-            '.view-editor-btn'                        // Class-based fallback
-        ];
-
-        for (const selector of viewEditorSelectors) {
-            const btn = this.page.locator(selector).first();
-            if (await btn.isVisible({ timeout: 2000 }).catch(() => false)) {
-                await btn.click();
-                await this.page.waitForLoadState('networkidle', { timeout: 10000 }).catch(() => {});
-                await this.page.waitForTimeout(2000);
-                testLogger.info('Clicked View Editor button', { selector });
-                return true;
-            }
-        }
-
-        // Alternative: Try clicking on the SQL tab area first which might reveal VRL editor
-        const sqlTab = this.page.locator('[data-test="tab-sql"]');
-        if (await sqlTab.isVisible({ timeout: 3000 })) {
-            await sqlTab.click();
-            await this.page.waitForTimeout(1000);
-            testLogger.info('Clicked SQL tab');
-
-            // Now try View Editor buttons again
-            for (const selector of viewEditorSelectors) {
-                const btn = this.page.locator(selector).first();
-                if (await btn.isVisible({ timeout: 2000 }).catch(() => false)) {
-                    await btn.click();
-                    await this.page.waitForTimeout(2000);
-                    testLogger.info('Clicked View Editor after SQL tab', { selector });
-                    return true;
-                }
-            }
-        }
-
-        testLogger.warn('Could not navigate to VRL editor - View Editor button not visible');
-        return false;
+        const openEditor = this.page.locator(this.locators.viewEditorButton).first();
+        await expect(openEditor).toBeVisible({ timeout: 15000 });
+        await openEditor.click();
+        await expect(this.page.locator(this.locators.queryEditorDialog).first()).toBeVisible({ timeout: 15000 });
+        testLogger.info('Opened the query editor drawer');
+        return true;
     }
 
     /**
@@ -4058,33 +4011,9 @@ export class AlertsPage {
         testLogger.info('Query Result pane rendered without the all-windows chip');
     }
 
-    /**
-     * Click the Continue button once to advance to the next wizard step
-     * @returns {Promise<boolean>} True if Continue was clicked, false if button is not visible
-     */
-    async clickContinueButton() {
-        const continueBtn = this.page.locator('[data-test="add-alert-continue-btn"], button:has-text("Continue")').first();
-        const visible = await continueBtn.isVisible({ timeout: 3000 }).catch(() => false);
-        if (!visible) {
-            testLogger.info('Continue button not visible — stopping wizard step navigation');
-            return false;
-        }
-        await continueBtn.click();
-        await this.page.waitForTimeout(500);
-        testLogger.info('Clicked Continue button');
-        return true;
-    }
-
-    /**
-     * Navigate through wizard steps by clicking Continue button multiple times
-     * @param {number} times - Number of times to click Continue
-     */
-    async navigateThroughWizardSteps(times = 4) {
-        for (let i = 0; i < times; i++) {
-            const clicked = await this.clickContinueButton();
-            if (!clicked) break;
-            testLogger.info('Clicked Continue button', { step: i + 1 });
-        }
+    /** The sectioned form has no wizard steps to click through: every section renders at once. */
+    async navigateThroughWizardSteps() {
+        await waitForAlertForm(this.page);
     }
 
     /**
