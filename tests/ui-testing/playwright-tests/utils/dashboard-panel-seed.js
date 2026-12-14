@@ -1,5 +1,6 @@
 // Copyright 2026 OpenObserve Inc.
 /** REST seeding for dashboard regression specs that need their own streams and a hand-built panel. */
+const crypto = require("crypto");
 const { getAuthHeaders, getOrgIdentifier } = require("./cloud-auth.js");
 const testLogger = require("./test-logger.js");
 const {
@@ -27,7 +28,7 @@ const emptyFilter = () => ({
 
 /** A run id unique to one spec run, so parallel runs and reruns never share streams or dashboards. */
 function newRunId(prefix) {
-  return `${prefix}_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+  return `${prefix}_${Date.now().toString(36)}${crypto.randomBytes(2).toString("hex")}`;
 }
 
 const minuteStartMs = (minutesAgo) =>
