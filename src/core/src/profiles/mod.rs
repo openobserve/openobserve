@@ -356,6 +356,7 @@ pub async fn handle_otlp_request(
         )],
         &mut user_defined_schema_map,
         &mut HashMap::new(),
+        &mut HashMap::new(),
     )
     .await;
     if let Some(Some(fields)) = user_defined_schema_map.get(&stream_name) {

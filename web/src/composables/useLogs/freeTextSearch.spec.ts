@@ -89,6 +89,18 @@ beforeEach(() => {
 });
 
 describe("buildFilterContext", () => {
+  it("counts _all_values that removeSchemaFields stripped from the schema (spec 6.2)", () => {
+    const stream = {
+      name: "s",
+      schema: [{ name: "code", type: "Int64" }],
+      removedSchemaFields: [{ name: "_all_values", type: "LargeUtf8" }],
+      settings: { index_all_values: true },
+    };
+    const ctx = buildFilterContext(makeSearchObj("x", [stream]), { default_fts_keys: [] });
+    expect(ctx.targets.s).toEqual({ mode: "fts", fields: ["_all_values"] });
+    expect(ctx.fieldNames.has("_all_values")).toBe(true);
+  });
+
   it("passes the configured backend UDS limit into stream target resolution", () => {
     const stream = {
       ...fts("app"),

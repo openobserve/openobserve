@@ -539,6 +539,9 @@ pub async fn update_stream_settings(
     ) {
         return Ok(MetaHttpResponse::bad_request(message));
     }
+    if let Some(v) = new_settings.index_all_values {
+        settings.index_all_values = v;
+    }
     if let Some(v) = new_settings.enable_log_patterns_extraction {
         settings.enable_log_patterns_extraction = v;
     }

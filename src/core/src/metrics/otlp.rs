@@ -238,6 +238,7 @@ pub async fn handle_otlp_request(
     // Start get user defined schema
     let mut user_defined_schema_map: HashMap<String, Option<HashSet<String>>> = HashMap::new();
     let mut streams_need_original_map: HashMap<String, bool> = HashMap::new();
+    let mut streams_need_all_values_map: HashMap<String, bool> = HashMap::new();
     // End get user defined schema
 
     // associated pipeline
@@ -416,6 +417,7 @@ pub async fn handle_otlp_request(
                     std::slice::from_ref(&stream_param),
                     &mut user_defined_schema_map,
                     &mut streams_need_original_map,
+                    &mut streams_need_all_values_map,
                 )
                 .await;
 
@@ -544,6 +546,7 @@ pub async fn handle_otlp_request(
                             std::slice::from_ref(&stream_param),
                             &mut user_defined_schema_map,
                             &mut streams_need_original_map,
+                            &mut streams_need_all_values_map,
                         )
                         .await;
                     }

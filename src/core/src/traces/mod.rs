@@ -900,10 +900,12 @@ pub async fn handle_otlp_request(
     let mut user_defined_schema_map: HashMap<String, Option<HashSet<String>>> =
         HashMap::with_capacity(1);
     let mut streams_need_original_map: HashMap<String, bool> = HashMap::with_capacity(1);
+    let mut streams_need_all_values_map: HashMap<String, bool> = HashMap::with_capacity(1);
     crate::ingestion::get_uds_and_original_data_streams(
         std::slice::from_ref(&stream_param),
         &mut user_defined_schema_map,
         &mut streams_need_original_map,
+        &mut streams_need_all_values_map,
     )
     .await;
     // End get user defined schema

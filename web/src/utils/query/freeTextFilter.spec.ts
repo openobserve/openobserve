@@ -848,6 +848,23 @@ describe("freeTextFilter", () => {
       });
     });
 
+    it("keeps _all_values after removeSchemaFields strips it", () => {
+      const { removeSchemaFields } = useStreams((i18nInstance.global as any).t);
+      const allValues = removeSchemaFields({
+        name: "s",
+        schema: [utf8("_timestamp"), utf8("_all_values")],
+        settings: { index_all_values: true },
+      });
+      expect(allValues.schema.map((f: { name: string }) => f.name)).toEqual(["_timestamp"]);
+      expect(streamTextTarget(allValues, [])).toEqual({
+        mode: "fts",
+        fields: ["_all_values"],
+      });
+      expect(
+        renderPlan(planFilter("timeout", FIELDS), streamTextTarget(allValues, []), KNOWN),
+      ).toBe("match_all('timeout')");
+    });
+
     it("ranks scan candidates by name, excludes internal and search-time redacted fields", () => {
       const s = stream({
         schema: [

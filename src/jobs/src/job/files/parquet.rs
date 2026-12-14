@@ -744,9 +744,13 @@ async fn merge_files(
     let bloom_filter_fields = get_stream_setting_bloom_filter_fields(&stream_settings);
     let full_text_search_fields = get_stream_setting_fts_fields(&stream_settings);
     let index_fields = get_stream_setting_index_fields(&stream_settings, stream_type);
-    let (defined_schema_fields, need_original) = match stream_settings {
-        Some(s) => (s.defined_schema_fields, s.store_original_data),
-        None => (Vec::new(), false),
+    let (defined_schema_fields, need_original, index_all_values) = match stream_settings {
+        Some(s) => (
+            s.defined_schema_fields,
+            s.store_original_data,
+            s.index_all_values,
+        ),
+        None => (Vec::new(), false, false),
     };
     let latest_schema = if !defined_schema_fields.is_empty() {
         let latest_schema = SchemaCache::new(latest_schema.as_ref().clone());
@@ -755,6 +759,7 @@ async fn merge_files(
             &latest_schema,
             &defined_schema_fields,
             need_original,
+            index_all_values,
         );
         latest_schema.schema().clone()
     } else {

@@ -510,6 +510,9 @@ pub fn get_stream_setting_fts_fields<T: std::borrow::Borrow<StreamSettings>>(
             let settings = settings.borrow();
             let mut fields = settings.full_text_search_keys.clone();
             fields.extend(default_fields);
+            if settings.index_all_values {
+                fields.push(ALL_VALUES_COL_NAME.to_string());
+            }
             fields.sort();
             fields.dedup();
             fields
@@ -1496,12 +1499,14 @@ mod tests {
         let settings = StreamSettings {
             full_text_search_keys: vec!["custom_field".to_string()],
             store_original_data: true,
+            index_all_values: true,
             ..Default::default()
         };
 
         let fields = get_stream_setting_fts_fields(&Some(settings));
         assert!(fields.iter().any(|i| i == "custom_field"));
         assert!(!fields.iter().any(|i| i == ORIGINAL_DATA_COL_NAME));
+        assert!(fields.iter().any(|i| i == ALL_VALUES_COL_NAME));
 
         // Verify no duplicates
         let unique_count = fields.iter().collect::<hashbrown::HashSet<_>>().len();

@@ -83,6 +83,7 @@ pub fn generate_select_star_schema(
         // Pipelines forward the stored original, so a derived stream's `*` keeps `_original`.
         let keep_original = has_original_column
             || matches!(search_event_type, Some(SearchEventType::DerivedStream));
+        let keep_all_values = fts_fields.iter().any(|field| field == ALL_VALUES_COL_NAME);
         let fields = if quick_active {
             let mut columns = columns.get(&name).cloned().unwrap_or_default();
             if projected.is_some() {
@@ -99,7 +100,7 @@ pub fn generate_select_star_schema(
             .schema()
             .fields()
             .iter()
-            .any(|field| is_hidden_field(field.name(), keep_original))
+            .any(|field| is_hidden_field(field.name(), keep_original, keep_all_values))
         {
             schema.schema().fields().iter().cloned().collect()
         } else {
@@ -108,7 +109,7 @@ pub fn generate_select_star_schema(
         };
         let fields = fields
             .into_iter()
-            .filter(|field| !is_hidden_field(field.name(), keep_original))
+            .filter(|field| !is_hidden_field(field.name(), keep_original, keep_all_values))
             .collect::<Vec<_>>();
         let schema = Arc::new(SchemaCache::new(
             Schema::new(fields).with_metadata(schema.schema().metadata().clone()),
@@ -256,9 +257,6 @@ pub fn generate_schema_fields(
     // 4. generate fields
     let mut fields = Vec::with_capacity(columns.len());
     for column in columns {
-        if is_hidden_field(&column, true) {
-            continue;
-        }
         if let Some(field) = schema.field_with_name(&column) {
             fields.push(field.clone());
         }
@@ -281,9 +279,10 @@ pub fn has_original_column(
     has_original_column
 }
 
-/// `_all_values` never reaches SQL; `_original` only when `keep_original` allows it.
-fn is_hidden_field(name: &str, keep_original: bool) -> bool {
-    name == ALL_VALUES_COL_NAME || (!keep_original && name == ORIGINAL_DATA_COL_NAME)
+/// `_all_values` is read only for a match_all fallback, and followers return it as NULL.
+fn is_hidden_field(name: &str, keep_original: bool, keep_all_values: bool) -> bool {
+    (!keep_all_values && name == ALL_VALUES_COL_NAME)
+        || (!keep_original && name == ORIGINAL_DATA_COL_NAME)
 }
 
 fn project_user_defined_schema(
@@ -1005,25 +1004,39 @@ mod tests {
     #[test]
     fn test_search_internal_fields_visibility() {
         let name = TableReference::bare("logs_stream");
-        let schema = Arc::new(SchemaCache::new(Schema::new(vec![
-            Field::new(TIMESTAMP_COL_NAME, DataType::Int64, false),
-            Field::new("msg", DataType::Utf8, true),
-            Field::new(ORIGINAL_DATA_COL_NAME, DataType::Utf8, true),
-            Field::new(ALL_VALUES_COL_NAME, DataType::Utf8, true),
-        ])));
+        let settings = config::meta::stream::StreamSettings {
+            index_all_values: true,
+            ..Default::default()
+        };
+        let metadata = std::collections::HashMap::from([(
+            "settings".to_string(),
+            config::utils::json::to_string(&settings).unwrap(),
+        )]);
+        let schema = Arc::new(SchemaCache::new(Schema::new_with_metadata(
+            vec![
+                Field::new(TIMESTAMP_COL_NAME, DataType::Int64, false),
+                Field::new("msg", DataType::Utf8, true),
+                Field::new(ORIGINAL_DATA_COL_NAME, DataType::Utf8, true),
+                Field::new(ALL_VALUES_COL_NAME, DataType::Utf8, true),
+            ],
+            metadata,
+        )));
         let names = |fields: Vec<FieldRef>| {
             let mut names = fields.iter().map(|f| f.name().clone()).collect::<Vec<_>>();
             names.sort();
             names
         };
-        for (referenced, event, expected) in [
-            (false, None, vec!["_timestamp", "msg"]),
-            (true, None, vec!["_original", "_timestamp", "msg"]),
+        let derived = Some(SearchEventType::DerivedStream);
+        for (referenced, event, match_all, expected) in [
+            (false, None, false, vec!["_timestamp", "msg"]),
+            (true, None, false, vec!["_original", "_timestamp", "msg"]),
             (
                 false,
-                Some(SearchEventType::DerivedStream),
+                derived,
+                false,
                 vec!["_original", "_timestamp", "msg"],
             ),
+            (false, None, true, vec!["_all_values", "_timestamp", "msg"]),
         ] {
             let used = generate_select_star_schema(
                 HashMap::from([(name.clone(), schema.clone())]),
@@ -1032,13 +1045,13 @@ mod tests {
                 false,
                 StreamType::Logs,
                 &event,
-                false,
+                match_all,
             );
             let fields = used[&name].schema().fields().iter().cloned().collect();
-            assert_eq!(names(fields), expected, "referenced={referenced} {event:?}");
+            let case = format!("referenced={referenced} match_all={match_all} {event:?}");
+            assert_eq!(names(fields), expected, "{case}");
         }
-        let columns = HashSet::from([ORIGINAL_DATA_COL_NAME.into(), ALL_VALUES_COL_NAME.into()]);
-        let fields = generate_schema_fields(columns, &schema, false);
-        assert_eq!(names(fields), ["_original", "_timestamp"]);
+        let fields = generate_schema_fields(HashSet::from(["msg".into()]), &schema, true);
+        assert!(names(fields).iter().any(|name| name == ALL_VALUES_COL_NAME));
     }
 }

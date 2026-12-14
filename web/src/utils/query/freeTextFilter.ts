@@ -169,6 +169,7 @@ export interface PatternAssociationRef {
 export interface StreamTextSettings {
   full_text_search_keys?: string[];
   defined_schema_fields?: string[];
+  index_all_values?: boolean;
   pattern_associations?: PatternAssociationRef[];
 }
 
@@ -368,6 +369,7 @@ export function streamTextTarget(
   const ftsKeys = unique([
     ...asStringArray(settings.full_text_search_keys),
     ...asStringArray(defaultFtsKeys),
+    ...(settings.index_all_values ? ["_all_values"] : []),
   ]);
   const definedFields = asStringArray(settings.defined_schema_fields);
   const restrictDefinedFields =
