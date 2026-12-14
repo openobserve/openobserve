@@ -12,11 +12,7 @@ import { resolveTracesFilter } from "@/utils/traces/resolveTracesFilter";
 import { SPAN_KIND_MAP } from "@/utils/traces/constants";
 import { buildFieldValuesRequest } from "./fieldValuesRequest";
 import { relaxConditions } from "@/utils/query/sqlFilterBuilder";
-import {
-  analyzeTracesSql,
-  fieldValuesSource,
-  filterHasSubquery,
-} from "@/utils/traces/tracesSql";
+import { analyzeTracesSql, fieldValuesSource, filterHasSubquery } from "@/utils/traces/tracesSql";
 import { activeScopePredicate, withScope } from "@/utils/traces/tracesScope";
 import type { FieldObj } from "@/utils/fieldCategories";
 import type { FieldValueEntry } from "@/composables/useFieldValuesStream";
