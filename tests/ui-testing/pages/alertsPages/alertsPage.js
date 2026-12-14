@@ -22,6 +22,7 @@ import { openOSelectDropdown } from './oselectHelpers.js';
 import { discardEditorDraftIfAsked } from './editorDraftHelpers.js';
 import {
     ALERT_FORM,
+    expectNoAlertSaveWithin,
     expectSaveNamesIssues,
     fillAlertName,
     goToAlertSection,
@@ -35,6 +36,7 @@ import {
     settleIntoView,
     showAlertQueryRows,
     waitForAlertForm,
+    watchAlertSaves,
 } from './alertSectionHelpers.js';
 import { AlertManagement } from './alertManagement.js';
 import { AlertBulkOperations } from './alertBulkOperations.js';
@@ -1900,30 +1902,17 @@ export class AlertsPage {
 
     // ==================== UI VALIDATIONS ====================
 
-    /** Counts alert create/update requests from now on; a blocked Save must send none. */
-    _watchAlertSaveRequests() {
-        const seen = [];
-        const onRequest = (req) => {
-            if (['POST', 'PUT'].includes(req.method()) && /\/api\/v2\/[^/]+\/alerts(\/[^/?]+)?(\?|$)/.test(req.url())) {
-                seen.push(req.url());
-            }
-        };
-        this.page.on('request', onRequest);
-        return { count: () => seen.length, stop: () => this.page.off('request', onRequest) };
-    }
-
     /** A blank form's Save is blocked on the Name and the Watch section (o2-enterprise#4078 footer item). */
     async verifyInvalidAlertCreation() {
         await openNewAlertForm(this.page);
-        const saves = this._watchAlertSaveRequests();
+        const saves = watchAlertSaves(this.page);
         await this.page.locator(this.locators.alertSubmitButton).click();
 
         await expect(this.page.locator(this.locators.alertNameError)).toBeVisible({ timeout: 10000 });
         await expect(this.page.locator(ALERT_FORM.sectionErrors('watch'))).toBeVisible({ timeout: 10000 });
         await expectSaveNamesIssues(this.page, 2);
         await expect(this.page.locator(ALERT_FORM.saveReason).first()).toContainText('2 issues in Name and What should we watch?');
-        saves.stop();
-        expect(saves.count(), 'a blocked Save must not send the alert').toBe(0);
+        await expectNoAlertSaveWithin(this.page, saves);
         testLogger.info('Blank alert Save blocked on Name and the Watch section');
 
         await this._closeAlertWizard();
@@ -1933,15 +1922,14 @@ export class AlertsPage {
     async verifyFieldRequiredValidation() {
         await openNewAlertForm(this.page);
         await fillAlertName(this.page, 'abc');
-        const saves = this._watchAlertSaveRequests();
+        const saves = watchAlertSaves(this.page);
         await this.page.locator(this.locators.alertSubmitButton).click();
 
         await expect(this.page.locator(ALERT_FORM.sectionErrors('watch'))).toBeVisible({ timeout: 10000 });
         await expect(this.page.locator(this.locators.alertNameError)).toHaveCount(0);
         await expectSaveNamesIssues(this.page, 1);
         await expect(this.page.locator(ALERT_FORM.saveReason).first()).toContainText('1 issue in What should we watch?');
-        saves.stop();
-        expect(saves.count(), 'a blocked Save must not send the alert').toBe(0);
+        await expectNoAlertSaveWithin(this.page, saves);
         testLogger.info('Save blocked until a stream is picked');
 
         await this._closeAlertWizard();

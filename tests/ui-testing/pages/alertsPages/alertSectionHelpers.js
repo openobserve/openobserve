@@ -39,7 +39,13 @@ export const ALERT_FORM = {
     destinationTrigger: '[data-test="alert-destinations-select-trigger"]',
     destinationSearch: '[data-test="alert-destinations-select-search"]',
     destinationOption: '[data-test="alert-destinations-select-option"]',
+    // FilterBuilder takes "alert-conditions" as its dataTest prop and only prints suffixed hooks such as -root.
+    filterBuilderRoot: '[data-test="alert-conditions-root"]',
 };
+
+// Saves are a POST to the alerts collection or a PUT to one alert; evaluate and generate_sql are POSTs that save nothing.
+const ALERT_CREATE_URL = /\/api\/v2\/[^/]+\/alerts(\?|$)/;
+const ALERT_UPDATE_URL = /\/api\/v2\/[^/]+\/alerts\/[^/?]+(\?|$)/;
 
 /** Scrolls a control into view and waits out the scroll event; an OSelect opened in the same frame as a scroll closes again. */
 export async function settleIntoView(page, locator) {
@@ -201,7 +207,7 @@ export async function showAlertQueryRows(page) {
 
 /** The alert-conditions filter builder; on a new scheduled alert it sits behind Build It Myself. */
 export async function expectAlertFilterBuilder(page) {
-    await expect(page.locator('[data-test="alert-conditions"]').first()).toBeVisible({ timeout: 15000 });
+    await expect(page.locator(ALERT_FORM.filterBuilderRoot).first()).toBeVisible({ timeout: 15000 });
 }
 
 /** The anomaly form shows its filters as a sentence; "+ Add filters" or Change opens the builder. */
@@ -219,6 +225,41 @@ export async function expectSaveNamesIssues(page, count = null) {
     const label = count === null ? /\bFix \d+ issues?\b/ : new RegExp(`\\bFix ${count} issues?\\b`);
     await expect(page.locator(ALERT_FORM.submit).first()).toHaveText(label, { timeout: 15000 });
     await expect(page.locator(ALERT_FORM.saveReason).first()).toBeVisible({ timeout: 5000 });
+}
+
+/** True for a request that creates or updates an alert. */
+export function isAlertSaveRequest(request) {
+    const url = request.url();
+    if (request.method() === 'POST') return ALERT_CREATE_URL.test(url);
+    return request.method() === 'PUT' && ALERT_UPDATE_URL.test(url);
+}
+
+/** Records every alert create/update the page sends until `stop()`. */
+export function watchAlertSaves(page) {
+    const seen = [];
+    const onRequest = (request) => {
+        if (isAlertSaveRequest(request)) seen.push(`${request.method()} ${request.url()}`);
+    };
+    page.on('request', onRequest);
+    return { seen: () => [...seen], count: () => seen.length, stop: () => page.off('request', onRequest) };
+}
+
+/**
+ * Asserts a watcher saw no alert save, then holds a bounded window in which a late save still fails the test.
+ * The window ends early on the first save request, so a regression fails fast instead of waiting it out.
+ */
+export async function expectNoAlertSaveWithin(page, watcher, windowMs = 3000) {
+    const late = await page
+        .waitForRequest(isAlertSaveRequest, { timeout: windowMs })
+        .then(
+            (request) => `${request.method()} ${request.url()}`,
+            (error) => {
+                if (error.name === 'TimeoutError') return null;
+                throw error;
+            },
+        );
+    watcher.stop();
+    expect([...watcher.seen(), ...(late ? [late] : [])], 'no alert may be saved').toEqual([]);
 }
 
 /** Closes a query-editor drawer left open; while open it takes every pointer event on the page. */
