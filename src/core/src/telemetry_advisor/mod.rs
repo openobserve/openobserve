@@ -18,6 +18,11 @@
 #[cfg(feature = "enterprise")]
 pub mod port;
 pub mod read;
+#[cfg(feature = "enterprise")]
+pub mod rule_apply;
+#[cfg(feature = "enterprise")]
+pub mod rule_service;
+pub mod rules;
 pub mod sample_io;
 pub mod sensitive_patterns;
 #[cfg(feature = "enterprise")]

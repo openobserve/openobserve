@@ -16,6 +16,15 @@
 import { uiIntlLocale } from "@/utils/formatters";
 
 const DAY_MICROS = 86_400_000_000;
+/** Saved-object kinds the Advisor names: those it reads and those it does not check. */
+export const OBJECT_KINDS = [
+  "dashboard",
+  "alert",
+  "pipeline",
+  "anomaly_detection",
+  "saved_views",
+] as const;
+export type ObjectKind = (typeof OBJECT_KINDS)[number];
 
 /** One group of a live Advisor search; the `other` row holds every group past the cut. */
 export interface LiveGroup {
@@ -92,3 +101,7 @@ export function formatShare(ratio: number | null | undefined): string {
 
 /** The rows a live search counted; the "other" row carries every group past the cut. */
 export const groupTotal = (groups: LiveGroup[]) => groups.reduce((sum, g) => sum + g.count, 0);
+
+export function isObjectKind(kind: string): kind is ObjectKind {
+  return (OBJECT_KINDS as readonly string[]).includes(kind);
+}

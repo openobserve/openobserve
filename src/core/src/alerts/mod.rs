@@ -22,7 +22,8 @@ use config::{
     meta::{
         alerts::{
             AggFunction, AlertConditionParams, Condition, ConditionList, Operator, QueryCondition,
-            QueryType, TriggerCondition, TriggerEvalResults, grouping::GroupObservation,
+            QueryType, TriggerCondition, TriggerEvalResults, condition_ops::scalar_text,
+            grouping::GroupObservation,
         },
         search::{Request, SearchEventContext, SearchEventType, SqlQuery},
         sql::{TableReferenceExt, resolve_stream_names_with_type},
@@ -1083,7 +1084,8 @@ impl ConditionExt for Condition {
         }
         match val {
             Value::String(v) => {
-                let con_val = self.value.as_str().unwrap_or_default().trim_matches('"');
+                let literal = scalar_text(&self.value).unwrap_or_default();
+                let con_val = literal.trim_matches('"');
                 let (val, con_val) = if self.is_case_insensitive() {
                     (
                         std::borrow::Cow::Owned(v.to_lowercase()),
@@ -1108,49 +1110,11 @@ impl ConditionExt for Condition {
                     _ => false,
                 }
             }
-            Value::Number(_) => {
-                let val = val.as_f64().unwrap_or_default();
-                let con_val = if self.value.is_number() {
-                    self.value.as_f64().unwrap_or_default()
-                } else {
-                    self.value
-                        .as_str()
-                        .unwrap_or_default()
-                        .parse()
-                        .unwrap_or_default()
-                };
-                match self.operator {
-                    Operator::EqualTo => val == con_val,
-                    Operator::NotEqualTo => val != con_val,
-                    Operator::GreaterThan => val > con_val,
-                    Operator::GreaterThanEquals => val >= con_val,
-                    Operator::LessThan => val < con_val,
-                    Operator::LessThanEquals => val <= con_val,
-                    _ => false,
-                }
-            }
-            Value::Bool(v) => {
-                let val = v.to_owned();
-                let con_val = if self.value.is_boolean() {
-                    self.value.as_bool().unwrap_or_default()
-                } else {
-                    self.value
-                        .as_str()
-                        .unwrap_or_default()
-                        .parse()
-                        .unwrap_or_default()
-                };
-                match self.operator {
-                    Operator::EqualTo => val == con_val,
-                    Operator::NotEqualTo => val != con_val,
-                    _ => false,
-                }
-            }
             Value::Null => {
                 matches!(self.operator, Operator::EqualTo)
                     && matches!(&self.value, Value::String(v) if v == "null")
             }
-            _ => false,
+            _ => evaluate_typed(val, &self.operator, &self.value, self.is_case_insensitive()),
         }
     }
 }
@@ -1427,7 +1391,8 @@ fn evaluate_condition(
     match val {
         Value::String(v) => {
             let val = v.as_str();
-            let con_val = condition_value.as_str().unwrap_or_default();
+            let literal = scalar_text(condition_value).unwrap_or_default();
+            let con_val = literal.as_ref();
 
             // Handle case-insensitive comparison
             if ignore_case {
@@ -1458,45 +1423,68 @@ fn evaluate_condition(
                 }
             }
         }
-        Value::Number(_) => {
-            let val = val.as_f64().unwrap_or_default();
-            let con_val = if condition_value.is_number() {
-                condition_value.as_f64().unwrap_or_default()
+        _ => evaluate_typed(val, operator, condition_value, ignore_case),
+    }
+}
+
+/// A non-string field; a literal of another type matches nothing, so only `!=` and `not contains`
+/// hold.
+fn evaluate_typed(val: &Value, operator: &Operator, literal: &Value, ignore_case: bool) -> bool {
+    let unequal = matches!(operator, Operator::NotEqualTo | Operator::NotContains);
+    // A text column stores a number or boolean as its text, which the preview's LIKE then reads.
+    if matches!(val, Value::Number(_) | Value::Bool(_))
+        && matches!(operator, Operator::Contains | Operator::NotContains)
+    {
+        let (Some(text), Some(needle)) = (scalar_text(val), scalar_text(literal)) else {
+            return unequal;
+        };
+        let found = if ignore_case {
+            text.to_lowercase().contains(&needle.to_lowercase())
+        } else {
+            text.contains(needle.as_ref())
+        };
+        return found == matches!(operator, Operator::Contains);
+    }
+    match val {
+        Value::Number(number) => {
+            let val = number.as_f64().unwrap_or_default();
+            let literal = if literal.is_number() {
+                literal.as_f64()
             } else {
-                condition_value
-                    .as_str()
-                    .unwrap_or_default()
-                    .parse()
-                    .unwrap_or_default()
+                literal.as_str().and_then(|v| v.parse().ok())
+            };
+            let Some(literal) = literal else {
+                return unequal;
             };
             match operator {
-                Operator::EqualTo => val == con_val,
-                Operator::NotEqualTo => val != con_val,
-                Operator::GreaterThan => val > con_val,
-                Operator::GreaterThanEquals => val >= con_val,
-                Operator::LessThan => val < con_val,
-                Operator::LessThanEquals => val <= con_val,
+                Operator::EqualTo => val == literal,
+                Operator::NotEqualTo => val != literal,
+                Operator::GreaterThan => val > literal,
+                Operator::GreaterThanEquals => val >= literal,
+                Operator::LessThan => val < literal,
+                Operator::LessThanEquals => val <= literal,
                 _ => false,
             }
         }
-        Value::Bool(v) => {
-            let val = *v;
-            let con_val = if condition_value.is_boolean() {
-                condition_value.as_bool().unwrap_or_default()
+        Value::Bool(val) => {
+            let literal = if literal.is_boolean() {
+                literal.as_bool()
+            } else if ignore_case {
+                literal.as_str().and_then(|v| v.to_lowercase().parse().ok())
             } else {
-                condition_value
-                    .as_str()
-                    .unwrap_or_default()
-                    .parse()
-                    .unwrap_or_default()
+                literal.as_str().and_then(|v| v.parse().ok())
+            };
+            let Some(literal) = literal else {
+                return unequal;
             };
             match operator {
-                Operator::EqualTo => val == con_val,
-                Operator::NotEqualTo => val != con_val,
+                Operator::EqualTo => *val == literal,
+                Operator::NotEqualTo => *val != literal,
                 _ => false,
             }
         }
-        _ => false,
+        Value::Null => false,
+        _ => unequal,
     }
 }
 
