@@ -1,8 +1,4 @@
-"""Time-ordered row searches served from cached 5-minute cells return what the uncached search does (#17655).
-
-A cell is cached only once it is older than ZO_INGEST_ALLOWED_UPTO, which fresh rows never are, so the test
-spawns its own server: it seeds rows under a 48 h window, then restarts the server with a 1 h window.
-"""
+"""Time-ordered row searches served from cached time cells return what the uncached search does (#17655)."""
 
 from __future__ import annotations
 
@@ -28,8 +24,6 @@ STREAM = "rows_cache_cells"
 MINUTE = 60_000_000
 HOUR = 60 * MINUTE
 ROWS = 240
-
-pytestmark = pytest.mark.skipif(not BINARY.exists(), reason=f"openobserve binary not found at {BINARY}")
 
 
 def _free_port() -> int:
@@ -90,6 +84,7 @@ class _Server:
 
 @pytest.fixture
 def server(tmp_path: Path) -> Generator[_Server, None, None]:
+    assert BINARY.exists(), f"openobserve binary not found at {BINARY}; set O2_BINARY"
     data_dir = tmp_path / "data"
     data_dir.mkdir()
     srv = _Server(data_dir, tmp_path / "openobserve.log")
@@ -98,8 +93,8 @@ def server(tmp_path: Path) -> Generator[_Server, None, None]:
     shutil.rmtree(data_dir, ignore_errors=True)
 
 
-def _rows(server: _Server, window: tuple[int, int], size: int, use_cache: bool) -> tuple[list[int], bool]:
-    """(row ids newest first, whether a frame was served from the row cache) of one `_search_stream` call."""
+def _rows(server: _Server, window: tuple[int, int], size: int, use_cache: bool) -> tuple[list[int], list[int]]:
+    """(row ids newest first, each partition's result_cache_ratio) of one `_search_stream` call."""
     body = {
         "query": {
             "sql": f'SELECT * FROM "{STREAM}" ORDER BY _timestamp DESC',
@@ -115,12 +110,13 @@ def _rows(server: _Server, window: tuple[int, int], size: int, use_cache: bool) 
     frames = read_sse_frames(resp)
     assert not [d for e, d in frames if e == "error"], frames
     ids = [h["k"] for e, d in frames if e == "search_response_hits" for h in d.get("hits", [])]
-    served = any(d["results"].get("result_cache_ratio") == 100 for e, d in frames if e == "search_response_metadata")
-    return ids, served
+    ratios = [d["results"].get("result_cache_ratio", 0) for e, d in frames if e == "search_response_metadata"]
+    return ids, ratios
 
 
 def test_rows_from_cached_cells_equal_the_uncached_rows(server: _Server):
     """openobserve#17655: time-ordered rows now come from cached time cells, and must match a fresh search."""
+    # A cell is cached only once older than the ingest window, so rows are seeded under 48 h and read under 1 h.
     server.start(ZO_INGEST_ALLOWED_UPTO="48")
     seed_start = (int(time.time()) * 1_000_000 - 3 * HOUR) // MINUTE * MINUTE
     rows = [{"_timestamp": seed_start + k * MINUTE // 2, "k": k} for k in range(ROWS)]
@@ -134,14 +130,17 @@ def test_rows_from_cached_cells_equal_the_uncached_rows(server: _Server):
     now = int(time.time()) * 1_000_000
     window = (seed_start + 10 * MINUTE, now - 75 * MINUTE)
 
-    def served_from_cache() -> bool:
-        return _rows(server, window, 100, True)[1]
-
-    wait_until(served_from_cache, timeout=90, interval=2, msg="the row cache never served a cell")
-
+    # Size and partition bounds pick the cells, so each window primes its own before the cached read is compared.
     for size, shift in ((100, 0), (500, 0), (100, 2 * MINUTE), (100, -7 * MINUTE)):
         shifted = (window[0] + shift, window[1] + shift)
-        cached, _ = _rows(server, shifted, size, True)
+        wait_until(
+            lambda w=shifted, n=size: 100 in _rows(server, w, n, True)[1],
+            timeout=90,
+            interval=2,
+            msg=f"size {size} shift {shift}: the row cache never served a cell",
+        )
+        cached, ratios = _rows(server, shifted, size, True)
+        assert 100 in ratios, f"size {size} shift {shift}: no partition was served from cached cells: {ratios}"
         fresh, _ = _rows(server, shifted, size, False)
         assert fresh, f"size {size} shift {shift}: the uncached search found nothing"
         assert cached == fresh, f"size {size} shift {shift}: cached {cached[:10]}... != uncached {fresh[:10]}..."
