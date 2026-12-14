@@ -334,6 +334,7 @@ mod m20261231_000012_create_alert_incident_links;
 mod m20261231_000010_create_autoresolve_triggers;
 mod m20261231_000011_extend_autoresolve_live_indexes;
 mod m20261231_000012_add_autoresolve_run_analysis_run_id;
+mod m20261231_000011_autoresolve_alert_links;
 /// Shared body of the two `folder_id` migrations above; not a migration itself.
 mod workflow_folder_id;
 
@@ -757,21 +758,9 @@ pub(crate) fn autoresolve_run_declined_by_migration_for_test()
 }
 
 #[cfg(any(test, feature = "test-utils"))]
-pub(crate) fn autoresolve_triggers_migration_for_test()
--> m20261231_000010_create_autoresolve_triggers::Migration {
-    m20261231_000010_create_autoresolve_triggers::Migration
-}
-
-#[cfg(any(test, feature = "test-utils"))]
-pub(crate) fn autoresolve_live_indexes_migration_for_test()
--> m20261231_000011_extend_autoresolve_live_indexes::Migration {
-    m20261231_000011_extend_autoresolve_live_indexes::Migration
-}
-
-#[cfg(any(test, feature = "test-utils"))]
-pub(crate) fn autoresolve_run_analysis_run_id_migration_for_test()
--> m20261231_000012_add_autoresolve_run_analysis_run_id::Migration {
-    m20261231_000012_add_autoresolve_run_analysis_run_id::Migration
+pub(crate) fn autoresolve_alert_links_migration_for_test()
+-> m20261231_000011_autoresolve_alert_links::Migration {
+    m20261231_000011_autoresolve_alert_links::Migration
 }
 
 /// Run the v1 run-pointer backfill over the current rows, for tests in any crate.
@@ -1145,6 +1134,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261231_000010_create_autoresolve_triggers::Migration),
             Box::new(m20261231_000011_extend_autoresolve_live_indexes::Migration),
             Box::new(m20261231_000012_add_autoresolve_run_analysis_run_id::Migration),
+            Box::new(m20261231_000011_autoresolve_alert_links::Migration),
         ]
     }
 }
@@ -1331,6 +1321,7 @@ mod tests {
         (195, "m20261231_000010_create_autoresolve_triggers"),
         (196, "m20261231_000011_extend_autoresolve_live_indexes"),
         (197, "m20261231_000012_add_autoresolve_run_analysis_run_id"),
+        (196, "m20261231_000011_autoresolve_alert_links"),
     ];
 
     // Two branches that each claim the next version merge cleanly, so a reused number must fail
@@ -1606,12 +1597,12 @@ mod tests {
                 "m20261228_000001_add_autoresolve_run_incident",
             ),
             (
-                "m20261225_000001_create_autoresolve_tables",
-                "m20261231_000010_create_autoresolve_triggers",
+                "m20261226_000001_create_autoresolve_corrections",
+                "m20261231_000011_autoresolve_alert_links",
             ),
             (
                 "m20261228_000001_add_autoresolve_run_incident",
-                "m20261231_000011_extend_autoresolve_live_indexes",
+                "m20261231_000011_autoresolve_alert_links",
             ),
             (
                 "m20261225_000013_create_paid_overage_attribution",

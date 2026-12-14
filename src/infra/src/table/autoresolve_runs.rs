@@ -562,13 +562,7 @@ pub async fn create_tables_for_tests(
     crate::table::migration::autoresolve_run_declined_by_migration_for_test()
         .up(&SchemaManager::new(db))
         .await?;
-    crate::table::migration::autoresolve_triggers_migration_for_test()
-        .up(&SchemaManager::new(db))
-        .await?;
-    crate::table::migration::autoresolve_live_indexes_migration_for_test()
-        .up(&SchemaManager::new(db))
-        .await?;
-    crate::table::migration::autoresolve_run_analysis_run_id_migration_for_test()
+    crate::table::migration::autoresolve_alert_links_migration_for_test()
         .up(&SchemaManager::new(db))
         .await
 }

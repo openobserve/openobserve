@@ -17,18 +17,26 @@ use sea_orm::{ConnectOptions, ConnectionTrait, Database, DatabaseConnection};
 use sea_orm_migration::{MigrationTrait, SchemaManager};
 
 use crate::table::migration::{
+    autoresolve_alert_links_migration_for_test as alert_links,
     autoresolve_corrections_migration_for_test as corrections,
-    autoresolve_live_indexes_migration_for_test as live_indexes,
     autoresolve_migration_for_test as migration,
     autoresolve_plan_history_migration_for_test as plan_history,
-    autoresolve_run_analysis_run_id_migration_for_test as analysis_run_id,
     autoresolve_run_declined_by_migration_for_test as declined_by,
     autoresolve_run_incident_migration_for_test as run_incident,
-    autoresolve_triggers_migration_for_test as triggers,
 };
 
 /// SQLite, then a fresh Postgres schema when `ZO_META_POSTGRES_DSN` is set; tables created.
 pub(crate) async fn backends() -> Vec<(&'static str, DatabaseConnection, Option<String>)> {
+    let out = backends_before_alert_links().await;
+    for (_, db, _) in &out {
+        alert_links().up(&SchemaManager::new(db)).await.unwrap();
+    }
+    out
+}
+
+/// [backends] with the tables as they were before the alert-links migration, for its own tests.
+pub(crate) async fn backends_before_alert_links()
+-> Vec<(&'static str, DatabaseConnection, Option<String>)> {
     let mut opts = ConnectOptions::new("sqlite::memory:".to_string());
     opts.max_connections(1);
     let mut out = vec![("sqlite", Database::connect(opts).await.unwrap(), None)];
@@ -41,9 +49,6 @@ pub(crate) async fn backends() -> Vec<(&'static str, DatabaseConnection, Option<
         plan_history().up(&SchemaManager::new(db)).await.unwrap();
         run_incident().up(&SchemaManager::new(db)).await.unwrap();
         declined_by().up(&SchemaManager::new(db)).await.unwrap();
-        triggers().up(&SchemaManager::new(db)).await.unwrap();
-        live_indexes().up(&SchemaManager::new(db)).await.unwrap();
-        analysis_run_id().up(&SchemaManager::new(db)).await.unwrap();
     }
     out
 }
