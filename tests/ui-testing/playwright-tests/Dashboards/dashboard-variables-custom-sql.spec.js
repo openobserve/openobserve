@@ -404,11 +404,9 @@ test.describe("Query Values variables - Custom SQL", { tag: ["@dashboards", "@da
     await expect(qv.shownValue("svc")).toHaveText(/\S/, { timeout: 45000 });
 
     await pm.dashboardShareExport.openPublicLinksPanel();
-    // A dashboard without links opens straight on the new-link form.
+    // The panel shows the link list, New button included, until the links load; with none it then switches to the form.
     const form = page.locator('[data-test="dashboards-public-links-panel-form"]');
-    const newLink = page.locator('[data-test="dashboards-public-links-panel-new-btn"]');
-    await expect(form.or(newLink)).toBeVisible({ timeout: 15000 });
-    if (await newLink.isVisible()) await newLink.click();
+    await expect(form).toBeVisible({ timeout: 15000 });
     const formSvc = form.locator('[data-test="variable-selector-svc-inner-trigger"]');
     await expect(async () => {
       await formSvc.click();
