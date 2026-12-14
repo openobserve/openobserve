@@ -4732,8 +4732,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_topology_serialization() {
-        // Test that update_topology properly serializes typed IncidentTopology
+    async fn test_stored_topology_keeps_the_edges_key_older_readers_require() {
         use config::meta::alerts::incidents::AlertNode;
 
         let node1 = AlertNode {
@@ -4762,12 +4761,12 @@ mod tests {
             related_incident_ids: vec![],
         };
 
-        // Serialize to JSON
-        let json = serde_json::to_value(&topology).unwrap();
-
-        // Verify structure
+        let json = topology_for_storage(&topology).unwrap();
         assert_eq!(json["nodes"][0]["alert_id"], "alert_cpu_high");
         assert_eq!(json["nodes"][1]["service_name"], "database");
+        // Released nodes declare `edges` without a default, so a row lacking it fails to parse.
+        let linked = with_link(None, RELATED_IDS_KEY, "inc-1");
+        assert!(json.get("edges").is_some() && linked.get("edges").is_some());
     }
 
     #[tokio::test]

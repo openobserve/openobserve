@@ -291,8 +291,8 @@ impl DimensionRelationship {
 pub struct IncidentTopology {
     /// Alert nodes - each unique (service, alert) pair
     pub nodes: Vec<AlertNode>,
-    /// No longer written; kept so stored rows still parse
-    #[serde(default, skip_serializing)]
+    /// Left empty now, but always written: released nodes fail to parse a topology without it.
+    #[serde(default)]
     pub edges: Vec<AlertEdge>,
     /// Related incident IDs (for cross-incident correlation)
     pub related_incident_ids: Vec<String>,
@@ -3370,12 +3370,11 @@ mod tests {
     }
 
     #[test]
-    fn test_topology_reads_legacy_edges_but_never_writes_them() {
+    fn test_topology_reads_legacy_edges() {
         let json = r#"{"nodes":[],"related_incident_ids":[],
             "edges":[{"from_node_index":0,"to_node_index":1,"edge_type":"temporal"}]}"#;
         let t: IncidentTopology = serde_json::from_str(json).unwrap();
         assert_eq!(t.edges.len(), 1);
-        assert!(serde_json::to_value(&t).unwrap().get("edges").is_none());
     }
 
     #[test]

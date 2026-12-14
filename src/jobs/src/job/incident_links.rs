@@ -17,10 +17,9 @@
 
 use config::{cluster::LOCAL_NODE, spawn_pausable_job};
 use o2_enterprise::enterprise::common::config::get_config as get_o2_config;
+use openobserve_core::alerts::incident_links::LINK_INTERVAL_SECS;
 
 use super::ai_factory::is_job_cluster;
-
-const LINK_INTERVAL_SECS: u64 = 300;
 
 pub async fn run() -> Result<(), anyhow::Error> {
     if !LOCAL_NODE.is_scheduler() {

@@ -43,6 +43,9 @@ const COHORT_MAX: u64 = 200;
 /// Candidates open up to four hours before the oldest of the cohort.
 const CANDIDATE_LOOKBACK: i64 = 240 * MICROS_PER_MINUTE;
 const EVIDENCE_PAD: i64 = 30 * MICROS_PER_MINUTE;
+/// The pass interval; each org runs at most once in it across all scheduler nodes.
+pub const LINK_INTERVAL_SECS: u64 = 300;
+const LAST_PASS_PREFIX: &str = "/incident_links/last_pass/";
 
 type Pair = (String, String);
 
@@ -54,6 +57,8 @@ enum Ran<T> {
     Held,
     /// Another region took the scheduler claim while this node waited.
     ClaimMoved,
+    /// Another node already ran the org in this interval.
+    Recent,
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -106,6 +111,7 @@ where
         match run_org_locked(&org, now, &owns_claim).await {
             Ok(Ran::Done(summary)) => log::debug!("[INCIDENT_LINKS] {org}: {summary:?}"),
             Ok(Ran::Held) => log::debug!("[INCIDENT_LINKS] {org} is held by another node"),
+            Ok(Ran::Recent) => log::debug!("[INCIDENT_LINKS] {org} already ran in this interval"),
             Ok(Ran::ClaimMoved) => {
                 log::info!(
                     "[INCIDENT_LINKS] this cluster no longer holds the job claim, ending the pass"
@@ -140,7 +146,7 @@ where
         return Ok(Ran::Held);
     };
     let result = if owns_claim().await {
-        run_org(org, now).await.map(Ran::Done)
+        once_per_interval(org, now, || run_org(org, now)).await
     } else {
         Ok(Ran::ClaimMoved)
     };
@@ -148,6 +154,26 @@ where
         log::warn!("[INCIDENT_LINKS] lock release failed: {e}");
     }
     result
+}
+
+/// Node ticks are not aligned, so the lock alone lets a node that takes it later in the interval
+/// run the org again.
+async fn once_per_interval<F, Fut>(org: &str, now: i64, run: F) -> anyhow::Result<Ran<Summary>>
+where
+    F: Fn() -> Fut,
+    Fut: Future<Output = anyhow::Result<Summary>>,
+{
+    let db = infra::db::get_db().await;
+    let key = format!("{LAST_PASS_PREFIX}{org}");
+    let last = db.get_if_exists(&key).await?;
+    let last = last.and_then(|v| String::from_utf8_lossy(&v).parse::<i64>().ok());
+    if last.is_some_and(|last| now - last < LINK_INTERVAL_SECS as i64 * 1_000_000) {
+        return Ok(Ran::Recent);
+    }
+    let summary = run().await?;
+    db.put(&key, now.to_string().into(), infra::db::NO_NEED_WATCH, None)
+        .await?;
+    Ok(Ran::Done(summary))
 }
 
 async fn run_org(org: &str, now: i64) -> anyhow::Result<Summary> {
@@ -706,6 +732,28 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(written, 0);
+    }
+
+    #[tokio::test]
+    async fn an_org_another_node_ran_in_this_interval_is_skipped() {
+        std::fs::create_dir_all(&config::get_config().common.data_db_dir).unwrap();
+        infra::db::get_db().await.create_table().await.unwrap();
+        let org = format!("links-once-{}", config::utils::time::now_micros());
+        let ran = || async { Ok(Summary::default()) };
+        let interval = LINK_INTERVAL_SECS as i64 * 1_000_000;
+        let first = once_per_interval(&org, NOW, &ran).await.unwrap();
+        let later = once_per_interval(&org, NOW + interval - 1, &ran)
+            .await
+            .unwrap();
+        let next = once_per_interval(&org, NOW + interval, &ran).await.unwrap();
+        assert_eq!(
+            (first, later, next),
+            (
+                Ran::Done(Summary::default()),
+                Ran::Recent,
+                Ran::Done(Summary::default())
+            )
+        );
     }
 
     #[tokio::test]

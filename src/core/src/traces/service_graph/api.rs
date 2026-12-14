@@ -54,6 +54,9 @@ const REMEMBERED_MAX_LIVE_EDGES: usize = 1_000;
 /// Past this many history series, edge variants and nodes together, the read is not converted.
 #[cfg(feature = "enterprise")]
 const REMEMBERED_MAX_SERIES: usize = 3_000;
+/// Every graph load waits on the remembered read, so past this it comes back without it.
+#[cfg(feature = "enterprise")]
+const REMEMBERED_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 // Allows clock skew while keeping every bound far from i64 overflow in the step alignment.
 #[cfg(any(feature = "enterprise", test))]
 const MAX_FUTURE_MICROS: i64 = 24 * 60 * 60 * 1_000_000;
@@ -608,9 +611,26 @@ async fn remembered_read(
 ) -> Result<RememberedRead, RememberedStatus> {
     let opts = super::v4::read::RememberedOpts {
         max_series: Some(REMEMBERED_MAX_SERIES),
+        timeout_secs: Some(REMEMBERED_TIMEOUT.as_secs() as i64),
         ..super::v4::read::RememberedOpts::new(source)
     };
-    match super::v4::read::fetch_remembered(org_id, filter, around, at, opts).await {
+    let read = super::v4::read::fetch_remembered(org_id, filter, around, at, opts);
+    remembered_within(org_id, REMEMBERED_TIMEOUT, read).await
+}
+
+#[cfg(feature = "enterprise")]
+async fn remembered_within(
+    org_id: &str,
+    budget: std::time::Duration,
+    read: impl Future<Output = anyhow::Result<super::v4::read::Fetched<RememberedRead>>>,
+) -> Result<RememberedRead, RememberedStatus> {
+    let Ok(read) = tokio::time::timeout(budget, read).await else {
+        log::warn!(
+            "[ServiceGraph] remembered read for org '{org_id}' ran past {budget:?}, left out"
+        );
+        return Err(RememberedStatus::Failed);
+    };
+    match read {
         Ok(fetched) if fetched.warnings.is_empty() => Ok(fetched.value),
         Ok(fetched) => {
             log::warn!(
@@ -2447,6 +2467,20 @@ mod tests {
             let a = nodes.iter().find(|n| n.id == "a").unwrap();
             assert!(a.memory.remembered);
             assert!(edges.iter().all(|e| e.memory.remembered));
+        }
+
+        #[tokio::test(start_paused = true)]
+        async fn test_a_remembered_read_past_its_budget_is_left_out_as_failed() {
+            let budget = std::time::Duration::from_secs(1);
+            let slow = async {
+                tokio::time::sleep(budget * 2).await;
+                Ok(crate::traces::service_graph::v4::read::Fetched {
+                    value: read(vec![], vec![]),
+                    warnings: vec![],
+                })
+            };
+            let got = remembered_within("org", budget, slow).await;
+            assert_eq!(got, Err(RememberedStatus::Failed));
         }
 
         #[test]

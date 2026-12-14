@@ -196,6 +196,8 @@ pub struct RememberedOpts {
     pub max_series: Option<usize>,
     /// The earliest time that needs its fourteen-day baseline, when before the usual grid's.
     pub baseline_from: Option<i64>,
+    /// Each query's engine timeout in seconds; the engine's default when none.
+    pub timeout_secs: Option<i64>,
 }
 
 impl RememberedOpts {
@@ -204,6 +206,7 @@ impl RememberedOpts {
             source,
             max_series: None,
             baseline_from: None,
+            timeout_secs: None,
         }
     }
 }
@@ -301,6 +304,7 @@ pub async fn instant_fetched(
         (at_micros, at_micros, step),
         None,
         ResultCache::Use,
+        0,
     )
     .await?;
     let value = match response.value {
@@ -328,20 +332,27 @@ pub async fn range(
     step: i64,
     use_cache: Option<bool>,
 ) -> Result<Fetched<Vec<RangeValue>>, anyhow::Error> {
-    let response = run_query(org, query, (start, end, step), use_cache, ResultCache::Use).await?;
+    let response = run_query(
+        org,
+        query,
+        (start, end, step),
+        use_cache,
+        ResultCache::Use,
+        0,
+    )
+    .await?;
     matrix_of(response, query)
 }
 
 /// [range] for a read that remembers its own result: the engine's result cache is neither read
-/// nor written.
+/// nor written. A `timeout_secs` of 0 is the engine's default.
 async fn range_uncached(
     org: &str,
     query: &str,
-    start: i64,
-    end: i64,
-    step: i64,
+    range: (i64, i64, i64),
+    timeout_secs: i64,
 ) -> Result<Fetched<Vec<RangeValue>>, anyhow::Error> {
-    let response = run_query(org, query, (start, end, step), None, ResultCache::Bypass).await?;
+    let response = run_query(org, query, range, None, ResultCache::Bypass, timeout_secs).await?;
     matrix_of(response, query)
 }
 
@@ -394,8 +405,10 @@ pub async fn fetch_remembered(
     (end, flush_secs): (i64, i64),
     opts: RememberedOpts,
 ) -> Result<Fetched<RememberedRead>, anyhow::Error> {
+    let timeout_secs = opts.timeout_secs.unwrap_or(0);
     let run = |query: String, grid: Grid| async move {
-        range_uncached(org, &query, grid.start, grid.end(), SLICE_STEP_MICROS).await
+        let range = (grid.start, grid.end(), SLICE_STEP_MICROS);
+        range_uncached(org, &query, range, timeout_secs).await
     };
     fetch_remembered_with(filter, services, (end, flush_secs), opts, run).await
 }
@@ -409,7 +422,8 @@ pub async fn fetch_failed(
 ) -> Result<Fetched<Vec<EdgeSeries>>, anyhow::Error> {
     let grid = &read.grid;
     let run = |q: String| async move {
-        range_uncached(org, &q, grid.start, grid.end(), SLICE_STEP_MICROS).await
+        let range = (grid.start, grid.end(), SLICE_STEP_MICROS);
+        range_uncached(org, &q, range, 0).await
     };
     fetch_failed_with(filter, services, read.v4_only, grid, run).await
 }
@@ -443,6 +457,7 @@ async fn fetch_remembered_with<F, Fut>(
         source,
         max_series,
         baseline_from,
+        ..
     }: RememberedOpts,
     run_on: F,
 ) -> Result<Fetched<RememberedRead>, anyhow::Error>
@@ -790,6 +805,7 @@ async fn run_query(
     (start, end, step): (i64, i64, i64),
     use_cache: Option<bool>,
     result_cache: ResultCache,
+    timeout_secs: i64,
 ) -> Result<promql_service::search::SearchResponse, anyhow::Error> {
     let req = promql_service::MetricsQueryRequest {
         query: query.to_string(),
@@ -810,7 +826,7 @@ async fn run_query(
         .super_cluster
         .enabled;
     let trace_id = config::ider::generate_trace_id();
-    let caller = ("", 0, is_super_cluster);
+    let caller = ("", timeout_secs, is_super_cluster);
     Ok(promql_service::search::search_with(&trace_id, org, &req, caller, result_cache).await?)
 }
 
