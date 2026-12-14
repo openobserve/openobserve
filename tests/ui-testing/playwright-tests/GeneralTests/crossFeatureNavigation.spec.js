@@ -76,6 +76,10 @@ test.describe('Cross-feature navigation', () => {
       test.setTimeout(180000);
       await rail.gotoWithRetry('/');
       await rail.openHomeTab(c.tab);
+      if (c.tab === 'overview') {
+        const offerShown = await rail.homeOverviewOrOffer();
+        test.skip(offerShown, 'the starter pack offer replaces the Overview cards for this org state');
+      }
       const empty = await rail.clickHomeCard(c.card);
       await landed(NAV_ROUTES[empty ? c.emptyRoute : c.route], c.card);
     });

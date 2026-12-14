@@ -461,6 +461,13 @@ export class NavRailPage {
     await this.page.locator(`[data-test="home-tab-${id}"]`).click();
   }
 
+  async homeOverviewOrOffer() {
+    const canvas = this.page.locator('[data-test="overview-canvas"]');
+    const offer = this.page.locator('[data-test="home-pack-hero"]');
+    await expect.poll(async () => (await canvas.isVisible()) || (await offer.isVisible()), { message: 'Home shows the Overview or the starter pack offer', timeout: 30000 }).toBe(true);
+    return offer.isVisible();
+  }
+
   async clickHomeCard(key) {
     const card = this.page.locator(`[data-test="${HOME_CARDS[key]}"]`);
     await expect(card).toBeVisible({ timeout: 30000 });
