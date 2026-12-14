@@ -9,10 +9,7 @@ import pytest
 
 from support.client import OpenObserveClient
 from support.factories import unique_name
-from tests.alerts import test_v2
 from tests.alerts.test_v2 import _alert_payload, _destination_payload
-
-temp_alert_prereqs = test_v2.temp_alert_prereqs
 
 
 @pytest.fixture
@@ -73,15 +70,17 @@ def test_warning_destinations_round_trip(
         client.delete(f"alerts/{alert_id}", prefix="api/v2/")
 
 
-def test_alert_without_warning_destinations_keeps_one_route(
-    client: OpenObserveClient, temp_alert_prereqs: dict[str, str]
+def test_clearing_warning_destinations_goes_back_to_one_route(
+    client: OpenObserveClient, temp_alert_prereqs: dict[str, str], warning_destination: str
 ):
-    payload = _payload(temp_alert_prereqs, [])
-    del payload["warning_destinations"]
+    payload = _payload(temp_alert_prereqs, [warning_destination])
     resp = _create(client, temp_alert_prereqs, payload)
     assert resp.status_code == 200, resp.text
     alert_id = resp.json()["id"]
     try:
+        payload["warning_destinations"] = []
+        put = client.put(f"alerts/{alert_id}?folder={temp_alert_prereqs['folder_id']}", prefix="api/v2/", json=payload)
+        assert put.status_code == 200, put.text
         body = client.get(f"alerts/{alert_id}", prefix="api/v2/").json()
         assert body.get("warning_destinations") == [], body
         assert body.get("destinations") == [temp_alert_prereqs["destination_name"]], body
