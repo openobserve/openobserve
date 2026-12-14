@@ -16,10 +16,7 @@
 use std::{collections::HashSet, sync::Arc};
 
 use config::{datafusion::request::Request, meta::sql::TableReferenceExt};
-use datafusion::{
-    arrow::datatypes::{Metadata, Schema},
-    prelude::SessionContext,
-};
+use datafusion::{arrow::datatypes::Metadata, prelude::SessionContext};
 use infra::errors::Result;
 
 use super::{
@@ -84,14 +81,6 @@ impl SearchContextBuilder {
 }
 
 pub async fn register_table(ctx: &SessionContext, sql: &Sql) -> Result<()> {
-    register_table_with_schema(ctx, sql, Schema::clone).await
-}
-
-pub(crate) async fn register_table_with_schema(
-    ctx: &SessionContext,
-    sql: &Sql,
-    prepare: fn(&Schema) -> Schema,
-) -> Result<()> {
     let mut registered_schemas = HashSet::new();
     for (stream, _) in &sql.schemas {
         let stream_type = stream.stream_type();
@@ -108,7 +97,11 @@ pub(crate) async fn register_table_with_schema(
     }
 
     for (stream, schema) in &sql.schemas {
-        let schema = prepare(schema.schema()).with_metadata(Metadata::default());
+        let schema = schema
+            .schema()
+            .as_ref()
+            .clone()
+            .with_metadata(Metadata::default());
         let stream_name = stream.to_quoted_string();
         let table = Arc::new(
             NewEmptyTable::new(&stream_name, Arc::new(schema))
@@ -349,9 +342,48 @@ mod tests {
     #[tokio::test]
     async fn scope_later_cte_uses_earlier_visible_fields() {
         assert_projection(
-            "WITH first_cte AS (SELECT msg AS _original FROM logs_a),             second_cte AS (SELECT * FROM logs_b b CROSS JOIN first_cte WHERE b._original IS NOT NULL)             SELECT * FROM second_cte",
+            "WITH first_cte AS (SELECT msg AS _original FROM logs_a), \
+             second_cte AS (SELECT * FROM logs_b b CROSS JOIN first_cte WHERE b._original IS NOT NULL) \
+             SELECT * FROM second_cte",
             &["_o2_id", "_timestamp", "msg", "other", "_original"],
         ).await;
+    }
+
+    #[tokio::test]
+    async fn boundary_nested_join_keeps_explicit_original() {
+        for stream in ["logs_b", "logs_a"] {
+            let query = format!(
+                "SELECT j.* FROM (logs_a a CROSS JOIN (SELECT _original AS raw FROM {stream}) b) j \
+             WHERE j._original IS NOT NULL"
+            );
+            assert_projection(&query, &["_o2_id", "_timestamp", "msg", "raw"]).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn boundary_qualified_stream_join() {
+        assert_projection(
+            "SELECT logs.logs_a.* FROM logs.logs_a JOIN logs.logs_b b ON logs.logs_a.msg = b.msg \
+             WHERE logs.logs_a._original IS NOT NULL",
+            &["_o2_id", "_timestamp", "msg"],
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn boundary_recursive_cte() {
+        assert_projection(
+            "WITH RECURSIVE nums(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM nums WHERE n < 2) \
+             SELECT a.* FROM logs_a a CROSS JOIN nums WHERE a._original IS NOT NULL",
+            &["_o2_id", "_timestamp", "msg"],
+        )
+        .await;
+        assert_projection(
+            "WITH RECURSIVE nums(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM nums WHERE n < 2) \
+             SELECT * FROM logs_a a CROSS JOIN nums WHERE a._original IS NOT NULL",
+            &["_o2_id", "_timestamp", "msg", "n"],
+        )
+        .await;
     }
 
     #[tokio::test]

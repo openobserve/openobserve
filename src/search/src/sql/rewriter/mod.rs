@@ -28,6 +28,7 @@ use arrow_schema::Schema;
 use config::{ALL_VALUES_COL_NAME, ORIGINAL_DATA_COL_NAME, meta::search::SearchEventType};
 use datafusion::{
     common::{DFSchemaRef, TableReference},
+    datasource::empty::EmptyTable,
     prelude::SessionContext,
     sql::planner::{IdentNormalizer, object_name_to_table_reference},
 };
@@ -51,7 +52,7 @@ use self::{
 };
 use crate::{
     datafusion::{
-        context::register_table_with_schema,
+        context::register_table,
         exec::{create_session_config, register_udf},
         sort_order::FileSortOrder,
     },
@@ -72,6 +73,7 @@ struct StreamWildcards<'a> {
     schemas: &'a HashMap<TableReference, Arc<SchemaCache>>,
     projections: HashMap<String, DFSchemaRef>,
     scopes: Vec<QueryScope>,
+    sources: HashMap<TableReference, String>,
 }
 
 impl<'a> StreamWildcards<'a> {
@@ -81,11 +83,12 @@ impl<'a> StreamWildcards<'a> {
 
     fn collect_streams(
         &self,
-        from: &TableWithJoins,
+        from: &mut TableWithJoins,
         scope: Option<&TableAlias>,
-        streams: &mut HashMap<TableReference, &'a SchemaCache>,
+        streams: &mut HashMap<TableReference, StarSource<'a>>,
     ) {
-        let sources = std::iter::once(&from.relation).chain(from.joins.iter().map(|j| &j.relation));
+        let sources = std::iter::once(&mut from.relation)
+            .chain(from.joins.iter_mut().map(|j| &mut j.relation));
         for source in sources {
             match source {
                 TableFactor::Table { name, alias, .. } => {
@@ -100,10 +103,32 @@ impl<'a> StreamWildcards<'a> {
                     {
                         continue;
                     }
-                    let name = scope.or(alias.as_ref()).map_or(table, |a| {
-                        TableReference::bare(IdentNormalizer::default().normalize(a.name.clone()))
-                    });
-                    streams.insert(name, schema);
+                    let qualifier = scope.or(alias.as_ref()).map_or_else(
+                        || table.clone(),
+                        |a| {
+                            TableReference::bare(
+                                IdentNormalizer::default().normalize(a.name.clone()),
+                            )
+                        },
+                    );
+                    let source =
+                        if scope.is_none() && alias.as_ref().is_none_or(|a| a.columns.is_empty()) {
+                            StarSource::Direct(schema)
+                        } else {
+                            StarSource::Native
+                        };
+                    streams.insert(qualifier, source);
+                    // Only the current FROM binds to a marked source. Nested queries use normal
+                    // tables.
+                    if let Some(source) = self.sources.get(&table) {
+                        alias.get_or_insert_with(|| TableAlias {
+                            explicit: true,
+                            name: Ident::with_quote('"', table.table()),
+                            columns: Vec::new(),
+                            at: None,
+                        });
+                        *name = Ident::with_quote('"', source).into();
+                    }
                 }
                 TableFactor::NestedJoin {
                     table_with_joins,
@@ -125,7 +150,12 @@ impl<'a> StreamWildcards<'a> {
         let mut query = format!("SELECT {item} FROM {}", from.iter().format(", "));
         let definitions = self.ctes().map(|(_, sql)| sql).join(", ");
         if !definitions.is_empty() {
-            query = format!("WITH {definitions} {query}");
+            let recursive = if self.scopes.iter().any(|s| s.recursive) {
+                "RECURSIVE "
+            } else {
+                ""
+            };
+            query = format!("WITH {recursive}{definitions} {query}");
         }
         match self.projections.get(&query) {
             Some(schema) => ControlFlow::Continue(schema),
@@ -145,6 +175,7 @@ impl VisitorMut for StreamWildcards<'_> {
             .map(|cte| cte.alias.clone())
             .collect();
         self.scopes.push(QueryScope {
+            recursive: query.with.as_ref().is_some_and(|w| w.recursive),
             aliases,
             visible: Vec::new(),
         });
@@ -175,16 +206,14 @@ impl VisitorMut for StreamWildcards<'_> {
             return ControlFlow::Continue(());
         }
         let mut streams = HashMap::new();
-        for from in &select.from {
+        let mut probe = select.from.clone();
+        for from in &mut probe {
             self.collect_streams(from, None, &mut streams);
         }
         if streams.is_empty() {
             return ControlFlow::Continue(());
         }
-        let plain = matches!(select.from.as_slice(),
-            [TableWithJoins {relation: TableFactor::Table {alias, ..}, joins}]
-                if joins.is_empty() && alias.as_ref().is_none_or(|a| a.columns.is_empty())
-        );
+        let single = matches!(select.from.as_slice(), [from] if from.joins.is_empty() && matches!(from.relation, TableFactor::Table {..}));
         let mut projection = Vec::new();
         for item in &select.projection {
             let source = match item {
@@ -196,11 +225,13 @@ impl VisitorMut for StreamWildcards<'_> {
                 }
                 _ => None,
             };
-            let Some((table, schema)) = source else {
+            let Some((table, source)) = source else {
                 projection.push(item.clone());
                 continue;
             };
-            if plain {
+            if let StarSource::Direct(schema) = source
+                && (single || matches!(item, SelectItem::QualifiedWildcard(..)))
+            {
                 for field in schema.schema().fields() {
                     if !matches!(
                         field.name().as_str(),
@@ -211,10 +242,8 @@ impl VisitorMut for StreamWildcards<'_> {
                 }
                 continue;
             }
-            for (relation, field) in self.projected_schema(item, &select.from)?.iter() {
-                if field.metadata().contains_key(STORED_ORIGINAL)
-                    && relation.is_some_and(|t| streams.contains_key(t))
-                {
+            for (relation, field) in self.projected_schema(item, &probe)?.iter() {
+                if field.metadata().contains_key(STORED_ORIGINAL) {
                     continue;
                 }
                 projection.push(column_item(relation, field.name()));
@@ -225,7 +254,13 @@ impl VisitorMut for StreamWildcards<'_> {
     }
 }
 
+enum StarSource<'a> {
+    Direct(&'a SchemaCache),
+    Native,
+}
+
 struct QueryScope {
+    recursive: bool,
     aliases: std::collections::VecDeque<TableAlias>,
     visible: Vec<(TableReference, String)>,
 }
@@ -235,23 +270,32 @@ pub(super) async fn expand_stream_stars(statement: &mut Statement, sql: &Sql) ->
         schemas: &sql.schemas,
         projections: HashMap::new(),
         scopes: Vec::new(),
+        sources: HashMap::new(),
     };
-    let ControlFlow::Break(mut query) = statement.visit(&mut stars) else {
+    let ControlFlow::Break(_) = statement.visit(&mut stars) else {
         return Ok(());
     };
     let mut ctx = SessionContext::new_with_config(create_session_config(FileSortOrder::None, 2)?);
     register_udf(&ctx, &sql.org_id)?;
     datafusion_functions_json::register_all(&mut ctx)?;
-    register_table_with_schema(&ctx, sql, wildcard_schema).await?;
-    loop {
+    register_table(&ctx, sql).await?;
+    for (stream, schema) in &sql.schemas {
+        if !schema.contains_field(ORIGINAL_DATA_COL_NAME) {
+            continue;
+        }
+        let source = config::ider::generate();
+        let table = ctx.table_provider(stream.clone()).await?;
+        let binding = EmptyTable::new(Arc::new(wildcard_schema(&table.schema())));
+        ctx.register_table(TableReference::bare(source.clone()), Arc::new(binding))?;
+        stars.sources.insert(stream.clone(), source);
+    }
+    stars.scopes.clear();
+    while let ControlFlow::Break(query) = statement.visit(&mut stars) {
         let plan = ctx.state().create_logical_plan(&query).await?;
         stars.projections.insert(query, plan.schema().clone());
         stars.scopes.clear();
-        match statement.visit(&mut stars) {
-            ControlFlow::Break(next) => query = next,
-            ControlFlow::Continue(()) => return Ok(()),
-        }
     }
+    Ok(())
 }
 
 /// The canonical function each alias is rewritten to.
