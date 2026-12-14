@@ -247,6 +247,7 @@ import {
   watch,
   computed,
   onMounted,
+  type Ref,
 } from "vue";
 import OFormToggleGroup from "@/lib/core/ToggleGroup/OFormToggleGroup.vue";
 import OToggleGroupItem from "@/lib/core/ToggleGroup/OToggleGroupItem.vue";
@@ -408,36 +409,69 @@ export default defineComponent({
       await getFoldersList(store);
     });
 
-    const getDashboardListLoading = useLoading(async () => {
-      await getDashboardList();
-    });
+    // Latest call wins: useLoading drops calls made mid-flight, leaving the list on the old pick.
+    const useLatestListLoader = (load: () => Promise<any[]>, list: Ref<any[]>) => {
+      const isLoading = ref(false);
+      let latestCallId = 0;
+      const execute = async () => {
+        const callId = ++latestCallId;
+        isLoading.value = true;
+        let result: any[] = [];
+        try {
+          result = await load();
+        } catch {
+          result = [];
+        }
+        if (callId !== latestCallId) return false;
+        list.value = result;
+        isLoading.value = false;
+        return true;
+      };
+      return { isLoading, execute };
+    };
 
-    const getTabListLoading = useLoading(async () => {
-      await getTabList();
-    });
+    const getDashboardListLoading = useLatestListLoader(() => getDashboardList(), dashboardList);
+    const getTabListLoading = useLatestListLoader(() => getTabList(), tabList);
+
+    // Sticky so a pick still applies when a later load (e.g. onMounted's) supersedes the watcher's.
+    let selectFirstDashboardOnLoad = false;
+    let selectFirstTabOnLoad = false;
+
+    const loadTabs = async (selectFirst = false) => {
+      if (selectFirst) selectFirstTabOnLoad = true;
+      if (!(await getTabListLoading.execute()) || !selectFirstTabOnLoad) return;
+      selectFirstTabOnLoad = false;
+      setFormField("data.tab", tabList.value[0]?.value ?? "");
+    };
+
+    const loadDashboards = async (selectFirst = false) => {
+      if (selectFirst) selectFirstDashboardOnLoad = true;
+      if (!(await getDashboardListLoading.execute()) || !selectFirstDashboardOnLoad) return;
+      selectFirstDashboardOnLoad = false;
+      const previousDashboard = drilldownData.value?.data?.dashboard;
+      const firstDashboard = dashboardList.value[0]?.value ?? "";
+      setFormField("data.dashboard", firstDashboard);
+      // Same dashboard name in the new folder does not trigger the dashboard watcher.
+      if (firstDashboard === previousDashboard) await loadTabs(true);
+    };
 
     onMounted(async () => {
       await getFoldersListLoading.execute();
 
       // get dashboard list
       // get tab list
-      await getDashboardListLoading.execute();
-      await getTabListLoading.execute();
+      await loadDashboards();
+      await loadTabs();
 
       // get variables list
       await getvariableNames();
     });
 
-    // on folder change, reset dashboard and tab values (cross-field setFieldValue)
+    // on folder change, pick the new folder's first dashboard (its tab follows via the dashboard watcher)
     watch(
       () => drilldownData.value?.data?.folder,
       async (newVal, oldVal) => {
-        await getDashboardListLoading.execute();
-        if (newVal !== oldVal) {
-          // take first value from new options list
-          setFormField("data.dashboard", dashboardList?.value[0]?.value ?? "");
-          setFormField("data.tab", tabList?.value[0]?.value ?? "");
-        }
+        if (newVal !== oldVal) await loadDashboards(true);
       },
     );
 
@@ -445,11 +479,7 @@ export default defineComponent({
     watch(
       () => drilldownData.value?.data?.dashboard,
       async (newVal, oldVal) => {
-        await getTabListLoading.execute();
-        if (newVal !== oldVal) {
-          // take first value from new options list
-          setFormField("data.tab", tabList?.value[0]?.value ?? "");
-        }
+        if (newVal !== oldVal) await loadTabs(true);
       },
     );
 
@@ -480,7 +510,7 @@ export default defineComponent({
       );
     });
 
-    const getDashboardList = async () => {
+    const getDashboardList = async (): Promise<any[]> => {
       // get folder data
       // by using folder name, find folder data
       const folderData = store.state.organizationData.folders?.find(
@@ -488,25 +518,23 @@ export default defineComponent({
       );
 
       // if no folder with same forder name found, return
-      if (!folderData) {
-        dashboardList.value = [];
-        return;
-      }
+      if (!folderData) return [];
 
       // get all dashboards from folder
       const allDashboardList = await getAllDashboardsByFolderId(store, folderData?.folderId);
 
       // make list of dashboards
-      dashboardList.value =
+      return (
         allDashboardList?.map((dashboard: any) => {
           return {
             label: dashboard.title,
             value: dashboard.title,
           };
-        }) ?? [];
+        }) ?? []
+      );
     };
 
-    const getTabList = async () => {
+    const getTabList = async (): Promise<any[]> => {
       // get folder data
       // by using folder name, find folder data
       const folderData = store.state.organizationData.folders?.find(
@@ -514,10 +542,8 @@ export default defineComponent({
       );
 
       // if no folder with same forder name found, return
-      if (!folderData) {
-        dashboardList.value = [];
-        return;
-      }
+      if (!folderData) return [];
+      const dashboardName = drilldownData.value.data.dashboard;
       // want dashboardId from dashboard name
       // by using dashboard name, find dashboard data
       // get all dashboards from folder
@@ -525,32 +551,27 @@ export default defineComponent({
 
       // get dashboardId from allDashboardList by dashboard name
       const dashboardId = allDashboardList?.find(
-        (dashboard: any) => dashboard.title === drilldownData.value.data.dashboard,
+        (dashboard: any) => dashboard.title === dashboardName,
       )?.dashboardId;
 
-      if (!dashboardId) {
-        tabList.value = [];
-        return;
-      }
+      if (!dashboardId) return [];
 
       // get dashboard data
       // by using dashboard name, find dashboard data
       const dashboardData = await getDashboard(store, dashboardId, folderData?.folderId);
 
       // if no dashboard with same dashboard name found, return
-      if (!dashboardData) {
-        tabList.value = [];
-        return;
-      }
+      if (!dashboardData) return [];
 
       // make list of tabs
-      tabList.value =
+      return (
         dashboardData?.tabs?.map((tab: any) => {
           return {
             label: tab.name,
             value: tab.name,
           };
-        }) ?? [];
+        }) ?? []
+      );
     };
 
     // @submit fires only after the Zod schema passes (name required +
