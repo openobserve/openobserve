@@ -13,11 +13,6 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-//! Edge calls per 5-minute slice, as the incident linker reads them. Plain data; the read lives
-//! in `read.rs`.
-
-use super::resolve::CLIENT_TYPE_USER;
-
 pub const SLICE_MICROS: i64 = 300 * 1_000_000;
 
 /// Slice `i` covers `(slice_end(i) - 5 min, slice_end(i)]`; every end is a multiple of 5 minutes.
@@ -31,8 +26,7 @@ pub struct Grid {
 impl Grid {
     /// Every slice end from `from` to `to`, both aligned down to 5 minutes; one slice at least.
     pub fn spanning(from: i64, to: i64) -> Self {
-        let last = to - to.rem_euclid(SLICE_MICROS);
-        let first = from - from.rem_euclid(SLICE_MICROS);
+        let (first, last) = (slice_floor(from), slice_floor(to));
         let len = ((last - first).max(0) / SLICE_MICROS) as usize + 1;
         Self {
             start: last - (len as i64 - 1) * SLICE_MICROS,
@@ -86,18 +80,11 @@ pub struct EdgeKey {
     pub server: String,
 }
 
-/// Calls per slice of one edge key, with the client type of its latest variant.
+/// Calls per slice of one edge key.
 #[derive(Clone, Debug, PartialEq)]
 pub struct EdgeSeries {
     pub key: EdgeKey,
-    pub client_type: String,
     pub calls: Vec<f64>,
-}
-
-impl EdgeSeries {
-    pub fn is_entry(&self) -> bool {
-        self.client_type == CLIENT_TYPE_USER
-    }
 }
 
 /// Calls and failed calls per slice on one grid; a point the engine left out is no calls.
@@ -109,11 +96,18 @@ pub struct EdgeSlices {
     pub failed: Vec<EdgeSeries>,
 }
 
+/// `ts` rounded down to a slice end.
+pub fn slice_floor(ts: i64) -> i64 {
+    ts - ts.rem_euclid(SLICE_MICROS)
+}
+
 #[cfg(test)]
 mod tests {
     use chrono::{TimeZone, Utc};
 
     use super::*;
+
+    const DAY_MICROS: i64 = 24 * 3600 * 1_000_000;
 
     fn wednesday() -> i64 {
         Utc.with_ymd_and_hms(2026, 12, 9, 12, 0, 0)
@@ -162,18 +156,17 @@ mod tests {
     }
 
     #[test]
-    fn only_a_user_client_is_an_entry_edge() {
-        let series = |client_type: &str| EdgeSeries {
-            key: EdgeKey {
-                trace_stream: "traces".to_string(),
-                agent_env: String::new(),
-                client: "user".to_string(),
-                server: "web".to_string(),
-            },
-            client_type: client_type.to_string(),
-            calls: vec![],
-        };
-        assert!(series(CLIENT_TYPE_USER).is_entry());
-        assert!(!series("").is_entry());
+    fn the_day_before_an_off_grid_cutoff_is_the_day_before_its_slice() {
+        let grid = Grid::spanning(wednesday() - 2 * DAY_MICROS, wednesday());
+        let cutoff = wednesday() - 3 * 60_000_000;
+        let aligned = slice_floor(cutoff);
+        assert_eq!(aligned, wednesday() - SLICE_MICROS);
+        let (lo, hi) = grid.slices_between(aligned - DAY_MICROS, aligned).unwrap();
+        assert_eq!(hi - lo + 1, 288);
+        assert_eq!(grid.slice_end(hi), aligned);
+        assert_eq!(
+            grid.slices_between(cutoff - DAY_MICROS, cutoff),
+            Some((lo, hi))
+        );
     }
 }

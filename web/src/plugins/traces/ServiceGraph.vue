@@ -913,7 +913,6 @@ export default defineComponent({
       };
     });
 
-    // The focused node and its linked neighbours fill what the side panel leaves in view.
     const FOCUS_FIT_MARGIN = 80;
     // Its width, not its offset: the slide-in may still be translating it when centring runs.
     const panelCoverage = () =>

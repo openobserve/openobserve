@@ -18,6 +18,7 @@
 use std::{
     collections::{BTreeMap, HashMap},
     future::Future,
+    sync::{Mutex, PoisonError},
 };
 
 use config::meta::{
@@ -190,11 +191,13 @@ pub struct ReadBudget {
     pub timeout_secs: i64,
 }
 
-/// Every edge with traffic in the range per environment and trace stream, where names repeat.
-pub fn q_edge_pairs(range_secs: i64) -> String {
+/// Every edge with traffic in the range per environment and trace stream, where names repeat;
+/// `v4_only` leaves out a collector connector's same-named series.
+pub fn q_edge_pairs(range_secs: i64, v4_only: bool) -> String {
+    let series = selector(M_REQUEST_TOTAL, if v4_only { V4_ONLY } else { "" });
     format!(
         "sum by ({LABEL_AGENT_ENV}, {LABEL_TRACE_STREAM}, client, server) \
-         (increase({M_REQUEST_TOTAL}[{range_secs}s]))"
+         (increase({series}[{range_secs}s]))"
     )
 }
 
@@ -314,17 +317,28 @@ pub fn scalar_sum(rows: &[InstantValue]) -> f64 {
 }
 
 /// Reads the current graph plus the previous same-length range for baselines, and says which
-/// series it came from.
+/// series it came from, with the engine's warnings of every query it ran.
 pub async fn fetch_topology(
     org: &str,
     filter: &ReadFilter,
     start: i64,
     end: i64,
-) -> Result<(TopologyInput, TopologyMeta, Source), anyhow::Error> {
-    fetch_topology_with(filter, start, end, |q, at| async move {
-        instant(org, &q, at).await
+) -> Result<Fetched<(TopologyInput, TopologyMeta, Source)>, anyhow::Error> {
+    let warnings = Mutex::new(Vec::new());
+    let value = fetch_topology_with(filter, start, end, |q, at| {
+        let warnings = &warnings;
+        async move {
+            let fetched = instant_fetched(org, &q, (at, CallerKind::Interactive), 0).await?;
+            let mut seen = warnings.lock().unwrap_or_else(PoisonError::into_inner);
+            seen.extend(fetched.warnings);
+            Ok(fetched.value)
+        }
     })
-    .await
+    .await?;
+    let warnings = warnings
+        .into_inner()
+        .unwrap_or_else(PoisonError::into_inner);
+    Ok(Fetched { value, warnings })
 }
 
 /// The edges touching `services` that carried calls in the day before `at`, from `source`'s
@@ -898,16 +912,16 @@ fn dense(samples: Vec<Sample>, grid: &Grid) -> Vec<f64> {
     slices
 }
 
-/// One series per `(trace_stream, agent_env, client, server)`: variants are summed and the
-/// latest one gives the client type.
+/// One series per `(trace_stream, agent_env, client, server)`, its client types summed. Entry
+/// rows are dropped first: a real service named like the entry client would share their key.
 fn edge_series_from(rows: Vec<RangeValue>, grid: &Grid, env: Option<&str>) -> Vec<EdgeSeries> {
     let mut keys: BTreeMap<EdgeKey, BTreeMap<String, Vec<f64>>> = BTreeMap::new();
     for row in rows {
         let (client, client_type, server, _) = identity_of(&row.labels);
         let agent_env = row.labels.get_value(LABEL_AGENT_ENV);
-        let entry = client_type == CLIENT_TYPE_USER;
         let skip = server.is_empty()
-            || (client.is_empty() && !entry)
+            || client.is_empty()
+            || client_type == CLIENT_TYPE_USER
             || env.is_some_and(|e| e != agent_env);
         if skip {
             continue;
@@ -928,22 +942,12 @@ fn edge_series_from(rows: Vec<RangeValue>, grid: &Grid, env: Option<&str>) -> Ve
 }
 
 fn merge_variants(key: EdgeKey, variants: BTreeMap<String, Vec<f64>>, grid: &Grid) -> EdgeSeries {
-    let last = |v: &Vec<f64>| v.iter().rposition(|c| *c > 0.0).map_or(0, |i| i + 1);
-    let client_type = variants
-        .iter()
-        .max_by_key(|(client_type, v)| (last(v), (*client_type).clone()))
-        .map(|(client_type, _)| client_type.clone())
-        .unwrap_or_default();
     let mut variants = variants.into_values();
     let mut calls = variants.next().unwrap_or_else(|| vec![0.0; grid.len]);
     for v in variants {
         calls.iter_mut().zip(&v).for_each(|(sum, c)| *sum += c);
     }
-    EdgeSeries {
-        key,
-        client_type,
-        calls,
-    }
+    EdgeSeries { key, calls }
 }
 
 /// One edge per identity; a series that both sides of the narrowed read returned counts once.
@@ -2861,6 +2865,15 @@ mod tests {
         assert!(q_edge_slices(M_REQUEST_TOTAL, &filter(None, None), &[]).is_err());
     }
 
+    #[test]
+    fn test_edge_pairs_read_every_series_or_only_the_v4_ones() {
+        let every = "sum by (agent_env, trace_stream, client, server) \
+                     (increase(traces_service_graph_request_total[86400s]))";
+        assert_eq!(q_edge_pairs(86_400, false), every);
+        let v4 = every.replace("total[", "total{trace_stream!=\"\"}[");
+        assert_eq!(q_edge_pairs(86_400, true), v4);
+    }
+
     #[tokio::test]
     async fn test_edge_slices_convert_rows_and_drop_what_is_not_drawn() {
         let grid = day_grid();
@@ -2868,7 +2881,7 @@ mod tests {
         let canned = Canned {
             calls: vec![
                 slice_row(&edge_labels("s", "a", "b", ""), &grid, &[(last - 1, 2.6)]),
-                // the variant seen last gives the client type; the calls of both add up
+                // the calls of both client types add up
                 slice_row(
                     &edge_labels("s", "a", "b", "queue"),
                     &grid,
@@ -2894,15 +2907,13 @@ mod tests {
             .value;
 
         assert_eq!(read.grid, grid);
-        assert_eq!(read.calls.len(), 2);
+        assert_eq!(read.calls.len(), 1);
         let ab = &read.calls[0];
         assert_eq!((ab.key.client.as_str(), ab.key.server.as_str()), ("a", "b"));
         assert_eq!(ab.calls[last], 4.0);
         // 2.6 rounds to 3 and the other variant adds 1; the NaN point reads as no calls
         assert_eq!(ab.calls[last - 1], 4.0);
         assert_eq!(ab.calls[last - 2], 0.0);
-        assert_eq!(ab.client_type, "queue");
-        assert!(read.calls[1].is_entry());
         assert_eq!(read.failed.len(), 1);
         assert_eq!(read.failed[0].calls[last], 3.0);
         // both sides of both metrics
@@ -2910,6 +2921,22 @@ mod tests {
         assert_eq!(asked.len(), 4);
         let failed = asked.iter().filter(|q| q.contains(M_REQUEST_FAILED_TOTAL));
         assert_eq!(failed.count(), 2);
+    }
+
+    #[test]
+    fn test_a_service_named_user_keeps_its_calls_apart_from_entry_traffic() {
+        let grid = day_grid();
+        let rows = |entry: f64| {
+            vec![
+                slice_row(&edge_labels("s", "user", "b", ""), &grid, &[(3, 6.0)]),
+                slice_row(&edge_labels("s", "user", "b", "user"), &grid, &[(3, entry)]),
+            ]
+        };
+        for series in [rows(50.0), rows(0.0)].map(|r| edge_series_from(r, &grid, None)) {
+            assert_eq!(series.len(), 1);
+            assert_eq!(series[0].key.client, "user");
+            assert_eq!(series[0].calls[3], 6.0);
+        }
     }
 
     #[test]
@@ -2926,7 +2953,6 @@ mod tests {
         let summed = edge_series_from(rows, &grid, None);
         assert_eq!(summed.len(), 1);
         assert_eq!((summed[0].calls[3], summed[0].calls[9]), (7.0, 1.0));
-        assert_eq!(summed[0].client_type, "db");
     }
 
     #[tokio::test]

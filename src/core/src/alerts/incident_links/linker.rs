@@ -35,7 +35,7 @@ use super::{
         is_older_open, location_rule, outcome, pair_verdict,
     },
 };
-use crate::traces::service_graph::v4::slices::{EdgeSeries, EdgeSlices, Grid};
+use crate::traces::service_graph::v4::slices::{EdgeSeries, EdgeSlices, Grid, slice_floor};
 
 type ScopeKey = (String, String);
 
@@ -93,11 +93,12 @@ impl Linker {
             return None;
         }
         let (window_start, window_end) = evidence_window(x, y);
-        let at = window_end.min(self.grid.end());
+        // Days end on a slice end, so each is a whole number of slices.
+        let at = slice_floor(window_end.min(self.grid.end()));
         let (found, hub) = match self.picked_scope(x, y, at) {
             Ok(scope) => {
                 let window = (window_start, at);
-                self.in_scope(&scope, (sx, sy), window, baseline_end(x, y))
+                self.in_scope(&scope, (sx, sy), window, slice_floor(baseline_end(x, y)))
             }
             Err(_) => {
                 let env = x.environment.as_deref().or(y.environment.as_deref());
@@ -243,7 +244,7 @@ fn seen_up_to(scopes: &BTreeMap<ScopeKey, ScopeData>, at: i64) -> Vec<GraphEdge>
             scope
                 .calls
                 .iter()
-                .filter(|e| !e.is_entry() && carried_in_day(&scope.grid, &e.calls, at))
+                .filter(|e| carried_in_day(&scope.grid, &e.calls, at))
                 .map(|e| GraphEdge {
                     env: e.key.agent_env.clone(),
                     stream: e.key.trace_stream.clone(),
@@ -281,9 +282,9 @@ mod tests {
             .timestamp_micros()
     }
 
-    /// Thirty hours ending at the view's end: every window here, and the day before it.
+    /// Two days ending at the view's end, the longest read.
     fn grid() -> Grid {
-        Grid::spanning(wednesday() - 30 * 60 * MIN, wednesday())
+        Grid::spanning(wednesday() - 48 * 60 * MIN, wednesday())
     }
 
     fn steady(per_slice: f64) -> Vec<f64> {
@@ -306,7 +307,6 @@ mod tests {
                 client: client.to_string(),
                 server: server.to_string(),
             },
-            client_type: String::new(),
             calls,
         }
     }
@@ -551,24 +551,38 @@ mod tests {
         assert!(found.path[0].evidence.is_empty());
     }
 
-    #[test]
-    fn a_cause_failing_since_its_onset_long_before_still_links() {
-        // payments has failed 30% of its calls since its onset 16 hours ago
+    /// The pair of a checkout incident 20 minutes ago and a payments one `hours` before, with
+    /// payments failing 30% of its calls since `failing_hours` ago.
+    fn older_payments(hours: i64, failing_hours: usize) -> Option<PairLink> {
         let mut failed = vec![0.0; grid().len];
         let n = failed.len();
-        failed[n - 192..].fill(30.0);
+        failed[n - failing_hours * 12..].fill(30.0);
         let calls = checkout_calls_payments();
         let mut l = linker(
             calls,
             vec![edge(STREAM, "checkout", "payments", failed)],
             vec![],
         );
-        let payments = incident("payments-inc", "payments", 16 * 60);
-        let checkout = incident("checkout-inc", "checkout", 20);
-        let found = l
-            .link(&checkout, &payments)
-            .expect("its failures are the evidence");
+        let payments = incident("payments-inc", "payments", hours * 60);
+        l.link(&incident("checkout-inc", "checkout", 20), &payments)
+    }
+
+    #[test]
+    fn a_cause_failing_since_its_onset_long_before_still_links() {
+        let found = older_payments(16, 16).expect("its day before the onset was healthy");
         assert_eq!(found.cause.as_deref(), Some("payments-inc"));
+    }
+
+    #[test]
+    fn a_cause_that_fails_as_much_every_day_does_not_link() {
+        assert!(older_payments(16, 48).is_none());
+    }
+
+    #[test]
+    fn a_cause_whose_day_before_the_onset_was_not_read_gets_no_direction() {
+        // an onset 30 hours back puts that day's start 54.5 hours back, past the read
+        assert!(older_payments(30, 30).is_none());
+        assert!(older_payments(23, 23).is_some());
     }
 
     #[test]

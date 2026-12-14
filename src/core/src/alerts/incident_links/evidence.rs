@@ -38,7 +38,7 @@ pub struct ScopeData {
     pub calls: Vec<EdgeSeries>,
     /// Failed calls per edge key; none for a key that never failed a call.
     pub failed: Vec<EdgeSeries>,
-    /// Positions in `calls` by unordered service pair, without entry and self edges.
+    /// Positions in `calls` by unordered service pair, without self edges.
     pairs: HashMap<(String, String), Vec<usize>>,
 }
 
@@ -54,8 +54,7 @@ impl ScopeData {
         }
     }
 
-    /// The edges between `a` and `b`, either way, that carried calls in the day up to `at`;
-    /// entry edges are never links.
+    /// The edges between `a` and `b`, either way, that carried calls in the day up to `at`.
     pub fn edges_between(&self, a: &str, b: &str, at: i64) -> Vec<&EdgeSeries> {
         self.pairs
             .get(&unordered(a, b))
@@ -68,7 +67,7 @@ impl ScopeData {
 
     fn index_pairs(&mut self) {
         let edges = self.calls.iter().enumerate();
-        for (i, e) in edges.filter(|(_, e)| !e.is_entry() && e.key.client != e.key.server) {
+        for (i, e) in edges.filter(|(_, e)| e.key.client != e.key.server) {
             self.pairs
                 .entry(unordered(&e.key.client, &e.key.server))
                 .or_default()
@@ -80,6 +79,16 @@ impl ScopeData {
         let found = self.failed.iter().find(|f| f.key == edge.key);
         found.map(|f| f.calls.as_slice())
     }
+}
+
+/// An edge's failure share in the day a pair's errors are held to.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Baseline {
+    /// The day starts before the read, so a steady failure could pass for a new one.
+    Unread,
+    /// The edge carried no calls that day.
+    Quiet,
+    Share(f64),
 }
 
 /// Splits the read by (environment, trace stream).
@@ -130,7 +139,7 @@ pub fn carried_in_day(grid: &Grid, calls: &[f64], at: i64) -> bool {
 }
 
 /// Failed calls over the window's slices, held to the thresholds and to the edge's share in the
-/// day up to `baseline_end`; to the thresholds alone without that share.
+/// day up to `baseline_end`: to the thresholds alone when quiet then, none when it is unread.
 fn errors_evidence(
     grid: &Grid,
     baseline_end: i64,
@@ -146,7 +155,11 @@ fn errors_evidence(
     if ratio < MIN_FAILURE_RATIO {
         return None;
     }
-    let usual = baseline_ratio(grid, baseline_end, (calls, failed));
+    let usual = match baseline(grid, baseline_end, (calls, failed)) {
+        Baseline::Unread => return None,
+        Baseline::Quiet => None,
+        Baseline::Share(share) => Some(share),
+    };
     if usual.is_some_and(|usual| ratio < MIN_RATIO_OVER_BASELINE * usual) {
         return None;
     }
@@ -166,16 +179,20 @@ fn errors_evidence(
     ))
 }
 
-/// The edge's failure share over the day up to `end`; none without calls then, or when the read
-/// does not hold that whole day.
-fn baseline_ratio(grid: &Grid, end: i64, (calls, failed): (&[f64], &[f64])) -> Option<f64> {
-    if end - DAY < grid.start {
-        return None;
-    }
-    let (lo, hi) = grid.slices_between(end - DAY, end)?;
+fn baseline(grid: &Grid, end: i64, (calls, failed): (&[f64], &[f64])) -> Baseline {
+    let Some((lo, hi)) = grid
+        .slices_between(end - DAY, end)
+        .filter(|_| end - DAY >= grid.start)
+    else {
+        return Baseline::Unread;
+    };
     let total_calls: f64 = calls[lo..=hi].iter().sum();
     let failed_calls: f64 = failed[lo..=hi].iter().sum();
-    (total_calls > 0.0).then_some(failed_calls / total_calls)
+    if total_calls > 0.0 {
+        Baseline::Share(failed_calls / total_calls)
+    } else {
+        Baseline::Quiet
+    }
 }
 
 fn unordered(a: &str, b: &str) -> (String, String) {
@@ -232,7 +249,6 @@ mod tests {
                 client: client.to_string(),
                 server: server.to_string(),
             },
-            client_type: String::new(),
             calls,
         }
     }
@@ -361,13 +377,17 @@ mod tests {
     }
 
     #[test]
-    fn a_day_the_read_does_not_hold_whole_is_no_baseline() {
+    fn a_day_the_read_does_not_hold_whole_gives_no_evidence() {
         // a quarter of the calls failed all along: never three times the usual share
         let (calls, failed) = (steady(100.0), steady(25.0));
         assert!(errors(&calls, &failed).is_none());
-        let reaches_before_the_read = grid().start + DAY - 1;
-        let alone = errors_evidence(&grid(), reaches_before_the_read, (&calls, &failed), hour());
-        assert!(alone.is_some());
+        let reaches_before_the_read = grid().start + DAY - SLICE_MICROS;
+        let unread = errors_evidence(&grid(), reaches_before_the_read, (&calls, &failed), hour());
+        assert!(unread.is_none());
+        // a day the read holds whole, with no calls in it, leaves the five percent test alone
+        let quiet = (tail(12, 100.0), tail(12, 25.0));
+        let held = errors_evidence(&grid(), grid().start + DAY, (&quiet.0, &quiet.1), hour());
+        assert!(held.is_some());
     }
 
     #[test]
@@ -378,9 +398,7 @@ mod tests {
     }
 
     #[test]
-    fn edges_between_skip_entry_edges_and_edges_without_calls_in_the_day() {
-        let mut entry = series("user", "a", steady(5.0));
-        entry.client_type = "user".to_string();
+    fn edges_between_skip_edges_without_calls_in_the_day() {
         let mut long_ago = vec![0.0; grid().len];
         long_ago[..6].fill(5.0);
         let s = scope(
@@ -390,7 +408,6 @@ mod tests {
                 series("a", "c", steady(5.0)),
                 series("b", "d", vec![0.0; grid().len]),
                 series("c", "d", long_ago),
-                entry,
             ],
             vec![],
         );
@@ -410,7 +427,6 @@ mod tests {
         // calls more than a day before the evidence's end do not make a dependency
         assert!(pairs("c", "d", wednesday()).is_empty());
         assert_eq!(pairs("c", "d", wednesday() - 24 * HOUR).len(), 1);
-        assert!(pairs("user", "a", wednesday()).is_empty());
     }
 
     #[test]

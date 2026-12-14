@@ -31,7 +31,7 @@ use promql_service::search::CallerKind;
 
 use super::{
     linker::{Linker, PairLink},
-    rules::{DAY, LinkIncident, MICROS_PER_MINUTE, RESOLVED_GRACE, candidates, evidence_window},
+    rules::{DAY, LinkIncident, MICROS_PER_MINUTE, RESOLVED_GRACE, baseline_end, candidates},
 };
 use crate::{
     alerts::membership_provider::graph_edges_fetched,
@@ -57,6 +57,8 @@ const SLICE_READ: ReadBudget = ReadBudget {
     max_series: 3_000,
     timeout_secs: 30,
 };
+/// The slice read reaches back at most this far before its end, for the oldest baseline day.
+const MAX_READ_SPAN: i64 = 2 * DAY;
 
 type Pair = (String, String);
 
@@ -76,6 +78,14 @@ enum Ran<T> {
 struct Summary {
     pairs: usize,
     written: usize,
+}
+
+/// The pairs a pass can judge, the services to read for them, and the services a metrics
+/// selector cannot name, whose pairs stay as they are.
+struct Askable<'a> {
+    known: Vec<(&'a Pair, &'a LinkIncident, &'a LinkIncident)>,
+    services: Vec<String>,
+    skipped: Vec<String>,
 }
 
 /// Links the recent incidents of every org. `owns_claim` is read before the pass and again under
@@ -269,30 +279,21 @@ async fn judge(
     if !skipped.is_empty() {
         log::warn!("[INCIDENT_LINKS] {org}: services {skipped:?} cannot be named in a query");
     }
-    let Some(earliest) = known.iter().map(|(_, x, y)| evidence_window(x, y).0).min() else {
+    let end = now.min(latest_cohort_onset + EVIDENCE_PAD);
+    let Some(grid) = read_grid(&known, end) else {
         return Ok(BTreeMap::new());
     };
-    let end = now.min(latest_cohort_onset + EVIDENCE_PAD);
-    let grid = Grid::spanning(earliest - DAY, end);
     let filter = v4::read::ReadFilter::default();
     let slices = v4::read::fetch_edge_slices(org, &filter, &services, grid, SLICE_READ).await?;
     let slices = whole(slices, "edge slice")?;
     let hub_read = (now, CallerKind::Background);
-    let hub_edges = graph_edges_fetched(org, hub_read, SLICE_READ.timeout_secs).await?;
+    let hub_edges = graph_edges_fetched(org, hub_read, SLICE_READ.timeout_secs, true).await?;
     let hub_edges = whole(hub_edges, "hub")?;
     let mut linker = Linker::new(slices, hub_edges);
     Ok(known
         .into_iter()
         .map(|(pair, x, y)| (pair.clone(), linker.link(x, y)))
         .collect())
-}
-
-/// The pairs a pass can judge, the services to read for them, and the services a metrics
-/// selector cannot name, whose pairs stay as they are.
-struct Askable<'a> {
-    known: Vec<(&'a Pair, &'a LinkIncident, &'a LinkIncident)>,
-    services: Vec<String>,
-    skipped: Vec<String>,
 }
 
 fn askable<'a>(pairs: &'a BTreeSet<Pair>, by_id: &HashMap<&str, &'a LinkIncident>) -> Askable<'a> {
@@ -321,6 +322,16 @@ fn askable<'a>(pairs: &'a BTreeSet<Pair>, by_id: &HashMap<&str, &'a LinkIncident
         services: services.into_iter().collect(),
         skipped: skipped.into_iter().collect(),
     }
+}
+
+/// From the oldest baseline day to `end`, reaching back at most [MAX_READ_SPAN]; a pair's window
+/// and dependency day start after its baseline day. None without pairs.
+fn read_grid(known: &[(&Pair, &LinkIncident, &LinkIncident)], end: i64) -> Option<Grid> {
+    let oldest = known
+        .iter()
+        .map(|(_, x, y)| baseline_end(x, y) - DAY)
+        .min()?;
+    Some(Grid::spanning(oldest.max(end - MAX_READ_SPAN), end))
 }
 
 /// A partial read fails the pass, so the org's stored verdicts stay as they are.
@@ -496,6 +507,19 @@ mod tests {
 
     fn pair(a: &str, b: &str) -> Pair {
         (a.to_string(), b.to_string())
+    }
+
+    #[test]
+    fn the_read_starts_at_the_oldest_baseline_day_but_at_most_two_days_back() {
+        let ab = pair("a", "b");
+        let (a, b) = (incident("a", "checkout", 50), incident("b", "payments", 20));
+        let old = incident("old", "ledger", 30 * 60);
+        assert!(read_grid(&[], NOW).is_none());
+        let recent = read_grid(&[(&ab, &a, &b)], NOW).unwrap();
+        assert_eq!(recent.start, NOW - 80 * MIN - DAY);
+        assert_eq!(recent.end(), NOW);
+        let bounded = read_grid(&[(&ab, &a, &b), (&ab, &old, &b)], NOW).unwrap();
+        assert_eq!(bounded.start, NOW - MAX_READ_SPAN);
     }
 
     fn desired(entries: Vec<(Pair, Option<PairLink>)>) -> BTreeMap<Pair, Option<PairLink>> {

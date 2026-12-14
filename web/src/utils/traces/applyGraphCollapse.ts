@@ -76,6 +76,11 @@ const kindOf = (n: GNode) => (n.service_type ? n.service_type : "service");
 const groupId = (kind: string, caller: string | null) =>
   `${GROUP_PREFIX}${kind}${GROUP_SEP}${caller ?? ""}`;
 
+// A folded edge copies its first member, so it keeps `no_traffic` only while every member has it.
+const foldNoTraffic = (into: GEdge, e: GEdge) => {
+  if (into.no_traffic && !e.no_traffic) into.no_traffic = false;
+};
+
 /** Extract the kind from a boundary id (for click→toggle). */
 export function groupKind(id: string): string | null {
   if (!id.startsWith(GROUP_PREFIX)) return null;
@@ -179,6 +184,7 @@ export function applyGraphCollapse(
     if (ce) {
       ce.total_requests += e.total_requests || 0;
       ce.failed_requests += e.failed_requests || 0;
+      foldNoTraffic(ce, e);
     } else {
       callerEdge.set(ck, {
         ...e,
@@ -195,6 +201,7 @@ export function applyGraphCollapse(
     if (me) {
       me.total_requests += e.total_requests || 0;
       me.failed_requests += e.failed_requests || 0;
+      foldNoTraffic(me, e);
     } else {
       memberEdge.set(mk, {
         ...e,
@@ -263,6 +270,7 @@ export function applyGraphCollapse(
     if (ex) {
       ex.total_requests += e.total_requests || 0;
       ex.failed_requests += e.failed_requests || 0;
+      foldNoTraffic(ex, e);
     } else {
       edgeMap.set(key, e);
     }

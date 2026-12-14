@@ -20,7 +20,9 @@ import {
   convertServiceGraphToTree,
   STILL_EDGE_CAP,
 } from "./convertTraceData";
+import * as echarts from "echarts";
 import serviceGraphSource from "@/plugins/traces/ServiceGraph.vue?raw";
+import { dedupeHoverEdges, hoverLinks } from "@/plugins/traces/composables/useGraphEdgeHover";
 
 // The vendor logos are fetched assets, absent from a clean checkout.
 vi.mock("./modelVendorLogo", () => ({
@@ -106,25 +108,58 @@ describe("edges that never animate", () => {
   });
 
   describe("the flow animation rule", () => {
-    const rule = serviceGraphSource.match(
-      /\.graph-container :deep\((svg path\[stroke-dasharray\]:not\(\[[^\]]+\]\))\)/,
-    );
-    const animated = (markup: string) => {
-      const host = document.createElement("div");
-      host.innerHTML = `<svg>${markup}</svg>`;
-      return host.querySelectorAll(rule![1]).length;
+    const rule = [
+      ...serviceGraphSource.matchAll(
+        /\.graph-container :deep\((svg path\[[^\]]+\]:not\(\[[^\]]+\]\))\)/g,
+      ),
+    ]
+      .map((m) => m[1])
+      .join(", ");
+    const rendered = (hovered?: string) => {
+      const { options } = convertServiceGraphToNetwork(
+        graph,
+        "layered",
+        undefined,
+        false,
+        undefined,
+        1200,
+        700,
+        false,
+        overlay,
+      );
+      const chart = echarts.init(null as any, null, {
+        renderer: "svg",
+        ssr: true,
+        width: 1200,
+        height: 700,
+      });
+      try {
+        chart.setOption(options);
+        if (hovered) {
+          // A hover replaces the links the way ServiceGraph does, incident links last.
+          const incidentLinks = options.series[0].links.filter((l: any) => l.is_incident_link);
+          const callLinks = hoverLinks(dedupeHoverEdges(graph.edges), hovered);
+          chart.setOption({ series: [{ links: [...callLinks, ...incidentLinks] }] });
+        }
+        const host = document.createElement("div");
+        host.innerHTML = chart.renderToSVGString();
+        return {
+          dashed: host.querySelectorAll('path[stroke-dasharray], path[style*="stroke-dasharray"]')
+            .length,
+          animated: host.querySelectorAll(rule).length,
+        };
+      } finally {
+        chart.dispose();
+      }
     };
 
-    it("skips a marked path whatever its dash became under zoom", () => {
-      expect(rule).not.toBeNull();
-      expect(animated('<path stroke-dasharray="2,4" stroke-linecap="round" />')).toBe(0);
-      expect(animated('<path stroke-dasharray="1.6,3.2" stroke-linecap="round" />')).toBe(0);
-      expect(animated('<path stroke-dasharray="9,7.5" stroke-linecap="round" />')).toBe(0);
+    it("leaves the drawn dashed incident link still", () => {
+      expect(rule).toContain("svg path[stroke-dasharray]");
+      expect(rendered()).toEqual({ dashed: 1, animated: 0 });
     });
 
-    it("still animates a dashed hover edge, at any scale", () => {
-      expect(animated('<path stroke-dasharray="14,8" />')).toBe(1);
-      expect(animated('<path stroke-dasharray="28,16" />')).toBe(1);
+    it("still animates the dashed call edges of a hovered node", () => {
+      expect(rendered("payments")).toEqual({ dashed: 3, animated: 2 });
     });
   });
 });

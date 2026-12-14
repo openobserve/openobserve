@@ -550,10 +550,16 @@ async fn topology_v4(
 ) -> Result<ServiceGraphData, anyhow::Error> {
     use super::v4::read::fetch_topology;
 
-    let (input, meta, source) = fetch_topology(org_id, filter, start_time, end_time).await?;
+    let Fetched {
+        value: (input, meta, source),
+        warnings,
+    } = fetch_topology(org_id, filter, start_time, end_time).await?;
     let live = build_live(input, around.as_deref());
     let built = match &around {
-        Some(names) => Some(neighbourhood(org_id, filter, names, end_time, source).await),
+        Some(names) => {
+            let read = neighbourhood(org_id, filter, names, end_time, (source, &warnings));
+            Some(read.await)
+        }
         None => None,
     };
     Ok(graph_with_neighbourhood(live, meta, built))
@@ -583,15 +589,22 @@ fn graph_with_neighbourhood(
 }
 
 /// The graph of the edges touching `names` in the day before `end_time`, read from the series
-/// the live read used.
+/// the live read used; none when that read was partial, as a live edge it missed would look idle.
 #[cfg(feature = "enterprise")]
 async fn neighbourhood(
     org_id: &str,
     filter: &ReadFilter,
     names: &[String],
     end_time: i64,
-    source: Source,
+    (source, live_warnings): (Source, &[String]),
 ) -> Result<Graph, NeighbourhoodStatus> {
+    if !live_warnings.is_empty() {
+        log::warn!(
+            "[ServiceGraph] live read for org '{org_id}' may be partial, neighbourhood left out: \
+             {live_warnings:?}"
+        );
+        return Err(NeighbourhoodStatus::Truncated);
+    }
     let budget = ReadBudget {
         max_series: NEIGHBOURHOOD_MAX_ROWS,
         timeout_secs: NEIGHBOURHOOD_TIMEOUT_SECS,
@@ -2373,12 +2386,46 @@ mod tests {
             );
         }
 
+        #[tokio::test]
+        async fn test_a_partial_live_read_adds_no_idle_dependencies() {
+            let names = ["a".to_string()];
+            let partial = ["a querier did not answer".to_string()];
+            let read = (Source::V4, partial.as_slice());
+            let built = neighbourhood("org", &ReadFilter::default(), &names, 0, read).await;
+            assert!(matches!(built, Err(NeighbourhoodStatus::Truncated)));
+            let (nodes, edges) = live_graph();
+            let graph = graph_with_neighbourhood(
+                (nodes, edges, vec![]),
+                TopologyMeta::default(),
+                Some(built),
+            );
+            assert_eq!(
+                graph.meta.unwrap().neighbourhood,
+                Some(NeighbourhoodStatus::Truncated)
+            );
+            assert!(graph.edges.iter().all(|e| !e.no_traffic));
+            assert!(graph.nodes.iter().all(|n| !n.no_traffic));
+        }
+
         #[test]
         fn test_a_response_without_a_neighbourhood_keeps_its_shape() {
+            let keys = |v: &serde_json::Value| {
+                let mut keys: Vec<String> = v.as_object().unwrap().keys().cloned().collect();
+                keys.sort();
+                keys
+            };
             let (nodes, edges) = live_graph();
-            let json = serde_json::to_value((&nodes, &edges)).unwrap();
-            assert!(json[0][0].get("no_traffic").is_none());
-            assert!(json[1][0].get("no_traffic").is_none());
+            let meta = TopologyMeta {
+                source: "v4".to_string(),
+                ..Default::default()
+            };
+            let graph = graph_with_neighbourhood((nodes, edges, vec![]), meta, None);
+            let json = serde_json::to_value(&graph).unwrap();
+            assert_eq!(keys(&json), ["edges", "meta", "nodes"]);
+            assert_eq!(keys(&json["meta"]), ["source", "unresolved"]);
+            let items = json["nodes"].as_array().unwrap().iter();
+            let items = items.chain(json["edges"].as_array().unwrap());
+            assert!(items.flat_map(keys).all(|key| key != "no_traffic"));
         }
     }
 }

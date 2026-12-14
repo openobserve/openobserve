@@ -61,7 +61,7 @@ impl MembershipProvider for ServerProvider {
 
     async fn graph_edges(&self, org_id: &str, at: i64) -> anyhow::Result<Vec<GraphEdge>> {
         Ok(
-            graph_edges_fetched(org_id, (at, CallerKind::Interactive), 0)
+            graph_edges_fetched(org_id, (at, CallerKind::Interactive), 0, false)
                 .await?
                 .value,
         )
@@ -92,13 +92,14 @@ impl MembershipProvider for ServerProvider {
 }
 
 /// The edges that carried calls in the last 24 hours, with the engine's warnings; a
-/// `timeout_secs` of 0 is the engine's default.
+/// `timeout_secs` of 0 is the engine's default. `v4_only` is as in [q_edge_pairs].
 pub async fn graph_edges_fetched(
     org_id: &str,
     (at, kind): (i64, CallerKind),
     timeout_secs: i64,
+    v4_only: bool,
 ) -> anyhow::Result<Fetched<Vec<GraphEdge>>> {
-    let query = q_edge_pairs(GRAPH_RANGE_SECS);
+    let query = q_edge_pairs(GRAPH_RANGE_SECS, v4_only);
     let rows = instant_fetched(org_id, &query, (at, kind), timeout_secs).await?;
     let value = edge_pairs_from(&rows.value)
         .into_iter()

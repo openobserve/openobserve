@@ -216,6 +216,27 @@ describe("applyGraphCollapse — collapse", () => {
   });
 });
 
+describe("applyGraphCollapse — folded edges", () => {
+  const foldedNoTraffic = (...quiet: boolean[]) => {
+    const deps = quiet.map((_, i) => N(`d${i}`, "database"));
+    const edges = quiet.map((q, i) => ({
+      from: "a",
+      to: `d${i}`,
+      total_requests: q ? 0 : 5,
+      failed_requests: 0,
+      ...(q ? { no_traffic: true } : {}),
+    }));
+    const out = applyGraphCollapse({ nodes: [N("a"), ...deps], edges }, st({ mode: "collapsed" }));
+    return !!out.edges.find((e) => e.to === "__group_database__a")?.no_traffic;
+  };
+
+  it("has no traffic only when no edge folded into it carried any", () => {
+    expect(foldedNoTraffic(true, true)).toBe(true);
+    expect(foldedNoTraffic(true, false)).toBe(false);
+    expect(foldedNoTraffic(false, true)).toBe(false);
+  });
+});
+
 describe("applyGraphCollapse — boundary members", () => {
   it("lists the members a boundary actually holds after filtering", () => {
     const out = applyGraphCollapse(
