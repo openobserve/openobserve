@@ -28,7 +28,7 @@ use config::{
     utils::sql::quote_like_pattern,
 };
 use o2_enterprise::enterprise::security::sigma::{
-    self, ApplicableRule, CatalogRule, MitreCoverage,
+    self, ApplicableRule, CatalogRule,
     attack::{MatrixDetection, matrix_detection},
     catalog::{self, SourceLogsource},
     compile::{CompiledSigma, UnseenField},
@@ -40,7 +40,6 @@ use openobserve_core::{alerts::alert::get_by_id, auth::UserEmail};
 use search_service::input::SearchInput;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use utoipa::{IntoParams, ToSchema};
 
 use super::security_allowed;
 use crate::common::meta::http::HttpResponse as MetaHttpResponse;
@@ -51,13 +50,13 @@ const MAX_RULE_YAML: usize = 256 * 1024;
 /// Evidence rows shown per fired group.
 const EVIDENCE_ROWS: i64 = 50;
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
 pub struct SigmaCatalogError {
     pub message: String,
     pub yaml: String,
 }
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
 pub struct SigmaCatalogResponse {
     /// Single-event rules, then correlations.
     pub rules: Vec<CatalogRule>,
@@ -65,7 +64,7 @@ pub struct SigmaCatalogResponse {
     pub errors: Vec<SigmaCatalogError>,
 }
 
-#[derive(Debug, Default, Deserialize, ToSchema)]
+#[derive(Debug, Default, Deserialize)]
 pub struct SigmaCompileRequest {
     /// A pasted rule or correlation file; takes precedence over `rule_id`.
     #[serde(default)]
@@ -90,7 +89,7 @@ pub struct SigmaCompileRequest {
 }
 
 /// The OCSF class guard a rule runs under on an OCSF-native stream.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OcsfBridge {
     pub class_uid: u32,
@@ -98,7 +97,7 @@ pub struct OcsfBridge {
     pub product: Option<String>,
 }
 
-#[derive(Debug, Default, Serialize, ToSchema)]
+#[derive(Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SigmaCompileResponse {
     /// The rule that was compiled.
@@ -121,7 +120,7 @@ pub struct SigmaCompileResponse {
     pub unseen_fields: Vec<UnseenField>,
 }
 
-#[derive(Debug, Deserialize, IntoParams)]
+#[derive(Debug, Deserialize)]
 pub struct EvidenceParams {
     /// The firing's trigger-row timestamp, in microseconds.
     pub firing_time: i64,
@@ -131,16 +130,15 @@ pub struct EvidenceParams {
 }
 
 /// One group a firing fired on and the events behind it.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
 pub struct EvidenceGroup {
     #[serde(flatten)]
     pub group: FiredGroup,
     pub sql: String,
-    #[schema(value_type = Vec<Object>)]
     pub rows: Vec<Value>,
 }
 
-#[derive(Debug, Default, Serialize, ToSchema)]
+#[derive(Debug, Default, Serialize)]
 pub struct DetectionEvidence {
     pub stream: String,
     pub correlation: bool,
@@ -152,30 +150,6 @@ pub struct DetectionEvidence {
     pub error: Option<String>,
 }
 
-/// GetSigmaCatalog
-#[utoipa::path(
-    get,
-    path = "/{org_id}/security/sigma/catalog",
-    context_path = "/api",
-    tag = "Security",
-    operation_id = "GetSigmaCatalog",
-    summary = "The shipped Sigma detection catalog",
-    description = "Every built-in Sigma rule and correlation with its metadata, YAML and the source types it applies to",
-    security(
-        ("Authorization" = [])
-    ),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-    ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = SigmaCatalogResponse),
-        (status = 403, description = "Forbidden", content_type = "application/json"),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Security", "operation": "list"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    ),
-)]
 pub async fn get_catalog(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
@@ -200,33 +174,6 @@ pub async fn get_catalog(
     })
 }
 
-/// CompileSigmaRule
-#[utoipa::path(
-    post,
-    path = "/{org_id}/security/sigma/compile",
-    context_path = "/api",
-    tag = "Security",
-    operation_id = "CompileSigmaRule",
-    summary = "Compile a Sigma rule for a stream",
-    description = "Compiles a catalog or pasted Sigma rule against a stream's columns into the SQL predicate (and, for a correlation, the grouped query) a detection runs, or the reason it cannot run; with no rule, compiles every catalog rule for the source. Read-only",
-    security(
-        ("Authorization" = [])
-    ),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-    ),
-    request_body(content = SigmaCompileRequest, description = "Rule, source type and stream", content_type = "application/json"),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = SigmaCompileResponse),
-        (status = 400, description = "Bad Request", content_type = "application/json"),
-        (status = 403, description = "Forbidden", content_type = "application/json"),
-        (status = 404, description = "Rule not found", content_type = "application/json"),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Security", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    ),
-)]
 pub async fn compile(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
@@ -282,30 +229,6 @@ pub async fn compile(
     }
 }
 
-/// GetMitreCoverage
-#[utoipa::path(
-    get,
-    path = "/{org_id}/security/mitre/coverage",
-    context_path = "/api",
-    tag = "Security",
-    operation_id = "GetMitreCoverage",
-    summary = "ATT&CK coverage of the catalog and the org's detections",
-    description = "The ATT&CK Enterprise matrix with the shipped Sigma rules (correlations included) and the org's SIEM detections placed on it, and the coverage summary; firing counts are not included",
-    security(
-        ("Authorization" = [])
-    ),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-    ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = MitreCoverage),
-        (status = 403, description = "Forbidden", content_type = "application/json"),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Security", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    ),
-)]
 pub async fn get_mitre_coverage(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
@@ -317,33 +240,6 @@ pub async fn get_mitre_coverage(
     MetaHttpResponse::json(sigma::coverage(&detections, &[]))
 }
 
-/// GetDetectionEvidence
-#[utoipa::path(
-    get,
-    path = "/{org_id}/security/detections/{alert_id}/evidence",
-    context_path = "/api",
-    tag = "Security",
-    operation_id = "GetDetectionEvidence",
-    summary = "The events behind one detection firing",
-    description = "For each group a SIEM detection firing fired on, the query and rows that made it fire: for a correlation the group's own events (each counted value once), for a single-event rule the matches inside the firing's own event range",
-    security(
-        ("Authorization" = [])
-    ),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("alert_id" = String, Path, description = "The detection's alert id"),
-        EvidenceParams,
-    ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = DetectionEvidence),
-        (status = 403, description = "Forbidden", content_type = "application/json"),
-        (status = 404, description = "Detection not found", content_type = "application/json"),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Security", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    ),
-)]
 pub async fn get_detection_evidence(
     Path((org_id, alert_id)): Path<(String, String)>,
     Query(params): Query<EvidenceParams>,
