@@ -407,8 +407,13 @@ class AnomalyDetectionPage {
         await this.selectQueryMode('custom_sql');
         const editor = this.page.locator(this.selectors.customSql);
         await expect(editor).toBeVisible({ timeout: 15000 });
-        await expect.poll(async () => ((await this.monaco.getContent(editor)) || '').trim(), { timeout: 15000 }).not.toBe('');
-        return this.monaco.getContent(editor);
+        await expect.poll(async () => ((await this.monaco.getValue(editor)) ?? '').trim(), { timeout: 15000 }).not.toBe('');
+        return this.monaco.getValue(editor);
+    }
+
+    /** The query an untouched SQL editor is seeded with, as AnomalyDetectionConfig.schema.ts buildAnomalyDefaultSql writes it. */
+    anomalyDefaultSql(streamName, intervalValue, intervalUnit) {
+        return `SELECT histogram(_timestamp, '${intervalValue}${intervalUnit}') AS time_bucket, count(*) AS value\nFROM "${streamName}"\nGROUP BY time_bucket\nORDER BY time_bucket`;
     }
 
     async selectDetectionFunction(fn) {

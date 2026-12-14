@@ -4205,13 +4205,12 @@ export class AlertsPage {
         return [];
     }
 
-    /**
-     * Get notification element (Scheduled features test).
-     * OToast renders with data-test="o-toast-success|error|default" or message data-test="o-toast-message".
-     * @returns {Locator}
-     */
-    getNotification() {
-        return this.page.locator('[data-test-variant="success"], [data-test-variant="default"], [data-test="o-toast-message"]').first();
+    /** A copy confirms as a "Copied" bubble on its button, or as a success toast when no side has room. */
+    getCopySuccessConfirmation(message) {
+        return this.page
+            .locator('[data-test="copy-confirm"][data-test-variant="success"], [data-test^="o-toast-"][data-test-variant="success"]')
+            .filter({ hasText: message, visible: true })
+            .first();
     }
 
     /**
@@ -4222,30 +4221,9 @@ export class AlertsPage {
         return this.page.getByText('Alert Setup');
     }
 
-    /**
-     * Returns whether the legacy "Preview is not available in SQL mode" message
-     * is present in the chart preview area. PR #10470 removed this message
-     * (SQL mode now renders preview charts). Used as a negative assertion.
-     * Returns an object exposing isVisible() to keep the existing spec API stable.
-     */
+    /** The "Preview is not available in SQL mode" text PR #10470 removed, anywhere on the page; asserted absent. */
     getPreviewNotAvailableMessage() {
-        const page = this.page;
-        const chartContainer = this.locators.alertPreviewChart;
-        return {
-            isVisible: async ({ timeout = 3000 } = {}) => {
-                const start = Date.now();
-                while (Date.now() - start < timeout) {
-                    const present = await page.evaluate((sel) => {
-                        const root = document.querySelector(sel) || document.body;
-                        return /Preview is not available in SQL mode/i.test(root?.textContent || '');
-                    }, chartContainer).catch(() => false);
-                    if (present) return true;
-                    if (timeout <= 250) break;
-                    await new Promise(r => setTimeout(r, 200));
-                }
-                return false;
-            }
-        };
+        return this.page.getByText(/Preview is not available in SQL mode/i);
     }
 
     /**

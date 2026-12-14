@@ -579,17 +579,23 @@ test.describe('Alerts Form Validation', { tag: ['@alerts-form-validation', '@P0'
       testLogger.info('Refresh destinations button is visible and clickable');
     });
 
-    // Cooldown is "required, ≥ 0" (AlertSettings.schema.ts makeSilenceSchema): 0 is a legal value, so it must stay error-free.
-    test('should accept 0 as the silence duration without a validation error', {
+    // en-US alerts.validation.silenceNonNegative (#13227, unchanged by #17703): "greater than or equal to 0".
+    test('should reject a negative silence duration and accept 0', {
       tag: ['@alerts-form-validation', '@P1'],
     }, async ({ page }) => {
       const silenceInput = fvPage.getAlertSettingsSilenceDurationLocator();
+      const silenceError = fvPage.getAlertSettingsSilenceErrorLocator();
+      await silenceInput.fill('-1');
+      await silenceInput.press('Tab');
+      await expect(silenceError).toBeVisible({ timeout: 10000 });
+      await expect(silenceError).toContainText('Cooldown period should be greater than or equal to 0');
+
+      // The -1 error proved the hook and its timing, so its removal is the signal that 0 validated.
       await silenceInput.fill('0');
       await silenceInput.press('Tab');
-
       await expect(silenceInput).toHaveValue('0');
-      await expect(fvPage.getAlertSettingsSilenceErrorLocator()).toHaveCount(0);
-      testLogger.info('Silence duration 0 accepted with no validation error');
+      await expect(silenceError).toHaveCount(0, { timeout: 10000 });
+      testLogger.info('Silence duration -1 rejected, 0 accepted');
     });
   });
 });

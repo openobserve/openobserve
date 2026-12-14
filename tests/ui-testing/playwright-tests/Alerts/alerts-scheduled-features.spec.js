@@ -325,8 +325,9 @@ test.describe("Scheduled Alert Features", () => {
 
         await expect(pm.alertsPage.getAlertDetailsCopyConditionsButtonLocator()).toBeVisible({ timeout: 10000 });
         await pm.alertsPage.clickAlertDetailsCopyButton();
-        await expect(pm.alertsPage.getNotification()).toBeVisible({ timeout: 5000 });
-        testLogger.info('Copy notification appeared');
+        // common.itemCopiedSuccessfully with alerts.alertDetails.sqlQuery: the API alert is a SQL alert.
+        await expect(pm.alertsPage.getCopySuccessConfirmation('SQL Query Copied Successfully!')).toBeVisible({ timeout: 5000 });
+        testLogger.info('Copy confirmation appeared');
 
         testLogger.info('=== PHASE 6: Close dialog and verify ===');
 
@@ -412,14 +413,13 @@ test.describe("Scheduled Alert Features", () => {
 
         testLogger.info('=== PHASE 3: Verify preview chart is visible ===');
 
-        // The preview chart should now render for SQL mode (PR #10470 change)
-        // Verify the old "not available" message is gone regardless
-        await expect(pm.alertsPage.getPreviewNotAvailableMessage()).toBeHidden({ timeout: 3000 });
-        testLogger.info('SQL "not available" message is gone');
-
         // Verify preview chart rendered (PR #10470 enables SQL mode chart preview)
         await expect(pm.alertsPage.getAlertPreviewChartLocator()).toBeVisible({ timeout: 10000 });
         testLogger.info('SQL preview chart is visible');
+
+        // Checked once the chart is up, so a message rendered with it would already be there.
+        await expect(pm.alertsPage.getPreviewNotAvailableMessage()).toHaveCount(0);
+        testLogger.info('SQL "not available" message is gone');
 
         testLogger.info('=== PHASE 4: Clean up - go back ===');
         await pm.alertsPage.clickBackButton();
@@ -489,9 +489,8 @@ test.describe("Scheduled Alert Features", () => {
         const statusText = await pm.alertsPage.getEvaluationStatusText();
         testLogger.info('Evaluation status indicator visible', { text: statusText });
 
-        // The rail verdict is a sentence: "Would alert now: ..." or "Quiet now: ..."
-        const hasExpectedText = /would alert now|quiet now|over the threshold/i.test(statusText);
-        expect(hasExpectedText).toBe(true);
+        // COUNT(*) returns one row, which meets ">= 1", so alerts.verdict.fires (48e220f385) is the only right verdict.
+        expect(statusText).toMatch(/^Would alert now: /);
         testLogger.info('Status indicator has expected text');
 
         testLogger.info('=== PHASE 5: Clean up - go back ===');

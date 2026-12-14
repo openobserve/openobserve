@@ -418,15 +418,23 @@ test.describe('Anomaly Detection', () => {
     test('switching to SQL carries the builder configuration into the query', {
       tag: ['@anomaly', '@P0', '@smoke', '@all'],
     }, async () => {
-      await pm.anomalyDetectionPage.selectDetectionFunction('count');
-      await pm.anomalyDetectionPage.setHistogramInterval(5, 'm');
+      // Every pick differs from the default (count, 5m, no filter), so only a real carry-over can produce them.
+      await pm.anomalyDetectionPage.selectDetectionFunction('avg');
+      await pm.anomalyDetectionPage.selectDetectionFunctionField('took');
+      await pm.anomalyDetectionPage.setHistogramInterval(7, 'm');
+      await pm.anomalyDetectionPage.addFilter('kubernetes_namespace_name', '=', 'ziox');
 
       const sql = await pm.anomalyDetectionPage.getBuilderSqlViaSqlMode();
       // The anomaly query must alias its time column as time_bucket and its
       // measure as value — that contract is what the seeded query proves.
-      expect(sql).toContain('time_bucket');
-      expect(sql).toContain('value');
+      expect(sql).toContain("histogram(_timestamp, '7m') AS time_bucket");
+      expect(sql).toContain('avg(took) AS value');
+      expect(sql).toMatch(/WHERE\s+kubernetes_namespace_name = 'ziox'/);
       expect(sql).toContain(testStreamName);
+      expect(sql).not.toContain('count(*)');
+      for (const [value, unit] of [[7, 'm'], [5, 'm']]) {
+        expect(sql.trim()).not.toBe(pm.anomalyDetectionPage.anomalyDefaultSql(testStreamName, value, unit));
+      }
     });
 
     test('custom_sql mode swaps the builder measure for the SQL editor', {
@@ -436,6 +444,7 @@ test.describe('Anomaly Detection', () => {
       await expect(pm.anomalyDetectionPage.getCustomSqlLocator()).toBeHidden();
       await pm.anomalyDetectionPage.selectQueryMode('custom_sql');
       await expect(pm.anomalyDetectionPage.getCustomSqlLocator()).toBeVisible();
+      // The fixed measure alias the server builds and reads (src/core/src/anomaly_detection.rs `AS value`).
       await expect(pm.anomalyDetectionPage.getMeasureSqlValueLocator()).toHaveText('value');
       await expect(pm.anomalyDetectionPage.getDetectionFunctionLocator()).toBeHidden();
     });
