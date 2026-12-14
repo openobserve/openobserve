@@ -10491,7 +10491,7 @@
     },
     "queryTypeSelector": {
       "changeQueryMode": "Querymodus wijzigen",
-      "changeQueryModeConfirm": "Weet u zeker dat u de querymodus wilt wijzigen? De opgeslagen gegevens voor X-as, Y-as en filters worden gewist."
+      "changeQueryModeConfirm": "Weet u zeker dat u de querymodus wilt wijzigen? De velden en filters die u hebt toegevoegd, worden gewist."
     },
     "customChartConfirmDialog": {
       "alsoReplaceQuery": "Vervang query ook door voorbeeldquery",
@@ -10572,6 +10572,9 @@
       "flameGraphTopStacksBody": "De query heeft de rijlimiet bereikt, dus alleen de top {count} stack wordt getekend en het totaal telt alleen die stack. | De query heeft de rijlimiet bereikt, dus alleen de top {count} stacks worden getekend en het totaal telt alleen die stacks.",
       "flameGraphQueryOrderStacksChip": "{count} stack in queryvolgorde | {count} stacks in queryvolgorde",
       "flameGraphQueryOrderStacksBody": "De query heeft de rijlimiet bereikt zonder op waarde te sorteren, grootste eerst, dus {count} stack wordt in de volgorde van de query getekend, de grootste kan ontbreken en het totaal telt alleen die stack. Sorteer op waarde, grootste eerst, om de grootste te behouden. | De query heeft de rijlimiet bereikt zonder op waarde te sorteren, grootste eerst, dus {count} stacks worden in de volgorde van de query getekend, de grootste kan ontbreken en het totaal telt alleen die stacks. Sorteer op waarde, grootste eerst, om de grootste te behouden.",
+      "unmappedTextChip": "{count} niet-toegewezen waarde | {count} niet-toegewezen waarden",
+      "unmappedTextTitle": "Niet-toegewezen tekstwaarden",
+      "unmappedTextBody": "Het waardeveld moet numeriek of toegewezen zijn: {count} cel bevat tekst zonder waardetoewijzing. | Het waardeveld moet numeriek of toegewezen zijn: {count} cellen bevatten tekst zonder waardetoewijzing.",
       "boxplotCappedChip": "Steekproefstatistieken",
       "boxplotCappedTitle": "Statistieken alleen van de eerste rijen",
       "boxplotCappedBody": "Statistieken gebruiken alleen de eerste {count} rij die de query heeft opgeleverd. De builder-modus geeft exacte statistieken. | Statistieken gebruiken alleen de eerste {count} rijen die de query heeft opgeleverd. De builder-modus geeft exacte statistieken.",
@@ -10871,8 +10874,11 @@
       "hostmapNoData": "Geen gegevens",
       "hostmapNoGroup": "(geen)",
       "hostmapCellCap": "{shown} van {total} cellen weergegeven.",
+      "hostmapCellCapAtLeast": "{shown} van ten minste {total} cellen weergegeven.",
+      "hostmapRowsCut": "Resultaten gestopt bij {rows} rijen; sommige hosts kunnen ontbreken.",
       "hostmapValueNotNumeric": "Het veld Waarde moet numeriek of gekoppeld zijn: voeg een waardetoewijzing toe voor de tekstwaarden",
       "hostmapTextUnmapped": "Geen getal en geen overeenkomende waardetoewijzing",
+      "hostmapUnmappedText": "Niet-toegewezen tekst",
       "hostmapGroupHighest": "Hoogste: {value}",
       "hostmapDuplicate": "{count} cel deelt deze naam | {count} cellen delen deze naam",
       "hostmapMoreLabels": "+{count} extra label | +{count} extra labels",

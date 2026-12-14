@@ -10491,7 +10491,7 @@
     },
     "queryTypeSelector": {
       "changeQueryMode": "쿼리 모드 변경",
-      "changeQueryModeConfirm": "쿼리 모드를 변경하시겠습니까? X축, Y축 및 필터에 저장된 데이터가 삭제됩니다."
+      "changeQueryModeConfirm": "쿼리 모드를 변경하시겠습니까? 추가한 필드와 필터가 지워집니다."
     },
     "customChartConfirmDialog": {
       "alsoReplaceQuery": "또한 예제 쿼리로 쿼리 대체",
@@ -10572,6 +10572,9 @@
       "flameGraphTopStacksBody": "쿼리가 행 제한에 도달하여 상위 {count}개 스택만 그려지고 합계에도 그것만 포함됩니다. | 쿼리가 행 제한에 도달하여 상위 {count}개 스택만 그려지고 합계에도 그것만 포함됩니다.",
       "flameGraphQueryOrderStacksChip": "쿼리 순서대로 {count}개 스택 | 쿼리 순서대로 {count}개 스택",
       "flameGraphQueryOrderStacksBody": "쿼리가 값을 기준으로 내림차순 정렬하지 않은 채 행 제한에 도달하여, {count}개 스택이 쿼리 순서대로 그려지고 가장 큰 스택이 누락될 수 있으며 합계에는 그것만 포함됩니다. 가장 큰 스택을 유지하려면 값을 기준으로 내림차순 정렬하세요. | 쿼리가 값을 기준으로 내림차순 정렬하지 않은 채 행 제한에 도달하여, {count}개 스택이 쿼리 순서대로 그려지고 가장 큰 스택이 누락될 수 있으며 합계에는 그것만 포함됩니다. 가장 큰 스택을 유지하려면 값을 기준으로 내림차순 정렬하세요.",
+      "unmappedTextChip": "매핑되지 않은 값 {count}개 | 매핑되지 않은 값 {count}개",
+      "unmappedTextTitle": "매핑되지 않은 텍스트 값",
+      "unmappedTextBody": "값 필드는 숫자이거나 매핑되어야 합니다: {count}개 셀에 값 매핑이 없는 텍스트가 있습니다. | 값 필드는 숫자이거나 매핑되어야 합니다: {count}개 셀에 값 매핑이 없는 텍스트가 있습니다.",
       "boxplotCappedChip": "샘플링된 통계",
       "boxplotCappedTitle": "처음 몇 개 행만 사용한 통계",
       "boxplotCappedBody": "통계는 쿼리가 반환한 처음 {count}개 행만 사용합니다. 빌더 모드에서는 정확한 통계를 제공합니다. | 통계는 쿼리가 반환한 처음 {count}개 행만 사용합니다. 빌더 모드에서는 정확한 통계를 제공합니다.",
@@ -10871,8 +10874,11 @@
       "hostmapNoData": "데이터 없음",
       "hostmapNoGroup": "(없음)",
       "hostmapCellCap": "{total}개 셀 중 {shown}개 표시 중.",
+      "hostmapCellCapAtLeast": "최소 {total}개 셀 중 {shown}개 표시 중.",
+      "hostmapRowsCut": "결과가 {rows}개 행에서 중단되었습니다. 일부 호스트가 누락되었을 수 있습니다.",
       "hostmapValueNotNumeric": "값 필드는 숫자이거나 매핑되어야 합니다: 텍스트 값에 대한 값 매핑을 추가하세요",
       "hostmapTextUnmapped": "숫자가 아니며 일치하는 값 매핑이 없습니다",
+      "hostmapUnmappedText": "매핑되지 않은 텍스트",
       "hostmapGroupHighest": "최고: {value}",
       "hostmapDuplicate": "{count}개 셀이 이 이름을 공유합니다 | {count}개 셀이 이 이름을 공유합니다",
       "hostmapMoreLabels": "+{count}개 레이블 더 | +{count}개 레이블 더",

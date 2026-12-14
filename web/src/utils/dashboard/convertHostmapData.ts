@@ -37,7 +37,7 @@ import { summarizePanelDiagnostics } from "./panelDiagnostics";
 /** Fallback for the server's max_dashboard_hostmap_cells. */
 export const HOSTMAP_MAX_CELLS = 5000;
 /** Samples per PromQL series: a cell keeps one reduced value, so the payload must not grow with the range. */
-export const HOSTMAP_MAX_POINTS = 30;
+export const HOSTMAP_MAX_POINTS = 60;
 export const HOSTMAP_MAX_GROUP_LEVELS = 2;
 export const HOSTMAP_REDUCTIONS = ["last", "avg", "min", "max"] as const;
 /** A numeric Value field starts as its max, the reading a hot cell needs; a count says nothing per entity. */
@@ -189,7 +189,7 @@ export const reduceHostmapValues = (
 export const hostmapFieldColumn = (field: any): string =>
   field?.column || field?.args?.[0]?.value?.field || field?.alias;
 
-const reductionOf = (config: any): HostmapReduction =>
+export const hostmapReductionOf = (config: any): HostmapReduction =>
   HOSTMAP_REDUCTIONS.includes(config?.hostmap_reduction) ? config.hostmap_reduction : "last";
 
 const decimalsOf = (config: any): number => {
@@ -224,7 +224,7 @@ export const promqlHostmapEntities = (
   store: any,
 ): HostmapEntity[] => {
   const config = panelSchema?.config ?? {};
-  const reduction = reductionOf(config);
+  const reduction = hostmapReductionOf(config);
   const entityLabel =
     typeof config.hostmap_entity_label === "string" ? config.hostmap_entity_label.trim() : "";
   const groupLabels = promqlGroupLabels(config);
@@ -267,7 +267,7 @@ export const promqlHostmapEntities = (
 
 /** One entity per entity and group in each SQL query; rows sharing them are its samples, reduced. */
 export const sqlHostmapEntities = (panelSchema: any, data: any[], store: any): HostmapEntity[] => {
-  const reduction = reductionOf(panelSchema?.config);
+  const reduction = hostmapReductionOf(panelSchema?.config);
   const timestampColumn = store?.state?.zoConfig?.timestamp_column || "_timestamp";
   const series = new Map<
     string,

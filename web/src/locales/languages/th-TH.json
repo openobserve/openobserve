@@ -10489,7 +10489,7 @@
     },
     "queryTypeSelector": {
       "changeQueryMode": "Change Query Mode",
-      "changeQueryModeConfirm": "Are you sure you want to change the query mode? The data saved for X-Axis, Y-Axis and Filters will be wiped off."
+      "changeQueryModeConfirm": "Are you sure you want to change the query mode? The fields and filters you added will be cleared."
     },
     "customChartConfirmDialog": {
       "alsoReplaceQuery": "Also replace query with example query",
@@ -10570,6 +10570,9 @@
       "flameGraphTopStacksBody": "คิวรีถึงขีดจำกัดจำนวนแถวแล้ว จึงวาดเฉพาะสแตกอันดับสูงสุด {count} รายการ และยอดรวมนับเฉพาะรายการเหล่านั้น | คิวรีถึงขีดจำกัดจำนวนแถวแล้ว จึงวาดเฉพาะสแตกอันดับสูงสุด {count} รายการ และยอดรวมนับเฉพาะรายการเหล่านั้น",
       "flameGraphQueryOrderStacksChip": "สแตก {count} รายการตามลำดับคิวรี | สแตก {count} รายการตามลำดับคิวรี",
       "flameGraphQueryOrderStacksBody": "คิวรีถึงขีดจำกัดจำนวนแถวโดยไม่ได้เรียงตามค่าจากมากไปน้อย จึงวาดสแตก {count} รายการตามลำดับของคิวรี สแตกที่ใหญ่ที่สุดอาจหายไป และยอดรวมนับเฉพาะรายการเหล่านั้น เรียงตามค่าจากมากไปน้อยเพื่อเก็บสแตกที่ใหญ่ที่สุด | คิวรีถึงขีดจำกัดจำนวนแถวโดยไม่ได้เรียงตามค่าจากมากไปน้อย จึงวาดสแตก {count} รายการตามลำดับของคิวรี สแตกที่ใหญ่ที่สุดอาจหายไป และยอดรวมนับเฉพาะรายการเหล่านั้น เรียงตามค่าจากมากไปน้อยเพื่อเก็บสแตกที่ใหญ่ที่สุด",
+      "unmappedTextChip": "ค่าที่ไม่ได้แมป {count} รายการ | ค่าที่ไม่ได้แมป {count} รายการ",
+      "unmappedTextTitle": "ค่าข้อความที่ไม่ได้แมป",
+      "unmappedTextBody": "ฟิลด์ค่าต้องเป็นตัวเลขหรือมีการแมป: เซลล์ {count} รายการมีข้อความที่ไม่มีการแมปค่า | ฟิลด์ค่าต้องเป็นตัวเลขหรือมีการแมป: เซลล์ {count} รายการมีข้อความที่ไม่มีการแมปค่า",
       "boxplotCappedChip": "สถิติแบบสุ่มตัวอย่าง",
       "boxplotCappedTitle": "สถิติจากแถวแรกเท่านั้น",
       "boxplotCappedBody": "สถิติใช้เฉพาะแถวแรก {count} แถวที่คิวรีส่งคืนเท่านั้น โหมด Builder ให้สถิติที่แม่นยำ | สถิติใช้เฉพาะแถวแรก {count} แถวที่คิวรีส่งคืนเท่านั้น โหมด Builder ให้สถิติที่แม่นยำ",
@@ -10869,8 +10872,11 @@
       "hostmapNoData": "ไม่มีข้อมูล",
       "hostmapNoGroup": "(none)",
       "hostmapCellCap": "Showing {shown} of {total} cells.",
+      "hostmapCellCapAtLeast": "Showing {shown} of at least {total} cells.",
+      "hostmapRowsCut": "Results stopped at {rows} rows; some hosts may be missing.",
       "hostmapValueNotNumeric": "Value field must be numeric or mapped: add a value mapping for its text values",
       "hostmapTextUnmapped": "Not a number and no value mapping matches it",
+      "hostmapUnmappedText": "Unmapped text",
       "hostmapGroupHighest": "Highest: {value}",
       "hostmapDuplicate": "{count} cell shares this name | {count} cells share this name",
       "hostmapMoreLabels": "+{count} more label | +{count} more labels",

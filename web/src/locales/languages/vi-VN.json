@@ -10491,7 +10491,7 @@
     },
     "queryTypeSelector": {
       "changeQueryMode": "Thay đổi chế độ truy vấn",
-      "changeQueryModeConfirm": "Bạn có chắc muốn thay đổi chế độ truy vấn? Dữ liệu đã lưu cho trục X, trục Y và bộ lọc sẽ bị xóa."
+      "changeQueryModeConfirm": "Bạn có chắc muốn thay đổi chế độ truy vấn? Các trường và bộ lọc bạn đã thêm sẽ bị xóa."
     },
     "customChartConfirmDialog": {
       "alsoReplaceQuery": "Cũng thay thế truy vấn bằng truy vấn mẫu",
@@ -10572,6 +10572,9 @@
       "flameGraphTopStacksBody": "Truy vấn đã đạt giới hạn số dòng, nên chỉ top {count} stack được vẽ và tổng chỉ tính các stack đó. | Truy vấn đã đạt giới hạn số dòng, nên chỉ top {count} stack được vẽ và tổng chỉ tính các stack đó.",
       "flameGraphQueryOrderStacksChip": "{count} stack theo thứ tự truy vấn | {count} stack theo thứ tự truy vấn",
       "flameGraphQueryOrderStacksBody": "Truy vấn đã đạt giới hạn số dòng mà không sắp xếp theo giá trị, lớn nhất trước, nên {count} stack được vẽ theo thứ tự của truy vấn, stack lớn nhất có thể bị thiếu và tổng chỉ tính các stack đó. Hãy sắp xếp theo giá trị, lớn nhất trước, để giữ stack lớn nhất. | Truy vấn đã đạt giới hạn số dòng mà không sắp xếp theo giá trị, lớn nhất trước, nên {count} stack được vẽ theo thứ tự của truy vấn, stack lớn nhất có thể bị thiếu và tổng chỉ tính các stack đó. Hãy sắp xếp theo giá trị, lớn nhất trước, để giữ stack lớn nhất.",
+      "unmappedTextChip": "{count} giá trị chưa ánh xạ | {count} giá trị chưa ánh xạ",
+      "unmappedTextTitle": "Giá trị văn bản chưa ánh xạ",
+      "unmappedTextBody": "Trường giá trị phải là số hoặc được ánh xạ: {count} ô có văn bản không có ánh xạ giá trị. | Trường giá trị phải là số hoặc được ánh xạ: {count} ô có văn bản không có ánh xạ giá trị.",
       "boxplotCappedChip": "Thống kê mẫu",
       "boxplotCappedTitle": "Chỉ thống kê từ các hàng đầu tiên",
       "boxplotCappedBody": "Thống kê chỉ dùng {count} hàng đầu tiên mà truy vấn trả về. Chế độ Builder cho thống kê chính xác. | Thống kê chỉ dùng {count} hàng đầu tiên mà truy vấn trả về. Chế độ Builder cho thống kê chính xác.",
@@ -10871,8 +10874,11 @@
       "hostmapNoData": "Không có dữ liệu",
       "hostmapNoGroup": "(không có)",
       "hostmapCellCap": "Đang hiển thị {shown} trong {total} ô.",
+      "hostmapCellCapAtLeast": "Đang hiển thị {shown} trong ít nhất {total} ô.",
+      "hostmapRowsCut": "Kết quả dừng ở {rows} dòng; có thể thiếu một số host.",
       "hostmapValueNotNumeric": "Trường giá trị phải là số hoặc được ánh xạ: thêm ánh xạ giá trị cho các giá trị văn bản của nó",
       "hostmapTextUnmapped": "Không phải số và không có ánh xạ giá trị nào khớp",
+      "hostmapUnmappedText": "Văn bản chưa ánh xạ",
       "hostmapGroupHighest": "Cao nhất: {value}",
       "hostmapDuplicate": "{count} ô dùng chung tên này | {count} ô dùng chung tên này",
       "hostmapMoreLabels": "+{count} nhãn khác | +{count} nhãn khác",

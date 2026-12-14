@@ -56,7 +56,7 @@ export interface SearchError {
 
 const str = (value: any): string => (typeof value === "string" && value.trim() ? value.trim() : "");
 
-const truncate = (message: string): string =>
+export const truncate = (message: string): string =>
   message.length > MAX_MESSAGE_LENGTH ? `${message.slice(0, MAX_MESSAGE_LENGTH)} …` : message;
 
 /**

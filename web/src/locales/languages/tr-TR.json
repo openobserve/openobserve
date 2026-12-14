@@ -10491,7 +10491,7 @@
     },
     "queryTypeSelector": {
       "changeQueryMode": "Sorgu Modunu Değiştir",
-      "changeQueryModeConfirm": "Sorgu modunu değiştirmek istediğinize emin misiniz? X-Ekseni, Y-Ekseni ve Filtreler için kaydedilen veriler silinecek."
+      "changeQueryModeConfirm": "Sorgu modunu değiştirmek istediğinize emin misiniz? Eklediğiniz alanlar ve filtreler temizlenecek."
     },
     "customChartConfirmDialog": {
       "alsoReplaceQuery": "Ayrıca sorguyu örnek sorgu ile değiştir",
@@ -10572,6 +10572,9 @@
       "flameGraphTopStacksBody": "Sorgu satır sınırına ulaştı; bu nedenle yalnızca ilk {count} yığın çiziliyor ve toplam yalnızca bunu sayıyor. | Sorgu satır sınırına ulaştı; bu nedenle yalnızca ilk {count} yığın çiziliyor ve toplam yalnızca bunları sayıyor.",
       "flameGraphQueryOrderStacksChip": "Sorgu sırasına göre {count} yığın | Sorgu sırasına göre {count} yığın",
       "flameGraphQueryOrderStacksBody": "Sorgu, değere göre en büyükten küçüğe sıralanmadan satır sınırına ulaştı; bu nedenle {count} yığın sorgunun kendi sırasına göre çiziliyor, en büyüğü eksik olabilir ve toplam yalnızca bunu sayıyor. En büyüğünü korumak için değere göre en büyükten küçüğe sıralayın. | Sorgu, değere göre en büyükten küçüğe sıralanmadan satır sınırına ulaştı; bu nedenle {count} yığın sorgunun kendi sırasına göre çiziliyor, en büyüğü eksik olabilir ve toplam yalnızca bunları sayıyor. En büyüğünü korumak için değere göre en büyükten küçüğe sıralayın.",
+      "unmappedTextChip": "{count} eşlenmemiş değer | {count} eşlenmemiş değer",
+      "unmappedTextTitle": "Eşlenmemiş metin değerleri",
+      "unmappedTextBody": "Değer alanı sayısal veya eşlenmiş olmalıdır: {count} hücrede değer eşlemesi olmayan metin var. | Değer alanı sayısal veya eşlenmiş olmalıdır: {count} hücrede değer eşlemesi olmayan metin var.",
       "boxplotCappedChip": "Örneklenmiş istatistikler",
       "boxplotCappedTitle": "Yalnızca ilk satırlardan alınan istatistikler",
       "boxplotCappedBody": "İstatistikler, sorgunun döndürdüğü yalnızca ilk {count} satırı kullanır. Builder modu tam istatistikler verir. | İstatistikler, sorgunun döndürdüğü yalnızca ilk {count} satırı kullanır. Builder modu tam istatistikler verir.",
@@ -10871,8 +10874,11 @@
       "hostmapNoData": "Veri yok",
       "hostmapNoGroup": "(yok)",
       "hostmapCellCap": "{shown} / {total} hücre gösteriliyor.",
+      "hostmapCellCapAtLeast": "En az {total} hücreden {shown} tanesi gösteriliyor.",
+      "hostmapRowsCut": "Sonuçlar {rows} satırda durdu; bazı ana bilgisayarlar eksik olabilir.",
       "hostmapValueNotNumeric": "Değer alanı sayısal veya eşlenmiş olmalıdır: metin değerleri için bir değer eşlemesi ekleyin",
       "hostmapTextUnmapped": "Sayı değil ve hiçbir değer eşlemesiyle eşleşmiyor",
+      "hostmapUnmappedText": "Eşlenmemiş metin",
       "hostmapGroupHighest": "En yüksek: {value}",
       "hostmapDuplicate": "{count} hücre bu adı paylaşıyor | {count} hücre bu adı paylaşıyor",
       "hostmapMoreLabels": "+{count} etiket daha | +{count} etiket daha",

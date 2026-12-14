@@ -21,8 +21,13 @@ import { computeStepSeconds } from "@/utils/metrics/metricDefaults";
 import { promqlSeriesCap } from "@/utils/dashboard/convertStateTimelineData";
 import { isRowTimeline } from "@/utils/dashboard/chartTypeGroups";
 import { HEATMAP_MAX_COLUMNS } from "@/utils/dashboard/heatmapDefaults";
-import { HOSTMAP_MAX_POINTS } from "@/utils/dashboard/convertHostmapData";
-import { parseSearchError, unwrapErrorCode, type SearchError } from "@/utils/query/searchError";
+import { HOSTMAP_MAX_POINTS, hostmapReductionOf } from "@/utils/dashboard/convertHostmapData";
+import {
+  parseSearchError,
+  truncate,
+  unwrapErrorCode,
+  type SearchError,
+} from "@/utils/query/searchError";
 import { gt, raw, type I18nText } from "@/types/i18n";
 import { convertOffsetToSeconds } from "@/utils/dashboard/dateTimeUtils";
 import { firedMatcher } from "@/plugins/correlation/alertSignal";
@@ -49,30 +54,13 @@ const fixedTimeRangeGap = (offSet: string, endTime: number) => {
   return { seconds: ms, periodAsStr: convertOffsetToSeconds(offSet, endTime).periodAsStr };
 };
 
-const MAX_ERROR_DETAIL_LENGTH = 300;
-
 const GENERIC_SERVER_ERROR = /^(server internal error|internal server error)\.?$/i;
 
 // A generic "Server Internal Error" hides the cause (e.g. the response size limit), which `error_detail` carries.
-export const promqlErrorMessage = (
-  err: unknown,
-  parsed: SearchError,
-  fallback: I18nText,
-): I18nText => {
-  if (parsed.message !== fallback && !GENERIC_SERVER_ERROR.test(parsed.message.trim())) {
-    return parsed.message;
-  }
-  type ErrorBody = { error_detail?: unknown };
-  const error = err as { content?: ErrorBody; response?: { data?: ErrorBody } } | null;
-  const body = error?.content ?? error?.response?.data ?? (error as ErrorBody | null);
-  const text = typeof body?.error_detail === "string" ? body.error_detail.trim() : "";
-  const detail = unwrapErrorCode(text)?.message || text;
-  if (!detail) return parsed.message;
-  return raw(
-    detail.length > MAX_ERROR_DETAIL_LENGTH
-      ? `${detail.slice(0, MAX_ERROR_DETAIL_LENGTH)} ...`
-      : detail,
-  );
+const promqlErrorMessage = (parsed: SearchError, fallback: I18nText): I18nText => {
+  const generic = parsed.message === fallback || GENERIC_SERVER_ERROR.test(parsed.message.trim());
+  if (!generic || !parsed.detail) return parsed.message;
+  return raw(truncate(unwrapErrorCode(parsed.detail)?.message || parsed.detail));
 };
 
 type QueryPlan = { query: string; skip: boolean; error?: string };
@@ -289,7 +277,13 @@ export const usePanelPromQLExecutor = (ctx: {
               heatmap: HEATMAP_MAX_COLUMNS,
               hostmap: HOSTMAP_MAX_POINTS,
             };
-            const maxPoints = maxPointsByType[panelSchema.value?.type];
+            // A last-value host map reads the newest sample, which a coarse range step can leave a whole step before the end.
+            const isInstantHostmap =
+              panelSchema.value?.type === "hostmap" &&
+              hostmapReductionOf(panelSchema.value?.config) === "last";
+            const maxPoints = isInstantHostmap
+              ? undefined
+              : maxPointsByType[panelSchema.value?.type];
             const boundedStepValue =
               maxPoints && !queryStepValue && !panelStepValue
                 ? `${computeStepSeconds(
@@ -350,7 +344,9 @@ export const usePanelPromQLExecutor = (ctx: {
                   // A state timeline needs samples over time, so it ignores a stored instant setting.
                   query_type: isRowTimeline(panelSchema.value?.type)
                     ? "range"
-                    : it.config.query_type || "range",
+                    : isInstantHostmap
+                      ? "instant"
+                      : it.config.query_type || "range",
                 },
                 type: "promql" as const,
                 traceId: traceId,
@@ -440,7 +436,7 @@ export const usePanelPromQLExecutor = (ctx: {
                 const parsed = parseSearchError(err, fallback);
 
                 state.errorDetail = {
-                  message: promqlErrorMessage(err, parsed, fallback),
+                  message: promqlErrorMessage(parsed, fallback),
                   code: parsed.code ?? "",
                 };
 

@@ -10486,7 +10486,7 @@
     },
     "queryTypeSelector": {
       "changeQueryMode": "變更查詢模式",
-      "changeQueryModeConfirm": "您確定要變更查詢模式嗎？為 X 軸、Y 軸和篩選器儲存的資料將被清除。"
+      "changeQueryModeConfirm": "您確定要變更查詢模式嗎？您新增的欄位與篩選器將被清除。"
     },
     "customChartConfirmDialog": {
       "alsoReplaceQuery": "同時用範例查詢取代目前查詢",
@@ -10567,6 +10567,9 @@
       "flameGraphTopStacksBody": "查詢已達到資料列上限，因此只會繪製前 {count} 個堆疊，總數也只計入這些堆疊。 | 查詢已達到資料列上限，因此只會繪製前 {count} 個堆疊，總數也只計入這些堆疊。",
       "flameGraphQueryOrderStacksChip": "{count} 個堆疊（依查詢順序） | {count} 個堆疊（依查詢順序）",
       "flameGraphQueryOrderStacksBody": "查詢已達到資料列上限，且未依值由大到小排序，因此會依查詢順序繪製 {count} 個堆疊，最大的堆疊可能遺漏，總數也只計入這些堆疊。若要保留最大的堆疊，請依值由大到小排序。 | 查詢已達到資料列上限，且未依值由大到小排序，因此會依查詢順序繪製 {count} 個堆疊，最大的堆疊可能遺漏，總數也只計入這些堆疊。若要保留最大的堆疊，請依值由大到小排序。",
+      "unmappedTextChip": "{count} 個未對應的值 | {count} 個未對應的值",
+      "unmappedTextTitle": "未對應的文字值",
+      "unmappedTextBody": "值欄位必須為數字或已對應：{count} 個儲存格含有沒有值對應的文字。 | 值欄位必須為數字或已對應：{count} 個儲存格含有沒有值對應的文字。",
       "boxplotCappedChip": "取樣統計",
       "boxplotCappedTitle": "僅以首批資料列計算的統計",
       "boxplotCappedBody": "統計僅使用查詢回傳的前 {count} 列。建構器模式可提供精確統計。 | 統計僅使用查詢回傳的前 {count} 列。建構器模式可提供精確統計。",
@@ -10866,8 +10869,11 @@
       "hostmapNoData": "無資料",
       "hostmapNoGroup": "（無）",
       "hostmapCellCap": "顯示 {total} 個儲存格中的 {shown} 個。",
+      "hostmapCellCapAtLeast": "顯示至少 {total} 個儲存格中的 {shown} 個。",
+      "hostmapRowsCut": "結果在 {rows} 列處停止；可能缺少部分主機。",
       "hostmapValueNotNumeric": "值欄位必須為數值或已對應：請為其文字值新增值對應",
       "hostmapTextUnmapped": "不是數字，且沒有符合的值對應",
+      "hostmapUnmappedText": "未對應的文字",
       "hostmapGroupHighest": "最高：{value}",
       "hostmapDuplicate": "{count} 個儲存格共用此名稱 | {count} 個儲存格共用此名稱",
       "hostmapMoreLabels": "+{count} 個標籤 | +{count} 個標籤",
