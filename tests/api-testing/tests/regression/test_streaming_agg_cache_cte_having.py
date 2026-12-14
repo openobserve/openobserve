@@ -1,7 +1,4 @@
-"""A CTE + HAVING aggregation is admitted to the streaming aggregation cache and merges slices correctly (#17436).
-
-Needs the streaming_aggs_cache shard: a 0 s split threshold and quick WAL rotation, so the query runs in slices.
-"""
+"""A CTE + HAVING aggregation is admitted to the streaming aggregation cache and merges slices correctly (#17436)."""
 
 from __future__ import annotations
 
@@ -19,6 +16,11 @@ CTE_SQL = (
     "WITH selected AS (SELECT histogram(_timestamp, '1 day') AS day, userid, COUNT(userid) AS c "
     "FROM \"{stream}\" WHERE event = 'x' GROUP BY day, userid HAVING c > 40) "
     "SELECT day, count(userid) AS {alias} FROM selected GROUP BY day ORDER BY day DESC"
+)
+# The plain shape the old SQL gate already admitted, so it proves this server slices aggregations at all.
+CONTROL_SQL = (
+    "SELECT histogram(_timestamp, '1 hour') AS h, userid, count(*) AS control_c FROM \"{stream}\" "
+    "GROUP BY h, userid ORDER BY control_c DESC"
 )
 
 
@@ -57,6 +59,11 @@ def _metas(frames: list) -> list[dict[str, Any]]:
     return [d for e, d in frames if e == "search_response_metadata"]
 
 
+def _sliced(frames: list) -> bool:
+    metas = _metas(frames)
+    return len(metas) > 1 and all(m.get("streaming_aggs") for m in metas)
+
+
 def test_cte_having_aggregation_uses_the_cache_and_matches_the_plain_search(
     client: OpenObserveClient, temp_stream_name: str
 ):
@@ -74,14 +81,18 @@ def test_cte_having_aggregation_uses_the_cache_and_matches_the_plain_search(
     # The probe runs uncached under its own alias so it neither reads nor seeds the cache under test.
     probe_sql = CTE_SQL.format(stream=temp_stream_name, alias="probe_users")
 
+    control_sql = CONTROL_SQL.format(stream=temp_stream_name)
     wait_until(
-        lambda: (
-            len(_metas(f := _stream(client, probe_sql, start, end, False))) > 1
-            and all(m.get("streaming_aggs") for m in _metas(f))
-        ),
+        lambda: _sliced(_stream(client, control_sql, start, end, False)),
         timeout=90,
         interval=2,
-        msg="the CTE + HAVING query never ran as a sliced streaming aggregation",
+        msg="precondition: the plain hourly aggregation never ran as a sliced streaming aggregation",
+    )
+    wait_until(
+        lambda: _sliced(_stream(client, probe_sql, start, end, False)),
+        timeout=20,
+        interval=2,
+        msg="the CTE + HAVING query was not admitted as a sliced streaming aggregation while the plain one was",
     )
 
     plain = client.post(
