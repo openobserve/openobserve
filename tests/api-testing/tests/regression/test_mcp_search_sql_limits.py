@@ -45,15 +45,25 @@ def rows_stream(client: OpenObserveClient) -> Generator[str, None, None]:
     client.streams.delete(stream)
 
 
-def _search_sql(mcp: OpenObserveClient, sql: str, size: int) -> dict[str, Any]:
+def _search_sql(mcp: OpenObserveClient, sql: str, size: int, **extra: Any) -> dict[str, Any]:
     start, end = time_window(minutes=30)
-    request_body = {"query": {"sql": sql, "start_time": start, "end_time": end, "from": 0, "size": size}}
+    request_body = {"query": {"sql": sql, "start_time": start, "end_time": end, "from": 0, "size": size}, **extra}
     rpc = {"name": "SearchSQL", "arguments": {"request_body": request_body}}
     resp = mcp.post("mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": rpc})
     assert resp.status_code == 200, f"{resp.status_code} {resp.text[:300]}"
     result = resp.json()["result"]
     assert result.get("isError") is not True, result
     return json.loads(result["content"][0]["text"])
+
+
+def _assert_capped_in_partition_mode(body: dict[str, Any]) -> None:
+    # Partition mode reports the capped page size and only the capped warning; plain _search adds a partial-data one.
+    assert len(body["hits"]) == DEFAULT_LIMIT, len(body["hits"])
+    assert body["is_partial"] is True, body.get("function_error")
+    assert body["size"] == DEFAULT_LIMIT, f"size {body['size']}: not the partition-mode page of {DEFAULT_LIMIT}"
+    errors = body.get("function_error", [])
+    assert len(errors) == 1, errors
+    assert "capped" in errors[0], errors
 
 
 def test_search_sql_with_a_limit_returns_exactly_that_many_rows(mcp_client: OpenObserveClient, rows_stream: str):
@@ -64,14 +74,16 @@ def test_search_sql_with_a_limit_returns_exactly_that_many_rows(mcp_client: Open
 
 
 @pytest.mark.parametrize("size", [0, -1])
-def test_search_sql_without_a_limit_is_capped_and_marked_partial(
+def test_search_sql_without_a_limit_is_capped_in_partition_mode(
     mcp_client: OpenObserveClient, rows_stream: str, size: int
 ):
-    """openobserve#17568: a query with no LIMIT is cut to the default limit and says so, as _search does."""
-    body = _search_sql(mcp_client, f'SELECT * FROM "{rows_stream}"', size)
-    assert len(body["hits"]) == DEFAULT_LIMIT, len(body["hits"])
-    assert body["is_partial"] is True, body.get("function_error")
-    assert any("capped" in e for e in body.get("function_error", [])), body.get("function_error")
+    """openobserve#17568: SearchSQL runs _search in partition mode, which cuts a query with no LIMIT to the default."""
+    _assert_capped_in_partition_mode(_search_sql(mcp_client, f'SELECT * FROM "{rows_stream}"', size))
+
+
+def test_search_sql_with_null_agent_options_defaults_to_partition_mode(mcp_client: OpenObserveClient, rows_stream: str):
+    """openobserve#17568: a null agent_options is filled with mode partition instead of failing validation."""
+    _assert_capped_in_partition_mode(_search_sql(mcp_client, f'SELECT * FROM "{rows_stream}"', 0, agent_options=None))
 
 
 def test_search_sql_with_a_limit_above_the_default_returns_every_row(mcp_client: OpenObserveClient, rows_stream: str):
