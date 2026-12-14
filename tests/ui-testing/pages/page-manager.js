@@ -47,6 +47,8 @@ import { AlertDetailPage } from "./alertsPages/alertDetailPage.js";
 import { AlertAckPage } from "./alertsPages/alertAckPage.js";
 import { AlertLeasePage } from "./alertsPages/alertLeasePage.js";
 import { AlertSaveQueryModePage } from "./alertsPages/alertSaveQueryModePage.js";
+import { AlertFormRegressionPage } from "./alertsPages/alertFormRegressionPage.js";
+import { AlertListFiltersPage } from "./alertsPages/alertListFiltersPage.js";
 import { AlertNoDestinationPage } from "./alertsPages/alertNoDestinationPage.js";
 import { CompositeAlertsPage } from "./alertsPages/compositeAlertsPage.js";
 import { IncidentsPage } from "./alertsPages/incidentsPage.js";
@@ -62,6 +64,7 @@ import { OnCallTeamDetailPage } from "./oncallPages/oncallTeamDetailPage.js";
 import { OnCallPagesListPage } from "./oncallPages/oncallPagesListPage.js";
 import { OnCallRoutingPage } from "./oncallPages/oncallRoutingPage.js";
 import { OnCallResponseDetailPage } from "./oncallPages/oncallResponseDetailPage.js";
+import { OnCallOverviewPage } from "./oncallPages/oncallOverviewPage.js";
 import { OnCallCoveragePage } from "./oncallPages/oncallCoveragePage.js";
 import { OnCallPolicyEditorPage } from "./oncallPages/oncallPolicyEditorPage.js";
 import { OnCallMinePage } from "./oncallPages/oncallMinePage.js";
@@ -201,6 +204,7 @@ const PipelineImportExportPage = require("./pipelinesPages/pipelineImportExportP
 
 // ===== ANOMALY DETECTION PAGE OBJECTS =====
 const { AnomalyDetectionPage } = require("./anomalyPages/anomalyDetectionPage.js");
+const { AnomalyFormRegressionPage } = require("./anomalyPages/anomalyFormRegressionPage.js");
 
 // ===== DOWNTIMES PAGE OBJECTS =====
 import { DowntimesPage } from "./alertsPages/downtimesPage.js";
@@ -267,6 +271,8 @@ class PageManager {
     this.alertAckPage = new AlertAckPage(page);
     this.alertLeasePage = new AlertLeasePage(page);
     this.alertSaveQueryModePage = new AlertSaveQueryModePage(page);
+    this.alertFormRegressionPage = new AlertFormRegressionPage(page);
+    this.alertListFiltersPage = new AlertListFiltersPage(page);
     this.alertNoDestinationPage = new AlertNoDestinationPage(page);
     this.compositeAlertsPage = new CompositeAlertsPage(page);
     this.incidentsPage = new IncidentsPage(page);
@@ -286,6 +292,7 @@ class PageManager {
     this.oncallPagesListPage = new OnCallPagesListPage(page);
     this.oncallRoutingPage = new OnCallRoutingPage(page);
     this.oncallResponseDetailPage = new OnCallResponseDetailPage(page);
+    this.oncallOverviewPage = new OnCallOverviewPage(page);
     this.oncallCoveragePage = new OnCallCoveragePage(page);
     this.oncallPolicyEditorPage = new OnCallPolicyEditorPage(page);
     this.oncallMinePage = new OnCallMinePage(page);
@@ -423,6 +430,7 @@ class PageManager {
 
     // ===== ANOMALY DETECTION PAGE OBJECTS =====
     this.anomalyDetectionPage = new AnomalyDetectionPage(page, this.commonActions);
+    this.anomalyFormRegressionPage = new AnomalyFormRegressionPage(page);
 
     // ===== DOWNTIMES PAGE OBJECTS =====
     this.downtimesPage = new DowntimesPage(page);
