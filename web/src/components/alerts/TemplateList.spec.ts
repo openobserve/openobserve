@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { describe, expect, it, beforeEach, vi, afterEach } from "vitest";
+import { describe, expect, it, beforeEach, vi, afterEach, onTestFinished } from "vitest";
 import { mount, flushPromises, DOMWrapper, type VueWrapper } from "@vue/test-utils";
 import type { RouteLocationNormalizedLoaded } from "vue-router";
 import TemplateList from "./TemplateList.vue";
@@ -425,37 +425,33 @@ describe("TemplateList pagination persistence", () => {
   it("seeds currentPage from the URL's page query param", async () => {
     (router as any).currentRoute.value.query = { page: "3" };
     // Mocked so the clamp's own URL rewrite (covered below) never becomes a real navigation that leaks into later tests.
-    let rewritten!: () => void;
-    const clamped = new Promise<void>((resolve) => (rewritten = resolve));
     const replaceSpy = vi
       .spyOn(router, "replace")
-      .mockImplementation((() => (rewritten(), Promise.resolve())) as any);
+      .mockImplementation((() => Promise.resolve()) as any);
+    onTestFinished(() => replaceSpy.mockRestore());
     wrapper = mountComponent();
 
     // Read before the fetch settles: once it does, a page past the end is clamped.
     expect((wrapper.vm as any).currentPage).toBe(3);
-
-    await clamped;
-    expect((wrapper.vm as any).currentPage).toBe(1);
-    replaceSpy.mockRestore();
   });
 
   it("falls back to page 1 once the list loads shorter than the URL's page", async () => {
+    // Only timers are fake: the list still arrives through MSW, and the clamp's setTimeout(0) runs when advanced.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => vi.useRealTimers());
     (router as any).currentRoute.value.query = { page: "3" };
-    let rewritten!: () => void;
-    const clamped = new Promise<void>((resolve) => (rewritten = resolve));
     const replaceSpy = vi
       .spyOn(router, "replace")
-      .mockImplementation((() => (rewritten(), Promise.resolve())) as any);
+      .mockImplementation((() => Promise.resolve()) as any);
+    onTestFinished(() => replaceSpy.mockRestore());
     wrapper = mountComponent();
-    // The clamp's URL rewrite follows the fetch and a setTimeout(0); a polling cap would race CI load.
-    await clamped;
+    await flushPromises();
+    await vi.advanceTimersByTimeAsync(10);
     expect((wrapper.vm as any).currentPage).toBe(1);
 
     expect(replaceSpy).toHaveBeenCalledWith(
       expect.objectContaining({ query: expect.objectContaining({ page: "1" }) }),
     );
-    replaceSpy.mockRestore();
   });
 
   it("defaults currentPage to 1 when no page query param is present", async () => {
