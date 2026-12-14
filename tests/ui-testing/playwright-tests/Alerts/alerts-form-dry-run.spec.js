@@ -7,9 +7,11 @@ const PageManager = require('../../pages/page-manager.js');
 const { DEST, seedAlertFixturesOnce } = require('../utils/alerts-api-helpers.js');
 const fx = require('../utils/alert-form-fixtures.js');
 
-const STREAM = fx.afsStream('dryrun');
+let STREAM;
 // 3 matching rows in one window: threshold 1 fires, threshold 13 never does.
 const ERROR_ROWS = 3;
+// Dry runs check on multiples of Check every (10 min, alertBacktest.ts frequencyCheckTimes), so rows must predate the last check.
+const DATA_AGE_MINUTES = 15;
 
 test.describe('Alert form dry runs', { tag: ['@alertsForm', '@alerts', '@all'] }, () => {
     test.describe.configure({ mode: 'parallel' });
@@ -18,7 +20,9 @@ test.describe('Alert form dry runs', { tag: ['@alertsForm', '@alerts', '@all'] }
     const created = [];
 
     test.beforeAll(async ({ request }) => {
-        await fx.seedLogStream({ request }, STREAM, fx.levelRows({ errors: ERROR_ROWS, infos: 20, marker: STREAM }));
+        // Named per beforeAll: a parallel worker runs this hook again for later tests, after its afterAll deleted the last stream.
+        STREAM = fx.afsStream('dryrun');
+        await fx.seedLogStream({ request }, STREAM, fx.levelRows({ errors: ERROR_ROWS, infos: 20, marker: STREAM, ageMinutes: DATA_AGE_MINUTES }));
     });
 
     test.beforeEach(async ({ page }, testInfo) => {

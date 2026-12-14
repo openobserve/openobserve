@@ -40,15 +40,19 @@ async function call(page, method, url, data) {
     return { status: response.status(), body, text };
 }
 
-/** `errors` rows with level=error and latency 900, `infos` rows with level=info and latency 10-14, all 2-3 minutes old. */
-function levelRows({ errors, infos, marker }) {
-    const base = Date.now() * 1000 - 2 * MINUTE_US;
+/**
+ * `errors` rows with level=error and latency 900, `infos` rows with level=info and latency 10-14, all `ageMinutes`
+ * old and 10 ms apart, so the error rows never straddle a check boundary.
+ */
+function levelRows({ errors, infos, marker, ageMinutes = 2 }) {
+    const base = Date.now() * 1000 - ageMinutes * MINUTE_US;
+    const step = 10_000;
     const rows = [];
     for (let i = 0; i < errors; i += 1) {
-        rows.push({ _timestamp: base - i * SECOND_US, level: 'error', latency_ms: 900, marker });
+        rows.push({ _timestamp: base - i * step, level: 'error', latency_ms: 900, marker });
     }
     for (let i = 0; i < infos; i += 1) {
-        rows.push({ _timestamp: base - (errors + i) * SECOND_US, level: 'info', latency_ms: 10 + (i % 5), marker });
+        rows.push({ _timestamp: base - (errors + i) * step, level: 'info', latency_ms: 10 + (i % 5), marker });
     }
     return rows;
 }
