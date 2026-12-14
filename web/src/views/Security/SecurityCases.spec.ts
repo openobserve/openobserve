@@ -729,13 +729,17 @@ describe("SecurityCases", () => {
 
   it("lets an outside URL win over a held page write, keeping typed search across a case link", async () => {
     const w = await mountView("/security/cases?org_identifier=default");
-    // Holds the next navigation, so a page write is still pending when the URL changes from outside.
+    // Holds and records the next navigation, so a page write is pending while the URL changes from outside.
     const holdNext = () => {
       let release!: () => void;
+      let enter!: (query: unknown) => void;
       const held = new Promise<void>((resolve) => (release = resolve));
+      const entered = new Promise<unknown>((resolve) => (enter = resolve));
       let first = true;
-      const remove = router.beforeEach(() => (first ? ((first = false), held) : true));
-      return () => (release(), remove());
+      const remove = router.beforeEach((to) =>
+        first ? ((first = false), enter(to.query), held) : true,
+      );
+      return { entered, done: () => (release(), remove()) };
     };
     const drawer = () => w.findComponent({ name: "SecurityRecordDrawer" });
     // Time moves only when the test advances it; on the wall clock, CI load stretches every wait
@@ -750,12 +754,13 @@ describe("SecurityCases", () => {
       await vi.advanceTimersByTimeAsync(60);
       await flushPromises();
     };
-    let done = holdNext();
+    let hold = holdNext();
     await w.find('[data-test="security-cases-search"] input').setValue("svc");
     await pastDebounce();
+    expect(await hold.entered).toEqual({ org_identifier: "default", q: "svc" });
     await router.push({ query: { org_identifier: "default", case: "inc-carol-mfa" } });
     await settleFake();
-    done();
+    hold.done();
     await settleFake();
     expect(drawer().exists()).toBe(true);
     const searchBox = () =>
@@ -768,16 +773,17 @@ describe("SecurityCases", () => {
       q: "svc",
     });
     expect(searchBox()).toBe("svc");
-    done = holdNext();
+    hold = holdNext();
     drawer().vm.$emit("close");
     await flushPromises();
+    expect(await hold.entered).toEqual({ org_identifier: "default", q: "svc" });
     const rows = w.findAll('[data-test="security-cases-table"] tbody tr');
     await rows.find((r) => r.text().includes(incident().title))!.trigger("click");
     await settleFake();
     expect(router.currentRoute.value.query.case).toBe("inc-svc-deploy");
     await router.push({ query: { org_identifier: "default", q: "svc" } });
     await settleFake();
-    done();
+    hold.done();
     await settleFake();
     expect(drawer().exists()).toBe(false);
     expect(router.currentRoute.value.query.case).toBeUndefined();
@@ -790,13 +796,18 @@ describe("SecurityCases", () => {
     const listCalls = () =>
       vi.mocked(securityCases.searchCases).mock.calls.filter(([, p]) => p.limit !== 1).length;
     const before = listCalls();
-    done = holdNext();
+    hold = holdNext();
     await row(incident().title).trigger("click");
+    expect(await hold.entered).toEqual({
+      org_identifier: "default",
+      q: "svc",
+      case: "inc-svc-deploy",
+    });
     await router.push({
       query: { org_identifier: "default", q: "x", priority: "P1", case: "inc-carol-mfa" },
     });
     await settleFake();
-    done();
+    hold.done();
     await settleFake();
     expect(router.currentRoute.value.query).toMatchObject({
       case: "inc-carol-mfa",
@@ -945,6 +956,8 @@ describe("SecurityCases", () => {
   it("takes a URL carrying an earlier mount's write tag as written from outside", async () => {
     const w = await mountView("/security/cases?q=svc");
     const firstTag = router.options.history.state.casesWrite;
+    // Without a tag the replay below reads as outside anyway, and the test would prove nothing.
+    expect(firstTag).toBeTruthy();
     vi.useFakeTimers();
     try {
       // A second app keeps the router started, as the real app does while the page remounts.
