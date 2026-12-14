@@ -189,8 +189,11 @@ export const reduceHostmapValues = (
 export const hostmapFieldColumn = (field: any): string =>
   field?.column || field?.args?.[0]?.value?.field || field?.alias;
 
-export const hostmapReductionOf = (config: any): HostmapReduction =>
-  HOSTMAP_REDUCTIONS.includes(config?.hostmap_reduction) ? config.hostmap_reduction : "last";
+export const hostmapReductionOf = (config: unknown): HostmapReduction => {
+  const reduction = (config as { hostmap_reduction?: unknown } | null | undefined)
+    ?.hostmap_reduction;
+  return HOSTMAP_REDUCTIONS.find((r) => r === reduction) ?? "last";
+};
 
 const decimalsOf = (config: any): number => {
   const decimals = config?.decimals;

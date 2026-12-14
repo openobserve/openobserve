@@ -665,7 +665,7 @@ describe("a superseded run cannot write over the newer one (#14350)", () => {
       handlers = h;
     });
 
-    const { executePromQL } = usePanelPromQLExecutor(ctx as any);
+    const { executePromQL } = usePanelPromQLExecutor(ctx);
     await executePromQL(0, 300_000_000, abortController);
 
     handlers.data({}, { type: "event_progress", content: { percent: 40 } });
