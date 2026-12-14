@@ -1,4 +1,4 @@
-// A daily SQL bar's tooltip names the bucket's date, and the panel's Tooltip time format option saves and applies (#10458, PR #17765).
+// A daily SQL bar's tooltip names the bucket's date, not a clock time (#10458, PR #17765).
 
 const {
   test,
@@ -12,7 +12,6 @@ const seed = require("../../utils/dashboard-panel-seed.js");
 const PANEL_ID = "p_daily";
 const PANEL_TITLE = "requests per day";
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
-const DATE_TIME = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/;
 
 // A UTC day bucket read on an IST clock is where the fake 05:30:00 came from.
 test.use({ timezoneId: "Asia/Kolkata" });
@@ -23,8 +22,6 @@ test.describe(
     tag: ["@bug-10458", "@P3", "@regression", "@dashboardRegression"],
   },
   () => {
-    // The second test changes the shared panel's format, so both stay in one worker, in order.
-    test.describe.configure({ mode: "default" });
     const run = seed.newRunId("e2e_tiptime");
     const stream = `${run}_req`;
     let dashboardId;
@@ -69,36 +66,6 @@ test.describe(
         .trim();
       testLogger.info("Tooltip header", { header });
       expect(header).toMatch(DATE_ONLY);
-    });
-
-    test('Tooltip time format "Date and time" is saved with the panel and shows the full time', async ({
-      page,
-    }, testInfo) => {
-      testLogger.testStart(testInfo.title, testInfo.file);
-      await navigateToBase(page);
-      const pm = new PageManager(page);
-      await pm.dashboardPanelValidation.openPanelEditor(dashboardId, PANEL_ID);
-      await pm.dashboardPanelConfigs.openConfigPanel();
-      await pm.dashboardPanelConfigs.selectConfigOption(
-        "dashboard-config-tooltip_time_format",
-        "Date and time",
-      );
-      await pm.dashboardPanelValidation.savePanelExpectSaved();
-
-      const saved = (await seed.getDashboard(dashboardId)).tabs[0].panels.find(
-        (p) => p.id === PANEL_ID,
-      );
-      expect(saved.config.tooltip_time_format).toBe("date_time");
-
-      await pm.dashboardPointExplorer.openDashboard(
-        seed.dashboardUrl(dashboardId, "1h"),
-      );
-      const header = (
-        await pm.dashboardPointExplorer.chartTooltipText(PANEL_TITLE)
-      )
-        .split("\n")[0]
-        .trim();
-      expect(header).toMatch(DATE_TIME);
     });
   },
 );
