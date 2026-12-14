@@ -274,7 +274,7 @@ test.describe("Logs filter bar and query editor (#17052)", () => {
       for (const time of times)
         expect(time).toMatch(/^(now|in \d+[a-z]{1,2}|\d+[a-z]{1,2} ago)$/);
 
-      // Escape in the list closes it and hands focus back to the editor.
+      // Escape from the list, not the editor, is the dismissal that keeps focus in the editor.
       await pm.logsPage.focusFirstRecentSearchRow();
       await page.keyboard.press("Escape");
       await expect(dropdown).toBeHidden();
