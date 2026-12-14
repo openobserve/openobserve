@@ -36,7 +36,7 @@ use o2_enterprise::enterprise::{
         client::INTERNAL_SECRET_HEADER,
         toolsets::{
             ToolsetKind,
-            push::{colliding_names, normalize_tool_name},
+            push::{agent_names, load_agent_names},
         },
     },
     common::config::get_config as get_o2_config,
@@ -980,7 +980,7 @@ async fn my_key(org_id: &str, user_email: &str) -> Result<MemoryKey, Response> {
     Ok(MemoryKey::user(org_id, &user_id))
 }
 
-/// Memory belongs to MCP toolsets only, under the normalized name every region shares.
+/// Memory belongs to MCP toolsets only, under the agent name every region shares.
 async fn toolset_key(org_id: &str, id: &str) -> Result<MemoryKey, Response> {
     let toolset = match infra::table::org_ai_toolsets::get(org_id, id).await {
         Ok(Some(t)) => t,
@@ -996,17 +996,13 @@ async fn toolset_key(org_id: &str, id: &str) -> Result<MemoryKey, Response> {
             "only MCP toolsets have a memory",
         ));
     }
-    let names = infra::table::org_ai_toolsets::list_raw_names(org_id)
+    let names = load_agent_names(org_id)
         .await
         .map_err(MetaHttpResponse::internal_error)?;
-    let normalized = normalize_tool_name(&toolset.name);
-    if colliding_names(names.iter().map(String::as_str)).contains(&normalized) {
-        return Err(MetaHttpResponse::conflict(format!(
-            "another toolset's name also normalizes to '{normalized}', so their memory would be \
-             shared; rename one of them first"
-        )));
-    }
-    Ok(MemoryKey::toolset(org_id, &normalized))
+    let name = names
+        .get(&toolset.id)
+        .ok_or_else(|| MetaHttpResponse::not_found(format!("toolset '{id}' not found")))?;
+    Ok(MemoryKey::toolset(org_id, name))
 }
 
 fn owner_error(error: AdmitError) -> Response {
@@ -1310,35 +1306,25 @@ async fn write_for_turn(write: TurnWrite) -> (StatusCode, Value) {
 }
 
 fn unknown_toolset() -> Value {
-    refusal(
-        "unknown_toolset",
-        "no MCP toolset of the org has this normalized name",
-    )
+    refusal("unknown_toolset", "no MCP toolset of the org has this name")
 }
 
-/// The id of the one MCP toolset whose normalized name is `name`; a read error finds none.
+/// The id of the one MCP toolset whose agent name is `name`; a read error finds none.
 async fn mcp_toolset_id(org: &str, name: &str) -> Option<String> {
-    let filter = infra::table::org_ai_toolsets::ListFilter {
-        name: None,
-        kind: Some(ToolsetKind::Mcp.to_string()),
-    };
-    let toolsets = match infra::table::org_ai_toolsets::list(org, filter, None).await {
+    let toolsets = match infra::table::org_ai_toolsets::list_names(org).await {
         Ok(toolsets) => toolsets,
         Err(e) => {
             log::error!("[AI-MEMORY] cannot list toolsets of {org}: {e}");
             return None;
         }
     };
-    let names = infra::table::org_ai_toolsets::list_raw_names(org)
-        .await
-        .ok()?;
-    if colliding_names(names.iter().map(String::as_str)).contains(name) {
-        return None;
-    }
-    toolsets
-        .into_iter()
-        .find(|t| normalize_tool_name(&t.name) == name)
-        .map(|t| t.id)
+    let names = agent_names(&toolsets);
+    let mut hits = toolsets.into_iter().filter(|t| {
+        t.kind.parse::<ToolsetKind>() == Ok(ToolsetKind::Mcp)
+            && names.get(&t.id).is_some_and(|n| n == name)
+    });
+    let hit = hits.next()?;
+    hits.next().is_none().then_some(hit.id)
 }
 
 fn refusal(code: &str, reason: &str) -> Value {
@@ -2114,27 +2100,50 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
-    async fn legacy_toolsets_sharing_a_normalized_name_never_share_a_memory() {
+    async fn legacy_toolsets_sharing_a_normalized_name_each_have_a_numbered_memory() {
+        use o2_enterprise::enterprise::ai::toolsets::{McpEntry, push::load_turn_memory};
         if !meta_store().await {
             return;
         }
         let org = unique_org("toolset_clash");
         let spaced = add_mcp_toolset(&org, "Datadog Prod").await;
         let dashed = add_mcp_toolset(&org, "datadog-prod").await;
-        for id in [&spaced, &dashed] {
-            let resp = toolset_key(&org, id).await.unwrap_err();
-            assert_eq!(resp.status(), StatusCode::CONFLICT);
-        }
-        // A memory written before the clash stays while either toolset still owns the name.
-        let key = MemoryKey::toolset(&org, "datadog-prod");
-        write_memory(&key, None, text("## Quirks\n", 0), person(true)).await;
-        let resp = super::super::toolsets::delete_toolset(org.clone(), spaced).await;
+        // Same created_at, so the id orders them.
+        let (first, second) = if spaced < dashed {
+            (spaced, dashed)
+        } else {
+            (dashed, spaced)
+        };
+        let numbered = MemoryKey::toolset(&org, "datadog-prod-type-2");
+        assert_eq!(toolset_key(&org, &second).await.unwrap(), numbered);
+        assert_eq!(
+            mcp_toolset_id(&org, "datadog-prod-type-2").await,
+            Some(second.clone())
+        );
+        assert_eq!(mcp_toolset_id(&org, "datadog-prod").await, None);
+        let resp = write_memory(
+            &numbered,
+            Some(&second),
+            text("## Second\n", 0),
+            person(true),
+        )
+        .await;
         assert_eq!(resp.status(), StatusCode::OK);
-        assert!(memory_db::get(&key).await.unwrap().is_some());
-        assert_eq!(toolset_key(&org, &dashed).await.unwrap(), key);
-        let resp = super::super::toolsets::delete_toolset(org.clone(), dashed).await;
+        let mut chat = vec![McpEntry {
+            name: "datadog-prod-type-2".to_string(),
+            ..Default::default()
+        }];
+        load_turn_memory(&org, None, false, true, &mut chat).await;
+        assert_eq!(chat[0].memory.as_ref().unwrap().content, "## Second\n");
+        let plain = MemoryKey::toolset(&org, "datadog-prod");
+        write_memory(&plain, None, text("## Quirks\n", 0), person(true)).await;
+        let resp = super::super::toolsets::delete_toolset(org.clone(), first).await;
         assert_eq!(resp.status(), StatusCode::OK);
-        assert!(memory_db::get(&key).await.unwrap().is_none());
+        assert!(memory_db::get(&plain).await.unwrap().is_some());
+        assert_eq!(toolset_key(&org, &second).await.unwrap(), plain);
+        let resp = super::super::toolsets::delete_toolset(org.clone(), second).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert!(memory_db::get(&plain).await.unwrap().is_none());
     }
 
     #[tokio::test]

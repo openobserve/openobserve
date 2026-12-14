@@ -14,7 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     sync::{LazyLock, Mutex},
     time::{Duration, Instant},
 };
@@ -46,7 +46,7 @@ use o2_enterprise::enterprise::{
             ToolsetUpdateRequest, drop_write_header_names, keep_stored_write_headers,
             merge_update_data, needs_credentials,
             oauth::{TokenError, tokens},
-            push::{colliding_names, normalize_tool_name},
+            push::{agent_names, colliding_names, normalize_tool_name},
             validate_data, validate_name, validate_update, without_dropped_keys,
         },
     },
@@ -75,7 +75,6 @@ use super::{
 use crate::common::meta::http::HttpResponse as MetaHttpResponse;
 
 const UNREADABLE: &str = "its settings can't be read";
-const SAME_AGENT_NAME: &str = "another toolset has the same agent name";
 const TURNED_OFF: &str = "it is turned off";
 const TEST_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_PENDING_LINE: usize = 1 << 20;
@@ -134,7 +133,7 @@ impl ToolsetTestError {
 #[derive(Debug, Default)]
 pub(crate) struct ToolsetUse {
     org_id: String,
-    /// `(id, normalized name)`, longest name first so a prefix never shadows a longer one.
+    /// `(id, agent name)`, longest name first so a prefix never shadows a longer one.
     names: Vec<(String, String)>,
     // The unterminated tail of the last chunk; a frame split across chunks is joined here.
     partial: Mutex<Vec<u8>>,
@@ -152,11 +151,12 @@ impl ToolsetUse {
         Self::new(org_id, names)
     }
 
-    fn new(org_id: &str, toolsets: Vec<(String, String, bool)>) -> Self {
+    fn new(org_id: &str, toolsets: Vec<OrgToolset>) -> Self {
+        let mut by_id = agent_names(&toolsets);
         let mut names: Vec<(String, String)> = toolsets
             .into_iter()
-            .filter(|(_, _, enabled)| *enabled)
-            .map(|(id, name, _)| (id, normalize_tool_name(&name)))
+            .filter(|t| t.enabled)
+            .filter_map(|t| Some((t.id.clone(), by_id.remove(&t.id)?)))
             .collect();
         names.sort_by_key(|(_, name)| std::cmp::Reverse(name.len()));
         Self {
@@ -361,22 +361,21 @@ pub struct AgentToolset {
 }
 
 impl AgentToolset {
-    /// The rows `query` asks for, judged against all of the org's `rows`; a row of a kind this node
-    /// doesn't know is left out and, as in a turn, doesn't count against another's name.
+    /// The rows `query` asks for, named as a turn names them among all of the org's `rows`; a row
+    /// of a kind this node doesn't know is left out.
     fn from_rows(rows: Vec<OrgToolset>, query: &AgentListQuery) -> Vec<Self> {
-        let known: Vec<(ToolsetKind, OrgToolset)> = rows
-            .into_iter()
-            .filter_map(|row| Some((row.kind.parse().ok()?, row)))
-            .collect();
-        let colliding = colliding_names(known.iter().map(|(_, row)| row.name.as_str()));
-        known
-            .into_iter()
-            .filter(|(_, row)| query.matches(row))
-            .map(|(kind, row)| Self::from_row(kind, row, &colliding))
+        let names = agent_names(&rows);
+        rows.into_iter()
+            .filter(|row| query.matches(row))
+            .filter_map(|row| {
+                let kind = row.kind.parse().ok()?;
+                let agent_name = names.get(&row.id)?.clone();
+                Some(Self::from_row(kind, row, &agent_name))
+            })
             .collect()
     }
 
-    fn from_row(kind: ToolsetKind, row: OrgToolset, colliding: &HashSet<String>) -> Self {
+    fn from_row(kind: ToolsetKind, row: OrgToolset, agent_name: &str) -> Self {
         let health = AgentToolsetHealth::of(&row, now_micros());
         let enabled = row.enabled;
         let mut toolset = Self {
@@ -398,10 +397,7 @@ impl AgentToolset {
         // Another kind's `data` has no field the agent may see, and no calls of its own.
         if kind == ToolsetKind::Mcp {
             toolset.health = health;
-            toolset.fill_mcp(row.data.as_deref());
-        }
-        if colliding.contains(&normalize_tool_name(&toolset.name)) {
-            toolset.unavailable = Some(SAME_AGENT_NAME);
+            toolset.fill_mcp(agent_name, row.data.as_deref());
         }
         if !enabled {
             toolset.unavailable = Some(TURNED_OFF);
@@ -412,8 +408,7 @@ impl AgentToolset {
         toolset
     }
 
-    fn fill_mcp(&mut self, data: Option<&str>) {
-        let agent_name = normalize_tool_name(&self.name);
+    fn fill_mcp(&mut self, agent_name: &str, data: Option<&str>) {
         self.tool_prefix = Some(format!("{agent_name}_"));
         let data = data.and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok());
         let Some((mcp, data)) =
@@ -1131,7 +1126,7 @@ pub async fn discover(
     tag = "AI",
     operation_id = "DeleteAiToolset",
     summary = "Delete an Autobot toolset",
-    description = "Permanently deletes an Autobot toolset and an MCP one's Autobot memory, which stays while another MCP toolset has the same normalized name. Only available in enterprise deployments.",
+    description = "Permanently deletes an Autobot toolset and an MCP one's Autobot memory, which stays while another MCP toolset now has the same agent name. Only available in enterprise deployments.",
     params(
         ("org_id" = String, Path, description = "Organization name"),
         ("id" = String, Path, description = "Toolset id (KSUID)"),
@@ -1162,8 +1157,8 @@ pub(crate) async fn delete_toolset(org_id: String, id: String) -> Response {
         Ok(None) => return MetaHttpResponse::not_found(format!("toolset '{id}' not found")),
         Err(e) => return MetaHttpResponse::internal_error(e),
     };
-    // Deletes an MCP toolset's AI memory too, which stays while another MCP one shares its name.
-    match ::db::ai_memory::delete_toolset(&org_id, &id, normalize_tool_name).await {
+    // Deletes an MCP toolset's AI memory too, which stays while another MCP one now has its name.
+    match ::db::ai_memory::delete_toolset(&org_id, &id, agent_names).await {
         Ok(ToolsetDelete::Deleted { .. }) => {}
         Ok(ToolsetDelete::NotFound) => {
             return MetaHttpResponse::not_found(format!("toolset '{id}' not found"));
@@ -2290,6 +2285,15 @@ mod tests {
         }
     }
 
+    fn named_row(id: &str, name: &str, enabled: bool) -> OrgToolset {
+        OrgToolset {
+            id: id.to_string(),
+            name: name.to_string(),
+            enabled,
+            ..row("mcp", json!({"url": "https://mcp.example.com/mcp"}))
+        }
+    }
+
     fn agent_list(rows: Vec<OrgToolset>, query: &AgentListQuery) -> Vec<Value> {
         AgentToolset::from_rows(rows, query)
             .into_iter()
@@ -2452,8 +2456,10 @@ mod tests {
     }
 
     #[test]
-    fn rows_that_share_an_agent_name_are_unavailable_even_when_the_filter_hides_one() {
+    fn rows_that_share_an_agent_name_are_numbered_even_when_the_filter_hides_one() {
+        // Same created_at, so the id (`<kind>-<name>`) orders them.
         let named = |name: &str, kind: &str| OrgToolset {
+            id: format!("{kind}-{name}"),
             name: name.to_string(),
             ..row(
                 kind,
@@ -2468,13 +2474,33 @@ mod tests {
             name: None,
             kind: Some(kind.to_string()),
         };
-        // (the other row, the query, whether `Datadog Prod` is unavailable)
-        for (other, query, unavailable) in [
-            (named("datadog_prod", "mcp"), by_name("datadog p"), true),
-            (named("datadog_prod", "skill"), by_kind("mcp"), true),
-            (named("datadog_prod", "generic"), by_kind("mcp"), true),
-            (named("datadog_prod", "cli"), by_kind("mcp"), false),
-            (named("datadog-eu", "mcp"), by_name("DATADOG P"), false),
+        // (the other row, the query, `Datadog Prod`'s tool prefix)
+        for (other, query, prefix) in [
+            (
+                named("datadog_prod", "mcp"),
+                by_name("datadog p"),
+                "datadog-prod-type-1_",
+            ),
+            (
+                named("datadog_prod", "skill"),
+                by_kind("mcp"),
+                "datadog-prod-type-1_",
+            ),
+            (
+                named("datadog_prod", "generic"),
+                by_kind("mcp"),
+                "datadog-prod-type-2_",
+            ),
+            (
+                named("datadog_prod", "cli"),
+                by_kind("mcp"),
+                "datadog-prod_",
+            ),
+            (
+                named("datadog-eu", "mcp"),
+                by_name("DATADOG P"),
+                "datadog-prod_",
+            ),
         ] {
             let label = format!("{} {} {query:?}", other.name, other.kind);
             let rows = vec![named("Datadog Prod", "mcp"), other];
@@ -2482,20 +2508,19 @@ mod tests {
             assert_eq!(listed.len(), 1, "{label}");
             let item = &listed[0];
             assert_eq!(item["name"], "Datadog Prod", "{label}");
-            if unavailable {
-                assert_eq!(
-                    item["unavailable"], "another toolset has the same agent name",
-                    "{label}"
-                );
-                assert!(item.get("tool_prefix").is_none(), "{label}");
-            } else {
-                assert!(item.get("unavailable").is_none(), "{label}");
-                assert_eq!(item["tool_prefix"], "datadog-prod_", "{label}");
-            }
+            assert!(item.get("unavailable").is_none(), "{label}");
+            assert_eq!(item["tool_prefix"], prefix, "{label}");
         }
-        let both = vec![named("Datadog Prod", "mcp"), named("datadog_prod", "skill")];
+        let both = vec![named("Datadog Prod", "mcp"), named("datadog_prod", "mcp")];
         let listed = agent_list(both, &AgentListQuery::default());
-        assert!(listed.iter().all(|t| t["unavailable"].is_string()));
+        let prefixes: Vec<&Value> = listed.iter().map(|t| &t["tool_prefix"]).collect();
+        assert_eq!(
+            prefixes,
+            [
+                &json!("datadog-prod-type-1_"),
+                &json!("datadog-prod-type-2_")
+            ]
+        );
     }
 
     #[test]
@@ -3184,10 +3209,10 @@ mod tests {
     #[test]
     fn a_tool_frame_is_credited_to_its_enabled_toolset_only() {
         let names = vec![
-            ("t1".to_string(), "GitHub".to_string(), true),
-            ("t2".to_string(), "GitHub Enterprise".to_string(), true),
-            ("t3".to_string(), "kubectl".to_string(), true),
-            ("t4".to_string(), "Old".to_string(), false),
+            named_row("t1", "GitHub", true),
+            named_row("t2", "GitHub Enterprise", true),
+            named_row("t3", "kubectl", true),
+            named_row("t4", "Old", false),
         ];
         let usage = ToolsetUse::new("o", names);
         let frames = concat!(
@@ -3211,8 +3236,27 @@ mod tests {
     }
 
     #[test]
+    fn a_tool_frame_of_a_numbered_toolset_is_credited_to_that_toolset() {
+        let usage = ToolsetUse::new(
+            "o",
+            vec![
+                named_row("t1", "Metrics Prod", true),
+                named_row("t2", "metrics-prod", true),
+            ],
+        );
+        let frames = concat!(
+            "data: {\"type\":\"tool_result\",\"tool\":\"metrics-prod-type-2_query\",\"success\":true}\n",
+            "data: {\"type\":\"tool_result\",\"tool\":\"metrics-prod_query\",\"success\":true}\n",
+        );
+        assert_eq!(
+            usage.results(frames.as_bytes()),
+            vec![("t2".to_string(), true)]
+        );
+    }
+
+    #[test]
     fn a_tool_frame_split_across_chunks_is_still_credited() {
-        let usage = ToolsetUse::new("o", vec![("t1".to_string(), "GitHub".to_string(), true)]);
+        let usage = ToolsetUse::new("o", vec![named_row("t1", "GitHub", true)]);
         let frame =
             "data: {\"type\":\"tool_result\",\"tool\":\"github_search\",\"success\":true}\n\n";
         let (head, tail) = frame.split_at(20);

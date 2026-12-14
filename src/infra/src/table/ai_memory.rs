@@ -16,6 +16,8 @@
 //! Table ops for `ai_memory` and `ai_memory_revisions`; text is plaintext
 //! here and ciphertext under the org DEK in the tables. Never publishes; `src/db` does.
 
+use std::collections::HashMap;
+
 use config::meta::ai::memory::{
     AgentMemoryWrites, Author, ContentError, EditError, EditFlag, Evidence, MemoryEdit,
     MemoryReplica, MemoryScope, MemorySettings, MemoryTombstone, ReplicaRevision, ReplicaSettings,
@@ -29,9 +31,12 @@ use sea_orm::{
 };
 use svix_ksuid::{Ksuid, KsuidLike};
 
-use super::entity::{
-    ai_chat_sessions, ai_chat_turns, ai_memory, ai_memory_revisions, ai_memory_tombstones,
-    org_ai_toolsets, org_users, users,
+use super::{
+    entity::{
+        ai_chat_sessions, ai_chat_turns, ai_memory, ai_memory_revisions, ai_memory_tombstones,
+        org_ai_toolsets, org_users, users,
+    },
+    org_ai_toolsets::{OrgToolset, list_names_with},
 };
 use crate::{db::get_orm_client_rw, errors};
 
@@ -612,13 +617,13 @@ pub async fn delete_with<C: ConnectionTrait + TransactionTrait>(
     Ok(())
 }
 
-/// Deletes a toolset, and an MCP one's memory unless another MCP one still has the same
-/// normalized name. [strong]
+/// Deletes a toolset, and an MCP one's memory unless another MCP one now has its agent name;
+/// `agent_names` maps the org's rows to them by id. [strong]
 pub async fn delete_toolset_with<C: ConnectionTrait + TransactionTrait>(
     conn: &C,
     org: &str,
     toolset_id: &str,
-    normalize: impl Fn(&str) -> String,
+    agent_names: impl Fn(&[OrgToolset]) -> HashMap<String, String>,
 ) -> Result<ToolsetDelete, errors::Error> {
     let txn = conn.begin().await?;
     let toolset = org_ai_toolsets::Entity::find()
@@ -631,14 +636,15 @@ pub async fn delete_toolset_with<C: ConnectionTrait + TransactionTrait>(
         txn.rollback().await?;
         return Ok(ToolsetDelete::NotFound);
     };
+    let name = agent_names(&list_names_with(&txn, org).await?).remove(toolset_id);
     org_ai_toolsets::Entity::delete_by_id(toolset_id)
         .exec(&txn)
         .await?;
-    if toolset.kind != MCP_KIND {
+    let (MCP_KIND, Some(name)) = (toolset.kind.as_str(), name) else {
         txn.commit().await?;
         return Ok(ToolsetDelete::Deleted { memory: None });
-    }
-    let key = MemoryKey::toolset(org, &normalize(&toolset.name));
+    };
+    let key = MemoryKey::toolset(org, &name);
     // Deletes of two toolsets sharing the key queue here, so the second sees the first committed.
     ai_memory::Entity::find()
         .filter(ai_memory::Column::Org.eq(&key.org))
@@ -647,16 +653,11 @@ pub async fn delete_toolset_with<C: ConnectionTrait + TransactionTrait>(
         .lock_exclusive()
         .one(&txn)
         .await?;
-    let still_owned = org_ai_toolsets::Entity::find()
-        .select_only()
-        .column(org_ai_toolsets::Column::Name)
-        .filter(org_ai_toolsets::Column::Org.eq(org))
-        .filter(org_ai_toolsets::Column::Kind.eq(MCP_KIND))
-        .into_tuple::<String>()
-        .all(&txn)
-        .await?
+    let rows = list_names_with(&txn, org).await?;
+    let names = agent_names(&rows);
+    let still_owned = rows
         .iter()
-        .any(|name| normalize(name) == key.scope_key);
+        .any(|t| t.kind == MCP_KIND && names.get(&t.id) == Some(&key.scope_key));
     let memory = if still_owned {
         None
     } else {
@@ -2304,6 +2305,12 @@ mod tests {
         MemoryKey::toolset("o1", "datadog-prod")
     }
 
+    fn by_name(rows: &[OrgToolset]) -> HashMap<String, String> {
+        rows.iter()
+            .map(|t| (t.id.clone(), t.name.clone()))
+            .collect()
+    }
+
     async fn head(db: &DatabaseConnection, dek: &[u8], key: &MemoryKey) -> (i64, String) {
         let memory = get_with(db, dek, key).await.unwrap().unwrap();
         (memory.rev, memory.content)
@@ -2638,9 +2645,7 @@ mod tests {
                 .await
                 .unwrap();
             assert!(matches!(applied, Outcome::Applied { .. }), "{applied:?}");
-            let deleted = delete_toolset_with(&db, "o1", "t1", str::to_string)
-                .await
-                .unwrap();
+            let deleted = delete_toolset_with(&db, "o1", "t1", by_name).await.unwrap();
             assert_eq!(
                 deleted,
                 ToolsetDelete::Deleted {
@@ -2665,9 +2670,7 @@ mod tests {
             assert_eq!(held, Outcome::NotFound);
             assert!(get_with(&db, &dek, &key).await.unwrap().is_none());
             assert_eq!(
-                delete_toolset_with(&db, "o1", "t1", str::to_string)
-                    .await
-                    .unwrap(),
+                delete_toolset_with(&db, "o1", "t1", by_name).await.unwrap(),
                 ToolsetDelete::NotFound
             );
         }
@@ -2713,7 +2716,11 @@ mod tests {
             apply_with(&db, &dek, &key, Some("m1"), &write, &person(1))
                 .await
                 .unwrap();
-            let normalize = |name: &str| name.to_lowercase().replace([' ', '_'], "-");
+            let normalize = |rows: &[OrgToolset]| {
+                rows.iter()
+                    .map(|t| (t.id.clone(), t.name.to_lowercase().replace([' ', '_'], "-")))
+                    .collect()
+            };
             let delete = |id| delete_toolset_with(&db, "o1", id, normalize);
             let kept = ToolsetDelete::Deleted { memory: None };
             assert_eq!(delete("c1").await.unwrap(), kept);

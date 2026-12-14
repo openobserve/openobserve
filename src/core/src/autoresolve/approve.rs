@@ -31,7 +31,6 @@ use infra::table::{
     autoresolve_steps,
     entity::{autoresolve_runs::Model as RunRow, autoresolve_steps::Model as StepRow},
 };
-use o2_enterprise::enterprise::ai::toolsets::push::normalize_tool_name;
 use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction, TransactionTrait};
 use tokio::sync::OnceCell;
 
@@ -885,7 +884,7 @@ async fn pin_connections(
                     removed: true,
                 },
             })?;
-        if normalize_tool_name(&conn.name) != step.connection_name {
+        if conn.key != step.connection_name {
             return Err(ApproveError::ConnectionRenamed {
                 name: step.connection_name.clone(),
             });
@@ -1080,6 +1079,7 @@ mod tests {
             Ok(found.map(|(id, name)| AutoResolveConnection {
                 id: id.to_string(),
                 name: name.to_string(),
+                key: name.to_string(),
                 url: format!("https://{name}.example"),
                 read_headers: HashMap::new(),
                 write_headers: HashMap::new(),

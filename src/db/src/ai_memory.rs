@@ -15,6 +15,8 @@
 
 //! AI memory reads and writes; every write ends in [`publish`], a no-op while replication is off.
 
+use std::collections::HashMap;
+
 use config::{
     meta::ai::memory::{
         AgentMemoryWrites, Author, Evidence, MemoryScope, MemorySettings, WriteMode,
@@ -31,6 +33,7 @@ use infra::{
             PendingRevision, Revision, ToolsetDelete, Write, WriteMeta,
         },
         cipher,
+        org_ai_toolsets::OrgToolset,
     },
 };
 
@@ -237,14 +240,14 @@ pub async fn delete(key: &MemoryKey) -> Result<()> {
 }
 
 /// Deletes a toolset together with an MCP one's memory, which stays while another MCP toolset of
-/// the org still has the same normalized name. [strong]
+/// the org now has its agent name. [strong]
 pub async fn delete_toolset(
     org: &str,
     toolset_id: &str,
-    normalize: impl Fn(&str) -> String,
+    agent_names: impl Fn(&[OrgToolset]) -> HashMap<String, String>,
 ) -> Result<ToolsetDelete> {
     let deleted =
-        table::delete_toolset_with(get_orm_client_rw().await, org, toolset_id, normalize).await?;
+        table::delete_toolset_with(get_orm_client_rw().await, org, toolset_id, agent_names).await?;
     if let ToolsetDelete::Deleted { memory: Some(key) } = &deleted {
         publish_delete(key).await;
     }
