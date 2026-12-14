@@ -44,8 +44,8 @@ use o2_enterprise::enterprise::{
         settings::get_settings_with,
     },
     telemetry_advisor::{
-        FleetFacts, FleetRollout, FleetState, TargetClass, TargetSignal, add_processor,
-        delivered_at, fleet_state, runs_processor, stream_targets, unified_diff,
+        FleetFacts, FleetRollout, FleetState, RunningCollector, TargetClass, TargetSignal,
+        add_processor, delivered_at, fleet_state, runs_processor, stream_targets, unified_diff,
     },
 };
 
@@ -335,8 +335,15 @@ pub async fn fleet_effect(
     let kind: RuleKind = rule.kind.parse().map_err(|e: String| anyhow::anyhow!(e))?;
     let processor = processor_id(kind, &rule.id);
     let versions_carrying = versions_carrying(org, rule, &config_id, &processor).await?;
-    let running =
-        fleet_collectors::fleets_running_with(conn, org, &config_id, &versions_carrying).await?;
+    let running = fleet_collectors::running_with(conn, org, &config_id, &versions_carrying)
+        .await?
+        .into_iter()
+        .map(|(id, fleet_id, version)| RunningCollector {
+            id,
+            fleet_id,
+            version,
+        })
+        .collect();
     let facts = FleetFacts {
         draft_carries: config
             .draft_yaml
@@ -766,16 +773,16 @@ async fn versions_carrying(
     Ok(carrying)
 }
 
-/// The configuration's rollouts, each marked with whether a collector ran its version.
+/// The configuration's rollouts, each with the collectors that ran its version.
 async fn rollouts_of(org: &str, config_id: &str) -> Result<Vec<FleetRollout>, ReadError> {
     let conn = get_orm_client_ro().await;
     let rows = fleet_rollouts::events_for_config_with(conn, org, config_id).await?;
     let ids: Vec<String> = rows.iter().map(|(id, ..)| id.clone()).collect();
-    let ran = fleet_rollouts::ran_with(conn, org, &ids).await?;
+    let mut ran = fleet_rollouts::ran_by_with(conn, org, &ids).await?;
     Ok(rows
         .into_iter()
         .map(|(id, fleet_id, version, status, events)| FleetRollout {
-            ran: ran.contains(&id),
+            ran_by: ran.remove(&id).unwrap_or_default(),
             fleet_id,
             version,
             status,

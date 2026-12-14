@@ -369,26 +369,25 @@ pub async fn count_by_config_with<C: ConnectionTrait>(
         .collect())
 }
 
-/// Each fleet and version, among `versions` of `config_id`, that a collector now runs.
-pub async fn fleets_running_with<C: ConnectionTrait>(
+/// Each collector, with its fleet and version, that now runs one of `versions` of `config_id`.
+pub async fn running_with<C: ConnectionTrait>(
     conn: &C,
     org_id: &str,
     config_id: &str,
     versions: &[i64],
-) -> Result<Vec<(String, i64)>, errors::Error> {
+) -> Result<Vec<(String, String, i64)>, errors::Error> {
     if versions.is_empty() {
         return Ok(Vec::new());
     }
     Ok(Entity::find()
         .select_only()
+        .column(Column::Id)
         .column(Column::FleetId)
         .column(Column::EffectiveConfigVersion)
-        .distinct()
         .filter(Column::OrgId.eq(org_id))
         .filter(Column::EffectiveConfigId.eq(config_id))
         .filter(Column::EffectiveConfigVersion.is_in(versions.iter().copied()))
-        .order_by_asc(Column::FleetId)
-        .order_by_asc(Column::EffectiveConfigVersion)
+        .order_by_asc(Column::Id)
         .into_tuple()
         .all(conn)
         .await?)
@@ -454,7 +453,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn fleets_running_reads_the_effective_config() {
+    async fn running_reads_the_effective_config() {
         let db = db().await;
         let running = |id: &str, fleet: &str, version: i64| Model {
             effective_config_id: Some("edge".to_string()),
@@ -472,18 +471,24 @@ mod tests {
             ],
         )
         .await;
-        let fleets = |versions: &'static [i64]| fleets_running_with(&db, "o1", "edge", versions);
-        assert_eq!(fleets(&[2]).await.unwrap(), vec![("f1".to_string(), 2)]);
+        let running = |versions: &'static [i64]| running_with(&db, "o1", "edge", versions);
+        let row =
+            |id: &str, fleet: &str, version: i64| (id.to_string(), fleet.to_string(), version);
         assert_eq!(
-            fleets(&[2, 3]).await.unwrap(),
+            running(&[2]).await.unwrap(),
+            vec![row("a", "f1", 2), row("b", "f1", 2)]
+        );
+        assert_eq!(
+            running(&[2, 3]).await.unwrap(),
             vec![
-                ("f1".to_string(), 2),
-                ("f1".to_string(), 3),
-                ("f2".to_string(), 3)
+                row("a", "f1", 2),
+                row("b", "f1", 2),
+                row("c", "f2", 3),
+                row("e", "f1", 3)
             ]
         );
-        assert!(fleets(&[4]).await.unwrap().is_empty());
-        assert!(fleets(&[]).await.unwrap().is_empty());
+        assert!(running(&[4]).await.unwrap().is_empty());
+        assert!(running(&[]).await.unwrap().is_empty());
     }
 
     #[tokio::test]

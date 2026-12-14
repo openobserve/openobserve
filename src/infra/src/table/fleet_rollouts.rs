@@ -15,7 +15,7 @@
 
 //! Fleet rollouts and their members; a member's live state is derived from its collector.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseBackend, EntityTrait, FromQueryResult, QueryFilter,
@@ -191,25 +191,28 @@ pub async fn events_for_config_with<C: ConnectionTrait>(
         .await?)
 }
 
-/// The rollouts among `ids` with a member that ran the version, as its frozen state records.
-pub async fn ran_with<C: ConnectionTrait>(
+/// The members that ran each rollout among `ids`, as their frozen states record; all-skipped ones
+/// are absent.
+pub async fn ran_by_with<C: ConnectionTrait>(
     conn: &C,
     org_id: &str,
     ids: &[String],
-) -> Result<HashSet<String>, Error> {
-    let mut ran = HashSet::new();
+) -> Result<HashMap<String, HashSet<String>>, Error> {
+    let mut ran: HashMap<String, HashSet<String>> = HashMap::new();
     for chunk in ids.chunks(ID_CHUNK) {
-        let rows: Vec<String> = MemberEntity::find()
+        let rows: Vec<(String, String)> = MemberEntity::find()
             .select_only()
             .column(MemberColumn::RolloutId)
-            .distinct()
+            .column(MemberColumn::CollectorId)
             .filter(MemberColumn::OrgId.eq(org_id))
             .filter(MemberColumn::RolloutId.is_in(chunk.iter().map(String::as_str)))
             .filter(MemberColumn::State.eq("running"))
             .into_tuple()
             .all(conn)
             .await?;
-        ran.extend(rows);
+        for (rollout, collector) in rows {
+            ran.entry(rollout).or_default().insert(collector);
+        }
     }
     Ok(ran)
 }
@@ -569,10 +572,10 @@ mod tests {
         assert_eq!(members_with(&db, "r1").await.unwrap()[1].state, "running");
         let asked = ids(&["r1", "r9"]);
         assert_eq!(
-            ran_with(&db, "o1", &asked).await.unwrap(),
-            HashSet::from(["r1".to_string()])
+            ran_by_with(&db, "o1", &asked).await.unwrap(),
+            HashMap::from([("r1".to_string(), HashSet::from(["b".to_string()]))])
         );
-        assert!(ran_with(&db, "o2", &asked).await.unwrap().is_empty());
+        assert!(ran_by_with(&db, "o2", &asked).await.unwrap().is_empty());
 
         row.strategy = serde_json::json!({"verify": true}).to_string();
         row.status = "halted".to_string();
