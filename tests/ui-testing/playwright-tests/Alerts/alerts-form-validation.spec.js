@@ -555,12 +555,10 @@ test.describe('Alerts Form Validation', { tag: ['@alerts-form-validation', '@P0'
       await fvPage.selectWizardStreamType('Logs');
       await fvPage.selectWizardStreamName('e2e_automate');
 
-      // Advance from step 1 to step 2 (QueryConfig)
+      // Build It Myself shows the query rows; cooldown sits in section 2's folded optional settings.
       await fvPage.clickWizardNext();
       await fvPage.getQueryModeCustomTabLocator().waitFor({ state: 'visible', timeout: 15000 });
-
-      // Advance from step 2 to step 3 (AlertSettings)
-      await fvPage.clickWizardNext();
+      await fvPage.openOptionalConditionSettings();
       await fvPage.getAlertSettingsSilenceDurationLocator().waitFor({ state: 'visible', timeout: 15000 });
     });
 
@@ -581,26 +579,17 @@ test.describe('Alerts Form Validation', { tag: ['@alerts-form-validation', '@P0'
       testLogger.info('Refresh destinations button is visible and clickable');
     });
 
-    test('should show error or disabled state when silence duration is set to 0', {
+    // Cooldown is "required, ≥ 0" (AlertSettings.schema.ts makeSilenceSchema): 0 is a legal value, so it must stay error-free.
+    test('should accept 0 as the silence duration without a validation error', {
       tag: ['@alerts-form-validation', '@P1'],
     }, async ({ page }) => {
       const silenceInput = fvPage.getAlertSettingsSilenceDurationLocator();
       await silenceInput.fill('0');
-      // Blur the field to trigger validation
       await silenceInput.press('Tab');
 
-      // Either a validation error appears or the save button becomes disabled
-      const silenceError = fvPage.getAlertSettingsSilenceErrorLocator();
-      const errorVisible = await silenceError.isVisible().catch(() => false);
-
-      if (errorVisible) {
-        await expect(silenceError).toBeVisible();
-        await expect(silenceError).toContainText('This field is required');
-        testLogger.info('Silence duration error shown for value 0');
-      } else {
-        // No inline error — acceptable if the UI prevents saving another way
-        testLogger.info('No inline silence duration error for value 0 — UI may block save elsewhere');
-      }
+      await expect(silenceInput).toHaveValue('0');
+      await expect(fvPage.getAlertSettingsSilenceErrorLocator()).toHaveCount(0);
+      testLogger.info('Silence duration 0 accepted with no validation error');
     });
   });
 });

@@ -2,7 +2,15 @@
 
 const testLogger = require('../../playwright-tests/utils/test-logger.js');
 const { openNavFlyoutChild } = require('../commonActions.js');
-import { openAlertFilterBuilder, selectAlertStreamType } from './alertSectionHelpers.js';
+import {
+  expandOptionalSettings,
+  expectAlertFilterBuilder,
+  goToAlertSection,
+  openAlertBuilder,
+  openNewAlertForm,
+  selectAlertStreamName,
+  selectAlertStreamType,
+} from './alertSectionHelpers.js';
 const { FilterBuilderDriver } = require('../generalPages/filterBuilderPage.js');
 
 export class AlertsFormValidationPage {
@@ -97,16 +105,10 @@ export class AlertsFormValidationPage {
     this.toastMessage = '[data-test="o-toast-message"]';
 
     // ── Alert wizard — navigation ─────────────────────────────────────────────
-    // Add Alert button on the Alerts list page
-    this.alertListAddBtn = '[data-test="alert-list-add-alert-btn"]';
-    // Redesigned form uses OToggleGroup tabs (no Next button). The default
-    // active tab is "condition", which already renders FilterCondition,
-    // QueryConfig and AlertSettings content once a stream is selected.
 
     // ── AlertSettings (step 3 of alert wizard) ───────────────────────────────
     this.alertSettingsSilenceDuration = '[data-test="alert-settings-silence-duration-input-field"]';
-    this.alertSettingsSilenceError    = '[data-test="alert-settings-silence-duration-input-error"]';
-    this.alertDestinationsSelect      = '[data-test="alert-destinations-select-popover"]';
+    this.alertSettingsSilenceError    = '[data-test="alert-settings-silence-error"]';
     this.alertRefreshDestinationsBtn  = '[data-test="alert-settings-refresh-destinations-btn"]';
 
     // ── QueryConfig (step 2 of alert wizard) ─────────────────────────────────
@@ -120,8 +122,6 @@ export class AlertsFormValidationPage {
     // ── Alert wizard step 1 stream selectors ─────────────────────────────────
     this.wizardStreamTypeDropdown     = '[data-test="add-alert-stream-type-select-dropdown"]';
     this.wizardStreamNameDropdown     = '[data-test="add-alert-stream-name-select-dropdown"]';
-    // OSelect popovers — options carry `data-test-value` for value-specific picks
-    this.wizardStreamNamePopover      = '[data-test="add-alert-stream-name-select-dropdown-popover"]';
     this.wizardStreamTypeTrigger      = '[data-test="add-alert-stream-type-select-dropdown-trigger"]';
     this.wizardStreamNameTrigger      = '[data-test="add-alert-stream-name-select-dropdown-trigger"]';
     this.alertQueryEditor             = '[data-test="query-editor"]:visible';
@@ -351,7 +351,6 @@ export class AlertsFormValidationPage {
   // ── AlertSettings locator getters ────────────────────────────────────────
   getAlertSettingsSilenceDurationLocator() { return this.page.locator(this.alertSettingsSilenceDuration); }
   getAlertSettingsSilenceErrorLocator()    { return this.page.locator(this.alertSettingsSilenceError); }
-  getAlertDestinationsSelectLocator()      { return this.page.locator(this.alertDestinationsSelect); }
   getAlertRefreshDestinationsBtnLocator()  { return this.page.locator(this.alertRefreshDestinationsBtn); }
 
   // ── QueryConfig locator getters ───────────────────────────────────────────
@@ -389,35 +388,30 @@ export class AlertsFormValidationPage {
   async addFilterCondition(position = 0, operator = '=', value = 'e2e') {
     testLogger.info('Adding a condition through the condition builder', { position, operator });
     // A text field: a number field refuses text such as 'e2e' for `=`.
-    await openAlertFilterBuilder(this.page);
+    await goToAlertSection(this.page, 'watch');
+    await expectAlertFilterBuilder(this.page);
     await this.conditions.addConditionOnListedField(position, operator, value, { type: 'Text' });
   }
 
   // ── Alert wizard helpers ───────────────────────────────────────────────────
 
-  /**
-   * Navigates to the Alerts list and opens the Add Alert wizard.
-   */
+  /** Navigates to the Alerts list and opens the blank form through the starter menu. */
   async openAddAlertWizard() {
-    testLogger.info('Opening Add Alert wizard');
+    testLogger.info('Opening the new alert form');
     await this.navigateToAlertsList();
-    await this.page.locator(this.alertListAddBtn).waitFor({ state: 'visible', timeout: 10000 });
-    await this.page.locator(this.alertListAddBtn).click();
+    await openNewAlertForm(this.page);
   }
 
-  /**
-   * Clicks the Next button in the alert wizard to advance from step 1 to step 2.
-   *
-   * The redesigned alert form is no longer a multi-step wizard with a Next
-   * button. It is a single tabbed form whose default active tab ("condition")
-   * already renders the FilterCondition / QueryConfig / AlertSettings content
-   * once a stream type + name are chosen. This method now simply ensures that
-   * the condition tab is the active tab so the downstream assertions resolve.
-   */
-  /** No wizard Next any more: goes to the condition section and unfolds its filter builder. */
+  /** No wizard Next any more: Build It Myself swaps the "Count events" sentence for the mode, filter and threshold rows. */
   async clickWizardNext() {
-    testLogger.info('Opening the condition filter builder (no wizard Next button)');
-    await openAlertFilterBuilder(this.page);
+    testLogger.info('Opening Build It Myself (no wizard Next button)');
+    await openAlertBuilder(this.page);
+    await expectAlertFilterBuilder(this.page);
+  }
+
+  /** Cooldown ("Notify at most every") and the other scheduled extras sit in section 2's folded optional settings. */
+  async openOptionalConditionSettings() {
+    await expandOptionalSettings(this.page, 'condition');
   }
 
   /**
@@ -426,14 +420,6 @@ export class AlertsFormValidationPage {
   async clickFilterConditionToggleOperator() {
     testLogger.info('Clicking the AND/OR connector of the second condition');
     await this.conditions.toggleConnector('1');
-  }
-
-  // OSelect option factories — pick by `data-test-value` (§4) rather than text.
-
-  getWizardStreamNameOption(value) {
-    return this.page.locator(
-      `[data-test="add-alert-stream-name-select-dropdown-option"][data-test-value="${value}"]`,
-    );
   }
 
   async selectWizardStreamType(typeLabel) {
@@ -445,12 +431,7 @@ export class AlertsFormValidationPage {
 
   async selectWizardStreamName(streamName) {
     testLogger.info('Selecting alert wizard stream name: ' + streamName);
-    await this.page.locator(this.wizardStreamNameDropdown).click();
-    await this.page.locator(this.wizardStreamNamePopover).waitFor({ state: 'visible', timeout: 10000 });
-    // The option list is virtual: a stream past the rendered window is not in the DOM until filtered.
-    const search = this.page.locator('[data-test="add-alert-stream-name-select-dropdown-search"]');
-    if (await search.count()) await search.fill(streamName);
-    await this.getWizardStreamNameOption(streamName).click();
+    await selectAlertStreamName(this.page, streamName);
   }
 
   /**
@@ -458,7 +439,8 @@ export class AlertsFormValidationPage {
    */
   async openFilterConditionColumnPopover() {
     testLogger.info('Opening the condition builder field picker');
-    await openAlertFilterBuilder(this.page);
+    await goToAlertSection(this.page, 'watch');
+    await expectAlertFilterBuilder(this.page);
     await this.conditions.openNewCondition();
   }
 }
