@@ -173,6 +173,8 @@ describe("CodeQueryEditor — update:query reports where the change came from", 
       },
       global: { plugins: [createStore({ state: { theme: "light" } })] },
     });
+    // Monaco arrives through dynamic imports, which a busy runner can resolve after settle() ends.
+    await vi.waitFor(() => expect(contentHandler).toBeTypeOf("function"));
     await settle();
   });
 
