@@ -18,14 +18,15 @@ export interface CompositeChildOption extends CompositeChildDisplay {
   stale?: boolean;
 }
 
-/** Alert-list rows a composite may reference: composites and anomaly configs are never children. */
+/** Alert-list rows a composite may reference: composites, anomaly configs and real-time alerts are never children. */
 export const childOptionsFrom = (rows: readonly any[]): CompositeChildOption[] =>
   rows
     .filter(
       (row) =>
         (row.alert_id ?? row.id) &&
         row.alert_type !== "composite" &&
-        row.alert_type !== "anomaly_detection",
+        row.alert_type !== "anomaly_detection" &&
+        row.is_real_time !== true,
     )
     .map((row) => ({
       alert_id: row.alert_id ?? row.id,

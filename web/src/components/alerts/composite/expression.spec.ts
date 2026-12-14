@@ -82,13 +82,14 @@ describe("lettered <-> raw expression", () => {
 });
 
 describe("childOptionsFrom", () => {
-  it("offers scheduled and SLO alerts but no composite or anomaly rows", () => {
+  it("offers scheduled and SLO alerts but no composite, anomaly or real-time rows", () => {
     const rows = [
       { alert_id: "s1", name: "scheduled", alert_type: "scheduled" },
       { alert_id: "slo1", name: "slo", alert_type: "slo" },
       { alert_id: "c1", name: "composite", alert_type: "composite" },
       { alert_id: "a1", name: "anomaly", alert_type: "anomaly_detection" },
       { id: "s2", name: "legacy id field", alert_type: "scheduled" },
+      { alert_id: "rt1", name: "real-time", alert_type: "scheduled", is_real_time: true },
     ];
     expect(childOptionsFrom(rows).map((option) => option.alert_id)).toEqual(["s1", "slo1", "s2"]);
   });
