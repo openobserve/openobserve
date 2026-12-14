@@ -25,7 +25,13 @@ import { expect } from '@playwright/test';
 const { getOrgIdentifier } = require('../../playwright-tests/utils/cloud-auth.js');
 const { holdGet } = require('../../playwright-tests/utils/route-hold.js');
 const { getAlert } = require('../../playwright-tests/utils/alerts-api-helpers.js');
-const { expandOptionalSettings, waitForAlertForm } = require('./alertSectionHelpers.js');
+const {
+  ALERT_FORM,
+  expandOptionalSettings,
+  expectNoAlertSaveWithin,
+  waitForAlertForm,
+  watchAlertSaves,
+} = require('./alertSectionHelpers.js');
 
 const CANDIDATES_URL = /\/api\/v2\/[^/]+\/alerts\?.*alert_type=all/;
 
@@ -280,6 +286,30 @@ export class CompositeAlertsPage {
 
   save() {
     return this.page.locator(this.locators.save);
+  }
+
+  /**
+   * Save is never disabled since 48e220f385: an invalid draft labels it "Fix N issue(s)" (alerts.form.save.fixIssues).
+   * Clicking it must send nothing and leave the form open with `stillShown`, the error that blocks it, on screen.
+   */
+  async expectSaveBlockedByIssues(stillShown) {
+    const saves = watchAlertSaves(this.page);
+    await this.save().click();
+    await expect(this.save()).toHaveText(/^\s*Fix [1-9]\d* issues?\s*$/, { timeout: 15000 });
+    await expect(this.page.locator(ALERT_FORM.saveReason).first()).toBeVisible({ timeout: 5000 });
+    await expectNoAlertSaveWithin(this.page, saves);
+    await expect(this.form()).toBeVisible();
+    await expect(stillShown).toBeVisible();
+  }
+
+  /** A draft the server has not passed holds Save with a reason beside it, as in AddAlert.spec "says why beside Save". */
+  async expectSaveHeldWithReason(stillShown) {
+    const saves = watchAlertSaves(this.page);
+    await this.save().click();
+    await expect(this.page.locator(ALERT_FORM.saveReason).first()).toBeVisible({ timeout: 15000 });
+    await expectNoAlertSaveWithin(this.page, saves);
+    await expect(this.form()).toBeVisible();
+    await expect(stillShown).toBeVisible();
   }
 
   /**
@@ -602,6 +632,22 @@ export class CompositeAlertsPage {
   /** One row per operand, then the result row last. */
   previewStepRows() {
     return this.previewSteps().locator('li');
+  }
+
+  /** The result row reads `expression→True|False`, and for an AND of every operand it must agree with their rows. */
+  async expectPreviewResultOfAnd(expression) {
+    const rows = this.previewStepRows();
+    const result = rows.last();
+    await expect(result).toContainText(new RegExp(`${expression}\\s*→\\s*(True|False)$`));
+    const operands = (await rows.allTextContents()).slice(0, -1);
+    expect(operands.length, 'one row per operand').toBeGreaterThan(0);
+    const truths = operands.map((text) => {
+      const match = /→\s*(true|false)$/.exec(text.trim());
+      expect(match, `operand row must end in →true or →false: ${text}`).not.toBeNull();
+      return match[1] === 'true';
+    });
+    const expected = truths.every(Boolean) ? 'True' : 'False';
+    await expect(result).toContainText(new RegExp(`${expression}\\s*→\\s*${expected}$`));
   }
 
   previewWarning(code) {
