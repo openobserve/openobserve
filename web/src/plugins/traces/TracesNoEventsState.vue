@@ -17,17 +17,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <!--
   TracesNoEventsState — context-aware empty state for the traces search result area.
 
-  Three distinct states based on stream stats vs. current window:
+  Three distinct states:
 
-    1. The selected range has no data but the stream does — either the window
-       misses the data entirely, or (with no filter) it overlaps the stream's
-       min/max envelope yet lands in a gap with no records
+    1. Stream stats are available and either no filter is applied, or the
+       window ends before the stream's first record
        → "Jump to latest data" card (last 15 min around doc_time_max)
 
-    2. Window overlaps stream data but a filter excluded everything
+    2. A filter is applied and the window may hold records — this includes a
+       window past doc_time_max, because that stat can lag behind live data
        → "relax your filters" message (no action card; Ask AI available)
 
-    3. No stream stats available (fallback)
+    3. No filter and no stream stats available (fallback)
        → generic message (no action card; Ask AI available)
 -->
 <template>
@@ -48,9 +48,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <template #title>{{ t("traces.noEvents.title") }}</template>
 
       <template #description>
-        <!-- Filter applied within an overlapping window: relax the query. -->
+        <!-- Filter applied and the window may hold records: relax the query. -->
         <span
-          v-if="windowHasStreamData && hasFilters"
+          v-if="filterExcludedAll"
           v-html="DOMPurify.sanitize(t('traces.noEvents.descWithFilters'))"
         />
         <!-- We know where the stream's last data is: offer to jump to it. -->
@@ -60,8 +60,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </template>
 
       <template #actions>
-        <!-- The selected range has no data but the stream does (out of range, or a
-           no-filter window in a gap): offer a precise jump to the latest data. -->
+        <!-- The stream has data outside this window: offer a precise jump to
+           the latest data. -->
         <EmptyStateActionCard
           v-if="jumpTarget"
           icon="schedule"
@@ -70,18 +70,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           data-test="traces-no-events-jump-to-data-card"
           @click="emit('jump-to-stream-data', jumpTarget.from, jumpTarget.to)"
         />
-        <!-- Filter excluded everything within an overlapping window: no action
-           card — the user is guided to relax the query themselves (and Ask AI). -->
+        <!-- Filter excluded everything: no action card — the user is guided to
+           relax the query themselves (and Ask AI). -->
       </template>
 
       <template #extra>
         <div class="flex flex-wrap items-center justify-center gap-2">
           <AiEntryButton v-if="functionError" v-bind="queryErrorDoor" appearance="chip" />
-          <AiEntryButton
-            v-else-if="windowHasStreamData && !jumpTarget"
-            v-bind="emptyResultDoor"
-            appearance="chip"
-          />
+          <AiEntryButton v-else-if="!jumpTarget" v-bind="emptyResultDoor" appearance="chip" />
         </div>
       </template>
     </OEmptyState>
@@ -203,26 +199,30 @@ const queryWindowUs = computed(() => {
 
 // --- stream data vs. window overlap -----------------------------------------
 
-const windowHasStreamData = computed(() => {
+// The window ends before the stream's first record. Only doc_time_min is trusted
+// here: doc_time_max can lag behind live data, so a window past it may still
+// hold records.
+const windowBeforeStreamData = computed(() => {
   const r = streamDocTimeRange.value;
   const w = queryWindowUs.value;
-  if (!r || !w) return true;
+  if (!r || !w) return false;
   const TOLERANCE_US = 30_000_000;
-  return w.start <= r.max + TOLERANCE_US && w.end >= r.min - TOLERANCE_US;
+  return w.end < r.min - TOLERANCE_US;
 });
+
+// A filter is applied and the window may hold records: the filter, not the
+// range, is the likely reason for zero results.
+const filterExcludedAll = computed(() => hasFilters.value && !windowBeforeStreamData.value);
 
 const jumpTarget = computed(() => {
   const r = streamDocTimeRange.value;
   if (!r) return null;
-  // When the window overlaps the stream's range but a filter is applied, the
-  // filter — not the range — is excluding records, so jumping won't help; the
-  // user should relax the query instead.
-  if (windowHasStreamData.value && hasFilters.value) return null;
-  // Otherwise point at the stream's most recent data. This covers both a window
-  // entirely outside the data range AND a no-filter window that overlaps the
-  // [min,max] envelope but lands in a gap with no records — since there are no
-  // filters and zero results, doc_time_max is guaranteed to sit outside the
-  // window, so a 15-minute jump there always surfaces data.
+  // Jumping won't help when the filter excluded everything; the user should
+  // relax the query instead.
+  if (filterExcludedAll.value) return null;
+  // Otherwise point at the stream's most recent known data. With no filter and
+  // zero results the window holds no records, so the latest data per the
+  // stream stats lies outside it.
   return { from: r.max - FIFTEEN_MINS_US, to: r.max + END_NUDGE_US };
 });
 
