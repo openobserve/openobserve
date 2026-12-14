@@ -29,9 +29,9 @@ use config::{
     },
 };
 use tantivy::{
-    DocId, Score, Searcher,
+    DocId, DocSet, Score, Searcher, TERMINATED,
     collector::{Count, TopDocs},
-    query::Query,
+    query::{EnableScoring, Query},
 };
 
 use crate::index::IndexCondition;
@@ -107,40 +107,51 @@ impl TantivyResult {
         limit: usize,
         ascend: bool,
     ) -> anyhow::Result<Self> {
-        let res = searcher.search(
-            &query,
-            &TopDocs::with_limit(limit).tweak_score(
-                move |_segment_reader: &tantivy::SegmentReader| {
-                    move |doc_id: DocId, _original_score: Score| {
-                        if ascend {
-                            doc_id as i64
-                        } else {
-                            -(doc_id as i64)
-                        }
-                    }
-                },
-            ),
-        )?;
+        // Each file holds one immutable segment without deletes, ordered newest first.
+        let segment = searcher.segment_reader(0);
+        let doc_ids = if ascend {
+            searcher
+                .search(
+                    &query,
+                    &TopDocs::with_limit(limit).tweak_score(
+                        move |_segment_reader: &tantivy::SegmentReader| {
+                            move |doc_id: DocId, _original_score: Score| doc_id as i64
+                        },
+                    ),
+                )?
+                .into_iter()
+                .map(|(_, doc)| doc.doc_id)
+                .collect()
+        } else {
+            let weight = query.weight(EnableScoring::disabled_from_searcher(searcher))?;
+            let mut scorer = weight.scorer(segment, 1.0)?;
+            let mut ids = Vec::new();
+            while scorer.doc() != TERMINATED {
+                ids.push(scorer.doc());
+                if ids.len() == limit {
+                    break;
+                }
+                scorer.advance();
+            }
+            ids
+        };
 
-        if res.is_empty() {
+        if doc_ids.is_empty() {
             return Ok(Self::SelectCandidates(Arc::new(Vec::new())));
         }
 
         // every index file stores _timestamp as a single-valued fast field,
         // one value per doc_id; the caller enforces a single segment
-        let ts_col = searcher.segment_readers()[0]
-            .fast_fields()
-            .i64(TIMESTAMP_COL_NAME)?;
-        let candidates = res
+        let ts_col = segment.fast_fields().i64(TIMESTAMP_COL_NAME)?;
+        let candidates = doc_ids
             .into_iter()
-            .map(|(_, doc)| {
-                let ts = ts_col.first(doc.doc_id).ok_or_else(|| {
+            .map(|doc_id| {
+                let ts = ts_col.first(doc_id).ok_or_else(|| {
                     anyhow::anyhow!(
-                        "missing {TIMESTAMP_COL_NAME} fast-field value for doc_id {}",
-                        doc.doc_id
+                        "missing {TIMESTAMP_COL_NAME} fast-field value for doc_id {doc_id}"
                     )
                 })?;
-                Ok((ts, doc.doc_id))
+                Ok((ts, doc_id))
             })
             .collect::<anyhow::Result<Vec<_>>>()?;
         Ok(Self::SelectCandidates(Arc::new(candidates)))
@@ -372,6 +383,43 @@ mod tests {
                 assert_eq!(candidates, vec![(70, 3), (80, 2)]);
             }
             other => panic!("expected SelectCandidates, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_handle_simple_select_limits_term_matches_in_timestamp_order() {
+        let mut schema = tantivy::schema::SchemaBuilder::new();
+        let ts_field = schema.add_i64_field(TIMESTAMP_COL_NAME, tantivy::schema::FAST);
+        let svc_field = schema.add_text_field("svc", tantivy::schema::STRING);
+        let index = tantivy::index::Index::create_in_ram(schema.build());
+        let mut writer = index.writer_with_num_threads(1, 15_000_000).unwrap();
+        for (ts, svc) in [
+            (100i64, "web"),
+            (90, "api"),
+            (80, "web"),
+            (70, "api"),
+            (60, "web"),
+            (50, "api"),
+            (40, "web"),
+        ] {
+            writer
+                .add_document(tantivy::doc!(ts_field => ts, svc_field => svc))
+                .unwrap();
+        }
+        writer.commit().unwrap();
+        let searcher = index.reader().unwrap().searcher();
+
+        for (ascend, expected) in [(false, [(90, 1), (70, 3)]), (true, [(50, 5), (70, 3)])] {
+            let query = tantivy::query::TermQuery::new(
+                tantivy::Term::from_field_text(svc_field, "api"),
+                tantivy::schema::IndexRecordOption::Basic,
+            );
+            let result =
+                TantivyResult::handle_simple_select(&searcher, Box::new(query), 2, ascend).unwrap();
+            let TantivyResult::SelectCandidates(candidates) = result else {
+                panic!("expected candidates, got {result:?}");
+            };
+            assert_eq!(candidates.as_slice(), expected, "ascend={ascend}");
         }
     }
 
