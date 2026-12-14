@@ -96,9 +96,7 @@ test.describe("Traces Spans view SQL Mode guards (#17326)", () => {
         `SELECT * FROM "default" WHERE span_kind != 'e2e_17326_blocked'; SELECT 1`,
       );
       await pm.tracesPage.runSearch();
-      await expect(
-        page.getByText("Only one statement can run.").first(),
-      ).toBeVisible();
+      await pm.tracesPage.expectErrorMessage("Only one statement can run.");
       // Runs go out in order, so a blocked run that leaked would be sent before this later one.
       await runAndExpectSent("e2e_17326_after");
       expect(sent.filter((sql) => sql.includes("e2e_17326_blocked"))).toEqual(
@@ -116,7 +114,9 @@ test.describe("Traces Spans view SQL Mode guards (#17326)", () => {
         `/web/traces?org_identifier=${ORG}&stream=default&period=15m&query=%40%40%40%40`,
       );
       await expect(
-        page.getByText("The query in this link could not be read").first(),
+        pm.tracesPage
+          .getToastMessage("The query in this link could not be read")
+          .first(),
       ).toBeVisible();
       // The editor starts empty, so it is read only after the link's search has gone out.
       await expect

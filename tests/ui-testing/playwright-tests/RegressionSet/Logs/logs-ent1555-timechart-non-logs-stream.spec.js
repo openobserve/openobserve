@@ -72,9 +72,9 @@ test.describe("Timechart is off on a traces stream instead of failing with a 400
       expect(failed).toEqual([]);
 
       await timechart.hover({ force: true });
-      await expect(
-        page.getByText("Timechart is available for logs streams only"),
-      ).toBeVisible();
+      await expect(await pm.logsPage.getTooltip()).toContainText(
+        "Timechart is available for logs streams only",
+      );
     },
   );
 });

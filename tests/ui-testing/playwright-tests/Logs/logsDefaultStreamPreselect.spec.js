@@ -77,7 +77,7 @@ test.describe("Logs preselects the default stream on a first visit (#17369)", ()
 
   test(
     "a visit with no stream in the URL and nothing remembered selects default, not the newest stream",
-    { tag: ["@logs", "@P2", "@defaultStreamPreselect"] },
+    { tag: ["@logs", "@all", "@P2", "@defaultStreamPreselect"] },
     async ({ page }) => {
       // The newest-stream preselect only runs under the auto-run cost guard, which CI's server leaves off.
       await page.route(/\/api\/[^/]+\/config(\?.*)?$/, async (route) => {
