@@ -15,20 +15,27 @@ test.describe("Ingestion token masking regression", () => {
   );
   let pm;
   let name;
+  let created;
 
   test.beforeEach(async ({ page }, testInfo) => {
     testLogger.testStart(testInfo.title, testInfo.file);
     await navigateToBase(page);
     pm = new PageManager(page);
+    created = false;
     name = `mask_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
   });
 
   test.afterEach(async () => {
-    await pm.ingestionTokensPage.disableTokenViaApi(name);
+    if (!created) return;
+    const disabled = await pm.ingestionTokensPage.disableTokenViaApi(name);
+    expect(disabled.status(), `disable ${name}: ${await disabled.text()}`).toBe(
+      200,
+    );
   });
 
   test("the Authorization credential shows masked, reveals on the eye and masks again @bug-17062 @P2 @regression @ingestionTokens", async () => {
     const { token } = await pm.ingestionTokensPage.createTokenViaApi(name);
+    created = true;
     const credential = Buffer.from(`${name}:${token}`).toString("base64");
 
     await pm.ingestionTokensPage.gotoIamPage();

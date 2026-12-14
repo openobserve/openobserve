@@ -9,6 +9,7 @@ const MonacoEditorHelper = require('../../playwright-tests/utils/MonacoEditorHel
 const { isCloudEnvironment } = require('../cloudPages/cloud-env.js');
 const { ingestTraces } = require('../../playwright-tests/utils/trace-ingestion.js');
 const { orgId } = require('../../playwright-tests/utils/traces-api.js');
+const { decodeSearchSql } = require('../../playwright-tests/utils/auto-run-helpers.js');
 
 // Rate and Errors come from web/src/plugins/traces/metrics/metrics.json; Duration is the latency heatmap.
 const TRACES_METRICS_PANELS = ['Rate', 'Errors', 'Duration'];
@@ -3271,6 +3272,22 @@ export class TracesPage {
   }
 
   // ----- Search windows, saved views and the shared error state (#15130) -----
+
+  // Traces sends its SQL base64-encoded, so a request body is only searchable once decoded.
+  trackSearchSql() {
+    const sent = [];
+    this.page.on('request', (request) => {
+      if (request.method() !== 'POST' || !/\/_search/.test(request.url())) return;
+      let body = null;
+      try {
+        body = JSON.parse(request.postData() || '{}');
+      } catch {
+        body = null;
+      }
+      if (body?.query?.sql) sent.push(decodeSearchSql(body));
+    });
+    return sent;
+  }
 
   // Records every traces search the page sends; `panel` is the RED chart name or 'results'.
   captureSearchRequests() {

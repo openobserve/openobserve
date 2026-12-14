@@ -16,18 +16,6 @@ const ORG = getOrgIdentifier() || "default";
 const STREAM = `e2e_17546_${Math.random().toString(36).slice(2, 8)}`;
 const ROW_COUNT = 40;
 
-const metadataFrames = async (pm) =>
-  (await pm.logsPage.getHistogramFrames()).filter((frame) => frame?.results);
-
-const histogramState = (pm) =>
-  pm.logsPage._mutateSearchObj((searchObj) => ({
-    bars: (searchObj.data.queryResults.aggs || []).reduce(
-      (sum, bucket) => sum + Number(bucket.zo_sql_num || 0),
-      0,
-    ),
-    loading: !!searchObj.loadingHistogram,
-  }));
-
 test.describe("Histogram bars under streaming aggregation partitions (#17546)", () => {
   let pm;
 
@@ -63,14 +51,16 @@ test.describe("Histogram bars under streaming aggregation partitions (#17546)", 
         show_histogram: "true",
       });
       for (const run of ["cold", "cached"]) {
-        const seen = (await metadataFrames(pm)).length;
+        const seen = (await pm.logsPage.getHistogramMetadataFrames()).length;
         await pm.logsPage.runQueryAndWaitForResults();
         // Two equal samples in a row, so a sum caught between partitions cannot pass.
         let previous = null;
         await expect
           .poll(
             async () => {
-              const state = JSON.stringify(await histogramState(pm));
+              const state = JSON.stringify(
+                await pm.logsPage.getHistogramBarState(),
+              );
               const settled = state === previous ? JSON.parse(state) : null;
               previous = state;
               return settled;
@@ -83,7 +73,7 @@ test.describe("Histogram bars under streaming aggregation partitions (#17546)", 
           )
           .toEqual({ bars: ROW_COUNT, loading: false });
         // The fix only runs when the server streams several partitions with streaming_aggs on.
-        const partitions = (await metadataFrames(pm))
+        const partitions = (await pm.logsPage.getHistogramMetadataFrames())
           .slice(seen)
           .map((frame) => frame.streaming_aggs);
         expect(

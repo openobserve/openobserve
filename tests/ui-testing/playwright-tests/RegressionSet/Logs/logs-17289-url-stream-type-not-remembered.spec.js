@@ -54,11 +54,6 @@ test.describe("A stream_type in a Logs link is not remembered (#17289)", () => {
       // The type was saved only while auto-run is on, so the bug needs it on regardless of the server default.
       await pinAutoQuery(page, true);
       await pm.logsPage.clearPersistedStreamSelection();
-      const persistedType = () =>
-        page.evaluate(
-          (org) => localStorage.getItem(`oo_logs_stream_type_${org}`),
-          ORG,
-        );
 
       await page.goto(
         pm.logsPage.logsLink(TRACES_STREAM, {
@@ -72,7 +67,7 @@ test.describe("A stream_type in a Logs link is not remembered (#17289)", () => {
       expect(new URL(page.url()).searchParams.get("stream_type")).toBe(
         "traces",
       );
-      expect(await persistedType()).toBeNull();
+      expect(await pm.logsPage.getPersistedStreamType(ORG)).toBeNull();
 
       await pm.logsPage.navigateToHome();
       await page.waitForURL((u) => !u.pathname.includes("/logs"), {
@@ -90,7 +85,7 @@ test.describe("A stream_type in a Logs link is not remembered (#17289)", () => {
       expect(new URL((await streamList).url()).searchParams.get("type")).toBe(
         "logs",
       );
-      expect(await persistedType()).toBeNull();
+      expect(await pm.logsPage.getPersistedStreamType(ORG)).toBeNull();
     },
   );
 });

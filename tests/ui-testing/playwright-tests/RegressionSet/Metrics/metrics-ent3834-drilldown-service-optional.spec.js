@@ -11,8 +11,8 @@ const {
   getIdentity,
   saveIdentity,
   ingestMetrics,
+  countMetricSeries,
 } = require("../../utils/correlation-api-helpers.js");
-const { getAuthHeaders } = require("../../utils/cloud-auth.js");
 
 const METRIC = "e2e_3834_http_requests_total";
 const SERVICES = ["recommendation", "accounting"];
@@ -49,21 +49,11 @@ test.describe("Metrics drilldown names the filtered service under service_option
       }
     }
     await ingestMetrics(page, org, rows);
-    const query = `${process.env.ZO_BASE_URL}/api/${org}/prometheus/api/v1/query?query=${METRIC}`;
     await expect
-      .poll(
-        async () => {
-          const res = await page.request.get(query, {
-            headers: getAuthHeaders(),
-          });
-          return ((await res.json().catch(() => ({})))?.data?.result ?? [])
-            .length;
-        },
-        {
-          timeout: 60000,
-          message: `${METRIC} never became queryable in ${org}`,
-        },
-      )
+      .poll(() => countMetricSeries(page, org, METRIC), {
+        timeout: 60000,
+        message: `${METRIC} never became queryable in ${org}`,
+      })
       .toBe(SERVICES.length);
   });
 

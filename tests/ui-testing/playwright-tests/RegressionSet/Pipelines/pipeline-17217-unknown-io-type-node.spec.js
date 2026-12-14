@@ -9,7 +9,7 @@ const { ingestTestData } = require("../../utils/data-ingestion.js");
 
 const NEVER_MATCHES = "e2e-17217-never-matches";
 
-const condition = () => ({
+const CONDITION = {
   filterType: "group",
   logicalOperator: "AND",
   groupId: `group-${Date.now()}`,
@@ -24,7 +24,7 @@ const condition = () => ({
       id: `cond-${Date.now()}`,
     },
   ],
-});
+};
 
 // openobserve#17217: a condition node saved with io_type "intermediate" drew as an empty box that never opened.
 test.describe("Pipeline node with an unknown io_type (#17217)", () => {
@@ -42,6 +42,11 @@ test.describe("Pipeline node with an unknown io_type (#17217)", () => {
       await pm.apiCleanup
         .cleanupPipelines([sourceStream])
         .catch((e) => testLogger.warn(`Pipeline cleanup failed: ${e.message}`));
+      const deleted = await pm.apiCleanup.deleteStream(sourceStream);
+      if (deleted.code && deleted.code !== 200)
+        testLogger.warn(
+          `Source stream cleanup failed: ${JSON.stringify(deleted)}`,
+        );
       sourceStream = undefined;
     }
   });
@@ -60,7 +65,7 @@ test.describe("Pipeline node with an unknown io_type (#17217)", () => {
         pipelineName,
         sourceStream,
         `e2e_17217_dest_${suffix}`,
-        condition(),
+        CONDITION,
         "intermediate",
       );
       expect(

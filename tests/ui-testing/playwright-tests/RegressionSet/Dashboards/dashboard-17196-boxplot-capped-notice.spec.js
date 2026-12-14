@@ -30,17 +30,10 @@ test.describe(
         level: i % 2 ? "info" : "error",
         latency: i % 97,
       }));
-      const rawBox = (where) =>
-        seed.customQuery(
-          stream,
-          "logs",
-          `SELECT level as "x_axis_1", latency as "y_axis_1" FROM "${stream}"${where}`,
-          { x: ["x_axis_1"], y: ["y_axis_1"] },
-        );
       dashboardId = await seed.createDashboard(`${run}_dash`, [
-        seed.panel("p_capped", CAPPED, "boxplot", [rawBox("")]),
+        seed.panel("p_capped", CAPPED, "boxplot", [seed.rawBoxQuery(stream)]),
         seed.panel("p_small", SMALL, "boxplot", [
-          rawBox(` WHERE latency < 10`),
+          seed.rawBoxQuery(stream, " WHERE latency < 10"),
         ]),
       ]);
     });

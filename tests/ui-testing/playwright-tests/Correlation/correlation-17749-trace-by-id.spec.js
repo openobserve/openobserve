@@ -18,16 +18,13 @@ const {
   oneSpanTracePayload,
   waitForStreamRows,
 } = require("../utils/traces-api.js");
+const { hexId } = require("../../pages/tracesPages/tracesFixtures.js");
 
 const LOG_STREAM = "t17749_logs";
 const LOG_SERVICE = "svc-logs-17749";
 // The spans name another service, so correlation finds no trace stream for the log's service.
 const SPAN_SERVICE = "svc-spans-17749";
 const SPAN_NAME = "checkout-17749";
-const hex = (n) =>
-  Array.from({ length: n }, () =>
-    Math.floor(Math.random() * 16).toString(16),
-  ).join("");
 
 test.describe.configure({ mode: "serial" });
 
@@ -36,7 +33,7 @@ test.describe(
   { tag: "@enterprise" },
   () => {
     let org;
-    const traceId = hex(32);
+    const traceId = hexId(16);
 
     test.beforeAll(async ({ browser }) => {
       test.setTimeout(600_000);
@@ -53,7 +50,7 @@ test.describe(
           "default",
           oneSpanTracePayload({
             traceId,
-            spanId: hex(16),
+            spanId: hexId(8),
             name: SPAN_NAME,
             endUs: Date.now() * 1000,
             service: SPAN_SERVICE,

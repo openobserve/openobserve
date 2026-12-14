@@ -17,26 +17,6 @@ const RUN = Date.now().toString(36);
 const INFERRED_DATASTORE = `cart-${RUN}`;
 const CALLER = `checkout-${RUN}`;
 
-async function waitForNodes(pm, names) {
-  await expect
-    .poll(
-      async () => {
-        const result = await pm.serviceGraphPage.getTopologyViaAPI();
-        const data = result.data?.nodes ? result.data : result.data?.data;
-        const present = new Set(
-          (data?.nodes || []).map((n) => n.id || n.label),
-        );
-        return names.every((n) => present.has(n));
-      },
-      {
-        timeout: TOPOLOGY_WAIT_MS,
-        intervals: [15000],
-        message: `service graph nodes ${names.join(", ")}`,
-      },
-    )
-    .toBe(true);
-}
-
 test.describe(
   "View Related on an inferred dependency offers Traces only (#17450)",
   { tag: "@enterprise" },
@@ -76,9 +56,6 @@ test.describe(
       testLogger.testStart(testInfo.title, testInfo.file);
       pm = new PageManager(page);
       await navigateToBase(page);
-      await page.evaluate(() =>
-        localStorage.setItem("serviceGraph_streamFilter", "default"),
-      );
     });
 
     test(
@@ -86,7 +63,10 @@ test.describe(
       { tag: ["@bug-17450", "@P3", "@regression", "@tracesRegression"] },
       async ({ page }) => {
         test.setTimeout(TOPOLOGY_WAIT_MS + 180000);
-        await waitForNodes(pm, [INFERRED_DATASTORE, CALLER]);
+        await pm.serviceGraphPage.waitForTopologyNodes(
+          [INFERRED_DATASTORE, CALLER],
+          { timeout: TOPOLOGY_WAIT_MS },
+        );
         await pm.serviceGraphPage.navigateToServiceGraphAndWaitForChart(
           "default",
         );

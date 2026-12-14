@@ -125,6 +125,25 @@ function dailyCountQuery(stream, streamType) {
   );
 }
 
+/** Raw (unaggregated) level/latency rows for a box plot, with an optional ` WHERE ...` suffix. */
+function rawBoxQuery(stream, where = "") {
+  return customQuery(
+    stream,
+    "logs",
+    `SELECT level as "x_axis_1", latency as "y_axis_1" FROM "${stream}"${where}`,
+    { x: ["x_axis_1"], y: ["y_axis_1"] },
+  );
+}
+
+function flameGraphQuery(stream) {
+  return customQuery(
+    stream,
+    "logs",
+    `SELECT stack, sum(value) AS value FROM "${stream}" GROUP BY stack ORDER BY value DESC`,
+    { x: ["stack"], y: ["value"] },
+  );
+}
+
 let layoutSeq = 0;
 function panel(
   id,
@@ -143,6 +162,37 @@ function panel(
     config: { show_legends: true, unit: "default", decimals: 2, ...config },
     queries,
     layout: { x: 0, y: (layoutSeq - 1) * h, w, h, i: layoutSeq },
+  };
+}
+
+function alertListPanel(id, title, config) {
+  return {
+    id,
+    type: "alert-list",
+    title,
+    description: "",
+    queryType: "sql",
+    layout: { x: 0, y: 0, w: 96, h: 12, i: 1 },
+    queries: [
+      {
+        query: "",
+        customQuery: false,
+        fields: {
+          stream: "",
+          stream_type: "logs",
+          x: [],
+          y: [],
+          z: [],
+          filter: {
+            filterType: "group",
+            logicalOperator: "AND",
+            conditions: [],
+          },
+        },
+        config: { promql_legend: "" },
+      },
+    ],
+    config: { show_legends: true, ...config },
   };
 }
 
@@ -185,6 +235,19 @@ async function getDashboard(dashboardId) {
   if (!res.ok)
     throw new Error(`get dashboard ${res.status}: ${JSON.stringify(body)}`);
   return body[`v${body.version}`] || body;
+}
+
+async function getPanelConfig(dashboardId, panelId) {
+  const dashboard = await getDashboard(dashboardId);
+  return dashboard.tabs[0].panels.find((p) => p.id === panelId).config;
+}
+
+/** The dashboard JSON text with `patch` merged into one panel's config, pretty-printed as the JSON editor shows it. */
+function withPanelConfig(dashboardJson, panelId, patch) {
+  const json = JSON.parse(dashboardJson);
+  const target = json.tabs[0].panels.find((p) => p.id === panelId);
+  target.config = { ...target.config, ...patch };
+  return JSON.stringify(json, null, 2);
 }
 
 async function createAlertFolder(name) {
@@ -313,9 +376,14 @@ module.exports = {
   customQuery,
   countPerMinuteQuery,
   dailyCountQuery,
+  rawBoxQuery,
+  flameGraphQuery,
   panel,
+  alertListPanel,
   createDashboard,
   getDashboard,
+  getPanelConfig,
+  withPanelConfig,
   readBuildType,
   dashboardUrl,
   createAlertFolder,

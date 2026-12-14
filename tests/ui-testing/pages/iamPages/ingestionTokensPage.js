@@ -179,7 +179,7 @@ export class IngestionTokensPage {
 
     // There is no token delete API; disabling keeps a leftover row from authenticating anything.
     async disableTokenViaApi(name) {
-        await this.page.request.patch(this.tokensApiUrl(`/${encodeURIComponent(name)}`), {
+        return await this.page.request.patch(this.tokensApiUrl(`/${encodeURIComponent(name)}`), {
             headers: getAuthHeaders(),
             data: { enabled: false },
         });

@@ -40,16 +40,9 @@ test.describe(
         stack: frames,
         value: 1,
       }));
-      const flame = (stream) =>
-        seed.customQuery(
-          stream,
-          "logs",
-          `SELECT stack, sum(value) AS value FROM "${stream}" GROUP BY stack ORDER BY value DESC`,
-          { x: ["stack"], y: ["value"] },
-        );
       dashboardId = await seed.createDashboard(`${run}_dash`, [
-        seed.panel("p_top", TOP, "flame-graph", [flame(wide)]),
-        seed.panel("p_deep", DEEP, "flame-graph", [flame(deep)]),
+        seed.panel("p_top", TOP, "flame-graph", [seed.flameGraphQuery(wide)]),
+        seed.panel("p_deep", DEEP, "flame-graph", [seed.flameGraphQuery(deep)]),
       ]);
     });
 

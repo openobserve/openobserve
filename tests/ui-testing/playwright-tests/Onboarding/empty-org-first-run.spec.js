@@ -9,9 +9,8 @@ const testLogger = require("../utils/test-logger.js");
 const {
   EmptyPagesPage,
 } = require("../../pages/generalPages/emptyPagesPage.js");
-const { authedRequest, isCloudEnvironment } = require("../utils/cloud-auth.js");
+const { isCloudEnvironment } = require("../utils/cloud-auth.js");
 
-const base = () => process.env.ZO_BASE_URL.replace(/\/$/, "");
 const NO_DATA_REASON = "Send data to create a stream first";
 
 test.describe(
@@ -23,31 +22,22 @@ test.describe(
     test.beforeAll(async ({ browser }) => {
       const page = await browser.newPage();
       try {
-        const res = await authedRequest(
+        const { orgId: id, created } = await new EmptyPagesPage(
           page,
-          "post",
-          `${base()}/api/organizations`,
-          { data: { name: `e2e_firstrun_${Date.now()}` } },
-        );
+        ).findOrCreateEmptyOrg("e2e_firstrun");
         // Cloud answers 400 "Only root user can create organization"; its orgs come from signup only.
         test.skip(
-          isCloudEnvironment() && !res.ok(),
+          isCloudEnvironment() && !id,
           "Cloud creates orgs only through signup",
         );
-        expect(res.ok(), "Precondition: an empty org is created").toBeTruthy();
-        const body = await res.json();
-        orgId = body.identifier || (body.data && body.data.identifier);
+        expect(
+          id,
+          `Precondition: an empty org is available: ${created && created.status()}`,
+        ).toBeTruthy();
+        orgId = id;
       } finally {
         await page.close();
       }
-    });
-
-    test.afterAll(async () => {
-      if (!orgId) return;
-      // Only Cloud has an org delete API, and Cloud skips this spec before creating one.
-      testLogger.info("Empty org left behind: no org delete API here", {
-        orgId,
-      });
     });
 
     test("Logs disables Run query once the org is known to have no streams, and says why", async ({

@@ -13,31 +13,6 @@ const { deleteDashboardsTitled } = require("../../utils/dashboard-seed-api.js");
 const PANEL_TITLE = "alerts in empty folder";
 const NO_DATA_TEXT = "Nothing is firing here";
 
-const alertListPanel = (id, title, config) => ({
-  id,
-  type: "alert-list",
-  title,
-  description: "",
-  queryType: "sql",
-  layout: { x: 0, y: 0, w: 96, h: 12, i: 1 },
-  queries: [
-    {
-      query: "",
-      customQuery: false,
-      fields: {
-        stream: "",
-        stream_type: "logs",
-        x: [],
-        y: [],
-        z: [],
-        filter: { filterType: "group", logicalOperator: "AND", conditions: [] },
-      },
-      config: { promql_legend: "" },
-    },
-  ],
-  config: { show_legends: true, ...config },
-});
-
 test.describe(
   "Alert list panel follow-ups (o2-enterprise#3803)",
   {
@@ -80,7 +55,7 @@ test.describe(
             tabId: "default",
             name: "Default",
             panels: [
-              alertListPanel("p_max", "too many alerts", {
+              seed.alertListPanel("p_max", "too many alerts", {
                 alert_list_max: 5000,
               }),
             ],
@@ -107,7 +82,7 @@ test.describe(
       alertFolderId = await seed.createAlertFolder(`${run}_folder`);
       dashboardIds.push(
         await seed.createDashboard(`${run}_dash`, [
-          alertListPanel("p_empty", PANEL_TITLE, {
+          seed.alertListPanel("p_empty", PANEL_TITLE, {
             alert_list_folder: alertFolderId,
             no_data_text: NO_DATA_TEXT,
           }),
