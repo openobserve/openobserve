@@ -32,7 +32,7 @@ export const NAV_ROUTES = {
   onCallMine: { tile: '/alerts', group: 'reliability', child: 'onCallMine', path: '/oncall/me', title: 'My on-call', indicator: 'oncall-mine-page', ent: true },
   dbmDatabases: { tile: '/infra/databases', group: 'infra', child: 'dbmDatabases', path: '/infra/databases', title: 'Databases', indicator: 'dbm-databases-title' },
   infraHosts: { tile: '/infra/databases', group: 'infra', child: 'infraHosts', path: '/infra/hosts', title: 'Hosts', indicator: ['hosts-view-tabs', 'hosts-empty-state'] },
-  infraKubernetes: { tile: '/infra/databases', group: 'infra', child: 'infraKubernetes', path: '/infra/kubernetes', title: 'Kubernetes', indicator: 'k8s2-breadcrumb' },
+  infraKubernetes: { tile: '/infra/databases', group: 'infra', child: 'infraKubernetes', path: '/infra/kubernetes', title: 'Kubernetes', indicator: ['k8s2-breadcrumb', 'k8s2-empty-state'] },
   aiFactoryOverview: { tile: '/infra/databases', group: 'infra', child: 'aiFactoryOverview', path: '/infra/ai-factory', title: 'AI Factory', indicator: 'ai-factory-overview-title', ent: true },
   logstreams: { tile: '/streams', group: 'data', child: 'logstreams', path: '/streams', title: 'Streams', indicator: 'log-stream-title-text' },
   pipelines: { tile: '/streams', group: 'data', child: 'pipelines', path: '/pipeline/pipelines', title: 'Pipeline', indicator: 'pipeline-list-page' },
