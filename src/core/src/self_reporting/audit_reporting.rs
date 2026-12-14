@@ -205,18 +205,29 @@ fn succeeded(result: Result<IngestionResponse>) -> Result<IngestionResponse> {
     }
 }
 
-/// The batch cut to its change rows, or `None` when it holds none.
+/// The batch cut to its change rows, or `None` when it holds none; the client that made a change
+/// stays with the remote, while body and query stay local for AutoObserve's change causes.
 fn change_rows_only(mut request: IngestionRequest) -> Option<IngestionRequest> {
     let rows: Vec<json::Value> = json::from_slice(&request.data.as_ref()?.data).ok()?;
     let changes: Vec<json::Value> = rows
         .into_iter()
         .filter(|row| row.get("action").is_some_and(|action| !action.is_null()))
+        .map(without_client)
         .collect();
     if changes.is_empty() {
         return None;
     }
     request.data = Some(IngestionData::from(changes));
     Some(request)
+}
+
+fn without_client(mut row: json::Value) -> json::Value {
+    if let Some(fields) = row.as_object_mut() {
+        for field in ["login_ip", "user_agent", "geo_info"] {
+            fields.remove(field);
+        }
+    }
+    row
 }
 
 /// Puts a failed batch back in front of the auditor's buffer for the one destination that missed
@@ -783,20 +794,35 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn remote_mode_writes_change_rows_locally_and_a_200_or_207_reply_is_success() {
+    async fn remote_mode_writes_change_rows_locally_without_their_client() {
         let _guard = BUFFER_LOCK.lock().await;
         drain_buffer().await;
         let stub = Stub::start(200).await;
         let mut change = row(2);
         change.v2.action = Some(ChangeAction::Delete);
-        let batch = vec![row(1), change.clone()];
+        change.login_ip = Some("198.51.100.7".to_string());
+        change.user_agent = Some("AuditTest/1.0".to_string());
+        change.response_meta.http_body = r#"{"name":"a1"}"#.to_string();
+        change.response_meta.http_query_params = "folder=f1".to_string();
+        let mut internal = row(3);
+        internal.protocol = Protocol::Internal;
+        internal.v2.action = Some(ChangeAction::Update);
+        let batch = vec![row(1), change.clone(), internal.clone()];
+        let local_rows = vec![
+            AuditMessage {
+                login_ip: None,
+                user_agent: None,
+                ..change.clone()
+            },
+            internal,
+        ];
         let reply = |status_code| {
             std::future::ready(Ok(IngestionResponse {
                 status_code,
                 message: "ingest".to_string(),
             }))
         };
-        for (status, requeued) in [(200, vec![]), (207, vec![]), (500, vec![change.clone()])] {
+        for (status, requeued) in [(200, vec![]), (207, vec![]), (500, local_rows.clone())] {
             let written = Arc::new(Mutex::new(vec![]));
             let sink = written.clone();
             let writer = move |req: IngestionRequest| {
@@ -810,7 +836,7 @@ mod tests {
             assert!(resp.await.is_ok());
             wait_for_remote_posts().await;
 
-            assert_eq!(*written.lock().unwrap(), vec![change.clone()], "{status}");
+            assert_eq!(*written.lock().unwrap(), local_rows, "{status}");
             assert_eq!(
                 drain_tagged().await,
                 tagged(Pending::Local, &requeued),
@@ -818,6 +844,14 @@ mod tests {
             );
         }
         assert_eq!(stub.hit_count(), 3, "the remote gets every row");
+        let posted = stub.hits.lock().unwrap();
+        assert!(
+            posted
+                .iter()
+                .all(|hit| String::from_utf8_lossy(&hit.body).contains("folder=f1")),
+            "the remote gets the request whole"
+        );
+        drop(posted);
         let local = settings("local", "", "");
         let refused = publish_with(&local, request(&batch), Pending::All, |_| reply(500)).await;
         assert!(refused.is_err(), "a 500 reply is a failed publish");

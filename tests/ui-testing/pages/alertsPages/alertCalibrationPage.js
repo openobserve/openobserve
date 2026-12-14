@@ -256,6 +256,15 @@ export class AlertCalibrationPage {
     );
   }
 
+  waitForDismissalsRead() {
+    return this.page.waitForResponse(
+      (response) =>
+        response.request().method() === 'GET' &&
+        new URL(response.url()).pathname.endsWith('/alert_calibration/dismissals'),
+      { timeout: 15000 },
+    );
+  }
+
   async expectToast(variant, text) {
     await expect(this.page.locator(this.dismiss.toast(variant)).filter({ hasText: text })).toBeVisible({
       timeout: 15000,
