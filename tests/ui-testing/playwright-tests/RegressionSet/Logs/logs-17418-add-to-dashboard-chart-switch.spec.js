@@ -69,8 +69,20 @@ test.describe("Timechart Add To Dashboard after a chart-type switch (#17418)", (
       await pm.logsPage.verifyChartTypeSelected("bar");
       await pm.logsPage.expectShownVisualizeChartRendered();
 
-      await expect(addToDashboard).not.toHaveAttribute("aria-disabled", "true");
-      await expect(addToDashboard).toBeEnabled();
+      // A single read can land before a late disable, so it must stay enabled for five reads in a row.
+      let enabledReads = 0;
+      await expect
+        .poll(
+          async () => {
+            const disabled =
+              (await addToDashboard.getAttribute("aria-disabled")) === "true" ||
+              (await addToDashboard.isDisabled());
+            enabledReads = disabled ? -Infinity : enabledReads + 1;
+            return enabledReads;
+          },
+          { timeout: 10000, intervals: [400] },
+        )
+        .toBeGreaterThanOrEqual(5);
     },
   );
 });
