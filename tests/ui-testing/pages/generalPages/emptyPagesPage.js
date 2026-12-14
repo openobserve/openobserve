@@ -14,6 +14,10 @@ export class EmptyPagesPage {
         this.logsCurlCard = page.locator('[data-test="logs-no-data-curl-card"]');
         this.logsResultRows = page.locator('[data-test="logs-search-result-logs-table"] tbody tr[data-test^="o2-table-row-"]');
         this.redirectionBanner = page.getByText('data ingestion must be initiated within the current organization');
+        this.logsRunQueryBtn = page.locator('[data-test="logs-search-bar-refresh-btn"]');
+        this.tooltip = page.locator('[data-test="o-tooltip-content"]');
+        this.alertSetupSteps = page.locator('[data-test="alert-list-setup-steps"]');
+        this.alertSetupNewDestination = page.locator('[data-test="alert-list-setup-new-destination"]');
         this.visitedUrls = [];
         this.loads = 0;
         page.on('framenavigated', (frame) => {
