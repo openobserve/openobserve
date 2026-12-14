@@ -48,7 +48,6 @@ import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OCodeBlock from "@/lib/core/Code/OCodeBlock.vue";
 import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import type { CodeBlockCopyPayload } from "@/lib/core/Code/OCodeBlock.types";
-import type { BadgeVariant } from "@/lib/core/Badge/OBadge.types";
 import { OPEN_TOKEN_PICKER } from "@/composables/useCredentialSnippet";
 import { PAGE_HEADING_OWNED_KEY } from "@/lib/core/PageHeader/pageHeading";
 import type {
@@ -57,6 +56,7 @@ import type {
   StreamSignal,
 } from "@/composables/firstEvent/useFirstEventWatch";
 import FirstEventStatus from "../FirstEventStatus.vue";
+import SetupCardCoverage from "./SetupCardCoverage.vue";
 import { cliFlagArg, safeHttpUrl, sanitizeInput, shellQuote } from "./subs";
 import { downloadEnvFile } from "./envFile";
 import {
@@ -189,20 +189,9 @@ const hostingDescription = (hs?: RichCardHosting): I18nText =>
   hs?.descriptionKey ? t(hs.descriptionKey) : (hs?.description ?? raw(""));
 const placementHint = (hs?: RichCardHosting): I18nText =>
   hs?.placementHintKey ? t(hs.placementHintKey) : (hs?.placementHint ?? raw(""));
-const COVERAGE_VARIANT: Record<RichCardHostingCoverage["state"], BadgeVariant> = {
-  yes: "success-soft",
-  no: "default-soft",
-  optional: "primary-soft",
-};
 const coverageOf = (hs?: RichCardHosting): RichCardHostingCoverage[] => hs?.coverage ?? [];
-const coverageWhy = (c: RichCardHostingCoverage): I18nText =>
-  c.whyKey ? t(c.whyKey) : (c.why ?? raw(""));
-// The state rides in the text too, so the row reads without colour.
-const coverageText = (c: RichCardHostingCoverage): I18nText => {
-  const label = c.labelKey ? t(c.labelKey) : (c.label ?? raw(""));
-  if (c.state === "optional") return t("ingestion.setupCard.coverageOptional", { signal: label });
-  return raw(`${c.state === "yes" ? "✓" : "✗"} ${label}`);
-};
+// A card with hosting tabs shows its tab's row only; the card-level row is for cards without tabs.
+const cardCoverage = computed(() => (hostings.value.length ? [] : (props.content.coverage ?? [])));
 
 // ── machine picker (optional) ────────────────────────────────────────────────
 // The picker IS the shared variant selection of `machineGroup`, so grouped steps follow it without their own toggle.
@@ -527,10 +516,13 @@ const onStepAction = (step: RichCardStep, index: number) => {
 
 const linkLabel = (link: RichCardStepLink): I18nText =>
   link.labelKey ? t(link.labelKey) : (link.label ?? raw(""));
-// Only the org travels: a `?hosting=` or step input in the query means nothing on the destination page.
+// Only the org travels from this page: a `?hosting=` or step input means nothing on the destination page.
 const onStepLink = (link: RichCardStepLink) => {
   if (!link.to) return;
-  router.push({ path: link.to, query: { org_identifier: route.query.org_identifier } });
+  router.push({
+    path: link.to,
+    query: { ...link.query, org_identifier: route.query.org_identifier },
+  });
 };
 
 // First not-done step is "active"; -1 once everything is done. OStepper's
@@ -849,24 +841,13 @@ function fireConfetti() {
         >
           {{ hostingDescription(selectedHosting) }}
         </p>
-        <div
+        <SetupCardCoverage
           v-if="coverageOf(selectedHosting).length"
-          class="mt-2 flex flex-wrap gap-1.5"
-          data-test="setup-card-coverage"
-        >
-          <OTag
-            v-for="c in coverageOf(selectedHosting)"
-            :key="c.id"
-            :variant="COVERAGE_VARIANT[c.state]"
-            size="sm"
-            :title="coverageWhy(c)"
-            :data-test="`setup-card-coverage-${c.id}`"
-            :data-state="c.state"
-          >
-            {{ coverageText(c) }}
-          </OTag>
-        </div>
+          class="mt-2"
+          :items="coverageOf(selectedHosting)"
+        />
       </div>
+      <SetupCardCoverage v-else-if="cardCoverage.length" class="mb-5" :items="cardCoverage" />
 
       <!-- Machine picker — one answer drives every grouped step and gates the installer path -->
       <div v-if="machines.length" class="mb-5" data-test="setup-card-machines">

@@ -1,5 +1,7 @@
 import { test, expect } from "../baseFixtures.js";
 const path = require('path');
+const PageManager = require('../../pages/page-manager.js');
+const testLogger = require('../utils/test-logger.js');
 
 test.describe.configure({ mode: "parallel" });
 
@@ -18,8 +20,8 @@ async function getBuildType(page) {
   return (await response.json()).build_type;
 }
 
-test.describe("Pipeline Backfill upgrade screen", { tag: ['@all', '@pipelines', '@backfill', '@pipelinesBackfill'] }, () => {
-  test("should show the upgrade screen for the backfill page on an OSS build", {
+test.describe("Pipeline Backfill hidden on OSS", { tag: ['@all', '@pipelines', '@backfill', '@pipelinesBackfill'] }, () => {
+  test("should show the 404 page for the backfill page on an OSS build", {
     tag: ['@pipelinesBackfill', '@pipelines', '@oss', '@P2', '@all']
   }, async ({ page }) => {
     await page.goto(`${process.env.ZO_BASE_URL}/web/?org_identifier=${process.env["ORGNAME"]}`);
@@ -29,7 +31,23 @@ test.describe("Pipeline Backfill upgrade screen", { tag: ['@all', '@pipelines', 
     await page.goto(
       `${process.env.ZO_BASE_URL}/web/pipeline/pipelines/backfill?org_identifier=${process.env["ORGNAME"]}`
     );
-    await expect(page).toHaveURL(/\/enterprise-locked\?feature=pipelineBackfill/);
-    await expect(page.locator('[data-test="enterprise-feature-locked"]')).toBeVisible({ timeout: 15000 });
+    await expect(page.locator('[data-test="error-404-go-home-btn"]')).toBeVisible({ timeout: 15000 });
+    await expect(page.locator('[data-test="enterprise-feature-locked"]')).toHaveCount(0);
+  });
+});
+
+test.describe("Pipeline editor Remote destination hidden on OSS", { tag: ['@all', '@pipelines', '@pipelinesRemoteLock'] }, () => {
+  test("Remote destination is absent from the editor palette on an OSS build", {
+    tag: ['@pipelinesRemoteLock', '@pipelines', '@oss', '@P2', '@all']
+  }, async ({ page }, testInfo) => {
+    testLogger.testStart(testInfo.title, testInfo.file);
+    const pm = new PageManager(page);
+    const buildType = await pm.pipelinesPage.getBuildType();
+    test.skip(buildType !== "opensource", `Runs only on an OSS backend (build: ${buildType})`);
+
+    await pm.pipelinesPage.openPipelineMenu();
+    await pm.pipelinesPage.addPipeline();
+    await expect(pm.pipelinesPage.paletteNode('stream', 'output')).toBeVisible({ timeout: 15000 });
+    await expect(pm.pipelinesPage.paletteNode('remote_stream', 'output')).toHaveCount(0);
   });
 });

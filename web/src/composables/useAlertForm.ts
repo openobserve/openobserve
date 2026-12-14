@@ -21,6 +21,7 @@ import {
   onUnmounted,
   onBeforeMount,
   nextTick,
+  toRef,
   type Ref,
 } from "vue";
 import { useI18nTyped, raw, type I18nText } from "@/types/i18n";
@@ -3369,6 +3370,20 @@ export function useAlertForm(
             },
             onBeforeFocus: () => {
               activeTab.value = "condition";
+            },
+          });
+          // The row renders only while Creates Incident is on and opened, so it is looked up at focus time.
+          focusManager.registerField("incident_title_template", {
+            ref: toRef(
+              () =>
+                (step4Ref.value as { incidentTitleFieldRef?: HTMLElement | null } | null)
+                  ?.incidentTitleFieldRef,
+            ),
+            onBeforeFocus: () => {
+              activeTab.value = "condition";
+              void (
+                step4Ref.value as { openIncidentTitle?: () => Promise<void> } | null
+              )?.openIncidentTitle?.();
             },
           });
         });

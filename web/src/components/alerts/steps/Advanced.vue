@@ -246,7 +246,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   :options="priorityOptions"
                   :searchable="false"
                   clearable
-                  width="sm"
+                  width="md"
                   :placeholder="
                     oncallEnabled ? t('alerts.priorityUnsetPagesAs') : t('alerts.priorityUnset')
                   "
@@ -389,6 +389,7 @@ import { queryClient } from "@/composables/query/queryClient";
 import { oncallTeamsQuery } from "@/services/oncall.queries";
 import { useTierVisibility } from "@/composables/alerts/useAlertSettingTiers";
 import { useLicenseLock } from "@/composables/useFeatureLock";
+import { useLockedAffordance } from "@/composables/useLockedAffordance";
 import type { OnCallTeam } from "@/ts/interfaces/oncall";
 
 export interface Variable {
@@ -538,13 +539,15 @@ export default defineComponent({
     const oncallTeams = ref<OnCallTeam[]>([]);
     const { locked: oncallLicenseLocked, lockedReason: oncallLockReason } =
       useLicenseLock("oncall");
+    const oncallAccess = useLockedAffordance("oncall");
     const oncallTeamValue = form.useStore((s: any) => (s.values?.oncall_team ?? "") as string);
     const lockedTargetNames = form.useStore(
       (s: any) => s.values?._ui?.lockedTargetNames as Record<string, string> | undefined,
     );
     // Shown only with a team to see or clear: with none, a locked picker has nothing to offer.
     const oncallTeamLocked = computed(
-      () => oncallLicenseLocked.value && !!oncallTeamValue.value.trim(),
+      () =>
+        oncallLicenseLocked.value && oncallAccess.value.visible && !!oncallTeamValue.value.trim(),
     );
     const oncallTeamOptions = computed(() => {
       if (oncallTeamLocked.value) {

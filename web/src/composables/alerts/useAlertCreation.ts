@@ -27,6 +27,7 @@ import { useRouter } from "vue-router";
 import { useStore } from "vuex";
 import type { AlertBuildOptions, AlertPrefill } from "@/ts/interfaces/alertPrefill";
 import { isPrefillBlocked, normalizePrefill } from "@/utils/alerts/alertPrefill";
+import { getAlertSource } from "@/utils/alerts/alertSourceRegistry";
 import { writeAlertPrefill } from "@/utils/alerts/alertPrefillStorage";
 import { featureState } from "@/utils/featureGate";
 
@@ -122,7 +123,12 @@ export const useAlertCreation = (deps: UseAlertCreationDeps = {}) => {
 
     if (isPrefillBlocked(normalized)) return false;
 
-    writeAlertPrefill(normalized);
+    const returnTo: unknown = router.currentRoute?.value?.fullPath;
+    writeAlertPrefill(
+      getAlertSource(normalized.source).returnsToSource && typeof returnTo === "string"
+        ? { ...normalized, returnTo }
+        : normalized,
+    );
 
     const onOpenForm = router.currentRoute?.value?.name === "addAlert";
     const navigation = router.push({

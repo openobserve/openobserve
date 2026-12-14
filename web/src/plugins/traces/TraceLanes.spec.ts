@@ -31,8 +31,9 @@ vi.mock("vuex", () => ({
     },
   }),
 }));
+const accessState = vi.hoisted(() => ({ value: { allowed: true, visible: true } }));
 vi.mock("@/composables/useLockedAffordance", () => ({
-  useLockedAffordance: () => computed(() => ({ allowed: true })),
+  useLockedAffordance: () => computed(() => accessState.value),
 }));
 vi.mock("@/composables/useEnterpriseUpgradeDialog", () => ({
   useEnterpriseUpgradeDialog: () => ({ open: vi.fn() }),
@@ -83,10 +84,29 @@ const mountLanes = (spanList = spans()) =>
 
 describe("TraceLanes", () => {
   beforeEach(() => {
+    accessState.value = { allowed: true, visible: true };
     findRelatedTelemetry.mockReset();
     search.mockReset();
     metricsQueryRange.mockReset();
     metricsQuery.mockReset();
+  });
+
+  it("shows the locked row where the feature is offered but not entitled", async () => {
+    accessState.value = { allowed: false, visible: true };
+    const wrapper = mountLanes();
+    await flushPromises();
+    expect(wrapper.find('[data-test="trace-lanes-locked"]').exists()).toBe(true);
+    expect(findRelatedTelemetry).not.toHaveBeenCalled();
+  });
+
+  it("renders nothing where the feature is hidden", async () => {
+    accessState.value = { allowed: false, visible: false };
+    const wrapper = mountLanes();
+    await flushPromises();
+    expect(wrapper.find('[data-test="trace-lanes-locked"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="trace-lanes"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="trace-lanes-empty"]').exists()).toBe(false);
+    expect(findRelatedTelemetry).not.toHaveBeenCalled();
   });
 
   it("says so in one row when nothing correlates", async () => {

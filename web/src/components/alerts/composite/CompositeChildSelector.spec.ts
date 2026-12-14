@@ -104,6 +104,12 @@ describe("CompositeChildSelector", () => {
     expect(wrapper.emitted("update:modelValue")).toBeUndefined();
   });
 
+  it("counts alerts, not children", () => {
+    const text = mountSelector([]).find('[data-test="alerts-composite-child-cap"]').text();
+    expect(text).toMatch(/alerts/);
+    expect(text).not.toMatch(/child/i);
+  });
+
   it("disables Add while the candidate alerts have not loaded, and enables it once they have", async () => {
     const wrapper = mountSelector([], []);
 

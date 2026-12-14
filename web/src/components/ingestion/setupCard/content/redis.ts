@@ -22,6 +22,7 @@ import { raw, type TranslateFn } from "@/types/i18n";
 
 import { getImageURL } from "@/utils/zincutils";
 import type { CardSubstitutions, RichCardContent } from "../types";
+import { dbCardCoverage } from "./dbmCard";
 import { collectorInstallStep, writeConfigVariants } from "./otelShared";
 import { DB_SETUP_MODES, dbQuickInstallStep, dbUninstallExtra, manualOnly } from "./dbInstaller";
 
@@ -61,6 +62,11 @@ export default function redisCard(subs: CardSubstitutions, t: TranslateFn): Rich
       tone: "#DC382D",
       metaBadges: [t("common.metrics")],
     },
+    coverage: dbCardCoverage(t, {
+      engine: raw("Redis"),
+      metrics: { state: "yes", whyKey: "dbmSources.redis.whyMetrics" },
+      appQueries: true,
+    }),
     setupModes: DB_SETUP_MODES,
     steps: [
       dbQuickInstallStep(t, subs, {

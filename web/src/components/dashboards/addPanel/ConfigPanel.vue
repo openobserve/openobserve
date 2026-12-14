@@ -498,6 +498,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           data-test="dashboard-config-tooltip_sort"
         />
 
+        <OSelect
+          v-if="showTooltipTimeFormat"
+          v-show="isConfigOptionVisible('legend', 'tooltip-time-format')"
+          :label="t('dashboard.tooltipTimeFormat')"
+          v-model="tooltipTimeFormatModel"
+          :options="tooltipTimeFormatOptions"
+          data-test="dashboard-config-tooltip_time_format"
+        />
+
         <OToggleGroup
           v-if="shouldShowLegendValues(dashboardPanelData)"
           v-show="isConfigOptionVisible('legend', 'legend-values')"
@@ -3753,6 +3762,7 @@ import {
   shouldShowScatterEncoding,
   shouldShowConnectNullsThreshold,
   shouldShowCartesianSeriesConfig,
+  shouldShowTooltipTimeFormat,
   allVisibleQueriesInstant,
   dependentOptionState,
   pruneDependentOptions,
@@ -3761,6 +3771,7 @@ import { SYMBOL_SIZE_MAX, isScatterSymbolSizeValid } from "@/utils/dashboard/sca
 import { BAR_WIDTH_MAX, isBarWidthValid } from "@/utils/dashboard/barTrack";
 import { SECTION_ICONS } from "@/utils/dashboard/searchLabelsConfig";
 import { resolveTooltipSort, TOOLTIP_SORT_VALUES } from "@/utils/dashboard/tooltipSort";
+import { TOOLTIP_TIME_FORMAT_VALUES } from "@/utils/dashboard/dateTimeUtils";
 import { getFieldLabel } from "@/utils/dashboard/fieldLabel";
 import {
   applyPanelConfigDefaults,
@@ -3984,6 +3995,18 @@ export default defineComponent({
       { label: t("dashboard.heatmapYSortDesc"), value: "desc" },
     ];
     const tooltipSortOptions = withDefault(sortChoices, resolveTooltipSort({}));
+    const tooltipTimeFormatModel = choiceModel("tooltip_time_format", TOOLTIP_TIME_FORMAT_VALUES);
+    const tooltipTimeFormatChoices: { label: I18nText; value: string }[] = [
+      { label: t("dashboard.tooltipTimeFormatDate"), value: "date" },
+      { label: t("dashboard.tooltipTimeFormatTime"), value: "time" },
+      { label: t("dashboard.tooltipTimeFormatDateTime"), value: "date_time" },
+    ];
+    // A SQL default follows the bucket width; a PromQL sample keeps its exact time, since range functions look back.
+    const tooltipTimeFormatOptions = computed(() =>
+      unref(promqlMode)
+        ? withDefault(tooltipTimeFormatChoices, "date_time")
+        : [{ label: defaultFromData(t), value: TOGGLE_AUTO }, ...tooltipTimeFormatChoices],
+    );
     const sortOrderModel = choiceModel("sort_order", ["none", "asc", "desc"]);
     const sortOrderOptions = withDefault(sortChoices, DEFAULT_SORT_ORDER);
     const yAxisScaleModel = choiceModel("y_axis_scale", ["linear", "log"]);
@@ -4809,6 +4832,15 @@ export default defineComponent({
       return supportedTypes.includes(dashboardPanelData.data.type);
     });
 
+    const showTooltipTimeFormat = computed(() =>
+      shouldShowTooltipTimeFormat(
+        dashboardPanelData,
+        !!unref(promqlMode),
+        dashboardPanelDataPageKey,
+        store.state.zoConfig?.timestamp_column,
+      ),
+    );
+
     // Trellis requires EVERY query to have a breakdown field, so treat the
     // breakdown as "empty" (disabling the trellis options) when ANY query is
     // missing one — not just the currently selected query tab.
@@ -4955,6 +4987,7 @@ export default defineComponent({
       showTrellisConfig,
       showColorPalette,
       isPivotMode,
+      showTooltipTimeFormat,
     );
 
     // "Use Top N" on a dashboard notice lands on the Top N input, opening its section first.
@@ -5163,6 +5196,9 @@ export default defineComponent({
       chartTooltipModeOptions,
       tooltipSortModel,
       tooltipSortOptions,
+      tooltipTimeFormatModel,
+      tooltipTimeFormatOptions,
+      showTooltipTimeFormat,
       sortOrderModel,
       sortOrderOptions,
       yAxisScaleModel,

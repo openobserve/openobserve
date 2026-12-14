@@ -519,9 +519,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           data-test="trace-details-sidebar-tabs-links"
           class="font-normal! capitalize"
         />
-        <!-- Correlation Tabs (visible whenever service streams are enabled; locked without an enterprise license) -->
+        <!-- Correlation tabs: shown when service streams are enabled and the edition offers them; locked without a license -->
         <OTab
-          v-if="serviceStreamsEnabled"
+          v-if="correlationTabsShown"
           name="correlated-logs"
           :label="t('correlation.correlatedLogs')"
           :suffix-icon="correlationTabLocked ? 'lock' : undefined"
@@ -530,7 +530,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           class="font-normal! capitalize"
         />
         <OTab
-          v-if="serviceStreamsEnabled"
+          v-if="correlationTabsShown"
           name="correlated-metrics"
           :label="t('correlation.correlatedMetrics')"
           :suffix-icon="correlationTabLocked ? 'lock' : undefined"
@@ -544,7 +544,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         class="ms-auto"
         :variant="logsNotice.failed ? 'error' : 'warning'"
         :text="logsNotice.text"
-        :action-label="serviceStreamsEnabled ? t('traces.openLogsTab') : undefined"
+        :action-label="correlationTabsShown ? t('traces.openLogsTab') : undefined"
         :data-test="
           logsNotice.failed
             ? 'traces-span-drawer-logs-failed-notice'
@@ -1507,6 +1507,9 @@ export default defineComponent({
     const { open: openUpgradeDialog } = useEnterpriseUpgradeDialog();
     const { locked: correlationLicenseLocked, lockedReason: correlationLockedReason } =
       useLicenseLock("correlation");
+    const correlationTabsShown = computed(
+      () => props.serviceStreamsEnabled && correlationAccess.value.visible,
+    );
     const correlationTabLocked = computed(
       () => !correlationAccess.value.allowed || correlationLicenseLocked.value,
     );
@@ -3114,6 +3117,7 @@ export default defineComponent({
       correlationLicenseLocked,
       correlationLockedReason,
       correlationTabLocked,
+      correlationTabsShown,
       profilingLocked,
       profilingLockedReason,
       spanProfileRequest,

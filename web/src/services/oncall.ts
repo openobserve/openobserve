@@ -32,6 +32,8 @@ import type {
   OnCallSchedule,
   PresetDescriptor,
   OnCallPosition,
+  OnCallDeleteBlocker,
+  OnCallLeaveImpact,
   OnCallTeam,
   OnCallTeamContext,
   OnCallTeamMember,
@@ -84,7 +86,7 @@ const oncall = {
     data,
   }: {
     org_identifier: string;
-    data: { name: string; timezone: string; description?: string | null };
+    data: { name: string; timezone: string; description?: string | null; members: string[] };
   }) =>
     http()
       .post<OnCallTeam>(`/api/${org_identifier}/oncall/teams`, data)
@@ -129,6 +131,22 @@ const oncall = {
       data,
     ),
 
+  leaveImpact: ({
+    org_identifier,
+    user_emails,
+  }: {
+    org_identifier: string;
+    user_emails: string[];
+  }) =>
+    http().get<OnCallLeaveImpact>(`/api/${org_identifier}/oncall/leave-impact`, {
+      params: { user_emails: user_emails.join(",") },
+    }),
+
+  teamDeleteBlocker: ({ org_identifier, team_id }: { org_identifier: string; team_id: string }) =>
+    http().get<OnCallDeleteBlocker>(
+      `/api/${org_identifier}/oncall/teams/${encodeURIComponent(team_id)}/delete-blocker`,
+    ),
+
   removeMember: ({
     org_identifier,
     team_id,
@@ -138,9 +156,10 @@ const oncall = {
     team_id: string;
     user_email: string;
   }) =>
-    http().delete(`/api/${org_identifier}/oncall/teams/${encodeURIComponent(team_id)}/members`, {
-      params: { user_email },
-    }),
+    http().delete<{ code: number; message: string; team_deleted: boolean }>(
+      `/api/${org_identifier}/oncall/teams/${encodeURIComponent(team_id)}/members`,
+      { params: { user_email } },
+    ),
 
   /// The four shapes, each carrying its own form schema. Render from the
   /// response, never from the docs — a fifth preset must appear unaided.

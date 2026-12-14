@@ -49,7 +49,7 @@ const router = useRouter();
 const store = useStore();
 const { label, detail, truncatedNote, fixLabel, statusLabel } = useDataHealthText();
 
-// OSS locks GenAI Agent Mapping, so that check offers no fix there.
+// A fix that targets a feature this build does not unlock is dropped.
 const target = computed(() => {
   const to = fixTarget(
     props.check.id,

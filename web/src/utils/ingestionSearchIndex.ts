@@ -151,6 +151,18 @@ export const ingestionSearchIndex: SearchableItem[] = [
     parentTab: "databases",
   },
   {
+    name: "documentdb",
+    label: raw("Amazon DocumentDB"),
+    keywords: ["documentdb", "docdb", "aws", "mongodb"],
+    parentTab: "databases",
+  },
+  {
+    name: "clickhouse",
+    label: raw("ClickHouse"),
+    keywords: ["clickhouse", "olap"],
+    parentTab: "databases",
+  },
+  {
     name: "mysql",
     label: raw("MySQL"),
     keywords: ["mysql"],

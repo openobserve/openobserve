@@ -41,7 +41,6 @@ const {
   MICROS,
   isOnCallAvailable,
   createTeam,
-  addTeamMembers,
   setTeamSchedule,
   getTeamSchedule,
   whoIsOnCall,
@@ -96,7 +95,8 @@ function weeklyRotation(id, members, anchorMicros, shiftMicros = WEEK) {
 async function stageTeam(page, name, {
   rosters, extraMembers = [], timezone = 'UTC', shiftMicros = WEEK,
 }) {
-  const team = await createTeam(page, { name, timezone });
+  const everyone = [...new Set([...rosters.flat(), ...extraMembers])];
+  const team = await createTeam(page, { name, timezone, members: everyone });
   // Half a shift back: the handover is then half a shift away in both
   // directions, so the ±1-day neighbourhood the cover cases probe sits well
   // inside one person's turn.
@@ -109,8 +109,6 @@ async function stageTeam(page, name, {
     anchor - i * Math.floor(shiftMicros / 3),
     shiftMicros,
   ));
-  const everyone = [...new Set([...rosters.flat(), ...extraMembers])];
-  await addTeamMembers(page, team.id, everyone);
   await setTeamSchedule(page, team.id, { timezone, rotations });
   return { team, rotations: rotations.map((r) => r.id) };
 }

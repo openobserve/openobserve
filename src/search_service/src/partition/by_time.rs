@@ -17,14 +17,13 @@
 
 use config::{
     get_config,
-    meta::{
-        search::{RawStreams, Request},
-        sql::OrderBy,
-    },
+    meta::{search::RawStreams, sql::OrderBy},
     utils::time::{now_micros, second_micros},
 };
 
-use crate::{cache::rows::RowsCacheKey, partition::sql_context::PartitionSqlContext};
+use crate::{
+    cache::rows::RowsCacheKey, input::SearchInput, partition::sql_context::PartitionSqlContext,
+};
 
 const MIN_STEP_MICROS: i64 = 1_000_000;
 const MINUTE_MICROS: i64 = 60 * MIN_STEP_MICROS;
@@ -78,7 +77,7 @@ pub fn time_step(
 pub(crate) async fn time_ordered_partitions(
     trace_id: &str,
     ctx: &PartitionSqlContext,
-    planned: Option<&Request>,
+    planned: Option<&SearchInput>,
     raw_streams: &RawStreams,
     step: i64,
 ) -> (Vec<RowsPartition>, Option<RowsCacheKey>) {

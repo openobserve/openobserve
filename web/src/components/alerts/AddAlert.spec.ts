@@ -32,6 +32,7 @@ import searchService from "@/services/search";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import anomalyDetectionService from "@/services/anomaly_detection";
 import store from "@/test/unit/helpers/store";
+import config from "@/aws-exports";
 import { b64EncodeUnicode } from "@/utils/zincutils";
 import router from "@/test/unit/helpers/router";
 import i18n from "@/locales";
@@ -3055,6 +3056,52 @@ describe("AddAlert (OForm owner)", () => {
     });
   });
 
+  describe("incident title focus", () => {
+    const zoConfig = store.state.zoConfig;
+    const isEnterprise = config.isEnterprise;
+
+    beforeEach(() => {
+      config.isEnterprise = "true";
+      store.state.zoConfig = { ...zoConfig, incidents_enabled: true };
+      // Not implemented in jsdom.
+      (Element.prototype as any).scrollIntoView = vi.fn();
+    });
+    afterEach(() => {
+      config.isEnterprise = isEnterprise;
+      store.state.zoConfig = zoConfig;
+    });
+
+    it("opens the folded incident title row and focuses its input", async () => {
+      wrapper = mountAlert(
+        {},
+        {
+          attachTo: document.body,
+          global: {
+            provide: { store },
+            plugins: [i18n, router],
+            stubs: { ...stubs, AlertSettings: false, AlertSummary: false },
+          },
+        },
+      );
+      await flushPromises();
+      seedValidScheduled(wrapper.vm.form);
+      wrapper.vm.form.setFieldValue("creates_incident", true);
+      wrapper.vm.form.setFieldValue("incident_title_template", "Errors on {stream_name}");
+      await flushPromises();
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      onTestFinished(() => warn.mockRestore());
+
+      wrapper.vm.focusManager.focusField("incident_title_template", "auto");
+
+      expect(warn).not.toHaveBeenCalled();
+      await vi.waitFor(() =>
+        expect(document.activeElement).toBe(
+          wrapper.get('[data-test="alert-incident-title-template-input-field"]').element,
+        ),
+      );
+    });
+  });
+
   // ── Pure util regression (independent of the form) ─────────────────────────
   describe("generateWhereClause (V2 conditions)", () => {
     const streamFieldsMap = {
@@ -3126,6 +3173,33 @@ describe("AddAlert (OForm owner)", () => {
       } finally {
         store.state.zoConfig.composite_alerts_available = previous;
       }
+    });
+
+    it("gives no reason on Save while the server has yet to check a saved composite", async () => {
+      vi.mocked(alertsService.validateComposite).mockReturnValueOnce(new Promise(() => {}) as any);
+      wrapper = mountAlert({
+        isUpdated: true,
+        modelValue: {
+          id: "composite-1",
+          alert_type: "composite",
+          is_real_time: "composite",
+          name: "checkout_degraded",
+          enabled: true,
+          destinations: ["pager"],
+          trigger_condition: { silence: 15 },
+          composite_condition: compositeCondition,
+          children: [
+            { alert_id: "id-a", name: "Errors", accessible: true },
+            { alert_id: "id-b", name: "Latency", accessible: true },
+          ],
+        },
+      });
+      await flushPromises();
+      const save = wrapper.find('[data-test="add-alert-submit-btn"]');
+
+      expect(save.attributes("aria-describedby")).toBeUndefined();
+      expect(save.text()).not.toContain(i18n.global.t("alerts.composite.invalidExpression"));
+      expect(wrapper.find('[data-test="add-alert-save-reason"]').exists()).toBe(false);
     });
 
     it("saves an ID-only composite payload without stream, query, threshold, or cadence fields", async () => {

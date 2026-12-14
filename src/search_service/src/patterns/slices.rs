@@ -169,7 +169,6 @@ async fn count_slices(
             count_req.query.track_total_hits = true;
             // A VRL function runs over the count row and could drop it, reading as zero rows.
             count_req.query.query_fn = None;
-            count_req.query.uses_zo_fn = false;
             count_req
         })
         .collect();

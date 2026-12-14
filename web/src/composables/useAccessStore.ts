@@ -257,7 +257,7 @@ const STREAM_ROUTES: { operation: RegExp; methods: string[] }[] = [
     operation: /^traces\/(?:latest|latest_stream|session|user|time_range|[^/]+\/(?:details|dag))$/,
     methods: ["GET"],
   },
-  { operation: /^(?:_values|_around_multi)$/, methods: ["GET"] },
+  { operation: /^_values$/, methods: ["GET"] },
   { operation: /^_around$/, methods: ["GET", "POST"] },
 ];
 

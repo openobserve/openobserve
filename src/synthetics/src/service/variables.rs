@@ -208,13 +208,15 @@ pub async fn get_environment(
         .map_err(infra_message)
 }
 
-/// The name a grant is written against, for an environment held by id.
-pub async fn get_environment_name(org_id: &str, id: &str) -> anyhow::Result<Option<String>> {
+/// An environment held by id, for callers that authorize it by its OpenFGA key.
+pub async fn get_environment_by_id(
+    org_id: &str,
+    id: &str,
+) -> anyhow::Result<Option<SyntheticsEnvironmentRecord>> {
     let conn = get_orm_client_ro().await;
-    Ok(synthetics_environments::get_by_id(conn, org_id, id)
+    synthetics_environments::get_by_id(conn, org_id, id)
         .await
-        .map_err(infra_message)?
-        .map(|env| env.name))
+        .map_err(infra_message)
 }
 
 /// The org's `global` environment, created on first use by whichever caller needs it.
@@ -225,7 +227,7 @@ pub async fn global_environment(org_id: &str) -> anyhow::Result<SyntheticsEnviro
         .map_err(infra_message)?;
     // Not published: every region mints its own row under the same id.
     if created && ofga_enabled() {
-        set_ownership(org_id, &environment_object(&record.name), "", "").await;
+        set_ownership(org_id, &environment_object(record.fga_key()), "", "").await;
     }
     Ok(record)
 }
@@ -282,7 +284,7 @@ pub async fn create_environment(
     let now = config::utils::time::now_micros();
     let name = req.name.trim().to_string();
     let record = SyntheticsEnvironmentRecord {
-        id: synthetics_environments::environment_id(org_id, &name),
+        id: synthetics_environments::new_environment_id(),
         org_id: org_id.to_string(),
         name,
         description: req.description,
@@ -297,13 +299,14 @@ pub async fn create_environment(
         .map_err(infra_message)?;
 
     publish_environment_put(&record).await;
-    grant_new_environment(org_id, &record.name).await;
+    grant_new_environment(org_id, record.fga_key()).await;
     Ok(environment_view(record))
 }
 
+/// `source_id` is the id the caller authorized, so a concurrent rename cannot swap the source.
 pub async fn duplicate_environment(
     org_id: &str,
-    source: &str,
+    source_id: &str,
     new_name: &str,
     created_by: &str,
 ) -> anyhow::Result<SyntheticsEnvironmentView> {
@@ -314,10 +317,10 @@ pub async fn duplicate_environment(
     validate_environment_request(&request).map_err(|e| anyhow::anyhow!(e))?;
 
     let conn = get_orm_client_rw().await;
-    let source = synthetics_environments::get_by_name(conn, org_id, source)
+    let source = synthetics_environments::get_by_id(conn, org_id, source_id)
         .await
         .map_err(infra_message)?
-        .ok_or_else(|| anyhow::anyhow!("environment '{source}' not found"))?;
+        .ok_or_else(|| anyhow::anyhow!("environment '{source_id}' not found"))?;
 
     let rows: Vec<_> = synthetics_variables::list(conn, org_id)
         .await
@@ -361,17 +364,17 @@ pub async fn duplicate_environment(
     txn.commit().await?;
     synthetics_variables::invalidate_and_publish(org_id).await;
     publish_batch(org_id, &[&target], &copies, &[]).await;
-    grant_new_environment(org_id, &target.name).await;
+    grant_new_environment(org_id, target.fga_key()).await;
     Ok(environment_view(target))
 }
 
 pub async fn update_environment(
     org_id: &str,
-    name: &str,
+    id: &str,
     req: SyntheticsEnvironmentRequest,
 ) -> anyhow::Result<Option<SyntheticsEnvironmentView>> {
     let conn = get_orm_client_rw().await;
-    let Some(mut record) = synthetics_environments::get_by_name(conn, org_id, name)
+    let Some(record) = synthetics_environments::get_by_id(conn, org_id, id)
         .await
         .map_err(infra_message)?
     else {
@@ -380,29 +383,27 @@ pub async fn update_environment(
     if let Err(e) = validate_environment_update(&record, &req) {
         anyhow::bail!(e);
     }
-    record.description = req.description;
-    record.updated_at = next_updated_at(record.updated_at);
-    let updated = synthetics_environments::update(
+    let Some(record) = synthetics_environments::update(
         conn,
         org_id,
         &record.id,
-        &record.name,
-        &record.description,
-        record.updated_at,
+        &req.description,
+        next_updated_at(record.updated_at),
     )
     .await
-    .map_err(infra_message)?;
-    if !updated {
+    .map_err(infra_message)?
+    else {
         return Ok(None);
-    }
+    };
     publish_environment_put(&record).await;
     Ok(Some(environment_view(record)))
 }
 
 /// Deletes an environment and every plain variable scoped to it.
-pub async fn delete_environment(org_id: &str, name: &str, force: bool) -> anyhow::Result<bool> {
+/// `id` is the environment the caller authorized; a rename racing the call cannot redirect it.
+pub async fn delete_environment(org_id: &str, id: &str, force: bool) -> anyhow::Result<bool> {
     let conn = get_orm_client_rw().await;
-    let Some(record) = synthetics_environments::get_by_name(conn, org_id, name)
+    let Some(record) = synthetics_environments::get_by_id(conn, org_id, id)
         .await
         .map_err(infra_message)?
     else {
@@ -433,7 +434,7 @@ pub async fn delete_environment(org_id: &str, name: &str, force: bool) -> anyhow
         synthetics_variables::invalidate_and_publish(org_id).await;
         publish_environment_delete(&record).await;
         if ofga_enabled() {
-            let object = environment_object(&record.name);
+            let object = environment_object(record.fga_key());
             remove_ownership(org_id, &object, "", "").await;
             // A later environment of the same name must not inherit this one's grants.
             remove_object_grants(org_id, &object).await;
@@ -472,7 +473,7 @@ where
 /// One environment's variables, or `None` when the environment does not exist.
 pub async fn list_environment_variables<F, Fut>(
     org_id: &str,
-    env_name: &str,
+    env_id: &str,
     readable_checks: F,
 ) -> anyhow::Result<Option<Vec<SyntheticsVariableView>>>
 where
@@ -480,7 +481,7 @@ where
     Fut: Future<Output = HashSet<String>>,
 {
     let conn = get_orm_client_ro().await;
-    let Some(env) = synthetics_environments::get_by_name(conn, org_id, env_name)
+    let Some(env) = synthetics_environments::get_by_id(conn, org_id, env_id)
         .await
         .map_err(infra_message)?
     else {
@@ -674,11 +675,11 @@ where
         .first()
         .and_then(|id| envs.iter().find(|e| &e.id == id));
     let readable = match first {
-        Some(env) => readable_envs(vec![env.name.clone()]).await,
+        Some(env) => readable_envs(vec![env.fga_key().to_string()]).await,
         None => HashSet::new(),
     };
     let env_id = first
-        .filter(|env| readable.contains(&env.name))
+        .filter(|env| readable.contains(env.fga_key()))
         .map(|env| env.id.as_str());
     Ok(Some(resolved_rows(
         &shared,
@@ -722,7 +723,7 @@ where
     let readable = if named.is_empty() {
         HashSet::new()
     } else {
-        readable_envs(named.iter().map(|env| env.name.clone()).collect()).await
+        readable_envs(named.iter().map(|env| env.fga_key().to_string()).collect()).await
     };
     let mut grouped = ResolvedVariablesGrouped::default();
     if check.environments.is_empty() {
@@ -732,7 +733,10 @@ where
             resolved_rows(&shared, &envs, &check.variables, None, &global_id),
         );
     }
-    for env in named.into_iter().filter(|env| readable.contains(&env.name)) {
+    for env in named
+        .into_iter()
+        .filter(|env| readable.contains(env.fga_key()))
+    {
         grouped.environments.push(env.name.clone());
         grouped.resolved.insert(
             env.name.clone(),
@@ -805,6 +809,7 @@ pub async fn promote_to_global(
     Ok(Some(project_view(org_id, &record).await?))
 }
 
+/// Each target's `environment` is an environment id the caller already authorized.
 pub async fn split_to_environments(
     org_id: &str,
     id: &str,
@@ -1028,8 +1033,8 @@ async fn split_to_environments_in<C: sea_orm::ConnectionTrait + TransactionTrait
     for target in targets {
         let env = known
             .iter()
-            .find(|e| e.name == target.environment)
-            .ok_or_else(|| anyhow::anyhow!("no environment named '{}'", target.environment))?;
+            .find(|e| e.id == target.environment)
+            .ok_or_else(|| anyhow::anyhow!("no environment with id '{}'", target.environment))?;
         resolved.push((env.clone(), target.value.clone()));
     }
 
@@ -1843,16 +1848,11 @@ fn validate_environment_update(
     req: &SyntheticsEnvironmentRequest,
 ) -> Result<(), String> {
     if req.name.trim() != stored.name {
-        return Err(
-            "name: an environment cannot be renamed — the name is its access-control identity"
-                .to_string(),
-        );
+        return Err("name: an environment cannot be renamed".to_string());
     }
-    if stored.is_global {
-        validate_environment_description(&req.description)
-    } else {
-        validate_environment_request(req)
-    }
+    // The name is the stored one, so only the description is new. A renamed loser
+    // (`prod.<id>`) or the global environment would fail the create-time name rule.
+    validate_environment_description(&req.description)
 }
 
 /// The copy a duplicate creates; never global, even when the source is.
@@ -1863,7 +1863,7 @@ fn duplicate_target(
     now: i64,
 ) -> SyntheticsEnvironmentRecord {
     SyntheticsEnvironmentRecord {
-        id: synthetics_environments::environment_id(&source.org_id, name),
+        id: synthetics_environments::new_environment_id(),
         org_id: source.org_id.clone(),
         name: name.to_string(),
         description: source.description.clone(),
@@ -1950,16 +1950,17 @@ fn next_updated_at(stored: i64) -> i64 {
 }
 
 /// A new environment starts from no grants, even ones left behind by a deleted namesake.
-async fn grant_new_environment(org_id: &str, name: &str) {
+async fn grant_new_environment(org_id: &str, key: &str) {
     if ofga_enabled() {
-        let object = environment_object(name);
+        let object = environment_object(key);
         remove_object_grants(org_id, &object).await;
         set_ownership(org_id, &object, "", "").await;
     }
 }
 
-fn environment_object(name: &str) -> String {
-    format!("{}:{}", get_ofga_type("synthetic_environment"), name)
+/// `key` is [`SyntheticsEnvironmentRecord::fga_key`], never the name.
+fn environment_object(key: &str) -> String {
+    format!("{}:{}", get_ofga_type("synthetic_environment"), key)
 }
 
 fn environment_view(record: SyntheticsEnvironmentRecord) -> SyntheticsEnvironmentView {
@@ -2490,6 +2491,17 @@ mod tests {
         assert!(validate_environment_update(&global, &env_request("global", &long)).is_err());
     }
 
+    #[test]
+    fn a_renamed_loser_can_still_have_its_description_edited() {
+        let loser = env_record(
+            "2Zx9abcdefghijklmnopqrstuvw",
+            "prod.2Zx9abcdefghijklmnopqrstuvw",
+        );
+        let req = env_request("prod.2Zx9abcdefghijklmnopqrstuvw", "kept after a race");
+        assert!(validate_environment_update(&loser, &req).is_ok());
+        assert!(validate_environment_update(&loser, &env_request("prod", "")).is_err());
+    }
+
     /// Design §9.4, the duplicate half.
     #[test]
     fn duplicating_global_yields_an_ordinary_environment() {
@@ -2887,13 +2899,12 @@ mod tests {
     }
 
     #[test]
-    fn a_new_environment_id_comes_from_the_org_and_name() {
+    fn a_duplicate_gets_a_fresh_id_not_one_built_from_its_name() {
         let prod = env_record("e-prod", "prod");
         let copy = duplicate_target(&prod, "prod-eu", "asha@acme.com", 7);
-        assert_eq!(
-            copy.id,
-            synthetics_environments::environment_id("acme", "prod-eu")
-        );
+        assert_ne!(copy.id, "acme/prod-eu");
+        assert_ne!(copy.id, prod.id);
+        assert!(!copy.id.contains("prod"));
     }
 
     /// One connection: separate connections to `sqlite::memory:` are separate databases.
@@ -2966,7 +2977,7 @@ mod tests {
                 .0;
         }
         let record = SyntheticsEnvironmentRecord {
-            id: synthetics_environments::environment_id(org, name),
+            id: synthetics_environments::new_environment_id(),
             org_id: org.into(),
             name: name.into(),
             description: String::new(),
@@ -3165,7 +3176,7 @@ mod tests {
             &db,
             &global,
             &source.id,
-            &[target("prod", "https://prod.test")],
+            &[target(&prod.id, "https://prod.test")],
             "asha@acme.com",
             &[7u8; 64],
         )
@@ -3180,8 +3191,8 @@ mod tests {
             &global,
             &source.id,
             &[
-                target("prod", "https://prod.test"),
-                target("staging", "https://staging.test"),
+                target(&prod.id, "https://prod.test"),
+                target(&staging.id, "https://staging.test"),
             ],
             "asha@acme.com",
             &[7u8; 64],

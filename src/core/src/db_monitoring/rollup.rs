@@ -42,11 +42,16 @@ use std::{
     sync::LazyLock,
 };
 
-use config::{cluster::LOCAL_NODE, get_config, meta::stream::StreamType, utils::time::now_micros};
+use config::{
+    cluster::LOCAL_NODE,
+    get_config,
+    meta::{search::Request, stream::StreamType},
+    utils::time::now_micros,
+};
 use dashmap::DashMap;
 use futures::StreamExt;
 use infra::cluster::get_node_by_uuid;
-use search_service::grpc_search::grpc_search;
+use search_service::{grpc_search::grpc_search, input::SearchInput};
 use serde_json::{Value, json};
 
 use crate::traces::service_graph::v4::{
@@ -275,7 +280,7 @@ struct RecentIngestedTraceStream {
 
 /// The shared §5.1 metric block: batch-aware statement count, call/error
 /// counts, total/percentile/max latency (ns — `start_time`/`end_time` are
-/// nanoseconds), distinct traces, and (schema-gated) row-count columns.
+/// nanoseconds), approximate distinct traces, and (schema-gated) row-count columns.
 ///
 /// `db_response_returned_rows` is a user span attribute, so its column type is
 /// whatever ingestion produced. OTLP stores every attribute value as a string,
@@ -290,6 +295,8 @@ fn metric_block(has_rows_col: bool) -> String {
     } else {
         ""
     };
+    // Exact COUNT(DISTINCT trace_id) holds every id per group and partition and
+    // OOM-killed queriers on cold scans (#15736); the HLL is bounded and within ~2%.
     format!(
         "SUM(COALESCE(o2_db_batch_multiplier, 1)) AS statements,\n    \
          COUNT(*) AS calls,\n    \
@@ -299,7 +306,7 @@ fn metric_block(has_rows_col: bool) -> String {
          CAST(approx_percentile_cont(end_time - start_time, 0.95) AS BIGINT) AS p95_ns,\n    \
          CAST(approx_percentile_cont(end_time - start_time, 0.99) AS BIGINT) AS p99_ns,\n    \
          MAX(end_time - start_time) AS max_ns,\n    \
-         COUNT(DISTINCT trace_id) AS traces{rows}"
+         approx_distinct(trace_id) AS traces{rows}"
     )
 }
 
@@ -1081,29 +1088,12 @@ pub fn dbm_search_request(
     end_time: i64,
     size: i64,
     timeout: i64,
-    use_cache: bool,
-) -> config::meta::search::Request {
-    config::meta::search::Request {
-        query: config::meta::search::Query {
-            sql,
-            size,
-            start_time,
-            end_time,
-            ..Default::default()
-        },
-        encoding: config::meta::search::RequestEncoding::Empty,
-        regions: vec![],
-        clusters: vec![],
-        timeout,
-        search_type: None,
-        search_event_context: None,
-        use_cache,
-        use_index: true,
-        clear_cache: false,
-        local_mode: Some(false),
-        agent_options: None,
-        raw_streams: None,
-    }
+) -> Request {
+    // `local_mode` is part of the rows cache key, so `Some(false)` keeps cached entries valid.
+    Request::new(sql, start_time, end_time)
+        .with_size(size)
+        .with_timeout(timeout)
+        .with_local_mode(false)
 }
 
 /// The rollup writer's search: it runs on a scheduler node, so a Background querier leads it.
@@ -1113,11 +1103,16 @@ async fn run_rollup_search(
     start_time: i64,
     end_time: i64,
 ) -> Result<Vec<Value>, anyhow::Error> {
-    let req = dbm_search_request(sql, start_time, end_time, SEARCH_SIZE as i64, 300, false);
+    let req = dbm_search_request(sql, start_time, end_time, SEARCH_SIZE as i64, 300);
     let trace_id = config::ider::generate();
-    let resp = grpc_search(&trace_id, org_id, StreamType::Traces, None, &req)
-        .await
-        .and_then(|output| output.into_response())?;
+    let resp = grpc_search(SearchInput::internal(
+        &trace_id,
+        org_id,
+        StreamType::Traces,
+        req,
+    ))
+    .await
+    .and_then(|output| output.into_response())?;
 
     // A torn read here would persist an under-counted aggregate that every later read trusts.
     super::hits_or_partial_error(resp, "db_monitoring rollup")
@@ -1341,7 +1336,7 @@ SELECT
     CAST(approx_percentile_cont(end_time - start_time, 0.95) AS BIGINT) AS p95_ns,
     CAST(approx_percentile_cont(end_time - start_time, 0.99) AS BIGINT) AS p99_ns,
     MAX(end_time - start_time) AS max_ns,
-    COUNT(DISTINCT trace_id) AS traces,
+    approx_distinct(trace_id) AS traces,
     SUM(COALESCE(TRY_CAST(db_response_returned_rows AS BIGINT), 0)) AS rows_returned,
     COUNT(TRY_CAST(db_response_returned_rows AS BIGINT)) AS rows_emitting_calls
 FROM "otel_demo"
@@ -1475,7 +1470,7 @@ GROUP BY o2_db_fingerprint, o2_db_system, o2_db_namespace, o2_db_instance, o2_db
         let sql = build_rank_sql("s", 50, false, 0);
         assert!(!sql.contains("db_response_returned_rows"));
         assert!(!sql.contains("rows_returned"));
-        assert!(sql.contains("COUNT(DISTINCT trace_id) AS traces\nFROM \"s\""));
+        assert!(sql.contains("approx_distinct(trace_id) AS traces\nFROM \"s\""));
         assert!(sql.ends_with(") AS ranked WHERE rnk <= 50"));
     }
 

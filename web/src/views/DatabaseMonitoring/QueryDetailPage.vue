@@ -154,7 +154,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                for that to be obvious. -->
           <!-- Without the license the door hides, so the locked button keeps the feature in sight. -->
           <DbmSuggestFixButton
-            v-if="aiLock.locked.value"
+            v-if="aiLock.locked.value && aiAccess.visible"
             :label="t('dbm.ai.suggestFix')"
             data-test="dbm-detail-suggest-fix"
           />
@@ -1281,6 +1281,7 @@ import OSelect from "@/lib/forms/Select/OSelect.vue";
 import type { SelectModelValue, SelectOption } from "@/lib/forms/Select/OSelect.types";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import { useLicenseLock } from "@/composables/useFeatureLock";
+import { useLockedAffordance } from "@/composables/useLockedAffordance";
 import dbMonitoringService, {
   type EndpointRow,
   type ErrorCodeCount,
@@ -1401,6 +1402,7 @@ const route = useRoute();
 const router = useRouter();
 const tracesLock = useLicenseLock("traces");
 const aiLock = useLicenseLock("ai_assistant");
+const aiAccess = useLockedAffordance("aiAssistant");
 const { getStreams } = useStreams(t);
 
 const { range, current, previous, refresh, setRange, queryParams } = useDbmScope(route.query);

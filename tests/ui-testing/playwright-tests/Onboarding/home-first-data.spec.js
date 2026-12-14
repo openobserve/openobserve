@@ -313,7 +313,7 @@ const SCREENS = [
             await expect(tid(page, 'overview-anomalies-load-error')).toBeVisible({ timeout: 30000 });
             await expect(tid(page, 'overview-anomalies-load-error-retry-btn')).toBeVisible();
             await expect(tid(page, 'overview-recent-events-section')).toBeVisible();
-            // the services section rides on incidents, which OSS shows locked
+            // the services section rides on incidents, which OSS hides
             await expect(tid(page, 'overview-services-section')).toHaveCount(buildType === 'opensource' ? 0 : 1);
             await expect(tid(page, 'overview-load-error-empty-state')).toHaveCount(0);
         },

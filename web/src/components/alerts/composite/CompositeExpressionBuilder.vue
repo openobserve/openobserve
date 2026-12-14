@@ -54,6 +54,12 @@ const effectiveExpression = computed(() =>
 const validation = computed(() =>
   validateExpression(effectiveExpression.value, props.selectedChildren),
 );
+// A fresh composite has nothing to fault yet, so the error waits for a sub-alert or an expression.
+const showInvalid = computed(
+  () =>
+    !validation.value.valid &&
+    (props.selectedChildren.length > 0 || !!effectiveExpression.value.trim()),
+);
 const unusedChildren = computed(() =>
   props.selectedChildren.filter((child) =>
     validation.value.unused_child_ids.includes(child.alert_id),
@@ -120,13 +126,21 @@ onMounted(maybeApplyDefault);
       @blur="showOperatorsAsWords"
     />
 
+    <!-- The live region stays while empty, for screen readers only, so the preview's arrival is announced. -->
     <div
-      v-if="effectiveExpression.trim()"
-      class="flex flex-wrap items-center gap-1.5"
-      data-test="alerts-composite-expression-live"
+      :class="{ 'sr-only': !effectiveExpression.trim() }"
       aria-live="polite"
+      data-test="alerts-composite-expression-live-region"
     >
-      <CompositeExpressionPills :expression="effectiveExpression" :children="selectedChildren" />
+      <div
+        v-if="effectiveExpression.trim()"
+        class="flex flex-wrap items-center gap-1.5"
+        data-test="alerts-composite-expression-live"
+        role="group"
+        :aria-label="t('alerts.composite.expressionPreview')"
+      >
+        <CompositeExpressionPills :expression="effectiveExpression" :children="selectedChildren" />
+      </div>
     </div>
 
     <div class="flex flex-wrap items-center gap-1.5">
@@ -209,7 +223,7 @@ onMounted(maybeApplyDefault);
     </div>
 
     <div
-      v-if="showErrors && !validation.valid"
+      v-if="showErrors && showInvalid"
       class="text-status-error-text text-xs"
       data-test="alerts-composite-expression-error"
     >

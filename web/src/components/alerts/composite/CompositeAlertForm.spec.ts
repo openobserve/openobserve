@@ -305,6 +305,7 @@ describe("CompositeAlertForm in the sectioned editor", () => {
     await flushPromises();
     const invalid = i18n.global.t("alerts.composite.invalidExpression");
     expect(wrapper.text()).not.toContain(invalid);
+    expect(wrapper.text()).toContain(i18n.global.t("alerts.form.composite.previewEmpty"));
     formState.submissionAttempts = 1;
     await flushPromises();
     expect(wrapper.text()).toContain(invalid);

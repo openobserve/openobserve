@@ -17,10 +17,7 @@ use std::collections::{BTreeMap, HashSet};
 
 use axum::{Json, extract::Path, response::Response};
 use config::{
-    meta::{
-        search::{Query as SearchQuery, Request as SearchRequest},
-        stream::StreamType,
-    },
+    meta::{search::Request as SearchRequest, stream::StreamType},
     utils::json::Value,
 };
 use futures::{StreamExt, stream};
@@ -495,22 +492,9 @@ async fn run_sql(
     from: i64,
     size: i64,
 ) -> Result<Answer, String> {
-    let req = SearchRequest {
-        query: SearchQuery {
-            sql,
-            start_time,
-            end_time,
-            from,
-            size,
-            track_total_hits: false,
-            ..Default::default()
-        },
-        regions: vec![],
-        clusters: vec![],
-        timeout: 0,
-        use_cache: false,
-        ..Default::default()
-    };
+    let req = SearchRequest::new(sql, start_time, end_time)
+        .with_from(from)
+        .with_size(size);
     let trace_id = config::ider::generate_trace_id();
     let input =
         SearchInput::internal(&trace_id, org_id, StreamType::Logs, req).with_user_id(Some(user_id));

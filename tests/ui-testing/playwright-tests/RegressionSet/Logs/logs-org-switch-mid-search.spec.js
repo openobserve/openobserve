@@ -9,7 +9,9 @@ const {
   ingestRows,
   waitForSearchable,
   deleteStreamOrFail,
+  deleteSavedViewOrFail,
 } = require("../../utils/auto-run-helpers.js");
+const { TracesRegressionPage } = require("../../../pages/tracesPages/tracesRegressionPage.js");
 const { orgId, ensureOrg } = require("../../utils/regression-seed-api.js");
 const { uniqueSuffix } = require("../../utils/unique-suffix.js");
 
@@ -23,6 +25,7 @@ test.describe("Logs org switch while a search is in flight", () => {
   const MARKER = `orgsw-row-${RUN}`;
   let pm;
   let otherOrg;
+  const createdViews = [];
 
   test.beforeAll(async ({ request }) => {
     otherOrg = await ensureOrg(OTHER_ORG_NAME);
@@ -33,6 +36,7 @@ test.describe("Logs org switch while a search is in flight", () => {
   });
 
   test.afterAll(async ({ request }) => {
+    for (const viewId of createdViews) await deleteSavedViewOrFail(request, orgId(), viewId);
     await deleteStreamOrFail(request, orgId(), STREAM);
   });
 
@@ -60,6 +64,49 @@ test.describe("Logs org switch while a search is in flight", () => {
       await expect(picker, "the new org's Logs page has rendered").toBeVisible({ timeout: 30000 });
       await expect(picker, "the old org's stream is no longer selected").not.toContainText(STREAM);
       await expect(pm.logsPage.getTextOnPage(MARKER), "the old org's rows never land in the new org").toHaveCount(0);
+    },
+  );
+
+  test(
+    "a saved view whose details arrive after an org switch is not applied in the new org",
+    { tag: ["@logsRegression", "@regression", "@P2", "@orgSwitch", "@savedViews"] },
+    async ({ page }) => {
+      const searches = new TracesRegressionPage(page);
+      const viewName = `lpf3_orgsw_view_${RUN}`;
+      const viewId = await pm.logsPage.createSavedViewViaApi(viewName, {
+        data: {
+          stream: { selectedStream: [STREAM], streamType: "logs", selectedFields: [] },
+          resultGrid: { columns: [] },
+          query: `SELECT * FROM "${STREAM}" WHERE message LIKE '%${MARKER}%'`,
+        },
+        meta: { sqlMode: true },
+      });
+      createdViews.push(viewId);
+      await pm.logsActionsPage.openLogsWithoutStream();
+
+      const detailUrl = new RegExp(`/api/${orgId()}/savedviews/${viewId}(\\?|$)`);
+      const hold = await pm.logsActionsPage.holdRequests(detailUrl);
+      // With no stream there is no results table, so opening Saved Views first waits out its 30 s table wait.
+      await pm.logsPage.applySavedViewByName(viewName);
+      await hold.request;
+
+      await pm.logsAutoRefreshPage.switchOrg(otherOrg);
+      const searchedStream = searches.waitForSearchMentioning(STREAM, 10000);
+      hold.release();
+      expect(await hold.outcome, "Precondition: the stale view details reached the app").toBe("finished");
+
+      expect(await searchedStream, "no search runs the old org's view in the new org").toBe(false);
+      const params = new URL(page.url()).searchParams;
+      expect(params.get("org_identifier")).toBe(otherOrg);
+      expect(params.get("stream")).not.toBe(STREAM);
+      await pm.logsActionsPage.expectStreamNotSelected(STREAM);
+      await pm.logsActionsPage.expectTextAbsent(MARKER);
+
+      await hold.stop();
+      await pm.logsAutoRefreshPage.switchOrg(orgId());
+      await pm.logsPage.applySavedViewByName(viewName);
+      await expect(pm.logsActionsPage.viewAppliedToast(viewName), "control: the view applies in its own org").toHaveCount(1, { timeout: 30000 });
+      await pm.logsActionsPage.expectTextVisible(MARKER);
     },
   );
 });

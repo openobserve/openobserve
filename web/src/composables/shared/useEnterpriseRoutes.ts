@@ -23,6 +23,8 @@ import store from "@/stores";
 import {
   withFeatureGate as withFeatureGateBase,
   buildFeatureGateContext,
+  checkFeatureAccess,
+  featureLockedLocation,
 } from "@/utils/enterpriseFeatures";
 import { oncallRouteGuard } from "./oncallRouteGuard";
 import { autoObserveAllowed, type ConfigSource } from "@/components/autoobserve/autoObserveGate";
@@ -421,10 +423,14 @@ const useEnterpriseRoutes = () => {
       path: "investigate",
       name: "autoInvestigate",
       // Investigations start from Home with the SRE agent picked; the user can switch agents there.
-      redirect: (to: RouteLocation) => ({
-        name: "home",
-        query: { ...to.query, [HOME_TAB_QUERY_KEY]: AI_HOME_TAB, agent: "sre" },
-      }),
+      // A redirecting route never runs `beforeEnter`, so the edition gate is applied here.
+      redirect: (to: RouteLocation) =>
+        checkFeatureAccess("aiAssistant", buildFeatureGateContext()).allowed
+          ? {
+              name: "home",
+              query: { ...to.query, [HOME_TAB_QUERY_KEY]: AI_HOME_TAB, agent: "sre" },
+            }
+          : featureLockedLocation("aiAssistant", to),
       meta: { titleKey: "menu.autoInvestigate" },
     }),
   );

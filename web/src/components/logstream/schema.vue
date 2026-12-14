@@ -997,8 +997,7 @@ export default defineComponent({
     const store = useStore();
     const { isDark } = useTheme();
     // The "SDR" (Sensitive Data Redaction) column is the same capability as
-    // Settings → Regex Patterns, surfaced per-field here — shown locked (not
-    // hidden) in builds that don't unlock it.
+    // Settings → Regex Patterns, surfaced per-field here.
     const sdrAccess = computed(() =>
       checkFeatureAccess("regexPatterns", buildFeatureGateContext(store.state.zoConfig)),
     );
@@ -1987,19 +1986,21 @@ export default defineComponent({
         size: 220,
         meta: { align: "left" },
       },
-      // SDR column — shown locked (not hidden) in builds that don't unlock
-      // the regex-pattern association feature; see sdrAccess.
-      {
-        id: "patterns",
-        header: raw("SDR"),
-        accessorKey: "patterns",
-        sortable: false,
-        size: COL.template,
-        meta: {
-          align: "left",
-          headerTooltip: sdrAccess.value.allowed ? undefined : sdrAccess.value.message,
-        },
-      },
+      ...(sdrAccess.value.visible
+        ? [
+            {
+              id: "patterns",
+              header: raw("SDR"),
+              accessorKey: "patterns",
+              sortable: false,
+              size: COL.template,
+              meta: {
+                align: "left" as const,
+                headerTooltip: sdrAccess.value.allowed ? undefined : sdrAccess.value.message,
+              },
+            },
+          ]
+        : []),
     ];
 
     const redBtnColumns: OTableColumnDef<any>[] = [

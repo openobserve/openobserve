@@ -26,7 +26,7 @@ use config::{
 };
 use hashbrown::HashMap;
 use infra::errors::Error;
-use search_service::input::{RangeLimit, SearchInput};
+use search_service::input::{CacheMode, RangeLimit, SearchInput};
 use tokio::time::Instant;
 
 use super::{
@@ -49,15 +49,24 @@ pub struct TraceSearchContext {
     pub stream_name: String,
     pub user_id: String,
     pub trace_id: String,
+    /// Every search of one list, the follow-ups included, uses the cache as its request asked.
+    pub cache: CacheMode,
 }
 
 impl TraceSearchContext {
-    pub fn new(org_id: String, stream_name: String, user_id: String, trace_id: String) -> Self {
+    pub fn new(
+        org_id: String,
+        stream_name: String,
+        user_id: String,
+        trace_id: String,
+        cache: CacheMode,
+    ) -> Self {
         Self {
             org_id,
             stream_name,
             user_id,
             trace_id,
+            cache,
         }
     }
 
@@ -69,6 +78,7 @@ impl TraceSearchContext {
                 StreamType::Traces,
                 request.clone(),
             )
+            .with_cache(self.cache)
             .with_user_id(Some(self.user_id.as_str()))
             .with_range_limit(RangeLimit::Skip),
         )
@@ -596,7 +606,7 @@ mod tests {
             assert_eq!((request.query.from, request.query.size), (0, 2));
             assert_eq!((request.query.start_time, request.query.end_time), range);
             assert_eq!(request.timeout, 17);
-            assert!(!request.use_cache);
+            assert_eq!(plan.options.cache, CacheMode::Skip);
             assert_eq!(request.search_type, base.search_type);
             assert_eq!((base.query.from, base.query.size), (10, 25));
             assert_eq!((base.query.start_time, base.query.end_time), (100, 150));

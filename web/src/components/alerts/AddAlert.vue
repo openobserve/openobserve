@@ -1168,7 +1168,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </i18n-t>
         </p>
         <p
-          v-else-if="compositeNeedsChildren && !silentAutoObserveDraft"
+          v-else-if="compositeReportedInvalid && !silentAutoObserveDraft"
           class="text-text-secondary m-0 min-w-0 text-xs"
           data-test="add-alert-save-reason"
         >
@@ -1820,7 +1820,8 @@ export default defineComponent({
 
     // Composite drafts validate asynchronously against the server; until the form
     // reports a valid expression, Save holds and names the reason beside it.
-    const compositeValidation = ref<{ valid: boolean }>({ valid: false });
+    // Null means no report yet, so a saved expression is not called invalid while that check runs.
+    const compositeValidation = ref<{ valid: boolean } | null>(null);
     const { silentAutoObserveDraft, destinationRequired, viaIncidentDraft, reachGap } = alertForm;
     const onCompositeValidation = (value: { valid: boolean }) => {
       compositeValidation.value = value;
@@ -1832,7 +1833,7 @@ export default defineComponent({
         if (!enabled) return;
         // Fresh draft → re-validate before the button can re-enable on a stale
         // `valid` from a previous visit to composite mode.
-        compositeValidation.value = { valid: false };
+        compositeValidation.value = null;
         loadCompositeChildren();
       },
       { immediate: true },
@@ -2317,7 +2318,11 @@ export default defineComponent({
     const heldInWatch = () =>
       isCompositeMode.value && (alertForm.formData.value.children?.length ?? 0) < 2;
     const compositeNeedsChildren = computed(
-      () => isCompositeMode.value && compositeValidation.value.valid !== true,
+      () => isCompositeMode.value && compositeValidation.value?.valid !== true,
+    );
+    // Save holds while the check runs, but only a reported failure is named as one.
+    const compositeReportedInvalid = computed(
+      () => isCompositeMode.value && compositeValidation.value?.valid === false,
     );
     // Names beside Save the sections it will not save yet; the link goes where the first fix is.
     const issueSections = computed(() => {
@@ -3060,6 +3065,7 @@ export default defineComponent({
       issueCount,
       saveLabel,
       compositeNeedsChildren,
+      compositeReportedInvalid,
       issueSections,
       goToSaveReason,
       lgUp,

@@ -62,6 +62,7 @@ const props = withDefaults(defineProps<DialogProps>(), {
   width: undefined,
   maxHeight: undefined,
   primaryButtonDataTest: "o-dialog-primary-btn",
+  secondaryButtonDataTest: "o-dialog-secondary-btn",
   primaryButtonVariant: "primary",
   secondaryButtonVariant: "outline",
   neutralButtonVariant: "ghost",
@@ -677,7 +678,7 @@ const overlayScope = useOverlayScope();
               <OButton
                 v-if="secondaryButtonLabel"
                 ref="secondaryBtnRef"
-                data-test="o-dialog-secondary-btn"
+                :data-test="secondaryButtonDataTest"
                 :variant="secondaryButtonVariant"
                 size="sm-action"
                 :disabled="secondaryEffectivelyDisabled"

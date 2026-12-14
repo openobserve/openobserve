@@ -333,7 +333,7 @@ fn run_post_vrl(
         .collect();
 
     let input_fn = input_fn.trim();
-    let resolver = match super::vrl::compile(input_fn, org_id) {
+    let resolver = match crate::vrl::compile(input_fn, org_id) {
         Ok(resolver) => resolver,
         Err(err) => {
             log::error!("[trace_id {trace_id}] search_multi_stream->vrl: compile err: {err:?}");
@@ -397,26 +397,15 @@ fn post_vrl_result_array(
     let query_num = queries.len();
     let rows = queries.iter().map(Vec::len).sum();
     let all = queries.iter().cloned().map(json::Value::Array).collect();
-
-    let mut runtime = transform::init_vrl_runtime();
-    let (ret, err) = transform::apply_vrl_fn_checked(
-        &mut runtime,
-        resolver,
-        json::Value::Array(all),
-        org_id,
-        &[String::new()],
-    );
-    let mut errors = transform::VrlRunErrors::default();
-    errors.record_rows(rows, err);
+    let (ret, error) = crate::vrl::apply_array(resolver, json::Value::Array(all), rows, org_id, "");
 
     let Some(per_query) = ret
         .as_array()
         .filter(|q| q.iter().all(json::Value::is_array))
     else {
-        let message = errors.message();
         return (
             None,
-            message.or_else(|| Some("the function must return one array per query".to_string())),
+            error.or_else(|| Some("the function must return one array per query".to_string())),
         );
     };
     let transformed = (0..query_num.max(per_query.len()))
@@ -432,7 +421,7 @@ fn post_vrl_result_array(
                 .collect()
         })
         .collect();
-    (Some(transformed), errors.message())
+    (Some(transformed), error)
 }
 
 /// A row VRL: each query's rows one by one, keeping the rows that stay objects.
@@ -441,35 +430,10 @@ fn post_vrl_rows(
     resolver: &VRLResultResolver,
     queries: Vec<Vec<json::Value>>,
 ) -> (Vec<Vec<json::Value>>, Vec<Option<String>>) {
-    let mut runtime = transform::init_vrl_runtime();
-    let mut errors = Vec::with_capacity(queries.len());
-
-    let transformed = queries
+    queries
         .into_iter()
-        .map(|hits| {
-            let mut query_errors = transform::VrlRunErrors::default();
-            let rows = hits
-                .into_iter()
-                .filter_map(|hit| {
-                    let (ret, err) = transform::apply_vrl_row_checked(
-                        &mut runtime,
-                        resolver,
-                        hit,
-                        org_id,
-                        &[String::new()],
-                    );
-                    query_errors.record(err);
-                    ret.is_object()
-                        .then(|| flatten::flatten(ret).ok())
-                        .flatten()
-                })
-                .collect();
-            errors.push(query_errors.message());
-            rows
-        })
-        .collect();
-
-    (transformed, errors)
+        .map(|hits| crate::vrl::apply_rows(resolver, hits, org_id, &[String::new()]))
+        .unzip()
 }
 
 /// Writes the usage row of a post-search VRL, which runs once over every query's rows.

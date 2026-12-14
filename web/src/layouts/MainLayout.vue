@@ -1058,12 +1058,8 @@ export default defineComponent({
       linksList.value.splice(at, 0, { ...item, licenseLocked: state === "locked" });
     };
 
-    // Shows the entry — locked, if this edition doesn't unlock `featureKey` —
-    // whenever `enabledByRuntimeFlag` is true OR the edition flat-out doesn't
-    // unlock it (so the locked entry stays discoverable rather than only
-    // appearing once an admin has also flipped the runtime flag on). Hides it
-    // only when the edition allows the feature but the runtime flag is off —
-    // that's a deployment choice, not something to upsell.
+    // Shown when the runtime flag is on or the edition offers it locked; hidden
+    // when the edition allows it but the flag is off, or doesn't offer it (`!access.visible`).
     const syncGatedMenuEntry = (
       name: string,
       featureKey: "incidents" | "workflows",
@@ -1079,7 +1075,8 @@ export default defineComponent({
       // The real page renders locked, so a license lock keeps the entry navigable.
       const licenseLocked = license === "locked";
       const lockedMessage = access.message;
-      const shouldShow = license !== "hidden" && (enabledByRuntimeFlag || locked || licenseLocked);
+      const shouldShow =
+        access.visible && license !== "hidden" && (enabledByRuntimeFlag || locked || licenseLocked);
 
       if (!shouldShow) {
         if (existingIndex !== -1) linksList.value.splice(existingIndex, 1);

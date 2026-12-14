@@ -15,7 +15,7 @@
 
 use axum::{Json, extract::Path, response::Response};
 use config::meta::{
-    search::{Query as SearchQuery, Request as SearchRequest, Response as SearchResponse},
+    search::{Request as SearchRequest, Response as SearchResponse},
     stream::StreamType,
 };
 use futures::{StreamExt, stream};
@@ -346,21 +346,7 @@ async fn run_search(
     end_time: i64,
     size: i64,
 ) -> Result<SearchResponse, ()> {
-    let req = SearchRequest {
-        query: SearchQuery {
-            sql,
-            start_time,
-            end_time,
-            from: 0,
-            size,
-            track_total_hits: false,
-            ..Default::default()
-        },
-        regions: vec![],
-        clusters: vec![],
-        timeout: 0,
-        ..Default::default()
-    };
+    let req = SearchRequest::new(sql, start_time, end_time).with_size(size);
     let trace_id = config::ider::generate_trace_id();
     let input =
         SearchInput::internal(&trace_id, org_id, StreamType::Logs, req).with_user_id(Some(user_id));

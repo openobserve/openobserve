@@ -494,6 +494,8 @@ const evaluationStatus = ref<{
   /** The preview cannot judge this alert, so the reason is said as it is, in this tone. */
   note?: "note" | "warn";
 } | null>(null);
+// The query text moved on since the chart was built, so its results describe a query the form no longer holds.
+let chartIsStale = false;
 const { t } = useI18nTyped();
 // The renderer's last run outcome; an empty message means it answered. Results it emits after
 // an error are not this query's, so the handlers skip them.
@@ -507,6 +509,11 @@ watch([previewError, verdictSearchError], (errors) => {
 const settledPreviewError = ref<{ message?: string; code?: string | number } | null>(null);
 let previewLoading = false;
 const onPreviewError = (error: { message?: string; code?: string | number } | null) => {
+  // A superseded query's report leaves the current state alone, but the host still hears it.
+  if (chartIsStale) {
+    if (error?.message) emit("query-error", error.message);
+    return;
+  }
   previewError.value = error;
   if (error?.message) emit("query-error", error.message);
   if (error?.message || !previewLoading) settledPreviewError.value = error;
@@ -1268,6 +1275,7 @@ const handleChartDataUpdate = (resultMetaData: any) => {
     console.warn("[PreviewAlert] No trigger_condition found, skipping evaluation");
     return;
   }
+  if (chartIsStale) return;
 
   // PromQL is evaluated in handleSeriesDataUpdate — the only handler that sees
   // sample VALUES. PromQL `resultMetaData` carries query metadata only
@@ -2150,6 +2158,7 @@ const handleSeriesDataUpdate = (seriesData: any) => {
   else clearNoSeries();
   if (!props.formData.trigger_condition) return;
   if (props.selectedTab !== "promql") return;
+  if (chartIsStale) return;
 
   try {
     // PanelSchemaRenderer only ever emits panelData, i.e. the converted ECharts
@@ -2795,6 +2804,9 @@ const refreshFromProps = () => {
 // Typing a query fires this on every keystroke; each refresh is a result_schema call.
 const debouncedRefreshFromProps = debounce(refreshFromProps, 800);
 
+// Every path that builds the chart assigns chartData from the current query, so its results count again.
+watch(chartData, () => (chartIsStale = false), { flush: "sync" });
+
 // Query, look-back and limits are typed: one edit is one run after the pause, not one per keystroke.
 const TYPED_INPUTS = new Set([0, 3, 4, 6]);
 // One getter per input: formData is a new object on every edit, so a deep watch fired on each name keystroke.
@@ -2815,6 +2827,7 @@ watch(
     // A query that fails to run emits no new result, so the old verdict would linger.
     if (next[0] !== prev?.[0]) {
       evaluationStatus.value = null;
+      chartIsStale = true;
       clearNoSeries();
       filterDrewNothing.value = false;
       cancelVerdictSearch();

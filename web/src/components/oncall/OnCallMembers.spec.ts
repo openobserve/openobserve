@@ -39,6 +39,7 @@ vi.mock("@/services/oncall", () => ({
     addMembers: vi.fn(),
     setSchedule: vi.fn(),
     removeMember: vi.fn(),
+    teamDeleteBlocker: vi.fn(),
     whoIsOnCall: vi.fn(),
     listUnavailability: vi.fn(),
     createUnavailability: vi.fn(),
@@ -248,6 +249,7 @@ describe("OnCallMembers", () => {
     users.orgUsers.mockResolvedValue(ok({ data: ORG_USERS }));
     oncall.addMembers.mockResolvedValue(ok([]));
     oncall.getSchedule.mockResolvedValue(ok(null));
+    oncall.teamDeleteBlocker.mockResolvedValue(ok({ blocked: false, reason: null }));
   });
 
   it.each(["listUnavailability", "resolvedSchedule"] as const)(
@@ -613,9 +615,12 @@ describe("OnCallMembers", () => {
       );
     });
 
-    // The button says what it does.
+    // The button says what it does; the last member's reads otherwise (L2).
     it("confirms with a destructive Remove", async () => {
-      const wrapper = render({ members: [member("ana@o2.ai")], onCallNow: now });
+      const wrapper = render({
+        members: [member("ana@o2.ai"), member("bob@o2.ai")],
+        onCallNow: now,
+      });
       await flushPromises();
       await wrapper.find('[data-test="oncall-members-remove-ana@o2.ai"]').trigger("click");
       const confirm = wrapper.findComponent({ name: "ConfirmDialog" });
@@ -691,7 +696,10 @@ describe("OnCallMembers", () => {
     it("says only that the person was removed when the re-read fails", async () => {
       oncall.removeMember.mockResolvedValue(ok({}));
       oncall.whoIsOnCall.mockRejectedValue(new Error("boom"));
-      const wrapper = render({ members: [member("ana@o2.ai")], onCallNow: now });
+      const wrapper = render({
+        members: [member("ana@o2.ai"), member("bob@o2.ai")],
+        onCallNow: now,
+      });
       await flushPromises();
       await wrapper.find('[data-test="oncall-members-remove-ana@o2.ai"]').trigger("click");
       wrapper.findComponent({ name: "ConfirmDialog" }).vm.$emit("update:ok");
@@ -705,7 +713,10 @@ describe("OnCallMembers", () => {
     it("warns when nobody is on call after the remove", async () => {
       oncall.removeMember.mockResolvedValue(ok({}));
       oncall.whoIsOnCall.mockResolvedValue(ok([]));
-      const wrapper = render({ members: [member("ana@o2.ai")], onCallNow: now });
+      const wrapper = render({
+        members: [member("ana@o2.ai"), member("bob@o2.ai")],
+        onCallNow: now,
+      });
       await flushPromises();
       await wrapper.find('[data-test="oncall-members-remove-ana@o2.ai"]').trigger("click");
       wrapper.findComponent({ name: "ConfirmDialog" }).vm.$emit("update:ok");
@@ -826,6 +837,119 @@ describe("OnCallMembers", () => {
 
     expect(users.orgUsers).toHaveBeenCalledTimes(1);
     expect(second.find('[data-test="oncall-members-user-select"]').text()).toContain("Ana Sharma");
+  });
+
+  describe("removing the last member", () => {
+    async function confirmLast() {
+      const wrapper = render([member("ana@o2.ai")]);
+      await flushPromises();
+      await wrapper.find('[data-test="oncall-members-remove-ana@o2.ai"]').trigger("click");
+      await flushPromises();
+      return wrapper;
+    }
+
+    // R5, L2: the confirm and its button say the team goes too.
+    it("says the team is deleted with them", async () => {
+      const wrapper = await confirmLast();
+
+      const confirm = wrapper.findComponent({ name: "ConfirmDialog" });
+      expect(confirm.props("message")).toBe("Removing ana@o2.ai deletes the team Payments.");
+      expect(confirm.props("okLabel")).toBe("Remove and delete team");
+    });
+
+    // L3: a team that must stay says so before the click, and offers no Remove.
+    it("says the member can't be removed when the team must stay", async () => {
+      const reason = "`Payments` is this organization's default on-call team";
+      oncall.teamDeleteBlocker.mockResolvedValue(ok({ blocked: true, reason }));
+      const wrapper = await confirmLast();
+
+      expect(oncall.teamDeleteBlocker).toHaveBeenCalledWith({
+        org_identifier: "default",
+        team_id: "team_1",
+      });
+      expect(wrapper.findComponent({ name: "ConfirmDialog" }).props("modelValue")).toBe(false);
+      const blocked = wrapper.findComponent('[data-test="oncall-members-remove-blocked-dialog"]');
+      expect(blocked.props("open")).toBe(true);
+      expect(blocked.props("primaryButtonLabel")).toBe("Close");
+      expect(blocked.props("secondaryButtonLabel")).toBeFalsy();
+      expect(blocked.text()).toContain(
+        "ana@o2.ai is the only member of Payments, and Payments can't be deleted now, so they can't be removed.",
+      );
+      expect(blocked.text()).toContain(reason);
+
+      blocked.vm.$emit("click:primary");
+      await flushPromises();
+      expect(blocked.props("open")).toBe(false);
+      expect(oncall.removeMember).not.toHaveBeenCalled();
+    });
+
+    // L3: a failed read keeps today's confirm; the server still refuses a team that must stay.
+    it("opens the usual confirm when the blocker read fails", async () => {
+      oncall.teamDeleteBlocker.mockRejectedValue(new Error("network"));
+      const wrapper = await confirmLast();
+
+      const confirm = wrapper.findComponent({ name: "ConfirmDialog" });
+      expect(confirm.props("modelValue")).toBe(true);
+      expect(confirm.props("okLabel")).toBe("Remove and delete team");
+    });
+
+    // L3: a member who is not the last never needs the read.
+    it("does not ask about the team when others stay", async () => {
+      const wrapper = render([member("ana@o2.ai"), member("bo@o2.ai")]);
+      await flushPromises();
+      await wrapper.find('[data-test="oncall-members-remove-ana@o2.ai"]').trigger("click");
+      await flushPromises();
+
+      expect(oncall.teamDeleteBlocker).not.toHaveBeenCalled();
+      expect(wrapper.findComponent({ name: "ConfirmDialog" }).props("okLabel")).toBe("Remove");
+    });
+
+    // R5: after the delete the team page has nothing to show, so the host is told to leave it.
+    it("tells the host the team is gone instead of reading who is on call", async () => {
+      oncall.removeMember.mockResolvedValue(ok({ code: 200, message: "", team_deleted: true }));
+      const wrapper = await confirmLast();
+      wrapper.findComponent({ name: "ConfirmDialog" }).vm.$emit("update:ok");
+      await flushPromises();
+
+      expect(wrapper.emitted("team-deleted")).toHaveLength(1);
+      expect(wrapper.emitted("changed")).toBeUndefined();
+      expect(oncall.whoIsOnCall).not.toHaveBeenCalled();
+      expect(toast.mock.calls.at(-1)![0]).toEqual(
+        expect.objectContaining({
+          variant: "success",
+          message: "Payments was deleted with its last member.",
+        }),
+      );
+    });
+
+    // R5: someone joined after the roster loaded, so the server kept the team; the page stays.
+    it("stays on the team when the server says it was kept", async () => {
+      oncall.removeMember.mockResolvedValue(ok({ code: 200, message: "", team_deleted: false }));
+      oncall.whoIsOnCall.mockResolvedValue(ok([]));
+      const wrapper = await confirmLast();
+      wrapper.findComponent({ name: "ConfirmDialog" }).vm.$emit("update:ok");
+      await flushPromises();
+
+      expect(wrapper.emitted("team-deleted")).toBeUndefined();
+      expect(wrapper.emitted("changed")).toHaveLength(1);
+    });
+
+    // R5: a team that cannot be deleted keeps its member, and the server says why.
+    it("shows the server's refusal and stays on the team", async () => {
+      const refusal =
+        "`ana@o2.ai` is the last member of Payments, and removing them would delete the team, which is refused: default team";
+      oncall.removeMember.mockRejectedValue({
+        response: { status: 409, data: { code: 409, message: refusal } },
+      });
+      const wrapper = await confirmLast();
+      wrapper.findComponent({ name: "ConfirmDialog" }).vm.$emit("update:ok");
+      await flushPromises();
+
+      expect(wrapper.emitted("team-deleted")).toBeUndefined();
+      expect(toast.mock.calls.at(-1)![0]).toEqual(
+        expect.objectContaining({ variant: "error", message: refusal }),
+      );
+    });
   });
 
   /// C5/C6: the rota already SKIPS an away member; the table says so where

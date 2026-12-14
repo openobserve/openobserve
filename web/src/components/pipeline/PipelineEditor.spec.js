@@ -13,7 +13,6 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { useEnterpriseUpgradeDialog } from "@/composables/useEnterpriseUpgradeDialog";
 import PipelineEditor from "./PipelineEditor.vue";
 
 import { flushPromises, mount } from "@vue/test-utils";
@@ -284,26 +283,19 @@ describe("PipelineEditor", () => {
   });
 
   // ─────────────────────────────────────────────────────────────────────────────
-  describe("Enterprise gating — locked, not hidden", () => {
+  describe("Enterprise gating — hidden on Open Source", () => {
     // Test env is OSS (isEnterprise=false, isCloud=false, see web/.env) —
-    // neither entitlement applies, so both surfaces below should be locked.
-    it("shows the JSON-editor AI button locked, with the upgrade dialog behind it, and no assistant door", async () => {
-      const { isOpen, close } = useEnterpriseUpgradeDialog();
+    // neither entitlement applies, so both surfaces below are omitted.
+    it("renders neither the locked AI button nor the assistant door in the JSON editor", async () => {
       expect(wrapper.vm.aiAccess.allowed).toBe(false);
-      const btn = document.querySelector('[data-test="menu-link-ai-item"]');
-      expect(btn).not.toBeNull();
+      expect(wrapper.vm.aiAccess.visible).toBe(false);
+      expect(document.querySelector('[data-test="menu-link-ai-item"]')).toBeNull();
       expect(document.querySelector('[data-test="ai-entry-json-editor-ask"]')).toBeNull();
-      expect(isOpen.value).toBe(false);
-      btn.click();
-      expect(isOpen.value).toBe(true);
-      close();
     });
 
-    it("adds the Remote Destination node to the palette locked instead of omitting it", () => {
+    it("omits the Remote Destination node from the palette", () => {
       const remoteNode = mockPipelineObj.nodeTypes.find((n) => n.subtype === "remote_stream");
-      expect(remoteNode).toBeTruthy();
-      expect(remoteNode.locked).toBe(true);
-      expect(remoteNode.lockedMessage).toBeTruthy();
+      expect(remoteNode).toBeUndefined();
     });
   });
 

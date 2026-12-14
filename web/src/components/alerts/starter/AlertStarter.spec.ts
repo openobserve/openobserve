@@ -85,7 +85,7 @@ describe("AlertStarter", () => {
       zo: { ai_enabled: true, features: { ai_assistant: "locked" } },
       ai: "locked",
     },
-    { name: "locked by the edition", enterprise: "false", zo: {}, ai: "locked" },
+    { name: "hidden by the edition", enterprise: "false", zo: {}, ai: "hidden" },
     { name: "off in the org", enterprise: "true", zo: { ai_enabled: false }, ai: "hidden" },
   ])("opens a menu of ways to start, nothing picked, with Create with AI $name", async (c) => {
     edition.isEnterprise = c.enterprise;

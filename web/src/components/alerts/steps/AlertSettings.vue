@@ -1168,6 +1168,10 @@ export default defineComponent({
     const incidentSwitchOpen = ref(false);
     const incidentTitleOpen = ref(false);
     const incidentTitleRowRef = ref<any>(null);
+    // The focus manager's target; the row is there only once opened, which its onBeforeFocus does.
+    const incidentTitleFieldRef = computed<HTMLElement | null>(
+      () => incidentTitleRowRef.value?.$el ?? null,
+    );
 
     const removeIncident = () => {
       setFV("creates_incident", false);
@@ -1262,6 +1266,7 @@ export default defineComponent({
       destinationsFieldRef,
       pendingPeriodFieldRef,
       keepFiringForFieldRef,
+      incidentTitleFieldRef,
       isForecastMode,
       silenceError,
       destinationsError,
