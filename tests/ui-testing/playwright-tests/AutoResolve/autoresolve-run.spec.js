@@ -42,6 +42,14 @@ test.describe('AutoResolve person run', { tag: ['@autoresolve', '@enterprise'] }
 
     await autoresolve.chooseConnection(connectionName);
     await autoresolve.startRun(goal);
+    // Save and run saves the goal as an AutoResolve before it runs it; teardown deletes that one.
+    const run = await autoresolve.getRun(request, await autoresolve.currentRunId());
+    expect(run.autoresolve, 'a run started from home belongs to a saved AutoResolve').toBeTruthy();
+    savedId = run.autoresolve.id;
+    const saved = await autoresolve.getSaved(request, savedId);
+    expect(saved.goal).toBe(goal);
+    expect(saved.triggers).toEqual([]);
+    expect(saved.connections.map((c) => c.id)).toEqual([connectionId]);
     await expect(autoresolve.options).toHaveCount(2);
     await expect(autoresolve.recommendedTag('A')).toBeVisible();
     await expect(autoresolve.recommendedTag('B')).toHaveCount(0);
@@ -49,6 +57,9 @@ test.describe('AutoResolve person run', { tag: ['@autoresolve', '@enterprise'] }
 
     await autoresolve.expectOutcome('worked');
     await autoresolve.expectStepsDone(1);
+
+    await autoresolve.openSavedTab(goal);
+    await expect(autoresolve.savedRow(saved.name)).toHaveCount(1);
 
     await autoresolve.openRunsTab();
     const row = autoresolve.runRow(goal);
@@ -66,17 +77,14 @@ test.describe('AutoResolve person run', { tag: ['@autoresolve', '@enterprise'] }
     autoresolve = new AutoResolvePage(page);
     const id = uniq();
     const goal = `Checkout latency is above its threshold; bring it down (${id})`;
-    const connectionName = `pw-autoresolve-${id}`;
-    connectionId = await autoresolve.createConnection(request, connectionName);
+    connectionId = await autoresolve.createConnection(request, `pw-autoresolve-${id}`);
     await navigateToBase(page);
 
     await autoresolve.expectMenuEntry();
-    await autoresolve.openFromMenu();
-    await autoresolve.chooseConnection(connectionName);
-    await autoresolve.startRun(goal);
+    // Save as AutoResolve is offered only for a run that belongs to none, and a run started from home has one.
+    const sourceRunId = await autoresolve.startAdHocRun(request, { goal, connectionIds: [connectionId] });
     await autoresolve.approve('B');
     await autoresolve.expectOutcome('worked');
-    const sourceRunId = await autoresolve.currentRunId();
 
     savedId = await autoresolve.saveAsAutoResolve();
     const saved = await autoresolve.getSaved(request, savedId);
@@ -182,16 +190,16 @@ test.describe('AutoResolve person run', { tag: ['@autoresolve', '@enterprise'] }
     testLogger.testStart(testInfo.title, testInfo.file);
     autoresolve = new AutoResolvePage(page);
     const id = uniq();
-    const connectionName = `pw-autoresolve-${id}`;
-    connectionId = await autoresolve.createConnection(request, connectionName);
+    connectionId = await autoresolve.createConnection(request, `pw-autoresolve-${id}`);
     await navigateToBase(page);
     await autoresolve.expectMenuEntry();
-    await autoresolve.openFromMenu();
-    await autoresolve.chooseConnection(connectionName);
-    await autoresolve.startRun(`Checkout errors are above their threshold; bring them down (${id})`);
+    // Remembering a verdict is offered only for a saved AutoResolve's run, so this run belongs to none.
+    const runId = await autoresolve.startAdHocRun(request, {
+      goal: `Checkout errors are above their threshold; bring them down (${id})`,
+      connectionIds: [connectionId],
+    });
     await autoresolve.approve('B');
     await autoresolve.expectOutcome('worked');
-    const runId = await autoresolve.currentRunId();
 
     await autoresolve.verdictNo.click();
     await expect(autoresolve.rememberCheckbox).toHaveCount(0);
