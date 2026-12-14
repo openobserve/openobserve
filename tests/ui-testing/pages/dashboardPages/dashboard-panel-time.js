@@ -384,18 +384,11 @@ export default class DashboardPanelTime {
     // No force: a forced click in the menu's opening frames can land outside it, which dismisses the menu without a pick.
     await timeOptionLocator.click({ timeout: 15000 });
 
-    // A deferred pick leaves no URL change to detect a swallowed click; the preset's selected class is the only proof it landed.
-    await expect(async () => {
-      // A pick closes the popover, so reopen it before checking or re-picking.
-      if (!(await this.dateTimeMenu.isVisible())) {
-        await this.clickPanelTimePicker(panelId);
-        await this.dateTimeMenu.waitFor({ state: "visible", timeout: 5000 });
-      }
-      if (!/bg-button-primary!/.test((await timeOptionLocator.getAttribute("class")) ?? "")) {
-        await timeOptionLocator.click({ timeout: 5000 });
-      }
-      await expect(timeOptionLocator).toHaveClass(/bg-button-primary!/, { timeout: 2000 });
-    }).toPass({ timeout: 20000, intervals: [500, 1000, 2000] });
+    // A pick closes the menu and a deferred one changes no URL, so the reopened preset's selected class is the only proof it landed.
+    await this.dateTimeMenu.waitFor({ state: "hidden", timeout: 5000 });
+    await this.clickPanelTimePicker(panelId);
+    await this.dateTimeMenu.waitFor({ state: "visible", timeout: 5000 });
+    await expect(timeOptionLocator).toHaveClass(/bg-button-primary!/);
   }
 
   /**
