@@ -125,3 +125,46 @@ pub async fn delete_by_org(org: &str) -> Result<(), Error> {
         .await?;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn job(cluster: &str, hpc_job: &str, start_time_us: i64) -> NewJob {
+        NewJob {
+            cluster: cluster.to_string(),
+            hpc_job: hpc_job.to_string(),
+            start_time_us,
+            account: String::new(),
+            partition: String::new(),
+            username: String::new(),
+            job_name: String::new(),
+        }
+    }
+
+    #[tokio::test]
+    async fn find_many_returns_the_window_and_the_latest_start_before_it() {
+        if !crate::table::testing::meta_store().await {
+            return;
+        }
+        let org = crate::table::testing::unique("t_aif_jobs");
+        let other_org = format!("{org}_other");
+        let mut jobs: Vec<NewJob> = [10, 20, 25, 30, 40, 50]
+            .into_iter()
+            .map(|t| job("c1", "7", t))
+            .collect();
+        // Later than 20 but another job, cluster or org: only a correlated subquery skips them.
+        jobs.extend([job("c1", "8", 22), job("c2", "7", 23)]);
+        insert_many(&org, &jobs).await.unwrap();
+        insert_many(&other_org, &[job("c1", "7", 24)])
+            .await
+            .unwrap();
+
+        let found = find_many(&org, &[("c1".to_string(), "7".to_string())], 25, 40).await;
+        delete_by_org(&org).await.unwrap();
+        delete_by_org(&other_org).await.unwrap();
+
+        let starts: Vec<i64> = found.unwrap().iter().map(|m| m.start_time_us).collect();
+        assert_eq!(starts, [20, 25, 30, 40]);
+    }
+}
