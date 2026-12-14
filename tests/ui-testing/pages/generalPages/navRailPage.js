@@ -529,6 +529,7 @@ export class NavRailPage {
     if (!process.env.ZO_BASE_URL) throw new Error('ZO_BASE_URL is not set');
     const org = process.env.ORGNAME || 'default';
     const res = await this.page.request.get(`${(process.env.ZO_BASE_URL || '').replace(/\/+$/, '')}/api/${org}/config`);
-    return res.ok() && (await res.json()).build_type === 'enterprise';
+    if (!res.ok()) throw new Error(`config request failed with ${res.status()}`);
+    return (await res.json()).build_type === 'enterprise';
   }
 }

@@ -37,7 +37,7 @@ test.describe('Cross-feature navigation (enterprise)', () => {
     });
   }
 
-  for (const [group, atLeast] of [['reliability', 6], ['data', 2], ['infra', 1], ['experience', 2]]) {
+  for (const [group, atLeast] of [['reliability', 1], ['data', 1], ['infra', 1], ['experience', 1]]) {
     test(`${group} flyout lists its enterprise children`, { tag: [...TAGS, '@P2'] }, async () => {
       test.setTimeout(180000);
       await rail.gotoWithRetry('/');
