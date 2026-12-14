@@ -151,6 +151,8 @@ fn unsaved_alert(body: CreateAlertRequestBody) -> Result<MetaAlert, DryRunError>
     }
     alert.id = None;
     alert.destinations.clear();
+    alert.warning_destinations.clear();
+    alert.recovery_destinations.clear();
     alert.template = None;
     alert.workflows.clear();
     if alert.name.trim().is_empty() {
@@ -207,10 +209,18 @@ mod tests {
             })
         ));
 
-        let alert = unsaved_alert(request(serde_json::json!({})).alert).unwrap();
+        let mut body = request(serde_json::json!({})).alert;
+        body.alert.warning_destinations = vec!["gone".to_string()];
+        body.alert.recovery_destinations = vec!["gone".to_string()];
+        let alert = unsaved_alert(body).unwrap();
         assert_eq!(
-            (alert.name.as_str(), alert.destinations.len()),
-            (UNSAVED_NAME, 0)
+            (
+                alert.name.as_str(),
+                alert.destinations.len(),
+                alert.warning_destinations.len(),
+                alert.recovery_destinations.len()
+            ),
+            (UNSAVED_NAME, 0, 0, 0)
         );
         let mut composite = request(serde_json::json!({})).alert;
         composite.alert_type = Some(AlertTypeFilter::Composite);
