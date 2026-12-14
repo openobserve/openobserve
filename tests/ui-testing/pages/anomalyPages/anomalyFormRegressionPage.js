@@ -13,6 +13,17 @@ class AnomalyFormRegressionPage {
     this.histogramError = page.locator('[data-test="anomaly-histogram-interval-error"]');
     this.scheduleError = page.locator('[data-test="anomaly-schedule-interval-error"]');
     this.customSql = page.locator('[data-test="anomaly-custom-sql"]');
+    this.alertsMenuLink = page.locator('[data-test="menu-link-\\/alerts-item"]');
+    this.alertListPage = page.locator('[data-test="alert-list-page"]');
+    this.anomalyTab = page.locator('[data-test="alert-list-tab-anomalyDetection"]');
+  }
+
+  async expectAnomalyDetectionOn() {
+    await this.alertsMenuLink.click();
+    await expect(this.alertListPage).toBeVisible({ timeout: 30000 });
+    await expect(this.anomalyTab, 'anomaly detection must be on; this spec runs only in the ENT overlay').toBeVisible({
+      timeout: 30000,
+    });
   }
 
   async expectResolutionError(text) {
