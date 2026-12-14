@@ -236,14 +236,27 @@ pub(crate) async fn end_link_wait_with<C: ConnectionTrait>(
     if link.kind != TriggerKind::Alert.as_str() {
         return Ok(None);
     }
-    let live = autoresolve_runs::live_for_autoresolve_with(conn, &link.org, &link.autoresolve_id);
-    let Some(run) = live.await? else {
+    let waiting = waiting_run_with(conn, &link.org, &link.autoresolve_id).await?;
+    let Some(run) = waiting.filter(|run| fired_by(run).as_deref() == Some(link.alert_id.as_str()))
+    else {
         return Ok(None);
     };
-    let waiting = run.state == RunState::WaitingAnalysis.as_str();
-    if !waiting || fired_by(&run).as_deref() != Some(link.alert_id.as_str()) {
+    let ended = end_waiting_with(conn, &run, reason, now_us).await?;
+    Ok(ended.then_some(run.id))
+}
+
+/// Ends as failed, with `reason`, the run of this AutoResolve that still waits for its analysis,
+/// whichever alert started it; the run's id when one ended, as [end_link_wait_with] returns it.
+pub(crate) async fn end_autoresolve_wait_with<C: ConnectionTrait>(
+    conn: &C,
+    org: &str,
+    autoresolve_id: &str,
+    reason: &str,
+    now_us: i64,
+) -> Result<Option<String>, AutoResolveError> {
+    let Some(run) = waiting_run_with(conn, org, autoresolve_id).await? else {
         return Ok(None);
-    }
+    };
     let ended = end_waiting_with(conn, &run, reason, now_us).await?;
     Ok(ended.then_some(run.id))
 }
@@ -364,6 +377,16 @@ async fn start_with(
         run.id
     );
     true
+}
+
+/// The AutoResolve's one live run, when it still waits for its analysis.
+async fn waiting_run_with<C: ConnectionTrait>(
+    conn: &C,
+    org: &str,
+    autoresolve_id: &str,
+) -> Result<Option<RunRow>, AutoResolveError> {
+    let live = autoresolve_runs::live_for_autoresolve_with(conn, org, autoresolve_id).await?;
+    Ok(live.filter(|run| run.state == RunState::WaitingAnalysis.as_str()))
 }
 
 /// Moves a waiting `run` to failed with `reason`; whether it moved.

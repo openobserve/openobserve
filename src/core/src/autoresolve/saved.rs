@@ -56,9 +56,10 @@ pub const MAX_NEW_TRIGGERS: usize = 10;
 
 const MAX_NAME_CHARS: usize = 100;
 const MCP_KIND: &str = "mcp";
-/// Why a run that waited for its analysis ended once its link was paused or removed.
+/// Why a run that waited for its analysis ended before it started.
 const LINK_PAUSED: &str = "Its alert link was paused before this run started.";
 const LINK_REMOVED: &str = "Its alert link was removed before this run started.";
+const AUTORESOLVE_DELETED: &str = "Its AutoResolve was deleted before this run started.";
 
 /// `POST …/autoresolve/saved` and `PUT …/saved/{id}`; `triggers` and `from_run_id` are read only
 /// on create.
@@ -391,14 +392,7 @@ pub async fn trigger_alert_id(org: &str, id: &str, trigger_id: &str) -> Result<S
 
 /// Deletes the AutoResolve with its links and its corrections, which no other AutoResolve reads.
 pub async fn delete(org: &str, id: &str) -> Result<(), SavedError> {
-    let db = infra::db::get_orm_client_rw().await;
-    let txn = db.begin().await?;
-    if !table::delete_with(&txn, org, id).await? {
-        return Err(SavedError::NotFound);
-    }
-    links::delete_for_autoresolve_with(&txn, org, id).await?;
-    autoresolve_corrections::delete_for_autoresolve_with(&txn, org, id).await?;
-    Ok(txn.commit().await?)
+    delete_with(infra::db::get_orm_client_rw().await, org, id).await
 }
 
 /// Starts a run of the AutoResolve as the caller; on an incident, it is the incident's one live
@@ -690,6 +684,29 @@ pub(crate) async fn remove_trigger_with(
     }
     let ended = analysis_wait::end_link_wait_with(&txn, &link, LINK_REMOVED, now_micros()).await;
     let ended = ended.map_err(SavedError::Run)?;
+    txn.commit().await?;
+    if let Some(run_id) = ended {
+        after_transition(org, &run_id, RunState::Failed).await;
+    }
+    Ok(())
+}
+
+/// Deletes the row, its links and its corrections, and ends its run that still waits for an
+/// analysis: that run would otherwise start for an AutoResolve that is gone.
+pub(crate) async fn delete_with(
+    db: &DatabaseConnection,
+    org: &str,
+    id: &str,
+) -> Result<(), SavedError> {
+    let txn = db.begin().await?;
+    if !table::delete_with(&txn, org, id).await? {
+        return Err(SavedError::NotFound);
+    }
+    links::delete_for_autoresolve_with(&txn, org, id).await?;
+    autoresolve_corrections::delete_for_autoresolve_with(&txn, org, id).await?;
+    let now = now_micros();
+    let ended = analysis_wait::end_autoresolve_wait_with(&txn, org, id, AUTORESOLVE_DELETED, now);
+    let ended = ended.await.map_err(SavedError::Run)?;
     txn.commit().await?;
     if let Some(run_id) = ended {
         after_transition(org, &run_id, RunState::Failed).await;
@@ -1002,35 +1019,46 @@ pub(crate) async fn views(
         .collect();
     let here = triggers_fire_here().await;
     let ids: Vec<String> = rows.iter().map(|row| row.id.clone()).collect();
-    let mut linked: HashMap<String, Vec<TriggerRow>> = HashMap::new();
-    for link in links::list_for_autoresolves(org, &ids).await? {
-        let of_row = linked.entry(link.autoresolve_id.clone()).or_default();
-        of_row.push(link);
-    }
-    let mut alerts: HashMap<String, Option<AlertFacts>> = HashMap::new();
+    let links = links::list_for_autoresolves(org, &ids).await?;
+    let alerts = linked_alerts(org, &links).await?;
+    let mut linked = saved_triggers(links, &alerts);
     let mut out = Vec::with_capacity(rows.len());
     for row in rows {
-        let links = linked.remove(&row.id).unwrap_or_default();
-        let triggers = saved_triggers(org, links, &mut alerts).await;
+        let triggers = linked.remove(&row.id).unwrap_or_default();
         out.push(view(row, &names, triggers, here)?);
     }
     Ok(out)
 }
 
-/// Each link with its alert as it is now; `alerts` holds the alerts already read.
-async fn saved_triggers(
+/// The alerts the links name, as they are now, in one read; a gone alert has no entry.
+async fn linked_alerts(
     org: &str,
+    links: &[TriggerRow],
+) -> Result<HashMap<String, AlertFacts>, SavedError> {
+    let mut ids: Vec<&str> = links.iter().map(|link| link.alert_id.as_str()).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    let db = infra::db::get_orm_client_ro().await;
+    let rows = infra::table::alerts::link_rows_by_ids(db, org, &ids).await?;
+    let facts = |alert: infra::table::alerts::AlertLinkRow| AlertFacts {
+        name: alert.name,
+        is_real_time: alert.is_real_time,
+        enabled: alert.enabled,
+        creates_incident: alert.creates_incident,
+    };
+    Ok(rows.into_iter().map(|a| (a.id.clone(), facts(a))).collect())
+}
+
+/// Each AutoResolve's links, in the order read, each with its alert from `alerts`.
+fn saved_triggers(
     links: Vec<TriggerRow>,
-    alerts: &mut HashMap<String, Option<AlertFacts>>,
-) -> Vec<SavedTrigger> {
-    let mut out = Vec::with_capacity(links.len());
+    alerts: &HashMap<String, AlertFacts>,
+) -> HashMap<String, Vec<SavedTrigger>> {
+    let mut out: HashMap<String, Vec<SavedTrigger>> = HashMap::new();
     for link in links {
-        if !alerts.contains_key(&link.alert_id) {
-            let alert = LiveSavedFacts.alert(org, &link.alert_id).await;
-            alerts.insert(link.alert_id.clone(), alert);
-        }
-        let alert = alerts.get(&link.alert_id).and_then(Option::as_ref);
-        out.push(saved_trigger(link, alert));
+        let alert = alerts.get(&link.alert_id);
+        let of_row = out.entry(link.autoresolve_id.clone()).or_default();
+        of_row.push(saved_trigger(link, alert));
     }
     out
 }
@@ -1765,5 +1793,105 @@ mod tests {
             let ended = ("failed".to_string(), Some(reason.to_string()));
             assert_eq!(run().await, ended, "{case}");
         }
+    }
+
+    #[tokio::test]
+    async fn deleting_an_autoresolve_ends_the_run_it_left_waiting() {
+        use TriggerKind::Alert;
+        let db = memory_db().await;
+        let (org, turns) = (Org::with(ON), RecordingTurns::default());
+        let seams = seams(&db, &turns, &org);
+        let gone = named("Restart", vec![attach(ALERT, Alert)]);
+        let gone = save_with(&seams, ORG, ADA, gone).await.unwrap();
+        let kept = named("Scale", vec![attach(OTHER_ALERT, Alert)]);
+        let kept = save_with(&seams, ORG, ADA, kept).await.unwrap();
+        for (run, flow, alert) in [("gone", &gone, ALERT), ("kept", &kept, OTHER_ALERT)] {
+            let parked = autoresolve_runs::NewRun {
+                autoresolve_id: Some(flow.id.clone()),
+                trigger_kind: Alert,
+                trigger_context: Some(serde_json::json!({"subject_id": alert}).to_string()),
+                analysis_run_id: Some(format!("rca-{run}")),
+                ..new_run(run)
+            };
+            autoresolve_runs::insert_with(&db, parked).await.unwrap();
+        }
+        let run = |id: &'static str| {
+            let db = &db;
+            async move {
+                let run = autoresolve_runs::get_with(db, ORG, id).await;
+                let run = run.unwrap().unwrap();
+                (run.state, run.error)
+            }
+        };
+
+        delete_with(&db, ORG, &gone.id).await.unwrap();
+
+        let ended = (
+            "failed".to_string(),
+            Some(AUTORESOLVE_DELETED.to_string()),
+        );
+        assert_eq!(run("gone").await, ended);
+        assert_eq!(run("kept").await.0, "waiting_analysis");
+        assert!(links_of(&db, &gone.id).await.is_empty());
+        assert_eq!(links_of(&db, &kept.id).await.len(), 1);
+        let again = delete_with(&db, ORG, &gone.id).await;
+        assert!(matches!(again, Err(SavedError::NotFound)), "{again:?}");
+    }
+
+    #[test]
+    fn links_of_many_autoresolves_take_their_alerts_from_one_read() {
+        let link = |id: &str, flow: &str, alert: &str| TriggerRow {
+            id: id.into(),
+            org: ORG.into(),
+            region: String::new(),
+            autoresolve_id: flow.into(),
+            kind: "alert".into(),
+            alert_id: alert.into(),
+            enabled: true,
+            approved_by: Some(ADA.into()),
+            approved_at_us: Some(1),
+            paused_by: None,
+            paused_at_us: None,
+            created_by: ADA.into(),
+            created_at_us: 1,
+            updated_at_us: 1,
+        };
+        let alert = |name: &str, enabled| AlertFacts {
+            name: name.into(),
+            is_real_time: false,
+            enabled,
+            creates_incident: false,
+        };
+        let alerts = HashMap::from([
+            (ALERT.to_string(), alert("Checkout errors", true)),
+            (PAUSED_ALERT.to_string(), alert("Queue depth", false)),
+        ]);
+        let links = vec![
+            link("l1", "restart", ALERT),
+            link("l2", "restart", PAUSED_ALERT),
+            link("l3", "scale", ALERT),
+            link("l4", "scale", OTHER_ALERT),
+        ];
+
+        let shown = saved_triggers(links, &alerts);
+
+        let of = |flow: &str| -> Vec<(String, Option<String>, Option<bool>)> {
+            let links = shown.get(flow).unwrap().iter();
+            links
+                .map(|t| (t.id.clone(), t.alert_name.clone(), t.alert_enabled))
+                .collect()
+        };
+        let name = |name: &str| Some(name.to_string());
+        let restart = [
+            ("l1".to_string(), name("Checkout errors"), Some(true)),
+            ("l2".to_string(), name("Queue depth"), Some(false)),
+        ];
+        let scale = [
+            ("l3".to_string(), name("Checkout errors"), Some(true)),
+            ("l4".to_string(), None, None),
+        ];
+        assert_eq!(of("restart"), restart);
+        assert_eq!(of("scale"), scale);
+        assert_eq!(shown.len(), 2);
     }
 }
