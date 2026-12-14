@@ -24,6 +24,21 @@ export class LogsAutoRefreshPage {
     await expect(this.page.locator(this.runInFlight)).toHaveCount(0, { timeout });
   }
 
+  // The run button is the Cancel button while the load search runs, so a Run click before it settles cancels it.
+  async gotoAndWaitForLoadSearch(url, timeout = 60000) {
+    const loadSearch = this.page.waitForResponse(
+      (resp) => resp.request().method() === 'POST' && /\/_search(_stream)?\?/.test(resp.url()) && !resp.url().includes('is_ui_histogram'),
+      { timeout },
+    );
+    await this.page.goto(url);
+    await loadSearch;
+    await expect(this.page.locator(this.runInFlight)).toHaveCount(0, { timeout });
+  }
+
+  async waitForPanelHidden() {
+    await expect(this.page.locator(this.panel)).toBeHidden();
+  }
+
   async openPopover() {
     await this.page.locator(this.trigger).first().click();
     await expect(this.page.locator(this.panel)).toBeVisible();

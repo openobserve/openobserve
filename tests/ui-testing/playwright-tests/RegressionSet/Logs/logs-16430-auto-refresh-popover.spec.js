@@ -14,7 +14,7 @@ test.describe('Logs auto refresh popover switches refreshing on and off (OSS#164
     pm = new PageManager(page);
     await ingestTestData(page);
     const org = getOrgIdentifier() || 'default';
-    await page.goto(`${process.env.ZO_BASE_URL}/web/logs?org_identifier=${org}&stream_type=logs&stream=e2e_automate&period=15m&refresh=0&sql_mode=false&quick_mode=false`);
+    await pm.logsAutoRefreshPage.gotoAndWaitForLoadSearch(`${process.env.ZO_BASE_URL}/web/logs?org_identifier=${org}&stream_type=logs&stream=e2e_automate&period=15m&refresh=0&sql_mode=false&quick_mode=false`);
     await pm.logsPage.applyQueryAndWaitForSearchResponse();
   });
 
@@ -32,6 +32,9 @@ test.describe('Logs auto refresh popover switches refreshing on and off (OSS#164
     await refresh.expectFooterVisible();
 
     await refresh.pickInterval(5);
+    // Picking an interval closes the popover by design, so its state is read after reopening it.
+    await refresh.waitForPanelHidden();
+    await refresh.openPopover();
     await refresh.expectSubtitle('5');
     await refresh.expectSwitchChecked(true);
     await expect(page).toHaveURL(/[?&]refresh=5(&|$)/);
