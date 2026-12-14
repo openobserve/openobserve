@@ -38,6 +38,8 @@ pub struct ScopeData {
     pub calls: Vec<EdgeSeries>,
     /// Failed calls per edge key; none for a key that never failed a call.
     pub failed: Vec<EdgeSeries>,
+    /// Requests entering the system at each service: where it runs, never a dependency.
+    pub entries: Vec<EdgeSeries>,
     /// Positions in `calls` by unordered service pair, without self edges.
     pairs: HashMap<(String, String), Vec<usize>>,
 }
@@ -50,6 +52,7 @@ impl ScopeData {
             grid,
             calls: vec![],
             failed: vec![],
+            entries: vec![],
             pairs: HashMap::new(),
         }
     }
@@ -81,31 +84,26 @@ impl ScopeData {
     }
 }
 
-/// An edge's failure share in the day a pair's errors are held to.
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Baseline {
-    /// The day starts before the read, so a steady failure could pass for a new one.
-    Unread,
-    /// The edge carried no calls that day.
-    Quiet,
-    Share(f64),
-}
-
 /// Splits the read by (environment, trace stream).
 pub fn split_scopes(slices: EdgeSlices) -> BTreeMap<(String, String), ScopeData> {
     let EdgeSlices {
         grid,
         calls,
         failed,
+        entries,
     } = slices;
     let mut scopes = BTreeMap::new();
-    for edge in calls {
+    let entries = entries.into_iter().map(|e| (true, e));
+    for (entry, edge) in calls.into_iter().map(|e| (false, e)).chain(entries) {
         let key = (edge.key.agent_env.clone(), edge.key.trace_stream.clone());
-        scopes
+        let scope = scopes
             .entry(key)
-            .or_insert_with_key(|(env, stream)| ScopeData::new(env, stream, grid))
-            .calls
-            .push(edge);
+            .or_insert_with_key(|(env, stream)| ScopeData::new(env, stream, grid));
+        if entry {
+            scope.entries.push(edge);
+        } else {
+            scope.calls.push(edge);
+        }
     }
     for edge in failed {
         let key = (edge.key.agent_env.clone(), edge.key.trace_stream.clone());
@@ -139,7 +137,7 @@ pub fn carried_in_day(grid: &Grid, calls: &[f64], at: i64) -> bool {
 }
 
 /// Failed calls over the window's slices, held to the thresholds and to the edge's share in the
-/// day up to `baseline_end`: to the thresholds alone when quiet then, none when it is unread.
+/// day up to `baseline_end`.
 fn errors_evidence(
     grid: &Grid,
     baseline_end: i64,
@@ -155,19 +153,14 @@ fn errors_evidence(
     if ratio < MIN_FAILURE_RATIO {
         return None;
     }
-    let usual = match baseline(grid, baseline_end, (calls, failed)) {
-        Baseline::Unread => return None,
-        Baseline::Quiet => None,
-        Baseline::Share(share) => Some(share),
-    };
-    if usual.is_some_and(|usual| ratio < MIN_RATIO_OVER_BASELINE * usual) {
+    let usual = baseline(grid, baseline_end, (calls, failed))?;
+    if ratio < MIN_RATIO_OVER_BASELINE * usual {
         return None;
     }
     // Baseline noise before the fault must not set `since`.
     let meets_rule = |i: &usize| {
         let share = failed[*i] / calls[*i];
-        share >= MIN_FAILURE_RATIO
-            && usual.is_none_or(|usual| share >= MIN_RATIO_OVER_BASELINE * usual)
+        share >= MIN_FAILURE_RATIO && share >= MIN_RATIO_OVER_BASELINE * usual
     };
     let first = (lo..=hi)
         .find(|i| calls[*i] > 0.0 && meets_rule(i))
@@ -179,20 +172,15 @@ fn errors_evidence(
     ))
 }
 
-fn baseline(grid: &Grid, end: i64, (calls, failed): (&[f64], &[f64])) -> Baseline {
-    let Some((lo, hi)) = grid
+/// The edge's failure share in the day up to `end`; none when the read does not hold that day
+/// whole, where a steady failure could pass for a new one, or the edge carried no calls in it.
+fn baseline(grid: &Grid, end: i64, (calls, failed): (&[f64], &[f64])) -> Option<f64> {
+    let (lo, hi) = grid
         .slices_between(end - DAY, end)
-        .filter(|_| end - DAY >= grid.start)
-    else {
-        return Baseline::Unread;
-    };
+        .filter(|_| end - DAY >= grid.start)?;
     let total_calls: f64 = calls[lo..=hi].iter().sum();
     let failed_calls: f64 = failed[lo..=hi].iter().sum();
-    if total_calls > 0.0 {
-        Baseline::Share(failed_calls / total_calls)
-    } else {
-        Baseline::Quiet
-    }
+    (total_calls > 0.0).then_some(failed_calls / total_calls)
 }
 
 fn unordered(a: &str, b: &str) -> (String, String) {
@@ -258,6 +246,7 @@ mod tests {
             grid: grid(),
             calls,
             failed,
+            entries: vec![],
         };
         split_scopes(slices)
             .remove(&(String::new(), STREAM.to_string()))
@@ -311,9 +300,9 @@ mod tests {
         // 5 a slice is 60 of 1,200: 5% exactly
         let hit = errors(&calls, &tail(12, 5.0)).expect("5% of 1,200 is 60 failed");
         assert_eq!((hit.failed, hit.total), (60, 1200));
-        // 9 failed of 10 calls is under ten, whatever the share
-        assert!(errors(&tail(1, 10.0), &tail(1, 9.0)).is_none());
-        assert!(errors(&tail(1, 10.0), &tail(1, 10.0)).is_some());
+        // 9 failed is under ten, whatever the share
+        assert!(errors(&steady(10.0), &tail(1, 9.0)).is_none());
+        assert!(errors(&steady(10.0), &tail(1, 10.0)).is_some());
     }
 
     #[test]
@@ -340,8 +329,8 @@ mod tests {
         let g = grid();
         let mut failed = vec![0.0; g.len];
         // failures in slices with no calls: only the window total meets the ratio
-        let mut calls = vec![0.0; g.len];
-        calls[last()] = 100.0;
+        let mut calls = steady(100.0);
+        calls[hour().0..last()].fill(0.0);
         failed[last() - 4..last()].fill(5.0);
         let hit = errors(&calls, &failed).unwrap();
         assert_eq!(hit.since, g.slice_end(last() - 4) - SLICE_MICROS);
@@ -369,32 +358,27 @@ mod tests {
             .slices_between(hour_start() - DAY, hour_start())
             .unwrap();
         assert_eq!((lo, hi), (13, hour().0 - 1));
-        // before the day, every call failed; in it, the edge carried none
-        let (mut calls, mut failed) = (tail(12, 100.0), tail(12, 25.0));
-        calls[..lo].fill(100.0);
+        // before the day, every call failed; in it, none did
+        let (calls, mut failed) = (steady(100.0), tail(12, 25.0));
         failed[..lo].fill(100.0);
         assert!(errors(&calls, &failed).is_some());
     }
 
     #[test]
     fn a_day_the_read_does_not_hold_whole_gives_no_evidence() {
-        // a quarter of the calls failed all along: never three times the usual share
-        let (calls, failed) = (steady(100.0), steady(25.0));
-        assert!(errors(&calls, &failed).is_none());
-        let reaches_before_the_read = grid().start + DAY - SLICE_MICROS;
-        let unread = errors_evidence(&grid(), reaches_before_the_read, (&calls, &failed), hour());
-        assert!(unread.is_none());
-        // a day the read holds whole, with no calls in it, leaves the five percent test alone
-        let quiet = (tail(12, 100.0), tail(12, 25.0));
-        let held = errors_evidence(&grid(), grid().start + DAY, (&quiet.0, &quiet.1), hour());
-        assert!(held.is_some());
+        let (calls, failed) = (steady(100.0), tail(12, 25.0));
+        let held_to = |end: i64| errors_evidence(&grid(), end, (&calls, &failed), hour());
+        assert!(held_to(grid().start + DAY).is_some());
+        assert!(held_to(grid().start + DAY - SLICE_MICROS).is_none());
     }
 
     #[test]
-    fn with_no_calls_the_day_before_the_five_percent_test_stands_alone() {
+    fn a_day_without_calls_gives_no_evidence() {
         // the edge first carries calls inside the window
-        let calls = tail(12, 100.0);
-        assert!(errors(&calls, &tail(12, 10.0)).is_some());
+        assert!(errors(&tail(12, 100.0), &tail(12, 25.0)).is_none());
+        let mut calls = tail(12, 100.0);
+        calls[hour().0 - 1] = 1.0;
+        assert!(errors(&calls, &tail(12, 25.0)).is_some());
     }
 
     #[test]
@@ -441,6 +425,7 @@ mod tests {
             grid: grid(),
             calls: vec![series("a", "b", steady(5.0)), in_prod, elsewhere],
             failed: vec![failed_in_prod, series("x", "y", tail(1, 1.0))],
+            entries: vec![],
         };
         let scopes = split_scopes(slices);
         let keys: Vec<_> = scopes.keys().cloned().collect();

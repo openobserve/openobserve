@@ -216,7 +216,7 @@ describe("applyGraphCollapse — collapse", () => {
   });
 });
 
-describe("applyGraphCollapse — folded edges", () => {
+describe("applyGraphCollapse — no traffic", () => {
   const foldedNoTraffic = (...quiet: boolean[]) => {
     const deps = quiet.map((_, i) => N(`d${i}`, "database"));
     const edges = quiet.map((q, i) => ({
@@ -234,6 +234,28 @@ describe("applyGraphCollapse — folded edges", () => {
     expect(foldedNoTraffic(true, true)).toBe(true);
     expect(foldedNoTraffic(true, false)).toBe(false);
     expect(foldedNoTraffic(false, true)).toBe(false);
+  });
+
+  it("marks a boundary quiet only when every member it holds is quiet", () => {
+    const boundaryNoTraffic = (...quiet: boolean[]) => {
+      const deps = quiet.map((q, i) => ({
+        ...N(`d${i}`, "database"),
+        ...(q ? { no_traffic: true } : {}),
+      }));
+      const edges = deps.map((d) => ({
+        from: "a",
+        to: d.id,
+        total_requests: 0,
+        failed_requests: 0,
+      }));
+      const out = applyGraphCollapse(
+        { nodes: [N("a"), ...deps], edges },
+        st({ mode: "collapsed" }),
+      );
+      return !!out.nodes.find((n) => n.id === "__group_database__a")?.no_traffic;
+    };
+    expect(boundaryNoTraffic(true, true)).toBe(true);
+    expect(boundaryNoTraffic(true, false)).toBe(false);
   });
 });
 

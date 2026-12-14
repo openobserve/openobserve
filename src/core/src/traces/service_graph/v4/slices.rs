@@ -94,6 +94,8 @@ pub struct EdgeSlices {
     pub calls: Vec<EdgeSeries>,
     /// Only for edge keys with a failed-call series.
     pub failed: Vec<EdgeSeries>,
+    /// Requests entering the system at each service: where it runs, never a dependency.
+    pub entries: Vec<EdgeSeries>,
 }
 
 /// `ts` rounded down to a slice end.

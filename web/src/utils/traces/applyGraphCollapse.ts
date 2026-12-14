@@ -225,6 +225,8 @@ export function applyGraphCollapse(
       g.requests += m.requests || 0;
       g.errors += m.errors || 0;
     }
+    // Quiet members report zero placeholders, so a boundary of only quiet members is quiet too.
+    if (g.member_ids.every((mid: string) => nodeById.get(mid)!.no_traffic)) g.no_traffic = true;
     const kind = g.service_type!;
     const kindLabel = kind.charAt(0).toUpperCase() + kind.slice(1);
     const isHub = isHubGroup(gid, kind);

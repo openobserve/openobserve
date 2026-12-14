@@ -26,7 +26,8 @@ use axum::response::Response as HttpResponse;
 use common::meta::http::HttpResponse as MetaHttpResponse;
 #[cfg(feature = "enterprise")]
 use config::meta::service_graph::{
-    NeighbourhoodStatus, ServiceEdge, ServiceGraphData, ServiceNode, TopologyInput, TopologyMeta,
+    MetricEdge, NeighbourhoodStatus, ServiceEdge, ServiceGraphData, ServiceNode, TopologyInput,
+    TopologyMeta,
 };
 #[cfg(any(feature = "enterprise", test))]
 use config::meta::stream::StreamType;
@@ -589,7 +590,7 @@ fn graph_with_neighbourhood(
 }
 
 /// The graph of the edges touching `names` in the day before `end_time`, read from the series
-/// the live read used; none when that read was partial, as a live edge it missed would look idle.
+/// the live read used; none after a partial live read, whose missed edges would show no traffic.
 #[cfg(feature = "enterprise")]
 async fn neighbourhood(
     org_id: &str,
@@ -623,10 +624,10 @@ async fn neighbourhood(
 
 /// A truncated or partial read could leave dependencies out unseen, so it is not used.
 #[cfg(feature = "enterprise")]
-fn settle_neighbourhood<T>(
+fn settle_neighbourhood(
     org_id: &str,
-    read: anyhow::Result<Fetched<T>>,
-) -> Result<T, NeighbourhoodStatus> {
+    read: anyhow::Result<Fetched<Vec<MetricEdge>>>,
+) -> Result<Vec<MetricEdge>, NeighbourhoodStatus> {
     match read {
         Ok(fetched) if fetched.warnings.is_empty() => Ok(fetched.value),
         Ok(fetched) => {
@@ -2195,7 +2196,7 @@ mod tests {
 
     #[cfg(feature = "enterprise")]
     mod neighbourhood {
-        use config::meta::service_graph::{MetricEdge, MetricNode};
+        use config::meta::service_graph::MetricNode;
 
         use super::*;
 
@@ -2366,20 +2367,27 @@ mod tests {
 
         #[test]
         fn test_a_partial_large_or_failed_read_is_left_out_with_its_status() {
-            let fetched = |warnings: Vec<String>| -> anyhow::Result<Fetched<i32>> {
-                Ok(Fetched { value: 7, warnings })
+            let edges = vec![metric_edge("a", "b", 1.0)];
+            let fetched = |warnings: Vec<String>| -> anyhow::Result<Fetched<Vec<MetricEdge>>> {
+                Ok(Fetched {
+                    value: edges.clone(),
+                    warnings,
+                })
             };
-            assert_eq!(settle_neighbourhood("org", fetched(vec![])), Ok(7));
+            assert_eq!(
+                settle_neighbourhood("org", fetched(vec![])),
+                Ok(edges.clone())
+            );
             assert_eq!(
                 settle_neighbourhood("org", fetched(vec!["partial".to_string()])),
                 Err(NeighbourhoodStatus::Truncated)
             );
-            let large: anyhow::Result<Fetched<i32>> = Err(TooManySeries(3_001).into());
+            let large: anyhow::Result<Fetched<Vec<MetricEdge>>> = Err(TooManySeries(3_001).into());
             assert_eq!(
                 settle_neighbourhood("org", large),
                 Err(NeighbourhoodStatus::SkippedLarge)
             );
-            let down: anyhow::Result<Fetched<i32>> = Err(anyhow::anyhow!("timeout"));
+            let down: anyhow::Result<Fetched<Vec<MetricEdge>>> = Err(anyhow::anyhow!("timeout"));
             assert_eq!(
                 settle_neighbourhood("org", down),
                 Err(NeighbourhoodStatus::Failed)
@@ -2387,7 +2395,7 @@ mod tests {
         }
 
         #[tokio::test]
-        async fn test_a_partial_live_read_adds_no_idle_dependencies() {
+        async fn test_a_partial_live_read_adds_no_dependencies_without_traffic() {
             let names = ["a".to_string()];
             let partial = ["a querier did not answer".to_string()];
             let read = (Source::V4, partial.as_slice());

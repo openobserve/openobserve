@@ -52,6 +52,8 @@ const EDGE_BY_ENV: &str = "client, client_type, server, connection_type, agent_e
 const LABEL_AGENT_ENV: &str = "agent_env";
 /// Only the v4 writer sets `trace_stream`; a collector connector's same-named series lack it.
 pub(super) const V4_ONLY: &str = "trace_stream!=\"\"";
+/// Collector series carry no `trace_stream`.
+const COLLECTOR_ONLY: &str = "trace_stream=\"\"";
 pub(super) const QUANTILES: [f64; 3] = [0.5, 0.95, 0.99];
 /// The engine ignores `step` on an instant query; any positive value works.
 const INSTANT_STEP_MICROS: i64 = 300_000_000;
@@ -450,11 +452,13 @@ where
     let (calls, failed) = (calls?, failed?);
     ensure_series(calls.value.len() + failed.value.len(), max_series)?;
     let env = filter.agent_env.as_deref();
+    let (edges, entries) = edge_series_from(calls.value, &grid, env);
     Ok(Fetched {
         value: EdgeSlices {
             grid,
-            calls: edge_series_from(calls.value, &grid, env),
-            failed: edge_series_from(failed.value, &grid, env),
+            calls: edges,
+            failed: edge_series_from(failed.value, &grid, env).0,
+            entries,
         },
         warnings: [calls.warnings, failed.warnings].concat(),
     })
@@ -739,8 +743,12 @@ pub(super) fn visible_matcher(
     }
 }
 
-/// An empty set is refused: `=~""` would match the unlabelled collector series.
 fn label_in(label: &str, values: &[String]) -> Result<String, String> {
+    label_regex(label, "=~", values)
+}
+
+/// An empty set is refused: `=~""` would match the unlabelled collector series.
+fn label_regex(label: &str, op: &str, values: &[String]) -> Result<String, String> {
     if values.is_empty() {
         return Err(format!("no {label} value to match"));
     }
@@ -750,7 +758,7 @@ fn label_in(label: &str, values: &[String]) -> Result<String, String> {
         .collect::<Vec<_>>()
         .join("|");
     Ok(format!(
-        "{label}=~\"{}\"",
+        "{label}{op}\"{}\"",
         escape_label_value(&alternation)?
     ))
 }
@@ -871,13 +879,20 @@ fn q_edge_slices(
         .collect())
 }
 
-/// The live read's request counts over the day before the view's end, one query per side.
+/// The live read's request counts over the day before the view's end, one query per side. After
+/// a fallback the live read saw no v4 edges, so neither does its neighbourhood.
 fn q_neighbourhood(
     filter: &ReadFilter,
     services: &[String],
     v4_only: bool,
 ) -> Result<Vec<String>, String> {
-    let sides = narrowed_sides(&filter.edge_matcher(v4_only)?, services)?;
+    let edges = filter.edge_matcher(v4_only)?;
+    let base = if v4_only {
+        edges
+    } else {
+        join_matchers(&edges, COLLECTOR_ONLY)
+    };
+    let sides = narrowed_sides(&base, services)?;
     let by_env = filter.agent_env.is_some();
     Ok(sides
         .iter()
@@ -885,11 +900,17 @@ fn q_neighbourhood(
         .collect())
 }
 
-/// `base` narrowed to edges whose client, then whose server, is one of `services`.
+/// `base` narrowed to edges whose client is one of `services`, then to the rest whose server is,
+/// so an edge with both ends in `services` is read once.
 fn narrowed_sides(base: &str, services: &[String]) -> Result<[String; 2], String> {
+    let server_side = format!(
+        "{},{}",
+        label_in("server", services)?,
+        label_regex("client", "!~", services)?
+    );
     Ok([
         join_matchers(base, &label_in("client", services)?),
-        join_matchers(base, &label_in("server", services)?),
+        join_matchers(base, &server_side),
     ])
 }
 
@@ -912,20 +933,26 @@ fn dense(samples: Vec<Sample>, grid: &Grid) -> Vec<f64> {
     slices
 }
 
-/// One series per `(trace_stream, agent_env, client, server)`, its client types summed. Entry
-/// rows are dropped first: a real service named like the entry client would share their key.
-fn edge_series_from(rows: Vec<RangeValue>, grid: &Grid, env: Option<&str>) -> Vec<EdgeSeries> {
-    let mut keys: BTreeMap<EdgeKey, BTreeMap<String, Vec<f64>>> = BTreeMap::new();
+/// One series per `(trace_stream, agent_env, client, server)`, its client types summed, then the
+/// entry traffic apart: a real service named like the entry client would share its key.
+fn edge_series_from(
+    rows: Vec<RangeValue>,
+    grid: &Grid,
+    env: Option<&str>,
+) -> (Vec<EdgeSeries>, Vec<EdgeSeries>) {
+    let mut edges: BTreeMap<EdgeKey, BTreeMap<String, Vec<f64>>> = BTreeMap::new();
+    let mut entries: BTreeMap<EdgeKey, BTreeMap<String, Vec<f64>>> = BTreeMap::new();
     for row in rows {
         let (client, client_type, server, _) = identity_of(&row.labels);
         let agent_env = row.labels.get_value(LABEL_AGENT_ENV);
-        let skip = server.is_empty()
-            || client.is_empty()
-            || client_type == CLIENT_TYPE_USER
-            || env.is_some_and(|e| e != agent_env);
-        if skip {
+        if server.is_empty() || client.is_empty() || env.is_some_and(|e| e != agent_env) {
             continue;
         }
+        let keys = if client_type == CLIENT_TYPE_USER {
+            &mut entries
+        } else {
+            &mut edges
+        };
         let key = EdgeKey {
             trace_stream: row.labels.get_value(LABEL_TRACE_STREAM),
             agent_env,
@@ -936,9 +963,12 @@ fn edge_series_from(rows: Vec<RangeValue>, grid: &Grid, env: Option<&str>) -> Ve
             .or_default()
             .insert(client_type, dense(row.samples, grid));
     }
-    keys.into_iter()
-        .map(|(key, variants)| merge_variants(key, variants, grid))
-        .collect()
+    let series = |keys: BTreeMap<EdgeKey, BTreeMap<String, Vec<f64>>>| -> Vec<EdgeSeries> {
+        keys.into_iter()
+            .map(|(key, variants)| merge_variants(key, variants, grid))
+            .collect()
+    };
+    (series(edges), series(entries))
 }
 
 fn merge_variants(key: EdgeKey, variants: BTreeMap<String, Vec<f64>>, grid: &Grid) -> EdgeSeries {
@@ -950,7 +980,7 @@ fn merge_variants(key: EdgeKey, variants: BTreeMap<String, Vec<f64>>, grid: &Gri
     EdgeSeries { key, calls }
 }
 
-/// One edge per identity; a series that both sides of the narrowed read returned counts once.
+/// One edge per identity; a series read twice counts once.
 fn neighbourhood_edges(rows: &[InstantValue]) -> Vec<MetricEdge> {
     let series: BTreeMap<(EdgeIdentity, String), f64> = edge_stream_rows(rows)
         .into_iter()
@@ -1239,6 +1269,8 @@ mod tests {
 
     use super::*;
 
+    const WEDNESDAY_NOON: i64 = 1_796_817_600_000_000;
+
     #[test]
     fn test_read_filter_validate_refuses_control_chars() {
         let ok = ReadFilter {
@@ -1269,7 +1301,6 @@ mod tests {
     const ISSUED_FILTERED: usize = 12;
     /// Where the two org-scope queries start among the issued queries of a filtered read.
     const ISSUED_ORG: usize = ISSUED_FILTERED - 2;
-    const WEDNESDAY_NOON: i64 = 1_796_817_600 * SECOND;
 
     /// One `request_total` series per `(client, agent_env)`; `None` env writes a null label cell.
     struct RequestTotalProvider {
@@ -2852,12 +2883,16 @@ mod tests {
             &services,
         )
         .unwrap();
+        let sides = [
+            "client=~\"x|y\\\\.z\"",
+            "server=~\"x|y\\\\.z\",client!~\"x|y\\\\.z\"",
+        ];
         assert_eq!(
             narrowed,
-            ["client", "server"].map(|side| format!(
+            sides.map(|side| format!(
                 "sum by (trace_stream, agent_env, client, server, client_type) \
                  (increase({M_REQUEST_FAILED_TOTAL}{{trace_stream=\"a\",agent_env=\"prod\",\
-                 {side}=~\"x|y\\\\.z\"}}[300001ms]))"
+                 {side}}}[300001ms]))"
             ))
         );
         let whole = q_edge_slices(M_REQUEST_TOTAL, &filter(None, None), &services).unwrap();
@@ -2916,6 +2951,8 @@ mod tests {
         assert_eq!(ab.calls[last - 2], 0.0);
         assert_eq!(read.failed.len(), 1);
         assert_eq!(read.failed[0].calls[last], 3.0);
+        assert_eq!(read.entries.len(), 1);
+        assert_eq!(read.entries[0].calls[last], 5.0);
         // both sides of both metrics
         let asked = canned.asked();
         assert_eq!(asked.len(), 4);
@@ -2932,10 +2969,13 @@ mod tests {
                 slice_row(&edge_labels("s", "user", "b", "user"), &grid, &[(3, entry)]),
             ]
         };
-        for series in [rows(50.0), rows(0.0)].map(|r| edge_series_from(r, &grid, None)) {
+        for entry in [50.0, 0.0] {
+            let (series, entries) = edge_series_from(rows(entry), &grid, None);
             assert_eq!(series.len(), 1);
             assert_eq!(series[0].key.client, "user");
             assert_eq!(series[0].calls[3], 6.0);
+            assert_eq!(entries.len(), 1);
+            assert_eq!(entries[0].calls[3], entry);
         }
     }
 
@@ -2945,12 +2985,12 @@ mod tests {
         let row = |client_type: &str, at: usize, v: f64| {
             slice_row(&edge_labels("s", "a", "b", client_type), &grid, &[(at, v)])
         };
-        let alone = edge_series_from(vec![row("", 3, 2.0)], &grid, None);
+        let (alone, _) = edge_series_from(vec![row("", 3, 2.0)], &grid, None);
         assert_eq!(alone.len(), 1);
         assert_eq!(alone[0].calls.len(), grid.len);
         assert_eq!(alone[0].calls[3], 2.0);
         let rows = vec![row("", 3, 2.0), row("queue", 3, 5.0), row("db", 9, 1.0)];
-        let summed = edge_series_from(rows, &grid, None);
+        let (summed, _) = edge_series_from(rows, &grid, None);
         assert_eq!(summed.len(), 1);
         assert_eq!((summed[0].calls[3], summed[0].calls[9]), (7.0, 1.0));
     }
@@ -3010,22 +3050,22 @@ mod tests {
         let v4 = q_neighbourhood(&filter(Some("a"), None), &services, true).unwrap();
         assert_eq!(
             v4,
-            ["client", "server"].map(|side| q_requests(
-                &format!("trace_stream=\"a\",{side}=~\"b\""),
+            ["client=~\"b\"", "server=~\"b\",client!~\"b\""].map(|side| q_requests(
+                &format!("trace_stream=\"a\",{side}"),
                 false,
                 86_400_001
             ))
         );
         let collector = q_neighbourhood(&filter(None, None), &services, false).unwrap();
         assert!(collector.iter().all(|q| !q.contains(V4_ONLY)));
-        assert!(collector[0].contains("{client=~\"b\"}[86400001ms]"));
+        assert!(collector[0].contains("{trace_stream=\"\",client=~\"b\"}[86400001ms]"));
         let by_env = q_neighbourhood(&filter(None, Some("prod")), &services, true).unwrap();
         assert!(by_env[1].starts_with(&format!("sum by ({EDGE_BY_ENV}, trace_stream)")));
     }
 
     #[tokio::test]
     async fn test_neighbourhood_counts_a_series_both_sides_returned_once() {
-        // b calls c and is called by a; a series of b's own edges comes back from both sides
+        // b calls c and is called by a; both queries answer every row
         let canned = Canned {
             calls: vec![
                 edge_in("a", "b", "s", 40.0),
@@ -3083,11 +3123,37 @@ mod tests {
         neighbourhood(&canned, &filter(None, None), (Source::Collector, 100))
             .await
             .unwrap();
-        assert!(canned.asked().iter().all(|q| !q.contains(V4_ONLY)));
+        assert!(canned.asked().iter().all(|q| q.contains(COLLECTOR_ONLY)));
         let canned = Canned::<InstantValue>::default();
         neighbourhood(&canned, &filter(None, None), (Source::V4, 100))
             .await
             .unwrap();
         assert!(canned.asked().iter().all(|q| q.contains(V4_ONLY)));
+    }
+
+    #[tokio::test]
+    async fn test_neighbourhood_sides_through_engine_read_each_series_once() {
+        // every series is served by `b`; the self edge has both ends among the services
+        let clients = [("a", None), ("b", None), ("a", None)];
+        let streams = [None, None, Some("default")];
+        let samples: Vec<(i64, f64)> = (0..10)
+            .map(|step| (WEDNESDAY_NOON - (10 - step) * 60 * SECOND, step as f64))
+            .collect();
+        let services = ["b".to_string()];
+        let mut found = vec![];
+        for q in q_neighbourhood(&filter(None, None), &services, false).unwrap() {
+            let provider = RequestTotalProvider::build(false, &clients, &streams, &samples);
+            let rows = engine_rows_at(provider, &q, WEDNESDAY_NOON).await;
+            found.push(
+                rows.iter()
+                    .map(|r| r.labels.get_value("client"))
+                    .collect::<Vec<_>>(),
+            );
+        }
+        assert_eq!(
+            found,
+            [["b"], ["a"]],
+            "the v4 series is not the collector view's"
+        );
     }
 }

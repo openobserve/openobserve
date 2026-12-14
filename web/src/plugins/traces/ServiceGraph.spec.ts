@@ -90,12 +90,13 @@ vi.mock("@/services/service_graph", async (importOriginal) => {
   });
 });
 
-vi.mock("@/composables/useStreams", () => ({
-  default: () => ({
-    getStreams: vi.fn().mockResolvedValue({
-      list: [{ name: "default" }, { name: "stream1" }, { name: "stream2" }],
-    }),
+const getStreams = vi.hoisted(() =>
+  vi.fn().mockResolvedValue({
+    list: [{ name: "default" }, { name: "stream1" }, { name: "stream2" }],
   }),
+);
+vi.mock("@/composables/useStreams", () => ({
+  default: () => ({ getStreams }),
 }));
 
 const breakpoint = vi.hoisted(() => ({ xl2Up: null as { value: boolean } | null }));
@@ -3037,6 +3038,31 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
       });
     });
 
+    // Other tests' instances also follow the shared stream, so the call log cannot be counted.
+    it("keeps reading every stream when the Traces tab picks one", async () => {
+      wrapper = createWrapper({}, { incidents: true, aroundIncidents: true, streamFilter: "all" });
+      await flushPromises();
+
+      mockSearchObj.data.stream.selectedStream.value = "stream2";
+      await flushPromises();
+      expect(wrapper.vm.selectedStreamFilter).toBe("all");
+
+      await wrapper.vm.loadServiceGraph();
+      expect(sent().streamName).toBeUndefined();
+    });
+
+    it("requests no stream list, which only the Traces graph's picker reads", async () => {
+      wrapper = createWrapper({}, { incidents: true, aroundIncidents: true, streamFilter: "all" });
+      await flushPromises();
+      expect(getStreams).not.toHaveBeenCalled();
+      expect(sent()).toMatchObject({ incidents: true });
+      wrapper.unmount();
+
+      wrapper = createWrapper();
+      await flushPromises();
+      expect(getStreams).toHaveBeenCalledWith("traces", false, false);
+    });
+
     it("reloads when the services it is limited to change", async () => {
       wrapper = createWrapper({}, { incidents: true, around: ["payments"] });
       await flushPromises();
@@ -3304,7 +3330,7 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
 
     describe("a link between incidents", () => {
       type Handler = (params?: any) => void;
-      const mountWithChart = async () => {
+      const mountWithChart = async (props = {}, data: unknown = topologyResponse) => {
         const handlers: Record<string, Handler[]> = {};
         const dom = document.createElement("div");
         const chart = {
@@ -3316,10 +3342,10 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
           dispatchAction: vi.fn(),
           setOption: vi.fn(),
         };
-        respondWith(topologyResponse);
+        respondWith(data);
         wrapper = createWrapper(
           {},
-          { vizType: "graph", layoutType: "layered" },
+          { vizType: "graph", layoutType: "layered", ...props },
           {
             ChartRenderer: defineComponent({
               setup(_, { expose }) {
@@ -3333,9 +3359,11 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
         wrapper.vm.chartKey++;
         await flushPromises();
         await new Promise((r) => setTimeout(r, 400));
+        const fire = (name: string, params: unknown) =>
+          (handlers[name] || []).forEach((fn) => fn(params));
         const hover = (data: Record<string, unknown>) =>
-          (handlers.mouseover || []).forEach((fn) => fn({ dataType: "edge", data, event: {} }));
-        return { tooltip: dom.lastElementChild as HTMLElement, hover };
+          fire("mouseover", { dataType: "edge", data, event: {} });
+        return { tooltip: dom.lastElementChild as HTMLElement, hover, fire, chart };
       };
 
       it("shows no call stats of an unrelated edge under its arrow", async () => {
@@ -3363,6 +3391,40 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
 
         expect(tooltip.style.display).toBe("block");
         expect(tooltip.textContent).toBe("No traffic in the window");
+      });
+
+      it("stays drawn as it was when a node hover restyles the call edges", async () => {
+        const placed = (id: string, service: string) => ({
+          id,
+          title: id,
+          status: "open",
+          severity: "P2",
+          service,
+          first_alert_at: 1,
+          last_alert_at: 2,
+        });
+        const incidents = {
+          incidents: [placed("a", "payments"), placed("b", "web")],
+          more: 0,
+          links: [{ from: "a", to: "b", kind: "possibly_related", path: [], updated_at: 1 }],
+          not_on_graph: [],
+        };
+        const { chart, fire } = await mountWithChart(
+          { incidents: true },
+          { ...topologyResponse, incidents },
+        );
+        const drawn = wrapper.vm.chartData.options.series[0].links.filter(
+          (l: any) => l.is_incident_link,
+        );
+        chart.setOption.mockClear();
+
+        fire("mouseover", { dataType: "node", data: { id: "payments" } });
+        await flushPromises();
+
+        const links = chart.setOption.mock.calls.at(-1)![0].series[0].links;
+        expect(drawn).toHaveLength(1);
+        expect(links.filter((l: any) => l.is_incident_link)).toEqual(drawn);
+        expect(links.filter((l: any) => l.lineStyle.type === "dashed")).toHaveLength(2);
       });
     });
 

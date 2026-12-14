@@ -37,6 +37,10 @@ use super::{
 };
 use crate::traces::service_graph::v4::slices::{EdgeSeries, EdgeSlices, Grid, slice_floor};
 
+/// Entry traffic places its service under a client no edge has, so a service named like the
+/// entry client is placed by its own calls alone.
+const ENTRY_CLIENT: &str = "";
+
 type ScopeKey = (String, String);
 
 /// What the rules found between two incidents.
@@ -50,8 +54,8 @@ pub struct PairLink {
 /// The edge slices and the 24-hour graph shape, ready to judge pairs.
 pub struct Linker {
     scopes: BTreeMap<ScopeKey, ScopeData>,
-    /// Where each service sits, by the slice a pair's evidence ends at: only edges with calls in
-    /// the day up to it.
+    /// Where each service sits, by the slice a pair's evidence ends at: only edges and entry
+    /// traffic with calls in the day up to it.
     graphs: HashMap<usize, GraphScopes>,
     hubs: HashMap<ScopeKey, GraphShape>,
     fields: Arc<GroupFields>,
@@ -241,14 +245,15 @@ fn seen_up_to(scopes: &BTreeMap<ScopeKey, ScopeData>, at: i64) -> Vec<GraphEdge>
     scopes
         .values()
         .flat_map(|scope| {
-            scope
-                .calls
-                .iter()
-                .filter(|e| carried_in_day(&scope.grid, &e.calls, at))
-                .map(|e| GraphEdge {
+            let edges = scope.calls.iter().map(|e| (e, e.key.client.as_str()));
+            let entries = scope.entries.iter().map(|e| (e, ENTRY_CLIENT));
+            edges
+                .chain(entries)
+                .filter(|(e, _)| carried_in_day(&scope.grid, &e.calls, at))
+                .map(|(e, client)| GraphEdge {
                     env: e.key.agent_env.clone(),
                     stream: e.key.trace_stream.clone(),
-                    client: e.key.client.clone(),
+                    client: client.to_string(),
                     server: e.key.server.clone(),
                 })
         })
@@ -320,6 +325,7 @@ mod tests {
             grid: grid(),
             calls,
             failed,
+            entries: vec![],
         };
         Linker::new(slices, hub_edges)
     }
@@ -423,6 +429,37 @@ mod tests {
         // asked about a later pair, the namesake counts
         let (checkout, payments) = checkout_and_payments();
         assert_eq!(l.link(&checkout, &payments).unwrap().cause, None);
+    }
+
+    #[test]
+    fn entry_traffic_places_its_service_but_is_no_dependency() {
+        // `payments` also runs in the other stream, where it only takes entry traffic
+        let calls = vec![
+            edge(STREAM, "checkout", "payments", steady(100.0)),
+            edge("third", "user", "ledger", steady(100.0)),
+        ];
+        let failed = vec![
+            edge(STREAM, "checkout", "payments", failing_hour(30.0)),
+            edge("third", "user", "ledger", failing_hour(30.0)),
+        ];
+        let entries = vec![edge("other", "user", "payments", steady(50.0))];
+        let slices = EdgeSlices {
+            grid: grid(),
+            calls,
+            failed,
+            entries,
+        };
+        let mut l = Linker::new(slices, vec![]);
+        let (checkout, payments) = checkout_and_payments();
+        let found = l.link(&checkout, &payments).unwrap();
+        assert_eq!(found.cause, None);
+        assert!(found.path.iter().all(|e| e.evidence.is_empty()));
+        // a service named like the entry client is placed by its own calls alone
+        let user = incident("user-inc", "user", 30);
+        let ledger = incident("ledger-inc", "ledger", 20);
+        let found = l.link(&user, &ledger).unwrap();
+        assert_eq!(found.cause.as_deref(), Some("ledger-inc"));
+        assert!(l.link(&user, &payments).is_none());
     }
 
     #[test]

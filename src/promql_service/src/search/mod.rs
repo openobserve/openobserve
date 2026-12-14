@@ -13,12 +13,16 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+mod cache;
+pub mod grpc;
+
 use std::{
     cmp::{max, min},
     collections::BTreeSet,
     sync::Arc,
 };
 
+pub use cache::{get_cache_stats, remove_org_results};
 use config::{
     get_config,
     meta::{
@@ -56,10 +60,6 @@ use {
 };
 
 use crate::MetricsQueryRequest;
-
-mod cache;
-pub mod grpc;
-pub use cache::{get_cache_stats, remove_org_results};
 
 #[derive(Debug)]
 pub struct SearchResponse {

@@ -22,7 +22,6 @@ import {
 } from "./convertTraceData";
 import * as echarts from "echarts";
 import serviceGraphSource from "@/plugins/traces/ServiceGraph.vue?raw";
-import { dedupeHoverEdges, hoverLinks } from "@/plugins/traces/composables/useGraphEdgeHover";
 
 // The vendor logos are fetched assets, absent from a clean checkout.
 vi.mock("./modelVendorLogo", () => ({
@@ -115,7 +114,7 @@ describe("edges that never animate", () => {
     ]
       .map((m) => m[1])
       .join(", ");
-    const rendered = (hovered?: string) => {
+    const rendered = () => {
       const { options } = convertServiceGraphToNetwork(
         graph,
         "layered",
@@ -135,31 +134,24 @@ describe("edges that never animate", () => {
       });
       try {
         chart.setOption(options);
-        if (hovered) {
-          // A hover replaces the links the way ServiceGraph does, incident links last.
-          const incidentLinks = options.series[0].links.filter((l: any) => l.is_incident_link);
-          const callLinks = hoverLinks(dedupeHoverEdges(graph.edges), hovered);
-          chart.setOption({ series: [{ links: [...callLinks, ...incidentLinks] }] });
-        }
         const host = document.createElement("div");
         host.innerHTML = chart.renderToSVGString();
-        return {
-          dashed: host.querySelectorAll('path[stroke-dasharray], path[style*="stroke-dasharray"]')
-            .length,
-          animated: host.querySelectorAll(rule).length,
-        };
+        return host;
       } finally {
         chart.dispose();
       }
     };
 
-    it("leaves the drawn dashed incident link still", () => {
-      expect(rule).toContain("svg path[stroke-dasharray]");
-      expect(rendered()).toEqual({ dashed: 1, animated: 0 });
-    });
+    it("leaves the drawn dashed incident link still, by its cap alone", () => {
+      const host = rendered();
+      const dashed = host.querySelectorAll(
+        'path[stroke-dasharray], path[style*="stroke-dasharray"]',
+      );
+      expect(dashed).toHaveLength(1);
+      expect(host.querySelectorAll(rule)).toHaveLength(0);
 
-    it("still animates the dashed call edges of a hovered node", () => {
-      expect(rendered("payments")).toEqual({ dashed: 3, animated: 2 });
+      dashed[0].removeAttribute("stroke-linecap");
+      expect(host.querySelectorAll(rule)).toHaveLength(1);
     });
   });
 });

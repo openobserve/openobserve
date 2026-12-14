@@ -1943,6 +1943,8 @@ export default defineComponent({
     watch(
       () => searchObj.data.stream.selectedStream.value,
       (newStream) => {
+        // The Incident Map reads every stream; the shared Traces stream must not narrow it.
+        if (props.incidents) return;
         if (newStream && newStream !== selectedStreamFilter.value) {
           selectedStreamFilter.value = newStream;
           localStorage.setItem("serviceGraph_streamFilter", newStream);
@@ -2050,7 +2052,8 @@ export default defineComponent({
     };
 
     onMounted(async () => {
-      await loadTraceStreams();
+      // An incident view hides the stream picker, so its list would only delay the first load.
+      if (!props.incidents) await loadTraceStreams();
       loadServiceGraph();
     });
 

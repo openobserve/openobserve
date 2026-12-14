@@ -38,7 +38,7 @@ use crate::{
     traces::service_graph::v4::{
         self,
         read::{Fetched, ReadBudget},
-        slices::Grid,
+        slices::{Grid, SLICE_MICROS},
     },
 };
 
@@ -100,6 +100,14 @@ where
     ]) {
         return Ok(());
     }
+    let flush_secs = v4::Settings::from_config().flush_secs;
+    if !slices_fill(flush_secs) {
+        log::warn!(
+            "[INCIDENT_LINKS] the service graph flushes every {flush_secs}s, too slow to fill \
+             5-minute slices; skipping the pass and keeping stored links"
+        );
+        return Ok(());
+    }
     let list_orgs = async || {
         let orgs = crate::organization::list_all_orgs(None).await?;
         Ok(orgs.into_iter().map(|o| o.identifier).collect())
@@ -143,6 +151,11 @@ where
         }
     }
     Ok(())
+}
+
+/// A slice's `increase` needs two rollup samples in it; with fewer every slice reads 0.
+fn slices_fill(flush_secs: u64) -> bool {
+    i64::try_from(flush_secs).is_ok_and(|secs| secs.saturating_mul(2_000_000) <= SLICE_MICROS)
 }
 
 /// An org pending deletion, or already past it, gets no new links.
@@ -507,6 +520,15 @@ mod tests {
 
     fn pair(a: &str, b: &str) -> Pair {
         (a.to_string(), b.to_string())
+    }
+
+    #[test]
+    fn a_flush_slower_than_half_a_slice_skips_the_pass() {
+        assert!(slices_fill(15));
+        assert!(slices_fill(150));
+        assert!(!slices_fill(151));
+        assert!(!slices_fill(600));
+        assert!(!slices_fill(u64::MAX));
     }
 
     #[test]
