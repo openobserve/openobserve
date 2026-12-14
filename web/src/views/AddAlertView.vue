@@ -261,7 +261,14 @@ export default defineComponent({
     const addAlertRef = ref<{ confirmLeave: () => Promise<boolean> } | null>(null);
     watch(formPrefillRevision, async () => {
       if (isUpdated.value || !addAlertRef.value) return;
-      if (await addAlertRef.value.confirmLeave()) formKey.value += 1;
+      if (await addAlertRef.value.confirmLeave()) {
+        formKey.value += 1;
+        return;
+      }
+      // Stay: forget the declined alert, or a reload would swap the user's edits for it.
+      clearAlertPrefill();
+      const { prefill: _declined, ...query } = route.query;
+      void router.replace({ query });
     });
 
     onBeforeMount(() => {

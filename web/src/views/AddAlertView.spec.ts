@@ -680,6 +680,15 @@ describe("AddAlertView.vue", () => {
       return wrapper;
     };
 
+    it("forgets a declined library alert so a reload keeps the user's edits", async () => {
+      await mountOnForm(async () => false);
+      formPrefillRevision.value += 1;
+      await flushPromises();
+      expect(sessionStorage.getItem(ALERT_PREFILL_KEY)).toBeNull();
+      expect(router.currentRoute.value.query.prefill).toBeUndefined();
+      expect(router.currentRoute.value.query.folder).toBe("f1");
+    });
+
     it("tells the remade form its kept draft is already answered", async () => {
       const wrapper = await mountOnForm(async () => true);
       expect(wrapper.findComponent({ name: "AddAlert" }).props("draftKept")).toBe(false);
