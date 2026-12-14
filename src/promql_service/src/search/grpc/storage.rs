@@ -55,6 +55,8 @@ use search::{
 };
 use search_service::{file_match::match_source, redaction::ScanRedaction};
 
+use super::ScanDigests;
+
 #[derive(Debug)]
 pub(super) struct SourcePreference<'a> {
     pub streaming: bool,
@@ -260,7 +262,10 @@ enum StorageScanSource {
     Blocks,
 }
 
-#[tracing::instrument(name = "promql:search:grpc:storage:create_context", skip(trace_id))]
+#[tracing::instrument(
+    name = "promql:search:grpc:storage:create_context",
+    skip(trace_id, scan_digests)
+)]
 pub(crate) async fn create_context(
     trace_id: &str,
     org_id: &str,
@@ -269,6 +274,7 @@ pub(crate) async fn create_context(
     matchers: Matchers,
     filters: &mut [(String, Vec<String>)],
     preference: SourcePreference<'_>,
+    scan_digests: &ScanDigests,
 ) -> Result<Option<ScanContext>> {
     // check if we are allowed to search
     if db::compact::retention::is_deleting_stream(org_id, StreamType::Metrics, stream_name, None) {
@@ -293,6 +299,7 @@ pub(crate) async fn create_context(
     let redaction = ScanRedaction::load(org_id, stream_type, stream_name, &schema, false)
         .await
         .map_err(|err| DataFusionError::Execution(err.to_string()))?;
+    scan_digests.record(stream_name, redaction.digest());
 
     // get partition time level
     let stream_settings = unwrap_stream_settings(&schema).unwrap_or_default();

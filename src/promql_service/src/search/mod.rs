@@ -305,13 +305,16 @@ async fn search_in_cluster(
     // the cache keys on the output range, but a pinned value follows the data at `T` (#14688)
     // the cache key ignores the query type, so exemplar results never share it with samples
     let cacheable = cfg.common.result_cache_enabled && window.pinned.is_none() && !query_exemplars;
-    let cache_query = if cacheable {
-        redaction_keyed_query(&req.org_id, query, &ast).await
+    let key_digest = if cacheable {
+        cache_digest(&req.org_id, &ast).await
     } else {
         None
     };
-    let cacheable = cache_query.is_some();
-    let cache_query = cache_query.unwrap_or_default();
+    let cacheable = key_digest.is_some();
+    let cache_query = key_digest
+        .as_deref()
+        .map(|digest| digest_keyed_query(query, digest))
+        .unwrap_or_default();
     let use_cache = cacheable && req.use_cache && start != end;
     // adjust start and end time
     let (start, end) = adjust_start_end(start, end, step);
@@ -528,7 +531,9 @@ async fn search_in_cluster(
     let mut result_type = String::new();
     let mut series_data: Vec<cluster_rpc::Series> = Vec::new();
     let mut warnings: Vec<String> = Vec::new();
+    let mut node_digests = Vec::with_capacity(results.len());
     for resp in results {
+        node_digests.push(resp.redaction_digest);
         scan_stats.add(&resp.scan_stats.as_ref().unwrap().into());
         for warning in resp.warnings {
             if !warnings.contains(&warning) {
@@ -605,6 +610,14 @@ async fn search_in_cluster(
     if cacheable
         && warnings.is_empty()
         && let Some(matrix) = values.get_ref_matrix_values()
+        && scanned_under_key(
+            trace_id,
+            &req.org_id,
+            &ast,
+            key_digest.as_deref(),
+            &node_digests,
+        )
+        .await
         && let Err(err) = cache::set(
             trace_id,
             &req.org_id,
@@ -653,22 +666,61 @@ fn usage_stream_name(ast: &parser::Expr) -> String {
     streams.into_iter().collect::<Vec<_>>().join(",")
 }
 
-/// The text the result cache keys `query` on; `None` skips the cache, when a selector without a
-/// metric name may read a protected stream or the redaction state cannot be read.
-async fn redaction_keyed_query(org_id: &str, query: &str, ast: &parser::Expr) -> Option<String> {
+/// The redaction digest the result cache keys the query on, `""` when no stream it reads is
+/// redacted; `None` skips the cache, when a nameless selector may read a protected stream or the
+/// redaction state cannot be read.
+async fn cache_digest(org_id: &str, ast: &parser::Expr) -> Option<String> {
     let mut visitor = MetricNameVisitor::new();
     if walk_expr(&mut visitor, ast).is_err() {
         let streams = db::schema::list_streams_from_cache(org_id, StreamType::Metrics).await;
         return redaction_digest(org_id, StreamType::Metrics, &metrics_tables(streams), None)
             .is_none()
-            .then(|| query.to_string());
+            .then(String::new);
     }
     let streams = metrics_tables(visitor.into_names());
-    let digest = redaction_digest(org_id, StreamType::Metrics, &streams, None);
-    if digest.as_deref().is_some_and(is_unresolved_digest) {
-        return None;
+    match redaction_digest(org_id, StreamType::Metrics, &streams, None) {
+        Some(digest) if is_unresolved_digest(&digest) => None,
+        digest => Some(digest.unwrap_or_default()),
     }
-    Some(cache::keyed_query(query, digest.as_deref()))
+}
+
+/// The text the result cache keys `query` on; an unprotected query keeps its plain text.
+fn digest_keyed_query(query: &str, digest: &str) -> String {
+    cache::keyed_query(query, (!digest.is_empty()).then_some(digest))
+}
+
+/// Whether the result may be stored under `key_digest`. The leader's state is read again here,
+/// so a pattern change during the query skips the write.
+async fn scanned_under_key(
+    trace_id: &str,
+    org_id: &str,
+    ast: &parser::Expr,
+    key_digest: Option<&str>,
+    node_digests: &[Option<String>],
+) -> bool {
+    let Some(key_digest) = key_digest else {
+        return false;
+    };
+    let current = cache_digest(org_id, ast).await;
+    let cacheable = cache_matches_scans(key_digest, current.as_deref(), node_digests);
+    if !cacheable {
+        log::info!(
+            "[trace_id {trace_id}] promql->search->cache: skip set, a node scanned under another redaction state"
+        );
+    }
+    cacheable
+}
+
+/// A node too old to report its digest (`None`) never vouches for the key.
+fn cache_matches_scans(
+    key_digest: &str,
+    current: Option<&str>,
+    node_digests: &[Option<String>],
+) -> bool {
+    current == Some(key_digest)
+        && node_digests
+            .iter()
+            .all(|digest| digest.as_deref() == Some(key_digest))
 }
 
 /// Sorted, so a query over several streams always folds their digests in the same order.
@@ -909,6 +961,11 @@ mod tests {
         use o2_enterprise::enterprise::re_patterns::{PATTERN_MANAGER, PatternManager};
 
         const ORG: &str = "sdr_promql_cache";
+        async fn keyed(query: &str, ast: &parser::Expr) -> Option<String> {
+            cache_digest(ORG, ast)
+                .await
+                .map(|digest| digest_keyed_query(query, &digest))
+        }
         if PATTERN_MANAGER.get().is_none() {
             let _ = PATTERN_MANAGER.set(PatternManager::empty());
         }
@@ -946,18 +1003,48 @@ mod tests {
         let plain_ast = promql::parse(plain).unwrap();
         let ast = promql::parse(query).unwrap();
         associate("promql_email_a");
-        let first = redaction_keyed_query(ORG, query, &ast).await.unwrap();
+        let first = keyed(query, &ast).await.unwrap();
         assert_ne!(first, query);
-        assert_eq!(
-            redaction_keyed_query(ORG, plain, &plain_ast)
-                .await
-                .as_deref(),
-            Some(plain)
-        );
+        assert_eq!(keyed(plain, &plain_ast).await.as_deref(), Some(plain));
 
         associate("promql_email_b");
-        let second = redaction_keyed_query(ORG, query, &ast).await.unwrap();
+        let second = keyed(query, &ast).await.unwrap();
         assert_ne!(second, first);
+    }
+
+    #[test]
+    fn test_cache_write_needs_every_node_on_the_key_digest() {
+        let key = "sdr=metrics/login_total=a";
+        let on_key = || Some(key.to_string());
+        assert!(cache_matches_scans(key, Some(key), &[on_key(), on_key()]));
+        assert!(!cache_matches_scans(key, Some(key), &[on_key(), None]));
+        assert!(!cache_matches_scans(
+            key,
+            Some(key),
+            &[on_key(), Some(String::new())]
+        ));
+        assert!(!cache_matches_scans(
+            key,
+            Some("sdr=metrics/login_total=b"),
+            &[on_key(), on_key()]
+        ));
+        assert!(!cache_matches_scans(key, None, &[on_key()]));
+    }
+
+    #[test]
+    fn test_unprotected_query_keeps_its_key_and_caches_when_nodes_agree() {
+        assert_eq!(digest_keyed_query("sum(up)", ""), "sum(up)");
+        assert_eq!(
+            digest_keyed_query("sum(up)", ""),
+            cache::keyed_query("sum(up)", None)
+        );
+        let unprotected = || Some(String::new());
+        assert!(cache_matches_scans(
+            "",
+            Some(""),
+            &[unprotected(), unprotected()]
+        ));
+        assert!(!cache_matches_scans("", Some(""), &[unprotected(), None]));
     }
 
     #[test]

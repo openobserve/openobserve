@@ -586,6 +586,9 @@ pub struct MetricsQueryResponse {
     /// non-empty when the result may be incomplete
     #[prost(string, repeated, tag = "6")]
     pub warnings: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// redaction state the scan ran under, "" for none; absent from older nodes
+    #[prost(string, optional, tag = "7")]
+    pub redaction_digest: ::core::option::Option<::prost::alloc::string::String>,
 }
 #[derive(serde::Serialize)]
 #[derive(Clone, PartialEq, ::prost::Message)]

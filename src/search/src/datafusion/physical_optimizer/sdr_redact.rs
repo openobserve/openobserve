@@ -270,13 +270,15 @@ pub fn redaction_digest(
                 return None;
             }
             match stream_protection(manager, org_id, stype, &name) {
-                Ok(Some(protection)) => Some(format!("{stype}/{name}={}", protection.digest)),
+                Ok(Some(protection)) => {
+                    Some(stream_digest_part(stype, &name, Some(&protection.digest)))
+                }
                 Ok(None) => None,
-                Err(_) => Some(format!("{stype}/{name}{DIGEST_UNBUILT}")),
+                Err(_) => Some(stream_digest_part(stype, &name, None)),
             }
         })
         .collect();
-    (!parts.is_empty()).then(|| format!("sdr={}", parts.join(";")))
+    join_digest_parts(&parts)
 }
 
 /// An exemplar stream's rows copy its metric's series labels, so it takes the metric's
@@ -330,6 +332,24 @@ pub fn redaction_digest(
 /// policy, so a cache keyed on it would outlive the policy that filled it.
 pub fn is_unresolved_digest(digest: &str) -> bool {
     digest == DIGEST_UNAVAILABLE || digest.split(';').any(|part| part.ends_with(DIGEST_UNBUILT))
+}
+
+/// One redacted stream's part of a digest; `None` marks a state that could not be read, which
+/// no cache key ever names.
+pub fn stream_digest_part(
+    stream_type: StreamType,
+    stream_name: &str,
+    digest: Option<&str>,
+) -> String {
+    match digest {
+        Some(digest) => format!("{stream_type}/{stream_name}={digest}"),
+        None => format!("{stream_type}/{stream_name}{DIGEST_UNBUILT}"),
+    }
+}
+
+/// Folds the parts of the redacted streams, in the caller's order; `None` when there are none.
+pub fn join_digest_parts(parts: &[String]) -> Option<String> {
+    (!parts.is_empty()).then(|| format!("sdr={}", parts.join(";")))
 }
 
 /// Filters the scan may evaluate: one reading a redacted column would run on the raw value,

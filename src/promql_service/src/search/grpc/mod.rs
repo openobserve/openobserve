@@ -14,10 +14,12 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 use std::{
-    sync::Arc,
+    collections::{BTreeMap, BTreeSet},
+    sync::{Arc, Mutex},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+use ::search::datafusion::physical_optimizer::sdr_redact::{join_digest_parts, stream_digest_part};
 use async_trait::async_trait;
 use config::{
     memory::{MemoryConsumer, memory_budget},
@@ -67,6 +69,7 @@ struct StorageProvider {
     #[cfg_attr(not(feature = "enterprise"), allow(dead_code))]
     query_tracker: QueryTracker,
     need_wal: bool,
+    scan_digests: ScanDigests,
 }
 
 #[async_trait]
@@ -112,6 +115,7 @@ impl TableProvider for StorageProvider {
                 streaming: streaming && wal_ctx.is_none(),
                 output_labels: &label_selector,
             },
+            &self.scan_digests,
         )
         .await?;
         Ok(scan_contexts(storage_ctx, wal_ctx, wal_warnings))
@@ -136,6 +140,41 @@ impl TableProvider for StorageProvider {
     }
 }
 
+/// Every redaction state each stream's storage scans loaded during one request, so the leader
+/// caches a result only when it names the state the scans applied.
+#[derive(Clone, Default)]
+pub struct ScanDigests(Arc<Mutex<BTreeMap<String, BTreeSet<Option<String>>>>>);
+
+impl ScanDigests {
+    pub fn record(&self, stream_name: &str, digest: Option<&str>) {
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entry(stream_name.to_string())
+            .or_default()
+            .insert(digest.map(str::to_string));
+    }
+
+    /// Folded as the leader folds its key digest, `""` when nothing was redacted. A stream seen
+    /// under two states gets a part no cache key names.
+    pub fn digest(&self) -> String {
+        let states = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let parts: Vec<String> = states
+            .iter()
+            .filter_map(|(stream, seen)| {
+                let mut seen = seen.iter();
+                let digest = match (seen.next(), seen.next()) {
+                    (Some(None), None) => return None,
+                    (Some(Some(digest)), None) => Some(digest.as_str()),
+                    _ => None,
+                };
+                Some(stream_digest_part(StreamType::Metrics, stream, digest))
+            })
+            .collect();
+        join_digest_parts(&parts).unwrap_or_default()
+    }
+}
+
 #[tracing::instrument(name = "promql:search:grpc:search", skip_all, fields(org_id = req.org_id))]
 pub async fn search(
     req: &cluster_rpc::MetricsQueryRequest,
@@ -150,11 +189,12 @@ pub async fn search(
     let step = query.step;
     let trace_id = req.job.as_ref().unwrap().trace_id.to_string();
     let org_id = &req.org_id;
+    let scan_digests = ScanDigests::default();
 
     let mut results = Vec::new();
     if start == end {
         let need_wal = instant_need_wal(&trace_id, req, false).await?;
-        results.push(search_inner(req, need_wal, query_tracker).await?);
+        results.push(search_inner(req, need_wal, query_tracker, &scan_digests).await?);
     } else {
         // 1. get max records stream
         let start_ts = std::time::Instant::now();
@@ -230,7 +270,7 @@ pub async fn search(
             let mut req = req.clone();
             req.query.as_mut().unwrap().start = start;
             req.query.as_mut().unwrap().end = end;
-            let resp = search_inner(&req, need_wal, query_tracker).await?;
+            let resp = search_inner(&req, need_wal, query_tracker, &scan_digests).await?;
             log::info!(
                 "[trace_id {trace_id}] promql->search->grpc: group[{start}, {end}] need_wal: {need_wal}, get resp, took: {} ms",
                 start_ts.elapsed().as_millis()
@@ -243,6 +283,7 @@ pub async fn search(
         job: req.job.clone(),
         took: start_ts.elapsed().as_millis() as i32,
         result_type: results[0].1.clone(),
+        redaction_digest: Some(scan_digests.digest()),
         ..Default::default()
     };
 
@@ -275,6 +316,8 @@ pub async fn data(
         mpsc::channel::<(value::Value, String, ScanStats, i64, Vec<String>)>(2);
     let data_trace_id = trace_id.clone();
     let job = req.job.clone();
+    let scan_digests = ScanDigests::default();
+    let sent_digests = scan_digests.clone();
     tokio::task::spawn(async move {
         loop {
             match data_rx.recv().await {
@@ -288,6 +331,7 @@ pub async fn data(
                         took: took as i32,
                         result_type: result_type.clone(),
                         warnings,
+                        redaction_digest: Some(sent_digests.digest()),
                         ..Default::default()
                     };
 
@@ -306,7 +350,7 @@ pub async fn data(
     let start_ts = std::time::Instant::now();
     if start == end {
         let need_wal = instant_need_wal(&trace_id, req, true).await?;
-        let ret = search_inner(req, need_wal, query_tracker).await?;
+        let ret = search_inner(req, need_wal, query_tracker, &scan_digests).await?;
         if let Err(e) = data_tx.send(ret).await {
             log::error!("[trace_id {trace_id}] promql->data->grpc: send data error: {e}");
         }
@@ -376,7 +420,7 @@ pub async fn data(
         let mut req = req.clone();
         req.query.as_mut().unwrap().start = start;
         req.query.as_mut().unwrap().end = end;
-        let resp = search_inner(&req, need_wal, query_tracker).await?;
+        let resp = search_inner(&req, need_wal, query_tracker, &scan_digests).await?;
         log::info!(
             "[trace_id {trace_id}] promql->data->grpc: group[{start}, {end}] need_wal: {need_wal}, get resp, took: {} ms",
             start_ts.elapsed().as_millis()
@@ -404,6 +448,7 @@ pub async fn search_inner(
     req: &cluster_rpc::MetricsQueryRequest,
     need_wal: bool,
     query_tracker: &QueryTracker,
+    scan_digests: &ScanDigests,
 ) -> Result<(value::Value, String, ScanStats, i64, Vec<String>)> {
     let start = std::time::Instant::now();
     let trace_id = req.job.as_ref().unwrap().trace_id.to_string();
@@ -445,6 +490,7 @@ pub async fn search_inner(
             trace_id: trace_id.to_string(),
             query_tracker: query_tracker.clone(),
             need_wal,
+            scan_digests: scan_digests.clone(),
         },
         query.label_selector.clone(),
     );
@@ -808,6 +854,29 @@ mod tests {
     use datafusion::arrow::datatypes::{DataType, Field};
 
     use super::*;
+
+    #[test]
+    fn test_scan_digests_fold_like_the_leader_key() {
+        let digests = ScanDigests::default();
+        digests.record("up", None);
+        assert_eq!(digests.digest(), "");
+
+        digests.record("login_total", Some("d2"));
+        digests.record("auth_total", Some("d1"));
+        digests.record("auth_total", Some("d1"));
+        let leader = join_digest_parts(&[
+            stream_digest_part(StreamType::Metrics, "auth_total", Some("d1")),
+            stream_digest_part(StreamType::Metrics, "login_total", Some("d2")),
+        ]);
+        assert_eq!(Some(digests.digest()), leader);
+
+        digests.record("login_total", None);
+        assert!(
+            ::search::datafusion::physical_optimizer::sdr_redact::is_unresolved_digest(
+                &digests.digest()
+            )
+        );
+    }
 
     #[tokio::test]
     async fn test_promql_generate_search_group() {

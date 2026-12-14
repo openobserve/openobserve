@@ -58,6 +58,7 @@ message MetricsQueryResponse {
     repeated Series  series = 4;
     ScanStats    scan_stats = 5;
     repeated string warnings = 6; // non-empty when the result may be incomplete
+    optional string redaction_digest = 7; // redaction state the scan ran under, "" for none; absent from older nodes
 }
 
 message Series {
