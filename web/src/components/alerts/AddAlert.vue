@@ -465,6 +465,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   />
                 </div>
 
+                <AlertFormAutoResolve :alert="modelValue" :is-real-time="formData.is_real_time" />
+
                 <!-- Compare with Past (scheduled only) -->
                 <div v-if="formData.is_real_time === 'false'">
                   <CompareWithPast
@@ -781,6 +783,7 @@ import QueryConfig from "./steps/QueryConfig.vue";
 import AlertSettings from "./steps/AlertSettings.vue";
 import CompareWithPast from "./steps/CompareWithPast.vue";
 import Advanced from "./steps/Advanced.vue";
+import AlertFormAutoResolve from "./AlertFormAutoResolve.vue";
 import InlineSelectFolderDropdown from "../common/sidebar/InlineSelectFolderDropdown.vue";
 import PreviewAlert from "./PreviewAlert.vue";
 import AlertSummary from "./AlertSummary.vue";
@@ -861,6 +864,7 @@ export default defineComponent({
     AlertSettings,
     CompareWithPast,
     Advanced,
+    AlertFormAutoResolve,
     PreviewAlert,
     AlertSummary,
     AnomalyDetectionConfig,
