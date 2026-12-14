@@ -11,7 +11,7 @@
 
 import { expect } from '@playwright/test';
 const testLogger = require('../../playwright-tests/utils/test-logger.js');
-import { openAlertFilterBuilder, openAlertSectionForTab } from './alertSectionHelpers.js';
+import { goToAlertSection, openAlertAdvancedTab, waitForAlertForm } from './alertSectionHelpers.js';
 const { FilterBuilderDriver } = require('../generalPages/filterBuilderPage.js');
 const { getOrgIdentifier } = require('../../playwright-tests/utils/cloud-auth.js');
 const { holdGet } = require('../../playwright-tests/utils/route-hold.js');
@@ -39,9 +39,9 @@ export class AlertManagement {
         // Change the first condition's operator from Contains to = to verify update functionality.
         // Wait 15s: the edit page fetches the alert and renders the conditions asynchronously.
         const conditions = new FilterBuilderDriver(this.page, 'alert-conditions');
-        // Threshold and anomaly forms are both mounted, one hidden, and each has a filter sentence.
-        await expect(this.page.locator('[data-test="add-alert-filter-sentence"]:visible').first()).toBeVisible({ timeout: 15000 });
-        await openAlertFilterBuilder(this.page);
+        // Edit mode shows the builder rows directly (no intent sentence), with the saved conditions as chips.
+        await waitForAlertForm(this.page);
+        await goToAlertSection(this.page, 'watch');
         await expect(conditions.chips.first()).toBeVisible({ timeout: 15000 });
         await conditions.changeOperator(0, '=');
         await conditions.expectOperator(0, '=');
@@ -836,12 +836,10 @@ export class AlertManagement {
     // ALERT EDIT HELPERS
     // =========================================================================
 
-    /**
-     * Shows the old Advanced tab's settings: the sectioned form reveals them in "Who should hear about it?".
-     */
+    /** Switches the editor to its Advanced tab, where the template override and the other message settings live. */
     async openAdvancedTab() {
-        await openAlertSectionForTab(this.page, 'Advanced');
-        await this.page.locator(this.locators.advancedTemplateOverrideSelect).waitFor({ state: 'visible', timeout: 10000 });
-        testLogger.info('Advanced settings visible');
+        await openAlertAdvancedTab(this.page);
+        await expect(this.page.locator(this.locators.advancedTemplateOverrideSelect).first()).toBeVisible({ timeout: 10000 });
+        testLogger.info('Switched to Advanced tab');
     }
 }
