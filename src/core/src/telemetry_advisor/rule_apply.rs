@@ -816,3 +816,17 @@ fn class_name(class: TargetClass) -> &'static str {
         TargetClass::Unresolved => "unresolved",
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_stream_taken_by_a_racing_create_asks_to_preview_again() {
+        let error = pipeline_error(crate::pipeline::db::PipelineError::StreamInUse);
+        assert!(
+            matches!(&error, ReadError::Conflict(msg) if msg.contains("preview again")),
+            "{error:?}"
+        );
+    }
+}

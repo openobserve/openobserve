@@ -22,10 +22,9 @@ use super::*;
 
 /// Every route `search_routes_with` registers, as (method, template, handler).
 #[rustfmt::skip]
-const GATED: [(&str, &str, &str); 60] = [
+const GATED: [(&str, &str, &str); 59] = [
     ("POST", "/{org_id}/_search_multi", "search::multi_streams::search_multi"),
     ("POST", "/{org_id}/_search_multi_stream", "search::multi_streams::search_multi_stream"),
-    ("GET", "/{org_id}/{stream_names}/_around_multi", "search::multi_streams::around_multi"),
     ("GET", "/{org_id}/{stream_name}/traces/{trace_id}/details", "traces::details::get_trace_details"),
     ("GET", "/{org_id}/prometheus/api/v1/label/{label_name}/values", "promql::label_values"),
     ("POST", "/v2/{org_id}/downtimes/resources", "downtimes::downtime_resources"),
@@ -308,7 +307,7 @@ const SEARCH_CALLERS: [(&str, &str, Caller); 81] = [
     ("api/search/src/promql/mod.rs", "search", Caller::InHandler),
     ("api/search/src/promql/mod.rs", "search_streaming", Caller::InHandler),
     ("api/search/src/rum/lookup/query.rs", "run", Caller::Helper("called by rum lookup, which checks the licence in rum/lookup/mod.rs")),
-    ("api/search/src/search/around.rs", "around", Caller::Helper("around v1/v2 check in search/mod.rs; around_multi is in the gated group")),
+    ("api/search/src/search/around.rs", "around", Caller::Helper("around v1/v2 check in search/mod.rs")),
     ("api/search/src/search/mod.rs", "search", Caller::InHandler),
     ("api/search/src/search/mod.rs", "search_history", Caller::InHandler),
     ("api/search/src/search/mod.rs", "values", Caller::InHandler),

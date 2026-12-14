@@ -87,7 +87,7 @@ const fieldClasses = computed(() => [
   props.disabled
     ? "bg-input-disabled-bg border-input-disabled-border border-dashed"
     : "bg-input-bg border-input-border hover:border-input-border-hover",
-  showList.value ? "border-input-border-focus ring-focus-ring-accent ring-[0.125rem]" : "",
+  showList.value ? "border-input-border-focus ring-focus-ring-accent ring-[0.0625rem]" : "",
 ]);
 
 const sizeClasses = computed(() => {

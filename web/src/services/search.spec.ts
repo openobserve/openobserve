@@ -418,7 +418,6 @@ describe("Search Service", () => {
         stream_type: "logs",
         regions: "",
         clusters: "",
-        is_multistream: false,
         traceparent: "trace-123",
         body: { filter: "test" },
       };
@@ -446,7 +445,6 @@ describe("Search Service", () => {
         stream_type: "logs",
         regions: "",
         clusters: "",
-        is_multistream: false,
         traceparent: "trace-123",
         body: { filter: "test" },
         signal: controller.signal,
@@ -455,54 +453,6 @@ describe("Search Service", () => {
       expect(mockHttp.post).toHaveBeenCalledWith(
         "/api/test-org/logs/_around?key=key123&size=10&sql=SELECT * FROM logs&type=logs",
         { filter: "test" },
-        { signal: controller.signal },
-      );
-    });
-
-    it("uses GET for the multistream endpoint, which is routed as GET only", async () => {
-      const params = {
-        org_identifier: "test-org",
-        index: "logs",
-        key: "key123",
-        size: "10",
-        query_context: "SELECT * FROM logs",
-        query_fn: "",
-        stream_type: "logs",
-        regions: "",
-        clusters: "",
-        is_multistream: true,
-        traceparent: "trace-123",
-        body: { filter: "test" },
-      };
-
-      await search.search_around(params);
-
-      expect(mockHttp.get).toHaveBeenCalledWith(
-        "/api/test-org/logs/_around_multi?key=key123&size=10&sql=SELECT * FROM logs&type=logs",
-      );
-      expect(mockHttp.post).not.toHaveBeenCalled();
-    });
-
-    it("passes the abort signal to the multistream GET", async () => {
-      const controller = new AbortController();
-      await search.search_around({
-        org_identifier: "test-org",
-        index: "logs",
-        key: "key123",
-        size: "10",
-        query_context: "SELECT * FROM logs",
-        query_fn: "",
-        stream_type: "logs",
-        regions: "",
-        clusters: "",
-        is_multistream: true,
-        traceparent: "trace-123",
-        body: { filter: "test" },
-        signal: controller.signal,
-      });
-
-      expect(mockHttp.get).toHaveBeenCalledWith(
-        "/api/test-org/logs/_around_multi?key=key123&size=10&sql=SELECT * FROM logs&type=logs",
         { signal: controller.signal },
       );
     });
@@ -518,7 +468,6 @@ describe("Search Service", () => {
         stream_type: "logs",
         regions: "",
         clusters: "",
-        is_multistream: false,
         traceparent: "trace-123",
         body: { filter: "test" },
       };
@@ -542,7 +491,6 @@ describe("Search Service", () => {
         stream_type: "logs",
         regions: "us-east-1",
         clusters: "cluster1",
-        is_multistream: false,
         traceparent: "trace-123",
         body: { filter: "test" },
       };

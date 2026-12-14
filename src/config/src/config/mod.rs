@@ -208,8 +208,9 @@ pub type RwBTreeMap<K, V> = tokio::sync::RwLock<BTreeMap<K, V>>;
 // rename `credential_values` back to `llm_secrets`.
 // 194: create org_secrets and org_secret_backends, the secret store tables.
 // 195: add org_secret_backends.external_id for mapped AWS backends.
-// 196: create alert_incident_links, the links between incidents.
-pub const DB_SCHEMA_VERSION: u64 = 196;
+// 196: one enabled user realtime pipeline per source stream, as a unique index.
+// 197: create alert_incident_links for incident links.
+pub const DB_SCHEMA_VERSION: u64 = 197;
 pub const DB_SCHEMA_KEY: &str = "/db_schema_version/";
 
 // global version variables

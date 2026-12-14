@@ -34,6 +34,7 @@ use openobserve_api_common::auth::validator::get_user_email_from_auth_str;
 use regex::Regex;
 use utoipa::OpenApi;
 
+use super::path_to_regex;
 use crate::{
     handler::http::{request::ratelimit::QUOTA_PAGE_GLOBAL_RULES_ORG, router::openapi::ApiDoc},
     service::auth::extract_auth_str_from_headers,
@@ -337,12 +338,6 @@ async fn find_matching_rule(
     }
 
     None
-}
-
-fn path_to_regex(path: &str) -> Regex {
-    let re = Regex::new(r"\{[^}]+\}").unwrap();
-    let replaced = re.replace_all(path, r"([^/]+)");
-    Regex::new(&format!("^{replaced}$")).unwrap()
 }
 
 fn extract_openapi_path(path: &str, method: &Method) -> Option<String> {

@@ -10496,7 +10496,7 @@
     },
     "queryTypeSelector": {
       "changeQueryMode": "クエリモードを変更",
-      "changeQueryModeConfirm": "クエリモードを変更してもよろしいですか？X軸、Y軸、フィルターに保存されたデータは消去されます。"
+      "changeQueryModeConfirm": "クエリモードを変更してもよろしいですか？追加したフィールドとフィルターはクリアされます。"
     },
     "customChartConfirmDialog": {
       "alsoReplaceQuery": "クエリをサンプルクエリに置き換える",
@@ -10577,6 +10577,9 @@
       "flameGraphTopStacksBody": "クエリが行数上限に達したため、上位 {count} スタックのみが描画され、合計もその分のみ計上されます。 | クエリが行数上限に達したため、上位 {count} スタックのみが描画され、合計もその分のみ計上されます。",
       "flameGraphQueryOrderStacksChip": "クエリ順の {count} スタック | クエリ順の {count} スタック",
       "flameGraphQueryOrderStacksBody": "クエリが値を降順に並べ替えられないまま行数上限に達したため、{count} スタックがクエリの順序で描画され、最大のものが欠ける可能性があり、合計もその分のみ計上されます。最大のものを残すには、値を降順に並べ替えてください。 | クエリが値を降順に並べ替えられないまま行数上限に達したため、{count} スタックがクエリの順序で描画され、最大のものが欠ける可能性があり、合計もその分のみ計上されます。最大のものを残すには、値を降順に並べ替えてください。",
+      "unmappedTextChip": "{count} 件の未マッピング値 | {count} 件の未マッピング値",
+      "unmappedTextTitle": "未マッピングのテキスト値",
+      "unmappedTextBody": "値フィールドは数値またはマッピング済みである必要があります: {count} 個のセルに値マッピングのないテキストがあります。 | 値フィールドは数値またはマッピング済みである必要があります: {count} 個のセルに値マッピングのないテキストがあります。",
       "boxplotCappedChip": "サンプリング統計",
       "boxplotCappedTitle": "先頭の行のみに基づく統計",
       "boxplotCappedBody": "統計ではクエリが返した最初の {count} 行のみを使用します。ビルダーモードでは正確な統計が得られます。 | 統計ではクエリが返した最初の {count} 行のみを使用します。ビルダーモードでは正確な統計が得られます。",
@@ -10876,8 +10879,11 @@
       "hostmapNoData": "データなし",
       "hostmapNoGroup": "(なし)",
       "hostmapCellCap": "{total} 個中 {shown} 個のセルを表示しています。",
+      "hostmapCellCapAtLeast": "少なくとも {total} 個中 {shown} 個のセルを表示しています。",
+      "hostmapRowsCut": "結果は {rows} 行で打ち切られました。一部のホストが欠けている可能性があります。",
       "hostmapValueNotNumeric": "値フィールドは数値またはマッピング済みである必要があります: テキスト値には値マッピングを追加してください",
       "hostmapTextUnmapped": "数値ではなく、一致する値マッピングもありません",
+      "hostmapUnmappedText": "未マッピングのテキスト",
       "hostmapGroupHighest": "最大: {value}",
       "hostmapDuplicate": "{count} 個のセルがこの名前を共有しています | {count} 個のセルがこの名前を共有しています",
       "hostmapMoreLabels": "+{count} 件のラベル | +{count} 件のラベル",

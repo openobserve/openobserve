@@ -48,7 +48,6 @@ all response POST /api/{org_id}/slack/link-requests/{request_id}/resend
 all response DELETE /api/{org_id}/synthetics/{id}
 all response PUT /api/{org_id}/synthetics/{id}/enable
 all response POST /api/{org_id}/synthetics/{id}/run
-oss response GET /.well-known/oauth-authorization-server
 oss response DELETE /api/v2/{org_id}/alerts/incidents/{incident_id}/rca
 oss response GET /api/v2/{org_id}/alerts/incidents/{incident_id}/rca/live_stream
 oss response GET /api/v2/{org_id}/alerts/incidents/{incident_id}/rca/runs
@@ -107,9 +106,6 @@ oss response GET /api/{org_id}/pipelines/{pipeline_id}/backfill/{job_id}
 oss summary GET /api/{org_id}/pipelines/{pipeline_id}/backfill/{job_id}
 oss summary PUT /api/{org_id}/pipelines/{pipeline_id}/backfill/{job_id}
 oss summary PUT /api/{org_id}/pipelines/{pipeline_id}/backfill/{job_id}/enable
-oss route GET /api/{org_id}/ratelimit/module_list
-oss route GET /api/{org_id}/ratelimit/role_list
-oss route PUT /api/{org_id}/ratelimit/update
 oss route GET /api/{org_id}/search_jobs
 oss route POST /api/{org_id}/search_jobs
 oss route DELETE /api/{org_id}/search_jobs/{job_id}
