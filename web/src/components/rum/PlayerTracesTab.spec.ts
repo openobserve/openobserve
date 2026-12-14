@@ -274,6 +274,7 @@ const globalStubs = {
 
 interface MountOptions {
   props?: Record<string, any>;
+  stubs?: Record<string, any>;
 }
 
 function mountComponent(options: MountOptions = {}) {
@@ -290,7 +291,7 @@ function mountComponent(options: MountOptions = {}) {
     global: {
       plugins: [i18n, router],
       provide: { store },
-      stubs: globalStubs,
+      stubs: { ...globalStubs, ...options.stubs },
     },
   });
 }
@@ -2545,12 +2546,16 @@ describe("PlayerTracesTab", () => {
     });
 
     it("shows a partial-results chip when every page up to the 10,000 cap came back full", async () => {
-      await mountLongSession(12000);
+      wrapper.unmount();
+      setupLongSession(12000);
+      // The shared OTable stub renders every row, and 10,000 rows take seconds; no assertion reads one.
+      wrapper = mountComponent({ stubs: { OTable: { props: ["data"], template: "<div />" } } });
+      await flushPromises();
 
       expect(rumCalls()).toHaveLength(10);
       expect((wrapper.vm as any).correlatedViews).toHaveLength(10000);
       expect(wrapper.find('[data-test="rum-player-traces-tab-partial"]').exists()).toBe(true);
-    }, 30_000);
+    });
 
     it("shows a partial-results chip for an is_partial page, also when no row came back", async () => {
       wrapper.unmount();
