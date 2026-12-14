@@ -107,7 +107,7 @@ describe("useSearchAround", () => {
     wrapper = mount(TestComponent, { global: { plugins: [i18n] } });
     wrapper.vm.searchAroundData({ key: "1700000000000000", size: 10, body });
     await flushPromises();
-    return searchAroundMock.mock.calls[0][0];
+    return searchAroundMock.mock.calls[0]?.[0];
   };
 
   afterEach(() => {
@@ -120,10 +120,16 @@ describe("useSearchAround", () => {
     const request = await run(["stream1", "stream2"], body);
 
     expect(request.index).toBe("stream2");
-    expect(request.is_multistream).toBe(false);
     expect(request.body).toBe(body);
     expect(request.query_context).toHaveLength(1);
     expect(decodeSql(request.query_context[0])).toContain('FROM "stream2"');
+  });
+
+  it("sends nothing for a multi-stream hit without its stream name", async () => {
+    const request = await run(["stream1", "stream2"], { _timestamp: 1700000000000000 });
+
+    expect(request).toBeUndefined();
+    expect(searchAroundMock).not.toHaveBeenCalled();
   });
 
   it("uses the hit's stream in SQL mode too", async () => {
@@ -134,7 +140,6 @@ describe("useSearchAround", () => {
     );
 
     expect(request.index).toBe("stream2");
-    expect(request.is_multistream).toBe(false);
     expect(request.query_context).toEqual([b64EncodeUnicode('SELECT * FROM "stream2"')]);
   });
 
@@ -246,7 +251,6 @@ describe("useSearchAround", () => {
     const request = await run(["stream1"], { _timestamp: 1700000000000000 });
 
     expect(request.index).toBe("stream1");
-    expect(request.is_multistream).toBe(false);
     expect(decodeSql(request.query_context[0])).toContain('FROM "stream1"');
     expect(searchObj.value.data.queryResults.hits).toEqual([{ _timestamp: 1 }, { _timestamp: 2 }]);
   });

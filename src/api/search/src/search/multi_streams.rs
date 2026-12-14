@@ -22,7 +22,7 @@ use axum::{
 };
 use config::{
     meta::search::{self, SearchEventType},
-    utils::{base64, json},
+    utils::json,
 };
 use futures::FutureExt;
 use hashbrown::HashMap;
@@ -40,7 +40,7 @@ use utoipa::openapi::{
 };
 
 use crate::{
-    common::{meta::http::HttpResponse as MetaHttpResponse, utils::http::client_search_type},
+    common::utils::http::client_search_type,
     search::{
         context::{self, Refusal, SearchCtx},
         error_utils::map_error_to_http_response,
@@ -208,156 +208,6 @@ pub async fn search_multi(
     res
 }
 
-#[utoipa::path(
-    get,
-    path = "/{org_id}/{stream_names}/_around_multi",
-    context_path = "/api",
-    tag = "Search",
-    operation_id = "SearchAroundMulti",
-    summary = "Search around specific record across multiple streams",
-    description = "Searches for log entries around a specific record across multiple data streams",
-    security(
-        ("Authorization"= [])
-    ),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("stream_names" = String, Path, description = "base64 encoded comma separated stream names"),
-        ("key" = Option<i64>, Query, description = "around key; defaults to 0"),
-        ("size" = Option<i64>, Query, description = "around size; defaults to 10"),
-        ("sql" = Option<String>, Query, description = "comma separated base64 url encoded SQL, one per stream"),
-        ("timeout" = Option<i64>, Query, description = "timeout, seconds"),
-    ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = config::meta::search::Response, example = json!({
-            "took": 155,
-            "hits": [
-                {
-                    "_p": "F",
-                    "_timestamp": 1674213225158000i64,
-                    "kubernetes": {
-                        "container_hash": "dkr.ecr.us-west-2.amazonaws.com/openobserve@sha256:3dbbb0dc1eab2d5a3b3e4a75fd87d194e8095c92d7b2b62e7cdbd07020f54589",
-                        "container_image": "dkr.ecr.us-west-2.amazonaws.com/openobserve:v0.0.3",
-                        "container_name": "openobserve",
-                        "docker_id": "eb0983bdb9ff9360d227e6a0b268fe3b24a0868c2c2d725a1516c11e88bf5789",
-                        "host": "ip.us-east-2.compute.internal",
-                        "namespace_name": "openobserve",
-                        "pod_id": "35a0421f-9203-4d73-9663-9ff0ce26d409",
-                        "pod_name": "openobserve-ingester-0"
-                    },
-                    "log": "[2023-01-20T11:13:45Z INFO  actix_web::middleware::logger] 10.2.80.192 \"POST /api/demo/_bulk HTTP/1.1\" 200 68",
-                    "stream": "stderr"
-                }
-            ],
-            "total": 10,
-            "from": 0,
-            "size": 10,
-            "scan_size": 28943
-        })),
-        (status = 400, description = "Failure", content_type = "application/json", body = ()),
-        (status = 500, description = "Failure", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Search", "operation": "list"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
-pub async fn around_multi(
-    Path(path): Path<(String, String)>,
-    headers: HeaderMap,
-    Query(query): Query<HashMap<String, String>>,
-    Headers(user_email): Headers<UserEmail>,
-) -> Response {
-    let start = std::time::Instant::now();
-    let (org_id, stream_names) = path;
-    let http_span = context::http_span!(
-        "/api/{org_id}/{stream_names}/_around_multi",
-        org_id = org_id.clone(),
-        stream_names = stream_names.clone()
-    );
-    let ctx = match SearchCtx::from_request(org_id, user_email, &headers, &http_span, query).await {
-        Ok(ctx) => ctx,
-        Err(refusal) => return refusal.response,
-    };
-    let (org_id, trace_id, query) = (&ctx.org_id, &ctx.trace_id, &ctx.url_query);
-    let stream_type = ctx.stream_type;
-
-    let stream_names = match base64::decode_url(&stream_names) {
-        Ok(decoded) => decoded,
-        Err(e) => {
-            return MetaHttpResponse::bad_request(format!("Failed to decode stream names: {}", e));
-        }
-    };
-    let stream_names = stream_names.split(',').collect::<Vec<&str>>();
-    let around_sqls = match around_multi_sqls(&stream_names, query.get("sql").map(String::as_str)) {
-        Ok(sqls) => sqls,
-        Err(e) => return MetaHttpResponse::bad_request(e),
-    };
-
-    let around_size = query
-        .get("size")
-        .map_or(10, |v| v.parse::<i64>().unwrap_or(10));
-
-    let mut resolved_streams = Vec::with_capacity(stream_names.len());
-    for (stream_name, sql) in stream_names.iter().zip(&around_sqls) {
-        let stream_name = super::around::resolve_around_stream(stream_name, Some(sql), query);
-        #[cfg(feature = "enterprise")]
-        if let Some(res) = crate::search::utils::check_stream_permissions(
-            &stream_name,
-            org_id,
-            &ctx.user_id,
-            &stream_type,
-            StreamPermissionResourceType::Search,
-        )
-        .await
-        {
-            return res;
-        }
-        resolved_streams.push(stream_name);
-    }
-    #[cfg(feature = "enterprise")]
-    if let Some(res) = super::check_query_fn_permissions(
-        org_id,
-        &ctx.user_id,
-        query.get("query_fn").map(String::as_str).as_slice(),
-    )
-    .await
-    {
-        return res;
-    }
-
-    let mut multi_resp = search::Response {
-        size: around_size,
-        ..Default::default()
-    };
-    for (i, stream_name) in resolved_streams.iter().enumerate() {
-        let trace_id = format!("{trace_id}-{i}");
-        let search_res =
-            super::around::around(&ctx, &trace_id, http_span.clone(), stream_name, None).await;
-        let resp = match search_res {
-            Ok(res) => res,
-            Err(err) => {
-                http_report_metrics(start, org_id, stream_type, "500", "_around_multi", "", "");
-                log::error!("multi search around error: {err:?}");
-                return map_error_to_http_response(&err, Some(trace_id.clone()));
-            }
-        };
-
-        multi_resp.hits.extend(resp.hits);
-        multi_resp.total += resp.total;
-        multi_resp.scan_size += resp.scan_size;
-        multi_resp.took += resp.took;
-        multi_resp.took_detail.add(&resp.took_detail);
-        multi_resp.cached_ratio += resp.cached_ratio;
-    }
-
-    multi_resp.hits.sort_by(|a, b| {
-        let a_ts = a.get("_timestamp").unwrap().as_i64().unwrap();
-        let b_ts = b.get("_timestamp").unwrap().as_i64().unwrap();
-        b_ts.cmp(&a_ts)
-    });
-    Json(multi_resp).into_response()
-}
-
 /// Parse simple multi-stream request format and convert to MultiStreamRequest
 fn parse_simple_multi_stream_request(
     body: &[u8],
@@ -424,34 +274,6 @@ fn parse_simple_multi_stream_request(
 
 const fn default_size() -> i64 {
     10
-}
-
-/// One SQL per stream: the caller's base64 entry where given, else a plain select of the stream.
-fn around_multi_sqls(
-    stream_names: &[&str],
-    sql_param: Option<&str>,
-) -> Result<Vec<String>, String> {
-    let mut sqls = stream_names
-        .iter()
-        .map(|name| super::around::around_base_sql(name))
-        .collect::<Vec<String>>();
-    let Some(sql_param) = sql_param else {
-        return Ok(sqls);
-    };
-    let given = sql_param.split(',').collect::<Vec<&str>>();
-    if given.len() > sqls.len() {
-        return Err(format!(
-            "sql has more entries ({}) than streams ({})",
-            given.len(),
-            sqls.len()
-        ));
-    }
-    for (slot, sql) in sqls.iter_mut().zip(given) {
-        if let Ok(sql) = base64::decode_url(sql) {
-            *slot = sql;
-        }
-    }
-    Ok(sqls)
 }
 
 #[utoipa::path(
@@ -596,7 +418,7 @@ mod tests {
     use openobserve_api_common::extractors::Headers;
     use openobserve_core::auth::UserEmail;
 
-    use super::{SearchCtx, around_multi, parse_simple_multi_stream_request};
+    use super::{SearchCtx, parse_simple_multi_stream_request};
 
     #[test]
     fn test_parse_simple_multi_stream_request_use_index() {
@@ -1206,61 +1028,6 @@ mod tests {
             .await;
             assert_eq!(resp.status(), StatusCode::BAD_REQUEST, "{body}");
         }
-    }
-
-    #[tokio::test]
-    async fn around_multi_refuses_more_sql_entries_than_streams_instead_of_panicking() {
-        let sql = base64::encode_url(r#"SELECT * FROM "default""#);
-        let mut query = HashMap::new();
-        query.insert("sql".to_string(), format!("{sql},{sql}"));
-        let resp = around_multi(
-            Path(("default".to_string(), base64::encode_url("default"))),
-            HeaderMap::new(),
-            Query(query),
-            Headers(UserEmail {
-                user_id: "user@example.com".to_string(),
-            }),
-        )
-        .await;
-        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
-    }
-
-    #[cfg(feature = "enterprise")]
-    async fn assert_unauthorized(resp: axum::response::Response) {
-        assert_eq!(resp.status(), axum::http::StatusCode::FORBIDDEN);
-        let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
-            .await
-            .unwrap();
-        let body = String::from_utf8_lossy(&body);
-        assert!(body.contains("Unauthorized Access"), "{body}");
-    }
-
-    #[cfg(feature = "enterprise")]
-    #[tokio::test]
-    async fn test_around_multi_refuses_a_caller_outside_the_org() {
-        use axum::{
-            extract::{Path, Query},
-            http::HeaderMap,
-        };
-        use config::utils::base64;
-        use hashbrown::HashMap;
-        use openobserve_api_common::extractors::Headers;
-        use openobserve_core::auth::UserEmail;
-
-        let query = HashMap::from([(
-            "sql".to_string(),
-            base64::encode_url("SELECT * FROM \"victim\""),
-        )]);
-        let resp = super::around_multi(
-            Path(("default".to_string(), base64::encode_url("allowed"))),
-            HeaderMap::new(),
-            Query(query),
-            Headers(UserEmail {
-                user_id: "outsider@example.com".to_string(),
-            }),
-        )
-        .await;
-        assert_unauthorized(resp).await;
     }
 
     async fn assert_protected(resp: axum::response::Response) {
