@@ -54,15 +54,14 @@ use utoipa::ToSchema;
 use super::{capabilities, error};
 use crate::common::meta::http::HttpResponse as MetaHttpResponse;
 
-/// LIST on any of these reads org memory and its history; those GET routes are bypassed so the
-/// handler checks both.
-const ORG_READERS: &[&str] = &["ai", "ai_memory"];
+/// What reads org memory and its history; chatting (`ai`) alone does not, so a role without
+/// `ai_memory` sees no shared memory. Those GET routes are bypassed, so the handler checks it.
+const ORG_READERS: &[&str] = &["ai_memory"];
 /// What the toolset memory GET route checks for LIST.
 const TOOLSET_READERS: &[&str] = &["ai_memory"];
-/// Any of these grants saves org or toolset memory; those PUT routes are bypassed so the handler
-/// checks them. Only `ai_memory` PUT applies the edit; Create proposes one held for approval.
-const SHARED_WRITERS: &[(&str, &str)] =
-    &[("ai", "PUT"), ("ai_memory", "POST"), ("ai_memory", "PUT")];
+/// Either grant saves org or toolset memory; those PUT routes are bypassed so the handler checks
+/// them. Only `ai_memory` PUT applies the edit; Create proposes one held for approval.
+const SHARED_WRITERS: &[(&str, &str)] = &[("ai_memory", "POST"), ("ai_memory", "PUT")];
 
 /// `content` needs `base_rev`; settings never change `rev`.
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -1703,8 +1702,8 @@ pub(crate) mod tests {
         let outage = AuthzUnavailable {
             reason: openobserve_core::authz::unavailable::UnavailableReason::Timeout,
         };
-        let got = Grants::check(ORG_READERS, |resource, _| async move {
-            if resource == "ai" {
+        let got = Grants::check(ORG_READERS, |resource, verb| async move {
+            if (resource, verb) == ("ai_memory", "PUT") {
                 Err(outage)
             } else {
                 Ok(true)
@@ -1747,7 +1746,7 @@ pub(crate) mod tests {
                 false,
                 (false, false, false),
             ),
-            ("ai", AI, true, true, false, (false, true, true)),
+            ("ai", AI, false, false, false, (false, false, false)),
             ("ai_memory", MEMORY, true, true, true, (true, true, false)),
             (
                 "ai_memory create",
