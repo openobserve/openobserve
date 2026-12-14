@@ -2,8 +2,9 @@
 
 import { expect } from "@playwright/test";
 const { clickDashboardMenuItem } = require("./dashboard-selectors.js");
+const { getOrgIdentifier } = require("../../playwright-tests/utils/cloud-auth.js");
 
-const ORG = () => process.env.ORGNAME || "default";
+const ORG = () => getOrgIdentifier() || "default";
 
 export default class DashboardPanelValidationPage {
   constructor(page) {
@@ -50,13 +51,13 @@ export default class DashboardPanelValidationPage {
 
   async savePanelExpectSaved() {
     await this.panelSaveBtn.click();
+    await this.page.waitForURL((url) => !url.pathname.includes("/add_panel"), {
+      timeout: 20000,
+    });
     await expect(
       this.editorErrors,
       "Save raised no validation error",
     ).toHaveCount(0);
-    await this.page.waitForURL((url) => !url.pathname.includes("/add_panel"), {
-      timeout: 20000,
-    });
   }
 
   async openJsonEditor() {
@@ -92,7 +93,31 @@ export default class DashboardPanelValidationPage {
     await expect.poll(() => this.readJson(), { timeout: 10000 }).toBe(text);
   }
 
+  /** Collects every dashboard save (PUT) sent for this dashboard from now on. */
+  recordDashboardSaves(dashboardId) {
+    const saves = [];
+    this.page.on("request", (request) => {
+      const path = new URL(request.url()).pathname;
+      if (request.method() === "PUT" && path.endsWith(`/dashboards/${dashboardId}`)) {
+        saves.push(request.url());
+      }
+    });
+    return saves;
+  }
+
   async saveJson() {
     await this.jsonSaveBtn.click();
+  }
+
+  async saveJsonAndWaitForSave(dashboardId) {
+    const saved = this.page.waitForResponse(
+      (response) =>
+        response.request().method() === "PUT" &&
+        new URL(response.url()).pathname.endsWith(`/dashboards/${dashboardId}`),
+      { timeout: 20000 },
+    );
+    await this.saveJson();
+    const response = await saved;
+    expect(response.status(), "the dashboard save was accepted").toBeLessThan(400);
   }
 }

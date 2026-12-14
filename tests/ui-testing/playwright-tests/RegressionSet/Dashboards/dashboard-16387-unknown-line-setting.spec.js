@@ -76,18 +76,25 @@ test.describe(
 
       const json = JSON.parse(await validation.readJson());
       const target = json.tabs[0].panels.find((p) => p.id === PANEL_ID);
-      target.config = { ...target.config, tooltip_mode: "sideways" };
-      await validation.replaceJson(JSON.stringify(json, null, 2));
+      const withMode = (mode) => {
+        target.config = { ...target.config, tooltip_mode: mode };
+        return JSON.stringify(json, null, 2);
+      };
+      const saves = validation.recordDashboardSaves(dashboardId);
+      await validation.replaceJson(withMode("sideways"));
       const refusal = `Panel ${PANEL_ID}: Unsupported value "sideways" for Tooltip`;
       await expect(validation.jsonErrors).toContainText(refusal);
 
       await validation.saveJson();
       await expect(validation.jsonDrawer).toBeVisible();
       await expect(validation.jsonErrors).toContainText(refusal);
-      expect(
-        (await panelConfig(dashboardId)).tooltip_mode,
-        "the refused value never reached the server",
-      ).toBeUndefined();
+
+      // A later valid save is the settle point: a PUT from the refused click would be sent before it.
+      await validation.replaceJson(withMode("single"));
+      await expect(validation.jsonErrors).toHaveCount(0);
+      await validation.saveJsonAndWaitForSave(dashboardId);
+      expect(saves, "only the valid save reached the server").toHaveLength(1);
+      expect((await panelConfig(dashboardId)).tooltip_mode).toBe("single");
     });
   },
 );
