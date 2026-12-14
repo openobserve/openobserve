@@ -173,14 +173,18 @@ impl StreamDataCleanup for CompactionStreamDataCleanup {
     }
 }
 
+/// Runs one sre-readonly role patch over every org once; its own `flag_key` records it done.
 #[cfg(feature = "enterprise")]
-async fn patch_sre_readonly_alerts_incidents() {
+async fn patch_sre_readonly<F, Fut>(flag_key: &str, patch: F)
+where
+    F: Fn(String) -> Fut,
+    Fut: std::future::Future<Output = anyhow::Result<()>>,
+{
     use bytes::Bytes;
 
     const MIGRATION_ORG: &str = "_migration";
-    const FLAG_KEY: &str = "sre_readonly_afolder_incidents_v2";
 
-    if openobserve_core::kv::get(MIGRATION_ORG, FLAG_KEY)
+    if openobserve_core::kv::get(MIGRATION_ORG, flag_key)
         .await
         .is_ok()
     {
@@ -197,26 +201,23 @@ async fn patch_sre_readonly_alerts_incidents() {
         .unwrap_or(true);
 
     if !is_leader {
-        log::debug!("patch_sre_readonly_alerts_incidents: not the lowest-id node, skipping");
+        log::debug!("sre-readonly patch {flag_key}: not the lowest-id node, skipping");
         return;
     }
 
     let orgs = match db::organization::list(None).await {
         Ok(orgs) => orgs,
         Err(e) => {
-            log::error!("Failed to list orgs for sre-readonly alerts/incidents patch: {e}");
+            log::error!("Failed to list orgs for sre-readonly patch {flag_key}: {e}");
             return;
         }
     };
 
     let mut failed = false;
     for org in orgs {
-        if let Err(e) =
-            o2_openfga::authorizer::roles::patch_sre_readonly_role_alerts_incidents(&org.identifier)
-                .await
-        {
+        if let Err(e) = patch(org.identifier.clone()).await {
             log::warn!(
-                "Failed to patch sre-readonly alerts/incidents for org '{}': {e}",
+                "Failed sre-readonly patch {flag_key} for org '{}': {e}",
                 org.identifier
             );
             failed = true;
@@ -224,16 +225,16 @@ async fn patch_sre_readonly_alerts_incidents() {
     }
 
     if failed {
-        log::warn!("sre-readonly alerts/incidents patch had failures — will retry on next startup");
+        log::warn!("sre-readonly patch {flag_key} had failures — will retry on next startup");
         return;
     }
 
     if let Err(e) =
-        openobserve_core::kv::set(MIGRATION_ORG, FLAG_KEY, Bytes::from_static(b"done")).await
+        openobserve_core::kv::set(MIGRATION_ORG, flag_key, Bytes::from_static(b"done")).await
     {
-        log::error!("Failed to set sre_readonly_afolder_incidents migration flag: {e}");
+        log::error!("Failed to set {flag_key} migration flag: {e}");
     } else {
-        log::info!("sre-readonly alerts/incidents patch complete");
+        log::info!("sre-readonly patch {flag_key} complete");
     }
 }
 
@@ -729,7 +730,15 @@ pub async fn init() -> Result<(), anyhow::Error> {
         // One-time OpenFGA migrations — dist_lock ensures only one node runs each
         // migration even in multi-node deployments. KV flag prevents re-runs.
         backfill_sys_rca_agent_openfga_tuples().await;
-        patch_sre_readonly_alerts_incidents().await;
+        use o2_openfga::authorizer::roles;
+        patch_sre_readonly("sre_readonly_afolder_incidents_v2", |org| async move {
+            roles::patch_sre_readonly_role_alerts_incidents(&org).await
+        })
+        .await;
+        patch_sre_readonly("sre_readonly_autobot_reads_v1", |org| async move {
+            roles::patch_sre_readonly_role_autobot(&org).await
+        })
+        .await;
     }
 
     tokio::task::spawn(promql_self_consume::run());

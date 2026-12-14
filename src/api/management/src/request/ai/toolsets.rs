@@ -836,7 +836,8 @@ impl AgentListQuery {
     tag = "AI",
     operation_id = "list_toolsets",
     summary = "List Autobot toolsets for the agent",
-    description = "Lists each Autobot toolset's tool limits, credential type and health status, without \
+    description = "Lists each Autobot toolset the caller holds Get on, with its tool limits, credential \
+                   type and health status, without \
                    URLs, credentials, skill content or error texts; a turned-off toolset is \
                    `unavailable`. \
                    Only available in enterprise deployments.",
@@ -864,14 +865,25 @@ impl AgentListQuery {
 pub async fn list_for_agent(
     Path(org_id): Path<String>,
     Query(params): Query<AgentListQuery>,
+    Headers(user_email): Headers<UserEmail>,
 ) -> Response {
+    // GET, as a turn loads only the toolsets the caller holds GET on.
+    let permitted = match permitted_toolsets(&org_id, &user_email.user_id, "GET").await {
+        Ok(permitted) => permitted,
+        Err(e) => return openobserve_core::authz::unavailable::list_error_response(&e),
+    };
     // Unfiltered: a row the filter hides can still share a listed row's agent name.
     let all = infra::table::org_ai_toolsets::ListFilter::default();
     let rows = match infra::table::org_ai_toolsets::list(&org_id, all, None).await {
         Ok(rows) => rows,
         Err(e) => return MetaHttpResponse::internal_error(e),
     };
-    let toolsets = AgentToolset::from_rows(rows, &params);
+    let toolsets = AgentToolset::from_rows(rows, &params)
+        .into_iter()
+        .filter(|t| {
+            is_ofga_object_visible(&org_id, TOOLSET_OBJECT_TYPE, &t.id, permitted.as_deref())
+        })
+        .collect();
     Json(AgentToolsetList { toolsets }).into_response()
 }
 
@@ -2660,7 +2672,10 @@ mod tests {
                 name: name.map(str::to_string),
                 kind: kind.map(str::to_string),
             };
-            let resp = list_for_agent(Path(org.clone()), Query(query)).await;
+            let caller = Headers(UserEmail {
+                user_id: "u@example.com".to_string(),
+            });
+            let resp = list_for_agent(Path(org.clone()), Query(query), caller).await;
             assert_eq!(resp.status(), StatusCode::OK);
             let body = body_of(resp).await;
             assert!(!body.to_string().contains("s3cret"), "{body}");

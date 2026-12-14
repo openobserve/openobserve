@@ -365,6 +365,8 @@ pub async fn update_if_unchanged(
 }
 
 /// Every toolset of `org` with `data` left `None`, newest first; nothing is decrypted.
+// shortcut: name-only reads skip the turn's `ai_toolsets` grants and repeat its row handling;
+// fold them into ENT `push.rs`'s grant-filtered loader.
 pub async fn list_names(org: &str) -> Result<Vec<OrgToolset>, errors::Error> {
     list_names_with(get_orm_client_ro().await, org).await
 }

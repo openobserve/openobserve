@@ -43,9 +43,15 @@ use o2_enterprise::enterprise::{
 };
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::{
-    ai_chat::admission::{AdmitError, resolve_owner},
+    ai_chat::{
+        admission::{AdmitError, resolve_owner},
+        grants::{TurnGrants, is_toolset_permitted, permitted_toolsets, turn_grants},
+    },
     auth::{UserEmail, try_check_permissions},
-    authz::unavailable::{AuthzUnavailable, SITE_PERMISSION_CHECK, unavailable_response},
+    authz::unavailable::{
+        AuthzUnavailable, SITE_LIST_OBJECTS, SITE_PERMISSION_CHECK, list_unavailable,
+        unavailable_response,
+    },
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -231,6 +237,8 @@ pub struct AgentEditsReply {
 struct TurnWrite {
     org_id: String,
     request: AgentEditsRequest,
+    /// The chat owner's, so the agent writes only memory its turn was allowed to load.
+    grants: TurnGrants,
 }
 
 /// Who called `agent_edits`: the route's org, the authenticated user and the request's headers.
@@ -279,7 +287,7 @@ impl Grants {
         Fut: std::future::Future<Output = Result<bool, AuthzUnavailable>>,
     {
         Ok(Self {
-            can_read: any_allows(readers, |resource| allowed(resource, "LIST")).await?,
+            can_read: any_allows(readers, |resource| allowed(resource, "GET")).await?,
             can_save: {
                 let mut can_save = false;
                 for &(resource, verb) in SHARED_WRITERS {
@@ -527,6 +535,12 @@ pub async fn get_toolset_memory(
     Path((org_id, id)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,
 ) -> Response {
+    // Without GET on the toolset it reads as missing, as a turn would never load its memory.
+    match may_get_toolset(&org_id, &user_email.user_id, &id).await {
+        Ok(true) => {}
+        Ok(false) => return MetaHttpResponse::not_found(format!("toolset '{id}' not found")),
+        Err(err) => return unavailable_response(SITE_LIST_OBJECTS, err),
+    }
     let key = match toolset_key(&org_id, &id).await {
         Ok(key) => key,
         Err(resp) => return resp,
@@ -535,6 +549,9 @@ pub async fn get_toolset_memory(
         Ok(access) => access,
         Err(err) => return authz_down(err),
     };
+    if !access.can_read {
+        return toolset_read_refused();
+    }
     read_memory(&key, access.access()).await
 }
 
@@ -567,6 +584,11 @@ pub async fn list_toolset_memory_revisions(
     if let Some(refused) = manage_refused(&org_id, &user_email.user_id).await {
         return refused;
     }
+    match may_read(&org_id, &user_email.user_id, TOOLSET_READERS).await {
+        Ok(true) => {}
+        Ok(false) => return toolset_read_refused(),
+        Err(err) => return authz_down(err),
+    }
     match toolset_key(&org_id, &id).await {
         Ok(key) => list_revisions(&key).await,
         Err(resp) => resp,
@@ -579,6 +601,11 @@ pub async fn get_toolset_memory_revision(
 ) -> Response {
     if let Some(refused) = manage_refused(&org_id, &user_email.user_id).await {
         return refused;
+    }
+    match may_read(&org_id, &user_email.user_id, TOOLSET_READERS).await {
+        Ok(true) => {}
+        Ok(false) => return toolset_read_refused(),
+        Err(err) => return authz_down(err),
     }
     match toolset_key(&org_id, &id).await {
         Ok(key) => get_revision(&key, &rev_id).await,
@@ -791,8 +818,14 @@ async fn agent_edits_from(caller: TurnCaller<'_>, body: &[u8], secret: &str) -> 
     let (status, reply) = match turn_refusal(&caller, &request).await {
         Some(refusal) => refusal,
         None => {
+            let grants = turn_grants(org_id, caller.user_email).await;
             let org_id = org_id.to_string();
-            write_for_turn(TurnWrite { org_id, request }).await
+            write_for_turn(TurnWrite {
+                org_id,
+                request,
+                grants,
+            })
+            .await
         }
     };
     audit_agent_edits(&caller, body, status, &reply).await;
@@ -904,7 +937,7 @@ async fn may_read(
     readers: &[&str],
 ) -> Result<bool, AuthzUnavailable> {
     any_allows(readers, |resource| {
-        holds(org_id, user_email, resource, "LIST")
+        holds(org_id, user_email, resource, "GET")
     })
     .await
 }
@@ -937,11 +970,15 @@ async fn pending_edits(org_id: &str) -> Response {
 }
 
 fn org_read_refused() -> Response {
-    MetaHttpResponse::forbidden("reading org memory needs the ai or ai_memory permission")
+    MetaHttpResponse::forbidden("reading org memory needs the ai_memory permission")
+}
+
+fn toolset_read_refused() -> Response {
+    MetaHttpResponse::forbidden("reading toolset memory needs the ai_memory permission")
 }
 
 fn save_refused() -> Response {
-    MetaHttpResponse::forbidden("editing this memory needs the ai or ai_memory permission")
+    MetaHttpResponse::forbidden("editing this memory needs the ai_memory permission")
 }
 
 async fn any_allows<'a, F, Fut>(resources: &[&'a str], allowed: F) -> Result<bool, AuthzUnavailable>
@@ -978,6 +1015,21 @@ async fn caller(
 async fn my_key(org_id: &str, user_email: &str) -> Result<MemoryKey, Response> {
     let user_id = resolve_owner(user_email).await.map_err(owner_error)?;
     Ok(MemoryKey::user(org_id, &user_id))
+}
+
+/// GET on toolset `id`, as a turn needs to load it; an OpenFGA outage is `Err`, any other
+/// failed grant read allows nothing.
+async fn may_get_toolset(org_id: &str, user_id: &str, id: &str) -> Result<bool, AuthzUnavailable> {
+    match permitted_toolsets(org_id, user_id, "GET").await {
+        Ok(permitted) => Ok(is_toolset_permitted(org_id, id, permitted.as_deref())),
+        Err(e) => {
+            if let Some(outage) = list_unavailable(&e) {
+                return Err(outage);
+            }
+            log::error!("[AI-MEMORY] toolset grants of {user_id} in org={org_id} unknown: {e}");
+            Ok(false)
+        }
+    }
 }
 
 /// Memory belongs to MCP toolsets only, under the agent name every region shares.
@@ -1241,7 +1293,11 @@ async fn apply_decision(
 
 /// The reply for an agent's write; the turn, chat, setting and cap are checked in its transaction.
 async fn write_for_turn(write: TurnWrite) -> (StatusCode, Value) {
-    let TurnWrite { org_id, request } = write;
+    let TurnWrite {
+        org_id,
+        request,
+        grants,
+    } = write;
     // The `/api` gate refuses a blocked org too; kept so this write never depends on it.
     if ::db::org_status::is_blocked(&org_id) {
         return (
@@ -1249,12 +1305,21 @@ async fn write_for_turn(write: TurnWrite) -> (StatusCode, Value) {
             json!({"code": "org_blocked", "message": "the organization is blocked"}),
         );
     }
+    if request.scope != MemoryScope::User && !grants.shared_memory {
+        return (
+            StatusCode::OK,
+            refusal(
+                "memory_not_granted",
+                "this chat may not change shared memory",
+            ),
+        );
+    }
     let toolset = match (request.scope, request.toolset.as_deref()) {
         (MemoryScope::Toolset, name) => {
             let name = name.unwrap_or_default();
             match mcp_toolset_id(&org_id, name).await {
-                Some(id) => Some((name.to_string(), id)),
-                None => return (StatusCode::OK, unknown_toolset()),
+                Some(id) if grants.may_use(&org_id, &id) => Some((name.to_string(), id)),
+                _ => return (StatusCode::OK, unknown_toolset()),
             }
         }
         (MemoryScope::Org | MemoryScope::User, _) => None,
@@ -1712,15 +1777,25 @@ pub(crate) mod tests {
     async fn shared_memory_follows_the_permission_matrix() {
         const NEITHER: &[(&str, &str)] = &[("ai_toolsets", "LIST"), ("ai_toolsets", "PUT")];
         const AI: &[(&str, &str)] = &[("ai", "LIST"), ("ai", "PUT")];
-        const MEMORY: &[(&str, &str)] = &[("ai_memory", "LIST"), ("ai_memory", "PUT")];
+        const MEMORY: &[(&str, &str)] = &[
+            ("ai_memory", "LIST"),
+            ("ai_memory", "GET"),
+            ("ai_memory", "PUT"),
+        ];
         const BOTH: &[(&str, &str)] = &[
             ("ai", "LIST"),
             ("ai", "PUT"),
             ("ai_memory", "LIST"),
+            ("ai_memory", "GET"),
             ("ai_memory", "PUT"),
         ];
         const MEMORY_LIST: &[(&str, &str)] = &[("ai_memory", "LIST")];
-        const MEMORY_CREATE: &[(&str, &str)] = &[("ai_memory", "LIST"), ("ai_memory", "POST")];
+        const MEMORY_GET: &[(&str, &str)] = &[("ai_memory", "GET")];
+        const MEMORY_CREATE: &[(&str, &str)] = &[
+            ("ai_memory", "LIST"),
+            ("ai_memory", "GET"),
+            ("ai_memory", "POST"),
+        ];
         // (role, reads org memory and its history, saves org and toolset memory, reads toolset
         // memory, (can_apply, can_edit, can_propose))
         let cases = [
@@ -1746,6 +1821,14 @@ pub(crate) mod tests {
             (
                 "ai_memory LIST",
                 MEMORY_LIST,
+                false,
+                false,
+                false,
+                (false, false, false),
+            ),
+            (
+                "ai_memory GET",
+                MEMORY_GET,
                 true,
                 false,
                 true,
@@ -1755,7 +1838,7 @@ pub(crate) mod tests {
         for (role, held, read_org, save, read_toolset, flags) in cases {
             let org = Grants::check(ORG_READERS, granted(held)).await.unwrap();
             let toolset = Grants::check(TOOLSET_READERS, granted(held)).await.unwrap();
-            let history = any_allows(ORG_READERS, |r| granted(held)(r, "LIST"))
+            let history = any_allows(ORG_READERS, |r| granted(held)(r, "GET"))
                 .await
                 .unwrap();
             assert_eq!((org.can_read, history), (read_org, read_org), "{role}");
@@ -2133,7 +2216,7 @@ pub(crate) mod tests {
             name: "datadog-prod-type-2".to_string(),
             ..Default::default()
         }];
-        load_turn_memory(&org, None, false, true, &mut chat).await;
+        load_turn_memory(&org, None, true, false, true, &mut chat).await;
         assert_eq!(chat[0].memory.as_ref().unwrap().content, "## Second\n");
         let plain = MemoryKey::toolset(&org, "datadog-prod");
         write_memory(&plain, None, text("## Quirks\n", 0), person(true)).await;
@@ -2293,6 +2376,10 @@ pub(crate) mod tests {
         TurnWrite {
             org_id: org.to_string(),
             request,
+            grants: TurnGrants {
+                toolsets: None,
+                shared_memory: true,
+            },
         }
     }
 
@@ -2811,7 +2898,7 @@ pub(crate) mod tests {
         };
 
         let mut chat = mcps();
-        let got = load_turn_memory(&org, Some(&user_id), false, true, &mut chat).await;
+        let got = load_turn_memory(&org, Some(&user_id), true, false, true, &mut chat).await;
         let org_block = got.org.unwrap();
         assert_eq!(
             (org_block.content.as_str(), org_block.rev),
@@ -2832,15 +2919,21 @@ pub(crate) mod tests {
         for (read_only, persisted) in [(true, true), (false, false)] {
             let mut slack = mcps();
             let got =
-                load_turn_memory(&org, Some(&user_id), read_only, persisted, &mut slack).await;
+                load_turn_memory(&org, Some(&user_id), true, read_only, persisted, &mut slack)
+                    .await;
             assert!(!got.org.unwrap().writable && !got.user.unwrap().writable);
             assert!(!slack[0].memory.clone().unwrap().writable);
         }
 
         let mut rca = mcps();
-        let got = load_turn_memory(&org, None, false, true, &mut rca).await;
+        let got = load_turn_memory(&org, None, true, false, true, &mut rca).await;
         assert!(got.user.is_none());
         assert_eq!(got.org.unwrap().content, "org notes");
+        let got = load_turn_memory(&org, None, false, false, true, &mut rca).await;
+        assert!(
+            got.org.is_none(),
+            "org memory goes only with an ai_memory grant"
+        );
     }
 
     #[tokio::test]
