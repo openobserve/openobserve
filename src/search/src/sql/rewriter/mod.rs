@@ -26,9 +26,9 @@ use std::{ops::ControlFlow, sync::Arc};
 
 use config::{ORIGINAL_DATA_COL_NAME, meta::search::SearchEventType};
 use datafusion::{
-    common::{Column, DataFusionError, Result as DFResult, TableReference},
+    common::{Column, DFSchema, DataFusionError, Result as DFResult, TableReference},
     logical_expr::{
-        Join, LogicalPlan,
+        EmptyRelation, LogicalPlan, Projection,
         planner::{PlannedRelation, RelationPlanner, RelationPlannerContext, RelationPlanning},
     },
     prelude::SessionContext,
@@ -155,9 +155,16 @@ impl RelationPlanner for StreamWildcards {
             return Err(DataFusionError::Plan("Expected a wildcard SELECT".into()));
         };
         self.resolve(select, ctx)?;
-        let plan = ctx.plan(derived(query))?;
+        // The probe needs only the bound schema. Its star must not deduplicate USING keys twice.
+        let schema = ctx.plan(derived(query))?.schema().clone();
+        let input = LogicalPlan::EmptyRelation(EmptyRelation {
+            produce_one_row: false,
+            schema: schema.clone(),
+        });
+        let output = Projection::new_from_schema(Arc::new(input), schema);
         Ok(RelationPlanning::Planned(Box::new(PlannedRelation::new(
-            plan, None,
+            LogicalPlan::Projection(output),
+            None,
         ))))
     }
 }
@@ -329,9 +336,9 @@ fn hidden_columns(
         let input = if index == 0 {
             plan
         } else {
-            let join = source_join(plan)?;
-            plan = &join.left;
-            &join.right
+            let (left, right, _) = source_join(plan)?;
+            plan = left;
+            right
         };
         hidden.extend(hidden_join(&table.relation, &table.joins, input, ctx)?);
     }
@@ -345,13 +352,13 @@ fn hidden_join(
     ctx: &dyn RelationPlannerContext,
 ) -> DFResult<Vec<Column>> {
     if let Some((last, previous)) = joins.split_last() {
-        let join = source_join(plan)?;
-        let mut hidden = hidden_join(source, previous, &join.left, ctx)?;
-        hidden.extend(hidden_join(&last.relation, &[], &join.right, ctx)?);
+        let (left, right, schema) = source_join(plan)?;
+        let mut hidden = hidden_join(source, previous, left, ctx)?;
+        hidden.extend(hidden_join(&last.relation, &[], right, ctx)?);
         // Each join determines which input columns survive. Aliases preserve slots but can rename
         // them.
         let mut output = Vec::new();
-        for ((relation, field), slot) in join.schema.iter().zip(plan.schema().iter()) {
+        for ((relation, field), slot) in schema.iter().zip(plan.schema().iter()) {
             if hidden
                 .iter()
                 .any(|col| col.relation.as_ref() == relation && &col.name == field.name())
@@ -386,12 +393,10 @@ fn hidden_join(
     }
 }
 
-fn source_join(plan: &LogicalPlan) -> DFResult<&Join> {
-    match plan {
-        LogicalPlan::Join(join) => Ok(join),
-        LogicalPlan::SubqueryAlias(alias) => source_join(&alias.input),
-        LogicalPlan::Projection(projection) => source_join(&projection.input),
-        LogicalPlan::Filter(filter) => source_join(&filter.input),
+fn source_join(plan: &LogicalPlan) -> DFResult<(&LogicalPlan, &LogicalPlan, &DFSchema)> {
+    match plan.inputs().as_slice() {
+        [left, right] => Ok((left, right, plan.schema())),
+        [input] => source_join(input),
         _ => Err(DataFusionError::Plan(
             "Expected a joined wildcard source".into(),
         )),

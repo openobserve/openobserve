@@ -524,6 +524,26 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn wildcard_join_asof() {
+        assert_projection(
+            "SELECT a.* FROM logs_a a ASOF JOIN logs_b b MATCH_CONDITION (a._timestamp >= b._timestamp) ON a.msg = b.msg WHERE a._original IS NOT NULL",
+            &["_o2_id", "_timestamp", "msg"],
+        ).await;
+        assert_projection(
+            "SELECT * FROM logs_a a ASOF JOIN logs_b b MATCH_CONDITION (a._timestamp >= b._timestamp) USING (msg) WHERE b._original IS NOT NULL",
+            &["_o2_id", "_timestamp", "msg", "_o2_id", "_timestamp", "other"],
+        ).await;
+    }
+
+    #[tokio::test]
+    async fn wildcard_join_with_qualified_using_keys() {
+        assert_projection(
+            "WITH v(aid, ats, amsg, bid, bts, bmsg, other) AS (SELECT a.*, b.* FROM logs_a a JOIN logs_b b USING (msg) WHERE a._original IS NOT NULL) SELECT * FROM v",
+            &["aid", "ats", "amsg", "bid", "bts", "bmsg", "other"],
+        ).await;
+    }
+
+    #[tokio::test]
     async fn internal_column_cannot_be_bound() {
         for query in [
             "SELECT _all_values FROM logs_a",
