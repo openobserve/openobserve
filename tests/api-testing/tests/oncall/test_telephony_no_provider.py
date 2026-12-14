@@ -178,8 +178,11 @@ def test_n09_a_new_policy_defaults_by_priority(client: OpenObserveClient, env: T
     """N-09, D14, 3.2."""
     person = make_person(client, env, verified=False, with_phone=False)
     team = make_team(env, [person])
-    assert p1_channels(env, team.id, 1) == set(PHONE_CHANNELS)
-    assert p1_channels(env, team.id, 2) == set(PHONE_CHANNELS)
+    # MP-14: new policies tick Mobile app for P1 and P2 even while push is off; with push off
+    # nobody can pair a phone, so the stored channel pages nobody until push is turned on.
+    default = {*PHONE_CHANNELS, "push"}
+    assert p1_channels(env, team.id, 1) == default
+    assert p1_channels(env, team.id, 2) == default
     assert p1_channels(env, team.id, 3) == {"email"}
 
 
