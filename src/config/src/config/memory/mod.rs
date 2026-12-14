@@ -47,11 +47,13 @@ pub enum MemoryConsumer {
     McpClientMetadataCache,
     #[cfg(feature = "enterprise")]
     TelemetryAdvisorSample,
+    #[cfg(feature = "enterprise")]
+    AutoObserveListener,
 }
 
 impl MemoryConsumer {
     /// In declaration order, so `consumer as usize` indexes it.
-    pub const ALL: [MemoryConsumer; 13 + 2 * cfg!(feature = "enterprise") as usize] = [
+    pub const ALL: [MemoryConsumer; 13 + 3 * cfg!(feature = "enterprise") as usize] = [
         MemoryConsumer::MemTable,
         MemoryConsumer::DataFusionPool,
         MemoryConsumer::FileMemoryCache,
@@ -69,6 +71,8 @@ impl MemoryConsumer {
         MemoryConsumer::McpClientMetadataCache,
         #[cfg(feature = "enterprise")]
         MemoryConsumer::TelemetryAdvisorSample,
+        #[cfg(feature = "enterprise")]
+        MemoryConsumer::AutoObserveListener,
     ];
 
     pub fn spec(self) -> ConsumerSpec {
@@ -179,6 +183,13 @@ impl MemoryConsumer {
                 ratio_env: "ZO_MEMORY_RATIO_TELEMETRY_ADVISOR_SAMPLE",
                 ..spec
             },
+            #[cfg(feature = "enterprise")]
+            MemoryConsumer::AutoObserveListener => ConsumerSpec {
+                name: "autoobserve_listener",
+                enabled_on: EnabledOn::AutoObserveListener,
+                ratio_env: "ZO_MEMORY_RATIO_AUTOOBSERVE_LISTENER",
+                ..spec
+            },
         }
     }
 
@@ -236,6 +247,9 @@ pub enum EnabledOn {
     /// `O2_TELEMETRY_ADVISOR_ENABLED`, on the scheduler and querier nodes that sample.
     #[cfg(feature = "enterprise")]
     TelemetryAdvisorSwitch,
+    /// `O2_AUTOOBSERVE_ENABLED` at `shadow` or `on`, on the scheduler nodes that hold partitions.
+    #[cfg(feature = "enterprise")]
+    AutoObserveListener,
 }
 
 impl EnabledOn {
@@ -256,6 +270,8 @@ impl EnabledOn {
             EnabledOn::TelemetryAdvisorSwitch => {
                 switches.telemetry_advisor && (roles.querier || roles.scheduler)
             }
+            #[cfg(feature = "enterprise")]
+            EnabledOn::AutoObserveListener => switches.autoobserve_listener && roles.scheduler,
         }
     }
 }
@@ -266,6 +282,8 @@ pub struct Switches {
     pub file_cache: bool,
     pub memory_queue: bool,
     pub telemetry_advisor: bool,
+    /// The AutoObserve listener runs on this node; only an enterprise consumer reads it.
+    pub autoobserve_listener: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -833,6 +851,7 @@ mod tests {
                     file_cache: switch,
                     memory_queue: switch,
                     telemetry_advisor: switch,
+                    autoobserve_listener: switch,
                 };
                 let allocation = allocate(&case).unwrap();
                 let total: usize = allocation
@@ -896,6 +915,63 @@ mod tests {
         for (node_role, expected) in cases {
             let allocation = allocate(&inputs(node_role, 16 * GB)).unwrap();
             assert_eq!(enabled(&allocation), expected, "{node_role}");
+        }
+    }
+
+    #[test]
+    fn test_autoobserve_listener_takes_a_share_only_where_it_runs() {
+        const LISTENER: u32 = 2;
+        for (node_role, switch, runs) in [
+            ("all", "", false),
+            ("all", "false", false),
+            ("all", "true", false),
+            ("all", "yes", false),
+            ("all", "junk", false),
+            ("all", "shadow", true),
+            ("all", " On ", true),
+            ("alertmanager", "SHADOW", true),
+            ("ingester", "on", false),
+            ("querier", "on", false),
+            ("compactor", "shadow", false),
+            ("router", "on", false),
+        ] {
+            let row = format!("{node_role} {switch:?}");
+            // The advisor's share is on in both splits, so the listener's comes beside it.
+            let mut main = inputs(node_role, 16 * GB);
+            main.switches.telemetry_advisor = true;
+            let main = allocate(&main).unwrap();
+            let mut case = inputs(node_role, 16 * GB);
+            case.switches.telemetry_advisor = true;
+            case.switches.autoobserve_listener = settings::autoobserve_listener_runs(switch);
+            let split = allocate(&case).unwrap();
+            // An OSS build has no listener consumer, so every row keeps main's split.
+            if !(runs && cfg!(feature = "enterprise")) {
+                assert_eq!(split.items, main.items, "{row}");
+                continue;
+            }
+            let sum: u128 = enabled(&main)
+                .iter()
+                .map(|c| main.item(*c).unwrap().ratio as u128)
+                .sum::<u128>()
+                + LISTENER as u128;
+            for item in split.items.iter().filter(|i| i.enabled) {
+                let share = split.budget() as u128 * item.ratio as u128 / sum;
+                assert_eq!(
+                    item.quota,
+                    (share / item.pools as u128) as usize,
+                    "{row} {:?}",
+                    item.consumer
+                );
+            }
+            let ours = split
+                .items
+                .iter()
+                .find(|i| i.consumer.name() == "autoobserve_listener");
+            assert_eq!(
+                ours.map(|i| (i.enabled, i.ratio)),
+                Some((true, LISTENER)),
+                "{row}"
+            );
         }
     }
 
@@ -1157,6 +1233,8 @@ mod tests {
             (McpClientMetadataCache, 0, 0, Scope::Process, false, ""),
             #[cfg(feature = "enterprise")]
             (TelemetryAdvisorSample, 0, 0, Scope::Process, false, ""),
+            #[cfg(feature = "enterprise")]
+            (AutoObserveListener, 0, 0, Scope::Process, false, ""),
         ];
         assert_eq!(cases.len(), MemoryConsumer::ALL.len());
         for ((consumer, on_querier, on_ingester, scope, required, legacy_env), listed) in

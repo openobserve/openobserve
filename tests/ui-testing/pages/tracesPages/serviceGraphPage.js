@@ -230,12 +230,13 @@ export class ServiceGraphPage {
 
   // ===== TOPOLOGY API =====
 
-  async getTopologyViaAPI() {
+  async getTopologyViaAPI(params) {
     const orgId = process.env['ORGNAME'] || 'default';
     const baseUrl = process.env['INGESTION_URL'] || process.env['ZO_BASE_URL'];
     const response = await this.page.request.get(
       `${baseUrl}/api/${orgId}/traces/service_graph/topology/current`,
       {
+        params,
         headers: {
           Authorization: 'Basic ' + Buffer.from(
             `${process.env['ZO_ROOT_USER_EMAIL']}:${process.env['ZO_ROOT_USER_PASSWORD']}`
@@ -262,8 +263,8 @@ export class ServiceGraphPage {
     return result.data?.edges?.length || result.data?.data?.edges?.length || 0;
   }
 
-  async findNodeByLabel(label) {
-    const result = await this.getTopologyViaAPI();
+  async findNodeByLabel(label, params) {
+    const result = await this.getTopologyViaAPI(params);
     const nodes = result.data?.nodes || result.data?.data?.nodes || [];
     return nodes.find(n => n.label === label || n.id === label);
   }
