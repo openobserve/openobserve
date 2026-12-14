@@ -1,5 +1,6 @@
 const { test, expect } = require("../utils/enhanced-baseFixtures.js");
 const testLogger = require("../utils/test-logger.js");
+const PageManager = require("../../pages/page-manager.js");
 const {
   createCorrelationOrg,
   deleteOrg,
@@ -92,24 +93,20 @@ test.describe(
 
     test(
       "a log whose service has no correlated trace stream still shows its trace",
-      { tag: ["@bug-17749", "@P2", "@regression", "@logsRegression"] },
+      { tag: ["@bug-17749", "@P2", "@correlation"] },
       async ({ page }) => {
         await openLogsAndQuery(page, org, LOG_STREAM);
         await openFirstRowDialog(page);
-        await page
-          .locator('[data-test="correlated-traces-tab"]')
-          .first()
-          .click();
+        const pm = new PageManager(page);
+        await pm.logsPage.clickCorrelatedTracesTab();
 
-        await expect(
-          page.locator(".telemetry-correlation-traces").first(),
-        ).toBeVisible({ timeout: 60_000 });
-        await expect(
-          page.locator(".telemetry-correlation-traces").first(),
-        ).toContainText(SPAN_NAME);
-        await expect(
-          page.locator('[data-test^="correlation-no-traces-state"]'),
-        ).toHaveCount(0);
+        await expect(pm.logsPage.getCorrelatedTracesView()).toBeVisible({
+          timeout: 60_000,
+        });
+        await expect(pm.logsPage.getCorrelatedTracesView()).toContainText(
+          SPAN_NAME,
+        );
+        await expect(pm.logsPage.getCorrelationNoTracesState()).toHaveCount(0);
       },
     );
   },
