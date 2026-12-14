@@ -34,6 +34,7 @@ use datafusion::{
     prelude::SessionContext,
     sql::{
         parser::Statement as DFStatement,
+        planner::{IdentNormalizer, object_name_to_table_reference},
         unparser::{Unparser, dialect::CustomDialectBuilder},
     },
 };
@@ -47,7 +48,7 @@ use proto::cluster_rpc::SearchQuery;
 use sqlparser::{
     ast::{
         Expr, Join as SqlJoin, OrderBy, Query, Select, SelectItem, SetExpr, SetOperator, Statement,
-        TableFactor, TableWithJoins, VisitMut, VisitorMut,
+        TableFactor, TableWithJoins, VisitMut, VisitorMut, With,
     },
     dialect::PostgreSqlDialect,
     parser::Parser,
@@ -94,8 +95,8 @@ impl StreamWildcards {
         })
     }
 
-    fn wrap(&self, body: &mut Box<SetExpr>, order: &mut Option<OrderBy>) {
-        if !prepare_set(body) {
+    fn wrap(&self, body: &mut Box<SetExpr>, order: &mut Option<OrderBy>, with: Option<&With>) {
+        if !prepare_set(body, with) {
             return;
         }
         let mut inner = self.template.clone();
@@ -125,7 +126,7 @@ impl StreamWildcards {
             }
             _ => return Ok(()),
         };
-        if !needs_expansion(select) {
+        if !needs_expansion(select, None) {
             return Ok(());
         }
         for item in &select.projection {
@@ -217,14 +218,18 @@ impl VisitorMut for StreamWildcards {
                     ..
                 } = cte.query.body.as_mut()
                 {
-                    self.wrap(left, &mut None);
-                    self.wrap(right, &mut None);
+                    self.wrap(left, &mut None, cte.query.with.as_ref());
+                    self.wrap(right, &mut None, cte.query.with.as_ref());
                 } else {
-                    self.wrap(&mut cte.query.body, &mut cte.query.order_by);
+                    self.wrap(
+                        &mut cte.query.body,
+                        &mut cte.query.order_by,
+                        cte.query.with.as_ref(),
+                    );
                 }
             }
         }
-        self.wrap(&mut query.body, &mut query.order_by);
+        self.wrap(&mut query.body, &mut query.order_by, query.with.as_ref());
         ControlFlow::Continue(())
     }
 }
@@ -314,17 +319,17 @@ fn o2_id_is_needed(
 }
 
 // Parentheses alone must not separate an operand from the left projection's field names.
-fn prepare_set(body: &mut SetExpr) -> bool {
+fn prepare_set(body: &mut SetExpr, with: Option<&With>) -> bool {
     match body {
-        SetExpr::Select(select) => needs_expansion(select),
+        SetExpr::Select(select) => needs_expansion(select, with),
         SetExpr::SetOperation { left, right, .. } => {
-            let left = prepare_set(left);
-            let right = prepare_set(right);
+            let left = prepare_set(left, with);
+            let right = prepare_set(right, with);
             left || right
         }
         SetExpr::Query(query) if query.with.is_none() => {
             unwrap_probe(query);
-            prepare_set(&mut query.body)
+            prepare_set(&mut query.body, with)
         }
         _ => false,
     }
@@ -343,22 +348,40 @@ fn unwrap_probe(query: &mut Query) {
     }
 }
 
-fn needs_expansion(select: &Select) -> bool {
+fn needs_expansion(select: &Select, with: Option<&With>) -> bool {
     select
         .projection
         .iter()
         .any(|item| star_span(item).is_some())
-        && select.from.iter().any(has_stream_source)
+        && select.from.iter().any(|from| has_stream_source(from, with))
 }
 
-fn has_stream_source(from: &TableWithJoins) -> bool {
+fn has_stream_source(from: &TableWithJoins, with: Option<&With>) -> bool {
     std::iter::once(&from.relation)
         .chain(from.joins.iter().map(|join| &join.relation))
-        .any(|source| {
-            matches!(
-                source,
-                TableFactor::Table { args: None, .. } | TableFactor::NestedJoin { .. }
-            )
+        .any(|source| match source {
+            TableFactor::Table {
+                name, args: None, ..
+            } => {
+                // Local CTE outputs already have their visible columns. Wrapping them loses
+                // set-operand names.
+                let Some(with) = with else {
+                    return true;
+                };
+                let Ok(table) = object_name_to_table_reference(name.clone(), true) else {
+                    return true;
+                };
+                !with.cte_tables.iter().any(|cte| {
+                    table
+                        == TableReference::bare(
+                            IdentNormalizer::default().normalize(cte.alias.name.clone()),
+                        )
+                })
+            }
+            TableFactor::NestedJoin {
+                table_with_joins, ..
+            } => has_stream_source(table_with_joins, with),
+            _ => false,
         })
 }
 

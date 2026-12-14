@@ -552,6 +552,7 @@ mod tests {
             "INTERSECT SELECT 1, *, 1 FROM logs_a",
             "EXCEPT SELECT 1, *, 1 FROM logs_a",
             "UNION ALL (SELECT 1, *, 1 FROM logs_a LIMIT 5)",
+            "UNION ALL (WITH v AS (SELECT * FROM logs_a) SELECT 1, *, 1 FROM v)",
         ] {
             assert_projection(
                 &format!("{left} {right}"),
