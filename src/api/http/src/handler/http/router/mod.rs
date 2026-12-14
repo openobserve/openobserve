@@ -138,7 +138,7 @@ const AUTORESOLVE_REFUSAL: &str = "AutoResolve needs the AutoResolve permission;
 /// named `secrets`.
 const SECRETS_STREAM_SUFFIXES: [&str; 5] =
     ["_multi", "_json", "_around", "_values", "traces/values/dag"];
-const SECRETS_SEARCH_SUFFIXES: [&str; 2] = ["_around_multi", "traces/values/details"];
+const SECRETS_SEARCH_SUFFIXES: [&str; 1] = ["traces/values/details"];
 
 /// A rerouted request's original extensions, restored under the inner router's params and route.
 #[derive(Clone)]
@@ -3403,7 +3403,6 @@ fn search_routes() -> Router {
 #[cfg_attr(not(feature = "enterprise"), allow(unused_variables))]
 fn search_routes_with(llm_eval: bool) -> Router {
     let stream_routes = Router::new()
-        .route("/{org_id}/{stream_names}/_around_multi", get(search::multi_streams::around_multi))
         .route("/{org_id}/{stream_name}/traces/{trace_id}/details", get(traces::details::get_trace_details));
     let stream_routes = with_secrets_stream_aliases(stream_routes, &SECRETS_SEARCH_SUFFIXES);
     let router = stream_routes
