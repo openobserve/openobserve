@@ -38,6 +38,30 @@ export default class DashboardNotices {
     return this.page.locator(`[data-test="panel-notice-chip-${id}"]`);
   }
 
+  panelByTitle(title) {
+    return this.page.locator(`[data-test="dashboard-panel-container"][data-test-panel-title="${title}"]`);
+  }
+
+  /** An alert list panel's empty state, whose title is the panel's No data text when one is set. */
+  panelAlertListEmpty(title) {
+    return this.panelByTitle(title).locator('[data-test="dashboard-alert-list-panel-empty"]');
+  }
+
+  /** A notice chip inside one dashboard panel, e.g. panelNoticeChip("box", "boxplot-capped"). */
+  panelNoticeChip(title, id) {
+    return this.panelByTitle(title).locator(`[data-test="panel-notice-chip-${id}"]`);
+  }
+
+  /** A panel's error icon, which only renders when its query or renderer failed. */
+  panelErrorIcon(title) {
+    return this.panelByTitle(title).locator('[data-test="panel-error-data"]');
+  }
+
+  /** The flame graph plot of one panel, rendered only once the graph has data. */
+  panelFlameGraphPlot(title) {
+    return this.panelByTitle(title).locator('[data-test="dashboard-flame-graph-panel"] [data-test="flame-graph-plot"]');
+  }
+
   /** Notice tooltip body, e.g. noticeContent("series-cap"). */
   noticeContent(id) {
     return this.page.locator(`[data-test="panel-notice-content-${id}"]`);

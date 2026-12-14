@@ -109,6 +109,7 @@
       "dashboard-config-legends.spec.js",
       "dashboard-config-line-style.spec.js",
       "dashboard-config-markline.spec.js",
+      "dashboard-config-tooltip-time-format.spec.js",
       "dashboard-config-unit-locale.spec.js",
       "dashboard-legends-copy.spec.js",
       "dashboard-multi-y-axis.spec.js",
@@ -761,7 +762,8 @@
       "diagnosis.spec.js",
       "first-event.spec.js",
       "legacy-pages.spec.js",
-      "token-picker.spec.js"
+      "token-picker.spec.js",
+      "empty-org-first-run.spec.js"
     ],
     "disabled": []
   },
