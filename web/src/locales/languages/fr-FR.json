@@ -9562,6 +9562,10 @@
     "chartTooltipSingle": "Série unique",
     "chartTooltipAll": "Toutes les séries",
     "tooltipSort": "Ordre de l'info-bulle",
+    "tooltipTimeFormat": "Format de l'heure de l'info-bulle",
+    "tooltipTimeFormatDateTime": "Date et heure",
+    "tooltipTimeFormatDate": "Date uniquement",
+    "tooltipTimeFormatTime": "Heure uniquement",
     "sortNone": "Aucun",
     "sortUnsorted": "Non trié",
     "connectNullsThreshold": "Relier les trous jusqu'à (secondes)",
@@ -30204,7 +30208,6 @@
     "rotationPreviewEmpty": "Choisissez des personnes et une première passation pour voir qui est en astreinte et quand.",
     "rotationPreviewNow": "Maintenant – {until}",
     "defaultRotationName": "Rotation",
-    "teamCreatedWithoutMembers": "L'équipe a été créée, mais ses membres n'ont pas pu être ajoutés. Ajoutez-les dans l'onglet Membres.",
     "teamCreatedWithoutRotation": "L'équipe et ses membres ont été créés, mais la rotation n'a pas pu être enregistrée. Configurez-la dans l'onglet Planning.",
     "membersNextStep": "Étape suivante : ouvrez le planning pour définir qui est principal et à quelle fréquence a lieu la passation.",
     "scheduleNeedsMembers": "Ajoutez d'abord des personnes dans l'onglet Membres — une rotation ne peut contenir que des personnes faisant partie de l'équipe.",
@@ -40239,6 +40242,7 @@
       "gateAge": "Pas encore considéré comme inutilisé : le flux est plus récent que la fenêtre de {window} jours."
     },
     "period": {
+      "patternCoverage": "Les motifs de texte couvrent {covered} des {days} derniers jours",
       "queries": "Requêtes : {days} derniers jours",
       "sizes": "{queries} · Tailles : {files} fichiers échantillonnés sur les 7 derniers jours, {time}",
       "values": "Lignes : dernières 24 heures, interrogées lorsque vous ouvrez un champ",

@@ -125,6 +125,66 @@ impl SearchCtx {
             .with_dashboard_info(get_dashboard_info_from_request(&self.url_query))
     }
 
+    /// Reads, authorizes and field-checks a search request into its search, its page shape and
+    /// the streams its SQL reads, which a failed search's suggestions use.
+    pub(crate) async fn check(
+        &self,
+        mut req: Request,
+        resource: fn(Option<SearchEventType>) -> StreamPermissionResourceType,
+    ) -> Result<(SearchInput, PageShape, Vec<String>), Refusal> {
+        let stream_names = self.read_request(&mut req)?;
+
+        let histogram = if get_is_ui_histogram_from_request(&self.url_query) {
+            let converted = convert_ui_histogram(self, &stream_names, &mut req).await;
+            Some(converted.map_err(|e| Refusal::error(e, &self.trace_id))?)
+        } else {
+            None
+        };
+
+        let clear_cache = (self.cache == CacheMode::Refresh).then_some(stream_names.as_slice());
+        let query_fn = req.query.query_fn.as_deref();
+        authorize(
+            self,
+            resource(req.search_type),
+            &req.query.sql,
+            query_fn.as_slice(),
+            clear_cache,
+        )
+        .await?;
+
+        if get_bool_from_request(&self.url_query, "validate") {
+            for stream_name in &stream_names {
+                validate_query_fields(&self.org_id, stream_name, self.stream_type, &req.query.sql)
+                    .await
+                    .map_err(|e| Refusal::error(e, &self.trace_id))?;
+            }
+        }
+
+        let is_ui = req.search_type == Some(SearchEventType::UI);
+        let shape = PageShape { is_ui, histogram };
+        Ok((self.search_input(req, self.cache), shape, stream_names))
+    }
+
+    /// Decodes `req`, applies the URL's search type, and returns the streams it reads.
+    pub(crate) fn read_request(&self, req: &mut Request) -> Result<Vec<String>, Refusal> {
+        let (trace_id, url_query) = (&self.trace_id, &self.url_query);
+        req.decode()
+            .map_err(|e| Refusal::error(e.into(), trace_id))?;
+
+        let stream_names =
+            resolve_stream_names(&req.query.sql).map_err(|e| Refusal::error(e.into(), trace_id))?;
+        req.search_type = get_client_search_type(req.search_type, url_query)
+            .map_err(|e| Refusal::error(e.into(), trace_id))?;
+
+        if req.search_event_context.is_none() {
+            req.search_event_context = req.search_type.as_ref().and_then(|event_type| {
+                get_search_event_context_from_request(event_type, url_query)
+            });
+        }
+
+        Ok(stream_names)
+    }
+
     /// Audits this request as a POST to `route` (the path after `/api/{org_id}/`) with `body`.
     #[cfg(feature = "enterprise")]
     pub(crate) fn with_audit(mut self, route: &str, body: &[u8]) -> Self {
@@ -248,78 +308,6 @@ struct UiHistogram {
     breakdown_field: Option<String>,
 }
 
-/// A `_search` or `_search_stream` request that passed every check and is ready to run.
-pub(crate) struct Prepared {
-    pub(crate) input: SearchInput,
-    pub(crate) shape: PageShape,
-    /// The streams the SQL reads, for the field suggestions of a failed search.
-    pub(crate) stream_names: Vec<String>,
-}
-
-/// Prepares, authorizes and, with `validate`, field-checks a `_search` or `_search_stream`
-/// request, converting a UI histogram. `resource` picks the grant from the resolved search type.
-pub(crate) async fn prepare_search(
-    ctx: &SearchCtx,
-    mut req: Request,
-    resource: fn(Option<SearchEventType>) -> StreamPermissionResourceType,
-) -> Result<Prepared, Refusal> {
-    let stream_names = prepare(ctx, &mut req)?;
-
-    let histogram = if get_is_ui_histogram_from_request(&ctx.url_query) {
-        let converted = convert_ui_histogram(ctx, &stream_names, &mut req).await;
-        Some(converted.map_err(|e| Refusal::error(e, &ctx.trace_id))?)
-    } else {
-        None
-    };
-
-    let clear_cache = (ctx.cache == CacheMode::Refresh).then_some(stream_names.as_slice());
-    let query_fn = req.query.query_fn.as_deref();
-    authorize(
-        ctx,
-        resource(req.search_type),
-        &req.query.sql,
-        query_fn.as_slice(),
-        clear_cache,
-    )
-    .await?;
-
-    if get_bool_from_request(&ctx.url_query, "validate") {
-        for stream_name in &stream_names {
-            validate_query_fields(&ctx.org_id, stream_name, ctx.stream_type, &req.query.sql)
-                .await
-                .map_err(|e| Refusal::error(e, &ctx.trace_id))?;
-        }
-    }
-
-    let is_ui = req.search_type == Some(SearchEventType::UI);
-    Ok(Prepared {
-        input: ctx.search_input(req, ctx.cache),
-        shape: PageShape { is_ui, histogram },
-        stream_names,
-    })
-}
-
-/// Decodes `req`, applies the URL's search type, and returns the streams it reads.
-pub(crate) fn prepare(ctx: &SearchCtx, req: &mut Request) -> Result<Vec<String>, Refusal> {
-    let (trace_id, url_query) = (&ctx.trace_id, &ctx.url_query);
-    req.decode()
-        .map_err(|e| Refusal::error(e.into(), trace_id))?;
-
-    let stream_names =
-        resolve_stream_names(&req.query.sql).map_err(|e| Refusal::error(e.into(), trace_id))?;
-    req.search_type = get_client_search_type(req.search_type, url_query)
-        .map_err(|e| Refusal::error(e.into(), trace_id))?;
-
-    if req.search_event_context.is_none() {
-        req.search_event_context = req
-            .search_type
-            .as_ref()
-            .and_then(|event_type| get_search_event_context_from_request(event_type, url_query));
-    }
-
-    Ok(stream_names)
-}
-
 /// Rewrites a UI histogram request into its histogram query.
 async fn convert_ui_histogram(
     ctx: &SearchCtx,
@@ -429,7 +417,7 @@ mod tests {
     use hashbrown::HashMap;
     use openobserve_core::auth::UserEmail;
 
-    use super::{SearchCtx, prepare_search};
+    use super::SearchCtx;
     use crate::search::utils::StreamPermissionResourceType;
 
     static SEEN: Mutex<Option<Option<SearchEventType>>> = Mutex::new(None);
@@ -454,7 +442,7 @@ mod tests {
         let mut req = Request::default();
         req.query.sql = "SELECT * FROM logs".to_string();
 
-        assert!(prepare_search(&ctx, req, record).await.is_ok());
+        assert!(ctx.check(req, record).await.is_ok());
         assert_eq!(*SEEN.lock().unwrap(), Some(Some(SearchEventType::Insights)));
     }
 }

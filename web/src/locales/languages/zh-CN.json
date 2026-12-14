@@ -9562,6 +9562,10 @@
     "chartTooltipSingle": "单个",
     "chartTooltipAll": "所有序列",
     "tooltipSort": "提示框排序",
+    "tooltipTimeFormat": "提示框时间格式",
+    "tooltipTimeFormatDateTime": "日期和时间",
+    "tooltipTimeFormatDate": "仅日期",
+    "tooltipTimeFormatTime": "仅时间",
     "sortNone": "无",
     "sortUnsorted": "不排序",
     "connectNullsThreshold": "连接间隔上限（秒）",
@@ -30204,7 +30208,6 @@
     "rotationPreviewEmpty": "选择人员并确定首次交接时间，即可查看谁在何时值班。",
     "rotationPreviewNow": "现在 – {until}",
     "defaultRotationName": "轮班",
-    "teamCreatedWithoutMembers": "团队已创建，但无法添加其成员。请在“成员”标签页中添加他们。",
     "teamCreatedWithoutRotation": "团队及其成员已创建，但轮班未能保存。请在“排班”标签页中进行设置。",
     "membersNextStep": "下一步：打开“排班”，指明谁是主要值班人以及多久交接一次。",
     "scheduleNeedsMembers": "请先在“成员”标签页中添加人员——轮班只能包含已在团队中的人员。",
@@ -40239,6 +40242,7 @@
       "gateAge": "尚未判定为未使用：该数据流的存续时间短于 {window} 天窗口。"
     },
     "period": {
+      "patternCoverage": "最近 {days} 天中，文本模式统计覆盖了 {covered} 天",
       "queries": "查询：最近 {days} 天",
       "sizes": "{queries} · 大小：从最近 7 天采样的 {files} 个文件，{time}",
       "values": "行数：最近 24 小时，打开字段时查询",

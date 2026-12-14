@@ -689,6 +689,7 @@ pub async fn authentication(
         delegated: None,
         fleet_id: None,
         target: None,
+        v2: Default::default(),
     };
 
     let mut resp = SignInResponse::default();
@@ -909,6 +910,7 @@ pub async fn get_presigned_url(
             delegated: None,
             fleet_id: None,
             target: None,
+            v2: Default::default(),
         };
         audit(audit_message).await;
     }
@@ -956,6 +958,7 @@ pub async fn get_auth(
             delegated: None,
             fleet_id: None,
             target: None,
+            v2: Default::default(),
         };
 
         let (name, password) = {

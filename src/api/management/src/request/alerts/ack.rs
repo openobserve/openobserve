@@ -22,9 +22,12 @@ use axum::{
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
 };
-use config::meta::alerts::ack::{
-    AckConflict, AckListResponse, AckRequest, AckResponse, AckSource, ActRefusal,
-    ProblemAckRequest, UnackRequest, UnackResponse,
+use config::meta::{
+    alerts::ack::{
+        AckConflict, AckListResponse, AckRequest, AckResponse, AckSource, ActRefusal,
+        ProblemAckRequest, UnackRequest, UnackResponse,
+    },
+    audit::{AuditChange, ChangeAction, ObjectType},
 };
 use openobserve_api_common::{auth::delegation::DelegatedCaller, extractors::Headers};
 use openobserve_core::{
@@ -326,8 +329,34 @@ pub(crate) async fn act_on(
         return error_response(e);
     }
     match act(problem, actor, verb, source).await {
-        Ok(body) => MetaHttpResponse::json(body),
+        Ok(body) => {
+            let changed = body.get("changed").and_then(serde_json::Value::as_bool);
+            let change = ack_change(problem, verb).if_changed(changed.unwrap_or(true));
+            change.attach(MetaHttpResponse::json(body))
+        }
         Err(e) => error_response(e),
+    }
+}
+
+/// The change an ack verb makes, on the incident when the problem is one, else on the alert.
+pub(crate) fn ack_change(problem: &Problem, verb: Verb) -> AuditChange {
+    let action = match verb {
+        Verb::Acknowledge | Verb::TakeOver => ChangeAction::Ack,
+        Verb::Unack | Verb::HandOff => ChangeAction::Update,
+        Verb::Resolve => ChangeAction::Resolve,
+    };
+    let (object_type, object_id) = problem_object(problem);
+    AuditChange::acted(object_type, object_id, action)
+}
+
+/// The audit object a problem's change rows name: its incident, alert or composite alert.
+pub(crate) fn problem_object(problem: &Problem) -> (ObjectType, &str) {
+    match problem {
+        Problem::Incident { incident_id, .. } => (ObjectType::Incident, incident_id),
+        Problem::Firing { target, .. } if target.composite => {
+            (ObjectType::CompositeAlert, &target.alert_id)
+        }
+        Problem::Firing { target, .. } => (ObjectType::Alert, &target.alert_id),
     }
 }
 
@@ -473,6 +502,35 @@ mod tests {
             source_of(ack_source(None, &session())),
             MuteSource::Openobserve
         );
+    }
+
+    #[test]
+    fn a_problem_names_its_incident_alert_or_composite_alert() {
+        let firing = |composite| Problem::Firing {
+            target: ack::AckTarget {
+                org_id: "acme".to_string(),
+                alert_id: "a1".to_string(),
+                name: "cpu".to_string(),
+                folder_id: "default".to_string(),
+                multi_alert: false,
+                composite,
+                silence_micros: 0,
+                evaluates_through_silence: false,
+            },
+            groups: Groups::All,
+        };
+        let incident = Problem::Incident {
+            org_id: "acme".to_string(),
+            incident_id: "i1".to_string(),
+        };
+        let cases = [
+            (firing(false), (ObjectType::Alert, "a1")),
+            (firing(true), (ObjectType::CompositeAlert, "a1")),
+            (incident, (ObjectType::Incident, "i1")),
+        ];
+        for (problem, want) in cases {
+            assert_eq!(problem_object(&problem), want);
+        }
     }
 
     #[test]

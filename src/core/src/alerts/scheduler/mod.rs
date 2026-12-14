@@ -18,8 +18,6 @@ use config::get_config;
 mod calibration;
 pub mod handlers;
 #[cfg(feature = "enterprise")]
-pub mod query_optimization_recommendation;
-#[cfg(feature = "enterprise")]
 mod siem;
 mod telemetry_advisor;
 pub mod worker;

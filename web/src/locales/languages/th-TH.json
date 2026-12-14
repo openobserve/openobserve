@@ -9562,6 +9562,10 @@
     "chartTooltipSingle": "รายการเดียว",
     "chartTooltipAll": "ทุกซีรีส์",
     "tooltipSort": "ลำดับในทูลทิป",
+    "tooltipTimeFormat": "รูปแบบเวลาในทูลทิป",
+    "tooltipTimeFormatDateTime": "วันที่และเวลา",
+    "tooltipTimeFormatDate": "วันที่เท่านั้น",
+    "tooltipTimeFormatTime": "เวลาเท่านั้น",
     "sortNone": "ไม่มี",
     "sortUnsorted": "ไม่เรียงลำดับ",
     "connectNullsThreshold": "เชื่อมช่องว่างไม่เกิน (วินาที)",
@@ -30202,7 +30206,6 @@
     "rotationPreviewEmpty": "Pick people and a first handover to see who is on when.",
     "rotationPreviewNow": "ตอนนี้ – {until}",
     "defaultRotationName": "Rotation",
-    "teamCreatedWithoutMembers": "The team was created, but its members could not be added. Add them on the Members tab.",
     "teamCreatedWithoutRotation": "The team and its members were created, but the rotation could not be saved. Set it on the Schedule tab.",
     "membersNextStep": "Next: open Schedule to say who is Primary and how often it hands over.",
     "scheduleNeedsMembers": "Add people on the Members tab first — a rotation can only contain people who are on the team.",
@@ -40237,6 +40240,7 @@
       "gateAge": "ยังไม่ถูกตัดสินว่าไม่ได้ใช้งาน: สตรีมมีอายุน้อยกว่าช่วง {window} วัน."
     },
     "period": {
+      "patternCoverage": "วิเคราะห์รูปแบบข้อความแล้ว {covered} วันจาก {days} วันที่ผ่านมา",
       "queries": "คิวรี: {days} วันที่ผ่านมา",
       "sizes": "{queries} · ขนาด: สุ่มตัวอย่าง {files} ไฟล์จาก 7 วันที่ผ่านมา, {time}",
       "values": "แถว: 24 ชั่วโมงล่าสุด, จะคิวรีเมื่อคุณเปิดฟิลด์",

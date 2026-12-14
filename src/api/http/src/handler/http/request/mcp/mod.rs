@@ -510,6 +510,7 @@ fn called_tool(request: &MCPRequest) -> Option<String> {
         (status = 204, description = "Session terminated"),
     ),
     extensions(
+        ("x-o2-ratelimit" = json!({"module": "mcp", "operation": "delete"})),
         ("x-o2-mcp" = json!({"enabled": false}))
     ),
 )]
@@ -523,7 +524,7 @@ pub async fn handle_mcp_delete(Path(_org_id): Path<String>) -> Response {
 
 /// Handler for MCP GET requests (streaming)
 #[utoipa::path(
-    post,
+    get,
     path = "/{org_id}/mcp",
     context_path = "/api",
     tag = "MCP",

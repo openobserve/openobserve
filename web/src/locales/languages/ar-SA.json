@@ -9562,6 +9562,10 @@
     "chartTooltipSingle": "فردي",
     "chartTooltipAll": "كل السلاسل",
     "tooltipSort": "ترتيب التلميح",
+    "tooltipTimeFormat": "تنسيق الوقت في التلميح",
+    "tooltipTimeFormatDateTime": "التاريخ والوقت",
+    "tooltipTimeFormatDate": "التاريخ فقط",
+    "tooltipTimeFormatTime": "الوقت فقط",
     "sortNone": "بلا",
     "sortUnsorted": "بدون ترتيب",
     "connectNullsThreshold": "وصل الفجوات حتى (ثوانٍ)",
@@ -30204,7 +30208,6 @@
     "rotationPreviewEmpty": "اختر الأشخاص وأول تسليم لمعرفة من في المناوبة ومتى.",
     "rotationPreviewNow": "الآن – {until}",
     "defaultRotationName": "تناوب",
-    "teamCreatedWithoutMembers": "تم إنشاء الفريق، لكن تعذرت إضافة أعضائه. أضفهم في تبويب الأعضاء.",
     "teamCreatedWithoutRotation": "تم إنشاء الفريق وأعضائه، لكن تعذر حفظ التناوب. حدده في تبويب الجدول.",
     "membersNextStep": "التالي: افتح الجدول لتحديد من هو الأساسي وتكرار التناوب.",
     "scheduleNeedsMembers": "أضف الأشخاص في تبويب الأعضاء أولًا — لا يمكن أن يحتوي التناوب إلا على أشخاص من الفريق.",
@@ -40239,6 +40242,7 @@
       "gateAge": "لم يُصنَّف كغير مستخدم بعد: عمر التدفق أقل من نافذة {window} يوم."
     },
     "period": {
+      "patternCoverage": "تغطي أنماط النص {covered} من آخر {days} يومًا",
       "queries": "الاستعلامات: آخر {days} أيام",
       "sizes": "{queries} · الأحجام: تم أخذ عينات من {files} ملفات من آخر 7 أيام، {time}",
       "values": "الصفوف: آخر 24 ساعة، يتم الاستعلام عنها عند فتح حقل",

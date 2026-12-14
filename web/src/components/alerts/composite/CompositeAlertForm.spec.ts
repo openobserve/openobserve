@@ -130,6 +130,23 @@ describe("CompositeAlertForm", () => {
     );
   });
 
+  it("asks a fresh composite for sub-alerts instead of calling it invalid", async () => {
+    const wrapper = mountForm(
+      draft({
+        children: [],
+        composite_condition: {
+          expression: "",
+          warning_counts_as_firing: true,
+          stale_child_policy: "use_last_state",
+        },
+      }),
+    );
+    await flushPromises();
+
+    expect(wrapper.text()).toContain(i18n.global.t("alerts.composite.previewEmpty"));
+    expect(wrapper.text()).not.toContain(i18n.global.t("alerts.composite.invalidExpression"));
+  });
+
   it("defaults Warning to firing and stale children to explicit use-last-state", () => {
     const wrapper = mountForm(draft());
 

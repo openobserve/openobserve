@@ -9562,6 +9562,10 @@
     "chartTooltipSingle": "Tekli",
     "chartTooltipAll": "Tüm seriler",
     "tooltipSort": "Araç ipucu sırası",
+    "tooltipTimeFormat": "Araç ipucu zaman biçimi",
+    "tooltipTimeFormatDateTime": "Tarih ve saat",
+    "tooltipTimeFormatDate": "Yalnızca tarih",
+    "tooltipTimeFormatTime": "Yalnızca saat",
     "sortNone": "Yok",
     "sortUnsorted": "Sıralanmamış",
     "connectNullsThreshold": "Boşlukları şu süreye kadar bağla (saniye)",
@@ -30204,7 +30208,6 @@
     "rotationPreviewEmpty": "Kimin ne zaman nöbette olduğunu görmek için kişileri ve bir ilk deviri seç.",
     "rotationPreviewNow": "Şimdi – {until}",
     "defaultRotationName": "Rotasyon",
-    "teamCreatedWithoutMembers": "Ekip oluşturuldu, ancak üyeleri eklenemedi. Onları Üyeler sekmesinden ekle.",
     "teamCreatedWithoutRotation": "Ekip ve üyeleri oluşturuldu, ancak rotasyon kaydedilemedi. Rotasyonu Zamanlama sekmesinde ayarla.",
     "membersNextStep": "Sıradaki adım: Kimin Birincil olduğunu ve nöbetin ne sıklıkla değişeceğini ayarlamak için Zamanlama'yı aç.",
     "scheduleNeedsMembers": "Önce Üyeler sekmesine kişi ekle — bir rotasyon yalnızca ekipteki kişileri içerebilir.",
@@ -40239,6 +40242,7 @@
       "gateAge": "Henüz kullanılmıyor olarak değerlendirilmedi: akış {window} günlük pencereden daha yeni."
     },
     "period": {
+      "patternCoverage": "Metin kalıpları son {days} günün {covered} gününü kapsıyor",
       "queries": "Sorgular: son {days} gün",
       "sizes": "{queries} · Boyutlar: son 7 günden {files} dosya örneklendi, {time}",
       "values": "Satırlar: son 24 saat, bir alanı açtığınızda sorgulanır",

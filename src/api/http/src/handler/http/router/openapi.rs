@@ -851,6 +851,7 @@ struct SearchDashboardPaths;
     service_accounts::delete,
     mcp::handle_mcp_post,
     mcp::handle_mcp_get,
+    mcp::handle_mcp_delete,
     mcp::oauth_authorization_server_metadata,
 ))]
 struct AlertPaths;
@@ -1667,6 +1668,8 @@ struct EnterpriseDatasetPaths;
     openobserve_api_management::request::oncall::get_contact,
     openobserve_api_management::request::oncall::get_escalation_preview,
     openobserve_api_management::request::oncall::get_escalation_progress,
+    openobserve_api_management::request::oncall::get_leave_impact,
+    openobserve_api_management::request::oncall::get_team_delete_blocker,
     openobserve_api_management::request::oncall::get_policy,
     openobserve_api_management::request::oncall::get_prior_causes,
     openobserve_api_management::request::oncall::get_resolved_schedule,

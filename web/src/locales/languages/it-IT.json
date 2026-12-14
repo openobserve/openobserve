@@ -9562,6 +9562,10 @@
     "chartTooltipSingle": "Singola",
     "chartTooltipAll": "Tutte le serie",
     "tooltipSort": "Ordine del tooltip",
+    "tooltipTimeFormat": "Formato orario del tooltip",
+    "tooltipTimeFormatDateTime": "Data e ora",
+    "tooltipTimeFormatDate": "Solo data",
+    "tooltipTimeFormatTime": "Solo ora",
     "sortNone": "Nessuno",
     "sortUnsorted": "Non ordinato",
     "connectNullsThreshold": "Collega gli intervalli fino a (secondi)",
@@ -30204,7 +30208,6 @@
     "rotationPreviewEmpty": "Scegli le persone e un primo passaggio di consegne per vedere chi è di turno e quando.",
     "rotationPreviewNow": "Ora – {until}",
     "defaultRotationName": "Rotazione",
-    "teamCreatedWithoutMembers": "Il team è stato creato, ma non è stato possibile aggiungere i membri. Aggiungili nella scheda Membri.",
     "teamCreatedWithoutRotation": "Il team e i suoi membri sono stati creati, ma non è stato possibile salvare la rotazione. Configurala nella scheda Pianificazione.",
     "membersNextStep": "Prossimo: apri Pianificazione per indicare chi è il Primario e con quale frequenza avviene il passaggio di turno.",
     "scheduleNeedsMembers": "Aggiungi prima le persone nella scheda Membri: una rotazione può contenere solo persone del team.",
@@ -40239,6 +40242,7 @@
       "gateAge": "Non ancora giudicato inutilizzato: lo stream è più recente della finestra di {window} giorni."
     },
     "period": {
+      "patternCoverage": "I modelli di testo coprono {covered} degli ultimi {days} giorni",
       "queries": "Query: ultimi {days} giorni",
       "sizes": "{queries} · Dimensioni: {files} file campionati negli ultimi 7 giorni, {time}",
       "values": "Righe: ultime 24 ore, interrogate quando apri un campo",

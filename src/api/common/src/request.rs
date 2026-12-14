@@ -13,6 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+use config::meta::audit::{AuditChange, ChangeAction, ObjectType};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -39,9 +40,61 @@ pub fn validate_time_range(start_time: i64, end_time: i64) -> Result<(), &'stati
     Ok(())
 }
 
+/// Records one change row per object a bulk request changed; the mark it returns leaves the
+/// request row without an action, so each change counts once.
+#[cfg_attr(not(feature = "enterprise"), allow(unused_variables))]
+pub fn bulk_change<S: AsRef<str>>(
+    org_id: &str,
+    action: ChangeAction,
+    changed: impl IntoIterator<Item = (ObjectType, S)>,
+) -> AuditChange {
+    #[cfg(feature = "enterprise")]
+    for (object_type, id) in changed {
+        audit::record_change(audit::Change::new(org_id, object_type, id.as_ref(), action));
+    }
+    AuditChange::default().if_changed(false)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn a_bulk_change_names_each_changed_object_and_its_request() {
+        use config::meta::audit::{AUDIT_CTX, AuditCtx, Channel};
+
+        let capture = audit::capture_changes();
+        let ctx = AuditCtx::user("u@example.com", Channel::Api, "req-1");
+        let changed = [
+            (ObjectType::Alert, "a1"),
+            (ObjectType::CompositeAlert, "c1"),
+        ];
+        let mark = AUDIT_CTX.sync_scope(std::cell::RefCell::new(ctx), || {
+            bulk_change("o1", ChangeAction::Delete, changed)
+        });
+        let rows: Vec<_> = capture
+            .take()
+            .into_iter()
+            .map(|row| {
+                (
+                    row.v2.object_type,
+                    row.v2.object_id,
+                    row.v2.action,
+                    row.v2.caused_by,
+                )
+            })
+            .collect();
+        let row = |object_type: &str, id: &str| {
+            let (t, id) = (Some(object_type.to_string()), Some(id.to_string()));
+            (t, id, Some(ChangeAction::Delete), Some("req-1".to_string()))
+        };
+        assert_eq!(rows, vec![row("alert", "a1"), row("composite_alert", "c1")]);
+        assert!(
+            mark.unchanged,
+            "the request row must not count the change again"
+        );
+    }
 
     #[test]
     fn test_validate_time_range() {

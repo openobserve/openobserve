@@ -369,10 +369,14 @@ pub fn panel_sources_with(
             .and_then(|j| j.as_array())
             .into_iter()
             .flatten();
-        for named in fields.into_iter().chain(joins) {
+        let named_streams = fields
+            .map(|f| (f, stream_type))
+            .into_iter()
+            .chain(joins.map(|j| (j, join_stream_type(j, stream_type))));
+        for (named, named_type) in named_streams {
             let name = named.get("stream").and_then(|s| s.as_str());
             let filled = name.map(|name| fill(name, QueryLanguage::Sql));
-            if let Some(source) = stream_name_source(org_id, filled.as_deref(), stream_type, values)
+            if let Some(source) = stream_name_source(org_id, filled.as_deref(), named_type, values)
             {
                 sources.push(source);
             }
@@ -1356,6 +1360,14 @@ fn json_stream_type(value: &serde_json::Value, fallback: StreamType) -> StreamTy
         .map_or(fallback, StreamType::from)
 }
 
+/// A join of another stream type names it in `streamType`; without one it reads the panel's type.
+fn join_stream_type(join: &serde_json::Value, panel_type: StreamType) -> StreamType {
+    join.get("streamType")
+        .and_then(|t| t.as_str())
+        .filter(|t| !t.is_empty())
+        .map_or(panel_type, StreamType::from)
+}
+
 fn stream_name_source(
     org_id: &str,
     name: Option<&str>,
@@ -1609,6 +1621,24 @@ mod tests {
             resolved_names(&with_report)[0],
             "o1/logs/report_stream".to_string()
         );
+    }
+
+    #[test]
+    fn a_join_of_another_stream_type_is_checked_as_that_type() {
+        let dashboard = json!({"tabs": [{"panels": [{"queryType": "sql", "queries": [{
+            "query": "SELECT count(*) FROM \"app\" LEFT JOIN metrics.\"cpu\" AS stream_0 ON app.host = stream_0.host",
+            "fields": {"stream": "app", "stream_type": "logs"},
+            "joins": [
+                {"stream": "cpu", "streamType": "metrics"},
+                {"stream": "orders"},
+            ],
+        }]}]}]});
+
+        let names = resolved_names(&dashboard_sources("o1", &dashboard, None, &[]));
+        let reads = |name: &str| names.iter().any(|n| n == name);
+        assert!(reads("o1/metrics/cpu"), "{names:?}");
+        assert!(reads("o1/logs/orders"), "{names:?}");
+        assert!(!reads("o1/logs/cpu"), "{names:?}");
     }
 
     #[test]

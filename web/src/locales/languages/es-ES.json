@@ -9562,6 +9562,10 @@
     "chartTooltipSingle": "Individual",
     "chartTooltipAll": "Todas las series",
     "tooltipSort": "Orden de la información emergente",
+    "tooltipTimeFormat": "Formato de hora de la información emergente",
+    "tooltipTimeFormatDateTime": "Fecha y hora",
+    "tooltipTimeFormatDate": "Solo fecha",
+    "tooltipTimeFormatTime": "Solo hora",
     "sortNone": "Ninguno",
     "sortUnsorted": "Sin ordenar",
     "connectNullsThreshold": "Conectar huecos de hasta (segundos)",
@@ -30204,7 +30208,6 @@
     "rotationPreviewEmpty": "Elige personas y un primer relevo para ver quién está de guardia y cuándo.",
     "rotationPreviewNow": "Ahora – {until}",
     "defaultRotationName": "Rotación",
-    "teamCreatedWithoutMembers": "El equipo se creó, pero no se pudieron añadir sus miembros. Añádelos en la pestaña Miembros.",
     "teamCreatedWithoutRotation": "El equipo y sus miembros se crearon, pero no se pudo guardar la rotación. Configúrala en la pestaña Horario.",
     "membersNextStep": "Siguiente: abre la pestaña Horario para indicar quién es la persona principal y cada cuánto se hace el relevo.",
     "scheduleNeedsMembers": "Añade primero personas en la pestaña Miembros: una rotación solo puede contener a personas que formen parte del equipo.",
@@ -40239,6 +40242,7 @@
       "gateAge": "Aún no se ha determinado que esté sin uso: el stream es más reciente que la ventana de {window} días."
     },
     "period": {
+      "patternCoverage": "Los patrones de texto cubren {covered} de los últimos {days} días",
       "queries": "Consultas: últimos {days} días",
       "sizes": "{queries} · Tamaños: {files} archivos muestreados de los últimos 7 días, {time}",
       "values": "Filas: últimas 24 horas; se consultan al abrir un campo",

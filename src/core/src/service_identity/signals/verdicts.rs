@@ -2378,6 +2378,7 @@ mod tests {
             ..Default::default()
         })
         .collect();
+        crate::traces::service_identity::enable_for_tests();
         infra::db::create_table().await.unwrap();
         crate::traces::handle_otlp_request(
             org,
