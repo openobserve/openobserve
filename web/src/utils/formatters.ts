@@ -239,8 +239,7 @@ export function formatDuration(ms: number) {
   const days = (Number(hours) / 24).toFixed(2);
   const leftoverHours = (Number(hours) % 24).toFixed(2);
 
-  if (ms >= 86400000)
-    return gt("common.daysHrShort", { days, hours: leftoverHours });
+  if (ms >= 86400000) return gt("common.daysHrShort", { days, hours: leftoverHours });
   if (ms >= 3600000) return gt("common.hrShort", { count: hours });
   if (ms >= 60000) return gt("common.minShort", { count: minutes });
   return gt("common.secShort", { count: seconds });

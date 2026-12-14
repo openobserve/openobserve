@@ -780,7 +780,7 @@ if .severity == "error" {
       });
 
       it("should format duration in days", () => {
-        expect(formatDuration(172800000)).toBe("2.00 days 48.00 hr");
+        expect(formatDuration(172800000)).toBe("2.00 days 0.00 hr");
       });
     });
 
