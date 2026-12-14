@@ -249,7 +249,15 @@ test.describe("Logs filter bar and query editor (#17052)", () => {
 
   test(
     "#17052 P3: recent searches show short times, reopen when an edit empties the editor and stay closed after Escape",
-    { tag: ["@bug-17052", "@P3", "@regression", "@logsRegression"] },
+    {
+      tag: [
+        "@bug-17052",
+        "@bug-17869",
+        "@P3",
+        "@regression",
+        "@logsRegression",
+      ],
+    },
     async ({ page }) => {
       await pm.logsPage.openLogsInQueryEditor(STREAM);
       await pm.logsPage.waitForStreamFieldsLoaded("group");
@@ -302,6 +310,7 @@ test.describe("Logs filter bar and query editor (#17052)", () => {
       expect(
         (await pm.logsPage.recentSearchesDropdownShowCount()) -
           shownBeforeClear,
+        "emptying the editor opens recent searches exactly once",
       ).toBe(1);
     },
   );
