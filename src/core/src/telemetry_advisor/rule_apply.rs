@@ -790,9 +790,9 @@ fn not_droppable() -> ReadError {
 
 fn fleet_unavailable(allowed: bool) -> Option<String> {
     if ensure_enabled().is_err() {
-        return Some("Fleet management is off for this deployment".to_string());
+        return Some("Fleet management is off for this deployment.".to_string());
     }
-    (!allowed).then(|| "you lack the Fleet configurations permission".to_string())
+    (!allowed).then(|| "You lack the Fleet configurations permission.".to_string())
 }
 
 fn signal_of(kind: RuleKind) -> TargetSignal {
