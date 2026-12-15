@@ -158,6 +158,22 @@ export function tracesEditorIsStaged(searchObj: {
   return String(searchObj.data.editorValue ?? "").trim() !== applied.trim();
 }
 
+export function reuseTraceWindow(searchObj: {
+  meta: { searchMode: string };
+  data: {
+    queryPayload?: { use_picker_range?: boolean };
+    editorValue?: string | null;
+    appliedEditorValue?: string | null;
+  };
+}): boolean {
+  return (
+    searchObj.meta.searchMode === "traces" &&
+    searchObj.data.queryPayload?.use_picker_range === true &&
+    typeof searchObj.data.appliedEditorValue === "string" &&
+    !tracesEditorIsStaged(searchObj)
+  );
+}
+
 export type TracesToolbarStage = "full" | "compactButtons" | "iconToggle" | "resetInMenu";
 
 // Approximate rendered widths of the left-section items; the only width table the toolbar collapse reads.

@@ -521,6 +521,7 @@ import {
 import { b64DecodeUnicodeSafe } from "@/utils/formatters";
 import { buildViewTracesFilter, normalizeViewTracesPayload } from "./viewTracesHandoff";
 import {
+  reuseTraceWindow,
   tracesEditorIsStaged,
   tracesQueryNotRun,
   tracesRunIsStaged,
@@ -1502,14 +1503,6 @@ function applyTraceWindow(range: { startTime: number; endTime: number }) {
   }
 }
 
-function reuseTraceWindow() {
-  return (
-    searchObj.meta.searchMode === "traces" &&
-    searchObj.data.queryPayload?.use_picker_range &&
-    !tracesEditorIsStaged(searchObj)
-  );
-}
-
 async function getQueryData(
   isPagination: boolean = false,
   isSort: boolean = false,
@@ -1562,7 +1555,7 @@ async function getQueryData(
     } else if (traceTime === "restore") {
       resolvedWindow = resolveSearchWindow(false);
       void syncSavedViewDateTime({ ...searchObj.data.datetime });
-    } else if (isSort && reuseTraceWindow()) {
+    } else if (isSort && reuseTraceWindow(searchObj)) {
       resolvedWindow = resolveSearchWindow(true);
     }
     if (!isPagination) resetTraceRowSelection();
@@ -2523,7 +2516,7 @@ onActivated(async () => {
   } else if (rerunSearch) {
     // Back must show the page the user left, as a remount would from the URL.
     pendingUrlPage = searchObj.data.resultGrid.currentPage;
-    runQueryFn(false, reuseTraceWindow() ? "restore" : undefined);
+    runQueryFn(false, reuseTraceWindow(searchObj) ? "restore" : undefined);
   } else if (rerunCount) {
     refreshResultCount();
   }

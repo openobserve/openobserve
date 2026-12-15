@@ -638,8 +638,8 @@ export function exactTraceId(filter: string, parser: unknown): string | null {
     return null;
   if (right?.type !== "single_quote_string" || typeof right.value !== "string") return null;
   const id = right.value.replaceAll("''", "'");
-  // The lookup API splits commas and trims IDs, so those literals would search for different keys.
-  return id && id === id.trim() && !id.includes(",") ? id : null;
+  // The index trims and splits IDs at commas. The streaming list removes semicolons and double hyphens.
+  return id && id === id.trim() && !/[,;]|--/.test(id) ? id : null;
 }
 
 /** A filter holding a subquery, found with the parser so a SELECT inside a string never counts. */

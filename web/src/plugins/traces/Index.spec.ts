@@ -8065,6 +8065,18 @@ describe("Index.vue (Main Traces Page)", () => {
           });
         });
 
+        it("keeps IDs rewritten by the legacy list out of the time lookup", async () => {
+          const filter = "trace_id='a;b--c'";
+          const { request } = await runFilter(filter);
+          expect(mockTimeRanges).not.toHaveBeenCalled();
+          expect(request.queryReq).toMatchObject({
+            filter,
+            start_time: original.startTime,
+            end_time: original.endTime,
+          });
+          expect(request.queryReq.use_picker_range).toBeUndefined();
+        });
+
         it("keeps the server range limit when the trace spans a longer window", async () => {
           pick({ type: "absolute", ...original }, 1);
           mockTimeRanges.mockResolvedValue(

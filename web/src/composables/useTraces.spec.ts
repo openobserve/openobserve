@@ -2236,6 +2236,43 @@ describe("useTraces", () => {
       });
     });
 
+    it.each(["", "  "])(
+      "restores the picker override after undo with trailing space %j",
+      async (suffix) => {
+        const { searchObj, getUrlQueryParams, patchUrlViewState } = freshState();
+        const applied = "trace_id='01890f3a000070008000000000000001'";
+        const edited = "trace_id='other'";
+        const base = { stream: "s", from: "10", to: "20" };
+        searchObj.data.stream.selectedStream = { label: "s", value: "s" };
+        searchObj.data.queryPayload = { use_picker_range: true };
+        searchObj.data.appliedEditorValue = applied;
+        try {
+          mockCurrentRoute.value = {
+            name: "traces",
+            query: { ...base, query: "b64uni:" + applied, use_picker_range: "true" },
+          };
+          searchObj.data.editorValue = edited;
+          await patchUrlViewState();
+          expect(mockRouterReplace).toHaveBeenLastCalledWith({
+            query: { ...base, query: "b64uni:" + edited },
+          });
+          mockCurrentRoute.value = {
+            name: "traces",
+            query: mockRouterReplace.mock.calls.at(-1)?.[0].query,
+          };
+          searchObj.data.editorValue = applied + suffix;
+          expect(getUrlQueryParams(true).use_picker_range).toBe("true");
+          await patchUrlViewState();
+          expect(mockRouterReplace).toHaveBeenLastCalledWith({
+            query: { ...base, query: "b64uni:" + applied + suffix, use_picker_range: "true" },
+          });
+        } finally {
+          searchObj.data.queryPayload = {};
+          searchObj.data.appliedEditorValue = null;
+        }
+      },
+    );
+
     it("replaces the URL with the list state and the staged query, keeping other keys", async () => {
       const { searchObj, patchUrlViewState } = freshState();
       mockCurrentRoute.value = {
