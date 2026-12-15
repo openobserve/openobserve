@@ -289,7 +289,7 @@ pub async fn delete_saved(Path((org_id, autoresolve_id)): Path<(String, String)>
     tag = "AutoResolve",
     operation_id = "AutoResolveAddSavedTrigger",
     summary = "Attach a saved AutoResolve to an alert",
-    description = "Adds a link from an alert: kind `alert` runs the AutoResolve each time the alert fires, kind `incident` proposes it when the alert opens an incident. The caller must be allowed to update the alert and to make changes through every connection, and is recorded as the link's approver. Slack is not needed: without a Slack channel for approvals, a run the link starts waits for approval on its page. A refusal carries `reason`: `already_linked`, `second_automatic`, `changed_since_read`, `alert_gone`, `realtime_alert`, `no_mcp_rights`, `no_alert_rights` or `invalid_mcps`.",
+    description = "Adds a link from an alert: kind `alert` runs the AutoResolve each time the alert fires, kind `incident` proposes it when the alert opens an incident. The caller must be allowed to update the alert and to make changes through every connection, and is recorded as the link's approver. Slack is not needed: without a Slack channel for approvals, a run the link starts waits for approval on its page. A refusal carries `reason`: `invalid`, `not_found`, `already_linked`, `second_automatic`, `changed_since_read`, `run_in_progress`, `alert_gone`, `realtime_alert`, `no_mcp_rights`, `no_alert_rights`, `cannot_attach` or `invalid_mcps`.",
     security(("Authorization" = [])),
     params(
         ("org_id" = String, Path, description = "Organization name"),

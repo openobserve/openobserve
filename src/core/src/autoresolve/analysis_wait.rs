@@ -13,9 +13,8 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-//! A run whose firing opened an incident waits for the analysis that incident started: it starts
-//! with the result of one that completes, and without one when it fails, is cancelled or never
-//! ends.
+//! A run whose firing opened an incident waits for that incident's analysis. It starts with the
+//! result when the analysis completes, and without one when it fails, is cancelled or never ends.
 
 use config::meta::{
     alerts::{incidents::IncidentStatus, rca_runs::RunState as AnalysisRunState},
