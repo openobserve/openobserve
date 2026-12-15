@@ -49,6 +49,9 @@ const correction = (i: number): AutoResolveCorrection => ({
   created_by: "lead@example.com",
   created_at_us: 1_700_000_000_000_000 + i,
   run_started_at_us: 1_700_000_000_000_000,
+  alert_id: null,
+  alert_name: null,
+  alert_hidden: false,
 });
 
 let wrapper: VueWrapper | undefined;

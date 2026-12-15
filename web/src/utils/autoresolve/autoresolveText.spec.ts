@@ -15,13 +15,20 @@
 
 import { describe, expect, it } from "vitest";
 import { gt } from "@/types/i18n";
-import type { AutoResolvePlan, AutoResolveRun, AutoResolveRunState } from "@/services/autoresolve";
+import {
+  isTerminalRunState,
+  type AutoResolvePlan,
+  type AutoResolveRun,
+  type AutoResolveRunState,
+  type AutoResolveSavedTrigger,
+} from "@/services/autoresolve";
 import {
   autoresolveOption,
   autoresolveRun,
   autoresolveStep,
 } from "@/test/unit/fixtures/autoresolveRun";
 import { RCA_T0, rcaStep, rcaThread, rcaToolCall, sec } from "@/test/unit/fixtures/rcaThread";
+import { autoresolveSaved, autoresolveSavedTrigger } from "@/test/unit/fixtures/autoresolveSaved";
 import {
   AUTORESOLVE_STAGES,
   addableConnection,
@@ -29,15 +36,17 @@ import {
   asksVerdict,
   autoresolveDuration,
   autoresolveWhen,
-  cannotApproveTexts,
   canUseSentence,
   changedSinceText,
   connectionsSentence,
   investigationSummary,
   namesSentence,
+  nameFromGoal,
   needsText,
   removedChips,
   runConnections,
+  savedImpactText,
+  savedRunsWhen,
   shownRunState,
   skippedStages,
   stageIndexFor,
@@ -144,43 +153,8 @@ describe("autoresolveText", () => {
     expect(approversSentence(approvers, gt)).toBe(expected);
   });
 
-  const CODE = { id: "c-git", name: "Code host" };
-  const CLUSTER = { id: "c-k8s", name: "Cluster" };
-  it.each([
-    [
-      "one the summary marks not approvable",
-      [
-        ["c-git", false],
-        ["c-k8s", true],
-      ],
-      ["Code host"],
-    ],
-    ["one missing from the summary", [["c-k8s", true]], ["Code host"]],
-    [
-      "none when every MCP is approvable",
-      [
-        ["c-git", true],
-        ["c-k8s", true],
-      ],
-      [],
-    ],
-  ] as [string, [string, boolean][], string[]][])(
-    "cannotApproveTexts reserves %s, naming who may",
-    (_case, summary, refused) => {
-      expect(
-        cannotApproveTexts([CODE, CLUSTER], new Map(summary), [role("sre"), ADMINS], gt),
-      ).toEqual(
-        refused.map((name) =>
-          gt("autoresolve.approval.cannotApprove", {
-            mcps: theMcps([name], gt),
-            approvers: "Role sre; Org admins",
-          }),
-        ),
-      );
-    },
-  );
-
   it.each<[AutoResolveRunState, number]>([
+    ["waiting_analysis", 0],
     ["investigating", 0],
     ["waiting_approval", 1],
     ["proceeding", 2],
@@ -489,6 +463,7 @@ describe("autoresolveText", () => {
     ["a no-change run whose check ran", { state: "no_change", ...RAN_ON }, []],
     ["a run no MCP can fix", { state: "no_change", ...UNASKED }, ALL],
     ["a declined run", { state: "declined", ...UNASKED }, ["proceed", "check"]],
+    ["a wait cancelled before any plan", { state: "declined", plan: null, ...UNASKED }, ALL],
     ["a lapsed run", { state: "lapsed" }, ["proceed", "check"]],
     ["a run whose step failed", { state: "step_failed", ...RAN_ON }, ["check"]],
     ["a run that failed before its plan", { state: "failed", ...UNASKED }, ALL],
@@ -558,5 +533,161 @@ describe("autoresolveText", () => {
       },
     });
     expect(turnLine(run, RCA_T0 + sec(30), gt).spinner).toBe(spinner);
+  });
+
+  it.each([
+    ["a short goal is the name, on one line", "  Fix the\n checkout  ", [], "Fix the checkout"],
+    [
+      "a long goal is cut at a word, without the comma it ended on",
+      `${"a".repeat(60)}, ${"b".repeat(50)}`,
+      [],
+      "a".repeat(60),
+    ],
+    ["one word past the limit is cut to it", "x".repeat(120), [], "x".repeat(100)],
+    ["a taken name gets the next free number", "Fix it", ["Fix it", "Fix it 2"], "Fix it 3"],
+    ["a name is taken only by the same letters", "Fix it", ["fix it"], "Fix it"],
+    [
+      "a number makes room for itself at a word",
+      `${"a".repeat(48)} ${"b".repeat(51)}`,
+      [`${"a".repeat(48)} ${"b".repeat(51)}`],
+      `${"a".repeat(48)} 2`,
+    ],
+    [
+      "a number on one long word keeps the name at the limit",
+      "x".repeat(120),
+      ["x".repeat(100)],
+      `${"x".repeat(98)} 2`,
+    ],
+  ])("nameFromGoal: %s", (_case, goal, taken, name) => {
+    expect(nameFromGoal(goal, taken)).toBe(name);
+    expect(name.length).toBeLessThanOrEqual(100);
+  });
+
+  it("a run that waits for the incident's analysis is live and has skipped no stage", () => {
+    const run = autoresolveRun({ state: "waiting_analysis", plan: null });
+
+    expect(isTerminalRunState(run.state)).toBe(false);
+    expect(skippedStages(run)).toEqual([]);
+    expect(shownRunState(run)).toBe("waiting_analysis");
+  });
+
+  const unseen = (id: string, kind: "alert" | "incident" = "alert") =>
+    autoresolveSavedTrigger({
+      id: `t-${id}-${kind}`,
+      kind,
+      alert_id: id,
+      alert_name: null,
+      alert_enabled: null,
+      alert_hidden: true,
+    });
+
+  describe("savedImpactText", () => {
+    const CLUSTER = { id: "c-k8s", name: "Cluster" };
+    const GIT = { id: "c-git", name: "github" };
+    const ARGO = { id: "c-argo", name: "argocd-prod" };
+    const link = (alert: string | null, id: string, kind: "alert" | "incident" = "alert") =>
+      autoresolveSavedTrigger({ id: `t-${id}-${kind}`, kind, alert_id: id, alert_name: alert });
+    const TWO = [
+      link("payments-5xx-rate", "a1"),
+      link("payments-5xx-rate", "a1", "incident"),
+      link("payments-latency-p99", "a2"),
+    ];
+    const saved = (triggers = TWO) =>
+      autoresolveSaved({
+        name: "Fix payments",
+        goal: "Restart the pods",
+        connections: [CLUSTER, GIT],
+        triggers,
+      });
+    const SAME = { name: "Fix payments", goal: "Restart the pods", connections: [CLUSTER, GIT] };
+    const ON_TWO = "on 2 alerts: payments-5xx-rate and payments-latency-p99. Their next runs";
+
+    it.each<[string, Partial<typeof SAME>, string]>([
+      [
+        "a changed goal and an added MCP",
+        { goal: "Roll back", connections: [CLUSTER, GIT, ARGO] },
+        `Save changes the goal and adds argocd-prod ${ON_TWO} use the new goal and can ask to make changes through argocd-prod.`,
+      ],
+      [
+        "a name changed with the goal, which adds no effect of its own",
+        { name: "Fix it", goal: "Roll back" },
+        `Save changes the name and changes the goal ${ON_TWO} use the new goal.`,
+      ],
+      [
+        "every kind of change, in one order",
+        { name: "Fix it", goal: "Roll back", connections: [ARGO] },
+        `Save changes the name, changes the goal, adds argocd-prod and removes Cluster and github ${ON_TWO} use the new goal, can ask to make changes through argocd-prod and can no longer use Cluster and github.`,
+      ],
+    ])("says %s", (_case, edit, sentence) => {
+      expect(savedImpactText(saved(), { ...SAME, ...edit }, gt)).toBe(sentence);
+    });
+
+    it.each([
+      [1, "1 alert: a. Its next runs"],
+      [3, "3 alerts: a, b and c. Their next runs"],
+    ])("names %i alerts, leaving out a deleted one", (count, alerts) => {
+      const triggers = [
+        link(null, "gone"),
+        ...["a", "b", "c"].slice(0, count).map((n) => link(n, n)),
+      ];
+
+      expect(savedImpactText(saved(triggers), { ...SAME, name: "Fix it" }, gt)).toBe(
+        `Save changes the name on ${alerts} show the new name.`,
+      );
+    });
+
+    it.each<[string, AutoResolveSavedTrigger[], string]>([
+      [
+        "after the names",
+        [...TWO, unseen("h1")],
+        "3 alerts: payments-5xx-rate, payments-latency-p99 and 1 alert you cannot see. Their next runs",
+      ],
+      ["alone when it is the only alert", [unseen("h1")], "1 alert you cannot see. Its next runs"],
+      [
+        "alone when there are several, each once",
+        [unseen("h1"), unseen("h1", "incident"), unseen("h2"), link(null, "gone")],
+        "2 alerts you cannot see. Their next runs",
+      ],
+    ])("counts the alerts the person cannot see %s", (_case, triggers, alerts) => {
+      expect(savedImpactText(saved(triggers), { ...SAME, name: "Fix it" }, gt)).toBe(
+        `Save changes the name on ${alerts} show the new name.`,
+      );
+    });
+
+    it.each<[string, Partial<typeof SAME>, AutoResolveSavedTrigger[]]>([
+      ["nothing changed", {}, TWO],
+      [
+        "only spaces were typed around the name and goal",
+        { name: " Fix payments ", goal: "Restart the pods\n" },
+        TWO,
+      ],
+      ["the same MCPs are in another order", { connections: [GIT, CLUSTER] }, TWO],
+      ["no alert starts it", { goal: "Roll back" }, []],
+      ["its only alert was deleted", { goal: "Roll back" }, [link(null, "gone")]],
+    ])("says nothing when %s", (_case, edit, triggers) => {
+      expect(savedImpactText(saved(triggers), { ...SAME, ...edit }, gt)).toBeNull();
+    });
+  });
+
+  it.each<[string, AutoResolveSavedTrigger[], string]>([
+    ["fires", [unseen("h1")], "An alert you cannot see fires"],
+    ["fires, twice", [unseen("h1"), unseen("h2")], "2 alerts you cannot see fire"],
+    [
+      "fires beside a named one",
+      [autoresolveSavedTrigger(), unseen("h1")],
+      "Alerts fire: Gateway 5xx and 1 alert you cannot see",
+    ],
+    [
+      "opens an incident",
+      [unseen("h1", "incident")],
+      "An incident opens from an alert you cannot see",
+    ],
+    [
+      "fires beside a deleted one",
+      [unseen("h1"), autoresolveSavedTrigger({ id: "t-gone", alert_name: null })],
+      "An alert you cannot see fires; An alert fires, but its alert was deleted",
+    ],
+  ])("savedRunsWhen: an alert the person cannot see %s", (_case, triggers, said) => {
+    expect(savedRunsWhen(triggers, gt)).toBe(said);
   });
 });

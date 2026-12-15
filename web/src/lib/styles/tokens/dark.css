@@ -1005,6 +1005,7 @@
   --color-priority-p3: var(--color-amber-400);
   --color-priority-p4: var(--color-blue-400);
   --color-priority-p5: var(--color-grey-400);
+  --color-incident-link: var(--color-purple-400);
 
   /* Schedule bands — the light 50-tints become faint accent washes, matching
      the badge-soft treatment, with a light foreground for contrast. */

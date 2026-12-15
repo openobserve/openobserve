@@ -88,8 +88,16 @@ vi.mock("@/services/alert_destination", async (importOriginal) => {
     },
   });
 });
+vi.mock("@/services/autoresolve", async (importOriginal) => {
+  const { overlayServiceMock } = await import("@/test/unit/helpers/mockService");
+  return overlayServiceMock(await importOriginal(), { default: { listSaved: vi.fn() } });
+});
 
 import AlertList from "@/components/alerts/AlertList.vue";
+import AlertListAutoResolveAction from "@/components/alerts/AlertListAutoResolveAction.vue";
+import AutoResolveService from "@/services/autoresolve";
+import { autoresolveSaved, autoresolveSavedTrigger } from "@/test/unit/fixtures/autoresolveSaved";
+import { axiosReply } from "@/test/unit/helpers/mockService";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import { TOOLTIP_DELAY_MS } from "@/lib/styles/motion";
 import config from "@/aws-exports";
@@ -267,9 +275,24 @@ async function mountAlertList({ renderTable = true, realFolders = false, keepRou
         ODrawer: ODrawerStub,
         ConfirmDialog: {
           name: "ConfirmDialog",
-          props: ["modelValue", "title", "message", "messageKeypath", "messageName", "okVariant"],
+          props: [
+            "modelValue",
+            "title",
+            "message",
+            "messageKeypath",
+            "messageName",
+            "warningMessage",
+            "okVariant",
+          ],
           emits: ["update:ok", "update:cancel", "update:modelValue"],
           template: '<div class="confirm-dialog-stub" :data-open="modelValue"></div>',
+        },
+        AlertAutoResolveDrawer: {
+          name: "AlertAutoResolveDrawer",
+          props: ["open", "alert", "canAct"],
+          emits: ["update:open"],
+          template:
+            '<div data-test="alert-autoresolve-drawer-stub" :data-open="open" :data-alert="alert.id"></div>',
         },
         // Real reka-ui toggle groups slow every mount, and this file mounts 70 times — enough to push borderline tests past their timeouts.
         OToggleGroup: {
@@ -5281,5 +5304,213 @@ describe("AlertList - first run and the alert library", () => {
       expect(addAlertPushes(push)).toHaveLength(1);
       expect(toast).not.toHaveBeenCalled();
     });
+  });
+});
+
+describe("AlertList - AutoResolve", () => {
+  const autoresolveSvc = vi.mocked(AutoResolveService);
+  const SCHEDULED = "Scheduled Alert A";
+  const REAL_TIME = "RealTime Alert B";
+  const DRAWER = '[data-test="alert-autoresolve-drawer-stub"]';
+  const wrench = (name: string) => `[data-test="alert-list-${name}-autoresolve"]`;
+  const chip = (name: string) => `[data-test="alert-list-${name}-autoresolve-chip"]`;
+  const zoConfig = store.state.zoConfig as Record<string, unknown>;
+  let before = { isEnterprise: config.isEnterprise, zoConfig: { ...zoConfig } };
+
+  const onAlert1 = (id: string, name: string) =>
+    autoresolveSaved({
+      id,
+      name,
+      triggers: [autoresolveSavedTrigger({ id: `t-${id}`, alert_id: "alert-1" })],
+    });
+  const SAVED = [
+    onAlert1("s1", "Restart payments pods"),
+    onAlert1("s2", "Page the payments lead"),
+    autoresolveSaved({ id: "s3", name: "Starts from no alert" }),
+  ];
+
+  const mountList = async (saved: unknown = SAVED) => {
+    if (saved instanceof Error) autoresolveSvc.listSaved.mockRejectedValue(saved);
+    else autoresolveSvc.listSaved.mockResolvedValue(axiosReply({ autoresolve: saved }));
+    const wrapper = await mountAlertList();
+    await waitData(wrapper);
+    return wrapper;
+  };
+  const refused = (status: number) => Object.assign(new Error("refused"), { response: { status } });
+
+  beforeEach(() => {
+    before = { isEnterprise: config.isEnterprise, zoConfig: { ...zoConfig } };
+    config.isEnterprise = "true";
+    zoConfig.autoresolve_enabled = true;
+    queryClient.clear();
+  });
+
+  afterEach(() => {
+    config.isEnterprise = before.isEnterprise;
+    for (const key of Object.keys(zoConfig)) if (!(key in before.zoConfig)) delete zoConfig[key];
+    Object.assign(zoConfig, before.zoConfig);
+    queryClient.clear();
+  });
+
+  it("counts the AutoResolves of each alert from one read of the saved list", async () => {
+    const wrapper = await mountList();
+
+    expect(autoresolveSvc.listSaved.mock.calls).toEqual([["default", undefined, true]]);
+    expect(wrapper.find(chip(SCHEDULED)).text()).toBe("2");
+    expect(wrapper.find(chip(SCHEDULED)).attributes("aria-label")).toBe(
+      "2 AutoResolves start from this alert: Restart payments pods and Page the payments lead",
+    );
+    expect(wrapper.find(chip("Scheduled Alert C")).exists()).toBe(false);
+    expect(wrapper.find(chip(REAL_TIME)).exists()).toBe(false);
+  });
+
+  it.each([
+    ["an OSS build", "false", true],
+    ["autoresolve_enabled is off", "true", false],
+  ])("draws no wrench and no chip, and reads nothing, when %s", async (_case, ent, flag) => {
+    config.isEnterprise = ent;
+    zoConfig.autoresolve_enabled = flag;
+    const wrapper = await mountList();
+
+    expect(autoresolveSvc.listSaved).not.toHaveBeenCalled();
+    expect(wrapper.find(wrench(SCHEDULED)).exists()).toBe(false);
+    expect(wrapper.find(chip(SCHEDULED)).exists()).toBe(false);
+    expect(wrapper.find(`[data-test="alert-list-${SCHEDULED}-update-alert"]`).exists()).toBe(true);
+  });
+
+  it.each([403, 404])(
+    "draws nothing of AutoResolve when the read is refused with %i",
+    async (status) => {
+      const wrapper = await mountList(refused(status));
+
+      expect(wrapper.find(chip(SCHEDULED)).exists()).toBe(false);
+      expect(wrapper.find(wrench(SCHEDULED)).exists()).toBe(false);
+      expect(wrapper.find(`[data-test="alert-list-${SCHEDULED}-update-alert"]`).exists()).toBe(
+        true,
+      );
+      expect(wrapper.find(DRAWER).exists()).toBe(false);
+    },
+  );
+
+  it("keeps the wrench, without chips, when the read fails for another reason", async () => {
+    const wrapper = await mountList(refused(500));
+
+    expect(wrapper.find(chip(SCHEDULED)).exists()).toBe(false);
+    expect(wrapper.find(wrench(SCHEDULED)).attributes("disabled")).toBeUndefined();
+  });
+
+  it("the wrench sits in each row's actions and is disabled on a real-time row, with the reason", async () => {
+    const wrapper = await mountList();
+
+    expect(wrapper.find(wrench(SCHEDULED)).attributes("disabled")).toBeUndefined();
+    expect(wrapper.find(wrench(SCHEDULED)).attributes("aria-label")).toBe("AutoResolve");
+    expect(wrapper.find(wrench(REAL_TIME)).attributes("disabled")).toBeDefined();
+    const action = wrapper
+      .findAllComponents(AlertListAutoResolveAction)
+      .find((candidate) => candidate.props("name") === REAL_TIME);
+    expect(action?.findComponent(OTooltip).props("content")).toBe(
+      "AutoResolve starts from scheduled alerts.",
+    );
+  });
+
+  it.each([
+    ["an anomaly row", { type: "anomaly", is_real_time: "anomaly" }],
+    ["a composite row", { alert_type: "Composite", is_real_time: "composite" }],
+  ])("the wrench is disabled on %s", async (_case, fields) => {
+    const wrapper = await mountList();
+    const row = {
+      ...wrapper.vm.filteredResults[0],
+      alert_id: "x-1",
+      uuid: "x-1",
+      name: "Other",
+      ...fields,
+    };
+    wrapper.vm.filteredResults = [...wrapper.vm.filteredResults, row];
+    await flushPromises();
+
+    expect(wrapper.find(wrench("Other")).attributes("disabled")).toBeDefined();
+  });
+
+  it("the wrench is disabled exactly when the row's Edit is", async () => {
+    zoConfig.build_type = "enterprise";
+    zoConfig.anomaly_detection_enabled = true;
+    zoConfig.features = { anomaly_detection: "locked" };
+    const wrapper = await mountList();
+    const slo = {
+      ...wrapper.vm.filteredResults[0],
+      alert_id: "slo-1",
+      uuid: "slo-1",
+      name: "SLO burn",
+      type: "slo",
+    };
+    wrapper.vm.filteredResults = [...wrapper.vm.filteredResults, slo];
+    await flushPromises();
+    const edit = (name: string) => wrapper.find(`[data-test="alert-list-${name}-update-alert"]`);
+
+    expect(edit("SLO burn").attributes("disabled")).toBeDefined();
+    expect(wrapper.find(wrench("SLO burn")).attributes("disabled")).toBeDefined();
+    expect(edit(SCHEDULED).attributes("disabled")).toBeUndefined();
+    expect(wrapper.find(wrench(SCHEDULED)).attributes("disabled")).toBeUndefined();
+  });
+
+  it("the wrench opens the drawer for that row's alert", async () => {
+    const wrapper = await mountList();
+    expect(wrapper.find(DRAWER).exists()).toBe(false);
+
+    await wrapper.find(wrench("Scheduled Alert C")).trigger("click");
+
+    const drawer = wrapper.findComponent({ name: "AlertAutoResolveDrawer" });
+    expect(drawer.props()).toMatchObject({
+      open: true,
+      alert: { id: "alert-3", name: "Scheduled Alert C", unsupported: false },
+      canAct: true,
+    });
+
+    drawer.vm.$emit("update:open", false);
+    await flushPromises();
+    expect(wrapper.findComponent({ name: "AlertAutoResolveDrawer" }).props("open")).toBe(false);
+  });
+
+  it("the count chip opens the same drawer", async () => {
+    const wrapper = await mountList();
+
+    await wrapper.find(chip(SCHEDULED)).trigger("click");
+
+    expect(wrapper.findComponent({ name: "AlertAutoResolveDrawer" }).props()).toMatchObject({
+      open: true,
+      alert: { id: "alert-1", name: SCHEDULED },
+    });
+  });
+
+  it("the delete dialog names the AutoResolves that start from the alert", async () => {
+    const wrapper = await mountList();
+    const warning = () =>
+      wrapper
+        .findAllComponents({ name: "ConfirmDialog" })
+        .find((dialog) => dialog.props("messageKeypath") === "alerts.deleteAlertMessage")
+        ?.props("warningMessage");
+
+    await wrapper.vm.showDeleteDialogFn({ row: wrapper.vm.filteredResults[0] });
+    expect(warning()).toBe(
+      "2 AutoResolves start from this alert: Restart payments pods and Page the payments lead. They stay saved and keep their other alerts. Nothing starts them from this alert again.",
+    );
+
+    await wrapper.vm.showDeleteDialogFn({ row: wrapper.vm.filteredResults[2] });
+    expect(warning()).toBeUndefined();
+  });
+
+  it("the clone dialog says AutoResolves are not copied, only when the source has any", async () => {
+    const wrapper = await mountList();
+    const note = '[data-test="to-be-clone-autoresolve-note"]';
+
+    await wrapper.vm.duplicateAlert(wrapper.vm.filteredResults[2]);
+    await flushPromises();
+    expect(wrapper.find(note).exists()).toBe(false);
+
+    await wrapper.vm.duplicateAlert(wrapper.vm.filteredResults[0]);
+    await flushPromises();
+    expect(wrapper.find(note).text()).toBe(
+      "AutoResolves are not copied. The clone starts with none. Attach one after it is saved.",
+    );
   });
 });
