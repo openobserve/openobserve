@@ -54,7 +54,7 @@
               ><span class="opacity-70"
                 >{{ raw(" · ")
                 }}{{
-                  noEnv
+                  pinnedNoEnv
                     ? t("serviceVersions.envEdit.clickToSet")
                     : t("serviceVersions.envEdit.clickToChange")
                 }}</span
@@ -81,7 +81,13 @@ import { raw, useI18nTyped } from "@/types/i18n";
 import type { Environment } from "@/services/service_versions";
 import { identityQuery } from "@/services/service_versions.queries";
 import { useLicenseLock } from "@/composables/useFeatureLock";
-import { envListText, envSet, isInferredSource } from "@/services/service_versions.envs";
+import {
+  envListText,
+  envSet,
+  isInferredSource,
+  NO_ENV,
+  NO_ENV_LITERALS,
+} from "@/services/service_versions.envs";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import ODimensionChip from "@/lib/core/Badge/ODimensionChip.vue";
 import ChangeEnvPopover, {
@@ -132,15 +138,20 @@ const sentence = computed(() =>
 );
 const detected = computed(() => envDetectedLine(props.identity, t));
 // A scope with no reported env keeps its stored text, which the chip never prints.
-const noEnv = computed(
+const pinnedNoEnv = computed(
   () =>
-    Boolean(props.identity.no_env) && (!props.shownEnv || props.shownEnv === props.identity.env),
+    Boolean(props.identity.no_env) &&
+    (!props.shownEnv || props.shownEnv === props.identity.env || props.shownEnv === NO_ENV),
 );
+// NO_ENV as the shown env names the No env pick, whatever env the scope is pinned to.
+const noEnv = computed(() => pinnedNoEnv.value || props.shownEnv === NO_ENV);
 const shown = computed(() =>
   noEnv.value ? t("serviceVersions.env.noEnv") : props.shownEnv || props.identity.env,
 );
 // The source sentence explains how the pinned env was derived, so it only describes that env.
-const pinnedShown = computed(() => noEnv.value || shown.value === props.identity.env);
+const pinnedShown = computed(() =>
+  noEnv.value ? pinnedNoEnv.value : shown.value === props.identity.env,
+);
 const qualifier = computed(() =>
   !props.hideInferred && pinnedShown.value && isInferredSource(props.identity.env_source)
     ? t("serviceVersions.env.inferred")
@@ -148,8 +159,12 @@ const qualifier = computed(() =>
 );
 // The first tooltip line names the shown env, so the list holds every other env, the pinned one included.
 const alsoSeen = computed(() => {
-  const hidden = noEnv.value ? props.identity.env : shown.value;
-  const envs = envSet(props.identity).filter((env) => env && env !== hidden);
+  const hidden = pinnedNoEnv.value ? props.identity.env : noEnv.value ? "" : shown.value;
+  // Under No env, texts that mean no env would only repeat the chip.
+  const envs = envSet(props.identity).filter(
+    (env) =>
+      env && env !== hidden && !(noEnv.value && NO_ENV_LITERALS.includes(env.trim().toLowerCase())),
+  );
   if (!envs.length) return "";
   const list = envListText(envs, String(locale.value), (count) =>
     t("serviceVersions.env.moreEnvs", { count }),
