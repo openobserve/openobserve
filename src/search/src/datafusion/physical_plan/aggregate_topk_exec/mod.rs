@@ -27,7 +27,6 @@ use datafusion::{
 };
 
 pub mod heap;
-pub mod sort;
 
 #[derive(Debug)]
 pub struct AggregateTopkExec {
@@ -170,37 +169,15 @@ impl ExecutionPlan for AggregateTopkExec {
         partition: usize,
         context: Arc<TaskContext>,
     ) -> Result<SendableRecordBatchStream> {
-        let cfg = config::get_config();
-
-        // We need to dynamically choose operator to use based on K (limit) because
-        // heap is more memory effecient and performant when the K <= 200 range, but as the range
-        // increases the performance takes a hit. In such cases, giving up on memory and
-        // prioritizing performance make more sense.
-        let can_use_top_k_heap = cfg.search.aggregation_topk_heap_enabled
-            && self.limit <= cfg.search.aggregation_topk_heap_max_limit;
-
-        let pinned_stream: SendableRecordBatchStream = if can_use_top_k_heap {
-            // we use inflated limit here to calculate topK values on partial aggregation results
-            // such that we mimize the risk of losing counts. Having a large limit ensures we take
-            // more keys into consideration when sending out the final record batch to leader.
-            let inflated_limit = (self.limit * 4).max(1000) as usize;
-            Box::pin(heap::TopKHeapStream::new(
-                self.input.schema(),
-                self.input.execute(partition, Arc::clone(&context))?,
-                self.sort_field.clone(),
-                self.descending,
-                inflated_limit,
-            )?)
-        } else {
-            Box::pin(sort::TopKSortStream::new(
-                self.input.schema(),
-                self.input.execute(partition, context)?,
-                self.sort_field.clone(),
-                self.descending,
-                self.limit,
-            ))
-        };
-        Ok(pinned_stream)
+        // Inflate the cut on each node so a key ranked low here can still reach the global top.
+        let inflated_limit = (self.limit * 4).max(1000) as usize;
+        Ok(Box::pin(heap::TopKHeapStream::new(
+            self.input.schema(),
+            self.input.execute(partition, context)?,
+            self.sort_field.clone(),
+            self.descending,
+            inflated_limit,
+        )?))
     }
 
     fn benefits_from_input_partitioning(&self) -> Vec<bool> {
