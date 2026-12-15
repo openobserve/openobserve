@@ -45,7 +45,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :min-rows="WRITING_ROWS_REST"
         :max-rows="WRITING_ROWS_MAX"
         :placeholder="t('autoresolve.goalBox.placeholder')"
-        :disabled="starting || loading"
+        :disabled="busy || loading"
         data-test="autoresolve-goal-box-input"
         @update:model-value="onGoalInput"
         @keydown="onKeydown"
@@ -58,7 +58,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         hide-label
         inline-chips
         :loading="loading"
-        :disabled="starting"
+        :disabled="busy"
         test-prefix="autoresolve-goal-box"
         @update:model-value="onPick"
       >
@@ -75,22 +75,40 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               v-if="cancellable"
               variant="outline"
               size="sm-action"
-              :disabled="starting"
+              :disabled="busy"
               data-test="autoresolve-goal-box-cancel"
               @click="emit('cancel')"
             >
               {{ t("common.cancel") }}
             </OButton>
             <OButton
+              v-if="savable"
+              variant="outline"
+              size="sm-action"
+              :disabled="!canSave || starting"
+              :focusable-unavailable="!!saveBlocked"
+              :loading="saving"
+              data-test="autoresolve-goal-box-save"
+              @click="emit('save', draft())"
+            >
+              <!-- First child, so the tooltip binds to the button, not to its label. -->
+              <OTooltip v-if="saveBlocked" :content="saveBlocked" />
+              {{ t("autoresolve.goalBox.save") }}
+              <template v-if="saveBlocked" #unavailable-reason>{{ saveBlocked }}</template>
+            </OButton>
+            <OButton
               variant="primary"
               size="sm-action"
-              :disabled="!canStart"
+              :disabled="!canRun || saving"
+              :focusable-unavailable="!!runBlocked"
               :loading="starting"
               :aria-describedby="error ? `${reasonId} ${errorId}` : reasonId"
               data-test="autoresolve-goal-box-start"
               @click="start"
             >
-              {{ t("autoresolve.goalBox.start") }}
+              <OTooltip v-if="runBlocked" :content="runBlocked" />
+              {{ runLabel }}
+              <template v-if="runBlocked" #unavailable-reason>{{ runBlocked }}</template>
             </OButton>
           </div>
         </template>
@@ -126,6 +144,7 @@ import OButton from "@/lib/core/Button/OButton.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import OInlineNotice from "@/lib/feedback/InlineNotice/OInlineNotice.vue";
 import OTextarea from "@/lib/forms/Input/OTextarea.vue";
+import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import AutoResolveConnectionPicker from "@/components/autoresolve/AutoResolveConnectionPicker.vue";
 import type { AutoResolveConnectionRef } from "@/services/autoresolve";
 import {
@@ -142,20 +161,40 @@ const props = withDefaults(
     maxConnections: number;
     starting: boolean;
     loading?: boolean;
-    /** Why the last start was refused, said under the box in place of the asks-first line. */
+    /** Why the last start or save was refused, said under the box in place of the asks-first line. */
     error?: I18nText | null;
     /** With no MCPs, offer to add one only to someone who may. */
     canAddMcps?: boolean;
     /** Show Cancel beside Start, for a box opened in place of other content. */
     cancellable?: boolean;
+    /** Show Save beside Start, for a page that keeps the goal as a saved AutoResolve. */
+    savable?: boolean;
+    saving?: boolean;
+    /** The parent's own grounds for refusing a save; an empty goal or no MCP refuses it here. */
+    saveDisabled?: boolean;
+    /** Said on Save while the parent refuses it. */
+    saveDisabledReason?: I18nText | null;
+    /** The primary action saves the goal, then runs it: it says so and is refused where Save is. */
+    saveAndRun?: boolean;
   }>(),
-  { loading: false, error: null, canAddMcps: false, cancellable: false },
+  {
+    loading: false,
+    error: null,
+    canAddMcps: false,
+    cancellable: false,
+    savable: false,
+    saving: false,
+    saveDisabled: false,
+    saveDisabledReason: null,
+    saveAndRun: false,
+  },
 );
 
 const emit = defineEmits<{
   (e: "update:modelValue", value: string): void;
   (e: "update:connectionIds", ids: string[]): void;
   (e: "start", run: { goal: string; connectionIds: string[] }): void;
+  (e: "save", draft: { goal: string; connectionIds: string[] }): void;
   /** The person changed the goal or the connections; a dropped removed connection is not an edit. */
   (e: "edit"): void;
   (e: "cancel"): void;
@@ -174,6 +213,14 @@ const limitText = computed(() =>
 );
 const canStart = computed(
   () => !!goal.value && !props.loading && chosen.value > 0 && chosen.value <= props.maxConnections,
+);
+const busy = computed(() => props.starting || props.saving);
+const canSave = computed(() => canStart.value && !props.saveDisabled);
+const saveBlocked = computed(() => (props.saveDisabled ? props.saveDisabledReason : null));
+const canRun = computed(() => (props.saveAndRun ? canSave.value : canStart.value));
+const runBlocked = computed(() => (props.saveAndRun ? saveBlocked.value : null));
+const runLabel = computed(() =>
+  t(props.saveAndRun ? "autoresolve.goalBox.saveAndRun" : "autoresolve.goalBox.start"),
 );
 
 // One connection is the only choice, so it is chosen; a choice the org no longer has is dropped.
@@ -197,10 +244,10 @@ const onPick = (ids: string[]) => {
   emit("edit");
 };
 
+const draft = () => ({ goal: goal.value, connectionIds: [...props.connectionIds] });
+
 const start = () => {
-  if (canStart.value && !props.starting) {
-    emit("start", { goal: goal.value, connectionIds: [...props.connectionIds] });
-  }
+  if (canRun.value && !busy.value) emit("start", draft());
 };
 
 const onKeydown = (event: KeyboardEvent) => {

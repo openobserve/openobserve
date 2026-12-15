@@ -983,6 +983,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 </div>
               </div>
             </section>
+            <AlertFormAutoResolve
+              class="mx-4 my-2 max-lg:mx-3"
+              :alert="modelValue"
+              :is-real-time="formData.is_real_time"
+            />
           </div>
         </div>
 
@@ -1396,6 +1401,7 @@ import QueryConfig from "./steps/QueryConfig.vue";
 import AlertSettings from "./steps/AlertSettings.vue";
 import CompareWithPast from "./steps/CompareWithPast.vue";
 import Advanced from "./steps/Advanced.vue";
+import AlertFormAutoResolve from "./AlertFormAutoResolve.vue";
 import InlineSelectFolderDropdown from "../common/sidebar/InlineSelectFolderDropdown.vue";
 import PreviewAlert from "./PreviewAlert.vue";
 import AnomalyDetectionConfig from "@/components/anomaly_detection/steps/AnomalyDetectionConfig.vue";
@@ -1597,6 +1603,7 @@ export default defineComponent({
     AlertSettings,
     CompareWithPast,
     Advanced,
+    AlertFormAutoResolve,
     PreviewAlert,
     AnomalyDetectionConfig,
     AnomalyDataPreview,

@@ -59,6 +59,16 @@ pub struct AlertSummaryRow {
     pub enabled: bool,
 }
 
+/// The alert columns a saved AutoResolve's links show, read without parsing the stored alert body.
+#[derive(Clone, Debug, PartialEq, Eq, FromQueryResult)]
+pub struct AlertLinkRow {
+    pub id: String,
+    pub name: String,
+    pub is_real_time: bool,
+    pub enabled: bool,
+    pub creates_incident: bool,
+}
+
 /// A guarded save lands only while `updated_at` holds `written_us` and the fence row its bytes.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct WriteGuard {
@@ -659,6 +669,36 @@ pub async fn folder_ids_by_ids<C: ConnectionTrait>(
         .await?
         .into_iter()
         .collect())
+}
+
+/// The [`AlertLinkRow`] of each of the org's alerts among `ids`, in one query; other ids are
+/// skipped.
+pub async fn link_rows_by_ids<C: ConnectionTrait>(
+    conn: &C,
+    org_id: &str,
+    ids: &[&str],
+) -> Result<Vec<AlertLinkRow>, errors::Error> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut among = Condition::any();
+    for chunk in ids.chunks(TAG_ID_PREDICATE_CHUNK) {
+        among = among.add(alerts::Column::Id.is_in(chunk.iter().copied()));
+    }
+    Ok(alerts::Entity::find()
+        .select_only()
+        .columns([
+            alerts::Column::Id,
+            alerts::Column::Name,
+            alerts::Column::IsRealTime,
+            alerts::Column::Enabled,
+            alerts::Column::CreatesIncident,
+        ])
+        .filter(alerts::Column::Org.eq(org_id))
+        .filter(among)
+        .into_model::<AlertLinkRow>()
+        .all(conn)
+        .await?)
 }
 
 /// Lists every alert in the org as [`AlertSummaryRow`], selecting only the columns it needs.
@@ -1572,8 +1612,8 @@ pub(super) mod tests {
         use crate::table::{
             alerts::{
                 KvFence, WriteGuard, get_by_id, get_versioned_by_id, intermediate, last_written_us,
-                list_models, list_names_by_oncall_team, list_slo_burn_window_pairs, update,
-                update_where,
+                link_rows_by_ids, list_models, list_names_by_oncall_team,
+                list_slo_burn_window_pairs, update, update_where,
             },
             entity::{alerts, folders, kv_store},
             folders::folder_type_into_i16,
@@ -3061,6 +3101,35 @@ pub(super) mod tests {
             let names = list_names_by_oncall_team(&db, ORG, "team-a").await.unwrap();
 
             assert_eq!(names, vec!["beta".to_string(), "zeta".to_string()]);
+        }
+
+        #[tokio::test]
+        async fn link_rows_come_in_one_read_and_only_for_this_orgs_alerts() {
+            let db = db_with_folder().await;
+            seed_folder(&db, FOLDER_OTHER_ORG_PK, OTHER_ORG, "default").await;
+            let (on, off, live) = (alert_id(), alert_id(), alert_id());
+            let (theirs, gone) = (alert_id(), alert_id());
+            insert_alert(&db, AlertSpec::plain(&on, "on")).await;
+            insert_alert(&db, AlertSpec::plain(&off, "off").disabled()).await;
+            insert_alert(&db, AlertSpec::plain(&live, "live").realtime()).await;
+            let other_org = AlertSpec::plain(&theirs, "theirs");
+            insert_alert(&db, other_org.in_folder(OTHER_ORG, FOLDER_OTHER_ORG_PK)).await;
+            let asked = [&on, &off, &live, &theirs, &gone].map(String::as_str);
+
+            let mut rows = link_rows_by_ids(&db, ORG, &asked).await.unwrap();
+            rows.sort_by(|a, b| a.name.cmp(&b.name));
+
+            let seen: Vec<_> = rows
+                .iter()
+                .map(|r| (r.id.as_str(), r.name.as_str(), r.enabled, r.is_real_time))
+                .collect();
+            let want = [
+                (live.as_str(), "alert-live", true, true),
+                (off.as_str(), "alert-off", false, false),
+                (on.as_str(), "alert-on", true, false),
+            ];
+            assert_eq!(seen, want);
+            assert!(link_rows_by_ids(&db, ORG, &[]).await.unwrap().is_empty());
         }
     }
     #[test]
