@@ -12,6 +12,8 @@ deterministic: it plans two options (a dry run, a change), runs the approved ste
   approve route decides it. A refusal carries `reason`, a word that stays when its sentence is reworded.
 - The firing path: a scheduled alert is switched on and fires within its first minute; a firing that opens an incident
   waits for the analysis helpers/o2ai_mock.py serves behind the agent mock (`analysis` fixture).
+- On demand: a person starts a run on an alert they may update, or on an incident, whose finished analysis the run is
+  handed; `GET runs` lists the runs on one alert or one incident.
 
 All artifacts are namespaced `ar-api-*`; toolsets, saved AutoResolves, users and roles are deleted on teardown, and a run
 still waiting for approval is declined.
@@ -27,7 +29,7 @@ from helpers.autoresolve_agent_mock import STEP_FAILURE
 from support.sse import read_sse_frames
 from support.wait import wait_until
 
-from .conftest import MOCK_URL, RUN_TIMEOUT, WAITING, change_option, skip_or_fail, unique
+from .conftest import MOCK_URL, ORG_ID, RUN_TIMEOUT, WAITING, change_option, skip_or_fail, unique
 
 ROOT_EMAIL = os.environ.get("ZO_ROOT_USER_EMAIL", "").lower()
 # The server's sweep job runs every 30 s; a lapsed run is found by the next sweep after its deadline.
@@ -759,6 +761,121 @@ def test_a_user_who_may_not_approve_cannot_cancel_a_run_that_waits_for_its_analy
     assert refused.status_code == 403, refused.text
     assert {"kind": "org_admins", "name": "Org admins"} in refused.json()["approvers"]
     assert after["state"] == "waiting_analysis", f"a refused cancel ended the run: {after['state']}"
+
+
+# ---------------------------------------------------------------------------
+# On demand: a person starts a run on an alert or an incident
+# ---------------------------------------------------------------------------
+
+
+def _told(run_id):
+    """What the agent was told started the run, on its planning turn."""
+    turns = requests.get(f"{MOCK_URL}/_mock/requests", timeout=10).json()["turns"]
+    [plan] = [t for t in turns if t["run_id"] == run_id and t["phase"] == "plan"]
+    return plan["trigger"]
+
+
+def _started(api, resp):
+    """The id of the run `resp` started; teardown declines it if it still waits."""
+    assert resp.status_code == 201, resp.text
+    api.started.append(resp.json()["run_id"])
+    return resp.json()["run_id"]
+
+
+def _runs_on(api, **subject):
+    resp = api.get("runs", params=subject)
+    assert resp.status_code == 200, resp.text
+    return [r["id"] for r in resp.json()["runs"]]
+
+
+def test_a_person_starts_a_run_on_an_alert_and_the_alert_lists_it(api, toolset, alert, new_alert):
+    other = new_alert()
+    body = {"goal": f"Find why the alert fired {unique('g')}", "connection_ids": [toolset["id"]]}
+
+    run_id = _started(api, api.post("runs", {**body, "alert_id": alert["id"]}))
+    run = api.waiting(run_id)
+
+    assert (run["trigger"]["kind"], run["trigger"]["alert_id"]) == ("person", alert["id"])
+    told = _told(run_id)
+    context = told["context"]
+    assert (told["kind"], context["subject_type"], context["subject_id"]) == ("person", "alert", alert["id"])
+    assert (context["alert_name"], context["condition"]["period_minutes"]) == (alert["name"], 10)
+    # No firing started it, so the agent is told no fire time.
+    assert context["fired_at_us"] is None
+    assert _runs_on(api, alert_id=alert["id"]) == [run_id]
+    assert _runs_on(api, alert_id=other["id"]) == []
+
+
+def test_a_run_on_an_alert_needs_one_subject_an_alert_that_exists_and_the_right_to_update_it(
+    api, toolset, alert, alert_stranger
+):
+    body = {"goal": "Fix it", "connection_ids": [toolset["id"]]}
+    stranger = api.as_user(alert_stranger)
+    # OpenFGA tuple writes are not read-your-writes: the module grant is what opens the routes.
+    wait_until(lambda: stranger.get("summary").status_code == 200, timeout=60, msg="the module grant never reached the user")
+
+    both = api.post("runs", {**body, "alert_id": alert["id"], "incident_id": unique("incident")})
+    gone = api.post("runs", {**body, "alert_id": "2qJ0Rk1Xh5vBqT2Jd9eM8nV4cWz"})
+    refused = stranger.post("runs", {**body, "alert_id": alert["id"]})
+
+    assert (both.status_code, both.json()["message"]) == (400, "Choose an alert or an incident, not both.")
+    assert (gone.status_code, gone.json()["message"]) == (404, "Alert not found.")
+    assert refused.status_code == 403, refused.text
+    assert (refused.json()["message"], refused.json()["reason"]) == ("You cannot update this alert.", "no_alert_rights")
+    assert _runs_on(api, alert_id=alert["id"]) == []
+
+
+def test_run_now_on_an_alert_holds_the_autoresolve_on_that_alert_only(api, toolset, saved_ids, alert, new_alert):
+    saved, _ = _person_saved(api, toolset, saved_ids)
+    other = new_alert()
+
+    first = _started(api, api.post(f"saved/{saved['id']}/run", {"alert_id": alert["id"]}))
+    again = api.post(f"saved/{saved['id']}/run", {"alert_id": alert["id"]})
+    elsewhere = _started(api, api.post(f"saved/{saved['id']}/run", {"alert_id": other["id"]}))
+    run = api.waiting(first)
+
+    assert (again.status_code, again.json()["reason"]) == (409, "run_in_progress")
+    assert (run["trigger"]["kind"], run["trigger"]["alert_id"]) == ("person", alert["id"])
+    assert (run["autoresolve"]["id"], _told(first)["context"]["alert_name"]) == (saved["id"], alert["name"])
+    assert _runs_on(api, alert_id=alert["id"]) == [first]
+    assert _runs_on(api, alert_id=other["id"]) == [elsewhere]
+    # The link row's last run is the last run on that alert, whoever started it.
+    link = {"alert_id": alert["id"], "kind": "alert"}
+    [trigger] = api.post(f"saved/{saved['id']}/triggers", link).json()["triggers"]
+    assert trigger["last_run"]["id"] == first
+
+
+def test_a_person_starts_a_run_on_an_incident_from_its_finished_analysis(api, root, base, toolset, new_alert, analysis):
+    cause = f"checkout ran out of memory ({unique('cause')})"
+    analysis(cause, hold_secs=ANALYSIS_HOLD_SECS)
+    opens_incidents = new_alert(fires=True, creates_incident=True)
+
+    def incident():
+        listed = root.get(f"{base}api/v2/{ORG_ID}/alerts/incidents?limit=1000").json().get("incidents") or []
+        mine = [i for i in listed if any(g.get("alert_id") == opens_incidents["id"] for g in i.get("alert_groups") or [])]
+        return mine[0]["id"] if mine else None
+
+    def view():
+        resp = api.get(f"incidents/{incident_id}")
+        assert resp.status_code == 200, resp.text
+        return resp.json()
+
+    opens_incidents["turn_on"]()
+    incident_id = wait_until(incident, timeout=FIRING_TIMEOUT, interval=1, msg="the firing opened no incident")
+    held = view()
+    analysed = wait_until(
+        lambda: (v := view())["prior_analysis"] and v, timeout=ANALYSIS_HOLD_SECS + RUN_TIMEOUT, msg="the analysis never completed"
+    )
+    body = {"goal": analysed["suggested_goal"], "connection_ids": [toolset["id"]], "incident_id": incident_id}
+    run_id = _started(api, api.post("runs", body))
+    api.waiting(run_id)
+
+    assert (held["prior_analysis"], held["suggested_goal"]) == (False, None), "the analysis ended before it was read"
+    assert analysed["suggested_goal"] == cause
+    told = _told(run_id)["context"]
+    assert (told["subject_type"], told["incident_id"]) == ("incident", incident_id)
+    assert (told["analysis"]["probable_cause"], cause in told["analysis"]["report"]) == (cause, True)
+    assert _runs_on(api, incident_id=incident_id) == [run_id]
 
 
 def test_the_routes_o2_ai_reports_through_refuse_a_person(api, new_run):

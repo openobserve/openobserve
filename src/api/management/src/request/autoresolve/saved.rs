@@ -16,8 +16,6 @@
 //! Saved AutoResolves: list, create, read, edit and delete them, attach them to alerts, and run
 //! one.
 
-use std::str::FromStr;
-
 use axum::{
     Extension, Json,
     body::Bytes,
@@ -26,32 +24,23 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use config::meta::autoresolve::ApprovalChannel;
-use infra::db::get_orm_client_rw;
 use openobserve_api_common::{auth::delegation::DelegatedCaller, extractors::Headers};
-use openobserve_core::{
-    alerts::alert::{self, AlertError},
-    auth::try_check_permissions,
-    authz::unavailable::{SITE_PERMISSION_CHECK, unavailable_response},
-    autoresolve::{
-        corrections,
-        saved::{self, AttachInput, SavedError, SavedInput},
-        standing,
-    },
+use openobserve_core::autoresolve::{
+    corrections,
+    saved::{self, AttachInput, SavedError, SavedInput},
+    standing,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use svix_ksuid::Ksuid;
 use utoipa::{IntoParams, ToSchema};
 
 use super::{
     CallerAlerts, autoresolve_error, connection_refusal, db_failed, disabled, failed, parse_body,
-    reasoned, refusal,
+    reasoned, refusal, run_subject,
     runs::{StartedRun, approve_error},
+    updatable_alert,
 };
-use crate::{
-    common::meta::http::HttpResponse as MetaHttpResponse, request::security,
-    service::auth::UserEmail,
-};
+use crate::{common::meta::http::HttpResponse as MetaHttpResponse, service::auth::UserEmail};
 
 /// `POST …/standing/stop`.
 #[derive(Debug, Serialize, ToSchema)]
@@ -60,12 +49,16 @@ pub struct StoppedStanding {
     pub stopped: u64,
 }
 
-/// The body of a saved run; empty for a run on no incident.
+/// The body of a saved run; empty for a run on no incident or alert.
 #[derive(Debug, Default, Deserialize, ToSchema)]
 pub struct RunSavedBody {
     /// The incident the run works on; refused with 409 while the incident has a live run.
     #[serde(default)]
     pub incident_id: Option<String>,
+    /// The alert the run works on, which the caller must be allowed to update; not with
+    /// `incident_id`.
+    #[serde(default)]
+    pub alert_id: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize, IntoParams)]
@@ -490,18 +483,19 @@ pub async fn remove_saved_trigger(
     tag = "AutoResolve",
     operation_id = "AutoResolveRunSaved",
     summary = "Run a saved AutoResolve",
-    description = "Starts a run of the AutoResolve's goal over its connections as saved now, as the caller; later edits to the AutoResolve do not change the run. With an `incident_id`, the run is the incident's one live run. The run proposes a plan; nothing changes until someone approves an option on the run's page, or in Slack when the org has Slack approval.",
+    description = "Starts a run of the AutoResolve's goal over its connections as saved now, as the caller; later edits to the AutoResolve do not change the run. With an `incident_id`, the run is the incident's one live run. With an `alert_id`, the run works on that alert and is told its query and condition. The run proposes a plan; nothing changes until someone approves an option on the run's page, or in Slack when the org has Slack approval.",
     security(("Authorization" = [])),
     params(
         ("org_id" = String, Path, description = "Organization name"),
         ("autoresolve_id" = String, Path, description = "Saved AutoResolve id"),
     ),
-    request_body(content = RunSavedBody, description = "Optional: the incident the run works on", content_type = "application/json"),
+    request_body(content = RunSavedBody, description = "Optional: the incident or the alert the run works on", content_type = "application/json"),
     responses(
         (status = 201, description = "Started", content_type = "application/json", body = StartedRun),
-        (status = 403, description = "The caller may not list one of its MCPs; the body names it", content_type = "application/json", body = Object),
-        (status = 404, description = "Not found, the incident is not found, or AutoResolve is not enabled", content_type = "application/json", body = Object),
-        (status = 409, description = "A run of this AutoResolve that no alert started is still in progress, or a run on the incident is; runs that alerts started do not block it", content_type = "application/json", body = Object),
+        (status = 400, description = "The body is not valid, or names both an incident and an alert", content_type = "application/json", body = Object),
+        (status = 403, description = "The caller may not list one of its MCPs (the body names it), or may not update the alert (`reason` \"no_alert_rights\")", content_type = "application/json", body = Object),
+        (status = 404, description = "Not found, the incident or the alert is not found, or AutoResolve is not enabled", content_type = "application/json", body = Object),
+        (status = 409, description = "A run of this AutoResolve on the same alert is still in progress, or one on no alert is when the body names none, or a run on the incident is; runs on other alerts do not block it", content_type = "application/json", body = Object),
         (status = 422, description = "Its connections were all deleted", content_type = "application/json", body = Object),
         (status = 500, description = "Internal error", content_type = "application/json", body = Object),
         (status = 503, description = "The AI turn could not start", content_type = "application/json", body = Object),
@@ -528,10 +522,11 @@ pub async fn run_saved(
             Err(bad) => return bad,
         }
     };
-    let incident_id = body
-        .incident_id
-        .map(|id| id.trim().to_string())
-        .filter(|id| !id.is_empty());
+    let subject = run_subject(&org_id, &user.user_id, body.incident_id, body.alert_id);
+    let subject = match subject.await {
+        Ok(subject) => subject,
+        Err(refused) => return refused,
+    };
     // Only the validator sets the extension, so a client cannot claim a Slack click.
     let approval = match delegated
         .as_deref()
@@ -540,15 +535,8 @@ pub async fn run_saved(
         true => ApprovalChannel::Slack,
         false => ApprovalChannel::Screen,
     };
-    match saved::run_saved(
-        &org_id,
-        &user.user_id,
-        &autoresolve_id,
-        incident_id,
-        approval,
-    )
-    .await
-    {
+    let started = saved::run_saved(&org_id, &user.user_id, &autoresolve_id, subject, approval);
+    match started.await {
         Ok(run_id) => (StatusCode::CREATED, Json(StartedRun { run_id })).into_response(),
         Err(e) => saved_error("run saved", e),
     }
@@ -648,33 +636,7 @@ async fn guard_link(
 /// Refuses a caller who may not update the alert, as the alert routes check it. An alert that
 /// is gone passes: the link rules refuse to attach it and let anyone remove its link.
 async fn guard_alert_update(org_id: &str, user_id: &str, alert_id: &str) -> Result<(), Response> {
-    let alert_id = alert_id.trim();
-    let Ok(id) = Ksuid::from_str(alert_id) else {
-        return Ok(());
-    };
-    let (folder, alert) = match alert::get_by_id(get_orm_client_rw().await, org_id, id).await {
-        Ok(found) => found,
-        Err(AlertError::AlertNotFound) => return Ok(()),
-        Err(e) => return Err(failed("read alert", e)),
-    };
-    let folder = Some(folder.folder_id.as_str());
-    let allowed = try_check_permissions(
-        alert_id, org_id, user_id, "alerts", "PUT", folder, false, true, false,
-    );
-    let allowed = allowed
-        .await
-        .map_err(|e| unavailable_response(SITE_PERMISSION_CHECK, e))?;
-    if !allowed {
-        let message = "You cannot update this alert.".to_string();
-        return Err(reasoned(
-            StatusCode::FORBIDDEN,
-            message,
-            Some("no_alert_rights"),
-            Value::Null,
-        ));
-    }
-    let siem = security::marks_siem(alert.context_attributes.as_ref());
-    security::guard_siem(org_id, user_id, "POST", siem).await
+    updatable_alert(org_id, user_id, alert_id).await.map(|_| ())
 }
 
 /// A 403 names the connection and who may approve on it, so the person knows whom to ask.

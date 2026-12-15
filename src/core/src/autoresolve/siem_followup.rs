@@ -649,7 +649,7 @@ async fn start(
     let case_id = inbox.case_id.as_str();
     let taken = &pending[..pending.len().min(RUN_ENTITIES)];
     let fired_at_us = slot.fired_at_us.unwrap_or(inbox.newest_join_us);
-    let mut context = alert_context(slot.alert, fired_at_us);
+    let mut context = alert_context(slot.alert, Some(fired_at_us));
     context["incident_id"] = case_id.into();
     context["candidate_entities"] = candidates(taken).into();
     context["candidate_entities_pending"] = (pending.len() - taken.len()).into();

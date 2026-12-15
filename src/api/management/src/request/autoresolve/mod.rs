@@ -20,7 +20,7 @@ pub mod internal;
 pub mod runs;
 pub mod saved;
 
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, str::FromStr};
 
 use axum::{
     Json,
@@ -28,20 +28,32 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
 };
+use config::meta::alerts::alert::Alert;
+use infra::db::get_orm_client_rw;
 use openobserve_core::{
-    autoresolve::{AutoResolveError, ConnectionRefusal, alert_reader::AlertReader, autoresolve_on},
+    alerts::alert::{self, AlertError},
+    auth::try_check_permissions,
+    authz::unavailable::{SITE_PERMISSION_CHECK, unavailable_response},
+    autoresolve::{
+        AutoResolveError, ConnectionRefusal, RunSubject, alert_reader::AlertReader, autoresolve_on,
+    },
     background_access::rbac_enforced,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
+use svix_ksuid::Ksuid;
 
 use crate::{
     common::meta::http::HttpResponse as MetaHttpResponse,
-    request::{alert_calibration::dismissals::visible_alerts, alert_grants::VisibilityError},
+    request::{
+        alert_calibration::dismissals::visible_alerts, alert_grants::VisibilityError, security,
+    },
 };
 
 const DISABLED_MESSAGE: &str = "AutoResolve is not enabled.";
 const FAILED_MESSAGE: &str = "The request could not be completed; try again.";
+const ALERT_NOT_FOUND: &str = "Alert not found.";
+const ONE_SUBJECT: &str = "Choose an alert or an incident, not both.";
 
 /// The alerts the calling user may read, judged in one batch as alert calibration judges them.
 struct CallerAlerts<'a>(&'a str);
@@ -146,6 +158,65 @@ fn connection_refusal(context: &str, e: ConnectionRefusal) -> Response {
     reasoned(StatusCode::BAD_REQUEST, message, reason, more)
 }
 
+/// The alert when the caller may update it, as the alert routes check it; `None` when it is gone.
+async fn updatable_alert(
+    org_id: &str,
+    user_id: &str,
+    alert_id: &str,
+) -> Result<Option<Alert>, Response> {
+    let alert_id = alert_id.trim();
+    let Ok(id) = Ksuid::from_str(alert_id) else {
+        return Ok(None);
+    };
+    let (folder, alert) = match alert::get_by_id(get_orm_client_rw().await, org_id, id).await {
+        Ok(found) => found,
+        Err(AlertError::AlertNotFound) => return Ok(None),
+        Err(e) => return Err(failed("read alert", e)),
+    };
+    let folder = Some(folder.folder_id.as_str());
+    let allowed = try_check_permissions(
+        alert_id, org_id, user_id, "alerts", "PUT", folder, false, true, false,
+    );
+    let allowed = allowed
+        .await
+        .map_err(|e| unavailable_response(SITE_PERMISSION_CHECK, e))?;
+    if !allowed {
+        let message = "You cannot update this alert.".to_string();
+        return Err(reasoned(
+            StatusCode::FORBIDDEN,
+            message,
+            Some("no_alert_rights"),
+            Value::Null,
+        ));
+    }
+    let siem = security::marks_siem(alert.context_attributes.as_ref());
+    security::guard_siem(org_id, user_id, "POST", siem).await?;
+    Ok(Some(alert))
+}
+
+/// What a person's run works on, from the ids a start body carries; blank ids count as absent.
+/// A run on an alert makes that alert start work, so it needs what attaching to it needs.
+async fn run_subject(
+    org_id: &str,
+    user_id: &str,
+    incident_id: Option<String>,
+    alert_id: Option<String>,
+) -> Result<RunSubject, Response> {
+    let given = |id: Option<String>| {
+        id.map(|id| id.trim().to_string())
+            .filter(|id| !id.is_empty())
+    };
+    match (given(incident_id), given(alert_id)) {
+        (Some(_), Some(_)) => Err(refusal(StatusCode::BAD_REQUEST, ONE_SUBJECT)),
+        (Some(incident_id), None) => Ok(RunSubject::Incident(incident_id)),
+        (None, Some(alert_id)) => match updatable_alert(org_id, user_id, &alert_id).await? {
+            Some(alert) => Ok(RunSubject::Alert(Box::new(alert))),
+            None => Err(refusal(StatusCode::NOT_FOUND, ALERT_NOT_FOUND)),
+        },
+        (None, None) => Ok(RunSubject::Nothing),
+    }
+}
+
 /// A person's request: the parser's text names internal fields, so it is only logged.
 fn parse_body<T: DeserializeOwned>(body: &Bytes) -> Result<T, Response> {
     serde_json::from_slice(body).map_err(|e| {
@@ -162,4 +233,29 @@ fn parse_internal_body<T: DeserializeOwned>(body: &Bytes) -> Result<T, Response>
             format!("The request body is not valid: {e}."),
         )
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_run_works_on_one_subject_at_most() {
+        let id = |id: &str| Some(id.to_string());
+        let subject = |incident, alert| run_subject("acme", "ada@example.com", incident, alert);
+
+        let both = subject(id("i1"), id("a1")).await.err().unwrap();
+        assert_eq!(both.status(), StatusCode::BAD_REQUEST);
+        let bytes = axum::body::to_bytes(both.into_body(), usize::MAX).await;
+        let body: Value = serde_json::from_slice(&bytes.unwrap()).unwrap();
+        assert_eq!(body["message"], ONE_SUBJECT);
+
+        // A blank id is an absent one, so a form that sends both keys still starts a run.
+        let on_incident = subject(id(" i1 "), id("  ")).await;
+        assert!(matches!(on_incident, Ok(RunSubject::Incident(i)) if i == "i1"));
+        assert!(matches!(
+            subject(id(""), None).await,
+            Ok(RunSubject::Nothing)
+        ));
+    }
 }

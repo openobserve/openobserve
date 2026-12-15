@@ -48,7 +48,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use super::{
-    AutoResolveError, ConnectionRefusal, MAX_GOAL_CHARS, after_transition,
+    AutoResolveError, ConnectionRefusal, MAX_GOAL_CHARS, RunSubject, after_transition,
     alert_reader::AlertReader,
     analysis_wait::{self, AUTORESOLVE_DELETED, LINK_PAUSED, LINK_REMOVED},
     approve::{self, ApproveError, Approver, Seams},
@@ -107,7 +107,8 @@ pub struct SavedTrigger {
     /// Who switched this link off, and when; null while it is on or when nobody is recorded.
     pub paused_by: Option<String>,
     pub paused_at_us: Option<i64>,
-    /// The newest run this alert's firings started; null for an `incident` link and before one.
+    /// The newest run on this alert, started by a firing or by a person; null for an `incident`
+    /// link and before one.
     pub last_run: Option<TriggerLastRun>,
     /// The caller may not read the alert, so its name, its switch and its last run are withheld.
     pub alert_hidden: bool,
@@ -448,13 +449,13 @@ pub async fn delete(org: &str, id: &str) -> Result<(), SavedError> {
     delete_with(infra::db::get_orm_client_rw().await, org, id).await
 }
 
-/// Starts a run of the AutoResolve as the caller; on an incident, it is the incident's one live
-/// run. `approval` is Slack when the caller clicked Run on a Slack proposal.
+/// Starts a run of the AutoResolve as the caller; on an incident or an alert it is the one live
+/// run that subject takes of it. `approval` is Slack when the caller clicked Run in Slack.
 pub async fn run_saved(
     org: &str,
     email: &str,
     id: &str,
-    incident_id: Option<String>,
+    subject: RunSubject,
     approval: ApprovalChannel,
 ) -> Result<String, SavedError> {
     let row = table::get(org, id).await?.ok_or(SavedError::NotFound)?;
@@ -466,14 +467,8 @@ pub async fn run_saved(
     if let Some(c) = first_unlisted(org, &connections, permitted.as_deref()) {
         return Err(SavedError::NotListable(c.clone()));
     }
-    let context = match &incident_id {
-        Some(incident) => Some(
-            super::triggers::incident_context(org, incident)
-                .await
-                .map_err(SavedError::Run)?,
-        ),
-        None => None,
-    };
+    let context = subject.context(org).await.map_err(SavedError::Run)?;
+    let (incident_id, alert_id) = subject.into_ids();
     let started = start_run_for(
         org,
         &row.goal,
@@ -486,12 +481,12 @@ pub async fn run_saved(
         autoresolve_runs::new_run_id(),
         Some(row.id),
         incident_id,
-        None,
+        alert_id,
     )
     .await
     .map_err(SavedError::Run)?;
     // The key is new and the incident's refusal is an error, so only the index that allows one
-    // live run no alert started per AutoResolve can refuse the insert here.
+    // live run per AutoResolve and alert can refuse the insert here.
     started.ok_or(SavedError::RunInProgress)
 }
 
@@ -1091,7 +1086,7 @@ async fn linked_alerts(
     Ok(rows.into_iter().map(|a| (a.id.clone(), facts(a))).collect())
 }
 
-/// The newest run each alert started for each of the AutoResolves `ids`, in one read.
+/// The newest run on each alert for each of the AutoResolves `ids`, in one read.
 async fn last_runs(org: &str, ids: &[String]) -> Result<LastRuns, SavedError> {
     let mut out = LastRuns::new();
     for run in autoresolve_runs::last_by_alert(org, ids).await? {
@@ -1110,7 +1105,7 @@ async fn last_runs(org: &str, ids: &[String]) -> Result<LastRuns, SavedError> {
 }
 
 /// Each AutoResolve's links, in the order read, each with its alert from `alerts` and the
-/// newest run that alert started; an alert outside `readable` is hidden, with no run.
+/// newest run on that alert; an alert outside `readable` is hidden, with no run.
 fn saved_triggers(
     links: Vec<TriggerRow>,
     alerts: &HashMap<String, AlertFacts>,

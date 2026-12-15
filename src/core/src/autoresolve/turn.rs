@@ -99,7 +99,7 @@ const TURNED_OFF_TAIL: &str = "turned off, so the investigation went without";
 const CHECK_NOT_STARTED: &str = "the AI service could not start the check";
 /// How many earlier corrections a planning turn reads.
 const CONTEXT_CORRECTIONS: usize = 5;
-/// How far back a run no alert started looks from its start.
+/// How far back a run on no alert looks from its start.
 const RUN_LOOK_BACK_MINUTES: i64 = 30;
 /// An alert run looks back twice the alert's period, within these bounds.
 const ALERT_LOOK_BACK_MINUTES: (i64, i64) = (15, 120);
@@ -864,11 +864,10 @@ fn autoresolve_context(
 }
 
 /// Where the turn looks for evidence: back from the alert's fire time, else from the run's start.
+/// A run on an alert looks back by the alert's period, whoever started it.
 fn turn_window(run: &RunRow) -> Value {
     let context = run.trigger_context.as_deref().map(json_or_text);
-    let alert = context
-        .as_ref()
-        .filter(|_| run.trigger_kind == TriggerKind::Alert.as_str());
+    let alert = context.as_ref().filter(|c| c["subject_type"] == "alert");
     let look_back = match alert {
         Some(c) => {
             let period = c["condition"]["period_minutes"].as_i64().unwrap_or(0);
@@ -1638,7 +1637,7 @@ mod tests {
     async fn a_turn_looks_back_from_the_alert_fire_or_the_run_start() {
         use TriggerKind::{Alert as A, Incident, Person};
         let alert = |period: i64, fired: Option<i64>| {
-            let mut c = json!({"condition": {"period_minutes": period}});
+            let mut c = json!({"subject_type": "alert", "condition": {"period_minutes": period}});
             if let Some(at) = fired {
                 c["fired_at_us"] = at.into();
             }
@@ -1647,12 +1646,13 @@ mod tests {
         let (started, fired) = (9_000_000, Some(7_000));
         type Case = (&'static str, TriggerKind, Option<Value>, Option<i64>, i64);
         #[rustfmt::skip]
-        let cases: [Case; 6] = [
+        let cases: [Case; 7] = [
             ("short period", A, alert(5, fired), fired, 15),
             ("twice the period", A, alert(30, fired), fired, 60),
             ("long period", A, alert(90, fired), fired, 120),
             ("missing fired_at", A, alert(10, None), None, 20),
             ("person run", Person, None, None, 30),
+            ("person run on an alert", Person, alert(30, None), None, 60),
             ("incident run", Incident, Some(json!({"subject_type": "incident"})), None, 30),
         ];
         let db = memory_db().await;

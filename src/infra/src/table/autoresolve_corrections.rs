@@ -82,8 +82,8 @@ pub async fn active_for_autoresolve_with<C: ConnectionTrait>(
         .await?)
 }
 
-/// The saved AutoResolve's active corrections made on runs `alert_id` started, newest first;
-/// `None` reads the ones made on runs a person started.
+/// The saved AutoResolve's active corrections made on runs on `alert_id`, newest first;
+/// `None` reads the ones made on runs on no alert.
 pub async fn active_for_alert(
     org: &str,
     autoresolve_id: &str,

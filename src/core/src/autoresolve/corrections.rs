@@ -75,7 +75,7 @@ pub struct AutoResolveCorrection {
     pub created_at_us: i64,
     /// When the run it was sent on started; null once that run is gone.
     pub run_started_at_us: Option<i64>,
-    /// The alert that started the run it was sent on; null when a person started that run.
+    /// The alert of the run it was sent on; null when that run was on no alert.
     pub alert_id: Option<String>,
     /// Null when a person started the run, once the alert is gone, and for a hidden alert.
     pub alert_name: Option<String>,

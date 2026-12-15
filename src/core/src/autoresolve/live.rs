@@ -109,7 +109,7 @@ pub struct AutoResolveTrigger {
     /// person; `label` is the sentence "Started by " + `by`.
     pub by: String,
     pub label: String,
-    /// The alert that started the run, or whose incident did.
+    /// The alert the run works on, or whose incident started it.
     pub alert_id: Option<String>,
 }
 

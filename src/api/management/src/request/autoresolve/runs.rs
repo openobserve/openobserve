@@ -44,7 +44,8 @@ use serde_json::json;
 use utoipa::{IntoParams, ToSchema};
 
 use super::{
-    CallerAlerts, autoresolve_error, db_failed, disabled, failed, parse_body, refusal, status_of,
+    CallerAlerts, autoresolve_error, db_failed, disabled, failed, parse_body, refusal, run_subject,
+    status_of,
 };
 use crate::{
     common::meta::http::HttpResponse as MetaHttpResponse, request::security::tuning,
@@ -76,8 +77,10 @@ pub struct RunsQuery {
     pub q: Option<String>,
     /// Only the runs of this saved AutoResolve.
     pub autoresolve_id: Option<String>,
-    /// Only the runs this alert started.
+    /// Only the runs on this alert: the ones it started and the ones a person started on it.
     pub alert_id: Option<String>,
+    /// Only the runs on this incident.
+    pub incident_id: Option<String>,
     /// 1-based; 1 when absent.
     pub page: Option<u64>,
     /// 1 to 100; 25 when absent.
@@ -95,6 +98,10 @@ pub struct StartRunBody {
     /// The incident the run works on; refused with 409 while the incident has a live run.
     #[serde(default)]
     pub incident_id: Option<String>,
+    /// The alert the run works on, which the caller must be allowed to update; not with
+    /// `incident_id`.
+    #[serde(default)]
+    pub alert_id: Option<String>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -295,14 +302,16 @@ pub async fn list_runs(
     tag = "AutoResolve",
     operation_id = "AutoResolveStartRun",
     summary = "Start a run",
-    description = "Starts a run as the caller over the MCP connections chosen in the body. The run investigates and proposes a plan; nothing changes until someone approves an option.",
+    description = "Starts a run as the caller over the MCP connections chosen in the body. With an `incident_id` the run works on that incident and starts from its completed analysis; with an `alert_id` it works on that alert and is told its query and condition. The run investigates and proposes a plan; nothing changes until someone approves an option.",
     security(("Authorization" = [])),
     params(("org_id" = String, Path, description = "Organization name")),
     request_body(content = StartRunBody, description = "The goal and the chosen connections", content_type = "application/json"),
     responses(
         (status = 201, description = "Started", content_type = "application/json", body = StartedRun),
-        (status = 400, description = "The body is not valid, or the connections are not: none, more than the summary's `max_connections`, an unknown one (an MCP the caller may not list is refused the same way), or one that is not an MCP connection or is turned off (named in `connection`)", content_type = "application/json", body = Object),
-        (status = 404, description = "AutoResolve is not enabled", content_type = "application/json", body = Object),
+        (status = 400, description = "The body is not valid or names both an incident and an alert, or the connections are not valid: none, more than the summary's `max_connections`, an unknown one (an MCP the caller may not list is refused the same way), or one that is not an MCP connection or is turned off (named in `connection`)", content_type = "application/json", body = Object),
+        (status = 403, description = "The caller may not update the alert; `reason` is \"no_alert_rights\"", content_type = "application/json", body = Object),
+        (status = 404, description = "The incident or the alert is not found, or AutoResolve is not enabled", content_type = "application/json", body = Object),
+        (status = 409, description = "The incident already has a live run", content_type = "application/json", body = Object),
         (status = 422, description = "An empty or over-long goal, or no MCP connection", content_type = "application/json", body = Object),
         (status = 500, description = "Internal error", content_type = "application/json", body = Object),
         (status = 503, description = "The AI turn could not start", content_type = "application/json", body = Object),
@@ -337,19 +346,13 @@ pub async fn start_run(
             format!("The goal can be at most {MAX_GOAL_CHARS} characters."),
         );
     }
-    let incident_id = body
-        .incident_id
-        .map(|id| id.trim().to_string())
-        .filter(|id| !id.is_empty());
-    match start_person_run(
-        &org_id,
-        &user.user_id,
-        goal,
-        &body.connection_ids,
-        incident_id,
-    )
-    .await
-    {
+    let subject = run_subject(&org_id, &user.user_id, body.incident_id, body.alert_id);
+    let subject = match subject.await {
+        Ok(subject) => subject,
+        Err(refused) => return refused,
+    };
+    let started = start_person_run(&org_id, &user.user_id, goal, &body.connection_ids, subject);
+    match started.await {
         Ok(run_id) => (StatusCode::CREATED, Json(StartedRun { run_id })).into_response(),
         Err(AutoResolveError::NoConnections) => {
             refusal(StatusCode::UNPROCESSABLE_ENTITY, NO_CONNECTIONS_MESSAGE)
@@ -819,6 +822,7 @@ fn run_filter(query: RunsQuery, now_us: i64) -> Result<(RunFilter, u64, u64), Re
         connection_id: query.connection.filter(|c| !c.trim().is_empty()),
         autoresolve_id: query.autoresolve_id.filter(|a| !a.trim().is_empty()),
         alert_id: query.alert_id.filter(|a| !a.trim().is_empty()),
+        incident_id: query.incident_id.filter(|i| !i.trim().is_empty()),
         from_us,
         to_us: query.to_us,
         q: query.q.filter(|q| !q.trim().is_empty()),
