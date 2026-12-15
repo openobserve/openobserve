@@ -340,7 +340,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 t('traces.sqlMode.matchAllEmpty.searchOneFieldDesc', { call: matchAllFix.call })
               "
               data-test="traces-sql-match-all-fix-card"
-              @click="$emit('run-sql', matchAllFix.sql, matchAllFix.message)"
+              @click="$emit('run-sql', matchAllFix.sql)"
             />
           </template>
           <template v-if="$slots['ai-door']" #extra>
@@ -871,13 +871,7 @@ export default defineComponent({
         return null;
       }
       if (!matchAllToStrMatch(String(sql), MATCH_ALL_FALLBACK_FIELD)) return null;
-      const fix = matchAllToStrMatch(
-        String(searchObj.data.editorValue ?? ""),
-        MATCH_ALL_FALLBACK_FIELD,
-      );
-      return (
-        fix && { ...fix, message: t("traces.sqlMode.matchAllEmpty.replaced", { call: fix.call }) }
-      );
+      return matchAllToStrMatch(String(searchObj.data.editorValue ?? ""), MATCH_ALL_FALLBACK_FIELD);
     });
 
     const rowsPerPageOptions = [10, 25, 50, 100];

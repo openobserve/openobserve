@@ -3184,12 +3184,7 @@ const allFieldsNote = computed(() =>
   t("traces.sqlMode.allFieldsNote", { column: allFieldsColumn.value }),
 );
 
-const onSqlRewriteRun = (sql: string, message?: string) => {
-  // A named change goes through the bar, which offers Undo of the exact previous text.
-  if (message && searchBarRef.value?.rewriteSql) {
-    searchBarRef.value.rewriteSql(sql, message);
-    return;
-  }
+const onSqlRewriteRun = (sql: string) => {
   searchObj.data.editorValue = sql;
   searchBarRef.value?.setEditorValue?.(sql);
   searchData();

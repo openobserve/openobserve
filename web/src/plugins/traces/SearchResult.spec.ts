@@ -1529,7 +1529,6 @@ describe("SearchResult in a kept-alive page", () => {
       await card.trigger("click");
       expect(wrapper.emitted("run-sql")?.[0]).toEqual([
         `SELECT * FROM "default"\nWHERE str_match(operation_name, 'PlaceOrder')`,
-        "Replaced match_all with str_match(operation_name, 'PlaceOrder')",
       ]);
     });
 

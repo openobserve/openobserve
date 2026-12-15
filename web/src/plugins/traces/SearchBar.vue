@@ -1362,17 +1362,6 @@ export default defineComponent({
       emit("searchdata");
     };
 
-    // A fix card rewrites SQL the user typed, so Undo puts the exact previous text back and runs it.
-    const rewriteSql = (after: string, message: string) => {
-      const before = String(searchObj.data.editorValue ?? "");
-      applySqlEdit(after);
-      toastUndo(
-        message,
-        () => editorShows(after),
-        () => applySqlEdit(before),
-      );
-    };
-
     // A SELECT typed in Traces took the stored SQL's place; Undo brings it and its sidebar conditions back without running.
     const offerSqlBack = (stored: StoredSql | null) => {
       const shown = String(searchObj.data.editorValue ?? "");
@@ -2253,7 +2242,6 @@ export default defineComponent({
       openRedDashboardDialog,
       setEditorValue,
       offerSqlBack,
-      rewriteSql,
       autoCompleteKeywords,
       effectiveKeywords,
       resolveFieldValues,
