@@ -41,9 +41,9 @@ use crate::alerts::incident_links::{Listed, listed_in_window, overlay, services_
 use crate::authz::{
     StreamAccessChecker, check_each,
     list::{
-        AuthzUnavailable, Bypass, Identity, LegacyChecks, ListCaller, ListMode, ObjectRef,
-        ObjectsQuery, OrgWideCheck, SITE_SERVICE_GRAPH, Scope, ShadowComparison, StreamAnswer,
-        StreamSet, answer_in_mode_with, request_wide_answers, scoped_type_answers,
+        AfterError, AuthzUnavailable, Bypass, Identity, LegacyChecks, ListCaller, ListMode,
+        ObjectRef, ObjectsQuery, OrgWideCheck, SITE_SERVICE_GRAPH, Scope, ShadowComparison,
+        StreamAnswer, StreamSet, answer_in_mode_with, request_wide_answers, scoped_type_answers,
     },
 };
 
@@ -868,7 +868,7 @@ async fn legacy_trace_stream_set<'s>(
         .filter(|stream| stream.as_str() != placeholder)
         .map(|stream| (StreamType::Traces, stream.clone()))
         .collect();
-    Some(check_each(checker, user_id, org_id, wanted).await)
+    Some(check_each(checker, user_id, org_id, wanted, AfterError::Continue).await)
 }
 
 /// `None` when the user may read no requested stream, which the handlers answer with 403.
@@ -1513,7 +1513,7 @@ mod tests {
             )
         };
         checker.fail_stream_read_once(user, "other");
-        assert_eq!(read().await, Ok(Some(vec!["sel".into()])));
+        assert_eq!(read().await, Err(UnavailableReason::Timeout.into()));
 
         checker.set_list_mode(user, ListMode::On);
         checker.set_small_request_objects(user, SMALL_REQUEST_OBJECTS);

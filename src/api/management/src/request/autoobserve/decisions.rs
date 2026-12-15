@@ -230,6 +230,10 @@ impl Access for LiveAccess<'_> {
             _ => Permission::Denied(RefusalReason::Org),
         }
     }
+
+    fn unavailable(&self) -> bool {
+        self.latch.failure().is_some()
+    }
 }
 
 #[utoipa::path(

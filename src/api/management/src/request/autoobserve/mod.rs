@@ -903,34 +903,37 @@ pub(crate) async fn readable_streams(
     }
     let typed = known_stream_ids(ids);
     let wanted = typed.iter().flatten().cloned().collect();
-    // A type the list path cannot answer keeps today's Checks, whose errors deny as in `off`.
-    if checker.list_settings(user_id).mode == ListMode::Off
+    // A type the list path cannot answer keeps today's Checks.
+    let answer = if checker.list_settings(user_id).mode == ListMode::Off
         || typed
             .iter()
             .flatten()
             .any(|(stream_type, _)| list::listable_stream_type(stream_type.as_str()).is_none())
     {
-        let readable = list::legacy_readable_streams(checker, user_id, org_id, wanted).await;
-        return readable_mask_of(&typed, readable);
-    }
-    match list::answer_in_mode(
-        checker,
-        SITE_AUTOOBSERVE_STREAMS,
-        user_id,
-        &wanted,
-        &Scope::every(),
-        |wanted| list::legacy_readable_streams(checker, user_id, org_id, wanted),
-        |wanted| async move {
-            let mut types: Vec<_> = wanted.iter().map(|(stream_type, _)| *stream_type).collect();
-            types.sort_unstable_by_key(|stream_type| stream_type.as_str());
-            types.dedup();
-            let query = list::autoobserve_streams_query(org_id, user_id, &types);
-            list::stream_answers_for_query(checker, &query, &wanted).await
-        },
-    )
-    .await
-    {
-        Ok((readable, _)) => readable_mask_of(&typed, readable),
+        list::legacy_readable_or_outage(checker, SITE_AUTOOBSERVE_STREAMS, user_id, org_id, wanted)
+            .await
+    } else {
+        list::answer_in_mode(
+            checker,
+            SITE_AUTOOBSERVE_STREAMS,
+            user_id,
+            &wanted,
+            &Scope::every(),
+            |wanted| list::legacy_readable_streams(checker, user_id, org_id, wanted),
+            |wanted| async move {
+                let mut types: Vec<_> =
+                    wanted.iter().map(|(stream_type, _)| *stream_type).collect();
+                types.sort_unstable_by_key(|stream_type| stream_type.as_str());
+                types.dedup();
+                let query = list::autoobserve_streams_query(org_id, user_id, &types);
+                list::stream_answers_for_query(checker, &query, &wanted).await
+            },
+        )
+        .await
+        .map(|(readable, _)| readable)
+    };
+    match answer {
+        Ok(readable) => readable_mask_of(&typed, readable),
         Err(err) => {
             latch.record(err);
             vec![false; typed.len()]
@@ -2118,7 +2121,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn off_checks_each_unique_stream_and_sends_no_list_call() {
+    async fn off_checks_each_unique_stream_and_latches_an_outage_without_a_list_call() {
         let fake = FakeStreamChecker::default();
         let user = "off-reader";
         let ids = stream_ids(&[("logs", "a"), ("metrics", "b"), ("logs", "a")]);
@@ -2127,9 +2130,15 @@ mod tests {
         fake.fail_stream_read_once(user, "a");
         let latch = AuthzLatch::default();
         let got = within_budget(2, checked_streams(&fake, user, &ids, &latch)).await;
-        assert_eq!(got, [false, true, false]);
+        assert_eq!(got, [false; 3]);
         let calls = fake.calls(user);
         assert_eq!((calls.streams, calls.types_access, calls.lists), (2, 0, 0));
+        assert_eq!(latch.failure(), Some(UnavailableReason::Timeout.into()));
+
+        let ids = stream_ids(&[("logs", "a"), ("logs", "denied")]);
+        let latch = AuthzLatch::default();
+        let got = checked_streams(&fake, user, &ids, &latch).await;
+        assert_eq!(got, [true, false]);
         assert_eq!(latch.failure(), None);
     }
 
@@ -2173,7 +2182,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn non_listable_stream_timeout_keeps_other_grants() {
+    async fn non_listable_stream_timeout_answers_an_outage_and_a_deny_keeps_other_grants() {
         let fake = FakeStreamChecker::default();
         let user = "mixed-stream-reader";
         fake.set_list_mode(user, ListMode::On);
@@ -2186,8 +2195,14 @@ mod tests {
         let ids = stream_ids(&[("logs", "a"), ("enrichment_tables", "e")]);
         let latch = AuthzLatch::default();
         let got = within_budget(8, checked_streams(&fake, user, &ids, &latch)).await;
-        assert_eq!(got, [true, false]);
+        assert_eq!(got, [false, false]);
         assert_eq!(fake.calls(user).lists, 0);
+        assert_eq!(latch.failure(), Some(UnavailableReason::Timeout.into()));
+
+        let ids = stream_ids(&[("logs", "a"), ("enrichment_tables", "denied")]);
+        let latch = AuthzLatch::default();
+        let got = checked_streams(&fake, user, &ids, &latch).await;
+        assert_eq!(got, [true, false]);
         assert!(latch.failure().is_none());
     }
 
