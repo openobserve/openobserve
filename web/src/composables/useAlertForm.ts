@@ -445,9 +445,9 @@ export const canSeedSqlTab = (current: string | undefined, lastSeed: string): bo
   return !modesWithContent({ sql }).includes("sql") || sql === lastSeed.trim();
 };
 
-/** The stream a PromQL query reads: its first metric that is a stream of the org, or "" when none is. */
 // A histogram's buckets, sum and count are one metric: a query reading any of them keeps the picked one.
 const HISTOGRAM_PART = /_(?:bucket|sum|count)$/;
+/** The stream a PromQL query reads: its first metric that is a stream of the org, or "" when none is. */
 export const promqlQueryStream = (
   promql: string,
   streamNames: readonly string[],
@@ -2401,6 +2401,7 @@ export function useAlertForm(
       const step2Valid = await anomalyStep2Ref.value.validate();
       if (!step2Valid) {
         hooks.showSection?.("condition");
+        focusOnFirstError();
         toast({
           variant: "error",
           message: t("alerts.messages.fixHighlightedFields"),
@@ -2551,8 +2552,14 @@ export function useAlertForm(
   // which mode the alert uses. Scheduled alerts only: Realtime runs Builder
   // only, and anomaly/composite alerts have no query mode.
   const queryModesWithContent = computed(() => {
+    const sql = formData.value.query_condition?.sql;
+    // SQL the tab filled in from the builder is not a query the user wrote.
+    const onlySeeded =
+      formData.value.query_condition?.type !== "sql" &&
+      !!lastSeededSql.value &&
+      sql?.trim() === lastSeededSql.value.trim();
     const modes = modesWithContent({
-      sql: formData.value.query_condition?.sql,
+      sql: onlySeeded ? "" : sql,
       promql: formData.value.query_condition?.promql,
       conditions: formData.value.query_condition?.conditions,
       streamType: formData.value.stream_type,

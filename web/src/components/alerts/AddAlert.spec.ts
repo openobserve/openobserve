@@ -20,12 +20,11 @@
 // composed schema still validates from the seeded form values + default `_meta`.
 
 import { flushPromises, mount } from "@vue/test-utils";
-import { computed, defineComponent, h, nextTick, ref } from "vue";
+import { computed, defineComponent, h, ref } from "vue";
 import { describe, it, expect, vi, afterEach, beforeEach, onTestFinished } from "vitest";
 import AddAlert from "@/components/alerts/AddAlert.vue";
 import AlertFormSection from "@/components/alerts/AlertFormSection.vue";
 import OToggleGroupItem from "@/lib/core/ToggleGroup/OToggleGroupItem.vue";
-import OFormInlineEdit from "@/lib/forms/InlineEdit/OFormInlineEdit.vue";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
 import alertsService from "@/services/alerts";
 import searchService from "@/services/search";
@@ -3049,6 +3048,21 @@ describe("AddAlert (OForm owner)", () => {
       expect(document.activeElement).toBe(input);
     });
 
+    it("a failed anomaly save goes to the first invalid field, whichever section holds it", async () => {
+      wrapper = mountAlert({}, { attachTo: document.body });
+      await flushPromises();
+      wrapper.vm.form.setFieldValue("is_real_time", "anomaly");
+      await flushPromises();
+      wrapper.vm.anomalyConfig.name = "odd_traffic";
+      wrapper.vm.anomalyStep2Ref = { validate: async () => false };
+      const input = seedFieldError("watch");
+
+      await wrapper.vm.saveAnomalyDetection();
+      await flushPromises();
+
+      expect(document.activeElement).toBe(input);
+    });
+
     it("names the Name field beside Save so the count matches the places named", async () => {
       wrapper = mountAlert();
       await flushPromises();
@@ -3408,6 +3422,50 @@ describe("AddAlert (OForm owner)", () => {
       expect(alertsService.create_by_alert_id).not.toHaveBeenCalled();
       // ODialog teleports to document.body, outside the wrapper.
       expect(document.querySelector('[data-test="alert-save-mode-dialog"]')).not.toBeNull();
+    });
+
+    // Opening the SQL tab fills it from the builder, which is not a query the user wrote.
+    const visitSqlTab = async () => {
+      const seeded = "SELECT * FROM \"_rundata\" WHERE level = 'error'";
+      vi.mocked(alertsService.generate_sql).mockResolvedValue({ data: { sql: seeded } } as any);
+      const form = wrapper.vm.form;
+      seedValidScheduled(form);
+      form.setFieldValue("query_condition.conditions", {
+        filterType: "group",
+        logicalOperator: "AND",
+        conditions: [{ filterType: "condition", column: "level", operator: "=", value: "error" }],
+      });
+      await flushPromises();
+      form.setFieldValue("query_condition.type", "sql");
+      await vi.waitFor(() => expect(form.state.values.query_condition.sql).toContain("WHERE"));
+      return form;
+    };
+
+    it("does not ask after only looking at the SQL tab", async () => {
+      wrapper = mountAlert();
+      await flushPromises();
+      const form = await visitSqlTab();
+      expect(wrapper.vm.queryModesWithContent).toContain("sql");
+
+      form.setFieldValue("query_condition.type", "custom");
+      await flushPromises();
+
+      expect(wrapper.vm.queryModesWithContent).toEqual(["custom"]);
+      expect(wrapper.vm.saveModeChoices).toBeNull();
+    });
+
+    it("still asks after the filled-in SQL was edited", async () => {
+      wrapper = mountAlert();
+      await flushPromises();
+      const form = await visitSqlTab();
+      form.setFieldValue(
+        "query_condition.sql",
+        `${form.state.values.query_condition.sql} AND code = 500`,
+      );
+      form.setFieldValue("query_condition.type", "custom");
+      await flushPromises();
+
+      expect(wrapper.vm.saveModeChoices).toEqual(["custom", "sql"]);
     });
 
     // Enter in the alert name field calls form.requestSubmit() (OInlineEdit),
