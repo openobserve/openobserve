@@ -456,6 +456,8 @@ export class LogsPage {
         this.drillDownStripPlot = '[data-test="logs-drilldown-strip-plot"]';
         this.drillDownSelectedChip = '[data-test="logs-drilldown-selected-chip"]';
         this.drillDownBaselineChip = '[data-test="logs-drilldown-baseline-chip"]';
+        this.drillDownChipsRow = '[data-test="logs-drilldown-chips"]';
+        this.drillDownRailSeparator = '[data-test="logs-drilldown"] .field-list-separator';
         this.drillDownPresetButton = '[data-test="logs-drilldown-preset"]';
         this.drillDownPresetOption = (preset) => `[data-test="logs-drilldown-preset-${preset}"]`;
         this.drillDownCardFor = (field) => `[data-test="logs-drilldown-card"][data-field="${field}"]`;
@@ -7936,6 +7938,68 @@ export class LogsPage {
         await this.page.mouse.up();
         await expect(this.page.locator(this.drillDownSelectedChip)).toBeVisible({ timeout: 10000 });
         testLogger.info(`Brushed Drill down strip ${startRatio}–${endRatio}`);
+    }
+
+    /**
+     * Widths of the Drill down strip's plot box and of the chart canvas drawn in it
+     * @returns {Promise<{plot: number, canvas: number}>}
+     */
+    async getDrillDownStripWidths() {
+        const plot = this.page.locator(this.drillDownStripPlot);
+        const plotBox = await plot.boundingBox();
+        const canvasBox = await plot.locator('canvas').first().boundingBox();
+        return { plot: Math.round(plotBox?.width ?? 0), canvas: Math.round(canvasBox?.width ?? 0) };
+    }
+
+    /**
+     * Drag the Drill down field rail's edge to the right, as far as its limit allows
+     */
+    async widenDrillDownRailToMax() {
+        const box = await this.page.locator(this.drillDownRailSeparator).boundingBox();
+        expect(box, 'Precondition: the Drill down field rail edge is shown').toBeTruthy();
+        // Released low and inside the window, so the mouse-up never lands on the histogram strip.
+        const y = box.y + box.height * 0.8;
+        const viewportWidth = this.page.viewportSize()?.width ?? 1280;
+        await this.page.mouse.move(box.x + box.width / 2, y);
+        await this.page.mouse.down();
+        await this.page.mouse.move(viewportWidth - 40, y, { steps: 20 });
+        await this.page.mouse.up();
+    }
+
+    /**
+     * Width of the Drill down toolbar row that holds the Selected and Baseline chips
+     * @returns {Promise<number>}
+     */
+    async getDrillDownToolbarWidth() {
+        return await this.page.locator(this.drillDownChipsRow).evaluate(
+            (row) => Math.round(row.parentElement.getBoundingClientRect().width),
+        );
+    }
+
+    /**
+     * Parts of the Selected and Baseline chips that are cut off: a chip narrower than its content,
+     * a visible part past the chip's edge, or a value text that does not fit
+     * @returns {Promise<string[]>}
+     */
+    async getDrillDownCutChipParts() {
+        return await this.page.locator(`${this.drillDownSelectedChip}, ${this.drillDownBaselineChip}`).evaluateAll((chips) => {
+            const cut = [];
+            for (const chip of chips) {
+                const name = chip.getAttribute('data-test');
+                const box = chip.getBoundingClientRect();
+                if (chip.scrollWidth > chip.clientWidth + 1) cut.push(`${name}: content ${chip.scrollWidth}px in ${chip.clientWidth}px`);
+                for (const child of chip.children) {
+                    const r = child.getBoundingClientRect();
+                    if (r.width > 0 && (r.right > box.right + 1 || r.left < box.left - 1))
+                        cut.push(`${name}: "${child.textContent.trim() || child.getAttribute('data-test')}" past the chip edge`);
+                }
+                for (const el of chip.querySelectorAll('*')) {
+                    if (el.clientWidth > 0 && el.scrollWidth > el.clientWidth + 1)
+                        cut.push(`${name}: "${el.textContent.trim()}" truncated`);
+                }
+            }
+            return cut;
+        });
     }
 
     /**
