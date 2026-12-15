@@ -112,6 +112,7 @@ describe("PanelSchemaRenderer when the custom chart sandbox chunk fails to load"
       expect(wrapper.find('[data-test="chart-renderer"]').exists()).toBe(true),
     );
     expect(wrapper.find('[data-test="dashboard-custom-chart-sandbox"]').exists()).toBe(false);
+    expect(wrapper.text()).toContain(i18n.global.t("emptyState.loadError.title"));
     wrapper.unmount();
   });
 });

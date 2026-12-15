@@ -459,6 +459,7 @@ import {
   inject,
   nextTick,
   defineAsyncComponent,
+  h,
   provide,
   onMounted,
   onUnmounted,
@@ -596,9 +597,13 @@ const LogsPanelRenderer = defineAsyncComponent(() => import("./panels/LogsPanelR
 const AddAnnotation = defineAsyncComponent(() => {
   return import("./addPanel/AddAnnotation.vue");
 });
-const CustomChartSandboxRenderer = defineAsyncComponent(
-  () => import("./panels/CustomChartSandboxRenderer.vue"),
-);
+// A failed chunk shows the load error; no Retry, since a browser repeats the failure until the page reloads.
+const CustomChartSandboxRenderer = defineAsyncComponent({
+  loader: () => import("./panels/CustomChartSandboxRenderer.vue"),
+  loadingComponent: PanelChartPlaceholder,
+  delay: 0,
+  errorComponent: () => h(OEmptyState, { size: "block", preset: "load-error", hideAction: true }),
+});
 
 const AlertContextMenu = defineAsyncComponent(() => {
   return import("./AlertContextMenu.vue");
