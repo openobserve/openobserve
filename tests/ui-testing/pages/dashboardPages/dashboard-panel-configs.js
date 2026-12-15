@@ -190,6 +190,8 @@ export default class DashboardPanelConfigs {
       cellShape: "dashboard-config-hostmap-cell-shape",
       cellLabel: "dashboard-config-hostmap-cell-label",
     };
+    this.hostmapToggleLocator = (id) => page.locator(`[data-test="${id}"]`);
+    this.hostmapToggleOptions = (id) => page.locator(`[data-test="${id}-option"]`);
     this.hostmapEntityLabel = page.locator('[data-test="dashboard-config-hostmap-entity-label"]');
     this.hostmapGroupByFirst = page.locator('[data-test="dashboard-config-hostmap-group-by-1"]');
     this.hostmapGroupBySecond = page.locator('[data-test="dashboard-config-hostmap-group-by-2"]');
@@ -1504,7 +1506,7 @@ export default class DashboardPanelConfigs {
   hostmapToggle(control) {
     const id = this.hostmapToggleIds[control];
     if (!id) throw new Error(`Unknown host map control: ${control}`);
-    return this.page.locator(`[data-test="${id}"]`);
+    return this.hostmapToggleLocator(id);
   }
 
   async selectHostmapOption(control, label, value) {
@@ -1522,8 +1524,9 @@ export default class DashboardPanelConfigs {
   }
 
   async getHostmapOptionLabels(control) {
-    const options = this.page.locator(`[data-test="${this.hostmapToggleIds[control]}-option"]`);
-    await this.scrollSidebarToElement(this.hostmapToggle(control));
+    const toggle = this.hostmapToggle(control);
+    const options = this.hostmapToggleOptions(this.hostmapToggleIds[control]);
+    await this.scrollSidebarToElement(toggle);
     await options.first().waitFor({ state: "visible", timeout: 10000 });
     return options.evaluateAll((els) => els.map((el) => el.getAttribute("data-test-label")));
   }

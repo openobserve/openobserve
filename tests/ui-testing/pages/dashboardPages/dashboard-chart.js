@@ -486,8 +486,8 @@ export default class ChartTypeSelector {
   /** Search `fieldName`, hover its row and return its add-to-axis chip (e.g. "b" for Breakdown). */
   async revealFieldAxisButton(fieldName, axis) {
     await this.searchField(fieldName);
-    const row = this.page.locator(`[data-test="o-field-list-row-${fieldName}"]`).first();
-    const button = row.locator(`[data-test="dashboard-add-${axis}-data"]`);
+    const row = this.fieldListRow(fieldName);
+    const button = this.fieldAddButton(fieldName, axis);
     await expect(async () => {
       await row.hover({ timeout: 5000 });
       await button.waitFor({ state: "visible", timeout: 2000 });
