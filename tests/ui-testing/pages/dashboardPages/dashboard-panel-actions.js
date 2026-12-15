@@ -1142,6 +1142,27 @@ export default class DashboardactionPage {
     return cells;
   }
 
+  /** Shared scale: every cell has one Y range and only the first of `columns` columns shows labels. */
+  async waitForTrellisSharedScale(cellCount, columns, message = "trellis cells never shared one Y range") {
+    return this.waitForTrellisValueAxes(
+      cellCount,
+      (cells) =>
+        cells.every((cell) => cell.min === cells[0].min && cell.max === cells[0].max) &&
+        cells.every((cell, index) => cell.labelsShown === (index % columns === 0)),
+      message,
+    );
+  }
+
+  /** Independent scale: cells fit different Y ranges and every cell shows labels. */
+  async waitForTrellisIndependentScale(cellCount, message = "trellis cells never fitted their own Y ranges") {
+    return this.waitForTrellisValueAxes(
+      cellCount,
+      (cells) =>
+        new Set(cells.map((cell) => cell.max)).size > 1 && cells.every((cell) => cell.labelsShown),
+      message,
+    );
+  }
+
   // A sunburst is canvas-painted, so its rings, view root and slice positions are read off the live ECharts
   // instance; ECharts can still hand back a sector it detached on re-root, hence the `el.parent` check.
   async getSunburstState(scopeSelector = this.chartRendererSelector) {

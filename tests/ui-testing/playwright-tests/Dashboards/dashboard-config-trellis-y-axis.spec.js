@@ -17,18 +17,7 @@ const CELL_COUNT = TRELLIS_Y_AXIS_SERVICES.length;
 // One row of cells, so in a shared scale only the first column carries Y labels.
 const COLUMNS = CELL_COUNT;
 const AUTO = "__auto__";
-
-const cellFor = (cells, service) => cells.find((cell) => cell.name.includes(service));
-const sharesOneRange = (cells) => cells.every((cell) => cell.max === cells[0].max && cell.min === cells[0].min);
-const labelledCellCount = (cells) => cells.filter((cell) => cell.labelsShown).length;
-// "cache" has 1/100th of "api"'s rows; an independent cell fits its own peak instead of api's.
-const fitsOwnData = (cells) => {
-  const api = cellFor(cells, "api");
-  const cache = cellFor(cells, "cache");
-  return Boolean(api && cache) && cache.max * 10 < api.max;
-};
-const isSharedScale = (cells) => sharesOneRange(cells) && labelledCellCount(cells) === 1;
-const isIndependentScale = (cells) => fitsOwnData(cells) && labelledCellCount(cells) === CELL_COUNT;
+const SERVICE_NAMES = TRELLIS_Y_AXIS_SERVICES.map(({ service }) => service);
 
 test.describe.configure({ mode: "parallel" });
 
@@ -52,13 +41,9 @@ test.describe("ConfigPanel — Trellis Y-axis scale", () => {
 
     await actions.applyDashboardBtn();
     await actions.waitForChartToRender();
-    const cells = await actions.waitForTrellisValueAxes(
-      CELL_COUNT,
-      isSharedScale,
-      "Auto trellis cells never shared one Y range with labels on the first column only",
-    );
+    const cells = await actions.waitForTrellisSharedScale(CELL_COUNT, COLUMNS, "Auto trellis cells never shared one Y range");
     testLogger.info("Auto trellis value axes", { cells });
-    expect(fitsOwnData(cells)).toBe(false);
+    expect(cells.map((cell) => cell.name).sort()).toEqual([...SERVICE_NAMES].sort());
 
     // Time shifts turn trellis off, so its Y-axis scale goes with it.
     await configs.addTimeShift();
@@ -79,24 +64,18 @@ test.describe("ConfigPanel — Trellis Y-axis scale", () => {
     await configs.selectTrellisYAxisMode("Independent", "independent");
     await actions.applyDashboardBtn();
     await actions.waitForChartToRender();
-    const cells = await actions.waitForTrellisValueAxes(
-      CELL_COUNT,
-      isIndependentScale,
-      "Independent trellis cells never fitted their own data with labels on every cell",
-    );
+    const cells = await actions.waitForTrellisIndependentScale(CELL_COUNT);
     testLogger.info("Independent trellis value axes", { cells });
-    expect(sharesOneRange(cells)).toBe(false);
+    const maxOf = Object.fromEntries(cells.map((cell) => [cell.name, cell.max]));
+    // "cache" has 1/100th of "api"'s rows, so its own range sits far below api's.
+    expect(maxOf.cache * 10).toBeLessThan(maxOf.api);
     await actions.savePanel();
 
     testLogger.info("Verifying Independent Y-axis scale persists after save");
     await reopenPanelConfig(page, pm);
     await configs.expectTrellisYAxisMode("independent");
     await actions.waitForChartToRender();
-    await actions.waitForTrellisValueAxes(
-      CELL_COUNT,
-      isIndependentScale,
-      "reopened panel lost its independent Y ranges",
-    );
+    await actions.waitForTrellisIndependentScale(CELL_COUNT, "reopened panel lost its independent Y ranges");
 
     await actions.savePanel();
     await cleanupTestDashboard(page, pm, dashboardName);
@@ -113,11 +92,7 @@ test.describe("ConfigPanel — Trellis Y-axis scale", () => {
     await configs.selectTrellisYAxisMode("Shared", "shared");
     await actions.applyDashboardBtn();
     await actions.waitForChartToRender();
-    await actions.waitForTrellisValueAxes(
-      CELL_COUNT,
-      isSharedScale,
-      "Shared trellis cells never shared one Y range",
-    );
+    await actions.waitForTrellisSharedScale(CELL_COUNT, COLUMNS, "Shared trellis cells never shared one Y range");
     await actions.savePanel();
 
     testLogger.info("Verifying Shared Y-axis scale persists after save");
@@ -132,11 +107,7 @@ test.describe("ConfigPanel — Trellis Y-axis scale", () => {
     await reopenPanelConfig(page, pm);
     await configs.expectTrellisYAxisMode(AUTO);
     await actions.waitForChartToRender();
-    await actions.waitForTrellisValueAxes(
-      CELL_COUNT,
-      isSharedScale,
-      "reopened Auto panel never shared one Y range",
-    );
+    await actions.waitForTrellisSharedScale(CELL_COUNT, COLUMNS, "reopened Auto panel never shared one Y range");
 
     await actions.savePanel();
     await cleanupTestDashboard(page, pm, dashboardName);
