@@ -1284,30 +1284,7 @@ async fn audit_locked_error(audit_message: AuditMessage) {
     .await;
 }
 
-/// ListUserInvitations
 #[cfg(feature = "cloud")]
-#[utoipa::path(
-    get,
-    path = "/invites",
-    context_path = "/api",
-    tag = "Users",
-    operation_id = "UserInvitations",
-    summary = "List user invitations",
-    description = "Retrieves a list of pending organization invitations for the authenticated user across different \
-                   organizations. Shows invitation details including organization names, invited roles, expiration \
-                   dates, and invitation status. Users can review and accept invitations to join new organizations \
-                   with appropriate access permissions.",
-    security(
-        ("Authorization"= [])
-    ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = common::meta::user::UserInviteList),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Users", "operation": "list"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn list_invitations(Headers(user_email): Headers<UserEmail>) -> Response {
     let user_id = user_email.user_id.to_lowercase();
     match users::list_user_invites(&user_id, true).await {
@@ -1317,27 +1294,6 @@ pub async fn list_invitations(Headers(user_email): Headers<UserEmail>) -> Respon
 }
 
 #[cfg(feature = "cloud")]
-#[utoipa::path(
-    delete,
-    path = "/invites/{token}",
-    context_path = "/api",
-    tag = "Users",
-    operation_id = "DeclineUserInvitation",
-    summary = "Decline an invitation",
-    security(
-        ("Authorization"= [])
-    ),
-    params(
-        ("token" = String, Path, description = "invitation token"),
-      ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = Object),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Users", "operation": "delete"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn decline_invitation(
     Headers(user_email): Headers<UserEmail>,
     Path(token): Path<String>,
@@ -1403,35 +1359,6 @@ pub async fn decline_invitation(
 }
 
 #[cfg(feature = "cloud")]
-#[utoipa::path(
-    get,
-    path = "/{org_id}/all_users",
-    context_path = "/api",
-    tag = "Users",
-    operation_id = "ListAllUsers",
-    summary = "List users across all organizations (meta only)",
-    description = "Lists every non-root user, newest first, with the organizations each belongs to. Searching and \
-                   paging run in the database. Only accessible through the '_meta' organization, and only to the \
-                   root user or an administrator of '_meta'.",
-    security(
-        ("Authorization"= [])
-    ),
-    params(
-        ("org_id" = String, Path, description = "Organization name (must be '_meta')"),
-        ("search" = Option<String>, Query, description = "Matches a user id exactly, or a substring of the email in any case"),
-        ("org" = Option<String>, Query, description = "Only members of this organization identifier"),
-        ("page" = Option<i64>, Query, description = "1-based page number (default 1)"),
-        ("page_size" = Option<i64>, Query, description = "Users per page (default 20, at most 100)"),
-    ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = infra::table::users::UserListPage),
-        (status = 403, description = "The caller is neither the root user nor an administrator of '_meta'", content_type = "application/json", body = Object),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Users", "operation": "list"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn all_users(
     Headers(user_email): Headers<UserEmail>,
     Path(org_id): Path<String>,
@@ -1459,27 +1386,6 @@ pub async fn all_users(
 }
 
 #[cfg(not(feature = "cloud"))]
-#[utoipa::path(
-    delete,
-    path = "/invites/{token}",
-    context_path = "/api",
-    tag = "Users",
-    operation_id = "DeclineUserInvitation",
-    summary = "Decline an invitation",
-    security(
-        ("Authorization"= [])
-    ),
-    params(
-        ("token" = String, Path, description = "invitation token"),
-      ),
-    responses(
-        (status = 403, description = "Invitations are only supported in the cloud edition", content_type = "application/json", body = String, example = json!("Not Supported")),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Users", "operation": "delete"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn decline_invitation(
     Headers(_user_email): Headers<UserEmail>,
     Path(_token): Path<String>,
@@ -1492,28 +1398,6 @@ pub async fn decline_invitation(
 }
 
 #[cfg(not(feature = "cloud"))]
-#[utoipa::path(
-    get,
-    path = "/invites",
-    context_path = "/api",
-    tag = "Users",
-    operation_id = "UserInvitations",
-    summary = "List user invitations",
-    description = "Retrieves a list of pending organization invitations for the authenticated user across different \
-                   organizations. Shows invitation details including organization names, invited roles, expiration \
-                   dates, and invitation status. Users can review and accept invitations to join new organizations \
-                   with appropriate access permissions.",
-    security(
-        ("Authorization"= [])
-    ),
-    responses(
-        (status = 403, description = "Invitations are only supported in the cloud edition", content_type = "application/json", body = String, example = json!("Not Supported")),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Users", "operation": "list"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn list_invitations(Headers(_user_email): Headers<UserEmail>) -> Response {
     Response::builder()
         .status(StatusCode::FORBIDDEN)
