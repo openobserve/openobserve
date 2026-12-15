@@ -40,6 +40,8 @@ export interface AlertDraftData {
 
 export interface UseAlertEditorDraftOptions {
   form: AlertForm;
+  /** The tab the user sees; the draft saves and restores it. */
+  tab: { get: () => string; set: (tab: "condition" | "advanced") => void };
   /** The alert the editor opened with (edit mode: the server copy). */
   modelValue: () => Record<string, unknown> | null | undefined;
   /** Tells the host a save succeeded; the leave dialog's Save passes `navigate: false`. */
@@ -66,6 +68,7 @@ const leavesEditor = (to: RouteLocationNormalized, from: RouteLocationNormalized
 /** Local drafts for the alert editor (scheduled, real-time, composite and anomaly). */
 export const useAlertEditorDraft = ({
   form,
+  tab,
   modelValue,
   onSaved,
 }: UseAlertEditorDraftOptions): AlertEditorDraft => {
@@ -127,7 +130,8 @@ export const useAlertEditorDraft = ({
     };
     // The alert-type watcher picks a tab for the restored type first; the draft's tab wins after it.
     await nextTick();
-    form.activeTab.value = data.tab;
+    // Drafts from older builds may hold tabs that no longer exist; those open the first tab.
+    tab.set(data.tab === "advanced" ? "advanced" : "condition");
     formKey.value += 1;
     void reloadStreams();
   };
@@ -154,7 +158,7 @@ export const useAlertEditorDraft = ({
     entityId,
     newVariant: () =>
       form.router.currentRoute.value.name === "addAnomalyDetection" ? ANOMALY_DRAFT_VARIANT : null,
-    snapshot: () => ({ ...content(), tab: form.activeTab.value }),
+    snapshot: () => ({ ...content(), tab: tab.get() }),
     // The open tab alone is not an unsaved change.
     contentOf: ({ tab: _tab, ...rest }) => rest,
     hasChanges: () => !closedBySave,

@@ -692,10 +692,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 />
                 <AlertTierPlace id="compareWithPast">
                   <div
-                    v-if="
-                      formData.is_real_time === 'false' &&
-                      (tiers.isVisible('compareWithPast') || tiers.inAdvanced('compareWithPast'))
-                    "
+                    v-if="formData.is_real_time === 'false' && tiers.inAdvanced('compareWithPast')"
                     data-snap-stop
                   >
                     <CompareWithPast
@@ -1219,7 +1216,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           data-test="add-alert-submit-btn"
           variant="primary"
           size="sm-action"
-          :loading="isSubmitting || checkingName || (isAnomalyMode && anomalySaving)"
+          :loading="isSubmitting || (isAnomalyMode && anomalySaving)"
           :disabled="silentAutoObserveDraft"
           class="min-w-28"
           @click="saveAlert"
@@ -1711,6 +1708,7 @@ export default defineComponent({
     });
     const alertEditorDraft = useAlertEditorDraft({
       form: alertForm,
+      tab: { get: () => formTab.value, set: (tab) => (formTab.value = tab) },
       modelValue: () => props.modelValue,
       onSaved: (folderId, options) => emit("update:list", folderId, options),
     });
@@ -2697,17 +2695,14 @@ export default defineComponent({
       apply: (name: string) => alertForm.setF("name", name),
       enabled: () => !alertForm.beingUpdated.value && !alertForm.anomalyEditMode.value,
     });
-    // The folder list was read when the form opened; someone may have saved this name since.
-    const recheckName = async () => {
+    const showNameError = async () => {
       if (alertForm.beingUpdated.value || alertForm.anomalyEditMode.value) return;
-      await folderAlerts.refetch();
-      await nextTick();
       if (!String(alertForm.form.state.values.name ?? "").trim()) return;
       await alertForm.form.validateField("name", "change");
       revealFieldErrors(alertForm.form, ["name"]);
     };
     watch(activeSection, (now) => {
-      if (now === "notify") void recheckName();
+      if (now === "notify") void showNameError();
     });
 
     // Saving a nameless alert names it from what it watches instead of stopping on the name.
@@ -2725,7 +2720,7 @@ export default defineComponent({
     const onHeaderNameCommit = () => {
       alertAutoName.onCommit(alertForm.formData.value?.name ?? "");
       revealFieldErrors(alertForm.form, ["name"]);
-      void recheckName();
+      void showNameError();
     };
 
     // Its SQL is compiled from its Sigma rule, so the server refuses query edits from here.

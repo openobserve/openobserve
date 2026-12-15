@@ -2881,25 +2881,20 @@ describe("AddAlert (OForm owner)", () => {
       expect(wrapper.vm.formData.name).toBe("log_count_2");
     });
 
-    it.each([
-      ["on Save", (w: any) => w.vm.saveAlert()],
-      ["when the name field is left", (w: any) => renameInHeader("cpu_high", "blur")],
-    ])(
-      "re-reads the folder %s, so a name saved since the form opened is flagged",
-      async (_, act) => {
-        wrapper = withHeader();
-        await flushPromises();
-        seedValidScheduled(wrapper.vm.form);
-        wrapper.vm.form.setFieldValue("name", "cpu_high");
-        await flushPromises();
-        vi.mocked(alertsService.listByFolderId).mockResolvedValue({
-          data: { list: [{ name: "cpu_high", folder_name: "default" }] },
-        } as any);
-        await act(wrapper);
-        await flushPromises();
-        expect(wrapper.vm.nameFieldError).toBe(i18n.global.t("alerts.validation.nameTakenHere"));
-      },
-    );
+    it("saves a name another alert in the folder already has, as the server does", async () => {
+      vi.mocked(alertsService.listByFolderId).mockResolvedValue({
+        data: { list: [{ name: "cpu_high", folder_name: "default" }] },
+      } as any);
+      wrapper = withHeader();
+      await flushPromises();
+      seedValidScheduled(wrapper.vm.form);
+      wrapper.vm.form.setFieldValue("name", "cpu_high");
+      await flushPromises();
+      await wrapper.vm.saveAlert();
+      await flushPromises();
+      expect(wrapper.vm.nameFieldError).toBeFalsy();
+      expect(wrapper.vm.form.state.isValid).toBe(true);
+    });
 
     it("the header renames in place: Enter keeps the step and saves nothing", async () => {
       onTestFinished(() => localStorage.clear());
@@ -3850,6 +3845,25 @@ describe("AddAlert (OForm owner)", () => {
       expect(alertsService.create_by_alert_id).toHaveBeenCalledTimes(1);
       expect(savedPayload().query_condition.type).toBe("custom");
       expect(savedPayload().query_condition.multi_time_range).toEqual([]);
+    });
+
+    it("leaves no Compare-with-Past row anywhere once the windows are cleared by switching to Builder", async () => {
+      wrapper = mountAlert();
+      await flushPromises();
+      const form = wrapper.vm.form;
+      seedSqlAndBuilder(form);
+      form.setFieldValue("query_condition.multi_time_range", [{ offSet: "1h" }]);
+      await flushPromises();
+      expect(wrapper.html()).toContain("compare-with-past-stub");
+
+      await clickSave();
+      dialogEl("option-custom")!.click();
+      await flushPromises();
+      await clickDialog("primary");
+      await flushPromises();
+
+      expect(form.state.values.query_condition.type).toBe("custom");
+      expect(wrapper.html()).not.toContain("compare-with-past-stub");
     });
 
     it("keeps the Compare-with-Past windows in the form when a Builder save fails", async () => {

@@ -21,6 +21,7 @@ import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
 import alertsService from "@/services/alerts";
 import anomalyDetectionService from "@/services/anomaly_detection";
+import { queryClient } from "@/composables/query/queryClient";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import {
   hashDraftValue,
@@ -39,6 +40,24 @@ import {
 } from "@/composables/assistant/lifecycleQuestions";
 import AddAlert from "./AddAlert.vue";
 
+const promqlSyncCancels = vi.hoisted(() => [] as { cancel: () => void }[]);
+vi.mock("lodash-es", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("lodash-es")>();
+  return {
+    ...actual,
+    debounce: (fn: (...args: never[]) => unknown, ...rest: unknown[]) => {
+      const debounced = (actual.debounce as (...a: unknown[]) => { cancel: () => void })(
+        fn,
+        ...rest,
+      );
+      if (String(fn).includes("promqlQueryStream")) {
+        const cancel = vi.spyOn(debounced, "cancel");
+        promqlSyncCancels.push({ cancel: cancel as never });
+      }
+      return debounced;
+    },
+  };
+});
 vi.mock("@/composables/useStreams", () => ({
   default: () => ({
     getStream: vi.fn(() => Promise.resolve({ schema: [{ name: "status", type: "Int64" }] })),
@@ -91,7 +110,7 @@ interface AlertForm {
 interface AddAlertVm {
   form: AlertForm;
   formData: Record<string, unknown>;
-  activeTab: string;
+  formTab: string;
   activeFolderId: string;
   handleSave: () => Promise<void>;
   alertDraft: { hasUnsavedChanges: () => boolean };
@@ -264,7 +283,7 @@ describe("AddAlert drafts", () => {
   it("writes a new alert's form, folder and open tab when the page hides", async () => {
     await mountEditor();
     await edit("name", "checkout_errors");
-    vm().activeTab = "advanced";
+    vm().formTab = "advanced";
     await nextTick();
     window.dispatchEvent(new Event("pagehide"));
 
@@ -279,7 +298,7 @@ describe("AddAlert drafts", () => {
   it("does not count switching tabs alone as an unsaved change", async () => {
     await mountEditor();
     window.dispatchEvent(new Event("pointerdown"));
-    vm().activeTab = "advanced";
+    vm().formTab = "advanced";
     await nextTick();
     window.dispatchEvent(new Event("pagehide"));
 
@@ -305,7 +324,7 @@ describe("AddAlert drafts", () => {
     await mountEditor();
     await edit("name", "checkout_errors");
     await edit("stream_name", "k8s");
-    vm().activeTab = "advanced";
+    vm().formTab = "advanced";
     vm().activeFolderId = "7400179149878333440";
     await nextTick();
     window.dispatchEvent(new Event("pagehide"));
@@ -320,9 +339,26 @@ describe("AddAlert drafts", () => {
 
     expect(vm().formData.name).toBe("checkout_errors");
     expect(vm().formData.stream_name).toBe("k8s");
-    expect(vm().activeTab).toBe("advanced");
+    expect(vm().formTab).toBe("advanced");
     expect(vm().activeFolderId).toBe("7400179149878333440");
     expect(vm().alertDraft.hasUnsavedChanges()).toBe(true);
+  });
+
+  it("opens a draft from an older build that holds a removed tab on the first tab", async () => {
+    await mountEditor();
+    await edit("name", "old_tab");
+    window.dispatchEvent(new Event("pagehide"));
+    const stored = readEditorDraft<Record<string, unknown>>(newScope)!;
+    writeEditorDraft(newScope, { data: { ...stored.data, tab: "anomaly-config" } });
+    wrapper!.unmount();
+
+    await mountEditor();
+    vm().formTab = "advanced";
+    click("editor-draft-continue");
+    await flushPromises();
+
+    expect(vm().formData.name).toBe("old_tab");
+    expect(vm().formTab).toBe("condition");
   });
 
   it("drafts a composite alert from its form's update and continues it as a composite", async () => {
@@ -672,6 +708,16 @@ describe("AddAlert drafts", () => {
 
     expect(emitted.list).toEqual([["default", { navigate: true }]]);
     expect(readEditorDraft(newScope)).toBeNull();
+  });
+
+  it("cancels the pending PromQL stream sync when the editor closes", async () => {
+    promqlSyncCancels.length = 0;
+    await mountEditor();
+    wrapper!.unmount();
+    wrapper = null;
+
+    expect(promqlSyncCancels.length).toBeGreaterThan(0);
+    for (const { cancel } of promqlSyncCancels) expect(cancel).toHaveBeenCalled();
   });
 
   it("leaves no new-alert draft behind when the reset form changes after a save, before the editor closes", async () => {

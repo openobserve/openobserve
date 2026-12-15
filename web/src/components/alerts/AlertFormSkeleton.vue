@@ -20,7 +20,6 @@ import OButton from "@/lib/core/Button/OButton.vue";
 import OPageHeader from "@/lib/core/PageHeader/OPageHeader.vue";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
 import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
-import { ALERT_SECTIONS } from "./alertFormSections";
 
 defineProps<{
   /** The wait has passed the loader delay, so the static bars show; the outline paints at once. */
@@ -57,26 +56,9 @@ const ROWS = 4;
 
     <span class="sr-only" role="status">{{ t("components.skeleton.loading") }}</span>
     <div class="flex min-h-0 flex-1 max-lg:flex-col" aria-hidden="true">
-      <aside
-        class="border-border-default flex w-53 shrink-0 flex-col gap-3 border-e px-2 py-3 max-lg:w-auto max-lg:flex-row max-lg:border-e-0 max-lg:border-b max-lg:px-3 max-lg:py-2"
-      >
-        <OSkeleton data-skeleton-bar animation="none" class="h-8.5 max-lg:hidden" />
-        <div
-          v-for="section in ALERT_SECTIONS"
-          :key="section.id"
-          class="flex items-start gap-3 px-2 py-2.5 max-lg:p-0"
-        >
-          <OSkeleton data-skeleton-bar type="circle" animation="none" class="w-6 shrink-0" />
-          <div class="flex flex-1 flex-col gap-1.5 max-lg:hidden">
-            <OSkeleton data-skeleton-bar animation="none" class="h-3.5 w-28" />
-            <OSkeleton data-skeleton-bar animation="none" class="h-3 w-20" />
-          </div>
-        </div>
-      </aside>
-
       <div class="flex min-w-0 shrink grow basis-5xl flex-col max-lg:flex-none lg:max-w-5xl">
-        <div class="border-border-default flex min-h-8.25 justify-end border-b px-4 py-2">
-          <OSkeleton data-skeleton-bar animation="none" class="h-4 w-36" />
+        <div class="border-border-default flex shrink-0 items-center border-b px-4 py-1">
+          <OSkeleton data-skeleton-bar animation="none" class="h-6 w-36" />
         </div>
         <section class="flex flex-col px-4 py-2 max-lg:px-3">
           <OSkeleton data-skeleton-bar animation="none" class="mx-1 mb-3 h-4 w-72 max-w-full" />

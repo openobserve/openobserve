@@ -13825,7 +13825,6 @@
       "linkUrlInvalid": "Link \"{label}\": {reason}",
       "linkUrlNotAUrl": "Enter a valid URL — for example https://example.com/runbook, a path like /web/logs, or a {'{'}variable{'}'}.",
       "cronSixFields": "Cron needs 6 fields: second, minute, hour, day of month, month, day of week.",
-      "nameTakenHere": "Name already used in this folder",
       "runbookUrlScheme": "Start the runbook link with http:// or https://",
       "runbookUrlHost": "The runbook link has no host",
       "runbookUrlWhitespace": "The runbook link cannot contain spaces",
