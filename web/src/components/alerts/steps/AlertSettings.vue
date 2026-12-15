@@ -433,10 +433,7 @@ import {
 } from "@/utils/alerts/checkCadence";
 import type { AlertSectionTargets } from "@/components/alerts/alertFormSections";
 import { hasDeliveryTarget } from "@/utils/alerts/deliveryTarget";
-import {
-  ALERT_SETTING_TIERS_KEY,
-  useTierVisibility,
-} from "@/composables/alerts/useAlertSettingTiers";
+import { useTierVisibility } from "@/composables/alerts/useAlertSettingTiers";
 import { ALERT_SUGGESTIONS_KEY } from "@/composables/alerts/useAlertSuggestions";
 import { fromBase, pickUnit, toBase, type DurationUnit } from "@/utils/alerts/durationUnits";
 import { usePrebuiltDestinations } from "@/composables/usePrebuiltDestinations";
@@ -706,7 +703,7 @@ export default defineComponent({
         const fix = isCron.value ? checkEveryFix(undefined) : checkEveryFix(pendingMinutes);
         const every = everyWords(freqMinutes, t);
         return {
-          text: fix
+          text: fix.action
             ? t("alerts.guard.mustLastOneCheckFix", { every })
             : t("alerts.guard.mustLastOneCheck", { every }),
           ...fix,
@@ -823,12 +820,19 @@ export default defineComponent({
       if (!(silenceMinutes > 0)) return null;
       if (!(checkMinutes > silenceMinutes)) return manyGroupsHint.value;
       const minutes = Math.ceil(checkMinutes);
+      const text = t("alerts.form.remind.noEffect", { every: everyWords(minutes, t) });
+      const dataTest = "alert-settings-silence-hint";
+      // A wait as long as the cron interval ends just after the next check and skips it, so none is offered.
+      if (isCron.value)
+        return silenceChosen()
+          ? { text, action: null, warning: true, dataTest }
+          : manyGroupsHint.value;
       return {
-        text: t("alerts.form.remind.noEffect", { every: everyWords(minutes, t) }),
+        text,
         action: t("alerts.form.remind.matchChecks", { duration: durationWords(minutes, t) }),
         warning: true,
         run: () => setFV("trigger_condition.silence", minutes),
-        dataTest: "alert-settings-silence-hint",
+        dataTest,
       };
     });
 
@@ -973,7 +977,6 @@ export default defineComponent({
     });
 
     const tierShows = useTierVisibility();
-    const tiers = inject(ALERT_SETTING_TIERS_KEY, null);
     const suggestions = inject(ALERT_SUGGESTIONS_KEY, null);
 
     const isScheduled = computed(() => props.isRealTime === "false");
@@ -1058,12 +1061,12 @@ export default defineComponent({
     };
     let silenceFollow: { base: number; written: number } | null = null;
     watch(
-      frequencyMinutes,
-      (minutes) => {
+      [frequencyMinutes, isCron],
+      ([minutes, cron]) => {
         const current = Number(fv("trigger_condition.silence"));
         if (!isScheduled.value || silenceChosen() || !(current > 0) || !(minutes > 0)) return;
         const base = silenceFollow?.written === current ? silenceFollow.base : current;
-        const next = Math.max(base, Math.ceil(minutes));
+        const next = cron ? base : Math.max(base, Math.ceil(minutes));
         silenceFollow = { base, written: next };
         if (next !== current) {
           silence.holdUnit = true;
@@ -1101,16 +1104,6 @@ export default defineComponent({
     };
     // Suggestions name two checks' worth of time, so their Add writes the same span.
     const twoChecksMinutes = () => 2 * checkMinutes();
-    // An added row starts at one check: 0 would read as a value, yet it means the setting is off.
-    watch(
-      () => [tiers?.isRevealed("holdFor"), tiers?.isRevealed("keepFiring")] as const,
-      ([hold, keep], [heldBefore, keptBefore]) => {
-        if (hold && !heldBefore && !(Number(fv("pending_period_sec")) > 0))
-          setPendingPeriodMinutes(checkMinutes());
-        if (keep && !keptBefore && !(Number(fv("keep_firing_for")) > 0))
-          setFV("keep_firing_for", checkMinutes() * 60);
-      },
-    );
     const unregister = suggestions
       ? [
           suggestions.onApply("recovery", () => setFV("notify_on_recovery", true)),

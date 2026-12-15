@@ -1282,6 +1282,8 @@ const fetchQuerySchema = async () => {
   }
 };
 
+// The chart's own rows, kept for the same reason as the verdict search's: a new limit needs no new search.
+let judgedMetadata: unknown = null;
 // Handle chart data updates from PanelSchemaRenderer
 // This receives the resultMetaData which contains the streaming response metadata
 const handleChartDataUpdate = (resultMetaData: any) => {
@@ -1301,6 +1303,7 @@ const handleChartDataUpdate = (resultMetaData: any) => {
   // stale promql_condition around after the user switches modes.
   // (This makes the `selectedTab === "promql"` arm of the chain below dead code.)
   if (props.selectedTab === "promql" || verdictNeedsOwnSearch()) return;
+  judgedMetadata = resultMetaData;
   if (!isRealTimeAlert() && bucketsCoarserThanWindow(resultMetaData)) {
     evaluationStatus.value = null;
     return;
@@ -2242,14 +2245,15 @@ const refreshRulePreview = async (at: number) => {
       !props.formData.query_condition?.promql_rule_mode
     )
       return;
-    const holdSec = Number(props.formData.pending_period_sec) || 0;
+    // The form keeps Must last in minutes, whatever the field's name says.
+    const holdMinutes = Number(props.formData.pending_period_sec) || 0;
     evaluationStatus.value = {
       wouldTrigger: count > 0,
       reason:
-        holdSec > 0
+        holdMinutes > 0
           ? t(
               "alerts.form.preview.ruleMatch",
-              { count: formatNumber(count), duration: durationText(holdSec, t) },
+              { count: formatNumber(count), duration: durationText(holdMinutes * 60, t) },
               count,
             )
           : t("alerts.form.preview.ruleMatchNow", { count: formatNumber(count) }, count),
@@ -2828,6 +2832,7 @@ watch(
       evaluationStatus.value = null;
       chartIsStale = true;
       judgedSeries = null;
+      judgedMetadata = null;
       clearNoSeries();
       filterDrewNothing.value = false;
       cancelVerdictSearch();
@@ -2880,7 +2885,11 @@ watch(
       props.formData.trigger_condition?.threshold,
       props.formData.trigger_condition?.operator,
     ]),
-  judgeVerdictFrames,
+  () => {
+    if (sqlPerGroup() && judgedMetadata && !verdictNeedsOwnSearch())
+      handleChartDataUpdate(judgedMetadata);
+    else judgeVerdictFrames();
+  },
 );
 
 // The PromQL sign and grouping change how the series are judged, not which series come back.
@@ -2892,6 +2901,19 @@ watch(
   () => {
     if (props.selectedTab === "promql" && judgedSeries && !previewLoading)
       handleSeriesDataUpdate(judgedSeries);
+  },
+);
+
+// The rule's sentence names Must last, which is no part of the query.
+watch(
+  () => props.formData.pending_period_sec,
+  () => {
+    if (
+      props.selectedTab === "promql" &&
+      props.formData.query_condition?.promql_rule_mode &&
+      promqlEndSeconds
+    )
+      void refreshRulePreview(promqlEndSeconds);
   },
 );
 

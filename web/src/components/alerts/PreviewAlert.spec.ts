@@ -3135,7 +3135,7 @@ describe("PromQL rule preview", () => {
       formData: {
         stream_name: "",
         stream_type: "metrics",
-        pending_period_sec: 600,
+        pending_period_sec: 10,
         trigger_condition: { period: 5, threshold: 1, operator: ">=" },
         query_condition: {
           promql_rule_mode: true,
@@ -3149,6 +3149,11 @@ describe("PromQL rule preview", () => {
     expect(w.vm.evaluationStatus?.wouldTrigger).toBe(true);
     expect(w.vm.evaluationStatus?.reason).toBe(
       i18n.global.t("alerts.form.preview.ruleMatch", { count: 2, duration: "10 minutes" }, 2),
+    );
+    await w.setProps({ formData: { ...(w.props("formData") as any), pending_period_sec: 60 } });
+    await flushPromises();
+    expect(w.vm.evaluationStatus?.reason).toBe(
+      i18n.global.t("alerts.form.preview.ruleMatch", { count: 2, duration: "1 hour" }, 2),
     );
     w.findComponent({ name: "PanelSchemaRenderer" }).vm.$emit("series-data-update", {
       options: { series: [] },
@@ -4310,6 +4315,45 @@ describe("PreviewAlert metric unit", () => {
 
 describe("PreviewAlert - SQL one alert or one per group", () => {
   afterEach(() => vi.useRealTimers());
+
+  it.each([
+    ["limit", { operator: ">=", value: 2 }],
+    ["sign", { operator: "<", value: 5 }],
+  ])(
+    "judges the same rows again when only the %s changes on a query with a function",
+    async (_, edit) => {
+      const formData = (condition: object) => ({
+        ...baseFormData(),
+        query_condition: {
+          vrl_function: btoa(".x = 1"),
+          aggregation: {
+            function: "count",
+            group_by: [],
+            multi_alert: true,
+            having: { column: "n", ...condition },
+          },
+        },
+      });
+      const w = await mountComp({
+        query: "SELECT host, count(*) AS n FROM logs GROUP BY host",
+        selectedTab: "sql",
+        formData: formData({ operator: ">=", value: 5 }),
+      });
+      await flushPromises();
+      const hits = [
+        { host: "a", n: 9 },
+        { host: "b", n: 2 },
+        { host: "c", n: 1 },
+      ];
+      await emitResultMetadata(w, [[{ total: 3, hits }]]);
+      expect(w.vm.evaluationStatus?.count).toBe(1);
+
+      await w.setProps({ formData: formData(edit) });
+
+      expect(w.vm.evaluationStatus?.count).toBe(2);
+      w.unmount();
+    },
+  );
 
   it("draws the chart again when the switch leaves the query text as it was", async () => {
     vi.useFakeTimers();

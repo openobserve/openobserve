@@ -489,6 +489,34 @@ describe("AlertSettings — descendant (binds into ancestor OForm) mode", () => 
       expect(note(host, "alert-settings-silence-many-groups").exists()).toBe(row.warns);
     });
 
+    const hourlyCron = {
+      ...defaults,
+      frequency_type: "cron",
+      cron: "0 0 * * * *",
+      timezone: "UTC",
+    };
+    it("an hourly cron leaves an untouched wait alone, with nothing in amber", async () => {
+      const host = mountLive(hourlyCron);
+      await flushPromises();
+      expect(liveForm(host).state.values.trigger_condition.silence).toBe(10);
+      expect(note(host, "alert-settings-silence-hint").exists()).toBe(false);
+    });
+
+    it("a wait raised for hourly checks goes back when the schedule turns to an hourly cron", async () => {
+      const host = mountLive(defaults, 60);
+      expect((await typeCheckEvery(host, 60)).silence).toBe(60);
+      liveForm(host).setFieldValue("trigger_condition", { ...hourlyCron, silence: 60 });
+      await flushPromises();
+      expect(liveForm(host).state.values.trigger_condition.silence).toBe(10);
+    });
+
+    it("a saved hourly cron's short wait is explained, without offering the hour that skips a check", async () => {
+      const host = mountLive(hourlyCron, undefined, { id: "a1" });
+      await flushPromises();
+      expect(note(host, "alert-settings-silence-hint").exists()).toBe(true);
+      expect(note(host, "alert-settings-silence-hint-action").exists()).toBe(false);
+    });
+
     it("Notify at most every shorter than the checks: the amber line's action matches them", async () => {
       const host = mountLive(defaults, 60, { id: "a1" });
       const hint = () => note(host, "alert-settings-silence-hint");
@@ -1215,14 +1243,13 @@ describe("AlertSettings — notify and timing in their sections", () => {
   });
 
   it.each([
-    ["holdFor", "pending_period_sec", {}, 5],
-    ["keepFiring", "keep_firing_for", {}, 300],
-    ["holdFor", "pending_period_sec", { pending_period_sec: 7, _ui: { pendingPeriod: 7 } }, 7],
-  ] as const)("an added %s row starts at one check, never 0", async (id, field, set, expected) => {
-    const { tiers, values } = mountSectioned("false", set);
+    ["holdFor", "pending_period_sec"],
+    ["keepFiring", "keep_firing_for"],
+  ] as const)("a jump that opens the %s row leaves the setting off", async (id, field) => {
+    const { tiers, values } = mountSectioned("false");
     tiers.reveal(id);
     await flushPromises();
-    expect(values()[field]).toBe(expected);
+    expect(Number(values()[field]) || 0).toBe(0);
   });
 
   it("Must last shows as a sentence once set, with no Remove", async () => {
@@ -1242,6 +1269,7 @@ describe("AlertSettings — notify and timing in their sections", () => {
     [10, 10, "alerts.guard.mustLastOneCheckFix"],
     [10, 5, "alerts.guard.mustLastOneCheckFix"],
     [10, 15, "alerts.validation.pendingPeriodNotMultiple"],
+    [1, 1, "alerts.guard.mustLastOneCheck"],
     [1, 10, null],
   ])("checks every %i min with Must last %i min warns %s", (frequency, pending, key) => {
     const { targets } = mountSectioned(
