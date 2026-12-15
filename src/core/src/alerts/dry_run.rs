@@ -65,6 +65,51 @@ const DRY_RUN_ID: &str = "dry-run";
 /// What a check shows for a failure that is not the user's query; the full error is logged.
 const CHECK_FAILED: &str = "The search failed on the server. Try again; if it keeps failing, ask your administrator to check the server logs.";
 
+/// What the layers between a failed search and the alert put before its text.
+const ERROR_WRAPPERS: &[&str] = &[
+    "PromQL search error for alert query: ",
+    "search failed: ",
+    "External error: ",
+    "Arrow error: ",
+    "Error# ",
+];
+/// Starts of errors about the stream's own values, which may look like a path or an address.
+const VALUE_ERRORS: &[&str] = &["Failed to cast field '", "Cast error: ", "Parser error: "];
+/// Starts of errors about the query; an error with any other start is the server's.
+const QUERY_ERRORS: &[&str] = &[
+    "Aggregation column ",
+    "Arithmetic overflow: ",
+    "Column ",
+    "Compute error: ",
+    "Divide by zero error",
+    "Error during planning: ",
+    "Group by column ",
+    "Invalid argument error: ",
+    "Invalid function ",
+    "Invalid interval format",
+    "Invalid timezone in histogram()",
+    "SQL error: ",
+    "Schema error: ",
+    "This feature is not implemented: ",
+];
+/// Functions and the server's own file and network code both raise execution errors.
+const SERVER_WORDS: &[&str] = &[
+    "connect",
+    "directory",
+    "dns",
+    "file",
+    "grpc",
+    "memory",
+    "node",
+    "panic",
+    "parquet",
+    "refused",
+    "task",
+    "thread",
+    "timeout",
+    "vortex",
+];
+
 /// When the checks run: explicit times, or the alert's own schedule inside a range.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Schedule {
@@ -808,35 +853,141 @@ fn build_check(
     check
 }
 
-/// A search error the search API shows users keeps its text; any other failure is only logged.
+/// An error the query itself causes keeps its text; any other failure is only logged.
 fn check_error(alert: &Alert, time: i64, error: &anyhow::Error) -> CheckError {
-    use infra::errors::Error;
+    use infra::errors::{Error, ErrorCodes};
 
     let code = match error.downcast_ref::<Error>() {
-        Some(Error::ErrorCode(code)) if code.http_status() < 500 => code,
-        _ => {
-            log::error!(
-                "[alert dry run] org {} alert {}: check at {time} failed: {error:#}",
-                alert.org_id,
-                alert.name
-            );
-            return CheckError {
-                code: 500,
-                message: CHECK_FAILED.to_string(),
-            };
-        }
+        Some(Error::ErrorCode(code)) => Some(replied_code(code)),
+        _ => None,
     };
-    let status = code.http_status();
-    let detail = code.get_error_detail();
-    // Only a 400 detail describes the query itself; the others carry internal context.
-    let message = if status == 400 && !detail.is_empty() {
-        format!("The query failed: {}: {detail}", code.get_message())
-    } else {
-        format!("The query failed: {}", code.get_message())
+    let shown = match &code {
+        Some(code @ ErrorCodes::SearchSQLExecuteError(detail)) => query_error(detail).map(|text| {
+            (
+                code.http_status(),
+                format!("{}: {text}", code.get_message()),
+            )
+        }),
+        Some(code) if code.http_status() < 500 => {
+            let detail = code.get_error_detail();
+            // Only a 400 detail describes the query itself; the others carry internal context.
+            let message = if code.http_status() == 400 && !detail.is_empty() {
+                format!("{}: {detail}", code.get_message())
+            } else {
+                code.get_message()
+            };
+            Some((code.http_status(), message))
+        }
+        Some(code) => query_error(&code.get_inner_message()).map(|text| (400, text)),
+        None => query_error(&error.to_string()).map(|text| (400, text)),
+    };
+    let Some((code, message)) = shown else {
+        log::error!(
+            "[alert dry run] org {} alert {}: check at {time} failed: {error:#}",
+            alert.org_id,
+            alert.name
+        );
+        return CheckError {
+            code: 500,
+            message: CHECK_FAILED.to_string(),
+        };
     };
     CheckError {
-        code: status,
-        message,
+        code,
+        message: format!("The query failed: {message}"),
+    }
+}
+
+/// The code a querier replied with; its gRPC reply is text, so it arrives as an internal error.
+fn replied_code(code: &infra::errors::ErrorCodes) -> infra::errors::ErrorCodes {
+    use infra::errors::ErrorCodes;
+
+    if let ErrorCodes::ServerInternalError(text) = code
+        && let Some(json) = text.strip_prefix("search failed: ErrorCode# ")
+        && let Ok(replied) = ErrorCodes::from_json(json)
+    {
+        return replied;
+    }
+    code.clone()
+}
+
+/// The part of a search failure that describes the user's query, or None for a server failure.
+fn query_error(text: &str) -> Option<String> {
+    use datafusion::error::DataFusionError;
+
+    if let Some(errors) = text.strip_prefix("Partial response: ") {
+        // Each failed node adds its own status, and only one of them may be about the query.
+        return errors.split(" \n ").find_map(query_error);
+    }
+    if let Some(rest) = ERROR_WRAPPERS.iter().find_map(|w| text.strip_prefix(w)) {
+        return query_error(rest);
+    }
+    let inner = text.strip_prefix("Execution error: ").unwrap_or(text);
+    if let Some(message) = inner.strip_prefix("code: 'Internal error', message: ") {
+        return query_error(&unescape_debug(message)?);
+    }
+    if let Some(json) = inner.strip_prefix("ErrorCode# ") {
+        let code = infra::errors::ErrorCodes::from_json(json).ok()?;
+        return query_error(&code.get_inner_message());
+    }
+    let text = text.split(DataFusionError::BACK_TRACE_SEP).next()?;
+    if is_query_error(text) {
+        return Some(text.replace("\ncaused by\n", ": "));
+    }
+    // An optimizer step wraps the user's planning error in its own name.
+    query_error(text.split_once("\ncaused by\n")?.1)
+}
+
+fn is_query_error(text: &str) -> bool {
+    if VALUE_ERRORS.iter().any(|start| text.starts_with(start)) {
+        return true;
+    }
+    if names_an_address(text) {
+        return false;
+    }
+    match text.strip_prefix("Execution error: ") {
+        Some(detail) => {
+            let detail = detail.to_lowercase();
+            !SERVER_WORDS.iter().any(|word| detail.contains(word))
+        }
+        None => QUERY_ERRORS.iter().any(|start| text.starts_with(start)),
+    }
+}
+
+/// True for a path, an IP or a host:port outside single quotes, which hold the user's own values.
+fn names_an_address(text: &str) -> bool {
+    text.split('\'')
+        .step_by(2)
+        .flat_map(str::split_whitespace)
+        .map(|word| word.trim_matches(|c: char| !c.is_alphanumeric() && c != '/'))
+        .any(|word| {
+            let port = word.rsplit_once(':').map_or("", |(_, port)| port);
+            (word.len() > 1 && word.contains('/'))
+                || (!port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()))
+                || word.parse::<std::net::IpAddr>().is_ok()
+        })
+}
+
+/// Reads the string literal a `{:?}` wrote at the start of `text`.
+fn unescape_debug(text: &str) -> Option<String> {
+    let mut chars = text.strip_prefix('"')?.chars();
+    let mut out = String::new();
+    loop {
+        out.push(match chars.next()? {
+            '"' => return Some(out),
+            '\\' => match chars.next()? {
+                'n' => '\n',
+                'r' => '\r',
+                't' => '\t',
+                '0' => '\0',
+                'u' => {
+                    let hex: String = chars.by_ref().skip(1).take_while(|c| *c != '}').collect();
+                    char::from_u32(u32::from_str_radix(&hex, 16).ok()?)?
+                }
+                c => c,
+            },
+            c => c,
+        });
     }
 }
 
@@ -1459,6 +1610,129 @@ mod tests {
                 error(500, CHECK_FAILED),
             ]
         );
+    }
+
+    /// A failed search as a querier's gRPC reply rebuilds it for the caller.
+    fn over_grpc(error: infra::errors::Error) -> anyhow::Error {
+        use infra::errors::{Error, ErrorCodes};
+
+        let status = tonic::Status::internal(format!("search failed: {error}"));
+        let error = Error::ErrorCode(ErrorCodes::from_json(status.message()).unwrap());
+        let message = error.to_string();
+        anyhow::Error::new(error).context(message)
+    }
+
+    /// A follower that failed while it streamed rows: the search succeeds with a partial result.
+    fn partial(statuses: &[tonic::Status]) -> anyhow::Error {
+        let text: Vec<_> = statuses.iter().map(|s| s.to_string()).collect();
+        let mut resp = config::meta::search::Response::default();
+        resp.set_partial(true, text.join(" \n "));
+        super::super::complete_response(resp).unwrap_err()
+    }
+
+    fn cast_failure(value: &str) -> datafusion::error::DataFusionError {
+        let cast = arrow_schema::ArrowError::CastError(format!(
+            "Cannot cast string '{value}' to value of Int64 type"
+        ));
+        datafusion::error::DataFusionError::ArrowError(Box::new(cast), None)
+            .context("Failed to cast field 'message' from Utf8 to Int64")
+    }
+
+    #[test]
+    fn a_query_error_keeps_its_text_through_the_search_layers() {
+        use datafusion::error::DataFusionError;
+        use infra::errors::{Error, ErrorCodes};
+
+        let cast = "Failed to cast field 'message' from Utf8 to Int64: Arrow error: Cast error: Cannot cast string 'a \"b\" \u{1b}/c' to value of Int64 type";
+        let value = "a \"b\" \u{1b}/c";
+        let follower = |e: DataFusionError| tonic::Status::internal(format!("External error: {e}"));
+        let remote = DataFusionError::Execution(
+            tonic::Status::internal(Error::from(cast_failure(value)).to_string()).to_string(),
+        );
+        let no_node = tonic::Status::unavailable("tcp connect error: 10.0.0.7:5081");
+        let cases = vec![
+            (
+                over_grpc(cast_failure(value).into()),
+                format!("Search SQL execute error: {cast}"),
+            ),
+            (
+                over_grpc(remote.into()),
+                format!("Search SQL execute error: {cast}"),
+            ),
+            (partial(&[follower(cast_failure(value))]), cast.to_string()),
+            (
+                partial(&[no_node, follower(cast_failure(value))]),
+                cast.to_string(),
+            ),
+            (
+                over_grpc(
+                    DataFusionError::Plan("Cannot coerce Utf8 + Boolean".into())
+                        .context("type_coercion")
+                        .into(),
+                ),
+                "Search SQL execute error: Error during planning: Cannot coerce Utf8 + Boolean"
+                    .to_string(),
+            ),
+            (
+                over_grpc(DataFusionError::Plan("Invalid function 'nope'".into()).into()),
+                "Search function not defined: Error during planning: Invalid function 'nope'"
+                    .to_string(),
+            ),
+            (
+                over_grpc(
+                    DataFusionError::Execution("ip_subnet: invalid `prefix` 'x'".into()).into(),
+                ),
+                "Search SQL execute error: Execution error: ip_subnet: invalid `prefix` 'x'"
+                    .to_string(),
+            ),
+            (
+                over_grpc(Error::ErrorCode(ErrorCodes::SearchFieldNotFound(
+                    "No field named lvl.".into(),
+                ))),
+                "Search field not found: No field named lvl.".to_string(),
+            ),
+            (
+                anyhow::anyhow!("Column lvl not found"),
+                "Column lvl not found".to_string(),
+            ),
+        ];
+        for (error, expected) in cases {
+            let shown = check_error(&Alert::default(), T0, &error);
+            assert_eq!(shown.message, format!("The query failed: {expected}"));
+            assert_eq!(shown.code, 400);
+        }
+    }
+
+    #[test]
+    fn a_server_failure_never_reaches_the_user() {
+        use datafusion::error::DataFusionError;
+        use infra::errors::{Error, ErrorCodes};
+
+        let execution = |m: &str| over_grpc(DataFusionError::Execution(m.into()).into());
+        let unavailable = tonic::Status::unavailable("tcp connect error: 10.0.0.7:5081");
+        let cases = vec![
+            over_grpc(Error::Message("no querier node online".into())),
+            over_grpc(Error::ErrorCode(ErrorCodes::SearchParquetFileNotFound)),
+            over_grpc(sea_orm::DbErr::Custom("postgres://db:5432 refused".into()).into()),
+            over_grpc(
+                DataFusionError::IoError(std::io::Error::other("s3.internal refused")).into(),
+            ),
+            over_grpc(DataFusionError::Internal("Schema error: /data/x".into()).into()),
+            over_grpc(DataFusionError::Plan("file:///data/7.parquet is missing".into()).into()),
+            execution(&unavailable.to_string()),
+            execution("Enrichment table directory not found: \"/data/cache\""),
+            execution("querier-3.o2.svc:5081 closed"),
+            partial(&[unavailable]),
+            partial(&[tonic::Status::internal(
+                "External error: IO error: /data/wal",
+            )]),
+            anyhow::anyhow!("connect 10.0.0.7: refused"),
+        ];
+        for error in cases {
+            let shown = check_error(&Alert::default(), T0, &error);
+            assert_eq!(shown.message, CHECK_FAILED, "{error:#}");
+            assert_eq!(shown.code, 500);
+        }
     }
 
     #[test]
