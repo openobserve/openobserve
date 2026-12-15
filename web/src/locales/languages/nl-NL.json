@@ -16419,7 +16419,6 @@
       },
       "add": {
         "forecast": "In plaats daarvan voorspellen",
-        "anomalyRetrain": "Opnieuw trainen elke",
         "filters": "Filter toevoegen"
       }
     },
@@ -16613,8 +16612,7 @@
     "form": {
       "warning": {
         "label": "Waarschuwingsniveau",
-        "placeholder": "Geen waarschuwing",
-        "add": "Waarschuwingsniveau toevoegen"
+        "placeholder": "Geen waarschuwing"
       },
       "change": "Wijzigen",
       "notNow": "Niet nu",
@@ -16708,13 +16706,6 @@
       "keepFiring": {
         "help": "Blijft zo lang afgaan nadat de voorwaarde is opgeheven. Uit herstelt direct.",
         "label": "Afgaan aanhouden voor"
-      },
-      "incident": {
-        "label": "Incident",
-        "on": "Opent een incident wanneer het afgaat",
-        "titleLabel": "Incidenttitel:",
-        "titleDefault": "de naam van het alarm",
-        "defaultTag": "(standaard)"
       },
       "schedule": {
         "composite": "Controleert telkens wanneer een van zijn alarmen van status verandert.",

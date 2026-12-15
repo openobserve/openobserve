@@ -409,21 +409,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             >
               {{ trainingNote.text }}
             </div>
-            <div v-if="!tierShows('anomalyRetrain')">
-              <OButton
-                variant="ghost-primary"
-                size="sm"
-                icon-left="add"
-                class="-ms-3.5 max-[85.5rem]:-ms-3"
-                data-test="add-alert-add-anomalyRetrain"
-                @click="tiers?.reveal('anomalyRetrain')"
-              >
-                {{ t("alerts.tiers.add.anomalyRetrain") }}
-              </OButton>
-            </div>
           </OSettingRow>
           <OSettingRow
-            v-if="tierShows('anomalyRetrain')"
             :label="t('alerts.anomaly.retrainEvery')"
             :description="t('alerts.form.anomaly.retrainHelp')"
             data-test="anomaly-retrain-every-row"
@@ -601,7 +588,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <script lang="ts">
 import useSqlSuggestions from "@/composables/useSuggestions";
-import { computed, defineComponent, inject, nextTick, ref, watch, type PropType } from "vue";
+import { computed, defineComponent, nextTick, ref, watch, type PropType } from "vue";
 import { raw, useI18nTyped } from "@/types/i18n";
 import { useStore } from "vuex";
 import { streamSchemaQuery } from "@/services/stream.queries";
@@ -621,14 +608,9 @@ import OFormToggleGroup from "@/lib/core/ToggleGroup/OFormToggleGroup.vue";
 import OForm from "@/lib/forms/Form/OForm.vue";
 import OSettingRow from "@/lib/core/SettingRow/OSettingRow.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
-import OButton from "@/lib/core/Button/OButton.vue";
 import type { AlertSectionTargets } from "@/components/alerts/alertFormSections";
 import AlertFilterSentence from "@/components/alerts/AlertFilterSentence.vue";
 import AlertSentenceRow from "@/components/alerts/AlertSentenceRow.vue";
-import {
-  ALERT_SETTING_TIERS_KEY,
-  useTierVisibility,
-} from "@/composables/alerts/useAlertSettingTiers";
 import { FILTER_PROFILES } from "@/components/filterBar/filterProfiles";
 import OFormInput from "@/lib/forms/Input/OFormInput.vue";
 import OFormSelect from "@/lib/forms/Select/OFormSelect.vue";
@@ -667,7 +649,6 @@ export default defineComponent({
     OForm,
     OSettingRow,
     OTooltip,
-    OButton,
     OFormInput,
     OFormSelect,
     AlertFilterSentence,
@@ -805,9 +786,6 @@ export default defineComponent({
     const bandWidthError = fieldError("band_width");
 
     const budgetMode = computed(() => sensitivityMode.value === "budget");
-
-    const tierShows = useTierVisibility();
-    const tiers = inject(ALERT_SETTING_TIERS_KEY, null);
 
     // Auto reads as one sentence row; Change, a stored level or a stored budget opens the controls.
     const sensitivityOpened = ref(false);
@@ -1409,8 +1387,6 @@ export default defineComponent({
       sensitivityError,
       sensitivityTooltip,
       onCustomSqlChange,
-      tierShows,
-      tiers,
       sensitivityOpened,
       filtersOpen,
       addFilter,

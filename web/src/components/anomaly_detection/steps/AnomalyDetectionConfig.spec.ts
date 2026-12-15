@@ -1824,18 +1824,15 @@ describe("AnomalyDetectionConfig — section 2 in the sectioned editor (E1)", ()
     expect(config.query_mode).toBe("custom_sql");
   });
 
-  it.each<[string, string]>([["add-alert-add-anomalyRetrain", "anomaly-retrain-every-row"]])(
-    "%s adds its row in place",
-    async (link, row) => {
-      const { w } = mountSectioned();
-      await flushPromises();
-      expect(w.find(`[data-test="${row}"]`).exists()).toBe(false);
-      await w.find(`[data-test="${link}"]`).trigger("click");
-      await flushPromises();
-      expect(w.find(`[data-test="${row}"]`).exists()).toBe(true);
-      expect(w.find(`[data-test="${link}"]`).exists()).toBe(false);
-    },
-  );
+  it("shows how often it retrains from the start", async () => {
+    const { w } = mountSectioned();
+    await flushPromises();
+    expect(
+      w
+        .find('[data-test="anomaly-retrain-every-row"] [data-test="anomaly-retrain-interval"]')
+        .exists(),
+    ).toBe(true);
+  });
 });
 
 describe("data readiness statuses", () => {

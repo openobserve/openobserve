@@ -175,19 +175,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         >
           <!-- Creates Incident — all alert types, enterprise/cloud with Incidents on -->
           <template v-if="incidentsEnabled && tierShows('createsIncident')">
-            <AlertSentenceRow
-              v-if="createsIncident && !incidentSwitchOpen"
-              :label="t('alerts.form.incident.label')"
-              data-test="add-alert-incident-row"
-              changeable
-              removable
-              @change="incidentSwitchOpen = true"
-              @remove="removeIncident"
-            >
-              {{ t("alerts.form.incident.on") }}
-            </AlertSentenceRow>
             <OSettingRow
-              v-else
               :label="t('alerts.plain.openIncident')"
               :description="t('alerts.alertSettings.createsIncidentHelp')"
               fill
@@ -202,26 +190,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             </OSettingRow>
 
             <template v-if="createsIncident">
-              <AlertSentenceRow
-                v-if="!incidentTitleOpen"
-                data-test="add-alert-incident-title-row"
-                changeable
-                @change="openIncidentTitle"
-              >
-                {{ t("alerts.form.incident.titleLabel") }}{{ " "
-                }}<strong class="text-text-heading font-semibold">{{
-                  incidentTitleTemplate || t("alerts.form.incident.titleDefault")
-                }}</strong
-                ><template v-if="!incidentTitleTemplate"
-                  >{{ " "
-                  }}<span class="text-text-secondary">{{
-                    t("alerts.form.incident.defaultTag")
-                  }}</span></template
-                >
-              </AlertSentenceRow>
               <OSettingRow
-                v-else
-                ref="incidentTitleRowRef"
                 :label="t('alerts.alertSettings.incidentTitleTemplate')"
                 :info="t('alerts.alertSettings.incidentTitleTemplateTooltip')"
                 fill
@@ -229,7 +198,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 <div class="flex w-100 flex-col gap-1 max-md:w-full">
                   <OFormInput
                     name="incident_title_template"
-                    :placeholder="t('alerts.alertSettings.incidentTitleTemplatePlaceholder')"
+                    :placeholder="incidentTitlePlaceholder"
                     :debounce="300"
                     data-test="alert-incident-title-template-input"
                   />
@@ -425,7 +394,6 @@ import {
   computed,
   defineComponent,
   inject,
-  nextTick,
   onBeforeUnmount,
   reactive,
   ref,
@@ -1112,27 +1080,13 @@ export default defineComponent({
     );
     const keepFiringError = fieldError("keep_firing_for");
 
-    // ── Sentence rows ───────────────────────────────────────────────────────
     const createsIncident = computed(() => fv("creates_incident") === true);
-    const incidentTitleTemplate = computed(() =>
-      String(fv("incident_title_template") ?? "").trim(),
+    // An empty title is the alert's name, so the empty field shows it.
+    const incidentTitlePlaceholder = computed(
+      () =>
+        raw(String(props.formData?.name ?? "").trim()) ||
+        t("alerts.alertSettings.incidentTitleTemplatePlaceholder"),
     );
-    const incidentSwitchOpen = ref(false);
-    const incidentTitleOpen = ref(false);
-    const incidentTitleRowRef = ref<any>(null);
-
-    const removeIncident = () => {
-      setFV("creates_incident", false);
-      incidentSwitchOpen.value = false;
-      incidentTitleOpen.value = false;
-      tiers?.conceal("createsIncident");
-    };
-    const openIncidentTitle = async () => {
-      incidentTitleOpen.value = true;
-      await nextTick();
-      const root: HTMLElement | undefined = incidentTitleRowRef.value?.$el;
-      root?.querySelector<HTMLElement>("input")?.focus();
-    };
 
     const setPendingPeriodMinutes = (minutes: number) => {
       holdDraft.value = null;
@@ -1186,12 +1140,7 @@ export default defineComponent({
       keepFiring,
       keepFiringError,
       createsIncident,
-      incidentTitleTemplate,
-      incidentSwitchOpen,
-      incidentTitleOpen,
-      incidentTitleRowRef,
-      removeIncident,
-      openIncidentTitle,
+      incidentTitlePlaceholder,
       incidentTitlePreview,
       segmentClass,
       recoveryPlan,

@@ -475,7 +475,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       value-name="trigger_condition.threshold"
                       :operators="plainOperators"
                       warning-name="trigger_condition.warning_threshold"
-                      :warning-shown="countWarningVisible"
+                      :warning-set="countWarningSet"
                       :warning-operator="operatorLabel(triggerOperator)"
                       :warning-to="sectionTargets?.conditionWarning"
                       operator-data-test="alert-trigger-operator-select"
@@ -491,7 +491,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       message-data-test="alert-condition-message"
                       @operator="onTriggerOperatorChange"
                       @value="onTriggerThresholdChange($event)"
-                      @add-warning="addCountWarning"
                       @remove-warning="removeCountWarning"
                     ></AlertThresholdLevels>
                     <AlertThresholdLevels
@@ -500,7 +499,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       value-name="query_condition.aggregation.having.value"
                       :operators="plainOperators"
                       warning-name="query_condition.aggregation.warning_value"
-                      :warning-shown="aggWarningVisible"
+                      :warning-set="aggWarningSet"
                       :warning-operator="operatorLabel(conditionOperator)"
                       :warning-to="sectionTargets?.conditionWarning"
                       operator-data-test="alert-condition-operator-select"
@@ -515,7 +514,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       message-data-test="alert-condition-message"
                       @operator="onConditionOperatorChange"
                       @value="onConditionValueChange($event)"
-                      @add-warning="addAggWarning"
                       @remove-warning="removeAggWarning"
                     >
                       <template v-if="isSpanDuration" #value>
@@ -559,7 +557,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       value-name="trigger_condition.threshold"
                       :operators="plainOperators"
                       warning-name="trigger_condition.warning_threshold"
-                      :warning-shown="countWarningVisible"
+                      :warning-set="countWarningSet"
                       :warning-operator="operatorLabel(triggerOperator)"
                       :warning-to="sectionTargets?.conditionWarning"
                       warning-input-data-test="alert-warning-threshold-input-381"
@@ -573,7 +571,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       message-data-test="alert-condition-message"
                       @operator="onTriggerOperatorChange"
                       @value="onTriggerThresholdChange($event)"
-                      @add-warning="addCountWarning"
                       @remove-warning="removeCountWarning"
                     ></AlertThresholdLevels>
                     <AlertThresholdLevels
@@ -582,7 +579,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       value-name="query_condition.aggregation.having.value"
                       :operators="plainOperators"
                       warning-name="query_condition.aggregation.warning_value"
-                      :warning-shown="aggWarningVisible"
+                      :warning-set="aggWarningSet"
                       :warning-operator="operatorLabel(conditionOperator)"
                       :warning-to="sectionTargets?.conditionWarning"
                       :unit="thresholdUnit || null"
@@ -597,7 +594,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       message-data-test="alert-condition-message"
                       @operator="onConditionOperatorChange"
                       @value="onConditionValueChange($event)"
-                      @add-warning="addAggWarning"
                       @remove-warning="removeAggWarning"
                     ></AlertThresholdLevels>
                   </template>
@@ -749,7 +745,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   value-name="trigger_condition.threshold"
                   :operators="plainOperators"
                   warning-name="trigger_condition.warning_threshold"
-                  :warning-shown="countWarningVisible"
+                  :warning-set="countWarningSet"
                   :warning-operator="operatorLabel(triggerOperator)"
                   :warning-to="sectionTargets?.conditionWarning"
                   :tail="rowsNoun"
@@ -764,7 +760,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   message-data-test="alert-condition-message"
                   @operator="onTriggerOperatorChange"
                   @value="onTriggerThresholdChange($event)"
-                  @add-warning="addCountWarning"
                   @remove-warning="removeCountWarning"
                 ></AlertThresholdLevels>
                 <AlertThresholdLevels
@@ -773,7 +768,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   value-name="trigger_condition.threshold"
                   :operators="plainOperators"
                   warning-name="trigger_condition.warning_threshold"
-                  :warning-shown="countWarningVisible"
+                  :warning-set="countWarningSet"
                   :warning-operator="operatorLabel(triggerOperator)"
                   :warning-to="sectionTargets?.conditionWarning"
                   :tail="rowsNoun"
@@ -789,7 +784,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   data-test="add-alert-group-limit"
                   @operator="onTriggerOperatorChange"
                   @value="onTriggerThresholdChange($event)"
-                  @add-warning="addCountWarning"
                   @remove-warning="removeCountWarning"
                 ></AlertThresholdLevels>
                 <AlertThresholdLevels
@@ -798,7 +792,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   value-name="query_condition.aggregation.having.value"
                   :operators="plainOperators"
                   warning-name="query_condition.aggregation.warning_value"
-                  :warning-shown="aggWarningVisible"
+                  :warning-set="aggWarningSet"
                   :warning-operator="operatorLabel(conditionOperator)"
                   :warning-subject="raw(havingColumn)"
                   :warning-to="sectionTargets?.conditionWarning"
@@ -816,7 +810,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   data-test="add-alert-group-limit"
                   @operator="onConditionOperatorChange"
                   @value="onConditionValueChange($event)"
-                  @add-warning="addAggWarning"
                   @remove-warning="removeAggWarning"
                 >
                   <template #subject>
@@ -839,7 +832,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 value-name="query_condition.promql_condition.value"
                 :operators="plainOperators"
                 warning-name="query_condition.promql_warning_value"
-                :warning-shown="promqlWarningVisible"
+                :warning-set="promqlWarningSet"
                 :warning-operator="operatorLabel(promqlOperatorEcho)"
                 :warning-to="sectionTargets?.conditionWarning"
                 :unit="thresholdUnit || null"
@@ -857,7 +850,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 message-data-test="alert-condition-message"
                 @operator="onPromqlOperatorChange"
                 @value="onPromqlValueChange"
-                @add-warning="addPromqlWarning"
                 @remove-warning="removePromqlWarning"
               ></AlertThresholdLevels>
             </Teleport>
@@ -2065,8 +2057,7 @@ export default defineComponent({
     // ── Severity rows ──────────────────────────────────────────────────────
     // Critical and Warning are stacked rows (mock: multi-alert-form.html), not
     // one long sentence. Warning shares Critical's operator, so its row only
-    // ECHOES the operator read-only. The row is progressive-disclosure: hidden
-    // until the alert has a warning value or the user clicks "Add warning".
+    // ECHOES the operator read-only. An empty value means no warning level.
     const hasWarnValue = (v: any) => v !== undefined && v !== null && v !== "";
     const countWarningSet = form.useStore((s: any) =>
       hasWarnValue(s.values?.trigger_condition?.warning_threshold),
@@ -2080,28 +2071,14 @@ export default defineComponent({
     const promqlOperatorEcho = form.useStore(
       (s: any) => s.values?.query_condition?.promql_condition?.operator ?? ">=",
     );
-    const showCountWarningRow = ref(false);
-    const showAggWarningRow = ref(false);
-    const showPromqlWarningRow = ref(false);
-    const countWarningVisible = computed(() => showCountWarningRow.value || countWarningSet.value);
-    const aggWarningVisible = computed(() => showAggWarningRow.value || aggWarningSet.value);
-    const promqlWarningVisible = computed(
-      () => showPromqlWarningRow.value || promqlWarningSet.value,
-    );
-    const addCountWarning = () => (showCountWarningRow.value = true);
-    const addAggWarning = () => (showAggWarningRow.value = true);
-    const addPromqlWarning = () => (showPromqlWarningRow.value = true);
     const removeCountWarning = () => {
       setFV("trigger_condition.warning_threshold", "");
-      showCountWarningRow.value = false;
     };
     const removeAggWarning = () => {
       setFV("query_condition.aggregation.warning_value", "");
-      showAggWarningRow.value = false;
     };
     const removePromqlWarning = () => {
       setFV("query_condition.promql_warning_value", "");
-      showPromqlWarningRow.value = false;
     };
     const checkEveryError = shownFieldError(form, "_ui.checkEvery");
     const havingValueError = shownFieldError(form, "query_condition.aggregation.having.value");
@@ -3904,12 +3881,9 @@ export default defineComponent({
       aggregationWarningError,
       promqlWarningError,
       promqlOperatorEcho,
-      countWarningVisible,
-      aggWarningVisible,
-      promqlWarningVisible,
-      addCountWarning,
-      addAggWarning,
-      addPromqlWarning,
+      countWarningSet,
+      aggWarningSet,
+      promqlWarningSet,
       removeCountWarning,
       removeAggWarning,
       removePromqlWarning,

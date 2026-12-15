@@ -16419,7 +16419,6 @@
       },
       "add": {
         "forecast": "Utiliser la prévision",
-        "anomalyRetrain": "Réentraîner toutes les",
         "filters": "Ajouter un filtre"
       }
     },
@@ -16613,8 +16612,7 @@
     "form": {
       "warning": {
         "label": "Niveau d'avertissement",
-        "placeholder": "Aucun avertissement",
-        "add": "Ajouter un niveau d'avertissement"
+        "placeholder": "Aucun avertissement"
       },
       "change": "Modifier",
       "notNow": "Pas maintenant",
@@ -16708,13 +16706,6 @@
       "keepFiring": {
         "help": "Reste en alerte aussi longtemps après la levée de la condition. Désactivé, elle se rétablit immédiatement.",
         "label": "Maintenir en alerte pendant"
-      },
-      "incident": {
-        "label": "Incident",
-        "on": "Ouvre un incident lorsqu'elle se déclenche",
-        "titleLabel": "Titre de l'incident :",
-        "titleDefault": "le nom de l'alerte",
-        "defaultTag": "(par défaut)"
       },
       "schedule": {
         "composite": "Vérifie dès que l'une de ses alertes change d'état.",

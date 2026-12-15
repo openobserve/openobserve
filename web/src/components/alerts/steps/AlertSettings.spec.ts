@@ -788,7 +788,6 @@ describe("AlertSettings — incident title preview", () => {
       }),
       { global: { plugins: [makeStore({ incidents_enabled: true }), i18n] } },
     );
-    await host.find('[data-test="add-alert-incident-title-row-change"]').trigger("click");
     expect(host.find('[data-test="alert-incident-title-preview"]').text()).toContain(
       "HighErrors: {service} on {host}",
     );
@@ -1162,24 +1161,32 @@ describe("AlertSettings — notify and timing in their sections", () => {
     host.unmount();
   });
 
-  it("an incident reads as a sentence with its title row", async () => {
+  it("the incident switch stays in place when it turns on and off, with its title below while on", async () => {
     config.isEnterprise = "true";
     const { host, values, inSlot } = mountSectioned(
       "false",
-      { creates_incident: true },
-      {
-        reveal: ["createsIncident"],
-      },
+      { creates_incident: true, name: "High errors" },
+      { reveal: ["createsIncident"] },
     );
-    expect(inSlot("settingsNotifyMore", "add-alert-incident-row")).toBe(true);
-    expect(inSlot("settingsNotifyMore", "add-alert-incident-title-row")).toBe(true);
-    expect(inSlot("settingsNotifyMore", "alert-creates-incident-toggle")).toBe(false);
-
-    (document.querySelector('[data-test="add-alert-incident-row-remove"]') as HTMLElement).click();
-    await flushPromises();
+    const shows = () => [
+      inSlot("settingsNotifyMore", "alert-creates-incident-toggle"),
+      inSlot("settingsNotifyMore", "alert-incident-title-template-input"),
+    ];
+    const press = async () => {
+      const toggle = document.querySelector('[data-test="alert-creates-incident-toggle"]')!;
+      ((toggle.matches("button") ? toggle : toggle.querySelector("button")) as HTMLElement).click();
+      await flushPromises();
+    };
+    expect(shows()).toEqual([true, true]);
+    const title = document.querySelector('[data-test="alert-incident-title-template-input"]')!;
+    const input = title.matches("input") ? title : title.querySelector("input");
+    expect(input?.getAttribute("placeholder")).toBe("High errors");
+    await press();
     expect(values().creates_incident).toBe(false);
-    expect(inSlot("settingsNotifyMore", "add-alert-incident-title-row")).toBe(false);
-    expect(inSlot("settingsNotifyMore", "add-alert-incident-row")).toBe(false);
+    expect(shows()).toEqual([true, false]);
+    await press();
+    expect(values().creates_incident).toBe(true);
+    expect(shows()).toEqual([true, true]);
     host.unmount();
   });
 

@@ -81,7 +81,6 @@ class AnomalyDetectionPage {
 
             // Detection config step
             queryTabs: '[data-test="anomaly-query-tabs"]',
-            retrainAdd: '[data-test="add-alert-add-anomalyRetrain"]',
             sensitivityChange: '[data-test="anomaly-sensitivity-row-change"]',
             recordOnlyRow: '[data-test="anomaly-record-only-row"]',
             recordOnlyRemove: '[data-test="anomaly-record-only-row-remove"]',
@@ -475,9 +474,6 @@ class AnomalyDetectionPage {
 
     /** @param {0|1|7|14} days 0 means "Never". The row shows once revealed through its "+ add" link. */
     async selectRetrainInterval(days) {
-        if (!(await this.page.locator(this.selectors.retrainInterval).count())) {
-            await this.page.locator(this.selectors.retrainAdd).click();
-        }
         await this.selectOptionByValue(this.selectors.retrainInterval, days);
     }
 

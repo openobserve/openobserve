@@ -16419,7 +16419,6 @@
       },
       "add": {
         "forecast": "Prognoza zamiast tego",
-        "anomalyRetrain": "Trenuj ponownie co",
         "filters": "Dodaj filtr"
       }
     },
@@ -16613,8 +16612,7 @@
     "form": {
       "warning": {
         "label": "Poziom ostrzeżenia",
-        "placeholder": "Brak ostrzeżenia",
-        "add": "Dodaj poziom ostrzeżenia"
+        "placeholder": "Brak ostrzeżenia"
       },
       "change": "Zmień",
       "notNow": "Nie teraz",
@@ -16708,13 +16706,6 @@
       "keepFiring": {
         "help": "Pozostaje wyzwolony przez ten czas po ustąpieniu warunku. Gdy wyłączone, powrót następuje natychmiast.",
         "label": "Utrzymuj stan wyzwolony przez"
-      },
-      "incident": {
-        "label": "Incydent",
-        "on": "Otwiera incydent po wyzwoleniu",
-        "titleLabel": "Tytuł incydentu:",
-        "titleDefault": "nazwa alertu",
-        "defaultTag": "(domyślny)"
       },
       "schedule": {
         "composite": "Sprawdza za każdym razem, gdy któryś z jego alertów zmienia stan.",

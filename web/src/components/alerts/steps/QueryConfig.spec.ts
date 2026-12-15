@@ -2556,23 +2556,34 @@ describe("QueryConfig.vue", () => {
       ["SQL", sql, sqlForm],
       ["SQL with VRL", { ...sql, vrlFunction: ".x = 1" }, sqlForm],
       ["PromQL", promql, promqlForm],
-    ])("+ Add warning and the threshold's level show by default in %s", async (_c, qc, form) => {
-      remount({ ...sectioned, ...qc }, form, tiersFor(false));
-      await flushPromises();
-      expect(shown("alert-add-warning-button")).toBe(true);
-      expect(shown("alert-threshold-level")).toBe(true);
-    });
+    ])(
+      "the empty warning and the threshold's level show by default in %s",
+      async (_c, qc, form) => {
+        remount({ ...sectioned, ...qc }, form, tiersFor(false));
+        await flushPromises();
+        expect(shown("alert-warning-row")).toBe(true);
+        const input = host.find('[data-test="alert-warning-row"] input');
+        expect(input.attributes("placeholder")).toBe(
+          i18n.global.t("alerts.form.warning.placeholder"),
+        );
+        expect(shown("alert-threshold-level")).toBe(true);
+      },
+    );
 
-    it("the SQL warning can be added and removed", async () => {
+    it("the warning can be typed and cleared, and Clear keeps its room while there is nothing to clear", async () => {
       remount({ ...sectioned, ...sql }, sqlForm, tiersFor(false));
-      await host.find('[data-test="alert-add-warning-button"]').trigger("click");
-      expect(shown("alert-warning-threshold-input-1020")).toBe(true);
-      const remove = host.find('[data-test="alert-remove-warning-button"]');
+      await flushPromises();
+      const remove = () => host.find('[data-test="alert-remove-warning-button"]');
+      expect(remove().classes()).toContain("invisible");
+      hostForm().setFieldValue("trigger_condition.warning_threshold", 5);
+      await flushPromises();
+      expect(remove().classes()).not.toContain("invisible");
       // Tab from the value never lands on Remove, where Enter would drop the warning.
-      expect(remove.attributes("tabindex")).toBe("-1");
-      await remove.trigger("click");
-      expect(shown("alert-warning-threshold-input-1020")).toBe(false);
+      expect(remove().attributes("tabindex")).toBe("-1");
+      await remove().trigger("click");
       expect(hostForm().state.values.trigger_condition.warning_threshold).toBe("");
+      expect(shown("alert-warning-threshold-input-1020")).toBe(true);
+      expect(remove().classes()).toContain("invisible");
     });
 
     it("a failed Save keeps the builder open after its filter is fixed", async () => {

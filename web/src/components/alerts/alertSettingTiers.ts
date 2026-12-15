@@ -28,7 +28,6 @@ export type AlertSettingId =
   | "forecast"
   | "compareWithPast"
   | "holdFor"
-  | "anomalyRetrain"
   | "anomalyDirection"
   | "anomalyWindow"
   | "compositeWarningCounts"
@@ -106,7 +105,6 @@ export interface AlertTierForm {
 }
 
 export interface AnomalyTierForm {
-  retrain_interval_days?: unknown;
   alert_direction?: string;
   alert_window_buckets?: unknown;
   alert_window_fire_pct?: unknown;
@@ -135,7 +133,6 @@ export const ALERT_SETTING_TIERS: readonly AlertSettingTierDef[] = [
   { id: "compositeStalePolicy", section: "condition", rules: true },
   { id: "warning", section: "condition", inline: true },
   { id: "forecast", section: "condition", inline: true },
-  { id: "anomalyRetrain", section: "condition", inline: true },
   { id: "cooldown", section: "condition", rules: true },
   { id: "keepFiring", section: "condition", rules: true },
   { id: "suppressRepeats", section: "condition", rules: true },
@@ -202,8 +199,6 @@ const REPLACED_BY: Partial<Record<AlertSettingId, AlertSettingId>> = {
   ruleExpression: "forecast",
   anomalyTemplate: "anomalyRecordOnly",
 };
-// Matches `defaultAnomalyConfig().retrain_interval_days`; imported by value it would pull in the whole form.
-const ANOMALY_DEFAULT_RETRAIN_DAYS = 7;
 // Matches the new alert's `trigger_condition.silence` in useAlertForm.
 const DEFAULT_SILENCE_MINUTES = 10;
 
@@ -268,7 +263,6 @@ export function tierAvailable(id: AlertSettingId, ctx: AlertTierContext): boolea
       return ctx.kind !== "anomaly" && ctx.incidentsEnabled;
     case "oncall":
       return ctx.kind !== "anomaly" && ctx.oncallEnabled;
-    case "anomalyRetrain":
     case "anomalyDirection":
     case "anomalyWindow":
     case "anomalyTemplate":
@@ -296,11 +290,6 @@ export function tierApplies(
 
 function anomalyIsSet(id: AlertSettingId, a: AnomalyTierForm): boolean {
   switch (id) {
-    case "anomalyRetrain":
-      return (
-        has(a.retrain_interval_days) &&
-        Number(a.retrain_interval_days) !== ANOMALY_DEFAULT_RETRAIN_DAYS
-      );
     case "anomalyDirection":
       return has(a.alert_direction) && a.alert_direction !== "both";
     case "anomalyWindow":

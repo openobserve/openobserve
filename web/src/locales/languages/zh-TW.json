@@ -16414,7 +16414,6 @@
       },
       "add": {
         "forecast": "改為預測",
-        "anomalyRetrain": "重新訓練週期",
         "filters": "新增篩選條件"
       }
     },
@@ -16608,8 +16607,7 @@
     "form": {
       "warning": {
         "label": "警告等級",
-        "placeholder": "無警告",
-        "add": "新增警告等級"
+        "placeholder": "無警告"
       },
       "change": "變更",
       "notNow": "現在不要",
@@ -16703,13 +16701,6 @@
       "keepFiring": {
         "help": "條件解除後仍維持觸發這麼久。關閉則立即恢復。",
         "label": "維持觸發時長"
-      },
-      "incident": {
-        "label": "事件",
-        "on": "觸發時開啟事件",
-        "titleLabel": "事件標題：",
-        "titleDefault": "警示名稱",
-        "defaultTag": "（預設）"
       },
       "schedule": {
         "composite": "當其任一警示狀態變更時即進行檢查。",

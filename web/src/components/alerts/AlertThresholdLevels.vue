@@ -15,7 +15,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <script setup lang="ts">
-import { computed, nextTick, ref } from "vue";
+import { computed, ref } from "vue";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
@@ -32,7 +32,8 @@ const props = withDefaults(
     valueName: string;
     operators: SelectOptionInput[];
     warningName: string;
-    warningShown: boolean;
+    /** The warning holds a value, so it can be cleared. */
+    warningSet: boolean;
     /** The alert's own comparison, which the warning shares. */
     warningOperator: I18nText;
     /** What the #subject slot compares, echoed on the warning line. */
@@ -75,7 +76,6 @@ const props = withDefaults(
 const emit = defineEmits<{
   (e: "operator", value: string): void;
   (e: "value", value: unknown): void;
-  (e: "add-warning"): void;
   (e: "remove-warning"): void;
 }>();
 
@@ -109,9 +109,8 @@ const message = computed(() => {
 // A comparison picker is single-select, so its value is always one operator string.
 const onOperator = (value: SelectModelValue) => emit("operator", String(value ?? ""));
 
-const addWarning = async () => {
-  emit("add-warning");
-  await nextTick();
+const removeWarning = () => {
+  emit("remove-warning");
   warningRef.value?.querySelector("input")?.focus();
 };
 </script>
@@ -170,11 +169,7 @@ const addWarning = async () => {
     />
     <Teleport :to="warningTo" :disabled="!warningTo">
       <div class="flex min-w-0 flex-col gap-1.5">
-        <div
-          v-if="warningShown"
-          class="grid w-fit max-w-full items-center gap-x-2 gap-y-1.5"
-          :class="warningColumns"
-        >
+        <div class="grid w-fit max-w-full items-center gap-x-2 gap-y-1.5" :class="warningColumns">
           <OTag
             v-if="warningTagged"
             type="alertLevel"
@@ -219,24 +214,14 @@ const addWarning = async () => {
               :aria-label="t('alerts.removeWarning')"
               tabindex="-1"
               class="text-icon-color hover:text-status-error-text"
+              :class="!warningSet && 'invisible'"
               data-test="alert-remove-warning-button"
-              @click="emit('remove-warning')"
+              @click="removeWarning"
             >
               <OIcon name="close" size="sm" />
             </OButton>
           </div>
         </div>
-        <OButton
-          v-else
-          variant="link"
-          size="sm"
-          icon-left="add"
-          class="self-start"
-          data-test="alert-add-warning-button"
-          @click="addWarning"
-        >
-          {{ t("alerts.form.warning.add") }}
-        </OButton>
         <AlertMessageLine
           :error="warningError"
           :error-data-test="warningErrorDataTest"
