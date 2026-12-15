@@ -41,6 +41,7 @@ import {
 import { AlertManagement } from './alertManagement.js';
 import { AlertBulkOperations } from './alertBulkOperations.js';
 const testLogger = require('../../playwright-tests/utils/test-logger.js');
+const MonacoEditorHelper = require('../../playwright-tests/utils/MonacoEditorHelper.js');
 const { getAuthHeaders, getOrgIdentifier, isCloudEnvironment } = require('../../playwright-tests/utils/cloud-auth.js');
 
 export class AlertsPage {
@@ -169,6 +170,7 @@ export class AlertsPage {
             alertGroupByRow: '[data-test="add-alert-group-by-row"]',
             alertGroupByPicker: '[data-test="alert-group-by-picker"]',
             alertConditionMeasure: '[data-test="alert-condition-measure"]',
+            measureColumnSelectTrigger: 'button[name="query_condition.aggregation.having.column"]',
             // A measure's own threshold (count/avg/... of a field); total events uses alert-trigger-operator-select instead.
             alertHavingGroupsRow: '[data-test="alert-condition-operator-select"]',
             alertTriggerOperatorSelect: '[data-test="alert-trigger-operator-select"]',
@@ -1173,17 +1175,28 @@ export class AlertsPage {
     }
 
     /**
-     * Type a SQL/PromQL query into the Monaco editor inside the query editor dialog.
-     * Clicks into the editor, then types the provided text via keyboard.
-     * @param {string} queryText - The query to type into the editor
+     * Replace the query in the dialog's SQL editor and confirm the editor holds exactly it.
+     * The SQL tab opens seeded with the builder's SQL, so typing without replacing glues two queries.
+     * @param {string} queryText - The query the editor must hold
      */
-    async typeInQueryEditor(queryText) {
+    async replaceQueryInEditor(queryText) {
         const monacoEditor = this.page.locator(this.locators.sqlEditorDialog).locator('.monaco-editor').last();
         await monacoEditor.waitFor({ state: 'visible', timeout: 30000 });
-        await monacoEditor.click({ force: true });
-        await this.page.waitForTimeout(500);
-        await this.page.keyboard.type(queryText);
-        testLogger.info('Typed query into editor', { length: queryText.length });
+        await new MonacoEditorHelper(this.page).setContentVerified(monacoEditor, queryText, 30000);
+        testLogger.info('Replaced query in editor', { length: queryText.length });
+    }
+
+    /**
+     * Builder → SQL opens the SQL tab on the builder's own SQL for the stream (useAlertForm sqlTabSeed).
+     * @param {string} streamName - The stream the builder SQL reads
+     */
+    async expectSqlTabSeededFromBuilder(streamName) {
+        const inlineEditor = this.getInlineSqlEditor();
+        await expect(inlineEditor).toBeVisible({ timeout: 30000 });
+        const monaco = new MonacoEditorHelper(this.page);
+        await expect.poll(async () => (await monaco.getValue(inlineEditor)) ?? '', { timeout: 20000 })
+            .toMatch(new RegExp(`^SELECT [\\s\\S]+ FROM "${streamName}"`));
+        testLogger.info('SQL tab seeded from the builder', { streamName });
     }
 
     /**
@@ -4344,17 +4357,11 @@ export class AlertsPage {
     }
 
     /**
-     * Get the locator for the aggregation field dropdown (the field selector next to
-     * the aggregation function dropdown in the "Alert if" row). After the O2 migration
-     * the OSelect has no data-test so we locate it as the second <button> trigger in
-     * the alert-if-row-logs container.
+     * The field select beside the measure function in the Watch "measure" row; its trigger carries the form field name.
      * @returns {Locator}
      */
     getAggregationFieldSelect() {
-        // O2: the field OSelect has no data-test. Its trigger is the second
-        // <button type="button"> inside the "Alert if" row (the first is the
-        // aggregation function selector).
-        return this.page.locator('[data-test="alert-if-row-logs"] button[type="button"]').nth(1);
+        return this.page.locator(`${this.locators.alertConditionMeasure} ${this.locators.measureColumnSelectTrigger}`);
     }
 
     /**

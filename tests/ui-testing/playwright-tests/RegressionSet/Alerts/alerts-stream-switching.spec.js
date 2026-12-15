@@ -217,12 +217,12 @@ test.describe("Alerts Stream Switching Regression", () => {
 
     await setupToQueryConfig('logs', TEST_LOG_STREAM);
 
-    // Switch to SQL tab and open the query editor dialog
+    // Switch to SQL tab: it opens on the builder's SQL for the same stream, which the typed query replaces
     await pm.alertsPage.clickSqlTab();
+    await pm.alertsPage.expectSqlTabSeededFromBuilder(TEST_LOG_STREAM);
     await pm.alertsPage.clickOpenFullEditor();
 
-    // Type SQL query into the editor and run it
-    await pm.alertsPage.typeInQueryEditor(`SELECT histogram(_timestamp, interval '1 minute') as zo_sql_ts, COUNT(*) as zo_sql_value FROM "${TEST_LOG_STREAM}" GROUP BY zo_sql_ts ORDER BY zo_sql_ts`);
+    await pm.alertsPage.replaceQueryInEditor(`SELECT histogram(_timestamp, interval '1 minute') as zo_sql_ts, COUNT(*) as zo_sql_value FROM "${TEST_LOG_STREAM}" GROUP BY zo_sql_ts ORDER BY zo_sql_ts`);
     await pm.alertsPage.clickRunQueryButton();
 
     // Close editor dialog (scoped to dialog to avoid ambiguity with wizard back button)
@@ -262,10 +262,11 @@ test.describe("Alerts Stream Switching Regression", () => {
 
     await setupToQueryConfig('logs', TEST_LOG_STREAM);
 
-    // Switch to SQL mode, open editor, type query, run
+    // Switch to SQL mode, open editor, replace the builder seed with the query, run
     await pm.alertsPage.clickSqlTab();
+    await pm.alertsPage.expectSqlTabSeededFromBuilder(TEST_LOG_STREAM);
     await pm.alertsPage.clickOpenFullEditor();
-    await pm.alertsPage.typeInQueryEditor(`SELECT histogram(_timestamp, interval '1 minute') as zo_sql_ts, COUNT(*) as zo_sql_value FROM "${TEST_LOG_STREAM}" GROUP BY zo_sql_ts ORDER BY zo_sql_ts`);
+    await pm.alertsPage.replaceQueryInEditor(`SELECT histogram(_timestamp, interval '1 minute') as zo_sql_ts, COUNT(*) as zo_sql_value FROM "${TEST_LOG_STREAM}" GROUP BY zo_sql_ts ORDER BY zo_sql_ts`);
     await pm.alertsPage.clickRunQueryButton();
 
     // PRIMARY: Close the editor dialog and verify chart survives (the core of Bug #11573)
