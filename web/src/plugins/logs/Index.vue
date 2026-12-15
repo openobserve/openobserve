@@ -545,8 +545,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               @field-search="onNoFtsFieldSearch"
               @configure="onConfigureFreeTextStream"
             />
+            <OEmptyState
+              v-if="visualizeFailed"
+              v-show="!searchObj.data.freeTextBlocked"
+              class="min-h-0 flex-1"
+              size="block"
+              preset="load-error"
+              data-test="logs-visualize-load-error"
+              @action="visualizeFailed = false"
+            />
             <VisualizeLogsQuery
-              v-if="visualizeMounted"
+              v-else-if="visualizeMounted"
               v-show="!searchObj.data.freeTextBlocked"
               class="min-h-0 flex-1"
               :visualizeChartData="visualizeChartData"
@@ -960,6 +969,7 @@ import { logsReapplyRequest, requestLogsReapply } from "@/utils/queryHistory/log
 import { useLogsHistoryRestore } from "@/composables/useLogs/useLogsHistoryRestore";
 import { takeRecentLanding } from "@/utils/queryHistory/routes";
 import LogsNoDataState from "@/plugins/logs/LogsNoDataState.vue";
+import PanelChartPlaceholder from "@/components/dashboards/PanelChartPlaceholder.vue";
 import { parseAnomalyLink } from "@/utils/alerts/anomalyLinkParams";
 import type { FirstEventResult } from "@/composables/firstEvent/useFirstEventWatch";
 import LogsNoStreamState from "@/plugins/logs/LogsNoStreamState.vue";
@@ -1074,6 +1084,12 @@ import {
 const FirstDataPanel = defineAsyncComponent(
   () => import("@/components/ingestion/FirstDataPanel.vue"),
 );
+// The chart editor loads when Visualize is first opened; the blank chart box holds its place meanwhile.
+const VisualizeLogsQuery = defineAsyncComponent({
+  loader: () => import("@/plugins/logs/VisualizeLogsQuery.vue"),
+  loadingComponent: PanelChartPlaceholder,
+  delay: 0,
+});
 // Shows only on a page opened from an anomaly link.
 const AnomalyOriginBanner = defineAsyncComponent(
   () => import("@/components/alerts/AnomalyOriginBanner.vue"),
@@ -1095,7 +1111,7 @@ export default defineComponent({
       loadingComponent: SearchResultSkeleton,
       delay: 0,
     }),
-    VisualizeLogsQuery: defineAsyncComponent(() => import("@/plugins/logs/VisualizeLogsQuery.vue")),
+    VisualizeLogsQuery,
     BuildQueryPage: defineAsyncComponent(() => import("@/plugins/logs/BuildQueryPage.vue")),
     LogsNoFtsPanel,
     LogsMissingStreamBanner,
@@ -1462,10 +1478,17 @@ export default defineComponent({
     // A part chunk that failed to load (offline, or removed by a deploy) shows the load error with Retry, not a blank gap.
     const firstDataPanelFailed = ref(false);
     const anomalyBannerFailed = ref(false);
+    const visualizeFailed = ref(false);
     onErrorCaptured((_err, instance) => {
       const type = instance?.$.type;
       if (type === FirstDataPanel) firstDataPanelFailed.value = true;
       if (type === AnomalyOriginBanner) anomalyBannerFailed.value = true;
+      if (type === VisualizeLogsQuery) {
+        visualizeFailed.value = true;
+        // No chart will start a query, so end the run or the toolbar stays on Cancel.
+        cancelFieldExtraction();
+        cancelPanelLoad();
+      }
     });
     const openedFromAnomaly = computed(() => !!parseAnomalyLink(router.currentRoute.value.query));
     const visualizeChartData = ref({});
@@ -4713,6 +4736,10 @@ export default defineComponent({
 
         await copyDashboardDataToVisualize();
 
+        if (visualizeFailed.value) {
+          cancelFieldExtraction();
+          cancelPanelLoad();
+        }
         // Don't clear fieldsExtractionLoading here - let the watcher handle it.
         // The watcher will clear it when:
         // 1. Trace IDs appear (API call started) - existing watcher at line ~2630
@@ -5266,6 +5293,7 @@ export default defineComponent({
       firstDataArrival,
       firstDataPanelFailed,
       anomalyBannerFailed,
+      visualizeFailed,
       onFirstDataDetected,
       refreshData,
       setQuery,

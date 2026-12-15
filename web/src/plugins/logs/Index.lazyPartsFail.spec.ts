@@ -37,7 +37,11 @@ vi.mock("@/components/ingestion/FirstDataPanel.vue", () => {
 });
 
 vi.mock("@/plugins/logs/VisualizeLogsQuery.vue", () => {
-  throw new Error("chunk failed");
+  if (chunk.fail) throw new Error("chunk failed");
+  return {
+    __esModule: true,
+    default: { name: "VisualizeLogsQuery", template: '<div data-test="visualize-loaded" />' },
+  };
 });
 
 vi.mock("@/components/alerts/AnomalyOriginBanner.vue", () => {
@@ -125,12 +129,27 @@ describe("Logs Index: a lazy part that fails to load", { timeout: 30000 }, () =>
     await vi.dynamicImportSettled();
     errorHandler.mockClear();
 
+    const loadingState = wrapper.vm.$.provides.variablesAndPanelsDataLoadingState;
+    loadingState.fieldsExtractionLoading = true;
     searchObj.meta.logsVisualizeToggle = "visualize";
     await flushPromises();
 
     await vi.waitFor(() =>
       expect(errorHandler.mock.calls.some((c) => c[2] === "async component loader")).toBe(true),
     );
+    await vi.waitFor(() =>
+      expect(wrapper.find('[data-test="logs-visualize-load-error"]').exists()).toBe(true),
+    );
+    expect(loadingState.fieldsExtractionLoading).toBe(false);
+    chunk.fail = false;
+    await wrapper
+      .get('[data-test="logs-visualize-load-error"] [data-test="o2-empty-state-action-retry"]')
+      .trigger("click");
+    expect(wrapper.find('[data-test="chart-placeholder"]').exists()).toBe(true);
+    await vi.waitFor(() =>
+      expect(wrapper.find('[data-test="visualize-loaded"]').exists()).toBe(true),
+    );
+
     searchObj.meta.logsVisualizeToggle = "logs";
     await flushPromises();
     expect(wrapper.find('[data-test="logs-search-bar-refresh-btn"]').exists()).toBe(true);
