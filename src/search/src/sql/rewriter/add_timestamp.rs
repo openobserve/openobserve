@@ -59,7 +59,7 @@ impl VisitorMut for AddTimestampVisitor {
                             break;
                         }
                     }
-                    SelectItem::Wildcard(_) => {
+                    SelectItem::Wildcard(_) | SelectItem::QualifiedWildcard(..) => {
                         has_timestamp = true;
                         break;
                     }

@@ -205,7 +205,6 @@ fn streams_fixture() -> String {
                 "approx_partition": false,
                 "index_updated_at": 1704067200,
                 "extended_retention_days": [7, 14, 30],
-                "index_original_data": false,
                 "index_all_values": false,
                 "enable_distinct_fields": true,
                 "enable_log_patterns_extraction": i % 2 == 0,
