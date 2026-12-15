@@ -1220,7 +1220,8 @@ function groupLabelsText(labels: string[], locale: string): string {
   );
 }
 
-const EDITOR_FOLD_LINES = 5;
+// Lines each editor shows at its usual height; PromQL is mostly one line, so its box is shorter.
+const EDITOR_LINES = { sql: 10, promql: 5 } as const;
 const QUERY_MODE_ICONS = { custom: "filter-alt", sql: "database", promql: "show-chart" } as const;
 
 // Span duration is microseconds by the traces contract, whatever unit the user types it in.
@@ -1515,7 +1516,7 @@ export default defineComponent({
     const onQueryEditorFocus = () => {
       inlineEditorFocused.value = true;
       queryEditorPlaceholderFlag.value = false;
-      if (foldedLines.value > EDITOR_FOLD_LINES) editorUnfolded.value = true;
+      if (foldedLines.value > foldAfter.value) editorUnfolded.value = true;
       _sqlOnFocus();
     };
 
@@ -1553,7 +1554,7 @@ export default defineComponent({
     // the query and feeds autocomplete context (same pattern as QueryEditorDialog)
     const handleInlineQueryUpdate = (newQuery: string) => {
       _sqlOnQueryChange();
-      if (newQuery.split("\n").length > EDITOR_FOLD_LINES) editorUnfolded.value = true;
+      if (newQuery.split("\n").length > foldAfter.value) editorUnfolded.value = true;
       if (localTab.value === "sql") {
         updateSqlQuery(newQuery);
       } else {
@@ -2379,17 +2380,19 @@ export default defineComponent({
           (localTab.value === "sql" ? localSqlQuery.value : editorPromqlQuery.value) ?? "",
         ).split("\n").length,
     );
+    const foldAfter = computed(() => EDITOR_LINES[localTab.value === "promql" ? "promql" : "sql"]);
     const editorUnfolded = ref(false);
     const editorFolded = computed(
-      () => foldedLines.value > EDITOR_FOLD_LINES && !editorUnfolded.value,
+      () => foldedLines.value > foldAfter.value && !editorUnfolded.value,
     );
     const unfoldEditor = () => {
       editorUnfolded.value = true;
     };
     const editorShellClass = computed(() => {
       // Only a long query makes it taller; Function shares the height, so its switch never moves the form.
-      if (foldedLines.value > EDITOR_FOLD_LINES && !editorFolded.value) return "h-80";
-      return localTab.value === "promql" && promqlSamples.value.length ? "h-46" : "h-36";
+      if (foldedLines.value > foldAfter.value && !editorFolded.value) return "h-80";
+      if (localTab.value !== "promql") return "h-56";
+      return promqlSamples.value.length ? "h-46" : "h-36";
     });
     const onEditorPromqlUpdate = (query: string) => {
       if (isForecastMode.value) setFV("_ui.forecast.U", query);

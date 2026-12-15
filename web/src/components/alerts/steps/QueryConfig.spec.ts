@@ -2486,7 +2486,7 @@ describe("QueryConfig.vue", () => {
 
     it.each([
       [12, true],
-      [4, false],
+      [10, false],
     ])("a %i-line query folds: %s", async (lines, folds) => {
       const sql = Array.from({ length: lines }, (_, i) => `-- line ${i + 1}`).join("\n");
       remount({ ...sectioned, tab: "sql", sqlQuery: sql });
