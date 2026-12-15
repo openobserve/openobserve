@@ -24,6 +24,7 @@ import { getConsumableRelativeTime } from "@/utils/date";
 import { getFunctionErrorMessage } from "@/utils/timezone";
 import { isOutOfMemoryError } from "@/utils/traces/tracesSqlErrors";
 
+const SECOND_US = 1_000_000;
 const HOUR_US = 3_600_000_000;
 
 /** The fields of one streamed search answer that say how the run went. */
@@ -126,17 +127,13 @@ export function indexedTraceWindow(
     !hit.range
   )
     return null;
-  const { start_time: startTime, end_time: endTime } = hit.range;
-  if (
-    !Number.isSafeInteger(startTime) ||
-    startTime <= 0 ||
-    !Number.isSafeInteger(endTime) ||
-    endTime < startTime ||
-    endTime >= Number.MAX_SAFE_INTEGER
-  )
-    return null;
-  // Index bounds are inclusive. The search must include a zero-duration span at the upper bound.
-  return { startTime, endTime: endTime + 1 };
+  const { start_time: start, end_time: end } = hit.range;
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || end < start) return null;
+
+  const startTime = Math.floor(start / SECOND_US) * SECOND_US;
+  // A point on a whole second would otherwise produce an empty search window.
+  const endTime = Math.max(startTime + SECOND_US, Math.ceil(end / SECOND_US) * SECOND_US);
+  return startTime > 0 && Number.isSafeInteger(endTime) ? { startTime, endTime } : null;
 }
 
 /** The largest relative period within the limit, or null when the pick fits or there is no limit. */

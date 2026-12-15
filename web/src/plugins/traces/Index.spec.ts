@@ -7909,12 +7909,14 @@ describe("Index.vue (Main Traces Page)", () => {
         const filter = `"trace_id" = 'abc'`;
         const end = NOW * 1000;
         const original = { startTime: end - HOUR_US, endTime: end };
-        const start = end - 5000;
+        const second = 1_000_000;
+        const start = end - 2 * second;
+        const roundedEnd = start + second;
         const hit = {
           trace_id: "abc",
           stream: "default",
           status: "found",
-          range: { start_time: start, end_time: start + 42 },
+          range: { start_time: start + 123_456, end_time: start + 123_498 },
         };
         const response = (result = {}, partial_coverage = false) => ({
           data: { results: [{ ...hit, ...result }], partial_coverage },
@@ -7949,14 +7951,14 @@ describe("Index.vue (Main Traces Page)", () => {
             hint_ts: end - HOUR_US / 2,
             signal: expect.any(AbortSignal),
           });
-          const window = { start_time: start, end_time: start + 43 };
+          const window = { start_time: start, end_time: roundedEnd };
           expect(request.queryReq).toMatchObject({ ...window, filter });
-          expect(picker.setAbsoluteTime).toHaveBeenCalledWith(start, start + 43);
+          expect(picker.setAbsoluteTime).toHaveBeenCalledWith(start, roundedEnd);
           expect(routerPushSpy.mock.calls.at(-1)?.[0].query).toMatchObject({
             from: start,
-            to: start + 43,
+            to: roundedEnd,
           });
-          expect(shownWindow()).toEqual({ startTime: start, endTime: start + 43 });
+          expect(shownWindow()).toEqual({ startTime: start, endTime: roundedEnd });
           expect(mockToast).toHaveBeenCalledWith(
             expect.objectContaining({
               variant: "info",
@@ -8006,7 +8008,7 @@ describe("Index.vue (Main Traces Page)", () => {
                 stream: "default",
                 query: b64EncodeUnicode(filter),
                 from: String(start),
-                to: String(start + 43),
+                to: String(roundedEnd),
               },
             },
           } as any);
@@ -8016,7 +8018,7 @@ describe("Index.vue (Main Traces Page)", () => {
           expect(mockTimeRanges).toHaveBeenCalledOnce();
           expect(mockFetchQueryDataWithHttpStream.mock.calls.at(-1)?.[0].queryReq).toMatchObject({
             start_time: start,
-            end_time: start + 43,
+            end_time: roundedEnd,
             filter,
           });
         });
@@ -8034,7 +8036,7 @@ describe("Index.vue (Main Traces Page)", () => {
             expect(request.queryReq).toMatchObject({
               filter,
               start_time: status === "found" ? start : original.startTime,
-              end_time: status === "found" ? start + 43 : original.endTime,
+              end_time: status === "found" ? roundedEnd : original.endTime,
             });
           },
         );
@@ -8042,30 +8044,40 @@ describe("Index.vue (Main Traces Page)", () => {
         it("keeps the server range limit when the trace spans a longer window", async () => {
           pick({ type: "absolute", ...original }, 1);
           mockTimeRanges.mockResolvedValue(
-            response({ range: { start_time: end - 3 * HOUR_US, end_time: end - 100 } }),
+            response({ range: { start_time: end - 3 * HOUR_US, end_time: roundedEnd - 100 } }),
           );
           const { request } = await runFilter(filter);
           expect(request.queryReq).toMatchObject({
-            start_time: end - 99 - HOUR_US,
-            end_time: end - 99,
+            start_time: roundedEnd - HOUR_US,
+            end_time: roundedEnd,
           });
+          expect(picker.setAbsoluteTime).toHaveBeenCalledWith(roundedEnd - HOUR_US, roundedEnd);
           expect(clampToast()).toHaveLength(1);
         });
 
         it("leaves an already matching absolute picker alone", async () => {
-          pick({ type: "absolute", startTime: start, endTime: start + 43 }, 0);
+          pick({ type: "absolute", startTime: start, endTime: roundedEnd }, 0);
           mockTimeRanges.mockResolvedValue(response());
           await runFilter(filter);
           expect(picker.setAbsoluteTime).not.toHaveBeenCalled();
           expect(mockToast).not.toHaveBeenCalled();
         });
 
-        it("locates an instantaneous span outside a relative picker", async () => {
+        it.each([
+          ["crosses a second boundary", second - 1, second + 1, 2 * second],
+          ["ends on a second boundary", 0, second, second],
+          ["is instantaneous on a second boundary", 0, 0, second],
+          ["is instantaneous within a second", 100, 100, second],
+        ] as const)("rounds outward when a trace %s", async (_name, from, to, roundedTo) => {
           pick({ type: "relative", relativeTimePeriod: "30m" }, 0);
-          mockTimeRanges.mockResolvedValue(response({ range: { start_time: 100, end_time: 100 } }));
+          const at = end - 2 * HOUR_US;
+          mockTimeRanges.mockResolvedValue(
+            response({ range: { start_time: at + from, end_time: at + to } }),
+          );
           const { request } = await runFilter(filter);
           expect(mockTimeRanges.mock.calls[0][0].hint_ts).toBe(end - HOUR_US / 4);
-          expect(request.queryReq).toMatchObject({ start_time: 100, end_time: 101 });
+          expect(request.queryReq).toMatchObject({ start_time: at, end_time: at + roundedTo });
+          expect(picker.setAbsoluteTime).toHaveBeenCalledWith(at, at + roundedTo);
           expect(mockSearchObj.data.datetime.type).toBe("absolute");
         });
 
@@ -8077,6 +8089,8 @@ describe("Index.vue (Main Traces Page)", () => {
           response({ trace_id: "other" }),
           response({ stream: "other" }),
           response({ range: { start_time: 9, end_time: 2 } }),
+          response({ range: { start_time: 100, end_time: 100 } }),
+          response({ range: { start_time: start, end_time: Number.MAX_SAFE_INTEGER - 1 } }),
           response({ range: null }),
         ])("keeps the requested window on an unusable answer %#", async (answer) => {
           mockTimeRanges.mockResolvedValue(answer);
@@ -8089,14 +8103,15 @@ describe("Index.vue (Main Traces Page)", () => {
           expect(picker.setAbsoluteTime).not.toHaveBeenCalled();
         });
 
-        it("falls back once when the index request fails", async () => {
+        it("keeps even a fractional original window unchanged when the index request fails", async () => {
+          const from = original.startTime + 123;
+          const to = original.endTime - 456;
+          pick({ type: "absolute", startTime: from, endTime: to }, 0);
           mockTimeRanges.mockRejectedValue(new Error("offline"));
           const { request } = await runFilter(filter);
           expect(mockFetchQueryDataWithHttpStream).toHaveBeenCalledOnce();
-          expect(request.queryReq).toMatchObject({
-            start_time: original.startTime,
-            end_time: end,
-          });
+          expect(request.queryReq).toMatchObject({ start_time: from, end_time: to });
+          expect(picker.setAbsoluteTime).not.toHaveBeenCalled();
         });
 
         it("stops waiting for the index and ignores its late result", async () => {

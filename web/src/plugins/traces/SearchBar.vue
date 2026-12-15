@@ -380,7 +380,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               endTime: searchObj.data.datetime.endTime,
             }"
             :default-relative-time="searchObj.data.datetime.relativeTimePeriod"
-            :preserve-absolute-precision="searchObj.meta.searchMode === 'traces'"
             data-test="logs-search-bar-date-time-dropdown"
             calendar-presets
             :queryRangeRestrictionInHour="searchObj.data.datetime.queryRangeRestrictionInHour"
