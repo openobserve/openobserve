@@ -155,7 +155,6 @@ mod tests {
             org_id: "test_org".to_string(),
             stream_type: StreamType::Logs,
             stream_names: vec![TableReference::from("logs")],
-            has_match_all: false,
             equal_items: hashbrown::HashMap::new(),
             columns: {
                 let mut cols = hashbrown::HashMap::new();
@@ -177,7 +176,6 @@ mod tests {
             limit: 100,
             offset: 0,
             time_range: (0, 0),
-            group_by: vec![],
             order_by: vec![("_timestamp".to_string(), OrderBy::Desc)],
             histogram_interval: None,
             timezone: None,
@@ -202,7 +200,6 @@ mod tests {
             org_id: "test_org".to_string(),
             stream_type: StreamType::Logs,
             stream_names: vec![TableReference::from("logs")],
-            has_match_all: false,
             equal_items: hashbrown::HashMap::new(),
             columns: {
                 let mut cols = hashbrown::HashMap::new();
@@ -224,7 +221,6 @@ mod tests {
             limit: 100,
             offset: 0,
             time_range: (0, 0),
-            group_by: vec![],
             order_by: vec![("_timestamp".to_string(), OrderBy::Asc)],
             histogram_interval: None,
             timezone: None,

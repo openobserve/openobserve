@@ -37,7 +37,6 @@ use openobserve_mcp::{
 };
 use serde::Serialize;
 use serde_json::Value;
-use utoipa::ToSchema;
 
 use super::{capabilities, error};
 
@@ -56,7 +55,7 @@ const GRANT_STORE_FAILED: &str = "store_failed";
 
 static LAST_SPENT_SWEEP: AtomicI64 = AtomicI64::new(0);
 
-#[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct GrantView {
     pub id: String,
     /// The member the grant is for; admins list the whole org.
@@ -115,24 +114,6 @@ struct Requested {
     scope: &'static str,
 }
 
-#[utoipa::path(
-    get,
-    path = "/{org_id}/ai/grants",
-    context_path = "/api",
-    tag = "AI",
-    operation_id = "ListAiGrants",
-    summary = "Standing approvals of Autobot",
-    description = "Org admins list every member's grants; any other member lists their own. \
-                   A grant lets Autobot run one tool operation for its member without \
-                   asking, always or in one chat. Deletes are never granted `always`.",
-    security(("Authorization" = [])),
-    params(("org_id" = String, Path, description = "Organization name")),
-    responses(
-        (status = 200, description = "Grants, newest first", body = Vec<GrantView>),
-        (status = 403, description = "Not a member of the organization", body = Object),
-    ),
-    extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "list"})), ("x-o2-mcp" = json!({"enabled": false})))
-)]
 pub async fn list_grants(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
@@ -154,26 +135,6 @@ pub async fn list_grants(
     }
 }
 
-#[utoipa::path(
-    delete,
-    path = "/{org_id}/ai/grants/{id}",
-    context_path = "/api",
-    tag = "AI",
-    operation_id = "DeleteAiGrant",
-    summary = "Revoke a standing approval",
-    description = "The member the grant is for, or an org admin. The next turn no longer \
-                   carries it to Autobot.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("id" = String, Path, description = "Grant id"),
-    ),
-    responses(
-        (status = 204, description = "Revoked"),
-        (status = 404, description = "No such grant visible to the caller", body = Object),
-    ),
-    extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "delete"})), ("x-o2-mcp" = json!({"enabled": false})))
-)]
 pub async fn delete_grant(
     Path((org_id, id)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,

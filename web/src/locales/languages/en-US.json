@@ -2170,6 +2170,7 @@
     "data": "Data",
     "alerts": "Alerts",
     "incidents": "Incidents",
+    "incidentMap": "Incident Map",
     "docs": "Docs",
     "billings": "Billing",
     "rum": "RUM",
@@ -13776,13 +13777,8 @@
       "onCallAckedBy": "Acknowledged by",
       "openPage": "Open page",
       "activityTab": "Activity",
-      "alertGraph": "Alert Graph",
       "reportTab": "Report",
       "unfold": {
-        "legendAlert": "Alert",
-        "legendDependency": "Service dependency",
-        "summary": "{firings} from {alerts} over {span}",
-        "summaryNoSpan": "{firings} from {alerts}",
         "firings": "{count} firing | {count} firings",
         "alerts": "{count} alert | {count} alerts",
         "duration": {
@@ -13794,20 +13790,8 @@
           "daysHours": "{days} d {hours} h"
         },
         "firedOnce": "Fired once",
-        "streamLane": "{stream} · stream",
-        "noService": "No service",
-        "acknowledged": "Acknowledged",
-        "by": "by {user}",
-        "notAcknowledged": "Not acknowledged yet",
-        "openSince": "Open since {time}",
-        "now": "Now",
         "nowAt": "now ({time})",
-        "agoRange": "First fired {first}, last fired {last}",
         "lastFired": "last fired {age}",
-        "moreAlerts": "+{count} more alert | +{count} more alerts",
-        "moreServices": "+{count} more service | +{count} more services",
-        "showEveryService": "Show every service",
-        "andMore": "{count} more",
         "histogramCaption": "Firings per {bucket}, {from} to {to}",
         "bucket": {
           "minutes15": "15 minutes",
@@ -13817,28 +13801,14 @@
           "hours6": "6 hours",
           "day": "day"
         },
-        "emptyTitle": "No alerts yet",
-        "emptyText": "Alerts that fire into this incident show here, one card per alert.",
-        "firstToFire": "First to fire",
-        "open": "Still open",
-        "noUser": "No user recorded",
         "firingNow": "Firing now",
-        "grouped": {
-          "sameAlert": "Same alert",
-          "sameService": "Same service",
-          "sameLabels": "Matching labels",
-          "relatedLabels": "Related labels"
-        },
-        "hint": "One lane per service or stream, then your team. Select an alert for its details.",
         "quietNow": "Quiet now",
         "liveRule": "Firing now means its latest check fired. With no check result recorded, it means it fired within its last 2 checks, or in the silence after a firing.",
         "cantRun": "Can't run",
         "cantRunLong": "Can't run · last check errored",
         "cantRunWhy": "Its last check errored, so it can't fire until a check runs again.",
         "disabled": "Disabled",
-        "disabledWhy": "This alert is turned off, so it doesn't check or fire.",
-        "legendFiredLater": "Fired later",
-        "legendFiredLaterWhy": "Time order only: a later alert isn't necessarily caused by the one before it."
+        "disabledWhy": "This alert is turned off, so it doesn't check or fire."
       },
       "totalAlerts": "Total Alerts",
       "affectedServices": "Affected Services",
@@ -14664,7 +14634,65 @@
       "triggerLabel": "{key}: {value}",
       "triggerLabelKey": "{key}:",
       "findingStreamType": "Stream type",
-      "findingStreamName": "Stream name"
+      "findingStreamName": "Stream name",
+      "map": {
+        "subtitle": "Incidents active in the window, on the service graph, with the links between them",
+        "notOnGraph": "Not on the graph",
+        "notOnGraphEmpty": "Every incident in the window is on the graph.",
+        "emptyTitle": "No incidents in this window",
+        "emptyDescription": "Incidents that open will appear here.",
+        "emptyTabTitle": "No service graph data in this window",
+        "emptyTabDescription": "Try a different time range.",
+        "forbidden": "You don't have access to this map's data.",
+        "emptyNoneOnGraphTitle": "None of the incidents in this window are on the graph",
+        "emptyNoneOnGraphDescription": "The list beside the map says why each one is missing.",
+        "reason": {
+          "noService": "No service",
+          "notInGraph": "Service not in the service graph",
+          "tabNoService": "This incident has no service, so it cannot be placed on the service graph.",
+          "tabNotInGraph": "Its service, {service}, is not on the service graph in this window."
+        },
+        "nodeIncidents": "Incidents",
+        "nodeIncidentsEmpty": "No incidents on this service in the window.",
+        "noLinks": "No linked incidents.",
+        "linkedIncidents": "Linked incidents",
+        "linkItem": "{service} · {title}",
+        "untitled": "Untitled incident",
+        "more": "{count} more incident is not shown. | {count} more incidents are not shown.",
+        "neighbourhoodMissing": "Dependencies with no traffic in this window couldn't be loaded, so they aren't shown.",
+        "relation": {
+          "causedBy": "Likely caused by",
+          "causing": "Likely causing",
+          "related": "Possibly related"
+        },
+        "evidence": {
+          "errors": "Calls from {client} to {server} failing since {time}."
+        },
+        "viewOnMap": "View on Incident Map",
+        "serviceMapTab": "Service map",
+        "badgeTooltip": "{count} incident, highest {severity} | {count} incidents, highest {severity}",
+        "fold": {
+          "callers": "{count} caller | {count} callers",
+          "callees": "{count} callee | {count} callees",
+          "shared": "{count} shared service | {count} shared services",
+          "closed": "{label} ▸",
+          "open": "{label} ▾",
+          "tier": {
+            "critical": "{count} critical",
+            "warning": "{count} warning",
+            "degraded": "{count} degraded",
+            "healthy": "{count} healthy",
+            "no_traffic": "{count} with no traffic"
+          },
+          "connects": {
+            "callers": "Calling {service}",
+            "callees": "Called by {service}"
+          },
+          "connectsShared": "Connected to {services}",
+          "showHint": "Click to show them",
+          "foldHint": "Click to fold them"
+        }
+      }
     },
     "alertDetails": {
       "sql": "SQL",
@@ -19200,6 +19228,7 @@
       "runsInSpans": "SQL runs in the Spans view",
       "backToTraces": "Back to Traces",
       "sqlKept": "Your SQL is kept. Turn SQL on to get it back.",
+      "sqlReplaced": "Replaced your SQL with the SELECT from the Traces view",
       "statementInTraces": {
         "title": "The Traces view takes a filter, not a SELECT",
         "subqueryTitle": "The Traces view cannot run a subquery",
@@ -19211,8 +19240,6 @@
       "openingTrace": "Opening trace",
       "firstTraces": "First {count} trace | First {count} traces",
       "firstRows": "First {count} row | First {count} rows",
-      "conditionAdded": "Added {condition} to the WHERE",
-      "conditionRemoved": "Removed the {field} condition from the WHERE",
       "editWhereToRemove": "Edit the WHERE to remove the {field} condition",
       "undo": "Undo",
       "inAllColumn": "in {column}",
@@ -19338,10 +19365,6 @@
       "searchPlaceholder": "Search Services",
       "noStreamsDetected": "No streams detected. Ensure service graph metrics include stream_name labels.",
       "dashedRingInferred": "Dashed ring: inferred dependency",
-      "nodeSize": "Node Size",
-      "nodeSizeMetric": "Requests",
-      "sizeLow": "Low",
-      "sizeHigh": "High",
       "status": {
         "healthy": "Healthy",
         "degraded": "Degraded",
@@ -19390,7 +19413,10 @@
       "errorAccessDenied": "Access denied. You may not have permission to view the service graph for this organization.",
       "errorServerError": "Server error occurred. Check server logs for details.",
       "errorNetwork": "Network error. Please check your internet connection.",
-      "errorLoadFailed": "Failed to load service graph data. Please check server logs."
+      "errorLoadFailed": "Failed to load service graph data. Please check server logs.",
+      "legendLinkedIncidents": "Linked incidents",
+      "legendLikelyCause": "Likely cause",
+      "legendPossiblyRelated": "Possibly related"
     },
     "openInFullView": "Open in full view",
     "viewLogs": "View Logs",

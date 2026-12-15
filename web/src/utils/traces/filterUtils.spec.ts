@@ -79,6 +79,19 @@ describe("getFieldFromExpression", () => {
     });
   });
 
+  describe("names with any characters", () => {
+    it.each([
+      [`"k8s-pod"='a'`, "k8s-pod"],
+      [`("k8s-pod"='a' OR "k8s-pod"='b')`, "k8s-pod"],
+      [`k8s-pod='a'`, "k8s-pod"],
+      [`a.b>=10`, "a.b"],
+      [`"s"."k8s-pod"='a'`, "k8s-pod"],
+      [`"s".status='ok'`, "status"],
+    ])("reads the field of %s", (expression, field) => {
+      expect(getFieldFromExpression(expression)).toBe(field);
+    });
+  });
+
   describe("no match cases", () => {
     it("should return null for an empty string", () => {
       expect(getFieldFromExpression("")).toBeNull();
@@ -796,6 +809,12 @@ describe("Apply & Search merge round trip", () => {
 // ---------------------------------------------------------------------------
 
 describe("buildFilterTerm", () => {
+  it("keeps a quoted field name, which a later term on that field replaces", () => {
+    const term = buildFilterTerm(`"order"`, "o2");
+    expect(term).toBe(`"order" = 'o2'`);
+    expect(applyFilterTerm(buildFilterTerm(`"order"`, "o3"), term)).toBe(`"order" = 'o3'`);
+  });
+
   describe("equality operator (default)", () => {
     it("should build an equality term for a plain string value", () => {
       expect(buildFilterTerm("service_name", "frontend")).toBe("service_name = 'frontend'");
@@ -1091,5 +1110,26 @@ describe("a field's included and excluded values in one group (U6)", () => {
     const withSafe = applyFilterTerm(safe, `code=1 and ${mixed}`);
     expect(withSafe).toBe(`code=1 and ${safe}`);
     expect(removeFieldCondition(withSafe, "zebra")).toBe("code=1");
+  });
+});
+
+describe("replaceExistingFieldCondition — where a name stands", () => {
+  it.each([
+    ["my-k8s-pod = 'a'", "k8s-pod"],
+    ["t.level = 'info'", "level"],
+    ["a.level = 'info'", "level"],
+  ])("does not match the field inside %s", (query, field) => {
+    expect(replaceExistingFieldCondition(query, field, `${field}='b'`)).toBeNull();
+  });
+
+  it("still matches a quoted stream-qualified name", () => {
+    expect(replaceExistingFieldCondition(`"s"."k8s-pod" = 'a'`, "k8s-pod", "x")).toBe("x");
+    expect(replaceExistingFieldCondition(`"s".level = 'a' and b = 1`, "level", "x")).toBe(
+      "x and b = 1",
+    );
+  });
+
+  it("matches a negative number", () => {
+    expect(replaceExistingFieldCondition("took = -5", "took", "took = 7")).toBe("took = 7");
   });
 });

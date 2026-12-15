@@ -14,6 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import http from "./http";
+import type { TopologyResponse } from "@/utils/traces/serviceGraphTopology";
 
 export interface ServiceGraphParams {
   streamName?: string;
@@ -22,6 +23,12 @@ export interface ServiceGraphParams {
   agentId?: string | null;
   agentName?: string | null;
   agentEnv?: string | null;
+  /** Narrows the read to edges that touch these service names. */
+  around?: readonly string[];
+  /** Adds the incidents placed on the graph, their links and those not on it. */
+  incidents?: boolean;
+  /** With `incidents`: narrows the read to the placed incidents' neighbourhoods. */
+  aroundIncidents?: boolean;
 }
 
 export interface EdgeTrendParams {
@@ -62,8 +69,17 @@ const serviceGraphService = {
     if (options?.agentEnv) {
       params.agent_env = options.agentEnv;
     }
+    if (options?.around?.length) {
+      params.around = options.around.join(",");
+    }
+    if (options?.incidents) {
+      params.incidents = "true";
+    }
+    if (options?.aroundIncidents) {
+      params.around_incidents = "true";
+    }
 
-    return http().get(`/api/${orgId}/traces/service_graph/topology/current`, {
+    return http().get<TopologyResponse>(`/api/${orgId}/traces/service_graph/topology/current`, {
       params,
     });
   },

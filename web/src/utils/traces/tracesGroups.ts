@@ -14,6 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { withScope } from "@/utils/traces/tracesScope";
+import { needsSqlIdentifierQuoting } from "@/utils/query/sqlIdentifiers";
 
 // The server stops a query without LIMIT at its default row cap, so every Groups query carries its own.
 export const GROUPS_LIMIT = 50;
@@ -221,7 +222,8 @@ export function groupTerm(
   action: "include" | "exclude",
   textKey = true,
 ): string {
-  key = /^[a-z_][a-z0-9_]*$/.test(key) ? key : quoteIdentifier(key);
+  key =
+    /^[a-z_][a-z0-9_]*$/.test(key) && !needsSqlIdentifierQuoting(key) ? key : quoteIdentifier(key);
   if (isNoValue(value) && !textKey) {
     return action === "include" ? `${key} IS NULL` : `${key} IS NOT NULL`;
   }

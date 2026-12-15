@@ -14,7 +14,12 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { describe, it, expect } from "vitest";
-import { buildViewTracesFilter, normalizeViewTracesPayload } from "./viewTracesHandoff";
+import {
+  buildViewTracesFilter,
+  normalizeViewTracesPayload,
+  serviceEnvSql,
+} from "./viewTracesHandoff";
+import { NO_ENV } from "@/services/service_versions.envs";
 
 /**
  * These cases were previously asserted against Index.vue's in-page
@@ -147,6 +152,67 @@ describe("buildViewTracesFilter", () => {
   it("includes podName when provided", () => {
     const q = buildViewTracesFilter({ serviceName: "svc", podName: "pod-xyz" });
     expect(q).toContain("AND service_k8s_pod_name = 'pod-xyz'");
+  });
+
+  it("scopes to the panel's place when serviceWhere is set", () => {
+    const q = buildViewTracesFilter({ serviceName: "svc", serviceWhere: "k8s:c1/web" });
+    expect(q).toBe("service_name = 'svc' AND o2_service_where = 'k8s:c1/web'");
+  });
+
+  it("adds no place clause when serviceWhere is empty or absent", () => {
+    expect(buildViewTracesFilter({ serviceName: "svc", serviceWhere: "" })).toBe(
+      "service_name = 'svc'",
+    );
+    expect(buildViewTracesFilter({ serviceName: "svc" })).not.toContain("o2_service_where");
+  });
+
+  it("escapes single quotes in serviceWhere", () => {
+    const q = buildViewTracesFilter({ serviceName: "svc", serviceWhere: "host:it's" });
+    expect(q).toContain("AND o2_service_where = 'host:it''s'");
+  });
+
+  it("scopes to a picked env", () => {
+    const q = buildViewTracesFilter({ serviceName: "svc", serviceEnv: "prod" });
+    expect(q).toBe("service_name = 'svc' AND o2_service_env = 'prod'");
+  });
+
+  it("matches spans that report no env for the No env pick", () => {
+    const q = buildViewTracesFilter({ serviceName: "svc", serviceEnv: NO_ENV });
+    expect(q).toBe(
+      "service_name = 'svc' AND (o2_service_env IS NULL OR o2_service_env = '' OR " +
+        "lower(trim(o2_service_env)) IN ('default','none','unknown'))",
+    );
+  });
+
+  it("adds no env clause when serviceEnv is empty or absent", () => {
+    expect(buildViewTracesFilter({ serviceName: "svc", serviceEnv: "" })).toBe(
+      "service_name = 'svc'",
+    );
+    expect(buildViewTracesFilter({ serviceName: "svc" })).not.toContain("o2_service_env");
+  });
+
+  it("escapes single quotes in serviceEnv", () => {
+    const q = buildViewTracesFilter({ serviceName: "svc", serviceEnv: "o'prod" });
+    expect(q).toContain("AND o2_service_env = 'o''prod'");
+  });
+
+  it("combines the env with the place", () => {
+    const q = buildViewTracesFilter({
+      serviceName: "svc",
+      serviceWhere: "k8s:c1/web",
+      serviceEnv: "prod",
+    });
+    expect(q).toBe(
+      "service_name = 'svc' AND o2_service_where = 'k8s:c1/web' AND o2_service_env = 'prod'",
+    );
+  });
+
+  it("prefixes the env column with an alias", () => {
+    expect(serviceEnvSql("prod", "c.")).toBe("c.o2_service_env = 'prod'");
+    expect(serviceEnvSql(NO_ENV, "c.")).toBe(
+      "(c.o2_service_env IS NULL OR c.o2_service_env = '' OR " +
+        "lower(trim(c.o2_service_env)) IN ('default','none','unknown'))",
+    );
   });
 
   it("appends span_status = 'ERROR' when errorsOnly is true", () => {

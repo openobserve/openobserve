@@ -20,7 +20,7 @@ import { computed } from "vue";
 import type { ChatMessage } from "@/ts/interfaces/chat";
 import { setRuntimeHandle } from "@/composables/assistant/runtimeHandle";
 import { queryClient } from "@/composables/query/queryClient";
-import { copyConfirm } from "@/lib/feedback/Toast/copyConfirm";
+import { copyConfirm, dismissCopyConfirm } from "@/lib/feedback/Toast/copyConfirm";
 import { chatSharesQuery } from "@/services/ai_chat_share.queries";
 import assistant from "@/services/assistant";
 import { raw } from "@/types/i18n";
@@ -86,6 +86,8 @@ describe("AssistantMessageActions", () => {
     });
     copy.mockReset().mockResolvedValue(true);
     track.mockReset();
+    // A copy bubble still open from the last test would toast once its anchor leaves the page.
+    dismissCopyConfirm();
     document.body.innerHTML = "";
   });
 

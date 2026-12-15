@@ -64,7 +64,7 @@ const API_DOC_PARTS: &[fn() -> utoipa::openapi::OpenApi] = &[
     part::<PipelineAuthzPaths>,
     part::<SecretIdentityPaths>,
     part::<SloFleetPaths>,
-    part::<SlackSyntheticsRumPaths>,
+    part::<SyntheticsRumPaths>,
     part::<BulkSettingsPaths>,
     part::<StatusPagePaths>,
 ];
@@ -708,7 +708,6 @@ struct ServiceFleetSchemas;
     rum::ingest::data,
     rum::ingest::sessionreplay,
     openobserve_api_management::request::ingest_rejections::recent_rejections,
-    openobserve_api_management::request::security::get_security_access,
 ))]
 struct CorePaths;
 
@@ -1035,42 +1034,6 @@ struct SloFleetPaths;
 
 #[derive(OpenApi)]
 #[openapi(paths(
-    openobserve_api_management::request::slack::installations::install_start,
-    openobserve_api_management::request::slack::installations::install_exchange,
-    openobserve_api_management::request::slack::installations::prerequisites,
-    openobserve_api_management::request::slack::installations::connectivity,
-    openobserve_api_management::request::slack::installations::manifest,
-    openobserve_api_management::request::slack::installations::create_installation,
-    openobserve_api_management::request::slack::installations::install_url,
-    openobserve_api_management::request::slack::installations::update_credentials,
-    openobserve_api_management::request::slack::installations::list_installations,
-    openobserve_api_management::request::slack::installations::test_installation,
-    openobserve_api_management::request::slack::installations::connection_start,
-    openobserve_api_management::request::slack::installations::connection_confirm,
-    openobserve_api_management::request::slack::installations::connect,
-    openobserve_api_management::request::slack::installations::disconnect,
-    openobserve_api_management::request::slack::installations::uninstall,
-    openobserve_api_management::request::slack::installations::get_org_access,
-    openobserve_api_management::request::slack::installations::put_org_access,
-    openobserve_api_management::request::slack::settings::get_linking,
-    openobserve_api_management::request::slack::settings::put_linking,
-    openobserve_api_management::request::slack::settings::link_matches,
-    openobserve_api_management::request::slack::settings::link_all,
-    openobserve_api_management::request::slack::settings::channels,
-    openobserve_api_management::request::slack::settings::channel_defaults,
-    openobserve_api_management::request::slack::settings::get_channel_default,
-    openobserve_api_management::request::slack::settings::put_channel_default,
-    openobserve_api_management::request::slack::settings::delete_channel_default,
-    openobserve_api_management::request::slack::settings::get_help_contact,
-    openobserve_api_management::request::slack::settings::put_help_contact,
-    openobserve_api_management::request::slack::settings::oncall_unlinked,
-    openobserve_api_management::request::slack::settings::remind_oncall_unlinked,
-    openobserve_api_management::request::slack::links::start,
-    openobserve_api_management::request::slack::links::confirm,
-    openobserve_api_management::request::slack::links::resend,
-    openobserve_api_management::request::slack::links::links_me,
-    openobserve_api_management::request::slack::links::delete_link,
-    openobserve_api_management::request::slack::links::list_links,
     synthetics::list_synthetics,
     synthetics::create_synthetic,
     synthetics::get_synthetic,
@@ -1119,7 +1082,7 @@ struct SloFleetPaths;
     rum_analytics::get_app_settings,
     rum_analytics::put_app_settings,
 ))]
-struct SlackSyntheticsRumPaths;
+struct SyntheticsRumPaths;
 
 #[derive(OpenApi)]
 #[openapi(paths(
@@ -1282,24 +1245,8 @@ struct StatusPagePaths;
     o2_enterprise::enterprise::ai::toolsets::ToolsetState,
     o2_enterprise::enterprise::ai::toolsets::ToolsetKind,
     openobserve_api_management::request::ai::toolsets::ToolsetPatch,
-    openobserve_api_management::request::ai::toolsets::ToolsetTestResult,
-    openobserve_api_management::request::ai::toolsets::ToolsetTestError,
-    openobserve_api_management::request::ai::settings::SettingsView,
-    openobserve_api_management::request::ai::settings::Enforced,
-    openobserve_api_management::request::ai::settings::MemberSettingsView,
-    openobserve_api_management::request::ai::settings::SettingsUpdate,
     common::meta::organization::AiPermissionTier,
     common::meta::organization::AiDataSharingLevel,
-    openobserve_api_management::request::ai::grants::GrantView,
-    openobserve_api_management::request::ai::activity::ActivityPage,
-    openobserve_api_management::request::ai::activity::ActivityRow,
-    openobserve_api_management::request::ai::activity::Target,
-    openobserve_api_management::request::ai::activity::Approval,
-    openobserve_api_management::request::ai::activity::ActionResult,
-    openobserve_api_management::request::ai::activity::Undo,
-    openobserve_api_management::request::ai::activity::UndoResponse,
-    openobserve_api_management::request::ai::access_requests::AccessRequestBody,
-    openobserve_api_management::request::ai::access_requests::AccessRequestAccepted,
     o2_enterprise::enterprise::password_policy::lockout::LockoutState,
     openobserve_api_management::request::users::UserDetailsResponse,
     openobserve_api_management::request::alerts::incidents::RcaResumedResponse,
@@ -1309,53 +1256,7 @@ struct EnterpriseExperimentApiDoc;
 
 #[cfg(feature = "enterprise")]
 #[derive(OpenApi)]
-#[openapi(paths(
-    openobserve_api_management::request::security::cases::get_case_settings,
-    openobserve_api_management::request::security::cases::update_case_settings,
-    openobserve_api_management::request::security::cases::lookup_cases,
-    openobserve_api_management::request::security::cases::promote_to_case,
-    openobserve_api_management::request::security::cases::escalate_case,
-    openobserve_api_management::request::security::triage::search_cases,
-    openobserve_api_management::request::security::triage::bulk_update,
-    openobserve_api_management::request::security::triage::merge_cases,
-    openobserve_api_management::request::security::tuning::list_exceptions,
-    openobserve_api_management::request::security::tuning::create_exception,
-    openobserve_api_management::request::security::tuning::update_exception,
-    openobserve_api_management::request::security::tuning::delete_exception,
-    openobserve_api_management::request::security::tuning::list_allowlists,
-    openobserve_api_management::request::security::tuning::put_allowlist,
-    openobserve_api_management::request::security::tuning::delete_allowlist,
-    openobserve_api_management::request::security::tuning::list_suppressions,
-    openobserve_api_management::request::security::tuning::create_suppression,
-    openobserve_api_management::request::security::tuning::delete_suppression,
-    openobserve_api_management::request::security::audit::list_security_audit,
-    openobserve_api_management::request::security::investigate::list_entities,
-    openobserve_api_management::request::security::investigate::get_entity_graph,
-    openobserve_api_management::request::security::investigate::get_entity_detail,
-    openobserve_api_management::request::security::investigate::score_users,
-    openobserve_api_management::request::security::investigate::search_events,
-    openobserve_api_management::request::security::intel::sweep,
-    openobserve_api_management::request::security::intel::sightings,
-    openobserve_api_management::request::security::intel::validate,
-    openobserve_api_management::request::security::list_ocsf_packs,
-    openobserve_api_management::request::security::sources::list_sources,
-    openobserve_api_management::request::security::sources::list_source_types,
-    openobserve_api_management::request::security::sources::match_source,
-    openobserve_api_management::request::security::sources::classify_sources,
-    openobserve_api_management::request::security::sources::attach_pack,
-    openobserve_api_management::request::security::sources::detach_pack,
-    openobserve_api_management::request::security::sources::set_inclusion,
-    openobserve_api_management::request::security::sources::set_source_type,
-    openobserve_api_management::request::security::sources::get_source_schema,
-    openobserve_api_management::request::security::sigma::get_catalog,
-    openobserve_api_management::request::security::sigma::compile,
-    openobserve_api_management::request::security::sigma::get_mitre_coverage,
-    openobserve_api_management::request::security::sigma::get_detection_evidence,
-    openobserve_api_management::request::slack::insights::get_insights_settings,
-    openobserve_api_management::request::slack::insights::put_insights_settings,
-    openobserve_api_management::request::security::detections::update_detection,
-    openobserve_api_management::request::security::detections::preview_detection,
-))]
+#[openapi(paths(openobserve_api_management::request::security::list_ocsf_packs,))]
 struct EnterpriseSecurityPaths;
 
 #[cfg(feature = "enterprise")]
@@ -1441,20 +1342,6 @@ struct EnterpriseLlmEvalPaths;
     openobserve_api_management::request::db_monitoring::handler::get_dbm_deadlocks,
     openobserve_api_management::request::db_monitoring::handler::get_dbm_blocking,
     openobserve_api_management::request::db_monitoring::handler::get_dbm_table_health,
-    openobserve_api_management::request::ai_factory::handler::get_overview,
-    openobserve_api_management::request::ai_factory::handler::get_attribution,
-    openobserve_api_management::request::ai_factory::handler::get_racks,
-    openobserve_api_management::request::ai_factory::handler::get_rack,
-    openobserve_api_management::request::ai_factory::handler::get_host,
-    openobserve_api_management::request::ai_factory::handler::get_gpu,
-    openobserve_api_management::request::ai_factory::handler::get_workloads,
-    openobserve_api_management::request::ai_factory::handler::get_workload,
-    openobserve_api_management::request::ai_factory::handler::get_tenants,
-    openobserve_api_management::request::ai_factory::handler::get_tenant,
-    openobserve_api_management::request::ai_factory::handler::get_incident_impact,
-    openobserve_api_management::request::ai_factory::settings::get_ai_factory_settings,
-    openobserve_api_management::request::ai_factory::settings::put_ai_factory_settings,
-    openobserve_api_management::request::ai_factory::dashboards::get_ai_factory_dashboard,
     openobserve_api_management::request::anomaly_detection::list_configs,
     openobserve_api_management::request::anomaly_detection::get_config,
     openobserve_api_management::request::anomaly_detection::create_config,
@@ -1485,14 +1372,6 @@ struct EnterpriseOpsPaths;
 #[cfg(feature = "enterprise")]
 #[derive(OpenApi)]
 #[openapi(paths(
-    openobserve_api_management::request::ai::access_requests::create_access_request,
-    openobserve_api_management::request::ai::activity::list_activity,
-    openobserve_api_management::request::ai::activity::undo_action,
-    openobserve_api_management::request::ai::branch::branch,
-    openobserve_api_management::request::ai::handoff::handoff_summary,
-    openobserve_api_management::request::ai::seeded::create_seeded,
-    openobserve_api_management::request::ai::capabilities::get_capabilities,
-    openobserve_api_management::request::ai::capabilities::test_capabilities,
     openobserve_api_management::request::ai::events::events,
     crate::handler::http::request::mcp_oauth::admin::list_my_grants,
     crate::handler::http::request::mcp_oauth::admin::revoke_my_grant,
@@ -1506,65 +1385,21 @@ struct EnterpriseOpsPaths;
     crate::handler::http::request::mcp_oauth::admin::put_policy,
     crate::handler::http::request::mcp_oauth::admin::get_blocked_domains,
     crate::handler::http::request::mcp_oauth::admin::put_blocked_domains,
-    openobserve_api_management::request::ai::chat::cancel,
-    openobserve_api_management::request::ai::chat::steer,
     openobserve_api_management::request::ai::chat::chat,
     openobserve_api_management::request::ai::chat::chat_stream,
-    openobserve_api_management::request::ai::chat::confirm_action,
     openobserve_api_management::request::ai::chat::feedback,
-    openobserve_api_management::request::ai::chats::delete,
-    openobserve_api_management::request::ai::chats::delete_all,
-    openobserve_api_management::request::ai::chats::get,
-    openobserve_api_management::request::ai::chats::import,
     openobserve_api_management::request::ai::chats::list,
-    openobserve_api_management::request::ai::chats::rename,
-    openobserve_api_management::request::ai::memory::accept_org_memory_revision,
-    openobserve_api_management::request::ai::memory::resync_memory,
-    openobserve_api_management::request::ai::memory::accept_pending_memory_edits,
-    openobserve_api_management::request::ai::memory::accept_toolset_memory_revision,
-    openobserve_api_management::request::ai::memory::agent_edits,
-    openobserve_api_management::request::ai::memory::delete_my_memory,
-    openobserve_api_management::request::ai::memory::discard_org_memory_revision,
-    openobserve_api_management::request::ai::memory::discard_pending_memory_edits,
-    openobserve_api_management::request::ai::memory::discard_toolset_memory_revision,
     openobserve_api_management::request::ai::memory::get_my_memory,
-    openobserve_api_management::request::ai::memory::get_my_memory_revision,
     openobserve_api_management::request::ai::memory::get_org_memory,
-    openobserve_api_management::request::ai::memory::get_org_memory_revision,
     openobserve_api_management::request::ai::memory::get_toolset_memory,
-    openobserve_api_management::request::ai::memory::get_toolset_memory_revision,
-    openobserve_api_management::request::ai::memory::list_my_memory_revisions,
-    openobserve_api_management::request::ai::memory::list_org_memory_revisions,
-    openobserve_api_management::request::ai::memory::list_pending_memory_edits,
-    openobserve_api_management::request::ai::memory::list_toolset_memory_revisions,
-    openobserve_api_management::request::ai::memory::revert_my_memory,
-    openobserve_api_management::request::ai::memory::revert_org_memory,
-    openobserve_api_management::request::ai::memory::revert_toolset_memory,
-    openobserve_api_management::request::ai::memory::update_my_memory,
-    openobserve_api_management::request::ai::memory::update_org_memory,
-    openobserve_api_management::request::ai::memory::update_toolset_memory,
     openobserve_api_management::request::ai::chats::stream_turn,
-    openobserve_api_management::request::ai::grants::delete_grant,
-    openobserve_api_management::request::ai::grants::list_grants,
-    openobserve_api_management::request::ai::settings::get_settings,
-    openobserve_api_management::request::ai::settings::put_settings,
-    openobserve_api_management::request::ai::shares::create,
-    openobserve_api_management::request::ai::shares::fork,
-    openobserve_api_management::request::ai::shares::get_shared,
-    openobserve_api_management::request::ai::shares::list_for_chat,
-    openobserve_api_management::request::ai::shares::list_mine,
-    openobserve_api_management::request::ai::shares::revoke,
-    openobserve_api_management::request::ai::shares::update,
     openobserve_api_management::request::ai::toolsets::create,
     openobserve_api_management::request::ai::toolsets::delete,
-    openobserve_api_management::request::ai::toolsets::discover,
-    openobserve_api_management::request::ai::toolsets::resync,
     openobserve_api_management::request::ai::toolsets::prebuilt,
     openobserve_api_management::request::ai::toolsets::get,
     openobserve_api_management::request::ai::toolsets::list,
     openobserve_api_management::request::ai::toolsets::list_for_agent,
     openobserve_api_management::request::ai::toolsets::patch,
-    openobserve_api_management::request::ai::toolsets::test,
     openobserve_api_management::request::ai::toolsets::update,
 ))]
 struct EnterpriseAiPaths;
@@ -1854,12 +1689,6 @@ struct EnterpriseAutoPaths;
 ))]
 struct CloudQuotaApiDoc;
 
-/// The OSS build's stubs of enterprise assistant routes.
-#[cfg(not(feature = "enterprise"))]
-#[derive(OpenApi)]
-#[openapi(paths(openobserve_api_management::request::ai_oss::handoff_summary))]
-struct OssAiStubApiDoc;
-
 pub struct SecurityAddon;
 
 impl Modify for SecurityAddon {
@@ -1875,8 +1704,6 @@ impl Modify for SecurityAddon {
         }
         #[cfg(feature = "cloud")]
         overlay_doc(openapi, part::<CloudQuotaApiDoc>());
-        #[cfg(not(feature = "enterprise"))]
-        overlay_doc(openapi, part::<OssAiStubApiDoc>());
         // The hand-written history params cannot be cfg-gated, and `siem` is enterprise-only.
         #[cfg(not(feature = "enterprise"))]
         if let Some(params) = openapi
@@ -2015,6 +1842,7 @@ fn assemble(parts: &[fn() -> utoipa::openapi::OpenApi]) -> utoipa::openapi::Open
     openapi
 }
 
+#[cfg(any(feature = "enterprise", feature = "cloud"))]
 fn overlay_doc(openapi: &mut utoipa::openapi::OpenApi, extra: utoipa::openapi::OpenApi) {
     overlay_paths(&mut openapi.paths, extra.paths);
     if let (Some(components), Some(extra_components)) =
@@ -2026,6 +1854,7 @@ fn overlay_doc(openapi: &mut utoipa::openapi::OpenApi, extra: utoipa::openapi::O
 }
 
 /// Lays `extra` over `paths` per method: its operations win, the base keeps methods `extra` lacks.
+#[cfg(any(feature = "enterprise", feature = "cloud"))]
 fn overlay_paths(paths: &mut utoipa::openapi::Paths, extra: utoipa::openapi::Paths) {
     for (path, mut item) in extra.paths {
         if let Some(base) = paths.paths.remove(&path) {
@@ -2279,118 +2108,6 @@ mod tests {
         ("/api/{org_id}/workflows/promote/{id}", "post", "update"),
     ];
 
-    const SLACK_OPERATIONS: &[(&str, &str)] = &[
-        ("post", "/api/{org_id}/slack/install/start"),
-        ("post", "/api/{org_id}/slack/install/exchange"),
-        ("get", "/api/{org_id}/slack/prerequisites"),
-        ("post", "/api/{org_id}/slack/connectivity"),
-        ("get", "/api/{org_id}/slack/manifest"),
-        ("get", "/api/{org_id}/slack/installations"),
-        ("post", "/api/{org_id}/slack/installations"),
-        (
-            "post",
-            "/api/{org_id}/slack/installations/{installation_id}/install-url",
-        ),
-        (
-            "put",
-            "/api/{org_id}/slack/installations/{installation_id}/credentials",
-        ),
-        (
-            "post",
-            "/api/{org_id}/slack/installations/{installation_id}/test",
-        ),
-        (
-            "get",
-            "/api/{org_id}/slack/installations/{installation_id}/linking",
-        ),
-        (
-            "put",
-            "/api/{org_id}/slack/installations/{installation_id}/linking",
-        ),
-        (
-            "get",
-            "/api/{org_id}/slack/installations/{installation_id}/links/matches",
-        ),
-        (
-            "post",
-            "/api/{org_id}/slack/installations/{installation_id}/link-all",
-        ),
-        (
-            "post",
-            "/api/{org_id}/slack/installations/{installation_id}/connection/start",
-        ),
-        ("post", "/api/{org_id}/slack/connection/confirm"),
-        (
-            "post",
-            "/api/{org_id}/slack/installations/{installation_id}/connection",
-        ),
-        (
-            "delete",
-            "/api/{org_id}/slack/installations/{installation_id}/connection",
-        ),
-        (
-            "delete",
-            "/api/{org_id}/slack/installations/{installation_id}",
-        ),
-        (
-            "get",
-            "/api/{org_id}/slack/installations/{installation_id}/channels",
-        ),
-        (
-            "get",
-            "/api/{org_id}/slack/installations/{installation_id}/channel-defaults",
-        ),
-        (
-            "get",
-            "/api/{org_id}/slack/installations/{installation_id}/channel-defaults/{channel_id}",
-        ),
-        (
-            "put",
-            "/api/{org_id}/slack/installations/{installation_id}/channel-defaults/{channel_id}",
-        ),
-        (
-            "delete",
-            "/api/{org_id}/slack/installations/{installation_id}/channel-defaults/{channel_id}",
-        ),
-        (
-            "get",
-            "/api/{org_id}/slack/installations/{installation_id}/help-contact",
-        ),
-        (
-            "put",
-            "/api/{org_id}/slack/installations/{installation_id}/help-contact",
-        ),
-        (
-            "get",
-            "/api/{org_id}/slack/installations/{installation_id}/oncall-unlinked",
-        ),
-        (
-            "post",
-            "/api/{org_id}/slack/installations/{installation_id}/oncall-unlinked/remind",
-        ),
-        (
-            "get",
-            "/api/{org_id}/slack/installations/{installation_id}/org-access",
-        ),
-        (
-            "put",
-            "/api/{org_id}/slack/installations/{installation_id}/org-access",
-        ),
-        (
-            "post",
-            "/api/{org_id}/slack/link-requests/{request_id}/start",
-        ),
-        ("post", "/api/{org_id}/slack/link-requests/confirm"),
-        (
-            "post",
-            "/api/{org_id}/slack/link-requests/{request_id}/resend",
-        ),
-        ("get", "/api/{org_id}/slack/links/me"),
-        ("delete", "/api/{org_id}/slack/links/{link_id}"),
-        ("get", "/api/{org_id}/slack/links"),
-    ];
-
-    // Ends at the column-0 close brace, so an item after the body is never scraped into it.
     #[cfg(feature = "enterprise")]
     fn service_routes_body() -> &'static str {
         router_fn_body(SERVICE_ROUTES_SIGNATURE)
@@ -2974,118 +2691,15 @@ mod tests {
 
     #[cfg(feature = "enterprise")]
     #[test]
-    fn assistant_administration_is_documented_and_never_an_mcp_tool() {
+    fn toolset_patch_is_documented_and_never_an_mcp_tool() {
         let spec = serde_json::to_value(ApiDoc::openapi()).unwrap();
         let paths = &spec["paths"];
-        for (path, method) in [
-            ("/api/{org_id}/ai/settings", "get"),
-            ("/api/{org_id}/ai/settings", "put"),
-            ("/api/{org_id}/ai/grants", "get"),
-            ("/api/{org_id}/ai/grants/{id}", "delete"),
-            ("/api/{org_id}/ai/activity", "get"),
-            ("/api/{org_id}/ai/activity/{id}/undo", "post"),
-            ("/api/{org_id}/ai/access_requests", "post"),
-            ("/api/{org_id}/ai/toolsets/{id}", "patch"),
-            ("/api/{org_id}/ai/toolsets/{id}/test", "post"),
-        ] {
-            let op = &paths[path][method];
-            assert!(op.is_object(), "{method} {path} is not documented");
-            assert_eq!(op["x-o2-mcp"]["enabled"], false, "{method} {path}");
-        }
+        let op = &paths["/api/{org_id}/ai/toolsets/{id}"]["patch"];
+        assert!(op.is_object(), "PATCH toolsets/{{id}} is not documented");
+        assert_eq!(op["x-o2-mcp"]["enabled"], false);
         let schemas = spec["components"]["schemas"].as_object().unwrap();
-        for name in [
-            "ToolsetResponse",
-            "ToolsetStatus",
-            "ToolsetState",
-            "SettingsView",
-            "ActivityRow",
-        ] {
+        for name in ["ToolsetResponse", "ToolsetStatus", "ToolsetState"] {
             assert!(schemas.contains_key(name), "schema {name} missing");
-        }
-    }
-
-    #[test]
-    fn slack_paths_are_rate_limited_and_hidden_from_mcp() {
-        let spec = serde_json::to_value(ApiDoc::openapi()).unwrap();
-        let paths = spec["paths"].as_object().unwrap();
-        let mut documented = Vec::new();
-        // Slack destination OAuth and an on-call team's Slack test belong to their own modules.
-        let is_slack_app = |p: &str| {
-            p.contains("/slack/") && !p.contains("/destinations/slack/") && !p.contains("/oncall/")
-        };
-        for (path, item) in paths.iter().filter(|(p, _)| is_slack_app(p)) {
-            for (method, op) in item.as_object().unwrap() {
-                documented.push((method.clone(), path.clone()));
-                assert_eq!(op["x-o2-ratelimit"]["module"], "Slack", "{method} {path}");
-                let want = match method.as_str() {
-                    "get" => &["list", "get"][..],
-                    "post" => &["create"][..],
-                    "put" => &["update"][..],
-                    _ => &["delete"][..],
-                };
-                let operation = op["x-o2-ratelimit"]["operation"].as_str().unwrap_or("");
-                assert!(want.contains(&operation), "{method} {path}: {operation}");
-                assert_eq!(op["x-o2-mcp"]["enabled"], false, "{method} {path}");
-                assert_eq!(op["tags"], serde_json::json!(["Slack"]), "{method} {path}");
-            }
-        }
-        documented.sort();
-        let mut want: Vec<(String, String)> = SLACK_OPERATIONS
-            .iter()
-            .map(|(m, p)| (m.to_string(), p.to_string()))
-            .collect();
-        #[cfg(feature = "enterprise")]
-        want.extend(["get", "put"].map(|m| {
-            (
-                m.to_string(),
-                "/api/{org_id}/slack/insights-settings".to_string(),
-            )
-        }));
-        want.sort();
-        assert_eq!(documented, want);
-    }
-
-    #[test]
-    fn slack_status_codes_are_documented() {
-        let spec = serde_json::to_value(ApiDoc::openapi()).unwrap();
-        let paths = &spec["paths"];
-        for (method, path) in SLACK_OPERATIONS {
-            let responses = &paths[*path][*method]["responses"];
-            for status in ["403", "404"] {
-                assert!(responses.get(status).is_some(), "{method} {path} {status}");
-            }
-        }
-        assert!(
-            paths["/api/{org_id}/slack/installations"]["post"]["responses"]
-                .get("201")
-                .is_some()
-        );
-        assert!(
-            paths["/api/{org_id}/slack/installations/{installation_id}/channel-defaults/{channel_id}"]
-                ["delete"]["responses"]
-                .get("204")
-                .is_some()
-        );
-        assert!(
-            paths["/api/{org_id}/slack/links/{link_id}"]["delete"]["responses"]
-                .get("204")
-                .is_some()
-        );
-        assert!(
-            paths["/api/{org_id}/slack/link-requests/{request_id}/resend"]["post"]["responses"]
-                .get("202")
-                .is_some()
-        );
-        for path in [
-            "/api/{org_id}/slack/link-requests/{request_id}/start",
-            "/api/{org_id}/slack/link-requests/confirm",
-        ] {
-            for status in ["400", "410", "429"] {
-                assert!(
-                    paths[path]["post"]["responses"].get(status).is_some(),
-                    "{path} {status}"
-                );
-            }
         }
     }
 
@@ -3268,179 +2882,6 @@ mod tests {
             "OcsfPackKind",
         ] {
             assert!(schemas.contains_key(name), "schema {name} missing");
-        }
-    }
-
-    #[cfg(feature = "enterprise")]
-    #[test]
-    fn security_sources_paths_and_schemas_are_registered() {
-        let spec = serde_json::to_value(ApiDoc::openapi()).unwrap();
-        for (path, method, id) in [
-            (
-                "/api/{org_id}/security/sources",
-                "get",
-                "ListSecuritySources",
-            ),
-            (
-                "/api/{org_id}/security/sources/types",
-                "get",
-                "ListSecuritySourceTypes",
-            ),
-            (
-                "/api/{org_id}/security/sources/match",
-                "post",
-                "MatchSecuritySource",
-            ),
-            (
-                "/api/{org_id}/security/sources/classify",
-                "post",
-                "ClassifySecuritySources",
-            ),
-            (
-                "/api/{org_id}/security/sources/{stream_name}/attach",
-                "post",
-                "AttachSecuritySourcePack",
-            ),
-            (
-                "/api/{org_id}/security/sources/{stream_name}/detach",
-                "post",
-                "DetachSecuritySourcePack",
-            ),
-            (
-                "/api/{org_id}/security/sources/{stream_name}/source_type",
-                "post",
-                "SetSecuritySourceType",
-            ),
-        ] {
-            assert_eq!(spec["paths"][path][method]["operationId"], id, "{path}");
-        }
-        let schemas = spec["components"]["schemas"].as_object().unwrap();
-        for name in [
-            "SourceListing",
-            "SourceRow",
-            "SourceType",
-            "MatchResponse",
-            "AttachError",
-            "AttachPlan",
-            "DetachSkip",
-            "SourceTypeRequest",
-            "SecurityTypeOrigin",
-        ] {
-            assert!(schemas.contains_key(name), "schema {name} missing");
-        }
-    }
-
-    #[test]
-    fn security_access_path_and_schema_are_registered() {
-        let spec = serde_json::to_value(ApiDoc::openapi()).unwrap();
-        let op = &spec["paths"]["/api/{org_id}/security/access"]["get"];
-        assert_eq!(op["operationId"], "GetSecurityAccess", "{op}");
-        assert_eq!(
-            op["responses"]["200"]["content"]["application/json"]["schema"]["$ref"],
-            "#/components/schemas/SecurityAccessResponse"
-        );
-    }
-
-    #[cfg(feature = "enterprise")]
-    #[test]
-    fn security_investigation_paths_are_registered() {
-        let spec = serde_json::to_value(ApiDoc::openapi()).unwrap();
-        for (path, id, schema) in [
-            (
-                "/api/{org_id}/security/entities",
-                "ListSecurityEntities",
-                "EntitiesResponse",
-            ),
-            (
-                "/api/{org_id}/security/entities/graph",
-                "GetSecurityEntityGraph",
-                "EntityGraphResponse",
-            ),
-            (
-                "/api/{org_id}/security/entities/detail",
-                "GetSecurityEntityDetail",
-                "EntityDetailResponse",
-            ),
-            (
-                "/api/{org_id}/security/ueba",
-                "ScoreSecurityUsers",
-                "UebaReport",
-            ),
-            (
-                "/api/{org_id}/security/events/search",
-                "SearchSecurityEvents",
-                "EventSearchResponse",
-            ),
-        ] {
-            let op = &spec["paths"][path]["post"];
-            assert_eq!(op["operationId"], id, "{op}");
-            assert_eq!(
-                op["responses"]["200"]["content"]["application/json"]["schema"]["$ref"],
-                format!("#/components/schemas/{schema}")
-            );
-        }
-    }
-
-    #[cfg(feature = "enterprise")]
-    #[test]
-    fn security_audit_path_and_schema_are_registered() {
-        let spec = serde_json::to_value(ApiDoc::openapi()).unwrap();
-        let op = &spec["paths"]["/api/{org_id}/security/audit"]["get"];
-        assert_eq!(op["operationId"], "ListSecurityAudit", "{op}");
-        assert_eq!(
-            op["responses"]["200"]["content"]["application/json"]["schema"]["$ref"],
-            "#/components/schemas/SecurityAuditResponse"
-        );
-    }
-
-    #[cfg(feature = "enterprise")]
-    #[test]
-    fn security_sigma_paths_and_schemas_are_registered() {
-        let spec = serde_json::to_value(ApiDoc::openapi()).unwrap();
-        for (path, method, id, schema) in [
-            (
-                "/api/{org_id}/security/sigma/catalog",
-                "get",
-                "GetSigmaCatalog",
-                "SigmaCatalogResponse",
-            ),
-            (
-                "/api/{org_id}/security/sigma/compile",
-                "post",
-                "CompileSigmaRule",
-                "SigmaCompileResponse",
-            ),
-            (
-                "/api/{org_id}/security/mitre/coverage",
-                "get",
-                "GetMitreCoverage",
-                "MitreCoverage",
-            ),
-            (
-                "/api/{org_id}/security/detections/{alert_id}/evidence",
-                "get",
-                "GetDetectionEvidence",
-                "DetectionEvidence",
-            ),
-            (
-                "/api/{org_id}/security/detections/{alert_id}",
-                "put",
-                "UpdateSecurityDetection",
-                "UpdatedDetection",
-            ),
-            (
-                "/api/{org_id}/security/detections/preview",
-                "post",
-                "PreviewSecurityDetection",
-                "DetectionPreviewResponse",
-            ),
-        ] {
-            let op = &spec["paths"][path][method];
-            assert_eq!(op["operationId"], id, "{op}");
-            assert_eq!(
-                op["responses"]["200"]["content"]["application/json"]["schema"]["$ref"],
-                format!("#/components/schemas/{schema}")
-            );
         }
     }
 

@@ -70,25 +70,6 @@ fn respond(result: Result<serde_json::Value, ServiceError>) -> HttpResponse {
 }
 
 #[cfg(feature = "enterprise")]
-#[utoipa::path(
-    get,
-    path = "/{org_id}/ai_factory/settings",
-    context_path = "/api",
-    tag = "AI Factory",
-    operation_id = "GetAiFactorySettings",
-    summary = "AI Factory: settings",
-    description = "The settings document with defaults filled in, and the help text of every threshold.",
-    security(("Authorization" = [])),
-    params(("org_id" = String, Path, description = "Organization name")),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = Object),
-        (status = 403, description = "Forbidden", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-mcp" = json!({"enabled": false})),
-        ("x-o2-ratelimit" = json!({"module": "AI Factory", "operation": "get"}))
-    )
-)]
 pub async fn get_ai_factory_settings(Path(org_id): Path<String>) -> HttpResponse {
     if !licensed() {
         return unauthorized_response();
@@ -102,27 +83,6 @@ pub async fn get_ai_factory_settings(Path(_): Path<String>) -> HttpResponse {
 }
 
 #[cfg(feature = "enterprise")]
-#[utoipa::path(
-    put,
-    path = "/{org_id}/ai_factory/settings",
-    context_path = "/api",
-    tag = "AI Factory",
-    operation_id = "PutAiFactorySettings",
-    summary = "AI Factory: save settings",
-    description = "Validates the whole document against the typed schema, rejecting unknown fields, and stores it.",
-    security(("Authorization" = [])),
-    params(("org_id" = String, Path, description = "Organization name")),
-    request_body(content = Object, description = "The full settings document", content_type = "application/json"),
-    responses(
-        (status = 200, description = "Stored document", content_type = "application/json", body = Object),
-        (status = 400, description = "Invalid document", content_type = "application/json", body = ()),
-        (status = 403, description = "Forbidden", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-mcp" = json!({"enabled": false})),
-        ("x-o2-ratelimit" = json!({"module": "AI Factory", "operation": "update"}))
-    )
-)]
 pub async fn put_ai_factory_settings(
     Path(org_id): Path<String>,
     Headers(user): Headers<UserEmail>,

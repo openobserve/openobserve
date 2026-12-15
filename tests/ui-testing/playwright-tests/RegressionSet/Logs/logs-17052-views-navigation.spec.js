@@ -37,8 +37,7 @@ const ROWS = Array.from({ length: ROW_COUNT }, (_, i) => ({
 const OLDEST_US = ROWS[ROWS.length - 1]._timestamp;
 
 test.describe("Logs views, navigation and error messages (#17052)", () => {
-  // Tests run fully parallel and beforeAll runs once per worker, so each worker seeds its own stream.
-  // Each test creates the saved views it reads under unique names; afterAll deletes this worker's.
+  // Tests run fully parallel, and a worker runs beforeAll/afterAll once per test group it gets, not once in all.
   const createdViews = [];
   let RUN;
   let STREAM;
@@ -55,7 +54,7 @@ test.describe("Logs views, navigation and error messages (#17052)", () => {
 
   test.afterAll(async ({ request }) => {
     const errors = [];
-    for (const id of createdViews)
+    for (const id of createdViews.splice(0))
       await deleteSavedViewOrFail(request, ORG, id).catch((e) =>
         errors.push(e.message),
       );

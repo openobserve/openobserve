@@ -31,7 +31,6 @@ use o2_enterprise::enterprise::ai::client::{PolicyGrant, TurnPolicy};
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
 
 use super::{
     capabilities,
@@ -41,7 +40,7 @@ use super::{
 const OFF_FOR_ORG: &str = "Autobot is turned off for this organization";
 
 /// The settings as an admin reads them; sharing is the effective value, deployment included.
-#[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct SettingsView {
     pub enabled: bool,
     pub permission_tier: AiPermissionTier,
@@ -74,20 +73,20 @@ impl SettingsView {
 }
 
 /// Whether the stored value is enforced; anything but the default waits on o2-ai's support.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct Enforced {
     pub permission_tier: bool,
     pub data_sharing_level: bool,
 }
 
 /// What a member who is not an admin may read: only whether the assistant is on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct MemberSettingsView {
     pub enabled: bool,
 }
 
 /// `PUT` body; a field left out keeps its stored value.
-#[derive(Debug, Clone, Default, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SettingsUpdate {
     pub enabled: Option<bool>,
@@ -114,26 +113,6 @@ impl Deployment {
     }
 }
 
-#[utoipa::path(
-    get,
-    path = "/{org_id}/ai/settings",
-    context_path = "/api",
-    tag = "AI",
-    operation_id = "GetAiSettings",
-    summary = "The organization's assistant settings",
-    description = "Every org member may read whether Autobot is on (`{enabled}`); org \
-                   admins read every setting. `org_sharing` and `public_sharing` are the \
-                   effective values, so a deployment that disables sharing reads `false`. \
-                   `enforced` says whether o2-ai enforces the stored tier and data level; \
-                   until it does, only the defaults are enforced.",
-    security(("Authorization" = [])),
-    params(("org_id" = String, Path, description = "Organization name")),
-    responses(
-        (status = 200, description = "Settings (admins) or `{enabled}` (members)", body = SettingsView),
-        (status = 403, description = "Not a member of the organization", body = Object),
-    ),
-    extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "get"})), ("x-o2-mcp" = json!({"enabled": false})))
-)]
 pub async fn get_settings(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
@@ -152,30 +131,6 @@ pub async fn get_settings(
     Json(view(&org_id, &settings)).into_response()
 }
 
-#[utoipa::path(
-    put,
-    path = "/{org_id}/ai/settings",
-    context_path = "/api",
-    tag = "AI",
-    operation_id = "UpdateAiSettings",
-    summary = "Change the organization's assistant settings",
-    description = "Org admins and root only. Fields left out keep their value. With \
-                   `enabled: false` Autobot makes no o2-ai call for the org: every new \
-                   turn and every approval through `/confirm` are refused with 400 \
-                   `not_enabled`, and the capability probe reports `gate: \"off_for_org\"`. \
-                   Incident analysis does not read this setting. Sharing cannot be turned \
-                   on where the deployment disables it (400 `invalid_request`). A malformed \
-                   body or an unknown field is 400 `invalid_request`.",
-    security(("Authorization" = [])),
-    params(("org_id" = String, Path, description = "Organization name")),
-    request_body(content = SettingsUpdate, content_type = "application/json"),
-    responses(
-        (status = 200, description = "The saved settings", body = SettingsView),
-        (status = 400, description = "Unknown field, or sharing the deployment disables", body = Object),
-        (status = 403, description = "Not an organization admin", body = Object),
-    ),
-    extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "update"})), ("x-o2-mcp" = json!({"enabled": false})))
-)]
 pub async fn put_settings(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
