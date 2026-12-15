@@ -830,3 +830,127 @@ describe("VariablesValueSelector — variables in a dependency loop", () => {
     wrapper.unmount();
   });
 });
+
+describe("VariablesValueSelector — a load asked for before the time range is set", () => {
+  const fieldVariable = (name: string, filter: unknown[] = []) =>
+    ({
+      name,
+      type: "query_values",
+      scope: "global",
+      multiSelect: false,
+      query_data: { stream_type: "logs", stream: "app", field: name, filter },
+    }) as VariableConfig;
+  const level = fieldVariable("level");
+  const service = fieldVariable("service", [{ name: "level", operator: "=", value: "$level" }]);
+  // The panel editor's dateTime before its picker sets a range.
+  const noRange = { start_time: "", end_time: "" };
+
+  const valuesByField: Record<string, string[]> = {
+    level: ["warn", "debug", "error"],
+    service: ["api", "worker"],
+  };
+  const fieldOf = (payload: any) => payload.queryReq.fields[0];
+  const valuesCalls = (field: string) =>
+    streamMock.mock.calls.filter((call) => call[0].type === "values" && fieldOf(call[0]) === field);
+  // A filtered child builds its query with the lazily loaded SQL parser.
+  const waitForServiceLoad = () =>
+    vi.waitFor(() => expect(valuesCalls("service")).toHaveLength(1), { timeout: 5000 });
+
+  beforeEach(() => {
+    streamMock.mockReset();
+    streamMock.mockImplementation((payload: any, handlers: any) => {
+      const field = fieldOf(payload);
+      const values = (valuesByField[field] ?? []).map((value) => ({ zo_sql_key: value }));
+      handlers.data(payload, {
+        type: "search_response_hits",
+        content: { results: { hits: [{ field, values }] } },
+      });
+      handlers.data(payload, { type: "end" });
+    });
+  });
+
+  // The restore dialog lets the editor mount its selector before the manager has variables.
+  const mountBeforeVariables = async (variables: VariableConfig[], range: unknown) => {
+    const manager = useVariablesManager(i18n.global.t);
+    const wrapper = mountSelector({
+      variablesManager: manager,
+      showAllVisible: true,
+      selectedTimeDate: range,
+    });
+    await flushPromises();
+    await manager.initialize(variables, { tabs: [] });
+    manager.loadFromUrl({ query: {} });
+    manager.commitAll();
+    await flushPromises();
+    return { manager, wrapper };
+  };
+
+  it("keeps the variable pending without a range, then loads it once when the range is set", async () => {
+    const { manager, wrapper } = await mountBeforeVariables([level], noRange);
+
+    expect(streamMock).not.toHaveBeenCalled();
+    expect(manager.getVariable("level", "global")!.isVariableLoadingPending).toBe(true);
+
+    await wrapper.setProps({ selectedTimeDate });
+    await flushPromises();
+
+    expect(valuesCalls("level")).toHaveLength(1);
+    expect(valuesCalls("level")[0][0].queryReq.start_time).toBe(1_700_000_000_000);
+    expect(manager.getVariable("level", "global")!.value).toBe("debug");
+    expect(wrapper.find('[data-test="variable-selector-level-inner-value"]').text()).toBe("debug");
+    wrapper.unmount();
+  });
+
+  it("loads a chained child with its parent's value once the range is set", async () => {
+    const { manager, wrapper } = await mountBeforeVariables([level, service], noRange);
+    expect(streamMock).not.toHaveBeenCalled();
+
+    await wrapper.setProps({ selectedTimeDate });
+    await flushPromises();
+    expect(valuesCalls("level")).toHaveLength(1);
+    await waitForServiceLoad();
+    await flushPromises();
+
+    expect(b64DecodeUnicode(valuesCalls("service")[0][0].queryReq.sql)).toContain("'debug'");
+    expect(manager.getVariable("service", "global")!.value).toBe("api");
+    expect(valuesCalls("service")).toHaveLength(1);
+    expect(streamMock).toHaveBeenCalledTimes(2);
+    wrapper.unmount();
+  });
+
+  it("loads at once when the range is already set, and a later range adds no field load", async () => {
+    const { manager, wrapper } = await mountBeforeVariables([level, service], selectedTimeDate);
+    await waitForServiceLoad();
+    await flushPromises();
+    expect(valuesCalls("level")).toHaveLength(1);
+    expect(manager.getVariable("service", "global")!.value).toBe("api");
+
+    await wrapper.setProps({
+      selectedTimeDate: {
+        start_time: new Date(1_700_003_300_000),
+        end_time: new Date(1_700_003_600_000),
+      },
+    });
+    await flushPromises();
+
+    expect(streamMock).toHaveBeenCalledTimes(2);
+    wrapper.unmount();
+  });
+
+  it("loads once when the selector mounts after the variables and the range, as the dashboard and a draftless editor do", async () => {
+    const manager = useVariablesManager(i18n.global.t);
+    await manager.initialize([level, service], { tabs: [] });
+    manager.loadFromUrl({ query: {} });
+    manager.commitAll();
+    const wrapper = mountSelector({ variablesManager: manager, scope: "global" });
+    await waitForServiceLoad();
+    await flushPromises();
+
+    expect(valuesCalls("level")).toHaveLength(1);
+    expect(manager.getVariable("level", "global")!.value).toBe("debug");
+    expect(manager.getVariable("service", "global")!.value).toBe("api");
+    expect(valuesCalls("service")).toHaveLength(1);
+    expect(streamMock).toHaveBeenCalledTimes(2);
+    wrapper.unmount();
+  });
+});
