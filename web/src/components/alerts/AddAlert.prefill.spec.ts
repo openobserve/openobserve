@@ -435,6 +435,12 @@ describe("AddAlert — a logs search prefill", () => {
     expect(wrapper.find('[data-test="add-alert-intent-sentence"]').exists()).toBe(false);
     expect(wrapper.vm.formData.query_condition.conditions.conditions).toHaveLength(1);
     expect(wrapper.html()).toContain("k8s_cluster");
+    const pressed = (id: string) =>
+      wrapper.find(`[data-test="add-alert-${id}"]`).attributes("aria-pressed");
+    expect([pressed("start-from-scratch"), pressed("intent-countWhere")]).toEqual([
+      "true",
+      "false",
+    ]);
   });
 
   it("opens a form carrying two filters in Build It Myself with both shown", async () => {

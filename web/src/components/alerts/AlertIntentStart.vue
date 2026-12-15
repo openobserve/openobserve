@@ -573,6 +573,8 @@ const props = defineProps<{
   sentence?: boolean;
   /** The form still holds its default condition, a plain count of matching events. */
   plainCount?: boolean;
+  /** The form already shows the builder, pressed here or not. */
+  builtByHand?: boolean;
   /** `active` is the default Count events nobody pressed yet, so nothing has been written. */
   defaultPick?: boolean;
   /** The note slot of the row the helpers explain; absent keeps them under the chips. */
@@ -1277,7 +1279,8 @@ const choose = async (id: IntentId) => {
 
 const reapply = () => props.active && apply(props.active);
 
-const scratchPressed = computed(() => state.scratch && !props.active);
+// A form that arrives with a filter opens in the builder without a press here.
+const scratchPressed = computed(() => (state.scratch || props.builtByHand) && !props.active);
 const pickScratch = (tab?: "promql") => {
   choosing.value = null;
   state.scratch = true;

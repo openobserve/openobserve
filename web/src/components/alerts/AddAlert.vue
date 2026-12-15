@@ -453,6 +453,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   :default-pick="defaultCount"
                   :how-it-checks="String(formData.is_real_time)"
                   :plain-count="plainCount"
+                  :built-by-hand="builtByHand"
                   data-snap-stop
                   :helpers-to="intentHelpersTarget"
                   :sentence="showsSentence"
