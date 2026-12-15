@@ -132,6 +132,31 @@ describe("AlertBacktest", () => {
     expect(calls).toHaveLength(2);
   });
 
+  it("never draws unread hours as quiet ones: they pulse while loading and are dashed after a failure", async () => {
+    const wrapper = mountBacktest();
+    const hours = () => wrapper.findAll('[data-test="add-alert-backtest-hour"]');
+    const loading = () => wrapper.findAll('[data-test="add-alert-backtest-hour-loading"]');
+    await vi.advanceTimersByTimeAsync(700);
+    expect(loading()).toHaveLength(24);
+    expect(hours()).toHaveLength(0);
+    expect(wrapper.find('[data-test="add-alert-backtest-spinner"]').exists()).toBe(true);
+
+    calls[0].handlers.error();
+    await flushPromises();
+    expect(loading()).toHaveLength(0);
+    expect(wrapper.find('[data-test="add-alert-backtest-spinner"]').exists()).toBe(false);
+    expect(hours()).toHaveLength(24);
+    expect(hours().every((h) => h.classes().includes("border-dashed"))).toBe(true);
+
+    await wrapper.find('[data-test="add-alert-backtest-retry"]').trigger("click");
+    expect(loading()).toHaveLength(24);
+    respond(calls[1], [{ zo_sql_key: "2026-11-05T11:00:00", zo_sql_val: 1 }]);
+    await flushPromises();
+    expect(loading()).toHaveLength(0);
+    expect(hours()).toHaveLength(24);
+    expect(hours().some((h) => h.classes().includes("border-dashed"))).toBe(false);
+  });
+
   it("replays every check of the day in one scan and publishes the signal", async () => {
     const signal = ref<BacktestSignal | null>(null);
     const wrapper = mountBacktest(SQL("default"), signal);

@@ -28,6 +28,8 @@ import {
 } from "vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OSettingRow from "@/lib/core/SettingRow/OSettingRow.vue";
+import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
+import OSpinner from "@/lib/feedback/Spinner/OSpinner.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import AlertLinkNote from "./AlertLinkNote.vue";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
@@ -560,7 +562,10 @@ const verdict = computed(() => {
 // A bar shades by how much of its hour fired: none, up to a third, up to two thirds, more.
 const SHADE_CLASSES = ["bg-surface-subtle", "bg-accent/30", "bg-accent/60", "bg-accent"];
 const hourShade = (hour: DayHour) => {
-  if (status.value !== "ready" || hour.count <= 0) return SHADE_CLASSES[0];
+  // A dashed hour was never read, so it cannot pass for a quiet one.
+  if (status.value !== "ready" || hour.untested)
+    return "border-border-default border border-dashed";
+  if (hour.count <= 0) return SHADE_CLASSES[0];
   const share = hour.capacity > 0 ? hour.count / hour.capacity : 1;
   return SHADE_CLASSES[share <= 1 / 3 ? 1 : share <= 2 / 3 ? 2 : 3];
 };
@@ -598,6 +603,12 @@ const hourTip = (index: number) => {
       class="text-text-secondary m-0 min-h-8.5 pt-[0.4375rem] text-sm"
       data-test="add-alert-backtest-status"
     >
+      <OSpinner
+        v-if="status === 'loading'"
+        size="xs"
+        class="me-1.5 align-text-bottom"
+        data-test="add-alert-backtest-spinner"
+      />
       {{
         status === "fixLimit"
           ? t("alerts.sections.condition.fixLimit")
@@ -671,18 +682,22 @@ const hourTip = (index: number) => {
         {{ hint?.action }}
       </OButton>
     </p>
-    <!-- The strip shows blank while loading, so the row keeps its height when the answer lands. -->
+    <!-- The strip shows in every state, so the row keeps its height when the answer lands. -->
     <template v-if="status !== 'fixLimit' && !emptyDay && !failedDay">
       <div class="grid grid-cols-24 gap-0.5" :class="inPanel ? '' : 'mt-2'" aria-hidden="true">
+        <template v-if="status === 'loading'">
+          <OSkeleton
+            v-for="index in HOURS"
+            :key="index"
+            class="h-4"
+            data-test="add-alert-backtest-hour-loading"
+          />
+        </template>
         <span
-          v-for="(hour, index) in day.hours"
+          v-for="(hour, index) in status === 'loading' ? [] : day.hours"
           :key="index"
           class="rounded-default h-4"
-          :class="
-            hour.untested && status === 'ready'
-              ? 'border-border-default border border-dashed'
-              : hourShade(hour)
-          "
+          :class="hourShade(hour)"
           :data-test="
             status === 'ready' && hour.count > 0
               ? 'add-alert-backtest-hour-fired'
