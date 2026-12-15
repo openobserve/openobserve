@@ -24,7 +24,8 @@ export const NAV_ROUTES = {
   metrics: { tile: '/metrics', path: '/metrics', title: 'Metrics', indicator: 'metrics-explorer' },
   traces: { tile: '/traces', group: 'traces', path: '/traces', title: 'Traces', indicator: 'traces-search-mode-spans-btn' },
   alertList: { tile: '/alerts', group: 'reliability', child: 'alertList', path: '/alerts', title: 'Alerts', indicator: 'alert-list-add-alert-btn' },
-  addAlert: { tile: '/alerts', path: '/alerts/add', title: 'Add Alert', indicator: 'add-alert-header-title' },
+  // Sentence case from en-US alerts.addAlertMode (48e220f385).
+  addAlert: { tile: '/alerts', path: '/alerts/add', title: 'Add alert', indicator: 'add-alert-header-title' },
   alertDestinations: { tile: '/alerts', group: 'reliability', child: 'alertDestinations', path: '/alert-destinations', title: 'Notification Destinations', indicator: 'alert-destinations-list-title' },
   alertTemplates: { tile: '/alerts', group: 'reliability', child: 'alertTemplates', path: '/alert-templates', title: 'Destination Templates', indicator: 'template-list-add-btn' },
   alertLibrary: { tile: '/alerts', group: 'reliability', child: 'alertLibrary', path: '/alert-library', title: 'Alert Library', indicator: 'alert-library-title' },
