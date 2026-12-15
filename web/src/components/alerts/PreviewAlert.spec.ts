@@ -1538,6 +1538,31 @@ describe("PreviewAlert - PromQL verdict", () => {
     w.unmount();
   });
 
+  it("names the warning level and the warning limit when only the warning limit is crossed", async () => {
+    const w = await mountPromql({
+      condition: { column: "value", operator: ">", value: 90 },
+      warningValue: 70,
+    });
+    await emitSeries(w, seriesPayload(series("a", ["80", "80"]), series("b", ["80", "80"])));
+    expect(w.vm.evaluationStatus?.level).toBe("warning");
+    w.unmount();
+  });
+
+  it("keeps its own window when the form saved a 24h range", async () => {
+    sessionStorage.setItem("o2_alert_preview_range", "24h");
+    const base = await mountComp({ query: "SELECT 1", selectedTab: "sql" });
+    expect((base.vm as any).shownRange).toBe("24h");
+    base.unmount();
+    const w = await mountComp({
+      query: "SELECT 1",
+      selectedTab: "sql",
+      windowStartMicros: 1_700_000_000_000_000,
+    });
+    expect((w.vm as any).shownRange).toBe("checks");
+    w.unmount();
+    sessionStorage.removeItem("o2_alert_preview_range");
+  });
+
   it("falls back to the warning band when the critical count misses the gate", async () => {
     const w = await mountPromql({
       condition: { column: "value", operator: ">=", value: 80 },
@@ -3963,6 +3988,38 @@ describe("PreviewAlert - value alerts without a value, span durations and Test i
     expect(button.attributes("aria-disabled") === "true").toBe(held);
     expect(w.find('[data-test="alert-preview-test-it-reason"]').exists()).toBe(held);
     w.unmount();
+  });
+
+  it("standalone: offers no Test it, ignores the form's context and leaves its dry run alone", async () => {
+    const { ref } = await import("vue");
+    const { createAlertTestRun, ALERT_TEST_RUN_KEY } =
+      await import("@/composables/alerts/useAlertTestRun");
+    const shared = createAlertTestRun();
+    shared.currentKey.value = "form-key";
+    const conditionWaits = ref<string | null>("Pick what is missing above first");
+    const w = mount(PreviewAlert, {
+      global: {
+        plugins: [i18n, store],
+        provide: {
+          [ALERT_FORM_CONTEXT_KEY as symbol]: { conditionWaits },
+          [ALERT_TEST_RUN_KEY as symbol]: shared,
+        },
+      },
+      props: {
+        query: "SELECT 1",
+        formData: baseFormData(),
+        isAggregationEnabled: false,
+        selectedTab: "custom",
+        isUsingBackendSql: false,
+        isEditorOpen: false,
+        standalone: true,
+      },
+    });
+    await flushPromises();
+    expect(w.find('[data-test="alert-preview-test-it"]').exists()).toBe(false);
+    expect(w.find('[data-test="alert-preview-test-it-reason"]').exists()).toBe(false);
+    w.unmount();
+    expect(shared.currentKey.value).toBe("form-key");
   });
 
   it("holds Test it with Needs a threshold when the count threshold box is empty", async () => {

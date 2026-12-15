@@ -240,6 +240,20 @@ describe("AlertBacktest", () => {
     wrapper.unmount();
   });
 
+  it("real-time: the verdict states the exact notification count, only the About line rounds", async () => {
+    const wrapper = mountBacktest(SQL("k8s_events"), ref<BacktestSignal | null>(null), {
+      realTime: true,
+      threshold: 0,
+    });
+    await vi.advanceTimersByTimeAsync(700);
+    respond(calls[0], [{ zo_sql_key: (NOW - 3_600_000) * 1000, zo_sql_val: 1234 }]);
+    await flushPromises();
+    const text = wrapper.find('[data-test="add-alert-backtest-result"]').text();
+    expect(text).toContain("1,234");
+    expect(text).not.toContain("1,200");
+    wrapper.unmount();
+  });
+
   it("replays nothing against a limit that needs fixing, and publishes null", async () => {
     const signal = ref<BacktestSignal | null>(null);
     const wrapper = mountBacktest(SQL("default"), signal);

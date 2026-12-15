@@ -177,6 +177,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :key="previewRunId"
             ref="previewRef"
             class="h-full w-full"
+            standalone
             :query="queryText"
             :form-data="previewFormData"
             :is-aggregation-enabled="isAggregationEnabled"

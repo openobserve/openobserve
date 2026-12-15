@@ -438,6 +438,11 @@ describe("testRunDay", () => {
     expect([paused.fired, paused.refires]).toEqual([1, 0]);
     expect(testRunDay(errorsTruncated as EvaluateAlertResponse).untestedHours).toBe(23);
   });
+
+  it("takes paused checks out of the total as well as the firings", () => {
+    const r = pausedAfterNotify(true) as EvaluateAlertResponse;
+    expect(testRunDay(r).total).toBe(r.summary.checks - 1);
+  });
 });
 
 describe("dayVerdict", () => {

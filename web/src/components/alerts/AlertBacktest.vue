@@ -51,6 +51,7 @@ import {
   dailyVolume,
   emptyDayHintKey,
   realtimeDay,
+  realtimeNotifications,
   windowedCountSql,
 } from "@/utils/alerts/alertBacktest";
 
@@ -320,6 +321,12 @@ const volume = computed(() => {
   }
   return dailyVolume({ ...counts.value, events: counts.value.events ?? 0 }, false);
 });
+// The verdict states the exact count; the "About" line rounds it.
+const exactRealtimeNotifications = computed(() => {
+  if (!props.realTime) return 0;
+  const own = realtimeDay(search.hits.value, { startMs, hours: HOURS });
+  return Math.min(own.events, realtimeNotifications(own.windows, silence.value));
+});
 const plural = (key: "matchingEvents" | "notifications", count: number) =>
   t(`alerts.sections.backtest.${key}`, { count: formatNumber(count) }, count);
 // Real time notifies per event, so its day is events and the notifications the wait lets through.
@@ -540,9 +547,7 @@ const verdict = computed(() => {
       total: formatNumber(c.total),
     });
   // Real time notifies per event, held back only by the wait.
-  const alerts = props.realTime
-    ? (volume.value?.notifications ?? volume.value?.count ?? 0)
-    : c.alerts;
+  const alerts = props.realTime ? exactRealtimeNotifications.value : c.alerts;
   const lastMs = day.value.lastMs;
   if (alerts > 0 && lastMs !== null)
     return t(

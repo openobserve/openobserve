@@ -646,7 +646,8 @@ export function testRunDay(r: EvaluateAlertResponse): TestRunDay {
   return {
     fired: firedRan(r),
     alerts: r.summary.notifications,
-    total: r.summary.checks,
+    // Skipped checks left `fired` above, so they leave the total too.
+    total: r.summary.checks - skippedChecks(r).length,
     pending: r.summary.pending ?? 0,
     hours,
     hourTallies: perHour,

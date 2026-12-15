@@ -220,7 +220,7 @@ import {
   testValueText,
   type PreviewPeak,
 } from "@/utils/alerts/alertTestRun";
-import { useAlertTestRun } from "@/composables/alerts/useAlertTestRun";
+import { createAlertTestRun, useAlertTestRun } from "@/composables/alerts/useAlertTestRun";
 import AlertTestRun from "./AlertTestRun.vue";
 import { ALERT_FORM_CONTEXT_KEY } from "./alertFormContext";
 import {
@@ -297,6 +297,11 @@ const props = defineProps({
   rangeTarget: {
     type: Object as PropType<HTMLElement | null>,
     default: undefined,
+  },
+  // A host with no alert form of its own (library detail) skips the form's dry run and context, and has no Test it.
+  standalone: {
+    type: Boolean,
+    default: false,
   },
   // A page under review reads from before it opened to now, not the rule's own short window.
   windowStartMicros: {
@@ -491,6 +496,7 @@ const evaluationStatus = ref<{
   total?: number;
   value?: number;
   windowMinutes?: number;
+  level?: PreviewLevel;
   /** The preview cannot judge this alert, so the reason is said as it is, in this tone. */
   note?: "note" | "warn";
 } | null>(null);
@@ -611,7 +617,7 @@ const valueUnit = computed((): string | null => {
 });
 
 // Test it: the dry run of the alert as it stands; anomaly, composite and SLO alerts can't be run yet.
-const testRun = useAlertTestRun();
+const testRun = props.standalone ? createAlertTestRun({ track: false }) : useAlertTestRun();
 const route = inject(routeLocationKey, null);
 const testFolder = computed(() => {
   const folder = route?.query?.folder;
@@ -620,13 +626,14 @@ const testFolder = computed(() => {
 // A page under review is no rule being written, so there is nothing to dry-run.
 const testable = computed(
   () =>
+    !props.standalone &&
     !props.windowStartMicros &&
     !!props.formData.stream_name &&
     props.selectedTab !== "slo" &&
     props.formData.is_real_time !== "composite" &&
     !["anomaly_detection", "composite"].includes(props.formData.alert_type),
 );
-const formContext = inject(ALERT_FORM_CONTEXT_KEY, null);
+const formContext = props.standalone ? null : inject(ALERT_FORM_CONTEXT_KEY, null);
 // Test it judges a rule, so an unfinished condition holds it with the step's own reason.
 const testGapText = computed((): I18nText | null => {
   if (props.formData.is_real_time === "true") return null;
@@ -792,7 +799,9 @@ const previewRangeOptions = computed(() => {
       PREVIEW_RANGE_MINUTES[option.value as "12h" | "24h"] !== defaultMinutes,
   );
 });
+// A page under review keeps its own window, so the form's saved range never applies to it.
 const shownRange = computed<PreviewRange>(() =>
+  !props.windowStartMicros &&
   previewRangeOptions.value.some((option) => option.value === previewRange.value)
     ? previewRange.value
     : "checks",
@@ -1879,6 +1888,7 @@ const setEvaluationStatus = (verdict: {
     count: verdict.count,
     atLeast: verdict.atLeast,
     label: args.label,
+    ...(verdict.level ? { level: verdict.level } : {}),
     ...(verdict.value === undefined ? {} : { value: verdict.value }),
     ...(verdict.total === undefined ? {} : { total: verdict.total }),
     grouped:

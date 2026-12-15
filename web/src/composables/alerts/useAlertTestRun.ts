@@ -16,6 +16,7 @@
 import {
   computed,
   inject,
+  onScopeDispose,
   provide,
   ref,
   shallowRef,
@@ -128,5 +129,7 @@ export function useAlertTestRun(): AlertTestRun {
 export function provideAlertTestRun(): AlertTestRun {
   const own = createAlertTestRun();
   provide(ALERT_TEST_RUN_KEY, own);
+  // Leaving the form ends a run nobody can read any more.
+  onScopeDispose(own.cancel);
   return own;
 }

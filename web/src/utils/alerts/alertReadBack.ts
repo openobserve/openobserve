@@ -107,6 +107,8 @@ export interface PreviewVerdict {
   value?: number;
   /** The minutes a real-time count covers (the chart's range). */
   windowMinutes?: number;
+  /** Which limit a two-limit PromQL alert crossed. */
+  level?: "critical" | "warning";
 }
 
 const OPERATOR_SYMBOLS: Record<string, string> = {
@@ -535,6 +537,12 @@ export function previewVerdictSentence(
       : raw(verdict.label ?? "");
   // A PromQL query sets its own range ([5m]); the look-back plays no part in what it returns now.
   if (qc.type === "promql") {
+    if (verdict.wouldTrigger && verdict.level === "warning" && qc.promql_warning_value != null)
+      return t("alerts.verdict.promqlFires", {
+        count,
+        label,
+        limit: `${limitText(pc?.operator, qc.promql_warning_value)}, ${t("alerts.previewEvaluation.levelWarning")}`,
+      });
     if (verdict.wouldTrigger) return t("alerts.verdict.promqlFires", { count, label, limit });
     // "0 series" reads as an empty query, so a quiet count says how many are past the line and how many it takes.
     return t(

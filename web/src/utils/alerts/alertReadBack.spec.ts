@@ -525,6 +525,19 @@ describe("previewVerdictSentence", () => {
       "Quiet now: 1 series is under the threshold (needs 2).",
     ],
     [
+      "PromQL crossing only its warning limit names the warning level and limit",
+      { wouldTrigger: true, reason: "", count: 3, level: "warning" },
+      {
+        query_condition: {
+          type: "promql",
+          promql_condition: { operator: ">", value: 90 },
+          promql_warning_value: 70,
+        },
+      },
+      {},
+      "Would alert now: 3 series (threshold > 70, Warning).",
+    ],
+    [
       "PromQL firing with no look-back the query does not use",
       { wouldTrigger: true, reason: "", count: 2 },
       promql({ operator: ">=", value: 80 }),
