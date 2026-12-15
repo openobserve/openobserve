@@ -8,7 +8,7 @@ export const NO_ENV = ":no_env";
 
 const INFERRED_SOURCES = ["namespace", "cluster", "workload", "cluster_name", "namespace_name"];
 // The texts the backend reads as "no env reported" (is_no_env_literal).
-const NO_ENV_LITERALS = ["default", "none", "unknown"];
+export const NO_ENV_LITERALS = ["default", "none", "unknown"];
 
 /** Every env a scope was seen in, its pinned env first. */
 export function envSet(scope: EnvSet): string[] {

@@ -722,6 +722,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :visible="showSidePanel"
       :stream-filter="streamFilter"
       :container-el="catalogContainerRef"
+      :catalog-env="panelCatalogEnv"
       data-test="services-catalog-node-side-panel"
       @close="handleCloseSidePanel"
       @view-traces="viewTraces"
@@ -1283,6 +1284,14 @@ watch(
     if (!isLoading.value) tryPreselect();
   },
 );
+
+// Only a row with a registry scope has an env to scope its spans by; No env on any other row would hide real-env spans.
+const panelCatalogEnv = computed(() => {
+  const selected = selectedServiceRow.value;
+  if (!versionsEnabled || registryState.value !== "ready" || !selected) return "";
+  const current = envServices.value.find((row) => row.id === selected.id) ?? selected;
+  return current.versionScope ? versionEnv.value : "";
+});
 
 const selectedServiceNode = computed(() => {
   const selected = selectedServiceRow.value;

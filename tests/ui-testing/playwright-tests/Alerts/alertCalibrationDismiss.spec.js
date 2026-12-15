@@ -189,10 +189,13 @@ test.describe("Alert Calibration dismiss and reopen", () => {
       await pm.alertCalibrationPage.fillDismissForm({ reason: "expected" });
       await pm.alertCalibrationPage.submitDismiss();
       await pm.alertCalibrationPage.expectDialogClosed();
+      // The Dismissed list re-reads once on mount; API writes racing that read leave it stale.
+      const listRead = pm.alertCalibrationPage.waitForDismissalsRead();
       await pm.alertCalibrationPage.showDismissed();
       await expect(page.locator(pm.alertCalibrationPage.dismiss.dismissedTable)).toContainText(
         alertName,
       );
+      expect((await listRead).ok()).toBe(true);
 
       // Another session reopens and dismisses again, so the row on screen is two revisions old.
       expect((await reopenViaApi(page, findingId, 1)).status()).toBe(200);
