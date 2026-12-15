@@ -41725,7 +41725,8 @@
       "values": "Wertverteilung",
       "index": "Indexempfehlung",
       "sensitive": "Sensibel",
-      "services": "Dienste"
+      "services": "Dienste",
+      "patterns": "Muster"
     },
     "kind": {
       "unused_stream": "Ungenutzter Stream",
@@ -41823,7 +41824,12 @@
       "rows24h": "Zeilen, 24 h",
       "service": "Service",
       "spans24h": "Spans, 24 h",
-      "errors": "Fehler"
+      "errors": "Fehler",
+      "template": "Vorlage",
+      "sampleShare": "Stichprobenanteil",
+      "estRows7d": "Gesch. Zeilen, 7 T",
+      "estRows7dHelp": "Stichprobenanteil mal die Zeilen des Streams der letzten 7 Tage",
+      "condition": "Bedingung"
     },
     "streams": {
       "all": "Alle",
@@ -41869,7 +41875,8 @@
       "running": "Dieser Stream wird analysiert",
       "noSample": "Die letzte Analyse hat keine Stichprobe erzeugt: Keine der Dateien, die aus den letzten 7 Tagen ausgewählt wurden, konnte gelesen werden. Der Stream hat möglicherweise zu wenige aktuelle Daten; versuchen Sie es später erneut.",
       "runningHelp": "Die Stichprobe kann auf einen freien Sampling-Slot warten. Diese Seite aktualisiert sich, sobald sie vorliegt.",
-      "failed": "Analyse konnte nicht gestartet werden: {message}"
+      "failed": "Analyse konnte nicht gestartet werden: {message}",
+      "patternsReason": "Logmuster werden aus einer Stichprobe von Zeilen gewonnen, die dieser Stream noch nicht hat."
     },
     "values": {
       "about": "Über diese Felder",
@@ -42229,6 +42236,28 @@
       "pipeline": "Pipeline",
       "anomaly_detection": "Anomalieerkennung",
       "saved_views": "gespeicherte Ansichten"
+    },
+    "patterns": {
+      "about": "Über diese Muster",
+      "aboutLine": "Muster werden aus den Stichprobenzeilen eines Volltextsuchfelds gewonnen. Jedes Muster erhält eine aus seiner Vorlage gebildete Bedingung; sie ist exakt, wenn sie alle Stichprobenzeilen des Musters und wenige andere traf.",
+      "estimateLine": "Die 7-Tage-Schätzung ist der Anteil des Musters an der Stichprobe mal die Zeilen des Streams der letzten 7 Tage. Beim Öffnen eines exakten Musters werden die Zeilen gezählt, die seiner Bedingung entsprechen.",
+      "period": "Muster von {field}: {rows} Stichprobenzeilen, {time}",
+      "periodNoField": "Kein Volltextsuchfeld in der Stichprobe",
+      "failed": "Aus der letzten Stichprobe konnten keine Muster gewonnen werden: {message}",
+      "partlyMined": "Die Muster stammen aus {mined} von {sampled} Stichprobenzeilen: der Stichprobenspeicher des Knotens war voll.",
+      "loadFailed": "Die Muster konnten nicht geladen werden",
+      "notInLatest": "Nicht in der letzten Stichprobe; zuletzt gesehen {date}",
+      "exact": "Exakt",
+      "noExact": "Keine exakte Bedingung",
+      "none": "Kein Muster in der Stichprobe gefunden",
+      "noTextField": "Dieser Stream hat kein Volltextsuchfeld, daher werden keine Muster gewonnen",
+      "rest": "Zeilen in keinem aufgeführten Muster: {share} der Stichprobe",
+      "countFailed": "Die Zeilen konnten nicht gezählt werden: {message}",
+      "matched": "{count} Zeile entspricht dieser Bedingung in den letzten 7 Tagen ({share} des Streams) | {count} Zeilen entsprechen dieser Bedingung in den letzten 7 Tagen ({share} des Streams)",
+      "viewInLogs": "In Logs anzeigen",
+      "noExactHelp": "Diese Vorlage ergibt keine exakte Bedingung: Sie verfehlte einige Stichprobenzeilen des Musters, traf zu viele andere oder enthält kein suchbares Wort. Nur ihr Stichprobenanteil wird gezeigt, ohne Zählung und ohne Verwerfen.",
+      "dayValue": "{count} Zeile | {count} Zeilen",
+      "estimate": "≈ {count}"
     }
   },
   "secrets": {

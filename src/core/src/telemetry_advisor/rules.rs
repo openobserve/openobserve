@@ -25,7 +25,7 @@ use config::{
             components::{ConditionParams, Edge, Node, NodeData, PipelineSource},
         },
         stream::{StreamParams, StreamType},
-        telemetry_advisor::RefRole,
+        telemetry_advisor::{LogPattern, RefRole, StreamSample},
         telemetry_advisor_rules::{
             DraftToken, RuleKind, RuleTarget, ValidTarget, advisor_pipeline_condition, describe,
             describe_list, kept_condition,
@@ -297,11 +297,66 @@ pub struct EffectQueries {
     pub daily: CountQuery,
 }
 
+/// One log stream's patterns from its latest sample, with the searches the page runs.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, utoipa::ToSchema)]
+pub struct PatternsView {
+    pub sampled: bool,
+    pub sample: Option<StreamSample>,
+    /// The stream's rows per day over the preview span; an estimate is a share of them.
+    pub total: Option<CountQuery>,
+    pub patterns: Vec<PatternView>,
+}
+
+/// A stored pattern; its search, filter and rule exist only for an exact condition.
+#[derive(Clone, Debug, PartialEq, Serialize, utoipa::ToSchema)]
+pub struct PatternView {
+    #[serde(flatten)]
+    pub pattern: LogPattern,
+    pub count: Option<CountQuery>,
+    /// The same filter for the Logs page.
+    pub logs_filter: Option<String>,
+    pub target: Option<RuleTarget>,
+}
+
 /// Matched and total rows per day over the preview span.
 pub fn count_query(stream: &str, condition_sql: &str, now: i64) -> CountQuery {
     CountQuery {
         sql: format!(
             "SELECT histogram(_timestamp, '1 day') AS day, COUNT(*) AS total, SUM(CASE WHEN {condition_sql} THEN 1 ELSE 0 END) AS matched FROM {} GROUP BY day ORDER BY day",
+            quote_identifier(stream)
+        ),
+        start_time: now - day_micros(PREVIEW_DAYS),
+        end_time: now,
+    }
+}
+
+/// One `match_all` per word only narrows what the index hands the scan; the condition decides.
+pub fn pattern_filter(words: &[&str], condition_sql: &str) -> String {
+    words
+        .iter()
+        .map(|word| format!("match_all('{}')", word.replace('\'', "''")))
+        .chain([condition_sql.to_string()])
+        .collect::<Vec<_>>()
+        .join(" AND ")
+}
+
+/// Rows matching a pattern's filter per day over the preview span, the span Drop previews.
+pub fn pattern_count_query(stream: &str, filter: &str, now: i64) -> CountQuery {
+    CountQuery {
+        sql: format!(
+            "SELECT histogram(_timestamp, '1 day') AS day, COUNT(*) AS matched FROM {} WHERE {filter} GROUP BY day ORDER BY day",
+            quote_identifier(stream)
+        ),
+        start_time: now - day_micros(PREVIEW_DAYS),
+        end_time: now,
+    }
+}
+
+/// The stream's rows per day over the preview span.
+pub fn total_query(stream: &str, now: i64) -> CountQuery {
+    CountQuery {
+        sql: format!(
+            "SELECT histogram(_timestamp, '1 day') AS day, COUNT(*) AS total FROM {} GROUP BY day ORDER BY day",
             quote_identifier(stream)
         ),
         start_time: now - day_micros(PREVIEW_DAYS),
@@ -665,6 +720,44 @@ mod tests {
         assert_eq!(old.daily.start_time, now - day_micros(67));
         assert_eq!(old.daily.end_time, now - day_micros(37));
         assert_eq!(old.after.end_time, now);
+    }
+
+    #[tokio::test]
+    async fn a_pattern_count_adds_one_match_all_per_word_before_the_rule_regex() {
+        let target = config::meta::telemetry_advisor_rules::pattern_target(
+            "app",
+            "body",
+            r"(?s)^\s*it's\s+.*?\s+ms\s*$",
+        );
+        let valid = validate_target("acme", &target).unwrap();
+        let condition = valid
+            .target
+            .condition
+            .as_ref()
+            .unwrap()
+            .to_sql(&schema())
+            .await
+            .unwrap();
+        assert!(condition.contains("regexp_like("), "{condition}");
+        let filter = pattern_filter(&["it's", "ms"], &condition);
+        assert_eq!(
+            filter,
+            format!("match_all('it''s') AND match_all('ms') AND {condition}")
+        );
+        let count = pattern_count_query("app", &filter, 10 * day_micros(1));
+        assert_eq!(
+            count.sql,
+            format!(
+                "SELECT histogram(_timestamp, '1 day') AS day, COUNT(*) AS matched FROM \"app\" WHERE {filter} GROUP BY day ORDER BY day"
+            )
+        );
+        assert_eq!(count.end_time - count.start_time, day_micros(PREVIEW_DAYS));
+        assert_eq!(pattern_filter(&[], &condition), condition);
+        let total = total_query("app", 10 * day_micros(1));
+        assert_eq!(
+            (total.start_time, total.end_time),
+            (count.start_time, count.end_time)
+        );
     }
 
     #[test]

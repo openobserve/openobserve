@@ -180,14 +180,24 @@ export function dailyQuantities(
   start: number,
   end: number,
 ): DayQuantity[] {
+  return dailyCounts(hits, "quantity", start, end).map((d) => ({ day: d.day, quantity: d.value }));
+}
+
+/** One column of a daily search per day from `start` to `end`, zero on a day with no row. */
+export function dailyCounts(
+  hits: Record<string, unknown>[],
+  column: string,
+  start: number,
+  end: number,
+): { day: number; value: number }[] {
   const byDay = new Map<number, number>();
   for (const hit of hits) {
     const day = dayOf(hit.day);
-    byDay.set(day, (byDay.get(day) ?? 0) + Number(hit.quantity ?? 0));
+    byDay.set(day, (byDay.get(day) ?? 0) + Number(hit[column] ?? 0));
   }
-  const days: DayQuantity[] = [];
+  const days: { day: number; value: number }[] = [];
   for (let day = start - (start % DAY_MICROS); day < end; day += DAY_MICROS) {
-    days.push({ day, quantity: byDay.get(day) ?? 0 });
+    days.push({ day, value: byDay.get(day) ?? 0 });
   }
   return days;
 }

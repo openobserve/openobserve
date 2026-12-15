@@ -41725,7 +41725,8 @@
       "values": "값 분포",
       "index": "인덱스 조언",
       "sensitive": "민감 정보",
-      "services": "서비스"
+      "services": "서비스",
+      "patterns": "패턴"
     },
     "kind": {
       "unused_stream": "사용되지 않는 스트림",
@@ -41823,7 +41824,12 @@
       "rows24h": "행, 24시간",
       "service": "서비스",
       "spans24h": "스팬, 24시간",
-      "errors": "오류"
+      "errors": "오류",
+      "template": "템플릿",
+      "sampleShare": "샘플 비율",
+      "estRows7d": "예상 행 수, 7일",
+      "estRows7dHelp": "샘플 비율 × 최근 7일간 스트림의 행 수",
+      "condition": "조건"
     },
     "streams": {
       "all": "전체",
@@ -41869,7 +41875,8 @@
       "running": "이 스트림 분석 중",
       "noSample": "마지막 분석에서 샘플이 생성되지 않았습니다: 최근 7일에서 선택한 파일 중 읽을 수 있었던 파일이 없습니다. 이 스트림의 최근 데이터가 너무 적을 수 있으니 나중에 다시 시도하세요.",
       "runningHelp": "샘플은 빈 샘플링 슬롯을 기다릴 수 있습니다. 샘플이 도착하면 이 페이지가 업데이트됩니다.",
-      "failed": "분석을 시작할 수 없습니다: {message}"
+      "failed": "분석을 시작할 수 없습니다: {message}",
+      "patternsReason": "로그 패턴은 행 샘플에서 추출되며, 이 스트림에는 아직 샘플이 없습니다."
     },
     "values": {
       "about": "이 필드 정보",
@@ -42229,6 +42236,28 @@
       "pipeline": "파이프라인",
       "anomaly_detection": "이상 탐지",
       "saved_views": "저장된 보기"
+    },
+    "patterns": {
+      "about": "이 패턴 정보",
+      "aboutLine": "패턴은 전체 텍스트 검색 필드 하나의 샘플 행에서 추출됩니다. 각 패턴에는 템플릿으로 만든 조건이 붙으며, 조건이 패턴의 샘플 행 모두와 일치하고 다른 행과는 거의 일치하지 않으면 정확한 조건입니다.",
+      "estimateLine": "7일 추정치는 샘플에서 패턴이 차지하는 비율에 최근 7일간 스트림의 행 수를 곱한 값입니다. 정확한 패턴을 열면 그 조건에 맞는 행을 셉니다.",
+      "period": "{field} 패턴: 샘플 행 {rows}개, {time}",
+      "periodNoField": "샘플에 전체 텍스트 검색 필드가 없습니다",
+      "failed": "최신 샘플에서 패턴을 추출하지 못했습니다: {message}",
+      "partlyMined": "패턴은 샘플 행 {sampled}개 중 {mined}개에서 나왔습니다: 노드의 샘플 메모리가 가득 찼습니다.",
+      "loadFailed": "패턴을 불러오지 못했습니다",
+      "notInLatest": "최신 샘플에 없음; 마지막 확인 {date}",
+      "exact": "정확",
+      "noExact": "정확한 조건 없음",
+      "none": "샘플에서 찾은 패턴이 없습니다",
+      "noTextField": "이 스트림에는 전체 텍스트 검색 필드가 없어 패턴을 추출하지 않습니다",
+      "rest": "목록의 어느 패턴에도 속하지 않는 행: 샘플의 {share}",
+      "countFailed": "행을 세지 못했습니다: {message}",
+      "matched": "최근 7일 동안 이 조건에 맞는 행 {count}개 (스트림의 {share}) | 최근 7일 동안 이 조건에 맞는 행 {count}개 (스트림의 {share})",
+      "viewInLogs": "Logs에서 보기",
+      "noExactHelp": "이 템플릿으로는 정확한 조건을 만들 수 없습니다. 패턴의 샘플 행 일부와 일치하지 않았거나, 다른 행과 너무 많이 일치했거나, 검색할 단어가 없습니다. 샘플 비율만 표시하며 개수와 드롭은 없습니다.",
+      "dayValue": "{count}개 행 | {count}개 행",
+      "estimate": "≈ {count}"
     }
   },
   "secrets": {

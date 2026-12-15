@@ -41725,7 +41725,8 @@
       "values": "Rozkład wartości",
       "index": "Zalecenia dotyczące indeksów",
       "sensitive": "Wrażliwe",
-      "services": "Usługi"
+      "services": "Usługi",
+      "patterns": "Wzorce"
     },
     "kind": {
       "unused_stream": "Nieużywany strumień",
@@ -41823,7 +41824,12 @@
       "rows24h": "Wiersze, 24 h",
       "service": "Usługa",
       "spans24h": "Spany, 24 h",
-      "errors": "Błędy"
+      "errors": "Błędy",
+      "template": "Szablon",
+      "sampleShare": "Udział w próbce",
+      "estRows7d": "Szac. wiersze, 7 d",
+      "estRows7dHelp": "Udział w próbce pomnożony przez wiersze strumienia z ostatnich 7 dni",
+      "condition": "Warunek"
     },
     "streams": {
       "all": "Wszystkie",
@@ -41869,7 +41875,8 @@
       "running": "Analizowanie tego strumienia",
       "noSample": "Ostatnia analiza nie zapisała próbki: nie udało się odczytać żadnego z plików wybranych z ostatnich 7 dni. Strumień może mieć zbyt mało ostatnich danych; spróbuj ponownie później.",
       "runningHelp": "Próbka może czekać na wolne miejsce próbkowania. Ta strona zaktualizuje się, gdy próbka zostanie zapisana.",
-      "failed": "Nie udało się rozpocząć analizy: {message}"
+      "failed": "Nie udało się rozpocząć analizy: {message}",
+      "patternsReason": "Wzorce logów są wyznaczane z próbki wierszy, której ten strumień jeszcze nie ma."
     },
     "values": {
       "about": "O tych polach",
@@ -42229,6 +42236,28 @@
       "pipeline": "potok",
       "anomaly_detection": "wykrywanie anomalii",
       "saved_views": "zapisane widoki"
+    },
+    "patterns": {
+      "about": "O tych wzorcach",
+      "aboutLine": "Wzorce są wyznaczane z próbkowanych wierszy jednego pola wyszukiwania pełnotekstowego. Każdy wzorzec otrzymuje warunek zbudowany z jego szablonu; jest on dokładny, gdy pasował do wszystkich próbkowanych wierszy wzorca i do niewielu innych.",
+      "estimateLine": "Szacunek na 7 dni to udział wzorca w próbce pomnożony przez wiersze strumienia z ostatnich 7 dni. Otwarcie dokładnego wzorca zlicza wiersze spełniające jego warunek.",
+      "period": "Wzorce pola {field}: {rows} próbkowanych wierszy, {time}",
+      "periodNoField": "Brak pola wyszukiwania pełnotekstowego w próbce",
+      "failed": "Nie udało się wyznaczyć wzorców z ostatniej próbki: {message}",
+      "partlyMined": "Wzorce pochodzą z {mined} z {sampled} próbkowanych wierszy: pamięć próbek węzła była pełna.",
+      "loadFailed": "Nie udało się wczytać wzorców",
+      "notInLatest": "Brak w ostatniej próbce; ostatnio widziany {date}",
+      "exact": "Dokładny",
+      "noExact": "Brak dokładnego warunku",
+      "none": "Nie znaleziono wzorca w próbce",
+      "noTextField": "Ten strumień nie ma pola wyszukiwania pełnotekstowego, więc wzorce nie są wyznaczane",
+      "rest": "Wiersze spoza wymienionych wzorców: {share} próbki",
+      "countFailed": "Nie udało się zliczyć wierszy: {message}",
+      "matched": "{count} wiersz spełnia ten warunek w ostatnich 7 dniach ({share} strumienia) | {count} wierszy spełnia ten warunek w ostatnich 7 dniach ({share} strumienia)",
+      "viewInLogs": "Pokaż w Logs",
+      "noExactHelp": "Ten szablon nie daje dokładnego warunku: pominął część próbkowanych wierszy wzorca, pasował do zbyt wielu innych albo nie ma słowa do wyszukania. Pokazywany jest tylko jego udział w próbce, bez liczby i bez odrzucania.",
+      "dayValue": "{count} wiersz | {count} wierszy",
+      "estimate": "≈ {count}"
     }
   },
   "secrets": {

@@ -41800,7 +41800,8 @@
       "values": "Value distribution",
       "index": "Index advice",
       "sensitive": "Sensitive",
-      "services": "Services"
+      "services": "Services",
+      "patterns": "Patterns"
     },
     "kind": {
       "unused_stream": "Unused stream",
@@ -41898,7 +41899,12 @@
       "rows24h": "Rows, 24 h",
       "service": "Service",
       "spans24h": "Spans, 24 h",
-      "errors": "Errors"
+      "errors": "Errors",
+      "template": "Template",
+      "sampleShare": "Sample share",
+      "estRows7d": "Est. rows, 7 d",
+      "estRows7dHelp": "Sample share times the stream's rows over the last 7 days",
+      "condition": "Condition"
     },
     "streams": {
       "all": "All",
@@ -41944,7 +41950,8 @@
       "running": "Analysing this stream",
       "noSample": "The last analysis wrote no sample: none of the files it picked from the last 7 days could be read. The stream may have too little recent data; try again later.",
       "runningHelp": "The sample can wait for a free sampling slot. This page updates when it lands.",
-      "failed": "Could not start the analysis: {message}"
+      "failed": "Could not start the analysis: {message}",
+      "patternsReason": "Log patterns are mined from a sample of rows, which this stream does not have yet."
     },
     "values": {
       "about": "About these fields",
@@ -42304,6 +42311,28 @@
       "pipeline": "pipeline",
       "anomaly_detection": "anomaly detection",
       "saved_views": "saved views"
+    },
+    "patterns": {
+      "about": "About these patterns",
+      "aboutLine": "Patterns are mined from the sampled rows of one full-text-search field. Each pattern gets a condition built from its template; it is exact when it matched all of the pattern's sampled rows and few others.",
+      "estimateLine": "The 7-day estimate is the pattern's share of the sample times the stream's rows over the last 7 days. Opening an exact pattern counts the rows matching its condition.",
+      "period": "Patterns of {field}: {rows} sampled rows, {time}",
+      "periodNoField": "No full-text-search field in the sample",
+      "failed": "Patterns could not be mined from the latest sample: {message}",
+      "partlyMined": "Patterns come from {mined} of {sampled} sampled rows: the node's sample memory was full.",
+      "loadFailed": "Could not load the patterns",
+      "notInLatest": "Not in the latest sample; last seen {date}",
+      "exact": "Exact",
+      "noExact": "No exact condition",
+      "none": "No pattern found in the sample",
+      "noTextField": "This stream has no full-text-search field, so no patterns are mined",
+      "rest": "Rows in no listed pattern: {share} of the sample",
+      "countFailed": "Could not count the rows: {message}",
+      "matched": "{count} row matches this condition in the last 7 days ({share} of the stream) | {count} rows match this condition in the last 7 days ({share} of the stream)",
+      "viewInLogs": "View in Logs",
+      "noExactHelp": "This template gives no exact condition: it missed some of the pattern's sampled rows, matched too many others, or has no word to search for. Only its sample share is shown, with no count and no Drop.",
+      "dayValue": "{count} row | {count} rows",
+      "estimate": "≈ {count}"
     }
   },
   "secrets": {

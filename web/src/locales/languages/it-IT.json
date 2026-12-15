@@ -41725,7 +41725,8 @@
       "values": "Distribuzione dei valori",
       "index": "Suggerimenti sugli indici",
       "sensitive": "Sensibili",
-      "services": "Servizi"
+      "services": "Servizi",
+      "patterns": "Pattern"
     },
     "kind": {
       "unused_stream": "Stream inutilizzato",
@@ -41823,7 +41824,12 @@
       "rows24h": "Righe, 24 h",
       "service": "Servizio",
       "spans24h": "Span, 24 h",
-      "errors": "Errori"
+      "errors": "Errori",
+      "template": "Modello",
+      "sampleShare": "Quota nel campione",
+      "estRows7d": "Righe stim., 7 g",
+      "estRows7dHelp": "Quota nel campione per le righe dello stream negli ultimi 7 giorni",
+      "condition": "Condizione"
     },
     "streams": {
       "all": "Tutti",
@@ -41869,7 +41875,8 @@
       "running": "Analisi di questo stream in corso",
       "noSample": "L'ultima analisi non ha prodotto alcun campione: nessuno dei file selezionati negli ultimi 7 giorni è stato leggibile. Lo stream potrebbe avere troppi pochi dati recenti; riprova più tardi.",
       "runningHelp": "Il campione può attendere uno slot di campionamento libero. Questa pagina si aggiorna quando è disponibile.",
-      "failed": "Impossibile avviare l'analisi: {message}"
+      "failed": "Impossibile avviare l'analisi: {message}",
+      "patternsReason": "I pattern dei log vengono estratti da un campione di righe, che questo stream non ha ancora."
     },
     "values": {
       "about": "Informazioni su questi campi",
@@ -42229,6 +42236,28 @@
       "pipeline": "pipeline",
       "anomaly_detection": "rilevamento anomalie",
       "saved_views": "viste salvate"
+    },
+    "patterns": {
+      "about": "Informazioni su questi pattern",
+      "aboutLine": "I pattern vengono estratti dalle righe campionate di un campo di ricerca full-text. Ogni pattern riceve una condizione costruita dal suo modello; è esatta quando ha trovato tutte le righe campionate del pattern e poche altre.",
+      "estimateLine": "La stima a 7 giorni è la quota del pattern nel campione per le righe dello stream negli ultimi 7 giorni. Aprendo un pattern esatto si contano le righe che soddisfano la sua condizione.",
+      "period": "Pattern di {field}: {rows} righe campionate, {time}",
+      "periodNoField": "Nessun campo di ricerca full-text nel campione",
+      "failed": "Impossibile estrarre i pattern dall'ultimo campione: {message}",
+      "partlyMined": "I pattern provengono da {mined} di {sampled} righe campionate: la memoria dei campioni del nodo era piena.",
+      "loadFailed": "Impossibile caricare i pattern",
+      "notInLatest": "Non presente nell'ultimo campione; visto l'ultima volta {date}",
+      "exact": "Esatta",
+      "noExact": "Nessuna condizione esatta",
+      "none": "Nessun pattern trovato nel campione",
+      "noTextField": "Questo stream non ha un campo di ricerca full-text, quindi non vengono estratti pattern",
+      "rest": "Righe in nessun pattern elencato: {share} del campione",
+      "countFailed": "Impossibile contare le righe: {message}",
+      "matched": "{count} riga soddisfa questa condizione negli ultimi 7 giorni ({share} dello stream) | {count} righe soddisfano questa condizione negli ultimi 7 giorni ({share} dello stream)",
+      "viewInLogs": "Visualizza in Logs",
+      "noExactHelp": "Questo modello non dà una condizione esatta: ha mancato alcune righe campionate del pattern, ne ha trovate troppe altre o non ha parole da cercare. Viene mostrata solo la sua quota nel campione, senza conteggio né eliminazione.",
+      "dayValue": "{count} riga | {count} righe",
+      "estimate": "≈ {count}"
     }
   },
   "secrets": {

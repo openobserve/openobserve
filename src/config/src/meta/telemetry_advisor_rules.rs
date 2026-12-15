@@ -263,6 +263,28 @@ pub fn validate_target(org: &str, target: &RuleTarget) -> Result<ValidTarget, St
     })
 }
 
+/// The rows rule of a log pattern: its regex on the mined field, so it is an ordinary rows rule.
+pub fn pattern_target(stream: &str, field: &str, regex: &str) -> RuleTarget {
+    RuleTarget {
+        kind: RuleKind::Rows,
+        stream_type: StreamType::Logs,
+        stream_name: stream.to_string(),
+        condition: Some(ConditionGroup {
+            filter_type: "group".to_string(),
+            logical_operator: LogicalOperator::And,
+            conditions: vec![ConditionItem::Condition(ConditionItemCondition {
+                column: field.to_string(),
+                operator: Operator::ReMatch,
+                value: Value::String(regex.to_string()),
+                ignore_case: None,
+                case_insensitive: None,
+                logical_operator: LogicalOperator::And,
+            })],
+        }),
+        field: None,
+    }
+}
+
 /// The condition a pipeline keeps: every record the rule does not match, missing fields included;
 /// none for a range test, whose opposite a V2 condition cannot write.
 pub fn kept_condition(valid: &ValidTarget) -> Option<ConditionGroup> {

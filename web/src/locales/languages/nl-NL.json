@@ -41725,7 +41725,8 @@
       "values": "Waardeverdeling",
       "index": "Indexadvies",
       "sensitive": "Gevoelig",
-      "services": "Services"
+      "services": "Services",
+      "patterns": "Patronen"
     },
     "kind": {
       "unused_stream": "Ongebruikte stream",
@@ -41823,7 +41824,12 @@
       "rows24h": "Rijen, 24 u",
       "service": "Service",
       "spans24h": "Spans, 24 u",
-      "errors": "Fouten"
+      "errors": "Fouten",
+      "template": "Sjabloon",
+      "sampleShare": "Aandeel in steekproef",
+      "estRows7d": "Geschat. rijen, 7 d",
+      "estRows7dHelp": "Aandeel in de steekproef maal de rijen van de stream in de laatste 7 dagen",
+      "condition": "Voorwaarde"
     },
     "streams": {
       "all": "Alle",
@@ -41869,7 +41875,8 @@
       "running": "Deze stream wordt geanalyseerd",
       "noSample": "De laatste analyse heeft geen sample geschreven: geen van de bestanden die ze uit de laatste 7 dagen koos, kon worden gelezen. De stream heeft mogelijk te weinig recente gegevens; probeer het later opnieuw.",
       "runningHelp": "Het sample kan wachten tot er een vrije sample-slot is. Deze pagina wordt bijgewerkt zodra het binnen is.",
-      "failed": "Kon de analyse niet starten: {message}"
+      "failed": "Kon de analyse niet starten: {message}",
+      "patternsReason": "Logpatronen worden gewonnen uit een steekproef van rijen, die deze stream nog niet heeft."
     },
     "values": {
       "about": "Over deze velden",
@@ -42229,6 +42236,28 @@
       "pipeline": "pipeline",
       "anomaly_detection": "anomaliedetectie",
       "saved_views": "opgeslagen weergaven"
+    },
+    "patterns": {
+      "about": "Over deze patronen",
+      "aboutLine": "Patronen worden gewonnen uit de steekproefrijen van één volledige-tekstzoekveld. Elk patroon krijgt een voorwaarde die uit zijn sjabloon is opgebouwd; die is exact als ze alle steekproefrijen van het patroon en weinig andere trof.",
+      "estimateLine": "De schatting voor 7 dagen is het aandeel van het patroon in de steekproef maal de rijen van de stream in de laatste 7 dagen. Bij het openen van een exact patroon worden de rijen geteld die aan de voorwaarde voldoen.",
+      "period": "Patronen van {field}: {rows} steekproefrijen, {time}",
+      "periodNoField": "Geen volledige-tekstzoekveld in de steekproef",
+      "failed": "Uit de laatste steekproef konden geen patronen worden gewonnen: {message}",
+      "partlyMined": "De patronen komen uit {mined} van {sampled} steekproefrijen: het steekproefgeheugen van de node was vol.",
+      "loadFailed": "Kan de patronen niet laden",
+      "notInLatest": "Niet in de laatste steekproef; laatst gezien {date}",
+      "exact": "Exact",
+      "noExact": "Geen exacte voorwaarde",
+      "none": "Geen patroon gevonden in de steekproef",
+      "noTextField": "Deze stream heeft geen volledige-tekstzoekveld, dus er worden geen patronen gewonnen",
+      "rest": "Rijen in geen enkel vermeld patroon: {share} van de steekproef",
+      "countFailed": "Kan de rijen niet tellen: {message}",
+      "matched": "{count} rij voldoet aan deze voorwaarde in de laatste 7 dagen ({share} van de stream) | {count} rijen voldoen aan deze voorwaarde in de laatste 7 dagen ({share} van de stream)",
+      "viewInLogs": "Bekijken in Logs",
+      "noExactHelp": "Dit sjabloon geeft geen exacte voorwaarde: het miste enkele steekproefrijen van het patroon, trof te veel andere of heeft geen woord om op te zoeken. Alleen het aandeel in de steekproef wordt getoond, zonder telling en zonder verwijderen.",
+      "dayValue": "{count} rij | {count} rijen",
+      "estimate": "≈ {count}"
     }
   },
   "secrets": {

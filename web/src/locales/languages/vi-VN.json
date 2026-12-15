@@ -41725,7 +41725,8 @@
       "values": "Phân bố giá trị",
       "index": "Đề xuất chỉ mục",
       "sensitive": "Nhạy cảm",
-      "services": "Dịch vụ"
+      "services": "Dịch vụ",
+      "patterns": "Mẫu"
     },
     "kind": {
       "unused_stream": "Stream không được sử dụng",
@@ -41823,7 +41824,12 @@
       "rows24h": "Số dòng, 24 giờ",
       "service": "Dịch vụ",
       "spans24h": "Số span, 24 giờ",
-      "errors": "Lỗi"
+      "errors": "Lỗi",
+      "template": "Khuôn",
+      "sampleShare": "Tỷ lệ trong mẫu lấy",
+      "estRows7d": "Số hàng ước tính, 7 ngày",
+      "estRows7dHelp": "Tỷ lệ trong mẫu lấy nhân với số hàng của luồng trong 7 ngày qua",
+      "condition": "Điều kiện"
     },
     "streams": {
       "all": "Tất cả",
@@ -41869,7 +41875,8 @@
       "running": "Đang phân tích stream này",
       "noSample": "Lần phân tích trước không ghi được mẫu: không tệp nào trong số các tệp nó chọn từ 7 ngày qua có thể đọc được. Stream có thể có quá ít dữ liệu gần đây; hãy thử lại sau.",
       "runningHelp": "Mẫu có thể phải chờ một suất lấy mẫu trống. Trang này sẽ cập nhật khi mẫu hoàn tất.",
-      "failed": "Không thể bắt đầu phân tích: {message}"
+      "failed": "Không thể bắt đầu phân tích: {message}",
+      "patternsReason": "Các mẫu log được khai thác từ một mẫu các hàng, mà luồng này chưa có."
     },
     "values": {
       "about": "Về các trường này",
@@ -42229,6 +42236,28 @@
       "pipeline": "pipeline",
       "anomaly_detection": "phát hiện bất thường",
       "saved_views": "chế độ xem đã lưu"
+    },
+    "patterns": {
+      "about": "Về các mẫu này",
+      "aboutLine": "Các mẫu được khai thác từ các hàng được lấy mẫu của một trường tìm kiếm toàn văn. Mỗi mẫu có một điều kiện dựng từ khuôn của nó; điều kiện là chính xác khi khớp với tất cả các hàng được lấy mẫu của mẫu và rất ít hàng khác.",
+      "estimateLine": "Ước tính 7 ngày là tỷ lệ của mẫu trong mẫu lấy nhân với số hàng của luồng trong 7 ngày qua. Mở một mẫu chính xác sẽ đếm các hàng khớp với điều kiện của nó.",
+      "period": "Các mẫu của {field}: {rows} hàng được lấy mẫu, {time}",
+      "periodNoField": "Không có trường tìm kiếm toàn văn trong mẫu lấy",
+      "failed": "Không thể khai thác mẫu từ mẫu lấy mới nhất: {message}",
+      "partlyMined": "Các mẫu đến từ {mined} trên {sampled} hàng được lấy mẫu: bộ nhớ lấy mẫu của nút đã đầy.",
+      "loadFailed": "Không thể tải các mẫu",
+      "notInLatest": "Không có trong mẫu lấy mới nhất; thấy lần cuối {date}",
+      "exact": "Chính xác",
+      "noExact": "Không có điều kiện chính xác",
+      "none": "Không tìm thấy mẫu nào trong mẫu lấy",
+      "noTextField": "Luồng này không có trường tìm kiếm toàn văn nên không khai thác mẫu",
+      "rest": "Các hàng không thuộc mẫu nào được liệt kê: {share} của mẫu lấy",
+      "countFailed": "Không thể đếm các hàng: {message}",
+      "matched": "{count} hàng khớp với điều kiện này trong 7 ngày qua ({share} của luồng) | {count} hàng khớp với điều kiện này trong 7 ngày qua ({share} của luồng)",
+      "viewInLogs": "Xem trong Logs",
+      "noExactHelp": "Khuôn này không cho điều kiện chính xác: nó bỏ sót một số hàng được lấy mẫu của mẫu, khớp với quá nhiều hàng khác hoặc không có từ nào để tìm. Chỉ hiển thị tỷ lệ trong mẫu lấy, không có số đếm và không có loại bỏ.",
+      "dayValue": "{count} hàng | {count} hàng",
+      "estimate": "≈ {count}"
     }
   },
   "secrets": {

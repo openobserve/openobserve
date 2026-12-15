@@ -41725,7 +41725,8 @@
       "values": "值分布",
       "index": "索引建议",
       "sensitive": "敏感",
-      "services": "服务"
+      "services": "服务",
+      "patterns": "模式"
     },
     "kind": {
       "unused_stream": "未使用的数据流",
@@ -41823,7 +41824,12 @@
       "rows24h": "行数，24 小时",
       "service": "服务",
       "spans24h": "Span 数，24 小时",
-      "errors": "错误数"
+      "errors": "错误数",
+      "template": "模板",
+      "sampleShare": "样本占比",
+      "estRows7d": "估算行数（7 天）",
+      "estRows7dHelp": "样本占比乘以数据流最近 7 天的行数",
+      "condition": "条件"
     },
     "streams": {
       "all": "全部",
@@ -41869,7 +41875,8 @@
       "running": "正在分析此数据流",
       "noSample": "上次分析未写入采样：它从最近 7 天挑选的文件均无法读取。该数据流最近的数据可能太少；请稍后重试。",
       "runningHelp": "采样可能需要等待空闲的采样时段。采样完成后此页面会更新。",
-      "failed": "无法启动分析：{message}"
+      "failed": "无法启动分析：{message}",
+      "patternsReason": "日志模式从行样本中挖掘，此数据流还没有样本。"
     },
     "values": {
       "about": "关于这些字段",
@@ -42229,6 +42236,28 @@
       "pipeline": "流水线",
       "anomaly_detection": "异常检测",
       "saved_views": "已保存视图"
+    },
+    "patterns": {
+      "about": "关于这些模式",
+      "aboutLine": "模式从一个全文检索字段的采样行中挖掘。每个模式都有一个由模板生成的条件；当它匹配该模式的全部采样行且很少匹配其他行时，即为精确条件。",
+      "estimateLine": "7 天估算值是该模式在样本中的占比乘以数据流最近 7 天的行数。打开一个精确模式会统计匹配其条件的行数。",
+      "period": "{field} 的模式：{rows} 个采样行，{time}",
+      "periodNoField": "样本中没有全文检索字段",
+      "failed": "无法从最新样本中挖掘模式：{message}",
+      "partlyMined": "模式来自 {sampled} 个采样行中的 {mined} 个：节点的采样内存已满。",
+      "loadFailed": "无法加载模式",
+      "notInLatest": "不在最新样本中；最后出现于 {date}",
+      "exact": "精确",
+      "noExact": "无精确条件",
+      "none": "样本中未发现模式",
+      "noTextField": "此数据流没有全文检索字段，因此不挖掘模式",
+      "rest": "不属于所列模式的行：占样本的 {share}",
+      "countFailed": "无法统计行数：{message}",
+      "matched": "最近 7 天有 {count} 行匹配此条件（占数据流的 {share}） | 最近 7 天有 {count} 行匹配此条件（占数据流的 {share}）",
+      "viewInLogs": "在日志中查看",
+      "noExactHelp": "此模板无法生成精确条件：它漏掉了该模式的部分采样行、匹配了过多其他行，或没有可搜索的词。仅显示其样本占比，没有计数，也不能丢弃。",
+      "dayValue": "{count} 行 | {count} 行",
+      "estimate": "≈ {count}"
     }
   },
   "secrets": {
