@@ -1552,7 +1552,6 @@
     "autoRefreshWithValue": "تحديث تلقائي: {value}",
     "autoRefreshTrigger": "تلقائي: {interval}",
     "searchHistory": "سجل البحث",
-    "usageCostHistory": "سجل الاستخدام والتكلفة",
     "createScheduledSearch": "إنشاء البحث المجدول",
     "listScheduledSearch": "البحث المجدول في القائمة",
     "scheduleSearchJob": "جدولة مهمة بحث",
@@ -20344,11 +20343,11 @@
     "select_detect_at_option": "يرجى اختيار خيار الكشف عند"
   },
   "search_history": {
-    "title": "سجل الاستخدام والتكلفة",
+    "title": "سجل البحث",
     "get_history": "احصل على التاريخ",
     "executed_at": "تم إعدامه في",
     "sql_query": "SQL استعلام",
-    "delayMessage": "قد يتأخر سجل الاستخدام والتكلفة بمقدار"
+    "delayMessage": "قد يتأخر سجل البحث بمقدار"
   },
   "correlation": {
     "alertMarker": "التنبيه",
@@ -26056,7 +26055,7 @@
       "nodes": "العقد",
       "modelPricing": "تسعير النماذج",
       "searchSchedulers": "مُجدولات البحث",
-      "searchHistory": "سجل الاستخدام والتكلفة",
+      "searchHistory": "سجل البحث",
       "sessions": "الجلسات",
       "evalTemplates": "التقييمات الإلكترونية — القوالب",
       "scorers": "التقييمات عبر الإنترنت — أدوات التقييم",
@@ -26151,7 +26150,7 @@
       "alertSourcesRefresh": "تحديث القائمة",
       "alertTemplatesAdd": "إضافة قالب جديد",
       "alertTemplatesRefresh": "تحديث القائمة",
-      "logsSearchHistory": "افتح سجل الاستخدام والتكلفة",
+      "logsSearchHistory": "فتح سجل البحث",
       "alertsImport": "استيراد تنبيه",
       "panelEditorRun": "تشغيل / تطبيق استعلام",
       "panelEditorSave": "حفظ ومتابعة التحرير",

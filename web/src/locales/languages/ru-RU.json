@@ -1552,7 +1552,6 @@
     "autoRefreshWithValue": "Автообновление: {value}",
     "autoRefreshTrigger": "Авто: {interval}",
     "searchHistory": "История поиска",
-    "usageCostHistory": "История использования и затрат",
     "createScheduledSearch": "Создать запланированный поиск",
     "listScheduledSearch": "Список запланированных поисков",
     "scheduleSearchJob": "Запланировать задачу поиска",
@@ -20344,11 +20343,11 @@
     "select_detect_at_option": "Пожалуйста, выберите опцию 'Обнаружить на'"
   },
   "search_history": {
-    "title": "История использования и затрат",
+    "title": "История поиска",
     "get_history": "Получить историю",
     "executed_at": "Выполнено в",
     "sql_query": "SQL-запрос",
-    "delayMessage": "История использования и затрат может задерживаться на"
+    "delayMessage": "История поиска может задерживаться на"
   },
   "correlation": {
     "alertMarker": "Оповещение",
@@ -26056,7 +26055,7 @@
       "nodes": "Узлы",
       "modelPricing": "Ценообразование моделей",
       "searchSchedulers": "Планировщики поиска",
-      "searchHistory": "История использования и затрат",
+      "searchHistory": "История поиска",
       "sessions": "Сессии",
       "evalTemplates": "Онлайн-оценки — Шаблоны",
       "scorers": "Онлайн-оценки — Оценщики",
@@ -26151,7 +26150,7 @@
       "alertSourcesRefresh": "Обновить список",
       "alertTemplatesAdd": "Добавить новый шаблон",
       "alertTemplatesRefresh": "Обновить список",
-      "logsSearchHistory": "Открыть историю использования и затрат",
+      "logsSearchHistory": "Открыть историю поиска",
       "alertsImport": "Импортировать оповещение",
       "panelEditorRun": "Выполнить / применить запрос",
       "panelEditorSave": "Сохранить и продолжить редактирование",

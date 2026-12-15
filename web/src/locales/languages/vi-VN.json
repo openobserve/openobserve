@@ -1552,7 +1552,6 @@
     "autoRefreshWithValue": "Tự động làm mới: {value}",
     "autoRefreshTrigger": "Tự động: {interval}",
     "searchHistory": "Lịch sử tìm kiếm",
-    "usageCostHistory": "Lịch sử sử dụng & chi phí",
     "createScheduledSearch": "Tạo tìm kiếm theo lịch",
     "listScheduledSearch": "Danh sách tìm kiếm theo lịch",
     "scheduleSearchJob": "Lên lịch công việc tìm kiếm",
@@ -20344,11 +20343,11 @@
     "select_detect_at_option": "Vui lòng chọn tùy chọn phát hiện tại"
   },
   "search_history": {
-    "title": "Lịch sử sử dụng & chi phí",
+    "title": "Lịch sử tìm kiếm",
     "get_history": "Lấy lịch sử",
     "executed_at": "Thực thi lúc",
     "sql_query": "Truy vấn SQL",
-    "delayMessage": "Lịch sử sử dụng & chi phí có thể bị trễ"
+    "delayMessage": "Lịch sử tìm kiếm có thể bị chậm trễ bởi"
   },
   "correlation": {
     "alertMarker": "Cảnh báo",
@@ -26056,7 +26055,7 @@
       "nodes": "Nút",
       "modelPricing": "Định giá mô hình",
       "searchSchedulers": "Bộ lập lịch tìm kiếm",
-      "searchHistory": "Lịch sử sử dụng & chi phí",
+      "searchHistory": "Lịch sử tìm kiếm",
       "sessions": "Phiên",
       "evalTemplates": "Đánh giá trực tuyến — Mẫu",
       "scorers": "Đánh giá trực tuyến — Bộ chấm điểm",
@@ -26151,7 +26150,7 @@
       "alertSourcesRefresh": "Làm mới danh sách",
       "alertTemplatesAdd": "Thêm mẫu mới",
       "alertTemplatesRefresh": "Làm mới danh sách",
-      "logsSearchHistory": "Mở lịch sử sử dụng & chi phí",
+      "logsSearchHistory": "Mở lịch sử tìm kiếm",
       "alertsImport": "Nhập cảnh báo",
       "panelEditorRun": "Chạy / áp dụng truy vấn",
       "panelEditorSave": "Lưu và tiếp tục chỉnh sửa",
