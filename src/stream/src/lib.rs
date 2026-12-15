@@ -304,22 +304,29 @@ pub async fn create_stream(
     }
     let schema = Schema::new(fields);
     let min_ts = now_micros();
-    let new_schema =
-        match infra::schema::merge(org_id, stream_name, stream_type, &schema, Some(min_ts)).await {
-            Ok(Some((s, _))) => s,
-            Ok(None) => {
-                return Ok(MetaHttpResponse::error_with_header(
-                    http::StatusCode::INTERNAL_SERVER_ERROR,
-                    "error in creating stream: created schema is empty",
-                ));
-            }
-            Err(e) => {
-                return Ok(MetaHttpResponse::error_with_header(
-                    http::StatusCode::INTERNAL_SERVER_ERROR,
-                    format!("error in creating stream: {e}"),
-                ));
-            }
-        };
+    let (new_schema, change) = match infra::schema::merge_with_change(
+        org_id,
+        stream_name,
+        stream_type,
+        &schema,
+        Some(min_ts),
+    )
+    .await
+    {
+        Ok(Some((s, _, change))) => (s, change),
+        Ok(None) => {
+            return Ok(MetaHttpResponse::error_with_header(
+                http::StatusCode::INTERNAL_SERVER_ERROR,
+                "error in creating stream: created schema is empty",
+            ));
+        }
+        Err(e) => {
+            return Ok(MetaHttpResponse::error_with_header(
+                http::StatusCode::INTERNAL_SERVER_ERROR,
+                format!("error in creating stream: {e}"),
+            ));
+        }
+    };
 
     // check if UDS is enabled, then need add the fields to UDS
     let cfg = get_config();
@@ -341,6 +348,18 @@ pub async fn create_stream(
 
     // the level of a day is only ever written from the next day on, a body could rewrite the past
     stream.settings.partition_time_level = Default::default();
+
+    // Only a newly created stream can rule out older records with future timestamps.
+    stream
+        .settings
+        .index_fields_updated_at
+        .remove(config::ALL_VALUES_COL_NAME);
+    if stream.settings.index_all_values && change == infra::schema::MergeChange::Created {
+        stream
+            .settings
+            .index_fields_updated_at
+            .insert(config::ALL_VALUES_COL_NAME.into(), min_ts);
+    }
 
     // create the stream settings
     let resp = save_stream_settings(org_id, stream_name, stream_type, stream.settings).await?;
@@ -2394,6 +2413,30 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(resp.status(), http::StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn all_values_on_a_new_stream_is_covered_immediately() {
+        let _ = infra::db::create_table().await;
+        let before = now_micros();
+        let name = &format!("new_all_values_{before}");
+        let stream = StreamCreate {
+            fields: Vec::new(),
+            settings: StreamSettings {
+                index_all_values: true,
+                index_fields_updated_at: [(config::ALL_VALUES_COL_NAME.into(), 1)]
+                    .into_iter()
+                    .collect(),
+                ..Default::default()
+            },
+        };
+        let response = create_stream(SETTINGS_TEST_ORG, name, StreamType::Logs, stream)
+            .await
+            .unwrap();
+        assert_eq!(response.status(), http::StatusCode::OK);
+        let settings = settings_test_stream(name).await;
+        let since = settings.index_fields_updated_at[config::ALL_VALUES_COL_NAME];
+        assert!((before..=now_micros()).contains(&since));
     }
 
     #[tokio::test]

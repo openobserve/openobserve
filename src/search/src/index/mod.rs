@@ -39,13 +39,15 @@ pub struct IndexCondition {
     /// The stream's full text search fields, which `match_all` searches when
     /// DataFusion evaluates the condition.
     pub fts_fields: Vec<String>,
+    /// Earlier files can mix terms from different full-text sources in the same index.
+    pub fts_indexed_since: Option<i64>,
 }
 
 impl IndexCondition {
     pub fn new(fts_fields: Vec<String>) -> Self {
         IndexCondition {
-            conditions: Vec::new(),
             fts_fields,
+            ..Default::default()
         }
     }
 

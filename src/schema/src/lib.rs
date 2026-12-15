@@ -304,7 +304,12 @@ async fn persist_stream_settings(
         .collect::<HashSet<_>>();
     let previous_settings = unwrap_stream_settings(schema);
 
-    normalize_stream_settings(&mut settings, previous_settings.as_ref(), now_micros());
+    normalize_stream_settings(
+        &mut settings,
+        previous_settings.as_ref(),
+        now_micros(),
+        cfg.limit.ingest_allowed_in_future_micro,
+    );
 
     let required_fields = required_uds_fields(stream_type);
     if !settings.defined_schema_fields.is_empty() {
@@ -548,6 +553,7 @@ fn normalize_stream_settings(
     settings: &mut StreamSettings,
     previous: Option<&StreamSettings>,
     now: i64,
+    future_micros: i64,
 ) {
     dedup_preserve_order(&mut settings.full_text_search_keys);
     dedup_preserve_order(&mut settings.index_fields);
@@ -584,6 +590,10 @@ fn normalize_stream_settings(
         settings.index_fields.extend(missing_index);
     }
 
+    let created = settings
+        .index_fields_updated_at
+        .remove(ALL_VALUES_COL_NAME)
+        .filter(|_| previous.is_none() && settings.index_all_values);
     if !settings.index_fields_updated_at.is_empty() {
         let indexed = settings
             .full_text_search_keys
@@ -606,12 +616,15 @@ fn normalize_stream_settings(
         .filter(|s| s.index_all_values == settings.index_all_values)
         .and_then(|s| s.index_fields_updated_at.get(field))
         .copied()
+        .or(created)
         .filter(|ts| *ts > 0);
     if settings.index_all_values || previous.is_some_and(|s| s.index_all_values) || since.is_some()
     {
+        // Ingestion accepts event timestamps through the future limit inclusively.
+        let safe_start = now.saturating_add(future_micros.max(0)).saturating_add(1);
         settings
             .index_fields_updated_at
-            .insert(field.into(), since.unwrap_or(now));
+            .insert(field.into(), since.unwrap_or(safe_start));
     }
 }
 
@@ -1298,20 +1311,45 @@ mod tests {
     }
 
     #[test]
+    fn all_values_protects_preexisting_future_rows() {
+        use infra::schema::{all_values_covers, get_fts_fields_for_range};
+        let mut settings = StreamSettings {
+            index_all_values: true,
+            full_text_search_keys: vec!["message".into()],
+            ..Default::default()
+        };
+        let schema = Schema::new(vec![
+            Field::new("message", DataType::Utf8, true),
+            Field::new(ALL_VALUES_COL_NAME, DataType::Utf8, true),
+        ]);
+        normalize_stream_settings(&mut settings, None, 100, 50);
+        let settings = Some(settings);
+        let fields = get_fts_fields_for_range(&settings, StreamType::Logs, &schema, 150);
+        assert!(fields.iter().any(|s| s == "message"));
+        assert!(!all_values_covers(
+            &settings,
+            StreamType::Logs,
+            &schema,
+            110
+        ));
+        assert!(all_values_covers(&settings, StreamType::Logs, &schema, 151));
+    }
+
+    #[test]
     fn all_values_cutoff_follows_enablement() {
         let mut settings = StreamSettings {
             index_all_values: true,
             ..Default::default()
         };
-        normalize_stream_settings(&mut settings, None, 100);
-        assert_eq!(settings.index_fields_updated_at[ALL_VALUES_COL_NAME], 100);
+        normalize_stream_settings(&mut settings, None, 100, 50);
+        assert_eq!(settings.index_fields_updated_at[ALL_VALUES_COL_NAME], 151);
         let previous = settings.clone();
         settings.index_fields_updated_at.clear();
-        normalize_stream_settings(&mut settings, Some(&previous), 200);
-        assert_eq!(settings.index_fields_updated_at[ALL_VALUES_COL_NAME], 100);
+        normalize_stream_settings(&mut settings, Some(&previous), 200, 50);
+        assert_eq!(settings.index_fields_updated_at[ALL_VALUES_COL_NAME], 151);
 
         settings.index_all_values = false;
-        normalize_stream_settings(&mut settings, Some(&previous), 300);
+        normalize_stream_settings(&mut settings, Some(&previous), 300, 50);
         assert!(
             !settings
                 .index_fields_updated_at
@@ -1319,12 +1357,12 @@ mod tests {
         );
         assert_eq!(
             settings.index_fields_updated_at[INDEX_FIELD_NAME_FOR_ALL],
-            300
+            351
         );
         let previous = settings.clone();
         settings.index_all_values = true;
-        normalize_stream_settings(&mut settings, Some(&previous), 400);
-        assert_eq!(settings.index_fields_updated_at[ALL_VALUES_COL_NAME], 400);
+        normalize_stream_settings(&mut settings, Some(&previous), 400, 50);
+        assert_eq!(settings.index_fields_updated_at[ALL_VALUES_COL_NAME], 451);
         assert!(
             !settings
                 .index_fields_updated_at
@@ -1346,7 +1384,7 @@ mod tests {
             .index_fields_updated_at
             .insert("removed".to_string(), 200);
 
-        normalize_stream_settings(&mut settings, None, 300);
+        normalize_stream_settings(&mut settings, None, 300, 0);
 
         assert_eq!(settings.index_fields, vec!["a", "b"]);
         assert_eq!(settings.bloom_filter_fields, vec!["b"]);

@@ -501,6 +501,10 @@ mod tests {
             let scan = find_empty_exec(&indexed).unwrap().plan().schema();
             assert_eq!(scan.index_of("message").is_ok(), !covered);
             assert_eq!(
+                index.condition.as_ref().and_then(|c| c.fts_indexed_since),
+                covered.then_some(100)
+            );
+            assert_eq!(
                 index.condition.map(|c| c.fts_fields),
                 covered.then(|| vec![ALL_VALUES_COL_NAME.to_string()])
             );

@@ -125,6 +125,7 @@ mod tests {
             let mut schema = tantivy::schema::Schema::builder();
             let ts = schema.add_i64_field(TIMESTAMP_COL_NAME, FAST | INDEXED);
             let pod = schema.add_text_field("k8s_pod", STRING | FAST);
+            let all = schema.add_text_field(config::INDEX_FIELD_NAME_FOR_ALL, STRING);
             let service = services
                 .as_ref()
                 .map(|_| schema.add_text_field("service_name", STRING | FAST));
@@ -136,6 +137,7 @@ mod tests {
             let rows = services.as_ref().map_or(2, Vec::len);
             for i in 0..rows {
                 let mut document = doc!(ts => 1000i64 + i as i64 * 1000, pod => "pod");
+                document.add_text(all, "timeout");
                 if let Some(field) = service {
                     document.add_text(field, services.as_ref().unwrap()[i]);
                 }
@@ -190,6 +192,46 @@ mod tests {
         let mut condition = IndexCondition::new(Vec::new());
         condition.add_condition(Condition::Equal("service_name".into(), "svc-a".into()));
         condition
+    }
+
+    #[tokio::test]
+    async fn mixed_all_values_file_falls_back_for_counts_and_row_selection() {
+        use arrow::array::{Array, AsArray, RecordBatch, StringArray, StringViewArray};
+        let (mut query, files) = fixture().await;
+        Arc::get_mut(&mut query).unwrap().time_range = (2000, 3000);
+        let file = files[0].clone();
+        let mut condition = IndexCondition::new(vec![config::ALL_VALUES_COL_NAME.into()]);
+        condition.add_condition(Condition::MatchAll("timeout".into()));
+        let aggregate = |condition| {
+            prepare_aggregate(
+                query.clone(),
+                vec![file.clone()],
+                Some(condition),
+                IndexOptimizeMode::SimpleCount,
+            )
+        };
+        let wider = aggregate(condition.clone()).await;
+        assert!(matches!(result(&wider), Some(TantivyMultiResult::Count(1))));
+
+        let values: Arc<dyn Array> = if config::get_config().common.utf8_view_enabled {
+            Arc::new(StringViewArray::from(vec![""]))
+        } else {
+            Arc::new(StringArray::from(vec![""]))
+        };
+        let batch = RecordBatch::try_from_iter([(config::ALL_VALUES_COL_NAME, values)]).unwrap();
+        let filter = condition.to_physical_expr(&batch.schema()).unwrap();
+        let matches = filter.evaluate(&batch).unwrap().into_array(1).unwrap();
+        let unindexed = matches.as_boolean().true_count();
+        assert_eq!(unindexed, 0);
+        condition.fts_indexed_since = Some(2000);
+        let guarded = aggregate(condition.clone()).await;
+        assert!(guarded.answered.is_none());
+        assert_eq!(guarded.fallback_files, std::slice::from_ref(&file));
+        let mut scanned = vec![file];
+        tantivy_search(query, &mut scanned, Some(condition), None)
+            .await
+            .unwrap();
+        assert_eq!(scanned, guarded.fallback_files);
     }
 
     #[tokio::test]

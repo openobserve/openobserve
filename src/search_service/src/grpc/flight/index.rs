@@ -174,8 +174,19 @@ pub(super) fn apply_index_rules(
         index_condition_ref.lock().take();
     }
 
+    let mut condition = index_condition_ref.lock().take();
+    if all_values_only
+        && let Some(condition) = condition.as_mut()
+        && condition.get_schema_fields().contains(ALL_VALUES_COL_NAME)
+    {
+        condition.fts_indexed_since = settings
+            .settings
+            .as_ref()
+            .and_then(|s| s.index_fields_updated_at.get(ALL_VALUES_COL_NAME))
+            .copied();
+    }
     let index = IndexPlan {
-        condition: index_condition_ref.lock().take(),
+        condition,
         mode: index_optimizer_rule_ref.lock().take(),
     };
     Ok((plan, index))
@@ -373,6 +384,7 @@ mod tests {
                     value: "timeout".to_string(),
                 }],
                 fts_fields: vec!["message".to_string()],
+                ..Default::default()
             })
         );
         assert!(index.scan_condition().is_some());
@@ -394,6 +406,16 @@ mod tests {
             let (plan, index) = plan_with_settings(sql, range, &settings, &index_on()).await;
             assert!(index.condition.is_none());
             assert!(plan_text(&plan).contains("LIKE %timeout%"));
+        }
+        let stored = settings.settings.as_mut().unwrap();
+        stored.index_all_values = false;
+        stored.index_fields_updated_at = [(INDEX_FIELD_NAME_FOR_ALL.to_string(), start)]
+            .into_iter()
+            .collect();
+        for (from, indexed) in [(start - 1, false), (start, true)] {
+            let (_, index) =
+                plan_with_settings(sql, (from, start + 1), &settings, &index_on()).await;
+            assert_eq!(index.condition.is_some(), indexed);
         }
     }
 
@@ -451,6 +473,7 @@ mod tests {
                 conditions: vec![Condition::Equal("service".to_string(), "auth".to_string(),)],
                 // filter back evaluates match_all over every FTS field, even one added late
                 fts_fields: vec!["message".to_string()],
+                ..Default::default()
             })
         );
         assert!(plan_text(&plan).contains("LIKE %timeout%"));
