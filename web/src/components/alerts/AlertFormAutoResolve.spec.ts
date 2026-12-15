@@ -66,6 +66,9 @@ const ADD = '[data-test="alert-form-autoresolve-add"]';
 const TITLE = '[data-test="overlay-title"]';
 const row = (id: string) => `[data-test="alert-autoresolve-row-${id}"]`;
 const picker = (name: string) => `[data-test="alert-autoresolve-picker-${name}"]`;
+const block = (name: string) => `[data-test="alert-autoresolve-block-${name}"]`;
+const SWAP = '[data-test="alert-autoresolve-row-swap"]';
+const CLUSTER_REFUSAL = "You need permission to make changes through the Cluster MCP.";
 
 let wrapper: VueWrapper | undefined;
 // What the server holds: a write changes these, and the next read answers with them.
@@ -221,6 +224,84 @@ describe("AlertFormAutoResolve", () => {
 
     expect(w.find(picker("refusal")).text()).toBe("You cannot update this alert.");
     expect(w.find(row("s-scale")).exists()).toBe(false);
+  });
+
+  it("a swap whose add is refused puts the old link back and stays in the picker", async () => {
+    attached = [RESTART];
+    saved = [RESTART, SCALE];
+    const back = { ...RESTART, triggers: [autoresolveSavedTrigger({ id: "t-back" })] };
+    service.removeSavedTrigger.mockImplementation(async () => {
+      attached = [];
+      return axiosReply({ ...RESTART, triggers: [] });
+    });
+    service.addSavedTrigger
+      .mockRejectedValueOnce(autoresolveRefusal(403, CLUSTER_REFUSAL))
+      .mockImplementationOnce(async () => {
+        attached = [back];
+        return axiosReply(back);
+      });
+    const w = await mountSection();
+
+    await w.find(row("s1")).find(SWAP).trigger("click");
+    await w.find(picker("option-s-scale")).trigger("click");
+    await w.find(picker("attach")).trigger("click");
+    await flushPromises();
+
+    expect(service.removeSavedTrigger.mock.calls).toEqual([["default", "s1", "t-here"]]);
+    expect(service.addSavedTrigger.mock.calls).toEqual([
+      ["default", "s-scale", { alert_id: "a-5xx", kind: "alert" }],
+      ["default", "s1", { alert_id: "a-5xx", kind: "alert" }],
+    ]);
+    expect(service.removeSavedTrigger.mock.invocationCallOrder[0]).toBeLessThan(
+      service.addSavedTrigger.mock.invocationCallOrder[0],
+    );
+    expect(w.find(TITLE).text()).toBe("Swap Restart payments pods");
+    expect(w.find(picker("refusal")).text()).toBe(CLUSTER_REFUSAL);
+    expect(w.find(block("not-attached")).exists()).toBe(false);
+
+    service.addSavedTrigger.mockImplementation(async () => {
+      attached = [{ ...SCALE, triggers: [autoresolveSavedTrigger({ id: "t-new" })] }];
+      return axiosReply(attached[0]);
+    });
+    await w.find(picker("attach")).trigger("click");
+    await flushPromises();
+
+    expect(service.removeSavedTrigger.mock.calls[1]).toEqual(["default", "s1", "t-back"]);
+    expect(w.find(row("s-scale")).exists()).toBe(true);
+  });
+
+  it("a swap whose add and put-back are both refused shows the new one as not attached, with Retry", async () => {
+    attached = [RESTART];
+    saved = [RESTART, SCALE];
+    service.removeSavedTrigger.mockImplementation(async () => {
+      attached = [];
+      return axiosReply({ ...RESTART, triggers: [] });
+    });
+    service.addSavedTrigger
+      .mockRejectedValueOnce(autoresolveRefusal(403, CLUSTER_REFUSAL))
+      .mockRejectedValueOnce(autoresolveRefusal(403, "You cannot update this alert."));
+    const w = await mountSection();
+
+    await w.find(row("s1")).find(SWAP).trigger("click");
+    await w.find(picker("option-s-scale")).trigger("click");
+    await w.find(picker("attach")).trigger("click");
+    await flushPromises();
+
+    expect(w.find(TITLE).exists()).toBe(false);
+    expect(w.find(row("s1")).exists()).toBe(false);
+    const failed = w.find(block("not-attached"));
+    expect(failed.text()).toContain("Scale checkout workers");
+    expect(failed.find(block("not-attached-refusal")).text()).toBe(CLUSTER_REFUSAL);
+
+    service.addSavedTrigger.mockImplementation(async () => {
+      attached = [{ ...SCALE, triggers: [autoresolveSavedTrigger({ id: "t-new" })] }];
+      return axiosReply(attached[0]);
+    });
+    await w.find(block("retry")).trigger("click");
+    await flushPromises();
+
+    expect(w.find(block("not-attached")).exists()).toBe(false);
+    expect(w.find(row("s-scale")).exists()).toBe(true);
   });
 
   it("Edit opens the saved AutoResolve with the alerts it starts from", async () => {

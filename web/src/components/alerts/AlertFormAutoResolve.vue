@@ -257,12 +257,22 @@ const onAttach = async (pick: AutoResolveSaved, old: AutoResolveSaved | null) =>
     await attach.mutateAsync({ id: pick.id, alertId: alertId.value, kind: "alert" });
     notAttached.value = null;
   } catch (err) {
-    // A plain pick changed nothing, so the picker says why; a swap already removed the old link.
-    if (!old) {
-      pickRefusal.value = savedRefusal(err, t);
-      return;
+    const refusal = savedRefusal(err, t);
+    if (old && oldLink) {
+      // The old link is already gone: put it back so the alert keeps an AutoResolve.
+      const back = { id: old.id, alertId: alertId.value, kind: "alert" as const };
+      const restored = await attach.mutateAsync(back).catch(() => null);
+      if (!restored) {
+        notAttached.value = { saved: pick, refusal };
+        toList();
+        return;
+      }
+      // The link came back under a new id, which the next swap has to remove.
+      if (swapping.value) swapping.value = restored;
     }
-    notAttached.value = { saved: pick, refusal: savedRefusal(err, t) };
+    // Nothing changed for the alert, so the picker says why.
+    pickRefusal.value = refusal;
+    return;
   }
   toList();
 };
