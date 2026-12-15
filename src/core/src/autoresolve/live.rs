@@ -94,7 +94,8 @@ pub struct AutoResolveSummary {
     pub max_connections: usize,
     pub region: String,
     pub triggers_fire_here: bool,
-    /// False where Slack is off (a super cluster, or the Slack flag), so triggers cannot be on.
+    /// Slack approval is on here. Where false, a run an alert starts asks on its own page, so
+    /// links still work.
     pub slack_approval_available: bool,
     /// The org chose the Slack channel triggered runs ask in; false when Slack is off or its
     /// settings cannot be read.

@@ -81,7 +81,8 @@ pub struct SavedInput {
 #[derive(Debug, Clone, Deserialize, ToSchema)]
 pub struct AttachInput {
     pub alert_id: String,
-    /// `alert` runs it when the alert fires; `incident` proposes it in Slack on a new incident.
+    /// `alert` runs it when the alert fires; `incident` proposes it on a new incident, where a
+    /// person starts it.
     pub kind: TriggerKind,
 }
 
