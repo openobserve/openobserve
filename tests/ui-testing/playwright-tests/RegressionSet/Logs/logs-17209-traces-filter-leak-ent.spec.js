@@ -17,7 +17,8 @@ const ORG = getOrgIdentifier() || "default";
 const RID = uniqueSuffix();
 const TRACE_STREAM = `e2e_17209_t_${RID}`;
 const SPANS = 4;
-const TRACE_FILTER = `k8s_namespace_name='e2e17209nosuch${RID}'`;
+// OTLP ingest stores resource attributes as service_<key>, so k8s.namespace.name is the column service_k8s_namespace_name.
+const TRACE_FILTER = `service_k8s_namespace_name='e2e17209nosuch${RID}'`;
 
 test.describe("Saved Traces filters do not leak into Logs (#17209, enterprise)", () => {
   let pm;
