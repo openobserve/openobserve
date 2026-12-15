@@ -130,6 +130,7 @@
       "dashboard-config-funnel.spec.js",
       "dashboard-config-gauge-maps.spec.js",
       "dashboard-config-heatmap.spec.js",
+      "dashboard-config-hostmap.spec.js",
       "dashboard-config-logs.spec.js",
       "dashboard-config-promql.spec.js",
       "dashboard-config-state-timeline.spec.js",

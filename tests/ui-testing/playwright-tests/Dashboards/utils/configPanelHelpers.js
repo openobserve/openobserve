@@ -6,7 +6,14 @@
 
 import * as crypto from "crypto";
 import { setupTestDashboard, deleteDashboard } from "./dashCreation.js";
-import { ingestionForMaps, ingestionForStateTimeline, LOGS_PANEL_STREAM, logsPanelStarterSql } from "./dashIngestion.js";
+import {
+  ingestionForMaps,
+  ingestionForStateTimeline,
+  ingestionForHostmap,
+  HOSTMAP_STREAM,
+  LOGS_PANEL_STREAM,
+  logsPanelStarterSql,
+} from "./dashIngestion.js";
 import testLogger from '../../utils/test-logger.js';
 
 // ---------------------------------------------------------------------------
@@ -334,6 +341,25 @@ export async function setupStateTimelinePanelWithConfig(page, pm, dashboardName,
   await pm.dashboardPanelActions.applyDashboardBtn();
   await pm.dashboardPanelConfigs.openConfigPanel();
   testLogger.info("State timeline panel with config ready", { dashboardName, panelName });
+}
+
+/** SQL host map: one cell per host (max cpu), grouped by rack; config sidebar opened. */
+export async function setupHostmapPanelWithConfig(page, pm, dashboardName, panelName = "Test Panel") {
+  await ingestionForHostmap(page);
+  await setupTestDashboard(page, pm, dashboardName);
+  await pm.dashboardCreate.addPanel();
+  await pm.chartTypeSelector.selectChartType("hostmap");
+  await pm.chartTypeSelector.selectStreamType("logs");
+  await pm.chartTypeSelector.selectStream(HOSTMAP_STREAM);
+  // Host map takes one Value field, so the seeded count is replaced by the numeric cpu field.
+  await pm.chartTypeSelector.removeField("y_axis_1", "y");
+  await pm.chartTypeSelector.searchAndAddField("host", "x");
+  await pm.chartTypeSelector.searchAndAddField("cpu", "y");
+  await pm.chartTypeSelector.searchAndAddField("rack", "b");
+  await pm.dashboardPanelActions.addPanelName(panelName);
+  await pm.dashboardPanelActions.applyDashboardBtn();
+  await pm.dashboardPanelConfigs.openConfigPanel();
+  testLogger.info("Host map panel with config ready", { dashboardName, panelName });
 }
 
 /**

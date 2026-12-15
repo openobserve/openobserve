@@ -181,6 +181,19 @@ export default class DashboardPanelConfigs {
     this.stateTimelineShowStateText = page.locator('[data-test="dashboard-config-state-timeline-show-state-text"]');
     this.stateValueAlign = page.locator(`[data-test="${this.stateValueAlignId}"]`);
     this.stateValueAlignOptions = page.locator(`[data-test="${this.stateValueAlignId}-option"]`);
+
+    //Host map locators: the toggle groups' base ids, keyed by the control name the spec passes in
+    this.hostmapToggleIds = {
+      reduction: "dashboard-config-hostmap-reduction",
+      groupSort: "dashboard-config-hostmap-group-sort",
+      cellSort: "dashboard-config-hostmap-cell-sort",
+      cellShape: "dashboard-config-hostmap-cell-shape",
+      cellLabel: "dashboard-config-hostmap-cell-label",
+    };
+    this.hostmapEntityLabel = page.locator('[data-test="dashboard-config-hostmap-entity-label"]');
+    this.hostmapGroupByFirst = page.locator('[data-test="dashboard-config-hostmap-group-by-1"]');
+    this.hostmapGroupBySecond = page.locator('[data-test="dashboard-config-hostmap-group-by-2"]');
+    this.hostmapCellLabelHint = page.locator('[data-test="dashboard-config-hostmap-cell-label-hint"]');
     //Distribution locators (OInput wrapper, its inner -field input and -error message)
     this.distributionBucketCount = page.locator('[data-test="dashboard-config-distribution_bucket_count"]');
     this.distributionBucketCountField = page.locator('[data-test="dashboard-config-distribution_bucket_count-field"]');
@@ -1457,6 +1470,33 @@ export default class DashboardPanelConfigs {
     await this.scrollSidebarToElement(this.stateValueAlign);
     await this.stateValueAlignOptions.first().waitFor({ state: "visible", timeout: 10000 });
     return this.stateValueAlignOptions.evaluateAll((els) => els.map((el) => el.getAttribute("data-test-label")));
+  }
+
+  hostmapToggle(control) {
+    const id = this.hostmapToggleIds[control];
+    if (!id) throw new Error(`Unknown host map control: ${control}`);
+    return this.page.locator(`[data-test="${id}"]`);
+  }
+
+  async selectHostmapOption(control, label, value) {
+    const toggle = this.hostmapToggle(control);
+    await this.scrollSidebarToElement(toggle);
+    await this._clickVirtualOption(this.hostmapToggleIds[control], label);
+    await expect(toggle).toHaveAttribute("data-test-selected-value", value);
+  }
+
+  /** Assert a host map toggle's committed value, retrying while a reopened panel hydrates. */
+  async expectHostmapOption(control, value) {
+    const toggle = this.hostmapToggle(control);
+    await this.scrollSidebarToElement(toggle);
+    await expect(toggle).toHaveAttribute("data-test-selected-value", value, { timeout: 15000 });
+  }
+
+  async getHostmapOptionLabels(control) {
+    const options = this.page.locator(`[data-test="${this.hostmapToggleIds[control]}-option"]`);
+    await this.scrollSidebarToElement(this.hostmapToggle(control));
+    await options.first().waitFor({ state: "visible", timeout: 10000 });
+    return options.evaluateAll((els) => els.map((el) => el.getAttribute("data-test-label")));
   }
 
   /** Assert a config OSelect's committed value, retrying while a reopened panel hydrates. */
