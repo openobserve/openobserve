@@ -139,7 +139,19 @@ export function tracesQueryNotRun(
   return searchObj.meta.lastRunSignature !== tracesSearchRunSignature(searchObj);
 }
 
-/** True when auto-run is off (or SQL Mode is on) and the state differs from the last Run, so the edit waits for Run. */
+/** True when the last Run was this query on this stream and in this mode, whatever its time range. */
+export function tracesQueryRanLast(
+  searchObj: Parameters<typeof tracesSearchRunSignature>[0] & {
+    meta: { lastRunSignature?: string | null };
+  },
+): boolean {
+  const lastRun = searchObj.meta.lastRunSignature;
+  if (!lastRun) return false;
+  const queryOf = (signature: string) => JSON.stringify(JSON.parse(signature).slice(0, 3));
+  return queryOf(lastRun) === queryOf(tracesSearchRunSignature(searchObj));
+}
+
+/** True when the state differs from the last Run and auto-run is off, or SQL Mode is on, where an edit waits for Run. */
 export function tracesRunIsStaged(
   searchObj: Parameters<typeof tracesSearchRunSignature>[0] & {
     meta: { liveMode?: boolean; lastRunSignature?: string | null };

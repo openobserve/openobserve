@@ -931,6 +931,7 @@ import {
   isDatetimeChanged,
   tracesEditorIsStaged,
   tracesQueryNotRun,
+  tracesQueryRanLast,
   tracesRunIsStaged,
   tracesSqlExportRows,
   tracesToolbarLayout,
@@ -1556,6 +1557,8 @@ export default defineComponent({
     // In the Traces view the switch moves to Spans; off keeps the SQL text and runs the filter at once.
     const setSqlMode = (on: boolean) => {
       if (on === searchObj.meta.sqlMode) return;
+      // A time change still waiting to search was made in the other mode.
+      triggerAbsoluteQueryDebounced.cancel();
       if (on && searchObj.meta.searchMode !== "spans") {
         sqlSwitchKey.value++;
         moreMenuOpen.value = false;
@@ -1573,11 +1576,16 @@ export default defineComponent({
       if (sqlTexts.sql) toast({ message: t("traces.sqlMode.sqlKept"), variant: "info" });
     };
 
-    // Typed SQL always waits for Run, so auto-run never fires in SQL mode.
+    // SQL the user typed or brought back waits for Run; the last run's SQL or an untouched pre-fill can re-run.
+    const sqlCanAutoRun = () => {
+      const sql = String(searchObj.data.editorValue ?? "").trim();
+      return !!sql && (sql === sqlTexts.prefill?.trim() || tracesQueryRanLast(searchObj));
+    };
+
     const autoRunOn = () =>
       !!store.state.zoConfig?.auto_query_enabled &&
       searchObj.meta.liveMode &&
-      !searchObj.meta.sqlMode;
+      (!searchObj.meta.sqlMode || sqlCanAutoRun());
 
     // Debounced query trigger for absolute time when auto-run is enabled.
     // Gives the user 2.5s to finish typing start/end time before firing.

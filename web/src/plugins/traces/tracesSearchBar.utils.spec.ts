@@ -284,7 +284,7 @@ describe("tracesRunIsStaged", () => {
     expect(tracesRunIsStaged(searchObj("service_name = 'a'", false), false)).toBe(false);
   });
 
-  it("is staged in SQL Mode even when auto-run is on, since typed SQL never auto-runs", () => {
+  it("is staged in SQL Mode even when auto-run is on, since edited SQL waits for Run", () => {
     const obj = searchObj("service_name = 'a'", true);
     obj.meta.sqlMode = true;
     obj.meta.lastRunSignature = tracesSearchRunSignature(obj);

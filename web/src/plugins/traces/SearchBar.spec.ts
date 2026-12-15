@@ -4735,23 +4735,124 @@ describe("SearchBar", () => {
       ]);
     });
 
-    it("waits for Run on a date change even with auto-run on", async () => {
-      store.state.zoConfig = { auto_query_enabled: true };
-      searchObjInstance.meta.liveMode = true;
-      searchObjInstance.meta.sqlMode = true;
-      wrapper = mountSearchBar();
-      await flushPromises();
-      searchObjInstance.data.datetime.relativeTimePeriod = "15m";
+    describe("a time change with auto-run on", () => {
+      const ran = `SELECT * FROM "default" WHERE a = 1`;
 
-      await (wrapper.vm as any).updateDateTime({
-        startTime: 0,
-        endTime: 0,
-        relativeTimePeriod: "1h",
-        valueType: "relative",
-        userChangedValue: true,
+      const mountAutoRun = async () => {
+        store.state.zoConfig = { auto_query_enabled: true };
+        searchObjInstance.meta.liveMode = true;
+        searchObjInstance.data.datetime.relativeTimePeriod = "15m";
+        wrapper = mountSearchBar();
+        await flushPromises();
+      };
+
+      const mountSql = async (text: string, lastRun: string | null, lastRunInSql = true) => {
+        searchObjInstance.meta.sqlMode = lastRunInSql;
+        searchObjInstance.data.editorValue = lastRun;
+        searchObjInstance.meta.lastRunSignature =
+          lastRun === null ? null : tracesSearchRunSignature(searchObjInstance);
+        searchObjInstance.data.appliedEditorValue = lastRun;
+        searchObjInstance.meta.sqlMode = true;
+        searchObjInstance.data.editorValue = text;
+        await mountAutoRun();
+      };
+
+      const pickAbsolute = () =>
+        (wrapper.vm as any).updateDateTime({
+          startTime: 1000,
+          endTime: 2000,
+          valueType: "absolute",
+          userChangedValue: true,
+        });
+
+      const pickPeriod = (userChangedValue = true) =>
+        (wrapper.vm as any).updateDateTime({
+          startTime: 0,
+          endTime: 0,
+          relativeTimePeriod: "1h",
+          valueType: "relative",
+          userChangedValue,
+        });
+
+      it("re-runs the SQL that ran last", async () => {
+        await mountSql(ran, ran);
+        await pickPeriod();
+        expect(wrapper.emitted("searchdata")).toHaveLength(1);
       });
 
-      expect(wrapper.emitted("searchdata")).toBeUndefined();
+      it("runs an untouched pre-filled SELECT", async () => {
+        searchObjInstance.meta.searchMode = "spans";
+        searchObjInstance.data.editorValue = "service_name = 'api'";
+        searchObjInstance.data.appliedEditorValue = "service_name = 'api'";
+        await mountAutoRun();
+        await pinnedBtn().trigger("click");
+        await flushPromises();
+        expect(wrapper.emitted("searchdata")).toBeUndefined();
+        await pickPeriod();
+        expect(wrapper.emitted("searchdata")).toHaveLength(1);
+      });
+
+      it.each([
+        ["edited since the last run", `${ran} AND b = 2`, ran],
+        ["never run", ran, null],
+        ["empty", "", ""],
+      ])("waits for Run when the SQL is %s", async (_name, text, applied) => {
+        await mountSql(text, applied);
+        await pickPeriod();
+        expect(wrapper.emitted("searchdata")).toBeUndefined();
+      });
+
+      it("waits for Run when the same text was last run, and blocked, in the Traces view", async () => {
+        await mountSql(ran, ran, false);
+        await pickPeriod();
+        expect(wrapper.emitted("searchdata")).toBeUndefined();
+      });
+
+      it("re-runs once after an absolute range settles", async () => {
+        await mountSql(ran, ran);
+        vi.useFakeTimers();
+        await pickAbsolute();
+        expect(wrapper.emitted("searchdata")).toBeUndefined();
+        vi.advanceTimersByTime(2500);
+        vi.useRealTimers();
+        expect(wrapper.emitted("searchdata")).toHaveLength(1);
+      });
+
+      it("waits for Run when the SQL is edited before an absolute range settles", async () => {
+        await mountSql(ran, ran);
+        vi.useFakeTimers();
+        await pickAbsolute();
+        searchObjInstance.data.editorValue = `${ran} AND b = 2`;
+        vi.advanceTimersByTime(2500);
+        vi.useRealTimers();
+        expect(wrapper.emitted("searchdata")).toBeUndefined();
+      });
+
+      it("drops a filter's pending absolute-range search when SQL mode turns on", async () => {
+        searchObjInstance.meta.searchMode = "spans";
+        searchObjInstance.data.editorValue = "service_name = 'api'";
+        await mountAutoRun();
+        vi.useFakeTimers();
+        await pickAbsolute();
+        await pinnedBtn().trigger("click");
+        expect(searchObjInstance.meta.sqlMode).toBe(true);
+        vi.advanceTimersByTime(2500);
+        vi.useRealTimers();
+        expect(wrapper.emitted("searchdata")).toBeUndefined();
+      });
+
+      it("waits for Run when the live mode toggle is off", async () => {
+        await mountSql(ran, ran);
+        searchObjInstance.meta.liveMode = false;
+        await pickPeriod();
+        expect(wrapper.emitted("searchdata")).toBeUndefined();
+      });
+
+      it("runs nothing when the page, not the user, sets the time", async () => {
+        await mountSql(ran, ran);
+        await pickPeriod(false);
+        expect(wrapper.emitted("searchdata")).toBeUndefined();
+      });
     });
 
     it("turns SQL mode off on Reset", async () => {
