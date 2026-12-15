@@ -339,6 +339,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :selected="grid.selectedPrefixes.value"
           :has-selection="railHasSelection"
           :loading="firstLoadPending"
+          :counts-failed="grid.countsFailed.value"
+          :counts-pending="grid.countsPending.value"
           @update:selected="onPrefixChange"
           @clear="clearActiveRail"
         />
@@ -350,6 +352,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :selected="grid.selectedSuffixes.value"
           :has-selection="railHasSelection"
           :loading="firstLoadPending"
+          :counts-failed="grid.countsFailed.value"
+          :counts-pending="grid.countsPending.value"
           @update:selected="onSuffixChange"
           @clear="clearActiveRail"
         />
@@ -2536,7 +2540,10 @@ export default defineComponent({
       refreshing.value = true;
       const manual = opts?.manual !== false;
       try {
-        if (manual) await grid.loadStreams(true);
+        if (manual) {
+          await grid.loadStreams(true);
+          grid.refreshFacetCounts();
+        }
         dateTimePickerRef.value?.refresh?.();
         // Keep the charts up: a refresh re-runs the same queries a few seconds
         // later, so blanking them to skeletons would just make them flicker.

@@ -3668,7 +3668,265 @@ describe("useMetricsExplorerGrid", () => {
     });
   });
 
-  describe("facet counts with data on count only CHECKED metrics (#17163)", () => {
+  describe("facet counts come from one name lookup, not a query per metric", () => {
+    const gauge = (name: string) => ({
+      name,
+      stream_type: "metrics",
+      metrics_meta: { metric_type: "Gauge", metric_family_name: name, help: "", unit: "" },
+      stats: { doc_num: 100 },
+    });
+    // A–Z, page one (8) is all of svc0 and the first four of svc1; the rest are never queried.
+    const SIZES: Record<string, number> = { svc0: 4, svc1: 6, svc2: 8, svc3: 10, svc4: 12 };
+    const names = (prefix: string, n = SIZES[prefix]) =>
+      Array.from({ length: n }, (_, i) => `${prefix}_m${i}`);
+    const ORG40 = Object.keys(SIZES).flatMap((p) => names(p).map(gauge));
+
+    interface NameCall {
+      args: any;
+      aborted: boolean;
+      resolve: (names: string[]) => void;
+      reject: (error: unknown) => void;
+    }
+    let nameCalls: NameCall[] = [];
+    const labelValues = metricsService.labelValues as any;
+    const debounce = () => new Promise((r) => setTimeout(r, SWEEP_DEBOUNCE_MS + 60));
+    const counts = (list: any[]) => Object.fromEntries(list.map((f: any) => [f.id, f.count]));
+    const order = (list: any[]) => list.map((f: any) => f.id);
+    // The prefixes with data in the window, as the backend lists them.
+    const WITH_DATA = [
+      ...names("svc0"),
+      ...names("svc1"),
+      ...names("svc3", 2),
+      ...names("svc4", 3),
+    ];
+
+    beforeEach(() => {
+      nameCalls = [];
+      labelValues.mockReset();
+      labelValues.mockImplementation(
+        (args: any) =>
+          new Promise((resolve, reject) => {
+            const call: NameCall = {
+              args,
+              aborted: false,
+              resolve: (list) => resolve({ data: { status: "success", data: list } }),
+              reject,
+            };
+            args.signal?.addEventListener("abort", () => {
+              call.aborted = true;
+              reject(Object.assign(new Error("canceled"), { name: "CanceledError" }));
+            });
+            nameCalls.push(call);
+          }),
+      );
+      getStreamsMock.mockResolvedValue({ list: ORG40 });
+    });
+
+    it("asks once, for the window widened by the stats lag, and counts every prefix from the answer", async () => {
+      const grid = await setup();
+      await debounce();
+      expect(nameCalls).toHaveLength(1);
+      expect(nameCalls[0].args).toMatchObject({
+        org_identifier: "org1",
+        label: "__name__",
+        start_time: Math.floor((NOW_US - HOUR_US) / 1e6) - 30 * 60,
+        end_time: Math.floor(NOW_US / 1e6),
+      });
+
+      nameCalls[0].resolve(WITH_DATA);
+      await flush();
+      expect(grid.countsPending.value).toBe(false);
+      expect(counts(grid.prefixFacets.value)).toEqual({
+        svc0: 4,
+        svc1: 6,
+        svc2: 0,
+        svc3: 2,
+        svc4: 3,
+      });
+      expect(nameCalls).toHaveLength(1);
+      expect(labelValues).toHaveBeenCalledTimes(1);
+    });
+
+    it("shows no number while the lookup is in flight, in an order that does not depend on it", async () => {
+      const grid = await setup();
+      expect(grid.countsPending.value).toBe(true);
+      expect(grid.prefixFacets.value.map((f: any) => f.count)).toEqual([
+        null,
+        null,
+        null,
+        null,
+        null,
+      ]);
+      const pending = order(grid.prefixFacets.value);
+      expect(pending).toEqual(["svc4", "svc3", "svc2", "svc1", "svc0"]);
+
+      await debounce();
+      expect(grid.countsPending.value).toBe(true);
+      await landPreview(grid.requestPreview(cardNamed(grid, "svc0_m0")), SERIES);
+      expect(order(grid.prefixFacets.value)).toEqual(pending);
+      expect(grid.suffixFacets.value.every((f: any) => f.count === null)).toBe(true);
+    });
+
+    it("a failed lookup is an error state, never a zero, and a window change retries", async () => {
+      const grid = await setup();
+      await debounce();
+      nameCalls[0].reject(new Error("502"));
+      await flush();
+      expect(grid.countsPending.value).toBe(false);
+      expect(grid.countsFailed.value).toBe(true);
+      expect(grid.prefixFacets.value.map((f: any) => f.count)).toEqual([
+        null,
+        null,
+        null,
+        null,
+        null,
+      ]);
+
+      grid.setTimeRange({ start_time: NOW_US - 2 * HOUR_US, end_time: NOW_US });
+      await debounce();
+      expect(nameCalls).toHaveLength(2);
+      nameCalls[1].resolve(WITH_DATA);
+      await flush();
+      expect(grid.countsFailed.value).toBe(false);
+      expect(counts(grid.prefixFacets.value).svc1).toBe(6);
+    });
+
+    it("a window change aborts the lookup in flight and asks once more after the debounce", async () => {
+      const grid = await setup();
+      await debounce();
+      expect(nameCalls).toHaveLength(1);
+
+      grid.setTimeRange({ start_time: NOW_US - 2 * HOUR_US, end_time: NOW_US });
+      grid.setTimeRange({ start_time: NOW_US - 3 * HOUR_US, end_time: NOW_US });
+      expect(nameCalls[0].aborted).toBe(true);
+      expect(grid.countsPending.value).toBe(true);
+      expect(nameCalls).toHaveLength(1);
+
+      await debounce();
+      expect(nameCalls).toHaveLength(2);
+      expect(nameCalls[1].args.start_time).toBe(Math.floor((NOW_US - 3 * HOUR_US) / 1e6) - 30 * 60);
+    });
+
+    it("an org switch aborts the lookup, and the next org's list asks again", async () => {
+      const grid = await setup();
+      await debounce();
+      grid.onOrgChange();
+      expect(nameCalls[0].aborted).toBe(true);
+      expect(grid.countsPending.value).toBe(true);
+
+      await grid.loadStreams(true);
+      await debounce();
+      expect(nameCalls).toHaveLength(2);
+    });
+
+    it("stopping the grid aborts the lookup in flight", async () => {
+      const grid = await setup();
+      await debounce();
+      activeScopes.splice(0).forEach((scope) => scope.stop());
+      expect(nameCalls[0].aborted).toBe(true);
+      expect(grid).toBeTruthy();
+    });
+
+    it("never asks while All metrics is on, and counts are plain totals", async () => {
+      const grid = createGrid(t);
+      grid.hideEmptyPanels.value = false;
+      grid.setTimeRange({ start_time: NOW_US - HOUR_US, end_time: NOW_US });
+      await grid.loadStreams();
+      await debounce();
+      expect(nameCalls).toHaveLength(0);
+      expect(grid.countsPending.value).toBe(false);
+      expect(counts(grid.prefixFacets.value)).toEqual({
+        svc0: 4,
+        svc1: 6,
+        svc2: 8,
+        svc3: 10,
+        svc4: 12,
+      });
+    });
+
+    it("a metric the answer lacks is a settled 0, not an unknown one", async () => {
+      const grid = await setup();
+      await debounce();
+      nameCalls[0].resolve(WITH_DATA);
+      await flush();
+      const row = grid.prefixFacets.value.find((f: any) => f.id === "svc2");
+      expect(row.count).toBe(0);
+      expect(grid.countsPending.value).toBe(false);
+    });
+
+    it("a sweep that finds a listed metric empty only lowers the count, and a metric the answer lacks never raises it", async () => {
+      const grid = await setup();
+      // Paused, so the debounced sweep leaves the two cards below to this test.
+      grid.paused.value = true;
+      await debounce();
+      nameCalls[0].resolve(WITH_DATA);
+      await flush();
+
+      await landPreview(grid.requestPreview(cardNamed(grid, "svc1_m0")), NO_SERIES);
+      expect(counts(grid.prefixFacets.value).svc1).toBe(5);
+      await landPreview(grid.requestPreview(cardNamed(grid, "svc2_m0")), SERIES);
+      expect(counts(grid.prefixFacets.value).svc2).toBe(0);
+    });
+
+    it("a sweep does not ask again, and a manual refresh does", async () => {
+      const grid = await setup();
+      await debounce();
+      nameCalls[0].resolve(WITH_DATA);
+      await flush();
+
+      grid.sweepSlice({ skipCache: true });
+      await debounce();
+      expect(nameCalls).toHaveLength(1);
+
+      grid.refreshFacetCounts();
+      await debounce();
+      expect(nameCalls).toHaveLength(2);
+      // The old answer keeps showing while the refresh is in flight.
+      expect(grid.countsPending.value).toBe(false);
+      expect(counts(grid.prefixFacets.value).svc1).toBe(6);
+    });
+
+    it("auto-refresh ticks never ask again, even as a relative window moves; a manual refresh does, once", async () => {
+      const grid = await setup();
+      await debounce();
+      nameCalls[0].resolve(WITH_DATA);
+      await flush();
+      grid.setRefreshInterval(5);
+
+      for (let tick = 1; tick <= 4; tick++) {
+        // What the explorer's tick does: same window length, end moved on, previews kept.
+        grid.setTimeRange(
+          { start_time: NOW_US - HOUR_US + tick * 5_000_000, end_time: NOW_US + tick * 5_000_000 },
+          { keepPreviews: true },
+        );
+        grid.sweepSlice();
+        await debounce();
+        expect(grid.countsPending.value).toBe(false);
+        expect(counts(grid.prefixFacets.value).svc1).toBe(6);
+      }
+      expect(nameCalls).toHaveLength(1);
+
+      grid.refreshFacetCounts();
+      await debounce();
+      expect(nameCalls).toHaveLength(2);
+    });
+
+    it("the same window is answered from memory", async () => {
+      const grid = await setup();
+      await debounce();
+      nameCalls[0].resolve(WITH_DATA);
+      await flush();
+
+      grid.setTimeRange({ start_time: NOW_US - 2 * HOUR_US, end_time: NOW_US });
+      grid.setTimeRange({ start_time: NOW_US - HOUR_US, end_time: NOW_US });
+      await debounce();
+      expect(nameCalls).toHaveLength(1);
+      expect(grid.countsPending.value).toBe(false);
+      expect(counts(grid.prefixFacets.value).svc1).toBe(6);
+    });
+  });
+
+  describe("facet counts with data on never count a metric known to have no data (#17163)", () => {
     const gauge = (name: string) => ({
       name,
       stream_type: "metrics",
@@ -3692,61 +3950,68 @@ describe("useMetricsExplorerGrid", () => {
       })),
       gauge("solo"),
     ];
+    const ALL = ORG.map((m) => m.name);
+    const without = (prefix: string) => ALL.filter((n) => !n.startsWith(prefix));
 
-    const orgGrid = async () => {
+    // The grid is paused so the debounced sweep leaves each card to the test that answers it.
+    const orgGrid = async (listed: string[] = ALL) => {
+      labelValues.mockReset();
+      labelValues.mockResolvedValue({ data: { status: "success", data: listed } });
       getStreamsMock.mockResolvedValue({ list: ORG });
-      return setup();
+      const grid = await setup();
+      grid.paused.value = true;
+      await new Promise((r) => setTimeout(r, SWEEP_DEBOUNCE_MS + 60));
+      return grid;
     };
-    const facet = (list: any[], id: string) => {
-      const row = list.find((f: any) => f.id === id);
-      return row && { count: row.count, unchecked: row.unchecked };
-    };
+    const labelValues = metricsService.labelValues as any;
+    const count = (list: any[], id: string) => list.find((f: any) => f.id === id)?.count;
     const answer = async (grid: any, name: string, result: any) => {
       await landPreview(grid.requestPreview(cardNamed(grid, name)), result);
       inFlight.length = 0;
     };
 
-    it("a prefix nobody has queried is 0 confirmed, all unchecked — not a definite count", async () => {
+    it("counts every listed metric, queried or not", async () => {
       const grid = await orgGrid();
       expect(grid.pageSlice.value.map((c: any) => c.name)).not.toContain("zeta_a");
-      expect(facet(grid.prefixFacets.value, "zeta")).toEqual({ count: 0, unchecked: 4 });
+      expect(count(grid.prefixFacets.value, "zeta")).toBe(4);
+      expect(count(grid.prefixFacets.value, "alpha")).toBe(5);
     });
 
-    it("mixed answers read as a floor until every metric is checked, then settle", async () => {
+    it("a prefix none of whose metrics is listed is a plain 0", async () => {
+      const grid = await orgGrid(without("zeta"));
+      expect(count(grid.prefixFacets.value, "zeta")).toBe(0);
+      expect(grid.countsPending.value).toBe(false);
+    });
+
+    it("a listed metric whose query settles empty is taken back out", async () => {
       const grid = await orgGrid();
       await answer(grid, "zeta_a", SERIES);
       await answer(grid, "zeta_b", SERIES);
       await answer(grid, "zeta_c", NO_SERIES);
-      expect(facet(grid.prefixFacets.value, "zeta")).toEqual({ count: 2, unchecked: 1 });
+      expect(count(grid.prefixFacets.value, "zeta")).toBe(3);
 
-      await answer(grid, "zeta_d", NO_SERIES);
-      expect(facet(grid.prefixFacets.value, "zeta")).toEqual({ count: 2, unchecked: 0 });
-    });
-
-    it("a prefix whose every query settled empty is a plain 0", async () => {
-      const grid = await orgGrid();
       for (const s of ["a", "b"]) await answer(grid, `delta_${s}`, NO_SERIES);
-      expect(facet(grid.prefixFacets.value, "delta")).toEqual({ count: 0, unchecked: 0 });
+      expect(count(grid.prefixFacets.value, "delta")).toBe(0);
     });
 
-    it("a failed query counts as checked, since its card still shows in the grid", async () => {
+    it("a failed query leaves its metric counted, since its card still shows in the grid", async () => {
       const grid = await orgGrid();
       const preview = grid.requestPreview(cardNamed(grid, "delta_a"));
       await flush();
       inFlight.splice(0, inFlight.length).forEach((q) => q.fail({ message: "boom" }));
       await preview.catch(() => {});
-      expect(facet(grid.prefixFacets.value, "delta")).toEqual({ count: 1, unchecked: 1 });
+      expect(count(grid.prefixFacets.value, "delta")).toBe(2);
     });
 
-    it("a variant a card cannot draw counts as checked, since its card still shows in the grid", async () => {
+    it("a variant a card cannot draw stays counted, since its card still shows in the grid", async () => {
       const grid = await orgGrid();
       grid.setOverride("omega_a_info", { variantId: "series" });
       await grid.requestPreview(cardNamed(grid, "omega_a_info"));
       expect(grid.previews.value["omega_a_info"].status).toBe("unavailable");
-      expect(facet(grid.prefixFacets.value, "omega")).toEqual({ count: 1, unchecked: 1 });
+      expect(count(grid.prefixFacets.value, "omega")).toBe(2);
     });
 
-    it("an answer served from the panel cache counts as checked", async () => {
+    it("an answer served from the panel cache that has samples keeps its metric counted", async () => {
       const first = await orgGrid();
       await answer(first, "zeta_a", SERIES);
       const [key, value, cacheTimeRange] = savePanelCacheMock.mock.calls.at(-1)!;
@@ -3758,57 +4023,48 @@ describe("useMetricsExplorerGrid", () => {
       await flush();
       expect(inFlight).toHaveLength(0);
       expect(reloaded.previews.value["zeta_a"].status).toBe("done");
-      expect(facet(reloaded.prefixFacets.value, "zeta")).toEqual({ count: 1, unchecked: 3 });
+      expect(count(reloaded.prefixFacets.value, "zeta")).toBe(4);
     });
 
-    it('with "All" on, counts are every eligible metric and nothing is unchecked', async () => {
-      const grid = await orgGrid();
-      await answer(grid, "zeta_a", NO_SERIES);
+    it('with "All" on, counts are every eligible metric whatever the lookup says', async () => {
+      const grid = await orgGrid(without("zeta"));
       grid.hideEmptyPanels.value = false;
-      expect(facet(grid.prefixFacets.value, "zeta")).toEqual({ count: 4, unchecked: 0 });
-      expect(facet(grid.suffixFacets.value, "d")).toEqual({ count: 2, unchecked: 0 });
+      expect(count(grid.prefixFacets.value, "zeta")).toBe(4);
+      expect(count(grid.suffixFacets.value, "d")).toBe(2);
     });
 
-    it("ranks rows by count + unchecked, so a big unchecked prefix outranks a smaller settled one", async () => {
-      const grid = await orgGrid();
-      for (const s of ["a", "b", "c"]) await answer(grid, `beta_${s}`, SERIES);
-      expect(facet(grid.prefixFacets.value, "zeta")).toEqual({ count: 0, unchecked: 4 });
-      expect(facet(grid.prefixFacets.value, "beta")).toEqual({ count: 3, unchecked: 0 });
-      expect(grid.prefixFacets.value.map((f: any) => f.id)).toEqual([
-        "alpha",
-        "zeta",
-        "beta",
-        "delta",
-        "omega",
-        "misc",
+    it("ranks rows by total while counting, then by count once they are known", async () => {
+      labelValues.mockReset();
+      labelValues.mockReturnValue(new Promise(() => {}));
+      getStreamsMock.mockResolvedValue({ list: ORG });
+      const grid = await setup();
+      const order = () => grid.prefixFacets.value.map((f: any) => f.id);
+      expect(order()).toEqual(["alpha", "zeta", "beta", "delta", "omega", "misc"]);
+      grid.paused.value = true;
+
+      const settled = await orgGrid(
+        without("delta").filter((n) => n !== "zeta_c" && n !== "zeta_d"),
+      );
+      expect(settled.prefixFacets.value.map((f: any) => [f.id, f.count])).toEqual([
+        ["alpha", 5],
+        ["beta", 3],
+        ["omega", 2],
+        ["zeta", 2],
+        ["delta", 0],
+        ["misc", 1],
       ]);
     });
 
-    it("rows hold their place while checks land with data, and drop only once a check settles empty", async () => {
-      const grid = await orgGrid();
-      const order = () => grid.prefixFacets.value.map((f: any) => f.id);
-      const before = order();
-      await answer(grid, "alpha_a", SERIES);
-      for (const s of ["a", "b"]) await answer(grid, `delta_${s}`, SERIES);
-      expect(order()).toEqual(before);
-
-      for (const s of ["a", "b", "c", "d"]) await answer(grid, `zeta_${s}`, NO_SERIES);
-      expect(order()).toEqual(["alpha", "beta", "delta", "omega", "zeta", "misc"]);
-    });
-
-    it("suffix facets carry the same confirmed / unchecked split and order", async () => {
-      const grid = await orgGrid();
-      expect(facet(grid.suffixFacets.value, "d")).toEqual({ count: 0, unchecked: 2 });
-      await answer(grid, "alpha_e", SERIES);
-      expect(facet(grid.suffixFacets.value, "e")).toEqual({ count: 1, unchecked: 0 });
-      await answer(grid, "alpha_d", NO_SERIES);
-      expect(facet(grid.suffixFacets.value, "d")).toEqual({ count: 0, unchecked: 1 });
-      expect(grid.suffixFacets.value[0].id).toBe("a");
+    it("suffix facets count from the same lookup", async () => {
+      const grid = await orgGrid(without("alpha"));
+      expect(count(grid.suffixFacets.value, "a")).toBe(3);
+      expect(count(grid.suffixFacets.value, "e")).toBe(0);
     });
 
     it("ticking a prefix pulls its metrics into the swept slice, so its row settles", async () => {
       const grid = await orgGrid();
       grid.selectedPrefixes.value = new Set(["zeta"]);
+      grid.paused.value = false;
       await flush();
       expect(grid.pageSlice.value.map((c: any) => c.name)).toEqual([
         "zeta_a",
@@ -3816,6 +4072,7 @@ describe("useMetricsExplorerGrid", () => {
         "zeta_c",
         "zeta_d",
       ]);
+      expect(count(grid.prefixFacets.value, "zeta")).toBe(4);
 
       // No manual sweep: the debounced slice watch is what queries the ticked prefix.
       await new Promise((r) => setTimeout(r, SWEEP_DEBOUNCE_MS + 50));
@@ -3829,36 +4086,36 @@ describe("useMetricsExplorerGrid", () => {
         }
       }
       expect([...asked].sort()).toEqual(["zeta_a", "zeta_b", "zeta_c", "zeta_d"]);
-      expect(facet(grid.prefixFacets.value, "zeta")).toEqual({ count: 0, unchecked: 0 });
+      expect(count(grid.prefixFacets.value, "zeta")).toBe(0);
     });
 
-    it("a new window forgets what was checked, like it forgets emptiness", async () => {
+    it("a new window forgets the count until its own lookup answers", async () => {
       const grid = await orgGrid();
-      await answer(grid, "zeta_a", SERIES);
-      expect(facet(grid.prefixFacets.value, "zeta")).toEqual({ count: 1, unchecked: 3 });
+      expect(count(grid.prefixFacets.value, "zeta")).toBe(4);
 
       grid.setTimeRange({ start_time: NOW_US - 2 * HOUR_US, end_time: NOW_US });
-      expect(facet(grid.prefixFacets.value, "zeta")).toEqual({ count: 0, unchecked: 4 });
+      expect(grid.countsPending.value).toBe(true);
+      expect(count(grid.prefixFacets.value, "zeta")).toBeNull();
     });
 
-    it("an org switch forgets what was checked", async () => {
+    it("an org switch forgets the count", async () => {
       const grid = await orgGrid();
-      await answer(grid, "zeta_a", SERIES);
       grid.onOrgChange();
-      expect(facet(grid.prefixFacets.value, "zeta")).toEqual({ count: 0, unchecked: 4 });
+      expect(grid.countsPending.value).toBe(true);
+      expect(count(grid.prefixFacets.value, "zeta")).toBeNull();
     });
 
-    it("a window change that keeps charts keeps only the slice's checks", async () => {
+    it("a window change that keeps charts asks again for its own window", async () => {
       const grid = await orgGrid();
-      await answer(grid, "alpha_a", SERIES);
-      await answer(grid, "zeta_a", SERIES);
-
+      labelValues.mockClear();
       grid.setTimeRange(
         { start_time: NOW_US - 2 * HOUR_US, end_time: NOW_US },
         { keepPreviews: true, windowChanged: true },
       );
-      expect(facet(grid.prefixFacets.value, "alpha")).toEqual({ count: 1, unchecked: 4 });
-      expect(facet(grid.prefixFacets.value, "zeta")).toEqual({ count: 0, unchecked: 4 });
+      expect(count(grid.prefixFacets.value, "alpha")).toBeNull();
+      await new Promise((r) => setTimeout(r, SWEEP_DEBOUNCE_MS + 60));
+      expect(labelValues).toHaveBeenCalledTimes(1);
+      expect(count(grid.prefixFacets.value, "alpha")).toBe(5);
     });
   });
 });
