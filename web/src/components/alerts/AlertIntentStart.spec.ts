@@ -15,7 +15,7 @@
 
 import { flushPromises, mount } from "@vue/test-utils";
 import { computed, defineComponent, h, provide, reactive, ref } from "vue";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { set } from "lodash-es";
 import AlertIntentStart from "@/components/alerts/AlertIntentStart.vue";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
@@ -50,7 +50,7 @@ vi.mock("@/composables/alerts/useAlertStreamQuery", async () => {
       const hits = ref<Record<string, unknown>[]>([]);
       const run = async (req: { size: number }) => {
         state.value = "loading";
-        await Promise.resolve();
+        await searchGate.wait;
         const reasons = Object.entries(REASONS);
         hits.value =
           req.size === 1
@@ -63,6 +63,8 @@ vi.mock("@/composables/alerts/useAlertStreamQuery", async () => {
   };
 });
 // What the value list can show; a test swaps it to stand for counts still on their way.
+// Holds the searches open, so a test can look at the form while they run.
+const searchGate = vi.hoisted(() => ({ wait: Promise.resolve() as Promise<void> }));
 const REASON_LIST = Object.entries(REASONS).map(([value, count]) => ({ value, count }));
 const listed = ref({ values: REASON_LIST, counted: true, loading: false });
 vi.mock("@/composables/alerts/useStreamDiscovery", async (importOriginal) => {
@@ -139,6 +141,72 @@ const mountStep = (stream: "metrics" | "logs" = "metrics", formContext?: object)
 };
 
 describe("AlertIntentStart", () => {
+  describe("while the searches for its suggestions still run", () => {
+    let finish = () => {};
+    beforeEach(() => {
+      searchGate.wait = new Promise((resolve) => (finish = resolve));
+    });
+    afterEach(() => {
+      searchGate.wait = Promise.resolve();
+    });
+    const find = (w: ReturnType<typeof mountStep>["wrapper"], id: string) =>
+      w.find(`[data-test="add-alert-intent-${id}"]`);
+
+    it("selects the chip and shows its sentence at once, and says what it is reading", async () => {
+      const { wrapper, select, fills } = mountStep("logs");
+      await flushPromises();
+      await find(wrapper, "countWhere").trigger("click");
+      await flushPromises();
+      const chip = find(wrapper, "countWhere");
+      expect(chip.attributes("aria-pressed")).toBe("true");
+      expect(chip.text()).not.toBe("");
+      expect(find(wrapper, "sentence").exists()).toBe(true);
+      expect(find(wrapper, "field-loading").exists()).toBe(true);
+      const note = find(wrapper, "loading");
+      expect(note.attributes("role")).toBe("status");
+      expect(note.text()).toContain("Reading recent events in m");
+      expect(fills).toHaveLength(0);
+
+      finish();
+      await flushPromises();
+      expect(find(wrapper, "loading").exists()).toBe(false);
+      expect(find(wrapper, "field-loading").exists()).toBe(false);
+      expect(select("field").props("modelValue")).toBe("reason");
+      expect(fills).toHaveLength(1);
+    });
+
+    it("keeps a field and value the user picks first, and the late suggestion changes nothing", async () => {
+      const { wrapper, select, fills } = mountStep("logs");
+      await flushPromises();
+      await find(wrapper, "compareLastWeek").trigger("click");
+      await flushPromises();
+      select("field").vm.$emit("update:modelValue", "host");
+      await flushPromises();
+      select("value").vm.$emit("update:modelValue", ["web-1"]);
+      select("value").vm.$emit("close");
+      await flushPromises();
+      expect(find(wrapper, "loading").exists()).toBe(false);
+      const written = fills.length;
+      expect(written).toBeGreaterThan(0);
+
+      finish();
+      await flushPromises();
+      expect(fills).toHaveLength(written);
+      expect(select("field").props("modelValue")).toBe("host");
+      expect(select("value").props("modelValue")).toEqual(["web-1"]);
+    });
+
+    it("drops the late suggestion once the user builds it by hand", async () => {
+      const { wrapper, fills } = mountStep("logs");
+      await flushPromises();
+      await find(wrapper, "countWhere").trigger("click");
+      await wrapper.find('[data-test="add-alert-start-from-scratch"]').trigger("click");
+      finish();
+      await flushPromises();
+      expect(fills).toHaveLength(0);
+    });
+  });
+
   it("offers Write PromQL on a metric only, and hands up a starter query for it", async () => {
     const metric = mountStep();
     await flushPromises();

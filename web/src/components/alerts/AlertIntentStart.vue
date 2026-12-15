@@ -43,7 +43,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               size="chip"
               :class="picked === id && SELECTED"
               :aria-pressed="picked === id"
-              :loading="choosing === id"
               :data-test="`add-alert-intent-${id}`"
               @pointerenter="hovered = id"
               @focus="hovered = id"
@@ -88,9 +87,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <!-- Fixed one-line height, so hovering or picking never moves the rows below. -->
           <p
             class="text-text-secondary m-0 h-4 max-w-full truncate text-xs leading-4"
-            data-test="add-alert-intent-help"
+            :role="loadingText ? 'status' : undefined"
+            :data-test="loadingText ? 'add-alert-intent-loading' : 'add-alert-intent-help'"
           >
-            {{ helpText }}
+            {{ loadingText ?? helpText }}
           </p>
         </div>
 
@@ -174,7 +174,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               :error="missingShown === 'measure'"
               data-test="add-alert-intent-slot-measure"
               @update:model-value="setSlot('measure', $event)"
-            />
+              ><template v-if="choosing && !slots.measure" #trigger
+                ><OSkeleton
+                  class="h-4 w-20"
+                  data-test="add-alert-intent-measure-loading" /></template
+            ></OSelect>
           </template>
           <template #agg>
             <OSelect
@@ -240,7 +244,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               :dropdown-style="SLOT_MENU"
               data-test="add-alert-intent-slot-field"
               @update:model-value="setSlot('field', $event)"
-            />
+              ><template v-if="choosing && !slots.field" #trigger
+                ><OSkeleton class="h-4 w-32" data-test="add-alert-intent-field-loading" /></template
+            ></OSelect>
           </template>
           <template #label>
             <OSelect
@@ -254,7 +260,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               :dropdown-style="LABEL_MENU"
               data-test="add-alert-intent-slot-label"
               @update:model-value="setSlot('label', $event)"
-            />
+              ><template v-if="choosing && !slots.label" #trigger
+                ><OSkeleton class="h-4 w-32" data-test="add-alert-intent-label-loading" /></template
+            ></OSelect>
           </template>
           <template #value>
             <OSelect
@@ -279,7 +287,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               @open="openValues"
               @close="closeValues"
               ><template #trigger
-                ><span
+                ><OSkeleton
+                  v-if="valueSuggesting"
+                  class="h-4 w-32"
+                  data-test="add-alert-intent-value-loading"
+                /><span
+                  v-else
                   class="min-w-0 truncate text-start text-sm"
                   :class="slots.values?.length ? 'text-select-text' : 'text-select-placeholder'"
                   >{{ valuesText }}</span
@@ -399,7 +412,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </OSettingRow>
 
       <OSettingRow
-        v-if="thresholdKind && (threshold || needsChoice)"
+        v-if="thresholdKind && (threshold || needsChoice || choosing)"
         :label="t('alerts.intent.rows.alertWhen')"
         data-test="add-alert-intent-row-when"
       >
@@ -454,6 +467,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :label="t('alerts.sections.condition.noThreshold')"
           />
         </template>
+        <OSkeleton
+          v-else-if="choosing"
+          class="h-8 w-28"
+          data-test="add-alert-intent-threshold-loading"
+        />
         <span
           v-else
           class="text-text-secondary leading-8.5"
@@ -539,6 +557,7 @@ import {
   describeIntent,
   errorRateValues,
   fieldsBySamplePresence,
+  intentCheck,
   intentsFor,
   isCounterLike,
   labelPattern,
@@ -656,7 +675,7 @@ const nounOne = computed(() => dataNoun(props.streamType, "custom", 1, t));
 const questionText = computed(() => t("alerts.intent.question", { stream: raw(props.streamName) }));
 const bucketWords = computed(() => durationWords(ANOMALY_BUCKET_MINUTES, t));
 
-// The chip pressed while its slots are still being ranked and seeded.
+// The chip pressed while its empty slots are still being ranked and seeded; the user can fill them first.
 const choosing = ref<IntentId | null>(null);
 
 // The org's alerts say which fields it already groups by; the list page caches the same read.
@@ -1141,6 +1160,22 @@ const missingSlotFor = (id: IntentId): "value" | "measure" | null =>
       ? "measure"
       : null;
 const missingFor = (id: IntentId) => missingSlotFor(id) !== null;
+/** Says what the form is reading while a pressed chip waits for its suggestions. */
+const loadingText = computed<I18nText | null>(() => {
+  const id = choosing.value;
+  const missing = id ? missingSlotFor(id) : null;
+  if (!id || !missing) return null;
+  const stream = raw(props.streamName);
+  if (missing === "value" && valueSource.value)
+    return t("alerts.intent.loading.value", { field: raw(valueSource.value) });
+  return isMetrics.value
+    ? t("alerts.intent.loading.label", { stream })
+    : t("alerts.intent.loading.field", { stream });
+});
+// Each event leaves its value to the user, so nothing is on its way for it.
+const valueSuggesting = computed(
+  () => !!choosing.value && choosing.value !== "anyEvent" && !slots.values?.length,
+);
 const missingSlot = computed(() => (props.active ? missingSlotFor(props.active) : null));
 const needsChoice = computed(() => missingSlot.value !== null);
 // The empty slot shows as a field error only after a Save, like the form's other fields.
@@ -1175,6 +1210,7 @@ const threshold = computed(() => {
 });
 // Names the row and what it still needs; the preview's Test it waits with the same words.
 const waitsText = computed<I18nText>(() => {
+  if (loadingText.value) return loadingText.value;
   if (missingSlot.value === "measure")
     return t("alerts.intent.rows.waitsMeasure", { row: t("alerts.intent.rows.watch") });
   const row = t("alerts.intent.rows.where");
@@ -1254,6 +1290,7 @@ const offersDefaults = computed(
 
 const apply = (id: IntentId) => {
   const label = intentLabel(id);
+  if (!missingFor(id)) choosing.value = null;
   if (missingFor(id)) emit("pending", { intent: id, label });
   else emit("apply", { fill: fillFor(id), label });
 };
@@ -1318,7 +1355,11 @@ const choose = async (id: IntentId) => {
   analytics.track("alert_intent_applied", { intent: id, stream_type: props.streamType });
   if (!props.active || props.defaultPick) typeAtPick.value = props.howItChecks;
   choosing.value = id;
-  await whenRanked();
+  // The chip and its sentence show at once; what the searches suggest fills in after.
+  if (missingFor(id)) {
+    emit("pending", { intent: id, label: intentLabel(id) });
+    await whenRanked();
+  }
   if (choosing.value !== id) return;
   seedSlots(id);
   await Promise.all([seedValues(id), ...(id === "ratio" ? siblings.value.map(loadSeries) : [])]);
@@ -1327,12 +1368,21 @@ const choose = async (id: IntentId) => {
   apply(id);
 };
 
-// A new Alert Type outdates a press still waiting for its slots.
+// A new Alert Type outdates a press still waiting for its slots, unless the press itself set it.
 watch(
   () => props.howItChecks,
-  () => (choosing.value = null),
+  (type) => {
+    if (choosing.value && intentCheck(choosing.value) !== type) choosing.value = null;
+  },
 );
-defineExpose({ choose });
+// So does leaving the chip, such as a switch to SQL.
+watch(
+  () => props.active,
+  (_, before) => {
+    if (choosing.value && before === choosing.value) choosing.value = null;
+  },
+);
+defineExpose({ choose, loadingText });
 
 const reapply = () => props.active && apply(props.active);
 
@@ -1359,6 +1409,8 @@ const SELECTED =
 const hovered = ref<ChipId | null>(null);
 // Before any pick, the form's default condition (a plain count) reads as Count events.
 const picked = computed<ChipId | null>(() => {
+  // A metric has no starter that checks each event, so only the builder is left.
+  if (!intents.value.length) return "scratch";
   const id: ChipId | null =
     choosing.value ??
     props.active ??

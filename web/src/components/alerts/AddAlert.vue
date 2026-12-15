@@ -1013,7 +1013,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       >
                         <OIcon name="edit" size="lg" class="opacity-20" />
                         <span class="text-text-secondary text-center text-sm font-medium">
-                          {{ t("alerts.intent.previewWaits") }}
+                          {{ intentStartRef?.loadingText ?? t("alerts.intent.previewWaits") }}
                         </span>
                       </div>
                       <PreviewAlert
@@ -1424,13 +1424,18 @@ import AlertIntentStart from "./AlertIntentStart.vue";
 import AlertDefaultsLine from "./AlertDefaultsLine.vue";
 import AlertLookAlike from "./AlertLookAlike.vue";
 import {
+  BUCKET_LABEL,
+  RATE_FN,
   carriedThreshold,
   describeIntent,
   intentAlertName,
   intentCheck,
+  isCounterLike,
+  promqlAgg,
   slotsFromForm,
   type IntentFill,
   type IntentId,
+  type MetricStreamInfo,
 } from "@/utils/alerts/alertIntents";
 import { useIntentState } from "@/composables/alerts/useIntentState";
 import type { AlreadySetUp } from "@/utils/alerts/librarySuggest.types";
@@ -2019,8 +2024,31 @@ export default defineComponent({
     // synchronous form store is current before updateStreams reads it — not
     // relying on the OFormSelect field-change flush order), then refresh streams
     // (which also resets stream_name via setF).
+    // An anomaly setup still on its stream type's default measure follows a new type: a metric's value, else the count.
+    const matchAnomalyMeasure = () => {
+      const fd = alertForm.form.state.values;
+      const config = alertForm.anomalyConfig.value;
+      if (fd.is_real_time !== "anomaly" || config.query_mode !== "filters") return;
+      const measures = { events: ["count", ""], metrics: ["avg", "value"] };
+      const [from, to] =
+        fd.stream_type === "metrics"
+          ? [measures.events, measures.metrics]
+          : [measures.metrics, measures.events];
+      if (
+        config.detection_function !== from[0] ||
+        (config.detection_function_field ?? "") !== from[1]
+      )
+        return;
+      // A new object, so the anomaly step's own form re-seeds from it.
+      alertForm.anomalyConfig.value = {
+        ...config,
+        detection_function: to[0],
+        detection_function_field: to[1],
+      };
+    };
     const onStreamTypeChange = (value: any) => {
       alertForm.setF("stream_type", value);
+      matchAnomalyMeasure();
       alertForm.updateStreams();
     };
 
@@ -2033,6 +2061,7 @@ export default defineComponent({
       if (value === "true" && alertForm.formData.value.query_condition?.type !== "custom") {
         alertForm.setF("query_condition.type", "custom");
       }
+      matchAnomalyMeasure();
     };
 
     const { lgUp } = useBreakpoint();
@@ -2722,14 +2751,52 @@ export default defineComponent({
         !alertForm.isAggregationEnabled.value
       );
     });
+    // A new metric alert opens on the metric's average, or its rate for a counter: what "above a value" writes.
+    const readsMetricDefault = computed(() => {
+      const fd = alertForm.formData.value;
+      const qc = fd.query_condition;
+      if (fd.is_real_time !== "false" || carriesFilter(qc?.conditions)) return false;
+      // An average of a histogram's buckets means nothing, so those open in the builder.
+      const fields = alertForm.originalStreamFields.value as { value: string }[];
+      if (fields.some((f) => f.value === BUCKET_LABEL)) return false;
+      const metric = (alertForm.schemaList.value as MetricStreamInfo[]).find(
+        (s) => s.name === fd.stream_name,
+      );
+      const counter = !!metric?.metrics_meta?.metric_type && isCounterLike(metric);
+      if (qc?.type === "promql") {
+        const query = String(qc.promql ?? "");
+        return (
+          counter &&
+          query.startsWith(`rate(${fd.stream_name}[`) &&
+          promqlAgg(query, "metricAbove") === RATE_FN
+        );
+      }
+      return (
+        !counter &&
+        qc?.type === "custom" &&
+        alertForm.isAggregationEnabled.value &&
+        qc.aggregation?.function === "avg" &&
+        !qc.aggregation.group_by?.some(Boolean)
+      );
+    });
+    const defaultAnomalyIntent = computed<IntentId | null>(() => {
+      const config = alertForm.anomalyConfig.value;
+      if (config.query_mode !== "filters") return null;
+      if (alertForm.formData.value.stream_type !== "metrics")
+        return config.detection_function === "count" ? "unusualVolume" : null;
+      return config.detection_function === "avg" && config.detection_function_field === "value"
+        ? "unusualChange"
+        : null;
+    });
     // Before any pick, the type's default condition reads as its chip and sentence; nothing is written.
     const defaultIntent = computed<IntentId | null>(() => {
       if (appliedIntent.value || pendingIntent.value || builtByHand.value) return null;
-      if (plainCount.value) return "countWhere";
       const fd = alertForm.formData.value;
+      if (alertForm.isAnomalyMode.value) return defaultAnomalyIntent.value;
+      if (fd.stream_type === "metrics") return readsMetricDefault.value ? "metricAbove" : null;
+      if (plainCount.value) return "countWhere";
       const eachEvent =
         fd.is_real_time === "true" &&
-        fd.stream_type !== "metrics" &&
         !alertForm.isAggregationEnabled.value &&
         !carriesFilter(fd.query_condition?.conditions);
       return eachEvent ? "anyEvent" : null;
@@ -2811,10 +2878,19 @@ export default defineComponent({
     };
 
     const applyIntent = async ({ fill, label }: { fill: IntentFill; label: I18nText }) => {
-      // Before any fill, Count events is the plain count, so its threshold carries like a fill's.
+      // Before any fill, the default starter's threshold is already on screen, so it carries like a fill's.
+      const before = alertForm.formData.value.query_condition;
       const plainBefore =
-        fill.intent === "countWhere" && plainCount.value
-          ? { ...fill, values: { "query_condition.type": "custom" } }
+        (fill.intent === "countWhere" && plainCount.value) || fill.intent === defaultIntent.value
+          ? {
+              ...fill,
+              values: {
+                "query_condition.type": before?.type,
+                "query_condition.aggregation": alertForm.isAggregationEnabled.value
+                  ? before?.aggregation
+                  : null,
+              },
+            }
           : null;
       const carried = carriedThreshold(appliedIntent.value?.fill ?? plainBefore, fill, (path) =>
         get(alertForm.formData.value, path),
@@ -2855,6 +2931,8 @@ export default defineComponent({
     };
 
     const onIntentPending = async ({ intent }: { intent: IntentId }) => {
+      // A repeat keeps the sentence mounted, with any dropdown the user has open in it.
+      if (pendingIntent.value === intent) return;
       restoreIntent();
       builtByHand.value = false;
       const check = intentCheck(intent);
@@ -2862,7 +2940,10 @@ export default defineComponent({
       await nextTick();
       pendingIntent.value = intent;
     };
-    const intentStartRef = ref<{ choose: (id: IntentId) => Promise<void> } | null>(null);
+    const intentStartRef = ref<{
+      choose: (id: IntentId) => Promise<void>;
+      loadingText: I18nText | null;
+    } | null>(null);
     // Each event and Count events watch the same filter, so a new Alert Type moves the pick to its own starter.
     const onAlertTypePick = async (value: unknown) => {
       const from = appliedIntent.value?.fill.intent ?? null;

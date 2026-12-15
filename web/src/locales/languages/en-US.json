@@ -17026,6 +17026,11 @@
       "useInstead": "Use {value} instead",
       "alsoMatch": "Also match {values}",
       "lead": "What to know",
+      "loading": {
+        "field": "Reading recent events in {stream} to suggest a field. You can also pick one now.",
+        "label": "Reading recent series of {stream} to suggest a label. You can also pick one now.",
+        "value": "Reading recent values of {field} to suggest one. You can also pick one now."
+      },
       "rows": {
         "watch": "Watch",
         "where": "Where",

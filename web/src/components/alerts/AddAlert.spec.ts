@@ -37,7 +37,7 @@ import { b64EncodeUnicode } from "@/utils/zincutils";
 import router from "@/test/unit/helpers/router";
 import i18n from "@/locales";
 import { generateWhereClause } from "@/utils/alerts/alertQueryBuilder";
-import { buildEventFill } from "@/utils/alerts/alertIntents";
+import { buildEventFill, buildMetricFill } from "@/utils/alerts/alertIntents";
 import { useIntentState } from "@/composables/alerts/useIntentState";
 import autoresolveService from "@/services/autoresolve";
 import { queryClient } from "@/composables/query/queryClient";
@@ -2682,6 +2682,101 @@ describe("AddAlert (OForm owner)", () => {
         wrapper.vm.form.setFieldValue("stream_name", "app_logs");
         await flushPromises();
       };
+
+      const openMetric = async (type: string) => {
+        // The real builder: it writes the measure a new metric alert opens on.
+        wrapper = mountAlert(
+          {},
+          {
+            global: {
+              provide: { store },
+              plugins: [i18n, router],
+              stubs: { ...stubs, QueryConfig: false },
+            },
+          },
+        );
+        await flushPromises();
+        await wrapper.vm.onStreamTypeChange("metrics");
+        await flushPromises();
+        wrapper.vm.schemaList = [{ name: "cpu", metrics_meta: { metric_type: type } }];
+        wrapper.vm.form.setFieldValue("stream_name", "cpu");
+        await flushPromises();
+      };
+
+      it("a gauge opens on above a value, and keeps its limit when the function changes", async () => {
+        await openMetric("gauge");
+        expect(wrapper.vm.intentActive).toBe("metricAbove");
+        expect(chip("metricAbove").attributes("aria-pressed")).toBe("true");
+        expect(wrapper.find('[data-test="add-alert-intent-slot-threshold-input"]').exists()).toBe(
+          true,
+        );
+        wrapper.vm.form.setFieldValue("query_condition.aggregation.having.value", 80);
+        const fill = buildMetricFill(
+          "metricAbove",
+          { metric: "cpu", agg: "max" },
+          { periodMinutes: 10 },
+        );
+        await wrapper.vm.applyIntent({ fill, label: "Above" });
+        await flushPromises();
+        expect(wrapper.vm.form.state.values.query_condition.aggregation).toMatchObject({
+          function: "max",
+          having: { value: 80 },
+        });
+      });
+
+      it("a counter opens on above a value once its rate query is written", async () => {
+        await openMetric("counter");
+        wrapper.vm.form.setFieldValue("query_condition.type", "promql");
+        wrapper.vm.form.setFieldValue("query_condition.promql", "rate(cpu[10m])");
+        await flushPromises();
+        expect(wrapper.vm.defaultIntent).toBe("metricAbove");
+        wrapper.vm.form.setFieldValue("query_condition.promql", "max(cpu)");
+        await flushPromises();
+        expect(wrapper.vm.defaultIntent).toBeNull();
+      });
+
+      it("a Realtime metric has no starter, so Build It Myself is picked", async () => {
+        await openMetric("gauge");
+        await pickType("true");
+        expect(wrapper.vm.intentActive).toBeNull();
+        expect(
+          wrapper.find('[data-test="add-alert-start-from-scratch"]').attributes("aria-pressed"),
+        ).toBe("true");
+      });
+
+      it("Anomaly measures what its picked chip says, for either stream type", async () => {
+        await openLogs();
+        wrapper.vm.onAlertTypePick("anomaly");
+        await flushPromises();
+        expect(wrapper.vm.intentActive).toBe("unusualVolume");
+        await wrapper.vm.onStreamTypeChange("metrics");
+        wrapper.vm.form.setFieldValue("stream_name", "cpu");
+        await flushPromises();
+        expect(wrapper.vm.anomalyConfig).toMatchObject({
+          detection_function: "avg",
+          detection_function_field: "value",
+        });
+        expect(wrapper.vm.intentActive).toBe("unusualChange");
+        await wrapper.vm.onStreamTypeChange("logs");
+        wrapper.vm.form.setFieldValue("stream_name", "app_logs");
+        await flushPromises();
+        expect(wrapper.vm.anomalyConfig.detection_function).toBe("count");
+        expect(wrapper.vm.intentActive).toBe("unusualVolume");
+      });
+
+      it("leaves an anomaly measure the user chose alone when the stream type changes", async () => {
+        await openLogs();
+        wrapper.vm.onAlertTypePick("anomaly");
+        await flushPromises();
+        wrapper.vm.anomalyConfig = {
+          ...wrapper.vm.anomalyConfig,
+          detection_function: "max",
+          detection_function_field: "took",
+        };
+        await wrapper.vm.onStreamTypeChange("metrics");
+        await flushPromises();
+        expect(wrapper.vm.anomalyConfig.detection_function).toBe("max");
+      });
 
       it("Realtime offers Each event alone, already picked, and no SQL", async () => {
         await openLogs();
