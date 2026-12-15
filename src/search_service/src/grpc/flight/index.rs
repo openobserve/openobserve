@@ -17,7 +17,10 @@ use std::sync::Arc;
 
 use ::datafusion::{physical_plan::ExecutionPlan, prelude::SessionContext};
 use arrow_schema::Schema;
-use config::meta::{inverted_index::IndexOptimizeMode, stream::StreamType};
+use config::{
+    ALL_VALUES_COL_NAME, INDEX_FIELD_NAME_FOR_ALL,
+    meta::{inverted_index::IndexOptimizeMode, stream::StreamType},
+};
 use datafusion::physical_optimizer::PhysicalOptimizerRule;
 use hashbrown::HashSet;
 use infra::errors::Error;
@@ -83,14 +86,36 @@ pub(super) fn apply_index_rules(
     let index_optimizer_rule_ref = Arc::new(Mutex::new(index_mode));
     let index_fields: HashSet<String> = settings.index_fields.iter().cloned().collect();
 
-    // files written before a field joined FTS have none of its terms in `_all`
+    let all_values_only = !settings.fts_index_disabled
+        && infra::schema::all_values_covers(&settings.settings, stream_type, schema, time_range.0);
+    let fts_fields = if all_values_only {
+        vec![ALL_VALUES_COL_NAME.to_string()]
+    } else {
+        settings.fts_fields.clone()
+    };
+    // A previous _all may have been built from a different set of fields.
+    let stale = stream_type == StreamType::Logs
+        && settings.settings.as_ref().is_some_and(|s| {
+            (s.index_all_values
+                && !all_values_only
+                && s.index_fields_updated_at.contains_key(ALL_VALUES_COL_NAME))
+                || s.index_fields_updated_at
+                    .get(INDEX_FIELD_NAME_FOR_ALL)
+                    .is_some_and(|since| *since > time_range.0)
+        });
+    // _all_values can omit long strings, so it cannot prune LIKE on the original field.
+    let like_fields = if all_values_only || stale {
+        HashSet::new()
+    } else {
+        settings.fts_fields_indexed_since(time_range.0)
+    };
     let mut index_rule = IndexRule::new(
         index_fields.clone(),
-        settings.fts_fields_indexed_since(time_range.0),
-        settings.fts_fields.clone(),
+        like_fields,
+        fts_fields.clone(),
         index_condition_ref.clone(),
     );
-    if settings.fts_index_disabled {
+    if settings.fts_index_disabled || stale {
         index_rule = index_rule.without_match_all();
     }
     let original_plan = Arc::clone(&plan);
@@ -128,8 +153,7 @@ pub(super) fn apply_index_rules(
     }
 
     let rewrite_match_rule = RewriteMatchPhysical::new(
-        settings
-            .fts_fields
+        fts_fields
             .iter()
             .map(|f| {
                 (
@@ -354,6 +378,23 @@ mod tests {
         assert!(index.scan_condition().is_some());
         assert_eq!(index.mode, None);
         assert!(plan_text(&plan).contains("LIKE %timeout%"));
+    }
+
+    #[tokio::test]
+    async fn all_values_cannot_prune_like_on_a_possibly_omitted_field() {
+        let mut settings = settings_with_fts_added_at(None, 0);
+        let start = BASE_TIME.timestamp_micros() + 100;
+        let stored = settings.settings.as_mut().unwrap();
+        stored.index_all_values = true;
+        stored
+            .index_fields_updated_at
+            .insert(config::ALL_VALUES_COL_NAME.to_string(), start);
+        let sql = "SELECT count(*) FROM default WHERE message LIKE '%timeout%'";
+        for range in [(start, start + 1), (start - 1, start + 1)] {
+            let (plan, index) = plan_with_settings(sql, range, &settings, &index_on()).await;
+            assert!(index.condition.is_none());
+            assert!(plan_text(&plan).contains("LIKE %timeout%"));
+        }
     }
 
     #[tokio::test]

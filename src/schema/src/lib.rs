@@ -22,8 +22,8 @@ use anyhow::Result;
 use arrow_schema::{Field, Schema};
 use common::meta::{authz::Authz, stream::SchemaEvolution};
 use config::{
-    ALL_VALUES_COL_NAME, ID_COL_NAME, O2_INGEST_TS_COL_NAME, ORIGINAL_DATA_COL_NAME,
-    TIMESTAMP_COL_NAME,
+    ALL_VALUES_COL_NAME, ID_COL_NAME, INDEX_FIELD_NAME_FOR_ALL, O2_INGEST_TS_COL_NAME,
+    ORIGINAL_DATA_COL_NAME, TIMESTAMP_COL_NAME,
     cluster::LOCAL_NODE_ID,
     get_config,
     ider::SnowflakeIdGenerator,
@@ -304,7 +304,7 @@ async fn persist_stream_settings(
         .collect::<HashSet<_>>();
     let previous_settings = unwrap_stream_settings(schema);
 
-    normalize_stream_settings(&mut settings);
+    normalize_stream_settings(&mut settings, previous_settings.as_ref(), now_micros());
 
     let required_fields = required_uds_fields(stream_type);
     if !settings.defined_schema_fields.is_empty() {
@@ -544,7 +544,11 @@ fn enabled_partition_fields(settings: &StreamSettings) -> impl Iterator<Item = &
 }
 
 /// Make stream settings internally consistent before validation and persistence.
-fn normalize_stream_settings(settings: &mut StreamSettings) {
+fn normalize_stream_settings(
+    settings: &mut StreamSettings,
+    previous: Option<&StreamSettings>,
+    now: i64,
+) {
     dedup_preserve_order(&mut settings.full_text_search_keys);
     dedup_preserve_order(&mut settings.index_fields);
     dedup_preserve_order(&mut settings.bloom_filter_fields);
@@ -574,7 +578,6 @@ fn normalize_stream_settings(settings: &mut StreamSettings) {
         .cloned()
         .collect::<Vec<_>>();
     if !missing_index.is_empty() {
-        let now = now_micros();
         for field in &missing_index {
             settings.index_fields_updated_at.insert(field.clone(), now);
         }
@@ -591,6 +594,24 @@ fn normalize_stream_settings(settings: &mut StreamSettings) {
         settings
             .index_fields_updated_at
             .retain(|field, _| indexed.contains(field));
+    }
+
+    // When switching back, older _all indexes may lack terms from the regular FTS fields.
+    let field = if settings.index_all_values {
+        ALL_VALUES_COL_NAME
+    } else {
+        INDEX_FIELD_NAME_FOR_ALL
+    };
+    let since = previous
+        .filter(|s| s.index_all_values == settings.index_all_values)
+        .and_then(|s| s.index_fields_updated_at.get(field))
+        .copied()
+        .filter(|ts| *ts > 0);
+    if settings.index_all_values || previous.is_some_and(|s| s.index_all_values) || since.is_some()
+    {
+        settings
+            .index_fields_updated_at
+            .insert(field.into(), since.unwrap_or(now));
     }
 }
 
@@ -1277,6 +1298,41 @@ mod tests {
     }
 
     #[test]
+    fn all_values_cutoff_follows_enablement() {
+        let mut settings = StreamSettings {
+            index_all_values: true,
+            ..Default::default()
+        };
+        normalize_stream_settings(&mut settings, None, 100);
+        assert_eq!(settings.index_fields_updated_at[ALL_VALUES_COL_NAME], 100);
+        let previous = settings.clone();
+        settings.index_fields_updated_at.clear();
+        normalize_stream_settings(&mut settings, Some(&previous), 200);
+        assert_eq!(settings.index_fields_updated_at[ALL_VALUES_COL_NAME], 100);
+
+        settings.index_all_values = false;
+        normalize_stream_settings(&mut settings, Some(&previous), 300);
+        assert!(
+            !settings
+                .index_fields_updated_at
+                .contains_key(ALL_VALUES_COL_NAME)
+        );
+        assert_eq!(
+            settings.index_fields_updated_at[INDEX_FIELD_NAME_FOR_ALL],
+            300
+        );
+        let previous = settings.clone();
+        settings.index_all_values = true;
+        normalize_stream_settings(&mut settings, Some(&previous), 400);
+        assert_eq!(settings.index_fields_updated_at[ALL_VALUES_COL_NAME], 400);
+        assert!(
+            !settings
+                .index_fields_updated_at
+                .contains_key(INDEX_FIELD_NAME_FOR_ALL)
+        );
+    }
+
+    #[test]
     fn test_normalize_stream_settings_index_fields_updated_at() {
         let mut settings = StreamSettings {
             index_fields: vec!["a".to_string(), "a".to_string()],
@@ -1290,7 +1346,7 @@ mod tests {
             .index_fields_updated_at
             .insert("removed".to_string(), 200);
 
-        normalize_stream_settings(&mut settings);
+        normalize_stream_settings(&mut settings, None, 300);
 
         assert_eq!(settings.index_fields, vec!["a", "b"]);
         assert_eq!(settings.bloom_filter_fields, vec!["b"]);

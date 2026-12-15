@@ -523,6 +523,42 @@ pub fn get_stream_setting_fts_fields<T: std::borrow::Borrow<StreamSettings>>(
     }
 }
 
+pub fn all_values_covers(
+    settings: &Option<StreamSettings>,
+    stream_type: StreamType,
+    schema: &Schema,
+    start_time: i64,
+) -> bool {
+    stream_type == StreamType::Logs
+        && settings.as_ref().is_some_and(|s| {
+            s.index_all_values
+                && s.index_fields_updated_at
+                    .get(ALL_VALUES_COL_NAME)
+                    .is_some_and(|since| *since > 0 && *since <= start_time)
+        })
+        && schema
+            .field_with_name(ALL_VALUES_COL_NAME)
+            .is_ok_and(|field| {
+                matches!(
+                    field.data_type(),
+                    DataType::Utf8 | DataType::LargeUtf8 | DataType::Utf8View
+                )
+            })
+}
+
+pub fn get_fts_fields_for_range(
+    settings: &Option<StreamSettings>,
+    stream_type: StreamType,
+    schema: &Schema,
+    start_time: i64,
+) -> Vec<String> {
+    if all_values_covers(settings, stream_type, schema, start_time) {
+        vec![ALL_VALUES_COL_NAME.to_string()]
+    } else {
+        get_stream_setting_fts_fields(settings)
+    }
+}
+
 pub fn get_stream_setting_index_fields<T: std::borrow::Borrow<StreamSettings>>(
     settings: &Option<T>,
     stream_type: StreamType,
@@ -1516,6 +1552,52 @@ mod tests {
         // Verify no duplicates
         let unique_count = fields.iter().collect::<hashbrown::HashSet<_>>().len();
         assert_eq!(unique_count, fields.len());
+    }
+
+    #[test]
+    fn all_values_fts_requires_a_covered_log_range_and_column() {
+        let legacy = StreamSettings {
+            full_text_search_keys: vec!["custom".to_string()],
+            index_all_values: true,
+            ..Default::default()
+        };
+        let settings = Some(StreamSettings {
+            index_fields_updated_at: [(ALL_VALUES_COL_NAME.to_string(), 100)]
+                .into_iter()
+                .collect(),
+            ..legacy.clone()
+        });
+        let schema = Schema::new(vec![
+            Field::new("custom", DataType::Utf8, true),
+            Field::new(ALL_VALUES_COL_NAME, DataType::Utf8, true),
+        ]);
+        let both = get_stream_setting_fts_fields(&settings);
+        assert!(both.iter().any(|f| f == "custom"));
+        assert_eq!(
+            get_fts_fields_for_range(&settings, StreamType::Logs, &schema, 99),
+            both
+        );
+        assert_eq!(
+            get_fts_fields_for_range(&settings, StreamType::Logs, &schema, 100),
+            [ALL_VALUES_COL_NAME]
+        );
+        assert_eq!(
+            get_fts_fields_for_range(
+                &settings,
+                StreamType::Logs,
+                &schema.project(&[0]).unwrap(),
+                101
+            ),
+            both
+        );
+        assert_eq!(
+            get_fts_fields_for_range(&settings, StreamType::Traces, &schema, 101),
+            both
+        );
+        assert_eq!(
+            get_fts_fields_for_range(&Some(legacy), StreamType::Logs, &schema, 101),
+            both
+        );
     }
 
     #[test]
