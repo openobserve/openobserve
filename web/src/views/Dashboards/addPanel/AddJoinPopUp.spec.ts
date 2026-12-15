@@ -4,6 +4,8 @@ import AddJoinPopUp from "@/views/Dashboards/addPanel/AddJoinPopUp.vue";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
 import { createStore } from "vuex";
 import { createI18n } from "vue-i18n";
+import { reactive } from "vue";
+import { validateJoinFields } from "@/utils/dashboard/panelValidation";
 
 const STREAMS_BY_TYPE: Record<string, { name: string; storage_type: string }[]> = {
   logs: [
@@ -658,6 +660,147 @@ describe("AddJoinPopUp — the joined stream's type (#9945)", () => {
     expect(right.props("streams")).toEqual([
       { stream: "iv_9945_cpu", streamAlias: "stream_1", streamType: "metrics" },
     ]);
+  });
+
+  describe("clause fields that read the join's stream (#17954)", () => {
+    const field = (streamAlias: string, name: string) => ({ streamAlias, field: name });
+    // The popup edits the panel's own join objects, so the test hands it the same reactive ones.
+    const mountPanelJoins = (first: Record<string, unknown>) => {
+      const joins = reactive([
+        {
+          stream: "iv_9945_cpu",
+          streamAlias: "stream_0",
+          streamType: "metrics",
+          joinType: "left",
+          conditions: [
+            {
+              leftField: field("", "k8s_app_name"),
+              rightField: field("stream_0", "service"),
+              logicalOperator: "AND",
+              operation: "=",
+            },
+          ],
+          ...first,
+        },
+        {
+          stream: "stream2",
+          streamAlias: "stream_1",
+          joinType: "inner",
+          conditions: [
+            {
+              leftField: field("stream_0", "service"),
+              rightField: field("stream_1", "service"),
+              logicalOperator: "AND",
+              operation: "=",
+            },
+            {
+              leftField: field("", "host"),
+              rightField: field("stream_1", "host"),
+              logicalOperator: "AND",
+              operation: "=",
+            },
+          ],
+        },
+      ]);
+      panelMock.dashboardPanelData.data.queries[0].joins = joins;
+      wrapper = mount(AddJoinPopUp, {
+        global: {
+          plugins: [createStore({ state: { theme: "light" } }), i18n],
+          stubs: {
+            LeftJoinSvg: true,
+            LeftJoinTypeSvg: true,
+            RightJoinSvg: true,
+            RightJoinTypeSvg: true,
+            InnerJoinTypeSvg: true,
+            StreamFieldSelect: true,
+          },
+        },
+        props: { mainStream: "default_stream", joinIndex: 0, modelValue: joins[0] },
+      });
+      return joins;
+    };
+    const clauses = (join: any) =>
+      join.conditions.map((c: any) => [c.leftField.field, c.rightField.field]);
+    const errorsOf = (joins: any[]) => {
+      const errors: string[] = [];
+      validateJoinFields(((key: string) => key) as any, joins, errors);
+      return errors;
+    };
+
+    it("clears them when the join's stream type changes, so Save asks for new ones", async () => {
+      const joins = mountPanelJoins({});
+      await flushPromises();
+      expect(errorsOf(joins)).toEqual([]);
+
+      await pickType("traces");
+
+      expect(joins[0]).toMatchObject({ stream: "default_traces", streamType: "traces" });
+      expect(clauses(joins[0])).toEqual([["k8s_app_name", ""]]);
+      expect(clauses(joins[1])).toEqual([
+        ["", "service"],
+        ["host", "host"],
+      ]);
+      expect(errorsOf(joins)).toEqual([
+        "dashboard.utils.joinClauseRightFieldRequired",
+        "dashboard.utils.joinClauseLeftFieldRequired",
+      ]);
+    });
+
+    it("clears them when another stream of the same type is picked", async () => {
+      const joins = mountPanelJoins({});
+      await flushPromises();
+
+      streamSelect()?.vm.$emit("update:modelValue", "aaa_metric");
+      await flushPromises();
+
+      expect(joins[0].stream).toBe("aaa_metric");
+      expect(clauses(joins[0])).toEqual([["k8s_app_name", ""]]);
+      expect(clauses(joins[1])).toEqual([
+        ["", "service"],
+        ["host", "host"],
+      ]);
+    });
+
+    it("drops a type switch whose list lands after the popup closed, keeping join and clauses as they were", async () => {
+      const land = holdStreamLists();
+      const joins = mountPanelJoins({});
+      await land("metrics");
+
+      await pickType("traces");
+      wrapper.unmount();
+      wrapper = null;
+      await land("traces");
+
+      expect(joins[0]).toMatchObject({ stream: "iv_9945_cpu", streamType: "metrics" });
+      expect(clauses(joins[0])).toEqual([["k8s_app_name", "service"]]);
+      expect(clauses(joins[1])).toEqual([
+        ["service", "service"],
+        ["host", "host"],
+      ]);
+    });
+
+    it("keeps them when the join opens on a stream its type still lists", async () => {
+      const joins = mountPanelJoins({});
+      await flushPromises();
+
+      expect(clauses(joins[0])).toEqual([["k8s_app_name", "service"]]);
+      expect(clauses(joins[1])).toEqual([
+        ["service", "service"],
+        ["host", "host"],
+      ]);
+    });
+
+    it("keeps the panel's own fields when a join without an alias gets its first stream", async () => {
+      const joins = mountPanelJoins({ stream: "", streamAlias: "", streamType: undefined });
+      await flushPromises();
+
+      expect(joins[0].stream).toBe("stream1");
+      expect(clauses(joins[0])).toEqual([["k8s_app_name", "service"]]);
+      expect(clauses(joins[1])).toEqual([
+        ["service", "service"],
+        ["host", "host"],
+      ]);
+    });
   });
 
   describe("outside dashboards (logs Build), as on main", () => {
