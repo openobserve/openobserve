@@ -509,21 +509,6 @@ describe("useTraces", () => {
       expect(params.period).toBe("30m");
     });
 
-    it("shares the picker override only for the filter that used it", () => {
-      const { searchObj, getUrlQueryParams, resetSearchObj } = useTraces();
-      resetSearchObj();
-      searchObj.meta.searchMode = "traces";
-      searchObj.data.queryPayload = { use_picker_range: true };
-      searchObj.data.editorValue = "trace_id='abc'";
-      searchObj.data.appliedEditorValue = searchObj.data.editorValue;
-      expect(getUrlQueryParams(true).use_picker_range).toBe("true");
-      searchObj.data.editorValue = "service_name='api'";
-      expect(getUrlQueryParams(true).use_picker_range).toBeUndefined();
-      searchObj.data.queryPayload = {};
-      searchObj.meta.searchMode = "spans";
-      resetSearchObj();
-    });
-
     it("includes from/to when type is relative and getShareLink is true", () => {
       const { searchObj, getUrlQueryParams, resetSearchObj } = useTraces();
       resetSearchObj();
@@ -2213,65 +2198,6 @@ describe("useTraces", () => {
       inst.loadLocalLogFilterField("traces");
       expect(inst.searchObj.data.stream.selectedFields).toEqual(["duration"]);
     });
-
-    it("drops the previous picker override when a different trace ID is staged", async () => {
-      const { searchObj, patchUrlViewState } = freshState();
-      const applied = "trace_id='abc'";
-      const next = "trace_id='01890f3a000070008000000000000001'";
-      searchObj.data.appliedEditorValue = applied;
-      searchObj.data.editorValue = next;
-      mockCurrentRoute.value = {
-        name: "traces",
-        query: {
-          stream: "s",
-          query: "b64uni:" + applied,
-          use_picker_range: "true",
-          from: "10",
-          to: "20",
-        },
-      };
-      await patchUrlViewState();
-      expect(mockRouterReplace).toHaveBeenCalledWith({
-        query: { stream: "s", query: "b64uni:" + next, from: "10", to: "20" },
-      });
-    });
-
-    it.each(["", "  "])(
-      "restores the picker override after undo with trailing space %j",
-      async (suffix) => {
-        const { searchObj, getUrlQueryParams, patchUrlViewState } = freshState();
-        const applied = "trace_id='01890f3a000070008000000000000001'";
-        const edited = "trace_id='other'";
-        const base = { stream: "s", from: "10", to: "20" };
-        searchObj.data.stream.selectedStream = { label: "s", value: "s" };
-        searchObj.data.queryPayload = { use_picker_range: true };
-        searchObj.data.appliedEditorValue = applied;
-        try {
-          mockCurrentRoute.value = {
-            name: "traces",
-            query: { ...base, query: "b64uni:" + applied, use_picker_range: "true" },
-          };
-          searchObj.data.editorValue = edited;
-          await patchUrlViewState();
-          expect(mockRouterReplace).toHaveBeenLastCalledWith({
-            query: { ...base, query: "b64uni:" + edited },
-          });
-          mockCurrentRoute.value = {
-            name: "traces",
-            query: mockRouterReplace.mock.calls.at(-1)?.[0].query,
-          };
-          searchObj.data.editorValue = applied + suffix;
-          expect(getUrlQueryParams(true).use_picker_range).toBe("true");
-          await patchUrlViewState();
-          expect(mockRouterReplace).toHaveBeenLastCalledWith({
-            query: { ...base, query: "b64uni:" + applied + suffix, use_picker_range: "true" },
-          });
-        } finally {
-          searchObj.data.queryPayload = {};
-          searchObj.data.appliedEditorValue = null;
-        }
-      },
-    );
 
     it("replaces the URL with the list state and the staged query, keeping other keys", async () => {
       const { searchObj, patchUrlViewState } = freshState();

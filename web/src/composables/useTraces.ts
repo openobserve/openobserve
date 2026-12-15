@@ -32,7 +32,6 @@ import { SELECT_ALL_VALUE } from "@/utils/dashboard/constants";
 import { useServiceCorrelation } from "@/composables/useServiceCorrelation";
 import { isLeavingRoute } from "@/utils/pendingNavigation";
 import { copyAnomalyLinkParams } from "@/utils/alerts/anomalyLinkParams";
-import { reuseTraceWindow } from "@/plugins/traces/tracesSearchBar.utils";
 import { TRACES_DRILLDOWN_URL_KEYS } from "@/plugins/traces/metrics/tracesDrillDownState";
 import {
   DEFAULT_TRACE_SEARCH_MODE,
@@ -450,7 +449,6 @@ const useTraces = () => {
 
     Object.assign(query, listUrlState());
     copyAnomalyLinkParams(router.currentRoute.value.query, query);
-    if (getShareLink && reuseTraceWindow(searchObj)) query.use_picker_range = "true";
     if (getShareLink) Object.assign(query, drillDownLinkState());
 
     return query;
@@ -531,12 +529,6 @@ const useTraces = () => {
       Object.assign(query, sqlModeUrlState(), {
         query: b64EncodeUnicode(searchObj.data.editorValue),
       });
-      if (
-        reuseTraceWindow(searchObj) &&
-        route.query.stream === searchObj.data.stream.selectedStream.value
-      )
-        query.use_picker_range = "true";
-      else if (query.query !== route.query.query) delete query.use_picker_range;
     }
     // Columns belong to the URL's stream, which only a run moves to the selected one.
     if (route.query.stream !== searchObj.data.stream.selectedStream.value) {

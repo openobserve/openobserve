@@ -29,7 +29,10 @@ use infra::errors::Error;
 use search_service::input::{CacheMode, RangeLimit, SearchInput};
 use tokio::time::Instant;
 
-use super::{plan::TraceListPlan, response::TraceBatch};
+use super::{
+    plan::{TraceColumns, TraceListPlan},
+    response::TraceBatch,
+};
 use crate::traces::{
     schema_compat,
     time_index::{self, TraceTimeRange},
@@ -93,7 +96,6 @@ impl TraceSearchContext {
         let ids = sanitize_trace_ids(
             hits.iter()
                 .filter_map(|hit| hit.get("trace_id").and_then(json::Value::as_str)),
-            plan.options.exact_trace_id.as_deref(),
         );
         if ids.is_empty() {
             return Ok(hits);
@@ -135,13 +137,13 @@ impl TraceSearchContext {
         &self,
         batch: &mut TraceBatch,
         base_request: &Request,
-        plan: &TraceListPlan,
+        columns: &TraceColumns,
         range: (i64, i64),
     ) -> Result<(), Error> {
         if batch.multi_service_ids.is_empty() {
             return Ok(());
         }
-        let request = service_request(&self.stream_name, batch, base_request, plan, range);
+        let request = service_request(&self.stream_name, batch, base_request, columns, range);
         let response = self.search(&request).await?;
         batch.fill_services(response.hits);
         Ok(())
@@ -293,16 +295,9 @@ fn build_service_breakdown_query(
     )
 }
 
-fn sanitize_trace_ids<'a>(
-    ids: impl Iterator<Item = &'a str>,
-    exact_id: Option<&str>,
-) -> Vec<String> {
+// Trace IDs come from stored rows, so they are reduced to hex and '-' before reaching SQL.
+fn sanitize_trace_ids<'a>(ids: impl Iterator<Item = &'a str>) -> Vec<String> {
     ids.map(|id| {
-        // Only the parsed ID can bypass legacy normalization. All values still pass through
-        // quote_sql_string.
-        if Some(id) == exact_id {
-            return id.to_owned();
-        }
         id.chars()
             .filter(|c| c.is_ascii_hexdigit() || *c == '-')
             .collect::<String>()
@@ -361,14 +356,10 @@ fn service_request(
     stream_name: &str,
     batch: &TraceBatch,
     base_request: &Request,
-    plan: &TraceListPlan,
+    columns: &TraceColumns,
     range: (i64, i64),
 ) -> Request {
-    let columns = &plan.columns;
-    let ids = sanitize_trace_ids(
-        batch.multi_service_ids.iter().map(String::as_str),
-        plan.options.exact_trace_id.as_deref(),
-    );
+    let ids = sanitize_trace_ids(batch.multi_service_ids.iter().map(String::as_str));
     // NULL for instrumented services, the inferred kind ("database", "queue", ...) otherwise.
     let service_type = if columns.has_inferred_service {
         ", max(infer_service_type) AS service_type"
@@ -388,7 +379,7 @@ fn service_request(
 
 #[cfg(test)]
 mod tests {
-    use super::{super::plan::TraceColumns, *};
+    use super::*;
 
     #[test]
     fn test_build_llm_trace_query_quotes_stream_name() {
@@ -560,46 +551,9 @@ mod tests {
     #[test]
     fn trace_ids_are_reduced_to_hex_and_dashes() {
         assert_eq!(
-            sanitize_trace_ids(["a-B!", "x') OR 1=1", "zz"].into_iter(), None),
+            sanitize_trace_ids(["a-B!", "x') OR 1=1", "zz"].into_iter()),
             ["a-B", "11"]
         );
-    }
-
-    #[test]
-    fn picker_range_keeps_the_trace_id_in_summary_and_service_queries() {
-        use super::super::plan::{TraceListMode, TraceListOptions, TraceSort};
-
-        let query = HashMap::from_iter([
-            ("start_time".to_string(), "100".to_string()),
-            ("end_time".to_string(), "150".to_string()),
-            ("filter".to_string(), "trace_id='a''b;--c'".to_string()),
-            ("use_picker_range".to_string(), "true".to_string()),
-        ]);
-        let mode = TraceListMode::Streaming;
-        let plan = TraceListPlan {
-            options: TraceListOptions::parse(&query, mode).unwrap(),
-            sort: TraceSort::parse(&query).unwrap(),
-            columns: TraceColumns::default(),
-            llm_schema: None,
-            mode,
-        };
-        let base = plan.request("stream");
-        let id = "a'b;--c";
-        let batch = TraceBatch::from_hits(
-            &[json::json!({"trace_id": id, "trace_start_time": 100_000,
-                "trace_end_time": 150_000, "zo_sql_duration": 50_000, "service_count": 2})],
-            (100, 150),
-        );
-        let ids = sanitize_trace_ids([id].into_iter(), plan.options.exact_trace_id.as_deref());
-        let summary = plan.summary_request("stream", &base, &ids, (100, 150));
-        let service = service_request("stream", &batch, &base, &plan, (100, 150));
-        for request in [summary, service] {
-            assert!(
-                request.query.sql.contains("trace_id IN ('a''b;--c')"),
-                "{}",
-                request.query.sql
-            );
-        }
     }
 
     #[test]
@@ -644,7 +598,7 @@ mod tests {
                 TraceListMode::Complete => (100, 150),
                 TraceListMode::Streaming => batch.range,
             };
-            let request = service_request("stream", &batch, &base, &plan, range);
+            let request = service_request("stream", &batch, &base, &plan.columns, range);
             assert_eq!(
                 request.query.sql,
                 "SELECT trace_id, service_name AS service_name, count(*) AS svc_count, max(duration) AS svc_duration FROM \"stream\" WHERE trace_id IN ('a-b') GROUP BY trace_id, service_name"

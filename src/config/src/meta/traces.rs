@@ -16,12 +16,6 @@
 use std::sync::LazyLock;
 
 use arrow_schema::{DataType, Field};
-use sqlparser::{
-    ast::{BinaryOperator, Expr, Value},
-    dialect::GenericDialect,
-    parser::Parser,
-    tokenizer::Token,
-};
 
 /// Sentinel column whose presence indicates the new `gen_ai_*` schema.
 pub const GEN_AI_SENTINEL_COLUMN: &str = "gen_ai_usage_input_tokens";
@@ -438,37 +432,6 @@ pub mod session {
             );
             assert!(trace_id_predicate(&trace_ids_from_hits(&hits)).contains("'bad'';drop'"));
         }
-    }
-}
-
-pub fn exact_trace_id(filter: &str) -> Option<String> {
-    let dialect = GenericDialect {};
-    let mut parser = Parser::new(&dialect).try_with_sql(filter).ok()?;
-    let unnest = |mut expr: Expr| {
-        while let Expr::Nested(inner) = expr {
-            expr = *inner;
-        }
-        expr
-    };
-    let Expr::BinaryOp {
-        left,
-        op: BinaryOperator::Eq,
-        right,
-    } = unnest(parser.parse_expr().ok()?)
-    else {
-        return None;
-    };
-    if parser.peek_token().token != Token::EOF {
-        return None;
-    }
-    let (Expr::Identifier(column), Expr::Value(literal)) = (unnest(*left), unnest(*right)) else {
-        return None;
-    };
-    match literal.value {
-        Value::SingleQuotedString(id) if column.value == "trace_id" && !id.trim().is_empty() => {
-            Some(id)
-        }
-        _ => None,
     }
 }
 

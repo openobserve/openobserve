@@ -356,7 +356,6 @@ pub async fn get_latest_traces(
         ("start_time" = i64, Query, description = "start time"),
         ("end_time" = i64, Query, description = "end time"),
         ("timeout" = Option<i64>, Query, description = "timeout, seconds"),
-        ("use_picker_range" = Option<bool>, Query, description = "Keep the requested time range even for UUID v7 trace IDs"),
         ("sort_by" = Option<String>, Query, description = "sort by field: start_time, duration (default: start_time); see the endpoint description for the limits of the streamed duration sort"),
         ("sort_order" = Option<String>, Query, description = "sort order: asc, desc (default: desc)"),
     ),

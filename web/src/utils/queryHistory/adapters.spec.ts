@@ -71,20 +71,6 @@ describe("Traces rows", () => {
     expect(buildTracesRecord({ ...input, stream: "", query: "a = 1" })).toBeNull();
   });
 
-  it("keeps the trace picker override on an original-time history link", () => {
-    const row = entry({
-      source: "traces",
-      query: "trace_id='abc'",
-      streams: ["default"],
-      context: { page: { stream: "default", tab: "traces", use_picker_range: "true" }, time },
-    });
-    expect(tracesRouteQuery(row, "original", "org1")).toMatchObject({
-      use_picker_range: "true",
-      from: "10",
-      to: "20",
-    });
-  });
-
   it("restores now over the period and at original time over the window", () => {
     const row = entry({
       source: "traces",

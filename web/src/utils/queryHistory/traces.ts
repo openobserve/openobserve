@@ -38,7 +38,6 @@ export interface TracesRunRecordInput {
   searchMode: string;
   query: string;
   time: HistoryTime;
-  usePickerRange?: boolean;
   result: RunResult;
 }
 
@@ -62,11 +61,7 @@ export const buildTracesRecord = (input: TracesRunRecordInput): QueryHistoryReco
     streams,
     status: input.result.status,
     context: fitContext({
-      page: {
-        stream: input.stream,
-        tab: input.searchMode,
-        ...(input.usePickerRange && { use_picker_range: "true" }),
-      },
+      page: { stream: input.stream, tab: input.searchMode },
       time: input.time,
       ...resultContext(input.result),
     }),
@@ -92,7 +87,6 @@ export const tracesRouteQuery = (
     query: b64EncodeUnicode(restore.query) ?? "",
     org_identifier: orgId,
   };
-  if (entry.context.page?.use_picker_range === "true") query.use_picker_range = "true";
   if (restore.window?.type === "relative") query.period = restore.window.period;
   if (restore.window?.type === "absolute") {
     query.from = String(restore.window.startUs);

@@ -4240,43 +4240,6 @@ describe("Index.vue (Main Traces Page)", () => {
         globalThis.localStorage.removeItem("oo_toggle_auto_run");
       });
 
-      it("keeps an interrupted UUID search on the indexed window after reactivation", async () => {
-        const filter = "trace_id='01890f3a000070008000000000000001'";
-        const query = {
-          stream: "default",
-          tab: "traces",
-          query: b64EncodeUnicode(filter),
-          from: "1796126400123456",
-          to: "1796126400123457",
-          use_picker_range: "true",
-        };
-        routerCurrentRouteSpy.mockReturnValue({
-          value: { query, name: "traces", path: "/traces" },
-        } as any);
-        const mod = await import("@openobserve/node-sql-parser/build/datafusionsql");
-        realTracesParser.current = new mod.default.Parser();
-        const { parentWrapper, show } = mountWithKeepAlive();
-        try {
-          await vi.waitFor(() => expect(mockFetchQueryDataWithHttpStream).toHaveBeenCalled());
-          const first = mockFetchQueryDataWithHttpStream.mock.calls.at(-1)?.[0].queryReq;
-          expect(first).toMatchObject({
-            use_picker_range: true,
-            filter,
-            start_time: Number(query.from),
-            end_time: Number(query.to),
-          });
-          show.value = false;
-          await flushPromises();
-          mockFetchQueryDataWithHttpStream.mockClear();
-          show.value = true;
-          await flushPromises();
-          expect(mockFetchQueryDataWithHttpStream.mock.calls.at(-1)?.[0].queryReq).toEqual(first);
-          expect(mockTimeRanges).not.toHaveBeenCalled();
-        } finally {
-          parentWrapper.unmount();
-        }
-      });
-
       it("should call resetSearchObj and loadPageData when org mismatch is detected on activation", async () => {
         // Mount with matching org so onBeforeMount does not reset.
         mockSearchObj.organizationIdentifier = "default";
@@ -7987,7 +7950,7 @@ describe("Index.vue (Main Traces Page)", () => {
             signal: expect.any(AbortSignal),
           });
           const window = { start_time: start, end_time: start + 43 };
-          expect(request.queryReq).toMatchObject({ ...window, filter, use_picker_range: true });
+          expect(request.queryReq).toMatchObject({ ...window, filter });
           expect(picker.setAbsoluteTime).toHaveBeenCalledWith(start, start + 43);
           expect(routerPushSpy.mock.calls.at(-1)?.[0].query).toMatchObject({
             from: start,
@@ -8004,7 +7967,7 @@ describe("Index.vue (Main Traces Page)", () => {
           await finish(handlers, [{ trace_id: "abc" }]);
           expect(record.mock.calls.at(-1)?.[1]).toMatchObject({
             query: filter,
-            context: { page: { use_picker_range: "true" }, time: { type: "absolute", ...window } },
+            context: { time: { type: "absolute", ...window } },
           });
           record.mockRestore();
           expect(
@@ -8015,7 +7978,7 @@ describe("Index.vue (Main Traces Page)", () => {
           await wrapper.vm.getMoreData();
           expect(mockTimeRanges).toHaveBeenCalledOnce();
           for (const [req] of mockFetchQueryDataWithHttpStream.mock.calls.slice(-2)) {
-            expect(req.queryReq).toMatchObject({ ...window, use_picker_range: true });
+            expect(req.queryReq).toMatchObject({ ...window, filter });
           }
         });
 
@@ -8030,24 +7993,18 @@ describe("Index.vue (Main Traces Page)", () => {
           expect(mockTimeRanges).toHaveBeenCalledOnce();
         });
 
-        it("restores the UUID picker override on Back without another lookup", async () => {
-          const uuidFilter = "trace_id='01890f3a000070008000000000000001'";
-          mockTimeRanges.mockResolvedValue(
-            response({ trace_id: "01890f3a000070008000000000000001" }),
-          );
-          await runFilter(uuidFilter);
-          const saved = routerPushSpy.mock.calls.at(-1)?.[0].query;
+        it("reuses the absolute window from history without another lookup", async () => {
+          mockTimeRanges.mockResolvedValue(response());
+          await runFilter(filter);
           await runFilter("service_name='api'");
-          expect(routerPushSpy.mock.calls.at(-1)?.[0].query.use_picker_range).toBeUndefined();
           routerCurrentRouteSpy.mockReturnValue({
             value: {
               name: "traces",
               path: "/traces",
               query: {
-                ...saved,
                 tab: "traces",
                 stream: "default",
-                query: b64EncodeUnicode(uuidFilter),
+                query: b64EncodeUnicode(filter),
                 from: String(start),
                 to: String(start + 43),
               },
@@ -8058,15 +8015,14 @@ describe("Index.vue (Main Traces Page)", () => {
           await flushPromises();
           expect(mockTimeRanges).toHaveBeenCalledOnce();
           expect(mockFetchQueryDataWithHttpStream.mock.calls.at(-1)?.[0].queryReq).toMatchObject({
-            use_picker_range: true,
             start_time: start,
             end_time: start + 43,
-            filter: uuidFilter,
+            filter,
           });
         });
 
         it.each(["found", "not_found"])(
-          "preserves punctuation in lookup and list on %s",
+          "sends the original trace ID and filter to the lookup and list on %s",
           async (status) => {
             const trace_id = "a;b--c";
             const filter = "trace_id='a;b--c'";
@@ -8077,7 +8033,6 @@ describe("Index.vue (Main Traces Page)", () => {
             );
             expect(request.queryReq).toMatchObject({
               filter,
-              use_picker_range: true,
               start_time: status === "found" ? start : original.startTime,
               end_time: status === "found" ? start + 43 : original.endTime,
             });
@@ -8130,7 +8085,6 @@ describe("Index.vue (Main Traces Page)", () => {
           expect(request.queryReq).toMatchObject({
             start_time: original.startTime,
             end_time: end,
-            use_picker_range: true,
           });
           expect(picker.setAbsoluteTime).not.toHaveBeenCalled();
         });
@@ -8142,7 +8096,6 @@ describe("Index.vue (Main Traces Page)", () => {
           expect(request.queryReq).toMatchObject({
             start_time: original.startTime,
             end_time: end,
-            use_picker_range: true,
           });
         });
 

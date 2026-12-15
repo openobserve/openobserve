@@ -21,7 +21,6 @@ const SEARCH_PARAMS = [
   "tab",
   "query",
   "sql_mode",
-  "use_picker_range",
   "from",
   "to",
   "period",

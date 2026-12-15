@@ -214,28 +214,6 @@ describe("useHttpStreaming", () => {
       await streamPromise;
     });
 
-    it.each([true, undefined])(
-      "sends the Traces picker override only when requested (%s)",
-      async (use_picker_range) => {
-        mockFetch.mockResolvedValueOnce({
-          ok: false,
-          status: 500,
-          json: vi.fn().mockResolvedValue({ message: "x" }),
-          body: new MockReadableStream() as any,
-        });
-        await httpStreaming.fetchQueryDataWithHttpStream(
-          {
-            ...mockData,
-            type: "traces",
-            queryReq: { stream_name: "default", start_time: 1, end_time: 2, use_picker_range },
-          },
-          mockHandlers,
-        );
-        const params = new URL(mockFetch.mock.calls[0][0], "https://example.com").searchParams;
-        expect(params.get("use_picker_range")).toBe(use_picker_range ? "true" : null);
-      },
-    );
-
     it("lets a caller skip the result cache without the clear_cache flag", async () => {
       mockFetch.mockResolvedValueOnce({
         ok: false,
