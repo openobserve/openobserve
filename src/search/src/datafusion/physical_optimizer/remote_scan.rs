@@ -204,16 +204,13 @@ impl PhysicalOptimizerRule for RemoteScanRule {
 pub struct RemoteScanRewriter {
     pub remote_scan_nodes: Arc<RemoteScanNodes>,
     pub is_changed: bool,
-    pub partial_reduce_enabled: bool,
 }
 
 impl RemoteScanRewriter {
     pub fn new(remote_scan_nodes: Arc<RemoteScanNodes>) -> Self {
-        let cfg = config::get_config();
         Self {
             remote_scan_nodes,
             is_changed: false,
-            partial_reduce_enabled: cfg.search.feature_partial_reduce_enabled,
         }
     }
 
@@ -304,8 +301,7 @@ impl TreeNodeRewriter for RemoteScanRewriter {
             if !visitor.has_remote_scan {
                 let table_name = visitor.table_name.clone().unwrap();
                 let input = node.children()[0];
-                let remote_scan_input =
-                    wrap_partial_reduce(self.partial_reduce_enabled, input.clone())?;
+                let remote_scan_input = wrap_partial_reduce(input.clone())?;
                 let remote_scan_or_partial_reduce: Arc<dyn ExecutionPlan> =
                     Arc::new(RemoteScanExec::new(
                         remote_scan_input,
@@ -353,30 +349,20 @@ impl TreeNodeRewriter for RemoteScanRewriter {
     }
 }
 
-// If partial reduce is enabled and the input is a partial aggregate, wrap it
-// with a PartialReduce AggregateExec.
-fn wrap_partial_reduce(
-    partial_reduce_enabled: bool,
-    input: Arc<dyn ExecutionPlan>,
-) -> Result<Arc<dyn ExecutionPlan>> {
+// If the input is a partial aggregate, wrap it with a PartialReduce AggregateExec.
+fn wrap_partial_reduce(input: Arc<dyn ExecutionPlan>) -> Result<Arc<dyn ExecutionPlan>> {
     let Some(agg) = input.downcast_ref::<AggregateExec>() else {
         return Ok(input);
     };
-    wrap_partial_reduce_for_aggregate(partial_reduce_enabled, agg, input.clone())
+    wrap_partial_reduce_for_aggregate(agg, input.clone())
 }
 
-// If partial reduce is enabled and `agg` is a partial aggregate, wrap `input`
-// with a PartialReduce AggregateExec. `input` can be either the original partial
-// aggregate itself or another plan producing that aggregate's partial-output
-// schema, such as a RemoteScanExec on a super-cluster region leader.
+// `input` is `agg` itself or any plan emitting its partial-output schema, such as a
+// RemoteScanExec on a super-cluster region leader.
 pub fn wrap_partial_reduce_for_aggregate(
-    partial_reduce_enabled: bool,
     agg: &AggregateExec,
     input: Arc<dyn ExecutionPlan>,
 ) -> Result<Arc<dyn ExecutionPlan>> {
-    if !partial_reduce_enabled {
-        return Ok(input);
-    }
     if !matches!(
         *agg.mode(),
         AggregateMode::Partial | AggregateMode::PartialReduce
@@ -598,18 +584,10 @@ mod tests {
     }
 
     #[test]
-    fn test_wrap_partial_reduce_disabled_returns_input_unchanged() {
-        let schema = Arc::new(Schema::new(vec![Field::new("a", DataType::Int64, false)]));
-        let input: Arc<dyn ExecutionPlan> = Arc::new(EmptyExec::new(Arc::clone(&schema)));
-        let result = wrap_partial_reduce(false, input).unwrap();
-        assert_eq!(result.name(), "EmptyExec");
-    }
-
-    #[test]
     fn test_wrap_partial_reduce_non_agg_input_returns_input_unchanged() {
         let schema = Arc::new(Schema::new(vec![Field::new("a", DataType::Int64, false)]));
         let input: Arc<dyn ExecutionPlan> = Arc::new(EmptyExec::new(Arc::clone(&schema)));
-        let result = wrap_partial_reduce(true, input).unwrap();
+        let result = wrap_partial_reduce(input).unwrap();
         assert_eq!(result.name(), "EmptyExec");
     }
 
@@ -631,7 +609,7 @@ mod tests {
             Arc::clone(&schema),
         )?;
         let input: Arc<dyn ExecutionPlan> = Arc::new(agg);
-        let result = wrap_partial_reduce(true, input)?;
+        let result = wrap_partial_reduce(input)?;
         let result_agg = result.downcast_ref::<AggregateExec>().unwrap();
         assert_eq!(*result_agg.mode(), AggregateMode::Single);
         Ok(())
@@ -650,7 +628,7 @@ mod tests {
             Arc::clone(&schema),
         )?;
         let input: Arc<dyn ExecutionPlan> = Arc::new(agg);
-        let result = wrap_partial_reduce(true, input)?;
+        let result = wrap_partial_reduce(input)?;
         let result_agg = result.downcast_ref::<AggregateExec>().unwrap();
         assert_eq!(*result_agg.mode(), AggregateMode::PartialReduce);
         assert!(result_agg.group_expr().expr().is_empty());
@@ -676,7 +654,7 @@ mod tests {
             Arc::clone(&schema),
         )?;
         let input: Arc<dyn ExecutionPlan> = Arc::new(agg);
-        let result = wrap_partial_reduce(true, input)?;
+        let result = wrap_partial_reduce(input)?;
         let result_agg = result.downcast_ref::<AggregateExec>().unwrap();
         assert_eq!(*result_agg.mode(), AggregateMode::PartialReduce);
         assert_eq!(result_agg.group_expr().expr().len(), 1);
@@ -709,7 +687,7 @@ mod tests {
             Arc::clone(&schema),
         )?;
         let input: Arc<dyn ExecutionPlan> = Arc::new(agg);
-        let result = wrap_partial_reduce(true, input)?;
+        let result = wrap_partial_reduce(input)?;
         let result_agg = result.downcast_ref::<AggregateExec>().unwrap();
         assert_eq!(*result_agg.mode(), AggregateMode::PartialReduce);
         // PartialReduce preserves the partial agg's partition count (partition-local reduce).
@@ -745,7 +723,7 @@ mod tests {
         )?;
         let input: Arc<dyn ExecutionPlan> = Arc::new(agg);
         // No GROUP BY: can't hash-partition even with multiple input partitions -> coalesce to one.
-        let result = wrap_partial_reduce(true, input)?;
+        let result = wrap_partial_reduce(input)?;
         assert_eq!(result.children()[0].name(), "CoalescePartitionsExec");
         assert_eq!(result.output_partitioning().partition_count(), 1);
         Ok(())
@@ -769,7 +747,7 @@ mod tests {
             Arc::clone(&scan_schema),
         )?;
         let partial_plan: Arc<dyn ExecutionPlan> = Arc::new(partial);
-        let source_plan = wrap_partial_reduce(true, partial_plan)?;
+        let source_plan = wrap_partial_reduce(partial_plan)?;
         let source_agg = source_plan
             .downcast_ref::<AggregateExec>()
             .expect("source plan should be a PartialReduce aggregate");
@@ -779,7 +757,7 @@ mod tests {
         // itself an AggregateExec, but it emits the source aggregate's partial schema.
         let remote_output: Arc<dyn ExecutionPlan> =
             Arc::new(EmptyExec::new(source_plan.schema().clone()).with_partitions(4));
-        let result = wrap_partial_reduce_for_aggregate(true, source_agg, remote_output)?;
+        let result = wrap_partial_reduce_for_aggregate(source_agg, remote_output)?;
         let result_agg = result.downcast_ref::<AggregateExec>().unwrap();
         assert_eq!(*result_agg.mode(), AggregateMode::PartialReduce);
         assert_eq!(result_agg.group_expr().expr().len(), 1);
@@ -826,7 +804,7 @@ mod tests {
             Arc::clone(&scan_schema),
         )?;
         let input: Arc<dyn ExecutionPlan> = Arc::new(agg);
-        let result = wrap_partial_reduce(true, input)?;
+        let result = wrap_partial_reduce(input)?;
         let result_agg = result.downcast_ref::<AggregateExec>().unwrap();
         assert_eq!(*result_agg.mode(), AggregateMode::PartialReduce);
         // The critical invariant: input_schema must be the original scan schema so that
@@ -877,7 +855,7 @@ mod tests {
             Arc::clone(&schema),
         )?;
         let input: Arc<dyn ExecutionPlan> = Arc::new(agg);
-        let result = wrap_partial_reduce(true, input)?;
+        let result = wrap_partial_reduce(input)?;
         let result_agg = result.downcast_ref::<AggregateExec>().unwrap();
         assert_eq!(*result_agg.mode(), AggregateMode::PartialReduce);
 

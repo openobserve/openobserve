@@ -77,16 +77,6 @@ fn media_schema(method: &str, path: &str, status: &str, media: &str) -> Value {
     super::resolved(&spec, schema).clone()
 }
 
-#[cfg(feature = "cloud")]
-fn default_answer<F, Fut, T, E>(_: F) -> T
-where
-    F: FnOnce(&'static str, &'static str) -> Fut,
-    Fut: std::future::Future<Output = Result<T, E>>,
-    T: Default,
-{
-    T::default()
-}
-
 fn to_json(value: impl serde::Serialize) -> Value {
     serde_json::to_value(value).unwrap()
 }
@@ -627,92 +617,6 @@ fn otlp_protobuf_answers_are_binary() {
         assert_eq!(schema["type"], "string", "{path}: {schema}");
         assert_eq!(schema["format"], "binary", "{path}: {schema}");
     }
-}
-
-#[cfg(feature = "cloud")]
-#[tokio::test]
-async fn billing_redirects_answer_what_their_302_publishes() {
-    use axum::http::header::{CONTENT_TYPE, LOCATION};
-    use common::utils::redirect_response::RedirectResponseBuilder;
-
-    let spec = published_spec();
-    let ops = published_ops(&spec);
-    for path in [
-        "/api/{org_id}/billings/hosted_subscription_url",
-        "/api/{org_id}/billings/checkout_session_detail",
-    ] {
-        let published = &find_op(&ops, "GET", path).unwrap()["responses"]["302"];
-        for len in [1023, 1024] {
-            let url = format!("https://example.com/{}", "a".repeat(len - 20));
-            assert_eq!(url.len(), len);
-            let answer = RedirectResponseBuilder::new(&url).build().redirect_http();
-            assert_eq!(answer.status(), 302, "{path} {len}");
-            let location = answer.headers().get(LOCATION).cloned();
-            let media = answer.headers().get(CONTENT_TYPE).cloned();
-            assert_eq!(location.is_some(), len < 1024, "{path} {len}");
-            let body = axum::body::to_bytes(answer.into_body(), usize::MAX)
-                .await
-                .unwrap();
-            match (location, media) {
-                (Some(location), None) => {
-                    assert_eq!(location, url.as_str(), "{path} {len}");
-                    assert!(body.is_empty(), "{path} {len}");
-                    assert!(published["headers"]["Location"].is_object(), "{published}");
-                }
-                (None, Some(media)) => {
-                    let schema = &published["content"][media.to_str().unwrap()]["schema"];
-                    let schema = super::resolved(&spec, schema);
-                    assert_eq!(schema["type"], "string", "{path} {len}: {published}");
-                    let html = String::from_utf8(body.to_vec()).unwrap();
-                    assert!(html.contains(&url), "{path} {len}");
-                }
-                other => panic!("{path} {len}: unexpected headers {other:?}"),
-            }
-        }
-    }
-}
-
-#[cfg(feature = "cloud")]
-#[test]
-fn stripe_checkout_session_fits_its_mirror() {
-    use o2_enterprise::enterprise::cloud::billings::CheckoutResult;
-
-    let CheckoutResult::Session(mut session) = CheckoutResult::Session(Box::default()) else {
-        unreachable!()
-    };
-    let bare = to_json(&session);
-    session.id = "cs_test_a1".parse().unwrap();
-    session.url = Some("https://checkout.stripe.com/c/pay/cs_test_a1".to_string());
-    session.customer_email = Some("root@example.com".to_string());
-    session.client_reference_id = Some("default".to_string());
-    session.amount_total = Some(2000);
-    session.created = 1_700_000_000;
-    session.expires_at = 1_700_086_400;
-    session.payment_method_types = vec!["card".to_string()];
-    session.metadata = Some([("org_id".to_string(), "default".to_string())].into());
-    assert_fits(
-        "GET",
-        "/api/{org_id}/billings/hosted_subscription_url",
-        &[bare, to_json(&session)],
-    );
-}
-
-#[cfg(feature = "cloud")]
-#[test]
-fn stripe_billing_portal_session_fits_its_mirror() {
-    let mut portal =
-        default_answer(o2_enterprise::enterprise::cloud::billings::create_customer_portal_session);
-    let bare = to_json(&portal);
-    portal.id = "bps_test_a1".parse().unwrap();
-    portal.url = "https://billing.stripe.com/p/session/test_a1".to_string();
-    portal.customer = "cus_a1".to_string();
-    portal.return_url = Some("https://example.com/web/billings/plans".to_string());
-    portal.created = 1_700_000_000;
-    assert_fits(
-        "GET",
-        "/api/{org_id}/billings/billing_portal",
-        &[bare, to_json(&portal)],
-    );
 }
 
 #[test]

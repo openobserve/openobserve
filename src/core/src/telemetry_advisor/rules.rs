@@ -804,6 +804,8 @@ mod tests {
         assert!(!folded(Operator::Contains, "TR").evaluate(&raw));
         assert!(!folded(Operator::EqualTo, "TRUE").evaluate(&raw));
         assert!(folded(Operator::NotEqualTo, "TRUE").evaluate(&raw));
+        assert!(!folded(Operator::In, "TRUE").evaluate(&raw));
+        assert!(folded(Operator::NotIn, "TRUE").evaluate(&raw));
     }
 
     #[test]
