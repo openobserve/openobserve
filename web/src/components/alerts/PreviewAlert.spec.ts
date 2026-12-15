@@ -903,9 +903,11 @@ describe("PreviewAlert - watcher behavior", () => {
   it("blames the query only for a 4xx, not for a server or network failure", async () => {
     const w = await mountComp({ query: "up", selectedTab: "promql" });
     const renderer = w.findComponent({ name: "PanelSchemaRenderer" });
-    renderer.vm.$emit("error", { message: "boom", code: 503 });
-    await nextTick();
-    expect((w.vm.$.exposed as any).queryFailed.value).toBe(false);
+    for (const code of [503, 429, 401, "403", 408]) {
+      renderer.vm.$emit("error", { message: "boom", code });
+      await nextTick();
+      expect((w.vm.$.exposed as any).queryFailed.value, String(code)).toBe(false);
+    }
     renderer.vm.$emit("error", { message: "parse error", code: "400" });
     await nextTick();
     expect((w.vm.$.exposed as any).queryFailed.value).toBe(true);

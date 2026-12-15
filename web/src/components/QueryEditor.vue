@@ -89,7 +89,7 @@
         aiFeatureVisible &&
         !hideNlToggle &&
         !isAIMode &&
-        'monaco-component bg-(--vscode-editor-background) pe-9'
+        'monaco-component bg-[var(--vscode-editor-background,var(--color-surface-base))] pe-9'
       "
     >
       <div

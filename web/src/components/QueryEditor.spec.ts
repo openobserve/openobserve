@@ -138,7 +138,11 @@ describe("QueryEditor", () => {
       expect(area(wrapper).classList.contains("pe-9")).toBe(true);
       // The button's column takes the editor's own background, so it never reads as a strip beside it.
       expect(area(wrapper).classList.contains("monaco-component")).toBe(true);
-      expect(area(wrapper).classList.contains("bg-(--vscode-editor-background)")).toBe(true);
+      expect(
+        area(wrapper).classList.contains(
+          "bg-[var(--vscode-editor-background,var(--color-surface-base))]",
+        ),
+      ).toBe(true);
       wrapper.unmount();
       wrapper = mountQueryEditor();
       expect(area(wrapper).classList.contains("pe-9")).toBe(false);

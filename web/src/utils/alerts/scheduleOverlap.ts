@@ -65,6 +65,19 @@ const RANGE_UNITS: ReadonlyArray<readonly [number, I18nKey]> = [
   [1, "alerts.sections.timeline.rangeMinutes"],
 ];
 
+/** The shorthands the server's cron parser reads, as the six fields each stands for; the browser's knows more. */
+export const CRON_SHORTHANDS: Readonly<Record<string, string>> = {
+  "@yearly": "0 0 0 1 1 *",
+  "@monthly": "0 0 0 1 * *",
+  "@weekly": "0 0 0 * * 0",
+  "@daily": "0 0 0 * * *",
+  "@hourly": "0 0 * * * *",
+};
+
+/** Whether a cron is written the way the server reads one: six fields, or a shorthand such as @daily. */
+export const isServerCron = (cron: string): boolean =>
+  cron.trim() in CRON_SHORTHANDS || cron.trim().split(/\s+/).length === 6;
+
 /** The shortest and longest minutes between a cron's runs; null when the cron does not parse. */
 export function cronRuns(
   cron: string,

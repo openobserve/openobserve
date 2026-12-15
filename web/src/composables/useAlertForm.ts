@@ -23,6 +23,7 @@ import {
   nextTick,
   type Ref,
 } from "vue";
+import { isServerCron } from "@/utils/alerts/scheduleOverlap";
 import { useI18nTyped, raw, type I18nText } from "@/types/i18n";
 import { useStore } from "vuex";
 import { useRouter } from "vue-router";
@@ -153,7 +154,6 @@ import {
 // ─── Default Values ─────────────────────────────────────────────────────────
 
 /** The scheduler parses cron with seconds, so it rejects the usual 5-field form. */
-const isSixFieldCron = (cron: string): boolean => cron.trim().split(/\s+/).length === 6;
 
 export const defaultAlertValue: any = () => {
   return {
@@ -2657,7 +2657,7 @@ export function useAlertForm(
         hooks.showSection?.("condition");
         return false;
       }
-      if (!isSixFieldCron(tc.cron)) {
+      if (!isServerCron(tc.cron)) {
         hooks.showSection?.("condition");
         toast({ variant: "error", message: t("alerts.queryConfig.invalidCronExpression") });
         return false;

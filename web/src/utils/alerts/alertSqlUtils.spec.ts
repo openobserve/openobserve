@@ -435,8 +435,14 @@ describe("alertSqlUtils", () => {
       false,
     ],
     ["SELECT * FROM t", { column: "n", operator: ">", value: 1 }, null, false],
+    [
+      "SELECT k, avg(x) AS a FROM t GROUP BY k ORDER BY a ASC",
+      { column: "a", operator: ">", value: 5 },
+      "SELECT k, avg(x) AS a FROM t GROUP BY k HAVING avg(x) > 5 ORDER BY a ASC",
+      false,
+    ],
   ])("sqlConditionToHaving(%s, %o)", (sql, condition, expected, roundTrip) => {
-    expect(sqlConditionToHaving(sql, condition)).toBe(expected);
+    expect(sqlConditionToHaving(sql, condition, roundTrip)).toBe(expected);
     if (roundTrip) {
       expect(sqlHavingToCondition(expected!)).toEqual({
         sql,

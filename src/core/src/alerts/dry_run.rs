@@ -746,7 +746,10 @@ async fn run_newest_first(
     deadline: tokio::time::Instant,
 ) -> (Vec<(i64, Result<TriggerEvalResults, anyhow::Error>)>, bool) {
     let mut stream = futures::stream::iter(times.iter().rev().copied())
-        .map(|time| async move { (time, runner.run(alert, (time - period, time)).await) })
+        .map(|time| async move {
+            let result = runner.run(alert, (time - period, time)).await;
+            (time, result.map(|r| trim_rows(alert, r)))
+        })
         .buffered(CONCURRENT_CHECKS);
     let mut results = Vec::with_capacity(times.len());
     let mut timed_out = false;
@@ -762,6 +765,26 @@ async fn run_newest_first(
     }
     results.reverse();
     (results, timed_out)
+}
+
+/// Drops what [`simulate`] never reads from a check's rows, as a day of full rows is held at once:
+/// it counts them, and reads only their group and value. A PromQL row's labels are its group, so it
+/// stays.
+fn trim_rows(alert: &Alert, mut result: TriggerEvalResults) -> TriggerEvalResults {
+    if alert.query_condition.query_type == QueryType::PromQL {
+        return result;
+    }
+    let mut kept = group_by(alert);
+    if !kept.is_empty() {
+        kept.push(value_column(alert));
+    }
+    for row in result.data.iter_mut().flatten() {
+        *row = kept
+            .iter()
+            .filter_map(|column| row.remove(column).map(|value| (column.clone(), value)))
+            .collect();
+    }
+    result
 }
 
 /// Replays the scheduler's decisions over evaluated checks, oldest first. Pure.
@@ -1024,13 +1047,7 @@ fn fill_observation(
     if !by.is_empty()
         && let Some(records) = r.data.as_ref()
     {
-        let col = alert
-            .query_condition
-            .aggregation
-            .as_ref()
-            .map(|a| a.having.column.clone())
-            .filter(|_| alert.query_condition.query_type == QueryType::SQL)
-            .unwrap_or_else(|| "alert_agg_value".to_string());
+        let col = value_column(alert);
         let groups: Vec<ClassifiedGroup> = records
             .iter()
             .map(|row| ClassifiedGroup {
@@ -1160,6 +1177,17 @@ fn group_by(alert: &Alert) -> Vec<String> {
         .as_ref()
         .and_then(|a| a.group_by.clone())
         .unwrap_or_default()
+}
+
+/// The column a grouped row holds its compared value in.
+fn value_column(alert: &Alert) -> String {
+    alert
+        .query_condition
+        .aggregation
+        .as_ref()
+        .map(|a| a.having.column.clone())
+        .filter(|_| alert.query_condition.query_type == QueryType::SQL)
+        .unwrap_or_else(|| "alert_agg_value".to_string())
 }
 
 fn group_labels_for(r: &TriggerEvalResults, key: &str) -> BTreeMap<String, String> {
@@ -1407,6 +1435,44 @@ mod tests {
             .iter()
             .map(|c| (c.state, c.notified, c.held_by))
             .collect()
+    }
+
+    #[test]
+    fn a_check_keeps_only_what_the_replay_reads_of_its_rows() {
+        let full = row(&[
+            ("service", json!("a")),
+            ("alert_agg_value", json!(7.0)),
+            ("log", json!("a long line")),
+        ]);
+        let result = || TriggerEvalResults {
+            data: Some(vec![full.clone(), full.clone()]),
+            ..Default::default()
+        };
+        let mut alert = Alert::default();
+        alert.query_condition.query_type = QueryType::SQL;
+        let counted = trim_rows(&alert, result()).data.unwrap();
+        assert_eq!(counted, vec![Map::new(), Map::new()]);
+
+        alert.query_condition.query_type = QueryType::Custom;
+        alert.query_condition.aggregation = Some(Aggregation {
+            group_by: Some(vec!["service".into()]),
+            function: AggFunction::Count,
+            having: Condition {
+                column: "alert_agg_value".into(),
+                operator: Operator::GreaterThan,
+                value: json!(1),
+                ignore_case: false,
+                case_insensitive: None,
+            },
+            warning_value: None,
+            multi_alert: false,
+        });
+        let by_group = row(&[("service", json!("a")), ("alert_agg_value", json!(7.0))]);
+        let grouped = trim_rows(&alert, result()).data.unwrap();
+        assert_eq!(grouped, vec![by_group.clone(), by_group]);
+
+        alert.query_condition.query_type = QueryType::PromQL;
+        assert_eq!(trim_rows(&alert, result()).data.unwrap()[0], full);
     }
 
     /// Compare-with-past + function: the scheduler decides on the rows the function returned.

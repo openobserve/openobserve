@@ -10,6 +10,7 @@
 // the OForm* wrapper is bound to (e.g. ["tree", "conditions", 1, "conditions",
 // 0, "column"] → `tree.conditions[1].conditions[0].column`).
 
+import { isServerCron } from "@/utils/alerts/scheduleOverlap";
 import { z } from "zod";
 
 import { isUnaryOperator } from "@/utils/alerts/conditionsFormatter";
@@ -218,7 +219,7 @@ const THRESHOLD_EXAMPLE = "90";
  *  so "" / null / undefined always count as "not provided". */
 const isBlank = (v: unknown): boolean => v === undefined || v === null || v === "";
 
-/** Why a cron schedule cannot run, or null; the server parses six fields and enforces the org floor. */
+/** Why a cron schedule cannot run, or null; the server enforces the org floor. */
 const cronIssue = (
   t: Translator,
   tc: Record<string, unknown>,
@@ -226,7 +227,7 @@ const cronIssue = (
 ): string | null => {
   const cron = String(tc.cron ?? "").trim();
   if (!cron || isBlank(tc.timezone)) return t("alerts.queryConfig.cronExpressionTimezoneRequired");
-  if (cron.split(/\s+/).length !== 6) return t("alerts.validation.cronSixFields");
+  if (!isServerCron(cron)) return t("alerts.validation.cronSixFields");
   try {
     const seconds = getCronIntervalDifferenceInSeconds(cron);
     if (typeof seconds === "number" && seconds < minIntervalSecs) {

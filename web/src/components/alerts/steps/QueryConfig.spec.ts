@@ -2830,7 +2830,7 @@ describe("QueryConfig.vue", () => {
       expect([v.trigger_condition.operator, v.trigger_condition.threshold]).toEqual([">", 5]);
     });
 
-    it("one alert takes the per-group condition into HAVING, and one per group takes it back out", async () => {
+    it("one alert takes the per-group condition into HAVING and keeps the query's own sort", async () => {
       const perGroup = "SELECT k, avg(x) AS a FROM t GROUP BY k ORDER BY a DESC";
       remount(
         { ...sectioned, tab: "sql", sqlQuery: perGroup, sqlAggColumnOptions: ["k", "a"] },
@@ -2851,7 +2851,7 @@ describe("QueryConfig.vue", () => {
       await flushPromises();
       wrapper.vm.onGroupAnswer("one");
       expect(wrapper.emitted("update:sqlQuery")!.at(-1)).toEqual([
-        "SELECT k, avg(x) AS a FROM t GROUP BY k HAVING avg(x) > 500",
+        "SELECT k, avg(x) AS a FROM t GROUP BY k HAVING avg(x) > 500 ORDER BY a DESC",
       ]);
       expect(hostForm().state.values.query_condition.aggregation.having.column).toBe("");
       wrapper.vm.onGroupAnswer("each");

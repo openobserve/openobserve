@@ -1027,6 +1027,25 @@ describe("AddAlert (OForm owner)", () => {
       expect(alertsService.create_by_alert_id).not.toHaveBeenCalled();
     });
 
+    it.each([
+      ["@daily", true],
+      ["@hourly", true],
+      ["@minutely", false],
+      ["0 0 * * *", false],
+    ])("a cron written %s saves as the server reads it: %s", async (cron, saves) => {
+      const restore = withMinInterval(300);
+      try {
+        wrapper = mountAlert();
+        await flushPromises();
+        seedCron(wrapper.vm.form, cron);
+        await wrapper.vm.form.handleSubmit();
+        await flushPromises();
+        expect(alertsService.create_by_alert_id).toHaveBeenCalledTimes(saves ? 1 : 0);
+      } finally {
+        restore();
+      }
+    });
+
     it("ALLOWS a cron save when the interval clears the org minimum", async () => {
       const restore = withMinInterval(300);
       try {

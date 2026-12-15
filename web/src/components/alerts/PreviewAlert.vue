@@ -229,7 +229,11 @@ import {
   type MetricMeta,
 } from "@/utils/alerts/alertValueUnit";
 import { noSeriesReason, noSeriesSentence, selectorsOf } from "@/utils/alerts/promqlNoSeries";
-import { promqlDaySeriesQuery, promqlParseTreeQuery } from "@/services/alert_preview.queries";
+import {
+  SERIES_CAP,
+  promqlDaySeriesQuery,
+  promqlParseTreeQuery,
+} from "@/services/alert_preview.queries";
 import useStreams from "@/composables/useStreams";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
@@ -2207,6 +2211,11 @@ const explainNoSeries = async (query: string) => {
       names.map((name) => queryClient.fetchQuery(promqlDaySeriesQuery(org, name, endMicros))),
     );
     if (generation !== noSeriesGeneration || query !== props.query) return;
+    // A cut list cannot say what is missing from the rest.
+    if (series.some((rows) => rows.length >= SERIES_CAP)) {
+      noSeriesText.value = null;
+      return;
+    }
     const reason = noSeriesReason(selectors, (name) => series[names.indexOf(name)] ?? []);
     noSeriesText.value = reason ? noSeriesSentence(reason, t) : null;
   } catch {
@@ -2906,12 +2915,17 @@ const shownEvaluationStatus = computed(() => {
   return threshold !== undefined && !isCountLimit(threshold) ? null : evaluationStatus.value;
 });
 
-// Only a 4xx is the query's fault; a server or network failure says nothing about it.
+// Codes about the request, not the query: signed out, no access, too slow, too many requests.
+const NOT_THE_QUERY = ["401", "403", "408", "429"];
+// Only another 4xx is the query's fault; a server or network failure says nothing about it.
 const queryFailed = computed(
   () =>
     !!props.query &&
     [settledPreviewError.value, verdictSearchError.value].some(
-      (error) => !!error?.message && String(error.code ?? "").startsWith("4"),
+      (error) =>
+        !!error?.message &&
+        String(error.code ?? "").startsWith("4") &&
+        !NOT_THE_QUERY.includes(String(error.code)),
     ),
 );
 

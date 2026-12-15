@@ -2504,10 +2504,17 @@ export default defineComponent({
      */
     // The one-alert limit stays as typed: the payload pins SQL multi-alert to >= 1 (M-10) on save.
     // One alert has no per-row condition, so its threshold goes back into HAVING to fire on the same groups.
+    // The query the last switch to "each" sorted, and the one the last switch to "one" started from.
+    let sortedSql = "";
+    let beforeOne: { one: string; each: string } | null = null;
     const conditionIntoSql = () => {
       const having = fv("query_condition.aggregation.having");
-      const sql = having?.column ? sqlConditionToHaving(localSqlQuery.value ?? "", having) : null;
+      const current = localSqlQuery.value ?? "";
+      const sql = having?.column
+        ? sqlConditionToHaving(current, having, current === sortedSql)
+        : null;
       if (!sql) return;
+      beforeOne = { one: sql, each: current };
       updateSqlQuery(sql);
       writeAggregation((agg) => {
         agg.having = { ...agg.having, column: "", value: "" };
@@ -2516,7 +2523,11 @@ export default defineComponent({
     const onSqlMultiAlertChange = (value: unknown) => {
       if (!value) return conditionIntoSql();
       // The query's HAVING already states the per-row rule, so the condition starts from it.
-      const moved = sqlHavingToCondition(localSqlQuery.value ?? "");
+      const current = localSqlQuery.value ?? "";
+      const undone = beforeOne?.one === current ? beforeOne.each : null;
+      const condition = undone === null ? null : sqlHavingCondition(current);
+      const moved =
+        undone !== null && condition ? { sql: undone, condition } : sqlHavingToCondition(current);
       let takeOut = false;
       writeAggregation((agg) => {
         agg.function = "count";
@@ -2536,7 +2547,9 @@ export default defineComponent({
           takeOut = !!moved;
         }
       });
-      if (takeOut) updateSqlQuery(moved!.sql);
+      if (!takeOut) return;
+      if (undone === null) sortedSql = moved!.sql;
+      updateSqlQuery(moved!.sql);
     };
 
     /**

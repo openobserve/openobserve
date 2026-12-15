@@ -29,6 +29,11 @@ const SERIES = ["a", "b", "c", "d"].map((host) => ({ __name__: "m", host }));
 
 vi.mock("@/services/alert_preview.queries", async (importOriginal) => ({
   ...(await importOriginal<object>()),
+  promqlHourSeriesQuery: (_org: string, metric: string) => ({
+    queryKey: ["spec-hour-series", metric],
+    queryFn: async () => [],
+  }),
+  // The metric was quiet for the last hour, so its labels come from the day.
   promqlDaySeriesQuery: (_org: string, metric: string) => ({
     queryKey: ["spec-series", metric],
     queryFn: async () => SERIES,

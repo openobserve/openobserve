@@ -1,5 +1,6 @@
 // Copyright 2026 OpenObserve Inc.
 
+import { CRON_SHORTHANDS } from "@/utils/alerts/scheduleOverlap";
 import config from "../aws-exports";
 import { useStore } from "vuex";
 import CronExpressionParser from "cron-parser";
@@ -362,7 +363,8 @@ export function isAboveMinRefreshInterval(
 export const describeCron = (t: TranslateFn, cronExpression: string, timezone?: string): string => {
   if (!cronExpression || !cronExpression.trim()) return "";
   try {
-    const parts = cronExpression.trim().split(/\s+/);
+    const written = cronExpression.trim();
+    const parts = (CRON_SHORTHANDS[written] ?? written).split(/\s+/);
     if (parts.length !== 6) return t("common.invalidCronSixFields");
 
     const [sec, min, hour, dom, month, dow] = parts;

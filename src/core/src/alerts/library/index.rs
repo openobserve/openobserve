@@ -36,7 +36,7 @@ const CONCURRENT_FETCHES: usize = 16;
 // A failed refresh is retried this soon rather than on every request.
 const RETRY_AFTER: Duration = Duration::from_secs(60);
 
-static CACHE: LazyLock<Mutex<Cache>> = LazyLock::new(|| Mutex::new(Cache::default()));
+static LIBRARY: LazyLock<Library> = LazyLock::new(Library::default);
 
 /// One manifest entry, as `generate_manifest.py` in the library repo emits it.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
@@ -113,6 +113,13 @@ pub enum IndexState {
     UnsupportedFormat,
 }
 
+/// The cache is only locked to read or swap it; `refreshing` is held across the downloads.
+#[derive(Default)]
+struct Library {
+    cache: Mutex<Cache>,
+    refreshing: Mutex<()>,
+}
+
 #[derive(Default)]
 struct Cache {
     index: Option<Arc<LibraryIndex>>,
@@ -130,57 +137,74 @@ enum Fetched {
     Manifest { body: Manifest, etag: String },
 }
 
-/// The current index, refreshed first when it is older than the sync interval.
-pub async fn current() -> IndexState {
-    let mut cache = CACHE.lock().await;
-    let due = cache
-        .checked_at
-        .is_none_or(|at| at.elapsed() >= cache.next_check);
-    if due {
-        refresh(&mut cache).await;
+impl Cache {
+    fn is_due(&self) -> bool {
+        self.checked_at
+            .is_none_or(|at| at.elapsed() >= self.next_check)
     }
-    match (&cache.index, cache.unsupported) {
-        (_, true) => IndexState::UnsupportedFormat,
-        (Some(index), false) => IndexState::Ready(index.clone()),
-        (None, false) => IndexState::Unavailable,
+
+    fn state(&self) -> IndexState {
+        match (&self.index, self.unsupported) {
+            (_, true) => IndexState::UnsupportedFormat,
+            (Some(index), false) => IndexState::Ready(index.clone()),
+            (None, false) => IndexState::Unavailable,
+        }
     }
 }
 
-async fn refresh(cache: &mut Cache) {
+/// The current index. Only a node that never tried to load one waits for the download; later
+/// refreshes run in the background, so a slow or unreachable library never holds a request.
+pub async fn current() -> IndexState {
+    current_of(&LIBRARY, library_base()).await
+}
+
+async fn current_of(library: &'static Library, base: String) -> IndexState {
+    let (due, tried) = {
+        let cache = library.cache.lock().await;
+        (cache.is_due(), cache.checked_at.is_some())
+    };
+    if !tried {
+        let _running = library.refreshing.lock().await;
+        refresh(library, &base).await;
+    } else if due && let Ok(running) = library.refreshing.try_lock() {
+        tokio::spawn(async move {
+            let _running = running;
+            refresh(library, &base).await;
+        });
+    }
+    library.cache.lock().await.state()
+}
+
+/// Reloads the index when it is due; the caller holds `refreshing`.
+async fn refresh(library: &Library, base: &str) {
+    let (etag, mut files) = {
+        let cache = library.cache.lock().await;
+        if !cache.is_due() {
+            return;
+        }
+        let etag = cache.etag.clone().filter(|_| !cache.incomplete);
+        (etag, cache.files.clone())
+    };
     let interval = Duration::from_secs(
         config::get_config()
             .common
             .alert_library_sync_interval_secs
             .max(60),
     );
+    let loaded = load(base, etag.as_deref(), &mut files).await;
+    let mut cache = library.cache.lock().await;
     cache.checked_at = Some(Instant::now());
-    let base = library_base();
-    let client = match reqwest::Client::builder().timeout(FETCH_TIMEOUT).build() {
-        Ok(client) => client,
-        Err(e) => {
-            log::warn!("[ALERT LIBRARY] http client: {e}");
-            cache.next_check = RETRY_AFTER;
-            return;
-        }
-    };
-    match fetch_manifest(
-        &client,
-        &base,
-        cache.etag.as_deref().filter(|_| !cache.incomplete),
-    )
-    .await
-    {
-        Ok(Fetched::NotModified) => cache.next_check = interval,
-        Ok(Fetched::Manifest { body, etag }) => {
-            cache.unsupported = !is_supported(&body.format_version);
-            if !cache.unsupported {
-                let (index, complete) =
-                    build(&client, &base, body, etag.clone(), &mut cache.files).await;
+    cache.next_check = interval;
+    match loaded {
+        Ok(None) => {}
+        Ok(Some(loaded)) => {
+            cache.unsupported = loaded.index.is_none();
+            if let Some((index, complete)) = loaded.index {
                 cache.index = Some(Arc::new(index));
                 cache.incomplete = !complete;
+                cache.files = files;
             }
-            cache.etag = Some(etag);
-            cache.next_check = interval;
+            cache.etag = Some(loaded.etag);
         }
         Err(e) => {
             // A stale index keeps answering; only a node that never loaded one is unavailable.
@@ -188,6 +212,31 @@ async fn refresh(cache: &mut Cache) {
             cache.next_check = RETRY_AFTER;
         }
     }
+}
+
+struct Loaded {
+    etag: String,
+    /// The index and whether every file downloaded; none for a manifest this server cannot read.
+    index: Option<(LibraryIndex, bool)>,
+}
+
+/// Downloads the manifest and its new files; none when the manifest did not change.
+async fn load(
+    base: &str,
+    etag: Option<&str>,
+    files: &mut HashMap<String, Value>,
+) -> anyhow::Result<Option<Loaded>> {
+    let client = reqwest::Client::builder().timeout(FETCH_TIMEOUT).build()?;
+    let (body, etag) = match fetch_manifest(&client, base, etag).await? {
+        Fetched::NotModified => return Ok(None),
+        Fetched::Manifest { body, etag } => (body, etag),
+    };
+    let index = if is_supported(&body.format_version) {
+        Some(build(&client, base, body, etag.clone(), files).await)
+    } else {
+        None
+    };
+    Ok(Some(Loaded { etag, index }))
 }
 
 fn library_base() -> String {
@@ -308,6 +357,52 @@ mod tests {
         for (version, supported) in cases {
             assert_eq!(is_supported(version), supported, "{version}");
         }
+    }
+
+    #[tokio::test]
+    async fn a_hanging_library_never_holds_a_request_once_tried() {
+        // Accepts connections and never answers, as an unreachable bucket behind a proxy does.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}/", listener.local_addr().unwrap());
+        let tried = |index: Option<Arc<LibraryIndex>>| -> &'static Library {
+            Box::leak(Box::new(Library {
+                cache: Mutex::new(Cache {
+                    index,
+                    checked_at: Some(Instant::now()),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }))
+        };
+        let loaded = tried(Some(Arc::new(LibraryIndex::default())));
+        let empty = tried(None);
+        for _ in 0..2 {
+            let answers = async {
+                (
+                    current_of(loaded, base.clone()).await,
+                    current_of(empty, base.clone()).await,
+                )
+            };
+            let (stale, none) = tokio::time::timeout(Duration::from_secs(2), answers)
+                .await
+                .expect("a due refresh runs behind the answer");
+            assert!(matches!(stale, IndexState::Ready(_)));
+            assert!(matches!(none, IndexState::Unavailable));
+        }
+        assert!(loaded.refreshing.try_lock().is_err(), "one refresh runs");
+    }
+
+    #[tokio::test]
+    async fn the_first_load_is_waited_for_and_a_failed_one_retries_later() {
+        let library: &'static Library = Box::leak(Box::default());
+        let base = "http://127.0.0.1:1/".to_string();
+        assert!(matches!(
+            current_of(library, base).await,
+            IndexState::Unavailable
+        ));
+        let cache = library.cache.lock().await;
+        assert!(cache.checked_at.is_some());
+        assert_eq!(cache.next_check, RETRY_AFTER);
     }
 
     #[tokio::test]

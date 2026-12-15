@@ -434,10 +434,11 @@ export function sqlHavingToCondition(
 const SQL_OPERATORS = new Set([">", ">=", "<", "<=", "=", "!="]);
 
 /** The per-group condition put back into the grouped query's HAVING, so one alert fires on the same
- * groups; drops the sort `sqlHavingToCondition` added, so the two round-trip. */
+ * groups. `sortAdded` says `sqlHavingToCondition` wrote the sort, so it goes too; a sort of the user's stays. */
 export function sqlConditionToHaving(
   sql: string,
   condition: { column?: string; operator?: string; value?: unknown },
+  sortAdded = false,
 ): string | null {
   const { column = "", operator = "" } = condition;
   const value = Number(condition.value);
@@ -453,7 +454,7 @@ export function sqlConditionToHaving(
   if (!expr) return null;
   const name = column.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const sort = new RegExp(`\\s+order\\s+by\\s+["\`]?${name}["\`]?\\s+(?:asc|desc)$`, "i");
-  const body = text.replace(sort, "");
+  const body = sortAdded ? text.replace(sort, "") : text;
   const masked = maskNested(body);
   const having = /\bhaving\b/i.exec(masked);
   const from = having ? having.index + having[0].length : /\bgroup\s+by\b/i.exec(masked)!.index;

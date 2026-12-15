@@ -92,13 +92,17 @@ function simpleFilter(tree: unknown): Filter | undefined {
 const comparesLastWeek = (q: NonNullable<SavedQuery["query"]>) =>
   q.multi_time_range?.length === 1 && q.multi_time_range[0].offSet === "1w";
 
-const COMPARE_FILTER = /FILTER \(WHERE "((?:[^"]|"")+)" (?:= |IN \()((?:'(?:[^']|'')*'(?:, )?)+)\)/;
+const SQL_TEXT = "'[^']*(?:''[^']*)*'";
+// No two parts can match the same text, so a long value never makes it backtrack.
+const COMPARE_FILTER = new RegExp(
+  `FILTER \\(WHERE "([^"]+(?:""[^"]*)*)" (?:= |IN \\()(${SQL_TEXT}(?:, ${SQL_TEXT})*)\\)`,
+);
 const compareFilter = (sql: string): Filter => {
   const [, field, list] = COMPARE_FILTER.exec(sql) ?? [];
   if (!field) return {};
   return {
     field: field.replace(/""/g, '"'),
-    values: [...list.matchAll(/'((?:[^']|'')*)'/g)].map((m) => m[1].replace(/''/g, "'")),
+    values: [...list.matchAll(/'([^']*(?:''[^']*)*)'/g)].map((m) => m[1].replace(/''/g, "'")),
   };
 };
 

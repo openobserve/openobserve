@@ -518,7 +518,7 @@ import { shownFieldError } from "@/composables/alerts/shownFieldError";
 import { raw, useI18nTyped, type I18nKey, type I18nText } from "@/types/i18n";
 import analytics from "@/services/product_analytics";
 import { firingAlertsQuery } from "@/services/alerts.queries";
-import { promqlDaySeriesQuery } from "@/services/alert_preview.queries";
+import { promqlDaySeriesQuery, promqlHourSeriesQuery } from "@/services/alert_preview.queries";
 import {
   QUICK_WINDOW_US,
   cachedValueCounts,
@@ -829,9 +829,12 @@ const series = ref<Record<string, SeriesLabels[]>>({});
 const loadSeries = async (metric: string) => {
   if (series.value[metric]) return series.value[metric];
   try {
-    const rows = await queryClient.fetchQuery(
-      promqlDaySeriesQuery(org.value, metric, Date.now() * 1000),
-    );
+    const now = Date.now() * 1000;
+    const recent = await queryClient.fetchQuery(promqlHourSeriesQuery(org.value, metric, now));
+    // Only a metric quiet for the last hour needs the whole day read.
+    const rows = recent.length
+      ? recent
+      : await queryClient.fetchQuery(promqlDaySeriesQuery(org.value, metric, now));
     series.value = { ...series.value, [metric]: rows };
     return rows;
   } catch {
