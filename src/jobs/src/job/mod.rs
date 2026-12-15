@@ -1232,7 +1232,7 @@ pub async fn init() -> Result<(), anyhow::Error> {
                         .with_track_total_hits(true);
                     let stream_type = config::meta::stream::StreamType::from(stream_type.as_str());
                     let input = SearchInput::internal(
-                        &config::ider::generate_trace_id(),
+                        config::ider::generate_trace_id(),
                         &org_id,
                         stream_type,
                         count_req,
@@ -1269,7 +1269,7 @@ pub async fn init() -> Result<(), anyhow::Error> {
                     let size = (if over_limit { max_rows } else { total + 1 }) as i64;
                     let data_req = Request::new(sql, start_time, end_time).with_size(size);
                     let input = SearchInput::internal(
-                        &config::ider::generate_trace_id(),
+                        config::ider::generate_trace_id(),
                         &org_id,
                         stream_type,
                         data_req,
@@ -1307,7 +1307,7 @@ pub async fn init() -> Result<(), anyhow::Error> {
                             req.with_regions(vec!["local".to_string()], vec!["local".to_string()]);
                     }
                     let input = SearchInput::internal(
-                        &config::ider::generate_trace_id(),
+                        config::ider::generate_trace_id(),
                         &request.org_id,
                         stream_type,
                         req,

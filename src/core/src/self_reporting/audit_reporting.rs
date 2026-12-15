@@ -844,14 +844,14 @@ mod tests {
             );
         }
         assert_eq!(stub.hit_count(), 3, "the remote gets every row");
-        let posted = stub.hits.lock().unwrap();
         assert!(
-            posted
+            stub.hits
+                .lock()
+                .unwrap()
                 .iter()
                 .all(|hit| String::from_utf8_lossy(&hit.body).contains("folder=f1")),
             "the remote gets the request whole"
         );
-        drop(posted);
         let local = settings("local", "", "");
         let refused = publish_with(&local, request(&batch), Pending::All, |_| reply(500)).await;
         assert!(refused.is_err(), "a 500 reply is a failed publish");
