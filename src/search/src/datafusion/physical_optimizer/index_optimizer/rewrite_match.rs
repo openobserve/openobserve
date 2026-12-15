@@ -212,6 +212,22 @@ impl TreeNodeRewriter for MatchAllRewriter {
     }
 }
 
+/// The leader pushes filters down inexactly, so every match_all call stays in a `FilterExec`.
+pub fn plan_has_match_all(plan: &Arc<dyn ExecutionPlan>) -> bool {
+    let mut found = false;
+    let _ = plan.apply(|node| {
+        found = node
+            .downcast_ref::<FilterExec>()
+            .is_some_and(|filter| has_match_all_function(filter.predicate()));
+        Ok(if found {
+            TreeNodeRecursion::Stop
+        } else {
+            TreeNodeRecursion::Continue
+        })
+    });
+    found
+}
+
 fn rewrite_match_all_physical(
     expr: &Arc<dyn PhysicalExpr>,
     schema: SchemaRef,
@@ -876,5 +892,30 @@ mod tests {
             vec!["source_path"]
         );
         assert_projection_indices(&physical_plan);
+    }
+
+    #[tokio::test]
+    async fn test_plan_has_match_all_only_for_match_all_filters() -> Result<()> {
+        let schema = Arc::new(Schema::new(vec![
+            Field::new("_timestamp", DataType::Int64, false),
+            Field::new("message", DataType::Utf8, true),
+        ]));
+        let ctx = SessionContext::new();
+        ctx.register_udf(match_all::MATCH_ALL_UDF.clone());
+        ctx.register_udf(match_all::FUZZY_MATCH_ALL_UDF.clone());
+        ctx.register_table("logs", Arc::new(NewEmptyTable::new("logs", schema)))?;
+        for (sql, expected) in [
+            ("SELECT * FROM logs WHERE match_all('timeout')", true),
+            (
+                "SELECT * FROM logs WHERE fuzzy_match_all('timeout', 1)",
+                true,
+            ),
+            ("SELECT * FROM logs WHERE message LIKE '%timeout%'", false),
+            ("SELECT * FROM logs", false),
+        ] {
+            let plan = ctx.sql(sql).await?.create_physical_plan().await?;
+            assert_eq!(plan_has_match_all(&plan), expected, "{sql}");
+        }
+        Ok(())
     }
 }

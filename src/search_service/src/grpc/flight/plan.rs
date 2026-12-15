@@ -52,7 +52,10 @@ use crate::{
         distributed::codec::get_physical_extension_codec,
         exec::{DataFusionContextBuilder, register_udf},
         physical_optimizer::{
-            index_optimizer::index_aggregate_rewrite::aggregate_optimize_rewrite,
+            index_optimizer::{
+                index_aggregate_rewrite::aggregate_optimize_rewrite,
+                rewrite_match::plan_has_match_all,
+            },
             sdr_redact::{LiftRedaction, scan_filters, wrap_with_redaction},
         },
         physical_plan::empty_exec::{NewEmptyExec, NewEmptyExecVisitor, ReplaceTableScanExec},
@@ -126,8 +129,11 @@ pub(super) async fn decode_plan(
         req.query_identifier.partition
     );
 
-    let full_schema =
-        with_all_values_field(org_id, stream_type, &stream_name, empty_exec.full_schema()).await;
+    let full_schema = if plan_has_match_all(&physical_plan) {
+        with_all_values_field(org_id, stream_type, &stream_name, empty_exec.full_schema()).await
+    } else {
+        empty_exec.full_schema()
+    };
     let physical_plan = if Arc::ptr_eq(&full_schema, &empty_exec.full_schema()) {
         physical_plan
     } else {
@@ -323,8 +329,8 @@ fn find_empty_exec(plan: &Arc<dyn ExecutionPlan>) -> Result<NewEmptyExecVisitor,
     Ok(visitor)
 }
 
-/// The leader never plans `_all_values`, so no result returns it; the follower adds it to the
-/// scan schema for the match_all filter alone, which projects it away after filtering.
+/// The leader never plans `_all_values`, so no result returns it; a match_all plan gets it here
+/// for its filter alone, which projects it away after filtering.
 async fn with_all_values_field(
     org_id: &str,
     stream_type: StreamType,
