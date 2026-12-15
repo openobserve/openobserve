@@ -207,7 +207,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </main>
 
         <!-- A focus-mode route (onboarding) has no AI panel, as it has no header AI button. -->
-        <template v-if="!store.state.kioskMode && !focusMode && assistantHostsMounted">
+        <template v-if="!store.state.kioskMode && !focusMode && assistantReady">
           <AssistantSidebarHost />
           <AssistantWindowLayer v-if="store.state.printMode !== true" />
         </template>
@@ -290,8 +290,6 @@ import {
   onBeforeMount,
   provide,
   defineAsyncComponent,
-  shallowRef,
-  type ShallowRef,
 } from "vue";
 import { useStore } from "vuex";
 import { useTheme } from "@/composables/useTheme";
@@ -305,12 +303,7 @@ import { setLanguage } from "../utils/cookies";
 import { getLocale, loadSecurityMessages, securityMessagesRevision } from "../locales";
 
 import { assistantSignOut } from "@/utils/assistant/assistantSignOut";
-import {
-  askOrigin,
-  isFullThreadRoute,
-  runtimeHandle,
-  setLifecycleDialogsHost,
-} from "@/composables/assistant/pure";
+import { askOrigin, runtimeHandle } from "@/composables/assistant/pure";
 import MainLayoutOpenSourceMixin from "@/mixins/mainLayout.mixin";
 import MainLayoutCloudMixin from "@/enterprise/mixins/mainLayout.mixin";
 
@@ -718,83 +711,22 @@ export default defineComponent({
     // The URL decides the mode, so a shared /security link or a /logs jump shows the matching nav.
     const route = useRoute();
 
-    // The assistant hosts download when the browser is idle, or at once when something shows the assistant sooner.
-    const assistantHostsMounted = ref(false);
-    const assistantLockedPanel: ShallowRef<{ readonly value: unknown } | null> = shallowRef(null);
+    // The side panel's large code loads once the browser is idle, or at once when a link or a click opens the panel.
+    const assistantReady = ref(false);
     const assistantRuntime = runtimeHandle();
-    const assistantShown = () => {
-      const assistant = assistantRuntime.value?.store;
-      return (
-        !!assistant &&
-        (assistant.anyContainerVisible() || assistant.state.shell.trayOrder.length > 0)
-      );
-    };
     watch(
-      () =>
-        !!route.query.assistant ||
-        isFullThreadRoute(route) ||
-        assistantShown() ||
-        !!assistantLockedPanel.value?.value,
-      (now) => {
-        if (now) assistantHostsMounted.value = true;
+      () => !!route.query.assistant || !!assistantRuntime.value?.store.anyContainerVisible(),
+      (open) => {
+        if (open) assistantReady.value = true;
       },
       { immediate: true },
     );
     onMounted(() => {
-      const mountHosts = () => (assistantHostsMounted.value = true);
+      const load = () => (assistantReady.value = true);
       if (typeof window.requestIdleCallback === "function")
-        window.requestIdleCallback(mountHosts, { timeout: 3000 });
-      else setTimeout(mountHosts, 1500);
-      // The header button already loads this module, so the import adds no download.
-      import("@/components/ai-assistant/shell/shellHelpers")
-        .then(({ useLockedPanel }) => (assistantLockedPanel.value = useLockedPanel()))
-        .catch(() => {});
+        window.requestIdleCallback(load, { timeout: 3000 });
+      else setTimeout(load, 1500);
     });
-    // The history chords are bound by the host, so before it mounts they mount it and run once.
-    const assistantChordUnbound = computed(() => {
-      const gate = assistantRuntime.value?.capability?.gate.value;
-      return (
-        !assistantHostsMounted.value &&
-        !store.state.kioskMode &&
-        !focusMode.value &&
-        !!gate &&
-        !["loading", "not_entitled", "not_configured"].includes(gate)
-      );
-    });
-    const runAssistantChord = (chord: "runHistoryTarget" | "runNewChatTarget") => {
-      assistantHostsMounted.value = true;
-      import("@/composables/assistant/shortcuts")
-        .then((shortcuts) => shortcuts[chord]())
-        .catch(() => {});
-    };
-    useShortcuts(
-      [
-        { id: "assistantHistory", handler: () => runAssistantChord("runHistoryTarget") },
-        { id: "assistantNewChat", handler: () => runAssistantChord("runNewChatTarget") },
-      ],
-      undefined,
-      { active: assistantChordUnbound },
-    );
-    // A sign-out or org switch question shows in the host's dialogs, so asking mounts the host first.
-    const assistantDialogsReady = async (): Promise<void> => {
-      if (store.state.kioskMode || focusMode.value) return;
-      assistantHostsMounted.value = true;
-      try {
-        const [{ lifecycleDialogsMounted }] = await Promise.all([
-          import("@/composables/assistant/lifecycleQuestions"),
-          import("@/components/ai-assistant/shell/AssistantSidebarHost.vue"),
-        ]);
-        // A host that never registers must not hold the sign-out or switch.
-        await Promise.race([
-          lifecycleDialogsMounted(),
-          new Promise((done) => setTimeout(done, 1000)),
-        ]);
-      } catch {
-        // A failed host chunk leaves the question to its safe default, as with no host.
-      }
-    };
-    setLifecycleDialogsHost(assistantDialogsReady);
-    onUnmounted(() => setLifecycleDialogsHost(null));
 
     // The compare drawer opens from the URL, so its host loads the first time a link asks for it.
     const versionCompareMounted = ref(false);
@@ -2016,7 +1948,7 @@ export default defineComponent({
 
     useShortcuts([{ id: "timeRangeOpen", handler: openPrimaryTimeRangePicker }]);
     return {
-      assistantHostsMounted,
+      assistantReady,
       versionCompareMounted,
       commandPaletteOpen,
       signOutDraftsOpen,

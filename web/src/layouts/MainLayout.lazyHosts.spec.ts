@@ -21,7 +21,6 @@ import store from "@/test/unit/helpers/store";
 import i18n from "@/locales";
 import { setRuntimeHandle } from "@/composables/assistant/runtimeHandle";
 import type { AssistantRuntime } from "@/composables/assistant/runtime";
-import { closeLockedPanel, openLockedPanel } from "@/components/ai-assistant/shell/shellHelpers";
 
 vi.mock("@/services/config", () => ({
   default: { get_config_full: vi.fn(() => new Promise(() => {})) },
@@ -39,7 +38,6 @@ const tagged = (test: string) =>
 const fakeShell = reactive({
   placement: { kind: "hidden" },
   windows: [] as unknown[],
-  trayOrder: [] as string[],
 });
 const fakeRuntime = {
   store: {
@@ -100,14 +98,12 @@ describe("MainLayout — assistant hosts wait for idle", () => {
     };
     fakeShell.placement = { kind: "hidden" };
     fakeShell.windows = [];
-    fakeShell.trayOrder = [];
   });
 
   afterEach(() => {
     wrapper?.unmount();
     wrapper = undefined;
     setRuntimeHandle(null);
-    closeLockedPanel();
     delete (window as Partial<Window>).requestIdleCallback;
   });
 
@@ -154,8 +150,8 @@ describe("MainLayout — assistant hosts wait for idle", () => {
     expect(layerShown()).toBe(true);
   });
 
-  it("mounts at once after a reload that restores an open panel or minimised chats", async () => {
-    fakeShell.trayOrder = ["s1"];
+  it("mounts at once after a reload that restores an open panel", async () => {
+    fakeShell.placement = { kind: "sidebar" };
     setRuntimeHandle(fakeRuntime);
     await mountAt("/logs");
     expect(hostShown()).toBe(true);
@@ -167,27 +163,12 @@ describe("MainLayout — assistant hosts wait for idle", () => {
     expect(hostShown()).toBe(true);
   });
 
-  it("mounts at once on Home's full chat view (a shared chat link)", async () => {
-    await mountAt("/?thread=abc");
-    expect(hostShown()).toBe(true);
-  });
-
   it("mounts when a link to the assistant arrives later, before idle", async () => {
     const { router } = await mountAt("/logs");
     expect(hostShown()).toBe(false);
     await router.push("/logs?assistant=explain&object=alert&ref=a1");
     await flushPromises();
     expect(hostShown()).toBe(true);
-  });
-
-  it("mounts at once when the locked panel opens before idle", async () => {
-    await mountAt("/logs");
-    // The layout reads the locked panel through a dynamic import.
-    await vi.waitFor(async () => {
-      openLockedPanel(null);
-      await flushPromises();
-      expect(hostShown()).toBe(true);
-    });
   });
 
   it("keeps the hosts mounted after the assistant closes", async () => {
