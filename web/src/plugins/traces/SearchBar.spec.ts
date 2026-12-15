@@ -2507,6 +2507,28 @@ describe("SearchBar", () => {
       expect(analytics.track).not.toHaveBeenCalledWith("Button Click", expect.anything());
     });
 
+    it("cancels an older pending date run when an explicit lookup starts", async () => {
+      store.state.zoConfig = { auto_query_enabled: true };
+      searchObjInstance.meta.liveMode = true;
+      wrapper = mountSearchBar({ isLoading: false });
+      await flushPromises();
+      vi.useFakeTimers();
+      try {
+        await (wrapper.vm as any).updateDateTime({
+          startTime: 1000,
+          endTime: 2000,
+          valueType: "absolute",
+          userChangedValue: true,
+        });
+        await wrapper.find('[data-test="logs-search-bar-refresh-btn"]').trigger("click");
+        await wrapper.setProps({ isLoading: true });
+        await vi.advanceTimersByTimeAsync(3000);
+        expect(wrapper.emitted("searchdata")).toEqual([["run"]]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it("tracks a debounced user absolute change in live mode as traces_time_range_changed", async () => {
       store.state.zoConfig = { auto_query_enabled: true };
       searchObjInstance.meta.liveMode = true;

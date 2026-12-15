@@ -73,6 +73,7 @@ describe("exactTraceId", () => {
     "trace_id='x,y'",
     "trace_id=123",
     "trace_id=other_id",
+    "trace_id[0]='abc'",
     "trace_id='x' OR trace_id='y'",
     "trace_id='x' AND service_name='bar'",
     "trace_id IN ('x')",

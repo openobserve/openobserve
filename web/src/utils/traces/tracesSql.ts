@@ -628,7 +628,12 @@ export function exactTraceId(filter: string, parser: unknown): string | null {
   const { where } = parseTracesSql(`SELECT * FROM "t" WHERE (${stripSqlComments(filter)})`, parser);
   if (where?.type !== "binary_expr" || where.operator !== "=") return null;
   const { left, right } = where;
-  if (left?.type !== "column_ref" || left.table || left.column?.expr?.value !== "trace_id")
+  if (
+    left?.type !== "column_ref" ||
+    left.table ||
+    left.array_index?.length ||
+    left.column?.expr?.value !== "trace_id"
+  )
     return null;
   if (right?.type !== "single_quote_string" || typeof right.value !== "string") return null;
   const id = right.value.replaceAll("''", "'");

@@ -509,6 +509,21 @@ describe("useTraces", () => {
       expect(params.period).toBe("30m");
     });
 
+    it("shares the picker override only for the filter that used it", () => {
+      const { searchObj, getUrlQueryParams, resetSearchObj } = useTraces();
+      resetSearchObj();
+      searchObj.meta.searchMode = "traces";
+      searchObj.data.queryPayload = { use_picker_range: true };
+      searchObj.data.editorValue = "trace_id='abc'";
+      searchObj.data.appliedEditorValue = searchObj.data.editorValue;
+      expect(getUrlQueryParams(true).use_picker_range).toBe("true");
+      searchObj.data.editorValue = "service_name='api'";
+      expect(getUrlQueryParams(true).use_picker_range).toBeUndefined();
+      searchObj.data.queryPayload = {};
+      searchObj.meta.searchMode = "spans";
+      resetSearchObj();
+    });
+
     it("includes from/to when type is relative and getShareLink is true", () => {
       const { searchObj, getUrlQueryParams, resetSearchObj } = useTraces();
       resetSearchObj();

@@ -622,7 +622,10 @@ import { openRecentOnItsPage, takeRecentLanding } from "@/utils/queryHistory/rou
 import { isLeavingRoute, trackPendingNavigation } from "@/utils/pendingNavigation";
 import type { HistoryTime, QueryHistoryEntry } from "@/services/query_history";
 
+type TraceTimeChoice = { lookupId: string } | "restore";
+
 interface TracesSavedView {
+  usePickerRange?: boolean;
   version?: number;
   sqlMode?: boolean;
   scope?: TracesScope;
@@ -1186,7 +1189,11 @@ function buildSearch(
 
     req.query.sql = b64EncodeUnicode(req.query.sql);
 
-    const queryParams = { ...getUrlQueryParams(), ...carriedQuery() };
+    const queryParams = {
+      ...getUrlQueryParams(),
+      ...carriedQuery(),
+      ...(resolvedWindow && { use_picker_range: "true" }),
+    };
 
     if (canWriteTracesUrl()) {
       if (replaceNextUrlWrite) router.replace({ query: queryParams });
@@ -1499,11 +1506,12 @@ async function getQueryData(
   isPagination: boolean = false,
   isSort: boolean = false,
   recordRun: boolean = false,
-  lookupId?: string | null,
+  traceTime?: TraceTimeChoice,
 ) {
   let boundTraceId: string | null = null;
   try {
-    if (traceLookup || lookupId) cancelMainSearch();
+    const lookupId = traceTime === "restore" ? undefined : traceTime?.lookupId;
+    if (traceLookup || traceTime) cancelMainSearch();
     if (searchObj.data.stream.selectedStream.value == "") {
       return false;
     }
@@ -1543,6 +1551,15 @@ async function getQueryData(
       }
       if (range) applyTraceWindow(range);
       resolvedWindow = range ? searchObj.data.datetime : original;
+    } else if (traceTime === "restore") {
+      resolvedWindow = resolveSearchWindow(false);
+      void syncSavedViewDateTime({ ...searchObj.data.datetime });
+    } else if (
+      isSort &&
+      searchObj.data.queryPayload?.use_picker_range &&
+      !tracesEditorIsStaged(searchObj)
+    ) {
+      resolvedWindow = resolveSearchWindow(true);
     }
     if (!isPagination) resetTraceRowSelection();
     searchObj.data.errorMsg = "";
@@ -1572,14 +1589,7 @@ async function getQueryData(
       submittedScope = activeScopePredicate(searchObj);
       queryReq = buildSearch(isSort, resolvedWindow);
       if (queryReq == null) return false;
-      if (
-        lookupId ||
-        (isSort &&
-          searchObj.data.queryPayload?.use_picker_range &&
-          !tracesEditorIsStaged(searchObj))
-      ) {
-        queryReq = { ...queryReq, use_picker_range: true };
-      }
+      if (resolvedWindow) queryReq = { ...queryReq, use_picker_range: true };
       // A range clamp moves the window, so the run settles as the view it actually read.
       dispatchViewKey = resultsViewKey();
       // A re-run of the same view that fails keeps these rows under the failed-refresh notice, never a blank page.
@@ -2293,7 +2303,7 @@ async function loadPageData({ leftOrg = "", forceRun = false } = {}) {
   if (searchObj.data.stream.selectedStream.value && !fromAssistant()) {
     // Only a restore from recent searches is a user run; any other landing runs without recording.
     if (landing) {
-      if (landing.run) searchData("auto");
+      if (landing.run) searchData("recent");
     } else if (
       (streamFromUrl || !isAutoRunOff()) &&
       (forcedRun || forceRun || !reopensStagedEdit())
@@ -2518,18 +2528,22 @@ onActivated(async () => {
 });
 
 /** Runs the search; `record` is false for runs no user asked for, such as a page landing. */
-const runQueryFn = (record = true, lookupId?: string | null) => {
+const runQueryFn = (record = true, traceTime?: TraceTimeChoice) => {
   searchObj.data.resultGrid.currentPage = pendingUrlPage ?? 0;
   pendingUrlPage = null;
   searchObj.runQuery = false;
-  getQueryData(false, false, record, lookupId);
+  getQueryData(false, false, record, traceTime);
 };
 
 /** What a run records once it settles, captured when it is dispatched. */
-function tracesHistoryRun(queryReq: { query: { start_time: number; end_time: number } }) {
+function tracesHistoryRun(queryReq: {
+  use_picker_range?: boolean;
+  query: { start_time: number; end_time: number };
+}) {
   const datetime = searchObj.data.datetime;
   return {
     stream: String(selectedStreamName.value ?? ""),
+    usePickerRange: queryReq.use_picker_range,
     searchMode: String(searchObj.meta.searchMode),
     query: String(searchObj.data.editorValue ?? ""),
     time: {
@@ -3092,18 +3106,26 @@ const showErrorOnly = computed(() =>
     : isRequiredCondition(searchObj.data.editorValue ?? "", "span_status", "'ERROR'"),
 );
 
-const searchData = (source: "run" | "auto" | "landing" = "run") => {
+const searchData = (source: "run" | "auto" | "landing" | "recent" = "run") => {
   if (!(searchObj.data.stream.streamLists.length && searchObj.data.stream.selectedStream?.label)) {
     return;
   }
 
   if (activeTab.value === "service-graph" || activeTab.value === "services-catalog") return;
 
-  const lookupId =
-    source === "run" && searchObj.meta.searchMode === "traces" && !searchObj.meta.sqlMode
-      ? exactTraceId(searchObj.data.editorValue?.trim(), tracesParser.value)
-      : null;
-  runQueryFn(source !== "landing", lookupId);
+  const restore =
+    (source === "landing" || source === "recent") &&
+    router.currentRoute.value.query.use_picker_range === "true";
+  let traceTime: TraceTimeChoice | undefined;
+  if (
+    (source === "run" || restore) &&
+    searchObj.meta.searchMode === "traces" &&
+    !searchObj.meta.sqlMode
+  ) {
+    const lookupId = exactTraceId(searchObj.data.editorValue?.trim(), tracesParser.value);
+    if (lookupId) traceTime = restore ? "restore" : { lookupId };
+  }
+  runQueryFn(source !== "landing", traceTime);
 
   analytics.track("traces_search_run", {
     stream_name: searchObj.data.stream.selectedStream.value,
@@ -3290,7 +3312,7 @@ const applyTracesView = async (view: TracesSavedView, run: boolean) => {
     restoreFilters(view.editorValue);
   }
   if (streamChanged) refreshOpenFieldValues();
-  if (run) runQueryFn();
+  if (run) runQueryFn(true, view.usePickerRange ? "restore" : undefined);
 };
 
 const onRecentRestore = (entry: QueryHistoryEntry, when: RestoreTime, run: boolean) => {
@@ -3304,6 +3326,7 @@ const onRecentRestore = (entry: QueryHistoryEntry, when: RestoreTime, run: boole
   void applyTracesView(
     {
       stream: { label: restore.stream, value: restore.stream },
+      usePickerRange: entry.context.page?.use_picker_range === "true",
       editorValue: restore.query,
       datetime: {
         type: window?.type ?? current.type,

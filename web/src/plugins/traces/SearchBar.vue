@@ -380,6 +380,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               endTime: searchObj.data.datetime.endTime,
             }"
             :default-relative-time="searchObj.data.datetime.relativeTimePeriod"
+            :preserve-absolute-precision="searchObj.meta.searchMode === 'traces'"
             data-test="logs-search-bar-date-time-dropdown"
             calendar-presets
             :queryRangeRestrictionInHour="searchObj.data.datetime.queryRangeRestrictionInHour"
@@ -1573,6 +1574,15 @@ export default defineComponent({
 
       if (autoRunOn()) emit("searchdata");
     }, 2500);
+
+    // A Run or keyboard shortcut supersedes the older picker edit even when the lookup finishes quickly.
+    watch(
+      () => props.isLoading,
+      (loading) => {
+        if (loading) triggerAbsoluteQueryDebounced.cancel();
+      },
+    );
+    onBeforeUnmount(() => triggerAbsoluteQueryDebounced.cancel());
 
     const updateDateTime = async (value: object) => {
       if (router.currentRoute.value.name !== "traces") return;

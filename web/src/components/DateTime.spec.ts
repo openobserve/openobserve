@@ -783,6 +783,26 @@ describe("DateTime host setter review fixes", () => {
     document.body.innerHTML = "";
   });
 
+  it("keeps a one-microsecond trace window on mount and after a host update", async () => {
+    const start = micros("2026-01-01T01:00:00Z") + 123456;
+    wrapper = create({
+      autoApply: true,
+      preserveAbsolutePrecision: true,
+      defaultType: "absolute",
+      defaultAbsoluteTime: { startTime: start, endTime: start + 1 },
+    });
+    await flushPromises();
+    expect(wrapper.vm.appliedRange).toEqual({ startUs: start, endUs: start + 1 });
+    wrapper.vm.setAbsoluteTime(start + 2, start + 3);
+    wrapper.vm.setDateType("absolute");
+    await flushPromises();
+    expect(wrapper.vm.appliedRange).toEqual({ startUs: start + 2, endUs: start + 3 });
+    expect(wrapper.vm.getConsumableDateTime()).toMatchObject({
+      startTime: start + 2,
+      endTime: start + 3,
+    });
+  });
+
   it("keeps a typed range's exact µs when the host echoes it back", async () => {
     wrapper = create({ autoApply: true });
     await flushPromises();

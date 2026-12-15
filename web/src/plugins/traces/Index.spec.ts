@@ -7967,7 +7967,7 @@ describe("Index.vue (Main Traces Page)", () => {
           await finish(handlers, [{ trace_id: "abc" }]);
           expect(record.mock.calls.at(-1)?.[1]).toMatchObject({
             query: filter,
-            context: { time: { type: "absolute", ...window } },
+            context: { page: { use_picker_range: "true" }, time: { type: "absolute", ...window } },
           });
           record.mockRestore();
           expect(
@@ -7980,6 +7980,41 @@ describe("Index.vue (Main Traces Page)", () => {
           for (const [req] of mockFetchQueryDataWithHttpStream.mock.calls.slice(-2)) {
             expect(req.queryReq).toMatchObject({ ...window, use_picker_range: true });
           }
+        });
+
+        it("restores the UUID picker override on Back without another lookup", async () => {
+          const uuidFilter = "trace_id='01890f3a000070008000000000000001'";
+          mockTimeRanges.mockResolvedValue(
+            response({ trace_id: "01890f3a000070008000000000000001" }),
+          );
+          await runFilter(uuidFilter);
+          const saved = routerPushSpy.mock.calls.at(-1)?.[0].query;
+          await runFilter("service_name='api'");
+          expect(routerPushSpy.mock.calls.at(-1)?.[0].query.use_picker_range).toBeUndefined();
+          routerCurrentRouteSpy.mockReturnValue({
+            value: {
+              name: "traces",
+              path: "/traces",
+              query: {
+                ...saved,
+                tab: "traces",
+                stream: "default",
+                query: b64EncodeUnicode(uuidFilter),
+                from: String(start),
+                to: String(start + 43),
+              },
+            },
+          } as any);
+          mockFetchQueryDataWithHttpStream.mockClear();
+          historyRestore.onRestore!();
+          await flushPromises();
+          expect(mockTimeRanges).toHaveBeenCalledOnce();
+          expect(mockFetchQueryDataWithHttpStream.mock.calls.at(-1)?.[0].queryReq).toMatchObject({
+            use_picker_range: true,
+            start_time: start,
+            end_time: start + 43,
+            filter: uuidFilter,
+          });
         });
 
         it("keeps the server range limit when the trace spans a longer window", async () => {

@@ -449,6 +449,13 @@ const useTraces = () => {
 
     Object.assign(query, listUrlState());
     copyAnomalyLinkParams(router.currentRoute.value.query, query);
+    if (
+      getShareLink &&
+      searchObj.meta.searchMode === "traces" &&
+      searchObj.data.queryPayload?.use_picker_range &&
+      searchObj.data.appliedEditorValue === searchObj.data.editorValue
+    )
+      query.use_picker_range = "true";
     if (getShareLink) Object.assign(query, drillDownLinkState());
 
     return query;

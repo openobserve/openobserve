@@ -652,6 +652,7 @@ export default defineComponent({
       type: String,
       default: "relative",
     },
+    preserveAbsolutePrecision: Boolean,
     defaultAbsoluteTime: {
       type: Object,
       default: null,
@@ -1358,7 +1359,7 @@ export default defineComponent({
     const isInstant = (value: unknown) =>
       value !== null && value !== "" && Number.isFinite(Number(value));
 
-    const writeAbsoluteFields = (startTime: number, endTime: number) => {
+    const writeAbsoluteFields = (startTime: number, endTime: number, exactEndUs?: number) => {
       seededEnd = null;
       // A host echoing the range back must not drop the fraction the fields cannot hold.
       const exact = exactRange.value;
@@ -1379,12 +1380,29 @@ export default defineComponent({
 
       selectedTime.value.startTime = startDateTime.time;
       selectedTime.value.endTime = endDateTime.time;
+      if (exactEndUs !== undefined) {
+        exactRange.value = {
+          zone: zone.value,
+          from: startDateTime.date,
+          to: endDateTime.date,
+          startTime: startDateTime.time,
+          endTime: endDateTime.time,
+          startUs: startTime,
+          endUs: exactEndUs,
+        };
+      }
     };
 
     const setAbsoluteTime = (startTime: number, endTime: number) => {
       // Parent-invoked setter — the resulting auto-apply emit is programmatic.
       markProgrammaticDateChange();
-      writeAsHost(() => writeAbsoluteFields(startTime, endTime));
+      writeAsHost(() =>
+        writeAbsoluteFields(
+          startTime,
+          endTime,
+          props.preserveAbsolutePrecision ? endTime : undefined,
+        ),
+      );
     };
 
     function convertUnixTime(unixTimeMicros: number) {
@@ -2023,21 +2041,10 @@ export default defineComponent({
       pendingDay.value = null;
       // Saved once by the caller, so the auto-apply date watcher must not save it a second time.
       isSeedingAbsolute = true;
-      writeAbsoluteFields(startUs, shownEndUs);
+      writeAbsoluteFields(startUs, shownEndUs, endUs);
       nextTick(() => {
         isSeedingAbsolute = false;
       });
-      const start = convertUnixTime(startUs);
-      const end = convertUnixTime(shownEndUs);
-      exactRange.value = {
-        zone: zone.value,
-        from: start.date,
-        to: end.date,
-        startTime: start.time,
-        endTime: end.time,
-        startUs,
-        endUs,
-      };
     };
 
     const stageCalendar = (token: string) => {
