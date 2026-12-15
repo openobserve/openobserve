@@ -26,12 +26,11 @@ import "../../__mocks__/index";
 // NOTE: this preloads @/locales' import graph (utils/cookies, constants/key, js-cookie,
 // vue-i18n) into the module cache before every spec, so specs cannot vi.mock() those
 // modules — vi.spyOn() the shared instance instead (see utils/cookies.spec.ts).
-import i18n, { loadLazyLocaleBlocks } from "@/locales";
+import i18n from "@/locales";
 import enSecurityMessages from "@/locales/languages/security/en-US.json";
 // The app lazy-loads the Security namespace on navigation; specs resolve it synchronously.
 i18n.global.mergeLocaleMessage("en-us", enSecurityMessages);
 config.global.plugins = [...(config.global.plugins ?? []), i18n];
-await loadLazyLocaleBlocks();
 // The app's entry holds only the first screen's en-US keys and the rest load with their modules; specs get all of them.
 i18n.global.mergeLocaleMessage("en-us", enMessages);
 

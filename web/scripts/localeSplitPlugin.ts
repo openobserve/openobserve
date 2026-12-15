@@ -7,9 +7,9 @@ import { dirname, join, resolve } from "node:path";
 type Messages = Record<string, unknown>;
 
 export interface LocaleSplit {
-  /** Keys of the split sections that the entry keeps. */
+  /** Keys that the entry keeps. */
   entry: Messages;
-  /** Per split section, the module payload: its keys the entry lacks, plus their linked keys. */
+  /** Per section, the module payload: its keys the entry lacks, plus their linked keys. */
   chunks: Record<string, Messages>;
   /** Sections whose keys are referenced by `code` and not all in the entry. */
   sectionsFor(code: string): string[];
@@ -105,19 +105,16 @@ export function eagerSourceFiles(
   return seen;
 }
 
-export function computeLocaleSplit(
-  srcDir: string,
-  messages: Messages,
-  preloaded: string[],
-): LocaleSplit {
-  const split = Object.keys(messages).filter((s) => !preloaded.includes(s));
-  const splitSet = new Set(split);
-  const literal = new RegExp(`["'\`]((?:${split.join("|")})\\.[A-Za-z0-9_.-]*)`, "g");
+export function computeLocaleSplit(srcDir: string, messages: Messages): LocaleSplit {
+  const literal = new RegExp(
+    `["'\`]((?:${Object.keys(messages).join("|")})\\.[A-Za-z0-9_.-]*)`,
+    "g",
+  );
   const prefixesIn = (code: string) => [
     ...new Set(Array.from(code.matchAll(literal), (m) => m[1])),
   ];
 
-  const leaves = leavesOf(Object.fromEntries(split.map((s) => [s, messages[s]])));
+  const leaves = leavesOf(messages);
   const bySection = new Map<string, string[]>();
   for (const key of leaves.keys()) {
     const section = key.slice(0, key.indexOf("."));
@@ -180,17 +177,11 @@ export function computeLocaleSplit(
     for (const [key, value] of leavesOf(payload))
       if (typeof value === "string")
         for (const target of linkTargets(value))
-          if (
-            !preloaded.includes(target.split(".")[0]) &&
-            !hasLeaf(entry, target) &&
-            !hasLeaf(payload, target)
-          )
+          if (!hasLeaf(entry, target) && !hasLeaf(payload, target))
             broken.push(`${label}: ${key} -> ${target}`);
   };
   checkLinks(entry, "entry");
   for (const [section, payload] of Object.entries(chunks)) checkLinks(payload, section);
-  for (const section of preloaded)
-    if (section in messages) checkLinks({ [section]: messages[section] }, section);
   if (broken.length)
     throw new Error(
       `locale-split: linked keys that are not loaded with their message:\n${broken.join("\n")}`,
@@ -200,10 +191,7 @@ export function computeLocaleSplit(
   const sectionOf = (prefix: string) => {
     if (!cache.has(prefix)) {
       const section = prefix.slice(0, prefix.indexOf("."));
-      cache.set(
-        prefix,
-        splitSet.has(section) && matching(prefix, restLeaves).length ? section : null,
-      );
+      cache.set(prefix, matching(prefix, restLeaves).length ? section : null);
     }
     return cache.get(prefix)!;
   };
@@ -214,8 +202,6 @@ export function computeLocaleSplit(
 }
 
 interface PluginOptions {
-  /** Sections main.ts already loads as whole blocks before the first render. */
-  preloaded: string[];
   /** Add the section imports to modules (off under unit tests, which merge the whole file). */
   inject: boolean;
 }
@@ -229,13 +215,13 @@ interface BundleChunk {
 }
 
 /** `en-US.json?split` is the entry text; `virtual:locale-section/<name>` registers one section's other keys. */
-export function localeSplitPlugin({ preloaded, inject }: PluginOptions) {
+export function localeSplitPlugin({ inject }: PluginOptions) {
   let srcDir = "";
   let enFile = "";
   let registry = "";
   let state: LocaleSplit | null = null;
   const get = () =>
-    (state ??= computeLocaleSplit(srcDir, JSON.parse(readFileSync(enFile, "utf8")), preloaded));
+    (state ??= computeLocaleSplit(srcDir, JSON.parse(readFileSync(enFile, "utf8"))));
   const configResolved = (config: { root: string }) => {
     srcDir = join(config.root, "src");
     enFile = join(srcDir, "locales/languages/en-US.json");

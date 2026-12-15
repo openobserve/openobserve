@@ -101,41 +101,6 @@ const fontLicensePlugin = {
   },
 };
 
-// Whole en-US blocks main.ts loads before the first render; locales/index.ts imports them by name.
-const LAZY_LOCALE_BLOCKS = [
-  "serviceVersions",
-  "autoresolve",
-  "starterPacks",
-  "aiToolset",
-  "aiMemory",
-  "alertCalibration",
-  "statusPages",
-  "slackApp",
-  "deviceSources",
-  "cicdSources",
-  "dbmSources",
-  "correlation",
-  "telemetryAdvisor",
-  "secrets",
-  "alerts",
-  "alertStarter",
-];
-
-// `en-US.json?block=a` is key `a` alone, so a block can leave the entry chunk while en-US.json stays the one translation source.
-const localeBlocksPlugin = {
-  name: "locale-blocks",
-  enforce: "pre" as const,
-  load(this: { addWatchFile(file: string): void }, id: string) {
-    const [file, query = ""] = id.split("?");
-    const block = new URLSearchParams(query).get("block");
-    if (!file.endsWith("/src/locales/languages/en-US.json") || block === null) return null;
-    this.addWatchFile(file);
-    const messages = JSON.parse(fs.readFileSync(file, "utf8"));
-    if (!(block in messages)) throw new Error(`en-US.json has no top-level key "${block}"`);
-    return JSON.stringify(messages[block]);
-  },
-};
-
 function monacoEditorTestResolver() {
   return {
     name: "monaco-editor-test-resolver",
@@ -241,8 +206,7 @@ export default defineConfig(({ mode }) => {
     base: "./",
     plugins: [
       vue(),
-      localeBlocksPlugin,
-      localeSplitPlugin({ preloaded: LAZY_LOCALE_BLOCKS, inject: !isTesting }),
+      localeSplitPlugin({ inject: !isTesting }),
       fontLicensePlugin,
       process.env.ENTRY_REPORT === "true" && entryReportPlugin(__dirname),
       debugFilterPlugin,

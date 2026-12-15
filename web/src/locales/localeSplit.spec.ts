@@ -31,10 +31,7 @@ type Messages = Record<string, unknown>;
 
 const SRC = resolve(__dirname, "..");
 const en = JSON.parse(readFileSync(join(SRC, "locales/languages/en-US.json"), "utf8")) as Messages;
-const indexSource = readFileSync(join(SRC, "locales/index.ts"), "utf8");
-const PRELOADED = [...indexSource.matchAll(/en-US\.json\?block=(\w+)/g)].map((m) => m[1]);
-const split = computeLocaleSplit(SRC, en, PRELOADED);
-const SPLIT = Object.keys(en).filter((s) => !PRELOADED.includes(s));
+const split = computeLocaleSplit(SRC, en);
 
 const leaves: string[] = [];
 const walk = (node: Messages, prefix: string) => {
@@ -53,7 +50,7 @@ const has = (messages: Messages, path: string) =>
   undefined;
 
 // Every literal that starts like a key ("alerts.header", "dbm.", `onboarding.${id}`) names the keys it prefixes.
-const KEY_LITERAL = new RegExp(`["'\`]((?:${SPLIT.join("|")})\\.[A-Za-z0-9_.-]*)`, "g");
+const KEY_LITERAL = new RegExp(`["'\`]((?:${Object.keys(en).join("|")})\\.[A-Za-z0-9_.-]*)`, "g");
 const leavesBySection = Map.groupBy(leaves, (key) => key.split(".")[0]);
 const namedKeys = (source: string) => {
   const out = new Set<string>();
@@ -94,13 +91,9 @@ describe("en-US text split at build time", () => {
   }, 60_000);
 
   it("puts every split key in the entry or in its own section chunk, and nothing else", () => {
-    for (const key of leaves.filter((k) => SPLIT.includes(k.split(".")[0]))) {
+    for (const key of leaves) {
       const section = key.split(".")[0];
       expect(has(split.entry, key) || has(split.chunks[section] ?? {}, key), key).toBe(true);
-    }
-    for (const section of PRELOADED) {
-      expect(split.entry).not.toHaveProperty(section);
-      expect(split.chunks).not.toHaveProperty(section);
     }
   });
 
@@ -115,8 +108,7 @@ describe("en-US text split at build time", () => {
       collect(payload);
       for (const value of values)
         for (const target of linkTargets(value)) {
-          const inPreloaded = PRELOADED.includes(target.split(".")[0]);
-          if (!inPreloaded && !has(split.entry, target) && !has(payload, target))
+          if (!has(split.entry, target) && !has(payload, target))
             broken.push(`${label}: ${target}`);
         }
     };
@@ -146,17 +138,16 @@ describe("en-US text split at build time", () => {
   const bare = mkdtempSync(join(tmpdir(), "locale-split-"));
 
   it("carries, in a section's text, the key its message links to", () => {
-    const { chunks } = computeLocaleSplit(
-      bare,
-      { a: { x: "Open @:{'b.y'}" }, b: { y: "Y", z: "Z" } },
-      [],
-    );
+    const { chunks } = computeLocaleSplit(bare, {
+      a: { x: "Open @:{'b.y'}" },
+      b: { y: "Y", z: "Z" },
+    });
     expect(chunks.a).toEqual({ a: { x: "Open @:{'b.y'}" }, b: { y: "Y" } });
   });
 
   it("fails the build when a linked key cannot load with its message", () => {
     expect(() =>
-      computeLocaleSplit(bare, { a: { x: "Open @.lower:{'b.gone'}" }, b: { y: "Y" } }, []),
+      computeLocaleSplit(bare, { a: { x: "Open @.lower:{'b.gone'}" }, b: { y: "Y" } }),
     ).toThrow("a: a.x -> b.gone");
   });
 
@@ -165,7 +156,7 @@ describe("en-US text split at build time", () => {
     const enFile = join(root, "src/locales/languages/en-US.json");
     mkdirSync(join(root, "src/locales/languages"), { recursive: true });
     writeFileSync(enFile, JSON.stringify({ a: { x: "Old" } }));
-    const [load] = localeSplitPlugin({ preloaded: [], inject: true }) as any[];
+    const [load] = localeSplitPlugin({ inject: true }) as any[];
     load.configResolved({ root });
     const ctx = { addWatchFile: vi.fn() };
     const section = "\0virtual:locale-section/a";
@@ -184,11 +175,5 @@ describe("en-US text split at build time", () => {
       undefined,
     );
     expect(server.moduleGraph.invalidateAll).toHaveBeenCalledTimes(1);
-  });
-
-  it("uses the same preloaded blocks in vite.config.ts as main.ts loads before the first render", () => {
-    const source = readFileSync(join(SRC, "../vite.config.ts"), "utf8");
-    const listed = /const LAZY_LOCALE_BLOCKS = \[([^\]]*)\]/.exec(source)?.[1].match(/\w+/g);
-    expect(listed?.sort()).toEqual([...PRELOADED].sort());
   });
 });

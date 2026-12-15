@@ -28,14 +28,10 @@ interface ModuleGraph {
 function localeNamespaces(id: string): Record<string, string> | null {
   const [file, query = ""] = id.split("?");
   if (!file.endsWith("/src/locales/languages/en-US.json")) return null;
-  const params = new URLSearchParams(query);
   // `?split` keeps only part of each namespace (localeSplitPlugin.ts): report it as one module.
-  if (params.has("split")) return null;
+  if (new URLSearchParams(query).has("split")) return null;
   const messages = JSON.parse(readFileSync(file, "utf8"));
-  const block = params.get("block");
-  const without = (params.get("without") ?? "").split(",");
-  const picked = block ? { [block]: messages[block] } : Object.fromEntries(Object.entries(messages).filter(([k]) => !without.includes(k)));
-  return Object.fromEntries(Object.entries(picked).map(([k, v]) => [k, JSON.stringify(v)]));
+  return Object.fromEntries(Object.entries(messages).map(([k, v]) => [k, JSON.stringify(v)]));
 }
 
 // A .vue file and its ?vue&type=... parts are one module to the author.

@@ -165,60 +165,6 @@ export const loadLocaleMessages = async (locale: string): Promise<void> => {
   i18n.global.mergeLocaleMessage(locale, messages.default);
 };
 
-/** Merges the en-US blocks the entry chunk leaves out; the app awaits it before the first render. */
-export const loadLazyLocaleBlocks = async (): Promise<void> => {
-  await Promise.all([
-    import("./languages/en-US.json?block=serviceVersions").then((block) =>
-      i18n.global.mergeLocaleMessage("en-us", { serviceVersions: block.default }),
-    ),
-    import("./languages/en-US.json?block=autoresolve").then((block) =>
-      i18n.global.mergeLocaleMessage("en-us", { autoresolve: block.default }),
-    ),
-    import("./languages/en-US.json?block=starterPacks").then((block) =>
-      i18n.global.mergeLocaleMessage("en-us", { starterPacks: block.default }),
-    ),
-    import("./languages/en-US.json?block=aiToolset").then((block) =>
-      i18n.global.mergeLocaleMessage("en-us", { aiToolset: block.default }),
-    ),
-    import("./languages/en-US.json?block=aiMemory").then((block) =>
-      i18n.global.mergeLocaleMessage("en-us", { aiMemory: block.default }),
-    ),
-    import("./languages/en-US.json?block=alertCalibration").then((block) =>
-      i18n.global.mergeLocaleMessage("en-us", { alertCalibration: block.default }),
-    ),
-    import("./languages/en-US.json?block=statusPages").then((block) =>
-      i18n.global.mergeLocaleMessage("en-us", { statusPages: block.default }),
-    ),
-    import("./languages/en-US.json?block=slackApp").then((block) =>
-      i18n.global.mergeLocaleMessage("en-us", { slackApp: block.default }),
-    ),
-    import("./languages/en-US.json?block=deviceSources").then((block) =>
-      i18n.global.mergeLocaleMessage("en-us", { deviceSources: block.default }),
-    ),
-    import("./languages/en-US.json?block=cicdSources").then((block) =>
-      i18n.global.mergeLocaleMessage("en-us", { cicdSources: block.default }),
-    ),
-    import("./languages/en-US.json?block=dbmSources").then((block) =>
-      i18n.global.mergeLocaleMessage("en-us", { dbmSources: block.default }),
-    ),
-    import("./languages/en-US.json?block=correlation").then((block) =>
-      i18n.global.mergeLocaleMessage("en-us", { correlation: block.default }),
-    ),
-    import("./languages/en-US.json?block=telemetryAdvisor").then((block) =>
-      i18n.global.mergeLocaleMessage("en-us", { telemetryAdvisor: block.default }),
-    ),
-    import("./languages/en-US.json?block=secrets").then((block) =>
-      i18n.global.mergeLocaleMessage("en-us", { secrets: block.default }),
-    ),
-    import("./languages/en-US.json?block=alerts").then((block) =>
-      i18n.global.mergeLocaleMessage("en-us", { alerts: block.default }),
-    ),
-    import("./languages/en-US.json?block=alertStarter").then((block) =>
-      i18n.global.mergeLocaleMessage("en-us", { alertStarter: block.default }),
-    ),
-  ]);
-};
-
 // The `siem` namespace ships as its own chunk per locale so the entry does not carry it.
 const securityLoaders = import.meta.glob<{ default: LocaleMessageSchema }>(
   "./languages/security/*.json",

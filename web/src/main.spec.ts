@@ -30,7 +30,6 @@ vi.mock("./locales", () => ({
   applyDocumentLocale: vi.fn(),
   getLocale: () => "en-US",
   loadLocaleMessages: () => Promise.resolve(),
-  loadLazyLocaleBlocks: vi.fn().mockResolvedValue(undefined),
   warmLocaleSections: vi.fn(),
 }));
 vi.mock("./aws-exports", () => ({ default: {} }));
