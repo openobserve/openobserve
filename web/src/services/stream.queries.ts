@@ -18,7 +18,7 @@ import stream from "./stream";
 import type { StreamPageParams } from "./stream";
 import { streamKeys } from "./stream.querykeys";
 import { MEDIUM_STALE_TIME } from "@/composables/query/cachePolicy";
-import { buildFieldStreamIndex, type FieldStreams } from "@/utils/logs/fieldFirstSearch";
+import { buildFieldStreamIndex, type FieldStreams } from "@/utils/logs/fieldStreamIndex";
 
 export const STREAM_PROBE_PAGE = 20;
 
