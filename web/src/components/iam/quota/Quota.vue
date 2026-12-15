@@ -125,7 +125,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   data-test="table-json-type-selection-tabs"
                   class="tabs-selection-container"
                   :tabs="typeTabs"
-                  v-model:active-tab="activeType"
+                  :active-tab="activeType"
                   @update:active-tab="updateActiveType"
                 />
               </div>
@@ -172,7 +172,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <div v-if="editTable" class="bg-surface-subtle">
               <div
                 v-if="value != '-'"
-                contenteditable="true"
+                :contenteditable="!isSaving"
                 debounce="500"
                 v-editable-text="changedValues[row.module_name]?.[col] ?? value"
                 :class="{
@@ -214,7 +214,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           v-model:query="jsonStrToDisplay"
           language="json"
           class="h-full"
-          :read-only="!editTable"
+          :read-only="!editTable || isSaving"
         />
       </div>
       <LicenseDeniedState
@@ -232,6 +232,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :columns="roleLimitsColumns"
           row-key="role_name"
           :expanded-ids="expandedRow ? [expandedRow] : []"
+          :get-row-expansion-enabled="() => !isSaving"
           :loading="isRolesLoading"
           :forbidden="roleLimitsForbidden"
           :global-filter="searchQuery"
@@ -280,7 +281,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   <template v-if="moduleRow[col] == '-'">-</template>
                   <div
                     v-else
-                    contenteditable="true"
+                    :contenteditable="!isSaving"
                     debounce="500"
                     v-editable-text="changedValues[moduleRow.module_name]?.[col] ?? moduleRow[col]"
                     :class="{
@@ -330,7 +331,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           v-model:query="jsonStrToDisplay"
           language="json"
           class="h-full"
-          :read-only="!editTable"
+          :read-only="!editTable || isSaving"
         />
       </div>
       <div v-if="activeTab == 'api-limits' && !loading && !selectedOrganization">
@@ -344,13 +345,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         class="border-border-default bg-surface-base sticky top-0 bottom-0 z-1 ms-auto mt-auto flex w-full justify-end gap-2 border-t py-2 pe-3"
         v-if="editTable && activeType == 'table'"
       >
-        <OButton variant="outline" size="sm-action" @click="cancelChanges">
+        <OButton variant="outline" size="sm-action" :disabled="isSaving" @click="cancelChanges">
           {{ t("iam.quotaPage.cancel") }}
         </OButton>
         <OButton
           variant="primary"
           size="sm-action"
-          :disabled="Object.keys(changedValues).length === 0"
+          :disabled="isSaving || Object.keys(changedValues).length === 0"
           @click="saveChanges"
         >
           {{ t("iam.quotaPage.save") }}
@@ -360,21 +361,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         class="border-border-default bg-surface-base sticky top-0 bottom-0 z-1 ms-auto mt-auto flex w-full justify-end gap-2 border-t pe-3"
         v-if="editTable && activeType == 'json'"
       >
-        <OButton
-          variant="outline"
-          size="sm-action"
-          @click="cancelJsonChanges"
-          :disabled="isSavingJson"
-        >
+        <OButton variant="outline" size="sm-action" @click="cancelChanges" :disabled="isSaving">
           {{ t("iam.quotaPage.cancel") }}
         </OButton>
-        <OButton
-          variant="primary"
-          size="sm-action"
-          @click="saveJsonChanges"
-          :disabled="isSavingJson"
-        >
-          {{ isSavingJson ? t("iam.quotaPage.savingChanges") : t("iam.quotaPage.saveChanges") }}
+        <OButton variant="primary" size="sm-action" @click="saveChanges" :disabled="isSaving">
+          {{ isSaving ? t("iam.quotaPage.savingChanges") : t("iam.quotaPage.saveChanges") }}
         </OButton>
       </div>
     </div>
@@ -516,7 +507,7 @@ export default defineComponent({
       apiLimitsForbidden,
     } = useRateLimiter();
     const rolesColumns = ref<any[]>([]);
-    const activeType = ref<any>("table");
+    const activeType = ref("table");
     const activeTimeUnit = ref<string>("second");
 
     const { lockedReason } = useLicenseLocks();
@@ -758,9 +749,10 @@ export default defineComponent({
     const nextTab = ref<string | null>(null);
     const toBeExpandedRow = ref<{ role_name: string } | null>(null);
     const jsonStrToDisplay = ref<string>("");
+    const queryEditorRef = ref<{ getValue?: () => string | undefined } | null>(null);
     const nextType = ref<string | null>(null);
     const showConfirmDialogTypeSwitch = ref(false);
-    const isSavingJson = ref<boolean>(false);
+    const isSaving = ref<boolean>(false);
     const filteredApiCategoryToDisplayOptions = ref<any[]>([]);
     const apiCategories = ref<any[]>([]);
 
@@ -829,15 +821,20 @@ export default defineComponent({
       } else {
         apiLimitsRows.value = rows ?? [];
       }
-      if (activeType.value === "json") populateJsonStr();
+      if (activeType.value === "json") jsonStrToDisplay.value = currentJson.value;
+    };
+
+    const hasChanges = () => {
+      if (activeType.value === "table") return Object.keys(changedValues.value).length > 0;
+      if (!editTable.value) return false;
+      return editorText() !== currentJson.value;
     };
 
     const updateActiveTab = (tab: string) => {
-      let isChanged = Object.keys(changedValues.value).length > 0;
-
-      if (isChanged) {
-        nextTab.value = tab; // Store the tab user wants to switch to
-        showConfirmDialogTabSwitch.value = true; // Show confirmation dialog
+      if (isSaving.value || tab === activeTab.value) return;
+      if (hasChanges()) {
+        nextTab.value = tab;
+        showConfirmDialogTabSwitch.value = true;
       } else {
         switchTab(tab);
       }
@@ -845,7 +842,7 @@ export default defineComponent({
     let targetRevision = 0;
     const resetTarget = () => {
       targetRevision++;
-      isSavingJson.value = false;
+      isSaving.value = false;
       activeType.value = "table";
       editTable.value = false;
       changedValues.value = {};
@@ -872,29 +869,20 @@ export default defineComponent({
       resetTarget();
       await loadLimits();
     };
-    //this is used to save the changes and switch the tab
-    //when user confirms the changes and click save in the confirm dialog
     const saveChangesAndTabSwitch = async () => {
-      if (!nextTab.value || !(await saveChanges())) return;
-      changedValues.value = {};
-      editTable.value = false;
+      const tab = nextTab.value;
+      if (!tab) return;
+      nextTab.value = null;
       showConfirmDialogTabSwitch.value = false;
-      jsonStrToDisplay.value = "";
-      if (nextTab.value) {
-        switchTab(nextTab.value);
-        nextTab.value = null;
-      }
+      if (await saveChanges()) await switchTab(tab);
     };
 
     const discardChangesTabSwitch = () => {
-      if (!nextTab.value) return;
-      changedValues.value = {};
-      editTable.value = false;
-      if (nextTab.value) {
-        switchTab(nextTab.value);
-        nextTab.value = null;
-      }
+      const tab = nextTab.value;
+      if (!tab) return;
+      nextTab.value = null;
       showConfirmDialogTabSwitch.value = false;
+      switchTab(tab);
     };
     const editTableWithInput = () => {
       editTable.value = true;
@@ -944,115 +932,63 @@ export default defineComponent({
       changedValues.value[moduleName][operation] = valueToUpdate;
     };
 
+    // Monaco can still have an uncommitted edit during its change debounce.
+    const editorText = () => queryEditorRef.value?.getValue?.() ?? jsonStrToDisplay.value;
+
     const saveChanges = async () => {
       const revision = targetRevision;
+      const org = selectedOrganization.value?.value;
+      const role = activeTab.value === "role-limits" ? expandedRow.value : null;
+      if (isSaving.value || !org || (activeTab.value === "role-limits" && !role)) return false;
       try {
-        if (!validateChanges(changedValues.value)) return false;
-        let payload: any = {};
-        payload = { ...changedValues.value };
-        const user_role = expandedRow.value ?? undefined;
-        let response = null;
-        if (activeTab.value === "api-limits") {
-          response = await ratelimitService.update_batch(
-            selectedOrganization.value.value,
-            payload,
-            "module",
-            undefined,
-            activeTimeUnit.value,
-          );
-        } else {
-          response = await ratelimitService.update_batch(
-            selectedOrganization.value.value,
-            payload,
-            "role",
-            user_role,
-            activeTimeUnit.value,
-          );
+        const payload =
+          activeType.value === "json" ? JSON.parse(editorText()) : { ...changedValues.value };
+        if (
+          !payload ||
+          typeof payload !== "object" ||
+          Array.isArray(payload) ||
+          !Object.keys(payload).length
+        ) {
+          toast({ variant: "error", message: t("iam.quotaPage.someValuesEmpty") });
+          return false;
         }
+        if (!validateChanges(payload)) return false;
+        isSaving.value = true;
+        const response = await ratelimitService.update_batch(
+          org,
+          payload,
+          role ? "role" : "module",
+          role ?? undefined,
+          activeTimeUnit.value,
+        );
         if (revision !== targetRevision) return false;
-        if (selectedOrganization.value.value == "global_rules") resetStore();
-        if (response.status === 200) {
-          uploadError.value = "";
-          uploadedRules.value = [];
-          isBulkUpdate.value = false;
-          toast({
-            variant: "success",
-            message: response.data.message,
-          });
-        }
-
+        if (org === "global_rules") resetStore();
+        uploadError.value = "";
+        uploadedRules.value = [];
+        isBulkUpdate.value = false;
+        toast({ variant: "success", message: response.data.message });
         await loadLimits();
         if (revision !== targetRevision) return false;
         editTable.value = false;
         changedValues.value = {};
         return true;
       } catch (error: any) {
-        if (revision !== targetRevision) return false;
-        toast({
-          variant: "error",
-          message: error?.response?.data?.message || t("iam.quotaPage.errorUpdatingRateLimits"),
-        });
-        console.error("Error saving changes:", error);
+        if (revision === targetRevision) {
+          toast({
+            variant: "error",
+            message: error?.response?.data?.message || t("iam.quotaPage.errorUpdatingRateLimits"),
+          });
+        }
         return false;
+      } finally {
+        if (revision === targetRevision) isSaving.value = false;
       }
     };
 
     const cancelChanges = () => {
       changedValues.value = {};
       editTable.value = false;
-    };
-
-    const cancelJsonChanges = () => {
-      changedValues.value = {};
-      editTable.value = false;
-    };
-
-    const saveJsonChanges = async () => {
-      const revision = targetRevision;
-      try {
-        isSavingJson.value = true;
-        const user_role = expandedRow.value ?? undefined;
-        const payload = JSON.parse(jsonStrToDisplay.value);
-        let response = null;
-        if (activeTab.value === "api-limits") {
-          response = await ratelimitService.update_batch(
-            selectedOrganization.value.value,
-            payload,
-            "module",
-            undefined,
-            activeTimeUnit.value,
-          );
-        } else {
-          response = await ratelimitService.update_batch(
-            selectedOrganization.value.value,
-            payload,
-            "role",
-            user_role,
-            activeTimeUnit.value,
-          );
-        }
-        if (revision !== targetRevision) return;
-        if (selectedOrganization.value.value == "global_rules") resetStore();
-        if (response.status === 200) {
-          toast({
-            variant: "success",
-            message: response.data.message,
-          });
-        }
-
-        await loadLimits();
-        if (revision !== targetRevision) return;
-        editTable.value = false;
-        isSavingJson.value = false;
-      } catch (error: any) {
-        if (revision !== targetRevision) return;
-        isSavingJson.value = false;
-        toast({
-          variant: "error",
-          message: error?.response?.data?.message || t("iam.quotaPage.errorUpdatingRateLimits"),
-        });
-        console.error("Error saving changes:", error);
-      }
+      jsonStrToDisplay.value = activeType.value === "json" ? currentJson.value : "";
     };
 
     const isEdited = (moduleName: string, operation: string) => {
@@ -1166,7 +1102,8 @@ export default defineComponent({
     };
 
     const triggerExpand = async (row: { role_name: string }) => {
-      if (Object.keys(changedValues.value).length > 0) {
+      if (isSaving.value) return;
+      if (hasChanges()) {
         showConfirmDialogRowSwitch.value = true;
         toBeExpandedRow.value = row;
         return;
@@ -1232,73 +1169,47 @@ export default defineComponent({
         return acc;
       }, {});
     };
+    const currentJson = computed(() =>
+      JSON.stringify(
+        transformData(
+          activeTab.value === "api-limits"
+            ? apiLimitsRows.value
+            : filteredRoleLevelModuleRows.value,
+        ),
+        null,
+        2,
+      ),
+    );
+
+    const switchType = (type: string) => {
+      activeType.value = type;
+      cancelChanges();
+    };
+
     const updateActiveType = (type: string) => {
-      //here we are updating the active type to json mode or table mode
-      //if the active type is json then we need to check if the changes are there in the changedValues
-      //if the changes are there then we need to show the confirm dialog
-      //if the changes are not there then we need to update the active type to json mode
-
-      if (type == "json") {
-        let isChanged = Object.keys(changedValues.value).length > 0;
-        if (isChanged && editTable.value) {
-          nextType.value = type.toLowerCase();
-          showConfirmDialogTypeSwitch.value = true;
-        } else {
-          activeType.value = type.toLowerCase();
-          editTable.value = false;
-          populateJsonStr();
-        }
-      }
-      //if the active type is table then we need to check if the changes are there in the jsonStrToDisplay
-      //if the changes are there then we need to show the confirm dialog
-      //if the changes are not there then we need to update the active type to table mode
-      else {
-        //here we are checking if any changes are made to the json string so that we can show the confirm dialog
-        let isChanged = jsonDiff(jsonStrToDisplay.value, transformData(apiLimitsRows.value));
-        if (isChanged && editTable.value) {
-          //here we store the next type to be used when the user confirms the changes
-          nextType.value = type.toLowerCase();
-          showConfirmDialogTypeSwitch.value = true;
-        }
-        //if no changes are made then we are updating the active type to table mode
-        else {
-          activeType.value = type.toLowerCase();
-          editTable.value = false;
-        }
-      }
-    };
-
-    const populateJsonStr = () => {
-      if (activeTab.value == "api-limits") {
-        jsonStrToDisplay.value = JSON.stringify(transformData(apiLimitsRows.value), null, 2);
+      if (isSaving.value || type === activeType.value) return;
+      if (hasChanges()) {
+        nextType.value = type;
+        showConfirmDialogTypeSwitch.value = true;
       } else {
-        jsonStrToDisplay.value = JSON.stringify(
-          transformData(filteredRoleLevelModuleRows.value),
-          null,
-          2,
-        );
+        switchType(type);
       }
     };
+
     const saveChangesAndTypeSwitch = async () => {
-      if (!nextType.value || !(await saveChanges())) return;
-      editTable.value = false;
-      populateJsonStr();
-      showConfirmDialogTypeSwitch.value = false;
-      activeType.value = nextType.value;
+      const type = nextType.value;
+      if (!type) return;
       nextType.value = null;
-      changedValues.value = {};
+      showConfirmDialogTypeSwitch.value = false;
+      if (await saveChanges()) switchType(type);
     };
+
     const discardChangesTypeSwitch = () => {
-      if (!nextType.value) return;
-      showConfirmDialogTypeSwitch.value = false;
-      activeType.value = nextType.value;
+      const type = nextType.value;
+      if (!type) return;
       nextType.value = null;
-      editTable.value = false;
-      changedValues.value = {};
-      populateJsonStr();
-    };
-    const jsonDiff = (oldJson: any, newJson: any): boolean => {
-      return JSON.stringify(oldJson) !== JSON.stringify(newJson);
+      showConfirmDialogTypeSwitch.value = false;
+      switchType(type);
     };
     //this is used to search the api categories that is there role-limit
     //we do have multiple api categories so we need to filter them based on the search query
@@ -1363,10 +1274,8 @@ export default defineComponent({
     };
 
     const updateTimeUnit = async (newTimeUnit: string) => {
-      // Check if there are unsaved changes
-      let isChanged = Object.keys(changedValues.value).length > 0;
-
-      if (isChanged) {
+      if (isSaving.value || newTimeUnit === activeTimeUnit.value) return;
+      if (hasChanges()) {
         toast({
           variant: "warning",
           message: t("iam.quotaPage.saveBeforeSwitchingTimeUnits"),
@@ -1375,6 +1284,11 @@ export default defineComponent({
       }
 
       activeTimeUnit.value = newTimeUnit;
+      editTable.value = false;
+      jsonStrToDisplay.value = "";
+      apiLimitsRows.value = [];
+      roleLevelModuleRows.value = [];
+      filteredRoleLevelModuleRows.value = [];
       const org = selectedOrganization.value?.value;
       if (!org) return;
       const role = activeTab.value === "role-limits" ? expandedRow.value : null;
@@ -1393,7 +1307,7 @@ export default defineComponent({
       } else {
         apiLimitsRows.value = cached;
       }
-      if (activeType.value === "json") populateJsonStr();
+      if (activeType.value === "json") jsonStrToDisplay.value = currentJson.value;
     };
 
     return {
@@ -1467,9 +1381,8 @@ export default defineComponent({
       showConfirmDialogTypeSwitch,
       saveChangesAndTypeSwitch,
       discardChangesTypeSwitch,
-      saveJsonChanges,
-      cancelJsonChanges,
-      isSavingJson,
+      queryEditorRef,
+      isSaving,
       filteredApiCategoryToDisplayOptions,
       filterApiCategoriesToDisplayOptions,
       organizationToDisplay,
@@ -1479,7 +1392,6 @@ export default defineComponent({
       validateChanges,
       transformData,
       convertUploadRulesToJson,
-      jsonDiff,
       isRoleLimitsLoading,
       isApiLimitsLoading,
       apiLimitsForbidden,

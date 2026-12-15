@@ -154,7 +154,7 @@ const mountQuota = async (routeQuery = {}) => {
         },
         NoOrganizationSelected: { template: '<div data-test="no-org-selected" />' },
         NoData: { template: '<div data-test="no-data" />' },
-        AppTabs: { template: '<div data-test="app-tabs-stub" />' },
+        AppTabs: { template: "<div />" },
         Pagination: { template: '<div data-test="pagination-stub" />' },
       },
     },
@@ -249,7 +249,7 @@ describe("Quota targets", () => {
     wrapper.vm.editTableWithInput();
     await nextTick();
     expect(wrapper.get('[data-test="quota-org-trigger"]').attributes("disabled")).toBeDefined();
-    wrapper.vm.cancelJsonChanges();
+    wrapper.vm.cancelChanges();
     const selecting = wrapper.vm.handleOrgSelect("OrgX");
     await flushPromises();
     expect(wrapper.vm.jsonStrToDisplay).toBe("");
@@ -358,6 +358,21 @@ describe("Quota confirmation targets", () => {
     },
   );
 
+  it("does not let the table switch roles during a pending save", async () => {
+    const wrapper = await editReader();
+    const pending = Promise.withResolvers();
+    rateSvc.update_batch.mockReturnValueOnce(pending.promise);
+    const saving = wrapper.vm.saveChanges();
+    await nextTick();
+    expect(expandButtons(wrapper)).toHaveLength(0);
+    pending.reject(new Error("rejected"));
+    await saving;
+    await flushPromises();
+    expect(expandButtons(wrapper)[0].attributes("aria-expanded")).toBe("true");
+    expect(wrapper.vm.changedValues).toEqual({ module_1: { list: 53 } });
+    wrapper.unmount();
+  });
+
   it("keeps the original role expanded with its draft if the confirmed save fails", async () => {
     const wrapper = await editReader();
     await expandButtons(wrapper)[1].trigger("click");
@@ -415,6 +430,132 @@ describe("Quota confirmation targets", () => {
     expect(wrapper.vm.showConfirmDialogRowSwitch).toBe(false);
     expect(wrapper.vm.changedValues).toEqual({});
     expect(rateSvc.update_batch).toHaveBeenCalledTimes(1);
+    wrapper.unmount();
+  });
+});
+
+describe("Quota editor transitions", () => {
+  const emitTab = async (wrapper, control, value) => {
+    wrapper.getComponent(`[data-test="${control}"]`).vm.$emit("update:activeTab", value);
+    await flushPromises();
+  };
+  const editorTab = (wrapper, value) => emitTab(wrapper, "table-json-type-selection-tabs", value);
+  const startJson = async (scope) => {
+    const wrapper = await mountQuota({ quota_org: "OrgX" });
+    await flushPromises();
+    if (scope === "role") {
+      await emitTab(wrapper, "quota-tabs", "role-limits");
+      await wrapper.vm.triggerExpand(wrapper.vm.rolesLimitRows[0]);
+    }
+    await editorTab(wrapper, "json");
+    expect(wrapper.vm.activeType).toBe("json");
+    rateSvc.update_batch.mockClear();
+    return wrapper;
+  };
+  const draft = { module_1: { list: 123 } };
+  const editJson = async (wrapper, text = JSON.stringify(draft)) => {
+    wrapper.vm.editTableWithInput();
+    await nextTick();
+    wrapper.getComponent('[data-test="json-view-roles-editor"]').vm.$emit("update:query", text);
+    await nextTick();
+  };
+
+  it("keeps a failed member table edit from reopening reader JSON", async () => {
+    const wrapper = await startJson("role");
+    expect(JSON.parse(wrapper.vm.jsonStrToDisplay).module_1.list).toBe(11);
+    await editorTab(wrapper, "table");
+    await wrapper.vm.triggerExpand(wrapper.vm.rolesLimitRows[1]);
+    wrapper.vm.editTableWithInput();
+    wrapper.vm.changedValues = { module_1: { list: "" } };
+    await editorTab(wrapper, "json");
+    expect(wrapper.vm.showConfirmDialogTypeSwitch).toBe(true);
+    await wrapper.vm.saveChangesAndTypeSwitch();
+    expect(wrapper.vm.activeType).toBe("table");
+    expect(wrapper.vm.editTable).toBe(true);
+    expect(wrapper.vm.changedValues).toEqual({ module_1: { list: "" } });
+    expect(wrapper.vm.jsonStrToDisplay).toBe("");
+    expect(rateSvc.update_batch).not.toHaveBeenCalled();
+    await editorTab(wrapper, "json");
+    wrapper.vm.discardChangesTypeSwitch();
+    expect(JSON.parse(wrapper.vm.jsonStrToDisplay).module_1.list).toBe(22);
+    wrapper.unmount();
+  });
+
+  it.each(["module", "role"])(
+    "saves the %s JSON payload before switching to the table",
+    async (scope) => {
+      const wrapper = await startJson(scope);
+      await editJson(wrapper);
+      await editorTab(wrapper, "table");
+      expect(wrapper.vm.showConfirmDialogTypeSwitch).toBe(true);
+      await wrapper.vm.saveChangesAndTypeSwitch();
+      expect(rateSvc.update_batch).toHaveBeenCalledWith(
+        "OrgX",
+        draft,
+        scope,
+        scope === "role" ? "reader" : undefined,
+        "second",
+      );
+      expect(wrapper.vm.activeType).toBe("table");
+      expect(wrapper.vm.editTable).toBe(false);
+      wrapper.unmount();
+    },
+  );
+
+  it.each(["module", "role"])(
+    "retains a rejected %s JSON draft in the originating editor",
+    async (scope) => {
+      const wrapper = await startJson(scope);
+      await editJson(wrapper);
+      await editorTab(wrapper, "table");
+      rateSvc.update_batch.mockRejectedValueOnce(new Error("rejected"));
+      await wrapper.vm.saveChangesAndTypeSwitch();
+      expect(wrapper.vm.activeType).toBe("json");
+      expect(wrapper.vm.jsonStrToDisplay).toBe(JSON.stringify(draft));
+      expect(wrapper.vm.editTable).toBe(true);
+      wrapper.vm.cancelChanges();
+      expect(JSON.parse(wrapper.vm.jsonStrToDisplay).module_1.list).toBe(
+        scope === "role" ? 11 : 10,
+      );
+      wrapper.unmount();
+    },
+  );
+
+  it("does not submit invalid JSON or discard it on a tab or interval switch", async () => {
+    const wrapper = await startJson("role");
+    await editJson(wrapper, "{");
+    await emitTab(wrapper, "time-unit-tabs", "minute");
+    expect(wrapper.vm.activeTimeUnit).toBe("second");
+    await emitTab(wrapper, "quota-tabs", "api-limits");
+    expect(wrapper.vm.showConfirmDialogTabSwitch).toBe(true);
+    await wrapper.vm.saveChangesAndTabSwitch();
+    expect(wrapper.vm.activeTab).toBe("role-limits");
+    expect(wrapper.vm.jsonStrToDisplay).toBe("{");
+    expect(rateSvc.update_batch).not.toHaveBeenCalled();
+    wrapper.unmount();
+  });
+
+  it("saves API JSON for the original tab and interval before opening roles", async () => {
+    const wrapper = await startJson("module");
+    await editJson(wrapper);
+    await emitTab(wrapper, "quota-tabs", "role-limits");
+    await wrapper.vm.saveChangesAndTabSwitch();
+    expect(rateSvc.update_batch).toHaveBeenCalledWith("OrgX", draft, "module", undefined, "second");
+    expect(wrapper.vm.activeTab).toBe("role-limits");
+    expect(wrapper.vm.activeType).toBe("table");
+    wrapper.unmount();
+  });
+
+  it("clears the former interval's rows and JSON while the next interval loads", async () => {
+    const wrapper = await startJson("role");
+    const pending = Promise.withResolvers();
+    useRateLimiter().getRoleLimitsByOrganization.mockReturnValueOnce(pending.promise);
+    await emitTab(wrapper, "time-unit-tabs", "minute");
+    expect(wrapper.vm.roleLevelModuleRows).toEqual([]);
+    expect(wrapper.vm.jsonStrToDisplay).toBe("");
+    pending.resolve([{ module_name: "module_1", list: 73 }]);
+    await flushPromises();
+    expect(JSON.parse(wrapper.vm.jsonStrToDisplay).module_1.list).toBe(73);
     wrapper.unmount();
   });
 });
