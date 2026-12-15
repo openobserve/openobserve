@@ -18,7 +18,11 @@ use std::sync::Arc;
 use arrow_schema::FieldRef;
 use config::{
     ALL_VALUES_COL_NAME, ID_COL_NAME, ORIGINAL_DATA_COL_NAME, TIMESTAMP_COL_NAME, get_config,
-    meta::{search::SearchEventType, sql::TableReferenceExt, stream::StreamType},
+    meta::{
+        search::SearchEventType,
+        sql::TableReferenceExt,
+        stream::{StreamSettings, StreamType},
+    },
 };
 use datafusion::{arrow::datatypes::Schema, common::TableReference};
 use hashbrown::{HashMap, HashSet};
@@ -46,6 +50,7 @@ pub fn generate_select_star_schema(
         let table_type = name.get_stream_type(stream_type);
         let mut uds_fields = effective_uds_fields(table_type, &defined_schema_fields);
         uds_fields.remove(&cfg.common.column_all);
+        uds_fields.remove(ALL_VALUES_COL_NAME);
         let uds_present = uds_fields
             .iter()
             .filter(|field| schema.contains_field(field))
@@ -60,7 +65,7 @@ pub fn generate_select_star_schema(
             .get(&name)
             .is_some_and(|cols| cols.contains(&cfg.common.column_all));
         let fts_fields = if need_fst_fields {
-            get_stream_setting_fts_fields(&stream_settings)
+            searchable_fts_fields(&stream_settings)
         } else {
             Vec::new()
         };
@@ -82,7 +87,6 @@ pub fn generate_select_star_schema(
             used_schemas.insert(name, Arc::new(SchemaCache::new(projected.clone())));
             continue;
         }
-        let keep_all_values = fts_fields.iter().any(|field| field == ALL_VALUES_COL_NAME);
         let fields = if quick_active {
             let mut columns = columns.get(&name).cloned().unwrap_or_default();
             if projected.is_some() {
@@ -102,7 +106,7 @@ pub fn generate_select_star_schema(
             .schema()
             .fields()
             .iter()
-            .any(|field| is_hidden_field(field.name(), keep_original, keep_all_values))
+            .any(|field| is_hidden_field(field.name(), keep_original))
         {
             schema.schema().fields().iter().cloned().collect()
         } else {
@@ -111,7 +115,7 @@ pub fn generate_select_star_schema(
         };
         let fields = fields
             .into_iter()
-            .filter(|field| !is_hidden_field(field.name(), keep_original, keep_all_values))
+            .filter(|field| !is_hidden_field(field.name(), keep_original))
             .collect::<Vec<_>>();
         let schema = Arc::new(SchemaCache::new(
             Schema::new(fields).with_metadata(schema.schema().metadata().clone()),
@@ -247,8 +251,7 @@ pub fn generate_schema_fields(
     // 3. add field from full text search
     if has_match_all {
         let stream_settings = infra::schema::unwrap_stream_settings(schema.schema());
-        let fts_fields = get_stream_setting_fts_fields(&stream_settings);
-        for fts_field in fts_fields {
+        for fts_field in searchable_fts_fields(&stream_settings) {
             if schema.field_with_name(&fts_field).is_none() {
                 continue;
             }
@@ -259,6 +262,9 @@ pub fn generate_schema_fields(
     // 4. generate fields
     let mut fields = Vec::with_capacity(columns.len());
     for column in columns {
+        if column == ALL_VALUES_COL_NAME {
+            continue;
+        }
         if let Some(field) = schema.field_with_name(&column) {
             fields.push(field.clone());
         }
@@ -281,10 +287,16 @@ pub fn has_original_column(
     has_original_column
 }
 
-/// `_all_values` is read only for a match_all fallback, and followers return it as NULL.
-fn is_hidden_field(name: &str, keep_original: bool, keep_all_values: bool) -> bool {
-    (!keep_all_values && name == ALL_VALUES_COL_NAME)
-        || (!keep_original && name == ORIGINAL_DATA_COL_NAME)
+fn is_hidden_field(name: &str, keep_original: bool) -> bool {
+    name == ALL_VALUES_COL_NAME || (!keep_original && name == ORIGINAL_DATA_COL_NAME)
+}
+
+/// Followers add `_all_values` to their scan schema for the match_all filter alone, so no
+/// leader schema carries it.
+fn searchable_fts_fields(settings: &Option<StreamSettings>) -> Vec<String> {
+    let mut fields = get_stream_setting_fts_fields(settings);
+    fields.retain(|field| field != ALL_VALUES_COL_NAME);
+    fields
 }
 
 fn project_user_defined_schema(
@@ -1038,7 +1050,7 @@ mod tests {
                 false,
                 vec!["_original", "_timestamp", "msg"],
             ),
-            (false, None, true, vec!["_all_values", "_timestamp", "msg"]),
+            (false, None, true, vec!["_timestamp", "msg"]),
         ] {
             let used = generate_select_star_schema(
                 HashMap::from([(name.clone(), schema.clone())]),
@@ -1053,8 +1065,9 @@ mod tests {
             let case = format!("referenced={referenced} match_all={match_all} {event:?}");
             assert_eq!(names(fields), expected, "{case}");
         }
-        let fields = generate_schema_fields(HashSet::from(["msg".into()]), &schema, true);
-        assert!(names(fields).iter().any(|name| name == ALL_VALUES_COL_NAME));
+        let columns = HashSet::from(["msg".into(), ALL_VALUES_COL_NAME.into()]);
+        let fields = generate_schema_fields(columns, &schema, true);
+        assert_eq!(names(fields), ["_timestamp", "msg"]);
     }
 
     #[test]

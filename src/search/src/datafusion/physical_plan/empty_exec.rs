@@ -143,6 +143,20 @@ impl NewEmptyExec {
     pub fn full_schema(&self) -> SchemaRef {
         Arc::clone(&self.full_schema)
     }
+
+    /// Projection indexes point into `full_schema`, so the new one may only append fields.
+    pub fn with_full_schema(&self, full_schema: SchemaRef) -> Self {
+        Self::new(
+            &self.name,
+            Arc::clone(&self.schema),
+            self.projection(),
+            &self.filters,
+            self.limit,
+            self.sort_order,
+            full_schema,
+        )
+        .with_partitions(self.partitions)
+    }
 }
 
 impl DisplayAs for NewEmptyExec {

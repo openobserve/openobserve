@@ -16,11 +16,14 @@
 use std::sync::Arc;
 
 use ::datafusion::{
-    common::tree_node::TreeNode, datasource::TableProvider, physical_plan::ExecutionPlan,
+    common::tree_node::{Transformed, TransformedResult, TreeNode},
+    datasource::TableProvider,
+    physical_plan::ExecutionPlan,
     prelude::SessionContext,
 };
-use arrow_schema::SchemaRef;
+use arrow_schema::{DataType, Field, Schema, SchemaRef};
 use config::{
+    ALL_VALUES_COL_NAME,
     cluster::LOCAL_NODE,
     datafusion::request::FlightSearchRequest,
     get_config,
@@ -34,7 +37,10 @@ use datafusion::{
     },
 };
 use datafusion_proto::bytes::physical_plan_from_bytes_with_extension_codec;
-use infra::errors::{Error, ErrorCodes};
+use infra::{
+    errors::{Error, ErrorCodes},
+    schema::unwrap_stream_settings,
+};
 
 use super::{
     redaction::ScanRedaction,
@@ -47,10 +53,9 @@ use crate::{
         exec::{DataFusionContextBuilder, register_udf},
         physical_optimizer::{
             index_optimizer::index_aggregate_rewrite::aggregate_optimize_rewrite,
-            null_all_values::NullAllValuesRule,
             sdr_redact::{LiftRedaction, scan_filters, wrap_with_redaction},
         },
-        physical_plan::empty_exec::{NewEmptyExecVisitor, ReplaceTableScanExec},
+        physical_plan::empty_exec::{NewEmptyExec, NewEmptyExecVisitor, ReplaceTableScanExec},
         sort_order::FileSortOrder,
     },
     grpc::QueryParams,
@@ -121,10 +126,17 @@ pub(super) async fn decode_plan(
         req.query_identifier.partition
     );
 
+    let full_schema =
+        with_all_values_field(org_id, stream_type, &stream_name, empty_exec.full_schema()).await;
+    let physical_plan = if Arc::ptr_eq(&full_schema, &empty_exec.full_schema()) {
+        physical_plan
+    } else {
+        replace_full_schema(physical_plan, &full_schema)?
+    };
     let source = StreamSource {
         stream,
         stream_type,
-        schema: empty_exec.full_schema(),
+        schema: full_schema,
         sort_order: empty_exec.sort_order(),
     };
     Ok((ctx, physical_plan, source))
@@ -298,8 +310,6 @@ pub(super) fn apply_pushdown_rules(
         );
     }
 
-    physical_plan =
-        NullAllValuesRule::new().optimize(physical_plan, ctx.state().config_options())?;
     Ok(physical_plan)
 }
 
@@ -313,16 +323,82 @@ fn find_empty_exec(plan: &Arc<dyn ExecutionPlan>) -> Result<NewEmptyExecVisitor,
     Ok(visitor)
 }
 
+/// The leader never plans `_all_values`, so no result returns it; the follower adds it to the
+/// scan schema for the match_all filter alone, which projects it away after filtering.
+async fn with_all_values_field(
+    org_id: &str,
+    stream_type: StreamType,
+    stream_name: &str,
+    full_schema: SchemaRef,
+) -> SchemaRef {
+    if full_schema.index_of(ALL_VALUES_COL_NAME).is_ok() {
+        return full_schema;
+    }
+    let Ok(latest) = infra::schema::get(org_id, stream_name, stream_type).await else {
+        return full_schema;
+    };
+    let indexed = unwrap_stream_settings(&latest).is_some_and(|s| s.index_all_values);
+    let Some(field) = latest
+        .field_with_name(ALL_VALUES_COL_NAME)
+        .ok()
+        .filter(|_| indexed)
+    else {
+        return full_schema;
+    };
+    let field = if get_config().common.utf8_view_enabled
+        && matches!(field.data_type(), DataType::Utf8 | DataType::LargeUtf8)
+    {
+        Field::new(field.name(), DataType::Utf8View, field.is_nullable())
+    } else {
+        field.clone()
+    };
+    let mut fields = full_schema.fields().to_vec();
+    fields.push(Arc::new(field));
+    Arc::new(Schema::new_with_metadata(
+        fields,
+        full_schema.metadata().clone(),
+    ))
+}
+
+fn replace_full_schema(
+    plan: Arc<dyn ExecutionPlan>,
+    full_schema: &SchemaRef,
+) -> Result<Arc<dyn ExecutionPlan>, Error> {
+    let plan = plan
+        .transform_up(|node| match node.downcast_ref::<NewEmptyExec>() {
+            Some(exec) => {
+                let exec = exec.with_full_schema(Arc::clone(full_schema));
+                Ok(Transformed::yes(Arc::new(exec) as Arc<dyn ExecutionPlan>))
+            }
+            None => Ok(Transformed::no(node)),
+        })
+        .data()?;
+    Ok(plan)
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
 
+    use arrow::{
+        array::{ArrayRef, Int64Array, RecordBatch, StringArray},
+        compute::cast,
+    };
     use arrow_schema::{DataType, Field, Schema};
-    use datafusion::{datasource::empty::EmptyTable, physical_plan::collect};
+    use datafusion::{
+        catalog::MemTable,
+        datasource::empty::EmptyTable,
+        physical_plan::{collect, displayable},
+    };
+    use proto::cluster_rpc::IndexInfo;
 
     use super::*;
-    use crate::datafusion::{
-        datasource::empty_table::NewEmptyTable, physical_plan::empty_exec::NewEmptyExec,
+    use crate::{
+        datafusion::{
+            datasource::empty_table::NewEmptyTable, physical_plan::empty_exec::NewEmptyExec,
+            udf::fulltext::match_all::MATCH_ALL_UDF,
+        },
+        grpc::flight::{index::apply_index_rules, scan::StreamSearchSettings},
     };
 
     #[tokio::test]
@@ -357,6 +433,86 @@ mod tests {
                 assert!(batches.iter().all(|batch| batch.num_rows() == 0));
             }
         }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_all_values_is_read_only_by_the_match_all_filter() -> datafusion::common::Result<()>
+    {
+        let text = if get_config().common.utf8_view_enabled {
+            DataType::Utf8View
+        } else {
+            DataType::Utf8
+        };
+        let leader = Arc::new(Schema::new(vec![
+            Field::new("_timestamp", DataType::Int64, false),
+            Field::new("message", text.clone(), true),
+        ]));
+        let mut fields = leader.fields().to_vec();
+        fields.push(Arc::new(Field::new(
+            ALL_VALUES_COL_NAME,
+            text.clone(),
+            true,
+        )));
+        let full: SchemaRef = Arc::new(Schema::new(fields));
+
+        let ctx = SessionContext::new();
+        ctx.register_udf(MATCH_ALL_UDF.clone());
+        let placeholder = NewEmptyTable::new("logs", leader.clone());
+        ctx.register_table("logs", Arc::new(placeholder))?;
+        let plan = ctx
+            .sql("SELECT * FROM logs WHERE match_all('timeout')")
+            .await?
+            .create_physical_plan()
+            .await?;
+        let plan = replace_full_schema(plan, &full).unwrap();
+        let settings = StreamSearchSettings {
+            fts_fields: vec!["message".to_string(), ALL_VALUES_COL_NAME.to_string()],
+            ..Default::default()
+        };
+        let (plan, _) = apply_index_rules(
+            plan,
+            &ctx,
+            &full,
+            StreamType::Logs,
+            (0, i64::MAX),
+            &settings,
+            &IndexInfo::default(),
+        )
+        .unwrap();
+        assert!(
+            displayable(plan.as_ref())
+                .indent(false)
+                .to_string()
+                .contains("_all_values@")
+        );
+
+        let strings = |values: Vec<&str>| -> datafusion::common::Result<ArrayRef> {
+            Ok(cast(&StringArray::from(values), &text)?)
+        };
+        let batch = RecordBatch::try_new(
+            full.clone(),
+            vec![
+                Arc::new(Int64Array::from(vec![1, 2])),
+                strings(vec!["ok", "ok"])?,
+                strings(vec!["ok timeout", "ok"])?,
+            ],
+        )?;
+        let table = MemTable::try_new(full.clone(), vec![vec![batch]])?;
+        let visitor = find_empty_exec(&plan).unwrap();
+        let empty_exec = visitor.plan();
+        let scan = NewUnionTable::new(empty_exec.full_schema(), vec![Arc::new(table)])
+            .scan(
+                &ctx.state(),
+                empty_exec.projection(),
+                empty_exec.filters(),
+                empty_exec.limit(),
+            )
+            .await?;
+        let plan = plan.rewrite(&mut ReplaceTableScanExec::new(scan))?.data;
+        assert_eq!(plan.schema().fields(), leader.fields());
+        let batches = collect(plan, ctx.task_ctx()).await?;
+        assert_eq!(batches.iter().map(RecordBatch::num_rows).sum::<usize>(), 1);
         Ok(())
     }
 }
