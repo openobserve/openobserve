@@ -18479,7 +18479,7 @@
     },
     "collapseFields": "Contraer campos",
     "openFields": "Expandir campos",
-    "timeRangeUpdated": "El rango de tiempo seleccionado no incluía esta traza. El rango de tiempo se ha actualizado para coincidir con la marca de tiempo de la traza.",
+    "timeRangeUpdated": "El intervalo de tiempo se ha ajustado para coincidir con la traza.",
     "fetchingTraces": "Cargando trazas...",
     "noStream": {
       "title": "Elige un stream para empezar a explorar",
