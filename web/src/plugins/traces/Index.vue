@@ -1509,6 +1509,8 @@ async function getQueryData(
     if (searchObj.data.stream.selectedStream.value == "") {
       return false;
     }
+    // This run answers for the time range as it is now, so a search still waiting on it would only repeat this one.
+    if (!isPagination) searchBarRef.value?.cancelPendingDateRun?.();
     if (!isPagination && runBlocked()) {
       // A blocked run answers with its reason, so the Run button no longer waits on it.
       cancelMainSearch();
@@ -2037,6 +2039,7 @@ const showSearchCancelled = () => {
 };
 
 const cancelSearch = () => {
+  searchBarRef.value?.cancelPendingDateRun?.();
   drillDownPending.value = false;
   // Cancel dashboard panel queries (RenderDashboardCharts via usePanelDataLoader)
   window.dispatchEvent(new Event("cancelQuery"));
@@ -3109,7 +3112,6 @@ const searchData = (source: "run" | "auto" | "landing" = "run") => {
 
   if (activeTab.value === "service-graph" || activeTab.value === "services-catalog") return;
 
-  if (source === "run") searchBarRef.value?.cancelPendingDateRun?.();
   const lookupId =
     source === "run" && searchObj.meta.searchMode === "traces" && !searchObj.meta.sqlMode
       ? exactTraceId(searchObj.data.editorValue?.trim(), tracesParser.value)
