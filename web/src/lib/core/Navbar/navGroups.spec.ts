@@ -306,6 +306,7 @@ describe("groupNavLinks", () => {
       "sloList",
       "autoInvestigate",
       "incidentList",
+      "incidentMap",
       "autoresolve",
       "alertCalibration",
     ]);
@@ -352,6 +353,7 @@ describe("groupNavLinks", () => {
       "sloList",
       "autoInvestigate",
       "incidentList",
+      "incidentMap",
       "autoresolve",
       "alertCalibration",
     ]);
@@ -415,6 +417,7 @@ describe("groupNavLinks", () => {
       "alertSources",
       "sloList",
       "incidentList",
+      "incidentMap",
     ]);
   });
 
@@ -454,7 +457,11 @@ describe("groupNavLinks", () => {
       (e): e is Extract<RailEntry, { type: "linkGroup" }> =>
         e.type === "linkGroup" && e.item.name === "reliability",
     );
-    expect(reliability?.children.map((c) => c.name)).toEqual(["alertSources", "incidentList"]);
+    expect(reliability?.children.map((c) => c.name)).toEqual([
+      "alertSources",
+      "incidentList",
+      "incidentMap",
+    ]);
   });
 
   it("moves Reports under the Dashboards group", () => {
@@ -903,6 +910,7 @@ describe("ship guards (AC-15, AC-22, D-27)", () => {
       "sloList",
       "autoInvestigate",
       "incidentList",
+      "incidentMap",
       "autoresolve",
       "downtimes",
       "alertCalibration",
@@ -936,6 +944,7 @@ describe("ship guards (AC-15, AC-22, D-27)", () => {
       "alertSources",
       "sloList",
       "incidentList",
+      "incidentMap",
       "downtimes",
     ]);
     expect(reliability?.children.some((c) => c.name === "alertSources")).toBe(false);
@@ -1058,6 +1067,24 @@ describe("GATE_PREDICATES", () => {
     ]);
   });
 
+  it("puts Incident Map right after Incidents, on Incidents' gate, license and rail requirement", () => {
+    const children = NAV_GROUPS.flatMap((g) => g.children);
+    const at = children.findIndex((c) => c.name === "incidentList");
+    const map = children[at + 1];
+    expect(map).toMatchObject({
+      name: "incidentMap",
+      requires: "incidentList",
+      gate: "incidentMap",
+      feature: "incidents",
+    });
+    const entries = groupNavLinks([link("home"), link("alertList")], undefined, oncallOff);
+    const reliability = entries.find(
+      (e): e is Extract<RailEntry, { type: "linkGroup" }> =>
+        e.type === "linkGroup" && e.item.name === "reliability",
+    );
+    expect(reliability?.children.map((c) => c.name) ?? []).not.toContain("incidentMap");
+  });
+
   it("puts AutoResolve, then Downtimes, after Incidents when the rail carries a downtimes item", () => {
     const entries = groupNavLinks(
       [link("home"), link("alertList"), link("incidentList"), link("downtimes")],
@@ -1070,7 +1097,12 @@ describe("GATE_PREDICATES", () => {
     );
     const names = reliability?.children.map((c) => c.name) ?? [];
     const at = names.indexOf("incidentList");
-    expect(names.slice(at, at + 3)).toEqual(["incidentList", "autoresolve", "downtimes"]);
+    expect(names.slice(at, at + 4)).toEqual([
+      "incidentList",
+      "incidentMap",
+      "autoresolve",
+      "downtimes",
+    ]);
     expect(keysWithoutInfra(entries)).toEqual(["link:home", "linkGroup:reliability"]);
   });
 
@@ -1132,6 +1164,7 @@ describe("flyout children of an OSS build", () => {
     visibleNavChildren(children(names), open, feature, () => true).map((c) => c.name);
   const gated = [
     "incidentList",
+    "incidentMap",
     "downtimes",
     "alertCalibration",
     "onCallResponses",
@@ -1186,7 +1219,8 @@ describe("flyout children of an OSS build", () => {
       every,
       { ...open, databaseMonitoring: true, features: ossLicense },
       ossFeature,
-      () => true,
+      // The Incident Map route is registered on Enterprise builds only, so hasRoute drops it here.
+      (name) => name !== "incidentMap",
     );
     const keyOf = (c: { name: string; tab?: string }) => (c.tab ? `${c.name}:${c.tab}` : c.name);
     expect(kept.map(keyOf).sort()).toEqual(Object.keys(openOnOss).sort());
@@ -1201,10 +1235,57 @@ describe("flyout children of an OSS build", () => {
     ).toEqual([]);
   });
 
-  it("keeps the same children, unlocked, on a Cloud build", () => {
+  describe("Incident Map on an Enterprise build", () => {
+    const enterprise = { isEnterprise: true, isCloud: false, rbac: true };
+    const names = (features: Record<string, "locked" | "enabled" | "hidden">) =>
+      visibleNavChildren(
+        children(["incidentList", "incidentMap"]),
+        { ...open, isEnterprise: true, features },
+        enterprise,
+        () => true,
+      ).map((c) => c.name);
+
+    it("is listed with the Incidents entry while both licenses are open", () => {
+      expect(names({})).toEqual(["incidentList", "incidentMap"]);
+    });
+
+    it("is dropped while Traces is locked, since the map reads the service graph", () => {
+      expect(names({ traces: "locked" })).toEqual(["incidentList"]);
+    });
+
+    it("does not touch the Incidents entry when only Traces is locked", () => {
+      expect(names({ traces: "locked", incidents: "enabled" })).toContain("incidentList");
+    });
+
+    it("follows the Incidents license: hidden drops it, locked keeps it with a lock", () => {
+      expect(names({ incidents: "hidden" })).toEqual([]);
+      const locked = visibleNavChildren(
+        children(["incidentMap"]),
+        { ...open, isEnterprise: true, features: { incidents: "locked" } },
+        enterprise,
+        () => true,
+      );
+      expect(locked.map((c) => [c.name, c.licenseLocked])).toEqual([["incidentMap", true]]);
+    });
+
+    it.each([
+      ["a Cloud build", { isEnterprise: false, isCloud: true, rbac: true }, ["incidentList"]],
+      ["an OSS build", { isEnterprise: false, isCloud: false, rbac: true }, []],
+    ])("is dropped on %s, which registers no map route", (_label, build, listed) => {
+      const kept = visibleNavChildren(
+        children(["incidentList", "incidentMap"]),
+        { ...open, ...build },
+        build,
+        () => true,
+      ).map((c) => c.name);
+      expect(kept).toEqual(listed);
+    });
+  });
+
+  it("keeps the same children, unlocked, on a Cloud build, but for the Incident Map", () => {
     const cloud = { isEnterprise: false, isCloud: true, rbac: true };
     const kept = visibleNavChildren(children(gated), { ...open, isCloud: true }, cloud, () => true);
-    expect(kept.map((c) => c.name)).toEqual(gated);
+    expect(kept.map((c) => c.name)).toEqual(gated.filter((name) => name !== "incidentMap"));
     expect(kept.every((c) => c.locked === false)).toBe(true);
   });
 });

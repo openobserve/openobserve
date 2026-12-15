@@ -21,9 +21,11 @@ use o2_enterprise::enterprise::{
     ai::client::AiCaller,
     alerts::incident_membership::{MembershipProvider, evidence::GraphEdge},
 };
+use promql_service::search::CallerKind;
 
 use crate::traces::service_graph::v4::read::{
-    count, edge_pairs_from, instant, q_edge_failures, q_edge_pairs, scalar_sum,
+    Fetched, count, edge_pairs_from, instant, instant_fetched, q_edge_failures, q_edge_pairs,
+    scalar_sum,
 };
 
 const GRAPH_RANGE_SECS: i64 = 86_400;
@@ -58,16 +60,11 @@ impl MembershipProvider for ServerProvider {
     }
 
     async fn graph_edges(&self, org_id: &str, at: i64) -> anyhow::Result<Vec<GraphEdge>> {
-        let rows = instant(org_id, &q_edge_pairs(GRAPH_RANGE_SECS), at).await?;
-        Ok(edge_pairs_from(&rows)
-            .into_iter()
-            .map(|[env, stream, client, server]| GraphEdge {
-                env,
-                stream,
-                client,
-                server,
-            })
-            .collect())
+        Ok(
+            graph_edges_fetched(org_id, (at, CallerKind::Interactive), 0, false)
+                .await?
+                .value,
+        )
     }
 
     async fn edge_failures(
@@ -92,4 +89,29 @@ impl MembershipProvider for ServerProvider {
     async fn semantic_groups(&self, org_id: &str) -> Vec<FieldAlias> {
         crate::db::system_settings::get_semantic_field_groups(org_id).await
     }
+}
+
+/// The edges that carried calls in the last 24 hours, with the engine's warnings; a
+/// `timeout_secs` of 0 is the engine's default. `v4_only` is as in [q_edge_pairs].
+pub async fn graph_edges_fetched(
+    org_id: &str,
+    (at, kind): (i64, CallerKind),
+    timeout_secs: i64,
+    v4_only: bool,
+) -> anyhow::Result<Fetched<Vec<GraphEdge>>> {
+    let query = q_edge_pairs(GRAPH_RANGE_SECS, v4_only);
+    let rows = instant_fetched(org_id, &query, (at, kind), timeout_secs).await?;
+    let value = edge_pairs_from(&rows.value)
+        .into_iter()
+        .map(|[env, stream, client, server]| GraphEdge {
+            env,
+            stream,
+            client,
+            server,
+        })
+        .collect();
+    Ok(Fetched {
+        value,
+        warnings: rows.warnings,
+    })
 }

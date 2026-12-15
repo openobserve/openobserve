@@ -36,7 +36,7 @@ use crate::{
     errors::{DbError, Error},
 };
 
-/// The row a run starts as: `investigating`, revision 1.
+/// The row a run starts as, at revision 1: `investigating`, or `waiting_analysis` with no turn.
 #[derive(Debug, Clone)]
 pub struct NewRun {
     pub id: String,
@@ -59,6 +59,11 @@ pub struct NewRun {
     /// The incident the run works on; a second live run on it fails with
     /// `DbError::UniqueViolation`.
     pub incident_id: Option<String>,
+    /// The incident analysis the run starts after; with one, the run is recorded as
+    /// `waiting_analysis` and starts no turn now.
+    pub analysis_run_id: Option<String>,
+    /// The alert whose firing starts the run; `None` for a run a person starts.
+    pub alert_id: Option<String>,
     pub now_us: i64,
 }
 
@@ -87,6 +92,8 @@ pub struct RunPatch {
     pub person_verdict: Option<Option<String>>,
     pub plan_history: Option<String>,
     pub declined_by: Option<String>,
+    /// JSON text; a run that waited for an analysis takes its result here when it starts.
+    pub trigger_context: Option<String>,
     pub updated_at_us: i64,
 }
 
@@ -116,6 +123,7 @@ impl RunPatch {
         let update = set(update, Column::PersonVerdict, self.person_verdict);
         let update = set(update, Column::PlanHistory, self.plan_history);
         let update = set(update, Column::DeclinedBy, self.declined_by);
+        let update = set(update, Column::TriggerContext, self.trigger_context);
         set(update, Column::EndedAtUs, self.ended_at_us)
     }
 }
@@ -128,6 +136,8 @@ pub struct RunFilter {
     pub requester: Option<String>,
     pub connection_id: Option<String>,
     pub autoresolve_id: Option<String>,
+    /// Only the runs this alert's firings started.
+    pub alert_id: Option<String>,
     pub from_us: Option<i64>,
     pub to_us: Option<i64>,
     /// Matches inside the goal, ignoring case; `%` and `_` match only themselves.
@@ -160,6 +170,10 @@ pub async fn insert_with<C: ConnectionTrait + TransactionTrait>(
     run: NewRun,
 ) -> Result<Model, Error> {
     let chosen: Vec<String> = serde_json::from_str(&run.connection_ids)?;
+    let state = match run.analysis_run_id {
+        Some(_) => RunState::WaitingAnalysis,
+        None => RunState::Investigating,
+    };
     let txn = conn.begin().await?;
     let row = ActiveModel {
         id: Set(run.id),
@@ -174,7 +188,7 @@ pub async fn insert_with<C: ConnectionTrait + TransactionTrait>(
         requester: Set(run.requester),
         turn_identity: Set(run.turn_identity),
         session_id: Set(run.session_id),
-        state: Set(RunState::Investigating.as_str().to_string()),
+        state: Set(state.as_str().to_string()),
         revision: Set(1),
         plan: Set(None),
         plan_fingerprint: Set(None),
@@ -201,6 +215,8 @@ pub async fn insert_with<C: ConnectionTrait + TransactionTrait>(
         plan_history: Set(None),
         incident_id: Set(run.incident_id),
         declined_by: Set(None),
+        analysis_run_id: Set(run.analysis_run_id),
+        alert_id: Set(run.alert_id),
     }
     .insert(&txn)
     .await
@@ -244,6 +260,43 @@ pub async fn created_at_by_ids_with<C: ConnectionTrait>(
         .all(conn)
         .await?;
     Ok(rows.into_iter().collect())
+}
+
+/// The newest run each alert started for each of `autoresolve_ids`.
+pub async fn last_by_alert(org: &str, autoresolve_ids: &[String]) -> Result<Vec<Model>, Error> {
+    last_by_alert_with(get_orm_client_ro().await, org, autoresolve_ids).await
+}
+
+/// One query for every pair of AutoResolve and alert; two runs of a pair created in the same
+/// microsecond are both returned.
+pub async fn last_by_alert_with<C: ConnectionTrait>(
+    conn: &C,
+    org: &str,
+    autoresolve_ids: &[String],
+) -> Result<Vec<Model>, Error> {
+    if autoresolve_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let pair = [Column::AutoresolveId, Column::AlertId];
+    let newest = Query::select()
+        .columns(pair)
+        .expr(Expr::col(Column::CreatedAtUs).max())
+        .from(Entity)
+        .and_where(Column::Org.eq(org))
+        .and_where(Column::AutoresolveId.is_in(autoresolve_ids.iter().cloned()))
+        .and_where(Column::AlertId.is_not_null())
+        .group_by_columns(pair)
+        .to_owned();
+    let run = Expr::tuple([
+        Expr::col(Column::AutoresolveId).into(),
+        Expr::col(Column::AlertId).into(),
+        Expr::col(Column::CreatedAtUs).into(),
+    ]);
+    Ok(Entity::find()
+        .filter(Column::Org.eq(org))
+        .filter(Expr::expr(run).in_subquery(newest))
+        .all(conn)
+        .await?)
 }
 
 /// The org's runs, newest first, with the total behind the filter; `page` is zero-based.
@@ -290,19 +343,64 @@ pub async fn list_live_past_turn_deadline_with<C: ConnectionTrait>(
         .await?)
 }
 
-/// The incident's run that has not ended, one waiting for approval included, if any.
+/// The incident's run that has not ended, if any; a run that waits for approval or for the
+/// incident's analysis has not.
 pub async fn live_for_incident_with<C: ConnectionTrait>(
     conn: &C,
     org: &str,
     incident_id: &str,
 ) -> Result<Option<Model>, Error> {
-    let mut states = live_states();
-    states.push(RunState::WaitingApproval.as_str());
     Ok(Entity::find()
         .filter(Column::Org.eq(org))
         .filter(Column::IncidentId.eq(incident_id))
-        .filter(Column::State.is_in(states))
+        .filter(Column::State.is_in(unended_states()))
         .one(conn)
+        .await?)
+}
+
+/// The run of `region` that waits for this incident analysis, if any.
+pub async fn waiting_for_analysis_with<C: ConnectionTrait>(
+    conn: &C,
+    org: &str,
+    region: &str,
+    analysis_run_id: &str,
+) -> Result<Option<Model>, Error> {
+    Ok(Entity::find()
+        .filter(Column::Org.eq(org))
+        .filter(Column::Region.eq(region))
+        .filter(Column::AnalysisRunId.eq(analysis_run_id))
+        .filter(Column::State.eq(RunState::WaitingAnalysis.as_str()))
+        .one(conn)
+        .await?)
+}
+
+/// One page of `region`'s runs that wait for an incident analysis, longest-waiting first;
+/// `after` is the last run of the previous page.
+pub async fn list_waiting_analysis_with<C: ConnectionTrait>(
+    conn: &C,
+    region: &str,
+    after: Option<&Model>,
+    limit: u64,
+) -> Result<Vec<Model>, Error> {
+    let mut query = Entity::find()
+        .filter(Column::Region.eq(region))
+        .filter(Column::State.eq(RunState::WaitingAnalysis.as_str()));
+    if let Some(last) = after {
+        query = query.filter(
+            Condition::any()
+                .add(Column::CreatedAtUs.gt(last.created_at_us))
+                .add(
+                    Condition::all()
+                        .add(Column::CreatedAtUs.eq(last.created_at_us))
+                        .add(Column::Id.gt(last.id.as_str())),
+                ),
+        );
+    }
+    Ok(query
+        .order_by_asc(Column::CreatedAtUs)
+        .order_by_asc(Column::Id)
+        .limit(limit)
+        .all(conn)
         .await?)
 }
 
@@ -330,24 +428,53 @@ pub async fn current_for_incident(org: &str, incident_id: &str) -> Result<Option
         .await?)
 }
 
-/// The autoresolve's run that has not ended, one waiting for approval included, if any.
-pub async fn live_for_autoresolve(org: &str, autoresolve_id: &str) -> Result<Option<Model>, Error> {
-    live_for_autoresolve_with(get_orm_client_rw().await, org, autoresolve_id).await
+/// The run that holds this AutoResolve for this alert, if any: one run that has not ended per
+/// alert, and one for the runs no alert started (`alert_id` `None`).
+pub async fn live_for_alert_with<C: ConnectionTrait>(
+    conn: &C,
+    org: &str,
+    autoresolve_id: &str,
+    alert_id: Option<&str>,
+) -> Result<Option<Model>, Error> {
+    let started_by = match alert_id {
+        Some(alert_id) => Column::AlertId.eq(alert_id),
+        None => Column::AlertId.is_null(),
+    };
+    Ok(Entity::find()
+        .filter(Column::Org.eq(org))
+        .filter(Column::AutoresolveId.eq(autoresolve_id))
+        .filter(started_by)
+        .filter(Column::State.is_in(unended_states()))
+        .one(conn)
+        .await?)
 }
 
+/// Every run of the AutoResolve that has not ended, newest first.
 pub async fn live_for_autoresolve_with<C: ConnectionTrait>(
     conn: &C,
     org: &str,
     autoresolve_id: &str,
-) -> Result<Option<Model>, Error> {
-    let mut states = live_states();
-    states.push(RunState::WaitingApproval.as_str());
+) -> Result<Vec<Model>, Error> {
     Ok(Entity::find()
         .filter(Column::Org.eq(org))
         .filter(Column::AutoresolveId.eq(autoresolve_id))
-        .filter(Column::State.is_in(states))
+        .filter(Column::State.is_in(unended_states()))
         .order_by_desc(Column::CreatedAtUs)
-        .one(conn)
+        .all(conn)
+        .await?)
+}
+
+/// The runs this alert started that still wait for an incident analysis.
+pub async fn waiting_for_alert_with<C: ConnectionTrait>(
+    conn: &C,
+    org: &str,
+    alert_id: &str,
+) -> Result<Vec<Model>, Error> {
+    Ok(Entity::find()
+        .filter(Column::Org.eq(org))
+        .filter(Column::AlertId.eq(alert_id))
+        .filter(Column::State.eq(RunState::WaitingAnalysis.as_str()))
+        .all(conn)
         .await?)
 }
 
@@ -507,6 +634,9 @@ pub async fn create_tables_for_tests(
         .await?;
     crate::table::migration::autoresolve_run_declined_by_migration_for_test()
         .up(&SchemaManager::new(db))
+        .await?;
+    crate::table::migration::autoresolve_alert_links_migration_for_test()
+        .up(&SchemaManager::new(db))
         .await
 }
 
@@ -554,6 +684,14 @@ fn live_states() -> Vec<&'static str> {
     .collect()
 }
 
+/// The states the two "one run that has not ended" unique indexes count.
+fn unended_states() -> Vec<&'static str> {
+    let mut states = live_states();
+    states.push(RunState::WaitingApproval.as_str());
+    states.push(RunState::WaitingAnalysis.as_str());
+    states
+}
+
 fn filtered(org: &str, filter: &RunFilter) -> Select<Entity> {
     let mut cond = Condition::all().add(Column::Org.eq(org));
     if !filter.states.is_empty() {
@@ -564,6 +702,9 @@ fn filtered(org: &str, filter: &RunFilter) -> Select<Entity> {
     }
     if let Some(autoresolve_id) = &filter.autoresolve_id {
         cond = cond.add(Column::AutoresolveId.eq(autoresolve_id.as_str()));
+    }
+    if let Some(alert_id) = &filter.alert_id {
+        cond = cond.add(Column::AlertId.eq(alert_id.as_str()));
     }
     if let Some(from_us) = filter.from_us {
         cond = cond.add(Column::CreatedAtUs.gte(from_us));
@@ -624,6 +765,8 @@ mod tests {
             turn_deadline_us: None,
             idempotency_key: format!("key-{id}"),
             incident_id: None,
+            analysis_run_id: None,
+            alert_id: None,
             now_us: 1,
         }
     }
@@ -651,6 +794,97 @@ mod tests {
             .await
             .unwrap()
         );
+    }
+
+    #[tokio::test]
+    async fn a_run_waiting_for_its_analysis_holds_its_autoresolve_and_its_incident() {
+        for (backend, db, schema) in backends().await {
+            let parked = NewRun {
+                autoresolve_id: Some("f1".into()),
+                incident_id: Some("i1".into()),
+                analysis_run_id: Some("a1".into()),
+                ..new_run("r1")
+            };
+            let row = insert_with(&db, parked).await.unwrap();
+            assert_eq!(row.state, "waiting_analysis", "{backend}");
+            let same_flow = NewRun {
+                autoresolve_id: Some("f1".into()),
+                ..new_run("r2")
+            };
+            let same_incident = NewRun {
+                incident_id: Some("i1".into()),
+                ..new_run("r3")
+            };
+            for second in [same_flow, same_incident] {
+                let refused = insert_with(&db, second).await;
+                let unique = matches!(refused, Err(Error::DbError(DbError::UniqueViolation)));
+                assert!(unique, "{backend}: {refused:?}");
+            }
+            let id = |run: Option<Model>| run.map(|r| r.id);
+            let r1 = Some("r1".to_string());
+            let of_flow = live_for_alert_with(&db, "acme", "f1", None).await;
+            assert_eq!(id(of_flow.unwrap()), r1, "{backend}");
+            let of_incident = live_for_incident_with(&db, "acme", "i1").await;
+            assert_eq!(id(of_incident.unwrap()), r1, "{backend}");
+            let here = waiting_for_analysis_with(&db, "acme", "default", "a1").await;
+            assert_eq!(id(here.unwrap()), r1, "{backend}");
+            let elsewhere = waiting_for_analysis_with(&db, "acme", "eu", "a1").await;
+            assert_eq!(
+                id(elsewhere.unwrap()),
+                None,
+                "{backend}: another region's run"
+            );
+            let re_analysis = waiting_for_analysis_with(&db, "acme", "default", "a2").await;
+            assert_eq!(
+                id(re_analysis.unwrap()),
+                None,
+                "{backend}: another analysis"
+            );
+
+            let with_result = r#"{"analysis":{"run_id":"a1"}}"#;
+            let patch = || RunPatch {
+                trigger_context: Some(with_result.into()),
+                updated_at_us: NOW,
+                ..Default::default()
+            };
+            let (from, to) = ([RunState::WaitingAnalysis], RunState::Investigating);
+            let first = set_state_with(&db, "acme", "r1", &from, to, patch()).await;
+            assert!(first.unwrap(), "{backend}");
+            let second = set_state_with(&db, "acme", "r1", &from, to, patch()).await;
+            assert!(!second.unwrap(), "{backend}: a second node starts nothing");
+            let started = get_with(&db, "acme", "r1").await.unwrap().unwrap();
+            assert_eq!(started.trigger_context.as_deref(), Some(with_result));
+            let waiting = list_waiting_analysis_with(&db, "default", None, 10).await;
+            assert!(waiting.unwrap().is_empty(), "{backend}");
+            drop_schema(schema).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn the_waiting_runs_page_through_runs_created_at_the_same_time() {
+        for (backend, db, schema) in backends().await {
+            for id in ["r3", "r1", "r2"] {
+                let parked = NewRun {
+                    analysis_run_id: Some(format!("a-{id}")),
+                    ..new_run(id)
+                };
+                insert_with(&db, parked).await.unwrap();
+            }
+            insert_with(&db, new_run("r4")).await.unwrap();
+            let mut seen = Vec::new();
+            let mut last = None;
+            loop {
+                let page = list_waiting_analysis_with(&db, "default", last.as_ref(), 2).await;
+                let page = page.unwrap();
+                seen.extend(page.iter().map(|r| r.id.clone()));
+                if page.len() < 2 {
+                    break;
+                }
+                last = page.last().cloned();
+            }
+            assert_eq!(seen, ["r1", "r2", "r3"], "{backend}");
+            drop_schema(schema).await;
+        }
     }
 
     #[tokio::test]
@@ -867,6 +1101,55 @@ mod tests {
                 "{backend}"
             );
             assert_eq!(row.ended_at_us, Some(NOW), "{backend}");
+            drop_schema(schema).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn the_last_run_each_alert_started_comes_in_one_query_and_the_list_narrows_by_alert() {
+        for (backend, db, schema) in backends().await {
+            // (run, AutoResolve, alert, created); an AutoResolve takes its next run once one ended.
+            let runs = [
+                ("r1", "f1", Some("a1"), 10),
+                ("r2", "f1", Some("a1"), 20),
+                ("r3", "f1", Some("a2"), 30),
+                ("r4", "f1", None, 40),
+                ("r5", "f2", Some("a1"), 50),
+                ("r6", "f3", Some("a1"), 60),
+            ];
+            for (id, flow, alert, at) in runs {
+                let run = NewRun {
+                    autoresolve_id: Some(flow.into()),
+                    alert_id: alert.map(str::to_string),
+                    now_us: at,
+                    ..new_run(id)
+                };
+                insert_with(&db, run).await.unwrap();
+                let patch = RunPatch {
+                    updated_at_us: at,
+                    ..Default::default()
+                };
+                let (from, to) = ([RunState::Investigating], RunState::Failed);
+                let ended = set_state_with(&db, "acme", id, &from, to, patch).await;
+                assert!(ended.unwrap(), "{backend}: {id}");
+            }
+
+            let asked = ["f1".to_string(), "f2".to_string()];
+            let last = last_by_alert_with(&db, "acme", &asked).await.unwrap();
+            let mut last: Vec<_> = last.into_iter().map(|r| r.id).collect();
+            last.sort();
+            assert_eq!(last, ["r2", "r3", "r5"], "{backend}");
+            let none = last_by_alert_with(&db, "acme", &[]).await.unwrap();
+            assert!(none.is_empty(), "{backend}");
+
+            let of_alert = RunFilter {
+                alert_id: Some("a1".into()),
+                ..Default::default()
+            };
+            let (listed, total) = list_with(&db, "acme", &of_alert, 0, 10).await.unwrap();
+            let listed: Vec<_> = listed.into_iter().map(|r| r.id).collect();
+            assert_eq!(listed, ["r6", "r5", "r2", "r1"], "{backend}");
+            assert_eq!(total, 4, "{backend}");
             drop_schema(schema).await;
         }
     }

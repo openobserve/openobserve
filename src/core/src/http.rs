@@ -119,6 +119,12 @@ impl From<AlertError> for Response {
             | AlertError::AlertSourceOfSlos { .. }
             | AlertError::AlertReferencedByComposites { .. }
             | AlertError::AlertSourceEditBreaksSlos { .. } => MetaHttpResponse::conflict(value),
+            AlertError::RealtimeAlertStartsAutoResolves { .. } => {
+                reasoned(StatusCode::BAD_REQUEST, &value)
+            }
+            AlertError::IncidentAlertStartsAutoResolves { .. } => {
+                reasoned(StatusCode::CONFLICT, &value)
+            }
             AlertError::EditConflict => {
                 let mut body = MetaHttpResponse::error(StatusCode::CONFLICT, &value);
                 body.error_detail = Some(crate::alerts::alert::EDIT_CONFLICT_DETAIL.to_string());
@@ -159,6 +165,16 @@ impl From<AlertError> for Response {
             }
         }
     }
+}
+
+/// An alert refusal a client tells apart by `reason`, beside the usual code and message.
+fn reasoned(status: StatusCode, refusal: &AlertError) -> Response {
+    let body = serde_json::json!({
+        "code": status.as_u16(),
+        "message": refusal.to_string(),
+        "reason": refusal.reason(),
+    });
+    (status, Json(body)).into_response()
 }
 
 pub fn destination_error_response(value: DestinationError) -> Response {
@@ -380,5 +396,31 @@ mod tests {
         let resp = map_error_to_http_response(&err, None);
         assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
         assert!(resp.headers().get(ERROR_HEADER).is_none());
+    }
+
+    #[tokio::test]
+    async fn an_alert_edit_refused_for_its_autoresolves_names_a_reason() {
+        let names = || "Restart pods, Roll back".to_string();
+        let cases = [
+            (
+                AlertError::RealtimeAlertStartsAutoResolves { names: names() },
+                StatusCode::BAD_REQUEST,
+                "realtime_alert",
+            ),
+            (
+                AlertError::IncidentAlertStartsAutoResolves { names: names() },
+                StatusCode::CONFLICT,
+                "second_automatic",
+            ),
+        ];
+        for (refusal, status, reason) in cases {
+            let message = refusal.to_string();
+            let resp = Response::from(refusal);
+            assert_eq!(resp.status(), status, "{reason}");
+            let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await;
+            let body: serde_json::Value = serde_json::from_slice(&body.unwrap()).unwrap();
+            assert_eq!(body["reason"], reason);
+            assert_eq!(body["message"], message.as_str());
+        }
     }
 }

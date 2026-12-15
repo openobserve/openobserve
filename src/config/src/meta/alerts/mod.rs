@@ -40,6 +40,7 @@ pub mod condition_ops;
 pub mod content_spec;
 pub mod dispatch;
 pub mod grouping;
+pub mod incident_links;
 pub mod incidents;
 pub mod lease;
 pub mod level;

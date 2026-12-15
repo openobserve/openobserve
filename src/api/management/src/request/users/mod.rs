@@ -53,7 +53,7 @@ use crate::{
         http::HttpResponse as MetaHttpResponse,
         user::{
             PostUserRequest, RolesResponse, SignInResponse, SignInUser, UpdateUser, UserOrgRole,
-            UserRequest, UserRoleRequest, UserUpdateMode, get_roles,
+            UserRequest, UserRoleRequest, UserUpdateMode, builtin_role, get_roles,
         },
     },
     request::{BulkDeleteRequest, BulkDeleteResponse},
@@ -253,6 +253,19 @@ fn validate_org_id(org_id: &str) -> Option<&'static str> {
     }
 }
 
+/// The account a users route acts on, as stored: `post_user` keeps every email lowercase.
+fn target_email(email_id: &str) -> String {
+    email_id.trim().to_lowercase()
+}
+
+fn update_mode(initiator_id: &str, email_id: &str) -> UserUpdateMode {
+    if initiator_id.to_lowercase() == email_id {
+        UserUpdateMode::SelfUpdate
+    } else {
+        UserUpdateMode::OtherUpdate
+    }
+}
+
 /// CreateUser
 #[utoipa::path(
     post,
@@ -290,6 +303,10 @@ pub async fn save(
     }
     let initiator_id = user_email.user_id;
     let sso = user.signs_in_with_sso;
+    // The OSS build applies sre_agent as a custom name, so its refusal is decided on the name.
+    if builtin_role(&user.role.role) == Some(UserRole::SreAgent) {
+        return MetaHttpResponse::bad_request(users::SRE_AGENT_ROLE_REFUSED);
+    }
     let mut user = UserRequest::from(&user);
     user.email = user.email.trim().to_lowercase();
 
@@ -353,7 +370,7 @@ pub async fn update(
     Headers(user_email): Headers<UserEmail>,
     axum::Json(user): axum::Json<UpdateUser>,
 ) -> Response {
-    let email_id = email_id.trim().to_string();
+    let email_id = target_email(&email_id);
     #[cfg(not(feature = "enterprise"))]
     let mut user = user;
     if user.eq(&UpdateUser::default()) {
@@ -386,22 +403,13 @@ pub async fn update(
             .unwrap();
     }
 
-    // Prevent assignment of SreAgent role via API
-    if let Some(ref role_request) = user.role
-        && let Ok(parsed_role) = role_request.role.parse::<UserRole>()
-        && parsed_role == UserRole::SreAgent
+    // Checked before the OSS build overwrites the requested role below.
+    if let Some(msg) = user
+        .role
+        .as_ref()
+        .and_then(|role| users::api_role_refusal(role, db::user::is_root_user(&email_id)))
     {
-        return Response::builder()
-            .status(StatusCode::BAD_REQUEST)
-            .header(header::CONTENT_TYPE, "application/json")
-            .body(Body::from(
-                serde_json::to_string(&meta::http::HttpResponse::error(
-                    axum::http::StatusCode::BAD_REQUEST,
-                    "SRE Agent role cannot be assigned via API".to_string(),
-                ))
-                .unwrap(),
-            ))
-            .unwrap();
+        return MetaHttpResponse::bad_request(msg);
     }
 
     #[cfg(not(feature = "enterprise"))]
@@ -412,11 +420,7 @@ pub async fn update(
         });
     }
     let initiator_id = &user_email.user_id;
-    let update_mode = if user_email.user_id.eq(&email_id) {
-        UserUpdateMode::SelfUpdate
-    } else {
-        UserUpdateMode::OtherUpdate
-    };
+    let update_mode = update_mode(initiator_id, &email_id);
     match users::update_user(&org_id, &email_id, update_mode, initiator_id, user).await {
         Ok(resp) => resp,
         Err(e) => MetaHttpResponse::internal_error(e),
@@ -460,22 +464,11 @@ pub async fn add_user_to_org(
         return MetaHttpResponse::forbidden(CLOUD_ADD_MEMBER_REFUSED);
     }
     let initiator_id = user_email.user_id;
-    let role = UserOrgRole::from(&role);
-
-    // Prevent assignment of SreAgent role via API
-    if role.base_role == UserRole::SreAgent {
-        return Response::builder()
-            .status(StatusCode::BAD_REQUEST)
-            .header(header::CONTENT_TYPE, "application/json")
-            .body(Body::from(
-                serde_json::to_string(&meta::http::HttpResponse::error(
-                    axum::http::StatusCode::BAD_REQUEST,
-                    "SRE Agent role cannot be assigned via API".to_string(),
-                ))
-                .unwrap(),
-            ))
-            .unwrap();
+    let email_id = target_email(&email_id);
+    if let Some(msg) = users::api_role_refusal(&role, false) {
+        return MetaHttpResponse::bad_request(msg);
     }
+    let role = UserOrgRole::from(&role);
 
     match users::add_user_to_org(&org_id, &email_id, role, &initiator_id).await {
         Ok(resp) => resp,
@@ -521,7 +514,7 @@ pub async fn delete(
     let initiator_id = user_email.user_id;
     match users::remove_user_from_org(
         &org_id,
-        &email_id,
+        &target_email(&email_id),
         &initiator_id,
         users::RemovalTarget::User,
     )
@@ -1242,7 +1235,7 @@ async fn create_refusal(
     } else if user.role.base_role == UserRole::Root {
         Some("Not allowed".to_string())
     } else if user.role.base_role == UserRole::SreAgent {
-        Some("SRE Agent role cannot be assigned via API".to_string())
+        Some(users::SRE_AGENT_ROLE_REFUSED.to_string())
     } else if !is_valid_email(user.email.as_str()) {
         Some("Invalid Email address".to_string())
     } else {
@@ -1441,11 +1434,101 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "cloud")]
+    #[cfg(not(feature = "cloud"))]
+    #[tokio::test]
+    async fn no_spelling_of_root_or_sre_agent_is_assigned_through_the_api() {
+        let path = || Path(("default".to_string(), "member@example.com".to_string()));
+        let (root, sre) = (users::ROOT_ROLE_REFUSED, users::SRE_AGENT_ROLE_REFUSED);
+        #[rustfmt::skip]
+        let cases = [
+            ("root", root, "Not allowed"), ("Root", root, "Not allowed"), ("ROOT", root, "Not allowed"),
+            (" root", root, "Not allowed"), ("sre_agent", sre, sre), ("Sre_Agent", sre, sre),
+            ("SRE_AGENT", sre, sre), ("sre_agent ", sre, sre),
+        ];
+        for (role, want, want_create) in cases {
+            let request = UserRoleRequest {
+                role: role.to_string(),
+                custom: None,
+            };
+            let body = || UpdateUser {
+                role: Some(request.clone()),
+                ..Default::default()
+            };
+            let mode = UserUpdateMode::OtherUpdate;
+            let caller_id = caller().0.user_id;
+            let create: PostUserRequest = serde_json::from_value(serde_json::json!({
+                "email": "new@example.com",
+                "password": "Complexpass#123456",
+                "role": role,
+            }))
+            .unwrap();
+            let created = save(Path("default".to_string()), caller(), axum::Json(create)).await;
+            assert_eq!(message(created).await, want_create, "POST /users {role}");
+            let responses = [
+                ("PUT", update(path(), caller(), axum::Json(body())).await),
+                (
+                    "update_user",
+                    users::update_user("default", "member@example.com", mode, &caller_id, body())
+                        .await
+                        .unwrap(),
+                ),
+                (
+                    "POST",
+                    add_user_to_org(path(), caller(), axum::Json(request.clone())).await,
+                ),
+            ];
+            for (route, resp) in responses {
+                assert_eq!(message(resp).await, want, "{route} {role}");
+            }
+        }
+        let applied = |role: &str| {
+            UserOrgRole::from(&UserRoleRequest {
+                role: role.to_string(),
+                custom: None,
+            })
+        };
+        let (padded, custom) = (applied(" Admin "), applied(" Team Lead "));
+        assert_eq!(
+            (padded.base_role, padded.custom_role),
+            (UserRole::Admin, None)
+        );
+        assert_eq!(custom.custom_role, Some(vec![" Team Lead ".to_string()]));
+    }
+
+    #[tokio::test]
+    async fn a_viewer_naming_itself_in_another_case_cannot_upgrade_its_role() {
+        let viewer = "viewer@user-update-case.test";
+        join(config::DEFAULT_ORG, viewer, UserRole::Viewer);
+        let path = Path((
+            config::DEFAULT_ORG.to_string(),
+            " Viewer@User-Update-Case.TEST ".to_string(),
+        ));
+        let caller = Headers(UserEmail {
+            user_id: viewer.to_string(),
+        });
+        let body = UpdateUser {
+            role: Some(UserRoleRequest {
+                role: "admin".to_string(),
+                custom: None,
+            }),
+            ..Default::default()
+        };
+        let resp = update(path, caller, axum::Json(body)).await;
+        assert_eq!(message(resp).await, "Self role cannot be upgraded");
+    }
+
     fn caller() -> Headers<UserEmail> {
         Headers(UserEmail {
             user_id: "admin@example.com".to_string(),
         })
+    }
+
+    async fn message(resp: Response) -> serde_json::Value {
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+        let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        serde_json::from_slice::<serde_json::Value>(&body).unwrap()["message"].take()
     }
 
     #[cfg(feature = "cloud")]
@@ -1635,7 +1718,6 @@ mod tests {
     /// Seeds the caches a running node fills from the coordinator watcher. Nothing watches under
     /// test, and every allow path below is answered from these two alone — a miss would reach for
     /// the database.
-    #[cfg(feature = "enterprise")]
     fn join(org_id: &str, email: &str, role: UserRole) {
         common::infra::config::USERS.insert(
             email.to_string(),

@@ -436,6 +436,16 @@ const useEnterpriseRoutes = () => {
   );
 
   if (config.isEnterprise == "true") {
+    // The Incident Map draws on the service graph, which is enterprise-only.
+    routes.push(
+      withLicenseFeature("incidents", {
+        path: "incident-map",
+        name: "incidentMap",
+        component: () => import("@/views/IncidentMap/IncidentMapPage.vue"),
+        meta: { titleKey: "menu.incidentMap", alsoLicenseFeature: "traces" },
+        beforeEnter: withFeatureGate("incidents", routeGuard),
+      }),
+    );
     routes.push({
       path: "autoobserve",
       name: "autoobserve",
@@ -603,7 +613,7 @@ const useEnterpriseRoutes = () => {
         path: "autoresolve/saved/new",
         name: "autoresolveSavedNew",
         component: () => import("@/views/AutoResolve/AutoResolveSavedView.vue"),
-        meta: { titleKey: "autoresolve.saved.newTitle", allowOnEmptyData: true },
+        meta: { titleKey: "autoresolve.saved.newBlankTitle", allowOnEmptyData: true },
         beforeEnter: autoresolveRouteGuard,
       }),
       withLicenseFeature("autoresolve", {
