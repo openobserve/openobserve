@@ -13,6 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+import { time as echartsTime } from "echarts/core";
 import { calculateWidthText, calculateDynamicNameGap } from "../../chartDimensionUtils";
 import { formatUnitValue, getUnitValue } from "../../convertDataIntoUnitValue";
 import { formatAxisTickValue } from "../../axisTickFormat";
@@ -21,7 +22,7 @@ import { replacesValueAxisMax } from "../../cartesianOptions";
 import { getTrellisGrid, type TrellisGrid } from "../../calculateGridForSubPlot";
 import { breakdownValueLabel } from "../../sqlProcessData";
 import { deepCopy } from "@/utils/zincutils";
-import { chartAxisTextColor } from "@/utils/chartTheme";
+import { chartAxisTextColor, chartBg } from "@/utils/chartTheme";
 import { gt } from "@/types/i18n";
 import {
   TRELLIS_MIN_PLOT_WIDTH_PX,
@@ -61,6 +62,18 @@ export interface TrellisDeps {
 
 // ECharts' default tick count hint for a value axis that sets none.
 const ECHARTS_SPLIT_NUMBER = 5;
+const SERIES_ZLEVEL = 2;
+
+// ECharts' default time label per tick unit; a label formatter function returns the template it fills.
+const TIME_LABEL_TEMPLATES: Record<string, string> = {
+  year: "{yyyy}",
+  month: "{MMM}",
+  day: "{d}",
+  hour: "{HH}:{mm}",
+  minute: "{HH}:{mm}",
+  second: "{HH}:{mm}:{ss}",
+  millisecond: "{HH}:{mm}:{ss} {SSS}",
+};
 
 type TickFormat = (value: number, step?: number) => string;
 
@@ -72,6 +85,11 @@ interface TrellisCellLayout {
   labelGap: number;
   tickFormat: TickFormat;
   fit: TrellisLabelFit;
+}
+
+// The tick ECharts passes a time axis label formatter; a level above 0 is drawn bold.
+interface TimeLabelTick {
+  time?: { level: number; lowerTimeUnit: string };
 }
 
 /** The message centred in a cell whose series hold no number, over the same span as its title. */
@@ -106,8 +124,39 @@ const hideEmptyCellAxis = (axis: TrellisValueAxis) => {
   hideEmptyCellGridlines(axis);
 };
 
+// The span a cell's time axis draws: its pinned bounds, else its series' first and last times.
+const timeAxisExtent = (axis: any, series: any[]): [number, number] => {
+  let [lo, hi] = [Infinity, -Infinity];
+  series.forEach((item) =>
+    item.data?.forEach((point: unknown) => {
+      const ms = Array.isArray(point) && point[0] != null ? new Date(point[0]).getTime() : NaN;
+      if (!Number.isFinite(ms)) return;
+      lo = Math.min(lo, ms);
+      hi = Math.max(hi, ms);
+    }),
+  );
+  const bound = (value: unknown, fallback: number) =>
+    value == null ? fallback : new Date(value as Date).getTime();
+  return [bound(axis.min, lo), bound(axis.max, hi)];
+};
+
+// Keeps a label only where it fits inside the plot. Bars widen the drawn span, which only moves ticks
+// away from the edges, so a kept label still fits.
+const fitTimeLabel =
+  (lo: number, hi: number, plotWidth: number, fontSize: number) =>
+  (value: number, _index: number, tick?: TimeLabelTick) => {
+    const template =
+      TIME_LABEL_TEMPLATES[tick?.time?.lowerTimeUnit ?? ""] ?? TIME_LABEL_TEMPLATES.minute;
+    const primary = (tick?.time?.level ?? 0) > 0;
+    const text = echartsTime.format(value, template, false);
+    const half = calculateWidthText(text, `${fontSize}px`, primary ? "bold" : undefined) / 2;
+    const x = ((value - lo) / (hi - lo)) * plotWidth;
+    if (x < half || x > plotWidth - half) return "";
+    return primary ? `{primary|${template}}` : template;
+  };
+
 /**
- * Creates the four trellis-layout helper functions.
+ * Creates the trellis-layout helper functions.
  * All functions close over `deps`.
  */
 export function createTrellisHelpers(deps: TrellisDeps) {
@@ -126,6 +175,9 @@ export function createTrellisHelpers(deps: TrellisDeps) {
     getSeriesMarkArea,
     largestLabel,
   } = deps;
+
+  // The time converter runs after the layout and needs to know whether value labels sit inside the plots.
+  let labelsInsidePlots = false;
 
   const getYAxisNameGap = () => {
     const yAxisLabel = isHorizontalChart ? xAxisKeys[0] : yAxisKeys[0];
@@ -277,9 +329,27 @@ export function createTrellisHelpers(deps: TrellisDeps) {
             ? { bottom: TRELLIS_VALUE_LABEL_ROW_PX }
             : { left: labelGap, minPlotWidth: TRELLIS_MIN_PLOT_WIDTH_PX },
       );
-    if (!independent || isHorizontalChart) {
-      const gridData = layOut(yAxisNameGap);
-      return { gridData, labelGap: yAxisNameGap, tickFormat: formatValueTick, fit: "full" };
+    const full = (gridData: TrellisGrid, labelGap: number): TrellisCellLayout => ({
+      gridData,
+      labelGap,
+      tickFormat: formatValueTick,
+      fit: "full",
+    });
+    if (isHorizontalChart) return full(layOut(yAxisNameGap), yAxisNameGap);
+    if (!independent) {
+      const sharedGrid = layOut(yAxisNameGap);
+      // ECharts moves a plot whose labels would leave the panel, not the title and message over it, so
+      // labels wider than the label column widen it.
+      const sharedGap = trellisTickLabelWidth(
+        [seriesValueExtent(options.series)],
+        panelSchema.config,
+        formatValueTick,
+      );
+      const labelColumnPx =
+        (parseFloat(sharedGrid.gridArray[0]?.left ?? "0") * chartPanelRef.value.offsetWidth) / 100;
+      return sharedGap <= labelColumnPx
+        ? full(sharedGrid, yAxisNameGap)
+        : full(layOut(sharedGap), sharedGap);
     }
     const fits = (gridData: TrellisGrid, labelGap: number) =>
       gridData.gridArray.every(
@@ -288,9 +358,7 @@ export function createTrellisHelpers(deps: TrellisDeps) {
     // An independent vertical cell draws its own rounded ticks, which can be wider than the raw data.
     const labelGap = Math.max(yAxisNameGap, independentLabelWidth(groupByYAxis, formatValueTick));
     const gridData = layOut(labelGap);
-    if (fits(gridData, labelGap)) {
-      return { gridData, labelGap, tickFormat: formatValueTick, fit: "full" };
-    }
+    if (fits(gridData, labelGap)) return full(gridData, labelGap);
     const compactGap = independentLabelWidth(groupByYAxis, formatCompactTick);
     const compactGrid = layOut(compactGap);
     if (fits(compactGrid, compactGap)) {
@@ -354,6 +422,12 @@ export function createTrellisHelpers(deps: TrellisDeps) {
       it.nameTextStyle = { ...it.nameTextStyle, fontSize: 12 };
       if (!showAxisName) it.name = "";
       if (!extent) hideEmptyCellAxis(it);
+      // Solid bars would cover labels drawn inside them, so the axis goes above the series, its labels
+      // haloed in the panel's colour to read over any bar.
+      if (inside && panelSchema.type === "bar") {
+        it.zlevel = SERIES_ZLEVEL + 1;
+        Object.assign(it.axisLabel, { textBorderColor: chartBg(), textBorderWidth: 3 });
+      }
     });
   };
 
@@ -497,7 +571,7 @@ export function createTrellisHelpers(deps: TrellisDeps) {
           xAxisIndex: gridIndex,
           yAxisIndex: gridIndex,
           gridIndex: gridIndex,
-          zlevel: 2,
+          zlevel: SERIES_ZLEVEL,
         };
         options.series.push(updatedSeries);
 
@@ -566,6 +640,7 @@ export function createTrellisHelpers(deps: TrellisDeps) {
 
       updateYAxisOption(valueLabelGap, gridData, tickFormat, fit);
       updateXAxisOption(yAxisNameGap, gridData);
+      labelsInsidePlots = fit === "inside";
 
       options.legend.show = false;
     } catch (err: any) {
@@ -583,10 +658,27 @@ export function createTrellisHelpers(deps: TrellisDeps) {
     }
   };
 
+  // Cells with value labels inside sit one gap apart, so a time label centred near a cell edge meets the
+  // next cell's; after the time conversion, only labels that fit inside their plot show.
+  const fitTimeAxisLabels = () => {
+    if (!labelsInsidePlots) return;
+    const panelWidth = chartPanelRef.value.offsetWidth;
+    options.xAxis.forEach((axis: any, index: number) => {
+      if (axis.type !== "time" || !axis.axisLabel?.show || axis.axisLabel.rotate) return;
+      const series = options.series.filter((item: any) => item.xAxisIndex === index);
+      const [lo, hi] = timeAxisExtent(axis, series);
+      if (!(hi > lo)) return;
+      const plotWidth =
+        (parseFloat(options.grid[axis.gridIndex ?? index].width) * panelWidth) / 100;
+      axis.axisLabel.formatter = fitTimeLabel(lo, hi, plotWidth, axis.axisLabel.fontSize ?? 12);
+    });
+  };
+
   return {
     updateTrellisConfig,
     getYAxisNameGap,
     updateYAxisOption,
     updateXAxisOption,
+    fitTimeAxisLabels,
   };
 }
