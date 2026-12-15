@@ -31,8 +31,6 @@ const props = withDefaults(
     operatorName: string;
     valueName: string;
     operators: SelectOptionInput[];
-    /** Critical and Warning chips; without them the threshold reads alone. */
-    levels: boolean;
     warningName: string;
     warningShown: boolean;
     /** The alert's own comparison, which the warning shares. */
@@ -42,8 +40,6 @@ const props = withDefaults(
     unit?: I18nText | null;
     /** Words after the value, such as "rows". */
     tail?: I18nText | null;
-    valueMin?: string;
-    valuePlaceholder?: I18nText;
     valueDebounce?: number;
     operatorDataTest?: string;
     valueDataTest?: string;
@@ -64,8 +60,6 @@ const props = withDefaults(
     warningSubject: null,
     unit: null,
     tail: null,
-    valueMin: undefined,
-    valuePlaceholder: undefined,
     valueDebounce: undefined,
     operatorDataTest: undefined,
     valueDataTest: undefined,
@@ -81,7 +75,6 @@ const props = withDefaults(
 const emit = defineEmits<{
   (e: "operator", value: string): void;
   (e: "value", value: unknown): void;
-  (e: "value-blur"): void;
   (e: "add-warning"): void;
   (e: "remove-warning"): void;
 }>();
@@ -92,15 +85,11 @@ const { t } = useI18nTyped();
 const warningRef = ref<HTMLElement | null>(null);
 
 // Literal class strings, so the build sees every grid it may need.
-const columns = computed(() => {
-  if (props.levels)
-    return slots.subject
-      ? "grid-cols-[max-content_max-content_minmax(0,max-content)_max-content_auto]"
-      : "grid-cols-[max-content_max-content_max-content_auto]";
-  return slots.subject
-    ? "grid-cols-[max-content_minmax(0,max-content)_max-content_auto]"
-    : "grid-cols-[max-content_max-content_auto]";
-});
+const columns = computed(() =>
+  slots.subject
+    ? "grid-cols-[max-content_max-content_minmax(0,max-content)_max-content_auto]"
+    : "grid-cols-[max-content_max-content_max-content_auto]",
+);
 // In a row of its own the row label names the level, so the line drops its tag.
 const warningTagged = computed(() => !props.warningTo);
 const warningColumns = computed(() => {
@@ -132,7 +121,6 @@ const addWarning = async () => {
   <div class="flex min-w-0 flex-col gap-1.5" data-test="alert-threshold-levels">
     <div class="grid w-fit max-w-full items-center gap-x-2 gap-y-1.5" :class="columns">
       <OTag
-        v-if="levels"
         type="alertLevel"
         value="critical"
         size="sm"
@@ -159,12 +147,10 @@ const addWarning = async () => {
             :name="valueName"
             type="number"
             fit-content
-            :min="valueMin"
-            :placeholder="valuePlaceholder ?? t('alerts.placeholders.value')"
+            :placeholder="t('alerts.placeholders.value')"
             :debounce="valueDebounce"
             :data-test="valueDataTest"
             @update:model-value="emit('value', $event)"
-            @blur="emit('value-blur')"
           >
             <template #error />
           </OFormInput>
@@ -182,7 +168,7 @@ const addWarning = async () => {
       :help="help"
       :data-test="messageDataTest"
     />
-    <Teleport v-if="levels" :to="warningTo" :disabled="!warningTo">
+    <Teleport :to="warningTo" :disabled="!warningTo">
       <div class="flex min-w-0 flex-col gap-1.5">
         <div
           v-if="warningShown"

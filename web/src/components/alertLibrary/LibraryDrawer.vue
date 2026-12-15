@@ -42,31 +42,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :ready="ready"
       :data-state="dataState"
       :last-ingested-micros="lastIngestedMicros"
-      :stream-swap="streamSwap"
-      :preset-file="presetFile"
     />
 
     <template #footer>
-      <div v-if="mode === 'form'" class="flex w-full justify-end gap-2">
-        <OButton
-          variant="outline"
-          size="sm-action"
-          data-test="alert-library-drawer-back"
-          @click="emit('update:open', false)"
-        >
-          {{ t("common.back") }}
-        </OButton>
-        <OButton
-          variant="primary"
-          size="sm-action"
-          :disabled="!file"
-          data-test="alert-library-drawer-use"
-          @click="useInForm"
-        >
-          {{ t("alerts.librarySuggest.use") }}
-        </OButton>
-      </div>
-      <div v-else class="flex w-full justify-end gap-2">
+      <div class="flex w-full justify-end gap-2">
         <!-- The editor prefill speaks the scheduled alert shape only. -->
         <OButton
           v-if="!isAnomaly"
@@ -118,20 +97,12 @@ const props = defineProps<{
   dataState?: StreamDataState;
   /** Microsecond epoch of their oldest last-ingest, when they have one. */
   lastIngestedMicros?: number | null;
-  /** `form`: opened from the alert form, whose footer fills the form instead of installing. */
-  mode?: "page" | "form";
-  /** The form's stream replaces the one the entry was written for. */
-  streamSwap?: { written_for: string; will_use: string } | null;
-  /** The alert as the server already shaped it for this stream; nothing is fetched. */
-  presetFile?: AlertLibraryFile | null;
 }>();
 
 const emit = defineEmits<{
   (e: "update:open", value: boolean): void;
   /** The wizard owns install; this hands it the file the drawer fetched. */
   (e: "install", payload: { entry: AlertLibraryEntry; file: AlertLibraryFile }): void;
-  /** Form mode: fill the open alert form from this entry. */
-  (e: "use", payload: { entry: AlertLibraryEntry; file: AlertLibraryFile }): void;
 }>();
 
 const { t } = useI18nTyped();
@@ -160,11 +131,5 @@ const customize = async () => {
 const install = () => {
   if (!props.entry || !file.value) return;
   emit("install", { entry: props.entry, file: fileForInstall(props.entry, file.value) });
-};
-
-const useInForm = () => {
-  if (!props.entry || !file.value) return;
-  emit("use", { entry: props.entry, file: file.value });
-  emit("update:open", false);
 };
 </script>

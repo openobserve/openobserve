@@ -14,7 +14,6 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { raw, type I18nKey, type I18nText, type TranslateFn } from "@/types/i18n";
-import { hasDeliveryTarget } from "./deliveryTarget";
 import {
   countText,
   dataNoun,
@@ -27,10 +26,6 @@ import {
 } from "./alertCopy";
 import { countRuleText } from "./countComparison";
 import { describeFilterNode, filterSentenceParts } from "./filterSentence";
-import {
-  nameResolvedExpression,
-  type CompositeChildDisplay,
-} from "@/components/alerts/composite/expression";
 import { FILTER_PROFILES } from "@/components/filterBar/filterProfiles";
 import type { FilterGroup, FilterNode } from "@/utils/query/filterBar";
 
@@ -80,22 +75,11 @@ export interface ReadBackAlert {
   };
 }
 
-/** The slice of a composite alert its plain-words sentence reads. */
-export interface ReadBackCompositeAlert {
-  destinations?: string[];
-  workflows?: string[];
-  oncall_team?: string | null;
-  creates_incident?: boolean;
-  pending_period_sec?: number | string | null;
-  trigger_condition?: { silence?: number | string | null };
-  composite_condition?: { expression?: string } | null;
-  children?: CompositeChildDisplay[];
-}
-
 /** The preview's verdict; `count`/`label` are present when the verdict came from a counted gate. */
 export interface PreviewVerdict {
   wouldTrigger: boolean;
-  reason: string;
+  /** Said as it is when nothing was counted. */
+  reason?: string;
   count?: number;
   /** The server stopped counting at `count`, so there may be more. */
   atLeast?: boolean;
@@ -196,7 +180,7 @@ export const measureValueText = (
 };
 
 /** A preview count in a sentence: "at least 1,000" when the server stopped counting there. */
-export const previewCountText = (count: number, atLeast: boolean | undefined, t: TranslateFn) => {
+const previewCountText = (count: number, atLeast: boolean | undefined, t: TranslateFn) => {
   const value = formatNumber(count);
   return atLeast ? t("alerts.verdict.atLeast", { value }) : value;
 };
@@ -244,26 +228,6 @@ const durationText = (minutes: number, t: TranslateFn): I18nText =>
     ? t("alerts.summary.hourCount", { n: minutes / 60 }, minutes / 60)
     : t("alerts.summary.minuteCount", { n: minutes }, minutes);
 
-function whoText(
-  alert: ReadBackAlert | ReadBackCompositeAlert,
-  t: TranslateFn,
-  incidentsEnabled: boolean,
-): I18nText {
-  if (!hasDeliveryTarget(alert)) {
-    return incidentsEnabled && alert.creates_incident === true
-      ? t("alerts.readBack.incident")
-      : t("alerts.readBack.nobody");
-  }
-  const names: string[] = [...(alert.destinations ?? [])];
-  if (!names.length && alert.workflows?.length) names.push(t("alerts.readBack.workflow"));
-  if (!names.length && alert.oncall_team) names.push(t("alerts.alertSettings.oncallTeamTarget"));
-  const targets =
-    names.length > 2
-      ? t("alerts.readBack.targetsMore", { first: names[0], count: names.length - 1 })
-      : raw(names.join(", "));
-  return t("alerts.readBack.targets", { targets });
-}
-
 /** A count test in words; the noun follows the stream type. */
 export function eventCountText(
   tc: ReadBackAlert["trigger_condition"] | undefined,
@@ -283,7 +247,7 @@ const groupsOf = (alert: ReadBackAlert): string[] => [
   ...(alert.query_condition?.aggregation?.group_by ?? []),
 ];
 
-function whatText(alert: ReadBackAlert, t: TranslateFn, aggregationEnabled: boolean): I18nText {
+function whatText(alert: ReadBackAlert, t: TranslateFn): I18nText {
   const qc = alert.query_condition ?? {};
   const tc = alert.trigger_condition ?? {};
   const window = durationText(num(tc.period), t);
@@ -293,13 +257,8 @@ function whatText(alert: ReadBackAlert, t: TranslateFn, aggregationEnabled: bool
     return t("alerts.readBack.promql", { op: operatorSymbol(pc.operator), value: pc.value ?? "" });
   }
   const having = qc.aggregation?.having;
-  // The payload drops a builder measure that is switched off or left behind by a switch to SQL.
-  if (
-    aggregationEnabled &&
-    (qc.type ?? "custom") === "custom" &&
-    qc.aggregation &&
-    having?.column
-  ) {
+  // The payload drops a builder measure left behind by a switch to SQL.
+  if ((qc.type ?? "custom") === "custom" && qc.aggregation && having?.column) {
     return t("alerts.readBack.measureIs", {
       measure: measureWords(qc.aggregation, groupsOf(alert), alert.stream_type, t),
       op: operatorSymbol(having.operator),
@@ -349,27 +308,6 @@ const cooldownText = (silenceValue: unknown, t: TranslateFn) => {
   return silence > 0 ? t("alerts.readBack.cooldown", { duration: durationText(silence, t) }) : "";
 };
 
-/** One plain sentence for the whole alert: who hears, when, how often. Empty until a stream is picked. */
-export function describeAlertInPlainWords(
-  alert: ReadBackAlert,
-  t: TranslateFn,
-  opts: { aggregationEnabled?: boolean; incidentsEnabled?: boolean } = {},
-): I18nText {
-  if (!alert?.stream_name) return raw("");
-  const gap =
-    alert.is_real_time === "true"
-      ? null
-      : conditionGap(alert, { aggregationEnabled: opts.aggregationEnabled ?? true });
-  if (gap) return t(CONDITION_GAP_KEYS[gap]);
-  return t("alerts.readBack.sentence", {
-    who: whoText(alert, t, opts.incidentsEnabled === true),
-    what: whatText(alert, t, opts.aggregationEnabled ?? true),
-    hold: holdText(alert, t),
-    schedule: scheduleText(alert, t),
-    cooldown: cooldownText(alert.trigger_condition?.silence, t),
-  });
-}
-
 /** An SQL or PromQL alert as what it fires on, its query and its schedule; null for one the builder states in words. */
 export function describeQueryAlert(
   alert: ReadBackAlert,
@@ -417,32 +355,16 @@ function queryTestText(alert: ReadBackAlert, t: TranslateFn): I18nText {
     : t("alerts.readBack.firesRows", params, threshold);
 }
 
-/** The same sentence without who hears, for a read-back that shows its own Who to tell line. */
+/** One plain sentence for when the alert fires and how often. Empty until a stream is picked. */
 export function describeConditionInPlainWords(alert: ReadBackAlert, t: TranslateFn): I18nText {
   if (!alert?.stream_name) return raw("");
   const gap =
     alert.is_real_time === "true" ? null : conditionGap(alert, { aggregationEnabled: true });
   if (gap) return t(CONDITION_GAP_KEYS[gap]);
   return t("alerts.readBack.condition", {
-    what: whatText(alert, t, true),
+    what: whatText(alert, t),
     hold: holdText(alert, t),
     schedule: scheduleText(alert, t),
-    cooldown: cooldownText(alert.trigger_condition?.silence, t),
-  });
-}
-
-/** The composite counterpart: who hears and which combination of its alerts. Empty until there is an expression. */
-export function describeCompositeInPlainWords(
-  alert: ReadBackCompositeAlert,
-  t: TranslateFn,
-  opts: { incidentsEnabled?: boolean } = {},
-): I18nText {
-  const expression = alert?.composite_condition?.expression?.trim();
-  if (!expression) return raw("");
-  return t("alerts.readBack.composite", {
-    who: whoText(alert, t, opts.incidentsEnabled === true),
-    expression: nameResolvedExpression(expression, alert.children ?? []),
-    hold: holdText(alert, t),
     cooldown: cooldownText(alert.trigger_condition?.silence, t),
   });
 }
@@ -495,7 +417,7 @@ export function previewVerdictSentence(
   }
   if (verdict.count === undefined) {
     return t(verdict.wouldTrigger ? "alerts.verdict.firesReason" : "alerts.verdict.quietReason", {
-      reason: verdict.reason,
+      reason: verdict.reason ?? "",
     });
   }
   // A PromQL count is of series past the value limit; the trigger threshold only says how many series it takes.

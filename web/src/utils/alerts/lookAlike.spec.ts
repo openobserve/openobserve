@@ -179,21 +179,3 @@ describe("inThresholdUnit", () => {
     expect(inThresholdUnit(text, promql(value))).toBe(want);
   });
 });
-
-describe("installedThresholdDiffers", () => {
-  const card = {
-    query_condition: { type: "promql", promql_condition: { operator: ">", value: 0.8 } },
-  };
-  it.each([
-    [
-      "a copy at another value",
-      { operator: ">", value: 0.9 },
-      { installed: { operator: ">", value: 0.9 }, suggested: { operator: ">", value: 0.8 } },
-    ],
-    ["a copy at the card's value", { operator: ">", value: 0.8 }, null],
-    ["a copy whose comparison is unknown", null, null],
-  ])("answers %s", (_, promqlCondition, expected) => {
-    const row = { condition: { type: "promql", promql_condition: promqlCondition } };
-    expect(installedThresholdDiffers(card, row)).toEqual(expected);
-  });
-});

@@ -43,22 +43,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         @click="open = true"
         >{{ t("alertStarter.whoToTell.more", { count: hiddenCount }, hiddenCount) }}</OButton
       >
-      <OBadge
-        v-if="workflowCount > 0"
-        variant="default-outline"
-        shape="rounded"
-        data-test="alerts-who-to-tell-workflows"
-        >{{
-          t("alert_dependencies.countWorkflow", { count: workflowCount }, workflowCount)
-        }}</OBadge
-      >
-      <OBadge
-        v-if="hasOncall"
-        variant="default-outline"
-        shape="rounded"
-        data-test="alerts-who-to-tell-oncall"
-        >{{ t("alerts.alertSettings.oncallTeamTarget") }}</OBadge
-      >
       <OPopover
         v-model:open="open"
         side="bottom"
@@ -77,14 +61,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             wrap
             tooltip=""
             :destinations="modelValue"
-            :workflows="workflows ?? []"
-            :supports-workflows="workflows !== undefined"
+            :workflows="[]"
+            :supports-workflows="false"
             :destination-options="destinationNames"
             :destination-details="destinationDetails"
-            :oncall-team="oncallTeam"
             :placeholder="t('alerts.summary.noDestination')"
             @update:destinations="emit('update:modelValue', $event)"
-            @update:workflows="emit('update:workflows', $event)"
             @refresh="destinationList.refetch()"
           />
         </div>
@@ -151,7 +133,6 @@ import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import AlertDestinationsField from "@/components/alerts/AlertDestinationsField.vue";
 import { destinationsQuery } from "@/services/alert_destination.queries";
 import { describeDestinations } from "@/utils/alerts/destinationDescription";
-import { hasDeliveryTarget } from "@/utils/alerts/deliveryTarget";
 import { useDestinationGuess } from "@/composables/alerts/useDestinationGuess";
 
 const MAX_CHIPS = 3;
@@ -162,17 +143,12 @@ const props = withDefaults(
     modelValue: string[];
     streamType?: string;
     streamName?: string;
-    /** Workflow ids; when given, the picker offers workflows too. */
-    workflows?: string[];
-    /** The alert's on-call team, so a line with only that target does not read "No one yet". */
-    oncallTeam?: string | null;
   }>(),
-  { streamType: undefined, streamName: undefined, workflows: undefined, oncallTeam: null },
+  { streamType: undefined, streamName: undefined },
 );
 
 const emit = defineEmits<{
   (e: "update:modelValue", value: string[]): void;
-  (e: "update:workflows", value: string[]): void;
 }>();
 
 const { t } = useI18nTyped();
@@ -197,16 +173,7 @@ const { guess, pending } = useDestinationGuess(
   () => props.streamName,
 );
 
-const workflowCount = computed(() => props.workflows?.length ?? 0);
-const hasOncall = computed(() => hasDeliveryTarget({ oncall_team: props.oncallTeam }));
-const nobody = computed(
-  () =>
-    !hasDeliveryTarget({
-      destinations: props.modelValue,
-      workflows: props.workflows,
-      oncall_team: props.oncallTeam,
-    }),
-);
+const nobody = computed(() => !props.modelValue.length);
 const shownChips = computed(() => props.modelValue.slice(0, MAX_CHIPS));
 const hiddenCount = computed(() => Math.max(0, props.modelValue.length - MAX_CHIPS));
 // A guess is only offered while nobody is told; it never applies itself, and stays shown once used.

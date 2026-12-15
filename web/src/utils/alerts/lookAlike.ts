@@ -122,24 +122,6 @@ export function alertThreshold(
   return { operator: source.operator, value };
 }
 
-/** Both comparisons when an installed copy alerts at another value than its suggestion, else null. */
-export function installedThresholdDiffers(
-  suggestion: {
-    query_condition?: LookAlikeCondition | null;
-    trigger_condition?: { operator?: string; threshold?: unknown } | null;
-  },
-  row: {
-    condition?: LookAlikeCondition | null;
-    trigger_condition?: { operator?: string; threshold?: unknown } | null;
-  },
-): { installed: AlertThreshold; suggested: AlertThreshold } | null {
-  const suggested = alertThreshold(suggestion.query_condition, suggestion.trigger_condition);
-  const installed = alertThreshold(row.condition, row.trigger_condition);
-  if (!suggested || !installed) return null;
-  const same = suggested.operator === installed.operator && suggested.value === installed.value;
-  return same ? null : { installed, suggested };
-}
-
 const PERCENT = /(\d+(?:\.\d+)?)\s?%/g;
 
 /** A card's "> 80%" for a query whose threshold reads 0.8: each percent the threshold stands for is

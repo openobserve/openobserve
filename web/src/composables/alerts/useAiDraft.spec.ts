@@ -98,7 +98,6 @@ const run = (host: Partial<AiDraftHost<Args>> = {}) => {
     defineComponent({
       setup() {
         api = useAiDraft<Args>({
-          kind: "alert",
           tool: "CreateAlert",
           schema: z.object({ name: z.string().min(3) }),
           ...host,
@@ -355,7 +354,6 @@ describe("useAiDraft", () => {
       defineComponent({
         setup() {
           api = useAiDraft<Args>({
-            kind: "alert",
             tool: "CreateAlert",
             schema: z.object({ name: z.string().min(3) }),
           });

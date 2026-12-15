@@ -17,9 +17,6 @@ import type { z } from "zod";
 import { extractStreamText } from "@/composables/assistant/pure";
 import type { NavigationAction } from "@/ts/interfaces/chat";
 
-/** What a host drafts. */
-export type AiDraftKind = "alert" | "panel" | "dashboard" | "report";
-
 export interface AiDraftIssue {
   /** Dotted path into the proposed arguments, for the model only. */
   path?: string;

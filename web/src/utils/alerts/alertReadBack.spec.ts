@@ -5,8 +5,7 @@ import i18n from "@/locales";
 import type { TranslateFn } from "@/types/i18n";
 import {
   CONDITION_GAP_KEYS,
-  describeAlertInPlainWords,
-  describeCompositeInPlainWords,
+  describeConditionInPlainWords,
   describeQueryAlert,
   filterPhrase,
   limitText,
@@ -36,27 +35,15 @@ const alert = (over: Partial<ReadBackAlert> = {}): ReadBackAlert => ({
   ...over,
 });
 
-describe("describeAlertInPlainWords", () => {
-  it("says nobody is alerted yet when no destination is picked", () => {
-    expect(describeAlertInPlainWords(alert(), t)).toBe(
-      "Won't notify anyone yet. Fires when 3+ events match in 10 minutes, checked every 10 min, at most once every 10 minutes.",
-    );
-  });
-
-  it("says an incident opens when nobody else is told", () => {
-    expect(
-      describeAlertInPlainWords(alert({ creates_incident: true }), t, { incidentsEnabled: true }),
-    ).toMatch(/^Opens an incident when 3\+ events match/);
-  });
-
-  it("ignores a stored incident flag where incidents are off", () => {
-    expect(describeAlertInPlainWords(alert({ creates_incident: true }), t)).toMatch(
-      /^Won't notify anyone yet\. Fires when/,
+describe("describeConditionInPlainWords", () => {
+  it("reads the count, the schedule and the wait", () => {
+    expect(describeConditionInPlainWords(alert(), t)).toBe(
+      "Fires when 3+ events match in 10 minutes, checked every 10 min, at most once every 10 minutes.",
     );
   });
 
   it("reads an emptied look-back as 0 minutes, matching the field beside it", () => {
-    const text = describeAlertInPlainWords(
+    const text = describeConditionInPlainWords(
       alert({ trigger_condition: { ...alert().trigger_condition, period: "" } }),
       t,
     );
@@ -65,7 +52,7 @@ describe("describeAlertInPlainWords", () => {
 
   it("keeps singular and plural units right for 1 and 2 hours", () => {
     const period = (n: number) =>
-      describeAlertInPlainWords(
+      describeConditionInPlainWords(
         alert({ trigger_condition: { ...alert().trigger_condition, period: n } }),
         t,
       );
@@ -74,22 +61,14 @@ describe("describeAlertInPlainWords", () => {
     expect(period(120)).toContain("match in 2 hours,");
   });
 
-  it("names the destinations and the hold", () => {
-    expect(
-      describeAlertInPlainWords(alert({ destinations: ["team-email"], pending_period_sec: 60 }), t),
-    ).toBe(
-      "Alerts team-email when 3+ events match in 10 minutes, for at least 1 hour, checked every 10 min, at most once every 10 minutes.",
-    );
-  });
-
-  it("counts destinations past two", () => {
-    expect(describeAlertInPlainWords(alert({ destinations: ["a", "b", "c"] }), t)).toContain(
-      "Alerts a and 2 more when",
+  it("names the hold", () => {
+    expect(describeConditionInPlainWords(alert({ pending_period_sec: 60 }), t)).toBe(
+      "Fires when 3+ events match in 10 minutes, for at least 1 hour, checked every 10 min, at most once every 10 minutes.",
     );
   });
 
   it("reads a measured condition and a cron schedule", () => {
-    const text = describeAlertInPlainWords(
+    const text = describeConditionInPlainWords(
       alert({
         query_condition: {
           type: "custom",
@@ -110,12 +89,12 @@ describe("describeAlertInPlainWords", () => {
       t,
     );
     expect(text).toBe(
-      "Won't notify anyone yet. Fires when avg of latency_ms is > 500 over 5 minutes, checked on the cron schedule 0 */5 * * * *.",
+      "Fires when avg of latency_ms is > 500 over 5 minutes, checked on the cron schedule 0 */5 * * * *.",
     );
   });
 
   it("reads a span duration measure, stored in µs, in milliseconds", () => {
-    const text = describeAlertInPlainWords(
+    const text = describeConditionInPlainWords(
       alert({
         stream_type: "traces",
         query_condition: {
@@ -132,7 +111,7 @@ describe("describeAlertInPlainWords", () => {
   });
 
   it("is empty until a stream is picked", () => {
-    expect(describeAlertInPlainWords(alert({ stream_name: "" }), t)).toBe("");
+    expect(describeConditionInPlainWords(alert({ stream_name: "" }), t)).toBe("");
   });
 
   const limit = (threshold: unknown) => ({
@@ -161,7 +140,7 @@ describe("describeAlertInPlainWords", () => {
       "noThreshold",
     ],
   ] as const)("names the gap instead of a rule for %s", (_, over, gap) => {
-    expect(describeAlertInPlainWords(alert(over), t)).toBe(t(CONDITION_GAP_KEYS[gap]));
+    expect(describeConditionInPlainWords(alert(over), t)).toBe(t(CONDITION_GAP_KEYS[gap]));
   });
 
   const leftoverMeasure = {
@@ -169,35 +148,23 @@ describe("describeAlertInPlainWords", () => {
     having: { column: "latency_ms", operator: ">", value: 500 },
   };
 
-  it("counts events once the measure is switched off, though the form keeps it", () => {
-    const text = describeAlertInPlainWords(
-      alert({ query_condition: { type: "custom", aggregation: leftoverMeasure } }),
-      t,
-      { aggregationEnabled: false },
-    );
-    expect(text).toBe(
-      "Won't notify anyone yet. Fires when 3+ events match in 10 minutes, checked every 10 min, at most once every 10 minutes.",
-    );
-  });
-
   it.each([
     [3, "when the query returns ≥ 3 rows in 10 minutes"],
     [1, "when the query returns ≥ 1 row in 10 minutes"],
   ])("reads SQL rows after a switch from a builder measure: %s", (threshold, words) => {
-    const text = describeAlertInPlainWords(
+    const text = describeConditionInPlainWords(
       alert({
         query_condition: { type: "sql", sql: SQL, aggregation: leftoverMeasure },
         trigger_condition: { ...alert().trigger_condition, threshold },
       }),
       t,
-      { aggregationEnabled: true },
     );
     expect(text).toContain(words);
     expect(text).not.toContain("latency_ms");
   });
 
   it("reads the per-row value test of a SQL multi-alert", () => {
-    const text = describeAlertInPlainWords(
+    const text = describeConditionInPlainWords(
       alert({
         query_condition: {
           type: "sql",
@@ -257,31 +224,6 @@ describe("describeQueryAlert", () => {
 
   it("leaves a builder alert to the condition sentence", () => {
     expect(describeQueryAlert(alert(), t)).toBeNull();
-  });
-});
-
-describe("describeCompositeInPlainWords", () => {
-  const composite = {
-    destinations: ["oncall"],
-    pending_period_sec: 0,
-    trigger_condition: { silence: 10 },
-    composite_condition: { expression: "({c1} && !{c2})" },
-    children: [
-      { alert_id: "c1", accessible: true, name: "cpu_high" },
-      { alert_id: "c2", accessible: true, name: "maintenance" },
-    ],
-  };
-
-  it("reads the combined expression with the child alert names", () => {
-    expect(describeCompositeInPlainWords(composite, t)).toBe(
-      "Alerts oncall when its alerts match (cpu_high AND NOT maintenance), at most once every 10 minutes.",
-    );
-  });
-
-  it("is empty until there is an expression", () => {
-    expect(
-      describeCompositeInPlainWords({ ...composite, composite_condition: { expression: "" } }, t),
-    ).toBe("");
   });
 });
 

@@ -207,7 +207,6 @@ import {
   conditionGap,
   isCountLimit,
   isSpanDurationMeasure,
-  previewCountText,
 } from "@/utils/alerts/alertReadBack";
 import { durationText, durationWords, formatNumber, thresholdSide } from "@/utils/alerts/alertCopy";
 import { filterNotSeenText } from "@/composables/alerts/useStreamDiscovery";
@@ -488,7 +487,8 @@ const chartData = ref<Record<string, any> | null>({});
 const selectedTimeObj = ref({});
 const evaluationStatus = ref<{
   wouldTrigger: boolean;
-  reason: string;
+  /** The words of a verdict that counted nothing, such as a forecast; a counted one is read back from its count. */
+  reason?: string;
   count?: number;
   atLeast?: boolean;
   label?: string;
@@ -1762,18 +1762,17 @@ const promqlSampleMatches = (
 
 /**
  * The `trigger_condition` COUNT gate — the coverage gate ("having series >= N"),
- * not the value threshold. Returns the badge text alongside the verdict so a
- * two-band evaluation can report the comparison it actually made last.
+ * not the value threshold.
  *
  * COUNTER-INTUITIVE, AND DELIBERATE: a count of 0 is a real input, not a
  * short-circuit. The backend runs `compare(0.0, tc.operator, tc.threshold)`
  * unconditionally when nothing classified (aggregation_level.rs:167), so a gate
  * of `<= 0`, `< 1` or `!= N` (N != 0) fires with no matching item at all. Do not
- * "fix" that by returning `{ passes: false }` early on `count === 0`, and do not
+ * "fix" that by returning `false` early on `count === 0`, and do not
  * add such a guard in `evaluatePromqlSeries` either — it would make the preview
  * disagree with the engine. Pinned by the `<= 0` tests in PreviewAlert.spec.ts.
  */
-const evaluateCountGate = (count: number): { passes: boolean; comparison: string } => {
+const evaluateCountGate = (count: number): boolean => {
   // Coerced, and NOT only for PromQL: `evaluateCountGate` is shared with the
   // SQL, builder and aggregation callers, and the form hands every one of them
   // the raw input value. Uncoerced, `===`/`!==` against a string threshold
@@ -1785,20 +1784,20 @@ const evaluateCountGate = (count: number): { passes: boolean; comparison: string
 
   switch (operator) {
     case ">=":
-      return { passes: count >= threshold, comparison: `${count} >= ${threshold}` };
+      return count >= threshold;
     case ">":
-      return { passes: count > threshold, comparison: `${count} > ${threshold}` };
+      return count > threshold;
     case "<=":
-      return { passes: count <= threshold, comparison: `${count} <= ${threshold}` };
+      return count <= threshold;
     case "<":
-      return { passes: count < threshold, comparison: `${count} < ${threshold}` };
+      return count < threshold;
     case "==":
     case "=":
-      return { passes: count === threshold, comparison: `${count} == ${threshold}` };
+      return count === threshold;
     case "!=":
-      return { passes: count !== threshold, comparison: `${count} != ${threshold}` };
+      return count !== threshold;
     default:
-      return { passes: false, comparison: "" };
+      return false;
   }
 };
 
@@ -1853,14 +1852,13 @@ const writeRealTimeStatus = (count?: number): boolean => {
   if (!isRealTimeAlert()) return false;
   evaluationStatus.value = {
     wouldTrigger: true,
-    reason: t("alerts.previewEvaluation.realTimeReason"),
     ...(count === undefined ? {} : { count, windowMinutes: previewMinutes() }),
   };
   return true;
 };
 
 /**
- * Write the badge. `level` names the severity that fired, and is set only when
+ * Write the verdict. `level` names the severity that fired, and is set only when
  * the alert has two bands — with a single band there is nothing to disambiguate
  * and the sentence must carry no severity word at all.
  */
@@ -1868,26 +1866,16 @@ const setEvaluationStatus = (verdict: {
   count: number;
   atLeast?: boolean;
   wouldTrigger: boolean;
-  comparison: string;
   level?: PreviewLevel | null;
   value?: number;
   total?: number;
 }) => {
-  const args = {
-    count: previewCountText(verdict.count, verdict.atLeast, t),
-    label: resultLabelFor(verdict.count),
-    comparison: verdict.comparison,
-  };
-  const sentence = verdict.wouldTrigger
-    ? t("alerts.previewEvaluation.reasonMatch", args)
-    : t("alerts.previewEvaluation.reasonNoMatch", args);
-
   const groupBy: string[] = props.formData.query_condition?.aggregation?.group_by ?? [];
   evaluationStatus.value = {
     wouldTrigger: verdict.wouldTrigger,
     count: verdict.count,
     atLeast: verdict.atLeast,
-    label: args.label,
+    label: resultLabelFor(verdict.count),
     ...(verdict.level ? { level: verdict.level } : {}),
     ...(verdict.value === undefined ? {} : { value: verdict.value }),
     ...(verdict.total === undefined ? {} : { total: verdict.total }),
@@ -1896,15 +1884,6 @@ const setEvaluationStatus = (verdict: {
       (props.selectedTab === "custom" &&
         props.isAggregationEnabled &&
         groupBy.some((f) => !!f && f.trim() !== "")),
-    reason: verdict.level
-      ? t("alerts.previewEvaluation.reasonLevel", {
-          reason: sentence,
-          level:
-            verdict.level === "critical"
-              ? t("alerts.previewEvaluation.levelCritical")
-              : t("alerts.previewEvaluation.levelWarning"),
-        })
-      : sentence,
   };
 };
 
@@ -1923,7 +1902,6 @@ const evaluateAndSetStatus = (
       count: resultCount,
       atLeast,
       wouldTrigger: resultCount > 0,
-      comparison: "",
       total,
     });
     return;
@@ -1939,12 +1917,10 @@ const evaluateAndSetStatus = (
     evaluationStatus.value = null;
     return;
   }
-  const gate = evaluateCountGate(resultCount);
   setEvaluationStatus({
     count: resultCount,
     atLeast,
-    wouldTrigger: gate.passes,
-    comparison: gate.comparison,
+    wouldTrigger: evaluateCountGate(resultCount),
     value,
     total,
   });
@@ -2051,7 +2027,7 @@ const writePromqlVerdict = (criticalCount: number, firingCount: number, atLeast:
   const hasWarningBand =
     finiteThreshold(props.formData.query_condition?.promql_warning_value) !== null;
 
-  const criticalGate = evaluateCountGate(criticalCount);
+  const criticalPasses = evaluateCountGate(criticalCount);
   const forecast = props.formData._ui?.forecast;
   if (forecast) {
     // The summary states nothing until the horizon is usable, and the verdict must not contradict it.
@@ -2060,7 +2036,7 @@ const writePromqlVerdict = (criticalCount: number, firingCount: number, atLeast:
       return;
     }
     evaluationStatus.value = {
-      wouldTrigger: criticalGate.passes,
+      wouldTrigger: criticalPasses,
       reason: t("alerts.forecast.previewReason", {
         count: criticalCount,
         threshold: forecast.T,
@@ -2069,12 +2045,11 @@ const writePromqlVerdict = (criticalCount: number, firingCount: number, atLeast:
     };
     return;
   }
-  if (criticalGate.passes) {
+  if (criticalPasses) {
     setEvaluationStatus({
       count: criticalCount,
       atLeast,
       wouldTrigger: true,
-      comparison: criticalGate.comparison,
       level: hasWarningBand ? "critical" : null,
     });
     return;
@@ -2083,8 +2058,7 @@ const writePromqlVerdict = (criticalCount: number, firingCount: number, atLeast:
   // The badge reports the widest count actually gated, so a near-miss explains
   // itself. With no warning band firingCount === criticalCount, and the backend
   // never consults the second gate at all — hence `hasWarningBand &&`.
-  const firingGate = evaluateCountGate(firingCount);
-  const firesWarning = hasWarningBand && firingGate.passes;
+  const firesWarning = hasWarningBand && evaluateCountGate(firingCount);
   // A quiet count from a sample says nothing about the series not drawn.
   if (atLeast && !firesWarning) {
     evaluationStatus.value = null;
@@ -2094,7 +2068,6 @@ const writePromqlVerdict = (criticalCount: number, firingCount: number, atLeast:
     count: firingCount,
     atLeast,
     wouldTrigger: firesWarning,
-    comparison: firingGate.comparison,
     level: firesWarning ? "warning" : null,
   });
 };

@@ -77,6 +77,15 @@ describe("backtestWindows", () => {
     zo_sql_val: value,
   });
 
+  // The hours of the day, oldest first, in which some check fired.
+  const firedHours = (result: ReturnType<typeof backtestWindows>, startMs = START) => [
+    ...new Set(
+      result.checks
+        .filter((c) => c.fired)
+        .map((c) => Math.min(23, Math.floor((c.atMs - startMs) / 3_600_000))),
+    ),
+  ];
+
   it.each([
     {
       name: "period 10, frequency 5 counts 288 checks, not 144",
@@ -123,7 +132,7 @@ describe("backtestWindows", () => {
     expect(checkTimesMs).toEqual([Date.UTC(2026, 10, 5, 8, 0)]);
     const result = backtestWindows([at("07:55", 6)], { ...options, checkTimesMs: checkTimesMs! });
     expect(result).toMatchObject({ total: 1, fired: 1 });
-    expect(result.hours[8]).toBe(true);
+    expect(firedHours(result)).toEqual([8]);
   });
 
   it("counts the windows that reach the limit and marks their hours", () => {
@@ -135,9 +144,7 @@ describe("backtestWindows", () => {
     const result = backtestWindows(rows, options);
     expect(result.total).toBe(144);
     expect(result.fired).toBe(2);
-    expect(result.hours[0]).toBe(true);
-    expect(result.hours[5]).toBe(true);
-    expect(result.hours.filter(Boolean)).toHaveLength(2);
+    expect(firedHours(result)).toEqual([0, 5]);
   });
 
   it("adds up the events the day's rows hold", () => {
@@ -149,7 +156,7 @@ describe("backtestWindows", () => {
       [{ zo_sql_key: (START + 3_600_000) * 1000, zo_sql_val: 9 }],
       options,
     );
-    expect(result.hours[1]).toBe(true);
+    expect(firedHours(result)).toEqual([1]);
   });
 
   it("treats windows with no events as zero, so a fewer-than limit fires in them", () => {
@@ -158,7 +165,7 @@ describe("backtestWindows", () => {
       operator: "<",
     });
     expect(result.fired).toBe(143);
-    expect(result.hours.every(Boolean)).toBe(true);
+    expect(firedHours(result)).toHaveLength(24);
   });
 
   it("marks only the hours that hold an empty window for a fewer-than limit", () => {
@@ -168,8 +175,7 @@ describe("backtestWindows", () => {
     }));
     const result = backtestWindows(busyFirstHour, { ...options, operator: "<" });
     expect(result.fired).toBe(138);
-    expect(result.hours[0]).toBe(false);
-    expect(result.hours.slice(1).every(Boolean)).toBe(true);
+    expect(firedHours(result)).toEqual(Array.from({ length: 23 }, (_, i) => i + 1));
   });
 
   it("places buckets that start before an unaligned look-back start", () => {
@@ -182,8 +188,7 @@ describe("backtestWindows", () => {
       startMs: START + 4 * 60_000,
       operator: "<",
     });
-    expect(result.hours.filter(Boolean)).toHaveLength(1);
-    expect(result.hours[12]).toBe(true);
+    expect(firedHours(result, START + 4 * 60_000)).toEqual([12]);
   });
 });
 
@@ -264,9 +269,9 @@ describe("realtimeDay", () => {
     ];
     const day = realtimeDay(rows, { startMs: START, hours: 24 });
     expect(day.events).toBe(42);
-    expect(day.hours[0]).toBe(true);
-    expect(day.hours[5]).toBe(true);
-    expect(day.hours.filter(Boolean)).toHaveLength(2);
+    expect(day.perHour[0]).toBe(30);
+    expect(day.perHour[5]).toBe(12);
+    expect(day.perHour.filter((n) => n > 0)).toHaveLength(2);
     expect(day.windows).toEqual([
       { events: 30, minutes: 60 },
       { events: 12, minutes: 60 },
@@ -277,65 +282,39 @@ describe("realtimeDay", () => {
 describe("dailyVolume", () => {
   it.each([
     {
-      name: "real-time: every event",
-      day: { events: 53_932, fired: 0, alerts: 0 },
-      realTime: true,
+      name: "every event",
+      day: { events: 53_932, windows: [{ events: 53_932, minutes: 60 }] },
       expected: { count: 54_000, noisy: true, notifications: 54_000 },
     },
     {
-      name: "real-time: a quiet day",
-      day: { events: 12, fired: 0, alerts: 0 },
-      realTime: true,
+      name: "a quiet day",
+      day: { events: 12, windows: [{ events: 12, minutes: 60 }] },
       expected: { count: 12, noisy: false, notifications: 12 },
     },
     {
-      name: "real-time with a 10-minute wait: at most six in each busy hour",
+      name: "with a 10-minute wait: at most six in each busy hour",
       day: {
         events: 53_932,
-        fired: 0,
-        alerts: 0,
         windows: [
           { events: 53_930, minutes: 60 },
           { events: 2, minutes: 60 },
         ],
       },
-      realTime: true,
       silence: 10,
       expected: { count: 54_000, noisy: true, notifications: 8 },
     },
     {
-      name: "real-time with a wait: never more than the events",
-      day: { events: 3, fired: 0, alerts: 0, windows: [{ events: 3, minutes: 60 }] },
-      realTime: true,
+      name: "with a wait: never more than the events",
+      day: { events: 3, windows: [{ events: 3, minutes: 60 }] },
       silence: 10,
       expected: { count: 3, noisy: false, notifications: 3 },
     },
     {
-      name: "real-time with a wait and no hours known: the whole day",
-      day: { events: 900, fired: 0, alerts: 0 },
-      realTime: true,
-      silence: 60,
-      expected: { count: 900, noisy: false, notifications: 24 },
-    },
-    {
-      name: "real-time: nothing matched",
-      day: { events: 0, fired: 0, alerts: 0 },
-      realTime: true,
+      name: "nothing matched",
+      day: { events: 0, windows: [] },
       expected: null,
     },
-    {
-      name: "scheduled: firing checks the throttle held",
-      day: { events: 900, fired: 1_440, alerts: 48 },
-      realTime: false,
-      expected: { count: 1_400, noisy: false },
-    },
-    {
-      name: "scheduled: every firing check notified",
-      day: { events: 900, fired: 3, alerts: 3 },
-      realTime: false,
-      expected: null,
-    },
-  ])("$name", ({ day, realTime, silence, expected }) => {
-    expect(dailyVolume(day, realTime, silence)).toEqual(expected);
+  ])("$name", ({ day, silence, expected }) => {
+    expect(dailyVolume(day, silence)).toEqual(expected);
   });
 });

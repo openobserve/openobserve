@@ -17,8 +17,6 @@ import type { I18nKey } from "@/types/i18n";
 import type { AlertSectionId } from "./alertFormSections";
 import { isLibraryAttribute } from "@/components/alertLibrary/libraryInstall";
 
-/** add = its own "+ name" link at its control; more = named on the More options line; smart = more, and a suggestion may offer it. */
-export type AlertSettingTier = "add" | "more" | "smart";
 export type AlertKind = "scheduled" | "realtime" | "anomaly" | "composite";
 export type AlertQueryShape = "filters" | "sql" | "promql" | "anomaly" | "composite";
 
@@ -30,7 +28,6 @@ export type AlertSettingId =
   | "forecast"
   | "compareWithPast"
   | "holdFor"
-  | "anomalySql"
   | "anomalyRetrain"
   | "anomalyDirection"
   | "anomalyWindow"
@@ -57,10 +54,6 @@ export type AlertSettingId =
 export interface AlertSettingTierDef {
   id: AlertSettingId;
   section: AlertSectionId;
-  tier: AlertSettingTier;
-  nameKey: I18nKey;
-  /** The More options note's name, where the bare name would read as a state already set. */
-  noteKey?: I18nKey;
   /** The owning step renders its "+ name" link beside the control it extends. */
   inline?: boolean;
   /** Lives folded in Alert Rules; every other setting without `inline` lives on the Advanced tab. */
@@ -73,8 +66,6 @@ export interface AlertTierContext {
   incidentsEnabled: boolean;
   oncallEnabled: boolean;
   suppressRepeatsEnabled: boolean;
-  /** False until a stream gives the builder a query to show, and fields to group by. */
-  generatedSql?: boolean;
 }
 
 /** The form fields the tier rules read; structural, so the loosely typed form fits. */
@@ -115,7 +106,6 @@ export interface AlertTierForm {
 }
 
 export interface AnomalyTierForm {
-  query_mode?: string;
   retrain_interval_days?: unknown;
   alert_direction?: string;
   alert_window_buckets?: unknown;
@@ -132,63 +122,37 @@ export interface AlertTierValues {
   anomaly: AnomalyTierForm | null;
 }
 
-const tierDef = (
-  id: AlertSettingId,
-  section: AlertSectionId,
-  tier: AlertSettingTier,
-  nameKey: I18nKey,
-  extra: Omit<Partial<AlertSettingTierDef>, "id" | "section" | "tier" | "nameKey"> = {},
-): AlertSettingTierDef => ({ id, section, tier, nameKey, ...extra });
-
-// One fixed home each: `rules` and `inline` in Alert Rules, the rest on the Advanced tab, in this order.
+// One fixed home each: `rules` and `inline` in Alert Rules, the rest on the Advanced tab.
 export const ALERT_SETTING_TIERS: readonly AlertSettingTierDef[] = [
-  tierDef("holdFor", "condition", "smart", "alerts.tiers.names.holdFor", { rules: true }),
-  tierDef("groupBy", "condition", "more", "alerts.tiers.names.groupBy", { rules: true }),
-  tierDef("compareWithPast", "condition", "more", "alerts.tiers.names.compareWithPast"),
-  tierDef("vrl", "condition", "more", "alerts.tiers.names.vrl", { inline: true }),
-  tierDef("ruleExpression", "condition", "smart", "alerts.tiers.names.queryComparison"),
-  tierDef("anomalyDirection", "condition", "smart", "alerts.tiers.names.anomalyDirection"),
-  tierDef("anomalyWindow", "condition", "more", "alerts.tiers.names.anomalyWindow"),
-  tierDef(
-    "compositeWarningCounts",
-    "condition",
-    "more",
-    "alerts.tiers.names.compositeWarningCounts",
-    { rules: true },
-  ),
-  tierDef("compositeStalePolicy", "condition", "more", "alerts.tiers.names.compositeStalePolicy", {
-    rules: true,
-  }),
-  tierDef("warning", "condition", "add", "alerts.tiers.add.warning", { inline: true }),
-  tierDef("forecast", "condition", "add", "alerts.tiers.add.forecast", { inline: true }),
-  tierDef("anomalySql", "condition", "add", "alerts.tiers.add.anomalySql", { inline: true }),
-  tierDef("anomalyRetrain", "condition", "add", "alerts.tiers.add.anomalyRetrain", {
-    inline: true,
-  }),
-  tierDef("cooldown", "condition", "more", "alerts.form.remind.label", { rules: true }),
-  tierDef("keepFiring", "condition", "smart", "alerts.tiers.names.keepFiring", { rules: true }),
-  tierDef("suppressRepeats", "condition", "more", "alerts.tiers.names.suppressRepeats", {
-    rules: true,
-  }),
-  tierDef("recovery", "notify", "smart", "alerts.tiers.names.recovery", { rules: true }),
-  tierDef("warningDestinations", "notify", "smart", "alerts.tiers.names.warningDestinations", {
-    rules: true,
-  }),
-  tierDef("oncall", "notify", "smart", "alerts.tiers.names.oncall"),
-  tierDef("anomalyRecordOnly", "notify", "more", "alerts.tiers.names.anomalyRecordOnly", {
-    noteKey: "alerts.tiers.notes.anomalyRecordOnly",
-    rules: true,
-  }),
-  tierDef("createsIncident", "notify", "add", "alerts.tiers.add.createsIncident", { rules: true }),
-  tierDef("template", "notify", "add", "alerts.tiers.add.template"),
-  tierDef("rowTemplate", "notify", "add", "alerts.tiers.add.rowTemplate"),
-  tierDef("variables", "notify", "add", "alerts.tiers.add.variables"),
-  tierDef("anomalyTemplate", "notify", "add", "alerts.tiers.add.anomalyTemplate"),
-  tierDef("tags", "notify", "more", "alerts.tiers.names.tags"),
-  tierDef("priority", "notify", "smart", "alerts.tiers.names.priority"),
-  tierDef("anomalyTags", "notify", "more", "alerts.tiers.names.anomalyTags"),
-  tierDef("anomalyPriority", "notify", "more", "alerts.tiers.names.anomalyPriority"),
-  tierDef("description", "notify", "add", "alerts.tiers.add.description"),
+  { id: "holdFor", section: "condition", rules: true },
+  { id: "groupBy", section: "condition", rules: true },
+  { id: "compareWithPast", section: "condition" },
+  { id: "vrl", section: "condition", inline: true },
+  { id: "ruleExpression", section: "condition" },
+  { id: "anomalyDirection", section: "condition" },
+  { id: "anomalyWindow", section: "condition" },
+  { id: "compositeWarningCounts", section: "condition", rules: true },
+  { id: "compositeStalePolicy", section: "condition", rules: true },
+  { id: "warning", section: "condition", inline: true },
+  { id: "forecast", section: "condition", inline: true },
+  { id: "anomalyRetrain", section: "condition", inline: true },
+  { id: "cooldown", section: "condition", rules: true },
+  { id: "keepFiring", section: "condition", rules: true },
+  { id: "suppressRepeats", section: "condition", rules: true },
+  { id: "recovery", section: "notify", rules: true },
+  { id: "warningDestinations", section: "notify", rules: true },
+  { id: "oncall", section: "notify" },
+  { id: "anomalyRecordOnly", section: "notify", rules: true },
+  { id: "createsIncident", section: "notify", rules: true },
+  { id: "template", section: "notify" },
+  { id: "rowTemplate", section: "notify" },
+  { id: "variables", section: "notify" },
+  { id: "anomalyTemplate", section: "notify" },
+  { id: "tags", section: "notify" },
+  { id: "priority", section: "notify" },
+  { id: "anomalyTags", section: "notify" },
+  { id: "anomalyPriority", section: "notify" },
+  { id: "description", section: "notify" },
 ];
 
 /** The settings each section's Optional Settings group holds, in row order. */
@@ -233,14 +197,7 @@ export const OPTIONAL_ITEM_NAMES: Record<OptionalItemId, I18nKey> = {
   warningDestinations: "alerts.tiers.names.warningDestinations",
 };
 
-// Composite is the one kind whose More options line puts Must last after its own settings.
-const COMPOSITE_MORE_ORDER: readonly AlertSettingId[] = [
-  "compositeWarningCounts",
-  "compositeStalePolicy",
-  "holdFor",
-];
-// A setting with no row while another one is set: forecast replaces the query, custom SQL the generated one,
-// record only the message.
+// A setting with no row while another one is set: forecast replaces the query, record only the message.
 const REPLACED_BY: Partial<Record<AlertSettingId, AlertSettingId>> = {
   ruleExpression: "forecast",
   anomalyTemplate: "anomalyRecordOnly",
@@ -262,12 +219,6 @@ export interface AlertTierState {
   expanded: (section: AlertSectionId) => boolean;
 }
 
-export interface AlertSectionTierView {
-  /** Available, unset, unrevealed Alert Rules settings: the More options line names them all. */
-  more: AlertSettingTierDef[];
-  expanded: boolean;
-}
-
 const defOf = (id: AlertSettingId) => ALERT_SETTING_TIERS.find((d) => d.id === id);
 const has = (v: unknown) => v !== undefined && v !== null && v !== "";
 const filled = (list: unknown[] | undefined) => (list ?? []).some(has);
@@ -278,7 +229,6 @@ export function alertTierContext(input: {
   incidentsEnabled: boolean;
   oncallEnabled: boolean;
   suppressRepeatsEnabled: boolean;
-  generatedSql?: boolean;
 }): AlertTierContext {
   const { isRealTime, queryType, ...flags } = input;
   const kind: AlertKind =
@@ -298,7 +248,7 @@ export function tierAvailable(id: AlertSettingId, ctx: AlertTierContext): boolea
   const scheduled = ctx.kind === "scheduled";
   switch (id) {
     case "groupBy":
-      return scheduled && ctx.shape === "filters" && ctx.generatedSql !== false;
+      return scheduled && ctx.shape === "filters";
     case "vrl":
     case "compareWithPast":
       return scheduled && ctx.shape === "sql";
@@ -318,7 +268,6 @@ export function tierAvailable(id: AlertSettingId, ctx: AlertTierContext): boolea
       return ctx.kind !== "anomaly" && ctx.incidentsEnabled;
     case "oncall":
       return ctx.kind !== "anomaly" && ctx.oncallEnabled;
-    case "anomalySql":
     case "anomalyRetrain":
     case "anomalyDirection":
     case "anomalyWindow":
@@ -335,7 +284,7 @@ export function tierAvailable(id: AlertSettingId, ctx: AlertTierContext): boolea
   }
 }
 
-/** Availability for this alert as filled in: the one rule both the line and the rows read. */
+/** Availability for this alert as filled in: the one rule the rows read. */
 export function tierApplies(
   id: AlertSettingId,
   ctx: AlertTierContext,
@@ -347,8 +296,6 @@ export function tierApplies(
 
 function anomalyIsSet(id: AlertSettingId, a: AnomalyTierForm): boolean {
   switch (id) {
-    case "anomalySql":
-      return a.query_mode === "custom_sql";
     case "anomalyRetrain":
       return (
         has(a.retrain_interval_days) &&
@@ -445,18 +392,6 @@ export function isTierVisible(id: AlertSettingId, state: AlertTierState): boolea
   return !!def.rules && state.available(id) && state.expanded(def.section);
 }
 
-export function sectionTierView(
-  section: AlertSectionId,
-  state: AlertTierState,
-): AlertSectionTierView {
-  const own = ALERT_SETTING_TIERS.filter((d) => d.section === section && state.available(d.id));
-  const more = inMoreOrder(
-    own.filter((d) => d.rules && !state.isSet(d.id) && !state.revealed.has(d.id)),
-    state,
-  );
-  return { more, expanded: state.expanded(section) };
-}
-
 export type AdvancedGroupId = "message" | "condition" | "organize";
 /** The Advanced tab's cards and their rows, in row order; every Advanced-home setting is in one. */
 export const ADVANCED_GROUPS: Record<AdvancedGroupId, readonly AlertSettingId[]> = {
@@ -469,15 +404,3 @@ export const ADVANCED_GROUP_NAMES: Record<AdvancedGroupId, I18nKey> = {
   condition: "alerts.sections.advanced.condition",
   organize: "alerts.sections.advanced.organize",
 };
-
-export const advancedGroupOf = (id: AlertSettingId): AdvancedGroupId | undefined =>
-  (Object.keys(ADVANCED_GROUPS) as AdvancedGroupId[]).find((g) => ADVANCED_GROUPS[g].includes(id));
-
-function inMoreOrder(
-  defs: AlertSettingTierDef[],
-  state: Pick<AlertTierState, "available">,
-): AlertSettingTierDef[] {
-  if (!state.available("compositeWarningCounts")) return defs;
-  const rank = (d: AlertSettingTierDef) => COMPOSITE_MORE_ORDER.indexOf(d.id);
-  return [...defs].sort((a, b) => rank(a) - rank(b));
-}

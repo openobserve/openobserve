@@ -106,7 +106,7 @@ export function scopeLibraryFile(
     promql: asText(query.promql),
     warnings: [],
   };
-  // applyScope drops the skip reason; an unnarrowed alert would fire for every service.
+  // scopePrefill reports why it could not narrow; an unnarrowed alert would fire for every service.
   const { prefill, reason } = scopePrefill(base, scope);
   if (reason) throw new ScopeUnsupportedError();
   if (prefill === base) return file;

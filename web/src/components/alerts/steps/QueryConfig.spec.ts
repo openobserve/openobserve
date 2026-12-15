@@ -2688,17 +2688,16 @@ describe("QueryConfig.vue", () => {
       ],
     ])("the per-group question for %s", (_case, qc, form, offered, labels, titleKey) => {
       remount({ ...sectioned, ...qc }, form);
-      const q = wrapper.vm.groupQuestion;
-      expect(q.offered).toBe(offered);
       // The builder's toggle shows only once a field is picked in the Per picker.
       expect(host.find('[data-test="add-alert-group-question"]').exists()).toBe(offered);
       if (!offered) return;
-      expect(q.labels).toEqual(labels);
       // One fixed row label for every query kind; the per-kind wording lives in the toggle.
       expect(host.find('[data-test="add-alert-group-question-row"]').text()).toContain(
         t("alerts.form.group.grouped"),
       );
-      labels.forEach((label: string) => expect(wrapper.vm.groupEachLabel).toContain(label));
+      const each = host.find('[data-test="add-alert-group-question-each"]').text();
+      const shownLabels = labels.length ? labels : [t("alerts.form.group.row")];
+      shownLabels.forEach((label: string) => expect(each).toContain(label));
     });
 
     it("typing GROUP BY on a new SQL alert keeps one alert and leaves the SQL as typed", async () => {

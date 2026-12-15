@@ -149,7 +149,6 @@ export function useAlertAiDraft(folder: () => string = () => "default"): AlertAi
   };
 
   const ai = useAiDraft<AlertProposal>({
-    kind: "alert",
     tool: CREATE_ALERT_TOOL,
     schema: makeAlertProposalSchema(t),
     check,

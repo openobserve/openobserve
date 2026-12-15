@@ -18,6 +18,8 @@ import { mount, flushPromises, VueWrapper } from "@vue/test-utils";
 import { nextTick } from "vue";
 import PreviewAlert from "./PreviewAlert.vue";
 import i18n from "@/locales";
+import type { TranslateFn } from "@/types/i18n";
+import { previewVerdictSentence } from "@/utils/alerts/alertReadBack";
 import store from "@/test/unit/helpers/store";
 
 vi.mock("../dashboards/PanelSchemaRenderer.vue", () => ({
@@ -85,6 +87,8 @@ import alertsService from "@/services/alerts";
 import { queryClient } from "@/composables/query/queryClient";
 import { ALERT_FORM_CONTEXT_KEY } from "./alertFormContext";
 
+const t = i18n.global.t as unknown as TranslateFn;
+
 const baseFormData = () => ({
   stream_name: "test-stream",
   stream_type: "logs",
@@ -122,77 +126,62 @@ async function mountComp(props: Record<string, any> = {}) {
 // ---------------------------------------------------------------------------
 // Shared verdict harness
 //
-// `expectVerdict`, `tr` and `emitResultMetadata` were originally scoped inside
-// describe("PreviewAlert - PromQL verdict"). They are hoisted here verbatim so
-// the SQL-verdict block below can assert badge sentences the same way, rather
-// than growing a second, divergent copy.
+// Used by the PromQL and the SQL verdict blocks, so both assert the sentence the
+// user reads the same way.
 // ---------------------------------------------------------------------------
 
-const P = "alerts.previewEvaluation.";
+/** The sentence the rail shows for the current verdict, read from the form the way AddAlert does. */
+const sentenceOf = (w: VueWrapper<any>): string => {
+  const fd = w.props("formData") as any;
+  const type = (w.props("selectedTab") as string) || "custom";
+  return previewVerdictSentence(
+    w.vm.evaluationStatus,
+    {
+      ...fd,
+      is_real_time: String(fd.is_real_time ?? "false"),
+      query_condition: { ...fd.query_condition, type },
+    },
+    t,
+    { countsEvents: type === "custom" && !w.props("isAggregationEnabled") },
+  );
+};
 
-/**
- * Label fragments the badge sentence is built from. Pinned as KEYS, never as
- * English text: a label hardcoded in the component renders identically to a
- * translated one, so only resolving through i18n here can tell them apart.
- *
- * `matchingSeries` / `matchingSeriesPlural` do not exist yet — they are part of
- * the fix, and must be added to every file in src/locales/languages (there is a
- * parity test for that in localeMessages.spec.ts).
- */
-const LABEL_KEYS = {
-  series: ["matchingSeries", "matchingSeriesPlural"],
-  dataPoints: ["dataPoint", "dataPoints"],
-  rows: ["row", "rows"],
-  groups: ["matchingGroup", "matchingGroups"],
+/** How each kind of count reads in the sentence; PromQL words a quiet zero as "no series". */
+const COUNTED = {
+  series: (n: number, trigger: boolean) =>
+    !trigger && n === 0 ? "no series" : `${n} ${t("alerts.verdict.series", n)}`,
+  events: (n: number) => `${n} ${t("alerts.verdict.events", n)}`,
+  rows: (n: number) => `${n} ${t("alerts.verdict.rows", n)}`,
+  groups: (n: number) => `${n} ${t("alerts.verdict.groups", n)}`,
 } as const;
 
-/** Severity words for the level suffix — also new keys added by the fix. */
-const LEVEL_KEYS = { critical: "levelCritical", warning: "levelWarning" } as const;
-
-const tr = (key: string, args?: Record<string, unknown>) =>
-  args ? i18n.global.t(`${P}${key}` as never, args as never) : i18n.global.t(`${P}${key}` as never);
-
 /**
- * Assert a verdict by REBUILDING the expected sentence from the i18n templates
- * and label keys, so a copy edit to a template does not break a dozen tests for
- * no behavioural reason, and so a label that never went through i18n is caught.
+ * Assert a verdict by the sentence the user reads: whether it fires, what it counted and the noun.
  *
- * `level` names the severity the badge must report. It is asserted only where a
- * warning band exists — an alert with a single band has nothing to disambiguate,
- * and the sentence must then carry no severity word at all.
+ * `level` names the severity the sentence must report. Only a fired warning says its name: a
+ * critical one reads with the critical limit, and a single band has nothing to disambiguate.
  */
 const expectVerdict = (
   w: VueWrapper<any>,
   opts: {
     matched: number;
-    gate: string;
     trigger: boolean;
-    label?: keyof typeof LABEL_KEYS;
-    level?: keyof typeof LEVEL_KEYS | null;
+    label?: keyof typeof COUNTED;
+    level?: "critical" | "warning" | null;
   },
 ) => {
   expect(w.vm.evaluationStatus).toBeTruthy();
   expect(w.vm.evaluationStatus?.wouldTrigger).toBe(opts.trigger);
+  expect(w.vm.evaluationStatus?.count).toBe(opts.matched);
+  expect(w.vm.evaluationStatus?.level ?? null).toBe(opts.level ?? null);
 
-  const [singular, plural] = LABEL_KEYS[opts.label ?? "series"];
-  const args = {
-    count: opts.matched,
-    label: tr(opts.matched === 1 ? singular : plural),
-    comparison: opts.gate,
-  };
-  const sentence = opts.trigger ? tr("reasonMatch", args) : tr("reasonNoMatch", args);
-  const reason = w.vm.evaluationStatus?.reason as string;
-
-  if (!opts.level) {
-    // Exact: no severity word, no stray text.
-    expect(reason).toBe(sentence);
-    return;
-  }
-
-  const other = opts.level === "critical" ? "warning" : "critical";
-  expect(reason).toContain(sentence);
-  expect(reason).toContain(tr(LEVEL_KEYS[opts.level]));
-  expect(reason).not.toContain(tr(LEVEL_KEYS[other]));
+  const sentence = sentenceOf(w);
+  expect(sentence).toMatch(opts.trigger ? /^Would (alert|fire)/ : /^(Quiet now|Would not fire)/);
+  // The space before keeps "4 rows" from passing on "14 rows".
+  expect(sentence).toContain(` ${COUNTED[opts.label ?? "series"](opts.matched, opts.trigger)}`);
+  const warning = t("alerts.previewEvaluation.levelWarning");
+  if (opts.level === "warning") expect(sentence).toContain(warning);
+  else expect(sentence).not.toContain(warning);
 };
 
 /** Drive the real template wiring, not the handler directly. */
@@ -1112,7 +1101,7 @@ describe("PreviewAlert - PromQL verdict", () => {
     await emitSeries(w, threeNodes());
 
     // One of three nodes is over 80, and the count gate wants >= 1.
-    expectVerdict(w, { matched: 1, gate: "1 >= 1", trigger: true });
+    expectVerdict(w, { matched: 1, trigger: true });
     w.unmount();
   });
 
@@ -1125,7 +1114,7 @@ describe("PreviewAlert - PromQL verdict", () => {
     expect(w.vm.evaluationStatus).toBeNull();
     renderer.vm.$emit("loading-state-change", false);
     await nextTick();
-    expectVerdict(w, { matched: 1, gate: "1 >= 1", trigger: true });
+    expectVerdict(w, { matched: 1, trigger: true });
     w.unmount();
   });
 
@@ -1136,7 +1125,7 @@ describe("PreviewAlert - PromQL verdict", () => {
 
     // Zero matches is the common, informative case — it must be REPORTED, not
     // dropped on the floor leaving the badge blank (or stale from the last run).
-    expectVerdict(w, { matched: 0, gate: "0 >= 1", trigger: false });
+    expectVerdict(w, { matched: 0, trigger: false });
     w.unmount();
   });
 
@@ -1149,7 +1138,7 @@ describe("PreviewAlert - PromQL verdict", () => {
     await emitSeries(w, threeNodes());
 
     // Three series came back, but only one is over 80, and the alert wants two.
-    expectVerdict(w, { matched: 1, gate: "1 >= 2", trigger: false });
+    expectVerdict(w, { matched: 1, trigger: false });
     w.unmount();
   });
 
@@ -1191,7 +1180,7 @@ describe("PreviewAlert - PromQL verdict", () => {
 
     await emitSeries(w, seriesPayload({ name: "node-a", data }));
 
-    expectVerdict(w, { matched: matched as number, gate: `${matched} >= 1`, trigger: !!matched });
+    expectVerdict(w, { matched: matched as number, trigger: !!matched });
     w.unmount();
   });
 
@@ -1226,7 +1215,7 @@ describe("PreviewAlert - PromQL verdict", () => {
       },
     });
 
-    expectVerdict(w, { matched: 1, gate: "1 >= 1", trigger: true });
+    expectVerdict(w, { matched: 1, trigger: true });
     w.unmount();
   });
 
@@ -1243,7 +1232,7 @@ describe("PreviewAlert - PromQL verdict", () => {
       );
 
       // node-b contributes nothing; node-a is the only match.
-      expectVerdict(w, { matched: 1, gate: "1 >= 1", trigger: true });
+      expectVerdict(w, { matched: 1, trigger: true });
       expect(errorSpy).not.toHaveBeenCalled();
     } finally {
       errorSpy.mockRestore();
@@ -1259,7 +1248,7 @@ describe("PreviewAlert - PromQL verdict", () => {
 
     await emitSeries(w, seriesPayload(series("node-a", [null, null, null])));
 
-    expectVerdict(w, { matched: 0, gate: "0 >= 1", trigger: false });
+    expectVerdict(w, { matched: 0, trigger: false });
     w.unmount();
   });
 
@@ -1288,7 +1277,7 @@ describe("PreviewAlert - PromQL verdict", () => {
     );
 
     // Only the series whose LAST sample is a real number counts.
-    expectVerdict(w, { matched: 1, gate: "1 >= 1", trigger: true });
+    expectVerdict(w, { matched: 1, trigger: true });
     w.unmount();
   });
 
@@ -1298,7 +1287,7 @@ describe("PreviewAlert - PromQL verdict", () => {
 
     await emitSeries(w, seriesPayload(series("node-a", ["10.5", "85.5"])));
 
-    expectVerdict(w, { matched: 1, gate: "1 >= 1", trigger: true });
+    expectVerdict(w, { matched: 1, trigger: true });
     w.unmount();
   });
 
@@ -1312,7 +1301,7 @@ describe("PreviewAlert - PromQL verdict", () => {
 
     await emitSeries(w, seriesPayload(series("down", ["1", "0"]), series("up", ["5", "5"])));
 
-    expectVerdict(w, { matched: 1, gate: "1 >= 1", trigger: true });
+    expectVerdict(w, { matched: 1, trigger: true });
     w.unmount();
   });
 
@@ -1322,7 +1311,7 @@ describe("PreviewAlert - PromQL verdict", () => {
     await emitSeries(w, seriesPayload(series("a", ["-2", "-5"]), series("b", ["-1", "0"])));
 
     // 0 >= -1 counts; -5 does not.
-    expectVerdict(w, { matched: 1, gate: "1 >= 1", trigger: true });
+    expectVerdict(w, { matched: 1, trigger: true });
     w.unmount();
   });
 
@@ -1334,7 +1323,7 @@ describe("PreviewAlert - PromQL verdict", () => {
     await emitSeries(w, seriesPayload(series("node-a", ["9", "9"])));
 
     // A string compare would make "9" >= "80" true.
-    expectVerdict(w, { matched: 0, gate: "0 >= 1", trigger: false });
+    expectVerdict(w, { matched: 0, trigger: false });
     w.unmount();
   });
 
@@ -1348,7 +1337,7 @@ describe("PreviewAlert - PromQL verdict", () => {
       seriesPayload(series("exact", ["70", "80"]), series("under", ["70", "79"])),
     );
 
-    expectVerdict(w, { matched: 1, gate: "1 >= 1", trigger: true });
+    expectVerdict(w, { matched: 1, trigger: true });
     w.unmount();
   });
 
@@ -1360,7 +1349,7 @@ describe("PreviewAlert - PromQL verdict", () => {
     await emitSeries(w, seriesPayload(series("over", ["70", "85"]), series("exact", ["70", "80"])));
 
     // Strictly greater: 80 does not count. Falling through to a `>=` default would.
-    expectVerdict(w, { matched: 1, gate: "1 >= 1", trigger: true });
+    expectVerdict(w, { matched: 1, trigger: true });
     w.unmount();
   });
 
@@ -1368,7 +1357,7 @@ describe("PreviewAlert - PromQL verdict", () => {
     const w = await mountPromql({ condition: { column: "value", operator: "<=", value: 30 } });
     await emitSeries(w, threeNodes());
     // 20 and 10 are at or under 30; 85 is not.
-    expectVerdict(w, { matched: 2, gate: "2 >= 1", trigger: true });
+    expectVerdict(w, { matched: 2, trigger: true });
     w.unmount();
   });
 
@@ -1376,7 +1365,7 @@ describe("PreviewAlert - PromQL verdict", () => {
     const w = await mountPromql({ condition: { column: "value", operator: "<", value: 20 } });
     await emitSeries(w, threeNodes());
     // Strictly under 20: only node-c at 10 (node-a sits exactly on 20).
-    expectVerdict(w, { matched: 1, gate: "1 >= 1", trigger: true });
+    expectVerdict(w, { matched: 1, trigger: true });
     w.unmount();
   });
 
@@ -1393,7 +1382,7 @@ describe("PreviewAlert - PromQL verdict", () => {
       ),
     );
 
-    expectVerdict(w, { matched: 1, gate: "1 >= 1", trigger: true });
+    expectVerdict(w, { matched: 1, trigger: true });
     w.unmount();
   });
 
@@ -1403,7 +1392,7 @@ describe("PreviewAlert - PromQL verdict", () => {
       w,
       seriesPayload(series("equal", ["80", "85"]), series("hotter", ["80", "90"])),
     );
-    expectVerdict(w, { matched: 1, gate: "1 >= 1", trigger: true });
+    expectVerdict(w, { matched: 1, trigger: true });
     w.unmount();
   });
 
@@ -1411,7 +1400,7 @@ describe("PreviewAlert - PromQL verdict", () => {
     const w = await mountPromql({ condition: { column: "value", operator: "!=", value: 85 } });
     await emitSeries(w, threeNodes());
     // node-a (20) and node-c (10) differ from 85; node-b does not.
-    expectVerdict(w, { matched: 2, gate: "2 >= 1", trigger: true });
+    expectVerdict(w, { matched: 2, trigger: true });
     w.unmount();
   });
 
@@ -1437,7 +1426,7 @@ describe("PreviewAlert - PromQL verdict", () => {
 
     await emitSeries(w, threeNodes());
 
-    expectVerdict(w, { matched: 0, gate: "0 >= 1", trigger: false });
+    expectVerdict(w, { matched: 0, trigger: false });
     w.unmount();
   });
 
@@ -1466,7 +1455,7 @@ describe("PreviewAlert - PromQL verdict", () => {
 
     await emitSeries(w, threeNodes());
 
-    expectVerdict(w, { matched: 0, gate: "0 <= 0", trigger: true });
+    expectVerdict(w, { matched: 0, trigger: true });
     w.unmount();
   });
 
@@ -1484,7 +1473,7 @@ describe("PreviewAlert - PromQL verdict", () => {
 
     await emitSeries(w, threeNodes());
 
-    expectVerdict(w, { matched: 0, gate: "0 <= 0", trigger: true });
+    expectVerdict(w, { matched: 0, trigger: true });
     w.unmount();
   });
 
@@ -1516,7 +1505,7 @@ describe("PreviewAlert - PromQL verdict", () => {
 
     // criticalCount = 1 clears `1 >= 1`, so critical wins outright — the
     // warning-or-worse count of 2 is never consulted (critical is checked first).
-    expectVerdict(w, { matched: 1, gate: "1 >= 1", trigger: true, level: "critical" });
+    expectVerdict(w, { matched: 1, trigger: true, level: "critical" });
     w.unmount();
   });
 
@@ -1534,7 +1523,7 @@ describe("PreviewAlert - PromQL verdict", () => {
     // Nothing is critical, so `0 >= 1` fails and the warning-or-worse count (1) is
     // gated instead. Reporting WOULD NOT TRIGGER here is the same class of wrong
     // answer as the original defect: the backend does fire this alert.
-    expectVerdict(w, { matched: 1, gate: "1 >= 1", trigger: true, level: "warning" });
+    expectVerdict(w, { matched: 1, trigger: true, level: "warning" });
     w.unmount();
   });
 
@@ -1582,7 +1571,7 @@ describe("PreviewAlert - PromQL verdict", () => {
 
     // criticalCount 1 fails `1 >= 2`; warning-or-worse is 3 and clears `3 >= 2`.
     // The critical series is INCLUDED in that count — warning means "or worse".
-    expectVerdict(w, { matched: 3, gate: "3 >= 2", trigger: true, level: "warning" });
+    expectVerdict(w, { matched: 3, trigger: true, level: "warning" });
     w.unmount();
   });
 
@@ -1606,7 +1595,7 @@ describe("PreviewAlert - PromQL verdict", () => {
     // shown is the widest one actually gated, so the badge explains the near-miss
     // rather than reporting a critical count the chart does not visibly support.
     // No level FIRED, so no severity is named — naming one would imply it did.
-    expectVerdict(w, { matched: 2, gate: "2 >= 3", trigger: false, level: null });
+    expectVerdict(w, { matched: 2, trigger: false, level: null });
     w.unmount();
   });
 
@@ -1617,7 +1606,7 @@ describe("PreviewAlert - PromQL verdict", () => {
 
     await emitSeries(w, threeNodes());
 
-    expectVerdict(w, { matched: 1, gate: "1 >= 1", trigger: true, level: null });
+    expectVerdict(w, { matched: 1, trigger: true, level: null });
     w.unmount();
   });
 
@@ -1635,7 +1624,7 @@ describe("PreviewAlert - PromQL verdict", () => {
       seriesPayload(series("very-hot", ["88", "95"]), series("healthy", ["22", "20"])),
     );
 
-    expectVerdict(w, { matched: 1, gate: "1 >= 1", trigger: true, level: "critical" });
+    expectVerdict(w, { matched: 1, trigger: true, level: "critical" });
     w.unmount();
   });
 
@@ -1652,7 +1641,7 @@ describe("PreviewAlert - PromQL verdict", () => {
       seriesPayload({ name: "hot", data: [[T0, "85"]] }, { name: "cold", data: [[T0, "20"]] }),
     );
 
-    expectVerdict(w, { matched: 1, gate: "1 >= 1", trigger: true });
+    expectVerdict(w, { matched: 1, trigger: true });
     w.unmount();
   });
 
@@ -1672,7 +1661,7 @@ describe("PreviewAlert - PromQL verdict", () => {
         ),
       );
 
-      expectVerdict(w, { matched: 1, gate: "1 >= 1", trigger: true });
+      expectVerdict(w, { matched: 1, trigger: true });
       expect(errorSpy).not.toHaveBeenCalled();
     } finally {
       errorSpy.mockRestore();
@@ -1693,7 +1682,7 @@ describe("PreviewAlert - PromQL verdict", () => {
       series: [series("a", ["20"]), series("b", ["85"]), series("c", ["10"])],
     });
 
-    expect(w.vm.evaluationStatus?.reason ?? "").not.toContain("3 >= 1");
+    expect(w.vm.evaluationStatus?.count).not.toBe(3);
     w.unmount();
   });
 
@@ -1723,8 +1712,7 @@ describe("PreviewAlert - PromQL verdict", () => {
 
     for (const [name, payload] of shapes) {
       await emitSeries(w, payload);
-      const reason = w.vm.evaluationStatus?.reason ?? "";
-      expect(reason, name).not.toContain("3 >= 1");
+      expect(sentenceOf(w), name).not.toContain("3 series");
       expect(w.vm.evaluationStatus?.wouldTrigger, name).toBe(false);
     }
     w.unmount();
@@ -1746,13 +1734,13 @@ describe("PreviewAlert - PromQL verdict", () => {
 
     // The preview hardcodes chart type "line" for PromQL, which is what made the
     // series count come out labelled "data points".
-    expectVerdict(w, { matched: 2, gate: "2 >= 1", trigger: true });
-    expect(w.vm.evaluationStatus?.reason).not.toContain(tr("dataPoints"));
+    expectVerdict(w, { matched: 2, trigger: true });
+    expect(sentenceOf(w)).not.toContain(t("alerts.previewEvaluation.dataPoints"));
 
     // ...and the singular form too, which is the one the commonest alert produces.
     await emitSeries(w, seriesPayload(series("node-b", ["82", "85"])));
-    expectVerdict(w, { matched: 1, gate: "1 >= 1", trigger: true });
-    expect(w.vm.evaluationStatus?.reason).not.toContain(tr("dataPoint"));
+    expectVerdict(w, { matched: 1, trigger: true });
+    expect(sentenceOf(w)).not.toContain(t("alerts.previewEvaluation.dataPoint"));
     w.unmount();
   });
 
@@ -1764,29 +1752,29 @@ describe("PreviewAlert - PromQL verdict", () => {
     const original = JSON.parse(JSON.stringify(i18n.global.getLocaleMessage(EN)));
     i18n.global.mergeLocaleMessage(EN, {
       alerts: {
-        previewEvaluation: { matchingSeries: "SERIES_ONE", matchingSeriesPlural: "SERIES_MANY" },
+        verdict: { series: "SERIES_ONE | SERIES_MANY" },
       },
     });
 
     const w = await mountPromql({ condition: { column: "value", operator: ">=", value: 80 } });
     try {
       await emitSeries(w, seriesPayload(series("node-b", ["82", "85"])));
-      expect(w.vm.evaluationStatus?.reason).toContain("SERIES_ONE");
-      expect(w.vm.evaluationStatus?.reason).not.toContain("SERIES_MANY");
+      expect(sentenceOf(w)).toContain("SERIES_ONE");
+      expect(sentenceOf(w)).not.toContain("SERIES_MANY");
 
       await emitSeries(
         w,
         seriesPayload(series("node-b", ["82", "85"]), series("node-c", ["90", "91"])),
       );
-      expect(w.vm.evaluationStatus?.reason).toContain("SERIES_MANY");
-      expect(w.vm.evaluationStatus?.reason).not.toContain("SERIES_ONE");
+      expect(sentenceOf(w)).toContain("SERIES_MANY");
+      expect(sentenceOf(w)).not.toContain("SERIES_ONE");
     } finally {
       i18n.global.setLocaleMessage(EN, original);
       w.unmount();
     }
   });
 
-  it("still says data points for a builder-mode line chart", async () => {
+  it("still says events for a builder-mode line chart", async () => {
     // The label must key off PROMQL MODE, not off the chart type (every builder
     // preview is a line chart) and not off the presence of a promql_condition
     // (the form keeps one around after the user switches tabs).
@@ -1808,7 +1796,7 @@ describe("PreviewAlert - PromQL verdict", () => {
 
     await answerVerdict([{ hits: [{ zo_sql_num: 7 }] }]);
 
-    expectVerdict(w, { matched: 7, gate: "7 >= 5", trigger: true, label: "dataPoints" });
+    expectVerdict(w, { matched: 7, trigger: true, label: "events" });
     w.unmount();
   });
 
@@ -1819,6 +1807,7 @@ describe("PreviewAlert - PromQL verdict", () => {
 
     await emitSeries(w, threeNodes());
     const verdict = { ...w.vm.evaluationStatus };
+    const sentence = sentenceOf(w);
     expect(verdict.wouldTrigger).toBe(true);
 
     // PromQL resultMetaData carries query metadata only — no results at all — so
@@ -1827,7 +1816,7 @@ describe("PreviewAlert - PromQL verdict", () => {
     await emitResultMetadata(w, [[{ step: 15000000, trace_id: "x" }]]);
 
     expect(w.vm.evaluationStatus?.wouldTrigger).toBe(verdict.wouldTrigger);
-    expect(w.vm.evaluationStatus?.reason).toBe(verdict.reason);
+    expect(sentenceOf(w)).toBe(sentence);
     w.unmount();
   });
 
@@ -1841,7 +1830,7 @@ describe("PreviewAlert - PromQL verdict", () => {
     // answer — WOULD NOT TRIGGER — not a reason to keep showing the last one.
     await emitSeries(w, seriesPayload());
 
-    expectVerdict(w, { matched: 0, gate: "0 >= 1", trigger: false });
+    expectVerdict(w, { matched: 0, trigger: false });
     w.unmount();
   });
 
@@ -1855,8 +1844,8 @@ describe("PreviewAlert - PromQL verdict", () => {
       multiAlert: false,
     });
     await emitSeries(single, payload());
-    const singleReason = single.vm.evaluationStatus?.reason;
-    expectVerdict(single, { matched: 1, gate: "1 >= 1", trigger: true });
+    const singleSentence = sentenceOf(single);
+    expectVerdict(single, { matched: 1, trigger: true });
     single.unmount();
 
     const multi = await mountPromql({
@@ -1864,8 +1853,8 @@ describe("PreviewAlert - PromQL verdict", () => {
       multiAlert: true,
     });
     await emitSeries(multi, payload());
-    expectVerdict(multi, { matched: 1, gate: "1 >= 1", trigger: true });
-    expect(multi.vm.evaluationStatus?.reason).toBe(singleReason);
+    expectVerdict(multi, { matched: 1, trigger: true });
+    expect(sentenceOf(multi)).toBe(singleSentence);
     multi.unmount();
   });
 
@@ -1995,7 +1984,7 @@ describe("PreviewAlert - PromQL verdict", () => {
 
     await emitSeries(w, threeNodes());
 
-    expectVerdict(w, { matched: 0, gate: "0 >= 1", trigger: false, level: null });
+    expectVerdict(w, { matched: 0, trigger: false, level: null });
 
     // Same answer for every other spelling that cannot be a threshold: `" "`
     // trims to empty, `Number(true)` is 1 and `Number([5])` is 5, so a value that
@@ -2003,14 +1992,14 @@ describe("PreviewAlert - PromQL verdict", () => {
     for (const warningValue of [" ", "  \t ", "abc", true, false, [5], {}, null, NaN, Infinity]) {
       await setWarningValue(w, warningValue);
       await emitSeries(w, threeNodes());
-      expectVerdict(w, { matched: 0, gate: "0 >= 1", trigger: false, level: null });
+      expectVerdict(w, { matched: 0, trigger: false, level: null });
     }
 
     // Non-vacuous: a USABLE warning value on the same fixture does open the band,
     // so the assertions above are pinning the guard, not an inert code path.
     await setWarningValue(w, 50);
     await emitSeries(w, threeNodes());
-    expectVerdict(w, { matched: 1, gate: "1 >= 1", trigger: true, level: "warning" });
+    expectVerdict(w, { matched: 1, trigger: true, level: "warning" });
     w.unmount();
   });
 
@@ -2050,7 +2039,7 @@ describe("PreviewAlert - PromQL verdict", () => {
 
     await emitSeries(w, threeNodes());
 
-    expectVerdict(w, { matched: 0, gate: "0 >= 0", trigger: true });
+    expectVerdict(w, { matched: 0, trigger: true });
     w.unmount();
   });
 
@@ -2069,7 +2058,7 @@ describe("PreviewAlert - PromQL verdict", () => {
     });
     await emitSeries(eq, threeNodes());
     // One series is over 80 and the gate wants exactly one.
-    expectVerdict(eq, { matched: 1, gate: "1 == 1", trigger: true });
+    expectVerdict(eq, { matched: 1, trigger: true });
     eq.unmount();
 
     const ne = await mountPromql({
@@ -2079,7 +2068,7 @@ describe("PreviewAlert - PromQL verdict", () => {
     });
     await emitSeries(ne, threeNodes());
     // The count IS one, so "not equal to one" is false and the alert must not fire.
-    expectVerdict(ne, { matched: 1, gate: "1 != 1", trigger: false });
+    expectVerdict(ne, { matched: 1, trigger: false });
     ne.unmount();
   });
 
@@ -2092,7 +2081,7 @@ describe("PreviewAlert - PromQL verdict", () => {
     await emitSeries(w, threeNodes());
 
     expect(w.vm.evaluationStatus?.wouldTrigger).toBe(true);
-    expect(w.vm.evaluationStatus?.reason).toBe(tr("realTimeReason"));
+    expect(sentenceOf(w)).toBe("Fires on each matching event.");
     w.unmount();
   });
 
@@ -2126,7 +2115,7 @@ describe("PreviewAlert - PromQL verdict", () => {
     ]);
 
     // Only group "a" clears HAVING >= 10, and the count gate wants >= 1.
-    expectVerdict(w, { matched: 1, gate: "1 >= 1", trigger: true, label: "groups" });
+    expectVerdict(w, { matched: 1, trigger: true, label: "groups" });
     w.unmount();
   });
 
@@ -2147,7 +2136,7 @@ describe("PreviewAlert - PromQL verdict", () => {
 
     await emitResultMetadata(w, [[{ total: 7 }]]);
 
-    expectVerdict(w, { matched: 7, gate: "7 >= 5", trigger: true, label: "rows" });
+    expectVerdict(w, { matched: 7, trigger: true, label: "rows" });
     w.unmount();
   });
 
@@ -2168,7 +2157,7 @@ describe("PreviewAlert - PromQL verdict", () => {
 
     await emitResultMetadata(w, [[{ total: 0 }]]);
 
-    expectVerdict(w, { matched: 0, gate: "0 >= 5", trigger: false, label: "rows" });
+    expectVerdict(w, { matched: 0, trigger: false, label: "rows" });
     w.unmount();
   });
 
@@ -2213,13 +2202,14 @@ describe("PreviewAlert - PromQL verdict", () => {
 
     await emitResultMetadata(w, [[{ total: 7 }]]);
     const verdict = { ...w.vm.evaluationStatus };
+    const sentence = sentenceOf(w);
     // Without this the comparison below would hold vacuously on two nulls.
     expect(verdict.wouldTrigger).toBe(true);
 
     await emitSeries(w, threeNodes());
 
     expect(w.vm.evaluationStatus?.wouldTrigger).toBe(verdict.wouldTrigger);
-    expect(w.vm.evaluationStatus?.reason).toBe(verdict.reason);
+    expect(sentenceOf(w)).toBe(sentence);
     w.unmount();
   });
 });
@@ -2315,20 +2305,10 @@ describe("PreviewAlert - SQL verdict under streaming aggregates", () => {
   });
 
   /**
-   * The noun the badge counts in for every test in this block.
+   * The noun a SQL verdict counts in for every test in this block.
    *
-   * Named once rather than repeated two dozen times because it is NOT a property
-   * of frame arithmetic: it falls out of `mountSql`'s query being a bare
-   * aggregate, for which `result_schema` returns `group_by: []`, which makes
-   * `determineChartType` pick "table" (PreviewAlert.vue:207-210), which makes
-   * `resultLabelFor` say rows. The canonical `GROUP BY ns` alert would instead
-   * return one group_by column, land on :221-223, and be labelled "data points".
-   * A legitimate change to `determineChartType` should cost one line here.
-   *
-   * It is still asserted, not waived: `expectVerdict` rebuilds the whole badge
-   * sentence through i18n, and that exactness is load-bearing — several fixtures
-   * below reach the right VERDICT off the wrong COUNT, and the rebuilt sentence
-   * is the only thing that catches them.
+   * `expectVerdict` checks the count and its noun in the sentence, and that is
+   * load-bearing: several fixtures below reach the right VERDICT off the wrong COUNT.
    */
   const LABEL = "rows" as const;
 
@@ -2391,7 +2371,7 @@ describe("PreviewAlert - SQL verdict under streaming aggregates", () => {
     w = await mountSql({ threshold: 10 });
 
     await emitResultMetadata(w, [[plain(4), plain(3), plain(3)]]);
-    expectVerdict(w, { matched: 10, gate: "10 >= 10", trigger: true, label: LABEL });
+    expectVerdict(w, { matched: 10, trigger: true, label: LABEL });
 
     // The minimal two-frame shape, at the gate boundary.
     await w.setProps({
@@ -2402,7 +2382,7 @@ describe("PreviewAlert - SQL verdict under streaming aggregates", () => {
       },
     });
     await emitResultMetadata(w, [[plain(3), plain(4)]]);
-    expectVerdict(w, { matched: 7, gate: "7 >= 7", trigger: true, label: LABEL });
+    expectVerdict(w, { matched: 7, trigger: true, label: LABEL });
   });
 
   it("keeps summing plain partitions even when one is flagged is_partial", async () => {
@@ -2413,7 +2393,7 @@ describe("PreviewAlert - SQL verdict under streaming aggregates", () => {
 
     await emitResultMetadata(w, [[plain(3), plain(4, { is_partial: true })]]);
 
-    expectVerdict(w, { matched: 7, gate: "7 >= 7", trigger: true, label: LABEL });
+    expectVerdict(w, { matched: 7, trigger: true, label: LABEL });
   });
 
   it("keeps summing when every frame explicitly reports streaming_aggs: false", async () => {
@@ -2426,7 +2406,7 @@ describe("PreviewAlert - SQL verdict under streaming aggregates", () => {
       [plain(3, { streaming_aggs: false }), plain(4, { streaming_aggs: false })],
     ]);
 
-    expectVerdict(w, { matched: 7, gate: "7 >= 7", trigger: true, label: LABEL });
+    expectVerdict(w, { matched: 7, trigger: true, label: LABEL });
   });
 
   it("adds string totals instead of concatenating them", async () => {
@@ -2446,7 +2426,7 @@ describe("PreviewAlert - SQL verdict under streaming aggregates", () => {
 
     await emitResultMetadata(w, [[plain("10" as any), plain("2" as any)]]);
 
-    expectVerdict(w, { matched: 12, gate: "12 >= 50", trigger: false, label: LABEL });
+    expectVerdict(w, { matched: 12, trigger: false, label: LABEL });
   });
 
   it("leaves the aggregation branch's own total fallback summing", async () => {
@@ -2479,7 +2459,7 @@ describe("PreviewAlert - SQL verdict under streaming aggregates", () => {
     // No hits anywhere, so the branch reaches its Σ total fallback.
     await answerVerdict([plain(4), plain(3)]);
 
-    expectVerdict(w, { matched: 7, gate: "7 >= 7", trigger: true, label: "groups" });
+    expectVerdict(w, { matched: 7, trigger: true, label: "groups" });
   });
 
   it("sums plain frames on the generic fallback branch too", async () => {
@@ -2507,12 +2487,8 @@ describe("PreviewAlert - SQL verdict under streaming aggregates", () => {
 
     await emitResultMetadata(w, [[plain(3), plain(4)]]);
 
-    // Not LABEL: with no recognised tab the component never takes the
-    // `result_schema` path, so `dashboardPanelData.data.type` keeps its default
-    // "line" and the badge counts data points. Asserted as it really is — the
-    // point of this test is the arithmetic, and hardcoding LABEL here would be
-    // pinning a sentence this mount cannot produce.
-    expectVerdict(w, { matched: 7, gate: "7 >= 7", trigger: true, label: "dataPoints" });
+    // Not LABEL: with no recognised tab the sentence counts events, as the builder's does.
+    expectVerdict(w, { matched: 7, trigger: true, label: "events" });
   });
 
   // ── streaming-aggregate frames: last-wins ─────────────────────────────────
@@ -2524,7 +2500,7 @@ describe("PreviewAlert - SQL verdict under streaming aggregates", () => {
 
     await emitResultMetadata(w, [[agg(3), agg(4)]]);
 
-    expectVerdict(w, { matched: 4, gate: "4 >= 7", trigger: false, label: LABEL });
+    expectVerdict(w, { matched: 4, trigger: false, label: LABEL });
   });
 
   it("still triggers when the last streaming-aggregate frame alone clears the gate", async () => {
@@ -2537,7 +2513,7 @@ describe("PreviewAlert - SQL verdict under streaming aggregates", () => {
 
     await emitResultMetadata(w, [[agg(3), agg(4)]]);
 
-    expectVerdict(w, { matched: 4, gate: "4 >= 4", trigger: true, label: LABEL });
+    expectVerdict(w, { matched: 4, trigger: true, label: LABEL });
   });
 
   it("prefers the LAST settled frame over the LARGEST one", async () => {
@@ -2551,7 +2527,7 @@ describe("PreviewAlert - SQL verdict under streaming aggregates", () => {
 
     await emitResultMetadata(w, [[agg(4), agg(3), agg(3)]]);
 
-    expectVerdict(w, { matched: 3, gate: "3 >= 4", trigger: false, label: LABEL });
+    expectVerdict(w, { matched: 3, trigger: false, label: LABEL });
   });
 
   it("reports one row for a bare count(*), not one row per frame", async () => {
@@ -2564,7 +2540,7 @@ describe("PreviewAlert - SQL verdict under streaming aggregates", () => {
     await emitResultMetadata(w, [[agg(1), agg(1), agg(1), agg(1), agg(1), agg(1)]]);
 
     // Singular "row", not "rows" — 1, not 6.
-    expectVerdict(w, { matched: 1, gate: "1 >= 5", trigger: false, label: LABEL });
+    expectVerdict(w, { matched: 1, trigger: false, label: LABEL });
   });
 
   it("reads a single settled streaming-aggregate frame as the whole answer", async () => {
@@ -2579,7 +2555,7 @@ describe("PreviewAlert - SQL verdict under streaming aggregates", () => {
 
     await emitResultMetadata(w, [[agg(7)]]);
 
-    expectVerdict(w, { matched: 7, gate: "7 >= 5", trigger: true, label: LABEL });
+    expectVerdict(w, { matched: 7, trigger: true, label: LABEL });
   });
 
   // ── zero is an answer, not a missing field ────────────────────────────────
@@ -2599,7 +2575,7 @@ describe("PreviewAlert - SQL verdict under streaming aggregates", () => {
 
     await emitResultMetadata(w, [[agg(5), agg(0)]]);
 
-    expectVerdict(w, { matched: 0, gate: "0 >= 1", trigger: false, label: LABEL });
+    expectVerdict(w, { matched: 0, trigger: false, label: LABEL });
   });
 
   // ── is_partial: the range-capped frame ────────────────────────────────────
@@ -2611,7 +2587,7 @@ describe("PreviewAlert - SQL verdict under streaming aggregates", () => {
 
     await emitResultMetadata(w, [[agg(12), agg(0, { is_partial: true })]]);
 
-    expectVerdict(w, { matched: 12, gate: "12 >= 5", trigger: true, label: LABEL });
+    expectVerdict(w, { matched: 12, trigger: true, label: LABEL });
   });
 
   it("reads through a trailing range-capped frame to the last settled one", async () => {
@@ -2625,7 +2601,7 @@ describe("PreviewAlert - SQL verdict under streaming aggregates", () => {
 
     await emitResultMetadata(w, [[agg(12), agg(9), agg(0, { is_partial: true })]]);
 
-    expectVerdict(w, { matched: 9, gate: "9 >= 10", trigger: false, label: LABEL });
+    expectVerdict(w, { matched: 9, trigger: false, label: LABEL });
   });
 
   it("skips a partial frame in the MIDDLE and keeps reading forward", async () => {
@@ -2642,7 +2618,7 @@ describe("PreviewAlert - SQL verdict under streaming aggregates", () => {
 
     await emitResultMetadata(w, [[agg(12), agg(3, { is_partial: true }), agg(8)]]);
 
-    expectVerdict(w, { matched: 8, gate: "8 >= 10", trigger: false, label: LABEL });
+    expectVerdict(w, { matched: 8, trigger: false, label: LABEL });
   });
 
   it("treats a frame with no is_partial key at all as settled", async () => {
@@ -2663,7 +2639,7 @@ describe("PreviewAlert - SQL verdict under streaming aggregates", () => {
       ],
     ]);
 
-    expectVerdict(w, { matched: 3, gate: "3 >= 4", trigger: false, label: LABEL });
+    expectVerdict(w, { matched: 3, trigger: false, label: LABEL });
   });
 
   it("falls back to the largest total when every frame is partial", async () => {
@@ -2679,7 +2655,7 @@ describe("PreviewAlert - SQL verdict under streaming aggregates", () => {
       [agg(3, { is_partial: true }), agg(8, { is_partial: true }), agg(5, { is_partial: true })],
     ]);
 
-    expectVerdict(w, { matched: 8, gate: "8 >= 6", trigger: true, label: LABEL });
+    expectVerdict(w, { matched: 8, trigger: true, label: LABEL });
   });
 
   it("falls back to the max when the only frame there is is partial", async () => {
@@ -2690,7 +2666,7 @@ describe("PreviewAlert - SQL verdict under streaming aggregates", () => {
 
     await emitResultMetadata(w, [[agg(5, { is_partial: true })]]);
 
-    expectVerdict(w, { matched: 5, gate: "5 >= 3", trigger: true, label: LABEL });
+    expectVerdict(w, { matched: 5, trigger: true, label: LABEL });
   });
 
   // ── mixed and absent flags ────────────────────────────────────────────────
@@ -2707,7 +2683,7 @@ describe("PreviewAlert - SQL verdict under streaming aggregates", () => {
 
     await emitResultMetadata(w, [[plain(7), agg(7)]]);
 
-    expectVerdict(w, { matched: 7, gate: "7 >= 10", trigger: false, label: LABEL });
+    expectVerdict(w, { matched: 7, trigger: false, label: LABEL });
   });
 
   it("detects the flag on an EARLY frame, not only on the last one", async () => {
@@ -2727,7 +2703,7 @@ describe("PreviewAlert - SQL verdict under streaming aggregates", () => {
 
     await emitResultMetadata(w, [[agg(9), plain(4)]]);
 
-    expectVerdict(w, { matched: 4, gate: "4 >= 5", trigger: false, label: LABEL });
+    expectVerdict(w, { matched: 4, trigger: false, label: LABEL });
   });
 
   it("never picks a frame that carries no total at all", async () => {
@@ -2743,7 +2719,7 @@ describe("PreviewAlert - SQL verdict under streaming aggregates", () => {
       [agg(9), agg(6), { streaming_aggs: true, is_partial: false, hits: [] }],
     ]);
 
-    expectVerdict(w, { matched: 6, gate: "6 >= 7", trigger: false, label: LABEL });
+    expectVerdict(w, { matched: 6, trigger: false, label: LABEL });
   });
 
   it("survives a null or undefined frame in the array", async () => {
@@ -2757,7 +2733,7 @@ describe("PreviewAlert - SQL verdict under streaming aggregates", () => {
     await emitResultMetadata(w, [[agg(9), null, undefined, agg(4)]]);
 
     // 4, not 13 (today's sum, which coerces the holes to 0) and not a stale null.
-    expectVerdict(w, { matched: 4, gate: "4 >= 5", trigger: false, label: LABEL });
+    expectVerdict(w, { matched: 4, trigger: false, label: LABEL });
   });
 
   // ── total and hits together: the real production shape ────────────────────
@@ -2774,7 +2750,7 @@ describe("PreviewAlert - SQL verdict under streaming aggregates", () => {
 
     await emitResultMetadata(w, [[agg(4, { hits: [] }), agg(2, { hits: rows(2) })]]);
 
-    expectVerdict(w, { matched: 2, gate: "2 >= 3", trigger: false, label: LABEL });
+    expectVerdict(w, { matched: 2, trigger: false, label: LABEL });
   });
 
   it("counts the picked frame's total, not its hits, when the two disagree", async () => {
@@ -2791,7 +2767,7 @@ describe("PreviewAlert - SQL verdict under streaming aggregates", () => {
 
     await emitResultMetadata(w, [[agg(4, { hits: [] }), agg(12, { hits: rows(3) })]]);
 
-    expectVerdict(w, { matched: 12, gate: "12 >= 10", trigger: true, label: LABEL });
+    expectVerdict(w, { matched: 12, trigger: true, label: LABEL });
   });
 
   it("prefers total over an empty hits array on the same frame", async () => {
@@ -2805,7 +2781,7 @@ describe("PreviewAlert - SQL verdict under streaming aggregates", () => {
 
     await emitResultMetadata(w, [[agg(4, { hits: [] }), agg(12, { hits: [] })]]);
 
-    expectVerdict(w, { matched: 12, gate: "12 >= 10", trigger: true, label: LABEL });
+    expectVerdict(w, { matched: 12, trigger: true, label: LABEL });
   });
 
   // ── arrival dynamics: the handler is re-entered, on a live array ───────────
@@ -2829,11 +2805,11 @@ describe("PreviewAlert - SQL verdict under streaming aggregates", () => {
     const payload = [live];
 
     await emitResultMetadata(w, payload);
-    expectVerdict(w, { matched: 4, gate: "4 >= 5", trigger: false, label: LABEL });
+    expectVerdict(w, { matched: 4, trigger: false, label: LABEL });
 
     live.push(agg(9));
     await emitResultMetadata(w, payload);
-    expectVerdict(w, { matched: 9, gate: "9 >= 5", trigger: true, label: LABEL });
+    expectVerdict(w, { matched: 9, trigger: true, label: LABEL });
 
     // Same objects, same order, same length — the handler is a reader.
     expect(live).toEqual([
@@ -2850,11 +2826,11 @@ describe("PreviewAlert - SQL verdict under streaming aggregates", () => {
     w = await mountSql({ threshold: 5 });
 
     await emitResultMetadata(w, [[agg(3), agg(9)]]);
-    expectVerdict(w, { matched: 9, gate: "9 >= 5", trigger: true, label: LABEL });
+    expectVerdict(w, { matched: 9, trigger: true, label: LABEL });
 
     // Second run, plain partitions: back to summing.
     await emitResultMetadata(w, [[plain(3), plain(4)]]);
-    expectVerdict(w, { matched: 7, gate: "7 >= 5", trigger: true, label: LABEL });
+    expectVerdict(w, { matched: 7, trigger: true, label: LABEL });
   });
 
   // ── degenerate payloads ───────────────────────────────────────────────────
@@ -2867,11 +2843,11 @@ describe("PreviewAlert - SQL verdict under streaming aggregates", () => {
     w = await mountSql({ threshold: 5 });
 
     await emitResultMetadata(w, [[agg(9)]]);
-    expectVerdict(w, { matched: 9, gate: "9 >= 5", trigger: true, label: LABEL });
+    expectVerdict(w, { matched: 9, trigger: true, label: LABEL });
 
     await emitResultMetadata(w, []);
 
-    expectVerdict(w, { matched: 9, gate: "9 >= 5", trigger: true, label: LABEL });
+    expectVerdict(w, { matched: 9, trigger: true, label: LABEL });
   });
 
   it.each([
@@ -2906,14 +2882,15 @@ describe("PreviewAlert - SQL verdict under streaming aggregates", () => {
     w = await mountSql({ threshold: 5 });
 
     await emitResultMetadata(w, [[agg(9)]]);
-    expectVerdict(w, { matched: 9, gate: "9 >= 5", trigger: true, label: LABEL });
+    expectVerdict(w, { matched: 9, trigger: true, label: LABEL });
     const verdict = { ...w.vm.evaluationStatus };
+    const sentence = sentenceOf(w);
 
     await emitResultMetadata(w, payload);
 
     // Unchanged: not merely non-null, and not withdrawn to null either.
-    expectVerdict(w, { matched: 9, gate: "9 >= 5", trigger: true, label: LABEL });
-    expect(w.vm.evaluationStatus?.reason).toBe(verdict.reason);
+    expectVerdict(w, { matched: 9, trigger: true, label: LABEL });
+    expect(sentenceOf(w)).toBe(sentence);
     expect(w.vm.evaluationStatus?.wouldTrigger).toBe(verdict.wouldTrigger);
   });
 
@@ -2938,11 +2915,11 @@ describe("PreviewAlert - SQL verdict under streaming aggregates", () => {
     w = await mountSql({ threshold: 5 });
 
     await emitResultMetadata(w, [[agg(9)]]);
-    expectVerdict(w, { matched: 9, gate: "9 >= 5", trigger: true, label: LABEL });
+    expectVerdict(w, { matched: 9, trigger: true, label: LABEL });
 
     await emitResultMetadata(w, [[null]]);
 
-    expectVerdict(w, { matched: 0, gate: "0 >= 5", trigger: false, label: LABEL });
+    expectVerdict(w, { matched: 0, trigger: false, label: LABEL });
   });
 
   // ── the hits.length fallback ──────────────────────────────────────────────
@@ -2962,7 +2939,7 @@ describe("PreviewAlert - SQL verdict under streaming aggregates", () => {
       ],
     ]);
 
-    expectVerdict(w, { matched: 2, gate: "2 >= 2", trigger: true, label: LABEL });
+    expectVerdict(w, { matched: 2, trigger: true, label: LABEL });
   });
 
   it("falls back to the latest frame's hits with no flag present either", async () => {
@@ -2970,7 +2947,7 @@ describe("PreviewAlert - SQL verdict under streaming aggregates", () => {
 
     await emitResultMetadata(w, [[{ hits: rows(2) }]]);
 
-    expectVerdict(w, { matched: 2, gate: "2 >= 2", trigger: true, label: LABEL });
+    expectVerdict(w, { matched: 2, trigger: true, label: LABEL });
   });
 
   // ── the server's row cap ──────────────────────────────────────────────────

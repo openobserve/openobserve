@@ -214,14 +214,9 @@ export function fieldKind(type: string | undefined): FieldKind {
 }
 
 /** Fields of a kind a slot can take: never the timestamp, internal `_` columns or the all-fields column. */
-export function slotFields(
-  fields: readonly SchemaField[],
-  kind: FieldKind,
-  exclude: readonly string[] = [],
-): string[] {
-  const skip = new Set(exclude.filter(Boolean));
+export function slotFields(fields: readonly SchemaField[], kind: FieldKind): string[] {
   return fields
-    .filter((f) => f.name && !f.name.startsWith("_") && !skip.has(f.name))
+    .filter((f) => f.name && !f.name.startsWith("_"))
     .filter((f) => fieldKind(f.type) === kind)
     .map((f) => f.name);
 }
@@ -371,12 +366,6 @@ export const demote = (r: Ranked, ...names: (string | undefined)[]): Ranked => {
     all: [...r.all.filter((n) => !names.includes(n)), ...moved],
   };
 };
-
-/** Drops names from both lists, e.g. the field another slot already holds. */
-export const without = (r: Ranked, ...names: (string | undefined)[]): Ranked => ({
-  fit: r.fit.filter((n) => !names.includes(n)),
-  all: r.all.filter((n) => !names.includes(n)),
-});
 
 const byShape = (
   candidates: string[],

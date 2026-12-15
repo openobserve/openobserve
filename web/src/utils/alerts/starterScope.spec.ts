@@ -17,7 +17,7 @@ import { describe, expect, it } from "vitest";
 
 import type { StarterScope } from "@/components/create-starter/createStarter.types";
 import type { AlertPrefill } from "@/ts/interfaces/alertPrefill";
-import { applyScope, buildScopeOptions, entryInScope, scopePrefill } from "./starterScope";
+import { buildScopeOptions, entryInScope, scopePrefill } from "./starterScope";
 
 const prefill = (over: Partial<AlertPrefill>): AlertPrefill => ({
   version: 1,
@@ -125,7 +125,9 @@ describe("scopePrefill", () => {
       groups: [{ id: "svc", display: "Service", fields: ["svc_field", "svc_alias"] }],
     });
     expect(out.prefill.sql).toContain(`"svc_alias" = 'checkout'`);
-    expect(applyScope(prefill({ sql: "SELECT * FROM app" }), ONE).sql).toContain("svc_field");
+    expect(scopePrefill(prefill({ sql: "SELECT * FROM app" }), ONE).prefill.sql).toContain(
+      "svc_field",
+    );
   });
 });
 

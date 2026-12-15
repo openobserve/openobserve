@@ -66,8 +66,6 @@ export interface BacktestOptions {
 export interface BacktestResult {
   fired: number;
   total: number;
-  /** One flag per hour, oldest first: some check in that hour would have fired. */
-  hours: boolean[];
   /** Matching events in the day's rows. */
   events: number;
 }
@@ -214,14 +212,13 @@ export function backtestWindows(
 export function realtimeDay(
   rows: Record<string, unknown>[],
   options: Pick<BacktestOptions, "startMs" | "hours">,
-): Pick<BacktestResult, "events" | "hours"> & {
+): Pick<BacktestResult, "events"> & {
   windows: EventWindow[];
   /** Matching events per hour, oldest first. */
   perHour: number[];
   /** The latest matching row's time, or null on a quiet day. */
   lastMs: number | null;
 } {
-  const hours = Array.from({ length: options.hours }, () => false);
   const perHour = Array.from({ length: options.hours }, () => 0);
   let events = 0;
   let lastMs: number | null = null;
@@ -235,11 +232,10 @@ export function realtimeDay(
       options.hours - 1,
       Math.max(0, Math.floor((at - options.startMs) / HOUR_MS)),
     );
-    hours[hour] = true;
     perHour[hour] += value;
   }
   const windows = perHour.filter((n) => n > 0).map((n) => ({ events: n, minutes: 60 }));
-  return { events, hours, windows, perHour, lastMs };
+  return { events, windows, perHour, lastMs };
 }
 
 /** Notifications a real-time alert sends: each window with events lets one through per wait. */
@@ -258,24 +254,20 @@ const aboutCount = (count: number) => {
   return Math.round(count / step) * step;
 };
 
-/**
- * The day's volume: firing checks a scheduled alert's wait holds back (null when none are held), or a
- * real-time alert's matching events and the most notifications its wait lets through.
- */
+/** A real-time day's volume: its matching events and the most notifications its wait lets through. */
 export function dailyVolume(
-  day: Pick<BacktestReplay, "events" | "fired" | "alerts"> & { windows?: EventWindow[] },
-  realTime: boolean,
+  day: { events: number; windows: EventWindow[] },
   silenceMinutes = 0,
-): { count: number; noisy: boolean; notifications?: number } | null {
-  const count = realTime ? day.events : day.fired;
-  if (count === 0 || (!realTime && count === day.alerts)) return null;
+): { count: number; noisy: boolean; notifications: number } | null {
+  const count = day.events;
+  if (count === 0) return null;
+  const notifications = Math.min(count, realtimeNotifications(day.windows, silenceMinutes));
   // More than one a minute, the bar the read-back uses for a noisy real-time alert.
-  const volume = { count: aboutCount(count), noisy: count > MAX_CHECKS };
-  if (!realTime) return volume;
-  // Without the events by hour, the day counts as 24 busy hours.
-  const windows = day.windows ?? Array.from({ length: 24 }, () => ({ events: count, minutes: 60 }));
-  const notifications = Math.min(count, realtimeNotifications(windows, silenceMinutes));
-  return { ...volume, notifications: aboutCount(notifications) };
+  return {
+    count: aboutCount(count),
+    noisy: count > MAX_CHECKS,
+    notifications: aboutCount(notifications),
+  };
 }
 
 function replayChecks(
@@ -283,9 +275,6 @@ function replayChecks(
   firing: boolean[],
   options: BacktestOptions,
 ): BacktestReplay {
-  const hours = Array.from({ length: options.hours }, () => false);
-  const hourOf = (ms: number) =>
-    Math.min(options.hours - 1, Math.max(0, Math.floor((ms - options.startMs) / HOUR_MS)));
   const silenceMs = Math.max(0, Number(options.silence) || 0) * MINUTE_MS;
   let lastAlertMs: number | null = null;
   let fired = 0;
@@ -295,14 +284,13 @@ function replayChecks(
   firing.forEach((fires, i) => {
     if (!fires) return;
     fired += 1;
-    hours[hourOf(checks[i])] = true;
     if (i + 2 < firing.length && !firing[i + 1] && firing[i + 2]) refires += 1;
     if (lastAlertMs !== null && checks[i] - lastAlertMs < silenceMs) return;
     alerts += 1;
     lastAlertMs = checks[i];
     if (!firing[i - 1] && i + 1 < firing.length && !firing[i + 1]) singleCheckSpikes += 1;
   });
-  return { fired, total: checks.length, hours, alerts, singleCheckSpikes, refires, events: 0 };
+  return { fired, total: checks.length, alerts, singleCheckSpikes, refires, events: 0 };
 }
 
 /** What a day without a single matching event says: the filters or the stream had nothing. */

@@ -33,6 +33,7 @@ import { toast } from "@/lib/feedback/Toast/useToast";
 import anomalyDetectionService from "@/services/anomaly_detection";
 import store from "@/test/unit/helpers/store";
 import config from "@/aws-exports";
+import { ALERT_FORM_CONTEXT_KEY } from "@/components/alerts/alertFormContext";
 import { b64EncodeUnicode } from "@/utils/zincutils";
 import router from "@/test/unit/helpers/router";
 import i18n from "@/locales";
@@ -181,7 +182,6 @@ const stubs = {
   CompareWithPast: true,
   Advanced: true,
   PreviewAlert: true,
-  AlertSummary: true,
   // Custom stub exposing validate() so the template ref (anomalyStep2Ref) the
   // orchestrator calls during saveAnomalyDetection resolves truthy.
   AnomalyDetectionConfig: {
@@ -195,7 +195,6 @@ const stubs = {
     },
   },
   AnomalyAlerting: true,
-  AnomalySummary: true,
   AnomalyDataPreview: true,
   JsonEditor: true,
   InlineSelectFolderDropdown: true,
@@ -468,8 +467,7 @@ describe("AddAlert (OForm owner)", () => {
       expect(form.state.isValid).toBe(false);
       expect(alertsService.create_by_alert_id).not.toHaveBeenCalled();
       expect(toast).not.toHaveBeenCalled();
-      const watch = wrapper.vm.sectionItems.find((item: { id: string }) => item.id === "watch");
-      expect(watch.state).toBe("error");
+      expect(wrapper.find('[data-test="add-alert-section-watch-errors"]').exists()).toBe(true);
     });
 
     // Save is clicked straight from the editor: the blur check has not run yet,
@@ -503,8 +501,7 @@ describe("AddAlert (OForm owner)", () => {
           message: "Please fix the SQL error before saving.",
         }),
       );
-      const watch = wrapper.vm.sectionItems.find((item: { id: string }) => item.id === "watch");
-      expect(watch.state).toBe("error");
+      expect(wrapper.find('[data-test="add-alert-section-watch-errors"]').exists()).toBe(true);
     });
 
     // The blur-triggered check has not run yet when Save is clicked straight from the editor.
@@ -886,7 +883,7 @@ describe("AddAlert (OForm owner)", () => {
       replies.logs({ list: [{ name: "app_logs" }] });
       await flushPromises();
 
-      expect(wrapper.vm.indexOptions).toEqual(["cpu_usage"]);
+      expect(wrapper.vm.streamPickerOptions.map((o: any) => o.value)).toEqual(["cpu_usage"]);
       getStreamsMock.mockResolvedValue({ list: [] });
     });
 
@@ -1007,8 +1004,9 @@ describe("AddAlert (OForm owner)", () => {
 
         expect(alertsService.create_by_alert_id).not.toHaveBeenCalled();
         expect(toast).not.toHaveBeenCalled();
-        const condition = wrapper.vm.sectionItems.find((item: any) => item.id === "condition");
-        expect(condition.state).toBe("error");
+        expect(wrapper.find('[data-test="add-alert-section-condition-errors"]').exists()).toBe(
+          true,
+        );
         expect(wrapper.get('[data-test="add-alert-save-reason"]').text()).toContain(
           i18n.global.t("alerts.sections.condition.title"),
         );
@@ -1661,7 +1659,8 @@ describe("AddAlert (OForm owner)", () => {
       });
       await flushPromises();
 
-      await wrapper.vm.onEnabledSaved(false);
+      await wrapper.vm.editHeader.toggleEnabled();
+      await flushPromises();
       await wrapper.vm.form.handleSubmit();
       await flushPromises();
 
@@ -1765,7 +1764,7 @@ describe("AddAlert (OForm owner)", () => {
       wrapper.vm.form.setFieldValue("stream_name", "_rundata");
       wrapper.vm.form.setFieldValue("is_real_time", "false");
       await flushPromises();
-      wrapper.vm.conditionWaits = null;
+      wrapper.vm.$.provides[ALERT_FORM_CONTEXT_KEY].conditionWaits.value = null;
       await flushPromises();
       expect(backtests()).toHaveLength(1);
       expect(inSection("condition")).toBe(true);
@@ -1783,11 +1782,12 @@ describe("AddAlert (OForm owner)", () => {
       wrapper.vm.form.setFieldValue("stream_name", "_rundata");
       wrapper.vm.form.setFieldValue("is_real_time", "false");
       await flushPromises();
-      wrapper.vm.conditionWaits = null;
+      wrapper.vm.$.provides[ALERT_FORM_CONTEXT_KEY].conditionWaits.value = null;
       await flushPromises();
       expect(wrapper.findAllComponents({ name: "AlertBacktest" })).toHaveLength(1);
 
-      wrapper.vm.conditionWaits = "Pick what is missing above first";
+      wrapper.vm.$.provides[ALERT_FORM_CONTEXT_KEY].conditionWaits.value =
+        "Pick what is missing above first";
       await flushPromises();
       expect(wrapper.findAllComponents({ name: "AlertBacktest" })).toHaveLength(0);
     });
@@ -1869,7 +1869,7 @@ describe("AddAlert (OForm owner)", () => {
     it.each([
       ["the SQL check fails", true, false],
       ["the preview run fails", false, true],
-    ])("says the query needs fixing and gives no verdict when %s", async (_, check, run) => {
+    ])("gives no verdict when %s", async (_, check, run) => {
       const queryFailed = ref(false);
       const PreviewAlert = defineComponent({
         name: "PreviewAlert",
@@ -1898,8 +1898,6 @@ describe("AddAlert (OForm owner)", () => {
       wrapper.vm.form.setFieldValue("query_condition.sql", 'SELECT nosuchcol FROM "app_logs"');
       await flushPromises();
       const verdict = () => wrapper.find('[data-test="add-alert-rail-verdict"]');
-      const conditionSummary = () =>
-        String(wrapper.vm.sectionItems.find((item: any) => item.id === "condition").summary);
       expect(verdict().exists()).toBe(true);
 
       if (check) wrapper.vm.sqlQueryErrorMsg = "Search field not found";
@@ -1907,7 +1905,6 @@ describe("AddAlert (OForm owner)", () => {
       await flushPromises();
 
       expect(verdict().exists()).toBe(false);
-      expect(conditionSummary()).toContain(i18n.global.t("alerts.sections.condition.fixQuery"));
     });
   });
 
@@ -2099,7 +2096,7 @@ describe("AddAlert (OForm owner)", () => {
         true,
       );
       for (const section of ["condition", "notify"] as const) {
-        expect(wrapper.vm.tiers.view(section).expanded).toBe(false);
+        expect(wrapper.vm.tiers.isExpanded(section)).toBe(false);
       }
       expect(wrapper.vm.tiers.isVisible("holdFor")).toBe(false);
     });
@@ -2172,11 +2169,6 @@ describe("AddAlert (OForm owner)", () => {
       wrapper.vm.form.setFieldValue("is_real_time", "anomaly");
       await flushPromises();
       expect(help()).toBe(i18n.global.t("alerts.sections.condition.helpAnomaly"));
-      wrapper.vm.settingFind.query.value = "sensitivity";
-      await flushPromises();
-      expect(wrapper.vm.settingFind.items.value.map((i: { id: string }) => i.id)).toEqual([
-        "anomalySensitivity",
-      ]);
 
       wrapper.vm.form.setFieldValue("is_real_time", "composite");
       await flushPromises();
@@ -2198,17 +2190,41 @@ describe("AddAlert (OForm owner)", () => {
     it.each([
       ["step by step", ["condition", "notify"]],
       ["by a jump that skips it", ["notify"]],
-    ])("ticks a section with a value once the user moves past it %s", async (_, path) => {
-      wrapper = mountAlert();
+    ])("judges the preview once the user moves past the condition %s", async (_, path) => {
+      // Every section sits below the view, so only the jumps here move the current one.
+      const rects = vi
+        .spyOn(Element.prototype, "getBoundingClientRect")
+        .mockReturnValue({ top: 10000 } as DOMRect);
+      onTestFinished(() => rects.mockRestore());
+      const PreviewAlert = defineComponent({
+        name: "PreviewAlert",
+        setup(_props, { expose }) {
+          expose({ evaluationStatus: { wouldTrigger: true, reason: "", count: 3, grouped: true } });
+          return () => h("div");
+        },
+      });
+      wrapper = mountAlert(
+        {},
+        {
+          global: {
+            provide: { store },
+            plugins: [i18n, router],
+            stubs: { ...stubs, PreviewAlert },
+          },
+        },
+      );
       await flushPromises();
-      const state = (id: string) =>
-        wrapper.vm.sectionItems.find((item: { id: string }) => item.id === id).state;
       wrapper.vm.form.setFieldValue("stream_name", "k8s_logs");
+      await flushPromises();
+      const verdict = () => wrapper.find('[data-test="add-alert-rail-verdict"]');
+      expect(verdict().exists()).toBe(false);
       for (const section of path) {
         wrapper.vm.activeSection = section;
         await flushPromises();
       }
-      expect(state("condition")).toBe("done");
+      wrapper.vm.activeSection = "watch";
+      await flushPromises();
+      expect(verdict().exists()).toBe(true);
     });
 
     it("renders the three sections in order under the Alert Rules and Advanced tabs", async () => {
@@ -2218,7 +2234,6 @@ describe("AddAlert (OForm owner)", () => {
         .findAll("[data-snap-section]")
         .map((el) => el.attributes("data-snap-section"));
       expect(ids).toEqual(["watch", "condition", "notify"]);
-      expect(wrapper.find('[data-test^="o-section-nav-item-"]').exists()).toBe(false);
       expect(wrapper.find('[data-test="add-alert-tab-condition"]').exists()).toBe(true);
       expect(wrapper.find('[data-test="add-alert-tab-advanced"]').exists()).toBe(true);
     });
@@ -2288,7 +2303,6 @@ describe("AddAlert (OForm owner)", () => {
       await flushPromises();
       expect(wrapper.find('[data-test="add-alert-rail-sentence"]').exists()).toBe(false);
       expect(wrapper.find('[data-test="add-alert-read-back"]').exists()).toBe(false);
-      expect(wrapper.find('[data-test="alerts-alert-summary"]').exists()).toBe(false);
     });
 
     it("folds the rare condition settings into one Optional Settings group that expands in place", async () => {
@@ -2317,16 +2331,12 @@ describe("AddAlert (OForm owner)", () => {
       expect(wrapper.vm.tiers.isVisible("holdFor")).toBe(false);
     });
 
-    it("shows a rare setting that holds a value and drops it from the folded settings", async () => {
+    it("shows a rare setting that holds a value", async () => {
       wrapper = mountAlert();
       await flushPromises();
       wrapper.vm.form.setFieldValue("pending_period_sec", 5);
       await flushPromises();
       expect(wrapper.vm.tiers.isVisible("holdFor")).toBe(true);
-      expect(wrapper.vm.tiers.view("condition").more.map((d: { id: string }) => d.id)).toEqual([
-        "cooldown",
-        "keepFiring",
-      ]);
     });
 
     it("keeps the message settings, tags and priority on the Advanced tab", async () => {
@@ -2344,39 +2354,15 @@ describe("AddAlert (OForm owner)", () => {
       expect(wrapper.find('[data-test="add-alert-advanced-slot-tags"]').exists()).toBe(true);
     });
 
-    it("finds a setting by its old name and reveals just that setting when picked", async () => {
+    it("reveals just the setting a jump opens, and its group", async () => {
       wrapper = mountAlert();
       await flushPromises();
-      wrapper.vm.settingFind.query.value = "flapping";
-      await flushPromises();
-      expect(wrapper.vm.settingFind.items.value[0]).toMatchObject({
-        id: "keepFiring",
-        label: "Keep Firing For",
-      });
       expect(wrapper.vm.tiers.isVisible("keepFiring")).toBe(false);
-      await wrapper.vm.settingFind.select("keepFiring");
+      await wrapper.vm.$.provides[ALERT_FORM_CONTEXT_KEY].openSetting("keepFiring");
       await flushPromises();
-      expect(wrapper.vm.tiers.isVisible("keepFiring")).toBe(true);
-      expect(wrapper.vm.tiers.view("condition").expanded).toBe(true);
-      expect(
-        wrapper.vm.tiers.view("condition").more.map((d: { id: string }) => d.id),
-      ).not.toContain("keepFiring");
-    });
-
-    it("lists only the settings the alert type has", async () => {
-      wrapper = mountAlert();
-      await flushPromises();
-      const found = (q: string): string[] => {
-        wrapper.vm.settingFind.query.value = q;
-        return wrapper.vm.settingFind.items.value.map((i: { id: string }) => i.id);
-      };
-      expect(found("cron")).toContain("cron");
-      wrapper.vm.form.setFieldValue("is_real_time", "true");
-      await flushPromises();
-      expect(found("cron")).not.toContain("cron");
-      expect(found("flapping")).not.toContain("keepFiring");
-      expect(found("suppress")).not.toContain("suppressRepeats");
-      expect(found("cooldown")).toContain("cooldown");
+      expect(wrapper.vm.tiers.isRevealed("keepFiring")).toBe(true);
+      expect(wrapper.vm.tiers.isRevealed("holdFor")).toBe(false);
+      expect(wrapper.vm.tiers.isExpanded("condition")).toBe(true);
     });
   });
 
@@ -2543,15 +2529,14 @@ describe("AddAlert (OForm owner)", () => {
 
       expect(row().exists()).toBe(true);
       expect(wrapper.find('[data-test="alert-settings-pending-period-error"]').text()).not.toBe("");
-      const condition = wrapper.vm.sectionItems.find((item: any) => item.id === "condition");
-      expect(condition.state).toBe("error");
+      expect(wrapper.find('[data-test="add-alert-section-condition-errors"]').exists()).toBe(true);
       expect(wrapper.get('[data-test="add-alert-save-reason"]').text()).toContain(
         i18n.global.t("alerts.sections.condition.title"),
       );
       expect(alertsService.update_by_alert_id).not.toHaveBeenCalled();
     });
 
-    it("can focus hold-for after it appears, and the look back on the Alert when line", async () => {
+    it("can focus hold-for after it appears", async () => {
       breakpoint.lgUp.value = false;
       wrapper = mountAlert(
         { isUpdated: true, modelValue: savedAlert({ pending_period_sec: 0 }) },
@@ -2572,7 +2557,6 @@ describe("AddAlert (OForm owner)", () => {
       const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
 
       wrapper.vm.focusManager.focusField("pending_period");
-      wrapper.vm.focusManager.focusField("period");
 
       expect(warn).not.toHaveBeenCalledWith(expect.stringContaining("not registered"));
       warn.mockRestore();
@@ -3164,52 +3148,6 @@ describe("AddAlert (OForm owner)", () => {
 
       expect(document.activeElement).toBe(visible);
       expect(document.activeElement).not.toBe(hidden);
-    });
-  });
-
-  describe("incident title focus", () => {
-    const zoConfig = store.state.zoConfig;
-    const isEnterprise = config.isEnterprise;
-
-    beforeEach(() => {
-      config.isEnterprise = "true";
-      store.state.zoConfig = { ...zoConfig, incidents_enabled: true };
-      // Not implemented in jsdom.
-      (Element.prototype as any).scrollIntoView = vi.fn();
-    });
-    afterEach(() => {
-      config.isEnterprise = isEnterprise;
-      store.state.zoConfig = zoConfig;
-    });
-
-    it("opens the folded incident title row and focuses its input", async () => {
-      wrapper = mountAlert(
-        {},
-        {
-          attachTo: document.body,
-          global: {
-            provide: { store },
-            plugins: [i18n, router],
-            stubs: { ...stubs, AlertSettings: false, AlertSummary: false },
-          },
-        },
-      );
-      await flushPromises();
-      seedValidScheduled(wrapper.vm.form);
-      wrapper.vm.form.setFieldValue("creates_incident", true);
-      wrapper.vm.form.setFieldValue("incident_title_template", "Errors on {stream_name}");
-      await flushPromises();
-      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-      onTestFinished(() => warn.mockRestore());
-
-      wrapper.vm.focusManager.focusField("incident_title_template", "auto");
-
-      expect(warn).not.toHaveBeenCalled();
-      await vi.waitFor(() =>
-        expect(document.activeElement).toBe(
-          wrapper.get('[data-test="alert-incident-title-template-input-field"]').element,
-        ),
-      );
     });
   });
 

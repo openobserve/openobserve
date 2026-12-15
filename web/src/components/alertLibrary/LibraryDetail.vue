@@ -47,18 +47,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <p class="text-text-body text-sm" data-test="alert-library-drawer-description">
         {{ description || t("alert_library.drawer.noDescription") }}
       </p>
-      <p
-        v-if="streamSwap"
-        class="text-text-secondary pt-1 text-xs"
-        data-test="alert-library-drawer-swap"
-      >
-        {{
-          t("alerts.librarySuggest.swap", {
-            from: raw(streamSwap.written_for),
-            to: raw(streamSwap.will_use),
-          })
-        }}
-      </p>
     </section>
 
     <!-- Stated before the query, not after: an alert that cannot fire is the
@@ -223,10 +211,6 @@ const props = withDefaults(
     dataState?: StreamDataState;
     /** Microsecond epoch of their oldest last-ingest, when they have one. */
     lastIngestedMicros?: number | null;
-    /** The form's stream replaces the one the entry was written for. */
-    streamSwap?: { written_for: string; will_use: string } | null;
-    /** The alert as the server already shaped it for this stream; nothing is fetched. */
-    presetFile?: AlertLibraryFile | null;
   }>(),
   { open: true },
 );
@@ -268,7 +252,7 @@ const load = async (entry: AlertLibraryEntry) => {
   reset();
   isLoading.value = true;
   try {
-    const loaded = props.presetFile ?? (await loadAlertFile(entry));
+    const loaded = await loadAlertFile(entry);
     if (token !== loadToken) return;
     file.value = loaded;
   } catch {

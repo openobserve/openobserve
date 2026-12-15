@@ -31,7 +31,6 @@ import type {
   StreamsByType,
   StreamDataState,
 } from "@/types/alertLibrary";
-import type { LibrarySuggestion, SuggestionFit } from "@/utils/alerts/librarySuggest.types";
 
 // Reads the curated alert library from S3: one GET for the manifest (which
 // renders the entire gallery) and one GET per alert file, on drawer-open or
@@ -327,16 +326,6 @@ export function streamDataState(
     state: worst,
     lastIngestedMicros: worst === "stale" || worst === "fresh" ? oldest : null,
   };
-}
-
-/** What a card may claim on the picked stream: it fits only when every field it uses is there. An
- * unread schema (empty set) leaves the server's word standing. */
-export function cardFit(
-  suggestion: Pick<LibrarySuggestion, "fit" | "matched_fields">,
-  onStream: ReadonlySet<string>,
-): { fit: SuggestionFit; absent: string[] } {
-  const absent = onStream.size ? suggestion.matched_fields.filter((f) => !onStream.has(f)) : [];
-  return { fit: absent.length ? "likely" : suggestion.fit, absent };
 }
 
 /** The UI is the only guard: an OSS backend stores an anomaly body as a broken scheduled alert. */

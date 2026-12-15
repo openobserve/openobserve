@@ -14,7 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { describe, expect, it } from "vitest";
-import { guessDestination } from "./useDestinationGuess";
+import { rankDestinations } from "./useDestinationGuess";
 
 const row = (
   alert_id: string,
@@ -28,7 +28,7 @@ const row = (
   destinations,
 });
 
-describe("guessDestination", () => {
+describe("rankDestinations, first pick", () => {
   it.each([
     ["no alert on the stream", [row("2a", ["ops"], "other")], null],
     ["one alert", [row("2a", ["ops"])], { name: "ops", alertCount: 1 }],
@@ -48,6 +48,6 @@ describe("guessDestination", () => {
       { name: "new", alertCount: 2 },
     ],
   ])("%s", (_case, alerts, expected) => {
-    expect(guessDestination(alerts, "logs", "nginx")).toEqual(expected);
+    expect(rankDestinations(alerts, "logs", "nginx")[0] ?? null).toEqual(expected);
   });
 });

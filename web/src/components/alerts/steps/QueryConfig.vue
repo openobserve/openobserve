@@ -15,39 +15,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
-  <div
-    :class="[
-      'step-query-config mx-auto w-full min-w-0',
-      sectionTargets ? '' : 'h-full overflow-auto',
-    ]"
-  >
-    <div
-      :class="[
-        'step-content box-border w-full min-w-0',
-        sectionTargets
-          ? ''
-          : 'rounded-default bg-surface-overlay border-border-default min-h-full overflow-hidden border',
-      ]"
-    >
-      <!-- Section header -->
-      <div
-        v-if="!sectionTargets"
-        class="section-header border-border-default flex items-center gap-0 border-b px-3 py-2.5"
-      >
-        <div
-          class="section-header-accent rounded-default bg-theme-accent me-2 h-4 w-0.75 shrink-0"
-        />
-        <span
-          class="section-header-title text-compact text-text-heading font-semibold tracking-[0.01em]"
-          >{{ t("alerts.queryConfig.sectionTitle") }}</span
-        >
-      </div>
+  <div class="step-query-config mx-auto w-full min-w-0">
+    <div class="step-content box-border w-full min-w-0">
       <!-- Descendant step: the AddAlert orchestrator owns the ONE <OForm> and
            provides FORM_CONTEXT_KEY. The OForm* fields below bind by nested
            `name=` (trigger_condition.*, query_condition.*, logGroupBy[]) into that
            form; the composed schema in AddAlert.schema.ts validates them on save.
            Non-form widgets (tabs / editors / VRL / condition builder) are bridged. -->
-      <div :class="['box-border w-full min-w-0', sectionTargets ? '' : 'px-3 py-2']">
+      <div class="box-border w-full min-w-0">
         <!-- Query Mode Tabs (hidden for real-time alerts); in the sectioned editor they lead section 1's Watch row. -->
         <Teleport
           v-if="shouldShowTabs"
@@ -500,7 +475,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       operator-name="trigger_condition.operator"
                       value-name="trigger_condition.threshold"
                       :operators="plainOperators"
-                      :levels="warningOffered"
                       warning-name="trigger_condition.warning_threshold"
                       :warning-shown="countWarningVisible"
                       :warning-operator="operatorLabel(triggerOperator)"
@@ -526,7 +500,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       operator-name="query_condition.aggregation.having.operator"
                       value-name="query_condition.aggregation.having.value"
                       :operators="plainOperators"
-                      :levels="warningOffered"
                       warning-name="query_condition.aggregation.warning_value"
                       :warning-shown="aggWarningVisible"
                       :warning-operator="operatorLabel(conditionOperator)"
@@ -586,7 +559,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       operator-name="trigger_condition.operator"
                       value-name="trigger_condition.threshold"
                       :operators="plainOperators"
-                      :levels="warningOffered"
                       warning-name="trigger_condition.warning_threshold"
                       :warning-shown="countWarningVisible"
                       :warning-operator="operatorLabel(triggerOperator)"
@@ -610,7 +582,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       operator-name="query_condition.aggregation.having.operator"
                       value-name="query_condition.aggregation.having.value"
                       :operators="plainOperators"
-                      :levels="warningOffered"
                       warning-name="query_condition.aggregation.warning_value"
                       :warning-shown="aggWarningVisible"
                       :warning-operator="operatorLabel(conditionOperator)"
@@ -779,7 +750,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   operator-name="trigger_condition.operator"
                   value-name="trigger_condition.threshold"
                   :operators="plainOperators"
-                  :levels="warningOffered"
                   warning-name="trigger_condition.warning_threshold"
                   :warning-shown="countWarningVisible"
                   :warning-operator="operatorLabel(triggerOperator)"
@@ -804,7 +774,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   operator-name="trigger_condition.operator"
                   value-name="trigger_condition.threshold"
                   :operators="plainOperators"
-                  :levels="warningOffered"
                   warning-name="trigger_condition.warning_threshold"
                   :warning-shown="countWarningVisible"
                   :warning-operator="operatorLabel(triggerOperator)"
@@ -830,7 +799,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   operator-name="query_condition.aggregation.having.operator"
                   value-name="query_condition.aggregation.having.value"
                   :operators="plainOperators"
-                  :levels="warningOffered"
                   warning-name="query_condition.aggregation.warning_value"
                   :warning-shown="aggWarningVisible"
                   :warning-operator="operatorLabel(conditionOperator)"
@@ -872,14 +840,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 operator-name="query_condition.promql_condition.operator"
                 value-name="query_condition.promql_condition.value"
                 :operators="plainOperators"
-                :levels="warningOffered"
                 warning-name="query_condition.promql_warning_value"
                 :warning-shown="promqlWarningVisible"
                 :warning-operator="operatorLabel(promqlOperatorEcho)"
                 :warning-to="sectionTargets?.conditionWarning"
                 :unit="thresholdUnit || null"
                 :value-debounce="300"
-                :value-placeholder="t('alerts.placeholders.value')"
                 operator-data-test="alert-threshold-operator-select"
                 value-data-test="alert-threshold-value-input"
                 warning-input-data-test="alert-promql-warning-value-input"
@@ -2437,7 +2403,6 @@ export default defineComponent({
     const editorUnfolded = ref(false);
     const editorFolded = computed(
       () =>
-        !!props.sectionTargets &&
         foldedLines.value > EDITOR_FOLD_LINES &&
         !editorUnfolded.value &&
         !(showVrl.value && localTab.value === "sql"),
@@ -2447,7 +2412,6 @@ export default defineComponent({
     };
     const editorShellClass = computed(() => {
       const tall =
-        !props.sectionTargets ||
         (showVrl.value && localTab.value === "sql") ||
         (foldedLines.value > EDITOR_FOLD_LINES && !editorFolded.value);
       if (tall) return "h-80";
@@ -2655,7 +2619,7 @@ export default defineComponent({
       offered: boolean;
       grouped: boolean;
       labels: string[];
-      noun: "row" | "series" | "group";
+      noun: "row" | "series";
     }>(() => {
       const scheduled = props.isRealTime === "false";
       if (localTab.value === "sql") {
@@ -2667,21 +2631,12 @@ export default defineComponent({
           noun: "row",
         };
       }
-      if (localTab.value === "promql") {
-        const labels = promqlByLabels(editorPromqlQuery.value ?? "");
-        return {
-          offered: scheduled && !isForecastMode.value,
-          grouped: !!labels.length,
-          labels,
-          noun: "series",
-        };
-      }
-      const labels = groupByLabels.value;
+      const labels = promqlByLabels(editorPromqlQuery.value ?? "");
       return {
-        offered: scheduled && selectedFunction.value !== "total_events" && !!labels.length,
-        grouped: true,
+        offered: scheduled && !isForecastMode.value,
+        grouped: !!labels.length,
         labels,
-        noun: "group",
+        noun: "series",
       };
     });
     // VRL output has no per-row answer, so its limit is the plain one-alert sentence.
@@ -2693,7 +2648,7 @@ export default defineComponent({
         !isMultiAlert.value,
     );
     const groupQuestionHelp = computed(() =>
-      localTab.value === "promql" && !isPromRuleMode.value && !sqlPlainLimit.value
+      localTab.value === "promql" && !isPromRuleMode.value
         ? t("alerts.form.group.eachSeriesHelp")
         : undefined,
     );
@@ -2839,11 +2794,9 @@ export default defineComponent({
       if (on && !(Number(triggerThreshold.value) >= 1)) triggerThreshold.value = 1;
     };
     const builderEachLabel = computed(() =>
-      groupByLabels.value.length
-        ? t("alerts.form.group.eachOfPlain", {
-            labels: joinListMore(shownGroupLabels(groupByLabels.value), t),
-          })
-        : t("alerts.form.group.eachOfPlain", { labels: raw("…") }),
+      t("alerts.form.group.eachOfPlain", {
+        labels: joinListMore(shownGroupLabels(groupByLabels.value), t),
+      }),
     );
     // Unticking every field is "One alert"; a total becomes a count per the first field, as one pick did.
     // A first pick sends one alert per group; section 2 can switch it to the count rule.
@@ -3167,26 +3120,8 @@ export default defineComponent({
       }
     };
 
-    const countLeafFilters = (items: unknown): number =>
-      Array.isArray(items)
-        ? (items as { filterType?: string; column?: string; conditions?: unknown }[]).reduce(
-            (sum: number, c) =>
-              sum +
-              (c?.filterType === "group"
-                ? countLeafFilters(c.conditions)
-                : c?.filterType === "condition" && c.column
-                  ? 1
-                  : 0),
-            0,
-          )
-        : 0;
-    const leafFilterCount = computed(() =>
-      countLeafFilters(props.inputData.conditions?.conditions),
-    );
     const periodMinutes = computed(() => Number(props.triggerCondition?.period) || 0);
     const tierShows = useTierVisibility();
-    // tierAvailable("warning"): every scheduled alert can carry a warning, so its link is never hidden.
-    const warningOffered = computed(() => !tiers || props.isRealTime === "false");
 
     // Ensure at least one empty filter condition exists on mount (filters are always visible now)
     // Empty condition is now provided by default form data in useAlertForm.ts
@@ -3262,11 +3197,7 @@ export default defineComponent({
           ? t("alerts.sections.rows.whichEventsSqlSpans")
           : t("alerts.sections.rows.whichEventsSql");
       }
-      if (localTab.value === "promql")
-        return props.promqlStreamNote || t("alerts.sections.rows.whichEventsPromql");
-      return leafFilterCount.value > 0
-        ? t("alerts.sections.rows.whichEventsFiltered")
-        : t("alerts.sections.rows.whichEventsAll");
+      return props.promqlStreamNote || t("alerts.sections.rows.whichEventsPromql");
     });
     // Hide tabs completely for real-time alerts (only one option)
     const shouldShowTabs = computed(() => {
@@ -3855,7 +3786,6 @@ export default defineComponent({
       syncMeasureFromForm,
       thresholdPlural,
       rowsNoun,
-      shownGroupLabels,
       groupByOptions,
       raw,
       t,
@@ -3866,12 +3796,10 @@ export default defineComponent({
       promqlLabelIssue,
       sqlOneRowWarning,
       thresholdUnit,
-      ratioHint,
       conditionNote,
       conditionHelp,
       keptThresholdText,
       switchedToCountNote,
-      groupTotalBy,
       countedNoun,
       measureConnector,
       countsGroupField,
@@ -3936,12 +3864,9 @@ export default defineComponent({
       triggerThreshold,
       onTriggerOperatorChange,
       onTriggerThresholdChange,
-      hasLogGroupByFields,
-      hasMetricGroupByFields,
       groupByLabels,
       groupQuestion,
       sqlPlainLimit,
-      warningOffered,
       groupEachLabel,
       limitBesideOne,
       groupOneLabel,
@@ -3955,17 +3880,10 @@ export default defineComponent({
       onGroupAnswer,
       builderEachLabel,
       setGroupBy,
-      clearGroupBy,
-      groupLabelsText,
-      locale,
       isMultiAlert,
-      onMultiAlertChange,
-      onSqlMultiAlertChange,
-      isPromqlMultiAlert,
       isPromRuleMode,
       isRuleMultiRequired,
       onPromRuleModeChange,
-      onPromqlMultiAlertChange,
       checkEveryFrequency,
       onCheckEveryChange,
       restoreDefaultFrequency,

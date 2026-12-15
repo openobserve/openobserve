@@ -360,7 +360,3 @@ export function scopePrefill(
   const conditions = withConditions(prefill.conditions, pairs);
   return { prefill: { ...prefill, conditions, meta }, reason: null };
 }
-
-/** The contract's form: the narrowed prefill, or the prefill as it was. */
-export const applyScope = (prefill: AlertPrefill, scope: StarterScope): AlertPrefill =>
-  scopePrefill(prefill, scope).prefill;

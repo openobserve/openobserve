@@ -54,15 +54,6 @@ export function rankDestinations(
     .map(([name, { count }]) => ({ name, alertCount: count }));
 }
 
-/** The destination most alerts on this stream send to. */
-export function guessDestination(
-  alerts: readonly AlertRow[],
-  streamType: string,
-  streamName: string,
-): DestinationGuess | null {
-  return rankDestinations(alerts, streamType, streamName)[0] ?? null;
-}
-
 /** Reads the org's alert list with destinations (the dependency view's cached read), never a second fetch. */
 export function useDestinationGuess(
   streamType: MaybeRefOrGetter<string | undefined>,

@@ -21,7 +21,6 @@ import {
   onUnmounted,
   onBeforeMount,
   nextTick,
-  toRef,
   type Ref,
 } from "vue";
 import { useI18nTyped, raw, type I18nText } from "@/types/i18n";
@@ -154,7 +153,7 @@ import {
 // ─── Default Values ─────────────────────────────────────────────────────────
 
 /** The scheduler parses cron with seconds, so it rejects the usual 5-field form. */
-export const isSixFieldCron = (cron: string): boolean => cron.trim().split(/\s+/).length === 6;
+const isSixFieldCron = (cron: string): boolean => cron.trim().split(/\s+/).length === 6;
 
 export const defaultAlertValue: any = () => {
   return {
@@ -918,7 +917,6 @@ export function useAlertForm(
   const triggerOperators: any = ref(["=", "!=", ">=", "<=", ">", "<", "Contains", "NotContains"]);
   const showVrlFunction = ref(false);
   const isFetchingStreams = ref(false);
-  const streamTypes = ["logs", "metrics", "traces"];
   // `value` is LOAD-BEARING data ("String" / "Json" are the values persisted in
   // `row_template_type` and compared against below) — only `label` is display
   // text, so only `label` is translated.
@@ -928,8 +926,8 @@ export function useAlertForm(
   ];
 
   const focusManager = new AlertFocusManager();
-  const streamFieldRef = ref(null);
-  const streamTypeFieldRef = ref(null);
+  // AlertFocusManager waits for the DOM only when a field has this hook, and a folded setting needs that wait.
+  const onBeforeFocus = () => {};
 
   const previewQuery = ref("");
   const isUsingBackendSql = ref(false);
@@ -1057,7 +1055,6 @@ export function useAlertForm(
   const wizardStepper = ref(null);
   const step1Ref = ref(null);
   const step2Ref = ref(null);
-  const step3Ref = ref(null);
   const step4Ref = ref(null);
   const lastValidStep = ref(1);
 
@@ -1068,7 +1065,6 @@ export function useAlertForm(
 
   // ── V3 Tab State (for standard alerts) ──────────────────────────────────
 
-  const activeTab = ref("condition");
   const tabErrors = ref<Record<string, boolean>>({
     condition: false,
     rules: false,
@@ -1304,7 +1300,7 @@ export function useAlertForm(
     },
   );
 
-  // The stream names the alert, its read-back and its preview, so it follows the metric the query reads.
+  // The stream names the alert and its preview, so it follows the metric the query reads.
   const debouncedSyncStreamFromPromql = debounce(async (promql: string) => {
     if (beingUpdated.value || formData.value.stream_type !== "metrics") return;
     const stream = promqlQueryStream(promql, indexOptions.value, formData.value.stream_name);
@@ -1427,8 +1423,6 @@ export function useAlertForm(
     );
   };
 
-  const generatedSqlQuery = ref("");
-
   const allConditionsValid = (conditions: any): boolean => {
     if (!conditions || typeof conditions !== "object") {
       return false;
@@ -1546,7 +1540,6 @@ export function useAlertForm(
       // preview chart still loads with raw stream data (no WHERE clause).
       if (!conditionsValid || !aggregationValid) {
         const localSql = generateSqlQueryLocal();
-        generatedSqlQuery.value = localSql;
         previewQuery.value = localSql;
         isUsingBackendSql.value = false;
         await nextTick();
@@ -1564,7 +1557,6 @@ export function useAlertForm(
       if (requestId !== generateRequestId.value) return;
 
       if (response.data && response.data.sql) {
-        generatedSqlQuery.value = response.data.sql;
         previewQuery.value = response.data.sql;
         isUsingBackendSql.value = true;
         await nextTick();
@@ -1576,7 +1568,6 @@ export function useAlertForm(
 
       console.error("Error generating SQL from backend:", error);
       const localSql = generateSqlQueryLocal();
-      generatedSqlQuery.value = localSql;
       previewQuery.value = localSql;
       isUsingBackendSql.value = false;
       await nextTick();
@@ -2081,11 +2072,6 @@ export function useAlertForm(
 
   const handleGoToSqlEditor = () => {
     setF("query_condition.type", "sql");
-    if (isAnomalyMode.value) {
-      activeTab.value = "anomaly-config";
-    } else {
-      activeTab.value = "condition";
-    }
   };
 
   const clearMultiWindows = () => {
@@ -2414,7 +2400,6 @@ export function useAlertForm(
     if (anomalyStep2Ref.value) {
       const step2Valid = await anomalyStep2Ref.value.validate();
       if (!step2Valid) {
-        activeTab.value = "anomaly-config";
         hooks.showSection?.("condition");
         toast({
           variant: "error",
@@ -2425,7 +2410,6 @@ export function useAlertForm(
     }
 
     if (Object.values(anomalyWindowShareErrors(anomalyConfig.value)).some((e) => e !== null)) {
-      activeTab.value = "anomaly-alerting";
       // The Alert Window lives on the Advanced tab; landing anywhere else hides the red field.
       if (hooks.showTab) hooks.showTab("advanced");
       else hooks.showSection?.("notify");
@@ -2654,12 +2638,10 @@ export function useAlertForm(
       // case blocked + switched tab with NO toast, relying on QueryConfig's
       // inline "Cron expression and timezone are required". Parity: no toast.
       if (!tc.cron || !tc.timezone) {
-        activeTab.value = "condition";
         hooks.showSection?.("condition");
         return false;
       }
       if (!isSixFieldCron(tc.cron)) {
-        activeTab.value = "condition";
         hooks.showSection?.("condition");
         toast({ variant: "error", message: t("alerts.queryConfig.invalidCronExpression") });
         return false;
@@ -2671,7 +2653,6 @@ export function useAlertForm(
           !isAboveMinRefreshInterval(intervalInSecs, store.state?.zoConfig)
         ) {
           const minInterval = Number(store.state?.zoConfig?.min_auto_refresh_interval) || 1;
-          activeTab.value = "condition";
           hooks.showSection?.("condition");
           toast({
             variant: "error",
@@ -2682,7 +2663,6 @@ export function useAlertForm(
           return false;
         }
       } catch {
-        activeTab.value = "condition";
         hooks.showSection?.("condition");
         toast({
           variant: "error",
@@ -2697,7 +2677,6 @@ export function useAlertForm(
     const tab = qc.type || "custom";
     if (tab === "sql") {
       if (!qc.sql || String(qc.sql).trim() === "") {
-        activeTab.value = "condition";
         hooks.showSection?.("watch");
         toast({
           variant: "error",
@@ -2707,7 +2686,6 @@ export function useAlertForm(
       }
       const flagIsStale = freshSqlCheckFollows && formData.value.is_real_time === "false";
       if (sqlQueryErrorMsg.value?.trim() && !flagIsStale) {
-        activeTab.value = "condition";
         hooks.showSection?.("watch");
         focusSqlError();
         toast({
@@ -2718,7 +2696,6 @@ export function useAlertForm(
       }
     } else if (tab === "promql") {
       if (!qc.promql || String(qc.promql).trim() === "") {
-        activeTab.value = "condition";
         hooks.showSection?.("watch");
         toast({
           variant: "error",
@@ -2747,7 +2724,6 @@ export function useAlertForm(
     if (values.is_real_time !== "false" || qc?.type !== "sql") return "passed";
     if (!String(qc.sql ?? "").trim()) return "passed";
     const blockOnQuery = (message?: I18nText) => {
-      activeTab.value = "condition";
       hooks.showSection?.("watch");
       if (message) toast({ variant: "error", message });
       return "blocked" as const;
@@ -2866,7 +2842,6 @@ export function useAlertForm(
         timeout: 6000,
       });
 
-      activeTab.value = "condition";
       hooks.showSection?.("watch");
       return false;
     }
@@ -3304,37 +3279,19 @@ export function useAlertForm(
           if ((newVal as any).thresholdFieldRef) {
             focusManager.registerField("threshold", {
               ref: (newVal as any).thresholdFieldRef,
-              onBeforeFocus: () => {
-                if (isAnomalyMode.value) {
-                  activeTab.value = "anomaly-alerting";
-                } else {
-                  activeTab.value = "condition";
-                }
-              },
+              onBeforeFocus,
             });
           }
           if ((newVal as any).silenceFieldRef) {
             focusManager.registerField("silence", {
               ref: (newVal as any).silenceFieldRef,
-              onBeforeFocus: () => {
-                if (isAnomalyMode.value) {
-                  activeTab.value = "anomaly-alerting";
-                } else {
-                  activeTab.value = "condition";
-                }
-              },
+              onBeforeFocus,
             });
           }
           if ((newVal as any).destinationsFieldRef) {
             focusManager.registerField("destinations", {
               ref: (newVal as any).destinationsFieldRef,
-              onBeforeFocus: () => {
-                if (isAnomalyMode.value) {
-                  activeTab.value = "anomaly-alerting";
-                } else {
-                  activeTab.value = "condition";
-                }
-              },
+              onBeforeFocus,
             });
           }
           // Hold-for and keep-firing render only once shown, so resolve their element at focus time.
@@ -3348,13 +3305,7 @@ export function useAlertForm(
                 return settings.pendingPeriodFieldRef;
               },
             },
-            onBeforeFocus: () => {
-              if (isAnomalyMode.value) {
-                activeTab.value = "anomaly-alerting";
-              } else {
-                activeTab.value = "condition";
-              }
-            },
+            onBeforeFocus,
           });
           focusManager.registerField("keep_firing_for", {
             ref: {
@@ -3362,41 +3313,13 @@ export function useAlertForm(
                 return settings.keepFiringForFieldRef;
               },
             },
-            onBeforeFocus: () => {
-              activeTab.value = "condition";
-            },
-          });
-          // The row renders only while Creates Incident is on and opened, so it is looked up at focus time.
-          focusManager.registerField("incident_title_template", {
-            ref: toRef(
-              () =>
-                (step4Ref.value as { incidentTitleFieldRef?: HTMLElement | null } | null)
-                  ?.incidentTitleFieldRef,
-            ),
-            onBeforeFocus: () => {
-              activeTab.value = "condition";
-              void (
-                step4Ref.value as { openIncidentTitle?: () => Promise<void> } | null
-              )?.openIncidentTitle?.();
-            },
+            onBeforeFocus,
           });
         });
       }
     },
     { immediate: true },
   );
-
-  // The look back sits on step 2's Alert when line, which mounts only once a stream is picked.
-  focusManager.registerField("period", {
-    ref: {
-      get value() {
-        return (step2Ref.value as { periodFieldRef?: unknown } | null)?.periodFieldRef ?? null;
-      },
-    },
-    onBeforeFocus: () => {
-      activeTab.value = "condition";
-    },
-  });
 
   // Watch for step2Ref to register query field
   watch(
@@ -3408,13 +3331,7 @@ export function useAlertForm(
           if (queryType === "custom" && (newVal as any).customPreviewRef) {
             focusManager.registerField("query", {
               ref: (newVal as any).customPreviewRef,
-              onBeforeFocus: () => {
-                if (isAnomalyMode.value) {
-                  activeTab.value = "anomaly-config";
-                } else {
-                  activeTab.value = "condition";
-                }
-              },
+              onBeforeFocus,
             });
           } else if (
             (queryType === "sql" || queryType === "promql") &&
@@ -3422,37 +3339,9 @@ export function useAlertForm(
           ) {
             focusManager.registerField("query", {
               ref: (newVal as any).sqlPromqlPreviewRef,
-              onBeforeFocus: () => {
-                if (isAnomalyMode.value) {
-                  activeTab.value = "anomaly-config";
-                } else {
-                  activeTab.value = "condition";
-                }
-              },
+              onBeforeFocus,
             });
           }
-        });
-      }
-    },
-    { immediate: true },
-  );
-
-  // Watch for step3Ref to register multiwindow field
-  watch(
-    step3Ref,
-    (newVal) => {
-      if (newVal && (newVal as any).multiWindowContainerRef) {
-        nextTick(() => {
-          focusManager.registerField("multiwindow", {
-            ref: (newVal as any).multiWindowContainerRef,
-            onBeforeFocus: () => {
-              if (isAnomalyMode.value) {
-                activeTab.value = "anomaly-alerting";
-              } else {
-                activeTab.value = "compare";
-              }
-            },
-          });
         });
       }
     },
@@ -3468,13 +3357,7 @@ export function useAlertForm(
           if (newType === "custom" && (step2Ref.value as any).customPreviewRef) {
             focusManager.registerField("query", {
               ref: (step2Ref.value as any).customPreviewRef,
-              onBeforeFocus: () => {
-                if (isAnomalyMode.value) {
-                  activeTab.value = "anomaly-config";
-                } else {
-                  activeTab.value = "condition";
-                }
-              },
+              onBeforeFocus,
             });
           } else if (
             (newType === "sql" || newType === "promql") &&
@@ -3482,13 +3365,7 @@ export function useAlertForm(
           ) {
             focusManager.registerField("query", {
               ref: (step2Ref.value as any).sqlPromqlPreviewRef,
-              onBeforeFocus: () => {
-                if (isAnomalyMode.value) {
-                  activeTab.value = "anomaly-config";
-                } else {
-                  activeTab.value = "condition";
-                }
-              },
+              onBeforeFocus,
             });
           }
         });
@@ -3623,34 +3500,6 @@ export function useAlertForm(
     );
     contextRegistry.register("alerts", alertsProvider);
     contextRegistry.setActive("alerts");
-
-    // Register focus manager fields
-    await nextTick();
-    focusManager.registerField("streamType", {
-      ref: streamTypeFieldRef,
-      onBeforeFocus: () => {
-        if (isAnomalyMode.value) {
-          if (wizardStep.value !== 1) wizardStep.value = 1;
-        }
-        // For V3 layout, streamType is always visible in top bar
-      },
-    });
-    focusManager.registerField("stream", {
-      ref: streamFieldRef,
-      onBeforeFocus: () => {
-        if (isAnomalyMode.value) {
-          if (wizardStep.value !== 1) wizardStep.value = 1;
-        }
-      },
-    });
-    focusManager.registerField("alertType", {
-      ref: streamTypeFieldRef,
-      onBeforeFocus: () => {
-        if (isAnomalyMode.value) {
-          if (wizardStep.value !== 1) wizardStep.value = 1;
-        }
-      },
-    });
   });
 
   onUnmounted(() => {
@@ -3715,11 +3564,8 @@ export function useAlertForm(
     triggerOperators,
     showVrlFunction,
     isFetchingStreams,
-    streamTypes,
     rowTemplateTypeOptions,
     focusManager,
-    streamFieldRef,
-    streamTypeFieldRef,
     previewQuery,
     isUsingBackendSql,
     sqlQueryErrorMsg,
@@ -3747,7 +3593,6 @@ export function useAlertForm(
     wizardStepper,
     step1Ref,
     step2Ref,
-    step3Ref,
     step4Ref,
     lastValidStep,
     streamTypeRef,
@@ -3760,7 +3605,6 @@ export function useAlertForm(
     goToPreviousStep,
 
     // V3 tab state
-    activeTab,
     tabErrors,
     chartCollapsed,
     previewDateTimeValue,
@@ -3776,7 +3620,6 @@ export function useAlertForm(
     decodedVrlFunction,
     getSelectedTab,
     getFormattedDestinations,
-    generatedSqlQuery,
     promqlStreamNote,
     valueThresholdUntouched,
     valueThresholdMissing,

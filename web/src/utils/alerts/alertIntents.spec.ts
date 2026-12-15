@@ -91,14 +91,14 @@ describe("alertIntents", () => {
     expect(fieldKind(type)).toBe(kind);
   });
 
-  it("leaves the timestamp, internal columns and excluded fields out of a slot", () => {
+  it("leaves the timestamp and internal columns out of a slot", () => {
     const fields = [
       { name: "_timestamp", type: "Int64" },
       { name: "level", type: "Utf8" },
       { name: "svc", type: "Utf8" },
       { name: "took", type: "Int64" },
     ];
-    expect(slotFields(fields, "string", ["svc"])).toEqual(["level"]);
+    expect(slotFields(fields, "string")).toEqual(["level", "svc"]);
     expect(slotFields(fields, "number")).toEqual(["took"]);
   });
 

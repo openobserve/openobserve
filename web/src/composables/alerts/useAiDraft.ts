@@ -31,7 +31,6 @@ import {
   schemaIssues,
   type AiDraftEvent,
   type AiDraftIssue,
-  type AiDraftKind,
 } from "@/components/ai-draft/aiDraftEvents";
 import { accessDeniedMessage, accessReason, viewDenial } from "@/composables/useAccessStore";
 import {
@@ -72,12 +71,9 @@ export interface AiDraftResult<T> {
 
 /** What a form hands the drafting loop: the tool whose call it approves, its schema and a server check. */
 export interface AiDraftHost<T> {
-  kind: AiDraftKind;
   /** The agent tool that carries the proposal, e.g. `CreateAlert`. */
   tool: string;
   schema: ZodType<T>;
-  /** Host facts for the model beyond the page's own context provider. */
-  context?: () => Promise<Record<string, unknown>> | Record<string, unknown>;
   /** Server-side checks (a dry run); an empty list means the proposal is good. */
   check?: (draft: T, signal: AbortSignal) => Promise<AiDraftIssue[]>;
   /** Why a refused approval left the proposal waiting; null means the answer failed outright. */
@@ -185,8 +181,7 @@ export function useAiDraft<T>(host: AiDraftHost<T>): AiDraft<T> {
 
   const buildContext = async (): Promise<Record<string, unknown>> => {
     const page = ((await getStructuredContext()) ?? {}) as Record<string, unknown>;
-    const extras = (await host.context?.()) ?? {};
-    const context: Record<string, unknown> = { ...page, ...extras };
+    const context: Record<string, unknown> = { ...page };
     for (const key of CONTEXT_KEYS_DROPPED) delete context[key];
     // Opt-in: without it the agent creates as it does from the header chat.
     return { ...context, confirm_before_create: true, confirm_timeout_secs: CONFIRM_TIMEOUT_SECS };

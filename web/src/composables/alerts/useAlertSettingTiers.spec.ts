@@ -43,11 +43,6 @@ describe("useAlertSettingTiers", () => {
     set.holdFor = false;
     await nextTick();
     expect(api().isVisible("holdFor")).toBe(true);
-    expect(
-      api()
-        .view("condition")
-        .more.map((d) => d.id),
-    ).not.toContain("holdFor");
   });
 
   it("keeps a setting that gained a value during the session", async () => {

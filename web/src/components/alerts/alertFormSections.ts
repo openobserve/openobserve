@@ -14,7 +14,6 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import type { I18nKey } from "@/types/i18n";
-import type { IconName } from "@/lib/core/Icon/OIcon.types";
 
 export type AlertSectionId = "watch" | "condition" | "notify";
 
@@ -64,35 +63,12 @@ export interface AlertSectionDef {
   id: AlertSectionId;
   /** The question the section asks, as its heading. */
   titleKey: I18nKey;
-  /** The same question in a few words, for the section list and the Next button. */
-  navKey: I18nKey;
-  /** One sentence under the heading that tells the user how little this step asks. */
-  helpKey: I18nKey;
-  icon: IconName;
 }
 
 export const ALERT_SECTIONS: readonly AlertSectionDef[] = [
-  {
-    id: "watch",
-    titleKey: "alerts.sections.watch.title",
-    navKey: "alerts.sections.watch.nav",
-    helpKey: "alerts.sections.watch.help",
-    icon: "shield-alert-outline",
-  },
-  {
-    id: "condition",
-    titleKey: "alerts.sections.condition.title",
-    navKey: "alerts.sections.condition.nav",
-    helpKey: "alerts.sections.condition.help",
-    icon: "rule",
-  },
-  {
-    id: "notify",
-    titleKey: "alerts.sections.notify.title",
-    navKey: "alerts.sections.notify.nav",
-    helpKey: "alerts.sections.notify.helpNamed",
-    icon: "location-on",
-  },
+  { id: "watch", titleKey: "alerts.sections.watch.title" },
+  { id: "condition", titleKey: "alerts.sections.condition.title" },
+  { id: "notify", titleKey: "alerts.sections.notify.title" },
 ];
 
 /** Change-tracking key for the measure on/off switch, which lives beside the form values. */

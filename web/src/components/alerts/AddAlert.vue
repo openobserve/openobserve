@@ -286,7 +286,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             v-show="formTab === 'condition'"
             ref="snapScrollRef"
             v-model:active="activeSection"
-            :snap="false"
             class="min-h-0 min-w-0 flex-1 max-lg:flex-none lg:[container-type:size] lg:scroll-pb-12 lg:overflow-y-auto lg:overscroll-contain"
             data-tab-pane="condition"
             data-test="add-alert-sections"
@@ -351,7 +350,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       >
                         <template #icon-left>
                           <OIcon
-                            :name="option.disabled ? 'lock' : option.icon!"
+                            :name="option.disabled ? 'lock' : option.icon"
                             size="sm"
                             :class="!option.disabled && '@max-lg/stream-config:hidden'"
                           />
@@ -696,7 +695,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     data-snap-stop
                   >
                     <CompareWithPast
-                      ref="step3Ref"
                       :multiTimeRange="formData.query_condition.multi_time_range"
                       :period="formData.trigger_condition.period"
                       :frequency="formData.trigger_condition.frequency"
@@ -756,7 +754,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   name="condition"
                   :title="t('alerts.sections.optional.title')"
                   :summary="optionalSummary('condition')"
-                  :open="tiers.view('condition').expanded"
+                  :open="tiers.isExpanded('condition')"
                   data-test="add-alert-section-condition-optional"
                   @toggle="tiers.toggle('condition')"
                 >
@@ -923,7 +921,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   name="notify"
                   :title="t('alerts.sections.optional.title')"
                   :summary="optionalSummary('notify')"
-                  :open="tiers.view('notify').expanded"
+                  :open="tiers.isExpanded('notify')"
                   data-test="add-alert-section-notify-optional"
                   @toggle="tiers.toggle('notify')"
                 >
@@ -1385,6 +1383,7 @@ import OButton from "@/lib/core/Button/OButton.vue";
 import OToggleGroup from "@/lib/core/ToggleGroup/OToggleGroup.vue";
 import OToggleGroupItem from "@/lib/core/ToggleGroup/OToggleGroupItem.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
+import type { IconName } from "@/lib/core/Icon/OIcon.types";
 import OInlineNotice from "@/lib/feedback/InlineNotice/OInlineNotice.vue";
 import AlertStarter from "./starter/AlertStarter.vue";
 import AlertLibraryPane from "./starter/AlertLibraryPane.vue";
@@ -1405,12 +1404,7 @@ import PreviewAlert from "./PreviewAlert.vue";
 import AnomalyDetectionConfig from "@/components/anomaly_detection/steps/AnomalyDetectionConfig.vue";
 import AnomalyDataPreview from "@/components/anomaly_detection/AnomalyDataPreview.vue";
 import AnomalyAlerting from "@/components/anomaly_detection/steps/AnomalyAlerting.vue";
-import {
-  useAlertForm,
-  defaultAlertValue,
-  isSixFieldCron,
-  type AlertFormEmit,
-} from "@/composables/useAlertForm";
+import { useAlertForm, defaultAlertValue, type AlertFormEmit } from "@/composables/useAlertForm";
 import { prefillWarningText } from "@/utils/alerts/alertPrefill";
 import { editVersionOf } from "@/utils/alerts/alertPayload";
 import { useAlertEditorDraft } from "@/composables/alerts/useAlertEditorDraft";
@@ -1445,7 +1439,6 @@ import { childOptionsFrom } from "./composite/expression";
 import alertsService from "@/services/alerts";
 import OSnapScroll from "@/lib/core/SnapScroll/OSnapScroll.vue";
 import OSettingRow from "@/lib/core/SettingRow/OSettingRow.vue";
-import type { ChoiceCardOption } from "@/lib/forms/ChoiceCards/OChoiceCards.types";
 import AlertStreamContents from "./AlertStreamContents.vue";
 import AlertStreamOption from "./AlertStreamOption.vue";
 import AlertIntentStart from "./AlertIntentStart.vue";
@@ -1471,19 +1464,11 @@ import {
   recentStreams,
   streamOptions,
   suggestedStreams,
-  useStreamDays,
 } from "@/composables/alerts/useStreamDiscovery";
 import AlertBacktest from "./AlertBacktest.vue";
 import { replaysDay } from "@/utils/alerts/alertBacktest";
 import { provideAlertTestRun } from "@/composables/alerts/useAlertTestRun";
 import { generateSqlQuery } from "@/utils/alerts/alertQueryBuilder";
-import { getCronIntervalDifferenceInSeconds, isAboveMinRefreshInterval } from "@/utils/queryUtils";
-import {
-  isAnomalyFindId,
-  isAnomalyOnlyFindId,
-  isTieredSetting,
-  type AlertFindId,
-} from "./alertSettingFind";
 import { useAlertSettingFind } from "@/composables/alerts/useAlertSettingFind";
 import AlertFormSection from "./AlertFormSection.vue";
 import AlertOptionalGroup from "./AlertOptionalGroup.vue";
@@ -1551,6 +1536,15 @@ import {
 } from "@/composables/assistant/pure";
 import { getFoldersListByType } from "@/utils/commons";
 import { useLicenseLock } from "@/composables/useFeatureLock";
+
+interface AlertTypeOption {
+  value: string;
+  label: I18nText;
+  description: I18nText;
+  icon: IconName;
+  disabled?: boolean;
+  dataTest: string;
+}
 
 const RAIL_VERDICT_ICONS = {
   fires: { name: "notifications-active", class: "text-status-error-text" },
@@ -1679,12 +1673,11 @@ export default defineComponent({
     const goToSection = (requested: string) => {
       formTab.value = "condition";
       // A step this alert type drops says its one sentence in step 2; real-time alerts skip step 2.
-      const known = formSections.value.some((s) => s.id === requested) ? requested : "condition";
+      const known = ALERT_SECTIONS.some((s) => s.id === requested) ? requested : "condition";
       const id =
         known === "condition" && alertForm.formData.value.is_real_time === "true" ? "watch" : known;
       snapScrollRef.value?.scrollToSection(id);
     };
-    // A centred error leaves the previous card's band stuck over its tail; the snap scroller rests on a section stop.
     const alertForm = useAlertForm(props, formEmit, {
       showSection: goToSection,
       showTab: (tab) => (formTab.value = tab === "advanced" ? "advanced" : "condition"),
@@ -1861,7 +1854,7 @@ export default defineComponent({
     const activeEvaluationStatus = computed(
       () => alertForm.previewAlertRef.value?.evaluationStatus || null,
     );
-    const alertTypeOptions = computed<ChoiceCardOption[]>(() => [
+    const alertTypeOptions = computed<AlertTypeOption[]>(() => [
       {
         label: alertForm.t("alerts.scheduled"),
         description: alertForm.t("alerts.sections.typeHelp.scheduled"),
@@ -2069,7 +2062,7 @@ export default defineComponent({
     const sentenceThreshold = ref(false);
     watch(activeSection, (now, left) => {
       if (now === "notify") nameDue.value = true;
-      // A jump past a section (a read-back link, the find field) passes it too, so it says what it needs.
+      // A jump past a section (a link to a setting) passes it too, so it says what it needs.
       const passed = ALERT_SECTIONS.slice(
         0,
         ALERT_SECTIONS.findIndex((x) => x.id === now),
@@ -2207,20 +2200,6 @@ export default defineComponent({
     };
 
     const submitAttempted = alertForm.form.useStore((s) => s.submissionAttempts > 0);
-    // These mark a section for the list; the schema counts the field errors behind them.
-    const cronSaveProblem = computed(() => {
-      const tc = alertForm.formData.value?.trigger_condition;
-      if (tc?.frequency_type !== "cron") return false;
-      if (!tc.cron || !tc.timezone || !isSixFieldCron(tc.cron)) return true;
-      try {
-        const seconds = getCronIntervalDifferenceInSeconds(tc.cron);
-        return (
-          typeof seconds === "number" && !isAboveMinRefreshInterval(seconds, store.state?.zoConfig)
-        );
-      } catch {
-        return true;
-      }
-    });
     // A chosen intent whose sentence still has an empty filter or measure: nothing is written or previewed.
     const pendingIntent = ref<IntentId | null>(null);
     // A chip still waiting for a choice, or PromQL the preview rejects, would save a different query.
@@ -2259,35 +2238,19 @@ export default defineComponent({
         store.state.zoConfig?.incidents_enabled === true,
     );
     const {
-      sections: formSections,
-      items: sectionItems,
       errorCounts,
       defaults: saveDefaults,
-      review: reviewLines,
+      groupedCondition,
     } = useAlertFormSections({
       // The server's SQL check is not a schema rule, so a failed one is counted here.
       extraErrors: computed(() => ({
         watch: submitAttempted.value && sqlCheckFailed.value ? 1 : 0,
       })),
-      invalid: computed(() => ({
-        watch: !!querySaveProblem.value,
-        schedule: !!cronSaveProblem.value,
-      })),
       fieldMeta: alertForm.visibleFieldMeta,
       formData: alertForm.formData,
       destinationObjects: computed(() => props.destinations as AlertDestinationObjects),
       anomalyConfig: alertForm.anomalyConfig,
-      anomalyStreamDays: useStreamDays(
-        () => store.state.selectedOrganization?.identifier ?? "",
-        () => (alertForm.isAnomalyMode.value ? String(alertForm.formData.value.stream_type) : ""),
-        () => String(alertForm.formData.value.stream_name ?? ""),
-      ),
-      isAnomalyMode: alertForm.isAnomalyMode,
       isAggregationEnabled: alertForm.isAggregationEnabled,
-      isEditing: computed(() => alertForm.beingUpdated.value || alertForm.anomalyEditMode.value),
-      incidentsEnabled,
-      changedSections: unsaved.sections,
-      visited: visitedSections,
       queryFailed: computed(
         () => sqlCheckFailed.value || alertForm.previewAlertRef.value?.queryFailed === true,
       ),
@@ -2328,10 +2291,9 @@ export default defineComponent({
     );
     // Names beside Save the sections it will not save yet; the link goes where the first fix is.
     const issueSections = computed(() => {
-      // The titles the user sees on the sections, not the nav labels, which no screen shows.
-      const titles = sectionItems.value
-        .filter((item) => (errorCounts.value[item.id as AlertSectionId] ?? 0) > 0)
-        .map((item) => alertForm.t(`alerts.sections.${item.id}.title`));
+      const titles = ALERT_SECTIONS.filter(({ id }) => errorCounts.value[id] > 0).map(
+        ({ titleKey }) => alertForm.t(titleKey),
+      );
       if (nameFieldError.value) titles.unshift(alertForm.t("alerts.sections.details.name"));
       return titles.length
         ? raw(new Intl.ListFormat(getIntlLocale(), { type: "conjunction" }).format(titles))
@@ -2410,7 +2372,6 @@ export default defineComponent({
         incidentsEnabled: incidentsEnabled.value,
         oncallEnabled: store.state.zoConfig?.oncall_enabled === true,
         suppressRepeatsEnabled: config.isEnterprise === "true" || config.isCloud === "true",
-        generatedSql: !!alertForm.generatedSqlQuery.value,
       }),
     );
     const tierValues = () => ({
@@ -2434,7 +2395,7 @@ export default defineComponent({
       return raw(names.join(" · "));
     };
     const openOptional = (section: AlertSectionId) => {
-      if (!tiers.view(section).expanded) tiers.toggle(section);
+      if (!tiers.isExpanded(section)) tiers.toggle(section);
     };
     // A setting in use opens its group, as does a Save with errors in the section.
     for (const section of ["condition", "notify"] as const) {
@@ -2446,7 +2407,7 @@ export default defineComponent({
         { immediate: true },
       );
     }
-    // Find can land on a control in a folded group: open it before the jump measures or focuses it.
+    // A jump can land on a control in a folded group: open it before the jump measures or focuses it.
     const openOptionalAround = (el: HTMLElement) => {
       const body = el.closest<HTMLElement>("[data-optional-group-body]");
       const section = body?.dataset.optionalGroupBody;
@@ -2460,46 +2421,7 @@ export default defineComponent({
       !(group === "condition" && sectionLockedText("condition"));
     provide(ALERT_SETTING_TIERS_KEY, tiers);
 
-    const findAvailable = (id: AlertFindId): boolean => {
-      const fd = alertForm.formData.value;
-      if (alertForm.isAnomalyMode.value) {
-        if (id === "name" || id === "folder") {
-          return !alertForm.beingUpdated.value && !alertForm.anomalyEditMode.value;
-        }
-        return isAnomalyFindId(id) || (isTieredSetting(id) && tierAvailable(id));
-      }
-      if (isAnomalyOnlyFindId(id)) return false;
-      const composite = isCompositeMode.value;
-      const mode = fd.query_condition?.type || "custom";
-      // SQL shows its own Simple/Multi toggle outside the tiered group-by row.
-      if (id === "groupBy" && mode === "sql" && !composite) {
-        return fd.is_real_time === "false";
-      }
-      if (isTieredSetting(id)) return tierAvailable(id);
-      switch (id) {
-        case "streamType":
-        case "stream":
-          return !composite;
-        case "filters":
-          return !composite && mode === "custom";
-        case "queryEditor":
-          return !composite && mode !== "custom";
-        case "threshold":
-        case "checkEvery":
-        case "cron":
-        case "timezone":
-        case "lookBack":
-          return fd.is_real_time === "false";
-        case "name":
-        case "folder":
-          return !alertForm.beingUpdated.value;
-        default:
-          return true;
-      }
-    };
     const settingFind = useAlertSettingFind({
-      t: alertForm.t,
-      available: findAvailable,
       tiers,
       goToSection,
       showTab: (tab) => (formTab.value = tab),
@@ -2509,8 +2431,6 @@ export default defineComponent({
         snapScrollRef.value?.revealElement(el);
       },
     });
-    // Find opens the tab the setting lives on and lands on it there.
-    const findSetting = (id: string) => settingFind.select(id);
 
     // Only the 24 h check writes this; null until it has a finished result.
     const backtestSignal = ref<BacktestSignal | null>(null);
@@ -2550,7 +2470,7 @@ export default defineComponent({
       }),
       tiers,
       t: alertForm.t,
-      focus: (id) => findSetting(id),
+      focus: (id) => settingFind.select(id),
     });
     provide(ALERT_SUGGESTIONS_KEY, suggestions);
 
@@ -2558,7 +2478,7 @@ export default defineComponent({
       isEditing: computed(() => alertForm.beingUpdated.value || alertForm.anomalyEditMode.value),
       goToSection,
       reveal: (el: HTMLElement) => snapScrollRef.value?.revealElement(el),
-      openSetting: (id: string) => findSetting(id),
+      openSetting: settingFind.select,
       conditionNote: ref(null),
       thresholdGuide: shallowRef(null),
       conditionWaits,
@@ -2865,10 +2785,6 @@ export default defineComponent({
     const sqlPeekReady = computed(
       () => !!alertForm.formData.value.stream_name && !!alertForm.previewQuery.value,
     );
-    const groupedCondition = computed(() => {
-      const line = reviewLines.value.find((l) => l.id === "condition");
-      return line?.keypath === "alerts.sections.review.firesSomeGroupsCount" ? line : null;
-    });
     const editAsSql = () => {
       alertForm.updateTab("sql");
       showSql.value = false;
@@ -3067,18 +2983,15 @@ export default defineComponent({
       libraryScope,
       pickFromLibrary,
       showsBacktest,
-      conditionWaits,
       backtestQuery,
       issueCount,
       saveLabel,
-      compositeNeedsChildren,
       compositeReportedInvalid,
       issueSections,
       goToSaveReason,
       lgUp,
       snapScrollRef,
       activeSection,
-      goToSection,
       isEditing,
       sectionLockedText,
       watchRows,
@@ -3091,20 +3004,15 @@ export default defineComponent({
       intentHelpersTarget,
       sectionErrorText,
       formTab,
-      onEnabledSaved,
       formTabs,
       optionalItems,
       optionalSummary,
       advancedShows,
       advancedGroups: ["message", "condition", "organize"] as const,
       advancedGroupNames: ADVANCED_GROUP_NAMES,
-      findSetting,
-      ALERT_SECTIONS,
       sectionTargets,
       setSectionTarget,
-      sectionItems,
       saveDefaults,
-      formSections,
       isEditingAlert,
       editAlertId,
       editFolderId,
@@ -3119,12 +3027,10 @@ export default defineComponent({
       recentChecksExpectedEvery,
       railInCondition,
       conditionHelp,
-      settingFind,
       saveAlert,
       nameFieldError,
       onHeaderNameInput,
       onHeaderNameCommit,
-      anomalyLockedReason,
       anomalyLicenseLocked,
       activeFolderName,
       goBackToAlertsList,
@@ -3134,7 +3040,6 @@ export default defineComponent({
       saveModeLead,
       saveModeInfo,
       saveModeNote,
-      activeEvaluationStatus,
       isCompositeMode,
       availableCompositeChildren,
       updateCompositeDraft,

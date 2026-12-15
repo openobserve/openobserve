@@ -316,15 +316,9 @@ const filtered = computed(() => /\bWHERE\b/i.test(props.query));
 const counts = computed(() => serverDay.value ?? result.value);
 const silence = computed(() => Number(props.triggerCondition?.silence) || 0);
 const volume = computed(() => {
-  if (props.realTime) {
-    const own = realtimeDay(search.hits.value, { startMs, hours: HOURS });
-    return dailyVolume(
-      { events: own.events, fired: 0, alerts: 0, windows: own.windows },
-      true,
-      silence.value,
-    );
-  }
-  return dailyVolume({ ...counts.value, events: counts.value.events ?? 0 }, false);
+  // A scheduled day holds at most one check a minute, so it is never past the noisy bar.
+  if (!props.realTime) return null;
+  return dailyVolume(realtimeDay(search.hits.value, { startMs, hours: HOURS }), silence.value);
 });
 // The verdict states the exact count; the "About" line rounds it.
 const exactRealtimeNotifications = computed(() => {
@@ -337,8 +331,8 @@ const plural = (key: "matchingEvents" | "notifications", count: number) =>
 // Real time notifies per event, so its day is events and the notifications the wait lets through.
 const volumeText = computed(() => {
   const v = volume.value;
-  if (!props.realTime || !v || v.count === 0) return null;
-  const notifications = plural("notifications", v.notifications ?? v.count);
+  if (!v) return null;
+  const notifications = plural("notifications", v.notifications);
   return silence.value > 0
     ? t("alerts.sections.backtest.realtimeWait", {
         events: plural("matchingEvents", v.count),
@@ -358,7 +352,7 @@ const waitAction = computed(() =>
     : null,
 );
 // A noisy day puts its fix on the verdict line, so the folded strip still says what to do.
-const waitInline = computed(() => !!waitAction.value && (props.realTime || !!volume.value?.noisy));
+const waitInline = computed(() => !!waitAction.value);
 // Firing on more than half the checks reads as noise, whatever the wait lets through.
 const tooNoisy = computed(
   () => !props.realTime && counts.value.total > 0 && counts.value.fired > counts.value.total / 2,

@@ -20,16 +20,14 @@ import {
   ALERT_SETTING_TIERS,
   isAdvancedHome,
   isTierVisible,
-  sectionTierView,
   type AdvancedGroupId,
-  type AlertSectionTierView,
   type AlertSettingId,
   type AlertTierState,
 } from "@/components/alerts/alertSettingTiers";
 
 export interface AlertSettingTiers {
   isVisible: (id: AlertSettingId) => boolean;
-  view: (section: AlertSectionId) => AlertSectionTierView;
+  isExpanded: (section: AlertSectionId) => boolean;
   /** An Advanced tab card's rows that apply to this alert, in row order. */
   advancedRows: (group: AdvancedGroupId) => AlertSettingId[];
   /** Added by the user or shown for its value. */
@@ -66,7 +64,7 @@ export function useAlertSettingTiers(opts: {
   });
   return {
     isVisible: (id) => isTierVisible(id, state),
-    view: (section) => sectionTierView(section, state),
+    isExpanded: state.expanded,
     advancedRows: (group) => ADVANCED_GROUPS[group].filter((id) => opts.available(id)),
     isRevealed: (id) => revealed.has(id),
     reveal: (id) => {

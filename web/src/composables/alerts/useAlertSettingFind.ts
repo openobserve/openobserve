@@ -13,35 +13,22 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { computed, nextTick, ref, type ComputedRef, type Ref } from "vue";
-import { raw, type I18nText, type TranslateFn } from "@/types/i18n";
-import type { CommandSearchItem } from "@/lib/forms/CommandSearch/OCommandSearch.types";
-import { ALERT_SECTIONS, type AlertSectionId } from "@/components/alerts/alertFormSections";
+import { nextTick } from "vue";
+import type { AlertSectionId } from "@/components/alerts/alertFormSections";
 import {
   ALERT_FIND_ENTRIES,
-  FIND_MODE_OF,
-  gatingSetting,
-  searchAlertSettings,
   type AlertFindEntry,
   type AlertFindId,
-  type AlertFindMode,
 } from "@/components/alerts/alertSettingFind";
+import type { AlertSettingId } from "@/components/alerts/alertSettingTiers";
 import type { AlertSettingTiers } from "./useAlertSettingTiers";
-import { ADVANCED_GROUP_NAMES, advancedGroupOf } from "@/components/alerts/alertSettingTiers";
 
 export interface AlertSettingFind {
-  query: Ref<string>;
-  items: ComputedRef<CommandSearchItem[]>;
-  countText: ComputedRef<I18nText>;
-  emptyText: ComputedRef<I18nText>;
   select: (id: string) => Promise<void>;
 }
 
 const FOCUSABLE =
   'input:not([type="hidden"]):not([disabled]), textarea:not([disabled]), button:not([disabled]), [role="combobox"], [tabindex]:not([tabindex="-1"])';
-
-// Product names, the same in every language.
-const MODE_NAMES: Record<AlertFindMode, string> = { sql: "SQL", promql: "PromQL" };
 
 const onScreen = (el: Element): boolean => el.getClientRects().length > 0;
 
@@ -68,65 +55,14 @@ export function focusControl(el: HTMLElement): void {
   target.focus({ preventScroll: true });
 }
 
-/** "Find a setting" for the sectioned alert editor: ranked results and the jump to a control. */
+/** The jump to a setting's control in the sectioned alert editor, from a link or a suggestion. */
 export function useAlertSettingFind(opts: {
-  t: TranslateFn;
-  available: (id: AlertFindId) => boolean;
   tiers: AlertSettingTiers;
   goToSection: (id: AlertSectionId) => void;
   /** Opens the tab the setting lives on before the jump. */
   showTab: (tab: "condition" | "advanced") => void;
   reveal: (el: HTMLElement) => void;
 }): AlertSettingFind {
-  const { t } = opts;
-  const query = ref("");
-  const sectionTitle = (id: AlertSectionId): I18nText => {
-    const def = ALERT_SECTIONS.find((s) => s.id === id);
-    return def ? t(def.navKey) : t("alerts.find.label");
-  };
-
-  // The mode's tab is on screen only where this alert can switch to it (PromQL needs metrics).
-  const modeTab = (mode: AlertFindMode) => findControl({ targets: [`query-mode-${mode}`] });
-  const modeFor = (id: AlertFindId): AlertFindMode | undefined => {
-    const mode = FIND_MODE_OF[id];
-    return mode && modeTab(mode) ? mode : undefined;
-  };
-  const modeContext = (mode: AlertFindMode): I18nText[] => {
-    const name = raw(MODE_NAMES[mode]);
-    return [t("alerts.find.needsMode", { mode: name }), t("alerts.find.switchTo", { mode: name })];
-  };
-
-  const onAdvancedTab = (entry: AlertFindEntry): boolean => {
-    const setting = gatingSetting(entry);
-    return !!setting && opts.tiers.inAdvanced(setting);
-  };
-  // An Advanced result names its card there, not the section it once sat in.
-  const advancedContext = (entry: AlertFindEntry): I18nText[] => {
-    const setting = gatingSetting(entry);
-    const group = setting ? advancedGroupOf(setting) : undefined;
-    return [t("alerts.steps.advanced"), ...(group ? [t(ADVANCED_GROUP_NAMES[group])] : [])];
-  };
-  const items = computed<CommandSearchItem[]>(() =>
-    searchAlertSettings(query.value, t, opts.available, modeFor).map(({ entry, needsMode }) => ({
-      id: entry.id,
-      label: t(entry.labelKey),
-      // Results name the step by its nav name; only More options adds a second place.
-      context: needsMode
-        ? [sectionTitle(entry.section), ...modeContext(needsMode)]
-        : onAdvancedTab(entry)
-          ? advancedContext(entry)
-          : [
-              sectionTitle(entry.section),
-              ...(entry.groupKey === "alerts.find.groups.more" ? [t(entry.groupKey)] : []),
-              ...(entry.parentKey ? [t(entry.parentKey)] : []),
-            ],
-    })),
-  );
-  const countText = computed(() =>
-    t("alerts.find.count", { count: items.value.length }, items.value.length),
-  );
-  const emptyText = computed(() => t("alerts.find.empty", { query: query.value.trim() }));
-
   // A link in one step can open a setting in another; the tint shows where the jump went.
   let landed: { row: HTMLElement; timer: ReturnType<typeof setTimeout> } | null = null;
   const markLanded = (control: HTMLElement): void => {
@@ -140,19 +76,12 @@ export function useAlertSettingFind(opts: {
   };
 
   const select = async (id: string): Promise<void> => {
-    const entry = ALERT_FIND_ENTRIES.find((e) => e.id === id);
-    if (!entry) return;
-    const setting = gatingSetting(entry);
-    opts.showTab(onAdvancedTab(entry) ? "advanced" : "condition");
-    const mode = opts.available(setting ?? entry.id) ? undefined : modeFor(entry.id);
-    if (mode) {
-      modeTab(mode)?.click();
-      await nextTick();
-      await nextTick();
-    }
-    // An entry that lands on its own "+ add" link leaves the adding to that link.
-    const landsOnLink = entry.targets[0]?.startsWith("add-alert-add-");
-    if (setting && !landsOnLink && !opts.tiers.isVisible(setting)) opts.tiers.reveal(setting);
+    if (!Object.hasOwn(ALERT_FIND_ENTRIES, id)) return;
+    const entry = ALERT_FIND_ENTRIES[id as AlertFindId];
+    // The tiers count an id they do not hold, such as destinations, as always shown in Alert Rules.
+    const setting = id as AlertSettingId;
+    opts.showTab(opts.tiers.inAdvanced(setting) ? "advanced" : "condition");
+    if (!opts.tiers.isVisible(setting)) opts.tiers.reveal(setting);
     // One tick renders the revealed block, the next lets teleported slices land in their slots.
     await nextTick();
     await nextTick();
@@ -166,5 +95,5 @@ export function useAlertSettingFind(opts: {
     markLanded(control);
   };
 
-  return { query, items, countText, emptyText, select };
+  return { select };
 }
