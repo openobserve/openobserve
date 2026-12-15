@@ -109,24 +109,21 @@ describe("SearchBar — Enterprise features on an OSS build", () => {
     expect(document.querySelector(dt("search-scheduler-list-btn"))).not.toBeNull();
   });
 
-  it("omits the builder's AI button on OSS even though the AI flag is on", async () => {
+  it("omits the AI button on OSS even though the AI flag is on", async () => {
     setEdition("false");
     wrapper = mountSearchBar();
     await flushPromises();
     wrapper.vm.searchObj.data.stream.selectedStream = ["app_logs"];
     await flushPromises();
-    expect(wrapper.find(dt("logs-search-bar-filter-builder")).exists()).toBe(true);
     expect(wrapper.vm.aiButtonShown).toBe(false);
-    expect(wrapper.find(dt("logs-search-bar-filter-builder-ai-btn")).exists()).toBe(false);
   });
 
-  it("shows the builder's AI button on Enterprise", async () => {
+  it("shows the AI button on Enterprise", async () => {
     setEdition("true");
     wrapper = mountSearchBar();
     await flushPromises();
     wrapper.vm.searchObj.data.stream.selectedStream = ["app_logs"];
     await flushPromises();
     expect(wrapper.vm.aiButtonShown).toBe(true);
-    expect(wrapper.find(dt("logs-search-bar-filter-builder-ai-btn")).exists()).toBe(true);
   });
 });

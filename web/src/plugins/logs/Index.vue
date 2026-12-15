@@ -70,7 +70,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               @showSearchHistory="showSearchHistoryfn"
               @extractPatterns="extractPatternsForCurrentQuery"
               @buildModeToggle="onBuildModeToggle"
-              @filter-builder-growth="filterBuilderGrowth = $event"
             />
           </div>
         </template>
@@ -4017,30 +4016,18 @@ export default defineComponent({
       },
     );
 
-    // Pixels the filter builder has grown past one line; null while the text editor is shown.
-    const filterBuilderGrowth = ref<number | null>(null);
     let autoSplitterHeight = 0;
 
-    // Auto-expand the splitter when either editor has >2 lines or the filter builder wraps; never overrides a larger user-set value.
+    // Auto-expand the splitter when either editor has >2 lines; never overrides a larger user-set value.
     watch(
-      [
-        () => searchObj.data.editorValue,
-        () => searchObj.data.tempFunctionContent,
-        isMobile,
-        filterBuilderGrowth,
-      ],
-      ([queryValue, fnValue, mobile, growth]) => {
+      [() => searchObj.data.editorValue, () => searchObj.data.tempFunctionContent, isMobile],
+      ([queryValue, fnValue, mobile]) => {
         const queryLines = (queryValue || "").split("\n").length;
         const fnLines = (fnValue || "").split("\n").length;
         const hasMoreThanTwoLines = queryLines > 2 || fnLines > 2;
         const baseHeight = mobile ? 165 : 83;
         const expandedHeight = mobile ? 205 : 130;
-        const target =
-          growth === null
-            ? hasMoreThanTwoLines
-              ? expandedHeight
-              : baseHeight
-            : Math.max(baseHeight + growth, fnLines > 2 ? expandedHeight : baseHeight);
+        const target = hasMoreThanTwoLines ? expandedHeight : baseHeight;
 
         if (
           splitterModel.value < target ||
@@ -5181,7 +5168,6 @@ export default defineComponent({
       searchObj,
       searchBarRef,
       splitterModel,
-      filterBuilderGrowth,
       isMobile,
       mobileFieldsOpen,
       // loadPageData,

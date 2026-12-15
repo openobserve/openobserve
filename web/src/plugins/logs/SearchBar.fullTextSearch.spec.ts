@@ -20,7 +20,6 @@ import { createRouter, createMemoryHistory } from "vue-router";
 import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
 import SearchBar from "@/plugins/logs/SearchBar.vue";
-import SqlFilterBuilder from "@/components/filterBar/SqlFilterBuilder.vue";
 
 const router = createRouter({
   history: createMemoryHistory(),
@@ -45,7 +44,7 @@ describe("SearchBar — the editor knows whether match_all can run", () => {
     wrapper = undefined;
   });
 
-  const editorFullTextSearch = async (selected: string[], streams: any[]) => {
+  const queryEditor = async (selected: string[], streams: any[]) => {
     await router.replace({ name: "logs" });
     wrapper = mount(SearchBar, {
       global: {
@@ -55,7 +54,10 @@ describe("SearchBar — the editor knows whether match_all can run", () => {
           UnifiedQueryEditor: {
             name: "UnifiedQueryEditor",
             template: '<div class="query-editor-stub" />',
-            props: { fullTextSearch: { type: Boolean, default: true } },
+            props: {
+              fullTextSearch: { type: Boolean, default: true },
+              filterAssist: { type: Boolean, default: false },
+            },
           },
         },
       },
@@ -63,11 +65,17 @@ describe("SearchBar — the editor knows whether match_all can run", () => {
     wrapper.vm.searchObj.data.streamResults = { list: streams };
     wrapper.vm.searchObj.data.stream.selectedStream = selected;
     await nextTick();
-    const editor = wrapper
+    return wrapper
       .findAllComponents({ name: "UnifiedQueryEditor" })
-      .find((c) => c.attributes("data-test") === "logs-search-bar-query-editor");
-    return editor!.props("fullTextSearch");
+      .find((c) => c.attributes("data-test") === "logs-search-bar-query-editor")!;
   };
+  const editorFullTextSearch = async (selected: string[], streams: any[]) =>
+    (await queryEditor(selected, streams)).props("fullTextSearch");
+
+  it("turns on the filter assist, since the bar has no separate filter builder", async () => {
+    const editor = await queryEditor(["app"], [stream("app", ["log"])]);
+    expect(editor.props("filterAssist")).toBe(true);
+  });
 
   it("says yes for a stream with a full-text search field", async () => {
     expect(await editorFullTextSearch(["app"], [stream("app", ["log", "code"])])).toBe(true);
@@ -80,40 +88,5 @@ describe("SearchBar — the editor knows whether match_all can run", () => {
   it("says no when any selected stream lacks one, since match_all fails there", async () => {
     const streams = [stream("app", ["log"]), stream("metrics", ["code"])];
     expect(await editorFullTextSearch(["app", "metrics"], streams)).toBe(false);
-  });
-});
-
-describe("SearchBar — the filter builder offers free text only where match_all runs", () => {
-  let wrapper: VueWrapper<any> | undefined;
-
-  afterEach(() => {
-    if (wrapper) {
-      wrapper.vm.searchObj.data.stream.selectedStream = [];
-      wrapper.vm.searchObj.data.streamResults = {};
-    }
-    wrapper?.unmount();
-    wrapper = undefined;
-    localStorage.removeItem("o2.logs.queryInput");
-  });
-
-  const builderFreeText = async (fields: string[]) => {
-    localStorage.setItem("o2.logs.queryInput", "builder");
-    await router.replace({ name: "logs" });
-    wrapper = mount(SearchBar, {
-      global: { provide: { store }, plugins: [i18n, router], stubs: { UnifiedQueryEditor: true } },
-    });
-    wrapper.vm.searchObj.meta.sqlMode = false;
-    wrapper.vm.searchObj.data.streamResults = { list: [stream("app", fields)] };
-    wrapper.vm.searchObj.data.stream.selectedStream = ["app"];
-    await nextTick();
-    return wrapper.findComponent(SqlFilterBuilder).props("freeText");
-  };
-
-  it("keeps the search-text row for a stream with a full-text search field", async () => {
-    expect(await builderFreeText(["log", "code"])).toBe(true);
-  });
-
-  it("drops it for a stream without one", async () => {
-    expect(await builderFreeText(["code", "level"])).toBe(false);
   });
 });
