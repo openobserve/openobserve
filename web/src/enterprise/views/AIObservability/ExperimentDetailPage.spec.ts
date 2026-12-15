@@ -983,7 +983,7 @@ describe("ExperimentDetailPage", () => {
     await flushPromises();
     expect(rows.map((r) => r.input)).toEqual(["alpha question"]);
 
-    (wrapper.vm as any).rowSearch = "beta123";
+    (wrapper.vm as unknown as { rowSearch: string }).rowSearch = "beta123";
     await flushPromises();
     expect(rows.map((r) => r.rowId)).toEqual(["r1"]);
 

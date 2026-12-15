@@ -961,6 +961,7 @@
     "filters": "Filtry",
     "more": "Więcej",
     "sidePanel": "Panel boczny",
+    "showSections": "Pokaż sekcje",
     "selectFilter": "Wybierz filtr",
     "confirm": "Potwierdź",
     "json": "JSON",
@@ -19530,6 +19531,9 @@
       "tokenTooltip": "Wejście: {input} · Wyjście: {output} · Łącznie: {total}",
       "durationNs": "ns",
       "unknownUser": "Nieznany użytkownik",
+      "errorCount": "{n} span z błędem | {n} spanów z błędem",
+      "copySessionId": "Kopiuj ID sesji",
+      "sessionIdCopied": "Skopiowano ID sesji",
       "columns": {
         "lastActivity": "Ostatnia aktywność",
         "sessionId": "ID sesji",
@@ -19583,6 +19587,7 @@
         "call": "{n} wywołanie | wywołania: {n}",
         "usedIn": "Użyto w",
         "noTools": "Brak wywołań narzędzi w tej sesji",
+        "noCost": "Brak kosztów w tej sesji",
         "toolsFailed": "Pomija {n} turę, której spanów nie udało się wczytać | Pomija {n} tur, których spanów nie udało się wczytać"
       },
       "kpi": {
@@ -19627,6 +19632,8 @@
       "statusError": "Błąd",
       "noUserMessage": "Nie przechwycono wiadomości użytkownika dla tej tury.",
       "spansFailed": "Nie udało się wczytać spanów tej tury.",
+      "turnLoadFailed": "Nie udało się wczytać tej tury",
+      "noMessagesCaptured": "Brak zarejestrowanych wiadomości dla tej tury",
       "noAssistantMessage": "Nie przechwycono odpowiedzi asystenta dla tej tury.",
       "roles": {
         "user": "Użytkownik",
@@ -19920,7 +19927,9 @@
       "cacheReadDetail": "{tokens} tokenów wejściowych odczytanych z pamięci podręcznej",
       "cacheWriteDetail": "{tokens} tokenów wejściowych zapisanych w pamięci podręcznej",
       "error": "Błąd",
-      "viewSpan": "Zobacz span"
+      "viewSpan": "Zobacz span",
+      "showMore": "Pokaż więcej",
+      "showLess": "Pokaż mniej"
     },
     "traceHeader": {
       "operationName": "Nazwa operacji"
@@ -19932,6 +19941,18 @@
       "invalidParameters": "Nieprawidłowe parametry pobierania DAG"
     },
     "traceDetailsSidebar": {
+      "ttftFact": "TTFT {value}",
+      "tokensInOut": "{input} wej. / {output} wyj.",
+      "startOffset": "+{offset}",
+      "startOffsetBefore": "-{offset}",
+      "startOffsetTooltip": "Przesunięcie startu względem początku śladu",
+      "copySpanId": "Kopiuj ID spanu {id}",
+      "spanActions": "Akcje spanu",
+      "annotateSpan": "Dodaj adnotację do spanu",
+      "addSpanToDataset": "Dodaj span do zbioru danych",
+      "addSpanToQueue": "Dodaj span do kolejki",
+      "noOutputRecorded": "Brak zarejestrowanego wyjścia dla tego spanu",
+      "noInputRecorded": "Brak zarejestrowanego wejścia dla tego spanu",
       "operationPercentileBand": "{band} dla {operation}",
       "operationPercentilesTooltip": "p50 {p50} · p75 {p75} · p90 {p90} · p99 {p99} · próbki: {n}",
       "operationBandBelowP50": "< p50",
@@ -19966,6 +19987,10 @@
     },
     "traceDetails": {
       "sessionId": "ID sesji",
+      "viewSession": "Wyświetl sesję",
+      "evaluate": "Oceń",
+      "annotate": "Dodaj adnotację",
+      "addToDataset": "Dodaj do zbioru danych",
       "copySessionId": "Kopiuj ID sesji",
       "filterAdded": "Dodano filtr: {field} {operator} '{value}'",
       "timeline": "Oś czasu",
@@ -20974,6 +20999,7 @@
         "cost": "Koszt / trace"
       },
       "insufficientLabel": "orientacyjny",
+      "vsValue": "vs {value}",
       "tooltip": {
         "ciRange": "{level}% CI: {lower} do {upper}",
         "method": "Metoda: {method}",
@@ -21371,6 +21397,8 @@
         "multiple": "W kolejkach adnotacji: {count}"
       },
       "addToQueue": "Dodaj do kolejki adnotacji",
+      "addToQueueShort": "Dodaj do kolejki",
+      "addSelectedToQueue": "Dodaj {count} do kolejki",
       "addToQueueMenu": {
         "loading": "Ładowanie kolejek adnotacji...",
         "noQueues": "Brak kolejek adnotacji — najpierw utwórz kolejkę na stronie Kolejki adnotacji.",
@@ -22057,7 +22085,9 @@
       "stream": "Strumień",
       "noAgentIdentity": "Nie znaleziono tożsamości agenta",
       "noAgentIdentityDescription": "Te spany LLM nie zawierają nazwy agenta, więc są wyświetlane według strumienia. Zmapuj atrybut określający nazwę agenta, aby wyświetlać je według agenta.",
-      "noAgentIdentityAction": "Otwórz mapowanie agentów GenAI"
+      "noAgentIdentityAction": "Otwórz mapowanie agentów GenAI",
+      "allAgents": "Wszyscy agenci",
+      "allEnvs": "Wszystkie środowiska"
     },
     "agentGraph": {
       "noAgentsTitle": "Nie znaleziono agentów",
@@ -22165,6 +22195,11 @@
     },
     "versionCompare": {
       "pageTitle": "Porównaj {a} z {b}",
+      "charts": {
+        "errorRate": "Wskaźnik błędów w czasie",
+        "p95": "Opóźnienie P95 w czasie",
+        "cost": "Koszt w czasie"
+      },
       "datePickerDisabled": "W tym trybie okna dotyczą poszczególnych wersji",
       "sampledNote": "Przedziały opóźnień i kosztów są obliczane na podstawie maksymalnie {cap} losowo próbkowanych trace'ów na wersję.",
       "bar": {
@@ -22178,6 +22213,9 @@
       },
       "banner": {
         "smallSample": "Zbyt mało danych do porównania — A ma {nA}, B ma {nB}. Rozszerz okno lub poczekaj na większy ruch.",
+        "smallSampleShort": "Za mało danych, by ocenić",
+        "disjointShort": "Działały w różnym czasie",
+        "partialShort": "Działały częściowo w tym samym czasie",
         "disjoint": "Te wersje działały w różnym czasie — różnice mogą odzwierciedlać zmiany ruchu, a nie samą wersję.",
         "partial": "Te wersje były częściowo równoczesne — różnice mogą być częściowo wyjaśnione przez to, kiedy każda działała."
       },
@@ -22692,7 +22730,8 @@
       "scoredAt": "Oceniono {time}",
       "moreCount": "+{count} więcej",
       "allScores": "Wszystkie oceny ({count})",
-      "loadFailed": "Nie udało się wczytać ocen"
+      "loadFailed": "Nie udało się wczytać ocen",
+      "forThisAnswer": "Oceny sędziego dla tej odpowiedzi"
     },
     "importNameRequired": "Nazwa *",
     "importNewNameRequired": "Nowa nazwa *",
@@ -34029,6 +34068,7 @@
   "llmInsightsDrill": {
     "all": "Wszystkie",
     "searchPlaceholder": "Filtruj trace'y według pól spanów, np. gen_ai_response_model = 'claude-opus-5-5' and user_id = 'u_1', a następnie naciśnij Enter",
+    "searchRemoveClause": "Usuń {clause}",
     "searchApply": "Zastosuj",
     "searchClear": "Wyczyść filtr",
     "searchFailed": "Ten filtr nie został uruchomiony: {reason}",
@@ -34056,6 +34096,7 @@
     "selfWork": "Czas należał do samego kroku, a nie do podrzędnego spanu.",
     "sameSteps": "{count} identycznych kroków, każdy: {sentence}",
     "sameStepsRange": "{count} kroków {step} trwało od {min} do {max}.",
+    "sameStepsRangeOf": "{count} z {total} kroków {step} trwało od {min} do {max}.",
     "logsAndMetrics": "Logi i metryki",
     "locked": "Skorelowane logi, metryki i stan podów wymagają licencji enterprise.",
     "lanesEmpty": "Brak skorelowanych logów lub metryk dla tych usług.",
@@ -34322,7 +34363,8 @@
       "unpricedTooltip": "Koszt to dolna granica: {tokens} tokenów w {models} nie ma ceny. Otwórz kartę Unpriced w LLM Model Pricing.",
       "pricedSinceTooltip": "Koszt to dolna granica: {tokens} tokenów w {models} zarejestrowano przed dodaniem ceny i nie mają one przypisanego kosztu.",
       "unpricedWindow": "{tokens} bez ceny w tym zakresie czasu",
-      "unpricedWindowTooltip": "{tokens} tokenów w modelach {models} nie ma ceny w tym zakresie czasu. Ta liczba nie uwzględnia filtrów, więc filtrowany koszt może je obejmować lub nie. Otwórz kartę Bez ceny w sekcji Cennik modeli LLM."
+      "unpricedWindowTooltip": "{tokens} tokenów w modelach {models} nie ma ceny w tym zakresie czasu. Ta liczba nie uwzględnia filtrów, więc filtrowany koszt może je obejmować lub nie. Otwórz kartę Bez ceny w sekcji Cennik modeli LLM.",
+      "addPricing": "Dodaj cennik"
     },
     "health": {
       "title": "Kondycja danych",

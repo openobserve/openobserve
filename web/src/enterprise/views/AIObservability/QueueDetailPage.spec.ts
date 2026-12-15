@@ -33,12 +33,12 @@ vi.mock("@/services/llm-queues.service", () => ({
   default: {
     get: (...args: any[]) => mockGetQueue(...args),
     listItems: (...args: any[]) => mockListItems(...args),
-    removeItems: (...args: any[]) => mockRemoveItems(...args),
+    removeItems: (...args: unknown[]) => mockRemoveItems(...args),
   },
 }));
 
 vi.mock("@/composables/useConfirmDialog", () => ({
-  useConfirmDialog: () => ({ confirm: (...args: any[]) => mockConfirm(...args) }),
+  useConfirmDialog: () => ({ confirm: (...args: unknown[]) => mockConfirm(...args) }),
 }));
 
 vi.mock("@/lib/feedback/Toast/useToast", () => ({

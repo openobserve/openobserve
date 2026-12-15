@@ -77,9 +77,19 @@
                 <span v-if="healthyLabel" class="font-mono font-semibold tabular-nums"
                   >{{ thresholdSign }} {{ healthyLabel }}</span
                 >
-                <OTooltip v-else :content="t('onlineEvals.scoreConfig.detail.noThresholdHint')">
+                <span v-else class="inline-flex items-center gap-1">
                   <OTag type="thresholdFlag" value="notdeclared" />
-                </OTooltip>
+                  <span
+                    tabindex="0"
+                    role="img"
+                    class="text-text-secondary flex items-center"
+                    :aria-label="t('onlineEvals.scoreConfig.detail.noThresholdHint')"
+                    data-test="score-config-detail-threshold-info"
+                  >
+                    <OIcon name="info-outline" size="xs" />
+                    <OTooltip :content="t('onlineEvals.scoreConfig.detail.noThresholdHint')" />
+                  </span>
+                </span>
               </ODescriptionItem>
             </ODescriptionList>
           </section>
@@ -117,7 +127,13 @@
               <template #label>
                 <span class="inline-flex items-center gap-1">
                   {{ t("onlineEvals.scoreConfig.detail.versionLabel") }}
-                  <span class="inline-flex" data-test="score-config-detail-versions-info">
+                  <span
+                    tabindex="0"
+                    role="img"
+                    class="text-text-secondary flex items-center"
+                    :aria-label="t('onlineEvals.scoreConfig.detail.versionsIntro')"
+                    data-test="score-config-detail-versions-info"
+                  >
                     <OIcon name="info-outline" size="xs" />
                     <OTooltip :content="t('onlineEvals.scoreConfig.detail.versionsIntro')" />
                   </span>

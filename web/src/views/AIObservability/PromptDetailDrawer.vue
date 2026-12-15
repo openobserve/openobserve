@@ -147,7 +147,9 @@
               data-test="prompt-detail-payload"
             />
             <OCodeBlock
-              v-if="activeVersion.config.params != null"
+              v-if="
+                activeVersion.config.params !== null && activeVersion.config.params !== undefined
+              "
               :code="jsonText(activeVersion.config.params)"
               lang="json"
               chrome="editor"
@@ -157,7 +159,7 @@
               data-test="prompt-detail-params"
             />
             <OCodeBlock
-              v-if="activeVersion.config.tools != null"
+              v-if="activeVersion.config.tools !== null && activeVersion.config.tools !== undefined"
               :code="jsonText(activeVersion.config.tools)"
               lang="json"
               chrome="editor"
@@ -167,7 +169,10 @@
               data-test="prompt-detail-tools"
             />
             <OCodeBlock
-              v-if="activeVersion.config.responseFormat != null"
+              v-if="
+                activeVersion.config.responseFormat !== null &&
+                activeVersion.config.responseFormat !== undefined
+              "
               :code="jsonText(activeVersion.config.responseFormat)"
               lang="json"
               chrome="editor"

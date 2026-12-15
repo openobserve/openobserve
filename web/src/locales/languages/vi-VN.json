@@ -961,6 +961,7 @@
     "filters": "Bộ lọc",
     "more": "Thêm",
     "sidePanel": "Khung bên",
+    "showSections": "Hiển thị các mục",
     "selectFilter": "Chọn bộ lọc",
     "confirm": "Xác nhận",
     "json": "JSON",
@@ -19530,6 +19531,9 @@
       "tokenTooltip": "Đầu vào: {input} · Đầu ra: {output} · Tổng: {total}",
       "durationNs": "ns",
       "unknownUser": "Người dùng không xác định",
+      "errorCount": "{n} span lỗi | {n} span lỗi",
+      "copySessionId": "Sao chép ID phiên",
+      "sessionIdCopied": "Đã sao chép ID phiên",
       "columns": {
         "lastActivity": "Hoạt động gần nhất",
         "sessionId": "ID Phiên",
@@ -19583,6 +19587,7 @@
         "call": "{n} cuộc gọi | {n} cuộc gọi",
         "usedIn": "Đã dùng trong",
         "noTools": "Không có cuộc gọi công cụ nào trong phiên này",
+        "noCost": "Không có chi phí trong phiên này",
         "toolsFailed": "Bỏ qua {n} lượt có span không tải được | Bỏ qua {n} lượt có span không tải được"
       },
       "kpi": {
@@ -19627,6 +19632,8 @@
       "statusError": "Lỗi",
       "noUserMessage": "Không có tin nhắn người dùng nào được ghi lại cho lượt này.",
       "spansFailed": "Không tải được các span của lượt này.",
+      "turnLoadFailed": "Không thể tải lượt này",
+      "noMessagesCaptured": "Không có tin nhắn nào được ghi lại cho lượt này",
       "noAssistantMessage": "Không có phản hồi trợ lý nào được ghi lại cho lượt này.",
       "roles": {
         "user": "Người dùng",
@@ -19920,7 +19927,9 @@
       "cacheReadDetail": "{tokens} token đầu vào đọc từ bộ nhớ đệm",
       "cacheWriteDetail": "{tokens} token đầu vào ghi vào bộ nhớ đệm",
       "error": "Lỗi",
-      "viewSpan": "Xem span"
+      "viewSpan": "Xem span",
+      "showMore": "Hiển thị thêm",
+      "showLess": "Thu gọn"
     },
     "traceHeader": {
       "operationName": "Tên thao tác"
@@ -19932,6 +19941,18 @@
       "invalidParameters": "Tham số không hợp lệ cho truy xuất DAG"
     },
     "traceDetailsSidebar": {
+      "ttftFact": "TTFT {value}",
+      "tokensInOut": "{input} vào / {output} ra",
+      "startOffset": "+{offset}",
+      "startOffsetBefore": "-{offset}",
+      "startOffsetTooltip": "Độ lệch bắt đầu tính từ lúc bắt đầu trace",
+      "copySpanId": "Sao chép ID span {id}",
+      "spanActions": "Thao tác span",
+      "annotateSpan": "Chú thích span",
+      "addSpanToDataset": "Thêm span vào tập dữ liệu",
+      "addSpanToQueue": "Thêm span vào hàng đợi",
+      "noOutputRecorded": "Không có đầu ra nào được ghi lại trên span này",
+      "noInputRecorded": "Không có đầu vào nào được ghi lại trên span này",
       "operationPercentileBand": "{band} của {operation}",
       "operationPercentilesTooltip": "p50 {p50} · p75 {p75} · p90 {p90} · p99 {p99} · {n} mẫu",
       "operationBandBelowP50": "< p50",
@@ -19966,6 +19987,10 @@
     },
     "traceDetails": {
       "sessionId": "ID phiên",
+      "viewSession": "Xem phiên",
+      "evaluate": "Đánh giá",
+      "annotate": "Chú thích",
+      "addToDataset": "Thêm vào tập dữ liệu",
       "copySessionId": "Sao chép ID phiên",
       "filterAdded": "Bộ lọc đã thêm: {field} {operator} '{value}'",
       "timeline": "Dòng thời gian",
@@ -20974,6 +20999,7 @@
         "cost": "Chi phí / trace"
       },
       "insufficientLabel": "mang tính tham khảo",
+      "vsValue": "so với {value}",
       "tooltip": {
         "ciRange": "CI {level}%: {lower} đến {upper}",
         "method": "Phương pháp: {method}",
@@ -21371,6 +21397,8 @@
         "multiple": "Trong {count} hàng đợi gán nhãn"
       },
       "addToQueue": "Thêm vào hàng đợi gán nhãn",
+      "addToQueueShort": "Thêm vào hàng đợi",
+      "addSelectedToQueue": "Thêm {count} vào hàng đợi",
       "addToQueueMenu": {
         "loading": "Đang tải hàng đợi gán nhãn...",
         "noQueues": "Chưa có hàng đợi gán nhãn nào — hãy tạo một hàng đợi từ trang Hàng đợi gán nhãn trước.",
@@ -22057,7 +22085,9 @@
       "stream": "Stream",
       "noAgentIdentity": "Không tìm thấy danh tính agent",
       "noAgentIdentityDescription": "Các span LLM này không có tên agent, nên chúng được hiển thị theo stream. Hãy ánh xạ thuộc tính đặt tên agent của bạn để xem chúng theo agent.",
-      "noAgentIdentityAction": "Mở Ánh xạ Agent GenAI"
+      "noAgentIdentityAction": "Mở Ánh xạ Agent GenAI",
+      "allAgents": "Tất cả agent",
+      "allEnvs": "Tất cả môi trường"
     },
     "agentGraph": {
       "noAgentsTitle": "Không tìm thấy tác nhân nào",
@@ -22165,6 +22195,11 @@
     },
     "versionCompare": {
       "pageTitle": "So sánh {a} với {b}",
+      "charts": {
+        "errorRate": "Tỷ lệ lỗi theo thời gian",
+        "p95": "Độ trễ P95 theo thời gian",
+        "cost": "Chi phí theo thời gian"
+      },
       "datePickerDisabled": "Các cửa sổ là theo từng phiên bản trong chế độ này",
       "sampledNote": "Độ trễ & chi phí được tính toán dựa trên tối đa {cap} trace lấy mẫu ngẫu nhiên cho mỗi phiên bản.",
       "bar": {
@@ -22178,6 +22213,9 @@
       },
       "banner": {
         "smallSample": "Quá ít dữ liệu để so sánh — A có {nA}, B có {nB}. Hãy mở rộng cửa sổ hoặc chờ thêm lưu lượng truy cập.",
+        "smallSampleShort": "Quá ít dữ liệu để đánh giá",
+        "disjointShort": "Chạy vào các thời điểm khác nhau",
+        "partialShort": "Chạy đồng thời một phần",
         "disjoint": "Các phiên bản này chạy ở các thời điểm khác nhau — sự khác biệt có thể phản ánh thay đổi lưu lượng, không phải bản thân phiên bản.",
         "partial": "Các phiên bản này chạy một phần đồng thời — sự khác biệt có thể được giải thích một phần bởi thời điểm mỗi phiên bản chạy."
       },
@@ -22692,7 +22730,8 @@
       "scoredAt": "Đã chấm điểm lúc {time}",
       "moreCount": "+{count} nữa",
       "allScores": "Tất cả điểm số ({count})",
-      "loadFailed": "Không tải được điểm"
+      "loadFailed": "Không tải được điểm",
+      "forThisAnswer": "Điểm của giám khảo cho câu trả lời này"
     },
     "importNameRequired": "Tên *",
     "importNewNameRequired": "Tên mới *",
@@ -34029,6 +34068,7 @@
   "llmInsightsDrill": {
     "all": "Tất cả",
     "searchPlaceholder": "Lọc trace theo trường span, ví dụ gen_ai_response_model = 'claude-opus-5-5' and user_id = 'u_1', rồi nhấn Enter",
+    "searchRemoveClause": "Xóa {clause}",
     "searchApply": "Áp dụng",
     "searchClear": "Xóa bộ lọc",
     "searchFailed": "Bộ lọc này không chạy được: {reason}",
@@ -34056,6 +34096,7 @@
     "selfWork": "Thời gian nằm ở chính bước này, không phải ở span con.",
     "sameSteps": "{count} bước giống hệt nhau, mỗi bước: {sentence}",
     "sameStepsRange": "{count} bước {step} mất từ {min} đến {max}.",
+    "sameStepsRangeOf": "{count} trên {total} bước {step} mất từ {min} đến {max}.",
     "logsAndMetrics": "Nhật ký và chỉ số",
     "locked": "Nhật ký, chỉ số và trạng thái pod tương quan cần giấy phép doanh nghiệp.",
     "lanesEmpty": "Không có nhật ký hoặc chỉ số tương quan cho các dịch vụ này.",
@@ -34322,7 +34363,8 @@
       "unpricedTooltip": "Chi phí là mức sàn: {tokens} token trên {models} chưa có giá. Mở tab Unpriced trong Giá model LLM.",
       "pricedSinceTooltip": "Chi phí là mức sàn: {tokens} token trên {models} được ghi nhận trước khi có giá và không giữ chi phí nào.",
       "unpricedWindow": "{tokens} chưa có giá trong khoảng thời gian này",
-      "unpricedWindowTooltip": "{tokens} token trên {models} chưa có giá trong khoảng thời gian này. Số lượng này bỏ qua các bộ lọc, nên chi phí đã lọc có thể có hoặc không bao gồm chúng. Mở tab Chưa có giá trong Định giá mô hình LLM."
+      "unpricedWindowTooltip": "{tokens} token trên {models} chưa có giá trong khoảng thời gian này. Số lượng này bỏ qua các bộ lọc, nên chi phí đã lọc có thể có hoặc không bao gồm chúng. Mở tab Chưa có giá trong Định giá mô hình LLM.",
+      "addPricing": "Thêm giá"
     },
     "health": {
       "title": "Sức khỏe dữ liệu",

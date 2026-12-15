@@ -199,7 +199,7 @@ describe("RemoteTaskDetailPage", () => {
 
   it("draws an unused task's Used by tab as the shared empty state", async () => {
     const wrapper = mountPage();
-    (wrapper.vm as any).currentTab = "usedBy";
+    (wrapper.vm as unknown as { currentTab: string }).currentTab = "usedBy";
     await flushPromises();
 
     const empty = wrapper.find('[data-test="ai-remote-task-detail-used-by-empty"]');

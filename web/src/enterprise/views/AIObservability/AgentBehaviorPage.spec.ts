@@ -193,4 +193,28 @@ describe("AgentBehaviorPage — scope", () => {
     await flushPromises();
     expect(windowAgentReads()).toBe(1);
   });
+
+  // Before, the default stream landing after the read replaced the user's pick.
+  it("keeps a stream picked while the default stream is being looked up", async () => {
+    mockGetStreams.mockResolvedValue({
+      list: [
+        { name: "busy", settings: { is_llm_stream: true } },
+        { name: "picked", settings: { is_llm_stream: true } },
+      ],
+    });
+    const dayRead = Promise.withResolvers<{ agents: ReturnType<typeof at>[] }>();
+    mockListAgents.mockImplementation((_org: string, start: number) =>
+      start === mockTimeRange.value.startTime ? Promise.resolve({ agents: [] }) : dayRead.promise,
+    );
+    const wrapper = mount(AgentBehaviorPage);
+    await flushPromises();
+
+    wrapper.findComponent({ name: "AiScopeBar" }).vm.$emit("update:activeStream", "picked");
+    dayRead.resolve({ agents: [at("omp", "busy", "production", "2")] });
+    await flushPromises();
+
+    expect(wrapper.findComponent({ name: "AgentBehaviorPanel" }).props("sourceStream")).toBe(
+      "picked",
+    );
+  });
 });

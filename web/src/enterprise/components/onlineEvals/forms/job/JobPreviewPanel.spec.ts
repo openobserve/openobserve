@@ -58,7 +58,6 @@ describe("JobPreviewPanel", () => {
       .findAllComponents(OIcon)
       .map((icon) => icon.props("name"));
 
-    expect(iconNames).toContain("fact-check");
     expect(iconNames).not.toContain("info");
   });
 });

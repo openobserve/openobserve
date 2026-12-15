@@ -160,7 +160,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               </span>
             </OTooltip>
             <!-- Annotation-only traces have no trace_id on their scores; a trace row's targetId is the trace id. -->
-            <span class="min-w-0 truncate text-xs"
+            <span
+              class="min-w-0 truncate text-xs"
+              :tabindex="row.traceId || row.targetId ? 0 : undefined"
+              :role="row.traceId || row.targetId ? 'group' : undefined"
+              :aria-label="
+                row.traceId || row.targetId
+                  ? `${textOrDash(row.operationName)}, ${row.traceId || row.targetId}`
+                  : undefined
+              "
+              :data-test="`ai-discovery-row-operation-${row.targetId}`"
               >{{ textOrDash(row.operationName)
               }}<OTooltip
                 v-if="row.traceId || row.targetId"

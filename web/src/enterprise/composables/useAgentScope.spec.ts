@@ -550,7 +550,7 @@ describe("useAgentScope — Env→Agent→Version cascade (Plan 2)", () => {
     expect(scope.agentNames.value.map((a: any) => a.value)).toEqual(["a", "b"]);
     scope.selectedAgentName.value = "a";
     // versions within production+a: All, v1, v2
-    expect(scope.versions.value.map((v: any) => v.value)).toEqual([ALL_AGENTS_VALUE, "v1", "v2"]);
+    expect(scope.versions.value.map((v) => v.value)).toEqual([ALL_AGENTS_VALUE, "v1", "v2"]);
     scope.selectedVersion.value = "v2";
     expect(scope.selectedAgent.value).toMatchObject({
       name: "a",

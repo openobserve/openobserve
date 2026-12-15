@@ -106,6 +106,14 @@
         <template #empty>
           <div class="flex items-center justify-center py-8">
             <OEmptyState
+              v-if="cancelled"
+              size="hero"
+              preset="page-cancelled"
+              data-test="eval-job-cancelled"
+              @action="emit('refresh')"
+            />
+            <OEmptyState
+              v-else
               size="hero"
               preset="no-eval-jobs"
               :filtered="hasFilters"
@@ -432,6 +440,8 @@ const props = defineProps<{
   rows: EvalJob[];
   search: string;
   loading?: boolean;
+  /** A Cancel cut the first load short, so the empty list is not "none yet". */
+  cancelled?: boolean;
   forbidden?: ForbiddenState;
   /** A bulk action (e.g. delete-selected) is in flight — shows the table overlay. */
   actionLoading?: boolean;

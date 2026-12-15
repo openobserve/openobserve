@@ -497,7 +497,7 @@ describe("AgentGraphPage — agent-mode stream gating", () => {
 
     const wrapper = await mountPage();
 
-    expect((wrapper.vm as any).activeStream).toBe("streamB");
+    expect((wrapper.vm as unknown as { activeStream: string }).activeStream).toBe("streamB");
   });
   it("opens the node's traces in the Traces explorer when the node panel asks to view traces", async () => {
     mockListAgents.mockResolvedValue({ agents: [AGENT] });

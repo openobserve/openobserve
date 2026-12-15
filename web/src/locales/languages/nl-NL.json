@@ -961,6 +961,7 @@
     "filters": "Filters",
     "more": "Meer",
     "sidePanel": "Zijpaneel",
+    "showSections": "Secties tonen",
     "selectFilter": "Filter selecteren",
     "confirm": "Bevestigen",
     "json": "JSON",
@@ -19530,6 +19531,9 @@
       "tokenTooltip": "Invoer: {input} · Uitgang: {output} · Totaal: {total}",
       "durationNs": "ns",
       "unknownUser": "Onbekende gebruiker",
+      "errorCount": "{n} foutspan | {n} foutspans",
+      "copySessionId": "Sessie-ID kopiëren",
+      "sessionIdCopied": "Sessie-ID gekopieerd",
       "columns": {
         "lastActivity": "Laatste activiteit",
         "sessionId": "Sessie-ID",
@@ -19583,6 +19587,7 @@
         "call": "{n} aanroep | {n} aanroepen",
         "usedIn": "Gebruikt in",
         "noTools": "Geen tooloproepen tijdens deze sessie",
+        "noCost": "Geen kosten in deze sessie",
         "toolsFailed": "Laat {n} turn weg waarvan de spans niet geladen konden worden | Laat {n} turns weg waarvan de spans niet geladen konden worden"
       },
       "kpi": {
@@ -19627,6 +19632,8 @@
       "statusError": "Fout",
       "noUserMessage": "Er is geen gebruikersbericht vastgelegd voor deze beurt.",
       "spansFailed": "De spans van deze turn konden niet worden geladen.",
+      "turnLoadFailed": "Deze beurt kon niet worden geladen",
+      "noMessagesCaptured": "Geen berichten vastgelegd voor deze beurt",
       "noAssistantMessage": "Er is geen reactie van de assistent geregistreerd voor deze beurt.",
       "roles": {
         "user": "Gebruiker",
@@ -19900,7 +19907,7 @@
       "cost": "Kosten",
       "model": "Model",
       "errors": "Fouten",
-      "turnsWithoutErrorsHidden": "{n} beurten zonder fouten verborgen",
+      "turnsWithoutErrorsHidden": "1 beurt zonder fouten verborgen | {n} beurten zonder fouten verborgen",
       "noSpansLoaded": "Geen spans geladen voor deze trace.",
       "noLlmTurns": "Geen LLM-beurten gedetecteerd. De trace bevat geen spans met",
       "system": "Systeem",
@@ -19920,7 +19927,9 @@
       "cacheReadDetail": "{tokens} invoertokens uit de cache gelezen",
       "cacheWriteDetail": "{tokens} invoertokens naar de cache geschreven",
       "error": "Fout",
-      "viewSpan": "Bekijk span"
+      "viewSpan": "Bekijk span",
+      "showMore": "Meer tonen",
+      "showLess": "Minder tonen"
     },
     "traceHeader": {
       "operationName": "Operatienaam"
@@ -19932,6 +19941,18 @@
       "invalidParameters": "Ongeldige parameters voor DAG-ophaling"
     },
     "traceDetailsSidebar": {
+      "ttftFact": "TTFT {value}",
+      "tokensInOut": "{input} in / {output} uit",
+      "startOffset": "+{offset}",
+      "startOffsetBefore": "-{offset}",
+      "startOffsetTooltip": "Startverschuiving vanaf het begin van de trace",
+      "copySpanId": "Span-ID {id} kopiëren",
+      "spanActions": "Span-acties",
+      "annotateSpan": "Span annoteren",
+      "addSpanToDataset": "Span aan dataset toevoegen",
+      "addSpanToQueue": "Span aan wachtrij toevoegen",
+      "noOutputRecorded": "Geen uitvoer vastgelegd voor deze span",
+      "noInputRecorded": "Geen invoer vastgelegd voor deze span",
       "operationPercentileBand": "{band} van {operation}",
       "operationPercentilesTooltip": "p50 {p50} · p75 {p75} · p90 {p90} · p99 {p99} · {n} metingen",
       "operationBandBelowP50": "< p50",
@@ -19966,6 +19987,10 @@
     },
     "traceDetails": {
       "sessionId": "Sessie-ID",
+      "viewSession": "Sessie bekijken",
+      "evaluate": "Evalueren",
+      "annotate": "Annoteren",
+      "addToDataset": "Aan dataset toevoegen",
       "copySessionId": "Sessie-ID kopiëren",
       "filterAdded": "Filter toegevoegd: {field} {operator} '{value}'",
       "timeline": "Tijdlijn",
@@ -20974,6 +20999,7 @@
         "cost": "Kosten / trace"
       },
       "insufficientLabel": "indicatief",
+      "vsValue": "vs. {value}",
       "tooltip": {
         "ciRange": "{level}% BI: {lower} tot {upper}",
         "method": "Methode: {method}",
@@ -21371,6 +21397,8 @@
         "multiple": "In {count} annotatiewachtrijen"
       },
       "addToQueue": "Toevoegen aan annotatiewachtrij",
+      "addToQueueShort": "Aan wachtrij toevoegen",
+      "addSelectedToQueue": "{count} aan wachtrij toevoegen",
       "addToQueueMenu": {
         "loading": "Annotatiewachtrijen laden...",
         "noQueues": "Nog geen annotatiewachtrijen — maak er eerst een aan op de pagina Annotatiewachtrijen.",
@@ -22057,7 +22085,9 @@
       "stream": "Stream",
       "noAgentIdentity": "Geen agentidentiteit gevonden",
       "noAgentIdentityDescription": "Deze LLM-spans bevatten geen agentnaam, dus ze worden per stream getoond. Koppel het attribuut dat de naam van je agent bevat om ze per agent te bekijken.",
-      "noAgentIdentityAction": "GenAI Agent Mapping openen"
+      "noAgentIdentityAction": "GenAI Agent Mapping openen",
+      "allAgents": "Alle agents",
+      "allEnvs": "Alle omgevingen"
     },
     "agentGraph": {
       "noAgentsTitle": "Geen agents gevonden",
@@ -22165,6 +22195,11 @@
     },
     "versionCompare": {
       "pageTitle": "{a} met {b} vergelijken",
+      "charts": {
+        "errorRate": "Foutpercentage in de tijd",
+        "p95": "P95-latentie in de tijd",
+        "cost": "Kosten in de tijd"
+      },
       "datePickerDisabled": "Vensters zijn per versie in deze modus",
       "sampledNote": "Latentie- en kostenintervallen worden berekend uit maximaal {cap} willekeurig gesamplede traces per versie.",
       "bar": {
@@ -22178,6 +22213,9 @@
       },
       "banner": {
         "smallSample": "Te weinig data om te vergelijken — A heeft {nA}, B heeft {nB}. Verbreed het venster of wacht op meer verkeer.",
+        "smallSampleShort": "Te weinig data om te beoordelen",
+        "disjointShort": "Liepen op verschillende momenten",
+        "partialShort": "Liepen deels tegelijk",
         "disjoint": "Deze versies draaiden op verschillende tijden — verschillen kunnen verkeerswijzigingen weerspiegelen, niet de versie zelf.",
         "partial": "Deze versies draaiden gedeeltelijk gelijktijdig — verschillen kunnen deels worden verklaard door wanneer elk draaide."
       },
@@ -22692,7 +22730,8 @@
       "scoredAt": "Gescoord {time}",
       "moreCount": "+{count} meer",
       "allScores": "Alle scores ({count})",
-      "loadFailed": "Scores konden niet worden geladen"
+      "loadFailed": "Scores konden niet worden geladen",
+      "forThisAnswer": "Beoordelingsscores voor dit antwoord"
     },
     "importNameRequired": "Naam *",
     "importNewNameRequired": "Nieuwe naam *",
@@ -34029,6 +34068,7 @@
   "llmInsightsDrill": {
     "all": "Alle",
     "searchPlaceholder": "Filter traces op span-velden, bijv. gen_ai_response_model = 'claude-opus-5-5' en user_id = 'u_1', en druk op Enter",
+    "searchRemoveClause": "{clause} verwijderen",
     "searchApply": "Toepassen",
     "searchClear": "Het filter wissen",
     "searchFailed": "Dit filter is niet uitgevoerd: {reason}",
@@ -34056,6 +34096,7 @@
     "selfWork": "De tijd zat in de stap zelf, niet in een onderliggende span.",
     "sameSteps": "{count} identieke stappen, elk: {sentence}",
     "sameStepsRange": "{count} {step}-stappen duurden {min} tot {max}.",
+    "sameStepsRangeOf": "{count} van {total} {step}-stappen duurden {min} tot {max}.",
     "logsAndMetrics": "Logs en metrieken",
     "locked": "Gecorreleerde logs, metrieken en podstatus vereisen een enterprise-licentie.",
     "lanesEmpty": "Geen gecorreleerde logs of metrieken voor deze services.",
@@ -34322,7 +34363,8 @@
       "unpricedTooltip": "Kosten zijn een ondergrens: {tokens} tokens op {models} hebben geen prijs. Open het tabblad Zonder prijs in LLM-modelprijzen.",
       "pricedSinceTooltip": "Kosten zijn een ondergrens: {tokens} tokens op {models} zijn geregistreerd voordat een prijs werd toegevoegd en houden geen kosten.",
       "unpricedWindow": "{tokens} zonder prijs in dit tijdsbereik",
-      "unpricedWindowTooltip": "{tokens} tokens op {models} hebben geen prijs in dit tijdsbereik. Deze telling negeert de filters, dus de gefilterde kosten bevatten ze mogelijk wel of niet. Open het tabblad Zonder prijs in LLM Model Pricing."
+      "unpricedWindowTooltip": "{tokens} tokens op {models} hebben geen prijs in dit tijdsbereik. Deze telling negeert de filters, dus de gefilterde kosten bevatten ze mogelijk wel of niet. Open het tabblad Zonder prijs in LLM Model Pricing.",
+      "addPricing": "Prijzen toevoegen"
     },
     "health": {
       "title": "Gegevensgezondheid",

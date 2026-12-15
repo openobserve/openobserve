@@ -49,7 +49,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <template v-if="hasTabs" #header-tabs><AiSectionTabs /></template>
     <template v-if="$slots.title" #title><slot name="title" /></template>
     <template #actions>
-      <slot name="actions" />
+      <slot name="actions" :shown-run-at="shownRunAt" />
       <!-- Compare mode (version-compare) makes windows per-version, so the
            page-level picker is disabled and explains why via a tooltip. Wrapping
            in OTooltip even when enabled is harmless — `disabled` on OTooltip

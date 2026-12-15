@@ -654,6 +654,53 @@ describe("ThreadView", () => {
       await wrapper.get('[data-test="thread-errors-filter"]').trigger("click");
       expect(wrapper.findAll(".thread-turn")).toHaveLength(2);
     });
+
+    it("says how many turns are hidden in singular and plural", async () => {
+      const okTurn = makeLLMSpan({ span_id: "llm-ok", start_time: BASE_TIME_NS });
+      const badTurn = makeLLMSpan({
+        span_id: "llm-bad",
+        start_time: BASE_TIME_NS + 5_000_000_000,
+        span_status: "ERROR",
+      });
+      wrapper = mountThreadView({ spans: [okTurn, badTurn] });
+      await wrapper.get('[data-test="thread-errors-filter"]').trigger("click");
+      expect(wrapper.get('[data-test="thread-errors-hidden-note"]').text()).toBe(
+        "1 turn without errors hidden",
+      );
+      const okTurn2 = makeLLMSpan({ span_id: "llm-ok2", start_time: BASE_TIME_NS + 1 });
+      await wrapper.setProps({ spans: [okTurn, okTurn2, badTurn] });
+      expect(wrapper.get('[data-test="thread-errors-hidden-note"]').text()).toBe(
+        "2 turns without errors hidden",
+      );
+    });
+
+    it("drops the Errors filter when another trace opens", async () => {
+      const badTurn = makeLLMSpan({ span_id: "llm-bad", span_status: "ERROR" });
+      const okTurn = makeLLMSpan({ span_id: "llm-ok", start_time: BASE_TIME_NS + 1 });
+      wrapper = mountThreadView({ spans: [okTurn, badTurn] });
+      await wrapper.get('[data-test="thread-errors-filter"]').trigger("click");
+      expect(wrapper.findAll(".thread-turn")).toHaveLength(1);
+
+      const otherBad = makeLLMSpan({ trace_id: "trace-002", span_id: "b2", span_status: "ERROR" });
+      const otherOk = makeLLMSpan({
+        trace_id: "trace-002",
+        span_id: "o2",
+        start_time: BASE_TIME_NS + 1,
+      });
+      await wrapper.setProps({ spans: [otherOk, otherBad] });
+      expect(wrapper.find('[data-test="thread-errors-hidden-note"]').exists()).toBe(false);
+      expect(wrapper.findAll(".thread-turn")).toHaveLength(2);
+    });
+
+    it("drops the Errors filter when the trace has no failed turn left", async () => {
+      const badTurn = makeLLMSpan({ span_id: "llm-bad", span_status: "ERROR" });
+      const okTurn = makeLLMSpan({ span_id: "llm-ok", start_time: BASE_TIME_NS + 1 });
+      wrapper = mountThreadView({ spans: [okTurn, badTurn] });
+      await wrapper.get('[data-test="thread-errors-filter"]').trigger("click");
+      await wrapper.setProps({ spans: [okTurn] });
+      expect(wrapper.find('[data-test="thread-errors-hidden-note"]').exists()).toBe(false);
+      expect(wrapper.findAll(".thread-turn")).toHaveLength(1);
+    });
   });
 
   describe("behind this step", () => {

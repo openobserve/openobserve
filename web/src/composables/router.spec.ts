@@ -54,8 +54,10 @@ describe("useOSRoutes", () => {
 
   it("nests aiSessionDetails in the AI Monitor shell at its old URL and keeps the online-evals redirect beside it", () => {
     const { homeChildRoutes } = useOSRoutes();
-    const aiRoute = homeChildRoutes.find((r: any) => r.path === "ai");
-    expect(aiRoute.children.find((c: any) => c.name === "aiSessionDetails")).toMatchObject({
+    const aiRoute = homeChildRoutes.find((r: { path: string }) => r.path === "ai") as {
+      children: { name?: string }[];
+    };
+    expect(aiRoute.children.find((c) => c.name === "aiSessionDetails")).toMatchObject({
       path: "session-details",
     });
     expect(homeChildRoutes.find((r: any) => r.path === "online-evals")).toMatchObject({

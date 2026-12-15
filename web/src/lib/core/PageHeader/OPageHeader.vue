@@ -156,7 +156,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 size="icon-xs-sq"
                 class="shrink-0"
                 data-test="o-page-layout-mobile-nav-btn"
-                :aria-label="t('common.sidePanel')"
+                :aria-label="t('common.showSections')"
                 @click="navSidebar.open()"
               >
                 <OIcon name="expand-more" size="sm" />

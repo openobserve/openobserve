@@ -1584,18 +1584,34 @@ describe("LLMInsightsDashboard — Total Cost tile", () => {
     );
   });
 
-  it("Enter on the Add pricing note opens pricing without opening the tile's trace list", async () => {
+  it("opens the trace list from a native button and the pricing note outside it", async () => {
     const wrapper = await mountCostTile(0, 1000, 1000);
     mockRouterPush.mockClear();
+    const tile = wrapper.find("[data-test='llm-insights-kpi-cost']");
+    const open = wrapper.find("[data-test='llm-insights-kpi-cost-open']");
     const note = wrapper.find("[data-test='llm-insights-cost-unpriced']");
     const listOpen = () =>
       (wrapper.vm as unknown as { $: { setupState: { traceListOpen: boolean } } }).$.setupState
         .traceListOpen;
-    await note.trigger("keydown", { key: "Enter" });
-    expect(listOpen()).toBe(false);
+    expect(tile.attributes("role")).toBeUndefined();
+    expect(tile.attributes("tabindex")).toBeUndefined();
+    expect(open.element.tagName).toBe("BUTTON");
+    expect(open.attributes("type")).toBe("button");
+    expect(open.element.contains(note.element)).toBe(false);
+    const names = (open.attributes("aria-labelledby") ?? "")
+      .split(" ")
+      .map((id) => wrapper.find(`#${id}`).text());
+    expect(names.join(" ")).toContain(
+      wrapper
+        .find("[data-test='llm-insights-kpi-cost'] [data-test='llm-insights-kpi-value']")
+        .text(),
+    );
+
     await note.trigger("click");
     expect(mockRouterPush).toHaveBeenCalledTimes(1);
     expect(listOpen()).toBe(false);
+    await open.trigger("click");
+    expect(listOpen()).toBe(true);
   });
 
   it("reads as a lower bound when some tokens were priced", async () => {
@@ -1817,7 +1833,11 @@ describe("LLMInsightsDashboard — failed load", () => {
   it("offers Retry as an action card, as Logs' failed states do", async () => {
     const wrapper = mountDashboard();
     await flushPromises();
-    await (wrapper.vm as any).refresh(1_700_000_000_000_000, 1_700_001_000_000_000, false);
+    await (
+      wrapper.vm as unknown as {
+        refresh: (from: number, to: number, force: boolean) => Promise<void>;
+      }
+    ).refresh(1_700_000_000_000_000, 1_700_001_000_000_000, false);
     await flushPromises();
     mockError.value = "boom";
     mockHasLoadedOnce.value = true;

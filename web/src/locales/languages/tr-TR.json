@@ -961,6 +961,7 @@
     "filters": "Filtreler",
     "more": "Daha fazla",
     "sidePanel": "Yan panel",
+    "showSections": "Bölümleri göster",
     "selectFilter": "Filtreyi Seç",
     "confirm": "Onayla",
     "json": "JSON",
@@ -19530,6 +19531,9 @@
       "tokenTooltip": "Giriş: {input} · Çıktı: {output} · Toplam: {total}",
       "durationNs": "ns",
       "unknownUser": "Bilinmeyen kullanıcı",
+      "errorCount": "{n} hatalı span | {n} hatalı span",
+      "copySessionId": "Oturum kimliğini kopyala",
+      "sessionIdCopied": "Oturum kimliği kopyalandı",
       "columns": {
         "lastActivity": "Son etkinlik",
         "sessionId": "Oturum Kimliği",
@@ -19583,6 +19587,7 @@
         "call": "{n} çağrı | {n} çağrı",
         "usedIn": "Kullanılan",
         "noTools": "Bu Oturumda Araç Çağrısı Yok",
+        "noCost": "Bu oturumda maliyet yok",
         "toolsFailed": "Span'ları yüklenemeyen {n} turu dışarıda bırakır | Span'ları yüklenemeyen {n} turu dışarıda bırakır"
       },
       "kpi": {
@@ -19627,6 +19632,8 @@
       "statusError": "Hata",
       "noUserMessage": "Bu tur için kullanıcı mesajı alınmadı.",
       "spansFailed": "Bu turun span'ları yüklenemedi.",
+      "turnLoadFailed": "Bu tur yüklenemedi",
+      "noMessagesCaptured": "Bu tur için yakalanan mesaj yok",
       "noAssistantMessage": "Bu tur için asistan yanıtı alınmadı.",
       "roles": {
         "user": "Kullanıcı",
@@ -19920,7 +19927,9 @@
       "cacheReadDetail": "Önbellekten okunan {tokens} girdi tokenı",
       "cacheWriteDetail": "Önbelleğe yazılan {tokens} girdi tokenı",
       "error": "Hata",
-      "viewSpan": "Span'i görüntüle"
+      "viewSpan": "Span'i görüntüle",
+      "showMore": "Daha fazla göster",
+      "showLess": "Daha az göster"
     },
     "traceHeader": {
       "operationName": "İşlem Adı"
@@ -19932,6 +19941,18 @@
       "invalidParameters": "DAG getirme için geçersiz parametreler"
     },
     "traceDetailsSidebar": {
+      "ttftFact": "TTFT {value}",
+      "tokensInOut": "{input} giriş / {output} çıkış",
+      "startOffset": "+{offset}",
+      "startOffsetBefore": "-{offset}",
+      "startOffsetTooltip": "İz başlangıcından itibaren başlangıç kayması",
+      "copySpanId": "Span kimliğini kopyala {id}",
+      "spanActions": "Span işlemleri",
+      "annotateSpan": "Span'e açıklama ekle",
+      "addSpanToDataset": "Span'i veri kümesine ekle",
+      "addSpanToQueue": "Span'i kuyruğa ekle",
+      "noOutputRecorded": "Bu span'de kayıtlı çıktı yok",
+      "noInputRecorded": "Bu span'de kayıtlı girdi yok",
       "operationPercentileBand": "{operation} için {band}",
       "operationPercentilesTooltip": "p50 {p50} · p75 {p75} · p90 {p90} · p99 {p99} · {n} örnek",
       "operationBandBelowP50": "< p50",
@@ -19966,6 +19987,10 @@
     },
     "traceDetails": {
       "sessionId": "Oturum ID",
+      "viewSession": "Oturumu görüntüle",
+      "evaluate": "Değerlendir",
+      "annotate": "Açıklama ekle",
+      "addToDataset": "Veri kümesine ekle",
       "copySessionId": "Oturum ID'sini Kopyala",
       "filterAdded": "Filtre eklendi: {field} {operator} '{value}'",
       "timeline": "Zaman Çizelgesi",
@@ -20974,6 +20999,7 @@
         "cost": "Maliyet / iz"
       },
       "insufficientLabel": "gösterge",
+      "vsValue": "{value} karşısında",
       "tooltip": {
         "ciRange": "{level}% GA: {lower} ila {upper}",
         "method": "Yöntem: {method}",
@@ -21371,6 +21397,8 @@
         "multiple": "{count} açıklama kuyruğunda"
       },
       "addToQueue": "Açıklama kuyruğuna ekle",
+      "addToQueueShort": "Kuyruğa ekle",
+      "addSelectedToQueue": "{count} öğeyi kuyruğa ekle",
       "addToQueueMenu": {
         "loading": "Açıklama kuyrukları yükleniyor...",
         "noQueues": "Henüz açıklama kuyruğu yok — önce Açıklama Kuyrukları sayfasından bir tane oluşturun.",
@@ -22057,7 +22085,9 @@
       "stream": "Akış",
       "noAgentIdentity": "Ajan kimliği bulunamadı",
       "noAgentIdentityDescription": "Bu LLM span'lerinde ajan adı yok, bu nedenle akışa göre gösteriliyorlar. Ajanınızı adlandıran özniteliği eşleyerek bunları ajana göre görüntüleyin.",
-      "noAgentIdentityAction": "Ajan Eşlemesini Aç"
+      "noAgentIdentityAction": "Ajan Eşlemesini Aç",
+      "allAgents": "Tüm ajanlar",
+      "allEnvs": "Tüm ortamlar"
     },
     "agentGraph": {
       "noAgentsTitle": "Hiçbir ajan bulunamadı",
@@ -22165,6 +22195,11 @@
     },
     "versionCompare": {
       "pageTitle": "{a} ile {b} karşılaştır",
+      "charts": {
+        "errorRate": "Zaman içinde hata oranı",
+        "p95": "Zaman içinde P95 gecikmesi",
+        "cost": "Zaman içinde maliyet"
+      },
       "datePickerDisabled": "Bu modda pencereler sürüm başınadır",
       "sampledNote": "Gecikme ve maliyet aralıkları, sürüm başına rastgele örneklenmiş en fazla {cap} izden hesaplanır.",
       "bar": {
@@ -22178,6 +22213,9 @@
       },
       "banner": {
         "smallSample": "Karşılaştırmak için çok az veri var — A'da {nA}, B'de {nB} var. Pencereyi genişletin veya daha fazla trafik bekleyin.",
+        "smallSampleShort": "Değerlendirmek için veri çok az",
+        "disjointShort": "Farklı zamanlarda çalıştı",
+        "partialShort": "Kısmen aynı anda çalıştı",
         "disjoint": "Bu sürümler farklı zamanlarda çalıştı — farklılıklar trafik değişikliklerini yansıtabilir, sürümün kendisini değil.",
         "partial": "Bu sürümler kısmen eşzamanlıydı — farklılıklar kısmen her birinin ne zaman çalıştığıyla açıklanabilir."
       },
@@ -22692,7 +22730,8 @@
       "scoredAt": "Puanlandı: {time}",
       "moreCount": "+{count} daha",
       "allScores": "Tüm puanlar ({count})",
-      "loadFailed": "Puanlar yüklenemedi"
+      "loadFailed": "Puanlar yüklenemedi",
+      "forThisAnswer": "Bu yanıt için hakem puanları"
     },
     "importNameRequired": "Ad *",
     "importNewNameRequired": "Yeni Ad *",
@@ -34029,6 +34068,7 @@
   "llmInsightsDrill": {
     "all": "Tümü",
     "searchPlaceholder": "İzleri span alanlarına göre filtreleyin, örn. gen_ai_response_model = 'claude-opus-5-5' ve user_id = 'u_1', ardından Enter'a basın",
+    "searchRemoveClause": "{clause} öğesini kaldır",
     "searchApply": "Uygula",
     "searchClear": "Filtreyi temizle",
     "searchFailed": "Bu filtre çalışmadı: {reason}",
@@ -34056,6 +34096,7 @@
     "selfWork": "Süreyi bir alt span değil, adımın kendisi tuttu.",
     "sameSteps": "{count} aynı adım, her biri: {sentence}",
     "sameStepsRange": "{count} {step} adımı {min} ile {max} arasında sürdü.",
+    "sameStepsRangeOf": "{total} {step} adımından {count} tanesi {min} ile {max} arasında sürdü.",
     "logsAndMetrics": "Günlükler ve metrikler",
     "locked": "İlişkili günlükler, metrikler ve pod durumu için kurumsal lisans gerekir.",
     "lanesEmpty": "Bu hizmetler için ilişkili günlük veya metrik yok.",
@@ -34322,7 +34363,8 @@
       "unpricedTooltip": "Maliyet bir alt sınırdır: {models} üzerindeki {tokens} tokenin fiyatı yok. LLM Model Fiyatlandırması'nda Fiyatlandırılmamış sekmesini açın.",
       "pricedSinceTooltip": "Maliyet bir alt sınırdır: {models} üzerindeki {tokens} token, fiyat eklenmeden önce kaydedildi ve maliyetsiz kalır.",
       "unpricedWindow": "Bu zaman aralığında {tokens} fiyatlandırılmamış",
-      "unpricedWindowTooltip": "Bu zaman aralığında {models} üzerinde {tokens} token için fiyat yok. Bu sayım filtreleri yok sayar, bu nedenle filtrelenmiş maliyet bunları içerebilir veya içermeyebilir. LLM Model Fiyatlandırması'ndaki Fiyatlandırılmamış sekmesini açın."
+      "unpricedWindowTooltip": "Bu zaman aralığında {models} üzerinde {tokens} token için fiyat yok. Bu sayım filtreleri yok sayar, bu nedenle filtrelenmiş maliyet bunları içerebilir veya içermeyebilir. LLM Model Fiyatlandırması'ndaki Fiyatlandırılmamış sekmesini açın.",
+      "addPricing": "Fiyatlandırma ekle"
     },
     "health": {
       "title": "Veri sağlığı",

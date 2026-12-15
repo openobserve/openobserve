@@ -394,28 +394,36 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             v-for="card in kpiCards"
             :key="card.id"
             :data-test="`llm-insights-kpi-${card.id}`"
-            role="button"
-            tabindex="0"
-            class="bg-card-glass-bg rounded-default border-border-default hover:border-border-strong hover:bg-surface-subtle flex min-w-0 cursor-pointer flex-col gap-1 border px-3.5 py-2.5 transition-colors max-lg:shrink-0 max-lg:basis-auto max-lg:gap-0.5 max-lg:px-2 max-lg:py-1.5"
+            class="bg-card-glass-bg rounded-default border-border-default hover:border-border-strong hover:bg-surface-subtle relative flex min-w-0 cursor-pointer flex-col gap-1 border px-3.5 py-2.5 transition-colors max-lg:shrink-0 max-lg:basis-auto max-lg:gap-0.5 max-lg:px-2 max-lg:py-1.5"
             @click="openKpiTraces(card)"
-            @keydown.enter="openKpiTraces(card)"
           >
+            <!-- Stretched behind the content so the note stays a sibling control; its click bubbles to the tile. -->
+            <button
+              type="button"
+              class="rounded-default focus-visible:outline-focus-ring-accent absolute inset-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-solid"
+              :aria-labelledby="`llm-kpi-${card.id}-label llm-kpi-${card.id}-value`"
+              :data-test="`llm-insights-kpi-${card.id}-open`"
+            />
             <!-- P95 rides its own (slower) query — skeleton the WHOLE card while
                it loads, matching the initial strip skeleton tile (see
                LLMInsightsSkeleton). Its sparkline comes from the histogram, but
                showing a chart before the number reads as ready, so we hold both. -->
             <template v-if="card.loading">
-              <div class="mb-1 flex items-center justify-between gap-2">
+              <span :id="`llm-kpi-${card.id}-label`" class="sr-only">{{ card.label }}</span>
+              <div class="relative mb-1 flex items-center justify-between gap-2">
                 <OSkeleton type="text" class="h-3 w-[60%]" />
                 <OSkeleton type="text" class="h-6 w-6 shrink-0" />
               </div>
-              <OSkeleton type="text" class="h-6 w-[55%]" />
+              <OSkeleton type="text" class="relative h-6 w-[55%]" />
             </template>
             <template v-else>
               <!-- The label stays visible at every width; a compact tile
                  without it is a bare number. -->
-              <div class="flex flex-col gap-1 max-lg:gap-0.5">
-                <div class="mb-1 flex items-center justify-between gap-2 max-lg:mb-0">
+              <div class="relative flex flex-col gap-1 max-lg:gap-0.5">
+                <div
+                  :id="`llm-kpi-${card.id}-label`"
+                  class="mb-1 flex items-center justify-between gap-2 max-lg:mb-0"
+                >
                   <OTooltip :content="card.tooltip" :disabled="!card.tooltip">
                     <OTruncatedText
                       as="div"
@@ -430,7 +438,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     <OIcon :name="card.icon" size="sm" />
                   </span>
                 </div>
-                <div class="flex items-baseline gap-[0.2rem]" data-test="llm-insights-kpi-value">
+                <div
+                  :id="`llm-kpi-${card.id}-value`"
+                  class="flex items-baseline gap-[0.2rem]"
+                  data-test="llm-insights-kpi-value"
+                >
                   <span
                     v-if="card.prefix"
                     class="text-text-secondary text-lg leading-none font-bold max-lg:text-base"
@@ -449,7 +461,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   class="text-2xs self-start text-start"
                   :data-test="card.noteTestId"
                   @click.stop="card.onNote"
-                  @keydown.enter.stop
                 >
                   <span
                     :class="
@@ -468,7 +479,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   >{{ card.note }}</span
                 >
               </div>
-              <div class="mt-auto h-8 max-lg:hidden">
+              <div class="relative mt-auto h-8 max-lg:hidden">
                 <KpiSparkline
                   v-if="card.sparkData && card.sparkData.length > 1"
                   :data="card.sparkData"
@@ -1074,7 +1085,7 @@ watch(error, async (e) => {
   }
 });
 
-// A clicked model series or Cost by row narrows the search to that value.
+// Opens the matching traces in place so the dashboard's own filter stays as the user set it.
 function openAttributionTraces(dim: FilterDim, value: string) {
   openTraceList({ seriesSql: FILTER_COLUMNS[dim], seriesValue: value }, raw(value));
 }

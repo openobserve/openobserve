@@ -368,6 +368,14 @@ describe("DiscoveryPage fetching", () => {
     );
   });
 
+  // The trace id shows on hover only, so a keyboard user needs a focus stop that names it.
+  it("puts the trace id on a focusable operation name in the trace column", async () => {
+    const wrapper = await mountPage();
+    const op = wrapper.find('[data-test="ai-discovery-row-operation-trace-1"]');
+    expect(op.attributes("tabindex")).toBe("0");
+    expect(op.attributes("aria-label")).toBe("gen_ai.chat.completions deepseek-v4-pro, trace-1");
+  });
+
   it("fills the span Kind column with the gen-ai operation, not OTel's span_kind", async () => {
     const wrapper = await mountPage();
     (wrapper.vm as any).$.setupState.onScopeChange("span");

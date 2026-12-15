@@ -22,7 +22,7 @@ import genAiAgentMappingService, {
 import { agentsApiAvailable, isTraceAgent, useLlmTraceStreams } from "./useLlmTraceStreams";
 import { sqlLiteral } from "@/utils/query/sqlFilterBuilder";
 import { ALL_AGENTS_VALUE, buildEnvTraceFilter } from "@/plugins/traces/llmAgentFilter";
-import { UNSET } from "./aiScopeOptions";
+import { envOf, UNSET } from "./aiScopeOptions";
 
 export function useLlmPageScope(t: TranslateFn) {
   const store = useStore();
@@ -31,10 +31,26 @@ export function useLlmPageScope(t: TranslateFn) {
   /** ALL_AGENTS_VALUE for every env. */
   const env = ref<string>(ALL_AGENTS_VALUE);
   const agents = ref<GenAiAgentListItem[]>([]);
+  let agentsLoaded = false;
   const { availableStreams, ensureStreamsLoaded } = useLlmTraceStreams(stream, t);
+
+  // An env the stream's agents never report would filter the page with no env picker to clear it.
+  function dropUnreportedEnv() {
+    if (env.value === ALL_AGENTS_VALUE) return;
+    const reported = agents.value.some(
+      (a) => a.source_stream === stream.value && envOf(a) === env.value,
+    );
+    if (!reported) env.value = ALL_AGENTS_VALUE;
+  }
 
   async function load(start: number, end: number) {
     await ensureStreamsLoaded();
+    await loadAgents(start, end);
+    agentsLoaded = true;
+    dropUnreportedEnv();
+  }
+
+  async function loadAgents(start: number, end: number) {
     if (!agentsApiAvailable()) {
       agents.value = [];
       return;
@@ -59,6 +75,7 @@ export function useLlmPageScope(t: TranslateFn) {
   // An agent picked on another stream does not scope this one: drop it.
   watch(stream, () => {
     if (agentName.value && !agentNames.value.includes(agentName.value)) agentName.value = null;
+    if (agentsLoaded) dropUnreportedEnv();
   });
   const scope = computed(() =>
     [

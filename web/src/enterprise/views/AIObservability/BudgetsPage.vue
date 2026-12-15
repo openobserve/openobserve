@@ -27,8 +27,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     @cancel="cancel"
   >
     <!-- Refresh sits where the sibling Users tab has it, so switching tabs does not move it. -->
-    <template #actions>
-      <ORefreshAge :last-run-at="lastRunAt" :loading="loading" data-test="ai-budgets-refresh-age" />
+    <template #actions="{ shownRunAt }">
+      <ORefreshAge
+        :last-run-at="shownRunAt"
+        :loading="loading"
+        data-test="ai-budgets-refresh-age"
+      />
       <AiRefreshControls
         data-test="ai-budgets"
         size="header"
@@ -595,7 +599,7 @@ async function reload() {
     );
     if (mine !== reloadSeq) return;
     rows.value = read;
-    await loadUnpriced(now);
+    await loadUnpriced(now, mine);
   } catch (e) {
     if (mine !== reloadSeq) return;
     // Budgets live in an alert folder: without access to it there is nothing to list or create.
@@ -619,14 +623,19 @@ function cancel() {
 }
 onBeforeUnmount(cancel);
 
-// Budgets count priced calls only: name what is missing this month.
-async function loadUnpriced(now: number) {
-  unpricedTraces.value = 0;
-  if (!stream.value) return;
+// Budgets count priced calls only: name what is missing this month. The last count stays until a new one lands.
+async function loadUnpriced(now: number, mine: number) {
+  if (!stream.value) {
+    unpricedTraces.value = 0;
+    return;
+  }
   const start = now - PERIOD_MINUTES.month * 60_000_000;
-  unpricedWindow.value = { start, end: now };
   const schema = await getStream(stream.value, "traces", true).catch(() => null);
-  if (!(schema?.schema ?? []).some((f: any) => f.name === "gen_ai_usage_cost_status")) return;
+  if (mine !== reloadSeq) return;
+  if (!(schema?.schema ?? []).some((f: any) => f.name === "gen_ai_usage_cost_status")) {
+    unpricedTraces.value = 0;
+    return;
+  }
   const hits = (await spendQuery
     .executeQuery(
       `SELECT COUNT(*) AS n FROM "${stream.value}" WHERE gen_ai_usage_cost_status = 'unpriced'`,
@@ -636,6 +645,8 @@ async function loadUnpriced(now: number) {
       AGGREGATE,
     )
     .catch(() => [])) as any[];
+  if (mine !== reloadSeq) return;
+  unpricedWindow.value = { start, end: now };
   unpricedTraces.value = Number(hits[0]?.n) || 0;
 }
 

@@ -20,6 +20,7 @@ const { START, END, DAY, mocks, route, replace } = await vi.hoisted(async () => 
       scores: vi.fn(),
       timeline: vi.fn(),
       listAgents: vi.fn(),
+      jobsList: vi.fn(),
     },
     route: reactive({ name: "aiEvaluations", query: {} as Record<string, string> }),
     replace: vi.fn(() => Promise.resolve()),
@@ -36,7 +37,7 @@ vi.mock("@/services/online-evals.service", async (importOriginal) => {
       providers: { ...actual.default.providers, list: empty },
       scoreConfigs: { ...actual.default.scoreConfigs, list: empty },
       scorers: { ...actual.default.scorers, list: empty },
-      jobs: { ...actual.default.jobs, list: empty },
+      jobs: { ...actual.default.jobs, list: (...args: unknown[]) => mocks.jobsList(...args) },
       quality: { list: mocks.list, scores: mocks.scores, timeline: mocks.timeline },
     },
   };
@@ -199,6 +200,7 @@ function resetMocks() {
   replace.mockClear();
   mocks.list.mockReset().mockResolvedValue([]);
   mocks.listAgents.mockReset().mockResolvedValue({ agents: [] });
+  mocks.jobsList.mockReset().mockResolvedValue([]);
   mocks.timeline.mockReset().mockResolvedValue({ timeline: [] });
   mocks.scores.mockReset().mockImplementation((_org, _id, params) =>
     Promise.resolve({
@@ -436,5 +438,49 @@ describe("OnlineEvals Quality Refresh", () => {
     );
     expect(oldWindow.length).toBe(1);
     expect(oldWindow[0].state.isInvalidated).toBe(true);
+  });
+});
+
+describe("OnlineEvals list Cancel", () => {
+  beforeEach(() => {
+    route.query = { tab: "jobs" };
+    resetMocks();
+    queryClient.removeQueries({ queryKey: onlineEvalKeys.all("default") });
+  });
+
+  const jobList = (wrapper: ReturnType<typeof mountPage>) =>
+    wrapper.findComponent({ name: "EvalJobList" });
+
+  it("shows a cancelled first load as cancelled, not as an org with no jobs", async () => {
+    mocks.jobsList.mockReturnValue(new Promise(() => {}));
+    const wrapper = mountPage();
+    await flushPromises();
+    expect(jobList(wrapper).props("cancelled")).toBe(false);
+
+    jobList(wrapper).vm.$emit("cancel");
+    await flushPromises();
+    expect(jobList(wrapper).props("cancelled")).toBe(true);
+    expect(jobList(wrapper).props("loading")).toBe(false);
+
+    mocks.jobsList.mockResolvedValue([{ id: "j1", name: "job" }]);
+    jobList(wrapper).vm.$emit("refresh");
+    await flushPromises();
+    expect(jobList(wrapper).props("cancelled")).toBe(false);
+    expect(jobList(wrapper).props("rows")).toHaveLength(1);
+  });
+
+  it("keeps the rows of a loaded list when its Refresh is cancelled", async () => {
+    mocks.jobsList.mockResolvedValue([{ id: "j1", name: "job" }]);
+    const wrapper = mountPage();
+    await flushPromises();
+    expect(jobList(wrapper).props("rows")).toHaveLength(1);
+
+    mocks.jobsList.mockReturnValue(new Promise(() => {}));
+    jobList(wrapper).vm.$emit("refresh");
+    await flushPromises();
+    jobList(wrapper).vm.$emit("cancel");
+    await flushPromises();
+    expect(jobList(wrapper).props("cancelled")).toBe(false);
+    expect(jobList(wrapper).props("rows")).toHaveLength(1);
   });
 });

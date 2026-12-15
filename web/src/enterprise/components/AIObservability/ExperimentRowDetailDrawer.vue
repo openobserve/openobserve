@@ -152,7 +152,12 @@
             </div>
           </div>
 
-          <section v-if="activeTrial.execution?.output != null" class="flex flex-col gap-1.5">
+          <section
+            v-if="
+              activeTrial.execution?.output !== null && activeTrial.execution?.output !== undefined
+            "
+            class="flex flex-col gap-1.5"
+          >
             <div class="flex min-h-8 items-center justify-between gap-2">
               <h4 class="text-compact text-text-heading m-0 font-semibold">
                 {{ t("aiObservability.experiments.rowDetail.output") }}
@@ -497,7 +502,8 @@ const activeScoreDetails = computed(() => {
         dimension: dimension.dimension,
         value: experimentScoreValue(record),
         reasoning,
-        trace: traceId && timestamp != null ? { traceId, timestamp } : null,
+        trace:
+          traceId && timestamp !== null && timestamp !== undefined ? { traceId, timestamp } : null,
       },
     ];
   });
@@ -604,7 +610,8 @@ function numberField(record: Record<string, unknown>, ...keys: string[]): number
   return null;
 }
 
-const numberValue = (value: number | null | undefined) => (value == null ? "—" : String(value));
+const numberValue = (value: number | null | undefined) =>
+  value === null || value === undefined ? "—" : String(value);
 const costValue = (value: number | null | undefined) =>
   value === null || value === undefined ? "—" : `$${formatCost(value)}`;
 </script>

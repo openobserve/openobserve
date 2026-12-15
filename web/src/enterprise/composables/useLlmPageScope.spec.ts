@@ -31,15 +31,16 @@ vi.mock("@/services/gen-ai-agent-mapping.service", () => ({
   default: {
     listAgents: async () => ({
       agents: [
-        { name: "omp", source_stream: "agents_stream" },
-        { name: "shared", source_stream: "agents_stream" },
-        { name: "shared", source_stream: "other_stream" },
+        { name: "omp", source_stream: "agents_stream", env: "staging" },
+        { name: "shared", source_stream: "agents_stream", env: "prod" },
+        { name: "shared", source_stream: "other_stream", env: "prod" },
       ],
     }),
   },
 }));
 
 import { useLlmPageScope } from "./useLlmPageScope";
+import { ALL_AGENTS_VALUE } from "@/plugins/traces/llmAgentFilter";
 
 describe("useLlmPageScope", () => {
   async function loaded() {
@@ -66,5 +67,30 @@ describe("useLlmPageScope", () => {
     stream.value = "other_stream";
     await nextTick();
     expect(agentName.value).toBe("shared");
+  });
+
+  // Before, the env stayed in the SQL with no env picker on the new stream to clear it.
+  it("drops an env the new stream's agents never report", async () => {
+    const { stream, env, scope } = await loaded();
+    env.value = "staging";
+    stream.value = "other_stream";
+    await nextTick();
+    expect(env.value).toBe(ALL_AGENTS_VALUE);
+    expect(scope.value).toBe("");
+  });
+
+  it("keeps an env the new stream reports too", async () => {
+    const { stream, env } = await loaded();
+    env.value = "prod";
+    stream.value = "other_stream";
+    await nextTick();
+    expect(env.value).toBe("prod");
+  });
+
+  it("drops a carried-over env the loaded stream never reports", async () => {
+    const scope = useLlmPageScope(((key: string) => key) as unknown as TranslateFn);
+    scope.env.value = "gone";
+    await scope.load(1, 2);
+    expect(scope.env.value).toBe(ALL_AGENTS_VALUE);
   });
 });

@@ -600,8 +600,9 @@ export const convertServiceGraphToTree = (
       : treeData;
 
   // The hidden root still takes a whole level of width; starting it off-canvas puts the real roots at the edge and widens every level gap.
-  const treeLevels = (nodes: any[]): number =>
-    nodes.length ? 1 + Math.max(...nodes.map((n: any) => treeLevels(n.children ?? []))) : 0;
+  type LevelNode = { children?: LevelNode[] };
+  const treeLevels = (nodes: LevelNode[]): number =>
+    nodes.length ? 1 + Math.max(...nodes.map((n) => treeLevels(n.children ?? []))) : 0;
   const realLevels = treeLevels(treeData);
   // The roots' own symbols (an agent's is the larger, ringed one) must clear the edge.
   const rootSymbol = agentHighlight

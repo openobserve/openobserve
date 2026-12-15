@@ -156,6 +156,32 @@ describe("useLLMDataHealth — scope changes", () => {
     expect(h.checkedWindow.value).toEqual({ start: 1, end: 2 });
   });
 
+  it("after a cancelled check of a moved window, samples come from the restored scope", async () => {
+    const h = useLLMDataHealth();
+    getDataHealth.mockResolvedValueOnce(response(["t1"]));
+    await h.fetchHealth("org", { ...params, include_samples: true });
+    getDataHealth.mockReturnValueOnce(new Promise(() => {}));
+    void h.fetchHealth("org", { ...params, start_time: 5, end_time: 6 });
+    expect(h.samples.value).toBeNull();
+
+    h.cancel();
+    expect(h.samples.value).toEqual({ missing_session_id: ["t1"], zero_duration_spans: [] });
+  });
+
+  it("a cancelled check fetches samples for the restored scope, not the cancelled one", async () => {
+    const h = useLLMDataHealth();
+    getDataHealth.mockResolvedValueOnce(response());
+    await h.fetchHealth("org", params);
+    getDataHealth.mockReturnValueOnce(new Promise(() => {}));
+    void h.fetchHealth("org", { ...params, start_time: 5, end_time: 6 });
+
+    h.cancel();
+    getDataHealth.mockResolvedValueOnce(response(["t1"]));
+    await h.fetchSamples();
+    expect(getDataHealth.mock.calls[2]).toEqual(["org", { ...params, include_samples: true }]);
+    expect(h.samples.value).toEqual({ missing_session_id: ["t1"], zero_duration_spans: [] });
+  });
+
   it("invalid input clears the answer and drops a request still in flight", async () => {
     const h = useLLMDataHealth();
     const late = Promise.withResolvers<unknown>();

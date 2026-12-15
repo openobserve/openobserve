@@ -270,10 +270,19 @@ async function load() {
     destinations.value = (Array.isArray((dest as any)?.data) ? (dest as any).data : [])
       .map((d: { name?: string }) => d?.name)
       .filter((n: unknown): n is string => typeof n === "string" && n !== "");
-    stream.value = streams.value.includes(props.defaultStream ?? "")
-      ? (props.defaultStream as string)
-      : await busiestAgentStream(org(), streams.value, lastTrafficByStream(llmStreams));
     destination.value = destinations.value[0] ?? null;
+    if (props.defaultStream && streams.value.includes(props.defaultStream)) {
+      stream.value = props.defaultStream;
+    } else {
+      const before = stream.value;
+      const busiest = await busiestAgentStream(
+        org(),
+        streams.value,
+        lastTrafficByStream(llmStreams),
+      );
+      // The options are live during the lookup, so a pick made meanwhile wins over the default.
+      if (stream.value === before || !streams.value.includes(stream.value)) stream.value = busiest;
+    }
   } finally {
     loading.value = false;
   }

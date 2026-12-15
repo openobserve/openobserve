@@ -961,6 +961,7 @@
     "filters": "篩選條件",
     "more": "更多",
     "sidePanel": "側邊面板",
+    "showSections": "顯示區段",
     "selectFilter": "選擇篩選條件",
     "confirm": "確認",
     "json": "JSON",
@@ -19525,6 +19526,9 @@
       "tokenTooltip": "輸入：{input} · 輸出：{output} · 總計：{total}",
       "durationNs": "ns",
       "unknownUser": "未知使用者",
+      "errorCount": "{n} 個錯誤 span | {n} 個錯誤 span",
+      "copySessionId": "複製工作階段 ID",
+      "sessionIdCopied": "已複製工作階段 ID",
       "columns": {
         "lastActivity": "上次活動",
         "sessionId": "工作階段 ID",
@@ -19578,6 +19582,7 @@
         "call": "{n} 次呼叫 | {n} 次呼叫",
         "usedIn": "用於",
         "noTools": "此工作階段中無工具呼叫",
+        "noCost": "此工作階段沒有成本",
         "toolsFailed": "略過 {n} 個 Span 載入失敗的回合 | 略過 {n} 個 Span 載入失敗的回合"
       },
       "kpi": {
@@ -19622,6 +19627,8 @@
       "statusError": "錯誤",
       "noUserMessage": "此輪次未擷取到使用者訊息。",
       "spansFailed": "此回合的 Span 載入失敗。",
+      "turnLoadFailed": "無法載入此輪次",
+      "noMessagesCaptured": "此輪次未擷取任何訊息",
       "noAssistantMessage": "此輪次未擷取到助理回應。",
       "roles": {
         "user": "使用者",
@@ -19915,7 +19922,9 @@
       "cacheReadDetail": "從快取讀取的輸入權杖 {tokens}",
       "cacheWriteDetail": "寫入快取的輸入權杖 {tokens}",
       "error": "錯誤",
-      "viewSpan": "檢視 Span"
+      "viewSpan": "檢視 Span",
+      "showMore": "顯示更多",
+      "showLess": "收合"
     },
     "traceHeader": {
       "operationName": "操作名稱"
@@ -19927,6 +19936,18 @@
       "invalidParameters": "擷取 DAG 的參數無效"
     },
     "traceDetailsSidebar": {
+      "ttftFact": "TTFT {value}",
+      "tokensInOut": "輸入 {input} / 輸出 {output}",
+      "startOffset": "+{offset}",
+      "startOffsetBefore": "-{offset}",
+      "startOffsetTooltip": "相對於追蹤開始的起始偏移",
+      "copySpanId": "複製 span ID {id}",
+      "spanActions": "Span 動作",
+      "annotateSpan": "標註 span",
+      "addSpanToDataset": "將 span 新增至資料集",
+      "addSpanToQueue": "將 span 新增至佇列",
+      "noOutputRecorded": "此 span 未記錄輸出",
+      "noInputRecorded": "此 span 未記錄輸入",
       "operationPercentileBand": "{operation} 的 {band}",
       "operationPercentilesTooltip": "p50 {p50} · p75 {p75} · p90 {p90} · p99 {p99} · {n} 個樣本",
       "operationBandBelowP50": "< p50",
@@ -19961,6 +19982,10 @@
     },
     "traceDetails": {
       "sessionId": "工作階段 ID",
+      "viewSession": "檢視工作階段",
+      "evaluate": "評估",
+      "annotate": "標註",
+      "addToDataset": "新增至資料集",
       "copySessionId": "複製工作階段 ID",
       "filterAdded": "已新增篩選條件：{field} {operator} '{value}'",
       "timeline": "時間軸",
@@ -20969,6 +20994,7 @@
         "cost": "成本 / 追蹤"
       },
       "insufficientLabel": "參考性",
+      "vsValue": "對比 {value}",
       "tooltip": {
         "ciRange": "{level}% 信賴區間：{lower} 至 {upper}",
         "method": "方法：{method}",
@@ -21366,6 +21392,8 @@
         "multiple": "在 {count} 個標註佇列中"
       },
       "addToQueue": "加入標註佇列",
+      "addToQueueShort": "新增至佇列",
+      "addSelectedToQueue": "將 {count} 項新增至佇列",
       "addToQueueMenu": {
         "loading": "正在載入標註佇列...",
         "noQueues": "尚無標註佇列 — 請先從「標註佇列」頁面建立一個。",
@@ -22052,7 +22080,9 @@
       "stream": "串流",
       "noAgentIdentity": "找不到 Agent 身分",
       "noAgentIdentityDescription": "這些 LLM Span 沒有 Agent 名稱，因此依串流呈現。請對應可指出 Agent 名稱的屬性，即可依 Agent 檢視。",
-      "noAgentIdentityAction": "開啟 GenAI Agent 對應"
+      "noAgentIdentityAction": "開啟 GenAI Agent 對應",
+      "allAgents": "所有代理程式",
+      "allEnvs": "所有環境"
     },
     "agentGraph": {
       "noAgentsTitle": "找不到任何代理",
@@ -22160,6 +22190,11 @@
     },
     "versionCompare": {
       "pageTitle": "比較 {a} 與 {b}",
+      "charts": {
+        "errorRate": "錯誤率隨時間變化",
+        "p95": "P95 延遲隨時間變化",
+        "cost": "成本隨時間變化"
+      },
       "datePickerDisabled": "此模式下的時間範圍以版本為單位。",
       "sampledNote": "延遲與成本區間是根據每個版本最多 {cap} 條隨機抽樣的追蹤計算。",
       "bar": {
@@ -22173,6 +22208,9 @@
       },
       "banner": {
         "smallSample": "資料太少無法比較 — A 有 {nA}，B 有 {nB}。請擴大時間範圍或等待更多流量。",
+        "smallSampleShort": "資料太少，無法判斷",
+        "disjointShort": "在不同時間執行",
+        "partialShort": "部分時間同時執行",
         "disjoint": "這些版本在不同的時間運行 — 差異可能反映流量變化，而非版本本身。",
         "partial": "這些版本有部分時間重疊 — 差異可能部分歸因於各自的運行時間。"
       },
@@ -22687,7 +22725,8 @@
       "scoredAt": "評分於 {time}",
       "moreCount": "+{count} 更多",
       "allScores": "全部分數 ({count})",
-      "loadFailed": "無法載入評分"
+      "loadFailed": "無法載入評分",
+      "forThisAnswer": "此回答的評審分數"
     },
     "importNameRequired": "名稱 *",
     "importNewNameRequired": "新名稱 *",
@@ -34024,6 +34063,7 @@
   "llmInsightsDrill": {
     "all": "全部",
     "searchPlaceholder": "依 Span 欄位篩選追蹤，例如 gen_ai_response_model = 'claude-opus-5-5' and user_id = 'u_1'，然後按 Enter",
+    "searchRemoveClause": "移除 {clause}",
     "searchApply": "套用",
     "searchClear": "清除篩選條件",
     "searchFailed": "此篩選條件未執行：{reason}",
@@ -34051,6 +34091,7 @@
     "selfWork": "時間花在此步驟本身，而非子 Span。",
     "sameSteps": "共 {count} 個相同步驟，每個：{sentence}",
     "sameStepsRange": "{count} 個 {step} 步驟耗時 {min} 至 {max}。",
+    "sameStepsRangeOf": "{total} 個 {step} 步驟中有 {count} 個耗時 {min} 至 {max}。",
     "logsAndMetrics": "日誌與指標",
     "locked": "關聯的日誌、指標與 Pod 狀態需要企業授權。",
     "lanesEmpty": "這些服務沒有關聯的日誌或指標。",
@@ -34317,7 +34358,8 @@
       "unpricedTooltip": "成本為下限：{models} 上的 {tokens} 個 token 沒有價格。請在 LLM 模型定價中開啟「未定價」分頁。",
       "pricedSinceTooltip": "成本為下限：{models} 上的 {tokens} 個 token 是在新增價格之前記錄的，因此不計成本。",
       "unpricedWindow": "此時間範圍內有 {tokens} 個未計價 Token",
-      "unpricedWindowTooltip": "此時間範圍內，{models} 上有 {tokens} 個 Token 沒有價格。此計數會忽略篩選條件，因此篩選後的費用可能包含或不包含它們。請在 LLM 模型定價中開啟「未計價」分頁。"
+      "unpricedWindowTooltip": "此時間範圍內，{models} 上有 {tokens} 個 Token 沒有價格。此計數會忽略篩選條件，因此篩選後的費用可能包含或不包含它們。請在 LLM 模型定價中開啟「未計價」分頁。",
+      "addPricing": "新增定價"
     },
     "health": {
       "title": "資料健康度",

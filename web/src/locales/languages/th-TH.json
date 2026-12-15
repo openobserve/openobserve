@@ -961,6 +961,7 @@
     "filters": "Filters",
     "more": "More",
     "sidePanel": "Side panel",
+    "showSections": "แสดงส่วนต่างๆ",
     "selectFilter": "Select Filter",
     "confirm": "ยืนยัน",
     "json": "JSON",
@@ -19528,6 +19529,9 @@
       "tokenTooltip": "Input: {input} · Output: {output} · Total: {total}",
       "durationNs": "ns",
       "unknownUser": "Unknown user",
+      "errorCount": "{n} สแปนที่มีข้อผิดพลาด | {n} สแปนที่มีข้อผิดพลาด",
+      "copySessionId": "คัดลอก ID เซสชัน",
+      "sessionIdCopied": "คัดลอก ID เซสชันแล้ว",
       "columns": {
         "lastActivity": "Last activity",
         "sessionId": "Session ID",
@@ -19581,6 +19585,7 @@
         "call": "{n} call | {n} calls",
         "usedIn": "Used In",
         "noTools": "No Tool Calls In This Session",
+        "noCost": "ไม่มีค่าใช้จ่ายในเซสชันนี้",
         "toolsFailed": "ไม่รวม {n} เทิร์นที่โหลดสแปนไม่สำเร็จ | ไม่รวม {n} เทิร์นที่โหลดสแปนไม่สำเร็จ"
       },
       "kpi": {
@@ -19625,6 +19630,8 @@
       "statusError": "ข้อผิดพลาด",
       "noUserMessage": "No user message captured for this turn.",
       "spansFailed": "ไม่สามารถโหลดสแปนของเทิร์นนี้ได้",
+      "turnLoadFailed": "ไม่สามารถโหลดเทิร์นนี้ได้",
+      "noMessagesCaptured": "ไม่มีข้อความที่บันทึกไว้สำหรับเทิร์นนี้",
       "noAssistantMessage": "No assistant response captured for this turn.",
       "roles": {
         "user": "ผู้ใช้",
@@ -19918,7 +19925,9 @@
       "cacheReadDetail": "โทเค็นอินพุต {tokens} ที่อ่านจากแคช",
       "cacheWriteDetail": "โทเค็นอินพุต {tokens} ที่เขียนลงแคช",
       "error": "ข้อผิดพลาด",
-      "viewSpan": "View span"
+      "viewSpan": "View span",
+      "showMore": "แสดงเพิ่มเติม",
+      "showLess": "แสดงน้อยลง"
     },
     "traceHeader": {
       "operationName": "Operation Name"
@@ -19930,6 +19939,18 @@
       "invalidParameters": "Invalid parameters for DAG fetch"
     },
     "traceDetailsSidebar": {
+      "ttftFact": "TTFT {value}",
+      "tokensInOut": "เข้า {input} / ออก {output}",
+      "startOffset": "+{offset}",
+      "startOffsetBefore": "-{offset}",
+      "startOffsetTooltip": "ค่าชดเชยเริ่มต้นนับจากจุดเริ่มของเทรซ",
+      "copySpanId": "คัดลอก ID สแปน {id}",
+      "spanActions": "การดำเนินการของสแปน",
+      "annotateSpan": "ใส่คำอธิบายประกอบสแปน",
+      "addSpanToDataset": "เพิ่มสแปนลงในชุดข้อมูล",
+      "addSpanToQueue": "เพิ่มสแปนลงในคิว",
+      "noOutputRecorded": "ไม่มีเอาต์พุตที่บันทึกไว้ในสแปนนี้",
+      "noInputRecorded": "ไม่มีอินพุตที่บันทึกไว้ในสแปนนี้",
       "operationPercentileBand": "{band} of {operation}",
       "operationPercentilesTooltip": "p50 {p50} · p75 {p75} · p90 {p90} · p99 {p99} · {n} samples",
       "operationBandBelowP50": "< p50",
@@ -19964,6 +19985,10 @@
     },
     "traceDetails": {
       "sessionId": "Session ID",
+      "viewSession": "ดูเซสชัน",
+      "evaluate": "ประเมิน",
+      "annotate": "ใส่คำอธิบายประกอบ",
+      "addToDataset": "เพิ่มลงในชุดข้อมูล",
       "copySessionId": "Copy Session ID",
       "filterAdded": "Filter added: {field} {operator} '{value}'",
       "timeline": "Timeline",
@@ -20972,6 +20997,7 @@
         "cost": "Cost / trace"
       },
       "insufficientLabel": "indicative",
+      "vsValue": "เทียบกับ {value}",
       "tooltip": {
         "ciRange": "{level}% CI: {lower} to {upper}",
         "method": "Method: {method}",
@@ -21369,6 +21395,8 @@
         "multiple": "อยู่ใน {count} คิวแอนโนเทชัน"
       },
       "addToQueue": "เพิ่มลงในคิวแอนโนเทชัน",
+      "addToQueueShort": "เพิ่มลงในคิว",
+      "addSelectedToQueue": "เพิ่ม {count} รายการลงในคิว",
       "addToQueueMenu": {
         "loading": "กำลังโหลดคิวแอนโนเทชัน...",
         "noQueues": "ยังไม่มีคิวแอนโนเทชัน — สร้างคิวก่อนจากหน้าคิวแอนโนเทชัน",
@@ -22055,7 +22083,9 @@
       "stream": "สตรีม",
       "noAgentIdentity": "ไม่พบข้อมูลระบุตัวตนของเอเจนต์",
       "noAgentIdentityDescription": "สแปน LLM เหล่านี้ไม่มีชื่อเอเจนต์ จึงแสดงผลตามสตรีม แมปแอตทริบิวต์ที่ระบุชื่อเอเจนต์ของคุณเพื่อดูข้อมูลแยกตามเอเจนต์",
-      "noAgentIdentityAction": "เปิดการแมปเอเจนต์ GenAI"
+      "noAgentIdentityAction": "เปิดการแมปเอเจนต์ GenAI",
+      "allAgents": "เอเจนต์ทั้งหมด",
+      "allEnvs": "สภาพแวดล้อมทั้งหมด"
     },
     "agentGraph": {
       "noAgentsTitle": "No agents found",
@@ -22163,6 +22193,11 @@
     },
     "versionCompare": {
       "pageTitle": "เปรียบเทียบ {a} กับ {b}",
+      "charts": {
+        "errorRate": "อัตราข้อผิดพลาดตามช่วงเวลา",
+        "p95": "เวลาแฝง P95 ตามช่วงเวลา",
+        "cost": "ค่าใช้จ่ายตามช่วงเวลา"
+      },
       "datePickerDisabled": "Windows are per-version in this mode",
       "sampledNote": "Latency & cost intervals are computed from up to {cap} randomly-sampled traces per version.",
       "bar": {
@@ -22176,6 +22211,9 @@
       },
       "banner": {
         "smallSample": "Too little data to compare — A has {nA}, B has {nB}. Widen the window or wait for more traffic.",
+        "smallSampleShort": "ข้อมูลน้อยเกินไปที่จะตัดสิน",
+        "disjointShort": "ทำงานคนละช่วงเวลา",
+        "partialShort": "ทำงานพร้อมกันบางส่วน",
         "disjoint": "These versions ran at different times — differences may reflect traffic changes, not the version itself.",
         "partial": "These versions were partially concurrent — differences may be partly explained by when each ran."
       },
@@ -22690,7 +22728,8 @@
       "scoredAt": "Scored {time}",
       "moreCount": "+{count} more",
       "allScores": "All scores ({count})",
-      "loadFailed": "โหลดคะแนนไม่ได้"
+      "loadFailed": "โหลดคะแนนไม่ได้",
+      "forThisAnswer": "คะแนนจากผู้ตัดสินสำหรับคำตอบนี้"
     },
     "importNameRequired": "Name *",
     "importNewNameRequired": "New Name *",
@@ -34027,6 +34066,7 @@
   "llmInsightsDrill": {
     "all": "ทั้งหมด",
     "searchPlaceholder": "กรองเทรซตามฟิลด์ของสแปน เช่น gen_ai_response_model = 'claude-opus-5-5' และ user_id = 'u_1' แล้วกด Enter",
+    "searchRemoveClause": "ลบ {clause}",
     "searchApply": "นำไปใช้",
     "searchClear": "ล้างตัวกรอง",
     "searchFailed": "ตัวกรองนี้ไม่ได้ทำงาน: {reason}",
@@ -34054,6 +34094,7 @@
     "selfWork": "ขั้นตอนนี้ใช้เวลาเอง ไม่ใช่สแปนย่อย.",
     "sameSteps": "{count} ขั้นตอนที่เหมือนกัน แต่ละขั้นตอน: {sentence}",
     "sameStepsRange": "ขั้นตอน {step} {count} ขั้นตอนใช้เวลา {min} ถึง {max}",
+    "sameStepsRangeOf": "{count} จาก {total} ขั้นตอน {step} ใช้เวลา {min} ถึง {max}",
     "logsAndMetrics": "ล็อกและเมทริกซ์",
     "locked": "ล็อก เมทริกซ์ และสถานะพอดที่เชื่อมโยงกันต้องใช้ไลเซนส์ระดับองค์กร",
     "lanesEmpty": "ไม่มีล็อกหรือเมทริกซ์ที่เชื่อมโยงสำหรับบริการเหล่านี้",
@@ -34320,7 +34361,8 @@
       "unpricedTooltip": "ค่าใช้จ่ายเป็นเพียงขีดจำกัดล่าง: โทเค็น {tokens} รายการบน {models} ไม่มีราคา เปิดแท็บที่ยังไม่กำหนดราคาใน LLM Model Pricing.",
       "pricedSinceTooltip": "ค่าใช้จ่ายเป็นเพียงขีดจำกัดล่าง: โทเค็น {tokens} รายการบน {models} ถูกบันทึกก่อนมีการเพิ่มราคา และไม่มีค่าใช้จ่าย.",
       "unpricedWindow": "{tokens} ที่ไม่มีราคาในช่วงเวลานี้",
-      "unpricedWindowTooltip": "{tokens} โทเค็นใน {models} ไม่มีราคาในช่วงเวลานี้ จำนวนนีไม่สนใจตัวกรอง ดังนั้นค่าใช้จ่ายที่กรองแล้วอาจรวมหรือไม่รวมรายการเหล่านี้ก็ได้ เปิดแท็บ Unpriced ในการกำหนดราคาโมเดล LLM"
+      "unpricedWindowTooltip": "{tokens} โทเค็นใน {models} ไม่มีราคาในช่วงเวลานี้ จำนวนนีไม่สนใจตัวกรอง ดังนั้นค่าใช้จ่ายที่กรองแล้วอาจรวมหรือไม่รวมรายการเหล่านี้ก็ได้ เปิดแท็บ Unpriced ในการกำหนดราคาโมเดล LLM",
+      "addPricing": "เพิ่มราคา"
     },
     "health": {
       "title": "สุขภาพข้อมูล",

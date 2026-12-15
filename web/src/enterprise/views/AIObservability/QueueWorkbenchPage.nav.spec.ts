@@ -270,4 +270,32 @@ describe("QueueWorkbenchPage system scores", () => {
       "onlineEvals.traceScoreChip.noReasoning",
     );
   });
+
+  // A keyboard user reaches the hint by Tab, as a pointer user does by hover.
+  it("puts the system-scores hint on a focusable, named info icon", async () => {
+    const current = item({ id: "a", refId: "trace-a" });
+    mockListItems.mockResolvedValue([current]);
+    mockGetItemDetail.mockResolvedValue({
+      item: current,
+      sourceStream: "traces",
+      content: { input: null, output: null, trace: [] },
+      machineScores: [
+        {
+          id: "s1",
+          name: "bias",
+          value: 1,
+          sourceType: "online_eval",
+          reasoning: "",
+          timestamp: 0,
+        },
+      ],
+      reviews: [],
+    });
+    const wrapper = await mountPage();
+
+    const hint = wrapper.find('[data-test="ai-queue-workbench-system-scores-hint"]');
+    expect(hint.attributes("tabindex")).toBe("0");
+    expect(hint.attributes("role")).toBe("img");
+    expect(hint.attributes("aria-label")).toBe("aiObservability.queues.workbench.systemScoresHint");
+  });
 });

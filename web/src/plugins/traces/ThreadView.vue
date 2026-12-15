@@ -166,7 +166,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         class="text-text-secondary mb-2 text-center text-xs"
         data-test="thread-errors-hidden-note"
       >
-        {{ t("traces.threadView.turnsWithoutErrorsHidden", { n: hiddenTurnCount }) }}
+        {{
+          t("traces.threadView.turnsWithoutErrorsHidden", { n: hiddenTurnCount }, hiddenTurnCount)
+        }}
       </div>
       <!-- System prompt (global — identical across traces in a session). -->
       <div
@@ -414,7 +416,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
-import { computed, inject, ref, useSlots } from "vue";
+import { computed, inject, ref, useSlots, watch } from "vue";
 import { useStore } from "vuex";
 import { timestampToTimezoneDate } from "@/utils/timezone";
 import { raw, useI18nTyped } from "@/types/i18n";
@@ -626,6 +628,16 @@ function shownTurns(group: TraceGroup) {
 function toggleErrorsOnly() {
   if (failedTurnCount.value > 0) errorsOnly.value = !errorsOnly.value;
 }
+// The view is reused across traces; a new trace (no shared trace id) starts unfiltered.
+watch(
+  () => new Set((props.spans || []).map((s) => String(s.trace_id || ""))),
+  (next, prev) => {
+    if (![...next].some((id) => id && prev.has(id))) errorsOnly.value = false;
+  },
+);
+watch(failedTurnCount, (n) => {
+  if (n === 0) errorsOnly.value = false;
+});
 
 const summary = computed(() => {
   const all = props.spans || [];

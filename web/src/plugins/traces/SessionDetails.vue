@@ -2002,7 +2002,9 @@ async function loadSessionSpans() {
 const hasOlderTurns = ref(false);
 const loadingOlderTurns = ref(false);
 async function loadOlderTurns() {
-  if (loadingOlderTurns.value) return;
+  // A page built on turns a running refresh is about to replace would overwrite it.
+  if (loadingOlderTurns.value || refreshing.value) return;
+  const gen = loadGen;
   loadingOlderTurns.value = true;
   try {
     const result = await fetchSession(
@@ -2012,16 +2014,17 @@ async function loadOlderTurns() {
       endTime.value,
       traces.value,
     );
+    if (gen !== loadGen) return;
     detail.value = result.detail;
     traces.value = result.traces;
     hasOlderTurns.value = result.hasOlder;
     loadSessionSpans();
   } catch (e: any) {
-    if (isCancelledRequest(e)) return;
+    if (gen !== loadGen || isCancelledRequest(e)) return;
     console.error("Older session turns fetch error:", e?.message, e?.raw ?? e);
     toast({ variant: "error", message: t("traces.sessionDetail.loadOlderTurnsFailed") });
   } finally {
-    loadingOlderTurns.value = false;
+    if (gen === loadGen) loadingOlderTurns.value = false;
   }
 }
 
@@ -2217,6 +2220,7 @@ async function load() {
     return;
   }
   const gen = ++loadGen;
+  loadingOlderTurns.value = false;
   if (!detail.value) loading.value = true;
   refreshing.value = true;
   error.value = null;
@@ -2254,6 +2258,7 @@ async function load() {
 // Keeps the session on screen; turns whose spans never arrived load again on the next expand or view switch.
 function cancel() {
   loadGen++;
+  loadingOlderTurns.value = false;
   spanGen++;
   cancelAll();
   loading.value = false;

@@ -14,17 +14,17 @@ You should have received a copy of the GNU Affero General Public License
 along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
-<!-- "Add to queue" as a submenu of an existing actions menu. -->
+<!-- "Add to queue" as a submenu of an existing actions menu; the host owns the enqueue because the menu unmounts this on select. -->
 <template>
   <ODropdownSub :text-value="label" :data-test="dataTest" @update:open="onOpen">
     <template #icon-left><OIcon name="library-add" size="sm" /></template>
     <template #trigger>{{ label }}</template>
     <div class="min-w-64 py-1">
       <AddToQueueMenuItems
-        :scope="target.scope"
+        :scope="scope"
         :queues="queues"
         :loading="loading"
-        @select="onSelect"
+        @select="(queue: LlmQueue) => emit('select', queue)"
       />
     </div>
   </ODropdownSub>
@@ -36,30 +36,27 @@ import OIcon from "@/lib/core/Icon/OIcon.vue";
 import ODropdownSub from "@/lib/overlay/Dropdown/ODropdownSub.vue";
 import type { LlmQueue } from "@/services/llm-queues.service";
 import AddToQueueMenuItems from "./AddToQueueMenuItems.vue";
-import { useEnqueueTarget, type EnqueueTarget } from "./useEnqueueTarget";
+import type { EnqueueTarget } from "./useEnqueueTarget";
 
 defineOptions({ name: "AddToQueueSubmenu" });
 
-const props = withDefaults(
+withDefaults(
   defineProps<{
-    target: EnqueueTarget;
+    scope: EnqueueTarget["scope"];
+    queues: LlmQueue[];
+    loading?: boolean;
     label: I18nText;
     dataTest?: string;
   }>(),
-  { dataTest: undefined },
+  { loading: false, dataTest: undefined },
 );
 
 const emit = defineEmits<{
-  (_e: "annotated", _queue: LlmQueue): void;
+  (_e: "open"): void;
+  (_e: "select", _queue: LlmQueue): void;
 }>();
 
-const { queues, loading, loadQueues, enqueue } = useEnqueueTarget(() => props.target);
-
 function onOpen(open: boolean) {
-  if (open) loadQueues();
-}
-
-async function onSelect(queue: LlmQueue) {
-  if (await enqueue(queue)) emit("annotated", queue);
+  if (open) emit("open");
 }
 </script>

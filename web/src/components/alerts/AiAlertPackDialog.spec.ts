@@ -56,6 +56,18 @@ vi.mock("@/services/online-evals.service.queries", () => ({
 
 vi.mock("@/lib/feedback/Toast/useToast", () => ({ toast: vi.fn() }));
 
+// Lets a test hold the busiest-stream lookup open; null falls through to the real lookup.
+let busiestOverride: Promise<string> | null = null;
+vi.mock("@/enterprise/composables/useLlmTraceStreams", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("@/enterprise/composables/useLlmTraceStreams")>();
+  return {
+    ...actual,
+    busiestAgentStream: (...args: Parameters<typeof actual.busiestAgentStream>) =>
+      busiestOverride ?? actual.busiestAgentStream(...args),
+  };
+});
+
 vi.mock("vuex", () => ({
   useStore: () => ({
     state: { selectedOrganization: { identifier: "o" }, userInfo: { email: "u" }, timezone: "UTC" },
@@ -101,6 +113,7 @@ beforeEach(() => {
   streamLists.traces = [{ name: "default", settings: {} }];
   streamLists.logs = [];
   scoreConfigs = [];
+  busiestOverride = null;
 });
 
 describe("AiAlertPackDialog — alerts already installed", () => {
@@ -150,6 +163,28 @@ describe("AiAlertPackDialog — default stream", () => {
     await flushPromises();
 
     expect((wrapper.vm as unknown as { stream: string }).stream).toBe("newer");
+  });
+
+  it("keeps a stream the user picks while the default is still being looked up", async () => {
+    listByFolderId.mockResolvedValue(installed());
+    streamLists.traces = [
+      { name: "older", settings: {} },
+      { name: "newer", settings: {} },
+    ];
+    let resolveBusiest: (name: string) => void = () => {};
+    busiestOverride = new Promise((resolve) => (resolveBusiest = resolve));
+    const wrapper = mount(AiAlertPackDialog, {
+      props: { open: true },
+      global: { stubs: { ODialog: ODialogStub, OSelect: true } },
+    });
+    await flushPromises();
+
+    const select = wrapper.findComponent('[data-test="ai-alert-pack-stream"]');
+    await select.vm.$emit("update:modelValue", "older");
+    resolveBusiest("newer");
+    await flushPromises();
+
+    expect((wrapper.vm as unknown as { stream: string }).stream).toBe("older");
   });
 });
 
@@ -225,9 +260,11 @@ describe("AiAlertPackDialog — score drop", () => {
     await wrapper.find('[data-test="primary"]').trigger("click");
     await flushPromises();
 
-    const call = createAlert.mock.calls.find((c: any[]) => c[1].name === "ai_score_drop") as any[];
-    expect(call[1].stream_name).toBe("_llm_scores");
-    expect(call[1].query_condition.sql).toContain(
+    type AlertBody = { name: string; stream_name: string; query_condition: { sql: string } };
+    const bodies = (createAlert.mock.calls as unknown as [unknown, AlertBody][]).map((c) => c[1]);
+    const body = bodies.find((b) => b.name === "ai_score_drop");
+    expect(body?.stream_name).toBe("_llm_scores");
+    expect(body?.query_condition.sql).toContain(
       "WHEN score_config_id = 'c1' THEN CASE WHEN value_numeric IS NULL THEN NULL WHEN value_numeric > 0.2 THEN 1",
     );
   });

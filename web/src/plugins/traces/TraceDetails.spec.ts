@@ -863,10 +863,11 @@ describe("TraceDetails", () => {
       expect(wrapper.find('[data-test="trace-details-tree"]').exists()).toBe(true);
     });
 
-    it("shows Annotate and Dataset only where the edition offers them", async () => {
+    it("shows Annotate and Dataset only where the edition and the eval engine offer them", async () => {
       const ANNOTATE = '[data-test="trace-details-annotate-trace-btn"]';
       const DATASET = '[data-test="trace-details-dataset-trace-btn"]';
       const previous = config.isEnterprise;
+      const previousEvals = store.state.zoConfig.online_evals_enabled;
       const mountStandalone = async () => {
         wrapper.unmount();
         wrapper = mount(TraceDetails, {
@@ -887,6 +888,11 @@ describe("TraceDetails", () => {
 
         config.isEnterprise = "true";
         await mountStandalone();
+        expect(wrapper.find(ANNOTATE).exists()).toBe(false);
+        expect(wrapper.find(DATASET).exists()).toBe(false);
+
+        store.state.zoConfig.online_evals_enabled = true;
+        await mountStandalone();
         await vi.waitFor(async () => {
           await flushPromises();
           expect(wrapper.find(ANNOTATE).exists()).toBe(true);
@@ -894,6 +900,7 @@ describe("TraceDetails", () => {
         expect(wrapper.find(DATASET).exists()).toBe(true);
       } finally {
         config.isEnterprise = previous;
+        store.state.zoConfig.online_evals_enabled = previousEvals;
       }
     });
 
@@ -1377,7 +1384,10 @@ describe("TraceDetails", () => {
 
     it("embedded with no span given, a trace opens with its span panel closed; a span click opens it", async () => {
       // A selection left in the shared traces state (e.g. by the Traces page) must not carry over.
-      const [first] = tracesMockData.tracesDetails.traceSpans.hits as any[];
+      const [first] = tracesMockData.tracesDetails.traceSpans.hits as {
+        trace_id: string;
+        span_id: string;
+      }[];
       const mountEmbedded = () =>
         mount(TraceDetails, {
           attachTo: "#app",
@@ -1412,7 +1422,10 @@ describe("TraceDetails", () => {
     });
 
     it("a selected span hides the waterfall's timeline so its panel takes the rest of the width; closing it brings the timeline back", async () => {
-      const [first] = tracesMockData.tracesDetails.traceSpans.hits as any[];
+      const [first] = tracesMockData.tracesDetails.traceSpans.hits as {
+        trace_id: string;
+        span_id: string;
+      }[];
       const view = mount(TraceDetails, {
         attachTo: "#app",
         props: {
@@ -1446,7 +1459,10 @@ describe("TraceDetails", () => {
     });
 
     it("a single-span trace gets one full-width bar from its own trace window", async () => {
-      const [first] = tracesMockData.tracesDetails.traceSpans.hits as any[];
+      const [first] = tracesMockData.tracesDetails.traceSpans.hits as {
+        trace_id: string;
+        span_id: string;
+      }[];
       const single = { ...first, reference_parent_span_id: "", reference_parent_trace_id: "" };
       const local = mount(TraceDetails, {
         attachTo: "#app",

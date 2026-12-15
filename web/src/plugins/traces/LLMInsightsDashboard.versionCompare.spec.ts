@@ -552,7 +552,7 @@ describe("LLMInsightsDashboard — agent variant restore", () => {
     await flushPromises();
     await (wrapper.vm as any).loadInsights();
     await flushPromises();
-    expect((wrapper.vm as any).selectedVersion).toBe("__all__");
+    expect((wrapper.vm as unknown as { selectedVersion: string }).selectedVersion).toBe("__all__");
   });
 });
 
@@ -587,7 +587,7 @@ describe("LLMInsightsDashboard — per-variant KPI cache", () => {
     await flushPromises();
     await (wrapper.vm as any).loadInsights();
     await flushPromises();
-    expect((wrapper.vm as any).selectedVersion).toBe("__all__");
+    expect((wrapper.vm as unknown as { selectedVersion: string }).selectedVersion).toBe("__all__");
     mockFetchAll.mockClear();
     (wrapper.vm as any).selectedVersion = "1.4.0";
     await flushPromises();

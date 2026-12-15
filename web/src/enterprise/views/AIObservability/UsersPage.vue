@@ -180,7 +180,12 @@ import { raw, useI18nTyped } from "@/types/i18n";
 import AiPageShell from "@/enterprise/components/AIObservability/AiPageShell.vue";
 import AiCancelGate from "@/enterprise/components/AIObservability/AiCancelGate.vue";
 import AiScopeBar from "@/enterprise/components/AIObservability/AiScopeBar.vue";
-import { AGENT_SCOPE_CONTEXT, storedScope } from "@/enterprise/composables/useAgentScope";
+import {
+  AGENT_SCOPE_CONTEXT,
+  rememberScope,
+  storedScope,
+} from "@/enterprise/composables/useAgentScope";
+import { ALL_AGENTS_VALUE } from "@/plugins/traces/llmAgentFilter";
 import OTable from "@/lib/core/Table/OTable.vue";
 import { COL, type OTableColumnDef } from "@/lib/core/Table/OTable.types";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
@@ -236,6 +241,14 @@ const {
 const remembered = storedScope();
 stream.value =
   typeof route.query.stream === "string" ? route.query.stream : (remembered?.stream ?? "");
+// The env was picked on that stream; the loader drops one the stream's agents never report.
+const startEnv =
+  typeof route.query.env === "string"
+    ? route.query.env
+    : remembered?.stream === stream.value
+      ? remembered.env
+      : "";
+if (startEnv) env.value = startEnv;
 
 // The shared scope row reads agents through the context useAgentScope gives the other pages.
 provide(AGENT_SCOPE_CONTEXT, {
@@ -485,18 +498,25 @@ function syncUrl() {
   };
   set("stream", stream.value);
   set("agent", agentName.value);
+  set("env", pickedEnv());
   set("tenant", tenant.value);
   set("q", search.value.trim());
   if (JSON.stringify(query) !== JSON.stringify(route.query)) router.replace({ query });
 }
 
+const pickedEnv = () => (env.value === ALL_AGENTS_VALUE ? "" : env.value);
+
+// Sessions reads a Stream-mode env from the shared scope and an agent's env from the URL.
 function openSessions(user: string) {
+  const picked = pickedEnv();
+  if (!agentName.value)
+    rememberScope({ stream: stream.value, agent: "", env: picked, version: "" });
   router.push({
     name: "aiSessions",
     query: {
       org_identifier: store.state.selectedOrganization?.identifier,
       ...(agentName.value
-        ? { type: "agent", agent: agentName.value }
+        ? { type: "agent", agent: agentName.value, ...(picked ? { env: picked } : {}) }
         : { type: "stream", stream: stream.value }),
       filter: sqlEquals(ATTRIBUTION_COLUMNS.user, user),
     },

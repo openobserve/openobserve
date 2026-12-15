@@ -111,3 +111,36 @@ describe("BudgetsPage header and toolbar", () => {
     expect(w.find("header").element.contains(refresh.element)).toBe(true);
   });
 });
+
+describe("BudgetsPage unpriced warning", () => {
+  const shell = {
+    AiPageShell: {
+      emits: ["refresh", "cancel"],
+      template: `<div><button data-test="shell-refresh" @click="$emit('refresh')" />
+        <button data-test="shell-cancel" @click="$emit('cancel')" /><slot name="actions" /><slot /></div>`,
+    },
+  };
+
+  // Before, the reload zeroed the count first, and a cancelled read never brought it back.
+  it("keeps the warning when Cancel stops the reload's unpriced read", async () => {
+    let hang = false;
+    executeQuery.mockImplementation(async (sql: string) => {
+      if (!sql.includes("'unpriced'")) return [];
+      return hang ? new Promise<unknown[]>(() => {}) : [{ n: 3 }];
+    });
+    const w = shallowMount(BudgetsPage, { global: { stubs: shell } });
+    await flushPromises();
+    const warning = () =>
+      w
+        .findAllComponents({ name: "OBanner" })
+        .some((b) => b.props("dataTest") === "ai-budgets-unpriced");
+    expect(warning()).toBe(true);
+
+    hang = true;
+    await w.find('[data-test="shell-refresh"]').trigger("click");
+    await flushPromises();
+    await w.find('[data-test="shell-cancel"]').trigger("click");
+    await flushPromises();
+    expect(warning()).toBe(true);
+  });
+});

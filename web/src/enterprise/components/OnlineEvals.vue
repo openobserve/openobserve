@@ -182,35 +182,28 @@ the Free Software Foundation, either version 3 of the License, or
           @created="reloadLists(true)"
         >
           <template #header-actions>
-            <ORefreshAge
-              :last-run-at="qualityStatus.updatedAt"
-              :loading="qualityBusy"
-              data-test="quality-refresh-age"
-            />
-            <DateTime
-              auto-apply
-              menu-align="end"
-              calendar-presets
-              :default-type="qualitySelectedDate.valueType"
-              :default-absolute-time="{
-                startTime: qualitySelectedDate.startTime ?? 0,
-                endTime: qualitySelectedDate.endTime ?? 0,
-              }"
-              :default-relative-time="qualitySelectedDate.relativeTimePeriod ?? ''"
-              trigger-size="sm"
-              class="h-8.5"
-              data-test="quality-time-range-picker"
-              @on:date-change="onQualityDateChange"
-            />
-            <AiRefreshControls
-              data-test="quality"
-              size="header"
-              shortcut-id="aiPageRefresh"
+            <QualityRefreshControls
               :is-loading="qualityBusy"
               :last-run-at="qualityStatus.updatedAt"
               @refresh="onQualityRefresh"
               @cancel="cancelEvalReads"
-            />
+            >
+              <DateTime
+                auto-apply
+                menu-align="end"
+                calendar-presets
+                :default-type="qualitySelectedDate.valueType"
+                :default-absolute-time="{
+                  startTime: qualitySelectedDate.startTime ?? 0,
+                  endTime: qualitySelectedDate.endTime ?? 0,
+                }"
+                :default-relative-time="qualitySelectedDate.relativeTimePeriod ?? ''"
+                trigger-size="sm"
+                class="h-8.5"
+                data-test="quality-time-range-picker"
+                @on:date-change="onQualityDateChange"
+              />
+            </QualityRefreshControls>
           </template>
           <template #filters>
             <AiScopeBar
@@ -269,6 +262,7 @@ the Free Software Foundation, either version 3 of the License, or
             :scorers="scorers"
             :search="filterQuery"
             :loading="isLoading"
+            :cancelled="cancelledLists.includes('scoreConfigs')"
             @update:search="filterQuery = $event"
             @create="openCreateDialog"
             @view="(row) => openViewDialog(row)"
@@ -293,6 +287,7 @@ the Free Software Foundation, either version 3 of the License, or
             :providers="providers"
             :search="filterQuery"
             :loading="isLoading"
+            :cancelled="cancelledLists.includes('scorers')"
             @update:search="filterQuery = $event"
             @create="openCreateDialog"
             @view="(row: Scorer) => openScorerView(row)"
@@ -312,6 +307,7 @@ the Free Software Foundation, either version 3 of the License, or
             :rows="filteredRows as EvalJob[]"
             :search="filterQuery"
             :loading="isLoading"
+            :cancelled="cancelledLists.includes('jobs')"
             :action-loading="jobsBulkDeleting"
             :last-run-at="listsLastRunAt"
             :refreshing="listsRefreshing"
@@ -449,8 +445,6 @@ import {
 import { useMutation, type Query } from "@tanstack/vue-query";
 import { computed, nextTick, onBeforeMount, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
-import { useShortcuts } from "@/lib/vue-shortcut-manager";
-import { isInputFocused } from "@/utils/keyboardShortcuts";
 import { useStore } from "vuex";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import { toast } from "@/lib/feedback/Toast/useToast";
@@ -502,8 +496,7 @@ import OTabs from "@/lib/navigation/Tabs/OTabs.vue";
 import OTab from "@/lib/navigation/Tabs/OTab.vue";
 import type { IconName } from "@/lib/core/Icon/OIcon.icons";
 import OButton from "@/lib/core/Button/OButton.vue";
-import ORefreshAge from "@/lib/core/RefreshButton/ORefreshAge.vue";
-import AiRefreshControls from "@/enterprise/components/AIObservability/AiRefreshControls.vue";
+import QualityRefreshControls from "./onlineEvals/quality/QualityRefreshControls.vue";
 import AiCancelView from "@/enterprise/components/AIObservability/AiCancelView.vue";
 import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
 import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
@@ -637,8 +630,16 @@ const listsLastRunAt = ref<number | null>(null);
 const listsRefreshing = ref(false);
 // Bumped by every reload and by Cancel, so a cancelled reload neither ends a newer one nor stamps its time.
 let listsRun = 0;
+// The list tabs whose first load a Cancel cut short.
+const cancelledLists = ref<RowTab[]>([]);
+const LIST_KEYS: Record<RowTab, (org: string) => readonly unknown[]> = {
+  jobs: onlineEvalKeys.jobs,
+  scorers: onlineEvalKeys.scorers,
+  scoreConfigs: onlineEvalKeys.scoreConfigs,
+};
 const reloadLists = async (force = true) => {
   const mine = ++listsRun;
+  cancelledLists.value = [];
   listsRefreshing.value = true;
   try {
     await loadAll(orgId.value, force);
@@ -937,19 +938,6 @@ watch(
   },
 );
 
-useShortcuts(
-  [
-    {
-      id: "aiPageRefresh",
-      handler: () => {
-        if (!isInputFocused() && !qualityBusy.value) void onQualityRefresh();
-      },
-    },
-  ],
-  undefined,
-  { active: computed(() => activeTab.value === "quality") },
-);
-
 // Refresh moves a relative range to now and forces every read on the Quality view.
 let qualityRun = 0;
 async function onQualityRefresh() {
@@ -975,6 +963,13 @@ async function onQualityRefresh() {
 
 // Cancelled reads revert to the rows they had, so the view keeps what it showed.
 function cancelEvalReads() {
+  // A list with nothing cached never loaded, so its empty rows are not the org's.
+  if (listsRefreshing.value) {
+    const org = orgId.value;
+    cancelledLists.value = (Object.keys(LIST_KEYS) as RowTab[]).filter(
+      (tab) => queryClient.getQueryData(LIST_KEYS[tab](org)) === undefined,
+    );
+  }
   listsRun++;
   qualityRun++;
   listsRefreshing.value = false;

@@ -961,6 +961,7 @@
     "filters": "过滤器",
     "more": "更多",
     "sidePanel": "侧边面板",
+    "showSections": "显示分区",
     "selectFilter": "过滤器",
     "confirm": "确认",
     "json": "JSON",
@@ -19530,6 +19531,9 @@
       "tokenTooltip": "输入：{input} · 输出：{output} · 总计：{total}",
       "durationNs": "ns",
       "unknownUser": "未知用户",
+      "errorCount": "{n} 个错误 span | {n} 个错误 span",
+      "copySessionId": "复制会话 ID",
+      "sessionIdCopied": "已复制会话 ID",
       "columns": {
         "lastActivity": "上次活动",
         "sessionId": "会话 ID",
@@ -19583,6 +19587,7 @@
         "call": "{n} 次调用 | {n} 次调用",
         "usedIn": "用于",
         "noTools": "此会话中没有工具调用",
+        "noCost": "此会话没有成本",
         "toolsFailed": "遗漏了 {n} 个 Span 加载失败的轮次 | 遗漏了 {n} 个 Span 加载失败的轮次"
       },
       "kpi": {
@@ -19627,6 +19632,8 @@
       "statusError": "错误",
       "noUserMessage": "本回合未捕获任何用户消息。",
       "spansFailed": "此轮次的 Span 加载失败。",
+      "turnLoadFailed": "无法加载此轮次",
+      "noMessagesCaptured": "此轮次未捕获任何消息",
       "noAssistantMessage": "本回合未捕获助手回应。",
       "roles": {
         "user": "用户",
@@ -19920,7 +19927,9 @@
       "cacheReadDetail": "从缓存读取的输入令牌 {tokens}",
       "cacheWriteDetail": "写入缓存的输入令牌 {tokens}",
       "error": "错误",
-      "viewSpan": "查看 Span"
+      "viewSpan": "查看 Span",
+      "showMore": "显示更多",
+      "showLess": "收起"
     },
     "traceHeader": {
       "operationName": "操作名称"
@@ -19932,6 +19941,18 @@
       "invalidParameters": "获取DAG的参数无效"
     },
     "traceDetailsSidebar": {
+      "ttftFact": "TTFT {value}",
+      "tokensInOut": "输入 {input} / 输出 {output}",
+      "startOffset": "+{offset}",
+      "startOffsetBefore": "-{offset}",
+      "startOffsetTooltip": "相对于追踪开始的起始偏移",
+      "copySpanId": "复制 span ID {id}",
+      "spanActions": "Span 操作",
+      "annotateSpan": "标注 span",
+      "addSpanToDataset": "将 span 添加到数据集",
+      "addSpanToQueue": "将 span 添加到队列",
+      "noOutputRecorded": "此 span 未记录输出",
+      "noInputRecorded": "此 span 未记录输入",
       "operationPercentileBand": "{operation} 的 {band}",
       "operationPercentilesTooltip": "p50 {p50} · p75 {p75} · p90 {p90} · p99 {p99} · {n} 个样本",
       "operationBandBelowP50": "< p50",
@@ -19966,6 +19987,10 @@
     },
     "traceDetails": {
       "sessionId": "会话ID",
+      "viewSession": "查看会话",
+      "evaluate": "评估",
+      "annotate": "标注",
+      "addToDataset": "添加到数据集",
       "copySessionId": "复制会话ID",
       "filterAdded": "已添加筛选：{field} {operator} '{value}'",
       "timeline": "时间轴",
@@ -20974,6 +20999,7 @@
         "cost": "成本 / 追踪"
       },
       "insufficientLabel": "参考性",
+      "vsValue": "对比 {value}",
       "tooltip": {
         "ciRange": "{level}% 置信区间：{lower} 到 {upper}",
         "method": "方法：{method}",
@@ -21371,6 +21397,8 @@
         "multiple": "在 {count} 个标注队列中"
       },
       "addToQueue": "添加到标注队列",
+      "addToQueueShort": "添加到队列",
+      "addSelectedToQueue": "将 {count} 项添加到队列",
       "addToQueueMenu": {
         "loading": "正在加载标注队列...",
         "noQueues": "尚无标注队列 — 请先从标注队列页面创建一个。",
@@ -22057,7 +22085,9 @@
       "stream": "数据流",
       "noAgentIdentity": "未找到 Agent 身份",
       "noAgentIdentityDescription": "这些 LLM Span 没有 Agent 名称，因此按数据流显示。映射用于指定 Agent 名称的属性后，即可按 Agent 查看它们。",
-      "noAgentIdentityAction": "打开智能体映射"
+      "noAgentIdentityAction": "打开智能体映射",
+      "allAgents": "所有智能体",
+      "allEnvs": "所有环境"
     },
     "agentGraph": {
       "noAgentsTitle": "未找到智能体",
@@ -22165,6 +22195,11 @@
     },
     "versionCompare": {
       "pageTitle": "比较 {a} 与 {b}",
+      "charts": {
+        "errorRate": "错误率随时间变化",
+        "p95": "P95 延迟随时间变化",
+        "cost": "成本随时间变化"
+      },
       "datePickerDisabled": "在此模式下，窗口按版本划分",
       "sampledNote": "延迟和成本区间是根据每个版本最多 {cap} 条随机采样追踪计算得出的。",
       "bar": {
@@ -22178,6 +22213,9 @@
       },
       "banner": {
         "smallSample": "数据太少，无法比较——A 有 {nA}，B 有 {nB}。请扩大时间窗口或等待更多流量。",
+        "smallSampleShort": "数据太少，无法判断",
+        "disjointShort": "在不同时间运行",
+        "partialShort": "部分时间同时运行",
         "disjoint": "这些版本运行于不同时间——差异可能反映流量变化，而非版本本身。",
         "partial": "这些版本部分并发——差异可能部分由各自的运行时间解释。"
       },
@@ -22692,7 +22730,8 @@
       "scoredAt": "评分于 {time}",
       "moreCount": "+{count} 更多",
       "allScores": "所有评分 ({count})",
-      "loadFailed": "无法加载评分"
+      "loadFailed": "无法加载评分",
+      "forThisAnswer": "此回答的评审评分"
     },
     "importNameRequired": "名称 *",
     "importNewNameRequired": "新名称 *",
@@ -34029,6 +34068,7 @@
   "llmInsightsDrill": {
     "all": "全部",
     "searchPlaceholder": "按 Span 字段过滤追踪，例如 gen_ai_response_model = 'claude-opus-5-5' and user_id = 'u_1'，然后按 Enter",
+    "searchRemoveClause": "移除 {clause}",
     "searchApply": "应用",
     "searchClear": "清除过滤器",
     "searchFailed": "此过滤器未能运行：{reason}",
@@ -34056,6 +34096,7 @@
     "selfWork": "耗时在步骤本身，而非子 Span。",
     "sameSteps": "{count} 个相同步骤，每个：{sentence}",
     "sameStepsRange": "{count} 个 {step} 步骤耗时 {min} 至 {max}。",
+    "sameStepsRangeOf": "{total} 个 {step} 步骤中有 {count} 个耗时 {min} 至 {max}。",
     "logsAndMetrics": "日志和指标",
     "locked": "关联日志、指标和 Pod 状态需要企业版许可证。",
     "lanesEmpty": "这些服务没有关联的日志或指标。",
@@ -34322,7 +34363,8 @@
       "unpricedTooltip": "成本是下限：{models} 上的 {tokens} 个 token 没有价格。请在 LLM 模型定价中打开“未定价”标签页。",
       "pricedSinceTooltip": "成本是下限：{models} 上的 {tokens} 个 token 记录于添加价格之前，因此没有成本。",
       "unpricedWindow": "此时间范围内有 {tokens} 个未定价",
-      "unpricedWindowTooltip": "此时间范围内 {models} 上的 {tokens} 个 token 没有价格。此计数忽略过滤器，因此过滤后的成本可能包含也可能不包含它们。请打开 LLM 模型定价中的“未定价”标签页。"
+      "unpricedWindowTooltip": "此时间范围内 {models} 上的 {tokens} 个 token 没有价格。此计数忽略过滤器，因此过滤后的成本可能包含也可能不包含它们。请打开 LLM 模型定价中的“未定价”标签页。",
+      "addPricing": "添加定价"
     },
     "health": {
       "title": "数据健康",

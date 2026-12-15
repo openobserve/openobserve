@@ -238,7 +238,7 @@ function summaryLine(tool: any): string {
   return formatToolPayload(toolArgs(tool)).replace(/\s+/g, " ").slice(0, 160);
 }
 
-function resultPayload(tool: any): unknown {
+function resultPayload(tool: Record<string, unknown>): unknown {
   return getOutputRaw(tool) || tool.gen_ai_tool_call_result;
 }
 
@@ -266,12 +266,12 @@ function resultLines(tool: any): string[] {
   return resultText(tool).split("\n");
 }
 
-function resultLineCount(tool: any): number {
+function resultLineCount(tool: { span_id: string }): number {
   const lines = payloads.value.get(tool.span_id)?.result;
   return lines ? payloadLineCount(lines) : resultLines(tool).length;
 }
 
-function resultCut(tool: any): boolean {
+function resultCut(tool: { span_id: string }): boolean {
   return resultLineCount(tool) > RESULT_LINES && !fullResults.value.has(tool.span_id);
 }
 

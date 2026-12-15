@@ -104,6 +104,8 @@ vi.mock("@/composables/traces/useTraceDetails", () => ({
 
 import componentSource from "@/plugins/traces/TraceDetailsSidebar.vue?raw";
 import TraceDetailsSidebar from "@/plugins/traces/TraceDetailsSidebar.vue";
+import llmQueuesService, { type LlmQueue } from "@/services/llm-queues.service";
+import llmDiscoveryService from "@/services/llm-discovery.service";
 import useTraceDetails from "@/composables/traces/useTraceDetails";
 import config from "@/aws-exports";
 import i18n from "@/locales";
@@ -3453,9 +3455,21 @@ describe("TraceDetailsSidebar — add span to queue", () => {
   const QUEUE = '[data-test="queue-submenu-stub"]';
   const queueStub = {
     AddToQueueSubmenu: {
-      props: ["target", "label"],
+      props: ["scope", "queues", "loading", "label"],
+      emits: ["open", "select"],
       template: '<div data-test="queue-submenu-stub" :data-label="label" />',
     },
+  };
+  const SAFETY_QUEUE: LlmQueue = {
+    id: "q1",
+    name: "Safety",
+    description: null,
+    targetDatasetId: null,
+    targetDatasetName: null,
+    allowedRefTypes: ["span"],
+    scoreConfigs: [],
+    reviewedCount: 0,
+    totalCount: 0,
   };
 
   it("offers the span's queue submenu in the span actions menu", () => {
@@ -3464,12 +3478,37 @@ describe("TraceDetailsSidebar — add span to queue", () => {
     const submenu = actions.findComponent(queueStub.AddToQueueSubmenu);
     expect(submenu.exists()).toBe(true);
     expect(submenu.props("label")).toBe("Add span to queue");
-    expect(submenu.props("target")).toEqual({
-      scope: "span",
-      targetId: mockSpan.span_id,
-      traceId: mockSpan.trace_id,
-      refTimestamp: Math.floor(mockSpan.start_time / 1_000) - 1,
-    });
+    expect(submenu.props("scope")).toBe("span");
+    w.unmount();
+  });
+
+  it("loads the queues once and adds the span itself, so a closing menu can't drop the add", async () => {
+    const listSpy = vi.spyOn(llmQueuesService, "list").mockResolvedValue([SAFETY_QUEUE]);
+    const addSpy = vi.spyOn(llmDiscoveryService, "addToQueue").mockResolvedValue(1);
+    const w = mountSidebar({ showAnnotateButtons: true }, queueStub);
+    const submenu = w.findComponent(queueStub.AddToQueueSubmenu);
+
+    submenu.vm.$emit("open");
+    await flushPromises();
+    submenu.vm.$emit("open");
+    await flushPromises();
+    expect(listSpy).toHaveBeenCalledTimes(1);
+    expect(submenu.props("queues")).toEqual([SAFETY_QUEUE]);
+
+    submenu.vm.$emit("select", SAFETY_QUEUE);
+    await flushPromises();
+    expect(addSpy).toHaveBeenCalledWith("test-org", "q1", [
+      {
+        scope: "span",
+        targetId: mockSpan.span_id,
+        traceId: mockSpan.trace_id,
+        refTimestamp: Math.floor(mockSpan.start_time / 1_000) - 1,
+      },
+    ]);
+    expect(mockToast).toHaveBeenCalledWith(expect.objectContaining({ variant: "success" }));
+
+    listSpy.mockRestore();
+    addSpy.mockRestore();
     w.unmount();
   });
 

@@ -150,6 +150,21 @@ describe("LLMInsightsSearchBar", () => {
     expect(editor.props("query")).toBe("");
   });
 
+  it("does not reload an applied filter written with upper-case AND on an empty Enter", async () => {
+    expect(await typeAndApply("a = 1 AND b = 2", "")).toBeUndefined();
+    expect(await typeAndApply("a = 1 AND b = 2", "b = 2")).toBeUndefined();
+    expect(await typeAndApply("a = 1 AND b = 2", "c = 3")).toBe("a = 1 and b = 2 and c = 3");
+  });
+
+  it("gives a refused filter's reason to the keyboard and screen readers", async () => {
+    const w = mountBar("");
+    await w.setProps({ error: "unknown column" });
+    const icon = w.get('[data-test="llm-insights-search-error"]');
+    expect(icon.attributes("tabindex")).toBe("0");
+    expect(icon.attributes("role")).toBe("img");
+    expect(icon.attributes("aria-label")).toContain("unknown column");
+  });
+
   it("removes one chip and re-joins the rest", async () => {
     const w = mountBar("model = 'a' and (s = 'x' or s = 'y') and env = 'p'");
     await w.findAll('[data-test="llm-insights-search-chip-remove"]')[0].trigger("click");

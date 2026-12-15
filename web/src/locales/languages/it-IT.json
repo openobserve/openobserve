@@ -961,6 +961,7 @@
     "filters": "Filtri",
     "more": "Altro",
     "sidePanel": "Pannello laterale",
+    "showSections": "Mostra sezioni",
     "selectFilter": "Seleziona filtro",
     "confirm": "Conferma",
     "json": "JSON",
@@ -19530,6 +19531,9 @@
       "tokenTooltip": "Ingresso: {input} · Uscita: {output} · Totale: {total}",
       "durationNs": "ns",
       "unknownUser": "Utente sconosciuto",
+      "errorCount": "{n} span con errore | {n} span con errore",
+      "copySessionId": "Copia ID sessione",
+      "sessionIdCopied": "ID sessione copiato",
       "columns": {
         "lastActivity": "Ultima attività",
         "sessionId": "ID sessione",
@@ -19583,6 +19587,7 @@
         "call": "{n} chiamata | {n} chiamate",
         "usedIn": "Usato in",
         "noTools": "Nessuna chiamata allo strumento in questa sessione",
+        "noCost": "Nessun costo in questa sessione",
         "toolsFailed": "Esclude {n} turno i cui span non sono stati caricati | Esclude {n} turni i cui span non sono stati caricati"
       },
       "kpi": {
@@ -19627,6 +19632,8 @@
       "statusError": "Errore",
       "noUserMessage": "Nessun messaggio utente ricevuto per questo turno.",
       "spansFailed": "Impossibile caricare gli span di questo turno.",
+      "turnLoadFailed": "Impossibile caricare questo turno",
+      "noMessagesCaptured": "Nessun messaggio acquisito per questo turno",
       "noAssistantMessage": "Nessuna risposta dell'assistente acquisita per questo turno.",
       "roles": {
         "user": "Utente",
@@ -19900,7 +19907,7 @@
       "cost": "Costo",
       "model": "Modello",
       "errors": "Errori",
-      "turnsWithoutErrorsHidden": "{n} turni senza errori nascosti",
+      "turnsWithoutErrorsHidden": "1 turno senza errori nascosto | {n} turni senza errori nascosti",
       "noSpansLoaded": "Nessuno span caricato per questa traccia.",
       "noLlmTurns": "Nessun turno LLM rilevato. La traccia non contiene span con",
       "system": "Sistema",
@@ -19920,7 +19927,9 @@
       "cacheReadDetail": "{tokens} token di input letti dalla cache",
       "cacheWriteDetail": "{tokens} token di input scritti nella cache",
       "error": "Errore",
-      "viewSpan": "Visualizza span"
+      "viewSpan": "Visualizza span",
+      "showMore": "Mostra altro",
+      "showLess": "Mostra meno"
     },
     "traceHeader": {
       "operationName": "Nome operazione"
@@ -19932,6 +19941,18 @@
       "invalidParameters": "Parametri non validi per il recupero del DAG"
     },
     "traceDetailsSidebar": {
+      "ttftFact": "TTFT {value}",
+      "tokensInOut": "{input} in ingresso / {output} in uscita",
+      "startOffset": "+{offset}",
+      "startOffsetBefore": "-{offset}",
+      "startOffsetTooltip": "Offset di inizio rispetto all'inizio della traccia",
+      "copySpanId": "Copia ID span {id}",
+      "spanActions": "Azioni span",
+      "annotateSpan": "Annota span",
+      "addSpanToDataset": "Aggiungi span al dataset",
+      "addSpanToQueue": "Aggiungi span alla coda",
+      "noOutputRecorded": "Nessun output registrato su questo span",
+      "noInputRecorded": "Nessun input registrato su questo span",
       "operationPercentileBand": "{band} di {operation}",
       "operationPercentilesTooltip": "p50 {p50} · p75 {p75} · p90 {p90} · p99 {p99} · {n} campioni",
       "operationBandBelowP50": "< p50",
@@ -19966,6 +19987,10 @@
     },
     "traceDetails": {
       "sessionId": "ID sessione",
+      "viewSession": "Visualizza sessione",
+      "evaluate": "Valuta",
+      "annotate": "Annota",
+      "addToDataset": "Aggiungi al dataset",
       "copySessionId": "Copia ID sessione",
       "filterAdded": "Filtro aggiunto: {field} {operator} '{value}'",
       "timeline": "Timeline",
@@ -20974,6 +20999,7 @@
         "cost": "Costo / traccia"
       },
       "insufficientLabel": "indicativo",
+      "vsValue": "vs {value}",
       "tooltip": {
         "ciRange": "{level}% CI: {lower} a {upper}",
         "method": "Metodo: {method}",
@@ -21371,6 +21397,8 @@
         "multiple": "In {count} code di annotazione"
       },
       "addToQueue": "Aggiungi alla coda di annotazione",
+      "addToQueueShort": "Aggiungi alla coda",
+      "addSelectedToQueue": "Aggiungi {count} alla coda",
       "addToQueueMenu": {
         "loading": "Caricamento delle code di annotazione...",
         "noQueues": "Nessuna coda di annotazione: creane prima una dalla pagina Code di annotazione.",
@@ -22057,7 +22085,9 @@
       "stream": "stream",
       "noAgentIdentity": "Nessuna identità agente trovata",
       "noAgentIdentityDescription": "Questi span LLM non contengono il nome dell'agente, quindi sono mostrati per stream. Mappa l'attributo che identifica il tuo agente per visualizzarli per agente.",
-      "noAgentIdentityAction": "Apri mappatura agenti"
+      "noAgentIdentityAction": "Apri mappatura agenti",
+      "allAgents": "Tutti gli agenti",
+      "allEnvs": "Tutti gli ambienti"
     },
     "agentGraph": {
       "noAgentsTitle": "Nessun agente trovato",
@@ -22165,6 +22195,11 @@
     },
     "versionCompare": {
       "pageTitle": "Confronta {a} con {b}",
+      "charts": {
+        "errorRate": "Tasso di errore nel tempo",
+        "p95": "Latenza P95 nel tempo",
+        "cost": "Costo nel tempo"
+      },
       "datePickerDisabled": "Le finestre sono per versione in questa modalità",
       "sampledNote": "Gli intervalli di latenza e costo sono calcolati da un massimo di {cap} tracce campionate casualmente per versione.",
       "bar": {
@@ -22178,6 +22213,9 @@
       },
       "banner": {
         "smallSample": "Troppi pochi dati per confrontare — A ha {nA}, B ha {nB}. Amplia la finestra o attendi più traffico.",
+        "smallSampleShort": "Dati insufficienti per valutare",
+        "disjointShort": "Eseguite in momenti diversi",
+        "partialShort": "Eseguite in parte contemporaneamente",
         "disjoint": "Queste versioni sono state eseguite in momenti diversi — le differenze potrebbero riflettere cambiamenti del traffico, non la versione stessa.",
         "partial": "Queste versioni sono state parzialmente simultanee — le differenze potrebbero essere in parte spiegate da quando ciascuna è stata eseguita."
       },
@@ -22692,7 +22730,8 @@
       "scoredAt": "Valutato {time}",
       "moreCount": "+{count} altri",
       "allScores": "Tutti i punteggi ({count})",
-      "loadFailed": "Impossibile caricare i punteggi"
+      "loadFailed": "Impossibile caricare i punteggi",
+      "forThisAnswer": "Punteggi del giudice per questa risposta"
     },
     "importNameRequired": "Nome *",
     "importNewNameRequired": "Nuovo nome *",
@@ -34029,6 +34068,7 @@
   "llmInsightsDrill": {
     "all": "Tutti",
     "searchPlaceholder": "Filtra le tracce per campi span, ad es. gen_ai_response_model = 'claude-opus-5-5' e user_id = 'u_1', quindi premi Invio",
+    "searchRemoveClause": "Rimuovi {clause}",
     "searchApply": "Applica",
     "searchClear": "Cancella il filtro",
     "searchFailed": "Questo filtro non è stato eseguito: {reason}",
@@ -34056,6 +34096,7 @@
     "selfWork": "Il tempo è stato impiegato dal passaggio stesso, non da uno span figlio.",
     "sameSteps": "{count} passaggi identici, ciascuno: {sentence}",
     "sameStepsRange": "{count} passaggi {step} hanno richiesto da {min} a {max}.",
+    "sameStepsRangeOf": "{count} passaggi {step} su {total} hanno richiesto da {min} a {max}.",
     "logsAndMetrics": "Log e metriche",
     "locked": "Log, metriche e stato dei pod correlati richiedono una licenza enterprise.",
     "lanesEmpty": "Nessun log o metrica correlati per questi servizi.",
@@ -34322,7 +34363,8 @@
       "unpricedTooltip": "Il costo è un limite inferiore: {tokens} token su {models} non hanno un prezzo. Apri la scheda Senza prezzo in Prezzi dei modelli LLM.",
       "pricedSinceTooltip": "Il costo è un limite inferiore: {tokens} token su {models} sono stati registrati prima dell'aggiunta di un prezzo e restano senza costo.",
       "unpricedWindow": "{tokens} senza prezzo in questo intervallo di tempo",
-      "unpricedWindowTooltip": "{tokens} token su {models} non hanno prezzo in questo intervallo di tempo. Questo conteggio ignora i filtri, quindi il costo filtrato potrebbe includerli o meno. Apri la scheda Senza prezzo in Prezzi dei modelli LLM."
+      "unpricedWindowTooltip": "{tokens} token su {models} non hanno prezzo in questo intervallo di tempo. Questo conteggio ignora i filtri, quindi il costo filtrato potrebbe includerli o meno. Apri la scheda Senza prezzo in Prezzi dei modelli LLM.",
+      "addPricing": "Aggiungi prezzi"
     },
     "health": {
       "title": "Integrità dei dati",

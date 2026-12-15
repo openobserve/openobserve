@@ -961,6 +961,7 @@
     "filters": "フィルター",
     "more": "その他",
     "sidePanel": "サイドパネル",
+    "showSections": "セクションを表示",
     "selectFilter": "フィルターを選択",
     "confirm": "確認",
     "json": "JSON",
@@ -19530,6 +19531,9 @@
       "tokenTooltip": "入力:{input} · 出力:{output} · 合計:{total}",
       "durationNs": "ns",
       "unknownUser": "不明なユーザー",
+      "errorCount": "{n} 件のエラースパン | {n} 件のエラースパン",
+      "copySessionId": "セッション ID をコピー",
+      "sessionIdCopied": "セッション ID をコピーしました",
       "columns": {
         "lastActivity": "最終アクティビティ",
         "sessionId": "セッション ID",
@@ -19583,6 +19587,7 @@
         "call": "{n} コール | {n} コール",
         "usedIn": "で使用",
         "noTools": "このセッションではツールコールはありません",
+        "noCost": "このセッションにコストはありません",
         "toolsFailed": "スパンの読み込みに失敗した {n} ターンを除外 | スパンの読み込みに失敗した {n} ターンを除外"
       },
       "kpi": {
@@ -19627,6 +19632,8 @@
       "statusError": "エラー",
       "noUserMessage": "このターンのユーザーメッセージはキャプチャされませんでした。",
       "spansFailed": "このターンのスパンを読み込めませんでした。",
+      "turnLoadFailed": "このターンを読み込めませんでした",
+      "noMessagesCaptured": "このターンではメッセージが記録されていません",
       "noAssistantMessage": "このターンのアシスタントの応答はキャプチャされませんでした。",
       "roles": {
         "user": "ユーザ",
@@ -19920,7 +19927,9 @@
       "cacheReadDetail": "キャッシュから読み取った入力トークン {tokens}",
       "cacheWriteDetail": "キャッシュに書き込んだ入力トークン {tokens}",
       "error": "エラー",
-      "viewSpan": "スパンを表示"
+      "viewSpan": "スパンを表示",
+      "showMore": "さらに表示",
+      "showLess": "表示を減らす"
     },
     "traceHeader": {
       "operationName": "操作名"
@@ -19932,6 +19941,18 @@
       "invalidParameters": "DAG取得のパラメータが無効です"
     },
     "traceDetailsSidebar": {
+      "ttftFact": "TTFT {value}",
+      "tokensInOut": "入力 {input} / 出力 {output}",
+      "startOffset": "+{offset}",
+      "startOffsetBefore": "-{offset}",
+      "startOffsetTooltip": "トレース開始からの開始オフセット",
+      "copySpanId": "スパン ID {id} をコピー",
+      "spanActions": "スパンの操作",
+      "annotateSpan": "スパンにアノテーション",
+      "addSpanToDataset": "スパンをデータセットに追加",
+      "addSpanToQueue": "スパンをキューに追加",
+      "noOutputRecorded": "このスパンには出力が記録されていません",
+      "noInputRecorded": "このスパンには入力が記録されていません",
       "operationPercentileBand": "{operation} の {band}",
       "operationPercentilesTooltip": "p50 {p50} · p75 {p75} · p90 {p90} · p99 {p99} · {n} サンプル",
       "operationBandBelowP50": "< p50",
@@ -19966,6 +19987,10 @@
     },
     "traceDetails": {
       "sessionId": "セッションID",
+      "viewSession": "セッションを表示",
+      "evaluate": "評価",
+      "annotate": "アノテーション",
+      "addToDataset": "データセットに追加",
       "copySessionId": "セッションIDをコピー",
       "filterAdded": "フィルター追加: {field} {operator} '{value}'",
       "timeline": "タイムライン",
@@ -20974,6 +20999,7 @@
         "cost": "コスト / トレース"
       },
       "insufficientLabel": "参考",
+      "vsValue": "対 {value}",
       "tooltip": {
         "ciRange": "{level}% CI: {lower} から {upper}",
         "method": "方法: {method}",
@@ -21371,6 +21397,8 @@
         "multiple": "{count} 件のアノテーションキューに追加済み"
       },
       "addToQueue": "アノテーションキューに追加",
+      "addToQueueShort": "キューに追加",
+      "addSelectedToQueue": "{count} 件をキューに追加",
       "addToQueueMenu": {
         "loading": "アノテーションキューを読み込み中...",
         "noQueues": "アノテーションキューがまだありません。先にアノテーションキューページで作成してください。",
@@ -22057,7 +22085,9 @@
       "stream": "ストリーム",
       "noAgentIdentity": "エージェント ID が見つかりません",
       "noAgentIdentityDescription": "これらの LLM スパンにはエージェント名がないため、ストリーム別に表示しています。エージェント名を指定する属性をマッピングすると、エージェント別に表示できます。",
-      "noAgentIdentityAction": "GenAI エージェントマッピングを開く"
+      "noAgentIdentityAction": "GenAI エージェントマッピングを開く",
+      "allAgents": "すべてのエージェント",
+      "allEnvs": "すべての環境"
     },
     "agentGraph": {
       "noAgentsTitle": "エージェントが見つかりません",
@@ -22165,6 +22195,11 @@
     },
     "versionCompare": {
       "pageTitle": "{a} と {b} を比較",
+      "charts": {
+        "errorRate": "エラー率の推移",
+        "p95": "P95 レイテンシの推移",
+        "cost": "コストの推移"
+      },
       "datePickerDisabled": "このモードではウィンドウはバージョンごとです",
       "sampledNote": "レイテンシとコストの間隔は、バージョンごとに無作為に抽出された最大 {cap} 件のトレースから計算されます。",
       "bar": {
@@ -22178,6 +22213,9 @@
       },
       "banner": {
         "smallSample": "比較するにはデータが少なすぎます — A には {nA}、B には {nB} あります。ウィンドウを広げるか、より多くのトラフィックを待ってください。",
+        "smallSampleShort": "判断するにはデータが少なすぎます",
+        "disjointShort": "異なる時間に実行",
+        "partialShort": "一部同時に実行",
         "disjoint": "これらのバージョンは異なる時間に実行されました — 差異はトラフィックの変化を反映している可能性があり、バージョンそのものではありません。",
         "partial": "これらのバージョンは部分的に同時実行されました — 差異は各実行時期によって部分的に説明される可能性があります。"
       },
@@ -22692,7 +22730,8 @@
       "scoredAt": "スコア済み: {time}",
       "moreCount": "+{count} 件",
       "allScores": "すべてのスコア ({count})",
-      "loadFailed": "スコアを読み込めませんでした"
+      "loadFailed": "スコアを読み込めませんでした",
+      "forThisAnswer": "この回答のジャッジスコア"
     },
     "importNameRequired": "名前 *",
     "importNewNameRequired": "新しい名前 *",
@@ -34029,6 +34068,7 @@
   "llmInsightsDrill": {
     "all": "すべて",
     "searchPlaceholder": "スパンフィールドでトレースをフィルターします（例: gen_ai_response_model = 'claude-opus-5-5' and user_id = 'u_1'）。入力後、Enter キーを押してください",
+    "searchRemoveClause": "{clause} を削除",
     "searchApply": "適用",
     "searchClear": "フィルターをクリア",
     "searchFailed": "このフィルターは実行されませんでした: {reason}",
@@ -34056,6 +34096,7 @@
     "selfWork": "時間を費やしたのはこのステップ自体で、子スパンではありません。",
     "sameSteps": "{count} 件の同一ステップ（各: {sentence}）",
     "sameStepsRange": "{count} 件の {step} ステップに {min}〜{max} かかりました。",
+    "sameStepsRangeOf": "{total} 件中 {count} 件の {step} ステップに {min}〜{max} かかりました。",
     "logsAndMetrics": "ログとメトリクス",
     "locked": "相関ログ、メトリクス、ポッドの状態を利用するにはエンタープライズライセンスが必要です。",
     "lanesEmpty": "これらのサービスには相関ログやメトリクスがありません。",
@@ -34322,7 +34363,8 @@
       "unpricedTooltip": "コストは下限値です。{models} の {tokens} トークンに価格がありません。LLM モデル価格設定の「価格未設定」タブを開いてください。",
       "pricedSinceTooltip": "コストは下限値です。{models} の {tokens} トークンは価格追加前に記録されたため、コストがありません。",
       "unpricedWindow": "この期間に {tokens} が価格未設定です",
-      "unpricedWindowTooltip": "この期間、{models} の {tokens} トークンには価格が設定されていません。この件数はフィルターを無視しているため、フィルター後の費用に含まれる場合と含まれない場合があります。LLM モデル価格設定の「価格未設定」タブを開いてください。"
+      "unpricedWindowTooltip": "この期間、{models} の {tokens} トークンには価格が設定されていません。この件数はフィルターを無視しているため、フィルター後の費用に含まれる場合と含まれない場合があります。LLM モデル価格設定の「価格未設定」タブを開いてください。",
+      "addPricing": "料金を追加"
     },
     "health": {
       "title": "データヘルス",

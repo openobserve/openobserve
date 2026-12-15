@@ -3,6 +3,7 @@ import { defineComponent } from "vue";
 import { flushPromises, mount } from "@vue/test-utils";
 import { describe, expect, it, vi } from "vitest";
 import store from "@/test/unit/helpers/store";
+import type { ScoreConfig } from "@/services/online-evals.service";
 import type { QualityRow } from "../utils/qualityFormat";
 import QualityConfigsTable from "./QualityConfigsTable.vue";
 
@@ -13,13 +14,14 @@ vi.mock("vue-router", () => ({
   useRouter: () => ({ push, resolve: () => ({ href: "/web/ai/evaluations" }) }),
 }));
 
-const { configs } = vi.hoisted(() => ({ configs: [] as unknown[] }));
-vi.mock("@/services/online-evals.service.queries", () => ({
-  scoreConfigsQuery: () => ({
-    queryKey: ["quality-configs-table-spec", Math.random()],
-    queryFn: async () => configs,
-  }),
-}));
+const HAL_CONFIG: ScoreConfig = {
+  id: "hal",
+  entity_id: "hal",
+  name: "hallucination",
+  version: 1,
+  data_type: "numeric",
+  healthy_threshold: { value: 0.2, direction: "lte" },
+};
 
 // Records the prefill it would open, so no alert flow runs.
 const CreateAlertActionStub = defineComponent({
@@ -110,6 +112,7 @@ function mountTable(props: Partial<InstanceType<typeof QualityConfigsTable>["$pr
       loadError: false,
       agent: null,
       columnVisibility: {},
+      scoreConfigs: [HAL_CONFIG],
       ...props,
     },
     global: {
@@ -135,13 +138,7 @@ describe("QualityConfigsTable", () => {
   });
 
   it("alerts on one judge with its own healthy rule, and says why a judge without one cannot", async () => {
-    configs.splice(0, configs.length, {
-      entity_id: "hal",
-      data_type: "numeric",
-      healthy_threshold: { value: 0.2, direction: "lte" },
-    });
     const wrapper = mountTable();
-    await flushPromises();
 
     const alert = wrapper.findComponent<typeof CreateAlertActionStub>(
       '[data-test="quality-configs-alert-hal"]',
@@ -165,6 +162,24 @@ describe("QualityConfigsTable", () => {
         .findComponent<typeof CreateAlertActionStub>('[data-test="quality-configs-alert-con"]')
         .props("disabledReason"),
     ).toBe("No healthy threshold set");
+  });
+
+  it("follows the page's score configs, so a new or edited threshold reaches the alert", async () => {
+    const wrapper = mountTable({ scoreConfigs: [] });
+    const conAlert = () =>
+      wrapper.findComponent<typeof CreateAlertActionStub>(
+        '[data-test="quality-configs-alert-con"]',
+      );
+    expect(conAlert().props("disabledReason")).toBe("No healthy threshold set");
+
+    await wrapper.setProps({
+      scoreConfigs: [
+        HAL_CONFIG,
+        { ...HAL_CONFIG, id: "con", entity_id: "con", name: "conciseness" },
+      ],
+    });
+    expect(conAlert().props("disabledReason")).toBeNull();
+    expect(conAlert().props("build")().sql).toContain("score_config_id IN ('con')");
   });
 
   it("shows the four statuses with the design labels and their rule line", () => {

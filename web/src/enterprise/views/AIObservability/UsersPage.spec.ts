@@ -20,6 +20,8 @@ const routerReplace = vi.fn();
 const routerPush = vi.fn();
 const getStream = vi.fn();
 let streams = ["llm"];
+let agentList: { name: string; source_stream: string; env?: string }[] = [];
+let routeQuery: Record<string, string> = {};
 
 vi.mock("@/plugins/traces/composables/useLLMStreamQuery", () => ({
   useLLMStreamQuery: () => ({ executeQuery, executeQueryOnce, cancelAll }),
@@ -35,7 +37,7 @@ vi.mock("@/composables/useStreams", () => ({
 }));
 
 vi.mock("@/services/gen-ai-agent-mapping.service", () => ({
-  default: { listAgents: async () => ({ agents: [] }) },
+  default: { listAgents: async () => ({ agents: agentList }) },
 }));
 
 vi.mock("vuex", () => ({
@@ -43,7 +45,7 @@ vi.mock("vuex", () => ({
 }));
 
 vi.mock("vue-router", () => ({
-  useRoute: () => ({ query: {} }),
+  useRoute: () => ({ query: routeQuery }),
   useRouter: () => ({ push: routerPush, replace: routerReplace }),
 }));
 
@@ -166,6 +168,9 @@ async function typeSearch(w: VueWrapper, value: string) {
 beforeEach(() => {
   vi.clearAllMocks();
   streams = ["llm"];
+  agentList = [];
+  routeQuery = {};
+  localStorage.clear();
   getStream.mockResolvedValue(LLM_SCHEMA);
 });
 
@@ -388,5 +393,60 @@ describe("AI Users page: search", () => {
     await typeSearch(wrapper, "ada");
     expect(executeQueryOnce).toHaveBeenCalledTimes(1);
     expect(executeQueryOnce.mock.calls[0][0]).toContain("'%ada%'");
+  });
+});
+
+describe("AI Users page: env filter", () => {
+  const ENV_SQL = "gen_ai_agent_env = 'prod'";
+  const lastUsersSql = () => String(executeQueryOnce.mock.lastCall?.[0] ?? "");
+
+  it("keeps the env in the URL and hands it to Sessions with the stream", async () => {
+    agentList = [{ name: "a", source_stream: "llm", env: "prod" }];
+    routeQuery = { stream: "llm", env: "prod" };
+    respond(true, [user("u1")]);
+    const wrapper = await mountPage();
+
+    expect(lastUsersSql()).toContain(ENV_SQL);
+    expect(routerReplace).not.toHaveBeenCalled();
+    await wrapper.find('[data-test="ai-users-sessions-u1"]').trigger("click");
+    expect(routerPush).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        query: expect.objectContaining({ type: "stream", stream: "llm" }),
+      }),
+    );
+    expect(JSON.parse(localStorage.getItem("aiObservability_scope") ?? "{}")).toMatchObject({
+      stream: "llm",
+      agent: "",
+      env: "prod",
+    });
+  });
+
+  it("passes the env with the agent when an agent scopes the list", async () => {
+    agentList = [{ name: "a", source_stream: "llm", env: "prod" }];
+    routeQuery = { stream: "llm", agent: "a", env: "prod" };
+    respond(true, [user("u1")]);
+    const wrapper = await mountPage();
+
+    await wrapper.find('[data-test="ai-users-sessions-u1"]').trigger("click");
+    expect(routerPush).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        query: expect.objectContaining({ type: "agent", agent: "a", env: "prod" }),
+      }),
+    );
+  });
+
+  // Before, the env stayed in the SQL of a stream with no env picker to clear it.
+  it("drops the env when the new stream's agents never report it", async () => {
+    streams = ["llm", "other"];
+    agentList = [{ name: "a", source_stream: "llm", env: "prod" }];
+    routeQuery = { stream: "llm", env: "prod" };
+    respond(true, [user("u1")]);
+    const wrapper = await mountPage();
+    expect(lastUsersSql()).toContain(ENV_SQL);
+
+    await pick(wrapper, 0, "other");
+    expect(lastUsersSql()).toContain('"other"');
+    expect(lastUsersSql()).not.toContain("gen_ai_agent_env");
+    expect(routerReplace.mock.lastCall?.[0].query).not.toHaveProperty("env");
   });
 });

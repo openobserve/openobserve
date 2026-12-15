@@ -961,6 +961,7 @@
     "filters": "Фильтры",
     "more": "Ещё",
     "sidePanel": "Боковая панель",
+    "showSections": "Показать разделы",
     "selectFilter": "Выбрать фильтр",
     "confirm": "Подтвердить",
     "json": "JSON",
@@ -19530,6 +19531,9 @@
       "tokenTooltip": "Ввод: {input} · Вывод: {output} · Всего: {total}",
       "durationNs": "нс",
       "unknownUser": "Неизвестный пользователь",
+      "errorCount": "{n} span с ошибкой | {n} span с ошибками",
+      "copySessionId": "Копировать ID сессии",
+      "sessionIdCopied": "ID сессии скопирован",
       "columns": {
         "lastActivity": "Последняя активность",
         "sessionId": "ID сессии",
@@ -19583,6 +19587,7 @@
         "call": "{n} вызов | Вызовов: {n}",
         "usedIn": "Используется в",
         "noTools": "Нет вызовов инструментов в этой сессии",
+        "noCost": "В этой сессии нет затрат",
         "toolsFailed": "Не учитывает {n} ход, спаны которого не загрузились | Не учитывает {n} ходов, спаны которых не загрузились"
       },
       "kpi": {
@@ -19627,6 +19632,8 @@
       "statusError": "Ошибка",
       "noUserMessage": "Сообщение пользователя не записано для этого витка.",
       "spansFailed": "Не удалось загрузить спаны этого хода.",
+      "turnLoadFailed": "Не удалось загрузить этот ход",
+      "noMessagesCaptured": "Для этого хода сообщения не сохранены",
       "noAssistantMessage": "Ответ ассистента не записан для этого витка.",
       "roles": {
         "user": "Пользователь",
@@ -19920,7 +19927,9 @@
       "cacheReadDetail": "{tokens} входных токенов прочитано из кэша",
       "cacheWriteDetail": "{tokens} входных токенов записано в кэш",
       "error": "Ошибка",
-      "viewSpan": "Просмотреть спан"
+      "viewSpan": "Просмотреть спан",
+      "showMore": "Показать больше",
+      "showLess": "Показать меньше"
     },
     "traceHeader": {
       "operationName": "Имя операции"
@@ -19932,6 +19941,18 @@
       "invalidParameters": "Некорректные параметры для получения DAG"
     },
     "traceDetailsSidebar": {
+      "ttftFact": "TTFT {value}",
+      "tokensInOut": "{input} вход / {output} выход",
+      "startOffset": "+{offset}",
+      "startOffsetBefore": "-{offset}",
+      "startOffsetTooltip": "Смещение начала от начала трассировки",
+      "copySpanId": "Копировать ID span {id}",
+      "spanActions": "Действия со span",
+      "annotateSpan": "Аннотировать span",
+      "addSpanToDataset": "Добавить span в набор данных",
+      "addSpanToQueue": "Добавить span в очередь",
+      "noOutputRecorded": "Для этого span выход не записан",
+      "noInputRecorded": "Для этого span вход не записан",
       "operationPercentileBand": "{band} для {operation}",
       "operationPercentilesTooltip": "p50 {p50} · p75 {p75} · p90 {p90} · p99 {p99} · замеров: {n}",
       "operationBandBelowP50": "< p50",
@@ -19966,6 +19987,10 @@
     },
     "traceDetails": {
       "sessionId": "ID сессии",
+      "viewSession": "Открыть сессию",
+      "evaluate": "Оценить",
+      "annotate": "Аннотировать",
+      "addToDataset": "Добавить в набор данных",
       "copySessionId": "Копировать ID сессии",
       "filterAdded": "Фильтр добавлен: {field} {operator} '{value}'",
       "timeline": "Временная шкала",
@@ -20974,6 +20999,7 @@
         "cost": "Стоимость / трейс"
       },
       "insufficientLabel": "ориентировочный",
+      "vsValue": "против {value}",
       "tooltip": {
         "ciRange": "{level}% ДИ: {lower}–{upper}",
         "method": "Метод: {method}",
@@ -21371,6 +21397,8 @@
         "multiple": "В {count} очередях аннотаций"
       },
       "addToQueue": "Добавить в очередь аннотаций",
+      "addToQueueShort": "В очередь",
+      "addSelectedToQueue": "Добавить в очередь: {count}",
       "addToQueueMenu": {
         "loading": "Загрузка очередей аннотаций...",
         "noQueues": "Очередей аннотаций пока нет — сначала создайте её на странице «Очереди аннотаций».",
@@ -22057,7 +22085,9 @@
       "stream": "Поток",
       "noAgentIdentity": "Идентичность агента не найдена",
       "noAgentIdentityDescription": "Эти спаны LLM не содержат имени агента, поэтому они показаны по потоку. Сопоставьте атрибут, задающий имя вашего агента, чтобы просматривать их по агенту.",
-      "noAgentIdentityAction": "Открыть сопоставление агентов GenAI"
+      "noAgentIdentityAction": "Открыть сопоставление агентов GenAI",
+      "allAgents": "Все агенты",
+      "allEnvs": "Все окружения"
     },
     "agentGraph": {
       "noAgentsTitle": "Агенты не найдены",
@@ -22165,6 +22195,11 @@
     },
     "versionCompare": {
       "pageTitle": "Сравнение {a} и {b}",
+      "charts": {
+        "errorRate": "Доля ошибок во времени",
+        "p95": "Задержка P95 во времени",
+        "cost": "Затраты во времени"
+      },
       "datePickerDisabled": "В этом режиме окна задаются для каждой версии",
       "sampledNote": "Интервалы задержки и стоимости вычисляются по случайной выборке трейсов (не более {cap} для каждой версии).",
       "bar": {
@@ -22178,6 +22213,9 @@
       },
       "banner": {
         "smallSample": "Слишком мало данных для сравнения — в A {nA}, в B {nB}. Расширьте окно или подождите больше трафика.",
+        "smallSampleShort": "Слишком мало данных для оценки",
+        "disjointShort": "Работали в разное время",
+        "partialShort": "Работали частично одновременно",
         "disjoint": "Эти версии работали в разное время — различия могут отражать изменения трафика, а не саму версию.",
         "partial": "Эти версии работали частично одновременно — различия могут частично объясняться тем, когда каждая из них работала."
       },
@@ -22692,7 +22730,8 @@
       "scoredAt": "Оценено {time}",
       "moreCount": "+{count} ещё",
       "allScores": "Все оценки ({count})",
-      "loadFailed": "Не удалось загрузить оценки"
+      "loadFailed": "Не удалось загрузить оценки",
+      "forThisAnswer": "Оценки судьи для этого ответа"
     },
     "importNameRequired": "Имя *",
     "importNewNameRequired": "Новое имя *",
@@ -34029,6 +34068,7 @@
   "llmInsightsDrill": {
     "all": "Все",
     "searchPlaceholder": "Фильтруйте трейсы по полям спанов, например gen_ai_response_model = 'claude-opus-5-5' and user_id = 'u_1', затем нажмите Enter",
+    "searchRemoveClause": "Удалить {clause}",
     "searchApply": "Применить",
     "searchClear": "Очистить фильтр",
     "searchFailed": "Этот фильтр не выполнился: {reason}",
@@ -34056,6 +34096,7 @@
     "selfWork": "Время занял сам шаг, а не дочерний спан.",
     "sameSteps": "{count} одинаковых шагов, каждый: {sentence}",
     "sameStepsRange": "{count} шагов {step} заняли от {min} до {max}.",
+    "sameStepsRangeOf": "{count} из {total} шагов {step} заняли от {min} до {max}.",
     "logsAndMetrics": "Логи и метрики",
     "locked": "Для коррелированных логов, метрик и состояния пода требуется корпоративная лицензия.",
     "lanesEmpty": "Для этих сервисов нет коррелированных логов или метрик.",
@@ -34322,7 +34363,8 @@
       "unpricedTooltip": "Стоимость — это нижняя граница: для {tokens} токенов в {models} нет цены. Откройте вкладку «Без цены» в разделе «Цены моделей LLM».",
       "pricedSinceTooltip": "Стоимость — это нижняя граница: {tokens} токенов в {models} были записаны до добавления цены и остаются без стоимости.",
       "unpricedWindow": "{tokens} без цены в этом диапазоне времени",
-      "unpricedWindowTooltip": "{tokens} токенов на {models} не имеют цены в этом диапазоне времени. Этот подсчёт не учитывает фильтры, поэтому отфильтрованная стоимость может включать их, а может и нет. Откройте вкладку «Без цены» в разделе «Цены моделей LLM»."
+      "unpricedWindowTooltip": "{tokens} токенов на {models} не имеют цены в этом диапазоне времени. Этот подсчёт не учитывает фильтры, поэтому отфильтрованная стоимость может включать их, а может и нет. Откройте вкладку «Без цены» в разделе «Цены моделей LLM».",
+      "addPricing": "Добавить цены"
     },
     "health": {
       "title": "Состояние данных",

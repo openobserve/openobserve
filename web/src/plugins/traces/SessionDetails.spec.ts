@@ -454,7 +454,7 @@ describe("SessionDetails — empty states", () => {
 
   it("draws a turn search that matches nothing as the shared no-results state", async () => {
     const wrapper = await mountComponent();
-    (wrapper.vm as any).searchText = "zzz-no-such-turn";
+    (wrapper.vm as unknown as { searchText: string }).searchText = "zzz-no-such-turn";
     await flushPromises();
 
     const empty = wrapper.find("[data-test='session-turns-no-match']");
@@ -759,6 +759,28 @@ describe("SessionDetails — turn rows", () => {
     expect(wrapper.find("[data-test='session-detail-kpi-errors']").text()).not.toContain(
       "errorsNoneLoaded",
     );
+  });
+
+  it("drops an in-flight older page once a refresh starts", async () => {
+    const newer = makeTrace({ traceId: "t-new", startTimeMicros: 1700000002000000000 });
+    const older = makeTrace({ traceId: "t-old", startTimeMicros: 1700000001000000000 });
+    const firstPage = { detail: makeDetail({ turns: 2 }), traces: [newer], hasOlder: true };
+    mockFetchSession.mockResolvedValueOnce(firstPage);
+    const wrapper = await mountComponent();
+
+    let resolveOlder!: (v: unknown) => void;
+    mockFetchSession.mockReturnValueOnce(new Promise((r) => (resolveOlder = r)));
+    await wrapper.find("[data-test='session-load-older-turns-btn']").trigger("click");
+    mockFetchSession.mockResolvedValueOnce(firstPage);
+    await wrapper.find('[data-test="session-detail-refresh-btn"]').trigger("click");
+    await flushPromises();
+
+    resolveOlder({ detail: makeDetail({ turns: 2 }), traces: [older, newer], hasOlder: false });
+    await flushPromises();
+    expect(wrapper.find(turnRowSelector("t-old")).exists()).toBe(false);
+    const loadOlder = wrapper.find("[data-test='session-load-older-turns-btn']");
+    expect(loadOlder.exists()).toBe(true);
+    expect(loadOlder.attributes("disabled")).toBeUndefined();
   });
 
   it("keeps each turn's session number when older turns load", async () => {

@@ -113,14 +113,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </ODropdownItem>
           <AddToQueueSubmenu
             v-if="showAnnotateButtons"
-            :target="{
-              scope: 'span',
-              targetId: String(span.span_id ?? ''),
-              traceId: String(span.trace_id ?? ''),
-              refTimestamp: spanStartTimeUs,
-            }"
+            scope="span"
+            :queues="spanQueues"
+            :loading="spanQueuesLoading"
             :label="t('traces.traceDetailsSidebar.addSpanToQueue')"
             data-test="trace-details-sidebar-queue-span-btn"
+            @open="loadSpanQueues"
+            @select="enqueueSpan"
           />
           <ODropdownItem
             v-if="showAnnotateButtons"
@@ -1052,6 +1051,7 @@ import { useDelayedFlag } from "@/composables/shared/useDelayedFlag";
 import { LOADER_DELAY_MS } from "@/lib/styles/motion";
 import { announcePolite } from "@/lib/feedback/RegionStatus/announcer";
 import { toast } from "@/lib/feedback/Toast/useToast";
+import { useEnqueueTarget } from "@/enterprise/components/AIObservability/useEnqueueTarget";
 import type { Span } from "@/ts/interfaces/traces/span.types";
 import llmPromptsService from "@/services/llm-prompts.service";
 import { aiPromptsRoute } from "@/views/AIObservability/promptRoutes";
@@ -1280,6 +1280,17 @@ export default defineComponent({
     function onScoreAnnotated() {
       scoreChipsRef.value?.refresh();
     }
+    const {
+      queues: spanQueues,
+      loading: spanQueuesLoading,
+      loadQueues: loadSpanQueues,
+      enqueue: enqueueSpan,
+    } = useEnqueueTarget(() => ({
+      scope: "span",
+      targetId: String(props.span?.span_id ?? ""),
+      traceId: String(props.span?.trace_id ?? ""),
+      refTimestamp: spanStartTimeUs.value,
+    }));
     const previewInput = computed(
       () => props.span?.gen_ai_input_messages ?? props.span?.attributes_prompt ?? "",
     );
@@ -3116,6 +3127,10 @@ export default defineComponent({
       canPreviewSpan,
       scoreChipsRef,
       onScoreAnnotated,
+      spanQueues,
+      spanQueuesLoading,
+      loadSpanQueues,
+      enqueueSpan,
       spanAnnotateOpen,
       hasSpanActions,
       previewInput,

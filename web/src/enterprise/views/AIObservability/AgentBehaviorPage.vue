@@ -280,11 +280,13 @@ async function loadStreams() {
       .filter((s) => s.settings?.is_llm_stream !== false)
       .map((s) => s.name);
     if (!availableStreams.value.includes(activeStream.value)) {
-      activeStream.value = await busiestAgentStream(
+      const busiest = await busiestAgentStream(
         store.state.selectedOrganization?.identifier ?? "",
         availableStreams.value,
         lastTrafficByStream(res?.list ?? []),
       );
+      // A stream picked while the agents were read wins over the default.
+      if (!availableStreams.value.includes(activeStream.value)) activeStream.value = busiest;
     }
   } catch {
     availableStreams.value = [];

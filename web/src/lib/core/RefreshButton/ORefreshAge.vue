@@ -17,8 +17,23 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <!-- The staleness dot and age of ORefreshButton's split layout, for a header that keeps them apart from its Refresh. -->
 <template>
   <span class="inline-flex shrink-0 items-center gap-1.5" :data-test="dataTest">
-    <span :class="['size-2 shrink-0 rounded-full transition-colors duration-700', dotClass]">
-      <OTooltip :content="stalenessTitle(t, seconds)" />
+    <!-- The dot is the one focusable stop, so its tooltip also carries the age a phone hides. -->
+    <span
+      role="img"
+      tabindex="0"
+      :aria-label="dotLabel"
+      :class="[
+        'focus-visible:ring-focus-ring-accent size-2 shrink-0 rounded-full transition-colors duration-700 outline-none focus-visible:ring-2',
+        dotClass,
+      ]"
+      data-test="refresh-age-dot"
+    >
+      <OTooltip>
+        <template #content>
+          <div>{{ dotLabel }}</div>
+          <div v-if="lastRunAt">{{ relativeAge(t, seconds) }} · {{ exactTime }}</div>
+        </template>
+      </OTooltip>
     </span>
     <span
       v-if="lastRunAt"
@@ -65,6 +80,7 @@ onBeforeUnmount(() => {
 
 const seconds = computed(() => ageSeconds(props.lastRunAt, now.value));
 const dotClass = computed(() => stalenessDotClass(seconds.value, props.loading));
+const dotLabel = computed(() => stalenessTitle(t, seconds.value));
 const exactTime = computed(() =>
   props.lastRunAt
     ? t("refreshButton.lastRefreshed", { time: new Date(props.lastRunAt).toLocaleTimeString() })

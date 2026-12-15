@@ -61,18 +61,58 @@ vi.mock("./AddToQueueMenuItems.vue", () => ({
   },
 }));
 
+import { defineComponent, ref } from "vue";
+import type { LlmQueue } from "@/services/llm-queues.service";
 import AddToQueueSubmenu from "./AddToQueueSubmenu.vue";
+import { useEnqueueTarget, type EnqueueTarget } from "./useEnqueueTarget";
 
-const TARGET = {
-  scope: "span" as const,
+const TARGET: EnqueueTarget = {
+  scope: "span",
   targetId: "span-1",
   traceId: "trace-1",
   refTimestamp: 1_700_000_000_000_000,
 };
-const QUEUE = { id: "q1", name: "Safety", allowedRefTypes: ["span"], scoreConfigs: [] };
+const QUEUE: LlmQueue = {
+  id: "q1",
+  name: "Safety",
+  description: null,
+  targetDatasetId: null,
+  targetDatasetName: null,
+  allowedRefTypes: ["span"],
+  scoreConfigs: [],
+  reviewedCount: 0,
+  totalCount: 0,
+};
 
-function mountSubmenu() {
-  return mount(AddToQueueSubmenu, { props: { target: TARGET, label: "Add span to queue" } });
+// Mirrors the actions-menu host: the menu unmounts the submenu as soon as an item is picked.
+const MenuHost = defineComponent({
+  components: { AddToQueueSubmenu },
+  setup() {
+    const menuOpen = ref(true);
+    const { queues, loading, loadQueues, enqueue } = useEnqueueTarget(() => TARGET);
+    async function onSelect(queue: LlmQueue) {
+      menuOpen.value = false;
+      await enqueue(queue);
+    }
+    return { menuOpen, queues, loading, loadQueues, onSelect };
+  },
+  template: `<AddToQueueSubmenu
+    v-if="menuOpen"
+    scope="span"
+    :queues="queues"
+    :loading="loading"
+    label="Add span to queue"
+    @open="loadQueues"
+    @select="onSelect"
+  />`,
+});
+
+function mountHost() {
+  return mount(MenuHost);
+}
+
+function pick(wrapper: ReturnType<typeof mountHost>) {
+  wrapper.findComponent({ name: "AddToQueueMenuItems" }).vm.$emit("select", QUEUE);
 }
 
 beforeEach(() => {
@@ -82,38 +122,54 @@ beforeEach(() => {
 });
 
 describe("AddToQueueSubmenu", () => {
-  it("loads the queues only when the submenu opens, and only once", async () => {
-    const wrapper = mountSubmenu();
-    await flushPromises();
-    expect(mockListQueues).not.toHaveBeenCalled();
-
+  it("asks the host for queues only when it opens", async () => {
+    const wrapper = mount(AddToQueueSubmenu, {
+      props: { scope: "span", queues: [QUEUE], label: "Add span to queue" },
+    });
+    expect(wrapper.emitted("open")).toBeUndefined();
     await wrapper.find(".sub-trigger").trigger("click");
-    await flushPromises();
-    await wrapper.find(".sub-trigger").trigger("click");
-    await flushPromises();
-
-    expect(mockListQueues).toHaveBeenCalledTimes(1);
+    expect(wrapper.emitted("open")).toHaveLength(1);
     expect(wrapper.find(".items").attributes("data-queues")).toBe("1");
     expect(wrapper.find(".items").attributes("data-scope")).toBe("span");
   });
 
-  it("adds the span to the picked queue and reports it", async () => {
-    const wrapper = mountSubmenu();
+  it("hands the picked queue to the host", () => {
+    const wrapper = mount(AddToQueueSubmenu, {
+      props: { scope: "span", queues: [QUEUE], label: "Add span to queue" },
+    });
     wrapper.findComponent({ name: "AddToQueueMenuItems" }).vm.$emit("select", QUEUE);
-    await flushPromises();
-
-    expect(mockAddToQueue).toHaveBeenCalledWith("test-org", "q1", [TARGET]);
-    expect(mockToast).toHaveBeenCalledWith(expect.objectContaining({ variant: "success" }));
-    expect(wrapper.emitted("annotated")?.[0]).toEqual([QUEUE]);
+    expect(wrapper.emitted("select")?.[0]).toEqual([QUEUE]);
   });
 
-  it("surfaces a failed add without reporting success", async () => {
-    mockAddToQueue.mockRejectedValueOnce(new Error("nope"));
-    const wrapper = mountSubmenu();
-    wrapper.findComponent({ name: "AddToQueueMenuItems" }).vm.$emit("select", QUEUE);
+  it("finishes the add after the menu closes and keeps the queues across reopens", async () => {
+    const wrapper = mountHost();
+    await wrapper.find(".sub-trigger").trigger("click");
+    await flushPromises();
+    pick(wrapper);
     await flushPromises();
 
+    expect(wrapper.findComponent(AddToQueueSubmenu).exists()).toBe(false);
+    expect(mockAddToQueue).toHaveBeenCalledWith("test-org", "q1", [TARGET]);
+    expect(mockToast).toHaveBeenCalledWith(expect.objectContaining({ variant: "success" }));
+
+    wrapper.vm.menuOpen = true;
+    await flushPromises();
+    await wrapper.find(".sub-trigger").trigger("click");
+    await flushPromises();
+    expect(mockListQueues).toHaveBeenCalledTimes(1);
+    expect(wrapper.find(".items").attributes("data-queues")).toBe("1");
+  });
+
+  it("surfaces a failed add after the menu closes", async () => {
+    mockAddToQueue.mockRejectedValueOnce(new Error("nope"));
+    const wrapper = mountHost();
+    await wrapper.find(".sub-trigger").trigger("click");
+    await flushPromises();
+    pick(wrapper);
+    await flushPromises();
+
+    expect(wrapper.findComponent(AddToQueueSubmenu).exists()).toBe(false);
     expect(mockToast).toHaveBeenCalledWith(expect.objectContaining({ variant: "error" }));
-    expect(wrapper.emitted("annotated")).toBeUndefined();
+    expect(mockToast).not.toHaveBeenCalledWith(expect.objectContaining({ variant: "success" }));
   });
 });

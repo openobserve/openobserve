@@ -70,15 +70,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           {{ t("llmInsightsDrill.searchPlaceholder") }}
         </span>
       </div>
-      <OIcon
+      <span
         v-if="error"
-        name="error-outline"
-        size="sm"
-        class="text-error-600 shrink-0"
+        tabindex="0"
+        role="img"
+        class="text-error-600 flex shrink-0 items-center"
+        :aria-label="t('llmInsightsDrill.searchFailed', { reason: error })"
         data-test="llm-insights-search-error"
       >
+        <OIcon name="error-outline" size="sm" />
         <OTooltip :content="t('llmInsightsDrill.searchFailed', { reason: error })" />
-      </OIcon>
+      </span>
       <OButton
         v-if="draft || clauses.length"
         variant="ghost"
@@ -221,7 +223,8 @@ watch(
 function apply() {
   const text = (editorRef.value?.getValue?.() ?? draft.value).trim();
   const next = joinClauses([...new Set([...clauses.value, ...splitClauses(text)])]);
-  if (next === props.applied) setText("");
+  // Both sides rebuilt, so an applied "a AND b" matches its own " and " join and does not reload.
+  if (next === joinClauses(clauses.value)) setText("");
   else emit("apply", next);
 }
 

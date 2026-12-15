@@ -178,7 +178,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import { debounce } from "lodash-es";
-import { raw, useI18nTyped } from "@/types/i18n";
+import { raw, useI18nTyped, type I18nKey } from "@/types/i18n";
 import KpiCardRow from "@/components/common/KpiCardRow.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
@@ -372,7 +372,7 @@ function toOverlayPoints(
   const span = winHours(win) * unit.perHour;
   // Wall-clock: how far THIS window's start sits past the shared origin.
   const offset =
-    origin == null ? 0 : Math.max(0, (win.start - origin) / 3_600_000_000) * unit.perHour;
+    origin === null ? 0 : Math.max(0, (win.start - origin) / 3_600_000_000) * unit.perHour;
   return values.map((y, i) => ({
     // Round x to 2 decimals: the axis is a value type, so an unrounded value
     // renders as a full-precision float tick (e.g. "2.1920511627906976").
@@ -384,7 +384,7 @@ function toOverlayPoints(
   }));
 }
 
-const CHARTS: { key: ChartMetric; titleKey: string; format: (v: number) => string }[] = [
+const CHARTS: { key: ChartMetric; titleKey: I18nKey; format: (v: number) => string }[] = [
   {
     key: "traces",
     titleKey: "aiObservability.panels.tracesOverTime.title",

@@ -22,6 +22,7 @@ import ExperimentBrowser from "./ExperimentBrowser.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import { makeExperiment } from "@/enterprise/views/AIObservability/experimentTestFixtures";
 import type { ExperimentScoreSummary } from "@/services/llm-experiments.service";
+import type { LlmDataset } from "@/services/llm-datasets.service";
 import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
 import { createStore } from "vuex";
 import { writeEditorDraft } from "@/utils/drafts/editorDraftStore";
@@ -42,13 +43,13 @@ const toast = vi.fn();
 const compareExperiments = vi.fn();
 vi.mock("@/services/llm-experiments.service", () => ({
   default: {
-    clone: (...a: any[]) => cloneExperiment(...a),
-    setBaseline: (...a: any[]) => setBaseline(...a),
-    clearBaseline: (...a: any[]) => clearBaseline(...a),
-    compare: (...a: any[]) => compareExperiments(...a),
+    clone: (...a: unknown[]) => cloneExperiment(...a),
+    setBaseline: (...a: unknown[]) => setBaseline(...a),
+    clearBaseline: (...a: unknown[]) => clearBaseline(...a),
+    compare: (...a: unknown[]) => compareExperiments(...a),
   },
 }));
-vi.mock("@/lib/feedback/Toast/useToast", () => ({ toast: (...a: any[]) => toast(...a) }));
+vi.mock("@/lib/feedback/Toast/useToast", () => ({ toast: (...a: unknown[]) => toast(...a) }));
 // No disclosure is the healthy answer, so a rising "% true" is a regression.
 vi.mock("@/services/online-evals.service", () => ({
   default: {
@@ -73,6 +74,17 @@ vi.mock("vue-i18n", () => ({
 
 const store = createStore({
   state: { selectedOrganization: { identifier: "acme" }, userInfo: { email: "me@x.io" } },
+});
+
+const dataset = (id: string, name: string): LlmDataset => ({
+  id,
+  name,
+  description: null,
+  globalVersion: 1,
+  writeVersion: 1,
+  itemCount: 0,
+  tags: [],
+  sources: { trace: 0, annotation: 0, manual: 0 },
 });
 
 const experiment = (id: string, datasetId: string, createdAt: number) =>
@@ -196,7 +208,7 @@ describe("ExperimentBrowser", () => {
       props: {
         orgId: "acme",
         experiments: [running, experiment("done", "dataset-a", 2)],
-        datasets: [{ id: "dataset-a", name: "Dataset A" }] as any,
+        datasets: [dataset("dataset-a", "Dataset A")],
       },
       global: { stubs, plugins: [store] },
     });
@@ -232,7 +244,7 @@ describe("ExperimentBrowser", () => {
       props: {
         orgId: "acme",
         experiments: [scoring],
-        datasets: [{ id: "dataset-a", name: "Dataset A" }] as any,
+        datasets: [dataset("dataset-a", "Dataset A")],
       },
       global: { stubs, plugins: [store] },
     });
@@ -252,7 +264,7 @@ describe("ExperimentBrowser", () => {
       props: {
         orgId: "acme",
         experiments: [experiment("one", "dataset-a", 1)],
-        datasets: [{ id: "dataset-a", name: "Dataset A" }] as any,
+        datasets: [dataset("dataset-a", "Dataset A")],
       },
       global: { stubs, plugins: [store] },
     });
@@ -271,7 +283,7 @@ describe("ExperimentBrowser", () => {
       props: {
         orgId: "acme",
         experiments: [experiment("one", "dataset-a", 1)],
-        datasets: [{ id: "dataset-a", name: "Dataset A" }] as any,
+        datasets: [dataset("dataset-a", "Dataset A")],
       },
       global: { stubs, plugins: [store] },
     });
@@ -296,7 +308,7 @@ describe("ExperimentBrowser", () => {
       props: {
         orgId: "acme",
         experiments: [],
-        datasets: [] as any,
+        datasets: [],
         loading: true,
       },
       global: { stubs, plugins: [store] },
@@ -321,7 +333,7 @@ describe("ExperimentBrowser", () => {
       props: {
         orgId: "acme",
         experiments: [experiment("one", "dataset-a", 1)],
-        datasets: [{ id: "dataset-a", name: "Dataset A" }] as any,
+        datasets: [dataset("dataset-a", "Dataset A")],
         loading: true,
       },
       global: { stubs, plugins: [store] },
@@ -340,7 +352,7 @@ describe("ExperimentBrowser", () => {
       props: {
         orgId: "acme",
         experiments: [experiment("one", "dataset-a", 1)],
-        datasets: [{ id: "dataset-a", name: "Dataset A" }] as any,
+        datasets: [dataset("dataset-a", "Dataset A")],
       },
       global: { stubs, plugins: [store] },
     });
@@ -354,10 +366,7 @@ describe("ExperimentBrowser", () => {
       props: {
         orgId: "acme",
         experiments: [experiment("alpha", "dataset-a", 1), experiment("beta", "dataset-b", 2)],
-        datasets: [
-          { id: "dataset-a", name: "Dataset A" },
-          { id: "dataset-b", name: "Dataset B" },
-        ] as any,
+        datasets: [dataset("dataset-a", "Dataset A"), dataset("dataset-b", "Dataset B")],
         syncUrl: true,
       },
       global: { stubs, plugins: [store] },
@@ -380,7 +389,7 @@ describe("ExperimentBrowser", () => {
       props: {
         orgId: "acme",
         experiments: [experiment("alpha", "dataset-a", 1)],
-        datasets: [{ id: "dataset-a", name: "Dataset A" }] as any,
+        datasets: [dataset("dataset-a", "Dataset A")],
       },
       global: { stubs, plugins: [store] },
     });
@@ -416,7 +425,7 @@ describe("ExperimentBrowser", () => {
             scoreSummaries,
           }),
         ],
-        datasets: [{ id: "dataset-a", name: "Dataset A" }] as any,
+        datasets: [dataset("dataset-a", "Dataset A")],
       },
       global: { stubs, plugins: [store] },
     });
@@ -441,7 +450,7 @@ describe("ExperimentBrowser", () => {
       props: {
         orgId: "acme",
         experiments: [experiment("old", "dataset-a", 1)],
-        datasets: [{ id: "dataset-a", name: "Dataset A" }] as any,
+        datasets: [dataset("dataset-a", "Dataset A")],
       },
       global: { stubs, plugins: [store] },
     });
@@ -467,7 +476,7 @@ describe("ExperimentBrowser", () => {
             isBaseline: true,
           }),
         ],
-        datasets: [{ id: "dataset-a", name: "Dataset A" }] as any,
+        datasets: [dataset("dataset-a", "Dataset A")],
       },
       global: { stubs, plugins: [store] },
     });
@@ -493,7 +502,7 @@ describe("ExperimentBrowser", () => {
             isBaseline: true,
           }),
         ],
-        datasets: [{ id: "dataset-a", name: "Dataset A" }] as any,
+        datasets: [dataset("dataset-a", "Dataset A")],
         syncUrl: true,
       },
       global: { stubs, plugins: [store] },
@@ -519,10 +528,7 @@ describe("ExperimentBrowser", () => {
       props: {
         orgId: "acme",
         experiments: [experiment("alpha", "dataset-a", 1), experiment("beta", "dataset-b", 2)],
-        datasets: [
-          { id: "dataset-a", name: "Dataset A" },
-          { id: "dataset-b", name: "Dataset B" },
-        ] as any,
+        datasets: [dataset("dataset-a", "Dataset A"), dataset("dataset-b", "Dataset B")],
         syncUrl: true,
       },
       global: { stubs, plugins: [store] },
@@ -553,7 +559,7 @@ describe("ExperimentBrowser", () => {
       props: {
         orgId: "acme",
         experiments: [row],
-        datasets: [{ id: "dataset-a", name: "Dataset A" }] as any,
+        datasets: [dataset("dataset-a", "Dataset A")],
       },
       global: { stubs, plugins: [store] },
     });
@@ -575,10 +581,7 @@ describe("ExperimentBrowser", () => {
       props: {
         orgId: "acme",
         experiments: [first, second],
-        datasets: [
-          { id: "dataset-a", name: "Dataset A" },
-          { id: "dataset-b", name: "Dataset B" },
-        ] as any,
+        datasets: [dataset("dataset-a", "Dataset A"), dataset("dataset-b", "Dataset B")],
       },
       global: { stubs, plugins: [store] },
     });
@@ -598,7 +601,7 @@ describe("ExperimentBrowser", () => {
           experiment("two", "dataset-a", 2),
           experiment("three", "dataset-a", 3),
         ],
-        datasets: [{ id: "dataset-a", name: "Dataset A" }] as any,
+        datasets: [dataset("dataset-a", "Dataset A")],
       },
       global: { stubs, plugins: [store] },
     });
@@ -626,7 +629,7 @@ describe("ExperimentBrowser", () => {
       props: {
         orgId: "acme",
         experiments: [experiment("one", "dataset-a", 1), experiment("two", "dataset-a", 2)],
-        datasets: [{ id: "dataset-a", name: "Dataset A" }] as any,
+        datasets: [dataset("dataset-a", "Dataset A")],
       },
       global: { stubs, plugins: [store] },
     });
@@ -648,10 +651,7 @@ describe("ExperimentBrowser", () => {
       props: {
         orgId: "acme",
         experiments: [experiment("one", "dataset-a", 1), experiment("two", "dataset-b", 2)],
-        datasets: [
-          { id: "dataset-a", name: "Dataset A" },
-          { id: "dataset-b", name: "Dataset B" },
-        ] as any,
+        datasets: [dataset("dataset-a", "Dataset A"), dataset("dataset-b", "Dataset B")],
       },
       global: { stubs, plugins: [store] },
     });
@@ -680,7 +680,7 @@ describe("ExperimentBrowser", () => {
       props: {
         orgId: "acme",
         experiments: [experiment("one", "dataset-a", 1), experiment("two", "dataset-a", 2)],
-        datasets: [{ id: "dataset-a", name: "Dataset A" }] as never,
+        datasets: [dataset("dataset-a", "Dataset A")] as never,
       },
       global: { stubs, plugins: [store] },
     });
@@ -706,7 +706,7 @@ describe("ExperimentBrowser", () => {
       props: {
         orgId: "acme",
         experiments: [experiment("one", "dataset-a", 1), experiment("two", "dataset-a", 2)],
-        datasets: [{ id: "dataset-a", name: "Dataset A" }] as never,
+        datasets: [dataset("dataset-a", "Dataset A")] as never,
       },
       global: { stubs, plugins: [store] },
     });
@@ -735,7 +735,7 @@ describe("ExperimentBrowser", () => {
       }),
     ];
     const wrapper = mount(ExperimentBrowser, {
-      props: { orgId: "acme", experiments: [row], datasets: [] as any },
+      props: { orgId: "acme", experiments: [row], datasets: [] },
       global: { stubs, plugins: [store] },
     });
 
@@ -763,7 +763,7 @@ describe("ExperimentBrowser", () => {
     });
     const pr = makeExperiment({ id: "pr", name: "pr", createdAt: 2, scoreSummaries: leak(23) });
     const wrapper = mount(ExperimentBrowser, {
-      props: { orgId: "acme", experiments: [base, pr], datasets: [] as any },
+      props: { orgId: "acme", experiments: [base, pr], datasets: [] },
       global: { stubs, plugins: [store] },
     });
     await flushPromises();
@@ -789,7 +789,7 @@ describe("ExperimentBrowser", () => {
     });
     const pr = makeExperiment({ id: "pr", name: "pr", createdAt: 2, scoreSummaries: leak(23) });
     const wrapper = mount(ExperimentBrowser, {
-      props: { orgId: "acme", experiments: [base, pr], datasets: [] as any },
+      props: { orgId: "acme", experiments: [base, pr], datasets: [] },
       global: { stubs, plugins: [store] },
     });
     await wrapper.get('[data-test="ai-experiment-name-search"]').setValue("pr");
@@ -815,7 +815,7 @@ describe("ExperimentBrowser", () => {
       props: {
         orgId: "acme",
         experiments: [rerun("r2", 2, 18), rerun("r1", 1, 15)],
-        datasets: [] as any,
+        datasets: [],
       },
       global: { stubs, plugins: [store] },
     });
@@ -858,7 +858,7 @@ describe("ExperimentBrowser", () => {
       scoreSummaries: leak(23),
     });
     const wrapper = mount(ExperimentBrowser, {
-      props: { orgId: "acme", experiments: [base, dsv11], datasets: [] as any },
+      props: { orgId: "acme", experiments: [base, dsv11], datasets: [] },
       global: { stubs, plugins: [store] },
     });
     await flushPromises();
@@ -904,7 +904,7 @@ describe("ExperimentBrowser", () => {
       clientScoreSummaries: clientLeak(23),
     });
     const wrapper = mount(ExperimentBrowser, {
-      props: { orgId: "acme", experiments: [base, pr], datasets: [] as any },
+      props: { orgId: "acme", experiments: [base, pr], datasets: [] },
       global: { stubs, plugins: [store] },
     });
     await flushPromises();
@@ -965,7 +965,7 @@ describe("ExperimentBrowser", () => {
           flaky("f4", 5, 23),
           flaky("f5", 6, 0, "cancelled"),
         ],
-        datasets: [] as any,
+        datasets: [],
         syncUrl: true,
       },
       global: { stubs, plugins: [store] },
@@ -1006,7 +1006,7 @@ describe("ExperimentBrowser", () => {
           makeExperiment({ id: "pr", name: "pr", metadata: { "git.pr": "181" } }),
           makeExperiment({ id: "hand", name: "hand", createdAt: 2 }),
         ],
-        datasets: [] as any,
+        datasets: [],
         syncUrl: true,
       },
       global: { stubs, plugins: [store] },
@@ -1047,7 +1047,7 @@ describe("ExperimentBrowser", () => {
       scoreSummaries: [...leak(23), tone],
     });
     const wrapper = mount(ExperimentBrowser, {
-      props: { orgId: "acme", experiments: [base, partial], datasets: [] as any },
+      props: { orgId: "acme", experiments: [base, partial], datasets: [] },
       global: { stubs, plugins: [store] },
     });
     await flushPromises();
@@ -1086,7 +1086,7 @@ describe("ExperimentBrowser", () => {
       scoreSummaries: latency(0),
     });
     const wrapper = mount(ExperimentBrowser, {
-      props: { orgId: "acme", experiments: [base, fast], datasets: [] as any },
+      props: { orgId: "acme", experiments: [base, fast], datasets: [] },
       global: { stubs, plugins: [store] },
     });
     await flushPromises();
@@ -1109,7 +1109,7 @@ describe("ExperimentBrowser", () => {
       taskOutcomes: { total: 10, succeeded: 0, failed: 10, pending: 0, skipped: 0 },
     });
     const wrapper = mount(ExperimentBrowser, {
-      props: { orgId: "acme", experiments: [allErr], datasets: [] as any },
+      props: { orgId: "acme", experiments: [allErr], datasets: [] },
       global: { stubs, plugins: [store] },
     });
     await flushPromises();
@@ -1133,7 +1133,7 @@ describe("ExperimentBrowser", () => {
           makeExperiment({ id: "hand", name: "hand", createdAt: 3 }),
           makeExperiment({ id: "pr2", name: "pr2", createdAt: 2, metadata: { "git.pr": "2" } }),
         ],
-        datasets: [] as any,
+        datasets: [],
         syncUrl: true,
       },
       global: { stubs, plugins: [store] },
@@ -1166,7 +1166,7 @@ describe("ExperimentBrowser", () => {
       scoreSummaries: leak(23),
     });
     const wrapper = mount(ExperimentBrowser, {
-      props: { orgId: "acme", experiments: [base, pr], datasets: [] as any },
+      props: { orgId: "acme", experiments: [base, pr], datasets: [] },
       global: { stubs, plugins: [store] },
     });
     await flushPromises();

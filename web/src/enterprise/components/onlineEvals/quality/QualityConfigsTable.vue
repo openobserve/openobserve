@@ -161,7 +161,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, ref } from "vue";
 import { useStore } from "vuex";
 import { useRoute, useRouter } from "vue-router";
 import { raw, useI18nTyped } from "@/types/i18n";
@@ -177,10 +177,7 @@ import OProgressBar from "@/lib/data/ProgressBar/OProgressBar.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import { QUALITY_TABLE_ID, useQualityColumns } from "./useQualityColumns";
 import CreateAlertAction from "@/components/alerts/CreateAlertAction.vue";
-import { queryClient } from "@/composables/query/queryClient";
-import { scoreConfigsQuery } from "@/services/online-evals.service.queries";
 import type { ScoreConfig } from "@/services/online-evals.service";
-import type { ScoreDropRule } from "@/utils/alerts/aiAgentsPack";
 import { buildScoreDropPrefill } from "@/utils/alerts/prefill/fromAi";
 import { scoreDropRules } from "../utils/scoreDropRules";
 import type { QualityTileFilter } from "../composables/useQualityList";
@@ -208,6 +205,8 @@ const props = defineProps<{
   agent: string | null;
   /** Owned by the page, whose filter row holds the column picker. */
   columnVisibility: Record<string, boolean>;
+  /** The page's score configs, the source of each row's alert rule. */
+  scoreConfigs: ScoreConfig[];
 }>();
 
 const emit = defineEmits<{
@@ -253,19 +252,8 @@ function healthLine(row: QualityRow) {
 const orgId = useOrgId();
 
 // Each config's own healthy rule, so its alert fails scores the way Quality does.
-const scoreRules = ref(new Map<string, ScoreDropRule>());
-watch(
-  orgId,
-  async (org) => {
-    if (!org) return;
-    const configs = await queryClient
-      .fetchQuery(scoreConfigsQuery(org))
-      .catch(() => [] as ScoreConfig[]);
-    if (org === orgId.value) {
-      scoreRules.value = new Map(scoreDropRules(configs).map((r) => [r.configId, r]));
-    }
-  },
-  { immediate: true },
+const scoreRules = computed(
+  () => new Map(scoreDropRules(props.scoreConfigs).map((rule) => [rule.configId, rule])),
 );
 
 function scoreDropAlert(row: QualityRow) {

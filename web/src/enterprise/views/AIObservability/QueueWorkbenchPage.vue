@@ -302,12 +302,19 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   <span class="text-text-disabled text-sm font-normal">
                     ({{ currentCase.machineScores.length }})
                   </span>
-                  <OIcon name="info-outline" size="sm" class="text-text-secondary">
+                  <span
+                    tabindex="0"
+                    role="img"
+                    class="text-text-secondary inline-flex"
+                    :aria-label="t('aiObservability.queues.workbench.systemScoresHint')"
+                    data-test="ai-queue-workbench-system-scores-hint"
+                  >
+                    <OIcon name="info-outline" size="sm" />
                     <OTooltip
                       :content="t('aiObservability.queues.workbench.systemScoresHint')"
                       max-width="20rem"
                     />
-                  </OIcon>
+                  </span>
                 </span>
                 <!-- Reasons read in place so the reviewer never leaves the item to see why a judge scored it. -->
                 <ODescriptionList dense label-width="narrow" class="max-h-40 overflow-y-auto">
@@ -382,12 +389,19 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       })
                     }}
                   </span>
-                  <OIcon name="info-outline" size="sm" class="text-text-secondary">
+                  <span
+                    tabindex="0"
+                    role="img"
+                    class="text-text-secondary inline-flex"
+                    :aria-label="t('aiObservability.queues.workbench.appendOnlyNote')"
+                    data-test="ai-queue-workbench-append-only-hint"
+                  >
+                    <OIcon name="info-outline" size="sm" />
                     <OTooltip
                       :content="t('aiObservability.queues.workbench.appendOnlyNote')"
                       max-width="20rem"
                     />
-                  </OIcon>
+                  </span>
                 </div>
                 <div class="flex flex-col gap-4">
                   <OFormSection

@@ -58,11 +58,17 @@ export function useLLMDataHealth() {
   const samplesLoading = ref(false);
   let seq = 0;
   let samplesSeq = 0;
-  let last: { orgId: string; params: DataHealthParams } | null = null;
+  type Scope = { orgId: string; params: DataHealthParams };
+  let last: Scope | null = null;
   let lastKey = "";
-  // What showed before the load in flight; Cancel puts it back.
-  let shown: { health: DataHealthResponse | null; checkedWindow: TimeWindow | null; key: string } =
-    { health: null, checkedWindow: null, key: "" };
+  // What showed before the load in flight; Cancel puts it back so samples match the restored check.
+  let shown: {
+    health: DataHealthResponse | null;
+    checkedWindow: TimeWindow | null;
+    key: string;
+    last: Scope | null;
+    samples: DataHealthSamples | null;
+  } = { health: null, checkedWindow: null, key: "", last: null, samples: null };
 
   function clearSamples() {
     samplesSeq++;
@@ -77,7 +83,13 @@ export function useLLMDataHealth() {
     }
     const key = scopeKey(orgId, params);
     if (!loading.value)
-      shown = { health: health.value, checkedWindow: checkedWindow.value, key: lastKey };
+      shown = {
+        health: health.value,
+        checkedWindow: checkedWindow.value,
+        key: lastKey,
+        last,
+        samples: samples.value,
+      };
     if (key !== lastKey) {
       // Another scope's answer must not show while this one loads.
       health.value = null;
@@ -117,6 +129,9 @@ export function useLLMDataHealth() {
     health.value = shown.health;
     checkedWindow.value = shown.checkedWindow;
     lastKey = shown.key;
+    last = shown.last;
+    clearSamples();
+    samples.value = shown.samples;
   }
 
   /** Sample trace ids for the last scope + window; a no-op once loaded or loading. */

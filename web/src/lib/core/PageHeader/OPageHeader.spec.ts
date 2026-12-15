@@ -307,8 +307,12 @@ describe("OPageHeader phone sidebar triggers", () => {
     const w = mountInside(panel);
     await flushPromises();
 
-    await w.find('[data-test="o-page-layout-mobile-sidebar-btn"]').trigger("click");
-    await w.find('[data-test="o-page-layout-mobile-nav-btn"]').trigger("click");
+    const hamburger = w.find('[data-test="o-page-layout-mobile-sidebar-btn"]');
+    const chevron = w.find('[data-test="o-page-layout-mobile-nav-btn"]');
+    expect(hamburger.attributes("aria-label")).toBe("Side panel");
+    expect(chevron.attributes("aria-label")).toBe("Show sections");
+    await hamburger.trigger("click");
+    await chevron.trigger("click");
     expect(panel.open).toHaveBeenCalledTimes(1);
     expect(nav.open).toHaveBeenCalledTimes(1);
 

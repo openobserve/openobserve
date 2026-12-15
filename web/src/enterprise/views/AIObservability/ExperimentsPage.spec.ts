@@ -288,7 +288,7 @@ describe("ExperimentsPage live rows", () => {
     queryClient.clear();
     const service = (await import("@/services/llm-experiments.service")).default;
     const running = makeExperiment({ id: "one", status: "running" });
-    (service.list as any)
+    vi.mocked(service.list)
       .mockReset()
       .mockResolvedValueOnce([running])
       .mockRejectedValueOnce(new Error("network"))
@@ -305,7 +305,7 @@ describe("ExperimentsPage live rows", () => {
       },
     });
     await flushPromises();
-    const calls = () => (service.list as any).mock.calls.length;
+    const calls = () => vi.mocked(service.list).mock.calls.length;
     const afterMount = calls();
 
     await vi.advanceTimersByTimeAsync(5_000);
@@ -323,7 +323,7 @@ describe("ExperimentsPage live rows", () => {
     const service = (await import("@/services/llm-experiments.service")).default;
     const running = makeExperiment({ id: "one", status: "running" });
     let failPoll: (error: Error) => void = () => {};
-    (service.list as any)
+    vi.mocked(service.list)
       .mockReset()
       .mockResolvedValueOnce([running])
       .mockImplementationOnce(() => new Promise((_, reject) => (failPoll = reject)))
@@ -341,12 +341,12 @@ describe("ExperimentsPage live rows", () => {
     });
     await flushPromises();
     await vi.advanceTimersByTimeAsync(5_000);
-    const calls = (service.list as any).mock.calls.length;
+    const calls = vi.mocked(service.list).mock.calls.length;
 
     wrapper.unmount();
     failPoll(new Error("cancelled"));
     await vi.advanceTimersByTimeAsync(120_000);
-    expect((service.list as any).mock.calls.length).toBe(calls);
+    expect(vi.mocked(service.list).mock.calls.length).toBe(calls);
     vi.useRealTimers();
   });
 

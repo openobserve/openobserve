@@ -161,6 +161,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             v-model:tile-filter="tileFilter"
             v-model:search="search"
             :column-visibility="columnVisibility"
+            :score-configs="scoreConfigs"
             :rows="visibleRows"
             :loading="listLoading"
             :forbidden="tableForbidden"

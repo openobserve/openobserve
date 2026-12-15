@@ -203,6 +203,19 @@ describe("AiPageShell", () => {
     expect(w.find('[data-test="ai-agent-behavior-refresh-age"]').text()).toContain("2m ago");
   });
 
+  // A page without a time range draws its own age in the actions slot, under the same Cancel rule.
+  it("hands the cancel-aware run time to the page's own actions", async () => {
+    const w = mountShell(
+      { dateState: undefined, isLoading: true, lastRunAt: 1234, viewKey: "a" },
+      {
+        actions:
+          '<template #actions="{ shownRunAt }"><i data-test="age">{{ shownRunAt }}</i></template>',
+      },
+    );
+    await w.setProps({ isLoading: false });
+    expect(w.find('[data-test="age"]').text()).toBe("1234");
+  });
+
   it("renders the subnav and default slots", () => {
     const w = mountShell(
       {},

@@ -961,6 +961,7 @@
     "filters": "الفلاتر",
     "more": "المزيد",
     "sidePanel": "اللوحة الجانبية",
+    "showSections": "عرض الأقسام",
     "selectFilter": "اختر الفلتر",
     "confirm": "تأكيد",
     "json": "JSON",
@@ -19530,6 +19531,9 @@
       "tokenTooltip": "الإدخال: {input} · المخرج: {output} · الإجمالي: {total}",
       "durationNs": "ns",
       "unknownUser": "مستخدم غير معروف",
+      "errorCount": "{n} امتداد بخطأ | {n} امتدادات بأخطاء",
+      "copySessionId": "نسخ معرّف الجلسة",
+      "sessionIdCopied": "تم نسخ معرّف الجلسة",
       "columns": {
         "lastActivity": "النشاط الأخير",
         "sessionId": "معرف الجلسة",
@@ -19583,6 +19587,7 @@
         "call": "{n} يتصل | {n}",
         "usedIn": "مستخدم في",
         "noTools": "لا توجد استدعاءات أدوات في هذه الجلسة",
+        "noCost": "لا توجد تكلفة في هذه الجلسة",
         "toolsFailed": "يستبعد {n} جولة تعذّر تحميل امتداداتها | يستبعد {n} جولة تعذّر تحميل امتداداتها"
       },
       "kpi": {
@@ -19627,6 +19632,8 @@
       "statusError": "خطأ",
       "noUserMessage": "لم يتم التقاط رسالة مستخدم في هذا الدور.",
       "spansFailed": "تعذّر تحميل امتدادات هذه الجولة.",
+      "turnLoadFailed": "تعذّر تحميل هذا الدور",
+      "noMessagesCaptured": "لم تُلتقط أي رسائل لهذا الدور",
       "noAssistantMessage": "لم يتم التقاط أي استجابة مساعدة في هذا الدور.",
       "roles": {
         "user": "المستخدم",
@@ -19920,7 +19927,9 @@
       "cacheReadDetail": "{tokens} من رموز الإدخال قُرئت من ذاكرة التخزين المؤقت",
       "cacheWriteDetail": "{tokens} من رموز الإدخال كُتبت في ذاكرة التخزين المؤقت",
       "error": "خطأ",
-      "viewSpan": "عرض الامتداد"
+      "viewSpan": "عرض الامتداد",
+      "showMore": "عرض المزيد",
+      "showLess": "عرض أقل"
     },
     "traceHeader": {
       "operationName": "اسم العملية"
@@ -19932,6 +19941,18 @@
       "invalidParameters": "معلمات غير صالحة لجلب DAG"
     },
     "traceDetailsSidebar": {
+      "ttftFact": "TTFT {value}",
+      "tokensInOut": "{input} إدخال / {output} إخراج",
+      "startOffset": "+{offset}",
+      "startOffsetBefore": "-{offset}",
+      "startOffsetTooltip": "إزاحة البداية من بداية التتبع",
+      "copySpanId": "نسخ معرّف الامتداد {id}",
+      "spanActions": "إجراءات الامتداد",
+      "annotateSpan": "إضافة تعليق توضيحي إلى الامتداد",
+      "addSpanToDataset": "إضافة الامتداد إلى مجموعة البيانات",
+      "addSpanToQueue": "إضافة الامتداد إلى الطابور",
+      "noOutputRecorded": "لم يُسجَّل أي إخراج على هذا الامتداد",
+      "noInputRecorded": "لم يُسجَّل أي إدخال على هذا الامتداد",
       "operationPercentileBand": "{band} من {operation}",
       "operationPercentilesTooltip": "p50 {p50} · p75 {p75} · p90 {p90} · p99 {p99} · العينات: {n}",
       "operationBandBelowP50": "< p50",
@@ -19966,6 +19987,10 @@
     },
     "traceDetails": {
       "sessionId": "معرف الجلسة",
+      "viewSession": "عرض الجلسة",
+      "evaluate": "تقييم",
+      "annotate": "إضافة تعليق توضيحي",
+      "addToDataset": "إضافة إلى مجموعة البيانات",
       "copySessionId": "نسخ معرف الجلسة",
       "filterAdded": "تمت إضافة الفلتر: {field} {operator} '{value}'",
       "timeline": "الجدول الزمني",
@@ -20974,6 +20999,7 @@
         "cost": "التكلفة / التتبع"
       },
       "insufficientLabel": "دلالي",
+      "vsValue": "مقابل {value}",
       "tooltip": {
         "ciRange": "{level}٪ CI: {lower} إلى {upper}",
         "method": "الطريقة: {method}",
@@ -21371,6 +21397,8 @@
         "multiple": "في {count} من طوابير التعليقات التوضيحية"
       },
       "addToQueue": "إضافة إلى طابور التعليقات التوضيحية",
+      "addToQueueShort": "إضافة إلى الطابور",
+      "addSelectedToQueue": "إضافة {count} إلى الطابور",
       "addToQueueMenu": {
         "loading": "جارٍ تحميل طوابير التعليقات التوضيحية...",
         "noQueues": "لا توجد طوابير تعليقات توضيحية بعد — أنشئ واحدًا من صفحة طوابير التعليقات التوضيحية أولًا.",
@@ -22057,7 +22085,9 @@
       "stream": "التدفق",
       "noAgentIdentity": "لم يتم العثور على هوية وكيل",
       "noAgentIdentityDescription": "لا تحمل امتدادات LLM هذه اسم وكيل، لذا تُعرض حسب التدفق. عيّن السمة التي تسمّي وكيلك لعرضها حسب الوكيل.",
-      "noAgentIdentityAction": "فتح تعيين الوكيل"
+      "noAgentIdentityAction": "فتح تعيين الوكيل",
+      "allAgents": "جميع الوكلاء",
+      "allEnvs": "جميع البيئات"
     },
     "agentGraph": {
       "noAgentsTitle": "لم يتم العثور على وكلاء",
@@ -22165,6 +22195,11 @@
     },
     "versionCompare": {
       "pageTitle": "مقارنة {a} مع {b}",
+      "charts": {
+        "errorRate": "معدل الأخطاء بمرور الوقت",
+        "p95": "زمن استجابة P95 بمرور الوقت",
+        "cost": "التكلفة بمرور الوقت"
+      },
       "datePickerDisabled": "النوافذ لكل نسخة في هذا الوضع",
       "sampledNote": "يتم حساب فترات الكمون والتكلفة من تتبعات مأخوذة عشوائيًا لا يزيد عددها على {cap} لكل نسخة.",
       "bar": {
@@ -22178,6 +22213,9 @@
       },
       "banner": {
         "smallSample": "بيانات قليلة جدًا للمقارنة — A لديه {nA}، B لديه {nB}. وسع النافذة أو انتظر المزيد من الحركة.",
+        "smallSampleShort": "بيانات قليلة جدًا للحكم",
+        "disjointShort": "تم التشغيل في أوقات مختلفة",
+        "partialShort": "تم التشغيل جزئيًا في الوقت نفسه",
         "disjoint": "تم تشغيل هذه النسخ في أوقات مختلفة — قد تعكس الاختلافات تغييرات في الحركة، وليس النسخة نفسها.",
         "partial": "كانت هذه النسخ متزامنة جزئيًا — قد تفسر الاختلافات جزئيًا توقيت تشغيل كل منها."
       },
@@ -22692,7 +22730,8 @@
       "scoredAt": "تم التقييم {time}",
       "moreCount": "+{count} أخرى",
       "allScores": "جميع النتائج ({count})",
-      "loadFailed": "تعذّر تحميل الدرجات"
+      "loadFailed": "تعذّر تحميل الدرجات",
+      "forThisAnswer": "درجات المُقيِّم لهذه الإجابة"
     },
     "importNameRequired": "الاسم *",
     "importNewNameRequired": "اسم جديد *",
@@ -34029,6 +34068,7 @@
   "llmInsightsDrill": {
     "all": "الكل",
     "searchPlaceholder": "فلتر التتبعات حسب حقول الامتداد، مثل gen_ai_response_model = 'claude-opus-5-5' و user_id = 'u_1'، ثم اضغط Enter",
+    "searchRemoveClause": "إزالة {clause}",
     "searchApply": "طبّق",
     "searchClear": "امسح الفلتر",
     "searchFailed": "لم يتم تشغيل هذا الفلتر: {reason}",
@@ -34056,6 +34096,7 @@
     "selfWork": "كان الوقت في الخطوة نفسها، لا في امتداد فرعي.",
     "sameSteps": "{count} من الخطوات المتطابقة، كل منها: {sentence}",
     "sameStepsRange": "استغرقت {count} من خطوات {step} من {min} إلى {max}.",
+    "sameStepsRangeOf": "استغرقت {count} من أصل {total} من خطوات {step} من {min} إلى {max}.",
     "logsAndMetrics": "السجلات والمقاييس",
     "locked": "تتطلب السجلات والمقاييس وحالة pod المترابطة ترخيصًا للمؤسسات.",
     "lanesEmpty": "لا توجد سجلات أو مقاييس مرتبطة لهذه الخدمات.",
@@ -34322,7 +34363,8 @@
       "unpricedTooltip": "التكلفة حد أدنى: {tokens} رمز على {models} بلا سعر. افتح علامة التبويب غير المسعّرة في تسعير نماذج LLM.",
       "pricedSinceTooltip": "التكلفة حد أدنى: سُجّل {tokens} رمز على {models} قبل إضافة سعر ولا يحتفظ بأي تكلفة.",
       "unpricedWindow": "{tokens} رمز غير مسعّر في هذا النطاق الزمني",
-      "unpricedWindowTooltip": "{tokens} رمز على {models} ليس لها سعر في هذا النطاق الزمني. يتجاهل هذا العدد الفلاتر، لذا قد تتضمن التكلفة بعد الفلترة هذه الرموز أو لا تتضمنها. افتح تبويب غير المسعّر في تسعير نماذج LLM."
+      "unpricedWindowTooltip": "{tokens} رمز على {models} ليس لها سعر في هذا النطاق الزمني. يتجاهل هذا العدد الفلاتر، لذا قد تتضمن التكلفة بعد الفلترة هذه الرموز أو لا تتضمنها. افتح تبويب غير المسعّر في تسعير نماذج LLM.",
+      "addPricing": "إضافة التسعير"
     },
     "health": {
       "title": "صحة البيانات",

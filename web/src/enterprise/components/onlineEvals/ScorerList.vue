@@ -59,6 +59,13 @@
 
         <template #empty>
           <div class="flex items-center justify-center py-8">
+            <OEmptyState
+              v-if="cancelled"
+              size="hero"
+              preset="page-cancelled"
+              data-test="scorer-cancelled"
+              @action="emit('refresh')"
+            />
             <!-- Special-case empty: the org has no LLM providers yet. LLM Judge
                  scorers (the most common type) can't be created without one, so
                  we surface a dedicated provider-onboarding card. Rendered inside
@@ -67,7 +74,7 @@
                  state and the Eval Jobs / Score Configs list pages. Reuses the
                  shared `no-llm-providers` preset with scorer-specific copy. -->
             <OEmptyState
-              v-if="showNoProvidersState"
+              v-else-if="showNoProvidersState"
               size="hero"
               preset="no-llm-providers"
               :title="t('onlineEvals.scorer.noProviders.title')"
@@ -263,6 +270,8 @@ const props = defineProps<{
   providers: Provider[];
   search: string;
   loading?: boolean;
+  /** A Cancel cut the first load short, so the empty list is not "none yet". */
+  cancelled?: boolean;
   forbidden?: ForbiddenState;
   /** Epoch-ms of the last list read, for the refresh button's age label. */
   lastRunAt?: number | null;

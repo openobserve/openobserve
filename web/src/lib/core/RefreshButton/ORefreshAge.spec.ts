@@ -14,7 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { mount } from "@vue/test-utils";
+import { flushPromises, mount } from "@vue/test-utils";
 import ORefreshAge from "./ORefreshAge.vue";
 
 describe("ORefreshAge", () => {
@@ -43,5 +43,27 @@ describe("ORefreshAge", () => {
     const w = mount(ORefreshAge);
     expect(w.text().trim()).toBe("");
     expect(w.find(".bg-refresh-dot-idle").exists()).toBe(true);
+    expect(w.find('[data-test="refresh-age-dot"]').attributes("aria-label")).toBe(
+      "Not yet refreshed",
+    );
+  });
+
+  it("names the dot by its staleness and opens the age from keyboard focus", async () => {
+    const w = mount(ORefreshAge, {
+      props: { lastRunAt: 1_000_000 - 90_000 },
+      attachTo: document.body,
+    });
+    const dot = w.find('[data-test="refresh-age-dot"]');
+    expect(dot.attributes("role")).toBe("img");
+    expect(dot.attributes("tabindex")).toBe("0");
+    expect(dot.attributes("aria-label")).toBe("Data is getting stale");
+
+    (dot.element as HTMLElement).focus();
+    vi.advanceTimersByTime(1_000);
+    await flushPromises();
+    const bubble = document.body.querySelector('[data-test="o-tooltip-content"]');
+    expect(bubble?.textContent).toContain("Data is getting stale");
+    expect(bubble?.textContent).toContain("1m ago");
+    w.unmount();
   });
 });

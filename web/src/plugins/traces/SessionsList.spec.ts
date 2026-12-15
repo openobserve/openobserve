@@ -517,7 +517,7 @@ describe("SessionsList — sessions table", () => {
     await (wrapper.vm as any).refresh(undefined, undefined, false);
     await flushPromises();
 
-    expect((wrapper.vm as any).filterMode).toBe("stream");
+    expect((wrapper.vm as unknown as { filterMode: string }).filterMode).toBe("stream");
     expect(mockListAgents).toHaveBeenCalledTimes(1);
   });
 
@@ -542,7 +542,7 @@ describe("SessionsList — sessions table", () => {
     const wrapper = await mountComponent();
     await refreshComponent(wrapper);
 
-    expect((wrapper.vm as any).filterMode).toBe("stream");
+    expect((wrapper.vm as unknown as { filterMode: string }).filterMode).toBe("stream");
     expect(mockFetchPage.mock.calls.at(-1)?.[0]).toBe("test-stream");
     expect(wrapper.find("[data-test='sessions-list-no-agent-identity']").exists()).toBe(true);
   });
@@ -553,7 +553,7 @@ describe("SessionsList — sessions table", () => {
     const wrapper = await mountComponent();
     await refreshComponent(wrapper);
 
-    expect((wrapper.vm as any).filterMode).toBe("agent");
+    expect((wrapper.vm as unknown as { filterMode: string }).filterMode).toBe("agent");
     expect(wrapper.find("[data-test='sessions-list-no-agent-identity']").exists()).toBe(false);
   });
 
@@ -864,7 +864,7 @@ describe("SessionsList — auto mode is decided per org", () => {
     await refreshComponent(wrapper);
 
     expect(mockListAgents).toHaveBeenCalledWith("test-org", 1000, 2000);
-    expect((wrapper.vm as any).filterMode).toBe("stream");
+    expect((wrapper.vm as unknown as { filterMode: string }).filterMode).toBe("stream");
     expect(wrapper.find("[data-test='sessions-empty-no-agents']").exists()).toBe(false);
     expect(mockFetchPage.mock.calls.at(-1)?.[0]).toBe("test-stream");
   });
@@ -873,18 +873,18 @@ describe("SessionsList — auto mode is decided per org", () => {
     mockListAgents.mockResolvedValue({ agents: [agentA] });
     const wrapper = await mountComponent();
     await refreshComponent(wrapper);
-    expect((wrapper.vm as any).filterMode).toBe("agent");
+    expect((wrapper.vm as unknown as { filterMode: string }).filterMode).toBe("agent");
 
     // A forced reload that is not a window pick keeps the decided mode.
     mockListAgents.mockResolvedValue({ agents: [] });
     await (wrapper.vm as any).refresh(3000, 4000, true);
     await flushPromises();
-    expect((wrapper.vm as any).filterMode).toBe("agent");
+    expect((wrapper.vm as unknown as { filterMode: string }).filterMode).toBe("agent");
 
     await (wrapper.vm as any).refresh(5000, 6000, true, true);
     await flushPromises();
     expect(mockListAgents).toHaveBeenLastCalledWith("test-org", 5000, 6000);
-    expect((wrapper.vm as any).filterMode).toBe("stream");
+    expect((wrapper.vm as unknown as { filterMode: string }).filterMode).toBe("stream");
   });
 
   it("keeps an explicit Agent choice when the user picks a window with no agents", async () => {
@@ -896,7 +896,7 @@ describe("SessionsList — auto mode is decided per org", () => {
     mockListAgents.mockResolvedValue({ agents: [] });
     await (wrapper.vm as any).refresh(5000, 6000, true, true);
     await flushPromises();
-    expect((wrapper.vm as any).filterMode).toBe("agent");
+    expect((wrapper.vm as unknown as { filterMode: string }).filterMode).toBe("agent");
   });
 
   it("does not let a module-scoped list from another window settle the mode", async () => {
@@ -909,9 +909,9 @@ describe("SessionsList — auto mode is decided per org", () => {
     mockListAgents.mockResolvedValue({ agents: [] });
 
     const wrapper = await mountComponent();
-    expect((wrapper.vm as any).filterMode).toBe("agent");
+    expect((wrapper.vm as unknown as { filterMode: string }).filterMode).toBe("agent");
     await refreshComponent(wrapper);
-    expect((wrapper.vm as any).filterMode).toBe("stream");
+    expect((wrapper.vm as unknown as { filterMode: string }).filterMode).toBe("stream");
   });
 });
 
@@ -957,7 +957,7 @@ describe("SessionsList — agents list fails to load", () => {
     const wrapper = await mountComponent();
     await refreshComponent(wrapper);
 
-    expect((wrapper.vm as any).filterMode).toBe("agent");
+    expect((wrapper.vm as unknown as { filterMode: string }).filterMode).toBe("agent");
     expect(wrapper.find("[data-test='sessions-list-no-agent-identity']").exists()).toBe(false);
     expect(wrapper.find("[data-test='sessions-empty-no-agents']").exists()).toBe(false);
     expect(wrapper.find("[data-test='sessions-empty-agents-error']").exists()).toBe(true);
@@ -966,7 +966,7 @@ describe("SessionsList — agents list fails to load", () => {
     await wrapper.find("[data-test='o2-empty-state-action-retry']").trigger("click");
     await flushPromises();
 
-    expect((wrapper.vm as any).filterMode).toBe("agent");
+    expect((wrapper.vm as unknown as { filterMode: string }).filterMode).toBe("agent");
     expect(wrapper.find("[data-test='sessions-empty-agents-error']").exists()).toBe(false);
     expect(wrapper.find("[data-test='sessions-empty-no-agents']").exists()).toBe(true);
   });
@@ -1026,7 +1026,7 @@ describe("SessionsList — OSS builds (neither isEnterprise nor isCloud is 'true
     await flushPromises();
     // filterMode stays pinned to stream, so the stream selector stays up.
     expect(wrapper.find("[data-test='sessions-list-stream-selector']").exists()).toBe(true);
-    expect((wrapper.vm as any).filterMode).toBe("stream");
+    expect((wrapper.vm as unknown as { filterMode: string }).filterMode).toBe("stream");
   });
 
   it("still shows the toggle on a cloud build (isCloud true) even with isEnterprise false — cloud registers the same enterprise route/backend", async () => {
@@ -1056,7 +1056,7 @@ describe("SessionsList — OSS builds (neither isEnterprise nor isCloud is 'true
     });
     const wrapper = await mountComponent();
     await refreshComponent(wrapper);
-    expect((wrapper.vm as any).filterMode).toBe("agent");
+    expect((wrapper.vm as unknown as { filterMode: string }).filterMode).toBe("agent");
     expect(wrapper.findComponent(AiScopeBar).props("selectedAgentName")).toBe("a");
   });
 });

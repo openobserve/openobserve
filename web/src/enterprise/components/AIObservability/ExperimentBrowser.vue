@@ -1140,7 +1140,7 @@ function groupScoreColumns(experiments: LlmExperiment[]): ScoreColumn[] {
   return [...columns.values()];
 }
 
-const MILLIONS = new Intl.NumberFormat("en-US", {
+const MILLIONS = new Intl.NumberFormat(undefined, {
   notation: "compact",
   maximumFractionDigits: 2,
 });
