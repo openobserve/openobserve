@@ -202,7 +202,7 @@ export const themeNameSlug = (name: string): string => name.toLowerCase().replac
 export const themeDisplayName = (name: string): string =>
   name === DEFAULT_THEME_NAME ? name : name.replace(/^O2\s+/, "");
 
-export type ThemeSource = "preview" | "predefined" | "custom" | "default";
+export type ThemeSource = "preview" | "predefined" | "custom" | "org" | "default";
 
 export interface ResolveThemeInput {
   mode: "light" | "dark";
@@ -214,6 +214,8 @@ export interface ResolveThemeInput {
   customColor?: string | null;
   /** Persisted semantic colors for a custom theme, if any. */
   customSemanticColors?: SemanticColors | null;
+  /** Org-level theme color for this mode (General Settings → Manage Theme). */
+  orgColor?: string | null;
 }
 
 export interface ResolvedTheme {
@@ -232,11 +234,12 @@ export interface ResolvedTheme {
  *   1. Live preview (tempColor)
  *   2. Selected predefined theme — resolved by NAME from the registry
  *   3. Selected custom theme — the persisted hex color
- *   4. Default theme (O2 Signature) — resolved by NAME from the registry
+ *   4. Org-level theme color — set by an admin in General Settings
+ *   5. Default theme (O2 Signature) — resolved by NAME from the registry
  *
- * The named default is authoritative: when no theme is explicitly selected it
- * always wins, so changing the default theme's colors in the registry takes
- * effect immediately. (Org-level theme colors are not part of this resolution.)
+ * When neither the user nor the org has chosen a theme, the named default
+ * wins, so changing the default theme's colors in the registry takes effect
+ * immediately.
  */
 export const resolveThemeForMode = (input: ResolveThemeInput): ResolvedTheme => {
   const mode = input.mode;
@@ -273,7 +276,12 @@ export const resolveThemeForMode = (input: ResolveThemeInput): ResolvedTheme => 
     };
   }
 
-  // 4. Default theme (O2 Signature), resolved by name
+  // 4. Org-level theme color — applies to every user without an own selection
+  if (input.orgColor) {
+    return { themeColor: input.orgColor, isDefault: false, source: "org" };
+  }
+
+  // 5. Default theme (O2 Signature), resolved by name
   const def = getDefaultTheme();
   const m = def[mode];
   return {
