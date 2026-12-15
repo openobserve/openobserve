@@ -3979,24 +3979,36 @@ export class AlertsPage {
     }
 
     /**
-     * Click Run Query and return the status of the validating search it issues.
-     *
-     * Run Query sends `validate=true`, so a field-validation failure is a server
-     * 400 the dialog surfaces only as a transient toast. The response is awaited
-     * from BEFORE the click: clickRunQueryAndWait() syncs on the rendered preview,
-     * and a refused query renders nothing, so reading afterwards races the reply.
+     * Click Run Query and return the status and endpoint of the editor's own search.
+     * Only the dialog's run asks for 10 rows (QueryEditorDialog triggerQuery), which tells it from preview searches.
+     * @returns {Promise<{status: number, endpoint: string}>}
      */
-    async runQueryAndGetValidationStatus() {
-        const response = this.page.waitForResponse(
-            (res) => res.request().method() === 'POST'
-                && res.url().includes('/_search')
-                && /[?&]validate=true/.test(res.url()),
-            { timeout: 45000 },
-        );
+    async runQueryAndGetSearchResult() {
+        const response = this.page.waitForResponse((res) => {
+            const req = res.request();
+            if (req.method() !== 'POST' || !/\/_search(_multi)?(_stream)?$/.test(new URL(res.url()).pathname)) return false;
+            const body = req.postDataJSON();
+            return body?.query?.size === 10 || body?.size === 10;
+        }, { timeout: 45000 });
         await this.page.locator(this.locators.runQueryButton).click();
-        const status = (await response).status();
-        testLogger.info('Validating search responded', { status });
-        return status;
+        const res = await response;
+        const result = { status: res.status(), endpoint: new URL(res.url()).pathname.split('/').pop() };
+        testLogger.info('Query editor run responded', result);
+        return result;
+    }
+
+    /**
+     * Status of the `validate=true` search Save sends before it stores a SQL alert (alertValidation oneShotSqlCheck).
+     * Call before the save starts; the promise settles when that check answers.
+     * @returns {Promise<number>}
+     */
+    waitForSaveSqlValidationStatus() {
+        return this.page.waitForResponse(
+            (res) => res.request().method() === 'POST'
+                && new URL(res.url()).pathname.endsWith('/_search')
+                && /[?&]validate=true/.test(res.url()),
+            { timeout: 180000 },
+        ).then((res) => res.status());
     }
 
     /**
