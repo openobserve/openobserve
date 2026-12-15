@@ -120,6 +120,7 @@ export class AiToolsetsOAuthPage {
         const api = `**/api/${this.orgId()}/ai/toolsets`;
         const id = STUB.toolsetId;
         testLogger.debug('Stubbing OAuth toolset API', { id, exchangeStatus, vendor });
+        await this.stubToolsetListWith(context, [this.toolsetRecord(state)]);
         await context.route(`${api}/${id}`, (route) =>
             route.request().method() === 'GET'
                 ? route.fulfill({ json: this.toolsetRecord(state) })
@@ -274,12 +275,21 @@ export class AiToolsetsOAuthPage {
 
     /** The add form rejects names already listed, so an empty list keeps the preset's default name free. */
     async stubEmptyToolsetList(context) {
+        await this.stubToolsetListWith(context, []);
+    }
+
+    /**
+     * Serves `rows` for every list read, `permission=update|delete` included: the page opens the edit
+     * form only for ids the update list returns. Matched on pathname since globs include the query.
+     */
+    async stubToolsetListWith(context, rows) {
         const listPath = `/api/${this.orgId()}/ai/toolsets`;
+        testLogger.debug('Stubbing the toolset list', { ids: rows.map((row) => row.id) });
         await context.route(
             (url) => url.pathname.endsWith(listPath),
             (route) =>
                 route.request().method() === 'GET'
-                    ? route.fulfill({ json: { toolsets: [] } })
+                    ? route.fulfill({ json: { toolsets: rows } })
                     : route.fallback(),
         );
     }
@@ -296,6 +306,7 @@ export class AiToolsetsOAuthPage {
     /** A Slack toolset on the installation's app, its oauth/* routes and the Slack sign-in page. */
     async stubSharedToolsetApi(context, state) {
         const api = `**/api/${this.orgId()}/ai/toolsets/${STUB.sharedToolsetId}`;
+        await this.stubToolsetListWith(context, [this.sharedToolsetRecord(state.connected)]);
         await context.route(api, (route) =>
             route.request().method() === 'GET'
                 ? route.fulfill({ json: this.sharedToolsetRecord(state.connected) })
