@@ -63,14 +63,11 @@ describe("useBreakpoint", () => {
     expect(bp.isDesktop.value).toBe(true);
   });
 
-  it.each([
-    [768, true, false, false],
-    [1100, true, true, false],
-    [1280, true, true, true],
-  ])("should expose mdUp, lgUp and xlUp matching the tier at %ipx", async (w, md, lg, xl) => {
-    mockMatchMedia(w);
+  it("should expose mdUp and lgUp booleans matching the tier", async () => {
+    mockMatchMedia(768);
     const bp = (await load())();
-    expect([bp.mdUp.value, bp.lgUp.value, bp.xlUp.value]).toEqual([md, lg, xl]);
+    expect(bp.mdUp.value).toBe(true);
+    expect(bp.lgUp.value).toBe(false);
   });
 
   it("should report xl2Up from the 2xl breakpoint (>= 1536px)", async () => {

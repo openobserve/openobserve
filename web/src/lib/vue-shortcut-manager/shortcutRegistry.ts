@@ -47,8 +47,6 @@ export interface ShortcutEntry {
   allowInInput?: boolean;
   /** Never fire while a text input has focus, even as a modifier combo (see `Shortcut.skipInInput`). */
   skipInInput?: boolean;
-  /** Yield to dialogs, drawers, popovers, menus and fields (see `Shortcut.skipInOverlay`). */
-  skipInOverlay?: boolean;
   /** Fire even while focus is inside a dialog or drawer (see `Shortcut.allowInDialog`). */
   allowInDialog?: boolean;
   /** Hide this entry in the cheatsheet unless the edition/config exposes it. */
@@ -706,12 +704,7 @@ export const SHORTCUT_REGISTRY: ShortcutGroup[] = [
     pageKey: "shortcuts.pages.alerts",
     scope: "alerts",
     shortcuts: [
-      {
-        id: "alertsCreate",
-        keys: ["n", "shift+n"],
-        display: "n",
-        descriptionKey: "shortcuts.actions.alertsCreate",
-      },
+      { id: "alertsCreate", key: "n", descriptionKey: "shortcuts.actions.alertsCreate" },
       { id: "alertsImport", key: "i", descriptionKey: "shortcuts.actions.alertsImport" },
       { id: "alertsRefresh", key: "r", descriptionKey: "shortcuts.actions.alertsRefresh" },
       { id: "alertsFocusSearch", key: "/", descriptionKey: "shortcuts.actions.focusSearch" },
@@ -1499,7 +1492,6 @@ export interface ShortcutDef {
   keys?: string[];
   allowInInput?: boolean;
   skipInInput?: boolean;
-  skipInOverlay?: boolean;
   allowInDialog?: boolean;
 }
 
@@ -1525,7 +1517,6 @@ const DEFS: Map<string, ShortcutDef> = (() => {
         keys: e.keys,
         allowInInput: e.allowInInput,
         skipInInput: e.skipInInput,
-        skipInOverlay: e.skipInOverlay,
         allowInDialog: e.allowInDialog,
       });
     }

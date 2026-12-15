@@ -70,7 +70,6 @@ function resolveShortcuts(
           whenFocused: input.whenFocused,
           allowInInput: def.allowInInput,
           skipInInput: def.skipInInput,
-          skipInOverlay: def.skipInOverlay,
           allowInDialog: def.allowInDialog,
         });
       });
