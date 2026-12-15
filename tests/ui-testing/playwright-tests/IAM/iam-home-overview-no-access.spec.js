@@ -6,7 +6,7 @@ const { test, expect } = require('../utils/enhanced-baseFixtures.js');
 const testLogger = require('../utils/test-logger.js');
 const { HomePage } = require('../../pages/generalPages/homePage.js');
 const {
-    ns, req, createRole, setRolePerms, addRoleMembers, makeTracker, loginAs, MEMBER_PASSWORD, org, rbacEnabled,
+    ns, req, createRole, setRolePerms, addRoleMembers, makeTracker, loginAs, grantsFor, MEMBER_PASSWORD, org, rbacEnabled,
 } = require('./iam-fixtures.js');
 
 // Per-run suffix: a worker that died before afterAll leaves its user behind, and a retry must not collide with it.
@@ -16,8 +16,6 @@ const USER = `${NS}_member@example.com`;
 const ROLE = `${NS}_role`;
 const CONTROL_USER = `${NS}_control@example.com`;
 const CONTROL_ROLE = `${NS}_control_role`;
-
-const grantsFor = (types) => types.flatMap((type) => ['AllowList', 'AllowGet'].map((permission) => ({ object: `${type}:_all_${org()}`, permission })));
 
 // Per-signal stream grants only: the `stream` module, alerts folders and pipelines stay denied, so the server answers 403 for every section.
 const GRANTS = grantsFor(['logs', 'traces', 'metrics']);
@@ -94,9 +92,9 @@ test.describe('IAM · Home overview for a custom role without access (ENT#2879)'
             await page.goto(`${process.env.ZO_BASE_URL}/web/?org_identifier=${org()}`);
             expect((await overview).status(), 'a role with some access gets a 200 overview').toBe(200);
 
-            await expect(page.locator('[data-test="overview-streams-card"]'), 'streams card renders').toBeVisible({ timeout: 40000 });
-            await expect(page.locator('[data-test="overview-streams-forbidden"]')).toHaveCount(0);
-            await new HomePage(page).expectOverviewSectionForbidden('alerts');
+            const home = new HomePage(page);
+            await home.expectOverviewStreamsAccessible();
+            await home.expectOverviewSectionForbidden('alerts');
         } finally {
             await context.close();
         }

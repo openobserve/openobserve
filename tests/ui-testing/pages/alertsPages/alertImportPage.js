@@ -12,6 +12,34 @@ export class AlertImportPage {
     this.errors = page.locator('[data-test^="alert-import-error-"]');
   }
 
+  /** A one-alert import payload that sends to the given sink. */
+  static alertFile(name, tzOffset, sink) {
+    return [{
+      name,
+      org_id: "",
+      stream_type: "logs",
+      stream_name: sink.streamName,
+      is_real_time: false,
+      query_condition: {
+        type: "custom",
+        conditions: [{ column: "message", operator: "=", value: "x", ignore_case: false }],
+        sql: null, promql: null, promql_condition: null, aggregation: null, vrl_function: null, search_event_type: null, multi_time_range: [],
+      },
+      trigger_condition: { period: 10, operator: ">=", threshold: 0, frequency: 5, cron: "", frequency_type: "minutes", silence: 0, timezone: "UTC", tolerance_in_secs: null },
+      destinations: [sink.destinationName],
+      context_attributes: {},
+      row_template: "",
+      description: "",
+      enabled: false,
+      tz_offset: tzOffset,
+    }];
+  }
+
+  /** Alerts of the folder whose name is in `names`. */
+  static async alertsNamed(api, folder, names) {
+    return (await api.fetchAlertsInFolder(folder)).filter((a) => names.includes(a.name));
+  }
+
   async open() {
     const org = getOrgIdentifier() || "default";
     // Import validates destinations against the list the page loaded, so it must have arrived first.

@@ -466,8 +466,10 @@ const rbacEnabled = async (page) => {
     return status < 400;
 };
 
+const grantsFor = (types) => types.flatMap((type) => ['AllowList', 'AllowGet'].map((permission) => ({ object: `${type}:_all_${org()}`, permission })));
+
 module.exports = {
-    loginAs, MEMBER_PASSWORD, createMember, sweepUsers, rbacEnabled,
+    grantsFor, loginAs, MEMBER_PASSWORD, createMember, sweepUsers, rbacEnabled,
     PREFIX, ns, uniq, uniqueEmail, org, api, req, reqAs, reqAsV2, allowed,
     listRoles, listGroups, getGroup, listUsers, getPerms, listServiceAccounts, listMemberRoles,
     createRole, setRolePerms, clearRolePerms, addRoleMembers, createServiceAccount,

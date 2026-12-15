@@ -988,6 +988,15 @@ export class HomePage {
         await expect(denied).toContainText("You don't have access");
     }
 
+    async expectOverviewAlertsBoxesVisible() {
+        await expect(this.page.locator('[data-test="overview-alerts-boxes"]')).toBeVisible({ timeout: 40000 });
+    }
+
+    async expectOverviewStreamsAccessible() {
+        await expect(this.page.locator('[data-test="overview-streams-card"]'), 'streams card renders').toBeVisible({ timeout: 40000 });
+        await expect(this.page.locator('[data-test="overview-streams-forbidden"]')).toHaveCount(0);
+    }
+
     async expectNoOverviewErrorStates() {
         await expect(this.page.locator('[data-test^="overview-"][data-test$="-error"]')).toHaveCount(0);
         await expect(this.page.locator('[data-test="overview-load-error-empty-state"]')).toHaveCount(0);

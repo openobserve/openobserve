@@ -54,6 +54,11 @@ export class LogsHistogramPage {
     }, this.chart);
   }
 
+  async expectBarsOnceChartReady(shape) {
+    await expect.poll(() => this.readBars(), { message: "the chart exposes its series via getOption() (readBars returned null)", timeout: 60000 }).not.toBeNull();
+    await this.expectBars(shape);
+  }
+
   async expectBars({ count, nonZeroAt }) {
     await expect
       .poll(async () => {

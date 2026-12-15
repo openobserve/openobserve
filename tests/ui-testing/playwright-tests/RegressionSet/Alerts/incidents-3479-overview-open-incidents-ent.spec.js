@@ -40,11 +40,11 @@ test.describe('Overview open-incidents box (ENT#3479)', { tag: ['@incidents', '@
     await navigateToBase(page);
     const pm = new PageManager(page);
     await pm.homePage.openHomeTab('overview');
-    await expect(page.locator('[data-test="overview-alerts-boxes"]')).toBeVisible({ timeout: 40000 });
+    await pm.homePage.expectOverviewAlertsBoxesVisible();
     await pm.homePage.clickOverviewAlertsBox('incidents');
 
     await expect(page).toHaveURL(/\/web\/incidents\?/);
-    await expect(page.locator('[data-test="incident-status-filter-group"]')).toBeVisible({ timeout: 30000 });
+    await pm.incidentsPage.expectStatusFilterVisible();
     await pm.incidentsPage.expectOnlyStatusSelected('open', ['active', 'open', 'resolved', 'all']);
   });
 });
