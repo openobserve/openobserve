@@ -17,6 +17,7 @@ import { describe, expect, it, beforeEach, vi, afterEach } from "vitest";
 import { mount, flushPromises } from "@vue/test-utils";
 import { nextTick } from "vue";
 import SearchResult from "@/plugins/logs/SearchResult.vue";
+import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
 import { resetLogsAutoRunForTests } from "@/composables/useLogs/logsAutoRun";
@@ -1491,14 +1492,37 @@ describe("SearchResult Component", () => {
 
       expect(wrapper.vm.recordsChips.totalExact).toBe("3,000");
       expect(wrapper.find('[data-test="logs-result-records-chip"]').text()).toContain("3.0K");
+      const tooltips = wrapper.findAllComponents(OTooltip).map((c) => c.props("content"));
+      expect(tooltips).toContain("3,000");
+      expect(wrapper.find('[data-test="logs-result-records-chip"] .sr-only').text()).toBe(
+        "(3,000)",
+      );
     });
 
     it("leaves the records chip without an exact total when the label is already exact", async () => {
-      await runUntilHistogramLands(landed());
+      const histogram = landed();
+      histogram.chartParams.titleParts = { start: 1, end: 50, total: "50", took: 120 } as any;
+      await runUntilHistogramLands(histogram);
       chart().vm.$emit("painted");
       await flushPromises();
 
       expect(wrapper.vm.recordsChips.totalExact).toBeNull();
+      const tooltips = wrapper.findAllComponents(OTooltip).map((c) => c.props("content"));
+      expect(tooltips.filter((c) => /^[\d,]+\+?$/.test(String(c)))).toHaveLength(0);
+      expect(wrapper.find('[data-test="logs-result-records-chip"] .sr-only').exists()).toBe(false);
+    });
+
+    it("gives the patterns events chip the exact total too", async () => {
+      wrapper.vm.searchObj.meta.logsVisualizeToggle = "patterns";
+      wrapper.vm.searchObj.data.queryResults = { hits: [{ _timestamp: 1 }], total: 3000, took: 5 };
+      wrapper.vm.patternsState = {
+        patterns: { patterns: [], statistics: { total_patterns_found: 2, extraction_time_ms: 1 } },
+      };
+      await flushPromises();
+
+      expect(wrapper.vm.patternChips).toMatchObject({ events: "3.0K", eventsExact: "3,000" });
+      const tooltips = wrapper.findAllComponents(OTooltip).map((c) => c.props("content"));
+      expect(tooltips).toContain("3,000");
     });
 
     it("keeps the previous chart dimmed until the re-run's chart has painted", async () => {
