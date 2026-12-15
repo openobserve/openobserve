@@ -13344,7 +13344,6 @@
       "whenUnusual": "Olağandışı olduğunda",
       "whenCombined": "Uyarılar birleştiğinde",
       "onSchedule": "Programa göre",
-      "noDestinationsYet": "Henüz hedef yok. Bildirim almak için bir hedef ekleyin.",
       "dataTypes": {
         "logs": {
           "label": "Günlükler"
@@ -15038,8 +15037,8 @@
     "selectStreamTypeFirst": "Önce bir akış türü seçin",
     "previewEmptyState": "Önizlemeyi görmek için bir akış seçin.",
     "queryConfig": {
-      "showSql": "SQL'i Göster",
-      "hideSql": "SQL'i Gizle",
+      "showSql": "Oluşturulan SQL'i Göster",
+      "hideSql": "Oluşturulan SQL'i Gizle",
       "editAsSql": "SQL Olarak Düzenle",
       "sqlPreviewEmpty": "SQL'i görmek için bir akış ve bir ölçüm seçin.",
       "aggregationFunction": "Ölçüm",
@@ -16848,7 +16847,6 @@
       "destination": {
         "row": "{name} · {type} · {target}",
         "rowNoTarget": "{name} · {type}",
-        "usedBy": "Henüz hiçbir uyarı tarafından kullanılmıyor | {count} uyarı tarafından kullanılıyor | {count} uyarı tarafından kullanılıyor",
         "usedOnStream": "Bu akışta {count} uyarı tarafından kullanılıyor | Bu akışta {count} uyarı tarafından kullanılıyor"
       },
       "window": {
@@ -17015,6 +17013,7 @@
         "valueHelpSeries": "Sayılar, son 24 saatte görülen serilerdir. Bir değer veya {example} gibi bir desen yazın ve eklemek için Enter'a basın.",
         "valueHelpEvents": "Sayılar, son 24 saatteki {noun} değerleridir. Bir değer yazın ve eklemek için Enter'a basın.",
         "valueHelpNone": "Son 24 saatte hiçbir {noun} {field} için bir değere sahip değil. Bir değer yazın ve eklemek için Enter'a basın.",
+        "valueHelpCountsFailed": "Sayılar yüklenemedi. Tekrar denemek için bu listeyi kapatıp açın veya eklemek için bir değer yazıp Enter'a basın.",
         "valueHelpFailed": "Değerler yüklenemedi. Tekrar denemek için bu listeyi kapatıp açın veya bir değer yazıp eklemek için Enter'a basın.",
         "valueHelpEventsCaseAdded": "Sayılar, son 24 saatteki {noun} değerleridir. Bir değer seçmek, burada listelenen ve yalnızca büyük/küçük harf farkıyla ondan ayrılan yazımları da ekler. Bir değer yazın ve eklemek için Enter'a basın."
       },
@@ -17048,7 +17047,10 @@
         "timesLastWeek": "geçen haftaki aynı pencerenin {factor} katından fazla",
         "pickField": "Bir alan seç",
         "pickLabel": "Bir etiket seç",
-        "thresholdWaits": "Önce yukarıda eksik olanı seç",
+        "waitsFieldValue": "Önce {row} satırında bir alan ve değer seçin",
+        "waitsLabelValue": "Önce {row} satırında bir etiket ve değer seçin",
+        "waitsValue": "Önce {row} satırında bir değer seçin",
+        "waitsMeasure": "Önce {row} satırında bir alan seçin",
         "aggOfMeasure": "{measure} için {agg}",
         "aggOfRate": "saniyedeki {metric} için {agg}"
       },

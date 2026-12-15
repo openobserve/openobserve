@@ -6050,7 +6050,6 @@
       "destination": {
         "row": "f00e0395d688a5b9",
         "rowNoTarget": "3b611c333c4c8d1a",
-        "usedBy": "96c7d106165459bf",
         "usedOnStream": "35c328faeb80ee48"
       },
       "duration": {
@@ -7450,10 +7449,13 @@
         "pickField": "f9e3e7edd8bdc918",
         "pickLabel": "9a287621b2f1c6ec",
         "shareOf": "4cf7d86a18c0d7d6",
-        "thresholdWaits": "235b2660031f536f",
         "timesLastWeek": "b03d2a830f24d5a3",
         "unusualChange": "ca11a1c60b98b82f",
         "unusualNumber": "6d5fbd5fe016dfe2",
+        "waitsFieldValue": "17c915e7887aab2f",
+        "waitsLabelValue": "da619da6c5e8a382",
+        "waitsMeasure": "2f4f10806d02fc81",
+        "waitsValue": "db580f028aff7040",
         "watch": "a71e757324467ccf",
         "where": "1daaa38f33cd860e"
       },
@@ -7469,6 +7471,7 @@
         "measure": "1853d8a2bc496a80",
         "patternOption": "89cb041d3a60aaa9",
         "value": "53b09e104f608daa",
+        "valueHelpCountsFailed": "081577835f97adde",
         "valueHelpEvents": "9f63c4923c8c4115",
         "valueHelpEventsCaseAdded": "81266cff41010169",
         "valueHelpFailed": "a5702874d34a7ed4",
@@ -7947,13 +7950,13 @@
         "sum": "09f5ffef28309853",
         "totalEvents": "de24a6570feda053"
       },
-      "hideSql": "8549276066e38e3b",
+      "hideSql": "144a322d11a6dd48",
       "hideVrlEditor": "2ce5c3d7bb78ba1a",
       "invalidCronExpression": "0bad36005df390e7",
       "noFunctions": "c7f20cbc29f453ec",
       "openFullEditor": "a628412f57c4d5d0",
       "pendingPeriod": "2af493229e83c15d",
-      "showSql": "7fece940250621eb",
+      "showSql": "093b12a60fc66769",
       "showVrlEditor": "29c76ebbeba27301",
       "sqlEditorHint": "2baade3739caad92",
       "sqlHavingRunsFirst": "1452e6928c15aa0d",
@@ -8151,7 +8154,6 @@
         "notify": "20ca5b77b9726ba8"
       },
       "needsFix": "1b2ac8d46c6ee466",
-      "noDestinationsYet": "bde289a3f3f4d861",
       "notify": {
         "help": "5407fd6df30a2d7e",
         "title": "f7a81659539984e7"

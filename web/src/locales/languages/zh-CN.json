@@ -13344,7 +13344,6 @@
       "whenUnusual": "异常时",
       "whenCombined": "告警组合时",
       "onSchedule": "按计划",
-      "noDestinationsYet": "尚无目标。添加一个以接收通知。",
       "dataTypes": {
         "logs": {
           "label": "日志"
@@ -15038,8 +15037,8 @@
     "selectStreamTypeFirst": "请先选择数据流类型",
     "previewEmptyState": "选择数据流以查看预览。",
     "queryConfig": {
-      "showSql": "显示 SQL",
-      "hideSql": "隐藏 SQL",
+      "showSql": "显示生成的 SQL",
+      "hideSql": "隐藏生成的 SQL",
       "editAsSql": "以 SQL 编辑",
       "sqlPreviewEmpty": "选择数据流和度量以查看 SQL。",
       "aggregationFunction": "度量",
@@ -16848,7 +16847,6 @@
       "destination": {
         "row": "{name} · {type} · {target}",
         "rowNoTarget": "{name} · {type}",
-        "usedBy": "尚未被任何告警使用 | 被 {count} 个告警使用 | 被 {count} 个告警使用",
         "usedOnStream": "被此数据流上的 {count} 个告警使用 | 被此数据流上的 {count} 个告警使用"
       },
       "window": {
@@ -17015,6 +17013,7 @@
         "valueHelpSeries": "数字表示过去 24 小时内出现的序列数量。输入一个值，或类似 {example} 的模式，然后按 Enter 添加。",
         "valueHelpEvents": "数字表示过去 24 小时内的 {noun} 数量。输入一个值并按 Enter 添加。",
         "valueHelpNone": "过去 24 小时内没有 {noun} 在 {field} 上有值。输入一个值并按 Enter 添加。",
+        "valueHelpCountsFailed": "无法加载数值。请关闭并重新打开此列表以重试，或输入值后按 Enter 添加。",
         "valueHelpFailed": "无法加载这些值。请关闭并重新打开此列表以重试，或输入一个值并按 Enter 添加。",
         "valueHelpEventsCaseAdded": "数字表示过去 24 小时内的 {noun} 数量。选择某个值还会同时添加此处列出的、与其仅大小写不同的拼写。输入一个值并按 Enter 添加。"
       },
@@ -17048,7 +17047,10 @@
         "timesLastWeek": "超过上周同一时间窗口的 {factor} 倍",
         "pickField": "选择字段",
         "pickLabel": "选择标签",
-        "thresholdWaits": "请先选择上方缺失的内容",
+        "waitsFieldValue": "请先在 {row} 中选择字段和值",
+        "waitsLabelValue": "请先在 {row} 中选择标签和值",
+        "waitsValue": "请先在 {row} 中选择值",
+        "waitsMeasure": "请先在 {row} 中选择字段",
         "aggOfMeasure": "{measure} 的 {agg}",
         "aggOfRate": "每秒 {metric} 的 {agg}"
       },

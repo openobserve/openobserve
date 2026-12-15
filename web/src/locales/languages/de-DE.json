@@ -13344,7 +13344,6 @@
       "whenUnusual": "Bei Auffälligkeiten",
       "whenCombined": "Beim Kombinieren von Alarmen",
       "onSchedule": "Nach Zeitplan",
-      "noDestinationsYet": "Noch keine Ziele vorhanden. Fügen Sie eines hinzu, um benachrichtigt zu werden.",
       "dataTypes": {
         "logs": {
           "label": "Logs"
@@ -15038,8 +15037,8 @@
     "selectStreamTypeFirst": "Wählen Sie zuerst einen Stream-Typ",
     "previewEmptyState": "Wählen Sie einen Stream, um eine Vorschau anzuzeigen.",
     "queryConfig": {
-      "showSql": "SQL anzeigen",
-      "hideSql": "SQL ausblenden",
+      "showSql": "Generiertes SQL anzeigen",
+      "hideSql": "Generiertes SQL ausblenden",
       "editAsSql": "Als SQL bearbeiten",
       "sqlPreviewEmpty": "Wählen Sie einen Stream und eine Messgröße, um das SQL anzuzeigen.",
       "aggregationFunction": "Messgröße",
@@ -16848,7 +16847,6 @@
       "destination": {
         "row": "{name} · {type} · {target}",
         "rowNoTarget": "{name} · {type}",
-        "usedBy": "Noch von keinem Alarm verwendet | Von {count} Alarm verwendet | Von {count} Alarmen verwendet",
         "usedOnStream": "Von {count} Alarm auf diesem Stream verwendet | Von {count} Alarmen auf diesem Stream verwendet"
       },
       "window": {
@@ -17015,6 +17013,7 @@
         "valueHelpSeries": "Zahlen sind Zeitreihen, die in den letzten 24 Stunden gesehen wurden. Geben Sie einen Wert oder ein Muster wie {example} ein und drücken Sie die Eingabetaste, um ihn hinzuzufügen.",
         "valueHelpEvents": "Zahlen sind {noun} in den letzten 24 Stunden. Geben Sie einen Wert ein und drücken Sie die Eingabetaste, um ihn hinzuzufügen.",
         "valueHelpNone": "Keine {noun} haben in den letzten 24 Stunden einen Wert für {field}. Geben Sie einen Wert ein und drücken Sie die Eingabetaste, um ihn hinzuzufügen.",
+        "valueHelpCountsFailed": "Die Zahlen konnten nicht geladen werden. Schließen und öffnen Sie diese Liste erneut, um es noch einmal zu versuchen, oder geben Sie einen Wert ein und drücken Sie die Eingabetaste, um ihn hinzuzufügen.",
         "valueHelpFailed": "Die Werte konnten nicht geladen werden. Schließen und öffnen Sie diese Liste, um es erneut zu versuchen, oder geben Sie einen Wert ein und drücken Sie die Eingabetaste, um ihn hinzuzufügen.",
         "valueHelpEventsCaseAdded": "Zahlen sind {noun} in den letzten 24 Stunden. Wenn Sie einen Wert auswählen, werden auch alle hier aufgeführten Schreibweisen hinzugefügt, die sich nur in der Groß-/Kleinschreibung unterscheiden. Geben Sie einen Wert ein und drücken Sie die Eingabetaste, um ihn hinzuzufügen."
       },
@@ -17048,7 +17047,10 @@
         "timesLastWeek": "mehr als das {factor}-Fache desselben Zeitfensters in der letzten Woche",
         "pickField": "Feld auswählen",
         "pickLabel": "Label auswählen",
-        "thresholdWaits": "Zuerst das oben Fehlende auswählen",
+        "waitsFieldValue": "Wählen Sie zuerst ein Feld und einen Wert in {row} aus",
+        "waitsLabelValue": "Wählen Sie zuerst ein Label und einen Wert in {row} aus",
+        "waitsValue": "Wählen Sie zuerst einen Wert in {row} aus",
+        "waitsMeasure": "Wählen Sie zuerst ein Feld in {row} aus",
         "aggOfMeasure": "{agg} von {measure}",
         "aggOfRate": "{agg} von {metric} pro Sekunde"
       },

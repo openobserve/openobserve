@@ -13344,7 +13344,6 @@
       "whenUnusual": "Quando è insolito",
       "whenCombined": "Quando gli avvisi si combinano",
       "onSchedule": "A intervalli pianificati",
-      "noDestinationsYet": "Ancora nessuna destinazione. Aggiungine una per ricevere notifiche.",
       "dataTypes": {
         "logs": {
           "label": "Log"
@@ -15038,8 +15037,8 @@
     "selectStreamTypeFirst": "Seleziona prima un tipo di stream",
     "previewEmptyState": "Scegli uno stream per vedere un'anteprima.",
     "queryConfig": {
-      "showSql": "Mostra SQL",
-      "hideSql": "Nascondi SQL",
+      "showSql": "Mostra SQL generato",
+      "hideSql": "Nascondi SQL generato",
       "editAsSql": "Modifica come SQL",
       "sqlPreviewEmpty": "Scegli uno stream e una misura per vedere l'SQL.",
       "aggregationFunction": "Misura",
@@ -16848,7 +16847,6 @@
       "destination": {
         "row": "{name} · {type} · {target}",
         "rowNoTarget": "{name} · {type}",
-        "usedBy": "Non ancora utilizzata da alcun avviso | Utilizzata da {count} avviso | Utilizzata da {count} avvisi",
         "usedOnStream": "Utilizzata da {count} avviso su questo stream | Utilizzata da {count} avvisi su questo stream"
       },
       "window": {
@@ -17015,6 +17013,7 @@
         "valueHelpSeries": "I numeri sono serie viste nelle ultime 24 ore. Digita un valore o un pattern come {example} e premi Invio per aggiungerlo.",
         "valueHelpEvents": "I numeri sono {noun} nelle ultime 24 ore. Digita un valore e premi Invio per aggiungerlo.",
         "valueHelpNone": "Non ci sono {noun} con un valore per {field} nelle ultime 24 ore. Digita un valore e premi Invio per aggiungerlo.",
+        "valueHelpCountsFailed": "Impossibile caricare i numeri. Chiudi e riapri questo elenco per riprovare, oppure digita un valore e premi Invio per aggiungerlo.",
         "valueHelpFailed": "Impossibile caricare i valori. Chiudi e riapri questo elenco per riprovare, oppure digita un valore e premi Invio per aggiungerlo.",
         "valueHelpEventsCaseAdded": "I numeri sono {noun} nelle ultime 24 ore. Scegliendo un valore si aggiunge anche qualsiasi variante elencata qui che differisce solo per maiuscole/minuscole. Digita un valore e premi Invio per aggiungerlo."
       },
@@ -17048,7 +17047,10 @@
         "timesLastWeek": "più di {factor} volte la stessa finestra della settimana scorsa",
         "pickField": "Seleziona un campo",
         "pickLabel": "Seleziona un'etichetta",
-        "thresholdWaits": "Seleziona prima ciò che manca sopra",
+        "waitsFieldValue": "Seleziona prima un campo e un valore in {row}",
+        "waitsLabelValue": "Seleziona prima un'etichetta e un valore in {row}",
+        "waitsValue": "Seleziona prima un valore in {row}",
+        "waitsMeasure": "Seleziona prima un campo in {row}",
         "aggOfMeasure": "{agg} di {measure}",
         "aggOfRate": "{agg} di {metric} al secondo"
       },

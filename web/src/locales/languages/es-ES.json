@@ -13344,7 +13344,6 @@
       "whenUnusual": "Cuando es inusual",
       "whenCombined": "Cuando se combinan alertas",
       "onSchedule": "De forma programada",
-      "noDestinationsYet": "Aún no hay destinos. Añade uno para recibir notificaciones.",
       "dataTypes": {
         "logs": {
           "label": "Logs"
@@ -15038,8 +15037,8 @@
     "selectStreamTypeFirst": "Selecciona primero un tipo de stream",
     "previewEmptyState": "Elige un stream para ver una vista previa.",
     "queryConfig": {
-      "showSql": "Mostrar SQL",
-      "hideSql": "Ocultar SQL",
+      "showSql": "Mostrar SQL generado",
+      "hideSql": "Ocultar SQL generado",
       "editAsSql": "Editar como SQL",
       "sqlPreviewEmpty": "Elige un stream y una medida para ver el SQL.",
       "aggregationFunction": "Medida",
@@ -16848,7 +16847,6 @@
       "destination": {
         "row": "{name} · {type} · {target}",
         "rowNoTarget": "{name} · {type}",
-        "usedBy": "Aún no lo usa ninguna alerta | Lo usa {count} alerta | Lo usan {count} alertas",
         "usedOnStream": "Lo usa {count} alerta en este stream | Lo usan {count} alertas en este stream"
       },
       "window": {
@@ -17015,6 +17013,7 @@
         "valueHelpSeries": "Los números son series vistas en las últimas 24 horas. Escribe un valor o un patrón como {example} y pulsa Enter para añadirlo.",
         "valueHelpEvents": "Los números son {noun} en las últimas 24 horas. Escribe un valor y pulsa Enter para añadirlo.",
         "valueHelpNone": "No hay {noun} con valor para {field} en las últimas 24 horas. Escribe un valor y pulsa Enter para añadirlo.",
+        "valueHelpCountsFailed": "No se pudieron cargar los números. Cierre y vuelva a abrir esta lista para intentarlo de nuevo, o escriba un valor y pulse Intro para añadirlo.",
         "valueHelpFailed": "No se pudieron cargar los valores. Cierra y abre esta lista para intentarlo de nuevo, o escribe un valor y pulsa Enter para añadirlo.",
         "valueHelpEventsCaseAdded": "Los números son {noun} en las últimas 24 horas. Al elegir un valor, también se añade cualquier grafía que aparezca aquí y que difiera de él solo en mayúsculas y minúsculas. Escribe un valor y pulsa Enter para añadirlo."
       },
@@ -17048,7 +17047,10 @@
         "timesLastWeek": "más de {factor} veces la misma ventana de la semana pasada",
         "pickField": "Elige un campo",
         "pickLabel": "Elige una etiqueta",
-        "thresholdWaits": "Elige primero lo que falta arriba",
+        "waitsFieldValue": "Seleccione primero un campo y un valor en {row}",
+        "waitsLabelValue": "Seleccione primero una etiqueta y un valor en {row}",
+        "waitsValue": "Seleccione primero un valor en {row}",
+        "waitsMeasure": "Seleccione primero un campo en {row}",
         "aggOfMeasure": "{agg} de {measure}",
         "aggOfRate": "{agg} de {metric} por segundo"
       },

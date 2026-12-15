@@ -13339,7 +13339,6 @@
       "whenUnusual": "出現異常時",
       "whenCombined": "警示合併時",
       "onSchedule": "依排程",
-      "noDestinationsYet": "尚無目標。新增一個即可接收通知。",
       "dataTypes": {
         "logs": {
           "label": "日誌"
@@ -15033,8 +15032,8 @@
     "selectStreamTypeFirst": "請先選擇串流類型",
     "previewEmptyState": "選擇串流以查看預覽。",
     "queryConfig": {
-      "showSql": "顯示 SQL",
-      "hideSql": "隱藏 SQL",
+      "showSql": "顯示產生的 SQL",
+      "hideSql": "隱藏產生的 SQL",
       "editAsSql": "以 SQL 編輯",
       "sqlPreviewEmpty": "選擇串流與度量以查看 SQL。",
       "aggregationFunction": "度量",
@@ -16843,7 +16842,6 @@
       "destination": {
         "row": "{name} · {type} · {target}",
         "rowNoTarget": "{name} · {type}",
-        "usedBy": "尚未被任何警示使用 | 已被 {count} 個警示使用 | 已被 {count} 個警示使用",
         "usedOnStream": "已被此串流上的 {count} 個警示使用 | 已被此串流上的 {count} 個警示使用"
       },
       "window": {
@@ -17010,6 +17008,7 @@
         "valueHelpSeries": "數字代表過去 24 小時內出現的序列。輸入值或類似 {example} 的模式，然後按 Enter 鍵將其加入。",
         "valueHelpEvents": "數字代表過去 24 小時內的 {noun}。輸入值並按 Enter 鍵將其加入。",
         "valueHelpNone": "過去 24 小時內沒有 {noun} 在 {field} 上有值。輸入值並按 Enter 鍵將其加入。",
+        "valueHelpCountsFailed": "無法載入數值。請關閉並重新開啟此清單以重試，或輸入值後按 Enter 新增。",
         "valueHelpFailed": "無法載入值。請關閉並重新開啟此清單以再試一次，或輸入值並按 Enter 鍵將其加入。",
         "valueHelpEventsCaseAdded": "數字代表過去 24 小時內的 {noun}。選取值時，也會加入此處列出、僅大小寫與之不同的任何拼寫。輸入值並按 Enter 鍵將其加入。"
       },
@@ -17043,7 +17042,10 @@
         "timesLastWeek": "超過上週同一時間段的 {factor} 倍",
         "pickField": "選擇欄位",
         "pickLabel": "選擇標籤",
-        "thresholdWaits": "請先選擇上方缺少的項目",
+        "waitsFieldValue": "請先在 {row} 中選擇欄位和值",
+        "waitsLabelValue": "請先在 {row} 中選擇標籤和值",
+        "waitsValue": "請先在 {row} 中選擇值",
+        "waitsMeasure": "請先在 {row} 中選擇欄位",
         "aggOfMeasure": "{measure} 的 {agg}",
         "aggOfRate": "每秒 {metric} 的 {agg}"
       },

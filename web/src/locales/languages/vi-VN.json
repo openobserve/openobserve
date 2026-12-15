@@ -13344,7 +13344,6 @@
       "whenUnusual": "Khi bất thường",
       "whenCombined": "Khi cảnh báo kết hợp",
       "onSchedule": "Theo lịch",
-      "noDestinationsYet": "Chưa có đích nào. Thêm một đích để nhận thông báo.",
       "dataTypes": {
         "logs": {
           "label": "Nhật ký"
@@ -15038,8 +15037,8 @@
     "selectStreamTypeFirst": "Chọn loại stream trước",
     "previewEmptyState": "Chọn một stream để xem bản xem trước.",
     "queryConfig": {
-      "showSql": "Hiển thị SQL",
-      "hideSql": "Ẩn SQL",
+      "showSql": "Hiển thị SQL đã tạo",
+      "hideSql": "Ẩn SQL đã tạo",
       "editAsSql": "Chỉnh sửa dưới dạng SQL",
       "sqlPreviewEmpty": "Chọn một stream và một phép đo để xem SQL.",
       "aggregationFunction": "Phép đo",
@@ -16848,7 +16847,6 @@
       "destination": {
         "row": "{name} · {type} · {target}",
         "rowNoTarget": "{name} · {type}",
-        "usedBy": "Chưa được cảnh báo nào sử dụng | Được {count} cảnh báo sử dụng | Được {count} cảnh báo sử dụng",
         "usedOnStream": "Được {count} cảnh báo trên stream này sử dụng | Được {count} cảnh báo trên stream này sử dụng"
       },
       "window": {
@@ -17015,6 +17013,7 @@
         "valueHelpSeries": "Các con số là các chuỗi được thấy trong 24 giờ qua. Nhập một giá trị hoặc một mẫu như {example}, rồi nhấn Enter để thêm.",
         "valueHelpEvents": "Các con số là {noun} trong 24 giờ qua. Nhập một giá trị và nhấn Enter để thêm.",
         "valueHelpNone": "Không có {noun} nào có giá trị cho {field} trong 24 giờ qua. Nhập một giá trị và nhấn Enter để thêm.",
+        "valueHelpCountsFailed": "Không thể tải các số. Đóng và mở lại danh sách này để thử lại, hoặc nhập một giá trị và nhấn Enter để thêm.",
         "valueHelpFailed": "Không thể tải các giá trị. Đóng và mở lại danh sách này để thử lại, hoặc nhập một giá trị và nhấn Enter để thêm.",
         "valueHelpEventsCaseAdded": "Các con số là {noun} trong 24 giờ qua. Khi chọn một giá trị, hệ thống cũng thêm mọi cách viết được liệt kê ở đây chỉ khác nó về chữ hoa/chữ thường. Nhập một giá trị và nhấn Enter để thêm."
       },
@@ -17048,7 +17047,10 @@
         "timesLastWeek": "hơn {factor} lần so với cùng khung thời gian tuần trước",
         "pickField": "Chọn một trường",
         "pickLabel": "Chọn một nhãn",
-        "thresholdWaits": "Trước tiên hãy chọn những gì còn thiếu ở trên",
+        "waitsFieldValue": "Chọn một trường và giá trị trong {row} trước",
+        "waitsLabelValue": "Chọn một nhãn và giá trị trong {row} trước",
+        "waitsValue": "Chọn một giá trị trong {row} trước",
+        "waitsMeasure": "Chọn một trường trong {row} trước",
         "aggOfMeasure": "{agg} của {measure}",
         "aggOfRate": "{agg} của {metric} mỗi giây"
       },

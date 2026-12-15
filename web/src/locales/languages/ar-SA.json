@@ -13344,7 +13344,6 @@
       "whenUnusual": "عند الشذوذ",
       "whenCombined": "عند دمج التنبيهات",
       "onSchedule": "وفق جدول زمني",
-      "noDestinationsYet": "لا توجد وجهات بعد. أضف وجهة لتلقّي الإشعارات.",
       "dataTypes": {
         "logs": {
           "label": "السجلات"
@@ -15038,8 +15037,8 @@
     "selectStreamTypeFirst": "اختر نوع التدفق أولا",
     "previewEmptyState": "اختر تدفقًا لرؤية المعاينة.",
     "queryConfig": {
-      "showSql": "إظهار SQL",
-      "hideSql": "إخفاء SQL",
+      "showSql": "إظهار SQL المُولَّد",
+      "hideSql": "إخفاء SQL المُولَّد",
       "editAsSql": "تحرير كـ SQL",
       "sqlPreviewEmpty": "اختر تدفقًا وقياسًا لرؤية SQL.",
       "aggregationFunction": "القياس",
@@ -16848,7 +16847,6 @@
       "destination": {
         "row": "{name} · {type} · {target}",
         "rowNoTarget": "{name} · {type}",
-        "usedBy": "لم يُستخدم في أي تنبيه بعد | يُستخدم في {count} تنبيه | يُستخدم في {count} تنبيهات",
         "usedOnStream": "يُستخدم في {count} تنبيه على هذا التدفق | يُستخدم في {count} تنبيهات على هذا التدفق"
       },
       "window": {
@@ -17015,6 +17013,7 @@
         "valueHelpSeries": "الأرقام هي السلاسل الظاهرة خلال آخر 24 ساعة. اكتب قيمة، أو نمطًا مثل {example}، واضغط على Enter للإضافة.",
         "valueHelpEvents": "تمثل الأرقام {noun} خلال آخر 24 ساعة. اكتب قيمة واضغط على Enter للإضافة.",
         "valueHelpNone": "لا يوجد لدى أي من {noun} قيمة للحقل {field} خلال آخر 24 ساعة. اكتب قيمة واضغط على Enter للإضافة.",
+        "valueHelpCountsFailed": "تعذر تحميل الأرقام. أغلق هذه القائمة وافتحها للمحاولة مرة أخرى، أو اكتب قيمة واضغط على Enter لإضافتها.",
         "valueHelpFailed": "تعذر تحميل القيم. أغلق هذه القائمة وافتحها لإعادة المحاولة، أو اكتب قيمة واضغط على Enter للإضافة.",
         "valueHelpEventsCaseAdded": "تمثل الأرقام {noun} خلال آخر 24 ساعة. يؤدي اختيار قيمة أيضًا إلى إضافة أي تهجئة مدرجة هنا لا تختلف عنها إلا في حالة الأحرف. اكتب قيمة واضغط على Enter للإضافة."
       },
@@ -17048,7 +17047,10 @@
         "timesLastWeek": "أكثر من {factor} أضعاف النافذة نفسها الأسبوع الماضي",
         "pickField": "اختر حقلًا",
         "pickLabel": "اختر تسمية",
-        "thresholdWaits": "اختر ما ينقص أعلاه أولًا",
+        "waitsFieldValue": "اختر حقلًا وقيمة في {row} أولًا",
+        "waitsLabelValue": "اختر تسمية وقيمة في {row} أولًا",
+        "waitsValue": "اختر قيمة في {row} أولًا",
+        "waitsMeasure": "اختر حقلًا في {row} أولًا",
         "aggOfMeasure": "{agg} لـ {measure}",
         "aggOfRate": "{agg} لـ {metric} في الثانية"
       },

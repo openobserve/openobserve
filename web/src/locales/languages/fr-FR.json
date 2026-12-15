@@ -13344,7 +13344,6 @@
       "whenUnusual": "En cas d'anomalie",
       "whenCombined": "Quand les alertes se combinent",
       "onSchedule": "Planifié",
-      "noDestinationsYet": "Aucune destination pour le moment. Ajoutez-en une pour recevoir des notifications.",
       "dataTypes": {
         "logs": {
           "label": "Logs"
@@ -15038,8 +15037,8 @@
     "selectStreamTypeFirst": "Sélectionnez d'abord un type de flux",
     "previewEmptyState": "Sélectionnez un flux pour voir un aperçu.",
     "queryConfig": {
-      "showSql": "Afficher le SQL",
-      "hideSql": "Masquer le SQL",
+      "showSql": "Afficher le SQL généré",
+      "hideSql": "Masquer le SQL généré",
       "editAsSql": "Modifier en SQL",
       "sqlPreviewEmpty": "Sélectionnez un flux et une mesure pour voir le SQL.",
       "aggregationFunction": "Mesure",
@@ -16848,7 +16847,6 @@
       "destination": {
         "row": "{name} · {type} · {target}",
         "rowNoTarget": "{name} · {type}",
-        "usedBy": "Utilisée par aucune alerte pour l'instant | Utilisée par {count} alerte | Utilisée par {count} alertes",
         "usedOnStream": "Utilisée par {count} alerte sur ce flux | Utilisée par {count} alertes sur ce flux"
       },
       "window": {
@@ -17015,6 +17013,7 @@
         "valueHelpSeries": "Les nombres correspondent aux séries vues au cours des 24 dernières heures. Saisissez une valeur, ou un motif comme {example}, et appuyez sur Entrée pour l'ajouter.",
         "valueHelpEvents": "Les nombres correspondent aux {noun} des 24 dernières heures. Saisissez une valeur et appuyez sur Entrée pour l'ajouter.",
         "valueHelpNone": "Aucune valeur pour {field} dans les {noun} des 24 dernières heures. Saisissez une valeur et appuyez sur Entrée pour l'ajouter.",
+        "valueHelpCountsFailed": "Impossible de charger les nombres. Fermez et rouvrez cette liste pour réessayer, ou saisissez une valeur et appuyez sur Entrée pour l'ajouter.",
         "valueHelpFailed": "Impossible de charger les valeurs. Fermez puis rouvrez cette liste pour réessayer, ou saisissez une valeur et appuyez sur Entrée pour l'ajouter.",
         "valueHelpEventsCaseAdded": "Les nombres correspondent aux {noun} des 24 dernières heures. Choisir une valeur ajoute aussi toute orthographe listée ici qui n'en diffère que par la casse. Saisissez une valeur et appuyez sur Entrée pour l'ajouter."
       },
@@ -17048,7 +17047,10 @@
         "timesLastWeek": "plus de {factor} fois la même fenêtre la semaine dernière",
         "pickField": "Choisir un champ",
         "pickLabel": "Choisir une étiquette",
-        "thresholdWaits": "Choisissez d'abord ce qui manque ci-dessus",
+        "waitsFieldValue": "Choisissez d'abord un champ et une valeur dans {row}",
+        "waitsLabelValue": "Choisissez d'abord une étiquette et une valeur dans {row}",
+        "waitsValue": "Choisissez d'abord une valeur dans {row}",
+        "waitsMeasure": "Choisissez d'abord un champ dans {row}",
         "aggOfMeasure": "{agg} de {measure}",
         "aggOfRate": "{agg} de {metric} par seconde"
       },

@@ -13344,7 +13344,6 @@
       "whenUnusual": "비정상일 때",
       "whenCombined": "알림이 결합될 때",
       "onSchedule": "일정에 따라",
-      "noDestinationsYet": "아직 대상이 없습니다. 알림을 받으려면 대상을 추가하세요.",
       "dataTypes": {
         "logs": {
           "label": "로그"
@@ -15038,8 +15037,8 @@
     "selectStreamTypeFirst": "먼저 스트림 유형을 선택합니다.",
     "previewEmptyState": "스트림을 선택하면 미리보기가 표시됩니다.",
     "queryConfig": {
-      "showSql": "SQL 표시",
-      "hideSql": "SQL 숨기기",
+      "showSql": "생성된 SQL 표시",
+      "hideSql": "생성된 SQL 숨기기",
       "editAsSql": "SQL로 편집",
       "sqlPreviewEmpty": "스트림과 측정값을 선택하면 SQL이 표시됩니다.",
       "aggregationFunction": "측정값",
@@ -16848,7 +16847,6 @@
       "destination": {
         "row": "{name} · {type} · {target}",
         "rowNoTarget": "{name} · {type}",
-        "usedBy": "아직 어떤 알림에서도 사용되지 않음 | 알림 {count}개에서 사용 중 | 알림 {count}개에서 사용 중",
         "usedOnStream": "이 스트림의 알림 {count}개에서 사용 중 | 이 스트림의 알림 {count}개에서 사용 중"
       },
       "window": {
@@ -17015,6 +17013,7 @@
         "valueHelpSeries": "숫자는 지난 24시간 동안 확인된 시리즈입니다. 값을 입력하거나 {example}과 같은 패턴을 입력한 후 Enter를 눌러 추가하세요.",
         "valueHelpEvents": "숫자는 지난 24시간 동안의 {noun}입니다. 값을 입력하고 Enter를 눌러 추가하세요.",
         "valueHelpNone": "지난 24시간 동안 {field}에 대한 값이 있는 {noun}이(가) 없습니다. 값을 입력하고 Enter를 눌러 추가하세요.",
+        "valueHelpCountsFailed": "숫자를 불러올 수 없습니다. 이 목록을 닫았다가 다시 열어 시도하거나, 값을 입력하고 Enter를 눌러 추가하세요.",
         "valueHelpFailed": "값을 불러올 수 없습니다. 이 목록을 닫았다가 다시 열어 재시도하거나, 값을 입력하고 Enter를 눌러 추가하세요.",
         "valueHelpEventsCaseAdded": "숫자는 지난 24시간 동안의 {noun}입니다. 값을 선택하면 여기에 나열된 것 중 대소문자만 다른 철자도 함께 추가됩니다. 값을 입력하고 Enter를 눌러 추가하세요."
       },
@@ -17048,7 +17047,10 @@
         "timesLastWeek": "지난주 동일 기간의 {factor}배 이상",
         "pickField": "필드 선택",
         "pickLabel": "레이블 선택",
-        "thresholdWaits": "먼저 위에서 누락된 항목을 선택하세요",
+        "waitsFieldValue": "먼저 {row}에서 필드와 값을 선택하세요",
+        "waitsLabelValue": "먼저 {row}에서 레이블과 값을 선택하세요",
+        "waitsValue": "먼저 {row}에서 값을 선택하세요",
+        "waitsMeasure": "먼저 {row}에서 필드를 선택하세요",
         "aggOfMeasure": "{agg} ({measure} 기준)",
         "aggOfRate": "{agg} ({metric} 기준, 초당)"
       },

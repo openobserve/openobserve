@@ -13344,7 +13344,6 @@
       "whenUnusual": "Gdy nietypowo",
       "whenCombined": "Gdy alerty się łączą",
       "onSchedule": "Według harmonogramu",
-      "noDestinationsYet": "Brak miejsc docelowych. Dodaj jedno, aby otrzymywać powiadomienia.",
       "dataTypes": {
         "logs": {
           "label": "Logi"
@@ -15038,8 +15037,8 @@
     "selectStreamTypeFirst": "Najpierw wybierz typ strumienia",
     "previewEmptyState": "Wybierz strumień, aby zobaczyć podgląd.",
     "queryConfig": {
-      "showSql": "Pokaż SQL",
-      "hideSql": "Ukryj SQL",
+      "showSql": "Pokaż wygenerowany SQL",
+      "hideSql": "Ukryj wygenerowany SQL",
       "editAsSql": "Edytuj jako SQL",
       "sqlPreviewEmpty": "Wybierz strumień i miarę, aby zobaczyć SQL.",
       "aggregationFunction": "Miara",
@@ -16848,7 +16847,6 @@
       "destination": {
         "row": "{name} · {type} · {target}",
         "rowNoTarget": "{name} · {type}",
-        "usedBy": "Jeszcze nieużywane przez żaden alert | Używane przez {count} alert | Używane przez {count} alertów",
         "usedOnStream": "Używane przez {count} alert w tym strumieniu | Używane przez {count} alertów w tym strumieniu"
       },
       "window": {
@@ -17015,6 +17013,7 @@
         "valueHelpSeries": "Liczby oznaczają serie widziane w ciągu ostatnich 24 godzin. Wpisz wartość lub wzorzec, np. {example}, i naciśnij Enter, aby ją dodać.",
         "valueHelpEvents": "Liczby oznaczają {noun} z ostatnich 24 godzin. Wpisz wartość i naciśnij Enter, aby ją dodać.",
         "valueHelpNone": "Żadne {noun} nie mają wartości dla {field} w ciągu ostatnich 24 godzin. Wpisz wartość i naciśnij Enter, aby ją dodać.",
+        "valueHelpCountsFailed": "Nie udało się wczytać liczb. Zamknij i ponownie otwórz tę listę, aby spróbować jeszcze raz, albo wpisz wartość i naciśnij Enter, aby ją dodać.",
         "valueHelpFailed": "Nie udało się wczytać wartości. Zamknij i ponownie otwórz tę listę, aby spróbować ponownie, lub wpisz wartość i naciśnij Enter, aby ją dodać.",
         "valueHelpEventsCaseAdded": "Liczby oznaczają {noun} z ostatnich 24 godzin. Wybranie wartości dodaje też każdy wariant pisowni wymieniony tutaj, który różni się od niej tylko wielkością liter. Wpisz wartość i naciśnij Enter, aby ją dodać."
       },
@@ -17048,7 +17047,10 @@
         "timesLastWeek": "ponad {factor} razy więcej niż w tym samym oknie w zeszłym tygodniu",
         "pickField": "Wybierz pole",
         "pickLabel": "Wybierz etykietę",
-        "thresholdWaits": "Najpierw wybierz to, czego brakuje powyżej",
+        "waitsFieldValue": "Najpierw wybierz pole i wartość w {row}",
+        "waitsLabelValue": "Najpierw wybierz etykietę i wartość w {row}",
+        "waitsValue": "Najpierw wybierz wartość w {row}",
+        "waitsMeasure": "Najpierw wybierz pole w {row}",
         "aggOfMeasure": "{agg} dla {measure}",
         "aggOfRate": "{agg} dla {metric} na sekundę"
       },

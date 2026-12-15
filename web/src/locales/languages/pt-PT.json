@@ -13344,7 +13344,6 @@
       "whenUnusual": "Quando invulgar",
       "whenCombined": "Quando os alertas se combinam",
       "onSchedule": "De forma agendada",
-      "noDestinationsYet": "Ainda não há destinos. Adicione um para receber notificações.",
       "dataTypes": {
         "logs": {
           "label": "Logs"
@@ -15038,8 +15037,8 @@
     "selectStreamTypeFirst": "Selecione primeiro um tipo de stream",
     "previewEmptyState": "Escolha um stream para ver uma pré-visualização.",
     "queryConfig": {
-      "showSql": "Mostrar SQL",
-      "hideSql": "Ocultar SQL",
+      "showSql": "Mostrar SQL gerado",
+      "hideSql": "Ocultar SQL gerado",
       "editAsSql": "Editar como SQL",
       "sqlPreviewEmpty": "Escolha um stream e uma medida para ver o SQL.",
       "aggregationFunction": "Medida",
@@ -16848,7 +16847,6 @@
       "destination": {
         "row": "{name} · {type} · {target}",
         "rowNoTarget": "{name} · {type}",
-        "usedBy": "Ainda não é usado por nenhum alerta | Usado por {count} alerta | Usado por {count} alertas",
         "usedOnStream": "Usado por {count} alerta neste stream | Usado por {count} alertas neste stream"
       },
       "window": {
@@ -17015,6 +17013,7 @@
         "valueHelpSeries": "Os números são séries vistas nas últimas 24 horas. Introduza um valor, ou um padrão como {example}, e prima Enter para o adicionar.",
         "valueHelpEvents": "Os números são {noun} nas últimas 24 horas. Introduza um valor e prima Enter para o adicionar.",
         "valueHelpNone": "Não há {noun} com um valor para {field} nas últimas 24 horas. Introduza um valor e prima Enter para o adicionar.",
+        "valueHelpCountsFailed": "Não foi possível carregar os números. Feche e reabra esta lista para tentar novamente, ou escreva um valor e prima Enter para o adicionar.",
         "valueHelpFailed": "Não foi possível carregar os valores. Feche e abra esta lista para tentar novamente, ou introduza um valor e prima Enter para o adicionar.",
         "valueHelpEventsCaseAdded": "Os números são {noun} nas últimas 24 horas. Escolher um valor também adiciona qualquer grafia listada aqui que difira apenas em maiúsculas/minúsculas. Introduza um valor e prima Enter para o adicionar."
       },
@@ -17048,7 +17047,10 @@
         "timesLastWeek": "mais de {factor} vezes a mesma janela da semana passada",
         "pickField": "Escolha um campo",
         "pickLabel": "Escolha uma etiqueta",
-        "thresholdWaits": "Escolha primeiro o que falta acima",
+        "waitsFieldValue": "Escolha primeiro um campo e um valor em {row}",
+        "waitsLabelValue": "Escolha primeiro uma etiqueta e um valor em {row}",
+        "waitsValue": "Escolha primeiro um valor em {row}",
+        "waitsMeasure": "Escolha primeiro um campo em {row}",
         "aggOfMeasure": "{agg} de {measure}",
         "aggOfRate": "{agg} de {metric} por segundo"
       },

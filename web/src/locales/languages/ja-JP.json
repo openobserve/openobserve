@@ -13344,7 +13344,6 @@
       "whenUnusual": "異常時",
       "whenCombined": "アラート結合時",
       "onSchedule": "スケジュール",
-      "noDestinationsYet": "宛先がまだありません。通知を受け取るには追加してください。",
       "dataTypes": {
         "logs": {
           "label": "ログ"
@@ -15038,8 +15037,8 @@
     "selectStreamTypeFirst": "最初にストリームタイプを選択してください",
     "previewEmptyState": "プレビューを表示するにはストリームを選択してください。",
     "queryConfig": {
-      "showSql": "SQL を表示",
-      "hideSql": "SQL を非表示",
+      "showSql": "生成された SQL を表示",
+      "hideSql": "生成された SQL を非表示",
       "editAsSql": "SQL として編集",
       "sqlPreviewEmpty": "SQL を表示するには、ストリームとメジャーを選択してください。",
       "aggregationFunction": "メジャー",
@@ -16848,7 +16847,6 @@
       "destination": {
         "row": "{name} · {type} · {target}",
         "rowNoTarget": "{name} · {type}",
-        "usedBy": "まだどのアラートでも使用されていません | {count} 件のアラートで使用中 | {count} 件のアラートで使用中",
         "usedOnStream": "このストリームの {count} 件のアラートで使用中 | このストリームの {count} 件のアラートで使用中"
       },
       "window": {
@@ -17015,6 +17013,7 @@
         "valueHelpSeries": "数値は過去24時間に確認された系列です。値を入力するか、{example} のようなパターンを入力して Enter を押すと追加できます。",
         "valueHelpEvents": "数値は過去24時間の {noun} です。値を入力して Enter を押すと追加できます。",
         "valueHelpNone": "過去24時間に {field} の値を持つ {noun} はありません。値を入力して Enter を押すと追加できます。",
+        "valueHelpCountsFailed": "数値を読み込めませんでした。このリストを閉じて再度開いてやり直すか、値を入力して Enter を押して追加してください。",
         "valueHelpFailed": "値を読み込めませんでした。このリストを閉じて開き直して再試行するか、値を入力して Enter を押して追加してください。",
         "valueHelpEventsCaseAdded": "数値は過去24時間の {noun} です。値を選択すると、ここに一覧表示されているスペルで大文字小文字だけが異なるものもあわせて追加されます。値を入力して Enter を押すと追加できます。"
       },
@@ -17048,7 +17047,10 @@
         "timesLastWeek": "先週の同じ時間帯の{factor}倍超",
         "pickField": "フィールドを選択",
         "pickLabel": "ラベルを選択",
-        "thresholdWaits": "先に上の不足項目を選択してください",
+        "waitsFieldValue": "先に {row} でフィールドと値を選択してください",
+        "waitsLabelValue": "先に {row} でラベルと値を選択してください",
+        "waitsValue": "先に {row} で値を選択してください",
+        "waitsMeasure": "先に {row} でフィールドを選択してください",
         "aggOfMeasure": "{measure}の{agg}",
         "aggOfRate": "1秒あたりの{metric}の{agg}"
       },

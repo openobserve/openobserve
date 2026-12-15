@@ -13342,7 +13342,6 @@
       "whenUnusual": "เมื่อผิดปกติ",
       "whenCombined": "เมื่อการแจ้งเตือนรวมกัน",
       "onSchedule": "ตามกำหนดเวลา",
-      "noDestinationsYet": "ยังไม่มีปลายทาง. เพิ่มปลายทางเพื่อรับการแจ้งเตือน.",
       "dataTypes": {
         "logs": {
           "label": "ล็อก"
@@ -15036,8 +15035,8 @@
     "selectStreamTypeFirst": "Select a stream type first",
     "previewEmptyState": "เลือกสตรีมเพื่อดูตัวอย่าง",
     "queryConfig": {
-      "showSql": "แสดง SQL",
-      "hideSql": "ซ่อน SQL",
+      "showSql": "แสดง SQL ที่สร้างขึ้น",
+      "hideSql": "ซ่อน SQL ที่สร้างขึ้น",
       "editAsSql": "แก้ไขเป็น SQL",
       "sqlPreviewEmpty": "เลือกสตรีมและการวัดเพื่อดู SQL",
       "aggregationFunction": "การวัด",
@@ -16846,7 +16845,6 @@
       "destination": {
         "row": "{name} · {type} · {target}",
         "rowNoTarget": "{name} · {type}",
-        "usedBy": "ยังไม่มีการแจ้งเตือนใดใช้งาน | ใช้งานโดยการแจ้งเตือนจำนวน {count} รายการ | ใช้งานโดยการแจ้งเตือนจำนวน {count} รายการ",
         "usedOnStream": "ใช้งานโดยการแจ้งเตือนจำนวน {count} รายการในสตรีมนี้ | ใช้งานโดยการแจ้งเตือนจำนวน {count} รายการในสตรีมนี้"
       },
       "window": {
@@ -17013,6 +17011,7 @@
         "valueHelpSeries": "ตัวเลขคือซีรีส์ที่พบใน 24 ชั่วโมงที่ผ่านมา พิมพ์ค่าหรือรูปแบบเช่น {example} แล้วกด Enter เพื่อเพิ่ม",
         "valueHelpEvents": "ตัวเลขคือ {noun} ใน 24 ชั่วโมงที่ผ่านมา พิมพ์ค่าแล้วกด Enter เพื่อเพิ่ม",
         "valueHelpNone": "ไม่มี {noun} ที่มีค่าสำหรับ {field} ใน 24 ชั่วโมงที่ผ่านมา พิมพ์ค่าแล้วกด Enter เพื่อเพิ่ม",
+        "valueHelpCountsFailed": "ไม่สามารถโหลดตัวเลขได้ ปิดและเปิดรายการนี้เพื่อลองอีกครั้ง หรือพิมพ์ค่าแล้วกด Enter เพื่อเพิ่ม",
         "valueHelpFailed": "ไม่สามารถโหลดค่าได้ ปิดและเปิดรายการนี้เพื่อลองอีกครั้ง หรือพิมพ์ค่าแล้วกด Enter เพื่อเพิ่ม",
         "valueHelpEventsCaseAdded": "ตัวเลขคือ {noun} ใน 24 ชั่วโมงที่ผ่านมา การเลือกค่าจะเพิ่มการสะกดที่แสดงอยู่ที่นี่ซึ่งต่างกันเพียงตัวพิมพ์เล็ก/ใหญ่ด้วย พิมพ์ค่าแล้วกด Enter เพื่อเพิ่ม"
       },
@@ -17046,7 +17045,10 @@
         "timesLastWeek": "มากกว่า {factor} เท่าของช่วงเวลาเดียวกันเมื่อสัปดาห์ที่แล้ว",
         "pickField": "เลือกฟิลด์",
         "pickLabel": "เลือกเลเบล",
-        "thresholdWaits": "เลือกสิ่งที่ขาดอยู่ด้านบนก่อน",
+        "waitsFieldValue": "เลือกฟิลด์และค่าใน {row} ก่อน",
+        "waitsLabelValue": "เลือกเลเบลและค่าใน {row} ก่อน",
+        "waitsValue": "เลือกค่าใน {row} ก่อน",
+        "waitsMeasure": "เลือกฟิลด์ใน {row} ก่อน",
         "aggOfMeasure": "{agg} ของ {measure}",
         "aggOfRate": "{agg} ของ {metric} ต่อวินาที"
       },

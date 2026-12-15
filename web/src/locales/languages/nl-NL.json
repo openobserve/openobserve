@@ -13344,7 +13344,6 @@
       "whenUnusual": "Wanneer ongebruikelijk",
       "whenCombined": "Wanneer alarmen combineren",
       "onSchedule": "Volgens schema",
-      "noDestinationsYet": "Nog geen bestemmingen. Voeg er een toe om meldingen te ontvangen.",
       "dataTypes": {
         "logs": {
           "label": "Logs"
@@ -15038,8 +15037,8 @@
     "selectStreamTypeFirst": "Selecteer eerst een streamtype",
     "previewEmptyState": "Kies een stream om een voorbeeld te zien.",
     "queryConfig": {
-      "showSql": "SQL tonen",
-      "hideSql": "SQL verbergen",
+      "showSql": "Gegenereerde SQL tonen",
+      "hideSql": "Gegenereerde SQL verbergen",
       "editAsSql": "Bewerken als SQL",
       "sqlPreviewEmpty": "Kies een stream en een meetwaarde om de SQL te zien.",
       "aggregationFunction": "Meetwaarde",
@@ -16848,7 +16847,6 @@
       "destination": {
         "row": "{name} · {type} · {target}",
         "rowNoTarget": "{name} · {type}",
-        "usedBy": "Nog door geen enkel alarm gebruikt | Door {count} alarm gebruikt | Door {count} alarmen gebruikt",
         "usedOnStream": "Gebruikt door {count} alarm op deze stream | Gebruikt door {count} alarmen op deze stream"
       },
       "window": {
@@ -17015,6 +17013,7 @@
         "valueHelpSeries": "Getallen zijn reeksen die in de afgelopen 24 uur zijn gezien. Typ een waarde of een patroon zoals {example} en druk op Enter om toe te voegen.",
         "valueHelpEvents": "Getallen zijn {noun} in de afgelopen 24 uur. Typ een waarde en druk op Enter om toe te voegen.",
         "valueHelpNone": "Geen {noun} hebben een waarde voor {field} in de afgelopen 24 uur. Typ een waarde en druk op Enter om toe te voegen.",
+        "valueHelpCountsFailed": "Kon de aantallen niet laden. Sluit deze lijst en open hem opnieuw om het nog eens te proberen, of typ een waarde en druk op Enter om deze toe te voegen.",
         "valueHelpFailed": "Kon de waarden niet laden. Sluit en open deze lijst om het opnieuw te proberen, of typ een waarde en druk op Enter om toe te voegen.",
         "valueHelpEventsCaseAdded": "Getallen zijn {noun} in de afgelopen 24 uur. Als je een waarde kiest, worden ook alle hier vermelde schrijfwijzen toegevoegd die alleen qua hoofdlettergebruik van die waarde verschillen. Typ een waarde en druk op Enter om toe te voegen."
       },
@@ -17048,7 +17047,10 @@
         "timesLastWeek": "meer dan {factor} keer hetzelfde venster van vorige week",
         "pickField": "Kies een veld",
         "pickLabel": "Kies een label",
-        "thresholdWaits": "Kies eerst wat hierboven ontbreekt",
+        "waitsFieldValue": "Kies eerst een veld en waarde in {row}",
+        "waitsLabelValue": "Kies eerst een label en waarde in {row}",
+        "waitsValue": "Kies eerst een waarde in {row}",
+        "waitsMeasure": "Kies eerst een veld in {row}",
         "aggOfMeasure": "{agg} van {measure}",
         "aggOfRate": "{agg} van {metric} per seconde"
       },
