@@ -50,7 +50,12 @@ export const CLOUD_FEATURES = [
   { name: 'Multitenancy', slug: 'multitenancy', beta: false, ha: false, expectedPath: '/docs/user-guide/account-administration/identity-and-access-management/organizations/' },
   { name: 'Dynamic Schema', slug: 'dynamic_schema', beta: false, ha: false, expectedPath: '/docs/' },
   { name: 'Multilingual GUI', slug: 'multilang_gui', beta: false, ha: false, expectedPath: '/docs/user-guide/account-administration/profile/language/' },
-  ...ENTERPRISE_FEATURES.map((feature) => ({ ...feature, ha: false })),
+  // With the assistant available (as on Cloud) its card routes to Home's AI tab instead of the docs.
+  ...ENTERPRISE_FEATURES.map((feature) =>
+    feature.slug === 'ai_assistant'
+      ? { ...feature, ha: false, expectedPath: undefined, opensInApp: true }
+      : { ...feature, ha: false },
+  ),
   CLOUD_ONLY_FEATURE,
 ];
 
@@ -81,6 +86,7 @@ export class EditionFeaturesPage {
     this.featureItems = this.dialog.locator('[data-test="enterprise-upgrade-feature-item"]');
 
     this.aiButton = page.locator('[data-test="menu-link-ai-item"]');
+    this.homeAiPanel = page.locator('[data-test="home-ai-panel"]');
   }
 
   /** An OSS build has no AI button at all, locked or not. */
@@ -246,6 +252,21 @@ export class EditionFeaturesPage {
     return this.clickAndCapturePopupUrl(this.getFeatureItem(name, cloudLayout));
   }
 
+  // The card navigates inside the app and closes the dialog, so reopen it for the cards after it.
+  async expectFeatureOpensInApp({ name }, cloudLayout = false) {
+    const item = this.getFeatureItem(name, cloudLayout);
+    await item.scrollIntoViewIfNeeded();
+    await item.click();
+    await expect(
+      this.dialog,
+      `"${name}" should close the dialog and open Home's AI tab; it routes in-app only when Autobot is available for the org`,
+    ).toBeHidden({ timeout: 10000 });
+    // Home drops its home_tab query on mount, so the open panel is the stable proof, not the URL.
+    await expect(this.homeAiPanel, `"${name}" should open Home's AI tab`).toBeVisible({ timeout: 15000 });
+    testLogger.info('Feature opened in app', { feature: name, url: this.page.url() });
+    await this.openDialog();
+  }
+
   // Soft link assertions, so one broken link reports alongside the rest.
   async validateEditionDialog({ buttonLabel, features, cloudLayout = false, featuresTitle, hero, heroLinkButtons }) {
     testLogger.step(`Verifying header button label: ${buttonLabel}`);
@@ -268,6 +289,10 @@ export class EditionFeaturesPage {
 
     testLogger.step('Verifying documentation link navigation for every feature');
     for (const feature of features) {
+      if (feature.opensInApp) {
+        await this.expectFeatureOpensInApp(feature, cloudLayout);
+        continue;
+      }
       const finalUrl = await this.captureFeatureLinkUrl(feature.name, cloudLayout);
       testLogger.info(`Feature link resolved`, { feature: feature.name, slug: feature.slug, finalUrl });
       expect
