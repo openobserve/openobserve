@@ -18,21 +18,20 @@ use o2_enterprise::enterprise::cloud::{billing_group, billing_invites, billing_i
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
 
 use crate::common::meta::http::HttpResponse;
 
-#[derive(Deserialize, ToSchema)]
+#[derive(Deserialize)]
 pub struct InviteRequest {
     org_id: String,
 }
 
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize)]
 pub struct MembershipResponse {
     membership: Option<MemberResponseItem>,
 }
 
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize)]
 pub struct MemberResponseItem {
     id: i32,
     payer_org_id: String,
@@ -44,7 +43,7 @@ pub struct MemberResponseItem {
     accepted_by: Option<String>,
 }
 
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize)]
 pub struct InviteResponseItem {
     id: i32,
     inviter_org_id: String,
@@ -54,7 +53,6 @@ pub struct InviteResponseItem {
     inviter_id: String,
     created_at: i64,
     expires_at: i64,
-    #[schema(value_type = String)]
     status: Status,
     token: String,
 }
@@ -65,25 +63,6 @@ async fn get_org_name(org_id: &str) -> String {
 }
 
 /// get invites for the org
-#[utoipa::path(
-    get,
-    path = "/{org_id}/billing_group/invites",
-    context_path = "/api",
-    operation_id = "ListBillingGroupInvites",
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-    ),
-    summary = "List invites for and from the org for billing groups",
-    description = "List invites for and from the org for billing groups",
-    security(("Authorization" = [])),
-    responses(
-        (status = 200, description = "Invites for and from the org", content_type = "application/json", body = Vec<InviteResponseItem>),
-    ),
-    tag = "Organizations",
-    extensions(("x-o2-ratelimit" = json!({"module": "Billings", "operation": "list"})), 
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn list_invites(Path(org_id): Path<String>) -> Response {
     match billing_invites::list_all_invites(&org_id).await {
         Ok(v) => {
@@ -114,31 +93,6 @@ pub async fn list_invites(Path(org_id): Path<String>) -> Response {
 }
 
 /// invite an org as a member
-#[utoipa::path(
-    post,
-    path = "/{org_id}/billing_group/invites",
-    context_path = "/api",
-    operation_id = "BillingGroupInvite",
-    summary = "invite an org as a billing group member",
-    description = "invite an org as a billing group member",
-    request_body(
-        content = inline(InviteRequest),
-        description = "invite request body",
-        content_type = "application/json",
-    ),
-    params(
-        ("org_id" = String, Path, description = "Inviter Organization id"),
-    ),
-    security(("Authorization" = [])),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = inline(HttpResponse)),
-        (status = 400, description = "Invalid request", content_type = "application/json")
-    ),
-    tag = "Organizations",
-    extensions(("x-o2-ratelimit" = json!({"module": "Billings", "operation": "create"})), 
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn invite(
     Headers(user_email): Headers<UserEmail>,
     Path(org_id): Path<String>,
@@ -188,27 +142,6 @@ pub async fn invite(
 }
 
 /// accept an invite as a member
-#[utoipa::path(
-    post,
-    path = "/{org_id}/billing_group/invites/{token}/accept",
-    context_path = "/api",
-    operation_id = "AcceptBillingGroupInvite",
-    summary = "accept an invite as a billing group member",
-    description = "accept an invite as a billing group member",
-    params(
-        ("org_id" = String, Path, description = "Invitee Organization id"),
-        ("token" = String, Path, description = "invite token"),
-    ),
-    security(("Authorization" = [])),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = inline(HttpResponse)),
-        (status = 400, description = "Invalid request", content_type = "application/json")
-    ),
-    tag = "Organizations",
-    extensions(("x-o2-ratelimit" = json!({"module": "Billings", "operation": "create"})), 
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn accept(
     Headers(user_email): Headers<UserEmail>,
     Path((org_id, token)): Path<(String, String)>,
@@ -222,27 +155,6 @@ pub async fn accept(
 }
 
 /// reject an invite as a member
-#[utoipa::path(
-    delete,
-    path = "/{org_id}/billing_group/invites/{token}/reject",
-    context_path = "/api",
-    operation_id = "RejectBillingGroupInvite",
-    summary = "reject an invite as a billing group member",
-    description = "reject an invite as a billing group member",
-    params(
-        ("org_id" = String, Path, description = "Invitee Organization id"),
-        ("token" = String, Path, description = "invite token"),
-    ),
-    security(("Authorization" = [])),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = inline(HttpResponse)),
-        (status = 400, description = "Invalid request", content_type = "application/json")
-    ),
-    tag = "Organizations",
-    extensions(("x-o2-ratelimit" = json!({"module": "Billings", "operation": "delete"})), 
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn reject(
     Headers(user_email): Headers<UserEmail>,
     Path((org_id, token)): Path<(String, String)>,
@@ -258,27 +170,6 @@ pub async fn reject(
 }
 
 /// remove a member org from own billing group
-#[utoipa::path(
-    delete,
-    path = "/{org_id}/billing_group/members/{member_org_id}",
-    context_path = "/api",
-    operation_id = "RemoveBillingGroupMember",
-    summary = "remove a member org from own billing group",
-    description = "remove a member org from own billing group, the member becomes a free org",
-    params(
-        ("org_id" = String, Path, description = "Payer Organization id"),
-        ("member_org_id" = String, Path, description = "Member Organization id"),
-    ),
-    security(("Authorization" = [])),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = inline(HttpResponse)),
-        (status = 400, description = "Invalid request", content_type = "application/json")
-    ),
-    tag = "Organizations",
-    extensions(("x-o2-ratelimit" = json!({"module": "Billings", "operation": "delete"})), 
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn remove_member(
     Headers(user_email): Headers<UserEmail>,
     Path((org_id, member_org_id)): Path<(String, String)>,
@@ -311,26 +202,6 @@ pub async fn remove_member(
 }
 
 /// leave own billing group as a member
-#[utoipa::path(
-    delete,
-    path = "/{org_id}/billing_group/membership",
-    context_path = "/api",
-    operation_id = "LeaveBillingGroup",
-    summary = "leave own billing group as a member",
-    description = "leave own billing group as a member, the org becomes a free org",
-    params(
-        ("org_id" = String, Path, description = "Member Organization id"),
-    ),
-    security(("Authorization" = [])),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = inline(HttpResponse)),
-        (status = 400, description = "Invalid request", content_type = "application/json")
-    ),
-    tag = "Organizations",
-    extensions(("x-o2-ratelimit" = json!({"module": "Billings", "operation": "delete"})), 
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn leave_group(
     Headers(user_email): Headers<UserEmail>,
     Path(org_id): Path<String>,
@@ -374,26 +245,6 @@ pub async fn leave_group(
 }
 
 /// get own membership
-#[utoipa::path(
-    get,
-    path = "/{org_id}/billing_group/membership",
-    context_path = "/api",
-    operation_id = "GetBIllingGRoupMembership",
-    summary = "get info about own billing group membership",
-    description = "get info about own billing group membership",
-    params(
-        ("org_id" = String, Path, description = "Organization id"),
-    ),
-    security(("Authorization" = [])),
-    responses(
-        (status = 200, description = "Billing group membership of the org", content_type = "application/json", body = MembershipResponse),
-        (status = 400, description = "Invalid request", content_type = "application/json")
-    ),
-    tag = "Organizations",
-    extensions(("x-o2-ratelimit" = json!({"module": "Billings", "operation": "list"})), 
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn check_membership(Path(org_id): Path<String>) -> Response {
     match billing_group::list_billing_membership_of(&org_id).await {
         Ok(Some(membership)) => {
@@ -421,26 +272,6 @@ pub async fn check_membership(Path(org_id): Path<String>) -> Response {
 }
 
 /// get members of self
-#[utoipa::path(
-    get,
-    path = "/{org_id}/billing_group/members",
-    context_path = "/api",
-    operation_id = "GetBIllingGRoupMembers",
-    summary = "get info about members of own billing group",
-    description = "get info about members of own billing group",
-    params(
-        ("org_id" = String, Path, description = "Organization id"),
-    ),
-    security(("Authorization" = [])),
-    responses(
-        (status = 200, description = "Members of the billing group", content_type = "application/json", body = Vec<MemberResponseItem>),
-        (status = 400, description = "Invalid request", content_type = "application/json")
-    ),
-    tag = "Organizations",
-    extensions(("x-o2-ratelimit" = json!({"module": "Billings", "operation": "list"})), 
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn check_members(Path(org_id): Path<String>) -> Response {
     let payer_org_name = get_org_name(&org_id).await;
 
