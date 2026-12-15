@@ -1550,7 +1550,6 @@
     "autoRefreshWithValue": "Automatisch verversen: {value}",
     "autoRefreshTrigger": "Auto: {interval}",
     "searchHistory": "Zoekgeschiedenis",
-    "usageCostHistory": "Gebruik & kostenhistorie",
     "createScheduledSearch": "Geplande zoekopdracht aanmaken",
     "listScheduledSearch": "Geplande zoekopdracht weergeven",
     "scheduleSearchJob": "Zoektaak plannen",
@@ -19468,11 +19467,11 @@
     "select_detect_at_option": "Selecteer een optie voor detecteren bij"
   },
   "search_history": {
-    "title": "Gebruik & kostenhistorie",
+    "title": "Zoekgeschiedenis",
     "get_history": "Geschiedenis ophalen",
     "executed_at": "Uitgevoerd op",
     "sql_query": "SQL-zoekopdracht",
-    "delayMessage": "Gebruik & kostenhistorie kan vertraagd zijn met"
+    "delayMessage": "De zoekgeschiedenis kan worden vertraagd door"
   },
   "correlation": {
     "unstableDimensionNote": "Instabiele dimensie - verandert bij herstart van pod. Standaard: alle waarden.",
@@ -25147,7 +25146,7 @@
       "nodes": "Knopen",
       "modelPricing": "Modelprijzen",
       "searchSchedulers": "Planners voor zoektaken",
-      "searchHistory": "Gebruik & kostenhistorie",
+      "searchHistory": "Zoekgeschiedenis",
       "sessions": "Sessies",
       "evalTemplates": "Online evaluaties — Sjablonen",
       "scorers": "Online evaluaties — Scorers",
@@ -25242,7 +25241,7 @@
       "alertSourcesRefresh": "Lijst vernieuwen",
       "alertTemplatesAdd": "Nieuwe sjabloon toevoegen",
       "alertTemplatesRefresh": "Lijst verversen",
-      "logsSearchHistory": "Gebruik & kostenhistorie openen",
+      "logsSearchHistory": "Zoekgeschiedenis openen",
       "alertsImport": "Alarm importeren",
       "panelEditorRun": "Query uitvoeren/toepassen",
       "panelEditorSave": "Opslaan en verder bewerken",
