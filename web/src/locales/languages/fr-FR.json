@@ -16704,11 +16704,11 @@
     "select_detect_at_option": "Veuillez sélectionner une option de détection"
   },
   "search_history": {
-    "title": "Historique des recherches",
+    "title": "Historique de recherche",
     "get_history": "Obtenir l'historique",
     "executed_at": "Exécuté à",
     "sql_query": "Requête SQL",
-    "delayMessage": "L'historique des recherches peut être retardé par"
+    "delayMessage": "L'historique de recherche peut être retardé de"
   },
   "correlation": {
     "unstableDimensionNote": "Dimension instable - change au redémarrage du pod. Par défaut : toutes les valeurs.",
@@ -22003,7 +22003,7 @@
       "nodes": "Nœuds",
       "modelPricing": "Tarification des modèles",
       "searchSchedulers": "Planificateurs de recherche",
-      "searchHistory": "Historique des recherches",
+      "searchHistory": "Historique de recherche",
       "sessions": "Séances",
       "evalTemplates": "Évaluations en ligne — Modèles",
       "scorers": "Évaluations en ligne — Évaluateurs",
@@ -22091,7 +22091,7 @@
       "alertSourcesRefresh": "Actualiser la liste",
       "alertTemplatesAdd": "Ajouter un nouveau modèle",
       "alertTemplatesRefresh": "Actualiser la liste",
-      "logsSearchHistory": "Ouvrir l'historique des recherches",
+      "logsSearchHistory": "Ouvrir l'historique de recherche",
       "alertsImport": "Importer une alerte",
       "panelEditorRun": "Exécuter/appliquer une requête",
       "panelEditorSave": "Enregistrer et continuer la modification",

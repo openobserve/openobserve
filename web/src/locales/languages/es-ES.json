@@ -16704,11 +16704,11 @@
     "select_detect_at_option": "Selecciona una opción de detección"
   },
   "search_history": {
-    "title": "Historial de búsqueda",
+    "title": "Historial de búsquedas",
     "get_history": "Obtener historial",
     "executed_at": "Ejecutado en",
     "sql_query": "Consulta SQL",
-    "delayMessage": "Es posible que el historial de búsqueda se retrase un"
+    "delayMessage": "El historial de búsquedas puede sufrir un retraso de"
   },
   "correlation": {
     "unstableDimensionNote": "Dimensión inestable - cambios al reiniciar el pod. Predeterminado: Todos los valores.",
@@ -22003,7 +22003,7 @@
       "nodes": "Nodos",
       "modelPricing": "Precios de modelos",
       "searchSchedulers": "Planificadores de búsquedas",
-      "searchHistory": "Historial de búsqueda",
+      "searchHistory": "Historial de búsquedas",
       "sessions": "Sesiones",
       "evalTemplates": "Evaluaciones en línea — Plantillas",
       "scorers": "Evaluaciones en línea — Evaluadores",
@@ -22091,7 +22091,7 @@
       "alertSourcesRefresh": "Actualizar lista",
       "alertTemplatesAdd": "Añadir nueva plantilla",
       "alertTemplatesRefresh": "Actualizar lista",
-      "logsSearchHistory": "Abrir historial de búsqueda",
+      "logsSearchHistory": "Abrir historial de búsquedas",
       "alertsImport": "Importar alerta",
       "panelEditorRun": "Ejecutar/aplicar consulta",
       "panelEditorSave": "Guardar y seguir editando",

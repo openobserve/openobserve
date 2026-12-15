@@ -16708,7 +16708,7 @@
     "get_history": "Lấy lịch sử",
     "executed_at": "Thực thi lúc",
     "sql_query": "Truy vấn SQL",
-    "delayMessage": "Lịch sử tìm kiếm có thể bị trễ trong"
+    "delayMessage": "Lịch sử tìm kiếm có thể bị chậm trễ bởi"
   },
   "correlation": {
     "unstableDimensionNote": "Thứ nguyên không ổn định - thay đổi khi pod khởi động lại. Mặc định: Tất cả giá trị.",

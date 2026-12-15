@@ -16708,7 +16708,7 @@
     "get_history": "获取历史记录",
     "executed_at": "执行于",
     "sql_query": "SQL 查询",
-    "delayMessage": "搜索历史记录可能会延迟"
+    "delayMessage": "搜索历史可能会延迟"
   },
   "correlation": {
     "unstableDimensionNote": "不稳定的维度 - 在 Pod 重启时变化。默认：所有值。",
@@ -22091,7 +22091,7 @@
       "alertSourcesRefresh": "刷新列表",
       "alertTemplatesAdd": "添加新模板",
       "alertTemplatesRefresh": "刷新清单",
-      "logsSearchHistory": "打开搜索记录",
+      "logsSearchHistory": "打开搜索历史",
       "alertsImport": "导入告警",
       "panelEditorRun": "运行/应用查询",
       "panelEditorSave": "保存并继续编辑",

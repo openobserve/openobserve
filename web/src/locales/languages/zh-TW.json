@@ -16699,11 +16699,11 @@
     "select_detect_at_option": "請選擇偵測於選項"
   },
   "search_history": {
-    "title": "搜尋歷史紀錄",
+    "title": "搜尋歷史",
     "get_history": "取得歷史紀錄",
     "executed_at": "執行於",
     "sql_query": "SQL 查詢",
-    "delayMessage": "搜尋歷史紀錄可能延遲"
+    "delayMessage": "搜尋歷史可能會延遲"
   },
   "correlation": {
     "unstableDimensionNote": "不穩定的維度 - 在 Pod 重新啟動時會變更。預設值：所有值。",
@@ -21998,7 +21998,7 @@
       "nodes": "節點",
       "modelPricing": "模型定價",
       "searchSchedulers": "搜尋排程器",
-      "searchHistory": "搜尋歷史記錄",
+      "searchHistory": "搜尋歷史",
       "sessions": "工作階段",
       "evalTemplates": "線上評估 — 範本",
       "scorers": "線上評估 — 評分器",
