@@ -32,9 +32,12 @@ test.describe('AutoResolve person run', { tag: ['@autoresolve', '@enterprise'] }
     await autoresolve.expectMenuEntry();
     await expect(autoresolve.menuItem.locator('[data-test="alpha-badge"]')).toBeVisible();
     const items = await autoresolve.flyoutItemIds();
-    expect(items.indexOf('nav-group-item-autoresolve'), items.join(', ')).toBe(
-      items.indexOf('nav-group-item-incidentList') + 1,
-    );
+    const incidents = items.indexOf('nav-group-item-incidentList');
+    expect(items.slice(incidents, incidents + 3), items.join(', ')).toEqual([
+      'nav-group-item-incidentList',
+      'nav-group-item-incidentMap',
+      'nav-group-item-autoresolve',
+    ]);
     await autoresolve.openFromMenu();
 
     await autoresolve.chooseConnection(connectionName);

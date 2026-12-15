@@ -99,11 +99,12 @@ fn parse_eval_key(
     }
 }
 
-/// The `incidents` key carries three payloads; older regions skip bytes 94 and 103.
+/// The `incidents` key carries four payloads; older regions skip bytes 94, 103 and 109.
 async fn incident_msg(msg: Message) -> infra::errors::Result<()> {
     match msg.message_type {
         MessageType::IncidentUnmute => incidents::process_unmute(msg).await,
         MessageType::IncidentMembership => incidents::process_membership(msg).await,
+        MessageType::IncidentLink => incidents::process_link(msg).await,
         _ => incidents::process(msg).await,
     }
 }

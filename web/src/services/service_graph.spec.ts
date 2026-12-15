@@ -54,6 +54,29 @@ describe("service_graph service", () => {
       );
     });
 
+    it("sends the incident params only when asked, in the contract's names", async () => {
+      mockHttpInstance.get.mockResolvedValue({ data: {} });
+
+      await serviceGraphService.getCurrentTopology("test-org", {
+        incidents: true,
+        aroundIncidents: true,
+        around: ["payments", "checkout"],
+      });
+      await serviceGraphService.getCurrentTopology("test-org", {
+        incidents: false,
+        aroundIncidents: false,
+        around: [],
+      });
+
+      const [first, second] = mockHttpInstance.get.mock.calls;
+      expect(first[1].params).toEqual({
+        incidents: "true",
+        around_incidents: "true",
+        around: "payments,checkout",
+      });
+      expect(second[1].params).toEqual({});
+    });
+
     it("should include stream_name param when streamName is provided and not 'all'", async () => {
       mockHttpInstance.get.mockResolvedValue({ data: {} });
 

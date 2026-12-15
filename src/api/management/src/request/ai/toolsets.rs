@@ -111,7 +111,7 @@ pub struct ToolsetPatch {
 }
 
 /// `POST /api/{org_id}/ai/toolsets/{id}/test`; `error.message` is a fixed sentence.
-#[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ToolsetTestResult {
     pub ok: bool,
     pub duration_ms: u64,
@@ -119,7 +119,7 @@ pub struct ToolsetTestResult {
     pub error: Option<ToolsetTestError>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ToolsetTestError {
     pub code: String,
     pub message: String,
@@ -226,7 +226,7 @@ impl ToolsetUse {
 }
 
 /// Body of `_discover`: an unsaved config, or a saved toolset by `id` with unsaved `overrides`.
-#[derive(Default, Deserialize, utoipa::ToSchema)]
+#[derive(Default, Deserialize)]
 pub struct DiscoverRequest {
     #[serde(default)]
     pub id: Option<String>,
@@ -247,7 +247,7 @@ pub struct DiscoverRequest {
     pub timeout_seconds: Option<serde_json::Value>,
 }
 
-#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[derive(Debug, Serialize)]
 pub struct DiscoverResponse {
     pub tools: Vec<DiscoveredTool>,
 }
@@ -998,37 +998,6 @@ pub async fn patch(
     }
 }
 
-#[utoipa::path(
-    post,
-    path = "/{org_id}/ai/toolsets/{id}/test",
-    context_path = "/api",
-    tag = "AI",
-    operation_id = "TestAiToolset",
-    summary = "Check that an Autobot toolset works",
-    description = "Needs Update on the toolset; without role-based access, org admins and root \
-                   only. An MCP toolset is asked to list its tools with \
-                   its stored credentials; a skill toolset has its configuration \
-                   checked, since only Autobot runs it. Creates no chat, spends no \
-                   credit and never returns a secret or the server's own text: \
-                   `error.message` is a fixed sentence and every network failure is the \
-                   same `failed` with `duration_ms: 0`. The URL must not resolve to a \
-                   loopback, private, link-local, CGNAT or metadata address unless the \
-                   operator allows it with `ZO_SSRF_ALLOWED_CIDRS` / `ZO_SSRF_ALLOWED_HOSTS`; \
-                   no redirect is followed. The result becomes the toolset's status. At most \
-                   one test per toolset and one per user every 10 s on a node.",
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("id" = String, Path, description = "Toolset id (KSUID)"),
-    ),
-    security(("Authorization" = [])),
-    responses(
-        (status = 200, description = "Test result", body = ToolsetTestResult, content_type = "application/json"),
-        (status = 403, description = "No Update on the toolset, or not an org admin without role-based access", content_type = "application/json"),
-        (status = 404, description = "Toolset not found", content_type = "application/json"),
-        (status = 429, description = "Tested moments ago (`rate_limited`)", content_type = "application/json"),
-    ),
-    extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "create"})), ("x-o2-mcp" = json!({"enabled": false})))
-)]
 pub async fn test(
     Path((org_id, id)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,
@@ -1120,42 +1089,6 @@ pub async fn prebuilt(
 // Discover
 // ---------------------------------------------------------------------------
 
-#[utoipa::path(
-    post,
-    path = "/{org_id}/ai/toolsets/_discover",
-    context_path = "/api",
-    tag = "AI",
-    operation_id = "DiscoverAiToolsetTools",
-    summary = "List an MCP toolset's tools",
-    description = "Asks the MCP server, through the AI service, which tools it offers, \
-                   without saving anything. The body is either an unsaved config \
-                   (`name`, `url`, `headers`, `auth`, `timeout_seconds`; no secret may be `***`) or a \
-                   saved toolset's `id` with optional `overrides`, merged as a `PUT` would: \
-                   `***` keeps a stored secret unless a URL it is sent to changes. With OAuth \
-                   client credentials a token is requested first; `token_request_failed` carries the \
-                   token endpoint's `error` and `error_description`. A tool with \
-                   `name_too_long` has a full name `<toolset>_<tool>` no model is offered. \
-                   A saved toolset's `id` needs Update on it, an unsaved config needs Create; \
-                   without role-based access, org admins and root only. \
-                   Only available in enterprise deployments.",
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-    ),
-    request_body(
-        content = inline(DiscoverRequest),
-        description = "The MCP server to list",
-        content_type = "application/json",
-    ),
-    security(("Authorization" = [])),
-    responses(
-        (status = 200, description = "The server's tools", content_type = "application/json", body = DiscoverResponse),
-        (status = 400, description = "`{code, message}`: `url_refused`, `discovery_failed` or `token_request_failed`", content_type = "application/json"),
-        (status = 403, description = "No Update on the named toolset, no Create for an unsaved one, or not an org admin without role-based access", content_type = "application/json"),
-        (status = 404, description = "No MCP toolset with this id", content_type = "application/json"),
-        (status = 503, description = "`{code, message}`: `ai_service_unavailable` or `internal_secret_required`", content_type = "application/json"),
-    ),
-    extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "update"})), ("x-o2-mcp" = json!({"enabled": false})))
-)]
 pub async fn discover(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
@@ -1261,32 +1194,12 @@ pub(crate) async fn delete_toolset(org_id: String, id: String) -> Response {
         .into_response()
 }
 
-#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[derive(Debug, Serialize)]
 pub struct ResyncResponse {
     /// Messages sent: one per replicated toolset, plus one per delete of the last 30 days.
     pub published: usize,
 }
 
-#[utoipa::path(
-    post,
-    path = "/{org_id}/ai/toolsets/_resync",
-    context_path = "/api",
-    tag = "AI",
-    operation_id = "ResyncAiToolsets",
-    summary = "Re-send the org's Autobot toolsets to the other regions",
-    description = "Republishes every toolset not marked \"this region only\", without secret \
-                   values, plus the deletes of the last 30 days, so a region that missed changes \
-                   catches up. Adds and updates only; never deletes a row another region lacks. \
-                   Only available in enterprise deployments with super cluster enabled.",
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-    ),
-    security(("Authorization" = [])),
-    responses(
-        (status = 200, description = "Messages sent", content_type = "application/json", body = ResyncResponse),
-    ),
-    extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "update"})), ("x-o2-mcp" = json!({"enabled": false})))
-)]
 pub async fn resync(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
@@ -1305,60 +1218,35 @@ pub async fn resync(
 // ---------------------------------------------------------------------------
 
 /// `POST .../oauth/start`: where to send the admin's browser to authorize the vendor app.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
 pub struct OAuthStartResponse {
     pub authorize_url: String,
 }
 
 /// `POST .../oauth/exchange`: the vendor's callback `code` and the `state` `start` issued.
-#[derive(Deserialize, ToSchema)]
+#[derive(Deserialize)]
 pub struct OAuthExchangeRequest {
     pub code: String,
     pub state: String,
 }
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
 pub struct OAuthExchangeResponse {
     /// The vendor account the agent now acts as, when the vendor names one.
     pub connected_as: Option<String>,
 }
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
 pub struct OAuthDisconnectResponse {}
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
 pub struct OAuthRedirectUri {
     pub redirect_uri: String,
 }
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
 pub struct SharedAppDeleteResponse {}
 
-#[utoipa::path(
-    post,
-    path = "/{org_id}/ai/toolsets/{id}/oauth/start",
-    context_path = "/api",
-    tag = "AI",
-    operation_id = "StartAiToolsetOAuth",
-    summary = "Start connecting an AI toolset's OAuth app",
-    description = "Org admins and root only. For a toolset whose `auth` is \
-                   `oauth_authorization_code`: returns the vendor URL to open in a popup. Its \
-                   `state` is signed, valid for 10 minutes and bound to this org, user and \
-                   toolset. The vendor redirects to `/web/ai/toolsets/oauth/callback`. \
-                   Only available in enterprise deployments.",
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("id" = String, Path, description = "Toolset id (KSUID)"),
-    ),
-    security(("Authorization" = [])),
-    responses(
-        (status = 200, description = "The vendor's authorize URL", content_type = "application/json", body = OAuthStartResponse),
-        (status = 400, description = "The toolset does not use OAuth authorization code", content_type = "application/json"),
-        (status = 403, description = "Not an organization admin", content_type = "application/json"),
-        (status = 404, description = "Toolset not found", content_type = "application/json"),
-    ),
-    extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "update"})), ("x-o2-mcp" = json!({"enabled": false})))
-)]
 pub async fn oauth_start(
     Path((org_id, id)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,
@@ -1372,31 +1260,6 @@ pub async fn oauth_start(
     }
 }
 
-#[utoipa::path(
-    post,
-    path = "/{org_id}/ai/toolsets/{id}/oauth/exchange",
-    context_path = "/api",
-    tag = "AI",
-    operation_id = "ExchangeAiToolsetOAuthCode",
-    summary = "Finish connecting an AI toolset's OAuth app",
-    description = "Org admins and root only. Checks the `state` against this org, user and \
-                   toolset, redeems the `code` with the PKCE verifier derived from it, and stores \
-                   the tokens in this region only. Only available in enterprise deployments.",
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("id" = String, Path, description = "Toolset id (KSUID)"),
-    ),
-    request_body(content = OAuthExchangeRequest, content_type = "application/json"),
-    security(("Authorization" = [])),
-    responses(
-        (status = 200, description = "Connected", content_type = "application/json", body = OAuthExchangeResponse),
-        (status = 400, description = "`{code, message}`: `invalid_state`, `token_request_failed` or `not_oauth`", content_type = "application/json"),
-        (status = 403, description = "Not an organization admin", content_type = "application/json"),
-        (status = 404, description = "Toolset not found", content_type = "application/json"),
-        (status = 409, description = "The toolset's connection settings changed meanwhile", content_type = "application/json"),
-    ),
-    extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "update"})), ("x-o2-mcp" = json!({"enabled": false})))
-)]
 pub async fn oauth_exchange(
     Path((org_id, id)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,
@@ -1413,29 +1276,6 @@ pub async fn oauth_exchange(
     }
 }
 
-#[utoipa::path(
-    post,
-    path = "/{org_id}/ai/toolsets/{id}/oauth/disconnect",
-    context_path = "/api",
-    tag = "AI",
-    operation_id = "DisconnectAiToolsetOAuth",
-    summary = "Disconnect an AI toolset's OAuth app",
-    description = "Org admins and root only. Clears the toolset's tokens in this region only; \
-                   a renewal in flight drops its result. Only available in enterprise \
-                   deployments.",
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("id" = String, Path, description = "Toolset id (KSUID)"),
-    ),
-    security(("Authorization" = [])),
-    responses(
-        (status = 200, description = "Disconnected", content_type = "application/json", body = OAuthDisconnectResponse),
-        (status = 400, description = "The toolset does not use OAuth authorization code", content_type = "application/json"),
-        (status = 403, description = "Not an organization admin", content_type = "application/json"),
-        (status = 404, description = "Toolset not found", content_type = "application/json"),
-    ),
-    extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "update"})), ("x-o2-mcp" = json!({"enabled": false})))
-)]
 pub async fn oauth_disconnect(
     Path((org_id, id)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,
@@ -1449,25 +1289,6 @@ pub async fn oauth_disconnect(
     }
 }
 
-#[utoipa::path(
-    get,
-    path = "/{org_id}/ai/toolsets/oauth/redirect_uri",
-    context_path = "/api",
-    tag = "AI",
-    operation_id = "GetAiToolsetOAuthRedirectUri",
-    summary = "The redirect URI to register with an OAuth app",
-    description = "This region's web address for the vendor to redirect to after authorizing, \
-                   which the admin registers with the vendor app. Only available in enterprise \
-                   deployments.",
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-    ),
-    security(("Authorization" = [])),
-    responses(
-        (status = 200, description = "The redirect URI", content_type = "application/json", body = OAuthRedirectUri),
-    ),
-    extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "list"})), ("x-o2-mcp" = json!({"enabled": false})))
-)]
 pub async fn oauth_redirect_uri(Path(_org_id): Path<String>) -> Response {
     Json(OAuthRedirectUri {
         redirect_uri: oauth_code::redirect_uri(),
@@ -1536,31 +1357,6 @@ pub async fn shared_apps(
     }
 }
 
-#[utoipa::path(
-    put,
-    path = "/{org_id}/ai/toolsets/shared_apps/{preset_id}",
-    context_path = "/api",
-    tag = "AI",
-    operation_id = "SaveAiToolsetSharedApp",
-    summary = "Save the installation's OAuth app for a preset",
-    description = "Meta organization admins and root only; any other org is a 404. The client \
-                   secret is encrypted and kept in this region only; `***` keeps the stored one. \
-                   Omitted URLs and scope take the preset's. Register this region's redirect URI \
-                   with the vendor app. Only available in enterprise deployments.",
-    params(
-        ("org_id" = String, Path, description = "Organization name; must be `_meta`"),
-        ("preset_id" = String, Path, description = "A preset that can use an installation-level app"),
-    ),
-    request_body(content = SharedAppInput, content_type = "application/json"),
-    security(("Authorization" = [])),
-    responses(
-        (status = 200, description = "The saved app", content_type = "application/json", body = SharedAppView),
-        (status = 400, description = "Invalid app", content_type = "application/json"),
-        (status = 403, description = "Not an organization admin", content_type = "application/json"),
-        (status = 404, description = "Not the meta organization, or the preset has no shared app", content_type = "application/json"),
-    ),
-    extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "update"})), ("x-o2-mcp" = json!({"enabled": false})))
-)]
 pub async fn save_shared_app(
     Path((org_id, preset_id)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,
@@ -1575,28 +1371,6 @@ pub async fn save_shared_app(
     }
 }
 
-#[utoipa::path(
-    delete,
-    path = "/{org_id}/ai/toolsets/shared_apps/{preset_id}",
-    context_path = "/api",
-    tag = "AI",
-    operation_id = "DeleteAiToolsetSharedApp",
-    summary = "Remove the installation's OAuth app for a preset",
-    description = "Meta organization admins and root only; any other org is a 404. Connections \
-                   the app issued then need a reconnect. Only available in enterprise \
-                   deployments.",
-    params(
-        ("org_id" = String, Path, description = "Organization name; must be `_meta`"),
-        ("preset_id" = String, Path, description = "A preset that can use an installation-level app"),
-    ),
-    security(("Authorization" = [])),
-    responses(
-        (status = 200, description = "Removed", content_type = "application/json", body = SharedAppDeleteResponse),
-        (status = 403, description = "Not an organization admin", content_type = "application/json"),
-        (status = 404, description = "Not the meta organization, or the preset has no shared app", content_type = "application/json"),
-    ),
-    extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "delete"})), ("x-o2-mcp" = json!({"enabled": false})))
-)]
 pub async fn delete_shared_app(
     Path((org_id, preset_id)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,
@@ -1649,25 +1423,6 @@ pub async fn shared_apps_settings(
     }
 }
 
-#[utoipa::path(
-    get,
-    path = "/{org_id}/ai/toolsets/shared_apps/available",
-    context_path = "/api",
-    tag = "AI",
-    operation_id = "ListAiToolsetAvailableSharedApps",
-    summary = "The presets this installation has a shared OAuth app for",
-    description = "Any org. Only the ids of the presets with a configured app, and whether an \
-                   org may still use its own; never an app's client id or secret. Only \
-                   available in enterprise deployments.",
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-    ),
-    security(("Authorization" = [])),
-    responses(
-        (status = 200, description = "The presets", content_type = "application/json", body = AvailableSharedApps),
-    ),
-    extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "list"})), ("x-o2-mcp" = json!({"enabled": false})))
-)]
 pub async fn available_shared_apps(Path(_org_id): Path<String>) -> Response {
     match shared_app::available().await {
         Ok(available) => Json(available).into_response(),

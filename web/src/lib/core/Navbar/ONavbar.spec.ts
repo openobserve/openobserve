@@ -222,7 +222,7 @@ describe("ONavbar", () => {
         "alertList,alertDestinations,alertTemplates,alertLibrary,autoInvestigate,autoresolve,alertCalibration,onCallResponses,onCallTeams,onCallRouting,onCallMine",
       );
       expect(reliability.attributes("data-filtered")).toBe(
-        "alertSources,sloList,incidentList,downtimes",
+        "alertSources,sloList,incidentList,incidentMap,downtimes",
       );
       expect(wrapper.find('[data-test="menu-link-reports-item"]').exists()).toBe(true);
     });

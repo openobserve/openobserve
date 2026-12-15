@@ -30,7 +30,6 @@ use lettre::{
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
 
 use super::{
     capabilities,
@@ -40,14 +39,14 @@ use super::{
 const DAY_MICROS: i64 = 24 * 3600 * 1_000_000;
 const MESSAGE_MAX_CHARS: usize = 1000;
 
-#[derive(Debug, Clone, Default, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AccessRequestBody {
     pub message: Option<String>,
 }
 
 /// The answer names no admin: who receives the request is not the member's to know.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct AccessRequestAccepted {
     pub accepted: bool,
 }
@@ -80,27 +79,6 @@ impl AccessIo for LiveIo {
     }
 }
 
-#[utoipa::path(
-    post,
-    path = "/{org_id}/ai/access_requests",
-    context_path = "/api",
-    tag = "AI",
-    operation_id = "CreateAiAccessRequest",
-    summary = "Ask the organization's admins for assistant access",
-    description = "Any org member. Stores the request and, when email is configured, mails \
-                   the org's admins once. One request per member per org per UTC day; the \
-                   answer names no admin.",
-    security(("Authorization" = [])),
-    params(("org_id" = String, Path, description = "Organization name")),
-    request_body(content = AccessRequestBody, content_type = "application/json"),
-    responses(
-        (status = 202, description = "Accepted", body = AccessRequestAccepted),
-        (status = 400, description = "Malformed body or a message over 1000 characters", body = Object),
-        (status = 403, description = "Not a member of the organization", body = Object),
-        (status = 429, description = "Already asked this UTC day (`rate_limited`, `retry_after`)", body = Object),
-    ),
-    extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "create"})), ("x-o2-mcp" = json!({"enabled": false})))
-)]
 pub async fn create_access_request(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,

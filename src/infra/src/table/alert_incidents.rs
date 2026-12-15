@@ -949,6 +949,7 @@ pub async fn discard_unlinked(org_id: &str, id: &str) -> Result<bool, errors::Er
         .exec(&txn)
         .await
         .map_err(db_err)?;
+    super::alert_incident_links::delete_for_incident_with(&txn, org_id, &row.id).await?;
     alert_incidents::Entity::delete_by_id(row.id)
         .exec(&txn)
         .await
@@ -3386,6 +3387,7 @@ pub async fn delete_by_org(org_id: &str) -> Result<(), errors::Error> {
         .exec(client)
         .await?;
     super::security_entity_evaluations::delete_by_org(org_id).await?;
+    super::alert_incident_links::delete_by_org(org_id).await?;
     super::incident_membership::delete_by_org(org_id).await
 }
 
@@ -4165,6 +4167,7 @@ mod tests {
         for stmt in [
             schema.create_table_from_entity(alert_incidents::Entity),
             schema.create_table_from_entity(crate::table::entity::incident_events::Entity),
+            schema.create_table_from_entity(crate::table::entity::alert_incident_links::Entity),
         ] {
             db.execute(backend.build(&stmt)).await.unwrap();
         }
@@ -4729,9 +4732,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_topology_serialization() {
-        // Test that update_topology properly serializes typed IncidentTopology
-        use config::meta::alerts::incidents::{AlertEdge, AlertNode, EdgeType};
+    async fn test_stored_topology_keeps_the_edges_key_older_readers_require() {
+        use config::meta::alerts::incidents::AlertNode;
 
         let node1 = AlertNode {
             alert_id: "alert_cpu_high".to_string(),
@@ -4753,26 +4755,27 @@ mod tests {
             display_name: None,
         };
 
-        let edge = AlertEdge {
+        let legacy_edge = config::meta::alerts::incidents::AlertEdge {
             from_node_index: 0,
             to_node_index: 1,
-            edge_type: EdgeType::ServiceDependency,
+            edge_type: config::meta::alerts::incidents::EdgeType::Temporal,
         };
-
         let topology = config::meta::alerts::incidents::IncidentTopology {
             nodes: vec![node1, node2],
-            edges: vec![edge],
+            edges: vec![legacy_edge],
             related_incident_ids: vec![],
         };
 
-        // Serialize to JSON
-        let json = serde_json::to_value(&topology).unwrap();
-
-        // Verify structure
+        let json = topology_for_storage(&topology).unwrap();
         assert_eq!(json["nodes"][0]["alert_id"], "alert_cpu_high");
         assert_eq!(json["nodes"][1]["service_name"], "database");
-        assert_eq!(json["edges"][0]["from_node_index"], 0);
-        assert_eq!(json["edges"][0]["edge_type"], "service_dependency");
+        // Released nodes require `edges`; legacy indices may point at rebuilt nodes, so it is
+        // empty.
+        let linked = with_link(None, RELATED_IDS_KEY, "inc-1");
+        assert_eq!(
+            (&json["edges"], &linked["edges"]),
+            (&serde_json::json!([]), &serde_json::json!([]))
+        );
     }
 
     #[tokio::test]
@@ -4789,13 +4792,6 @@ mod tests {
                     "last_fired_at": 2000
                 }
             ],
-            "edges": [
-                {
-                    "from_node_index": 0,
-                    "to_node_index": 1,
-                    "edge_type": "temporal"
-                }
-            ],
             "related_incident_ids": [],
             "suggested_root_cause": "# Root Cause\n\na pre-run report the struct does not own"
         });
@@ -4805,7 +4801,7 @@ mod tests {
             serde_json::from_value(json).unwrap();
 
         assert_eq!(topology.nodes.len(), 1);
-        assert_eq!(topology.edges.len(), 1);
+        assert!(topology.edges.is_empty());
         assert_eq!(topology.nodes[0].alert_id, "alert_1");
         assert_eq!(topology.nodes[0].alert_count, 2);
     }
@@ -4815,7 +4811,6 @@ mod tests {
         // Test minimal topology structure
         let json = serde_json::json!({
             "nodes": [],
-            "edges": [],
             "related_incident_ids": []
         });
 
