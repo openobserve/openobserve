@@ -15,6 +15,7 @@ from helpers.webhook_sink import WebhookSink
 from support.client import OpenObserveClient
 
 from .multialert_helpers import AlertsClient
+from .test_v2 import temp_alert_prereqs  # noqa: F401
 
 
 class _Tracked(AlertsClient):
