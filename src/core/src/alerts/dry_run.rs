@@ -814,7 +814,8 @@ fn build_check(
 ) -> Check {
     let (operator, critical, warning) = threshold_context(alert);
     let state = decision.state.unwrap_or(CheckState::Quiet);
-    let fired = state == CheckState::Firing;
+    // A failed check keeps the state it found, but it judged nothing, so it did not fire.
+    let fired = state == CheckState::Firing && result.is_ok();
     let mut check = Check {
         time,
         window_start: time - period,
@@ -1561,6 +1562,9 @@ mod tests {
             ]
         );
         assert_eq!(resp.checks[2].error.as_ref().map(|e| e.code), Some(500));
+        assert!(!resp.checks[2].fired);
+        assert_eq!(resp.checks[2].reason, Some(NotFiredReason::Error));
+        assert_eq!(resp.summary.fired, 2);
         assert_eq!(resp.checks[4].reason, Some(NotFiredReason::NoData));
         assert!(resp.diagnostics.is_some());
         assert_eq!(resp.summary.errors, 1);
