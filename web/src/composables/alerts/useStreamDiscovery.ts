@@ -155,8 +155,9 @@ export function streamFreshness(
   };
 }
 
-export function freshnessText(freshness: StreamFreshness, t: TranslateFn): I18nText {
-  if (!freshness.receiving) return t("alerts.discovery.noData24h");
+// No text when not receiving: list stats lag ingestion, so "no data" would often be wrong.
+export function freshnessText(freshness: StreamFreshness, t: TranslateFn): I18nText | undefined {
+  if (!freshness.receiving) return undefined;
   if (freshness.activeNow) {
     return freshness.perHour === undefined
       ? t("alerts.discovery.activeNoRate")
@@ -299,10 +300,12 @@ export function streamOptions(
     .filter((s) => byName.has(s.value) && !systemNames.has(s.value))
     .map((s): StreamOption => ({
       ...byName.get(s.value)!,
-      subLabel: t("alerts.discovery.suggestedRow", {
-        reason: s.reason,
-        detail: byName.get(s.value)!.subLabel as I18nText,
-      }),
+      subLabel: byName.get(s.value)!.subLabel
+        ? t("alerts.discovery.suggestedRow", {
+            reason: s.reason,
+            detail: byName.get(s.value)!.subLabel as I18nText,
+          })
+        : s.reason,
     }));
   const taken = new Set(suggested.map((row) => row.value));
   const rest = rows.filter((row) => !taken.has(row.value));

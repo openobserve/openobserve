@@ -73,9 +73,17 @@ describe("streamOptions", () => {
         ["nginx", "Active in the last hour · 22K/h"],
         ["_sys", "Active in the last hour · 22K/h"],
         ["No recent data", undefined],
-        ["old", "No data in 24 h"],
-        ["never", "No data in 24 h"],
+        ["old", undefined],
+        ["never", undefined],
       ],
+      stale: ["old", "never"],
+    },
+    {
+      name: "a suggested stream the stats call quiet shows its reason alone",
+      streams: [row("old", 2 * DAY_US)],
+      suggested: [{ value: "old", reason: raw("Used by 2 alerts") }],
+      expected: [["old", "Used by 2 alerts"]],
+      stale: ["old"],
     },
     {
       name: "a suggested stream leads with its reason; one group needs no heading",
@@ -96,14 +104,12 @@ describe("streamOptions", () => {
         ["b", "Active in the last hour · 22K/h"],
       ],
     },
-  ])("$name", ({ streams, suggested, expected }) => {
+  ])("$name", ({ streams, suggested, expected, stale = [] }) => {
     const options = streamOptions(streams, { t, nowUs: NOW, suggested });
     expect(options.map((o) => [String(o.label), o.subLabel && String(o.subLabel)])).toEqual(
       expected,
     );
-    expect(options.filter((o) => o.stale).map((o) => o.value)).toEqual(
-      expected.filter(([, hint]) => hint === "No data in 24 h").map(([name]) => name),
-    );
+    expect(options.filter((o) => o.stale).map((o) => o.value)).toEqual(stale);
   });
 
   // Stats trail ingestion by up to an hour, so a stream they call quiet is asked directly, newest first.
