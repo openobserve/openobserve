@@ -69,13 +69,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <!-- Both card sets share one cell, so switching agents keeps the taller set's height and nothing moves -->
         <div v-if="state === 'ai' && !offReason" :class="[HOME_COLUMN_CLASS, 'grid']">
           <AssistantCapabilityCards
-            :cards="investigating ? INVESTIGATE_CARDS : CAPABILITY_CARDS"
+            :cards="investigating ? INVESTIGATE_CARDS : homeCards"
             class="col-start-1 row-start-1"
-            @select="(prompt, agent) => launcher?.fill(prompt, agent)"
+            @select="selectCard"
           />
           <AssistantCapabilityCards
             v-if="!investigate"
-            :cards="investigating ? CAPABILITY_CARDS : INVESTIGATE_CARDS"
+            :cards="investigating ? homeCards : INVESTIGATE_CARDS"
             class="invisible col-start-1 row-start-1"
             aria-hidden="true"
             inert
@@ -89,6 +89,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             variant="roomy"
             :class="HOME_COLUMN_CLASS"
             @ask="(prompt, chip) => launcher?.fill(prompt, undefined, [chip])"
+            @digest="(text) => (packDigest = text)"
           />
         </StarterPackCatalogGate>
         <AssistantNewChatBelow
@@ -117,11 +118,15 @@ import AssistantCapabilityCards from "@/components/ai-assistant/welcome/Assistan
 import AssistantHomeHero from "@/components/ai-assistant/welcome/AssistantHomeHero.vue";
 import AssistantLauncher from "@/components/ai-assistant/welcome/AssistantLauncher.vue";
 import AssistantNewChatBelow from "@/components/ai-assistant/welcome/AssistantNewChatBelow.vue";
+import { packDigestChip, packQuestion } from "@/components/ai-assistant/welcome/starterWelcome";
 import {
   CAPABILITY_CARDS,
   INVESTIGATE_CARDS,
+  STARTER_PACK_CARD,
+  type CapabilityCard,
 } from "@/components/ai-assistant/welcome/welcomeContent";
 import { STARTER_PACKS_ENABLED } from "@/constants/starterPacks";
+import type { AgentId } from "@/composables/assistant";
 import useBreakpoint from "@/composables/useBreakpoint";
 import { useI18nTyped } from "@/types/i18n";
 
@@ -165,6 +170,13 @@ const StarterPackOffer = defineAsyncComponent(
   () => import("@/components/starterPacks/StarterPackOffer.vue"),
 );
 const packsShown = computed(() => STARTER_PACKS_ENABLED && !!org.value && !offReason.value);
+// An org new enough to be offered packs has no alerts or incidents yet, so the packs take that card's place.
+const packDigest = ref<string | null>(null);
+const homeCards = computed(() =>
+  packDigest.value === null
+    ? CAPABILITY_CARDS
+    : [STARTER_PACK_CARD, ...CAPABILITY_CARDS.filter(({ id }) => id !== "incident")],
+);
 
 // Past chats stay readable without credits or chat access; no agent, Open Source or a loading gate draws no rail.
 const railShown = computed(
@@ -198,6 +210,15 @@ const taglineReserve = computed(() => {
     ? { keypath: "assistant.welcome.tagline" }
     : { keypath: "autoInvestigate.homeTagline", product: t("brand.autoInvestigate") };
 });
+
+// The starter card asks what "Ask which fit best" asks, with the same digest chip.
+function selectCard(prompt: string, agent: AgentId | undefined, id: CapabilityCard["id"]): void {
+  if (id === STARTER_PACK_CARD.id && packDigest.value !== null) {
+    launcher.value?.fill(packQuestion(), undefined, [packDigestChip(packDigest.value, t)]);
+    return;
+  }
+  launcher.value?.fill(prompt, agent);
+}
 
 function focusAsk(): void {
   void nextTick(() => launcher.value?.focusAsk?.());
