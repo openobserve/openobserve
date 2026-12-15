@@ -141,6 +141,20 @@ describe("AddFolder.vue", () => {
       },
     });
 
+  // The real OForm, so the icon field follows the typed name as it does in the app.
+  const mountWithForm = (props = {}) =>
+    mount(AddFolder, {
+      props: { open: true, folderId: "default", editMode: false, type: "alerts", ...props },
+      attachTo: document.body,
+      global: { plugins: [i18n], provide: { store }, stubs: { ODialog: ODialogStub } },
+    });
+
+  const typeNameAndSubmit = async (name: string) => {
+    await wrapper.find('[data-test="dashboard-folder-add-name"] input').setValue(name);
+    await flushPromises();
+    await wrapper.find("form").trigger("submit");
+  };
+
   describe("Component", () => {
     it("renders correctly", () => {
       wrapper = createWrapper();
@@ -340,6 +354,30 @@ describe("AddFolder.vue", () => {
       expect(modelEvents![0][0]).toMatchObject({ folderId: "folder-1", name: "Test Folder" });
       const openEvents = wrapper.emitted("update:open");
       expect(openEvents![openEvents!.length - 1]).toEqual([false]);
+    });
+
+    it("keeps a folder with no icon iconless when it is renamed", async () => {
+      const { updateFolderByType } = await import("@/utils/commons");
+      wrapper = mountWithForm({ folderId: "folder-1", editMode: true });
+      await typeNameAndSubmit("production");
+      await vi.waitFor(() => expect(updateFolderByType).toHaveBeenCalled());
+
+      expect((updateFolderByType as any).mock.calls[0][2]).toMatchObject({
+        name: "production",
+        icon: null,
+      });
+    });
+
+    it("still suggests an icon from the name of a new folder", async () => {
+      const { createFolderByType } = await import("@/utils/commons");
+      wrapper = mountWithForm({ editMode: false });
+      await typeNameAndSubmit("production");
+      await vi.waitFor(() => expect(createFolderByType).toHaveBeenCalled());
+
+      expect((createFolderByType as any).mock.calls[0][1]).toMatchObject({
+        name: "production",
+        icon: "🚀",
+      });
     });
   });
 
