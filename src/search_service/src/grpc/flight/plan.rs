@@ -461,38 +461,6 @@ mod tests {
             true,
         )));
         let full: SchemaRef = Arc::new(Schema::new(fields));
-
-        let ctx = SessionContext::new();
-        ctx.register_udf(MATCH_ALL_UDF.clone());
-        let placeholder = NewEmptyTable::new("logs", leader.clone());
-        ctx.register_table("logs", Arc::new(placeholder))?;
-        let plan = ctx
-            .sql("SELECT * FROM logs WHERE match_all('timeout')")
-            .await?
-            .create_physical_plan()
-            .await?;
-        let plan = replace_full_schema(plan, &full).unwrap();
-        let settings = StreamSearchSettings {
-            fts_fields: vec!["message".to_string(), ALL_VALUES_COL_NAME.to_string()],
-            ..Default::default()
-        };
-        let (plan, _) = apply_index_rules(
-            plan,
-            &ctx,
-            &full,
-            StreamType::Logs,
-            (0, i64::MAX),
-            &settings,
-            &IndexInfo::default(),
-        )
-        .unwrap();
-        assert!(
-            displayable(plan.as_ref())
-                .indent(false)
-                .to_string()
-                .contains("_all_values@")
-        );
-
         let strings = |values: Vec<&str>| -> datafusion::common::Result<ArrayRef> {
             Ok(cast(&StringArray::from(values), &text)?)
         };
@@ -504,21 +472,66 @@ mod tests {
                 strings(vec!["ok timeout", "ok"])?,
             ],
         )?;
-        let table = MemTable::try_new(full.clone(), vec![vec![batch]])?;
-        let visitor = find_empty_exec(&plan).unwrap();
-        let empty_exec = visitor.plan();
-        let scan = NewUnionTable::new(empty_exec.full_schema(), vec![Arc::new(table)])
-            .scan(
-                &ctx.state(),
-                empty_exec.projection(),
-                empty_exec.filters(),
-                empty_exec.limit(),
+        let ctx = SessionContext::new();
+        ctx.register_udf(MATCH_ALL_UDF.clone());
+        let placeholder = NewEmptyTable::new("logs", leader.clone());
+        ctx.register_table("logs", Arc::new(placeholder))?;
+        let settings = StreamSearchSettings {
+            fts_fields: vec!["message".to_string(), ALL_VALUES_COL_NAME.to_string()],
+            ..Default::default()
+        };
+
+        // Without tantivy the filter becomes a LIKE; with it, the scan filters each file.
+        for use_index in [false, true] {
+            let plan = ctx
+                .sql("SELECT * FROM logs WHERE match_all('timeout')")
+                .await?
+                .create_physical_plan()
+                .await?;
+            let plan = replace_full_schema(plan, &full).unwrap();
+            let index_info = IndexInfo {
+                use_index,
+                ..Default::default()
+            };
+            let (plan, index) = apply_index_rules(
+                plan,
+                &ctx,
+                &full,
+                StreamType::Logs,
+                (0, i64::MAX),
+                &settings,
+                &index_info,
             )
-            .await?;
-        let plan = plan.rewrite(&mut ReplaceTableScanExec::new(scan))?.data;
-        assert_eq!(plan.schema().fields(), leader.fields());
-        let batches = collect(plan, ctx.task_ctx()).await?;
-        assert_eq!(batches.iter().map(RecordBatch::num_rows).sum::<usize>(), 1);
+            .unwrap();
+            let text = displayable(plan.as_ref()).indent(false).to_string();
+            assert_eq!(text.contains("_all_values@"), !use_index, "{text}");
+            assert_eq!(index.condition.is_some(), use_index);
+
+            let table = MemTable::try_new(full.clone(), vec![vec![batch.clone()]])?;
+            let visitor = find_empty_exec(&plan).unwrap();
+            let empty_exec = visitor.plan();
+            let scan = NewUnionTable::new(empty_exec.full_schema(), vec![Arc::new(table)])
+                .scan(
+                    &ctx.state(),
+                    empty_exec.projection(),
+                    empty_exec.filters(),
+                    empty_exec.limit(),
+                )
+                .await?;
+            let plan = plan.rewrite(&mut ReplaceTableScanExec::new(scan))?.data;
+            assert_eq!(
+                plan.schema().fields(),
+                leader.fields(),
+                "use_index={use_index}"
+            );
+            let batches = collect(plan, ctx.task_ctx()).await?;
+            for batch in &batches {
+                assert_eq!(batch.schema().fields(), leader.fields());
+            }
+            if !use_index {
+                assert_eq!(batches.iter().map(RecordBatch::num_rows).sum::<usize>(), 1);
+            }
+        }
         Ok(())
     }
 }
