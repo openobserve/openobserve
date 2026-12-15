@@ -20357,7 +20357,7 @@
     "get_history": "Lấy lịch sử",
     "executed_at": "Thực thi lúc",
     "sql_query": "Truy vấn SQL",
-    "delayMessage": "Lịch sử tìm kiếm có thể bị trễ trong"
+    "delayMessage": "Lịch sử tìm kiếm có thể bị chậm trễ bởi"
   },
   "correlation": {
     "alertMarker": "Cảnh báo",
