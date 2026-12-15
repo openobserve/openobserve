@@ -2147,6 +2147,30 @@ describe("PreviewAlert - PromQL verdict", () => {
     w.unmount();
   });
 
+  it.each([
+    { name: "a group without a time axis", group_by: ["svc"], time: null, shown: true },
+    { name: "a group over time", group_by: ["zo_sql_key", "svc"], time: "zo_sql_key", shown: true },
+    { name: "one series over time", group_by: ["zo_sql_key"], time: "zo_sql_key", shown: false },
+  ])("shows the points of $name: $shown", async ({ group_by, time, shown }) => {
+    vi.mocked(searchService.result_schema).mockResolvedValueOnce({
+      data: { group_by, projections: [...group_by, "errors"], timeseries_field: time },
+    } as any);
+    const w = await mountComp({
+      query: "SELECT svc, count(*) AS errors FROM logs GROUP BY svc",
+      selectedTab: "sql",
+      formData: {
+        ...baseFormData(),
+        is_real_time: false,
+        trigger_condition: { period: 10, threshold: 5, operator: ">=" },
+      },
+    });
+    await flushPromises();
+
+    expect(w.vm.chartData.type).toBe("line");
+    expect(!!w.vm.chartData.config.show_symbol).toBe(shown);
+    w.unmount();
+  });
+
   it("ignores series-data-update outside PromQL mode", async () => {
     // The mirror of the two-writers test. The only thing keeping a stray series
     // emit from stamping a bogus verdict over a SQL result is the mode check at the

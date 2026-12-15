@@ -1219,6 +1219,9 @@ const fetchQuerySchema = async () => {
     const next = cloneDeep(dashboardPanelData.data);
     clearFieldLabels(next);
     nameSeries(next);
+    // A group with one value has no line to draw, so its point must show.
+    if (chartType === "line" && (fields.breakdown.length || !extractedFields.timeseries_field))
+      next.config.show_symbol = true;
     chartData.value = next;
     selectedTimeObj.value = { ...dashboardPanelData.meta.dateTime };
 
