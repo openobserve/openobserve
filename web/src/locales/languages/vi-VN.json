@@ -5494,6 +5494,8 @@
     "removeSchemaField": "Xóa lược đồ đã xác định",
     "udsFieldAlreadyInSchema": "Một hoặc nhiều trường đã chọn đã là một phần của lược đồ đã xác định",
     "storeOriginalData": "Lưu trữ dữ liệu gốc",
+    "indexAllValues": "Lập chỉ mục tất cả giá trị",
+    "indexAllValuesTooltip": "Lập chỉ mục toàn văn cho giá trị của mọi trường",
     "flattenLevel": "Mức độ làm phẳng",
     "approxPartition": "Sử dụng thống kê stream để phân vùng",
     "dynamicPartition": "Phân vùng động",

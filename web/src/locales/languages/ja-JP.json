@@ -5494,6 +5494,8 @@
     "removeSchemaField": "定義済みスキーマフィールドを削除",
     "udsFieldAlreadyInSchema": "1 つまたは複数の選択されたフィールドは、すでに定義済みスキーマの一部です",
     "storeOriginalData": "オリジナルデータを保存",
+    "indexAllValues": "すべての値をインデックス化",
+    "indexAllValuesTooltip": "すべてのフィールドの値を全文インデックス化します",
     "flattenLevel": "フラット化レベル",
     "approxPartition": "ストリーム統計でパーティション分割",
     "dynamicPartition": "動的パーティション",

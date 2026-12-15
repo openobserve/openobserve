@@ -5494,6 +5494,8 @@
     "removeSchemaField": "Remover campos definidos do esquema",
     "udsFieldAlreadyInSchema": "Um ou mais campos selecionados já fazem parte do esquema definido",
     "storeOriginalData": "Armazenar dados originais",
+    "indexAllValues": "Indexar todos os valores",
+    "indexAllValuesTooltip": "Indexa para pesquisa de texto completo os valores de todos os campos",
     "flattenLevel": "Nível de nivelamento",
     "approxPartition": "Use estatísticas de stream para particionamento",
     "dynamicPartition": "Partição dinâmica",

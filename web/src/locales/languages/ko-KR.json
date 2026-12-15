@@ -5494,6 +5494,8 @@
     "removeSchemaField": "정의된 스키마 필드 제거",
     "udsFieldAlreadyInSchema": "하나 이상의 선택된 필드가 이미 정의된 스키마의 일부입니다.",
     "storeOriginalData": "원본 데이터 저장",
+    "indexAllValues": "모든 값 인덱싱",
+    "indexAllValuesTooltip": "모든 필드의 값을 전체 텍스트 인덱싱합니다",
     "flattenLevel": "플랫튼 레벨",
     "approxPartition": "파티셔닝에 스트림 통계 사용",
     "dynamicPartition": "동적 파티션",

@@ -5494,6 +5494,8 @@
     "removeSchemaField": "移除已定义的架构字段",
     "udsFieldAlreadyInSchema": "一个或多个选定字段已经是定义架构的一部分",
     "storeOriginalData": "存储原始数据",
+    "indexAllValues": "索引所有值",
+    "indexAllValuesTooltip": "对所有字段的值建立全文索引",
     "flattenLevel": "扁平层级",
     "approxPartition": "使用数据流统计数据进行分区",
     "dynamicPartition": "动态分区",

@@ -5494,6 +5494,8 @@
     "removeSchemaField": "Usuń zdefiniowany schemat",
     "udsFieldAlreadyInSchema": "Jeden lub więcej wybranych pól jest już częścią zdefiniowanego schematu",
     "storeOriginalData": "Przechowuj oryginalne dane",
+    "indexAllValues": "Indeksuj wszystkie wartości",
+    "indexAllValuesTooltip": "Indeksuje pełnotekstowo wartości wszystkich pól",
     "flattenLevel": "Poziom spłaszczenia",
     "approxPartition": "Użyj statystyk strumienia do partycjonowania",
     "dynamicPartition": "Partycjonowanie dynamiczne",

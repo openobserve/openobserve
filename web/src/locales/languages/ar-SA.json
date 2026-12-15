@@ -5494,6 +5494,8 @@
     "removeSchemaField": "إزالة المخطط المعرفة",
     "udsFieldAlreadyInSchema": "حقل أو أكثر محدد هو بالفعل جزء من المخطط المحدد",
     "storeOriginalData": "تخزين البيانات الأصلية",
+    "indexAllValues": "فهرسة جميع القيم",
+    "indexAllValuesTooltip": "فهرسة قيم جميع الحقول للبحث في النص الكامل",
     "flattenLevel": "مستوى السطح المسطح",
     "approxPartition": "استخدم إحصائيات التدفق للتقسيم",
     "dynamicPartition": "تقسيم ديناميكي",
