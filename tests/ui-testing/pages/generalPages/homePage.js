@@ -950,6 +950,19 @@ export class HomePage {
         await this.homeRefreshButton.click();
     }
 
+    async expectOverviewSectionForbidden(section) {
+        const denied = this.page.locator(`[data-test="overview-${section}-forbidden"]`);
+        await expect(denied, `${section} card shows no access`).toBeVisible({ timeout: 30000 });
+        await expect(denied).toContainText("You don't have access");
+    }
+
+    async expectNoOverviewErrorStates() {
+        await expect(this.page.locator('[data-test^="overview-"][data-test$="-error"]')).toHaveCount(0);
+        await expect(this.page.locator('[data-test="overview-load-error-empty-state"]')).toHaveCount(0);
+        await expect(this.page.locator('[data-test="overview-no-access-empty-state"]')).toHaveCount(0);
+        await expect(this.page.getByText('Something went wrong')).toHaveCount(0);
+    }
+
     async openPinnedDashboardTab(title) {
         await this.homePageMenu.click();
         await this.page.getByRole('tab', { name: title }).click();
