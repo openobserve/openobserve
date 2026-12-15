@@ -49,7 +49,7 @@ test.describe('Alert form dry runs', { tag: ['@alertsForm', '@alerts', '@all'] }
         await afs.nameAlert(name);
         await afs.pickStream('logs', STREAM);
         // o2-enterprise#4078: with only a stream there is no estimate while Alert when still waits.
-        await afs.expectThresholdWaits('Pick what is missing above first');
+        await afs.expectThresholdWaits(/^Pick a (field and )?value in Where first$/);
         await afs.expectNoBacktest();
 
         await afs.pickIntent('countWhere');

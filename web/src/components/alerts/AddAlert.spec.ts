@@ -1786,7 +1786,7 @@ describe("AddAlert (OForm owner)", () => {
       expect(wrapper.findAllComponents({ name: "AlertBacktest" })).toHaveLength(1);
 
       wrapper.vm.$.provides[ALERT_FORM_CONTEXT_KEY].conditionWaits.value =
-        "Pick what is missing above first";
+        "Pick a field and value in Where first";
       await flushPromises();
       expect(wrapper.findAllComponents({ name: "AlertBacktest" })).toHaveLength(0);
     });

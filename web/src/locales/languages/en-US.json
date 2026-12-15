@@ -17046,7 +17046,10 @@
         "timesLastWeek": "more than {factor} times the same window last week",
         "pickField": "Pick a field",
         "pickLabel": "Pick a label",
-        "thresholdWaits": "Pick what is missing above first",
+        "waitsFieldValue": "Pick a field and value in {row} first",
+        "waitsLabelValue": "Pick a label and value in {row} first",
+        "waitsValue": "Pick a value in {row} first",
+        "waitsMeasure": "Pick a field in {row} first",
         "aggOfMeasure": "{agg} of {measure}",
         "aggOfRate": "{agg} of {metric} per second"
       },

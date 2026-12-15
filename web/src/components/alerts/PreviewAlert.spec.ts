@@ -3973,7 +3973,7 @@ describe("PreviewAlert - value alerts without a value, span durations and Test i
       await import("@/composables/alerts/useAlertTestRun");
     const shared = createAlertTestRun();
     shared.currentKey.value = "form-key";
-    const conditionWaits = ref<string | null>("Pick what is missing above first");
+    const conditionWaits = ref<string | null>("Pick a field and value in Where first");
     const w = mount(PreviewAlert, {
       global: {
         plugins: [i18n, store],
@@ -4011,7 +4011,7 @@ describe("PreviewAlert - value alerts without a value, span durations and Test i
 
   it("holds Test it while the starter sentence waits for a missing pick", async () => {
     const { ref } = await import("vue");
-    const conditionWaits = ref<string | null>("Pick what is missing above first");
+    const conditionWaits = ref<string | null>("Pick a field and value in Where first");
     const w = mount(PreviewAlert, {
       global: {
         plugins: [i18n, store],
@@ -4030,7 +4030,7 @@ describe("PreviewAlert - value alerts without a value, span durations and Test i
     const button = () => w.find('[data-test="alert-preview-test-it"]');
     expect(button().attributes("aria-disabled")).toBe("true");
     expect(w.find('[data-test="alert-preview-test-it-reason"]').text()).toBe(
-      "Pick what is missing above first",
+      "Pick a field and value in Where first",
     );
     conditionWaits.value = null;
     await flushPromises();
@@ -4040,7 +4040,7 @@ describe("PreviewAlert - value alerts without a value, span durations and Test i
 
   it("draws no threshold line while the condition still waits for a pick", async () => {
     const { ref } = await import("vue");
-    const conditionWaits = ref<string | null>("Pick what is missing above first");
+    const conditionWaits = ref<string | null>("Pick a field and value in Where first");
     const w = mount(PreviewAlert, {
       global: {
         plugins: [i18n, store],

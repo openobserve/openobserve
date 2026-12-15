@@ -443,7 +443,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           v-else
           class="text-text-secondary leading-8.5"
           data-test="add-alert-intent-threshold-waits"
-          >{{ t("alerts.intent.rows.thresholdWaits") }}</span
+          >{{ waitsText }}</span
         >
         <template #note>
           <AlertMessageLine
@@ -1129,7 +1129,16 @@ const threshold = computed(() => {
   const aggregated = paths.value.startsWith("query_condition.aggregation");
   return aggregated === !!read("query_condition.aggregation") ? paths : null;
 });
-// The sentence says "Pick what is missing above first", so the preview's Test it waits with the same words.
+// Names the row and what it still needs; the preview's Test it waits with the same words.
+const waitsText = computed<I18nText>(() => {
+  if (missingSlot.value === "measure")
+    return t("alerts.intent.rows.waitsMeasure", { row: t("alerts.intent.rows.watch") });
+  const row = t("alerts.intent.rows.where");
+  if (valueSource.value) return t("alerts.intent.rows.waitsValue", { row });
+  return isMetrics.value
+    ? t("alerts.intent.rows.waitsLabelValue", { row })
+    : t("alerts.intent.rows.waitsFieldValue", { row });
+});
 const thresholdWaits = computed(
   () =>
     props.sentence &&
@@ -1139,10 +1148,9 @@ const thresholdWaits = computed(
     needsChoice.value,
 );
 watch(
-  thresholdWaits,
-  (waits) => {
-    if (formContext?.conditionWaits)
-      formContext.conditionWaits.value = waits ? t("alerts.intent.rows.thresholdWaits") : null;
+  () => (thresholdWaits.value ? waitsText.value : null),
+  (text) => {
+    if (formContext?.conditionWaits) formContext.conditionWaits.value = text;
   },
   { immediate: true },
 );

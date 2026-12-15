@@ -188,10 +188,30 @@ describe("AlertIntentStart", () => {
     select("value").vm.$emit("update:modelValue", []);
     await flushPromises();
     expect(wrapper.find('[data-test="add-alert-intent-threshold-waits"]').exists()).toBe(true);
-    expect(String(conditionWaits.value)).toBe("Pick what is missing above first");
+    expect(String(conditionWaits.value)).toBe("Pick a value in Where first");
+    select("field").vm.$emit("update:modelValue", "");
+    await flushPromises();
+    expect(String(conditionWaits.value)).toBe("Pick a field and value in Where first");
+    expect(wrapper.get('[data-test="add-alert-intent-threshold-waits"]').text()).toBe(
+      "Pick a field and value in Where first",
+    );
+    select("field").vm.$emit("update:modelValue", "reason");
+    await flushPromises();
     select("value").vm.$emit("update:modelValue", ["Killing"]);
     await flushPromises();
     expect(conditionWaits.value).toBeNull();
+    wrapper.unmount();
+  });
+
+  it("names the Watch row when the percentile has no field to measure", async () => {
+    const conditionWaits = ref<unknown>(null);
+    const { wrapper, select } = mountStep("logs", { conditionWaits });
+    await flushPromises();
+    await wrapper.find('[data-test="add-alert-intent-percentile"]').trigger("click");
+    await flushPromises();
+    select("measure").vm.$emit("update:modelValue", "");
+    await flushPromises();
+    expect(String(conditionWaits.value)).toBe("Pick a field in Watch first");
     wrapper.unmount();
   });
 
