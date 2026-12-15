@@ -670,7 +670,8 @@
     },
     "noSavedAutoResolve": {
       "title": "Chưa có AutoResolve nào được lưu",
-      "description": "Mở một lần chạy đã hoàn tất và chọn Lưu thành AutoResolve để chạy lại mục tiêu của lần chạy đó hoặc để khởi chạy khi cảnh báo kích hoạt."
+      "description": "Lưu một mục tiêu để chạy lại hoặc để bắt đầu nó khi cảnh báo kích hoạt.",
+      "action": "AutoResolve mới"
     }
   },
   "accessBoundary": {
@@ -1552,7 +1553,6 @@
     "autoRefreshWithValue": "Tự động làm mới: {value}",
     "autoRefreshTrigger": "Tự động: {interval}",
     "searchHistory": "Lịch sử tìm kiếm",
-    "usageCostHistory": "Lịch sử sử dụng & chi phí",
     "createScheduledSearch": "Tạo tìm kiếm theo lịch",
     "listScheduledSearch": "Danh sách tìm kiếm theo lịch",
     "scheduleSearchJob": "Lên lịch công việc tìm kiếm",
@@ -13177,6 +13177,84 @@
       "destination": "Đích",
       "alert": "Cảnh báo"
     },
+    "autoresolve": {
+      "label": "AutoResolve",
+      "scheduledOnly": "AutoResolve bắt đầu từ các cảnh báo theo lịch.",
+      "chip": "{count} AutoResolve bắt đầu từ cảnh báo này: {names} | {count} AutoResolve bắt đầu từ cảnh báo này: {names}",
+      "deleteWarning": "{count} AutoResolve bắt đầu từ cảnh báo này: {names}. Nó vẫn được lưu và vẫn giữ các cảnh báo khác. Nó sẽ không còn được bắt đầu từ cảnh báo này nữa. | {count} AutoResolve bắt đầu từ cảnh báo này: {names}. Chúng vẫn được lưu và vẫn giữ các cảnh báo khác. Chúng sẽ không còn được bắt đầu từ cảnh báo này nữa.",
+      "cloneNote": "Các AutoResolve không được sao chép. Bản sao bắt đầu mà không có AutoResolve nào. Hãy đính kèm một AutoResolve sau khi bản sao được lưu.",
+      "saveFirst": "Hãy lưu cảnh báo trước, sau đó đính kèm AutoResolve tại đây hoặc từ danh sách cảnh báo.",
+      "drawer": {
+        "title": "AutoResolve cho {alert}",
+        "subtitle": "Thay đổi tại đây được lưu ngay lập tức",
+        "forAlert": "cho {alert}",
+        "swapTitle": "Hoán đổi {name}",
+        "editTitle": "Chỉnh sửa {name}",
+        "editSubtitle": "Bắt đầu từ {count} cảnh báo | Bắt đầu từ {count} cảnh báo",
+        "editStartsFromHint": "Thêm hoặc xóa cảnh báo trên trang AutoResolve."
+      },
+      "block": {
+        "attached": "Đã đính kèm · {count}",
+        "addAnother": "Thêm một mục khác",
+        "loadFailed": "Không thể tải các AutoResolve của cảnh báo này.",
+        "notAttached": "Chưa đính kèm"
+      },
+      "row": {
+        "switch": "Bắt đầu {name} từ cảnh báo này",
+        "pausedHere": "Đã tạm dừng trên cảnh báo này",
+        "notHere": "Không chạy tại đây",
+        "whenFires": "Bắt đầu khi cảnh báo này kích hoạt",
+        "afterAnalysis": "Bắt đầu sau phân tích sự cố",
+        "attachedBy": "Được đính kèm bởi {name} vào {time}",
+        "openRun": "Mở lượt chạy",
+        "alsoStartsFrom": "Cũng bắt đầu từ {alerts}",
+        "editName": "Chỉnh sửa {name}",
+        "removeName": "Gỡ {name} khỏi cảnh báo này",
+        "menu": "Thêm hành động cho {name}",
+        "swap": "Hoán đổi…",
+        "openInAutoResolve": "Mở trong AutoResolve"
+      },
+      "add": {
+        "lead": "Nó tìm nguyên nhân khi cảnh báo kích hoạt. Nó hỏi trước khi thay đổi bất cứ điều gì.",
+        "leadSlack": "Nó tìm nguyên nhân khi cảnh báo kích hoạt. Nó hỏi trong Slack trước khi thay đổi bất cứ điều gì.",
+        "goalLabel": "Cách khắc phục",
+        "placeholder": "Mô tả cách khắc phục, ví dụ: khởi động lại deployment payments-api nếu các pod của nó đang crash-loop",
+        "try": "Thử",
+        "suggestion": {
+          "cause": "Tìm lý do cảnh báo này đã kích hoạt và khắc phục",
+          "rollback": "Hoàn tác lần triển khai cuối cùng nếu vấn đề này bắt đầu sau lần đó",
+          "restart": "Khởi động lại thành phần đang lỗi và kiểm tra xem nó có phục hồi không"
+        },
+        "useSaved": "Dùng một AutoResolve đã lưu",
+        "line": "Thêm sẽ tạo {name} {rename} và đính kèm nó. Nó chạy mỗi khi cảnh báo này kích hoạt.",
+        "lineIncident": "Thêm sẽ tạo {name} {rename} và đính kèm nó. Cảnh báo này mở sự cố, vì vậy nó chạy sau phân tích của mỗi sự cố.",
+        "rename": "Đổi tên",
+        "nameLabel": "Tên của AutoResolve mới",
+        "nameTaken": "Đã tồn tại một AutoResolve với tên này.",
+        "onlyOne": "Cảnh báo này mở sự cố và {name} đã chạy sau phân tích của mỗi sự cố. Mỗi sự cố chỉ có một lượt chạy, vì vậy cảnh báo này chỉ có thể chạy một AutoResolve.",
+        "swapInstead": "Hoán đổi thay vì thêm"
+      },
+      "state": {
+        "unsupported": "@:alerts.autoresolve.scheduledOnly Cảnh báo thời gian thực, bất thường hoặc tổng hợp không thể bắt đầu một AutoResolve.",
+        "region": "Khu vực này không chạy cảnh báo và sự cố, vì vậy các AutoResolve được đính kèm tại đây sẽ không chạy. AutoResolve được lưu theo từng khu vực: hãy mở cảnh báo này trong khu vực chạy cảnh báo để xem hoặc đính kèm những AutoResolve có thể chạy."
+      },
+      "picker": {
+        "count": "AutoResolve đã lưu · {count}",
+        "alsoStartsFrom": "Cũng bắt đầu từ {alerts}. Gắn sẽ thêm cảnh báo này vào đó.",
+        "attaching": "Gắn sẽ chạy nó mỗi khi {alert} kích hoạt. Khi một lần kích hoạt mở sự cố, lần chạy sẽ xử lý sự cố đó.",
+        "attachingIncident": "{alert} mở sự cố. Việc gắn sẽ chạy nó sau khi phân tích mỗi sự cố mới, cùng với kết quả phân tích.",
+        "swapRemoves": "Xóa {name} khỏi cảnh báo này. Nó vẫn giữ các cảnh báo khác.",
+        "swapAttaches": "Gắn {name}. Nó chạy mỗi khi cảnh báo này kích hoạt.",
+        "attach": "Gắn",
+        "swap": "Đổi",
+        "noneTitle": "Chưa có AutoResolve nào được lưu",
+        "noneHint": "Nhập cách khắc phục vào biểu mẫu. Lưu sẽ tạo cái đầu tiên.",
+        "back": "Quay lại ô văn bản",
+        "noneAttachable": "Bạn không thể gắn bất kỳ AutoResolve đã lưu nào.",
+        "noMatch": "Không có AutoResolve đã lưu nào khớp với tìm kiếm.",
+        "loadFailed": "Không thể tải AutoResolve đã lưu."
+      }
+    },
     "rowAction": {
       "leftFilter": "Không còn khớp bộ lọc",
       "pausedLeftFilter": "{name} đã tạm dừng. Không còn khớp bộ lọc | {count} cảnh báo đã tạm dừng. Không còn khớp bộ lọc",
@@ -20354,11 +20432,11 @@
     "select_detect_at_option": "Vui lòng chọn tùy chọn phát hiện tại"
   },
   "search_history": {
-    "title": "Lịch sử sử dụng & chi phí",
+    "title": "Lịch sử tìm kiếm",
     "get_history": "Lấy lịch sử",
     "executed_at": "Thực thi lúc",
     "sql_query": "Truy vấn SQL",
-    "delayMessage": "Lịch sử sử dụng & chi phí có thể bị trễ"
+    "delayMessage": "Lịch sử tìm kiếm có thể bị chậm trễ bởi"
   },
   "correlation": {
     "alertMarker": "Cảnh báo",
@@ -23976,6 +24054,42 @@
       "loadingResults": "Đang tải kết quả…",
       "previousLog": "Nhật ký trước",
       "nextLog": "Nhật ký tiếp theo"
+    },
+    "fieldFirst": {
+      "title": "Chọn các trường bạn biết. Chỉ tìm trong các stream có đủ tất cả trường.",
+      "fieldPlaceholder": "Chọn một trường",
+      "searchPlaceholder": "Nhập tên trường",
+      "valuePlaceholder": "Bất kỳ giá trị nào",
+      "streamCount": "trong {count} stream | trong {count} stream",
+      "mixedTypes": "{field} có kiểu khác nhau giữa các stream này, nên một giá trị có thể chỉ khớp ở một số stream.",
+      "noFields": "Không tìm thấy trường nào trong các stream bạn có thể đọc",
+      "loadFailed": "Không thể tải các trường. Hãy đóng rồi mở lại danh sách để thử lại.",
+      "loadingValues": "Đang tải giá trị…",
+      "removeField": "Xóa điều kiện",
+      "addField": "Thêm điều kiện",
+      "noCommonStream": "Không có stream nào có đủ các trường này. Hãy xóa một điều kiện để mở rộng tìm kiếm.",
+      "dialogTitle": "Tìm theo trường",
+      "cardLabel": "Tìm theo trường",
+      "cardSublabel": "Biết trường nhưng không biết stream",
+      "conditions": "Điều kiện",
+      "and": "và",
+      "operator": "Toán tử",
+      "opEq": "là",
+      "opNeq": "không phải",
+      "opContains": "chứa",
+      "opExists": "tồn tại",
+      "opMissing": "bị thiếu",
+      "noValueNeeded": "Không cần giá trị",
+      "matchingStreams": "Stream phù hợp",
+      "selectedOf": "Đã chọn {selected}/{total}",
+      "selectAll": "Chọn tất cả",
+      "clear": "Xóa",
+      "pickFieldFirst": "Chọn một trường để xem stream nào có trường đó.",
+      "searchStreams": "Tìm trong {count} stream | Tìm trong {count} stream",
+      "sqlQuery": "Truy vấn SQL",
+      "sqlEmpty": "Chọn một trường và ít nhất một stream để xem truy vấn.",
+      "viewBuilder": "Trình tạo",
+      "viewSql": "SQL"
     }
   },
   "queryError": {
@@ -26066,7 +26180,7 @@
       "nodes": "Nút",
       "modelPricing": "Định giá mô hình",
       "searchSchedulers": "Bộ lập lịch tìm kiếm",
-      "searchHistory": "Lịch sử sử dụng & chi phí",
+      "searchHistory": "Lịch sử tìm kiếm",
       "sessions": "Phiên",
       "evalTemplates": "Đánh giá trực tuyến — Mẫu",
       "scorers": "Đánh giá trực tuyến — Bộ chấm điểm",
@@ -26161,7 +26275,7 @@
       "alertSourcesRefresh": "Làm mới danh sách",
       "alertTemplatesAdd": "Thêm mẫu mới",
       "alertTemplatesRefresh": "Làm mới danh sách",
-      "logsSearchHistory": "Mở lịch sử sử dụng & chi phí",
+      "logsSearchHistory": "Mở lịch sử tìm kiếm",
       "alertsImport": "Nhập cảnh báo",
       "panelEditorRun": "Chạy / áp dụng truy vấn",
       "panelEditorSave": "Lưu và tiếp tục chỉnh sửa",
@@ -26359,7 +26473,9 @@
     },
     "dateTimeRange": {
       "searchTimezonePlaceholder": "Tìm kiếm múi giờ...",
-      "noTimezonesFound": "Không tìm thấy múi giờ"
+      "noTimezonesFound": "Không tìm thấy múi giờ",
+      "previousYear": "Năm trước",
+      "nextYear": "Năm sau"
     },
     "pagination": {
       "pagination": "Phân trang",
@@ -37036,6 +37152,7 @@
       "outcome": "Kết quả"
     },
     "state": {
+      "waitingAnalysis": "Chờ phân tích sự cố",
       "investigating": "Đang điều tra",
       "waitingApproval": "Đang chờ phê duyệt",
       "proceeding": "Đang tiếp tục",
@@ -37072,7 +37189,9 @@
         "payment": "Những thay đổi gần đây nào đã ảnh hưởng đến dịch vụ payment?",
         "ingestion": "Tại sao độ trễ tiếp nhận dữ liệu tăng trong giờ qua?"
       },
-      "startFailed": "Không thể bắt đầu lần chạy. Hãy thử lại."
+      "startFailed": "Không thể bắt đầu lần chạy. Hãy thử lại.",
+      "savedNotStarted": "AutoResolve đã được lưu nhưng không khởi chạy. {reason}",
+      "savedNotStartedRetry": "AutoResolve đã được lưu nhưng không khởi chạy. Hãy thử lại."
     },
     "goalBox": {
       "heading": "Cần làm gì?",
@@ -37080,6 +37199,9 @@
       "productData": "Dữ liệu {product}",
       "canUse": "{mcps} và {data} | {mcps}, và {data}",
       "start": "Bắt đầu",
+      "save": "Lưu",
+      "saveAndRun": "Lưu và chạy",
+      "saveCannotApprove": "Bạn không thể phê duyệt thay đổi qua {mcps}, vì vậy bạn không thể lưu mục tiêu này.",
       "asksFirst": "Nó có thể xem tự do. Nó sẽ hỏi bạn trước khi thay đổi bất cứ điều gì.",
       "addConnection": "Thêm MCP",
       "connectionsLabel": "Các MCP mà lần chạy này có thể dùng"
@@ -37140,6 +37262,8 @@
     "run": {
       "reconnecting": "Đang kết nối lại…",
       "working": "Đang xử lý…",
+      "waitingAnalysis": "Lần chạy này bắt đầu khi phân tích sự cố kết thúc.",
+      "cancel": "Hủy",
       "investigating": "Đang điều tra",
       "investigatingNote": "Các lệnh gọi chỉ đọc sẽ được thực hiện ngay. Lượt chạy sẽ hỏi bạn trước thay đổi đầu tiên.",
       "investigated": "Đã điều tra",
@@ -37166,6 +37290,7 @@
       "planChanged": "Kế hoạch đã thay đổi; hãy xem lại",
       "approveFailed": "Không thể lưu phê duyệt. Hãy thử lại.",
       "declineFailed": "Không thể từ chối yêu cầu. Hãy thử lại.",
+      "cancelFailed": "Không thể hủy lần chạy. Hãy thử lại.",
       "replanFailed": "Không thể yêu cầu kế hoạch mới. Hãy thử lại.",
       "notice": {
         "stepFailed": "Bước {step} thất bại. Đã chạy: {ran}. Chưa chạy: {notRun}.",
@@ -37218,6 +37343,7 @@
         "planningAgain": "Đang lập kế hoạch lại",
         "markedFixed": "Được {name} đánh dấu đã khắc phục",
         "declined": "Bị {name} từ chối",
+        "cancelled": "Đã hủy bởi {name}",
         "replanned": "{name} đã yêu cầu một kế hoạch khác"
       },
       "facts": {
@@ -37229,6 +37355,7 @@
         "option": "Tùy chọn",
         "approval": "Phê duyệt",
         "declinedBy": "Người từ chối",
+        "cancelledBy": "Đã hủy bởi",
         "check": "Kiểm tra",
         "outcome": "Kết quả",
         "notChosen": "Chưa được chọn",
@@ -37268,6 +37395,7 @@
       "changesProduction": "Thay đổi production: {tools} thông qua {mcps}",
       "aiWritten": "Được viết bởi AI. Hãy kiểm tra bằng chứng và lệnh gọi chính xác trước khi phê duyệt.",
       "canApprove": "Có thể phê duyệt: {names}",
+      "onRunPage": "Các phê duyệt hiển thị trên trang lần chạy trong OpenObserve. Hãy thiết lập Slack để cũng nhận chúng trong Slack.",
       "lapsesAt": "Hết hạn lúc {time}",
       "lapsesOn": "Hết hạn {time}",
       "decline": "Từ chối",
@@ -37319,7 +37447,9 @@
     "saved": {
       "back": "Các AutoResolve đã lưu",
       "newTitle": "Lưu thành AutoResolve",
+      "newBlankTitle": "AutoResolve mới",
       "saveAsAutoResolve": "Lưu thành AutoResolve",
+      "newAutoResolve": "AutoResolve mới",
       "runNow": "Chạy ngay",
       "deleteTitle": "Xóa AutoResolve này?",
       "deleteMessage": "Trình kích hoạt của nó sẽ dừng và nó không thể chạy được nữa. Các lần chạy trước đây vẫn được giữ lại.",
@@ -37332,38 +37462,50 @@
       "field": {
         "goal": "Mục tiêu",
         "connections": "MCP",
-        "runsWhen": "Chạy khi",
-        "trigger": "Trình kích hoạt",
+        "startsFrom": "Bắt đầu từ",
         "approval": "Phê duyệt",
         "savedBy": "Được lưu bởi"
       },
       "kind": {
-        "person": "Một người khởi chạy nó",
-        "alert": "Một cảnh báo kích hoạt",
-        "incident": "Một sự cố được mở"
+        "person": "Một người khởi chạy nó"
       },
       "runsWhenAlert": "Một cảnh báo kích hoạt: {alert}",
+      "runsWhenAlerts": "Cảnh báo kích hoạt: {alerts}",
       "runsWhenIncident": "Một sự cố được mở từ {alert}",
       "runsWhenAlertGone": "Một cảnh báo kích hoạt, nhưng cảnh báo đó đã bị xóa",
       "runsWhenIncidentGone": "Một sự cố được mở, nhưng cảnh báo của nó đã bị xóa",
-      "triggerSwitch": "Bắt đầu chạy từ trình kích hoạt này",
-      "triggerApproved": "Được phê duyệt bởi {name} vào {time}",
-      "paused": "Tạm dừng cho đến khi được phê duyệt lại: một chỉnh sửa đã tắt trình kích hoạt này. Bật lại sẽ phê duyệt nó dưới danh nghĩa bạn.",
+      "runsWhenAlertHidden": "Một cảnh báo bạn không thể thấy kích hoạt | {count} cảnh báo bạn không thể thấy kích hoạt",
+      "runsWhenIncidentHidden": "Một sự cố mở ra từ một cảnh báo bạn không thể thấy | Một sự cố mở ra từ {count} cảnh báo bạn không thể thấy",
+      "startsFrom": {
+        "alertDeleted": "Cảnh báo đã bị xóa",
+        "alertHidden": "Một cảnh báo bạn không thể thấy",
+        "alertsHidden": "{count} cảnh báo bạn không thể thấy | {count} cảnh báo bạn không thể thấy",
+        "paused": "Đã tạm dừng",
+        "pausedBy": "Tạm dừng bởi {name}, {time}",
+        "thenAttachedBy": "được gắn bởi {name} vào {time}",
+        "whenFires": "Khi nó kích hoạt",
+        "whenFiresBy": "Khi nó kích hoạt · Được gắn bởi {name} vào {time}",
+        "suggested": "Được đề xuất trong Slack",
+        "suggestedBy": "Được đề xuất trong Slack · Được gắn bởi {name} vào {time}",
+        "switch": "Bắt đầu chạy từ {alert}",
+        "removeAlert": "Xóa {alert}",
+        "add": "Thêm cảnh báo"
+      },
+      "removeLink": {
+        "title": "Xóa {name} khỏi cảnh báo này?",
+        "stops": "Nó ngừng bắt đầu từ {alert}.",
+        "still": "Nó vẫn bắt đầu từ {alerts}.",
+        "deleted": "Cảnh báo đã bị xóa.",
+        "stays": "Nó vẫn được lưu và các lần chạy trước đó vẫn còn."
+      },
       "approval": "Đã yêu cầu phê duyệt trong kênh {slack}.",
       "savedBy": "{name} vào {time}",
       "openSourceRun": "Mở lần chạy mà nó được lưu từ đó",
-      "regionNotice": "Khu vực này không chạy cảnh báo và sự cố, vì vậy trình kích hoạt này sẽ không kích hoạt tại đây.",
+      "regionNotice": "Khu vực này không chạy cảnh báo và sự cố, vì vậy cảnh báo không khởi chạy AutoResolve này tại đây.",
       "connectionsRemoved": "{mcps} đã bị xóa. Hãy gỡ nó khỏi AutoResolve này hoặc thêm lại. | {mcps} đã bị xóa. Hãy gỡ chúng khỏi AutoResolve này hoặc thêm lại.",
-      "slackUnavailable": "Phê duyệt qua Slack không khả dụng trên triển khai này, vì vậy không thể bật trình kích hoạt cho cảnh báo và sự cố.",
-      "slackUnavailableOn": "Phê duyệt qua Slack không khả dụng trên triển khai này, vì vậy không thể phê duyệt các lần chạy của trình kích hoạt này trong Slack. Hãy tắt nó hoặc phê duyệt chúng trên màn hình.",
       "lastRuns": "Các lần chạy gần nhất",
       "lastRunsMore": "Đang hiển thị {shown} lần chạy mới nhất trong {total} lần chạy.",
       "lastRunsEmpty": "Các lần chạy của AutoResolve này xuất hiện ở đây, dù do một người hay trình kích hoạt của nó khởi chạy.",
-      "triggerState": {
-        "on": "Bật",
-        "off": "Tắt",
-        "paused": "Tạm dừng cho đến khi được phê duyệt lại"
-      },
       "form": {
         "name": "Tên",
         "goal": "Mục tiêu",
@@ -37371,30 +37513,38 @@
         "connectionsHelp": "Các lần chạy của nó chỉ có thể dùng các MCP này.",
         "connectionsPlaceholder": "Thêm MCP",
         "connectionsNotFilled": "Lần chạy này đã dùng {mcps}, nhưng nó đã bị xóa nên không được điền vào. | Lần chạy này đã dùng {mcps}, nhưng chúng đã bị xóa nên không được điền vào.",
-        "runsWhen": "Chạy khi",
         "alert": "Cảnh báo",
-        "incidentAlert": "Cảnh báo mở sự cố",
         "alertPlaceholder": "Chọn một cảnh báo",
-        "alertGone": "Cảnh báo đã xóa",
         "alertsForbidden": "Bạn không có quyền truy cập cảnh báo, nên không có cảnh báo nào có thể được liệt kê ở đây.",
         "alertsFailed": "Không thể tải cảnh báo. Hãy mở lại biểu mẫu này để thử lại.",
         "connectionsFailed": "Không thể tải các MCP. Hãy mở lại biểu mẫu này để thử lại.",
         "alertsNone": "Tổ chức này chưa có cảnh báo nào. Hãy tạo một cảnh báo trong mục Cảnh báo trước.",
-        "createTriggerHelp": "Lưu sẽ bật trình kích hoạt này. Mỗi lần chạy sẽ yêu cầu phê duyệt trong kênh {slack} dành cho việc phê duyệt.",
-        "editPausesHelp": "Thay đổi mục tiêu, MCP hoặc trình kích hoạt sẽ tắt trình kích hoạt cho đến khi người có thể phê duyệt bật lại.",
         "nameRequired": "Nhập tên.",
         "goalRequired": "Nhập mục tiêu.",
         "tooLong": "Sử dụng tối đa {max} ký tự.",
-        "alertRequired": "Chọn một cảnh báo.",
         "save": "Lưu AutoResolve",
         "saveChanges": "Lưu thay đổi"
+      },
+      "impact": {
+        "label": "Tác động.",
+        "sentence": "Lưu {changes} trên {alerts}. {next} {effects}.",
+        "list": "{head} và {last}",
+        "changesName": "thay đổi tên",
+        "changesGoal": "thay đổi mục tiêu",
+        "adds": "thêm {mcps}",
+        "removes": "loại bỏ {mcps}",
+        "alerts": "{count} cảnh báo: {names} | {count} cảnh báo: {names}",
+        "nextRuns": "Lần chạy tiếp theo của nó | Các lần chạy tiếp theo của chúng",
+        "showName": "hiển thị tên mới",
+        "useGoal": "sử dụng mục tiêu mới",
+        "canUse": "có thể yêu cầu thực hiện thay đổi thông qua {mcps}",
+        "cannotUse": "không còn sử dụng được {mcps}"
       },
       "list": {
         "search": "Tìm kiếm các AutoResolve đã lưu",
         "column": {
           "name": "Tên",
           "runsWhen": "Chạy khi",
-          "trigger": "Trình kích hoạt",
           "connections": "MCP",
           "savedBy": "Người lưu",
           "updated": "Đã cập nhật"
@@ -37445,7 +37595,6 @@
       "cannotAdd": "Chỉ những người có thể phê duyệt thay đổi thông qua {mcp} mới có thể thêm nó.",
       "dialogAutoResolve": "AutoResolve",
       "dialogConnection": "MCP để thêm",
-      "dialogTriggerOff": "Việc thêm một MCP sẽ tắt trình kích hoạt cảnh báo của AutoResolve cho đến khi có người phê duyệt lại.",
       "dialogThen": "Sau đó, lượt chạy này sẽ lập kế hoạch lại với {mcp}. Không có gì thay đổi cho đến khi có người phê duyệt kế hoạch mới.",
       "dialogConfirm": "Thêm và lập kế hoạch lại",
       "addFailed": "Không thể thêm {mcp}. Hãy thử lại.",
@@ -37485,6 +37634,8 @@
       "related": "Các AutoResolve đã lưu cho cảnh báo của sự cố này",
       "suggestedFor": "Được đề xuất cho các sự cố từ {alert}",
       "startsOn": "Bắt đầu từ {alert}",
+      "suggestedForHidden": "Được đề xuất cho các sự cố từ một cảnh báo bạn không thể xem",
+      "startsOnHidden": "Bắt đầu từ một cảnh báo bạn không thể xem",
       "run": "Lượt chạy",
       "runLocked": "{run} là lượt chạy trực tiếp của sự cố này. Có thể bắt đầu lượt chạy mới khi lượt này kết thúc.",
       "empty": "Chưa có AutoResolve nào chạy trên sự cố này và không có AutoResolve nào được lưu cho các cảnh báo của sự cố."

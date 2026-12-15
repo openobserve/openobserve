@@ -11,6 +11,8 @@ import {
   ingestionForStateTimeline,
   ingestionForHostmap,
   HOSTMAP_STREAM,
+  ingestionForTrellisYAxis,
+  TRELLIS_Y_AXIS_STREAM,
   LOGS_PANEL_STREAM,
   logsPanelStarterSql,
 } from "./dashIngestion.js";
@@ -118,12 +120,13 @@ async function buildPanel(page, pm, dashboardName, {
   breakdownField = null,
   xField = null,
   zField = null,
+  stream = "e2e_automate",
 }) {
   await setupTestDashboard(page, pm, dashboardName);
   await pm.dashboardCreate.addPanel();
   await pm.chartTypeSelector.selectChartType(chartType);
   await pm.chartTypeSelector.selectStreamType("logs");
-  await pm.chartTypeSelector.selectStream("e2e_automate");
+  await pm.chartTypeSelector.selectStream(stream);
   if (xField) {
     await pm.chartTypeSelector.searchAndAddField(xField, "x");
   }
@@ -174,6 +177,20 @@ export async function setupBarPanelWithBreakdownAndConfig(page, pm, dashboardNam
   });
   await pm.dashboardPanelConfigs.openConfigPanel();
   testLogger.info("Bar panel with breakdown and config ready", { dashboardName, panelName });
+}
+
+/** Bar panel counting rows per service, broken down by service, no trellis yet; config sidebar opened. */
+export async function setupTrellisYAxisPanelWithConfig(page, pm, dashboardName, panelName = "Test Panel") {
+  await ingestionForTrellisYAxis(page);
+  await buildPanel(page, pm, dashboardName, {
+    chartType: "bar",
+    panelName,
+    stream: TRELLIS_Y_AXIS_STREAM,
+    yField: "msg",
+    breakdownField: "service",
+  });
+  await pm.dashboardPanelConfigs.openConfigPanel();
+  testLogger.info("Trellis Y-axis panel with config ready", { dashboardName, panelName });
 }
 
 /**

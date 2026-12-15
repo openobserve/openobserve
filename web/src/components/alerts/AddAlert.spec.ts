@@ -34,6 +34,11 @@ import router from "@/test/unit/helpers/router";
 import i18n from "@/locales";
 import { generateWhereClause } from "@/utils/alerts/alertQueryBuilder";
 import * as breakpointModule from "@/composables/useBreakpoint";
+import autoresolveService from "@/services/autoresolve";
+import { queryClient } from "@/composables/query/queryClient";
+import { axiosReply } from "@/test/unit/helpers/mockService";
+import { autoresolveSummary } from "@/test/unit/helpers/alertAutoResolve";
+import { autoresolveSaved, autoresolveSavedTrigger } from "@/test/unit/fixtures/autoresolveSaved";
 
 const testLgUp = (breakpointModule as any).testLgUp;
 
@@ -2913,6 +2918,86 @@ describe("AddAlert (OForm owner)", () => {
       await settle();
 
       expect(form.state.values.stream_name).toBe("default");
+    });
+  });
+
+  describe("AutoResolve under Advanced settings", () => {
+    const zoConfig = store.state.zoConfig;
+    const isEnterprise = config.isEnterprise;
+    const SECTION = '[data-test="alert-form-autoresolve"]';
+    const SAVE_FIRST = '[data-test="alert-form-autoresolve-save-first"]';
+    const attached = autoresolveSaved({
+      triggers: [autoresolveSavedTrigger({ alert_id: "a1", alert_name: "saved_alert" })],
+    });
+
+    beforeEach(() => {
+      config.isEnterprise = "true";
+      store.state.zoConfig = { ...zoConfig, autoresolve_enabled: true };
+      vi.spyOn(autoresolveService, "getSummary").mockResolvedValue(
+        axiosReply(autoresolveSummary()),
+      );
+      vi.spyOn(autoresolveService, "listRuns").mockResolvedValue(
+        axiosReply({ runs: [], total: 0 }),
+      );
+      vi.spyOn(autoresolveService, "listSaved").mockImplementation(async (_org, filter) =>
+        axiosReply({ autoresolve: filter?.alertId === "a1" ? [attached] : [] }),
+      );
+    });
+    afterEach(() => {
+      config.isEnterprise = isEnterprise;
+      store.state.zoConfig = zoConfig;
+      queryClient.clear();
+      vi.restoreAllMocks();
+    });
+
+    it("asks a new alert to be saved first, and leaves when its type becomes real-time", async () => {
+      wrapper = mountAlert();
+      await flushPromises();
+      expect(wrapper.find('[data-tab-pane="advanced"]').find(SAVE_FIRST).exists()).toBe(true);
+
+      await wrapper.find('[data-test="add-alert-type-tab-true"]').trigger("click");
+      await flushPromises();
+      expect(wrapper.find(SECTION).exists()).toBe(false);
+
+      await wrapper.find('[data-test="add-alert-type-tab-false"]').trigger("click");
+      await flushPromises();
+      expect(wrapper.find(SAVE_FIRST).exists()).toBe(true);
+    });
+
+    it("lists the AutoResolves of the saved alert being edited", async () => {
+      wrapper = mountAlert({
+        isUpdated: true,
+        modelValue: {
+          id: "a1",
+          name: "saved_alert",
+          stream_type: "logs",
+          stream_name: "_rundata",
+          is_real_time: false,
+          creates_incident: true,
+          query_condition: { type: "custom", conditions: [], sql: "", promql: "" },
+          trigger_condition: {
+            period: 10,
+            operator: ">=",
+            frequency: 10,
+            threshold: 3,
+            silence: 10,
+            frequency_type: "minutes",
+            timezone: "UTC",
+          },
+          destinations: ["dest1"],
+        },
+      });
+      await flushPromises();
+
+      const section = wrapper.find('[data-tab-pane="advanced"]').find(SECTION);
+      expect(section.find(SAVE_FIRST).exists()).toBe(false);
+      const row = section.find('[data-test="alert-autoresolve-row-s1"]');
+      expect(row.find('[data-test="alert-autoresolve-row-name"]').text()).toBe(
+        "Restart payments pods",
+      );
+      expect(row.find('[data-test="alert-autoresolve-row-starts"]').text()).toContain(
+        "Starts after the incident analysis",
+      );
     });
   });
 });

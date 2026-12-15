@@ -210,7 +210,9 @@ pub type RwBTreeMap<K, V> = tokio::sync::RwLock<BTreeMap<K, V>>;
 // 195: add org_secret_backends.external_id for mapped AWS backends.
 // 196: one enabled user realtime pipeline per source stream, as a unique index.
 // 197: create alert_incident_links for incident links.
-pub const DB_SCHEMA_VERSION: u64 = 197;
+// 198: AutoResolve on alerts: create autoresolve_triggers, add autoresolve_runs.analysis_run_id
+// and alert_id and autoresolve_corrections.alert_id, count a waiting run in the live indexes.
+pub const DB_SCHEMA_VERSION: u64 = 198;
 pub const DB_SCHEMA_KEY: &str = "/db_schema_version/";
 
 // global version variables
@@ -2303,12 +2305,6 @@ pub struct Search {
         help = "Enable single node optimize(used for debug, not document)"
     )]
     pub feature_single_node_optimize_enabled: bool,
-    #[env_config(
-        name = "ZO_FEATURE_PARTIAL_REDUCE_ENABLED",
-        default = true,
-        help = "Enable partial reduce aggregation to reduce data transfer to the leader"
-    )]
-    pub feature_partial_reduce_enabled: bool,
 
     #[env_config(name = "ZO_FEATURE_JOIN_MATCH_ONE_ENABLED", default = false)]
     pub feature_join_match_one_enabled: bool,
@@ -2352,18 +2348,6 @@ pub struct Search {
     pub feature_query_exclude_all: bool,
     #[env_config(name = "ZO_AGGREGATION_TOPK_ENABLED", default = true)]
     pub aggregation_topk_enabled: bool,
-    #[env_config(
-        name = "ZO_AGGREGATION_TOPK_HEAP_ENABLED",
-        default = true,
-        help = "Use the heap implementation for eligible aggregate TopK plans"
-    )]
-    pub aggregation_topk_heap_enabled: bool,
-    #[env_config(
-        name = "ZO_AGGREGATION_TOPK_HEAP_MAX_LIMIT",
-        default = 500,
-        help = "Maximum aggregate TopK limit that uses the heap implementation"
-    )]
-    pub aggregation_topk_heap_max_limit: u64,
 }
 
 #[derive(Serialize, EnvConfig, Default)]
