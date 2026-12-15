@@ -38,7 +38,7 @@ use db;
 use hashbrown::HashSet;
 use infra::{
     schema::{
-        get_fts_fields_for_range, get_stream_setting_bloom_filter_fields,
+        get_stream_setting_bloom_filter_fields, get_stream_setting_fts_fields,
         get_stream_setting_index_fields,
     },
     storage,
@@ -355,8 +355,7 @@ async fn upload_chunk(
     let total_original_size: i64 = chunk.iter().map(|s| s.meta.original_size).sum();
 
     let bloom_filter_fields = get_stream_setting_bloom_filter_fields(stream_settings);
-    let full_text_search_fields =
-        get_fts_fields_for_range(stream_settings, stream_type, &latest_schema, min_ts);
+    let full_text_search_fields = get_stream_setting_fts_fields(stream_settings);
     let index_fields = get_stream_setting_index_fields(stream_settings, stream_type);
     let (defined_schema_fields, need_original, index_all_values) = match stream_settings {
         Some(s) => (

@@ -133,7 +133,7 @@ fn build_tantivy_schema(
         .map(|f| (f.name(), f))
         .collect::<HashMap<_, _>>();
 
-    let fts_fields_filtered = fts_fields
+    let mut fts_fields_filtered = fts_fields
         .iter()
         .filter(|f| {
             schema_fields.get(f).is_some_and(|v| {
@@ -142,6 +142,9 @@ fn build_tantivy_schema(
         })
         .map(String::from)
         .collect::<HashSet<_>>();
+    if fts_fields_filtered.contains(config::ALL_VALUES_COL_NAME) {
+        fts_fields_filtered.retain(|field| field == config::ALL_VALUES_COL_NAME);
+    }
     let index_fields_filtered = index_fields
         .iter()
         .filter(|f| schema_fields.contains_key(f))
@@ -361,6 +364,26 @@ pub(super) mod tests {
         arrow_schema: &Schema,
     ) -> TantivyIndexSchema {
         build_tantivy_schema(fts, index, arrow_schema).expect("schema helper returned None")
+    }
+
+    #[test]
+    fn test_build_tantivy_schema_prefers_all_values() {
+        let schema = Schema::new(vec![
+            Field::new("message", DataType::Utf8, true),
+            Field::new("status", DataType::Int64, true),
+            Field::new(config::ALL_VALUES_COL_NAME, DataType::Utf8, true),
+        ]);
+        let fts = ["message".into(), config::ALL_VALUES_COL_NAME.into()];
+        let fields = |schema: &Schema, fts: &[String]| {
+            make_index_schema(fts, &["status".into()], schema).fields
+        };
+        let regular = HashSet::from(["message".into(), "status".into()]);
+        assert_eq!(fields(&schema.project(&[0, 1]).unwrap(), &fts), regular);
+        assert_eq!(fields(&schema, &fts[..1]), regular);
+        assert_eq!(
+            fields(&schema, &fts),
+            HashSet::from([config::ALL_VALUES_COL_NAME.into(), "status".into()])
+        );
     }
 
     #[tokio::test]

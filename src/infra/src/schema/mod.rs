@@ -523,42 +523,6 @@ pub fn get_stream_setting_fts_fields<T: std::borrow::Borrow<StreamSettings>>(
     }
 }
 
-pub fn all_values_since(
-    settings: &Option<StreamSettings>,
-    stream_type: StreamType,
-    schema: &Schema,
-) -> Option<i64> {
-    let settings = settings.as_ref()?;
-    if stream_type != StreamType::Logs || !settings.index_all_values {
-        return None;
-    }
-    let field = schema.field_with_name(ALL_VALUES_COL_NAME).ok()?;
-    if !matches!(
-        field.data_type(),
-        DataType::Utf8 | DataType::LargeUtf8 | DataType::Utf8View
-    ) {
-        return None;
-    }
-    settings
-        .index_fields_updated_at
-        .get(ALL_VALUES_COL_NAME)
-        .copied()
-        .filter(|ts| *ts > 0)
-}
-
-pub fn get_fts_fields_for_range(
-    settings: &Option<StreamSettings>,
-    stream_type: StreamType,
-    schema: &Schema,
-    start_time: i64,
-) -> Vec<String> {
-    if all_values_since(settings, stream_type, schema).is_some_and(|since| start_time >= since) {
-        vec![ALL_VALUES_COL_NAME.to_string()]
-    } else {
-        get_stream_setting_fts_fields(settings)
-    }
-}
-
 pub fn get_stream_setting_index_fields<T: std::borrow::Borrow<StreamSettings>>(
     settings: &Option<T>,
     stream_type: StreamType,
@@ -1552,34 +1516,6 @@ mod tests {
         // Verify no duplicates
         let unique_count = fields.iter().collect::<hashbrown::HashSet<_>>().len();
         assert_eq!(unique_count, fields.len());
-    }
-
-    #[test]
-    fn all_values_fts_requires_a_covered_log_range_and_column() {
-        let mut settings = StreamSettings {
-            full_text_search_keys: vec!["custom".into()],
-            index_all_values: true,
-            ..Default::default()
-        };
-        let schema = Schema::new(vec![Field::new(ALL_VALUES_COL_NAME, DataType::Utf8, true)]);
-        let fields = |s: &StreamSettings, kind, schema: &Schema, start| {
-            get_fts_fields_for_range(&Some(s.clone()), kind, schema, start)
-        };
-        let both = get_stream_setting_fts_fields(&Some(&settings));
-        assert_eq!(fields(&settings, StreamType::Logs, &schema, 100), both);
-        settings
-            .index_fields_updated_at
-            .insert(ALL_VALUES_COL_NAME.into(), 100);
-        assert_eq!(fields(&settings, StreamType::Logs, &schema, 99), both);
-        assert_eq!(
-            fields(&settings, StreamType::Logs, &schema, 100),
-            [ALL_VALUES_COL_NAME]
-        );
-        assert_eq!(
-            fields(&settings, StreamType::Logs, &Schema::empty(), 100),
-            both
-        );
-        assert_eq!(fields(&settings, StreamType::Traces, &schema, 100), both);
     }
 
     #[test]

@@ -86,24 +86,28 @@ pub(super) fn apply_index_rules(
     let index_optimizer_rule_ref = Arc::new(Mutex::new(index_mode));
     let index_fields: HashSet<String> = settings.index_fields.iter().cloned().collect();
 
-    let since = infra::schema::all_values_since(&settings.settings, stream_type, schema);
-    let all_values_only =
-        !settings.fts_index_disabled && since.is_some_and(|ts| ts <= time_range.0);
+    let logs = settings
+        .settings
+        .as_ref()
+        .filter(|_| stream_type == StreamType::Logs);
+    let index_all_values = logs.is_some_and(|s| s.index_all_values);
+    let since = logs
+        .and_then(|s| s.index_fields_updated_at.get(ALL_VALUES_COL_NAME))
+        .copied();
+    let all_values_only = index_all_values
+        && !settings.fts_index_disabled
+        && since.is_some_and(|ts| ts > 0 && ts <= time_range.0)
+        && settings.fts_fields.iter().any(|f| f == ALL_VALUES_COL_NAME);
     let fts_fields: &[String] = if all_values_only {
         &[ALL_VALUES_COL_NAME.to_string()]
     } else {
         &settings.fts_fields
     };
     // Files before a switch can have different terms in the shared _all index.
-    let stale = stream_type == StreamType::Logs
-        && settings.settings.as_ref().is_some_and(|s| {
-            s.index_fields_updated_at
-                .get(INDEX_FIELD_NAME_FOR_ALL)
-                .is_some_and(|ts| *ts > time_range.0)
-                || (s.index_all_values
-                    && !all_values_only
-                    && s.index_fields_updated_at.contains_key(ALL_VALUES_COL_NAME))
-        });
+    let stale = (index_all_values && !all_values_only)
+        || logs
+            .and_then(|s| s.index_fields_updated_at.get(INDEX_FIELD_NAME_FOR_ALL))
+            .is_some_and(|ts| *ts > time_range.0);
     // A length limit can exclude the original field from _all_values.
     let like_fields = if all_values_only || stale {
         HashSet::new()
@@ -218,8 +222,9 @@ mod tests {
     use super::*;
     use crate::{
         datafusion::{
-            datasource::empty_table::NewEmptyTable, optimizer::rewrite_histogram::RewriteHistogram,
-            udf::time::histogram,
+            datasource::empty_table::NewEmptyTable,
+            optimizer::rewrite_histogram::RewriteHistogram,
+            udf::{fulltext::match_all::MATCH_ALL_UDF, time::histogram},
         },
         index::Condition,
     };
@@ -321,8 +326,10 @@ mod tests {
             Field::new("_timestamp", DataType::Int64, false),
             Field::new("service", DataType::Utf8, false),
             Field::new("message", DataType::Utf8, false),
+            Field::new(ALL_VALUES_COL_NAME, DataType::Utf8, true),
         ]));
         let ctx = SessionContext::new();
+        ctx.register_udf(MATCH_ALL_UDF.clone());
         let provider = NewEmptyTable::new("default", schema.clone());
         ctx.register_table("default", Arc::new(provider)).unwrap();
         let logical_plan = ctx.state().create_logical_plan(sql).await.unwrap();
@@ -390,9 +397,36 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn match_all_requires_a_known_all_values_cutoff() {
+        let mut settings = settings_with_fts_added_at(None, 0);
+        settings.fts_fields.push(ALL_VALUES_COL_NAME.into());
+        let start = BASE_TIME.timestamp_micros() + 100;
+        let sql = "SELECT count(*) FROM default WHERE match_all('timeout')";
+        for since in [None, Some(start + 1), Some(start)] {
+            let stored = settings.settings.as_mut().unwrap();
+            stored.index_all_values = true;
+            stored.index_fields_updated_at = since
+                .map(|ts| (ALL_VALUES_COL_NAME.into(), ts))
+                .into_iter()
+                .collect();
+            let (plan, index) =
+                plan_with_settings(sql, (start, start + 10), &settings, &index_on()).await;
+            if since == Some(start) {
+                let condition = index.condition.unwrap();
+                assert_eq!(condition.fts_fields, [ALL_VALUES_COL_NAME]);
+                assert_eq!(condition.fts_indexed_since, since);
+            } else {
+                assert!(index.condition.is_none());
+                assert!(plan_text(&plan).contains("message@"));
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn all_values_cannot_prune_like_on_a_possibly_omitted_field() {
         let mut settings = settings_with_fts_added_at(None, 0);
         let start = BASE_TIME.timestamp_micros() + 100;
+        settings.fts_fields.push(ALL_VALUES_COL_NAME.into());
         let stored = settings.settings.as_mut().unwrap();
         stored.index_all_values = true;
         stored
