@@ -9,9 +9,10 @@ const { uniqueSuffix } = require("../../utils/unique-suffix.js");
 const ORG = getOrgIdentifier() || "default";
 const STREAM = `e2e_17656_${uniqueSuffix()}`;
 const MINUTE_MS = 60 * 1000;
-// Whole minutes inside the last hour, so every second below is fixed and still searchable by the readiness poll.
+const HOUR_MS = 60 * MINUTE_MS;
+// Whole minutes in the last hour so the readiness poll sees them; HOUR_END is the :59 minute of the previous hour.
 const EARLY = Math.floor((Date.now() - 30 * MINUTE_MS) / MINUTE_MS) * MINUTE_MS;
-const LATE = EARLY + 5 * MINUTE_MS;
+const HOUR_END = Math.floor(Date.now() / HOUR_MS) * HOUR_MS - MINUTE_MS;
 
 test.describe("Logs histogram under ten seconds (#17656)", () => {
   test.describe.configure({ mode: "serial" });
@@ -23,9 +24,9 @@ test.describe("Logs histogram under ten seconds (#17656)", () => {
   };
 
   test.beforeAll(async ({ request }) => {
-    const rows = [EARLY + 2000, EARLY + 6000, LATE + 52000, LATE + 57000].map((ms, i) => ({ _timestamp: ms * 1000, seq: i }));
+    const rows = [EARLY + 2000, EARLY + 6000, HOUR_END + 52000, HOUR_END + 57000].map((ms, i) => ({ _timestamp: ms * 1000, seq: i }));
     await ingestRows(request, ORG, STREAM, rows);
-    await waitForSearchable(request, ORG, STREAM, rows.length);
+    await waitForSearchable(request, ORG, STREAM, 2);
   });
 
   test.afterAll(async ({ request }) => {
@@ -45,10 +46,10 @@ test.describe("Logs histogram under ten seconds (#17656)", () => {
     await expectBars({ count: 9, nonZeroAt: [2, 6] });
   });
 
-  test("a 9 s range ending on the last second of a minute keeps its empty seconds", {
+  test("a 9 s range ending at HH:59:59 keeps its empty seconds", {
     tag: ["@logsRegression", "@regression", "@P2", "@histogram"],
   }, async () => {
-    await histogram.openAbsoluteRange(STREAM, LATE + 50000, LATE + 59000);
+    await histogram.openAbsoluteRange(STREAM, HOUR_END + 50000, HOUR_END + 59000);
     await expectBars({ count: 9, nonZeroAt: [2, 7] });
   });
 

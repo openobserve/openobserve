@@ -55,14 +55,12 @@ export class LogsHistogramPage {
   }
 
   async expectBars({ count, nonZeroAt }) {
-    let bars;
     await expect
       .poll(async () => {
-        bars = await this.readBars();
-        return bars ? bars.length : 0;
-      }, { message: `the histogram draws ${count} buckets`, timeout: 60000 })
-      .toBe(count);
-    const nonZero = bars.flatMap((bar, i) => (bar[1] > 0 ? [i] : []));
-    expect(nonZero, "buckets holding rows").toEqual(nonZeroAt);
+        const bars = await this.readBars();
+        if (!bars || bars.length !== count) return null;
+        return bars.flatMap((bar, i) => (bar[1] > 0 ? [i] : []));
+      }, { message: `the histogram draws ${count} buckets holding rows at ${nonZeroAt}`, timeout: 60000 })
+      .toEqual(nonZeroAt);
   }
 }
