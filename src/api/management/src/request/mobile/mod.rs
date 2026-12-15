@@ -299,10 +299,10 @@ impl MobileAuditEvent {
     #[cfg(feature = "enterprise")]
     fn route(self) -> (&'static str, &'static str) {
         match self {
-            Self::Claimed | Self::Burned | Self::PickedUp => ("POST", "mobile/v1/pair"),
-            Self::SignedIn | Self::Refused(_) => ("POST", "mobile/v1/login"),
-            Self::Refreshed => ("POST", "mobile/v1/token"),
-            Self::SignedOut => ("DELETE", "mobile/v1/session"),
+            Self::Claimed | Self::Burned | Self::PickedUp => ("POST", "v1/mobile/pair"),
+            Self::SignedIn | Self::Refused(_) => ("POST", "v1/mobile/login"),
+            Self::Refreshed => ("POST", "v1/mobile/token"),
+            Self::SignedOut => ("DELETE", "v1/mobile/session"),
         }
     }
 }
@@ -410,7 +410,7 @@ impl AppCall {
 
 #[utoipa::path(
     post,
-    path = "/mobile/v1/pair",
+    path = "/v1/mobile/pair",
     context_path = "/api",
     tag = "OnCall",
     operation_id = "PairMobileApp",
@@ -447,7 +447,7 @@ pub async fn pair(ip: Option<Extension<RealIp>>, req: Request) -> Response {
 
 #[utoipa::path(
     delete,
-    path = "/mobile/v1/session",
+    path = "/v1/mobile/session",
     context_path = "/api",
     tag = "OnCall",
     operation_id = "SignOutMobileApp",
@@ -476,7 +476,7 @@ pub async fn sign_out(req: Request) -> Response {
 
 #[utoipa::path(
     post,
-    path = "/mobile/v1/login",
+    path = "/v1/mobile/login",
     context_path = "/api",
     tag = "OnCall",
     operation_id = "SignInMobileApp",
@@ -512,7 +512,7 @@ pub async fn login(ip: Option<Extension<RealIp>>, req: Request) -> Response {
 
 #[utoipa::path(
     post,
-    path = "/mobile/v1/token",
+    path = "/v1/mobile/token",
     context_path = "/api",
     tag = "OnCall",
     operation_id = "RefreshMobileAppTokens",
@@ -544,7 +544,7 @@ pub async fn refresh_token(ip: Option<Extension<RealIp>>, req: Request) -> Respo
 
 #[utoipa::path(
     post,
-    path = "/mobile/v1/receipts",
+    path = "/v1/mobile/receipts",
     context_path = "/api",
     tag = "OnCall",
     operation_id = "RecordMobilePushReceipt",
@@ -576,7 +576,7 @@ pub async fn receipts(req: Request) -> Response {
 
 #[utoipa::path(
     post,
-    path = "/mobile/v1/acknowledge",
+    path = "/v1/mobile/acknowledge",
     context_path = "/api",
     tag = "OnCall",
     operation_id = "AcknowledgeFromMobileApp",
@@ -1021,7 +1021,7 @@ async fn password_reset_required(user_email: &str) -> bool {
     let Some(user) = common::infra::config::USERS.get(&user_email.to_lowercase()) else {
         return false;
     };
-    let uri = Uri::from_static("/mobile/v1/login");
+    let uri = Uri::from_static("/v1/mobile/login");
     let method = axum::http::Method::POST;
     matches!(
         decide(&user, false, &uri, &method, &policy, chrono::Utc::now()),
@@ -1768,19 +1768,19 @@ pub(crate) mod tests {
     #[test]
     fn test_path_and_query_is_the_original_uri() {
         let mut req = Request::builder()
-            .uri("/api/mobile/v1/session?x=1")
+            .uri("/api/v1/mobile/session?x=1")
             .body(Body::empty())
             .unwrap();
         assert_eq!(
             path_and_query(req.extensions(), req.uri()),
-            "/api/mobile/v1/session?x=1"
+            "/api/v1/mobile/session?x=1"
         );
         req.extensions_mut().insert(OriginalUri(
-            "/o2/api/mobile/v1/session?x=1".parse().unwrap(),
+            "/o2/api/v1/mobile/session?x=1".parse().unwrap(),
         ));
         assert_eq!(
             path_and_query(req.extensions(), req.uri()),
-            "/o2/api/mobile/v1/session?x=1"
+            "/o2/api/v1/mobile/session?x=1"
         );
     }
 
@@ -2412,7 +2412,7 @@ pub(crate) mod tests {
         let missing = verify(
             &HeaderMap::new(),
             "DELETE",
-            "/api/mobile/v1/session",
+            "/api/v1/mobile/session",
             b"",
             "k",
             None,
@@ -2687,7 +2687,7 @@ pub(crate) mod tests {
         {
             let mut req = Request::builder()
                 .method("DELETE")
-                .uri("/api/mobile/v1/session");
+                .uri("/api/v1/mobile/session");
             if let Some(auth) = auth {
                 req = req.header(header::AUTHORIZATION, auth);
             }
@@ -2854,8 +2854,8 @@ pub(crate) mod tests {
             login_ip: Some("198.51.100.7".into()),
             user_agent: Some("O2App/1.0".into()),
         };
-        let pair = ("POST", "mobile/v1/pair", "acme", Some("c_1"));
-        let login = ("POST", "mobile/v1/login", "", None);
+        let pair = ("POST", "v1/mobile/pair", "acme", Some("c_1"));
+        let login = ("POST", "v1/mobile/login", "", None);
         let want = [
             (pair, StatusCode::OK, None, None),
             (pair, StatusCode::GONE, None, None),
@@ -2868,13 +2868,13 @@ pub(crate) mod tests {
                 Some("invalid_credentials"),
             ),
             (
-                ("POST", "mobile/v1/token", "", None),
+                ("POST", "v1/mobile/token", "", None),
                 StatusCode::OK,
                 Some("s_1"),
                 None,
             ),
             (
-                ("DELETE", "mobile/v1/session", "", None),
+                ("DELETE", "v1/mobile/session", "", None),
                 StatusCode::NO_CONTENT,
                 Some("s_1"),
                 None,
@@ -2953,7 +2953,7 @@ pub(crate) mod tests {
 
         let sign_out = Request::builder()
             .method("DELETE")
-            .uri("/api/mobile/v1/session")
+            .uri("/api/v1/mobile/session")
             .body(Body::empty())
             .unwrap();
         assert_eq!(
@@ -2962,7 +2962,7 @@ pub(crate) mod tests {
         );
         if meta_store().await {
             let token = post(
-                "/api/mobile/v1/token",
+                "/api/v1/mobile/token",
                 r#"{"refresh_token":"o2mr.unknown"}"#.into(),
             );
             let res = refresh_call(None, token, &write).await;
@@ -2972,7 +2972,7 @@ pub(crate) mod tests {
 
         let body = r#"{"email":"ana@o2.ai","password":"pw-secret","device_public_key":"k1",
             "install_id":"i_1","platform":2,"device_name":"Pixel 8","app_version":"1.0.0"}"#;
-        let res = login_call(None, post("/api/mobile/v1/login", body.into()), &write).await;
+        let res = login_call(None, post("/api/v1/mobile/login", body.into()), &write).await;
         assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
 
         let req = audit_login("ana@o2.ai");
@@ -3073,9 +3073,9 @@ pub(crate) mod tests {
         assert_eq!(
             got,
             [
-                ("mobile/v1/login", id, "i_1"),
-                ("mobile/v1/token", id, "i_1"),
-                ("mobile/v1/session", id, "i_1"),
+                ("v1/mobile/login", id, "i_1"),
+                ("v1/mobile/token", id, "i_1"),
+                ("v1/mobile/session", id, "i_1"),
             ]
         );
     }
@@ -3105,7 +3105,7 @@ pub(crate) mod tests {
     fn phone_parts(token: Option<&str>) -> Parts {
         let mut req = Request::builder()
             .method("POST")
-            .uri("/api/mobile/v1/receipts");
+            .uri("/api/v1/mobile/receipts");
         if let Some(token) = token {
             req = req.header(header::AUTHORIZATION, format!("Bearer {token}"));
         }

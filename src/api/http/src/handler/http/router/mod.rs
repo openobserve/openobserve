@@ -1944,23 +1944,23 @@ pub fn basic_routes() -> Router {
     router
 }
 
-/// The app's routes outside `auth_middleware`; any other `/api/mobile/v1` path is a 404 (A2b-R14).
+/// The app's routes outside `auth_middleware`; any other `/api/v1/mobile` path is a 404 (A2b-R14).
 #[cfg_attr(not(feature = "enterprise"), allow(dead_code))]
 fn mobile_routes() -> Router {
     let not_found = || async { StatusCode::NOT_FOUND };
     Router::new()
-        .route("/api/mobile/v1/pair", post(mobile::pair))
-        .route("/api/mobile/v1/login", post(mobile::login))
-        .route("/api/mobile/v1/token", post(mobile::refresh_token))
-        .route("/api/mobile/v1/session", delete(mobile::sign_out))
-        .route("/api/mobile/v1/receipts", post(mobile::receipts))
-        .route("/api/mobile/v1/acknowledge", post(mobile::acknowledge))
+        .route("/api/v1/mobile/pair", post(mobile::pair))
+        .route("/api/v1/mobile/login", post(mobile::login))
+        .route("/api/v1/mobile/token", post(mobile::refresh_token))
+        .route("/api/v1/mobile/session", delete(mobile::sign_out))
+        .route("/api/v1/mobile/receipts", post(mobile::receipts))
+        .route("/api/v1/mobile/acknowledge", post(mobile::acknowledge))
         .route_layer(middleware::from_fn(|req, next| {
             require_features(&[Feature::Oncall], req, next)
         }))
-        .route("/api/mobile/v1", any(not_found))
-        .route("/api/mobile/v1/", any(not_found))
-        .route("/api/mobile/v1/{*rest}", any(not_found))
+        .route("/api/v1/mobile", any(not_found))
+        .route("/api/v1/mobile/", any(not_found))
+        .route("/api/v1/mobile/{*rest}", any(not_found))
 }
 
 /// Public workflow hooks; the handler reads the body itself, this limit is only defence in depth.
@@ -4536,9 +4536,9 @@ mod tests {
         assert_eq!(resource_search_audit_query(&no_query), "");
     }
 
-    /// A2b-R14, A4-R15: under `/api/mobile/v1` only the app's six routes reach a handler.
+    /// A2b-R14, A4-R15: under `/api/v1/mobile` only the app's six routes reach a handler.
     #[tokio::test]
-    async fn test_only_the_app_routes_are_served_under_api_mobile_v1() {
+    async fn test_only_the_app_routes_are_served_under_api_v1_mobile() {
         let catch_all = || async { "handler" };
         let router_node = Router::new()
             .merge(mobile_routes())
@@ -4548,18 +4548,18 @@ mod tests {
             .nest("/api", Router::new().route("/{*path}", any(catch_all)));
         for (shape, app) in [("router", router_node), ("local", local_node)] {
             for (method, path, served) in [
-                ("POST", "/api/mobile/v1/pair", true),
-                ("DELETE", "/api/mobile/v1/session", true),
-                ("GET", "/api/mobile/v1", false),
-                ("GET", "/api/mobile/v1/", false),
-                ("POST", "/api/mobile/v1/login", true),
-                ("POST", "/api/mobile/v1/token", true),
-                ("POST", "/api/mobile/v1/token/x", false),
-                ("POST", "/api/mobile/v1/receipts", true),
-                ("POST", "/api/mobile/v1/acknowledge", true),
-                ("POST", "/api/mobile/v1/receipts/x", false),
-                ("POST", "/api/mobile/v1/pair/x", false),
-                ("DELETE", "/api/mobile/v1/session/x", false),
+                ("POST", "/api/v1/mobile/pair", true),
+                ("DELETE", "/api/v1/mobile/session", true),
+                ("GET", "/api/v1/mobile", false),
+                ("GET", "/api/v1/mobile/", false),
+                ("POST", "/api/v1/mobile/login", true),
+                ("POST", "/api/v1/mobile/token", true),
+                ("POST", "/api/v1/mobile/token/x", false),
+                ("POST", "/api/v1/mobile/receipts", true),
+                ("POST", "/api/v1/mobile/acknowledge", true),
+                ("POST", "/api/v1/mobile/receipts/x", false),
+                ("POST", "/api/v1/mobile/pair/x", false),
+                ("DELETE", "/api/v1/mobile/session/x", false),
             ] {
                 let req = Request::builder()
                     .method(method)
@@ -4577,6 +4577,40 @@ mod tests {
                     !served,
                     "{shape} {method} {path}: {status}"
                 );
+            }
+        }
+    }
+
+    /// An org named `mobile` still reaches its OTLP and OpAMP routes beside the app's routes.
+    #[tokio::test]
+    async fn test_an_org_named_mobile_reaches_its_ingest_routes() {
+        let org_route = || async { "org route" };
+        let router_node = Router::new()
+            .merge(mobile_routes())
+            .route("/api/{*path}", any(org_route));
+        let local_node = Router::new().merge(mobile_routes()).nest(
+            "/api",
+            Router::new()
+                .route("/{org_id}/v1/logs", post(org_route))
+                .route("/{org_id}/v1/traces", post(org_route))
+                .route("/{org_id}/v1/opamp", post(org_route)),
+        );
+        for (shape, app) in [("router", router_node), ("local", local_node)] {
+            for path in [
+                "/api/mobile/v1/logs",
+                "/api/mobile/v1/traces",
+                "/api/mobile/v1/opamp",
+            ] {
+                let req = Request::builder()
+                    .method("POST")
+                    .uri(path)
+                    .body(Body::empty())
+                    .unwrap();
+                let resp = app.clone().oneshot(req).await.unwrap();
+                let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+                    .await
+                    .unwrap();
+                assert_eq!(&body[..], b"org route", "{shape} POST {path}");
             }
         }
     }
@@ -5933,7 +5967,7 @@ mod tests {
             ),
             (
                 Method::POST,
-                "api/mobile/v1/pair",
+                "api/v1/mobile/pair",
                 r#"{"pairing_code":"pc-1","install_id":"i_1"}"#,
                 "pairing_code",
             ),
