@@ -14,7 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { describe, expect, it, vi } from "vitest";
-import { defineComponent, h } from "vue";
+import { defineComponent, h, ref, type MaybeRefOrGetter } from "vue";
 import { flushPromises, mount } from "@vue/test-utils";
 import { QueryClient, VueQueryPlugin } from "@tanstack/vue-query";
 
@@ -34,12 +34,12 @@ vi.mock("@/components/ai-assistant/shell/rcaFollow", () => {
 import { rcaSummary } from "@/test/unit/fixtures/rcaThread";
 import { useAlertRcaFollow } from "./useAlertRcaFollow";
 
-const host = (use = useAlertRcaFollow) => {
+const host = (use = useAlertRcaFollow, org: MaybeRefOrGetter<string> = "default") => {
   let api!: ReturnType<typeof useAlertRcaFollow>;
   mount(
     defineComponent({
       setup() {
-        api = use("default");
+        api = use(org);
         return () => h("div");
       },
     }),
@@ -85,6 +85,18 @@ describe("useAlertRcaFollow", () => {
     await flushPromises();
     expect(follow).toHaveBeenCalledTimes(1);
     expect(toast).not.toHaveBeenCalled();
+  });
+
+  it("drops a follow when the org changes while the follow module downloads", async () => {
+    follow.mockClear();
+    oneIncident();
+    const org = ref("default");
+    const api = host(useAlertRcaFollow, org);
+    await flushPromises();
+    api().followAlert("a1");
+    org.value = "other";
+    await flushPromises();
+    expect(follow).not.toHaveBeenCalled();
   });
 
   it("shows an error toast when the follow module fails to load, and the list keeps working", async () => {

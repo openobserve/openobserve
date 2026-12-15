@@ -41,7 +41,8 @@ export function useAlertRcaFollow(org: MaybeRefOrGetter<string>) {
     const target = { org: toValue(org), ...run };
     // The assistant runtime loads on first follow, so the list page does not download it.
     import("@/components/ai-assistant/shell/rcaFollow").then(
-      (m) => m.useRcaFollow().follow(target, invoker),
+      // An org switch during the download drops the follow, so the new org never shows the old one's run.
+      (m) => toValue(org) === target.org && m.useRcaFollow().follow(target, invoker),
       () => toast({ variant: "error", message: raw(i18n.global.t("common.errorOccurred")) }),
     );
   };
