@@ -13284,6 +13284,7 @@
       "createFailed": "Alert - {index}: \"{name}\" creation failed --> \n Reason: {reason}",
       "unknownError": "Unknown Error",
       "jsonStringEmpty": "JSON string is empty",
+      "nothingToImport": "Choose a valid JSON file or paste JSON to import",
       "invalidJsonFormat": "Invalid JSON format",
       "invalidSemanticGroupFormat": "Invalid semantic group format",
       "v2ConditionFieldsRequired": "Alert - {index}: V2 condition must have column, operator, and value.",
