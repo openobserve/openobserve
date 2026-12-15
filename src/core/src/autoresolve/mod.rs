@@ -16,6 +16,7 @@
 //! AutoResolve: the deployment and licence gate, starting a run, and the one function every run
 //! state change goes through.
 
+pub(crate) mod alert_edit;
 pub(crate) mod analysis_wait;
 pub mod approve;
 pub mod consume;

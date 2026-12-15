@@ -392,6 +392,28 @@ pub enum AlertError {
     FieldNotFound { field: String, stream_name: String },
     #[error("{reason}")]
     JiraDestinationNotSupported { destination: String, reason: String },
+    /// A real-time alert starts no AutoResolve, so the edit waits until its links are removed.
+    #[error(
+        "A real-time alert cannot start an AutoResolve. Remove its AutoResolves first: {names}."
+    )]
+    RealtimeAlertStartsAutoResolves { names: String },
+    /// An incident takes one run, so an alert that opens incidents starts one AutoResolve.
+    #[error(
+        "{names} already start when this alert fires. An alert that opens incidents can start only one AutoResolve."
+    )]
+    IncidentAlertStartsAutoResolves { names: String },
+}
+
+impl AlertError {
+    /// A name for the refusal that stays the same when its sentence is reworded, so a client can
+    /// branch on it; the same words a refused AutoResolve link answers with.
+    pub fn reason(&self) -> Option<&'static str> {
+        match self {
+            Self::RealtimeAlertStartsAutoResolves { .. } => Some("realtime_alert"),
+            Self::IncidentAlertStartsAutoResolves { .. } => Some("second_automatic"),
+            _ => None,
+        }
+    }
 }
 
 /// What a manual trigger did: sent, with its messages, or held by an active downtime.
@@ -1728,13 +1750,13 @@ pub async fn update_where<C: ConnectionTrait + TransactionTrait>(
 
     let slo_effect =
         prepare_alert(org_id, &stream_name, &alert_name, &mut alert, false, false).await?;
-    let was_enabled = match alert.id {
-        Some(id) => get_by_id(conn, org_id, id)
-            .await
-            .ok()
-            .map(|(_, a)| a.enabled),
+    let stored = match alert.id {
+        Some(id) => get_by_id(conn, org_id, id).await.ok().map(|(_, a)| a),
         None => None,
     };
+    #[cfg(feature = "enterprise")]
+    crate::autoresolve::alert_edit::check(conn, org_id, stored.as_ref(), &alert).await?;
+    let was_enabled = stored.map(|a| a.enabled);
     // Checked before the side effects below too, so a lost save changes nothing.
     if let (Some(id), Some(expected)) = (alert.id, unchanged.as_ref())
         && edit_version(conn, org_id, id).await? != expected.written_us

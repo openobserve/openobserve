@@ -42,6 +42,8 @@ OVERTAKEN_HOLD_SECS = 20
 # The sweep that ends a waiting run nobody wants any more runs every 30 s.
 SWEEP_TIMEOUT = 90
 ONE_AUTOMATIC = "{} already starts when this alert fires. An alert that opens incidents can start only one AutoResolve."
+REAL_TIME_LINKED = "A real-time alert cannot start an AutoResolve. Remove its AutoResolves first: {}."
+TWO_AUTOMATIC = "{} already start when this alert fires. An alert that opens incidents can start only one AutoResolve."
 # How a run that waits for its analysis is ended, and the state and reason it ends with.
 WAIT_ENDED_BY = {
     "a person cancels it": ("declined", "Cancelled by {who} while it waited for the incident analysis"),
@@ -482,6 +484,36 @@ def test_a_real_time_alert_cannot_start_an_autoresolve(api, toolset, saved_ids, 
         assert refused.json()["message"] == "A real-time alert cannot start an AutoResolve."
         assert refused.json()["reason"] == "realtime_alert"
     assert api.get(f"saved/{saved['id']}").json()["triggers"] == []
+
+
+def test_an_alert_edit_that_its_autoresolves_cannot_live_with_is_refused(api, toolset, saved_ids, new_alert):
+    alert = new_alert()
+    first, _ = _person_saved(api, toolset, saved_ids)
+    second, _ = _person_saved(api, toolset, saved_ids)
+    link = {"alert_id": alert["id"], "kind": "alert"}
+    for saved in (first, second):
+        assert api.post(f"saved/{saved['id']}/triggers", link).status_code == 200
+    names = f"{first['name']}, {second['name']}"
+
+    real_time = alert["edit"](is_real_time=True)
+    opens_incidents = alert["edit"](creates_incident=True)
+
+    assert real_time.status_code == 400, real_time.text
+    assert real_time.json()["reason"] == "realtime_alert"
+    assert real_time.json()["message"] == REAL_TIME_LINKED.format(names)
+    assert opens_incidents.status_code == 409, opens_incidents.text
+    assert opens_incidents.json()["reason"] == "second_automatic"
+    assert opens_incidents.json()["message"] == TWO_AUTOMATIC.format(names)
+    # Neither refused edit was saved, and an edit that switches neither on still is.
+    assert alert["edit"](description="Checkout errors").status_code == 200
+    stored = alert["read"]()
+    assert (stored["is_real_time"], stored["creates_incident"], stored["description"]) == (False, False, "Checkout errors")
+    # With one link left the alert may open incidents; a real-time alert takes none.
+    [trigger] = api.get(f"saved/{second['id']}").json()["triggers"]
+    assert api.delete(f"saved/{second['id']}/triggers/{trigger['id']}").status_code == 200
+    assert alert["edit"](creates_incident=True).status_code == 200
+    refused = alert["edit"](creates_incident=True, is_real_time=True)
+    assert (refused.status_code, refused.json()["message"]) == (400, REAL_TIME_LINKED.format(first["name"]))
 
 
 # ---------------------------------------------------------------------------

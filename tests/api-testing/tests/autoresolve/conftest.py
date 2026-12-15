@@ -281,7 +281,8 @@ def new_alert(root, base):
     """Creates scheduled alerts with no destination, switched off; each is switched off again and deleted afterwards.
 
     `fires=True` gives the alert its own stream and a query that matches the one row in it, so it fires once a test
-    switches it on with `turn_on`. Other keywords replace fields of the alert body.
+    switches it on with `turn_on`. Other keywords replace fields of the alert body, as they do for `edit`, which
+    saves the alert again and returns the response; `read` returns the alert as it is stored.
     """
     alerts = f"{base}api/v2/{ORG_ID}/alerts"
     created = []
@@ -302,7 +303,16 @@ def new_alert(root, base):
             resp = root.patch(f"{alerts}/{alert_id}/enable?value={str(on).lower()}&folder=default")
             assert resp.status_code == 200, f"alert enable: {resp.status_code} {resp.text[:300]}"
 
-        return {"id": alert_id, "name": name, "turn_on": lambda: switch(True), "turn_off": lambda: switch(False)}
+        def edit(**edits):
+            return root.put(f"{alerts}/{alert_id}?folder=default", json={**body, "id": alert_id, **edits})
+
+        def read():
+            resp = root.get(f"{alerts}/{alert_id}?folder=default")
+            assert resp.status_code == 200, f"alert read: {resp.status_code} {resp.text[:300]}"
+            return resp.json()
+
+        turns = {"turn_on": lambda: switch(True), "turn_off": lambda: switch(False)}
+        return {"id": alert_id, "name": name, "edit": edit, "read": read, **turns}
 
     yield create
     for alert_id in created:

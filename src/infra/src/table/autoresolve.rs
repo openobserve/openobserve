@@ -20,7 +20,7 @@ use std::collections::HashMap;
 use config::meta::autoresolve::TriggerKind;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QueryOrder,
-    Set, SqlErr, UpdateMany,
+    QuerySelect, Set, SqlErr, UpdateMany,
     sea_query::{Expr, SimpleExpr},
 };
 
@@ -199,6 +199,30 @@ pub async fn list_triggered_with<C: ConnectionTrait>(
             Some(Triggered { link, autoresolve })
         })
         .collect())
+}
+
+/// Every link to this alert, whatever its kind or switch, oldest first, and the names of the
+/// AutoResolves they belong to, by id.
+pub async fn links_of_alert_with<C: ConnectionTrait>(
+    conn: &C,
+    org: &str,
+    alert_id: &str,
+) -> Result<(Vec<TriggerModel>, HashMap<String, String>), Error> {
+    let alert = [alert_id.to_string()];
+    let links = autoresolve_triggers::list_for_alerts_with(conn, org, &alert).await?;
+    if links.is_empty() {
+        return Ok((links, HashMap::new()));
+    }
+    let names: Vec<(String, String)> = Entity::find()
+        .select_only()
+        .column(Column::Id)
+        .column(Column::Name)
+        .filter(Column::Org.eq(org))
+        .filter(Column::Id.is_in(links.iter().map(|l| l.autoresolve_id.clone())))
+        .into_tuple()
+        .all(conn)
+        .await?;
+    Ok((links, names.into_iter().collect()))
 }
 
 /// False when the AutoResolve does not exist or moved past `if_updated_at_us`; a taken name fails
