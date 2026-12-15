@@ -36,6 +36,7 @@ use openobserve_api_common::extractors::Headers;
 use openobserve_core::{
     alerts::alert::get_by_id,
     auth::UserEmail,
+    authz::unavailable::{authz_unavailable_response, search_unavailable},
     self_reporting::triggers_schema::{self as trigger_stream, HISTORY_COLUMNS},
 };
 use search_service::{input::SearchInput, query_range::get_settings_max_query_range};
@@ -403,9 +404,7 @@ pub async fn get_alert_history(
                     });
                 }
                 log::error!("Failed to get anomaly history count: {e}");
-                return MetaHttpResponse::internal_error(format!(
-                    "Failed to get anomaly history count: {e}"
-                ));
+                return search_failure("Failed to get anomaly history count", &e);
             }
         };
 
@@ -441,9 +440,7 @@ pub async fn get_alert_history(
             Ok(r) => r,
             Err(e) => {
                 log::error!("Failed to search anomaly history: {e}");
-                return MetaHttpResponse::internal_error(format!(
-                    "Failed to search anomaly history: {e}"
-                ));
+                return search_failure("Failed to search anomaly history", &e);
             }
         };
 
@@ -727,9 +724,7 @@ pub async fn get_alert_history(
                 });
             }
             log::error!("Failed to get alert history count: {}", e);
-            return MetaHttpResponse::internal_error(format!(
-                "Failed to get alert history count: {e}"
-            ));
+            return search_failure("Failed to get alert history count", &e);
         }
     };
 
@@ -765,9 +760,7 @@ pub async fn get_alert_history(
         Ok(result) => result,
         Err(e) => {
             log::error!("Failed to search alert history: {}", e);
-            return MetaHttpResponse::internal_error(format!(
-                "Failed to search alert history: {e}"
-            ));
+            return search_failure("Failed to search alert history", &e);
         }
     };
 
@@ -1118,9 +1111,7 @@ pub async fn get_all_anomaly_history(
                 return MetaHttpResponse::json(serde_json::json!({ "configs": {} }));
             }
             log::error!("Failed to fetch bulk anomaly history: {e}");
-            return MetaHttpResponse::internal_error(format!(
-                "Failed to fetch bulk anomaly history: {e}"
-            ));
+            return search_failure("Failed to fetch bulk anomaly history", &e);
         }
     };
 
@@ -1198,6 +1189,14 @@ pub(crate) fn validate_history_range(start_time: i64, end_time: i64) -> Result<(
         return Err("end_time is out of range");
     }
     Ok(())
+}
+
+/// 503 for a permission-service outage, which is retryable; 500 for any other search failure.
+pub(crate) fn search_failure(context: &str, e: &infra::errors::Error) -> Response {
+    match search_unavailable(e) {
+        Some(outage) => authz_unavailable_response(outage),
+        None => MetaHttpResponse::internal_error(format!("{context}: {e}")),
+    }
 }
 
 /// Parses a comma-separated id list; ids are KSUIDs, so they need no SQL escaping.
@@ -2069,6 +2068,21 @@ mod tests {
         );
         let missing = triggers_schema(Ok(Schema::empty())).unwrap();
         assert!(missing.field_with_name("downtime_id").is_err());
+    }
+
+    #[test]
+    fn a_search_outage_answers_503_and_other_failures_500() {
+        use infra::errors::{Error, ErrorCodes};
+        let outage = Error::ErrorCode(ErrorCodes::AuthzUnavailable("timeout".into()));
+        assert_eq!(
+            search_failure("history", &outage).status(),
+            axum::http::StatusCode::SERVICE_UNAVAILABLE
+        );
+        let other = Error::Message("db down".to_string());
+        assert_eq!(
+            search_failure("history", &other).status(),
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR
+        );
     }
 
     #[test]

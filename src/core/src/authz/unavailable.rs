@@ -21,6 +21,8 @@ use axum::{
 use common::meta::http::HttpResponse as MetaHttpResponse;
 use config::metrics::authz as metrics;
 
+/// Response header naming an authorization-service outage; its value is `unavailable`.
+pub const AUTHZ_HEADER: &str = "x-o2-authz";
 /// Site of a single permission Check answered through [`require_permission`].
 pub const SITE_PERMISSION_CHECK: Site = "permission_check";
 /// Site of a ListObjects error answered through [`list_error_response`].
@@ -50,6 +52,19 @@ impl UnavailableReason {
             Self::Transport => "transport",
             Self::Server(_) => "server",
             Self::MissingAnswer => "missing_answer",
+        }
+    }
+
+    /// Reads back the label a search error carries; an unknown label is still an outage.
+    fn from_label(label: &str) -> Self {
+        match label {
+            "not_initialized" => Self::NotInitialized,
+            "timeout" => Self::Timeout,
+            "transport" => Self::Transport,
+            _ => label
+                .strip_prefix("server:")
+                .and_then(|status| status.parse().ok())
+                .map_or(Self::MissingAnswer, Self::Server),
         }
     }
 }
@@ -130,7 +145,7 @@ pub fn authz_unavailable_response(err: AuthzUnavailable) -> Response {
         [
             (header::RETRY_AFTER, HeaderValue::from_static("3")),
             (
-                HeaderName::from_static("x-o2-authz"),
+                HeaderName::from_static(AUTHZ_HEADER),
                 HeaderValue::from_static("unavailable"),
             ),
         ],
@@ -166,6 +181,16 @@ pub fn list_unavailable(err: &anyhow::Error) -> Option<AuthzUnavailable> {
         return Some((*err).into());
     }
     None
+}
+
+/// The outage a search error carries; `None` for every other search error.
+pub fn search_unavailable(err: &infra::errors::Error) -> Option<AuthzUnavailable> {
+    match err {
+        infra::errors::Error::ErrorCode(infra::errors::ErrorCodes::AuthzUnavailable(label)) => {
+            Some(UnavailableReason::from_label(label).into())
+        }
+        _ => None,
+    }
 }
 
 /// 503 for a ListObjects outage, else a 403 with the error text.
@@ -241,6 +266,28 @@ mod tests {
         let (status, body) = status_and_body(list_error_response(&refused)).await;
         assert_eq!(status, StatusCode::FORBIDDEN);
         assert!(body.contains("Unauthorized Access"), "{body}");
+    }
+
+    #[test]
+    fn a_search_outage_reads_back_its_reason_and_nothing_else_is_one() {
+        use infra::errors::{Error, ErrorCodes};
+
+        let outage = |label: &str| {
+            search_unavailable(&Error::ErrorCode(ErrorCodes::AuthzUnavailable(
+                label.into(),
+            )))
+        };
+        assert_eq!(outage("timeout"), Some(UnavailableReason::Timeout.into()));
+        assert_eq!(
+            outage("server:502"),
+            Some(UnavailableReason::Server(502).into())
+        );
+        assert_eq!(
+            outage("garbled"),
+            Some(UnavailableReason::MissingAnswer.into())
+        );
+        let other = Error::ErrorCode(ErrorCodes::ServiceUnavailable("full".into()));
+        assert_eq!(search_unavailable(&other), None);
     }
 
     #[cfg(feature = "enterprise")]

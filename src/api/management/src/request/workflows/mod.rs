@@ -54,7 +54,9 @@ use utoipa::ToSchema;
 
 use crate::{
     common::{meta::http::HttpResponse as MetaHttpResponse, utils::http::get_or_create_trace_id},
-    request::{OutboundOutcome, OutboundTarget, with_outbound_audit},
+    request::{
+        OutboundOutcome, OutboundTarget, alerts::history::search_failure, with_outbound_audit,
+    },
     service::workflows::{self, InputMap, TriggerWorkflowError},
 };
 
@@ -1273,9 +1275,7 @@ pub async fn get_workflow_history(
                 return MetaHttpResponse::json(merge_ledger_rows(vec![], hook_runs, cap));
             }
             log::error!("Failed to search alert history: {}", e);
-            return MetaHttpResponse::internal_error(format!(
-                "Failed to search alert history: {e}"
-            ));
+            return search_failure("Failed to search alert history", &e);
         }
     };
 
