@@ -339,12 +339,6 @@ pub struct ArtifactQuery {
     pub key: String,
 }
 
-// Only documents the raw object bytes stream_artifact sends.
-#[derive(ToSchema)]
-#[schema(value_type = String, format = Binary)]
-#[allow(dead_code)]
-struct ArtifactBytes(Vec<u8>);
-
 // Documents create_location's body only; a `locations` key always selects the batch form.
 struct CreateLocationBody;
 
@@ -461,27 +455,6 @@ async fn stream_artifact(org_id: &str, synthetics_id: &str, key: &str) -> Respon
 }
 
 /// GET /{org_id}/synthetics/{id}/artifact?key= — proxy download (local disk mode).
-#[utoipa::path(
-    get,
-    path = "/{org_id}/synthetics/{id}/artifact",
-    context_path = "/api",
-    tag = "Synthetics",
-    operation_id = "GetSyntheticsArtifact",
-    summary = "Download a synthetics run artifact",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("id" = String, Path, description = "Resource id"),
-        ("key" = String, Query, description = "Artifact object key"),
-    ),
-    responses(
-        (status = 200, description = "PNG screenshot for a `.png` key, a ZIP trace for any other key", content((inline(ArtifactBytes) = "image/png"), (inline(ArtifactBytes) = "application/zip"))),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Synthetics", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn get_artifact(
     Path((org_id, id)): Path<(String, String)>,
     Query(query): Query<ArtifactQuery>,
@@ -492,27 +465,6 @@ pub async fn get_artifact(
 /// POST /{org_id}/synthetics/{id}/artifacts/presign — batch-sign download URLs.
 /// Body: { "keys": [...] } (keys come from stream records: screenshot_key, trace_key).
 /// Returns { mode: "presigned" | "proxy", expires_in, urls: [{key, url}] }.
-#[utoipa::path(
-    post,
-    path = "/{org_id}/synthetics/{id}/artifacts/presign",
-    context_path = "/api",
-    tag = "Synthetics",
-    operation_id = "PresignSyntheticsArtifacts",
-    summary = "Get presigned URLs for synthetics artifacts",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("id" = String, Path, description = "Resource id"),
-    ),
-    request_body(content = inline(openobserve_synthetics::job_api::PresignArtifactsRequest), description = "Object-store keys to sign", content_type = "application/json"),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = inline(openobserve_synthetics::job_api::PresignArtifactsResponse)),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Synthetics", "operation": "create"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn presign_artifacts(
     Path((org_id, id)): Path<(String, String)>,
     Json(body): Json<serde_json::Value>,
@@ -2459,21 +2411,21 @@ pub async fn agent_setup(Path(org_id): Path<String>) -> Response {
 
 // ── Agent token management (list / rotate / revoke) ─────────────────────────
 
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize)]
 pub struct CreateAgentTokenRequest {
     /// Operator-chosen name (e.g. per region/site). Required; must be unique in
     /// the org and not "default".
     pub name: String,
 }
 
-#[derive(Debug, Default, Deserialize, ToSchema)]
+#[derive(Debug, Default, Deserialize)]
 pub struct RotateAgentTokenRequest {
     /// Optional operator-chosen name (e.g. per region/agent). Omitted → a
     /// timestamped name.
     pub name: Option<String>,
 }
 
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize)]
 pub struct SetAgentTokenEnabledRequest {
     pub enabled: bool,
 }
@@ -2510,26 +2462,6 @@ pub async fn list_agent_tokens(Path(org_id): Path<String>) -> Response {
     }
 }
 
-#[utoipa::path(
-    post,
-    path = "/{org_id}/synthetics/agent-tokens",
-    context_path = "/api",
-    tag = "Synthetics",
-    operation_id = "CreateSyntheticsAgentToken",
-    summary = "Create a named, non-default agent token (shown once)",
-    security(("Authorization" = [])),
-    params(("org_id" = String, Path, description = "Organization name")),
-    request_body(content = inline(CreateAgentTokenRequest), content_type = "application/json"),
-    responses(
-        (status = 200, description = "New token (shown once)", content_type = "application/json", body = openobserve_synthetics::service::AgentTokenSecret),
-        (status = 400, description = "Name missing/reserved/duplicate"),
-        (status = 403, description = "Admin or Root role required"),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Synthetics", "operation": "create"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn create_agent_token(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
@@ -2557,26 +2489,6 @@ pub async fn create_agent_token(
     }
 }
 
-#[utoipa::path(
-    post,
-    path = "/{org_id}/synthetics/agent-tokens/rotate",
-    context_path = "/api",
-    tag = "Synthetics",
-    operation_id = "RotateSyntheticsAgentToken",
-    summary = "Mint a new default agent token; the old one stays valid until disabled",
-    security(("Authorization" = [])),
-    params(("org_id" = String, Path, description = "Organization name")),
-    request_body(content = inline(RotateAgentTokenRequest), content_type = "application/json"),
-    responses(
-        (status = 200, description = "New token (shown once)", content_type = "application/json", body = openobserve_synthetics::service::AgentTokenSecret),
-        (status = 400, description = "Token name already exists"),
-        (status = 403, description = "Admin or Root role required"),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Synthetics", "operation": "create"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn rotate_agent_token(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
@@ -2601,30 +2513,6 @@ pub async fn rotate_agent_token(
     }
 }
 
-#[utoipa::path(
-    patch,
-    path = "/{org_id}/synthetics/agent-tokens/{name}",
-    context_path = "/api",
-    tag = "Synthetics",
-    operation_id = "SetSyntheticsAgentTokenEnabled",
-    summary = "Enable or disable (revoke) a named agent token",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("name" = String, Path, description = "Token name"),
-    ),
-    request_body(content = inline(SetAgentTokenEnabledRequest), content_type = "application/json"),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = Object),
-        (status = 400, description = "Cannot disable the default token — rotate first"),
-        (status = 403, description = "Admin or Root role required"),
-        (status = 404, description = "Token not found"),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Synthetics", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn set_agent_token_enabled(
     Path((org_id, name)): Path<(String, String)>,
     Json(body): Json<SetAgentTokenEnabledRequest>,
@@ -2649,27 +2537,6 @@ pub async fn set_agent_token_enabled(
     }
 }
 
-#[utoipa::path(
-    get,
-    path = "/{org_id}/synthetics/locations/{id}",
-    context_path = "/api",
-    tag = "Synthetics",
-    operation_id = "GetSyntheticsLocation",
-    summary = "Location detail: stats + registered agents + assigned checks",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("id" = String, Path, description = "Location id"),
-    ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = openobserve_synthetics::service::locations::LocationDetail),
-        (status = 404, description = "Not found"),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Synthetics", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn get_location(
     Path((org_id, id)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,
@@ -2692,29 +2559,6 @@ pub async fn get_location(
     }
 }
 
-#[utoipa::path(
-    put,
-    path = "/{org_id}/synthetics/locations/{id}",
-    context_path = "/api",
-    tag = "Synthetics",
-    operation_id = "UpdateSyntheticsLocation",
-    summary = "Update a probe location's label/enabled (public rows root-only)",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("id" = String, Path, description = "Location id"),
-    ),
-    request_body(content = inline(openobserve_synthetics::service::UpdateLocationRequest), content_type = "application/json"),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = infra::table::synthetics_locations::SyntheticsLocationRecord),
-        (status = 403, description = "Public locations are root-only"),
-        (status = 404, description = "Not found"),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Synthetics", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn update_location(
     Path((org_id, id)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,
@@ -2733,29 +2577,6 @@ pub async fn update_location(
     }
 }
 
-#[utoipa::path(
-    delete,
-    path = "/{org_id}/synthetics/locations/{id}",
-    context_path = "/api",
-    tag = "Synthetics",
-    operation_id = "DeleteSyntheticsLocation",
-    summary = "Delete a probe location (rejected while synthetics reference it)",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("id" = String, Path, description = "Location id"),
-    ),
-    responses(
-        (status = 200, description = "Deleted", content_type = "application/json", body = Object),
-        (status = 400, description = "Still referenced by synthetics"),
-        (status = 403, description = "Public locations are root-only"),
-        (status = 404, description = "Not found"),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Synthetics", "operation": "delete"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn delete_location(
     Path((org_id, id)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,
