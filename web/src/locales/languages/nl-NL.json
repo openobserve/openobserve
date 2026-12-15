@@ -19471,7 +19471,7 @@
     "get_history": "Geschiedenis ophalen",
     "executed_at": "Uitgevoerd op",
     "sql_query": "SQL-zoekopdracht",
-    "delayMessage": "De zoekgeschiedenis kan worden vertraagd door"
+    "delayMessage": "Zoekgeschiedenis kan vertraagd zijn met"
   },
   "correlation": {
     "unstableDimensionNote": "Instabiele dimensie - verandert bij herstart van pod. Standaard: alle waarden.",

@@ -31600,7 +31600,6 @@
     "unknownError": "27c2ccd962c2b8dc",
     "unknownErrorOccurred": "43c4deec555b4c7e",
     "unpinFromToolbar": "c9e9cb30a9457d6e",
-    "usageCostHistory": "b97c1a6d83f75800",
     "userDefinedSchemaLabel": "ad895e214ecd7872",
     "valueTypesDiffer": "7fac25e28f8041d9",
     "viewCreatedSuccessfully": "6a620ddf5d4013a9",
@@ -31615,11 +31614,11 @@
     "webUrlNotConfigured": "da2e1df8a17952bc"
   },
   "search_history": {
-    "delayMessage": "b61c3cadbb0996d7",
+    "delayMessage": "33ba3ca60b3d278e",
     "executed_at": "5f3ff136b10e28d5",
     "get_history": "0cccb92604f6a427",
     "sql_query": "9a4f1370f2b72c82",
-    "title": "b97c1a6d83f75800"
+    "title": "66d7e4a1c738f0b1"
   },
   "search_scheduler_job": {
     "actions": "ff8059dc6752afdd",
@@ -33583,7 +33582,7 @@
       "logsRowOpen": "4e62957ded0d0dd0",
       "logsRunQuery": "0b9252e840f32989",
       "logsSaveView": "af29df0f9ca1446c",
-      "logsSearchHistory": "8962685dd0fd843e",
+      "logsSearchHistory": "145dd6f1992eb214",
       "logsToggleHistogram": "bebe67d66ebc5b81",
       "logsToggleSidebar": "9cf94e5f212e1985",
       "metricsAddToDashboard": "81c5e9c7bb53cc85",
@@ -33736,7 +33735,7 @@
       "runningQueries": "a026d17f06f54cec",
       "scoreConfigs": "c3c78db2263139e4",
       "scorers": "966ddbb027958248",
-      "searchHistory": "b97c1a6d83f75800",
+      "searchHistory": "66d7e4a1c738f0b1",
       "searchSchedulers": "047df1ad4dee93bc",
       "securityRecord": "e23b2d5a3f0d3d9d",
       "sessions": "6fa3cbf451b2a1d5",

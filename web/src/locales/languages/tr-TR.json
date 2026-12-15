@@ -19471,7 +19471,7 @@
     "get_history": "Geçmişi Getir",
     "executed_at": "İdam Edildi",
     "sql_query": "SQL Sorgu",
-    "delayMessage": "Arama Geçmişi şu şekilde gecikebilir"
+    "delayMessage": "Arama Geçmişi şu kadar gecikebilir"
   },
   "correlation": {
     "unstableDimensionNote": "Kararsız boyut - pod yeniden başlatıldığında değişir. Varsayılan: Tüm değerler.",

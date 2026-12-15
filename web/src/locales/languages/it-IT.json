@@ -19467,11 +19467,11 @@
     "select_detect_at_option": "Seleziona l'opzione di rilevamento"
   },
   "search_history": {
-    "title": "Cronologia delle ricerche",
+    "title": "Cronologia ricerche",
     "get_history": "Ottieni la cronologia",
     "executed_at": "Eseguito a",
     "sql_query": "Query SQL",
-    "delayMessage": "La cronologia delle ricerche potrebbe essere ritardata"
+    "delayMessage": "La cronologia ricerche potrebbe essere ritardata di"
   },
   "correlation": {
     "unstableDimensionNote": "Dimensione instabile - cambia al riavvio del pod. Predefinito: tutti i valori.",
@@ -25146,7 +25146,7 @@
       "nodes": "Nodi",
       "modelPricing": "Prezzi del modello",
       "searchSchedulers": "Pianificatori di ricerca",
-      "searchHistory": "Cronologia delle ricerche",
+      "searchHistory": "Cronologia ricerche",
       "sessions": "Sessioni",
       "evalTemplates": "Valutazioni online — Template",
       "scorers": "Valutazioni online — Valutatori",
@@ -25241,7 +25241,7 @@
       "alertSourcesRefresh": "Aggiorna elenco",
       "alertTemplatesAdd": "Aggiungi nuovo template",
       "alertTemplatesRefresh": "Aggiorna elenco",
-      "logsSearchHistory": "Apri la cronologia delle ricerche",
+      "logsSearchHistory": "Apri cronologia ricerche",
       "alertsImport": "Importa avviso",
       "panelEditorRun": "Esegui/applica query",
       "panelEditorSave": "Salva e continua a modificare",

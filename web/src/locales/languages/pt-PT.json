@@ -19471,7 +19471,7 @@
     "get_history": "Obter histórico",
     "executed_at": "Executado em",
     "sql_query": "Consulta SQL",
-    "delayMessage": "O histórico de pesquisa pode ser atrasado em"
+    "delayMessage": "O histórico de pesquisa pode ter um atraso de"
   },
   "correlation": {
     "unstableDimensionNote": "Dimensão instável - muda quando o pod é reiniciado. Padrão: todos os valores.",

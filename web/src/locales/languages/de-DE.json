@@ -19471,7 +19471,7 @@
     "get_history": "Verlauf abrufen",
     "executed_at": "Ausgeführt am",
     "sql_query": "SQL-Abfrage",
-    "delayMessage": "Der Suchverlauf könnte sich verzögern um"
+    "delayMessage": "Der Suchverlauf kann verzögert sein um"
   },
   "correlation": {
     "unstableDimensionNote": "Instabile Dimension - Änderungen beim Pod-Neustart. Standard: Alle Werte.",
