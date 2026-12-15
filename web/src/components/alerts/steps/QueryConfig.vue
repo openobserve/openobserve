@@ -1667,7 +1667,9 @@ export default defineComponent({
         ownDefault ||
         (localTab.value === "custom" &&
           selectedFunction.value === "avg" &&
-          [undefined, null, ""].includes(fv("query_condition.aggregation.having.value")));
+          !groupByLabels.value.length &&
+          !fv("query_condition.conditions.conditions")?.length &&
+          [undefined, null, "", 1].includes(fv("query_condition.aggregation.having.value")));
       if (type.toLowerCase() === "gauge") {
         if (!ownDefault || props.beingUpdated || props.isSeeding) return;
         rateDefault = "";
@@ -1908,7 +1910,8 @@ export default defineComponent({
       set: (v) => setFV("query_condition.aggregation.having.value", v),
     });
 
-    // A new alert's first measure opens with no value: the event-count default is no value threshold.
+    // A new alert's first measure opens on the count threshold it was set up with.
+    const initialThresholdSeed = fv("trigger_condition.threshold");
     let measureSeedPending = isEventBasedInit && !props.isAggregationEnabled;
 
     const isSpanDuration = computed(() =>
@@ -2012,7 +2015,6 @@ export default defineComponent({
           emit("update:isAggregationEnabled", true);
           writeAggregation((agg) => {
             agg.function = "avg";
-            agg.having.value = "";
             if (!agg.having.column) {
               const hasValueField = props.columns.some(
                 (c: any) => (typeof c === "string" ? c : c.value) === "value",
@@ -2742,6 +2744,7 @@ export default defineComponent({
       if (!field) return;
       const operator = triggerOperator.value || ">=";
       const limit = triggerThreshold.value;
+      const warning = fv("trigger_condition.warning_threshold") ?? "";
       selectedFunction.value = "count";
       if (isEventBased.value) {
         setFV("logGroupBy", [field]);
@@ -2754,8 +2757,10 @@ export default defineComponent({
         agg.having.column = field;
         agg.having.operator = operator;
         agg.having.value = limit;
+        agg.warning_value = warning;
         agg.group_by = [field];
       });
+      setFV("trigger_condition.warning_threshold", "");
       emitAggregationUpdate();
       switchedToCount.value = field;
     };
@@ -2766,6 +2771,11 @@ export default defineComponent({
           ? (fv("query_condition.aggregation.having") ?? {})
           : null;
       if (back) {
+        setFV(
+          "trigger_condition.warning_threshold",
+          fv("query_condition.aggregation.warning_value") ?? "",
+        );
+        setFV("query_condition.aggregation.warning_value", "");
         selectedFunction.value = "total_events";
         if (isEventBased.value) onLogFunctionChange("total_events");
         else onMetricFunctionChange("total_events");
@@ -3404,8 +3414,8 @@ export default defineComponent({
         localIsAggregationEnabled.value = false;
         emit("update:isAggregationEnabled", false);
         logMeasureColumn.value = "";
-        // New alerts count "Any event (1+)", so count mode restores that default.
-        triggerThreshold.value = 1;
+        // Restore the default threshold for count mode.
+        triggerThreshold.value = 3;
         triggerOperator.value = ">=";
       } else {
         // Measure mode — uses aggregation, always reset "having groups" to >= 1 on switch
@@ -3418,7 +3428,8 @@ export default defineComponent({
         writeAggregation((agg) => {
           agg.function = value;
           agg.having.operator = conditionOperator.value || ">=";
-          agg.having.value = firstMeasure ? "" : (conditionValue.value ?? "");
+          agg.having.value =
+            (firstMeasure ? initialThresholdSeed : undefined) ?? conditionValue.value ?? "";
           agg.having.column = logMeasureColumn.value || "";
           agg.group_by = logGroupBy.value.length ? [...logGroupBy.value] : [];
         });

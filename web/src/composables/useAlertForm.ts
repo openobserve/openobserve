@@ -183,8 +183,7 @@ export const defaultAlertValue: any = () => {
         having: {
           column: "",
           operator: ">=",
-          // A value threshold has no safe default: 1 fires at once on most measures.
-          value: "",
+          value: 1,
         },
       },
       promql_condition: null,
@@ -205,7 +204,7 @@ export const defaultAlertValue: any = () => {
       operator: ">=",
       frequency: 10,
       cron: "",
-      threshold: 1,
+      threshold: 3,
       silence: 10,
       frequency_type: "minutes",
       timezone: "UTC",
@@ -3235,7 +3234,7 @@ export function useAlertForm(
           setF("query_condition.promql_condition", {
             column: "value",
             operator: ">=",
-            value: "",
+            value: 1,
           });
         }
       } else if (newType === "custom") {

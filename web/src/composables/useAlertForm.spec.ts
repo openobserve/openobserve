@@ -223,10 +223,10 @@ describe("streamNamesUserFirst", () => {
 });
 
 describe("defaultAlertValue", () => {
-  it("starts a value threshold empty, so nothing fires before one is typed, and a count at 1", () => {
+  it("starts a value threshold at 1 and a count at 3", () => {
     const data = defaultAlertValue();
-    expect(data.query_condition.aggregation.having.value).toBe("");
-    expect(data.trigger_condition.threshold).toBe(1);
+    expect(data.query_condition.aggregation.having.value).toBe(1);
+    expect(data.trigger_condition.threshold).toBe(3);
   });
 });
 

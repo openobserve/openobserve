@@ -533,6 +533,36 @@ describe("QueryConfig.vue", () => {
       expect(wrapper.emitted("update:tab")?.at(-1)?.[0]).toBe(promql ? "promql" : undefined);
     });
 
+    it("stays on the builder when it already holds a filter", async () => {
+      streamFixtures.a_count = {
+        schema: [{ name: "value" }],
+        metrics_meta: { metric_type: "counter" },
+      };
+      const { h } = mountHost(
+        { streamType: "metrics", streamName: "a_count", isAggregationEnabled: true },
+        {
+          stream_type: "metrics",
+          query_condition: {
+            ...hostDefaults().query_condition,
+            aggregation: {
+              group_by: [],
+              function: "avg",
+              having: { column: "value", operator: ">=", value: 1 },
+            },
+            conditions: {
+              filterType: "group",
+              logicalOperator: "AND",
+              groupId: "",
+              conditions: [{ filterType: "condition", column: "host", operator: "=", value: "a" }],
+            },
+          },
+        },
+      );
+      await flushPromises();
+      expect(h.findComponent(QueryConfig).emitted("update:tab")).toBeUndefined();
+      h.unmount();
+    });
+
     it.each([
       ["counter", "", "rate(b_count[10m])", "promql"],
       ["gauge", "", "", "custom"],
@@ -2302,14 +2332,20 @@ describe("QueryConfig.vue", () => {
         "query_condition.aggregation.having.value",
       );
 
-    it("logs: a new alert's first measure opens with no value, not the event count", async () => {
-      const { h } = mountHost();
-      await flushPromises();
-      h.findComponent(QueryConfig).vm.onLogFunctionChange("min");
-      await flushPromises();
-      expect(havingValue(h)).toBe("");
-      h.unmount();
-    });
+    it.each([3, 7])(
+      "logs: the first measure opens on the count threshold (%i)",
+      async (threshold) => {
+        const { h } = mountHost(
+          {},
+          { trigger_condition: { ...hostDefaults().trigger_condition, threshold } },
+        );
+        await flushPromises();
+        h.findComponent(QueryConfig).vm.onLogFunctionChange("min");
+        await flushPromises();
+        expect(havingValue(h)).toBe(threshold);
+        h.unmount();
+      },
+    );
 
     it("logs: seed is one-shot — a later fn switch keeps the user's value", async () => {
       const { h } = mountHost();
@@ -3053,6 +3089,30 @@ describe("QueryConfig.vue", () => {
       expect(hostForm().getFieldValue("trigger_condition")).toMatchObject({
         operator: ">",
         threshold: 50,
+      });
+    });
+
+    it("Group by on total events keeps the warning level, and gives it back when cleared", async () => {
+      remount(
+        { ...sectioned, columns },
+        {
+          trigger_condition: {
+            ...hostDefaults().trigger_condition,
+            threshold: 100,
+            warning_threshold: 50,
+          },
+        },
+        tiersWith(),
+      );
+      await flushPromises();
+      wrapper.vm.setGroupBy(["service"]);
+      await flushPromises();
+      expect(hostForm().getFieldValue("query_condition.aggregation.warning_value")).toBe(50);
+      wrapper.vm.setGroupBy([]);
+      await flushPromises();
+      expect(hostForm().getFieldValue("trigger_condition")).toMatchObject({
+        threshold: 100,
+        warning_threshold: 50,
       });
     });
 
