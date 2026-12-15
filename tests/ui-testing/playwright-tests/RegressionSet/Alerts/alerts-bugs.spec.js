@@ -137,21 +137,23 @@ test.describe("Alerts Regression Bugs — Batch 1", () => {
       const delDestResp = await page.evaluate(
         async ({ url, authToken }) => {
           const r = await fetch(url, { method: 'DELETE', headers: { Authorization: `Basic ${authToken}` } });
-          return { status: r.status, body: await r.text().catch(() => '') };
+          return { status: r.status };
         },
         { url: `${baseUrl}/api/${org}/alerts/destinations/${DESTINATION_NAME}`, authToken },
       );
       testLogger.info('Destination cleanup', { destinationName: DESTINATION_NAME, status: delDestResp.status });
+      expect(delDestResp.status, `Destination cleanup should succeed (got ${delDestResp.status})`).toBeLessThan(400);
 
       // Delete template via API
       const delTplResp = await page.evaluate(
         async ({ url, authToken }) => {
           const r = await fetch(url, { method: 'DELETE', headers: { Authorization: `Basic ${authToken}` } });
-          return { status: r.status, body: await r.text().catch(() => '') };
+          return { status: r.status };
         },
         { url: `${baseUrl}/api/${org}/alerts/templates/${TEMPLATE_NAME}`, authToken },
       );
       testLogger.info('Template cleanup', { templateName: TEMPLATE_NAME, status: delTplResp.status });
+      expect(delTplResp.status, `Template cleanup should succeed (got ${delTplResp.status})`).toBeLessThan(400);
     } finally {
       await page.close();
       await context.close();
@@ -218,8 +220,8 @@ test.describe("Alerts Regression Bugs — Batch 1", () => {
     await templateOption.click();
     testLogger.info(`✓ Selected template: ${templateText?.trim()}`);
 
-    // Get the displayed value from the select
-    const selectedText = await templateOverrideSelect.textContent().catch(() => '');
+    await expect(templateOverrideSelect, 'Bug #10110: the picked template must show in the field').toContainText(templateText.trim());
+    const selectedText = await templateOverrideSelect.textContent();
     testLogger.info(`Template override display text: "${selectedText?.trim()}"`);
 
     // Check for duplication — the same template name appearing twice
@@ -369,14 +371,10 @@ test.describe("Alerts Regression Bugs — Batch 1", () => {
       'Bug #4288: "default" keyword should be accepted in the SQL editor'
     ).toContain('default');
 
-    // Verify no app-level error (check OToast error variant + ARIA alerts —
-    // the app's actual error notification mechanisms, not Monaco syntax squiggles)
-    const errorToastVisible = await pm.alertsPage.getErrorToastOrAlert()
-      .first().isVisible({ timeout: 2000 }).catch(() => false);
-
-    expect(errorToastVisible,
+    // OToast error variant + ARIA alerts are the app's error surfaces, not Monaco syntax squiggles.
+    await expect(pm.alertsPage.getErrorToastOrAlert().filter({ visible: true }),
       'Bug #4288: "default" keyword without quotes should not cause a UI error'
-    ).toBeFalsy();
+    ).toHaveCount(0);
 
     testLogger.info('PASSED: Alert SQL default keyword verified');
   });

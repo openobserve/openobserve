@@ -148,6 +148,10 @@ export class AlertsPage {
             promqlEditorDialog: '#alert-editor-promql',
             vrlFunctionEditorDialog: '#alert-editor-vrl',
             runQueryButton: '[data-test="alert-run-query-btn"]',
+            applyVrlButton: '[data-test="alert-apply-vrl-btn"]',
+            dialogVrlEditorId: 'alert-dialog-vrl-editor-vrl',
+            vrlOutputEditor: '[data-test="vrl-function-test-events-output-editor"]',
+            vrlOutputEditorId: 'test-function-events-output-editor',
 
             // Query mode tab selectors (OToggleGroupItem uses `query-mode-<value>` data-test)
             tabSql: '[data-test="query-mode-sql"]',
@@ -156,6 +160,7 @@ export class AlertsPage {
 
             // Preview
             alertPreviewChart: '[data-test="alert-preview-chart"]',
+            previewAwaitsQueryText: 'Write a query to see a preview.',
 
             // QueryConfig "Alert if" row + group-by selectors (data-test added on rows)
             alertIfRowLogs: '[data-test="alert-if-row-logs"]',
@@ -559,8 +564,7 @@ export class AlertsPage {
         return await this.getInlineSqlEditor()
             .locator(this.locators.monacoViewLines)
             .first()
-            .textContent()
-            .catch(() => '');
+            .textContent();
     }
 
     /** Elements matching error/negative CSS classes (bug pre-check). */
@@ -4011,6 +4015,65 @@ export class AlertsPage {
         testLogger.info('Query Result pane rendered without the all-windows chip');
     }
 
+    /** The Query Result pane flags that its rows span every Compare-with-Past window. */
+    async expectMultiWindowBadge() {
+        const dialog = this.page.locator(this.locators.queryEditorDialog).first();
+        await expect(dialog).toContainText(this.locators.multiWindowBadgeText, { timeout: 10000 });
+        testLogger.info('Query Result pane shows the all-windows chip');
+    }
+
+    /** Sets the drawer's VRL editor through Monaco, which swallows synthesized keystrokes. */
+    async setDialogVrlFunction(vrl) {
+        await expect(async () => {
+            const content = await this.page.evaluate(({ id, value }) => {
+                const container = document.getElementById(id);
+                const editors = window.monaco?.editor?.getEditors?.() || [];
+                const editor = editors.find((e) => container?.contains(e.getContainerDomNode()));
+                if (!editor) return null;
+                editor.setValue(value);
+                return editor.getValue();
+            }, { id: this.locators.dialogVrlEditorId, value: vrl });
+            expect(content).toBe(vrl);
+        }).toPass({ timeout: 15000, intervals: [1000] });
+        // Apply VRL stays disabled until the debounced editor value reaches the dialog.
+        await expect(this.page.locator(this.locators.applyVrlButton)).toBeEnabled({ timeout: 10000 });
+        testLogger.info('Set the query editor VRL function', { length: vrl.length });
+    }
+
+    /**
+     * Clicks Apply VRL; returns the `_search_multi_stream` body and its top-level VRL, decoded
+     * from b64EncodeUnicode's URL-safe base64 (web/src/utils/formatters.ts).
+     */
+    async applyVrlAndCaptureMultiSearch() {
+        const request = this.page.waitForRequest(
+            (req) => req.method() === 'POST' && new URL(req.url()).pathname.endsWith('/_search_multi_stream'),
+            { timeout: 30000 },
+        );
+        await this.page.locator(this.locators.applyVrlButton).click();
+        const body = (await request).postDataJSON();
+        const queryFn = typeof body.query_fn === 'string'
+            ? Buffer.from(body.query_fn.replace(/-/g, '+').replace(/_/g, '/').replace(/\./g, '='), 'base64').toString('utf8')
+            : null;
+        testLogger.info('Apply VRL sent a multi-window search', { queries: body?.sql?.length });
+        return { body, queryFn };
+    }
+
+    /** Combined Output's JSON; the pane mounts only once the VRL run returned rows without a function error. */
+    async readVrlOutputJson() {
+        await expect(this.page.locator(this.locators.vrlOutputEditor).first()).toBeVisible({ timeout: 45000 });
+        let text = null;
+        await expect(async () => {
+            text = await this.page.evaluate((id) => {
+                const container = document.getElementById(id);
+                const editors = window.monaco?.editor?.getEditors?.() || [];
+                const editor = editors.find((e) => container?.contains(e.getContainerDomNode()));
+                return editor ? editor.getValue() : null;
+            }, this.locators.vrlOutputEditorId);
+            expect(text).toBeTruthy();
+        }).toPass({ timeout: 15000, intervals: [1000] });
+        return JSON.parse(text);
+    }
+
     /** The sectioned form has no wizard steps to click through: every section renders at once. */
     async navigateThroughWizardSteps() {
         await waitForAlertForm(this.page);
@@ -4153,6 +4216,11 @@ export class AlertsPage {
     /** The "Preview is not available in SQL mode" text PR #10470 removed, anywhere on the page; asserted absent. */
     getPreviewNotAvailableMessage() {
         return this.page.getByText(/Preview is not available in SQL mode/i);
+    }
+
+    /** The preview's "write a query" placeholder (en-US alerts.writeQueryToSeePreview), shown instead of a chart. */
+    getPreviewAwaitingQueryPlaceholder() {
+        return this.page.locator(this.locators.alertPreviewChart).getByText(this.locators.previewAwaitsQueryText);
     }
 
     /**
@@ -4440,62 +4508,6 @@ export class AlertsPage {
     /** "Grouped: one alert / one per group", shown once the alert is split by a field. */
     getGroupQuestionRowLocator() {
         return this.page.locator(this.locators.alertGroupQuestionRow).first();
-    }
-
-    /**
-     * Get "Compare with Past" step container (not a toggle - it's a step in alert wizard)
-     * @returns {Locator}
-     */
-    getCompareWithPastContainer() {
-        return this.page.locator('.step-compare-with-past, [class*="multi-window"]');
-    }
-
-    /**
-     * Get multi-window option (VRL encoding test)
-     * @returns {Locator}
-     */
-    getMultiWindowOption() {
-        return this.page.locator('[data-test*="multi-window"], [data-test*="multiwindow"]');
-    }
-
-    /**
-     * Get condition tab (VRL encoding test)
-     * @returns {Locator}
-     */
-    getConditionTab() {
-        return this.page.locator('[data-test*="condition"]');
-    }
-
-    /**
-     * Get VRL editor (VRL encoding test)
-     * @returns {Locator}
-     */
-    getVrlEditorElement() {
-        return this.page.locator('[data-test*="vrl"], .vrl-editor, [class*="vrl"]');
-    }
-
-    /**
-     * Get "Apply VRL" button (VRL encoding test)
-     * @returns {Locator}
-     */
-    getApplyVrlButton() {
-        return this.page.locator('button:has-text("Apply VRL"), [data-test*="apply-vrl"]');
-    }
-
-    /**
-     * Get VRL editor input field (textarea, monaco-editor, or input)
-     * @returns {Locator}
-     */
-    getVrlEditorInput() {
-        return this.getVrlEditorElement().locator('textarea, .monaco-editor, input').first();
-    }
-
-    /**
-     * Get error message banner (VRL encoding test)
-     * @returns {Locator}
-     */
-    getErrorMessageBanner() {
-        return this.page.locator('[class*="error"], [data-test*="error"]');
     }
 
     // ==================== ALERT FORM (from-dashboard-panel) LOCATORS ====================

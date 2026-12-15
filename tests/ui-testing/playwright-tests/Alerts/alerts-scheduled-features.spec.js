@@ -419,6 +419,7 @@ test.describe("Scheduled Alert Features", () => {
 
         // Checked once the chart is up, so a message rendered with it would already be there.
         await expect(pm.alertsPage.getPreviewNotAvailableMessage()).toHaveCount(0);
+        await expect(pm.alertsPage.getPreviewAwaitingQueryPlaceholder()).toHaveCount(0);
         testLogger.info('SQL "not available" message is gone');
 
         testLogger.info('=== PHASE 4: Clean up - go back ===');

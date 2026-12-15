@@ -329,92 +329,60 @@ test.describe("Alerts Regression Bugs", () => {
   // Bug #10872: Multi-window alert VRL processing not working correctly
   // https://github.com/openobserve/openobserve/issues/10872
   // ============================================================================
-  test("VRL Apply button should process multi-window result array correctly @bug-10872 @P2 @regression @alerts", async ({ page }, testInfo) => {
-    test.setTimeout(300000); // 5 minutes timeout
+  test("VRL Apply button should process multi-window result array correctly @bug-10872 @P2 @regression @alerts", async ({ page }) => {
+    test.setTimeout(300000);
     testLogger.info('Test: VRL processing for multi-window alerts (Bug #10872)');
 
-    // Skip this test - VRL editor requires specific alert wizard steps that vary by deployment
-    testInfo.annotations.push({
-      type: 'skip',
-      description: 'VRL editor location varies by alert type and deployment configuration. Test needs refactoring to properly navigate the alert wizard steps.'
-    });
+    // The #ResultArray# shape pinned by test_apply_vrl_result_array_transforms_and_splits in
+    // src/search_service/src/streaming/multi.rs: one summary row per window.
+    const multiWindowVrl = `#ResultArray#
+result = array!(.)
+output = []
+for_each(result) -> |_idx, query_hits| {
+    items = array!(query_hits)
+    summary = { "window_rows": length(items), "e2e_marker": "bug10872" }
+    output = push(output, [summary])
+}
+. = output
+.`;
 
-    const alertsUrl = `${logData.alertUrl}?org_identifier=${getOrgIdentifier()}`;
-    await page.goto(alertsUrl);
-    await page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {});
+    await pm.alertsPage.navigateToAlertsPage();
+    await pm.alertsPage.setupScheduledAlertWizardToStep2(TEST_STREAM, `auto_vrl_multiwindow_${randomValue}`);
+    await pm.alertsPage.clickSqlTab();
 
-    // Navigate to create new alert
-    await pm.alertsPage.clickCreateAlertButton();
-    await page.waitForLoadState('networkidle', { timeout: 10000 }).catch(() => {});
+    // A SQL alert's Compare with Past sits on the Advanced tab; it adds a window 1d back.
+    await pm.alertsPage.clickAdvancedTab();
+    await pm.alertSaveQueryModePage.addCompareWithPastWindow();
+    await pm.alertsPage.openConditionTab();
 
-    // Check if multi-window/compare options are available
-    const compareWithPastContainer = pm.alertsPage.getCompareWithPastContainer();
-    const multiWindowOption = pm.alertsPage.getMultiWindowOption();
+    await pm.alertsPage.clickViewEditorButton();
+    await pm.alertsPage.typeSqlInEditor(`SELECT COUNT(*) as cnt FROM "${TEST_STREAM}"`);
+    await pm.alertsPage.clickRunQueryButton();
+    await pm.alertsPage.expectSqlOutputRendered();
+    await pm.alertsPage.expectMultiWindowBadge();
+    testLogger.info('✓ Multi-window SQL ran in the query editor');
 
-    // Try to find and enable multi-window mode
-    if (await compareWithPastContainer.first().isVisible({ timeout: 5000 }).catch(() => false)) {
-      await compareWithPastContainer.first().click();
-      await page.waitForLoadState('domcontentloaded').catch(() => {});
-      testLogger.info('✓ Compare with Past container found');
-    } else {
-      testLogger.info('Compare with Past container not found - may need to navigate to condition step first');
-    }
+    await pm.alertsPage.setDialogVrlFunction(multiWindowVrl);
+    const { body, queryFn } = await pm.alertsPage.applyVrlAndCaptureMultiSearch();
 
-    // Navigate to the SQL/condition step where VRL can be applied
-    const conditionTab = pm.alertsPage.getConditionTab();
-    if (await conditionTab.first().isVisible({ timeout: 3000 }).catch(() => false)) {
-      await conditionTab.first().click();
-      await page.waitForLoadState('domcontentloaded').catch(() => {});
-    }
+    // PR #10911: the VRL goes once at the top level, so the server runs it over every window together.
+    expect(body.per_query_response, 'Bug #10872: each window must come back as its own result').toBe(true);
+    expect(body.sql, 'Bug #10872: the current window plus one Compare-with-Past window').toHaveLength(2);
+    expect(queryFn, 'Bug #10872: Apply VRL must send the VRL at the top level').toBe(multiWindowVrl);
+    expect(body.sql.map((window) => window.query_fn ?? null),
+      'Bug #10872: a per-window VRL never sees the other windows').toEqual([null, null]);
 
-    // Look for VRL editor or apply VRL button
-    const vrlEditor = pm.alertsPage.getVrlEditorElement();
-    const applyVrlButton = pm.alertsPage.getApplyVrlButton();
+    // Combined Output renders only when the VRL ran without a function error.
+    const output = await pm.alertsPage.readVrlOutputJson();
+    expect(output, 'Bug #10872: Combined Output keeps one group per window').toHaveLength(2);
+    expect(output.map((group) => group.length), 'Bug #10872: the VRL shaped each window into one summary row').toEqual([1, 1]);
+    expect(output.map((group) => group[0].e2e_marker)).toEqual(['bug10872', 'bug10872']);
+    expect(output[0][0].window_rows + output[1][0].window_rows,
+      'Bug #10872: the VRL counted the rows Run Query already returned').toBeGreaterThan(0);
+    testLogger.info('✓ VRL applied over both windows - Bug #10872 is fixed', { output });
 
-    if (await vrlEditor.first().isVisible({ timeout: 5000 }).catch(() => false)) {
-      testLogger.info('✓ VRL editor found');
-    } else {
-      testLogger.warn('VRL editor not found - skipping VRL test');
-      return;
-    }
-
-    // Try to input VRL function that processes array
-    const vrlInput = pm.alertsPage.getVrlEditorInput();
-    await expect(vrlInput, 'Bug #10872: VRL input must be visible').toBeVisible({ timeout: 3000 });
-
-    // Sample VRL for multi-window processing
-    const multiWindowVrl = `.result = if is_array(.) {
-  map_values(., |item| item.count)
-} else {
-  [.count]
-}`;
-    await vrlInput.fill(multiWindowVrl);
-    testLogger.info('✓ VRL function entered');
-
-    // PRIMARY ASSERTION: Apply VRL button should be available
-    await expect(applyVrlButton).toBeVisible({ timeout: 3000 });
-    await applyVrlButton.click();
-    await page.waitForLoadState('networkidle', { timeout: 10000 }).catch(() => {});
-    testLogger.info('✓ Apply VRL button clicked');
-
-    // STRONG ASSERTION: Check for error messages - the bug would cause an error here
-    const errorMessage = pm.alertsPage.getErrorMessageBanner();
-    const hasError = await errorMessage.isVisible({ timeout: 2000 }).catch(() => false);
-
-    // PRIMARY ASSERTION: VRL should apply without errors
-    expect(hasError, 'Bug #10872: VRL Apply should not produce errors for multi-window processing').toBe(false);
-
-    if (hasError) {
-      const errorText = await errorMessage.textContent();
-      testLogger.error(`VRL Apply error: ${errorText}`);
-    } else {
-      testLogger.info('✓ VRL applied without errors - Bug #10872 is fixed');
-    }
-
-    // Clean up
-    await pm.alertsPage.clickBackButton().catch(() => {});
-
-    testLogger.info('✓ PASSED: Multi-window VRL test completed');
+    await pm.alertsPage.closeEditorDialog();
+    await pm.alertsPage.clickBackButton();
   });
 
   // ============================================================================
@@ -519,13 +487,13 @@ test.describe("Alerts Regression Bugs", () => {
 
     // STRONG ASSERTION: Verify template name appears exactly once in the select field
     // Bug #10110 caused templates to display twice in the input field
-    const displayedText = await templateSelect.textContent().catch(() => '');
-    const cleanDisplayText = displayedText?.trim() || '';
-    testLogger.info('Template display text', { text: cleanDisplayText });
-
     // Template name must be non-empty to validate
     const templateName = templateText?.trim().replace(/\s+/g, ' ') || '';
     expect(templateName, 'Bug #10110: Selected template name must be non-empty to verify duplication').toBeTruthy();
+
+    await expect(templateSelect, 'Bug #10110: the picked template must show in the field').toContainText(templateName);
+    const cleanDisplayText = (await templateSelect.textContent()).trim();
+    testLogger.info('Template display text', { text: cleanDisplayText });
 
     // PRIMARY ASSERTION: Template name should appear exactly once (Bug #10110 caused duplication)
     // Count occurrences of the template name in the displayed text

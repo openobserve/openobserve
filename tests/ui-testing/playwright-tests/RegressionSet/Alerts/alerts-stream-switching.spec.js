@@ -232,10 +232,9 @@ test.describe("Alerts Stream Switching Regression", () => {
     // PRIMARY: Chart is not blank after SQL mode (Bug #11571: "blank table instead of line")
     await pm.alertsPage.expectPreviewChartNotBlank();
 
-    // SECONDARY: No "preview not available" message
-    const notAvailableMsg = pm.alertsPage.getPreviewNotAvailableMessage();
-    const msgVisible = await notAvailableMsg.isVisible({ timeout: 3000 }).catch(() => false);
-    expect(msgVisible).toBe(false);
+    // SECONDARY: neither the removed "not available" copy nor the current "write a query" placeholder replaces the chart
+    await expect(pm.alertsPage.getPreviewNotAvailableMessage()).toHaveCount(0);
+    await expect(pm.alertsPage.getPreviewAwaitingQueryPlaceholder()).toHaveCount(0);
 
     // TERTIARY: No chart error
     await pm.alertsPage.expectNoChartError();
