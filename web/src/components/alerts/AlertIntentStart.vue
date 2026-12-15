@@ -52,9 +52,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               >{{ intentLabel(id) }}</OButton
             >
             <!-- Set apart from the starters: it skips them rather than being one. -->
-            <span aria-hidden="true" class="bg-border-default mx-1.5 h-4 w-px self-center" />
+            <span
+              v-if="intents.length"
+              aria-hidden="true"
+              class="bg-border-default mx-1.5 h-4 w-px self-center"
+            />
             <OButton
-              v-if="isMetrics"
+              v-if="isMetrics && howItChecks !== 'true'"
               variant="outline"
               size="chip"
               icon-left="code"
@@ -592,7 +596,7 @@ const props = defineProps<{
   plainCount?: boolean;
   /** The form already shows the builder, pressed here or not. */
   builtByHand?: boolean;
-  /** `active` is the default Count events nobody pressed yet, so nothing has been written. */
+  /** `active` is the type's default starter nobody pressed yet, so nothing has been written. */
   defaultPick?: boolean;
   /** The note slot of the row the helpers explain; absent keeps them under the chips. */
   helpersTo?: HTMLElement | null;
@@ -1322,6 +1326,13 @@ const choose = async (id: IntentId) => {
   choosing.value = null;
   apply(id);
 };
+
+// A new Alert Type outdates a press still waiting for its slots.
+watch(
+  () => props.howItChecks,
+  () => (choosing.value = null),
+);
+defineExpose({ choose });
 
 const reapply = () => props.active && apply(props.active);
 

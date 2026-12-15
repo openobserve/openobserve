@@ -336,7 +336,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       class="min-w-0"
                       mobile-dropdown
                       data-test="add-alert-type-tabs"
-                      @update:model-value="onAlertTypeChange($event as string)"
+                      @update:model-value="onAlertTypePick($event as string)"
                     >
                       <OToggleGroupItem
                         v-for="option in alertTypeOptions"
@@ -441,6 +441,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 <!-- Inside the stream-config container, so its label column narrows with the rows above. -->
                 <AlertIntentStart
                   v-if="showsIntentStart"
+                  ref="intentStartRef"
                   :stream-type="formData.stream_type"
                   :stream-name="formData.stream_name"
                   :columns="originalStreamFields"
@@ -448,8 +449,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   :period-minutes="Number(formData.trigger_condition.period) || 10"
                   :anomaly-available="isAnomalyDetectionEnabled && !anomalyLicenseLocked"
                   :active="intentActive"
-                  :applied="!!appliedIntent"
-                  :default-pick="defaultCount"
+                  :applied="!!currentIntent"
+                  :default-pick="!!defaultIntent"
                   :how-it-checks="String(formData.is_real_time)"
                   :plain-count="plainCount"
                   :built-by-hand="builtByHand"
@@ -511,7 +512,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 <!-- Builder only: SQL and PromQL modes already show their own query. -->
                 <div
                   v-if="showsSqlPeek && (!sqlToggleInline || showSql)"
-                  class="mt-3 pb-1.5"
+                  class="pb-1.5"
+                  :class="sqlToggleInline && 'mt-3'"
                   data-test="add-alert-show-sql"
                 >
                   <OButton
@@ -529,7 +531,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       class="transition-transform motion-reduce:transition-none"
                       :class="showSql && 'rotate-90'"
                     />
-                    {{ t("alerts.queryConfig.showSql") }}
+                    {{ t(showSql ? "alerts.queryConfig.hideSql" : "alerts.queryConfig.showSql") }}
                   </OButton>
                   <div v-if="showSql" class="flex flex-col gap-2 pt-1 pb-2">
                     <p
@@ -1425,6 +1427,7 @@ import {
   carriedThreshold,
   describeIntent,
   intentAlertName,
+  intentCheck,
   slotsFromForm,
   type IntentFill,
   type IntentId,
@@ -1480,7 +1483,7 @@ import {
 import { ALERT_FORM_CONTEXT_KEY } from "./alertFormContext";
 import { usePrebuiltDestinations } from "@/composables/usePrebuiltDestinations";
 import { previewVerdictSentence } from "@/utils/alerts/alertReadBack";
-import { dataNoun, formatNumber } from "@/utils/alerts/alertCopy";
+import { formatNumber } from "@/utils/alerts/alertCopy";
 import { countCompleteConditions } from "@/utils/alerts/alertCondition";
 import config from "@/aws-exports";
 import {
@@ -2719,32 +2722,41 @@ export default defineComponent({
         !alertForm.isAggregationEnabled.value
       );
     });
-    // Before any pick, the default count reads as the Count events chip and its sentence; nothing is written.
-    const defaultCount = computed(
-      () => !appliedIntent.value && !pendingIntent.value && !builtByHand.value && plainCount.value,
+    // Before any pick, the type's default condition reads as its chip and sentence; nothing is written.
+    const defaultIntent = computed<IntentId | null>(() => {
+      if (appliedIntent.value || pendingIntent.value || builtByHand.value) return null;
+      if (plainCount.value) return "countWhere";
+      const fd = alertForm.formData.value;
+      const eachEvent =
+        fd.is_real_time === "true" &&
+        fd.stream_type !== "metrics" &&
+        !alertForm.isAggregationEnabled.value &&
+        !carriesFilter(fd.query_condition?.conditions);
+      return eachEvent ? "anyEvent" : null;
+    });
+    // A starter only describes the form while the Alert Type is the one it runs as.
+    const currentIntent = computed(() =>
+      appliedIntent.value?.fill.howItChecks === String(alertForm.formData.value.is_real_time)
+        ? appliedIntent.value
+        : null,
     );
     const intentActive = computed<IntentId | null>(
-      () =>
-        appliedIntent.value?.fill.intent ??
-        pendingIntent.value ??
-        (defaultCount.value ? "countWhere" : null),
+      () => currentIntent.value?.fill.intent ?? pendingIntent.value ?? defaultIntent.value,
     );
     // A chip's picks read as its sentence while the form is still the query it wrote; anything else uses the rows.
     const showsSentence = computed(() => {
       const fd = alertForm.formData.value;
       if (!showsIntentStart.value || alertForm.isAnomalyMode.value) return false;
-      if (pendingIntent.value || defaultCount.value) return true;
-      const fill = appliedIntent.value?.fill;
-      return (
-        !!fill &&
-        fd.query_condition?.type === fill.values["query_condition.type"] &&
-        String(fd.is_real_time) === fill.howItChecks
-      );
+      if (pendingIntent.value || defaultIntent.value) return true;
+      const fill = currentIntent.value?.fill;
+      return !!fill && fd.query_condition?.type === fill.values["query_condition.type"];
     });
 
     const showSql = ref(false);
+    // A realtime alert checks each event as it arrives and runs no SQL.
     const showsSqlPeek = computed(
       () =>
+        alertForm.formData.value.is_real_time !== "true" &&
         !alertForm.isAnomalyMode.value &&
         !isCompositeMode.value &&
         (alertForm.formData.value.query_condition?.type || "custom") === "custom",
@@ -2845,8 +2857,28 @@ export default defineComponent({
     const onIntentPending = async ({ intent }: { intent: IntentId }) => {
       restoreIntent();
       builtByHand.value = false;
+      const check = intentCheck(intent);
+      if (String(alertForm.formData.value.is_real_time) !== check) onAlertTypeChange(check);
       await nextTick();
       pendingIntent.value = intent;
+    };
+    const intentStartRef = ref<{ choose: (id: IntentId) => Promise<void> } | null>(null);
+    // Each event and Count events watch the same filter, so a new Alert Type moves the pick to its own starter.
+    const onAlertTypePick = async (value: unknown) => {
+      const from = appliedIntent.value?.fill.intent ?? null;
+      const fromRealtime = alertForm.formData.value.is_real_time === "true";
+      if (pendingIntent.value && intentCheck(pendingIntent.value) !== value)
+        pendingIntent.value = null;
+      onAlertTypeChange(value);
+      const next: IntentId | null =
+        value === "true"
+          ? "anyEvent"
+          : value === "false" && fromRealtime && from === "anyEvent"
+            ? "countWhere"
+            : null;
+      if (!from || !next || alertForm.formData.value.stream_type === "metrics") return;
+      await nextTick();
+      await intentStartRef.value?.choose(next);
     };
     // Switching to SQL or PromQL answers the pending intent with a query of the user's own.
     // Only the type counts: step 2 re-syncs the restored builder after the tick, which is no answer.
@@ -2920,7 +2952,9 @@ export default defineComponent({
       showsIntentStart,
       showsSentence,
       intentActive,
-      defaultCount,
+      currentIntent,
+      defaultIntent,
+      intentStartRef,
       plainCount,
       builtByHand,
       sentenceThreshold,
@@ -2932,6 +2966,7 @@ export default defineComponent({
       applyIntent,
       setLookBack,
       onIntentPending,
+      onAlertTypePick,
       startFromScratch,
       openExistingAlert,
       ...alertForm,

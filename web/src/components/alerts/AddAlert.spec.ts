@@ -38,6 +38,7 @@ import router from "@/test/unit/helpers/router";
 import i18n from "@/locales";
 import { generateWhereClause } from "@/utils/alerts/alertQueryBuilder";
 import { buildEventFill } from "@/utils/alerts/alertIntents";
+import { useIntentState } from "@/composables/alerts/useIntentState";
 import autoresolveService from "@/services/autoresolve";
 import { queryClient } from "@/composables/query/queryClient";
 import { axiosReply } from "@/test/unit/helpers/mockService";
@@ -2659,8 +2660,69 @@ describe("AddAlert (OForm owner)", () => {
       wrapper.vm.form.setFieldValue("stream_name", "app_logs");
       wrapper.vm.form.setFieldValue("stream_type", "logs");
       await flushPromises();
-      expect(wrapper.vm.defaultCount).toBe(true);
+      expect(wrapper.vm.defaultIntent).toBe("countWhere");
       expect(wrapper.find('[data-test="add-alert-intent-sentence"]').exists()).toBe(true);
+    });
+
+    describe("the chips follow Alert Type", () => {
+      const chip = (id: string) => wrapper.find(`[data-test="add-alert-intent-${id}"]`);
+      const pickType = async (value: string) => {
+        await wrapper.find(`[data-test="add-alert-type-tab-${value}"]`).trigger("click");
+        await flushPromises();
+      };
+      const leaves = () =>
+        wrapper.vm.form.state.values.query_condition.conditions.conditions.map((c: any) => [
+          c.column,
+          c.value,
+        ]);
+      const openLogs = async () => {
+        wrapper = mountAlert();
+        await flushPromises();
+        wrapper.vm.form.setFieldValue("stream_type", "logs");
+        wrapper.vm.form.setFieldValue("stream_name", "app_logs");
+        await flushPromises();
+      };
+
+      it("Realtime offers Each event alone, already picked, and no SQL", async () => {
+        await openLogs();
+        await pickType("true");
+        expect(wrapper.vm.intentActive).toBe("anyEvent");
+        expect(chip("anyEvent").attributes("aria-pressed")).toBe("true");
+        for (const id of ["countWhere", "percentile", "compareLastWeek"])
+          expect(chip(id).exists()).toBe(false);
+        expect(wrapper.find('[data-test="add-alert-show-sql-toggle"]').exists()).toBe(false);
+        await pickType("false");
+        expect(wrapper.vm.intentActive).toBe("countWhere");
+        expect(chip("percentile").exists()).toBe(true);
+      });
+
+      it("moves a picked Count events to Each event and back, with its filter", async () => {
+        await openLogs();
+        const slots = { field: "level", values: ["error"] };
+        Object.assign(useIntentState(wrapper.vm.form).slots, slots);
+        const fill = buildEventFill("countWhere", slots, { stream: "app_logs", id: () => "g1" });
+        await wrapper.vm.applyIntent({ fill, label: "Count" });
+        await flushPromises();
+
+        await pickType("true");
+        expect(wrapper.vm.form.state.values.is_real_time).toBe("true");
+        expect(wrapper.vm.intentActive).toBe("anyEvent");
+        expect(chip("countWhere").exists()).toBe(false);
+        expect(leaves()).toEqual([["level", "error"]]);
+
+        await pickType("false");
+        expect(wrapper.vm.form.state.values.is_real_time).toBe("false");
+        expect(wrapper.vm.intentActive).toBe("countWhere");
+        expect(leaves()).toEqual([["level", "error"]]);
+      });
+
+      it("a pressed Each event sets Realtime at once, before a value is picked", async () => {
+        await openLogs();
+        await wrapper.vm.onIntentPending({ intent: "anyEvent" });
+        await flushPromises();
+        expect(wrapper.vm.form.state.values.is_real_time).toBe("true");
+        expect(wrapper.vm.intentActive).toBe("anyEvent");
+      });
     });
 
     it("a filter written after arrival keeps a blank new alert on the sentence view", async () => {
@@ -2677,7 +2739,7 @@ describe("AddAlert (OForm owner)", () => {
         ],
       });
       await flushPromises();
-      expect(wrapper.vm.defaultCount).toBe(true);
+      expect(wrapper.vm.defaultIntent).toBe("countWhere");
       expect(wrapper.find('[data-test="add-alert-intent-sentence"]').exists()).toBe(true);
     });
 

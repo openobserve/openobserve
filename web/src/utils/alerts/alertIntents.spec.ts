@@ -74,6 +74,11 @@ describe("alertIntents", () => {
     },
   );
 
+  it("offers only the per-event starter for a realtime alert, and none on metrics", () => {
+    expect(intentsFor("logs", { anomaly: true, howItChecks: "true" })).toEqual(["anyEvent"]);
+    expect(intentsFor("metrics", { anomaly: true, howItChecks: "true" })).toEqual([]);
+  });
+
   it("does not offer a per-event intent once When unusual is picked", () => {
     expect(intentsFor("logs", { anomaly: true, howItChecks: "anomaly" })).not.toContain("anyEvent");
   });

@@ -194,6 +194,10 @@ const ENTITY_TOKEN_MAX_SHARE = 0.25;
  * Intents offered for a stream type; the "unusual" ones only where anomaly detection is usable, and no
  * other starter under When unusual, whose fill would switch the alert back to scheduled or real-time.
  */
+/** The Alert Type (`is_real_time`) a starter runs as. */
+export const intentCheck = (id: IntentId): "true" | "false" | "anomaly" =>
+  id === "anyEvent" ? "true" : ANOMALY_INTENTS.has(id) ? "anomaly" : "false";
+
 export function intentsFor(
   streamType: string,
   opts: { anomaly: boolean; howItChecks?: string; bucket?: boolean },
@@ -202,7 +206,11 @@ export function intentsFor(
   const all = streamType === "metrics" ? metrics : EVENT_INTENTS;
   return all
     .filter((id) => opts.anomaly || !ANOMALY_INTENTS.has(id))
-    .filter((id) => opts.howItChecks !== "anomaly" || ANOMALY_INTENTS.has(id));
+    .filter(
+      (id) =>
+        !["true", "anomaly"].includes(opts.howItChecks ?? "") ||
+        intentCheck(id) === opts.howItChecks,
+    );
 }
 
 export function fieldKind(type: string | undefined): FieldKind {
