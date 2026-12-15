@@ -77,7 +77,7 @@ pub struct AutoResolveCorrection {
     pub run_started_at_us: Option<i64>,
     /// The alert of the run it was sent on; null when that run was on no alert.
     pub alert_id: Option<String>,
-    /// Null when a person started the run, once the alert is gone, and for a hidden alert.
+    /// Null when the run was on no alert, once the alert is gone, and for a hidden alert.
     pub alert_name: Option<String>,
     /// The caller may not read that alert, so its name is withheld.
     pub alert_hidden: bool,

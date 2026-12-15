@@ -41,7 +41,7 @@ pub struct NewCorrection {
     pub created_by: String,
     pub created_at_us: i64,
     pub active: bool,
-    /// The alert that started the run it is made on; `None` on a run a person started.
+    /// The alert of the run it is made on; `None` on a run on no alert.
     pub alert_id: Option<String>,
 }
 

@@ -64,7 +64,7 @@ export interface AutoResolveTrigger {
   label: string;
   /** Who or what started it, for a slot already labelled "Started by": "the alert X". */
   by: string;
-  /** The alert that started the run; null for a person-started run. */
+  /** The alert the run works on, or whose incident started it; null otherwise. */
   alert_id: string | null;
 }
 
@@ -314,9 +314,9 @@ export interface AutoResolveCorrection {
   created_at_us: number;
   /** When the run the correction came from started. */
   run_started_at_us: number | null;
-  /** The alert that started that run; null when a person started it. */
+  /** The alert of that run; null when it was on no alert. */
   alert_id: string | null;
-  /** Null when a person started the run, when the alert was deleted, and when it is hidden. */
+  /** Null when the run was on no alert, when the alert was deleted, and when it is hidden. */
   alert_name: string | null;
   /** The viewer may not read the alert, so it has no name here. */
   alert_hidden: boolean;
