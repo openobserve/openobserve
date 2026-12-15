@@ -3,6 +3,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { computed } from "vue";
 import { flushPromises, mount } from "@vue/test-utils";
+import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import AlertRecentRuns from "./AlertRecentRuns.vue";
 
 const push = vi.fn();
@@ -45,6 +46,10 @@ describe("AlertRecentRuns", () => {
     expect(rows[2].find('[data-test="add-alert-recent-run-error"]').text()).toBe(
       "http 404: channel_not_found",
     );
+    // Three lines at most; a longer error shows whole in the tooltip.
+    const error = wrapper.findComponent(OTruncatedText);
+    expect(error.props("lines")).toBe(3);
+    expect(error.props("tooltip")).not.toBe(false);
     expect(rows[0].find('[data-test="add-alert-recent-run-error"]').exists()).toBe(false);
   });
 

@@ -26,6 +26,7 @@ import { alertHistoryQuery } from "@/services/alerts.queries";
 import { historyStatusOf } from "@/utils/alerts/ackState";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
+import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import { everyWords } from "@/utils/alerts/alertCopy";
 import {
   ksuidSeconds,
@@ -186,11 +187,13 @@ const openRun = () =>
             >{{ t("alerts.editMode.recentRuns.openRun") }}</OButton
           >
         </div>
-        <span
+        <OTruncatedText
           v-if="run.error"
-          class="text-status-error-text line-clamp-3 font-mono text-xs break-words"
+          :lines="3"
+          class="text-status-error-text font-mono text-xs break-words"
+          tooltip-class="break-words whitespace-pre-wrap"
           data-test="add-alert-recent-run-error"
-          >{{ run.error }}</span
+          >{{ run.error }}</OTruncatedText
         >
       </li>
     </ol>
