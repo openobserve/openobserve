@@ -27231,7 +27231,9 @@
     },
     "dateTimeRange": {
       "searchTimezonePlaceholder": "Tijdzone zoeken...",
-      "noTimezonesFound": "Geen tijdzones gevonden"
+      "noTimezonesFound": "Geen tijdzones gevonden",
+      "previousYear": "Vorig jaar",
+      "nextYear": "Volgend jaar"
     },
     "pagination": {
       "pagination": "Paginering",

@@ -27231,7 +27231,9 @@
     },
     "dateTimeRange": {
       "searchTimezonePlaceholder": "搜索时区...",
-      "noTimezonesFound": "未找到时区"
+      "noTimezonesFound": "未找到时区",
+      "previousYear": "上一年",
+      "nextYear": "下一年"
     },
     "pagination": {
       "pagination": "分页",

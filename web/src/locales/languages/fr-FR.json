@@ -27231,7 +27231,9 @@
     },
     "dateTimeRange": {
       "searchTimezonePlaceholder": "Rechercher un fuseau horaire...",
-      "noTimezonesFound": "Aucun fuseau horaire trouvé"
+      "noTimezonesFound": "Aucun fuseau horaire trouvé",
+      "previousYear": "Année précédente",
+      "nextYear": "Année suivante"
     },
     "pagination": {
       "pagination": "Pagination",

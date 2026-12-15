@@ -308,6 +308,10 @@ export default class DashboardPanelConfigs {
     this.trellisTrigger = page.locator('[data-test="dashboard-trellis-chart-trigger"]');
     this.trellisNumColumns = page.locator('[data-test="trellis-chart-num-of-columns"]');
     this.trellisGroupByYAxis = page.locator('[data-test="dashboard-config-trellis-group-by-y-axis"]');
+    this.trellisNumColumnsField = page.locator('[data-test="trellis-chart-num-of-columns"] [data-test$="-field"]');
+    this.trellisYAxisModeId = "dashboard-config-trellis-y-axis-mode";
+    this.trellisYAxisMode = page.locator(`[data-test="${this.trellisYAxisModeId}"]`);
+    this.trellisYAxisModeOptions = page.locator(`[data-test="${this.trellisYAxisModeId}-option"]`);
 
     // General settings
     this.customUnit = page.locator('[data-test="dashboard-config-custom-unit"]');
@@ -779,6 +783,31 @@ export default class DashboardPanelConfigs {
     await expect(trigger).toBeEnabled({ timeout: 15000 });
     await trigger.click();
     await this._clickVirtualOption("dashboard-trellis-chart", layout);
+  }
+
+  async selectCustomTrellisLayout(columns) {
+    await this.selectTrellisLayout("Custom");
+    await this.scrollSidebarToElement(this.trellisNumColumnsField);
+    await this.trellisNumColumnsField.fill(String(columns));
+    await this.trellisNumColumnsField.blur();
+  }
+
+  async selectTrellisYAxisMode(label, value) {
+    await this.scrollSidebarToElement(this.trellisYAxisMode);
+    await this._clickVirtualOption(this.trellisYAxisModeId, label);
+    await expect(this.trellisYAxisMode).toHaveAttribute("data-test-selected-value", value);
+  }
+
+  /** Assert the trellis Y-axis scale's committed value, retrying while a reopened panel hydrates. */
+  async expectTrellisYAxisMode(value) {
+    await this.scrollSidebarToElement(this.trellisYAxisMode);
+    await expect(this.trellisYAxisMode).toHaveAttribute("data-test-selected-value", value, { timeout: 15000 });
+  }
+
+  async getTrellisYAxisModeLabels() {
+    await this.scrollSidebarToElement(this.trellisYAxisMode);
+    await this.trellisYAxisModeOptions.first().waitFor({ state: "visible", timeout: 10000 });
+    return this.trellisYAxisModeOptions.evaluateAll((els) => els.map((el) => el.getAttribute("data-test-label")));
   }
 
   //GEO Map Configs

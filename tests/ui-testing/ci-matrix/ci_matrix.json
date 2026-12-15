@@ -152,7 +152,8 @@
       "dashboard-config-promql.spec.js",
       "dashboard-config-state-timeline.spec.js",
       "dashboard-config-sunburst.spec.js",
-      "dashboard-config-trellis.spec.js"
+      "dashboard-config-trellis.spec.js",
+      "dashboard-config-trellis-y-axis.spec.js"
     ],
     "disabled": []
   },

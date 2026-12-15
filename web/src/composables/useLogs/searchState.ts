@@ -82,6 +82,8 @@ export interface HistogramTitleParts {
   end: number;
   /** Formatted, may carry a "+" suffix when the total is a lower bound. */
   total: string;
+  /** Full-precision total, set only when `total` is rounded; same "+" suffix. */
+  totalExact?: string;
   took: number;
   /** Logs mode only — "Scan Size" or its delta variant, already translated. */
   scanLabel?: I18nText;
