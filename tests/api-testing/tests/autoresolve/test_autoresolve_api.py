@@ -426,6 +426,23 @@ def test_a_paused_link_names_who_paused_it_until_it_is_resumed(api, toolset, sav
     assert (resumed["enabled"], resumed["paused_by"], resumed["paused_at_us"]) == (True, None, None)
 
 
+def test_an_approved_link_is_not_resumed_once_its_mcp_was_deleted(api, new_toolset, saved_ids, alert):
+    gone = new_toolset()
+    saved, _ = _person_saved(api, gone, saved_ids)
+    added = api.post(f"saved/{saved['id']}/triggers", {"alert_id": alert["id"], "kind": "alert"})
+    assert added.status_code == 200, added.text
+    path = f"saved/{saved['id']}/triggers/{added.json()['triggers'][0]['id']}"
+    assert api.put(path, {"enabled": False}).status_code == 200
+    assert gone["delete"]().status_code == 200
+
+    resumed = api.put(path, {"enabled": True})
+
+    assert resumed.status_code == 400, resumed.text
+    assert resumed.json()["reason"] == "invalid_mcps"
+    assert gone["name"] in resumed.json()["message"]
+    assert [t["enabled"] for t in api.get(f"saved/{saved['id']}").json()["triggers"]] == [False]
+
+
 def test_an_alert_that_opens_incidents_starts_only_one_autoresolve(api, toolset, saved_ids, new_alert):
     opens_incidents = new_alert(creates_incident=True)
     first, _ = _person_saved(api, toolset, saved_ids)

@@ -749,11 +749,12 @@ async fn resume(
     if link.kind == TriggerKind::Alert.as_str() {
         single_automatic(db, org, &link.alert_id, &alert, Some(&row.id)).await?;
     }
+    // An MCP removed since the save could not run, so the link stays off for anyone.
+    let connections = stored_connections(seams, org, row).await?;
     if link.approved_by.is_some() {
         links::resume_with(db, org, &link.id, None, now).await?;
         return Ok(());
     }
-    let connections = stored_connections(seams, org, row).await?;
     require_approve(seams, org, email, &connections).await?;
     let txn = db.begin().await?;
     write_unchanged(&txn, org, row, touched(now)).await?;
@@ -1523,6 +1524,35 @@ mod tests {
         assert!(links_of(&db, &flow.id).await.is_empty());
         let again = remove_trigger_with(&db, ORG, &flow.id, &link.id).await;
         assert!(matches!(again, Err(SavedError::NotFound)), "{again:?}");
+    }
+
+    #[tokio::test]
+    async fn an_approved_link_does_not_resume_once_an_mcp_was_removed() {
+        let db = memory_db().await;
+        let (saver, turns) = (Org::default(), RecordingTurns::default());
+        let saving = seams(&db, &turns, &saver);
+        let flow = save_with(&saving, ORG, ADA, input(true, &["c1", "c2"])).await;
+        let flow = flow.unwrap();
+        let link = links_of(&db, &flow.id).await.remove(0);
+        let paused = set_trigger_enabled_with(&saving, ORG, ADA, &flow.id, &link.id, false).await;
+        assert!(!paused.unwrap().enabled);
+
+        let org = Org {
+            removed: Some("c2"),
+        };
+        let seams = seams(&db, &turns, &org);
+        let got = set_trigger_enabled_with(&seams, ORG, ALICE, &flow.id, &link.id, true).await;
+
+        let removed = |e: &SavedError| {
+            matches!(
+                e,
+                SavedError::Connections(ConnectionRefusal::Removed { .. })
+            )
+        };
+        assert!(got.as_ref().is_err_and(removed), "{got:?}");
+        let reason = got.as_ref().err().and_then(SavedError::reason);
+        assert_eq!(reason, Some("invalid_mcps"), "the reason attach gives");
+        assert!(!links_of(&db, &flow.id).await[0].enabled, "still paused");
     }
 
     #[tokio::test]

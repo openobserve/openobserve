@@ -183,22 +183,36 @@ def api(root, base):
 
 
 @pytest.fixture
-def toolset(root, base):
-    """An MCP toolset a run can be started with; the mock agent never calls its URL."""
-    name = unique("ar-api")
-    resp = root.post(
-        f"{base}api/{ORG_ID}/ai/toolsets",
-        json={
-            "name": name,
-            "kind": "mcp",
-            "description": "Scripted connection for the AutoResolve API suite",
-            "data": {"url": "https://example.com/autoresolve-api/mcp", "headers": {}},
-        },
-    )
-    assert resp.status_code == 200, f"toolset create: {resp.status_code} {resp.text[:300]}"
-    toolset_id = resp.json()["id"]
-    yield {"id": toolset_id, "name": name}
-    root.delete(f"{base}api/{ORG_ID}/ai/toolsets/{toolset_id}")
+def new_toolset(root, base):
+    """Creates MCP toolsets a run can be started with; the mock agent never calls their URL."""
+    toolsets = f"{base}api/{ORG_ID}/ai/toolsets"
+    created = []
+
+    def create():
+        name = unique("ar-api")
+        resp = root.post(
+            toolsets,
+            json={
+                "name": name,
+                "kind": "mcp",
+                "description": "Scripted connection for the AutoResolve API suite",
+                "data": {"url": "https://example.com/autoresolve-api/mcp", "headers": {}},
+            },
+        )
+        assert resp.status_code == 200, f"toolset create: {resp.status_code} {resp.text[:300]}"
+        toolset_id = resp.json()["id"]
+        created.append(toolset_id)
+        return {"id": toolset_id, "name": name, "delete": lambda: root.delete(f"{toolsets}/{toolset_id}")}
+
+    yield create
+    for toolset_id in created:
+        root.delete(f"{toolsets}/{toolset_id}")
+
+
+@pytest.fixture
+def toolset(new_toolset):
+    """An MCP toolset a run can be started with."""
+    return new_toolset()
 
 
 @pytest.fixture
