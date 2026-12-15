@@ -243,26 +243,6 @@ impl RequestAlerts {
     }
 }
 
-/// Runs after SDR and before the write, so `_all_values` holds only the values SDR left.
-fn insert_all_values(
-    json_data_by_stream: &mut HashMap<String, IngestJsonData>,
-    streams_need_all_values: &HashMap<String, bool>,
-    max_len: usize,
-) {
-    for (stream, (records, _)) in json_data_by_stream.iter_mut() {
-        if !streams_need_all_values.get(stream).is_some_and(|v| *v) {
-            continue;
-        }
-        for (_, record) in records.iter_mut() {
-            let values = all_values_of(record, max_len);
-            record.insert(
-                config::ALL_VALUES_COL_NAME.to_string(),
-                Value::String(values),
-            );
-        }
-    }
-}
-
 /// The `_all_values` concatenation: every field but the derived ones, space-joined.
 fn all_values_of(record: &Map<String, Value>, max_len: usize) -> String {
     const DERIVED: [&str; 4] = [
@@ -636,6 +616,16 @@ async fn write_logs(
         }
     };
     let stream_settings = infra::schema::unwrap_stream_settings(&schema).unwrap_or_default();
+    // A batch may outlive its initial settings, so derive from the write schema after SDR.
+    if stream_settings.index_all_values {
+        for (_, record) in &mut json_data {
+            let values = all_values_of(record, cfg.limit.index_all_max_value_length);
+            record.insert(
+                config::ALL_VALUES_COL_NAME.to_string(),
+                Value::String(values),
+            );
+        }
+    }
     let has_uds = !stream_settings.defined_schema_fields.is_empty();
     let pending_fts = stream_settings.pending_fts_field().is_some();
 
@@ -1329,5 +1319,75 @@ mod tests {
         assert!(ts >= before && ts <= after);
         // field should be inserted
         assert!(val.get(TIMESTAMP_COL_NAME).is_some());
+    }
+
+    #[tokio::test]
+    async fn all_values_uses_the_write_schema_for_an_in_flight_batch() {
+        use config::{ALL_VALUES_COL_NAME, meta::stream::StreamSettings, utils::time::now_micros};
+        use infra::schema::{STREAM_SCHEMAS_LATEST, insert_latest, remove_latest};
+
+        infra::db::create_table().await.unwrap();
+        infra::schema::init().await.unwrap();
+        let org = "fts_batch";
+        let cutoff = now_micros();
+        for active in [false, true] {
+            let name = format!("snapshot_{active}_{cutoff}");
+            let key = format!("{org}/logs/{name}");
+            let settings = StreamSettings {
+                index_all_values: active,
+                index_fields_updated_at: [(ALL_VALUES_COL_NAME.into(), cutoff)]
+                    .into_iter()
+                    .collect(),
+                ..Default::default()
+            };
+            let schema = arrow_schema::Schema::new_with_metadata(
+                vec![
+                    Field::new(TIMESTAMP_COL_NAME, DataType::Int64, false),
+                    Field::new("message", DataType::Utf8, true),
+                    Field::new(ALL_VALUES_COL_NAME, DataType::Utf8, true),
+                ],
+                [(
+                    "settings".to_string(),
+                    config::utils::json::to_string(&settings).unwrap(),
+                )],
+            );
+            insert_latest(
+                &mut *STREAM_SCHEMAS_LATEST.write().await,
+                key.clone(),
+                SchemaCache::new(schema),
+            );
+            let mut row = json!({"message": "timeout"});
+            let ts = handle_timestamp_for_value(&mut row, 0, cutoff - 1).unwrap();
+            assert!(ts >= cutoff);
+            let mut status = IngestionStatus::Record(ingestion_common::RecordStatus::default());
+            write_logs(
+                0,
+                org,
+                &name,
+                &mut status,
+                vec![(ts, row.as_object().unwrap().clone())],
+                None,
+                WriteLogsContext {
+                    is_derived: false,
+                    response_order: None,
+                },
+            )
+            .await
+            .unwrap();
+            let (_, batches) = ingester::read_from_memtable(org, "logs", &name, None, &[])
+                .await
+                .unwrap();
+            remove_latest(&mut *STREAM_SCHEMAS_LATEST.write().await, &key);
+            let batch = &batches[0].1[0].data;
+            let values = batch.column_by_name(ALL_VALUES_COL_NAME);
+            assert_eq!(values.is_some_and(|v| v.is_valid(0)), active);
+            if active {
+                assert!(
+                    arrow::util::display::array_value_to_string(values.unwrap(), 0)
+                        .unwrap()
+                        .contains("timeout")
+                );
+            }
+        }
     }
 }
