@@ -12,6 +12,7 @@ POST /api/slack/commands | third-party callback from Slack
 POST /api/slack/events | third-party callback from Slack
 POST /api/slack/interactions | third-party callback from Slack
 POST /api/status_pages_public/{slug}/auth | browser-only password gate that sets a cookie
+POST /api/v2/{org_id}/ai/memory/agent_edits | internal write-back of o2-ai, needs the turn credential and the internal secret; rate-limit skip list
 GET /api/v2/{org_id}/alerts/charts/render | signed image URL embedded in notifications, not an API
 POST /api/v2/{org_id}/autoresolve/runs/{run_id}/consume | internal write-back of o2-ai, needs the run token and the internal secret; rate-limit skip list
 POST /api/v2/{org_id}/autoresolve/runs/{run_id}/outcome | internal write-back of o2-ai, needs the run token and the internal secret; rate-limit skip list
@@ -60,6 +61,71 @@ GET /api/{org_id}/advisor/streams/{stream_type}/{stream_name}/fields | backend o
 GET /api/{org_id}/advisor/streams/{stream_type}/{stream_name}/usage | backend of the Telemetry Advisor UI, not a public API
 GET /api/{org_id}/advisor/streams/{stream_type}/{stream_name}/value-fields | backend of the Telemetry Advisor UI, not a public API
 GET /api/{org_id}/advisor/summary | backend of the Telemetry Advisor UI, not a public API
+POST /api/{org_id}/ai/access_requests | backend of the AI assistant pages and chat panel, not a public API
+GET /api/{org_id}/ai/activity | backend of the AI assistant pages and chat panel, not a public API
+POST /api/{org_id}/ai/activity/{id}/undo | backend of the AI assistant pages and chat panel, not a public API
+GET /api/{org_id}/ai/capabilities | backend of the AI assistant pages and chat panel, not a public API
+POST /api/{org_id}/ai/capabilities/test | backend of the AI assistant pages and chat panel, not a public API
+DELETE /api/{org_id}/ai/chats | backend of the AI assistant pages and chat panel, not a public API
+POST /api/{org_id}/ai/chats/import | backend of the AI assistant pages and chat panel, not a public API
+POST /api/{org_id}/ai/chats/seeded | backend of the AI assistant pages and chat panel, not a public API
+GET /api/{org_id}/ai/chats/{session_id} | backend of the AI assistant pages and chat panel, not a public API
+PATCH /api/{org_id}/ai/chats/{session_id} | backend of the AI assistant pages and chat panel, not a public API
+DELETE /api/{org_id}/ai/chats/{session_id} | backend of the AI assistant pages and chat panel, not a public API
+POST /api/{org_id}/ai/chats/{session_id}/branch | backend of the AI assistant pages and chat panel, not a public API
+POST /api/{org_id}/ai/chats/{session_id}/cancel | backend of the AI assistant pages and chat panel, not a public API
+POST /api/{org_id}/ai/chats/{session_id}/handoff_summary | backend of the AI assistant pages and chat panel, not a public API
+GET /api/{org_id}/ai/chats/{session_id}/shares | backend of the AI assistant pages and chat panel, not a public API
+POST /api/{org_id}/ai/chats/{session_id}/shares | backend of the AI assistant pages and chat panel, not a public API
+POST /api/{org_id}/ai/chats/{session_id}/steer | backend of the AI assistant pages and chat panel, not a public API
+POST /api/{org_id}/ai/confirm/{session_id} | backend of the AI assistant pages and chat panel, not a public API
+GET /api/{org_id}/ai/grants | backend of the AI assistant pages and chat panel, not a public API
+DELETE /api/{org_id}/ai/grants/{id} | backend of the AI assistant pages and chat panel, not a public API
+POST /api/{org_id}/ai/memory/_resync | backend of the AI assistant pages and chat panel, not a public API
+PUT /api/{org_id}/ai/memory/me | backend of the AI assistant pages and chat panel, not a public API
+DELETE /api/{org_id}/ai/memory/me | backend of the AI assistant pages and chat panel, not a public API
+POST /api/{org_id}/ai/memory/me/revert | backend of the AI assistant pages and chat panel, not a public API
+GET /api/{org_id}/ai/memory/me/revisions | backend of the AI assistant pages and chat panel, not a public API
+GET /api/{org_id}/ai/memory/me/revisions/{id} | backend of the AI assistant pages and chat panel, not a public API
+PUT /api/{org_id}/ai/memory/org | backend of the AI assistant pages and chat panel, not a public API
+POST /api/{org_id}/ai/memory/org/revert | backend of the AI assistant pages and chat panel, not a public API
+GET /api/{org_id}/ai/memory/org/revisions | backend of the AI assistant pages and chat panel, not a public API
+GET /api/{org_id}/ai/memory/org/revisions/{id} | backend of the AI assistant pages and chat panel, not a public API
+POST /api/{org_id}/ai/memory/org/revisions/{id}/accept | backend of the AI assistant pages and chat panel, not a public API
+POST /api/{org_id}/ai/memory/org/revisions/{id}/discard | backend of the AI assistant pages and chat panel, not a public API
+GET /api/{org_id}/ai/memory/pending | backend of the AI assistant pages and chat panel, not a public API
+POST /api/{org_id}/ai/memory/pending/accept | backend of the AI assistant pages and chat panel, not a public API
+POST /api/{org_id}/ai/memory/pending/discard | backend of the AI assistant pages and chat panel, not a public API
+GET /api/{org_id}/ai/settings | backend of the AI assistant pages and chat panel, not a public API
+PUT /api/{org_id}/ai/settings | backend of the AI assistant pages and chat panel, not a public API
+GET /api/{org_id}/ai/shared/{token} | backend of the AI assistant pages and chat panel, not a public API
+POST /api/{org_id}/ai/shared/{token}/fork | backend of the AI assistant pages and chat panel, not a public API
+GET /api/{org_id}/ai/shares | backend of the AI assistant pages and chat panel, not a public API
+PATCH /api/{org_id}/ai/shares/{share_id} | backend of the AI assistant pages and chat panel, not a public API
+DELETE /api/{org_id}/ai/shares/{share_id} | backend of the AI assistant pages and chat panel, not a public API
+POST /api/{org_id}/ai/toolsets/_discover | backend of the AI assistant pages and chat panel, not a public API
+POST /api/{org_id}/ai/toolsets/_resync | backend of the AI assistant pages and chat panel, not a public API
+PUT /api/{org_id}/ai/toolsets/{id}/memory | backend of the AI assistant pages and chat panel, not a public API
+POST /api/{org_id}/ai/toolsets/{id}/memory/revert | backend of the AI assistant pages and chat panel, not a public API
+GET /api/{org_id}/ai/toolsets/{id}/memory/revisions | backend of the AI assistant pages and chat panel, not a public API
+GET /api/{org_id}/ai/toolsets/{id}/memory/revisions/{rev_id} | backend of the AI assistant pages and chat panel, not a public API
+POST /api/{org_id}/ai/toolsets/{id}/memory/revisions/{rev_id}/accept | backend of the AI assistant pages and chat panel, not a public API
+POST /api/{org_id}/ai/toolsets/{id}/memory/revisions/{rev_id}/discard | backend of the AI assistant pages and chat panel, not a public API
+POST /api/{org_id}/ai/toolsets/{id}/test | backend of the AI assistant pages and chat panel, not a public API
+GET /api/{org_id}/ai_factory/attribution | hidden single-customer feature (AI Factory), not a public API
+GET /api/{org_id}/ai_factory/dashboards/{name} | hidden single-customer feature (AI Factory), not a public API
+GET /api/{org_id}/ai_factory/gpus/{uuid} | hidden single-customer feature (AI Factory), not a public API
+GET /api/{org_id}/ai_factory/hosts/{hostname} | hidden single-customer feature (AI Factory), not a public API
+GET /api/{org_id}/ai_factory/incidents/{incident_id}/impact | hidden single-customer feature (AI Factory), not a public API
+GET /api/{org_id}/ai_factory/overview | hidden single-customer feature (AI Factory), not a public API
+GET /api/{org_id}/ai_factory/racks | hidden single-customer feature (AI Factory), not a public API
+GET /api/{org_id}/ai_factory/racks/{rack} | hidden single-customer feature (AI Factory), not a public API
+GET /api/{org_id}/ai_factory/settings | hidden single-customer feature (AI Factory), not a public API
+PUT /api/{org_id}/ai_factory/settings | hidden single-customer feature (AI Factory), not a public API
+GET /api/{org_id}/ai_factory/tenants | hidden single-customer feature (AI Factory), not a public API
+GET /api/{org_id}/ai_factory/tenants/{tenant_id} | hidden single-customer feature (AI Factory), not a public API
+GET /api/{org_id}/ai_factory/workloads | hidden single-customer feature (AI Factory), not a public API
+GET /api/{org_id}/ai_factory/workloads/{workload_id} | hidden single-customer feature (AI Factory), not a public API
 POST /api/{org_id}/billings/new_user_attribution | browser-only marketing beacon
 GET /api/{org_id}/cipher_keys | hidden single-customer feature behind O2_CIPHER_KEYS_ENABLED
 POST /api/{org_id}/cipher_keys | hidden single-customer feature behind O2_CIPHER_KEYS_ENABLED
