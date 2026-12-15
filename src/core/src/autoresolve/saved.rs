@@ -45,7 +45,8 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use super::{
-    AutoResolveError, ConnectionRefusal, MAX_GOAL_CHARS, after_transition, analysis_wait,
+    AutoResolveError, ConnectionRefusal, MAX_GOAL_CHARS, after_transition,
+    analysis_wait::{self, AUTORESOLVE_DELETED, LINK_PAUSED, LINK_REMOVED},
     approve::{self, ApproveError, Approver, Seams},
     live::{AutoResolveConnectionRef, connection_ref},
     names_json, saved_connections, start_run_for, validate_connections,
@@ -56,10 +57,6 @@ pub const MAX_NEW_TRIGGERS: usize = 10;
 
 const MAX_NAME_CHARS: usize = 100;
 const MCP_KIND: &str = "mcp";
-/// Why a run that waited for its analysis ended before it started.
-const LINK_PAUSED: &str = "Its alert link was paused before this run started.";
-const LINK_REMOVED: &str = "Its alert link was removed before this run started.";
-const AUTORESOLVE_DELETED: &str = "Its AutoResolve was deleted before this run started.";
 
 /// `POST …/autoresolve/saved` and `PUT …/saved/{id}`; `triggers` and `from_run_id` are read only
 /// on create.

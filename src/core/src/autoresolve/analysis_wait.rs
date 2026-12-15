@@ -22,8 +22,9 @@ use config::meta::{
     autoresolve::{RunState, TriggerKind},
 };
 use infra::table::{
-    alert_incidents, alerts,
+    alert_incidents, alerts, autoresolve as saved_table,
     autoresolve_runs::{self, RunPatch},
+    autoresolve_triggers,
     entity::{autoresolve_runs::Model as RunRow, autoresolve_triggers::Model as TriggerRow},
     rca_runs,
 };
@@ -42,6 +43,10 @@ const TURNED_OFF: &str = "AutoResolve was turned off before this run started.";
 const ALERT_DELETED: &str = "Its alert was deleted before this run started.";
 const ALERT_OFF: &str = "Its alert was switched off before this run started.";
 const INCIDENT_RESOLVED: &str = "Its incident was resolved before this run started.";
+/// Why a waiting run ended once its link, or its AutoResolve, no longer started it.
+pub(crate) const LINK_PAUSED: &str = "Its alert link was paused before this run started.";
+pub(crate) const LINK_REMOVED: &str = "Its alert link was removed before this run started.";
+pub(crate) const AUTORESOLVE_DELETED: &str = "Its AutoResolve was deleted before this run started.";
 // Waiting runs read per query; the sweep pages through every one of them.
 const SWEEP_BATCH: u64 = 200;
 /// The longest cause the Slack card quotes.
@@ -173,8 +178,8 @@ pub(crate) async fn start_for_analysis_with(
     }
 }
 
-/// Starts the waiting `run` if its analysis has ended; a live one leaves it to the hook and the
-/// sweep.
+/// Starts the waiting `run` if its analysis has ended. While the analysis is live the run is
+/// ended if nothing wants it any more, which a pause that raced the firing could not do.
 pub(crate) async fn start_if_ended(
     db: &DatabaseConnection,
     turns: &dyn TurnLauncher,
@@ -185,7 +190,10 @@ pub(crate) async fn start_if_ended(
         Ok(AnalysisState::Ended(analysis)) => {
             start_or_end(db, turns, analyses, run, analysis).await == Swept::Started
         }
-        Ok(AnalysisState::Live) => false,
+        Ok(AnalysisState::Live) => {
+            end_if_overtaken(db, analyses, run).await;
+            false
+        }
         Err(e) => {
             log::warn!("[autoresolve] analysis behind run {} not read: {e}", run.id);
             false
@@ -430,25 +438,56 @@ async fn start_or_end(
     }
 }
 
-/// Ends the waiting `run` as failed when its alert is deleted or switched off, or its incident
-/// is resolved; whether it ended. Facts that cannot be read end nothing.
+/// Ends the waiting `run` as failed when its alert is deleted or switched off, its incident is
+/// resolved, or its link or AutoResolve is gone; whether it ended. Unreadable facts end nothing.
 async fn end_if_overtaken(
     db: &DatabaseConnection,
     analyses: &dyn AnalysisSource,
     run: &RunRow,
 ) -> bool {
+    // The alert first: deleting it takes its links with it, and the run should say the alert.
     let reason = match analyses.overtaken(run).await {
-        Ok(Some(reason)) => reason,
-        Ok(None) => return false,
+        Ok(None) => unlinked_with(db, run).await.map_err(anyhow::Error::from),
+        known => known,
+    };
+    match reason {
+        Ok(Some(reason)) => end_now(db, run, reason).await,
+        Ok(None) => false,
         Err(e) => {
             log::warn!(
-                "[autoresolve] alert or incident of run {} not read: {e}",
+                "[autoresolve] what run {} waits for was not read: {e}",
                 run.id
             );
-            return false;
+            false
         }
+    }
+}
+
+/// Why a run an alert's firing parked must not start: its AutoResolve was deleted, or its link
+/// to that alert was removed or paused, before the row the pause would have ended existed.
+async fn unlinked_with<C: ConnectionTrait>(
+    conn: &C,
+    run: &RunRow,
+) -> Result<Option<&'static str>, infra::errors::Error> {
+    let (Some(flow_id), Some(alert_id)) = (&run.autoresolve_id, &run.alert_id) else {
+        return Ok(None);
     };
-    end_now(db, run, reason).await
+    if saved_table::get_with(conn, &run.org, flow_id)
+        .await?
+        .is_none()
+    {
+        return Ok(Some(AUTORESOLVE_DELETED));
+    }
+    let of_flow = std::slice::from_ref(flow_id);
+    let links = autoresolve_triggers::list_for_autoresolves_with(conn, &run.org, of_flow).await?;
+    let link = links
+        .iter()
+        .find(|l| l.alert_id == *alert_id && l.kind == TriggerKind::Alert.as_str());
+    Ok(match link {
+        None => Some(LINK_REMOVED),
+        Some(link) if !link.enabled => Some(LINK_PAUSED),
+        Some(_) => None,
+    })
 }
 
 /// Ends the waiting `run` as failed with `reason`, outside any transaction; whether it ended.

@@ -863,6 +863,71 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_run_parked_after_its_link_or_its_autoresolve_went_never_starts() {
+        use analysis_wait::{AUTORESOLVE_DELETED, LINK_PAUSED, LINK_REMOVED};
+        let went = [
+            ("paused", LINK_PAUSED),
+            ("removed", LINK_REMOVED),
+            ("deleted", AUTORESOLVE_DELETED),
+        ];
+        let found_by = ["the firing", "the end of the analysis", "the sweep"];
+        let cases = went.into_iter().flat_map(|w| found_by.map(|by| (w, by)));
+        for ((how, reason), found_by) in cases {
+            let case = format!("{how}, found by {found_by}");
+            let db = memory_db().await;
+            let starter = DbStarter::awaiting(&db, Some(ANALYSIS));
+            let (turns, analyses) = (&starter.turns, &starter.analyses);
+            analyses.set(ANALYSIS, AnalysisState::Live);
+            let flow = linked(&db, "flow-1", "r1", TriggerKind::Alert, true).await;
+            let link_id = format!("{}-{ALERT}", flow.id);
+            // The firing read the link while it was on; this lands before its run row exists.
+            let links_gone = match how {
+                "paused" => autoresolve_triggers::pause_with(&db, ORG, &link_id, "ada", 5).await,
+                "removed" => autoresolve_triggers::remove_with(&db, ORG, &flow.id, &link_id).await,
+                _ => autoresolve_triggers::delete_for_autoresolve_with(&db, ORG, &flow.id)
+                    .await
+                    .map(|links| links == 1),
+            };
+            assert!(links_gone.unwrap(), "{case}");
+            if how == "deleted" {
+                assert!(table::delete_with(&db, ORG, &flow.id).await.unwrap());
+            }
+            let fired = Firing {
+                incident_id: Some("inc-1".into()),
+                ..firing(TriggerKind::Alert, ALERT, FIRST)
+            };
+            let region = crate::downtimes::notify::this_region();
+            if found_by == "the firing" {
+                let parked = park(&db, &starter, ORG, &flow, &fired, ANALYSIS.into()).await;
+                assert!(parked.is_ok(), "{case}: {parked:?}");
+            } else {
+                let (key, asks) = (fired.key(&flow.id), ApprovalChannel::Screen);
+                let row = waiting_row(ORG, &flow, &fired, key, "system", ANALYSIS.into(), asks);
+                record_run_with(&db, row.unwrap()).await.unwrap().unwrap();
+            }
+            if found_by == "the end of the analysis" {
+                analyses.set(ANALYSIS, completed(ANALYSIS));
+                let hook = analysis_wait::start_for_analysis_with;
+                let started = hook(&db, turns, analyses, ORG, &region, ANALYSIS).await;
+                assert!(!started, "{case}");
+            }
+            if found_by == "the sweep" {
+                let sweep = analysis_wait::sweep_with;
+                let swept = sweep(&db, turns, analyses, &region, i64::MAX, FIRST + 1).await;
+                assert_eq!(swept, (0, 1), "{case}");
+            }
+
+            let runs = Runs::find().all(&db).await.unwrap();
+            let [run] = runs.as_slice() else {
+                panic!("{case}: one run: {runs:?}");
+            };
+            let ended = (run.state.as_str(), run.error.as_deref());
+            assert_eq!(ended, ("failed", Some(reason)), "{case}");
+            assert_eq!(*turns.planned.lock().unwrap(), 0, "{case}");
+        }
+    }
+
+    #[tokio::test]
     async fn a_firing_after_an_edit_runs_the_edited_goal_and_mcps() {
         let db = memory_db().await;
         let starter = DbStarter::at_once(&db);
