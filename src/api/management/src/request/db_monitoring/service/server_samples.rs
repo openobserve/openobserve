@@ -295,7 +295,7 @@ pub(crate) async fn read_server_samples_body(
                         log::error!(
                             "[DbMonitoring] server samples read failed for {org_id}/{stream}: {e}"
                         );
-                        return Err(MetaHttpResponse::internal_error(e));
+                        return Err(search_error_response(e));
                     }
                 }
             }

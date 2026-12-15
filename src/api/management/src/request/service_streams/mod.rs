@@ -408,10 +408,7 @@ pub async fn correlate_streams(
                     )
                     .await
                 };
-                let probe = has_data::LiveProbe {
-                    org_id: org,
-                    user_id: user,
-                };
+                let probe = has_data::LiveProbe::new(org, user);
                 if let Err(e) = has_data::filter_then_annotate(
                     &req,
                     &mut response,

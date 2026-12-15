@@ -187,6 +187,8 @@ pub struct Run {
     /// Every values query a variable value came from, with its streams.
     pub values_dependencies: Vec<ValuesDependency>,
     pub panels: Vec<PanelRun>,
+    /// A variable's values check hit an authorizer outage, whether or not a panel uses it.
+    pub values_outage: bool,
     /// Failed panels whose retention re-check met an authorizer outage; their prior data stays.
     pub retention_outage: BTreeSet<String>,
 }
@@ -247,8 +249,9 @@ pub enum Served {
     Building(NotReadyResponse),
     /// 503 with Retry-After until `next_retry_at`.
     Cooldown(NotReadyResponse),
-    /// 503: no permit for a cold build, or the authorization check failed closed.
-    Unavailable { retry_after: u64 },
+    /// 503: no permit for a cold build, or the deadline check failed closed.
+    /// `authz` marks an authorization-service outage, which the response labels.
+    Unavailable { retry_after: u64, authz: bool },
     /// 304: the reader already holds this rev; `retry_hint` as for a 200.
     NotModified {
         rev: String,
@@ -297,7 +300,17 @@ pub async fn read(
             authz_check::Checked::Missing | authz_check::Checked::Once(_) => header = None,
             authz_check::Checked::Unavailable => {
                 count_read(&link.org_id, "error");
-                return Served::Unavailable { retry_after: 60 };
+                return Served::Unavailable {
+                    retry_after: 60,
+                    authz: false,
+                };
+            }
+            authz_check::Checked::AuthzUnavailable => {
+                count_read(&link.org_id, "error");
+                return Served::Unavailable {
+                    retry_after: 60,
+                    authz: true,
+                };
             }
             authz_check::Checked::NotServable => return Served::Gone,
         }
@@ -410,7 +423,8 @@ pub fn assemble(
         .iter()
         .any(|p| matches!(p.class, Class::Fresh | Class::Partial | Class::Truncated));
     let transient = run.panels.iter().any(|p| p.class.failed());
-    let outage = !run.retention_outage.is_empty()
+    let outage = run.values_outage
+        || !run.retention_outage.is_empty()
         || run.panels.iter().any(|p| p.class == Class::Unavailable);
     if outage || (transient && !ran) {
         return whole_failure(
@@ -812,6 +826,12 @@ fn whole_failure(
                 continue;
             }
             let failed = run.panels.iter().find(|p| p.id == *id && p.class.failed());
+            // A panel that ran passed its check now, so an outage elsewhere keeps its prior data.
+            let ran = run.panels.iter().any(|p| {
+                p.id == *id
+                    && p.manifest.intent == old.intent
+                    && matches!(p.class, Class::Fresh | Class::Partial | Class::Truncated)
+            });
             let kept = failed.and_then(|p| {
                 retain(
                     Some(&*old),
@@ -825,7 +845,7 @@ fn whole_failure(
             if let Some((result, m)) = kept {
                 *old = result;
                 manifest.panels.insert(id.clone(), m);
-            } else if matches!(old.state, PanelState::Ok { .. }) {
+            } else if !ran && matches!(old.state, PanelState::Ok { .. }) {
                 // The old intent keeps an edited panel masked as changed, not as a build error.
                 *old = build_error(std::mem::take(&mut old.intent));
                 if let Some(m) = manifest.panels.get_mut(id) {
@@ -841,6 +861,10 @@ fn whole_failure(
     }
     let failed = run.panels.iter().filter(|p| p.class.failed());
     header.incomplete_count = u16::try_from(failed.count()).unwrap_or(u16::MAX);
+    // A values outage fails no panel, yet the build must still be retried after the backoff.
+    if run.values_outage {
+        header.incomplete_count = header.incomplete_count.max(1);
+    }
     fail(&mut header, live, now, eff_secs, jitter, first_error(run));
     header.published_by = live.published_by.clone();
     Assembled {
@@ -1178,6 +1202,7 @@ async fn serve_cold(
             count_read(&link.org_id, "error");
             return Served::Unavailable {
                 retry_after: MIN_RETRY_SECS * 2,
+                authz: false,
             };
         }
     };
@@ -1206,12 +1231,18 @@ async fn serve_cold(
             }
         },
         Err(Failure::NotServable) => Served::Gone,
-        Err(_) => {
+        Err(failure) => {
             count_read(&link.org_id, "error");
-            Served::Unavailable {
-                retry_after: MIN_RETRY_SECS * 2,
-            }
+            flight_failed(&failure)
         }
+    }
+}
+
+/// A flight that produced nothing; only an authorization outage is labelled as one.
+fn flight_failed(failure: &Failure) -> Served {
+    Served::Unavailable {
+        retry_after: MIN_RETRY_SECS * 2,
+        authz: *failure == Failure::AuthzUnavailable,
     }
 }
 
@@ -1231,6 +1262,7 @@ fn once(
     else {
         return Served::Unavailable {
             retry_after: MIN_RETRY_SECS * 2,
+            authz: false,
         };
     };
     let eff = effective_secs(req.link, &req.range);
@@ -1550,6 +1582,7 @@ pub(super) mod tests {
                     variable: "svc".into(),
                     sources: vec![(StreamType::Logs, "vals".into())],
                 }],
+                values_outage: false,
                 retention_outage: BTreeSet::new(),
             }
         }
@@ -2024,13 +2057,19 @@ pub(super) mod tests {
         let before = header(&link, &rel(3600)).await;
         engine.authz_down.store(true, Ordering::SeqCst);
         let served = read_at(engine, flights, &link, &dash, rel(3600), now + 16 * MIN).await;
-        assert!(matches!(served, Served::Unavailable { .. }), "{served:?}");
+        assert!(
+            matches!(served, Served::Unavailable { authz: true, .. }),
+            "{served:?}"
+        );
         // An outage records nothing: the header is not rewritten and no panel is withheld.
         assert_eq!(header(&link, &rel(3600)).await, before);
         engine.authz_down.store(false, Ordering::SeqCst);
         *engine.member.lock().unwrap() = None;
         let served = read_at(engine, flights, &link, &dash, rel(3600), now + 16 * MIN).await;
-        assert!(matches!(served, Served::Unavailable { .. }), "{served:?}");
+        assert!(
+            matches!(served, Served::Unavailable { authz: false, .. }),
+            "{served:?}"
+        );
         // A departed publisher pauses the link and its file goes.
         *engine.member.lock().unwrap() = Some(false);
         let served = read_at(engine, flights, &link, &dash, rel(3600), now + 16 * MIN).await;
@@ -2519,6 +2558,21 @@ pub(super) mod tests {
         assert!(!resp.refreshing, "the backoff holds");
         settle(flights).await;
         assert_eq!(engine.builds.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn only_an_authz_outage_labels_a_failed_flight() {
+        for (failure, label) in [
+            (Failure::AuthzUnavailable, true),
+            (Failure::Unavailable, false),
+            (Failure::Panic, false),
+        ] {
+            let served = flight_failed(&failure);
+            assert!(
+                matches!(served, Served::Unavailable { authz, .. } if authz == label),
+                "{failure:?}"
+            );
+        }
     }
 
     #[tokio::test]
@@ -3092,6 +3146,156 @@ pub(super) mod tests {
         };
         assert_eq!(kind(Class::Unavailable), BuildKind::Failed);
         assert_eq!(kind(Class::Transient), BuildKind::Partial);
+    }
+
+    #[test]
+    fn an_outage_on_a_variable_no_panel_uses_fails_the_whole_build() {
+        let manifest = ManifestPanel {
+            intent: "i".into(),
+            ..Default::default()
+        };
+        let fresh = PanelRun::not_available(
+            "p1",
+            Class::Fresh,
+            NotAvailableReason::BuildError,
+            manifest,
+            None,
+        );
+        let run = Run {
+            panels: vec![fresh],
+            values_outage: true,
+            ..Default::default()
+        };
+        let live = Live {
+            dashboard_updated_at: 1,
+            link_rev: 1,
+            settings_rev: 0,
+            published_by: String::new(),
+        };
+        let a = assemble(live, (0, 1), run, None, &BTreeSet::new(), 5, 0, 300, 0.0);
+        assert_eq!(a.kind, BuildKind::Failed);
+        assert!(a.body.is_none());
+        assert_eq!(a.header.built_at, None);
+        assert_eq!((a.header.incomplete_count, a.header.fail_streak), (1, 1));
+        assert!(a.header.next_retry_at.is_some());
+    }
+
+    fn ok_result(build: i64) -> PanelResult {
+        PanelResult {
+            state: PanelState::Ok {
+                retained: false,
+                error_since: None,
+                partial: false,
+                truncated: false,
+            },
+            intent: "i".into(),
+            built_at: Some(1),
+            window: Some(Window { start: 0, end: 1 }),
+            data: vec![json!({ "build": build })],
+            result_meta_data: vec![],
+            metadata: json!({ "queries": [] }),
+        }
+    }
+
+    /// Every panel has a prior Ok result from build 0; a fresh run returns build 1.
+    fn assemble_over_prior(
+        panels: &[(&str, Class)],
+        values_outage: bool,
+        unchecked: &[&str],
+    ) -> Assembled {
+        let manifest = ManifestPanel {
+            intent: "i".into(),
+            ..Default::default()
+        };
+        let mut stored_manifest = Manifest::default();
+        let mut prior_panels = BTreeMap::new();
+        let mut runs = Vec::new();
+        for (id, class) in panels {
+            stored_manifest
+                .panels
+                .insert(id.to_string(), manifest.clone());
+            prior_panels.insert(id.to_string(), ok_result(0));
+            runs.push(if *class == Class::Fresh {
+                PanelRun {
+                    id: id.to_string(),
+                    class: Class::Fresh,
+                    result: ok_result(1),
+                    manifest: manifest.clone(),
+                    error: None,
+                }
+            } else {
+                let reason = NotAvailableReason::BuildError;
+                let error = Some("boom".to_string());
+                PanelRun::not_available(id, *class, reason, manifest.clone(), error)
+            });
+        }
+        let prior = Prior {
+            stored: Stored {
+                header: Header {
+                    built_at: Some(1),
+                    ..Default::default()
+                },
+                manifest: stored_manifest,
+                body_zst: bytes::Bytes::new(),
+            },
+            body: Some(ResultBody {
+                panels: prior_panels,
+                ..Default::default()
+            }),
+        };
+        let run = Run {
+            panels: runs,
+            values_outage,
+            retention_outage: unchecked.iter().map(|id| id.to_string()).collect(),
+            ..Default::default()
+        };
+        let live = Live {
+            dashboard_updated_at: 1,
+            link_rev: 1,
+            settings_rev: 0,
+            published_by: String::new(),
+        };
+        let none = BTreeSet::new();
+        assemble(live, (0, 1), run, Some(&prior), &none, 5, 0, 300, 0.0)
+    }
+
+    #[test]
+    fn a_variable_outage_keeps_the_prior_panels_that_ran() {
+        let a = assemble_over_prior(&[("p1", Class::Fresh)], true, &[]);
+        assert_eq!(a.kind, BuildKind::Failed);
+        let body = a.body.expect("the prior body is kept");
+        assert_eq!(body.panels["p1"].data, ok_result(0).data);
+        assert!(matches!(body.panels["p1"].state, PanelState::Ok { .. }));
+        assert!(a.header.next_retry_at.is_some());
+    }
+
+    #[test]
+    fn a_variable_outage_with_a_transient_panel_keeps_the_panel_that_ran() {
+        let panels = [("a", Class::Fresh), ("b", Class::Transient)];
+        let plain = assemble_over_prior(&panels, false, &[]);
+        let plain_body = plain.body.expect("a body");
+        let plain_a = &plain_body.panels["a"];
+        assert!(matches!(plain_a.state, PanelState::Ok { .. }));
+
+        let a = assemble_over_prior(&panels, true, &[]);
+        assert_eq!(a.kind, BuildKind::Failed);
+        let body = a.body.expect("the prior body is kept");
+        assert!(matches!(body.panels["a"].state, PanelState::Ok { .. }));
+        assert_eq!(body.panels["a"].data, ok_result(0).data);
+        assert!(a.header.next_retry_at.is_some());
+    }
+
+    #[test]
+    fn a_panel_outage_keeps_the_prior_data_of_the_panels_that_ran() {
+        let panels = [("a", Class::Fresh), ("b", Class::Unavailable)];
+        for unchecked in [&[][..], &["b"][..]] {
+            let a = assemble_over_prior(&panels, false, unchecked);
+            assert_eq!(a.kind, BuildKind::Failed);
+            let body = a.body.expect("the prior body is kept");
+            assert!(matches!(body.panels["a"].state, PanelState::Ok { .. }));
+            assert_eq!(body.panels["a"].data, ok_result(0).data, "{unchecked:?}");
+            assert!(a.header.next_retry_at.is_some());
+        }
     }
 
     #[tokio::test]

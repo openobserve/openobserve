@@ -669,6 +669,17 @@ async fn check_row(
     let off = read_site(&off_request).await;
     let on = read_site(&on_request).await;
     match expected {
+        // Off keeps main's checks of evidence or edges it then drops, so an outage there fails it.
+        Expected::Served
+            if matches!(
+                (site, position),
+                (Site::Catalog, ErrorPosition::Filtered)
+                    | (Site::ServiceGraph, ErrorPosition::UncoveredDeniedSelection)
+            ) =>
+        {
+            assert!(on.is_ok(), "{case}");
+            assert_eq!(off, Err(()), "{case}: off");
+        }
         Expected::Served => {
             assert!(off.is_ok(), "{case}: off");
             assert_eq!(on, off, "{case}");
