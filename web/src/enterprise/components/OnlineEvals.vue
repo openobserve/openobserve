@@ -513,13 +513,13 @@ import { isUserStream } from "@/enterprise/composables/aiScopeOptions";
 import { storedScope, useAgentScope } from "@/enterprise/composables/useAgentScope";
 import type { DateWindow } from "./onlineEvals/composables/useQualityList";
 import {
-  DEFAULT_QUALITY_RANGE,
   agentParamsFor,
   qualityRangeFromQuery,
   qualityRangeQuery,
 } from "./onlineEvals/utils/qualityFormat";
 import { ALL_AGENTS_VALUE } from "@/plugins/traces/llmAgentFilter";
 import {
+  DEFAULT_AI_DATE_STATE,
   resolveAiDateWindow,
   useAiDateRange,
   type AiDateState,
@@ -751,7 +751,7 @@ const qualitySelectedDate = ref<AiDateState>(
   qualityRangeFromQuery(route.query) ??
     (resolveAiDateWindow(sharedAiDate.value)
       ? { ...sharedAiDate.value }
-      : { ...DEFAULT_QUALITY_RANGE }),
+      : { ...DEFAULT_AI_DATE_STATE }),
 );
 
 // The picker replays its range on mount; only a different selection moves the window.
@@ -776,7 +776,7 @@ function onQualityDateChange(value: AiDateState) {
   sharedAiDate.value = { ...qualitySelectedDate.value };
 }
 const initialQualityWindow =
-  resolveAiDateWindow(qualitySelectedDate.value) ?? resolveAiDateWindow(DEFAULT_QUALITY_RANGE)!;
+  resolveAiDateWindow(qualitySelectedDate.value) ?? resolveAiDateWindow(DEFAULT_AI_DATE_STATE)!;
 const qualityDateWindow = ref<DateWindow>({
   startUs: initialQualityWindow.startTime,
   endUs: initialQualityWindow.endTime,

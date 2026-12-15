@@ -71,7 +71,7 @@ import OButton from "@/lib/core/Button/OButton.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import ORefreshButton from "@/lib/core/RefreshButton/ORefreshButton.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
-import { useAiCancelViewState } from "@/enterprise/composables/useAiCancelView";
+import { useAiCancelViewState, useShownRunAt } from "@/enterprise/composables/useAiCancelView";
 import { useShortcuts } from "@/lib/vue-shortcut-manager";
 import { getShortcutDef } from "@/lib/vue-shortcut-manager/shortcutRegistry";
 
@@ -111,24 +111,11 @@ const primary = computed(() => props.size === "header" && !props.inDrawer);
 
 // The page's Cancel rule (useAiCancelView), when the page has one.
 const cancelView = useAiCancelViewState();
-
-// Cancel keeps the age of the data still shown; undefined = not frozen.
-const frozenRunAt = ref<number | null | undefined>(undefined);
-function freeze() {
-  frozenRunAt.value = props.lastRunAt ?? null;
-}
-// Sync, so the stamp is taken before the cancelled load's own stamp reaches this prop.
-if (cancelView) watch(cancelView.cancelCount, freeze, { flush: "sync" });
-watch(
+const { shownRunAt, freeze } = useShownRunAt(
+  () => props.lastRunAt ?? null,
   () => props.isLoading,
-  (loading) => {
-    if (loading) frozenRunAt.value = undefined;
-  },
+  cancelView,
 );
-const shownRunAt = computed(() => {
-  if (cancelView?.cancelled.value) return null;
-  return frozenRunAt.value === undefined ? (props.lastRunAt ?? null) : frozenRunAt.value;
-});
 
 const lastRefreshedText = computed(() =>
   shownRunAt.value

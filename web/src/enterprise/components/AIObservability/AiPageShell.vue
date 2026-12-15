@@ -57,7 +57,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <!-- The age leads the date picker, so the picker and Refresh sit together. -->
       <ORefreshAge
         v-if="dateState"
-        :last-run-at="lastRunAt"
+        :last-run-at="shownRunAt"
         :loading="isLoading"
         :data-test="`${dataTest}-refresh-age`"
       />
@@ -106,7 +106,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <script setup lang="ts">
 import { raw, type I18nText } from "@/types/i18n";
 import { ref } from "vue";
-import { provideAiCancelView } from "@/enterprise/composables/useAiCancelView";
+import { provideAiCancelView, useShownRunAt } from "@/enterprise/composables/useAiCancelView";
 import type { AiDateState } from "@/enterprise/composables/useAiDateRange";
 import type { IconName } from "@/lib/core/Icon/OIcon.icons";
 import DateTime from "@/components/DateTime.vue";
@@ -178,6 +178,12 @@ const cancelView = provideAiCancelView({
   },
   refresh: () => emit("refresh"),
 });
+// The header age follows the Cancel rule, as the Refresh tooltip does.
+const { shownRunAt } = useShownRunAt(
+  () => props.lastRunAt,
+  () => props.isLoading,
+  cancelView,
+);
 
 useShortcuts([
   {

@@ -569,6 +569,7 @@ const {
   allAgents: true,
   cascade: true,
   envFilter: true,
+  streamEnv: urlScope.streamEnv,
   t,
 });
 

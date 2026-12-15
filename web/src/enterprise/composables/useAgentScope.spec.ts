@@ -973,7 +973,43 @@ describe("readUrlScope — scope saved by another AI page", () => {
       env: "",
       version: "",
       agentStream: "",
+      streamEnv: "",
     });
+  });
+
+  it("restores Stream mode with its env filter for an env saved without an agent", () => {
+    rememberScope({ stream: "s1", agent: "", env: "prod", version: "" });
+    rememberModeChoice("agent");
+    const url = readUrlScope({});
+    expect(url).toEqual({
+      type: "stream",
+      stream: "s1",
+      agent: "",
+      env: "",
+      version: "",
+      agentStream: "",
+      streamEnv: "prod",
+    });
+    expect(explicitScopeMode(url)).toBe("stream");
+  });
+
+  it("keeps the saved Stream-mode env when the URL reopens the same stream", () => {
+    rememberScope({ stream: "s1", agent: "", env: "prod", version: "" });
+    expect(readUrlScope({ type: "stream", stream: "s1" })).toMatchObject({
+      type: "stream",
+      stream: "s1",
+      env: "",
+      streamEnv: "prod",
+    });
+    expect(readUrlScope({ stream: "s2" }).streamEnv).toBe("");
+  });
+
+  it("keeps an env or agent named in the URL agent-scoped", () => {
+    rememberScope({ stream: "s1", agent: "", env: "prod", version: "" });
+    const url = readUrlScope({ env: "dev" });
+    expect(url).toMatchObject({ type: null, stream: "", env: "dev", streamEnv: "" });
+    expect(explicitScopeMode(url)).toBe("agent");
+    expect(explicitScopeMode(readUrlScope({ agent: "support" }))).toBe("agent");
   });
 
   it("opens on the saved agent, its stream as the agent's stream", () => {
@@ -985,6 +1021,7 @@ describe("readUrlScope — scope saved by another AI page", () => {
       env: "prod",
       version: "v1",
       agentStream: "side",
+      streamEnv: "",
     });
   });
 
@@ -998,6 +1035,67 @@ describe("readUrlScope — scope saved by another AI page", () => {
     expect(readUrlScope({}).type).toBeNull();
     localStorage.setItem(SHARED_SCOPE_LS_KEY, "{not json");
     expect(readUrlScope({})).toMatchObject({ type: null, stream: "", agent: "" });
+  });
+});
+
+describe("useAgentScope — carried-over Stream-mode env", () => {
+  it("starts the stream-mode env filter on the carried-over env", () => {
+    const scope = useAgentScope({
+      filterMode: ref("stream"),
+      activeStream: ref("s1"),
+      orgId: () => "org1",
+      getWindow: () => ({ start: 100, end: 200 }),
+      allAgents: true,
+      cascade: true,
+      envFilter: true,
+      streamEnv: "prod",
+      t,
+    });
+    expect(scope.scopeEnv.value).toBe("prod");
+    expect(scope.envFilterClause.value).not.toBe("");
+  });
+
+  const carried = (start: number) =>
+    useAgentScope({
+      filterMode: ref("stream"),
+      activeStream: ref("s1"),
+      orgId: () => "org1",
+      getWindow: () => ({ start, end: start + 100 }),
+      allAgents: true,
+      cascade: true,
+      envFilter: true,
+      streamEnv: "prod",
+      t,
+    });
+
+  it("keeps the carried-over env once the window's agents report it", async () => {
+    listAgents.mockResolvedValue({ agents: [agentA, agentB] });
+    const scope = carried(7_000);
+    await scope.loadAgents();
+    expect(scope.scopeEnv.value).toBe("prod");
+  });
+
+  it("drops a carried-over env no agent reports, so no hidden filter empties the page", async () => {
+    listAgents.mockResolvedValue({ agents: [agentB] });
+    const scope = carried(8_000);
+    await scope.loadAgents();
+    expect(scope.scopeEnv.value).toBe(ALL_AGENTS_VALUE);
+    expect(scope.envFilterClause.value).toBe("");
+  });
+
+  it("shows every env when nothing was carried over", () => {
+    const scope = useAgentScope({
+      filterMode: ref("stream"),
+      activeStream: ref("s1"),
+      orgId: () => "org1",
+      getWindow: () => ({ start: 100, end: 200 }),
+      allAgents: true,
+      cascade: true,
+      envFilter: true,
+      t,
+    });
+    expect(scope.scopeEnv.value).toBe(ALL_AGENTS_VALUE);
+    expect(scope.envFilterClause.value).toBe("");
   });
 });
 

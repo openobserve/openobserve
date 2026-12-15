@@ -28,11 +28,11 @@ interface HttpFailure {
   code?: number;
 }
 
-/** A 4xx refuses the filter itself; a network or server failure says nothing about it. */
+/** Search answers an unparsable or unplannable SQL with 400; auth, rate limit, timeout or outage say nothing about the filter. */
 export function isFilterRejection(error: unknown): boolean {
   const e = error as HttpFailure | null;
   const status = e?.response?.status ?? e?.status ?? e?.code;
-  return typeof status === "number" && status >= 400 && status < 500;
+  return status === 400;
 }
 
 export function filterRejectionMessage(error: unknown): string {

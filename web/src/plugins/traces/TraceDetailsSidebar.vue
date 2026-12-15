@@ -52,7 +52,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           variant="ghost"
           size="icon-xs"
           class="ms-0.5 shrink-0"
-          :aria-label="t('traces.traceDetailsSidebar.copySpanId')"
+          :aria-label="t('traces.traceDetailsSidebar.copySpanId', { id: span.span_id })"
           data-test="trace-details-sidebar-header-toolbar-span-id"
           @click.stop="copySpanId"
         >

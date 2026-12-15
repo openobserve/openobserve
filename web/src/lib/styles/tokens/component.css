@@ -2233,6 +2233,7 @@
   --color-section-accent-secondary: var(--color-section-accent-secondary);
   --color-bg-gray: var(--color-bg-gray);
   --color-cancel-query-bg: var(--color-cancel-query-bg);
+  --color-cancel-query-foreground: var(--color-cancel-query-foreground);
   --color-card-glass-bg: var(--color-card-glass-bg);
   --color-card-glass-border: var(--color-card-glass-border);
   --color-card-glass-solid: var(--color-card-glass-solid);

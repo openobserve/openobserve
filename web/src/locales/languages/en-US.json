@@ -19943,7 +19943,7 @@
       "startOffset": "+{offset}",
       "startOffsetBefore": "-{offset}",
       "startOffsetTooltip": "Start offset from the trace start",
-      "copySpanId": "Copy span ID",
+      "copySpanId": "Copy span ID {id}",
       "spanActions": "Span actions",
       "annotateSpan": "Annotate span",
       "addSpanToDataset": "Add span to dataset",

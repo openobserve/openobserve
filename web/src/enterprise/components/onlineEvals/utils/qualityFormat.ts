@@ -433,14 +433,6 @@ export function trendPoints(
   ]);
 }
 
-/** Quality's own default range; LLM Insights and Sessions keep the shared AI range and its default. */
-export const DEFAULT_QUALITY_RANGE: AiDateState = {
-  valueType: "relative",
-  startTime: null,
-  endTime: null,
-  relativeTimePeriod: "24h",
-};
-
 /** The range in the URL: `period` when relative, `from` and `to` (µs) when absolute; null when absent or malformed. */
 export function qualityRangeFromQuery(query: LocationQuery): AiDateState | null {
   const { period, from, to } = query;
@@ -454,19 +446,15 @@ export function qualityRangeFromQuery(query: LocationQuery): AiDateState | null 
   return { valueType: "absolute", startTime: start, endTime: end, relativeTimePeriod: null };
 }
 
-/** URL params for a range; the default range and the keys a range does not use come back undefined, for the caller to drop. */
+/** URL params for a range; the keys a range does not use come back undefined, for the caller to drop. */
 export function qualityRangeQuery(
   range: AiDateState,
 ): Record<"period" | "from" | "to", string | undefined> {
   if (range.valueType === "absolute" && range.startTime != null && range.endTime != null) {
     return { period: undefined, from: String(range.startTime), to: String(range.endTime) };
   }
-  const period = range.relativeTimePeriod ?? DEFAULT_QUALITY_RANGE.relativeTimePeriod;
-  return {
-    period: period === DEFAULT_QUALITY_RANGE.relativeTimePeriod ? undefined : (period ?? undefined),
-    from: undefined,
-    to: undefined,
-  };
+  // Every period is written: without one, Quality reopens on the shared AI range instead.
+  return { period: range.relativeTimePeriod || undefined, from: undefined, to: undefined };
 }
 
 /** The window in microseconds that the target links search: an hour either side of the target time. */

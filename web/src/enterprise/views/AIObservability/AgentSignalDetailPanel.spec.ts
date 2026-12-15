@@ -248,6 +248,8 @@ describe("AgentSignalDetailPanel — late responses", () => {
     // Switching rows cancels the previous row's search on the client and in the query manager.
     const [previousCall] = mockSearch.mock.calls[mockSearch.mock.calls.length - 2];
     expect(previousCall.signal.aborted).toBe(true);
+    // The request must keep our traceparent, or the server cancels an id it never saw.
+    expect(previousCall.cancel_by_traceparent).toBe(true);
     const previousTraceId = previousCall.traceparent.split("-")[1];
     expect(mockDeleteRunning).toHaveBeenCalledWith("test-org", [previousTraceId]);
     const explainButton = () => wrapper.find('[data-test="agent-signal-detail-explain"]');

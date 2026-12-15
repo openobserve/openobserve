@@ -69,6 +69,8 @@ export interface UrlScope {
   version: string;
   /** The agent's picked stream: `stream` of an agent-scoped URL, else "". */
   agentStream: string;
+  /** Stream mode's env filter carried over from the last stream-mode env pick ("" for every env). */
+  streamEnv: string;
 }
 
 /** The scope last picked on any Monitor page, so moving between pages keeps the question. */
@@ -109,17 +111,29 @@ export function storedScope(): StoredScope | null {
 export function readUrlScope(query: LocationQuery): UrlScope {
   const str = (v: unknown) => (typeof v === "string" ? v : "");
   const urlHasScope = ["type", "stream", "agent", "env", "version"].some((k) => !!str(query[k]));
-  const stored = urlHasScope ? null : storedScope();
+  const saved = storedScope();
+  const stored = urlHasScope ? null : saved;
   if (stored && stored.stream) {
-    const agentScoped = !!stored.agent;
+    if (stored.agent) {
+      return {
+        type: "agent",
+        stream: "",
+        agent: stored.agent,
+        env: stored.env,
+        version: stored.version,
+        agentStream: stored.stream,
+        streamEnv: "",
+      };
+    }
+    // An env saved without an agent was picked in Stream mode; a bare stream is no mode choice, so the toggle choice or the agents list decides.
     return {
-      // A carried-over stream is no mode choice: the toggle choice or the agents list decides.
-      type: agentScoped ? "agent" : null,
-      stream: agentScoped ? "" : stored.stream,
-      agent: stored.agent,
-      env: stored.env,
-      version: stored.version,
-      agentStream: agentScoped ? stored.stream : "",
+      type: stored.env ? "stream" : null,
+      stream: stored.stream,
+      agent: "",
+      env: "",
+      version: "",
+      agentStream: "",
+      streamEnv: stored.env,
     };
   }
   const type = str(query.type);
@@ -128,13 +142,17 @@ export function readUrlScope(query: LocationQuery): UrlScope {
   const version = str(query.version);
   // Agent mode writes `stream` for the agent's picked stream, so it must not seed the Stream-mode picker.
   const agentScoped = type === "agent" || (!type && !!(agent || env || version));
+  const stream = agentScoped ? "" : str(query.stream);
+  // The URL never carries Stream mode's env, so a reload or Back keeps the one saved for this stream.
+  const savedEnv = stream && saved && !saved.agent && saved.stream === stream ? saved.env : "";
   return {
     type: type === "stream" || type === "agent" ? type : null,
-    stream: agentScoped ? "" : str(query.stream),
+    stream,
     agent,
     env,
     version,
     agentStream: agentScoped ? str(query.stream) : "",
+    streamEnv: savedEnv,
   };
 }
 
@@ -281,6 +299,8 @@ export interface UseAgentScopeOptions {
   allOption?: boolean;
   /** The page ANDs `envFilterClause` into its stream-mode queries, so the scope row may offer an env filter there. */
   envFilter?: boolean;
+  /** Stream mode's starting env filter (`UrlScope.streamEnv`); ignored with `allOption`, whose env is the cascade's. */
+  streamEnv?: string;
   /** Module-scoped agents ref (Sessions/LLM) or created locally (Graph/Behavior). */
   agents?: Ref<GenAiAgentListItem[]>;
   /** Module-scoped agentsLoaded ref, created locally when omitted. */
@@ -616,7 +636,9 @@ export function useAgentScope(opts: UseAgentScopeOptions): UseAgentScopeReturn {
   );
 
   // Quality filters each level on its own, so its env level is the page's env filter.
-  const scopeEnv = allOption ? selectedEnv : ref<string>(ALL_AGENTS_VALUE);
+  const scopeEnv = allOption ? selectedEnv : ref<string>(opts.streamEnv || ALL_AGENTS_VALUE);
+  // A carried-over env no agent of this window reports would filter the page with no env picker to clear it.
+  let carriedEnv = allOption ? "" : (opts.streamEnv ?? "");
   const envFilterClause = computed(() =>
     opts.envFilter &&
     opts.filterMode.value === "stream" &&
@@ -699,6 +721,13 @@ export function useAgentScope(opts: UseAgentScopeOptions): UseAgentScopeReturn {
         if (superseded()) return;
         agents.value = res.agents ?? [];
         agentsError.value = null;
+        if (carriedEnv) {
+          const env = carriedEnv;
+          carriedEnv = "";
+          if (scopeEnv.value === env && !agents.value.some((a) => agentEnv(a) === env)) {
+            scopeEnv.value = ALL_AGENTS_VALUE;
+          }
+        }
         if (allAgents) {
           // Sentinel shape: keep All-Agents; only clamp a now-invalid selection.
           if (

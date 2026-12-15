@@ -3567,7 +3567,7 @@ export class TracesPage {
 
   async expectTraceDetailsSelectedSpan(spanId) {
     await expect(this.page.locator(this.traceDetailsHeader)).toBeVisible({ timeout: 30000 });
-    await expect(this.page.locator(this.traceDetailsSpanIdLabel).first()).toContainText(spanId, { timeout: 30000 });
+    await expect(this.page.locator(this.traceDetailsSpanIdLabel).first()).toHaveAttribute('aria-label', new RegExp(spanId), { timeout: 30000 });
   }
 
   // The typewriter types each example once and rests on the last, so recording must start before navigation.

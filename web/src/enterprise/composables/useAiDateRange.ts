@@ -21,7 +21,8 @@ export interface AiDateState {
 const LS_KEY = "aiObservability:dateRange";
 const DEFAULT_RELATIVE = "15m";
 
-const DEFAULT_STATE: AiDateState = {
+/** The range an AI page opens on before any is picked. */
+export const DEFAULT_AI_DATE_STATE: Readonly<AiDateState> = {
   valueType: "relative",
   startTime: null,
   endTime: null,
@@ -31,9 +32,9 @@ const DEFAULT_STATE: AiDateState = {
 function load(): AiDateState {
   try {
     const raw = localStorage.getItem(LS_KEY);
-    if (!raw) return { ...DEFAULT_STATE };
+    if (!raw) return { ...DEFAULT_AI_DATE_STATE };
     const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== "object") return { ...DEFAULT_STATE };
+    if (!parsed || typeof parsed !== "object") return { ...DEFAULT_AI_DATE_STATE };
     return {
       valueType: parsed.valueType === "absolute" ? "absolute" : "relative",
       startTime: typeof parsed.startTime === "number" ? parsed.startTime : null,
@@ -50,7 +51,7 @@ function load(): AiDateState {
             : DEFAULT_RELATIVE,
     };
   } catch {
-    return { ...DEFAULT_STATE };
+    return { ...DEFAULT_AI_DATE_STATE };
   }
 }
 

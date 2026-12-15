@@ -124,19 +124,20 @@ export function buildLLMPanelSchema(opts: {
           }
         : {}),
       // "numbers" → compact K/M/B/T suffixes (3.5M); "milliseconds" → ms/s/m
-      // (65.3 s); cost → currency-dollar ($). "short" is NOT a valid OO unit and
-      // silently falls through to the raw value (3500000.00).
+      // (65.3 s); cost → currency-dollar ($); "custom" with no suffix → the raw
+      // value. "short" is NOT a valid OO unit and silently falls through to the
+      // raw value (3500000.00).
       unit:
         valueFormat === "cost"
           ? "currency-dollar"
           : valueFormat === "latency-ms"
             ? "milliseconds"
-            : "numbers",
+            : valueFormat === "count"
+              ? "custom"
+              : "numbers",
       unit_custom: "",
-      // Counts are whole numbers, so the axis neither ticks at 0.5 of a trace nor prints "8.00".
-      ...(valueFormat === "cost" || valueFormat === "latency-ms"
-        ? { decimals: 2 }
-        : { decimals: 0, y_axis_min_interval: 1 }),
+      // A count is exact and whole: "numbers" would round 1,450 to "1K", and 2 decimals print "8.00".
+      ...(valueFormat === "count" ? { decimals: 0, y_axis_min_interval: 1 } : { decimals: 2 }),
       // A line through an empty bucket would claim a latency for hours with no calls.
       connect_nulls: false,
       no_value_replacement: "",

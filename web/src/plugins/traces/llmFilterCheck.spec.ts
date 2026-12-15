@@ -31,8 +31,15 @@ describe("filterCheckSql", () => {
 });
 
 describe("isFilterRejection", () => {
-  it("treats a 4xx as the filter being refused", () => {
+  it("treats a 400, search's answer to invalid SQL, as the filter being refused", () => {
     expect(isFilterRejection({ response: { status: 400 } })).toBe(true);
+  });
+
+  it.each([401, 403, 404, 408, 429])("keeps a valid filter on a %i", (status) => {
+    expect(isFilterRejection({ response: { status } })).toBe(false);
+    expect(isFilterRejection(streamQueryError({ content: { code: status, message: "m" } }))).toBe(
+      false,
+    );
   });
 
   it("reads a streamed search's error event, which carries its status as the code", () => {

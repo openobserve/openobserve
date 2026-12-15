@@ -107,7 +107,9 @@ test.describe("Model Pricing — List, Tabs & Search", () => {
 
             // Header controls
             await expect(pm.modelPricingPage.listTitle).toBeVisible();
-            await pm.modelPricingPage.expectMoreActionsVisible();
+            await expect(pm.modelPricingPage.refreshBtn).toBeVisible();
+            await expect(pm.modelPricingPage.testMatchBtn).toBeVisible();
+            await expect(pm.modelPricingPage.importBtn).toBeVisible();
             await expect(pm.modelPricingPage.addBtn).toBeVisible();
 
             // Search by name — matching row visible, other hidden
@@ -137,8 +139,7 @@ test.describe("Model Pricing — List, Tabs & Search", () => {
                 await pm.modelPricingPage.builtInSearch.clear();
             }
 
-            // Refresh built-in list (Sync lives in the More menu)
-            await pm.modelPricingPage.openMoreMenu();
+            // Refresh built-in list
             await pm.modelPricingPage.builtInRefreshBtn.click();
             await Promise.race([
                 pm.modelPricingPage.toastMessage.waitFor({ state: 'visible', timeout: 15000 }),

@@ -407,7 +407,7 @@ describe("TraceDetailsSidebar", async () => {
     const header = wrapper.find('[data-test="trace-details-sidebar-header-operation-name"]');
     const spanId = header.find('[data-test="trace-details-sidebar-header-toolbar-span-id"]');
     expect(spanId.exists()).toBe(true);
-    expect(spanId.attributes("aria-label")).toBe("Copy span ID");
+    expect(spanId.attributes("aria-label")).toBe(`Copy span ID ${mockSpan.span_id}`);
     const tooltip = spanId.findComponent({ name: "OTooltip" });
     expect(tooltip.props("content")).toBe(`Span ID: ${mockSpan.span_id}`);
   });

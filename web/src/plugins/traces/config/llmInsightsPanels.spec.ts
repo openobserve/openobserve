@@ -18,6 +18,8 @@ import {
   type LLMPanelDef,
 } from "./llmInsightsPanels";
 import { buildLLMPanelSchema } from "../llmPanelSchema";
+import { formatUnitValue, getUnitValue } from "@/utils/dashboard/convertDataIntoUnitValue";
+import { formatAxisTickValue } from "@/utils/dashboard/axisTickFormat";
 
 describe("renderPanelSql", () => {
   // The placeholders are global — every occurrence must be replaced, not
@@ -502,6 +504,51 @@ describe("LLM_INSIGHTS_PANELS — registry invariants", () => {
       top_results_others: false,
     });
     expect(schemaOf("token-trend").config.top_results).toBeUndefined();
+  });
+
+  describe("value precision", () => {
+    const configOf = (id: string) =>
+      buildLLMPanelSchema({
+        panel: LLM_INSIGHTS_PANELS.find((p) => p.id === id)!,
+        sql: "",
+        stream: "s",
+        t: (k) => k,
+      }).config;
+    // The same call the tooltip and the crosshair label make.
+    const shown = (id: string, value: number) => {
+      const c = configOf(id);
+      return formatUnitValue(getUnitValue(value, c.unit, c.unit_custom, c.decimals));
+    };
+
+    it("traces-over-time shows exact whole counts, never scaled or with decimals", () => {
+      expect(configOf("traces-over-time")).toMatchObject({
+        unit: "custom",
+        unit_custom: "",
+        decimals: 0,
+        y_axis_min_interval: 1,
+      });
+      expect(shown("traces-over-time", 8)).toBe("8");
+      expect(shown("traces-over-time", 1450)).toBe("1450");
+      expect(shown("traces-over-time", 1_450_000)).toBe("1450000");
+      expect(shown("traces-over-time", 0)).toBe("0");
+      const c = configOf("traces-over-time");
+      expect(formatAxisTickValue(1500, c.unit, c.unit_custom, c.decimals, 500)).toBe("1500");
+      expect(formatAxisTickValue(3, c.unit, c.unit_custom, c.decimals, 1)).toBe("3");
+    });
+
+    it("token-trend keeps two decimals so scaled token counts stay precise", () => {
+      const c = configOf("token-trend");
+      expect(c).toMatchObject({ unit: "numbers", decimals: 2 });
+      expect(c.y_axis_min_interval).toBeUndefined();
+      expect(shown("token-trend", 1_450_000)).toBe("1.45M");
+      expect(shown("token-trend", 1450)).toBe("1.45K");
+    });
+
+    it("cost and latency keep two decimals in their own units", () => {
+      expect(configOf("cost-trend")).toMatchObject({ unit: "currency-dollar", decimals: 2 });
+      expect(configOf("latency-trend")).toMatchObject({ unit: "milliseconds", decimals: 2 });
+      expect(configOf("cost-trend").y_axis_min_interval).toBeUndefined();
+    });
   });
 });
 

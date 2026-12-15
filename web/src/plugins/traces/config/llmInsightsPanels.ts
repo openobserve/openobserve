@@ -44,7 +44,7 @@ export type LLMPanelType =
   /** The failing-tools ranking (LLMFailingToolsTable). */
   | "tool-table";
 
-export type LLMValueFormat = "cost" | "latency-ms";
+export type LLMValueFormat = "cost" | "latency-ms" | "count";
 
 export interface LLMPanelQuery {
   /** SQL with {{stream}}, {{startTime}}, {{endTime}}, {{interval}} placeholders */
@@ -62,6 +62,7 @@ export interface LLMPanelQuery {
   /**
    * Hint to the renderer for axis / tooltip formatting.
    * - "cost": prefix with `$` and use 2-decimal precision in tooltips.
+   * - "count": exact whole numbers, unscaled.
    */
   valueFormat?: LLMValueFormat;
   /** Keep the top `n` series; `others` folds the rest only for additive values (percentiles don't add up). */
@@ -210,6 +211,7 @@ export const LLM_INSIGHTS_PANELS: LLMPanelDef[] = [
           errored: true,
         },
       ],
+      valueFormat: "count",
     },
   },
   {

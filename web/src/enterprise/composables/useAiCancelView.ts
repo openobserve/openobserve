@@ -13,7 +13,16 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { inject, onBeforeUnmount, provide, ref, watch, type InjectionKey, type Ref } from "vue";
+import {
+  computed,
+  inject,
+  onBeforeUnmount,
+  provide,
+  ref,
+  watch,
+  type InjectionKey,
+  type Ref,
+} from "vue";
 
 interface AiCancelViewContext {
   /** The view changed before Cancel, so its data never loaded: the body shows the cancelled state. */
@@ -88,7 +97,7 @@ export function provideAiCancelView(source: {
     },
   });
 
-  return { cancelled, refresh };
+  return { cancelled, cancelCount, refresh };
 }
 
 /** Adds a descendant's view inputs (scope, filter, page, sort) to the page's Cancel rule. */
@@ -107,4 +116,27 @@ export function useAiOnCancel(handler: () => void) {
 
 export function useAiCancelViewState() {
   return inject(AI_CANCEL_VIEW, null);
+}
+
+/** The stamp of the data on screen: none after a cancelled view change, and Cancel keeps the one before it. */
+export function useShownRunAt(
+  lastRunAt: () => number | null,
+  isLoading: () => boolean,
+  ctx: Pick<AiCancelViewContext, "cancelled" | "cancelCount"> | null = useAiCancelViewState(),
+) {
+  // undefined = not frozen.
+  const frozen = ref<number | null | undefined>(undefined);
+  const freeze = () => {
+    frozen.value = lastRunAt();
+  };
+  // Sync, so the stamp is taken before the cancelled load's own stamp arrives.
+  if (ctx) watch(ctx.cancelCount, freeze, { flush: "sync" });
+  watch(isLoading, (loading) => {
+    if (loading) frozen.value = undefined;
+  });
+  const shownRunAt = computed<number | null>(() => {
+    if (ctx?.cancelled.value) return null;
+    return frozen.value === undefined ? lastRunAt() : frozen.value;
+  });
+  return { shownRunAt, freeze };
 }

@@ -251,6 +251,21 @@ describe("OnlineEvals Quality range", () => {
     });
   });
 
+  it("keeps Past 24 hours in the URL, so a link reopens on it rather than the shared range", async () => {
+    const wrapper = mountPage();
+    await flushPromises();
+    wrapper.findComponent(PickerStub).vm.$emit("on:date-change", {
+      valueType: "relative",
+      relativeTimePeriod: "24h",
+      startTime: START,
+      endTime: START + DAY,
+    });
+    await flushPromises();
+    expect(replace).toHaveBeenLastCalledWith({
+      query: expect.objectContaining({ tab: "quality", period: "24h" }),
+    });
+  });
+
   it("ignores the picker replaying the range it already shows", async () => {
     const wrapper = mountPage();
     await flushPromises();

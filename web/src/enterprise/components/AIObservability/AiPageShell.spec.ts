@@ -181,6 +181,28 @@ describe("AiPageShell", () => {
     expect(w.emitted("cancel")).toBeUndefined();
   });
 
+  it("clears the header age when Cancel stops a view change, as the Refresh tooltip does", async () => {
+    const w = mountShell({ isLoading: true, lastRunAt: Date.now() - 120_000, viewKey: "a" });
+    await w.setProps({ isLoading: false });
+    const age = () => w.find('[data-test="ai-agent-behavior-refresh-age"]');
+    expect(age().text()).toContain("2m ago");
+
+    await w.setProps({ viewKey: "b", isLoading: true });
+    await w.find('[data-test="ai-agent-behavior-refresh-btn"]').trigger("click");
+    await w.setProps({ isLoading: false });
+    expect(age().text()).not.toContain("ago");
+    expect(age().find(".bg-refresh-dot-idle").exists()).toBe(true);
+  });
+
+  it("keeps the header age of the data on screen when Cancel stops a Refresh", async () => {
+    const w = mountShell({ isLoading: true, lastRunAt: Date.now() - 120_000, viewKey: "a" });
+    await w.setProps({ isLoading: false });
+    await w.setProps({ isLoading: true });
+    await w.find('[data-test="ai-agent-behavior-refresh-btn"]').trigger("click");
+    await w.setProps({ isLoading: false, lastRunAt: Date.now() });
+    expect(w.find('[data-test="ai-agent-behavior-refresh-age"]').text()).toContain("2m ago");
+  });
+
   it("renders the subnav and default slots", () => {
     const w = mountShell(
       {},

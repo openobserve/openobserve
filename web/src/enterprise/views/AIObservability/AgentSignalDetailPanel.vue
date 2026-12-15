@@ -498,6 +498,8 @@ const runQuery = async (sql: string): Promise<any[]> => {
         },
         page_type: "traces",
         ...ctx,
+        // Keeps our traceparent on the request, so the server-side cancel finds it.
+        cancel_by_traceparent: true,
       }),
     { onServer: true },
   );

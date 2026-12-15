@@ -1412,6 +1412,21 @@ describe("LLMInsightsDashboard — search filter", () => {
     expect(mockFetchAll).toHaveBeenCalled();
   });
 
+  it.each([429, 403, 408])("keeps the link's filter when its check gets a %i", async (status) => {
+    mockRouteQuery.q = "model = 'm'";
+    const wrapper = mountDashboard();
+    await flushPromises();
+    mockFetchAll.mockClear();
+    mockPanelQuery.mockRejectedValueOnce({ response: { status, data: { message: "busy" } } });
+    mockError.value = "query failed";
+    await flushPromises();
+    const state = searchState(wrapper);
+    expect(state.searchQuery).toBe("model = 'm'");
+    expect(state.rejectedSearch).toBe("");
+    expect(state.searchError).toBe("");
+    expect(mockFetchAll).not.toHaveBeenCalled();
+  });
+
   type CheckState = SearchState & { checkingFilter: boolean };
   const checkState = (w: ReturnType<typeof mountDashboard>) =>
     (w.vm as unknown as { $: { setupState: CheckState } }).$.setupState;
