@@ -24,6 +24,8 @@ export const autoresolveKeys = {
   run: (org: string, id: string) => orgKey(org, "autoresolve", "run", id),
   saved: (org: string) => orgKey(org, "autoresolve", "saved"),
   savedOne: (org: string, id: string) => orgKey(org, "autoresolve", "saved", id),
+  savedForAlert: (org: string, alertId: string) =>
+    orgKey(org, "autoresolve", "saved-for-alert", alertId),
   corrections: (org: string, autoresolveId: string) =>
     orgKey(org, "autoresolve", "corrections", autoresolveId),
   incident: (org: string, incidentId: string) => orgKey(org, "autoresolve", "incident", incidentId),
