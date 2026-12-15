@@ -19756,6 +19756,7 @@
       "countUnavailable": "총 개수를 사용할 수 없음",
       "spansColumnTooltip": "트레이스의 총 스팬 수",
       "fieldValueCountsCaption": "개수는 현재 범위에서 이 값을 가진 스팬 수입니다",
+      "fieldValueCountsWholeStreamCaption": "카운트는 필터를 무시하고 현재 범위의 전체 스트림을 포함합니다",
       "errorColumn": "오류",
       "eventsColumn": "이벤트",
       "eventExceptions": "예외 {count}개 | 예외 {count}개",

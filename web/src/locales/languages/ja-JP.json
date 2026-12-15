@@ -19756,6 +19756,7 @@
       "countUnavailable": "合計件数を取得できません",
       "spansColumnTooltip": "トレース内のスパン総数",
       "fieldValueCountsCaption": "件数は現在の範囲でこの値を持つスパンの数です",
+      "fieldValueCountsWholeStreamCaption": "件数はフィルターを無視し、現在の範囲のストリーム全体を対象とします",
       "errorColumn": "エラー",
       "eventsColumn": "イベント",
       "eventExceptions": "{count} 件の例外 | {count} 件の例外",

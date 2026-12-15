@@ -19751,6 +19751,7 @@
       "countUnavailable": "無法取得總數",
       "spansColumnTooltip": "追蹤中的 Span 總數",
       "fieldValueCountsCaption": "計數為目前時間範圍內具有此值的 Span 數",
+      "fieldValueCountsWholeStreamCaption": "計數會忽略您的篩選條件，涵蓋目前時間範圍內的整個串流",
       "errorColumn": "錯誤",
       "eventsColumn": "事件",
       "eventExceptions": "{count} 個例外 | {count} 個例外",

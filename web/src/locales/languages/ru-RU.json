@@ -19756,6 +19756,7 @@
       "countUnavailable": "Общее количество недоступно",
       "spansColumnTooltip": "Всего спанов в трейсе",
       "fieldValueCountsCaption": "Показано количество спанов с этим значением в текущем диапазоне",
+      "fieldValueCountsWholeStreamCaption": "Подсчёты игнорируют ваши фильтры и охватывают весь поток в текущем диапазоне",
       "errorColumn": "Ошибка",
       "eventsColumn": "События",
       "eventExceptions": "{count} исключение | {count} исключений",

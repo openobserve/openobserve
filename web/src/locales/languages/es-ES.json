@@ -19756,6 +19756,7 @@
       "countUnavailable": "Recuento total no disponible",
       "spansColumnTooltip": "Total de spans en la traza",
       "fieldValueCountsCaption": "Los recuentos son spans con este valor, en el rango actual",
+      "fieldValueCountsWholeStreamCaption": "Los recuentos ignoran tus filtros y cubren todo el stream en el rango actual",
       "errorColumn": "Error",
       "eventsColumn": "Eventos",
       "eventExceptions": "{count} excepción | {count} excepciones",
