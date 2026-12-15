@@ -345,32 +345,7 @@ async fn persist_stream_settings(
         .map(|partition| partition.field.clone())
         .collect::<HashSet<_>>();
 
-    let strict_reserved = [TIMESTAMP_COL_NAME, cfg.common.column_all.as_str()];
-    let no_search_reserved = [ALL_VALUES_COL_NAME, ORIGINAL_DATA_COL_NAME];
-    for &reserved in strict_reserved.iter().chain(no_search_reserved.iter()) {
-        if index_set.contains(reserved) {
-            return Err(StreamSettingsError::BadRequest(format!(
-                "field [{reserved}] is reserved and cannot be used for secondary index"
-            )));
-        }
-        if bloom_set.contains(reserved) {
-            return Err(StreamSettingsError::BadRequest(format!(
-                "field [{reserved}] is reserved and cannot be used for bloom filter"
-            )));
-        }
-        if pk_set.contains(reserved) {
-            return Err(StreamSettingsError::BadRequest(format!(
-                "field [{reserved}] is reserved and cannot be used as partition key"
-            )));
-        }
-    }
-    for &reserved in &strict_reserved {
-        if fts_set.contains(reserved) {
-            return Err(StreamSettingsError::BadRequest(format!(
-                "field [{reserved}] is reserved and cannot be used for full text search"
-            )));
-        }
-    }
+    refuse_reserved_fields(&settings)?;
 
     if let Some(name) = fts_set.intersection(&index_set).next() {
         return Err(StreamSettingsError::BadRequest(format!(
@@ -617,6 +592,37 @@ fn normalize_stream_settings(settings: &mut StreamSettings) {
             .index_fields_updated_at
             .retain(|field, _| indexed.contains(field));
     }
+}
+
+fn refuse_reserved_fields(
+    settings: &StreamSettings,
+) -> std::result::Result<(), StreamSettingsError> {
+    let cfg = get_config();
+    let reserved_fields = [
+        TIMESTAMP_COL_NAME,
+        cfg.common.column_all.as_str(),
+        ALL_VALUES_COL_NAME,
+        ORIGINAL_DATA_COL_NAME,
+    ];
+    for reserved in reserved_fields {
+        let lists = |fields: &[String]| fields.iter().any(|field| field == reserved);
+        let usage = if lists(&settings.index_fields) {
+            "be used for secondary index"
+        } else if lists(&settings.bloom_filter_fields) {
+            "be used for bloom filter"
+        } else if settings.partition_keys.iter().any(|p| p.field == reserved) {
+            "be used as partition key"
+        } else if lists(&settings.full_text_search_keys) {
+            // `_all_values` is searched through `index_all_values` alone, and `_original` never is.
+            "be used for full text search"
+        } else {
+            continue;
+        };
+        return Err(StreamSettingsError::BadRequest(format!(
+            "field [{reserved}] is reserved and cannot {usage}"
+        )));
+    }
+    Ok(())
 }
 
 fn dedup_preserve_order(values: &mut Vec<String>) {
@@ -1215,6 +1221,25 @@ mod tests {
         assert!(matches!(refused, StreamSettingsError::BadRequest(_)));
         assert!(validate(FACTS_STREAM, RETENTION_DAYS).is_ok());
         assert!(validate("default", 1).is_ok());
+    }
+
+    #[test]
+    fn test_reserved_fields_are_refused_as_full_text_search_keys() {
+        for reserved in [
+            ORIGINAL_DATA_COL_NAME,
+            ALL_VALUES_COL_NAME,
+            TIMESTAMP_COL_NAME,
+        ] {
+            let settings = StreamSettings {
+                full_text_search_keys: vec![reserved.to_string()],
+                ..Default::default()
+            };
+            let refused = refuse_reserved_fields(&settings);
+            assert!(
+                matches!(refused, Err(StreamSettingsError::BadRequest(ref m)) if m.contains("full text search")),
+                "{reserved}: {refused:?}"
+            );
+        }
     }
 
     use super::*;

@@ -15,7 +15,7 @@
 
 use std::{ops::ControlFlow, sync::Arc};
 
-use config::{meta::sql::OrderBy, utils::sql::AGGREGATE_UDF_LIST};
+use config::{ALL_VALUES_COL_NAME, meta::sql::OrderBy, utils::sql::AGGREGATE_UDF_LIST};
 use datafusion::{common::TableReference, sql::planner::IdentNormalizer};
 use hashbrown::{HashMap, HashSet};
 use infra::schema::SchemaCache;
@@ -38,6 +38,7 @@ pub struct ColumnVisitor<'a> {
     pub is_wildcard: bool,
     pub is_distinct: bool,
     pub has_agg_function: bool,
+    pub references_all_values: bool,
     outer_query_visited: bool,
 }
 
@@ -54,12 +55,14 @@ impl<'a> ColumnVisitor<'a> {
             is_wildcard: false,
             is_distinct: false,
             has_agg_function: false,
+            references_all_values: false,
             outer_query_visited: false,
         }
     }
 
     fn record_column(&mut self, ident: &Ident) {
         let field = IdentNormalizer::default().normalize(ident.clone());
+        self.references_all_values |= field == ALL_VALUES_COL_NAME;
         for (stream, schema) in self.schemas {
             if schema.contains_field(&field) {
                 self.columns
@@ -566,6 +569,33 @@ mod tests {
         ];
         for (sql, expected) in cases {
             assert_eq!(visit_limit(sql), expected, "{sql}");
+        }
+    }
+
+    #[test]
+    fn test_column_visitor_flags_all_values_references() {
+        let schemas = HashMap::from([(
+            TableReference::from("logs"),
+            Arc::new(SchemaCache::new(Schema::new(vec![Field::new(
+                "msg",
+                DataType::Utf8,
+                true,
+            )]))),
+        )]);
+        for (sql, expected) in [
+            ("SELECT * FROM logs WHERE _all_values LIKE '%x%'", true),
+            ("SELECT msg FROM logs WHERE logs._all_values = 'x'", true),
+            ("SELECT msg FROM logs WHERE \"_all_values\" = 'x'", true),
+            ("SELECT * FROM logs WHERE match_all('x')", false),
+            ("SELECT msg FROM logs WHERE msg = '_all_values'", false),
+        ] {
+            let mut statement = Parser::parse_sql(&GenericDialect {}, sql)
+                .unwrap()
+                .pop()
+                .unwrap();
+            let mut visitor = ColumnVisitor::new(&schemas);
+            let _ = statement.visit(&mut visitor);
+            assert_eq!(visitor.references_all_values, expected, "{sql}");
         }
     }
 }

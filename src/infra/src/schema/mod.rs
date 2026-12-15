@@ -509,6 +509,8 @@ pub fn get_stream_setting_fts_fields<T: std::borrow::Borrow<StreamSettings>>(
         Some(settings) => {
             let settings = settings.borrow();
             let mut fields = settings.full_text_search_keys.clone();
+            // older settings may still list them; validation now rejects both
+            fields.retain(|field| field != ORIGINAL_DATA_COL_NAME && field != ALL_VALUES_COL_NAME);
             fields.extend(default_fields);
             if settings.index_all_values {
                 fields.push(ALL_VALUES_COL_NAME.to_string());
@@ -1497,7 +1499,10 @@ mod tests {
     fn test_get_stream_setting_fts_fields_with_settings() {
         // Test with custom FTS fields
         let settings = StreamSettings {
-            full_text_search_keys: vec!["custom_field".to_string()],
+            full_text_search_keys: vec![
+                "custom_field".to_string(),
+                ORIGINAL_DATA_COL_NAME.to_string(),
+            ],
             store_original_data: true,
             index_all_values: true,
             ..Default::default()

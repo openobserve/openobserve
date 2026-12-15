@@ -21,7 +21,7 @@ use ::datafusion::{
     physical_plan::ExecutionPlan,
     prelude::SessionContext,
 };
-use arrow_schema::{DataType, Field, Schema, SchemaRef};
+use arrow_schema::{DataType, Field, FieldRef, Schema, SchemaRef};
 use config::{
     ALL_VALUES_COL_NAME,
     cluster::LOCAL_NODE,
@@ -37,10 +37,7 @@ use datafusion::{
     },
 };
 use datafusion_proto::bytes::physical_plan_from_bytes_with_extension_codec;
-use infra::{
-    errors::{Error, ErrorCodes},
-    schema::unwrap_stream_settings,
-};
+use infra::errors::{Error, ErrorCodes};
 
 use super::{
     redaction::ScanRedaction,
@@ -52,10 +49,7 @@ use crate::{
         distributed::codec::get_physical_extension_codec,
         exec::{DataFusionContextBuilder, register_udf},
         physical_optimizer::{
-            index_optimizer::{
-                index_aggregate_rewrite::aggregate_optimize_rewrite,
-                rewrite_match::plan_has_match_all,
-            },
+            index_optimizer::index_aggregate_rewrite::aggregate_optimize_rewrite,
             sdr_redact::{LiftRedaction, scan_filters, wrap_with_redaction},
         },
         physical_plan::empty_exec::{NewEmptyExec, NewEmptyExecVisitor, ReplaceTableScanExec},
@@ -94,7 +88,7 @@ pub(super) async fn decode_plan(
 
     // Decode physical plan from bytes
     let proto = get_physical_extension_codec();
-    let physical_plan = physical_plan_from_bytes_with_extension_codec(
+    let mut physical_plan = physical_plan_from_bytes_with_extension_codec(
         &req.search_info.plan,
         &ctx.task_ctx(),
         &proto,
@@ -129,16 +123,15 @@ pub(super) async fn decode_plan(
         req.query_identifier.partition
     );
 
-    let full_schema = if plan_has_match_all(&physical_plan) {
-        with_all_values_field(org_id, stream_type, &stream_name, empty_exec.full_schema()).await
-    } else {
-        empty_exec.full_schema()
-    };
-    let physical_plan = if Arc::ptr_eq(&full_schema, &empty_exec.full_schema()) {
-        physical_plan
-    } else {
-        replace_full_schema(physical_plan, &full_schema)?
-    };
+    let mut full_schema = empty_exec.full_schema();
+    if let Some(field) = all_values_field(org_id, stream_type, &stream_name, &full_schema).await {
+        full_schema = Arc::new(Schema::new_with_metadata(
+            [full_schema.fields().to_vec(), vec![field]].concat(),
+            full_schema.metadata().clone(),
+        ));
+        physical_plan = replace_full_schema(physical_plan, &full_schema)?;
+    }
+
     let source = StreamSource {
         stream,
         stream_type,
@@ -329,41 +322,32 @@ fn find_empty_exec(plan: &Arc<dyn ExecutionPlan>) -> Result<NewEmptyExecVisitor,
     Ok(visitor)
 }
 
-/// The leader never plans `_all_values`, so no result returns it; a match_all plan gets it here
-/// for its filter alone, which projects it away after filtering.
-async fn with_all_values_field(
+/// The leader never plans `_all_values`; followers append it so match_all can read it, and an
+/// unprojected scan stays pinned to the leader's columns.
+async fn all_values_field(
     org_id: &str,
     stream_type: StreamType,
     stream_name: &str,
-    full_schema: SchemaRef,
-) -> SchemaRef {
+    full_schema: &SchemaRef,
+) -> Option<FieldRef> {
     if full_schema.index_of(ALL_VALUES_COL_NAME).is_ok() {
-        return full_schema;
+        return None;
     }
-    let Ok(latest) = infra::schema::get(org_id, stream_name, stream_type).await else {
-        return full_schema;
-    };
-    let indexed = unwrap_stream_settings(&latest).is_some_and(|s| s.index_all_values);
-    let Some(field) = latest
-        .field_with_name(ALL_VALUES_COL_NAME)
-        .ok()
-        .filter(|_| indexed)
-    else {
-        return full_schema;
-    };
-    let field = if get_config().common.utf8_view_enabled
-        && matches!(field.data_type(), DataType::Utf8 | DataType::LargeUtf8)
-    {
-        Field::new(field.name(), DataType::Utf8View, field.is_nullable())
+
+    let latest = infra::schema::get(org_id, stream_name, stream_type)
+        .await
+        .ok()?;
+    let field = latest.field_with_name(ALL_VALUES_COL_NAME).ok()?;
+    let data_type = if get_config().common.utf8_view_enabled {
+        DataType::Utf8View
     } else {
-        field.clone()
+        field.data_type().clone()
     };
-    let mut fields = full_schema.fields().to_vec();
-    fields.push(Arc::new(field));
-    Arc::new(Schema::new_with_metadata(
-        fields,
-        full_schema.metadata().clone(),
-    ))
+    Some(Arc::new(Field::new(
+        ALL_VALUES_COL_NAME,
+        data_type,
+        field.is_nullable(),
+    )))
 }
 
 fn replace_full_schema(

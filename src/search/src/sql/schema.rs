@@ -18,11 +18,7 @@ use std::sync::Arc;
 use arrow_schema::FieldRef;
 use config::{
     ALL_VALUES_COL_NAME, ID_COL_NAME, ORIGINAL_DATA_COL_NAME, TIMESTAMP_COL_NAME, get_config,
-    meta::{
-        search::SearchEventType,
-        sql::TableReferenceExt,
-        stream::{StreamSettings, StreamType},
-    },
+    meta::{search::SearchEventType, sql::TableReferenceExt, stream::StreamType},
 };
 use datafusion::{arrow::datatypes::Schema, common::TableReference};
 use hashbrown::{HashMap, HashSet};
@@ -50,7 +46,6 @@ pub fn generate_select_star_schema(
         let table_type = name.get_stream_type(stream_type);
         let mut uds_fields = effective_uds_fields(table_type, &defined_schema_fields);
         uds_fields.remove(&cfg.common.column_all);
-        uds_fields.remove(ALL_VALUES_COL_NAME);
         let uds_present = uds_fields
             .iter()
             .filter(|field| schema.contains_field(field))
@@ -65,7 +60,7 @@ pub fn generate_select_star_schema(
             .get(&name)
             .is_some_and(|cols| cols.contains(&cfg.common.column_all));
         let fts_fields = if need_fst_fields {
-            searchable_fts_fields(&stream_settings)
+            get_stream_setting_fts_fields(&stream_settings)
         } else {
             Vec::new()
         };
@@ -102,12 +97,7 @@ pub fn generate_select_star_schema(
                 need_fst_fields,
                 table_type,
             )
-        } else if schema
-            .schema()
-            .fields()
-            .iter()
-            .any(|field| is_hidden_field(field.name(), keep_original))
-        {
+        } else if !keep_original && schema.contains_field(ORIGINAL_DATA_COL_NAME) {
             schema.schema().fields().iter().cloned().collect()
         } else {
             used_schemas.insert(name, schema);
@@ -115,7 +105,7 @@ pub fn generate_select_star_schema(
         };
         let fields = fields
             .into_iter()
-            .filter(|field| !is_hidden_field(field.name(), keep_original))
+            .filter(|field| keep_original || field.name() != ORIGINAL_DATA_COL_NAME)
             .collect::<Vec<_>>();
         let schema = Arc::new(SchemaCache::new(
             Schema::new(fields).with_metadata(schema.schema().metadata().clone()),
@@ -251,7 +241,7 @@ pub fn generate_schema_fields(
     // 3. add field from full text search
     if has_match_all {
         let stream_settings = infra::schema::unwrap_stream_settings(schema.schema());
-        for fts_field in searchable_fts_fields(&stream_settings) {
+        for fts_field in get_stream_setting_fts_fields(&stream_settings) {
             if schema.field_with_name(&fts_field).is_none() {
                 continue;
             }
@@ -262,14 +252,23 @@ pub fn generate_schema_fields(
     // 4. generate fields
     let mut fields = Vec::with_capacity(columns.len());
     for column in columns {
-        if column == ALL_VALUES_COL_NAME {
-            continue;
-        }
         if let Some(field) = schema.field_with_name(&column) {
             fields.push(field.clone());
         }
     }
     fields
+}
+
+/// Only match_all reads `_all_values`, and followers add it, so the leader never plans it.
+pub fn without_all_values(schema: Schema) -> Schema {
+    let metadata = schema.metadata().clone();
+    let fields = schema
+        .fields()
+        .iter()
+        .filter(|field| field.name() != ALL_VALUES_COL_NAME)
+        .cloned()
+        .collect::<Vec<_>>();
+    Schema::new_with_metadata(fields, metadata)
 }
 
 // check if has original column in sql
@@ -285,18 +284,6 @@ pub fn has_original_column(
         }
     }
     has_original_column
-}
-
-fn is_hidden_field(name: &str, keep_original: bool) -> bool {
-    name == ALL_VALUES_COL_NAME || (!keep_original && name == ORIGINAL_DATA_COL_NAME)
-}
-
-/// Followers add `_all_values` to their scan schema for the match_all filter alone, so no
-/// leader schema carries it.
-fn searchable_fts_fields(settings: &Option<StreamSettings>) -> Vec<String> {
-    let mut fields = get_stream_setting_fts_fields(settings);
-    fields.retain(|field| field != ALL_VALUES_COL_NAME);
-    fields
 }
 
 fn project_user_defined_schema(
@@ -1026,15 +1013,18 @@ mod tests {
             "settings".to_string(),
             config::utils::json::to_string(&settings).unwrap(),
         )]);
-        let schema = Arc::new(SchemaCache::new(Schema::new_with_metadata(
-            vec![
-                Field::new(TIMESTAMP_COL_NAME, DataType::Int64, false),
-                Field::new("msg", DataType::Utf8, true),
-                Field::new(ORIGINAL_DATA_COL_NAME, DataType::Utf8, true),
-                Field::new(ALL_VALUES_COL_NAME, DataType::Utf8, true),
-            ],
-            metadata,
+        let schema = Arc::new(SchemaCache::new(without_all_values(
+            Schema::new_with_metadata(
+                vec![
+                    Field::new(TIMESTAMP_COL_NAME, DataType::Int64, false),
+                    Field::new("msg", DataType::Utf8, true),
+                    Field::new(ORIGINAL_DATA_COL_NAME, DataType::Utf8, true),
+                    Field::new(ALL_VALUES_COL_NAME, DataType::Utf8, true),
+                ],
+                metadata,
+            ),
         )));
+        assert!(schema.schema().metadata().contains_key("settings"));
         let names = |fields: Vec<FieldRef>| {
             let mut names = fields.iter().map(|f| f.name().clone()).collect::<Vec<_>>();
             names.sort();
@@ -1065,7 +1055,7 @@ mod tests {
             let case = format!("referenced={referenced} match_all={match_all} {event:?}");
             assert_eq!(names(fields), expected, "{case}");
         }
-        let columns = HashSet::from(["msg".into(), ALL_VALUES_COL_NAME.into()]);
+        let columns = HashSet::from(["msg".into()]);
         let fields = generate_schema_fields(columns, &schema, true);
         assert_eq!(names(fields), ["_timestamp", "msg"]);
     }
@@ -1076,6 +1066,8 @@ mod tests {
         let settings = config::meta::stream::StreamSettings {
             store_original_data: true,
             defined_schema_fields: vec!["msg".to_string()],
+            // a stored setting from before validation refused it
+            full_text_search_keys: vec![ORIGINAL_DATA_COL_NAME.to_string()],
             ..Default::default()
         };
         let metadata = std::collections::HashMap::from([(
@@ -1092,8 +1084,12 @@ mod tests {
             metadata,
         )));
         let columns = HashMap::from([(name.clone(), HashSet::from(["msg".to_string()]))]);
-        for (event, keeps_original) in [(Some(SearchEventType::DerivedStream), true), (None, false)]
-        {
+        let derived = Some(SearchEventType::DerivedStream);
+        for (event, match_all, keeps_original) in [
+            (derived, false, true),
+            (None, false, false),
+            (None, true, false),
+        ] {
             let used = generate_select_star_schema(
                 HashMap::from([(name.clone(), schema.clone())]),
                 &columns,
@@ -1101,12 +1097,13 @@ mod tests {
                 false,
                 StreamType::Logs,
                 &event,
-                false,
+                match_all,
             );
             let schema = used[&name].schema();
-            assert!(schema.field_with_name("other").is_err(), "{event:?}");
+            let case = format!("{event:?} match_all={match_all}");
+            assert!(schema.field_with_name("other").is_err(), "{case}");
             let has_original = schema.field_with_name(ORIGINAL_DATA_COL_NAME).is_ok();
-            assert_eq!(has_original, keeps_original, "{event:?}");
+            assert_eq!(has_original, keeps_original, "{case}");
         }
     }
 
