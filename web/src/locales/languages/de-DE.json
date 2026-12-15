@@ -1552,7 +1552,6 @@
     "autoRefreshWithValue": "Automatische Aktualisierung: {value}",
     "autoRefreshTrigger": "Automatisch: {interval}",
     "searchHistory": "Suchverlauf",
-    "usageCostHistory": "Nutzungs- und Kostenverlauf",
     "createScheduledSearch": "Geplante Suche erstellen",
     "listScheduledSearch": "Geplante Suche auflisten",
     "scheduleSearchJob": "Jobsuche planen",
@@ -20354,11 +20353,11 @@
     "select_detect_at_option": "Bitte wählen Sie eine Option für „Erkennen bei“"
   },
   "search_history": {
-    "title": "Nutzungs- und Kostenverlauf",
+    "title": "Suchverlauf",
     "get_history": "Verlauf abrufen",
     "executed_at": "Ausgeführt am",
     "sql_query": "SQL-Abfrage",
-    "delayMessage": "Der Nutzungs- und Kostenverlauf kann sich verzögern um"
+    "delayMessage": "Der Suchverlauf kann verzögert sein um"
   },
   "correlation": {
     "alertMarker": "Alarm",
@@ -26066,7 +26065,7 @@
       "nodes": "Knoten",
       "modelPricing": "Preismodell",
       "searchSchedulers": "Scheduler suchen",
-      "searchHistory": "Nutzungs- und Kostenverlauf",
+      "searchHistory": "Suchverlauf",
       "sessions": "Sessions",
       "evalTemplates": "Online-Evals — Vorlagen",
       "scorers": "Online-Evals — Scorer",
@@ -26161,7 +26160,7 @@
       "alertSourcesRefresh": "Liste aktualisieren",
       "alertTemplatesAdd": "Neue Vorlage hinzufügen",
       "alertTemplatesRefresh": "Liste aktualisieren",
-      "logsSearchHistory": "Nutzungs- und Kostenverlauf öffnen",
+      "logsSearchHistory": "Suchverlauf öffnen",
       "alertsImport": "Alarm importieren",
       "panelEditorRun": "Abfrage ausführen/anwenden",
       "panelEditorSave": "Speichern und weiter bearbeiten",
