@@ -61,6 +61,19 @@ describe("llmAgentFilter", () => {
     );
   });
 
+  it("selects a named agent together with its subagents when the stream stores the root agent", () => {
+    const agent = { ...agentWithId, id: null, tracks_subagents: true };
+    expect(buildAgentTraceFilter(agent, "default")).toBe(
+      "(gen_ai_root_agent_name = 'support-agent' OR " +
+        "(gen_ai_root_agent_name IS NULL AND gen_ai_agent_name = 'support-agent')) " +
+        `AND ${ENV_LESS}`,
+    );
+    // An agent with a stable id keeps its id predicate.
+    expect(buildAgentTraceFilter({ ...agentWithId, tracks_subagents: true }, "default")).toBe(
+      `gen_ai_agent_id = 'agent-123' AND ${ENV_LESS}`,
+    );
+  });
+
   it("escapes single quotes in the agent value", () => {
     expect(
       buildAgentTraceFilter({ ...agentWithId, id: null, name: "o'brien" }, "default"),

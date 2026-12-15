@@ -33,6 +33,9 @@ export function agentOptionKey(agent: GenAiAgentListItem): string {
  * it where appropriate, or an empty string when no agent is selected.
  *
  *   (gen_ai_agent_name = '<name>' OR ((gen_ai_agent_name IS NULL OR gen_ai_agent_name = '') AND gen_ai_agent_id = '<name>'))
+ *
+ * An agent whose stream tracks subagents also selects their spans, which name it in
+ * gen_ai_root_agent_name; spans stored before that column existed match by name.
  */
 export function buildAgentTraceFilter(
   agent: GenAiAgentListItem | null | undefined,
@@ -42,8 +45,11 @@ export function buildAgentTraceFilter(
   // The picker shows names, and one id can carry several (a renamed agent): scoping by id would mix them under one name.
   const name = sqlLiteral(agent.name);
   // An id-only agent is listed under its id as the name, and ingest writes no name onto its spans.
+  const byName = `(gen_ai_agent_name = ${name} OR ((gen_ai_agent_name IS NULL OR gen_ai_agent_name = '') AND gen_ai_agent_id = ${name}))`;
   const clauses = [
-    `(gen_ai_agent_name = ${name} OR ((gen_ai_agent_name IS NULL OR gen_ai_agent_name = '') AND gen_ai_agent_id = ${name}))`,
+    agent.tracks_subagents
+      ? `(gen_ai_root_agent_name = ${name} OR (gen_ai_root_agent_name IS NULL AND ${byName}))`
+      : byName,
   ];
   // env/version filter on the CANONICAL columns the registry writes back onto
   // every discovered span (gen_ai_agent_env / gen_ai_agent_version) — stable

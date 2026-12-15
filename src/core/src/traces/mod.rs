@@ -185,6 +185,7 @@ type AgentObservationBuffer = Option<std::convert::Infallible>;
 struct CanonicalAgentFields {
     agent_name: Option<String>,
     agent_id: Option<String>,
+    root_agent: Option<String>,
     env: Option<String>,
     version: Option<String>,
 }
@@ -310,9 +311,17 @@ fn collect_gen_ai_agent_observation(
                 record_val,
                 mapping_config,
             )?;
+        // The observation names the root agent; the span keeps its own name and id.
+        let span_field = |field: &str| {
+            record_val
+                .get(field)
+                .and_then(|value| value.as_str())
+                .map(str::to_string)
+        };
         let canonical_fields = CanonicalAgentFields {
-            agent_name: observation.agent_name.clone(),
-            agent_id: observation.agent_id.clone(),
+            agent_name: span_field("gen_ai_agent_name"),
+            agent_id: span_field("gen_ai_agent_id"),
+            root_agent: span_field(config::meta::traces::GEN_AI_ROOT_AGENT_NAME_COLUMN),
             env: observation.env.clone(),
             version: observation.version.clone(),
         };
@@ -359,6 +368,12 @@ fn restore_canonical_agent_fields(
     }
     if let Some(agent_id) = fields.agent_id {
         record_val.insert("gen_ai_agent_id".to_string(), json::json!(agent_id));
+    }
+    if let Some(root_agent) = fields.root_agent {
+        record_val.insert(
+            config::meta::traces::GEN_AI_ROOT_AGENT_NAME_COLUMN.to_string(),
+            json::json!(root_agent),
+        );
     }
     if let Some(env) = fields.env {
         record_val.insert("gen_ai_agent_env".to_string(), json::json!(env));
@@ -2289,6 +2304,7 @@ mod tests {
             Some(super::CanonicalAgentFields {
                 agent_name: Some("o2_ai_agent".to_string()),
                 agent_id: None,
+                root_agent: None,
                 env: Some("production".to_string()),
                 version: Some("0.1.0".to_string()),
             }),

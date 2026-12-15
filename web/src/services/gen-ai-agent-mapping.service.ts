@@ -119,6 +119,8 @@ export interface GenAiAgentListItem {
   version?: string | null;
   first_seen?: number | null;
   last_seen?: number | null;
+  /** The source stream stores `gen_ai_root_agent_name`, so the agent's filter can roll up its subagents. */
+  tracks_subagents?: boolean;
 }
 
 export interface GenAiAgentListResponse {
@@ -220,6 +222,7 @@ const genAiAgentMappingService = {
           version: typeof agent.version === "string" ? agent.version : null,
           first_seen: typeof agent.first_seen === "number" ? agent.first_seen : null,
           last_seen: typeof agent.last_seen === "number" ? agent.last_seen : null,
+          tracks_subagents: agent.tracks_subagents === true,
         })),
     };
   },
