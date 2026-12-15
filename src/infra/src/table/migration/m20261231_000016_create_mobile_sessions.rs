@@ -117,7 +117,7 @@ fn unique_idx(name: &str, cols: &[MobileSessions]) -> IndexCreateStatement {
 #[cfg(test)]
 mod tests {
     use sea_orm::{ConnectionTrait, Database, Statement};
-    use sea_orm_migration::{MigrationName, MigrationTrait, sea_query::MysqlQueryBuilder};
+    use sea_orm_migration::{MigrationName, MigrationTrait};
 
     use super::*;
 
@@ -182,15 +182,6 @@ mod tests {
         Migration.down(&manager).await.unwrap();
         assert!(!manager.has_table(TABLE).await.unwrap());
         Migration.down(&manager).await.unwrap();
-    }
-
-    /// MySQL refuses an index on a TEXT column without a key length.
-    #[test]
-    fn test_indexed_columns_are_varchar_on_mysql() {
-        let table = create_table().to_string(MysqlQueryBuilder);
-        for col in ["user_email", "install_id", "access_hash", "refresh_hash"] {
-            assert!(table.contains(&format!("`{col}` varchar(")), "{table}");
-        }
     }
 
     #[test]

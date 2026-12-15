@@ -99,6 +99,14 @@ pub struct PairTokens {
     pub orgs: Vec<OrgRef>,
 }
 
+/// Endpoint 3's 200 for OpenAPI: `PairPending` before the web approves, `PairTokens` after.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[serde(untagged)]
+pub enum PairAnswerBody {
+    Pending(PairPending),
+    Tokens(PairTokens),
+}
+
 /// Endpoint 5's answer: a new pair, once (A2b-R3).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
 pub struct RefreshedTokens {
@@ -419,7 +427,7 @@ impl AppCall {
     description = "No session: the `X-O2-Proof-Timestamp` and `X-O2-Proof` headers must hold a proof made with `device_public_key`.",
     request_body(content = PairRequest, content_type = "application/json"),
     responses(
-        (status = 200, description = "`PairPending` before approval, `PairTokens` after", content_type = "application/json", body = PairTokens),
+        (status = 200, description = "`PairPending` before approval, `PairTokens` after", content_type = "application/json", body = PairAnswerBody),
         (status = 400, description = "`invalid_request`", content_type = "application/json", body = PairingError),
         (status = 401, description = "`proof_invalid`, or `proof_clock_skew` with `server_time`", content_type = "application/json", body = PairingError),
         (status = 410, description = "`code_unusable`", content_type = "application/json", body = PairingError),
@@ -549,7 +557,7 @@ pub async fn refresh_token(ip: Option<Extension<RealIp>>, req: Request) -> Respo
     tag = "OnCall",
     operation_id = "RecordMobilePushReceipt",
     summary = "Report that a page or test push reached, rang or was confirmed on this phone",
-    security(()),
+    security(("Authorization" = [])),
     description = "Needs `Authorization: Bearer o2m.…` and a proof made with the session's device key. `at` is Unix milliseconds in server time.",
     request_body(content = ReceiptRequest, content_type = "application/json"),
     responses(
@@ -581,7 +589,7 @@ pub async fn receipts(req: Request) -> Response {
     tag = "OnCall",
     operation_id = "AcknowledgeFromMobileApp",
     summary = "Acknowledge a page this phone was sent; never takes it from its holder",
-    security(()),
+    security(("Authorization" = [])),
     description = "Needs `Authorization: Bearer o2m.…` and a proof made with the session's device key. Every 403 carries a `message` to show.",
     request_body(content = PhoneAckRequest, content_type = "application/json"),
     responses(

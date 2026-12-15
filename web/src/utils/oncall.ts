@@ -2296,16 +2296,20 @@ export function kindLabelKey(kind: string): I18nKey {
 /** Within this many days a coming sign-out is worth saying (MD-22). */
 const SIGN_OUT_WARN_DAYS = 14;
 
+/** The plain line for each `disabled_reason` the server writes; any other reads "Not reachable". */
+const UNREACHABLE_KEYS: Record<string, string> = {
+  app_removed: "oncall.deviceUnreachableAppRemoved",
+  replaced: "oncall.deviceUnreachableReplaced",
+};
+
 /** A phone's status chip: the first of not reachable, not verified, not loud, else verified. [pure] */
 export function deviceStatus(
   view: Pick<DeviceView, "verified_at" | "disabled_reason" | "not_loud">,
   t: TranslateFn,
 ): { label: I18nText; variant: BadgeVariant } {
   if (view.disabled_reason) {
-    return {
-      label: t("oncall.deviceUnreachable", { reason: raw(view.disabled_reason) }),
-      variant: "error-soft",
-    };
+    const key = UNREACHABLE_KEYS[view.disabled_reason] ?? "oncall.deviceUnreachable";
+    return { label: t(key), variant: "error-soft" };
   }
   if (!view.verified_at) return { label: t("oncall.deviceUnverified"), variant: "amber-soft" };
   if (view.not_loud) return { label: t("oncall.deviceNotLoud"), variant: "warning-soft" };

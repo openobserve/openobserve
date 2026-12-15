@@ -2870,12 +2870,14 @@ describe("mobile app lines (A6)", () => {
 
   /// A6-R8: the first true of disabled, unverified, not loud names the phone's status.
   it.each([
-    [{ disabled_reason: "app_removed" }, "Not reachable: app_removed", "error-soft"],
+    [{ disabled_reason: "app_removed" }, "Not reachable: the app was removed", "error-soft"],
     [
       { disabled_reason: "app_removed", verified_at: null },
-      "Not reachable: app_removed",
+      "Not reachable: the app was removed",
       "error-soft",
     ],
+    [{ disabled_reason: "replaced" }, "Not reachable: replaced by a newer phone", "error-soft"],
+    [{ disabled_reason: "a_newer_reason" }, "Not reachable", "error-soft"],
     [{ verified_at: null }, "Not verified: send a test and tap It rang", "amber-soft"],
     [{ not_loud: true }, "Reachable, not loud", "warning-soft"],
     [{}, "Verified", "success-soft"],

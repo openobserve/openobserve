@@ -212,6 +212,20 @@ async fn spend_into_session_in<C: TransactionTrait>(
     now: i64,
 ) -> Result<Option<String>, errors::Error> {
     let txn = db.begin().await?;
+    // A repeat pick-up re-issues only while the code's session lives, so it cannot undo a sign-out.
+    let earlier = Entity::find_by_id(code_id)
+        .one(&txn)
+        .await?
+        .and_then(|code| code.spent_by_session);
+    if let Some(earlier) = earlier {
+        let live = super::entity::mobile_sessions::Entity::find_by_id(earlier)
+            .one(&txn)
+            .await?
+            .is_some_and(|s| s.revoked_at.is_none());
+        if !live {
+            return Ok(None);
+        }
+    }
     super::mobile_sessions::purge_ended_in(&txn, &session.user_email, now).await?;
     let session_id = super::mobile_sessions::upsert_in(&txn, session).await?;
     let spent = Entity::update_many()
@@ -600,6 +614,50 @@ mod tests {
         );
         let kept = get_by_access_hash_in(&db, &hash_secret("o2m.old")).await;
         assert!(kept.unwrap().is_some(), "the purge rolled back");
+    }
+
+    /// A2a-R9: a repeat pick-up re-issues only while the code's session is live, not once revoked.
+    #[tokio::test]
+    async fn test_a_repeat_pickup_does_not_revive_a_revoked_session() {
+        let db = db().await;
+        put(&db, code("c_1", "ana@o2.ai", NOW)).await;
+        claim_in(&db, "c_1", &claim_of("i_1", "k1"), 42, NOW)
+            .await
+            .unwrap();
+        approve_in(&db, "c_1", NOW).await.unwrap();
+        let issue = |id: &str, access: &str| {
+            MobileSession::issue(
+                id,
+                "ana@o2.ai",
+                &SessionDevice::from(&claim_of("i_1", "k1")),
+                access,
+                &format!("{access}.r"),
+                NOW,
+            )
+        };
+        let first = spend_into_session_in(&db, "c_1", &issue("s_1", "o2m.a"), NOW).await;
+        assert_eq!(first.unwrap().as_deref(), Some("s_1"));
+        let retry = spend_into_session_in(&db, "c_1", &issue("s_2", "o2m.b"), NOW + 1).await;
+        assert_eq!(
+            retry.unwrap().as_deref(),
+            Some("s_1"),
+            "a lost answer is picked up again"
+        );
+
+        crate::table::mobile_sessions::revoke_install_in(&db, "ana@o2.ai", "i_1", NOW + 2)
+            .await
+            .unwrap();
+        let revived = spend_into_session_in(&db, "c_1", &issue("s_3", "o2m.c"), NOW + 3).await;
+        assert_eq!(
+            revived.unwrap(),
+            None,
+            "a signed-out session stays signed out"
+        );
+        let stored = get_by_access_hash_in(&db, &hash_secret("o2m.b"))
+            .await
+            .unwrap()
+            .expect("the session row");
+        assert_eq!(stored.revoked_at, Some(NOW + 2));
     }
 
     /// A2a-R1: an org delete removes that org's codes only.

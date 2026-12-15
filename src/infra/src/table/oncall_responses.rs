@@ -176,7 +176,7 @@ async fn acknowledge_in(
     id: &str,
     user_email: &str,
     previous_holder: Option<&str>,
-) -> Result<Option<Response>, errors::Error> {
+) -> Result<Option<(Response, bool)>, errors::Error> {
     let now = now_micros();
     let mut query = oncall_responses::Entity::update_many()
         .col_expr(
@@ -209,11 +209,13 @@ async fn acknowledge_in(
         return Ok(None);
     }
     // Read back whether we won or lost: after a lost race, "who has it now" is somebody else.
+    let written = result.rows_affected == 1;
     Ok(oncall_responses::Entity::find_by_id(id)
         .filter(oncall_responses::Column::OrgId.eq(org_id))
         .one(client)
         .await?
-        .and_then(to_response))
+        .and_then(to_response)
+        .map(|response| (response, written)))
 }
 
 fn to_event(m: oncall_response_events::Model) -> Option<ResponseEvent> {
@@ -1317,8 +1319,8 @@ pub async fn team_page(org_id: &str, id: &str) -> Result<Option<TeamPage>, error
     Ok(row.map(team_page_of_row))
 }
 
-/// Acknowledges a record. Returns `None` if it is gone, and the unchanged record
-/// if somebody already took it.
+/// Acknowledges a record. Returns `None` if it is gone, else the record and whether this call
+/// acknowledged it; `false` with the unchanged record if somebody already took it.
 ///
 /// First ack wins, decided by the database rather than this process: the state
 /// filter is part of the UPDATE, so of two responders clicking at once exactly
@@ -1331,7 +1333,7 @@ pub async fn acknowledge(
     org_id: &str,
     id: &str,
     user_email: &str,
-) -> Result<Option<Response>, errors::Error> {
+) -> Result<Option<(Response, bool)>, errors::Error> {
     let client = get_orm_client_rw().await;
     acknowledge_in(client, org_id, id, user_email, None).await
 }
@@ -1350,6 +1352,7 @@ pub async fn take_over_acknowledgement(
         Some(previous_holder),
     )
     .await
+    .map(|taken| taken.map(|(response, _)| response))
 }
 
 /// The states a record is still climbing its ladder in. Mirrors
