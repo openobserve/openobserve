@@ -581,6 +581,9 @@ export default defineComponent({
       });
     };
 
+    // A bar gauge draws each row at its 0-1 fill against a row axis, so an alert reads the row's own value.
+    const isBarGauge = () => props.data?.chartType === "bar-gauge";
+
     // Handle ECharts contextmenu event when clicking on data points
     const handleContextMenu = (params: any) => {
       if (isLineStrokeEvent(params)) {
@@ -619,7 +622,9 @@ export default defineComponent({
       let dataPointValue = null;
 
       // For bar and line charts, get the value from the data
-      if (params.value !== undefined && params.value !== null) {
+      if (isBarGauge()) {
+        dataPointValue = params.data?.rawValue;
+      } else if (params.value !== undefined && params.value !== null) {
         // For array format [x, y], take y value
         if (Array.isArray(params.value)) {
           dataPointValue = params.value[1] !== undefined ? params.value[1] : params.value[0];
@@ -749,6 +754,27 @@ export default defineComponent({
       );
     };
 
+    const cursorPixel = (event: MouseEvent): PixelPoint | null => {
+      const rect = chartRef.value?.getBoundingClientRect();
+      return rect ? [event.clientX - rect.left, event.clientY - rect.top] : null;
+    };
+
+    const openBarGaugeRowAlert = (event: MouseEvent, option: any) => {
+      const pixel = cursorPixel(event);
+      const point = pixel ? chart?.convertFromPixel({ gridIndex: 0 }, pixel) : null;
+      const row = Array.isArray(point)
+        ? point[option?.yAxis?.[0]?.type === "category" ? 1 : 0]
+        : -1;
+      const value = (option?.series ?? [])
+        .map((series: any) => series?.data?.[row]?.rawValue)
+        .find((rawValue: unknown) => rawValue !== undefined);
+      // No row under the cursor has no threshold to offer, so the browser keeps its own menu.
+      if (typeof value !== "number") return;
+      event.preventDefault();
+      event.stopPropagation();
+      emit("domcontextmenu", { x: event.clientX, y: event.clientY, value });
+    };
+
     // Handle native DOM contextmenu event for alert creation
     // This handles right-clicks anywhere on the chart (including empty space)
     const handleNativeContextMenu = async (event: MouseEvent) => {
@@ -760,6 +786,10 @@ export default defineComponent({
       const chartType = option?.series?.[0]?.type;
 
       if (!chartType || !CONTEXT_MENU_SERIES_TYPES.includes(chartType)) {
+        return;
+      }
+      if (isBarGauge()) {
+        openBarGaugeRowAlert(event, option);
         return;
       }
 
