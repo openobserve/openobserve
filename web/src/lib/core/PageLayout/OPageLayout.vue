@@ -255,8 +255,8 @@ const props = withDefaults(
     titleOverflow?: "truncate" | "visible";
     /** Forwarded to OPageHeader: desktop renders #actions-overflow before #actions. */
     overflowFirst?: boolean;
-    /** Forwarded to OPageHeader: the title keeps a 10rem floor at every width. */
-    titleMinWidth?: boolean;
+    /** Forwarded to OPageHeader: the title keeps a 10rem floor at every width, or its whole text with "content". */
+    titleMinWidth?: boolean | "content";
     /** Forwarded to OPageHeader: in a wrapping row the title and its trail keep 24rem. */
     trailMinWidth?: boolean;
     // Body

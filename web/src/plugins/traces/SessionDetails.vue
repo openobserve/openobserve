@@ -22,7 +22,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         class="session-details bg-card-glass-bg"
         data-test="session-detail-header"
         :title="t('traces.sessionDetail.pageTitle')"
-        title-min-width
+        title-min-width="content"
         trail-min-width
         :back="{
           label: t('aiObservability.nav.sessions'),

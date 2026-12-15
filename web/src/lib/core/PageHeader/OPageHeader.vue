@@ -122,14 +122,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <div
           class="flex min-w-0 flex-col justify-center"
           :class="[
-            titleOverflow === 'visible'
+            titleOverflow === 'visible' || titleMinWidth === 'content'
               ? ''
               : hasTabs() && !tabsBelow
                 ? 'shrink-0 max-md:shrink'
                 : statusComponent
                   ? ''
                   : 'md:max-lg:min-w-32 md:@max-4xl/page:min-w-32',
-            titleMinWidth ? 'min-w-40' : '',
+            titleMinWidth === 'content' ? 'shrink-0' : titleMinWidth ? 'min-w-40' : '',
           ]"
         >
           <div class="flex min-w-0 items-center gap-1.5">
@@ -313,8 +313,8 @@ const props = withDefaults(
     titleOverflow?: "truncate" | "visible";
     /** Render #actions-overflow BEFORE #actions on desktop, so a trailing primary CTA stays last. */
     overflowFirst?: boolean;
-    /** Keep the title at least 10rem wide at every width, for a #title-trail that competes for the row. */
-    titleMinWidth?: boolean;
+    /** Keep the title at least 10rem wide at every width, for a #title-trail that competes for the row; "content" keeps a short fixed title whole so the trail shrinks instead. */
+    titleMinWidth?: boolean | "content";
     /** In a wrapping row, give the title and its #title-trail 24rem, so the actions wrap below instead of squeezing the trail. */
     trailMinWidth?: boolean;
     /** Put the actions on their own line below the xl viewport, for a subtitle too dense to share the row. */

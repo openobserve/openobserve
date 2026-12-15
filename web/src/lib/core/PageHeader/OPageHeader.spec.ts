@@ -170,6 +170,17 @@ describe("OPageHeader with a status", () => {
     header.unmount();
   });
 
+  it("keeps a short fixed title whole with content, so the trail shrinks instead", () => {
+    const header = mount(OPageHeader, {
+      props: { title: raw("Session detail"), titleMinWidth: "content" },
+      global: { plugins: [i18n, createRouter({ history: createMemoryHistory(), routes: [] })] },
+    });
+    const className = header.find("h1").element.closest(".flex-col")!.className;
+    expect(className).toContain("shrink-0");
+    expect(className).not.toContain("min-w-40");
+    header.unmount();
+  });
+
   const trailBlock = (props: Record<string, unknown>) => {
     const header = mount(OPageHeader, {
       props: { title: raw("Session detail"), titleMinWidth: true, ...props },
