@@ -55,7 +55,8 @@ use crate::{
             service_account::ServiceAccountCreateResponse,
             user::{
                 EXISTING_SSO_ACCOUNT_ADDED, ExistingSsoAccountAdded, UpdateUser, UserList,
-                UserOrgRole, UserRequest, UserResponse, UserUpdateMode,
+                UserOrgRole, UserRequest, UserResponse, UserRoleRequest, UserUpdateMode,
+                builtin_role,
             },
         },
     },
@@ -70,6 +71,8 @@ const NEW_SERVICE_ACCOUNT_DOMAIN: &str = "@sa.internal";
 const SYSTEM_IDENTITY_DOMAIN: &str = "openobserve.internal";
 const MCP_CUT_OFF_REFUSED: &str =
     "The user was not removed because their MCP access could not be revoked. Try again";
+pub const ROOT_ROLE_REFUSED: &str = "Root user role cannot be updated";
+pub const SRE_AGENT_ROLE_REFUSED: &str = "SRE Agent role cannot be assigned via API";
 
 /// The account kind a removal endpoint acts on; any other membership answers as not found.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -133,6 +136,15 @@ fn existing_sso_account_added() -> Response {
         message: EXISTING_SSO_ACCOUNT_ADDED.to_string(),
         existing_sso_account: true,
     })
+}
+
+/// The refusal for a parsed base role the API never assigns.
+fn base_role_refusal(base_role: &UserRole, is_email_root: bool) -> Option<&'static str> {
+    match base_role {
+        UserRole::Root if !is_email_root => Some(ROOT_ROLE_REFUSED),
+        UserRole::SreAgent => Some(SRE_AGENT_ROLE_REFUSED),
+        _ => None,
+    }
 }
 
 fn redact_token(token: &str) -> String {
@@ -347,6 +359,18 @@ pub async fn create_new_user(mut db_user: DBUser, id: Option<String>) -> Result<
     Ok(())
 }
 
+/// Refuses Root or SreAgent, named or applied as the default role for an unknown name. Root's own
+/// record skips the Root check: the OSS build re-sends its Root role on every update.
+pub fn api_role_refusal(role: &UserRoleRequest, is_email_root: bool) -> Option<&'static str> {
+    [
+        builtin_role(&role.role),
+        Some(UserOrgRole::from(role).base_role),
+    ]
+    .into_iter()
+    .flatten()
+    .find_map(|base_role| base_role_refusal(&base_role, is_email_root))
+}
+
 pub async fn update_user(
     org_id: &str,
     email: &str,
@@ -378,16 +402,12 @@ pub async fn update_user(
         return Ok(MetaHttpResponse::bad_request("Root user cannot be updated"));
     }
 
-    // Nobody can update role to root user role
-    if !is_email_root
-        && user
-            .role
-            .as_ref()
-            .is_some_and(|role_req| role_req.role.eq(&UserRole::Root.to_string()))
+    if let Some(msg) = user
+        .role
+        .as_ref()
+        .and_then(|role| api_role_refusal(role, is_email_root))
     {
-        return Ok(MetaHttpResponse::bad_request(
-            "Root user role cannot be updated",
-        ));
+        return Ok(MetaHttpResponse::bad_request(msg));
     }
 
     let existing_user = if is_email_root {
@@ -819,6 +839,9 @@ pub async fn add_user_to_org(
 ) -> Result<Response, Error> {
     if !is_valid_email(email) {
         return Ok(MetaHttpResponse::bad_request("Invalid email"));
+    }
+    if let Some(msg) = base_role_refusal(&role.base_role, false) {
+        return Ok(MetaHttpResponse::bad_request(msg));
     }
     let email = email.trim();
     let existing_user = db::user::get_user_record(email).await;
@@ -1285,7 +1308,7 @@ pub async fn remove_user_from_org_with(
         return Ok(not_found());
     };
 
-    if is_root_user(user.email.as_str()) || initiating_user.email == email_id {
+    if is_root_user(user.email.as_str()) || initiating_user.email.eq_ignore_ascii_case(email_id) {
         return Ok(MetaHttpResponse::forbidden("Not Allowed"));
     }
     // Resolved now: the users row may be gone by the time shares are revoked.
@@ -2877,6 +2900,20 @@ mod tests {
                 .unwrap();
             assert_eq!(resp.status(), http::StatusCode::OK, "{email}");
         }
+    }
+
+    #[tokio::test]
+    async fn test_an_admin_with_a_mixed_case_email_cannot_remove_themselves() {
+        let _guard = set_up().await;
+        // A legacy row keeps its capitals while the users route lowercases the path email.
+        let stored = "Self-Remover@Example.com";
+        create_member(stored, &[("dummy", UserRole::Admin)]).await;
+        let resp =
+            remove_user_from_org("dummy", &stored.to_lowercase(), stored, RemovalTarget::User)
+                .await
+                .unwrap();
+        assert_eq!(resp.status(), http::StatusCode::FORBIDDEN);
+        assert_eq!(membership_orgs(stored).await, vec!["dummy".to_string()]);
     }
 
     #[tokio::test]

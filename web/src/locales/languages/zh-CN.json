@@ -670,7 +670,8 @@
     },
     "noSavedAutoResolve": {
       "title": "暂无已保存的 AutoResolve",
-      "description": "打开已完成的运行并选择“保存为 AutoResolve”，即可再次运行其目标，或在告警触发时启动它。"
+      "description": "保存目标以便再次运行，或在告警触发时启动它。",
+      "action": "新建 AutoResolve"
     }
   },
   "accessBoundary": {
@@ -1552,7 +1553,6 @@
     "autoRefreshWithValue": "自动刷新：{value}",
     "autoRefreshTrigger": "自动：{interval}",
     "searchHistory": "搜索历史",
-    "usageCostHistory": "用量与成本历史",
     "createScheduledSearch": "创建预设搜索",
     "listScheduledSearch": "列出预设搜索",
     "scheduleSearchJob": "安排搜索作业",
@@ -13177,6 +13177,84 @@
       "destination": "目标",
       "alert": "告警"
     },
+    "autoresolve": {
+      "label": "AutoResolve",
+      "scheduledOnly": "AutoResolve 从定时告警启动。",
+      "chip": "此告警会启动 {count} 个 AutoResolve：{names} | 此告警会启动 {count} 个 AutoResolve：{names}",
+      "deleteWarning": "此告警会启动 {count} 个 AutoResolve：{names}。AutoResolve 仍会保存，并保留其其他告警。此后此告警不会再启动它。 | 此告警会启动 {count} 个 AutoResolve：{names}。AutoResolve 仍会保存，并保留其其他告警。此后此告警不会再启动它。",
+      "cloneNote": "AutoResolve 不会被复制。克隆项初始不包含任何 AutoResolve。保存后再附加一个。",
+      "saveFirst": "请先保存告警，然后在此处或从告警列表中附加 AutoResolve。",
+      "drawer": {
+        "title": "{alert} 的 AutoResolve",
+        "subtitle": "此处的更改会立即保存",
+        "forAlert": "针对 {alert}",
+        "swapTitle": "替换 {name}",
+        "editTitle": "编辑 {name}",
+        "editSubtitle": "从 {count} 个告警启动 | 从 {count} 个告警启动",
+        "editStartsFromHint": "在 AutoResolve 页面添加或移除告警。"
+      },
+      "block": {
+        "attached": "已附加 · {count}",
+        "addAnother": "再添加一个",
+        "loadFailed": "无法加载此告警的 AutoResolve。",
+        "notAttached": "未附加"
+      },
+      "row": {
+        "switch": "从此告警启动 {name}",
+        "pausedHere": "在此告警上已暂停",
+        "notHere": "不在此处运行",
+        "whenFires": "此告警触发时启动",
+        "afterAnalysis": "在事件分析后启动",
+        "attachedBy": "由 {name} 于 {time} 附加",
+        "openRun": "打开运行",
+        "alsoStartsFrom": "也会从 {alerts} 启动",
+        "editName": "编辑 {name}",
+        "removeName": "从此告警中移除 {name}",
+        "menu": "{name} 的更多操作",
+        "swap": "替换…",
+        "openInAutoResolve": "在 AutoResolve 中打开"
+      },
+      "add": {
+        "lead": "告警触发时，它会查找原因。进行任何更改前，它会先询问。",
+        "leadSlack": "告警触发时，它会查找原因。进行任何更改前，它会先在 Slack 中询问。",
+        "goalLabel": "如何修复",
+        "placeholder": "描述如何修复，例如：如果 payments-api 部署的 Pod 处于崩溃循环，请重启该部署",
+        "try": "尝试",
+        "suggestion": {
+          "cause": "查明此告警触发的原因并修复",
+          "rollback": "如果问题是在上次部署后开始出现的，请回滚上次部署",
+          "restart": "重启发生故障的组件并检查其是否恢复"
+        },
+        "useSaved": "使用已保存的 AutoResolve",
+        "line": "“添加”会创建 {name} {rename} 并附加它。此告警每次触发时，它都会运行。",
+        "lineIncident": "“添加”会创建 {name} {rename} 并附加它。此告警会开启事件，因此会在每次事件分析后运行。",
+        "rename": "重命名",
+        "nameLabel": "新 AutoResolve 的名称",
+        "nameTaken": "已存在同名的 AutoResolve。",
+        "onlyOne": "此告警会开启事件，且 {name} 已在每次事件分析后运行。每个事件只运行一次，因此此告警只能运行一个 AutoResolve。",
+        "swapInstead": "改为替换"
+      },
+      "state": {
+        "unsupported": "@:alerts.autoresolve.scheduledOnly 实时、异常或复合告警无法启动 AutoResolve。",
+        "region": "此区域不运行告警和事件，因此在此附加的 AutoResolve 不会运行。AutoResolve 按区域保存：请在运行告警的区域中打开此告警，以查看或附加会运行的 AutoResolve。"
+      },
+      "picker": {
+        "count": "已保存的 AutoResolve · {count}",
+        "alsoStartsFrom": "也可从 {alerts} 启动。附加会将此告警添加到其中。",
+        "attaching": "附加后，每次 {alert} 触发时都会运行它。当一次触发开启事件时，该运行会处理该事件。",
+        "attachingIncident": "{alert} 会开启事件。附加后，会在每个新事件分析完成后带上分析结果运行它。",
+        "swapRemoves": "从此告警中移除 {name}。它仍会保留其他告警。",
+        "swapAttaches": "附加 {name}。每次此告警触发时都会运行它。",
+        "attach": "附加",
+        "swap": "更换",
+        "noneTitle": "尚无已保存的 AutoResolve",
+        "noneHint": "在表单中输入修复方式。保存即可创建第一个。",
+        "back": "返回文本框",
+        "noneAttachable": "您无法附加任何已保存的 AutoResolve。",
+        "noMatch": "没有匹配搜索条件的已保存 AutoResolve。",
+        "loadFailed": "无法加载已保存的 AutoResolve。"
+      }
+    },
     "rowAction": {
       "leftFilter": "不再匹配过滤器",
       "pausedLeftFilter": "{name} 已暂停。不再匹配过滤器 | {count} 个告警已暂停。不再匹配过滤器",
@@ -20354,11 +20432,11 @@
     "select_detect_at_option": "请选择检测位置选项"
   },
   "search_history": {
-    "title": "用量与成本历史",
+    "title": "搜索历史",
     "get_history": "获取历史记录",
     "executed_at": "执行于",
     "sql_query": "SQL 查询",
-    "delayMessage": "用量与成本历史可能会延迟"
+    "delayMessage": "搜索历史可能会延迟"
   },
   "correlation": {
     "alertMarker": "告警",
@@ -23976,6 +24054,42 @@
       "loadingResults": "正在加载结果…",
       "previousLog": "上一条日志",
       "nextLog": "下一条日志"
+    },
+    "fieldFirst": {
+      "title": "选择您知道的字段。只会搜索包含所有这些字段的流。",
+      "fieldPlaceholder": "选择字段",
+      "searchPlaceholder": "输入字段名称",
+      "valuePlaceholder": "任意值",
+      "streamCount": "在 {count} 个流中 | 在 {count} 个流中",
+      "mixedTypes": "{field} 在这些流中的类型不同，因此某个值可能只在部分流中匹配。",
+      "noFields": "在您可读取的流中未找到字段",
+      "loadFailed": "无法加载字段。请关闭后重新打开列表重试。",
+      "loadingValues": "正在加载值…",
+      "removeField": "删除条件",
+      "addField": "添加条件",
+      "noCommonStream": "没有流包含所有这些字段。请删除一个条件以扩大搜索范围。",
+      "dialogTitle": "按字段搜索",
+      "cardLabel": "按字段搜索",
+      "cardSublabel": "知道字段但不知道所在的流",
+      "conditions": "条件",
+      "and": "且",
+      "operator": "运算符",
+      "opEq": "等于",
+      "opNeq": "不等于",
+      "opContains": "包含",
+      "opExists": "存在",
+      "opMissing": "缺失",
+      "noValueNeeded": "无需填写值",
+      "matchingStreams": "匹配的流",
+      "selectedOf": "已选择 {selected} / {total}",
+      "selectAll": "全选",
+      "clear": "清除",
+      "pickFieldFirst": "选择一个字段，查看哪些流包含它。",
+      "searchStreams": "搜索 {count} 个流 | 搜索 {count} 个流",
+      "sqlQuery": "SQL 查询",
+      "sqlEmpty": "选择一个字段和至少一个流以查看查询。",
+      "viewBuilder": "构建器",
+      "viewSql": "SQL"
     }
   },
   "queryError": {
@@ -26066,7 +26180,7 @@
       "nodes": "节点",
       "modelPricing": "模型定价",
       "searchSchedulers": "搜索调度器",
-      "searchHistory": "用量与成本历史",
+      "searchHistory": "搜索历史",
       "sessions": "会话",
       "evalTemplates": "在线评估—模板",
       "scorers": "在线评估 — 评分器",
@@ -26161,7 +26275,7 @@
       "alertSourcesRefresh": "刷新列表",
       "alertTemplatesAdd": "添加新模板",
       "alertTemplatesRefresh": "刷新清单",
-      "logsSearchHistory": "打开用量与成本历史",
+      "logsSearchHistory": "打开搜索历史",
       "alertsImport": "导入告警",
       "panelEditorRun": "运行/应用查询",
       "panelEditorSave": "保存并继续编辑",
@@ -26359,7 +26473,9 @@
     },
     "dateTimeRange": {
       "searchTimezonePlaceholder": "搜索时区...",
-      "noTimezonesFound": "未找到时区"
+      "noTimezonesFound": "未找到时区",
+      "previousYear": "上一年",
+      "nextYear": "下一年"
     },
     "pagination": {
       "pagination": "分页",
@@ -37036,6 +37152,7 @@
       "outcome": "结果"
     },
     "state": {
+      "waitingAnalysis": "等待事件分析",
       "investigating": "调查中",
       "waitingApproval": "等待审批",
       "proceeding": "执行中",
@@ -37072,7 +37189,9 @@
         "payment": "最近哪些变更涉及支付服务？",
         "ingestion": "为什么过去一小时数据摄取延迟上升了？"
       },
-      "startFailed": "运行无法启动，请重试。"
+      "startFailed": "运行无法启动，请重试。",
+      "savedNotStarted": "AutoResolve 已保存，但未启动。{reason}",
+      "savedNotStartedRetry": "AutoResolve 已保存，但未启动。请重试。"
     },
     "goalBox": {
       "heading": "需要做什么？",
@@ -37080,6 +37199,9 @@
       "productData": "{product} 数据",
       "canUse": "{mcps} 和 {data} | {mcps}，以及 {data}",
       "start": "开始",
+      "save": "保存",
+      "saveAndRun": "保存并运行",
+      "saveCannotApprove": "您无法通过 {mcps} 批准更改，因此无法保存此目标。",
       "asksFirst": "它可以自由查看，但在做任何更改前会先征求你的同意。",
       "addConnection": "添加 MCP",
       "connectionsLabel": "本次运行可使用的 MCP"
@@ -37140,6 +37262,8 @@
     "run": {
       "reconnecting": "正在重新连接…",
       "working": "正在处理…",
+      "waitingAnalysis": "此次运行会在事件分析结束后开始。",
+      "cancel": "取消",
       "investigating": "调查中",
       "investigatingNote": "只读调用会直接通过。本次运行会在首次变更前征求你的同意。",
       "investigated": "已调查",
@@ -37166,6 +37290,7 @@
       "planChanged": "计划已变更；请重新查看",
       "approveFailed": "无法保存批准。请重试。",
       "declineFailed": "无法拒绝该请求。请重试。",
+      "cancelFailed": "无法取消此次运行。请重试。",
       "replanFailed": "无法请求新计划。请重试。",
       "notice": {
         "stepFailed": "步骤 {step} 失败。已运行：{ran}。未运行：{notRun}。",
@@ -37218,6 +37343,7 @@
         "planningAgain": "正在重新规划",
         "markedFixed": "由 {name} 标记为已修复",
         "declined": "由 {name} 拒绝",
+        "cancelled": "由 {name} 取消",
         "replanned": "{name} 请求了不同的计划"
       },
       "facts": {
@@ -37229,6 +37355,7 @@
         "option": "选项",
         "approval": "审批",
         "declinedBy": "拒绝者",
+        "cancelledBy": "取消者",
         "check": "检查",
         "outcome": "结果",
         "notChosen": "尚未选择",
@@ -37268,6 +37395,7 @@
       "changesProduction": "更改生产环境：通过 {mcps} 执行 {tools}",
       "aiWritten": "由 AI 编写。批准前请检查证据和确切调用。",
       "canApprove": "可批准人员：{names}",
+      "onRunPage": "审批会显示在 OpenObserve 的运行页面上。设置 Slack 后，也可以在 Slack 中接收。",
       "lapsesAt": "将于 {time} 失效",
       "lapsesOn": "失效时间：{time}",
       "decline": "拒绝",
@@ -37319,7 +37447,9 @@
     "saved": {
       "back": "已保存的 AutoResolve",
       "newTitle": "另存为 AutoResolve",
+      "newBlankTitle": "新建 AutoResolve",
       "saveAsAutoResolve": "另存为 AutoResolve",
+      "newAutoResolve": "新建 AutoResolve",
       "runNow": "立即运行",
       "deleteTitle": "删除此 AutoResolve？",
       "deleteMessage": "其触发器将停止，且无法再运行。历史运行记录会保留。",
@@ -37332,38 +37462,50 @@
       "field": {
         "goal": "目标",
         "connections": "MCP",
-        "runsWhen": "运行时机",
-        "trigger": "触发器",
+        "startsFrom": "启动来源",
         "approval": "审批",
         "savedBy": "保存者"
       },
       "kind": {
-        "person": "由人启动",
-        "alert": "告警触发",
-        "incident": "事件开启"
+        "person": "由人启动"
       },
       "runsWhenAlert": "告警触发：{alert}",
+      "runsWhenAlerts": "告警触发：{alerts}",
       "runsWhenIncident": "由 {alert} 开启事件",
       "runsWhenAlertGone": "告警触发，但其告警已被删除",
       "runsWhenIncidentGone": "事件开启，但其告警已被删除",
-      "triggerSwitch": "允许此触发器启动运行",
-      "triggerApproved": "由 {name} 于 {time} 审批",
-      "paused": "暂停，等待重新审批：一次编辑关闭了此触发器。重新开启即以您的名义审批。",
+      "runsWhenAlertHidden": "您无法看到的告警触发 | {count} 个您无法看到的告警触发",
+      "runsWhenIncidentHidden": "由您无法看到的告警开启事件 | 由 {count} 个您无法看到的告警开启事件",
+      "startsFrom": {
+        "alertDeleted": "告警已删除",
+        "alertHidden": "您无法看到的告警",
+        "alertsHidden": "{count} 个您无法看到的告警 | {count} 个您无法看到的告警",
+        "paused": "已暂停",
+        "pausedBy": "由 {name} 暂停，{time}",
+        "thenAttachedBy": "由 {name} 于 {time} 附加",
+        "whenFires": "触发时",
+        "whenFiresBy": "触发时 · 由 {name} 于 {time} 附加",
+        "suggested": "在 Slack 中建议",
+        "suggestedBy": "在 Slack 中建议 · 由 {name} 于 {time} 附加",
+        "switch": "从 {alert} 启动运行",
+        "removeAlert": "移除 {alert}",
+        "add": "添加告警"
+      },
+      "removeLink": {
+        "title": "从此告警中移除 {name}？",
+        "stops": "它将不再从 {alert} 启动。",
+        "still": "它仍会从 {alerts} 启动。",
+        "deleted": "该告警已被删除。",
+        "stays": "它仍会保持已保存状态，其过去的运行也会保留。"
+      },
       "approval": "已在 {slack} 频道中请求审批。",
       "savedBy": "{name} 于 {time}",
       "openSourceRun": "打开其保存来源的运行记录",
-      "regionNotice": "此区域不运行告警与事件，因此此触发器在此不会触发。",
+      "regionNotice": "此区域不运行告警和事件，因此告警不会在此处启动此 AutoResolve。",
       "connectionsRemoved": "{mcps} 已被移除。请将其从此 AutoResolve 中移除，或重新添加。 | {mcps} 已被移除。请将其从此 AutoResolve 中移除，或重新添加。",
-      "slackUnavailable": "此部署不支持 Slack 审批，因此无法开启告警和事件触发器。",
-      "slackUnavailableOn": "此部署不支持 Slack 审批，因此此触发器的运行无法在 Slack 中审批。请将其关闭，或在界面上审批。",
       "lastRuns": "最近运行",
       "lastRunsMore": "显示 {total} 次运行中最新的 {shown} 次。",
       "lastRunsEmpty": "此 AutoResolve 的运行记录会显示在此处，无论是由人还是其触发器启动。",
-      "triggerState": {
-        "on": "开启",
-        "off": "关闭",
-        "paused": "已暂停，等待重新审批"
-      },
       "form": {
         "name": "名称",
         "goal": "目标",
@@ -37371,30 +37513,38 @@
         "connectionsHelp": "其运行只能使用这些 MCP。",
         "connectionsPlaceholder": "添加 MCP",
         "connectionsNotFilled": "此运行使用了 {mcps}，但已被移除，因此未填写。 | 此运行使用了 {mcps}，但已被移除，因此未填写。",
-        "runsWhen": "运行时机",
         "alert": "告警",
-        "incidentAlert": "打开该事件的告警",
         "alertPlaceholder": "选择告警",
-        "alertGone": "已删除的告警",
         "alertsForbidden": "您无权访问告警，因此此处无法列出任何告警。",
         "alertsFailed": "无法加载告警。请重新打开此表单重试。",
         "connectionsFailed": "无法加载 MCP。请重新打开此表单重试。",
         "alertsNone": "此组织尚无告警。请先在告警中创建一个。",
-        "createTriggerHelp": "保存后将开启此触发器。每次运行都会在 {slack} 审批频道中请求审批。",
-        "editPausesHelp": "更改目标、MCP 或触发器会关闭触发器，直到有审批权限的人重新开启。",
         "nameRequired": "请输入名称。",
         "goalRequired": "请输入目标。",
         "tooLong": "请使用不超过 {max} 个字符。",
-        "alertRequired": "请选择一个告警。",
         "save": "保存 AutoResolve",
         "saveChanges": "保存更改"
+      },
+      "impact": {
+        "label": "影响。",
+        "sentence": "将{changes}保存到{alerts}。{next} {effects}。",
+        "list": "{head} 和 {last}",
+        "changesName": "更改名称",
+        "changesGoal": "更改目标",
+        "adds": "添加 {mcps}",
+        "removes": "移除 {mcps}",
+        "alerts": "{count} 个告警：{names} | {count} 个告警：{names}",
+        "nextRuns": "其下次运行 | 其下次运行",
+        "showName": "显示新名称",
+        "useGoal": "使用新目标",
+        "canUse": "可以通过 {mcps} 请求更改",
+        "cannotUse": "无法再使用 {mcps}"
       },
       "list": {
         "search": "搜索已保存的 AutoResolve",
         "column": {
           "name": "名称",
           "runsWhen": "运行条件",
-          "trigger": "触发器",
           "connections": "MCP",
           "savedBy": "保存者",
           "updated": "更新时间"
@@ -37445,7 +37595,6 @@
       "cannotAdd": "只有能通过 {mcp} 批准更改的人才能添加它。",
       "dialogAutoResolve": "AutoResolve",
       "dialogConnection": "要添加的 MCP",
-      "dialogTriggerOff": "添加 MCP 会关闭 AutoResolve 的告警触发器，直到有人重新批准。",
       "dialogThen": "随后本次运行会使用 {mcp} 重新规划。在有人批准新计划之前，不会发生任何更改。",
       "dialogConfirm": "添加并重新规划",
       "addFailed": "无法添加 {mcp}。请重试。",
@@ -37485,6 +37634,8 @@
       "related": "为此事件告警保存的 AutoResolve",
       "suggestedFor": "针对来自 {alert} 的事件推荐",
       "startsOn": "在 {alert} 上启动",
+      "suggestedForHidden": "针对来自您无法查看的告警的事件提供建议",
+      "startsOnHidden": "从您无法查看的告警启动",
       "run": "运行",
       "runLocked": "{run} 是该事件的当前运行。结束后可开始新运行。",
       "empty": "此事件尚未运行过 AutoResolve，其告警也没有保存任何 AutoResolve。"
