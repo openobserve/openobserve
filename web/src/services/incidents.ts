@@ -19,6 +19,7 @@ import analytics from "./product_analytics";
 import type { AckAlertResponse, UnackAlertResponse } from "@/ts/interfaces/alert";
 import type { TranslateFn } from "@/types/i18n";
 import type { CaseEntityKind } from "@/utils/security/cases";
+import type { RelatedIncident } from "@/utils/incidents/incidentMap";
 import serviceStreamsApi, {
   type CorrelationRequest,
   type CorrelationResponse,
@@ -740,6 +741,8 @@ export interface IncidentWithAlerts extends Incident {
   /** Each firing correlated into the incident. */
   triggers: IncidentAlert[];
   composite_alerts?: CompositeAlertSummary[];
+  /** Linked incidents; absent unless the viewer may list incidents. */
+  links?: RelatedIncident[];
   /** Security case only: other unresolved cases sharing an entity, most severe then newest first. */
   related_cases?: RelatedCase[];
   /** Security case only: related cases past the listed ones. */

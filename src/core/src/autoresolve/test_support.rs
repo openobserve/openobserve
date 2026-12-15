@@ -15,7 +15,7 @@
 
 //! Fakes and an in-memory meta store shared by the AutoResolve engine tests.
 
-use std::sync::Mutex;
+use std::{collections::HashMap, sync::Mutex};
 
 use config::meta::autoresolve::{StepState, TriggerKind};
 use infra::table::{
@@ -25,7 +25,10 @@ use infra::table::{
 };
 use sea_orm::{ConnectOptions, Database, DatabaseConnection};
 
-use super::{AutoResolveError, TurnLauncher};
+use super::{
+    AutoResolveError, TurnLauncher,
+    analysis_wait::{Analysis, AnalysisSource, AnalysisState},
+};
 
 pub(crate) const ORG: &str = "acme";
 
@@ -63,6 +66,39 @@ impl TurnLauncher for RecordingTurns {
     }
 }
 
+/// Incident analyses by run id, each in the state the test set; one never set is gone. Every
+/// waiting run is still wanted until the test calls [Analyses::overtake].
+#[derive(Default)]
+pub(crate) struct Analyses {
+    states: Mutex<HashMap<String, AnalysisState>>,
+    overtaken: Mutex<Option<&'static str>>,
+}
+
+impl Analyses {
+    pub(crate) fn set(&self, run_id: &str, state: AnalysisState) {
+        self.states
+            .lock()
+            .unwrap()
+            .insert(run_id.to_string(), state);
+    }
+
+    pub(crate) fn overtake(&self, reason: &'static str) {
+        *self.overtaken.lock().unwrap() = Some(reason);
+    }
+}
+
+#[async_trait::async_trait]
+impl AnalysisSource for Analyses {
+    async fn state(&self, _org: &str, run_id: &str) -> anyhow::Result<AnalysisState> {
+        let state = self.states.lock().unwrap().get(run_id).cloned();
+        Ok(state.unwrap_or(AnalysisState::Ended(None)))
+    }
+
+    async fn overtaken(&self, _run: &RunRow) -> anyhow::Result<Option<&'static str>> {
+        Ok(*self.overtaken.lock().unwrap())
+    }
+}
+
 /// One connection, because each in-memory SQLite connection is a database of its own.
 pub(crate) async fn memory_db() -> DatabaseConnection {
     let mut opts = ConnectOptions::new("sqlite::memory:".to_string());
@@ -94,8 +130,19 @@ pub(crate) fn new_run(id: &str) -> NewRun {
         turn_deadline_us: None,
         idempotency_key: id.into(),
         incident_id: None,
+        analysis_run_id: None,
+        alert_id: None,
         now_us: 1,
     }
+}
+
+/// The analysis `run_id`, completed: it found the payments pods out of memory.
+pub(crate) fn completed(run_id: &str) -> AnalysisState {
+    AnalysisState::Ended(Some(Analysis {
+        run_id: run_id.into(),
+        probable_cause: Some("The payments pods ran out of memory".into()),
+        report: Some("# Report".into()),
+    }))
 }
 
 /// A proposed change step of revision 1 of `run_id`, using `connection_id` under its `key`.

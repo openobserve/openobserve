@@ -26,8 +26,6 @@ pub mod utils;
 use std::{collections::HashMap, sync::Arc};
 
 use config::datafusion::request::Request;
-#[cfg(feature = "enterprise")]
-use config::meta::sql::TableReferenceExt;
 use datafusion::{
     common::{Result, TableReference},
     execution::context::SQLOptions,
@@ -80,8 +78,6 @@ use infra::schema::get_stream_setting_index_fields;
 
 #[cfg(feature = "enterprise")]
 use crate::datafusion::optimizer::cipher::{RewriteCipherCall, RewriteCipherKey};
-#[cfg(feature = "enterprise")]
-use crate::datafusion::physical_optimizer::sdr_redact::protected_columns;
 use crate::{
     datafusion::{
         optimizer::{
@@ -326,21 +322,6 @@ fn stream_index_fields(sql: &Sql) -> HashMap<TableReference, HashSet<String>> {
             .into_iter()
             .filter(|index_field| schema.contains_field(index_field))
             .collect::<HashSet<_>>();
-        // Keeps leader planning in line with the scan: the follower never indexes a redacted field.
-        #[cfg(feature = "enterprise")]
-        let idx_fields = {
-            let stream_type = stream_name.get_stream_type(sql.stream_type);
-            let name = stream_name.stream_name();
-            let protected = if sql.raw_streams.contains(stream_type, &name) {
-                Default::default()
-            } else {
-                protected_columns(&sql.org_id, stream_type, &name)
-            };
-            idx_fields
-                .into_iter()
-                .filter(|field| !protected.contains(field))
-                .collect::<HashSet<_>>()
-        };
         index_fields.insert(stream_name.clone(), idx_fields);
     }
     index_fields

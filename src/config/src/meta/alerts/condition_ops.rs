@@ -224,6 +224,7 @@ fn value_in_list(
         }
         Value::Bool(field) => items.iter().any(|v| match v {
             Value::Bool(b) => b == field,
+            Value::String(s) if case_insensitive => eq_ci(s, if *field { "true" } else { "false" }),
             Value::String(s) => s.parse::<bool>().ok() == Some(*field),
             _ => false,
         }),
@@ -322,6 +323,22 @@ mod tests {
         assert!(eval(Operator::In, json!(true), json!([true]), false));
         assert!(eval(Operator::In, json!(false), json!(["false"]), false));
         assert!(eval(Operator::NotIn, json!(false), json!([true]), false));
+    }
+
+    #[test]
+    fn test_in_and_not_in_fold_a_raw_boolean_like_sql_lower() {
+        for (field, upper, lower) in [(true, "TRUE", "true"), (false, "FALSE", "false")] {
+            assert!(eval(Operator::In, json!(field), json!([upper]), true));
+            assert!(eval(Operator::In, json!(field), json!([lower]), true));
+            assert!(!eval(Operator::NotIn, json!(field), json!([upper]), true));
+            assert!(!eval(Operator::NotIn, json!(field), json!([lower]), true));
+            assert!(!eval(Operator::In, json!(field), json!([upper]), false));
+            assert!(eval(Operator::In, json!(field), json!([lower]), false));
+            assert!(eval(Operator::NotIn, json!(field), json!([upper]), false));
+            assert!(!eval(Operator::NotIn, json!(field), json!([lower]), false));
+        }
+        assert!(!eval(Operator::In, json!(true), json!(["FALSE"]), true));
+        assert!(eval(Operator::NotIn, json!(true), json!(["FALSE"]), true));
     }
 
     #[test]
