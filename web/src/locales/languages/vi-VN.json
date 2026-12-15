@@ -1931,6 +1931,7 @@
     "scannedSoFar": "Đã quét {size}",
     "quickModeHiddenFields": "Chế độ nhanh đang bật. Hàng này hiển thị {shown} trên {total} trường.",
     "turnOffQuickMode": "Tắt chế độ nhanh",
+    "quickModeColumnBlank": "This column will be blank because quick mode only fetches starred fields. Turn off quick mode or star the field to see its values.",
     "resultsProgressLabel": "Tiến độ tìm kiếm",
     "histogramTitleError": "Lỗi khi tạo tiêu đề biểu đồ histogram.",
     "selectLogStream": "Chọn stream nhật ký",

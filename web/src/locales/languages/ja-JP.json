@@ -1931,6 +1931,7 @@
     "scannedSoFar": "{size} をスキャン済み",
     "quickModeHiddenFields": "クイックモードがオンです。この行には {total} 個中 {shown} 個のフィールドが表示されています。",
     "turnOffQuickMode": "クイックモードをオフにする",
+    "quickModeColumnBlank": "This column will be blank because quick mode only fetches starred fields. Turn off quick mode or star the field to see its values.",
     "resultsProgressLabel": "検索の進捗",
     "histogramTitleError": "ヒストグラムタイトルの生成中にエラーが発生しました。",
     "selectLogStream": "ログストリームを選択",

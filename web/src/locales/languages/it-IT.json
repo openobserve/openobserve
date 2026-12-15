@@ -1931,6 +1931,7 @@
     "scannedSoFar": "Scansionati {size}",
     "quickModeHiddenFields": "La modalità rapida è attiva. Questa riga mostra {shown} campi su {total}.",
     "turnOffQuickMode": "Disattiva modalità rapida",
+    "quickModeColumnBlank": "This column will be blank because quick mode only fetches starred fields. Turn off quick mode or star the field to see its values.",
     "resultsProgressLabel": "Avanzamento ricerca",
     "histogramTitleError": "Errore durante la generazione del titolo dell'istogramma.",
     "selectLogStream": "Seleziona lo stream dei log",
