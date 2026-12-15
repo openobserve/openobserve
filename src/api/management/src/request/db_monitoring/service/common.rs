@@ -880,8 +880,8 @@ async fn compute_tail(
     // them concurrently rather than back to back.
     // Uncached: the SQL omits `tail_start`, so a cached tail re-adds windows rolled up since.
     let (rank_rows, totals_rows) = tokio::join!(
-        rollup::run_dbm_search(org_id, None, rank_sql, tail_start, tail_end, false),
-        rollup::run_dbm_search(org_id, None, totals_sql, tail_start, tail_end, false),
+        run_trace_search(org_id, None, rank_sql, tail_start, tail_end, false),
+        run_trace_search(org_id, None, totals_sql, tail_start, tail_end, false),
     );
     match (rank_rows, totals_rows) {
         (Ok(rank), Ok(totals)) => {
@@ -1017,6 +1017,52 @@ async fn stats_search_once(
     .await?;
     // A PARTIAL response is not an empty one — see `hits_or_partial_error`.
     openobserve_core::db_monitoring::hits_or_partial_error(resp, O2_DB_STATS_STREAM)
+}
+
+/// Run a read over a trace stream, as the live tail and the per-query reads do.
+pub(super) async fn run_trace_search(
+    org_id: &str,
+    user_id: Option<&str>,
+    sql: String,
+    start_time: i64,
+    end_time: i64,
+    use_cache: bool,
+) -> Result<Vec<Value>, anyhow::Error> {
+    let req = rollup::dbm_search_request(
+        sql,
+        start_time,
+        end_time,
+        rollup::SEARCH_SIZE as i64,
+        300,
+        use_cache,
+    );
+
+    // Identity carries range limits and attribution, not authorization; see `run_stats_search`.
+    let trace_id = config::ider::generate();
+    let resp = if use_cache {
+        search_service::cache::search(
+            &trace_id,
+            org_id,
+            StreamType::Traces,
+            user_id.map(str::to_string),
+            &req,
+            String::new(),
+            false,
+            None,
+            false,
+        )
+        .await?
+    } else {
+        search_service::search(
+            &trace_id,
+            org_id,
+            StreamType::Traces,
+            user_id.map(str::to_string),
+            &req,
+        )
+        .await?
+    };
+    openobserve_core::db_monitoring::hits_or_partial_error(resp, "db_monitoring trace read")
 }
 
 // ─── Shared handler plumbing ─────────────────────────────────────────────────
@@ -2832,7 +2878,7 @@ mod tests {
         let start = src.find("async fn compute_tail(").expect("compute_tail");
         let body = src[start..].split("\n}\n").next().expect("body");
         let calls: Vec<&str> = body
-            .match_indices("rollup::run_dbm_search(")
+            .match_indices("run_trace_search(")
             .map(|(i, _)| {
                 let call = &body[i..];
                 &call[..call
@@ -4472,10 +4518,10 @@ mod tests {
     /// is exactly the drift this must catch.
     #[test]
     fn test_every_dbm_search_routes_through_the_partial_guard() {
-        // EVERY read module, not just this one. `rollup::run_dbm_search` is a
-        // third read harness — it feeds the live tail, the sparklines, the
-        // endpoints endpoint AND the rollup WRITER, where a partial read does
-        // not merely render a wrong page but persists wrong aggregates.
+        // EVERY read module, not just this one. `run_trace_search` is a
+        // third read harness — it feeds the live tail, the sparklines and the
+        // endpoints endpoint; the rollup WRITER's `run_rollup_search`, where a
+        // partial read persists wrong aggregates, is in the core corpus.
         // The DBM read layer enters as its PRODUCTION corpus (all three of
         // models/service/handler, test tails already stripped per layer); the
         // two core modules are still whole files, so each is stripped here.
@@ -4494,13 +4540,14 @@ mod tests {
                 )),
             ),
         ];
-        // BOTH entrypoints count. A DBM read reaches the search layer either
-        // through the bare planner (`crate::search::search`) or through the
-        // result-cache wrapper (`search_service::cache::search`) — the latter is
-        // what a cached read must use, because the planner never consults the
-        // cache. A partial response is equally possible through either, so
-        // discovering only one would let a whole family of reads skip this guard.
-        let entrypoints = ["crate::search::search(", "search_service::cache::search("];
+        // A DBM read reaches the search layer through any of these: the planner, the
+        // result-cache wrapper or a gRPC search. Each can return a partial response.
+        let entrypoints = [
+            "crate::search::search(",
+            "search_service::search(",
+            "search_service::cache::search(",
+            "search_service::grpc_search::grpc_search(",
+        ];
         let mut total = 0;
         for (name, src) in modules {
             let code = src;
@@ -4523,16 +4570,13 @@ mod tests {
                 );
             }
         }
-        // FIVE: the stats harness, the events harness, the METRICS harness
-        // (`run_metrics_search`, the instance-health sweep), and the rollup
-        // harness — the last spelling the call TWICE, once through the cache
-        // wrapper (reads) and once through the bare planner (the rollup writer,
-        // which must not cache). Every branch consumes a response; all guarded.
+        // SIX: the stats, events and metrics harnesses, the trace harness's cached/uncached
+        // pair, and the rollup writer's gRPC search. Every one consumes a response; all guarded.
         assert_eq!(
-            total, 5,
-            "expected the stats, events and metrics harnesses plus the rollup \
-             harness's cached/uncached pair; found {total} — a new search was \
-             added, and it must decide what it does with a partial response"
+            total, 6,
+            "expected the stats, events and metrics harnesses, the trace harness's \
+             cached/uncached pair and the rollup writer's search; found {total} — a new search was added, and it must \
+             decide what it does with a partial response"
         );
     }
 
