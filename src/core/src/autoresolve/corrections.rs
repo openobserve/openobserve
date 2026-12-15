@@ -16,7 +16,7 @@
 //! What a person tells a run after its plan or its outcome: a correction kept for the saved
 //! AutoResolve, a "yes, it fixed it" verdict, and a connection added so the run can plan again.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use config::{
     meta::autoresolve::{PersonVerdict, PlanInput, RunState, StepState, mcp_count, named_mcp},
@@ -40,6 +40,7 @@ use serde_json::{Value, json};
 use utoipa::ToSchema;
 
 use super::{
+    alert_reader::AlertReader,
     approve::{
         self, ApproveError, Seams, VERDICT_STATE, authorize_decision, edit_refusal_with,
         locked_unchanged, person_verdict_json, relaunch_planning, replan_patch, waiting_in_time,
@@ -77,13 +78,18 @@ pub struct AutoResolveCorrection {
     pub run_started_at_us: Option<i64>,
     /// The alert that started the run it was sent on; null when a person started that run.
     pub alert_id: Option<String>,
-    /// Null when a person started the run, and once the alert is gone.
+    /// Null when a person started the run, once the alert is gone, and for a hidden alert.
     pub alert_name: Option<String>,
+    /// The caller may not read that alert, so its name is withheld.
+    pub alert_hidden: bool,
 }
 
 impl AutoResolveCorrection {
-    fn new(row: CorrectionRow, run_started_at_us: Option<i64>, alert_name: Option<String>) -> Self {
+    fn new(row: CorrectionRow, run_started_at_us: Option<i64>, alerts: &RunAlerts) -> Self {
+        let alert_id = row.alert_id.as_ref();
         Self {
+            alert_name: alert_id.and_then(|id| alerts.names.get(id).cloned()),
+            alert_hidden: alert_id.is_some_and(|id| alerts.hidden.contains(id)),
             id: row.id,
             kind: row.kind,
             note: row.note,
@@ -94,8 +100,29 @@ impl AutoResolveCorrection {
             created_at_us: row.created_at_us,
             run_started_at_us,
             alert_id: row.alert_id,
-            alert_name,
         }
+    }
+}
+
+/// The alerts whose runs a page of corrections were sent on, as its caller may see them.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct RunAlerts {
+    names: HashMap<String, String>,
+    hidden: BTreeSet<String>,
+}
+
+impl RunAlerts {
+    /// `alerts` are the ones that still exist, by id and name; those outside `readable` keep
+    /// no name.
+    fn seen(alerts: Vec<(String, String)>, readable: &BTreeSet<String>) -> Self {
+        let mut seen = Self::default();
+        for (id, name) in alerts {
+            match readable.contains(&id) {
+                true => seen.names.insert(id, name).is_some(),
+                false => seen.hidden.insert(id),
+            };
+        }
+        seen
     }
 }
 
@@ -113,11 +140,13 @@ pub async fn record_verdict(org: &str, run_id: &str, email: &str) -> Result<(), 
     record_verdict_with(&Seams::live().await, org, run_id, email).await
 }
 
-/// The saved AutoResolve's active corrections, and whether the caller may remove them.
+/// The saved AutoResolve's active corrections, and whether the caller may remove them; the
+/// alert of a correction is named only to a caller who may read it.
 pub async fn list(
     org: &str,
     autoresolve_id: &str,
     email: &str,
+    reader: &dyn AlertReader,
 ) -> Result<CorrectionList, ApproveError> {
     let seams = Seams::live().await;
     let flow = flows_table::get_with(seams.db, org, autoresolve_id)
@@ -130,7 +159,7 @@ pub async fn list(
     let total = autoresolve_corrections::count_active_with(db, org, autoresolve_id).await?;
     let run_ids = distinct_ids(rows.iter().map(|r| r.run_id.as_str()));
     let started = autoresolve_runs::created_at_by_ids_with(db, org, &run_ids).await?;
-    let alert_names = alert_names(db, org, &rows).await?;
+    let alerts = run_alerts(db, org, &rows, reader).await?;
     let connections = saved_connections(&flow)?;
     // The list is readable without the remove right, so a failed check only hides Remove.
     let can_remove = match edit_refusal_with(&seams, org, email, &connections, REMOVE_ACTION).await
@@ -145,8 +174,7 @@ pub async fn list(
         .into_iter()
         .map(|row| {
             let started_at = started.get(&row.run_id).copied();
-            let alert_name = row.alert_id.as_ref().and_then(|id| alert_names.get(id));
-            AutoResolveCorrection::new(row, started_at, alert_name.cloned())
+            AutoResolveCorrection::new(row, started_at, &alerts)
         })
         .collect();
     Ok(CorrectionList {
@@ -282,16 +310,20 @@ pub(crate) async fn record_verdict_with(
     write_verdict(seams, &run, state, email).await
 }
 
-/// The name of each alert whose runs these corrections were sent on, in one read.
-async fn alert_names(
+/// The alerts whose runs these corrections were sent on, in one read and one permission check.
+async fn run_alerts(
     db: &sea_orm::DatabaseConnection,
     org: &str,
     rows: &[CorrectionRow],
-) -> Result<HashMap<String, String>, ApproveError> {
+    reader: &dyn AlertReader,
+) -> Result<RunAlerts, ApproveError> {
     let ids = distinct_ids(rows.iter().filter_map(|row| row.alert_id.as_deref()));
     let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
     let alerts = infra::table::alerts::link_rows_by_ids(db, org, &ids).await?;
-    Ok(alerts.into_iter().map(|a| (a.id, a.name)).collect())
+    let alerts: Vec<(String, String)> = alerts.into_iter().map(|a| (a.id, a.name)).collect();
+    let existing = alerts.iter().map(|(id, _)| id.clone()).collect();
+    let readable = reader.readable(org, existing).await?;
+    Ok(RunAlerts::seen(alerts, &readable))
 }
 
 /// Lands only while the run is still in `state` at the revision read.
@@ -735,6 +767,21 @@ mod tests {
             refused: None,
             saved_after: THREE,
         }
+    }
+
+    #[test]
+    fn the_alert_of_a_correction_is_named_only_to_someone_who_may_read_it() {
+        let alert = |id: &str, name: &str| (id.to_string(), name.to_string());
+        let exist = vec![alert("a1", "Checkout errors"), alert("a2", "Queue depth")];
+        let readable = BTreeSet::from(["a1".to_string(), "gone".to_string()]);
+
+        let seen = RunAlerts::seen(exist, &readable);
+
+        let want = RunAlerts {
+            names: HashMap::from([alert("a1", "Checkout errors")]),
+            hidden: BTreeSet::from(["a2".to_string()]),
+        };
+        assert_eq!(seen, want, "a deleted alert is neither named nor hidden");
     }
 
     #[tokio::test]

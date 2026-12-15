@@ -393,6 +393,23 @@ def test_a_user_who_may_not_update_the_alert_cannot_attach_pause_resume_or_remov
     assert [t["enabled"] for t in api.get(f"saved/{saved['id']}").json()["triggers"]] == [True]
 
 
+def test_a_linked_alert_the_caller_may_not_read_is_kept_but_hidden(api, toolset, saved_ids, alert, alert_stranger):
+    saved, _ = _person_saved(api, toolset, saved_ids)
+    added = api.post(f"saved/{saved['id']}/triggers", {"alert_id": alert["id"], "kind": "alert"})
+    assert added.status_code == 200, added.text
+    [mine] = added.json()["triggers"]
+    assert (mine["alert_hidden"], mine["alert_name"], mine["alert_enabled"]) == (False, alert["name"], False)
+    stranger = api.as_user(alert_stranger)
+    path = f"saved/{saved['id']}"
+    # OpenFGA tuple writes are not read-your-writes: the module grant is what opens the route.
+    wait_until(lambda: stranger.get(path).status_code == 200, timeout=60, msg="the module grant never reached the user")
+
+    [theirs] = stranger.get(path).json()["triggers"]
+
+    assert (theirs["id"], theirs["alert_id"], theirs["kind"], theirs["enabled"]) == (mine["id"], alert["id"], "alert", True)
+    assert (theirs["alert_hidden"], theirs["alert_name"], theirs["alert_enabled"], theirs["last_run"]) == (True, None, None, None)
+
+
 def test_a_user_who_may_not_edit_autoresolve_cannot_attach_one_as_it_is_created(api, toolset, alert, autoresolve_creator):
     creator = api.as_user(autoresolve_creator)
     body = {"name": unique("ar-api-saved"), "goal": "Keep the checkout error rate down", "connection_ids": [toolset["id"]]}

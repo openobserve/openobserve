@@ -17,6 +17,7 @@
 //! state change goes through.
 
 pub(crate) mod alert_edit;
+pub mod alert_reader;
 pub(crate) mod analysis_wait;
 pub mod approve;
 pub mod consume;

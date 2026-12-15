@@ -20,20 +20,47 @@ pub mod internal;
 pub mod runs;
 pub mod saved;
 
+use std::collections::BTreeSet;
+
 use axum::{
     Json,
     body::Bytes,
     http::StatusCode,
     response::{IntoResponse, Response},
 };
-use openobserve_core::autoresolve::{AutoResolveError, ConnectionRefusal, autoresolve_on};
+use infra::errors::Error as InfraError;
+use openobserve_core::{
+    autoresolve::{AutoResolveError, ConnectionRefusal, alert_reader::AlertReader, autoresolve_on},
+    background_access::rbac_enforced,
+};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-use crate::common::meta::http::HttpResponse as MetaHttpResponse;
+use crate::{
+    common::meta::http::HttpResponse as MetaHttpResponse,
+    request::alert_calibration::dismissals::visible_alerts,
+};
 
 const DISABLED_MESSAGE: &str = "AutoResolve is not enabled.";
 const FAILED_MESSAGE: &str = "The request could not be completed; try again.";
+
+/// The alerts the calling user may read, judged in one batch as alert calibration judges them.
+struct CallerAlerts<'a>(&'a str);
+
+#[async_trait::async_trait]
+impl AlertReader for CallerAlerts<'_> {
+    async fn readable(
+        &self,
+        org: &str,
+        alert_ids: Vec<String>,
+    ) -> Result<BTreeSet<String>, InfraError> {
+        // Without RBAC every alert is readable, and the check would read each one for nothing.
+        if !rbac_enforced().await {
+            return Ok(alert_ids.into_iter().collect());
+        }
+        visible_alerts(org, self.0, alert_ids).await
+    }
+}
 
 /// Every route is a 404 while the gate is closed: flag, licence, signing keys or internal secret.
 fn disabled() -> Option<Response> {

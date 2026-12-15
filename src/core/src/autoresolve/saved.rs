@@ -16,7 +16,10 @@
 //! Saved AutoResolves: a goal, its connections and the alerts it starts from, saved and attached
 //! only by someone who may make changes through every one of its connections.
 
-use std::{collections::HashMap, str::FromStr};
+use std::{
+    collections::{BTreeSet, HashMap},
+    str::FromStr,
+};
 
 use config::{
     meta::autoresolve::{ApprovalChannel, RunState, TriggerKind, named_mcp},
@@ -46,6 +49,7 @@ use utoipa::ToSchema;
 
 use super::{
     AutoResolveError, ConnectionRefusal, MAX_GOAL_CHARS, after_transition,
+    alert_reader::AlertReader,
     analysis_wait::{self, AUTORESOLVE_DELETED, LINK_PAUSED, LINK_REMOVED},
     approve::{self, ApproveError, Approver, Seams},
     live::{AutoResolveConnectionRef, connection_ref},
@@ -103,6 +107,8 @@ pub struct SavedTrigger {
     pub paused_at_us: Option<i64>,
     /// The newest run this alert's firings started; null for an `incident` link and before one.
     pub last_run: Option<TriggerLastRun>,
+    /// The caller may not read the alert, so its name, its switch and its last run are withheld.
+    pub alert_hidden: bool,
 }
 
 /// A run as an alert's row shows it.
@@ -267,6 +273,14 @@ pub(crate) struct AlertFacts {
     pub creates_incident: bool,
 }
 
+/// The alert of one link, as the caller of the request may see it.
+#[derive(Debug, Clone, Copy)]
+enum LinkedAlert<'a> {
+    Gone,
+    Hidden,
+    Readable(&'a AlertFacts),
+}
+
 /// The production [SavedFacts]: the alert store.
 pub(crate) struct LiveSavedFacts;
 
@@ -319,23 +333,27 @@ struct Attach {
 }
 
 /// The org's saved AutoResolves, by name.
-pub async fn list(org: &str) -> Result<SavedList, SavedError> {
+pub async fn list(org: &str, reader: &dyn AlertReader) -> Result<SavedList, SavedError> {
     let rows = table::list(org).await?;
     Ok(SavedList {
-        autoresolve: views(org, rows).await?,
+        autoresolve: views(org, rows, reader).await?,
     })
 }
 
 /// The org's saved AutoResolves with a link to this alert, by name.
-pub async fn list_for_alert(org: &str, alert_id: &str) -> Result<SavedList, SavedError> {
+pub async fn list_for_alert(
+    org: &str,
+    alert_id: &str,
+    reader: &dyn AlertReader,
+) -> Result<SavedList, SavedError> {
     let rows = table::list_for_alerts(org, &[alert_id.to_string()]).await?;
     Ok(SavedList {
-        autoresolve: views(org, rows).await?,
+        autoresolve: views(org, rows, reader).await?,
     })
 }
 
-pub async fn get(org: &str, id: &str) -> Result<SavedDetail, SavedError> {
-    let autoresolve = view_of(org, id).await?;
+pub async fn get(org: &str, id: &str, reader: &dyn AlertReader) -> Result<SavedDetail, SavedError> {
+    let autoresolve = view_of(org, id, reader).await?;
     let ids: Vec<String> = autoresolve
         .connections
         .iter()
@@ -350,9 +368,14 @@ pub async fn get(org: &str, id: &str) -> Result<SavedDetail, SavedError> {
 }
 
 /// Saves a new AutoResolve; each of its `triggers` starts on, approved by the saver.
-pub async fn save(org: &str, email: &str, input: SavedInput) -> Result<SavedView, SavedError> {
+pub async fn save(
+    org: &str,
+    email: &str,
+    input: SavedInput,
+    reader: &dyn AlertReader,
+) -> Result<SavedView, SavedError> {
     let row = save_with(&SavedSeams::live().await, org, email, input).await?;
-    one_view(org, row).await
+    one_view(org, row, reader).await
 }
 
 /// Edits the name, goal and connections; the links stay as they are.
@@ -361,9 +384,10 @@ pub async fn update(
     email: &str,
     id: &str,
     input: SavedInput,
+    reader: &dyn AlertReader,
 ) -> Result<SavedView, SavedError> {
     let row = update_with(&SavedSeams::live().await, org, email, id, input).await?;
-    one_view(org, row).await
+    one_view(org, row, reader).await
 }
 
 /// Attaches the AutoResolve to an alert as the caller's approval; it runs from the next firing.
@@ -372,9 +396,10 @@ pub async fn add_trigger(
     email: &str,
     id: &str,
     input: AttachInput,
+    reader: &dyn AlertReader,
 ) -> Result<SavedView, SavedError> {
     add_trigger_with(&SavedSeams::live().await, org, email, id, input).await?;
-    view_of(org, id).await
+    view_of(org, id, reader).await
 }
 
 /// Pauses one link, or resumes it; a link nobody approved takes the caller's approval.
@@ -384,10 +409,11 @@ pub async fn set_trigger_enabled(
     id: &str,
     trigger_id: &str,
     enabled: bool,
+    reader: &dyn AlertReader,
 ) -> Result<SavedView, SavedError> {
     let seams = SavedSeams::live().await;
     set_trigger_enabled_with(&seams, org, email, id, trigger_id, enabled).await?;
-    view_of(org, id).await
+    view_of(org, id, reader).await
 }
 
 /// Removes one link; the AutoResolve and its other links stay.
@@ -395,10 +421,11 @@ pub async fn remove_trigger(
     org: &str,
     id: &str,
     trigger_id: &str,
+    reader: &dyn AlertReader,
 ) -> Result<SavedView, SavedError> {
     let db = infra::db::get_orm_client_rw().await;
     remove_trigger_with(db, org, id, trigger_id).await?;
-    view_of(org, id).await
+    view_of(org, id, reader).await
 }
 
 /// The alert one link names, so the caller's right to update that alert can be checked.
@@ -997,19 +1024,25 @@ async fn run_connection_names(
         .collect())
 }
 
-async fn view_of(org: &str, id: &str) -> Result<SavedView, SavedError> {
+async fn view_of(org: &str, id: &str, reader: &dyn AlertReader) -> Result<SavedView, SavedError> {
     let row = table::get(org, id).await?.ok_or(SavedError::NotFound)?;
-    one_view(org, row).await
+    one_view(org, row, reader).await
 }
 
-async fn one_view(org: &str, row: AutoResolveRow) -> Result<SavedView, SavedError> {
-    let mut views = views(org, vec![row]).await?;
+async fn one_view(
+    org: &str,
+    row: AutoResolveRow,
+    reader: &dyn AlertReader,
+) -> Result<SavedView, SavedError> {
+    let mut views = views(org, vec![row], reader).await?;
     views.pop().ok_or(SavedError::NotFound)
 }
 
+/// The rows as `reader`'s caller sees them: a linked alert that caller may not read is hidden.
 pub(crate) async fn views(
     org: &str,
     rows: Vec<AutoResolveRow>,
+    reader: &dyn AlertReader,
 ) -> Result<Vec<SavedView>, SavedError> {
     let names: HashMap<String, String> = org_ai_toolsets::list_kind_names(org, MCP_KIND)
         .await?
@@ -1019,8 +1052,10 @@ pub(crate) async fn views(
     let ids: Vec<String> = rows.iter().map(|row| row.id.clone()).collect();
     let links = links::list_for_autoresolves(org, &ids).await?;
     let alerts = linked_alerts(org, &links).await?;
+    let readable = reader.readable(org, alerts.keys().cloned().collect());
+    let readable = readable.await?;
     let last_runs = last_runs(org, &ids).await?;
-    let mut linked = saved_triggers(links, &alerts, last_runs);
+    let mut linked = saved_triggers(links, &alerts, &readable, last_runs);
     let mut out = Vec::with_capacity(rows.len());
     for row in rows {
         let triggers = linked.remove(&row.id).unwrap_or_default();
@@ -1067,17 +1102,23 @@ async fn last_runs(org: &str, ids: &[String]) -> Result<LastRuns, SavedError> {
 }
 
 /// Each AutoResolve's links, in the order read, each with its alert from `alerts` and the
-/// newest run that alert started.
+/// newest run that alert started; an alert outside `readable` is hidden, with no run.
 fn saved_triggers(
     links: Vec<TriggerRow>,
     alerts: &HashMap<String, AlertFacts>,
+    readable: &BTreeSet<String>,
     mut last_runs: LastRuns,
 ) -> HashMap<String, Vec<SavedTrigger>> {
     let mut out: HashMap<String, Vec<SavedTrigger>> = HashMap::new();
     for link in links {
-        let alert = alerts.get(&link.alert_id);
+        let alert = match alerts.get(&link.alert_id) {
+            None => LinkedAlert::Gone,
+            Some(alert) if readable.contains(&link.alert_id) => LinkedAlert::Readable(alert),
+            Some(_) => LinkedAlert::Hidden,
+        };
         // Only an `alert` link starts runs; an `incident` link's proposal is run by a person.
-        let last_run = match link.kind == TriggerKind::Alert.as_str() {
+        let starts = link.kind == TriggerKind::Alert.as_str();
+        let last_run = match starts && !matches!(alert, LinkedAlert::Hidden) {
             true => last_runs.remove(&(link.autoresolve_id.clone(), link.alert_id.clone())),
             false => None,
         };
@@ -1089,21 +1130,26 @@ fn saved_triggers(
 
 fn saved_trigger(
     link: TriggerRow,
-    alert: Option<&AlertFacts>,
+    alert: LinkedAlert<'_>,
     last_run: Option<TriggerLastRun>,
 ) -> SavedTrigger {
+    let shown = match alert {
+        LinkedAlert::Readable(alert) => Some(alert),
+        LinkedAlert::Gone | LinkedAlert::Hidden => None,
+    };
     SavedTrigger {
         id: link.id,
         kind: link.kind,
         alert_id: link.alert_id,
-        alert_name: alert.map(|a| a.name.clone()),
-        alert_enabled: alert.map(|a| a.enabled),
+        alert_name: shown.map(|a| a.name.clone()),
+        alert_enabled: shown.map(|a| a.enabled),
         enabled: link.enabled,
         approved_by: link.approved_by,
         approved_at_us: link.approved_at_us,
         paused_by: link.paused_by,
         paused_at_us: link.paused_at_us,
         last_run,
+        alert_hidden: matches!(alert, LinkedAlert::Hidden),
     }
 }
 
@@ -1643,15 +1689,18 @@ mod tests {
             enabled,
             creates_incident: false,
         };
+        let (on, off) = (alert(true), alert(false));
         let cases = [
-            (Some(alert(true)), Some(true)),
-            (Some(alert(false)), Some(false)),
-            (None, None),
+            (LinkedAlert::Readable(&on), Some(true), false),
+            (LinkedAlert::Readable(&off), Some(false), false),
+            (LinkedAlert::Gone, None, false),
+            (LinkedAlert::Hidden, None, true),
         ];
-        for (alert, want) in cases {
-            let shown = saved_trigger(link("l1"), alert.as_ref(), None);
+        for (alert, want, hidden) in cases {
+            let shown = saved_trigger(link("l1"), alert, None);
             assert_eq!(shown.alert_enabled, want);
             assert_eq!(shown.alert_name.is_some(), want.is_some());
+            assert_eq!(shown.alert_hidden, hidden, "{alert:?}");
             assert!(shown.enabled && shown.id == "l1");
         }
     }
@@ -1904,7 +1953,10 @@ mod tests {
             (pair("scale", PAUSED_ALERT), ran("r3")),
         ]);
 
-        let shown = saved_triggers(links, &alerts, last_runs);
+        let every: BTreeSet<String> = alerts.keys().cloned().collect();
+        let queue_only = BTreeSet::from([PAUSED_ALERT.to_string()]);
+        let partly = saved_triggers(links.clone(), &alerts, &queue_only, last_runs.clone());
+        let shown = saved_triggers(links, &alerts, &every, last_runs);
 
         type Shown = (String, Option<String>, Option<bool>, Option<String>);
         let of = |flow: &str| -> Vec<Shown> {
@@ -1933,5 +1985,48 @@ mod tests {
         assert_eq!(of("restart"), restart);
         assert_eq!(of("scale"), scale);
         assert_eq!(shown.len(), 2);
+        assert!(shown.values().flatten().all(|t| !t.alert_hidden));
+
+        // Someone who may read only the queue alert: the checkout alert keeps its link and
+        // loses its name, its switch and its run; a deleted alert is not a hidden one.
+        type Seen = (String, bool, Option<String>, Option<bool>, bool);
+        let seen = |flow: &str| -> Vec<Seen> {
+            let links = partly.get(flow).unwrap().iter();
+            let of = |t: &SavedTrigger| (t.id.clone(), t.alert_hidden, t.alert_name.clone());
+            links
+                .map(|t| {
+                    (
+                        of(t).0,
+                        of(t).1,
+                        of(t).2,
+                        t.alert_enabled,
+                        t.last_run.is_some(),
+                    )
+                })
+                .collect()
+        };
+        let restart = [
+            ("l1".to_string(), true, None, None, false),
+            (
+                "l2".to_string(),
+                false,
+                some("Queue depth"),
+                Some(false),
+                false,
+            ),
+        ];
+        let scale = [
+            ("l3".to_string(), true, None, None, false),
+            ("l4".to_string(), false, None, None, true),
+            (
+                "l5".to_string(),
+                false,
+                some("Queue depth"),
+                Some(false),
+                false,
+            ),
+        ];
+        assert_eq!(seen("restart"), restart);
+        assert_eq!(seen("scale"), scale);
     }
 }

@@ -43,7 +43,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use utoipa::{IntoParams, ToSchema};
 
-use super::{autoresolve_error, disabled, failed, parse_body, refusal, status_of};
+use super::{CallerAlerts, autoresolve_error, disabled, failed, parse_body, refusal, status_of};
 use crate::{common::meta::http::HttpResponse as MetaHttpResponse, service::auth::UserEmail};
 
 const DEFAULT_PAGE_SIZE: u64 = 25;
@@ -198,11 +198,15 @@ pub async fn get_summary(
         ("x-o2-mcp" = json!({"enabled": false}))
     )
 )]
-pub async fn get_incident(Path((org_id, incident_id)): Path<(String, String)>) -> Response {
+pub async fn get_incident(
+    Path((org_id, incident_id)): Path<(String, String)>,
+    Headers(user): Headers<UserEmail>,
+) -> Response {
     if let Some(off) = disabled() {
         return off;
     }
-    match openobserve_core::autoresolve::incident::view(&org_id, &incident_id).await {
+    let reader = CallerAlerts(&user.user_id);
+    match openobserve_core::autoresolve::incident::view(&org_id, &incident_id, &reader).await {
         Ok(view) => MetaHttpResponse::json(view),
         Err(e) => autoresolve_error("incident", e),
     }

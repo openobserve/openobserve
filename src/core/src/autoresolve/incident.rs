@@ -23,6 +23,7 @@ use utoipa::ToSchema;
 
 use super::{
     AutoResolveError,
+    alert_reader::AlertReader,
     live::{self, AutoResolveConnectionRef, AutoResolveTrigger},
     saved,
 };
@@ -63,10 +64,16 @@ pub struct IncidentRelated {
     pub trigger_kind: String,
     pub alert_id: Option<String>,
     pub alert_name: Option<String>,
+    /// The caller may not read that alert, so its name is withheld.
+    pub alert_hidden: bool,
     pub connections: Vec<AutoResolveConnectionRef>,
 }
 
-pub async fn view(org: &str, incident_id: &str) -> Result<IncidentAutoResolve, AutoResolveError> {
+pub async fn view(
+    org: &str,
+    incident_id: &str,
+    reader: &dyn AlertReader,
+) -> Result<IncidentAutoResolve, AutoResolveError> {
     alert_incidents::get_rw(org, incident_id)
         .await?
         .ok_or(AutoResolveError::IncidentNotFound)?;
@@ -82,7 +89,7 @@ pub async fn view(org: &str, incident_id: &str) -> Result<IncidentAutoResolve, A
     alert_ids.sort();
     alert_ids.dedup();
     let rows = table::list_for_alerts(org, &alert_ids).await?;
-    let mut related: Vec<IncidentRelated> = saved::views(org, rows)
+    let mut related: Vec<IncidentRelated> = saved::views(org, rows, reader)
         .await
         .map_err(|e| AutoResolveError::Db(anyhow::anyhow!(e)))?
         .into_iter()
@@ -118,6 +125,7 @@ fn related_by(view: saved::SavedView, alert_ids: &[String]) -> Option<IncidentRe
         trigger_kind: link.kind,
         alert_id: Some(link.alert_id),
         alert_name: link.alert_name,
+        alert_hidden: link.alert_hidden,
         connections: view.connections,
     })
 }
@@ -200,7 +208,7 @@ mod tests {
             id: id.into(),
             kind: kind.into(),
             alert_id: alert_id.into(),
-            alert_name: Some(format!("alert {alert_id}")),
+            alert_name: (alert_id != "a4").then(|| format!("alert {alert_id}")),
             alert_enabled: Some(true),
             enabled: true,
             approved_by: None,
@@ -208,6 +216,7 @@ mod tests {
             paused_by: None,
             paused_at_us: None,
             last_run: None,
+            alert_hidden: alert_id == "a4",
         };
         let saved_with = |triggers| saved::SavedView {
             id: "f1".into(),
@@ -238,5 +247,11 @@ mod tests {
         assert_eq!(shown(one), under("alert", "a3"));
         let both = vec![link("l1", "alert", "a2"), link("l2", "incident", "a3")];
         assert_eq!(shown(both), under("incident", "a3"), "the incident link");
+
+        let of_incident = ["a4".to_string()];
+        let hidden = vec![link("l1", "alert", "a4")];
+        let hidden = related_by(saved_with(hidden), &of_incident).unwrap();
+        let shown = (hidden.alert_hidden, hidden.alert_name, hidden.alert_id);
+        assert_eq!(shown, (true, None, Some("a4".to_string())), "kept, unnamed");
     }
 }

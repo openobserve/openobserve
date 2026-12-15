@@ -42,7 +42,8 @@ use svix_ksuid::Ksuid;
 use utoipa::{IntoParams, ToSchema};
 
 use super::{
-    autoresolve_error, connection_refusal, disabled, failed, parse_body, reasoned, refusal,
+    CallerAlerts, autoresolve_error, connection_refusal, disabled, failed, parse_body, reasoned,
+    refusal,
     runs::{StartedRun, approve_error},
 };
 use crate::{
@@ -96,6 +97,7 @@ pub struct TriggerEnabledBody {
 )]
 pub async fn list_saved(
     Path(org_id): Path<String>,
+    Headers(user): Headers<UserEmail>,
     query: Result<Query<ListSavedQuery>, QueryRejection>,
 ) -> Response {
     if let Some(off) = disabled() {
@@ -105,10 +107,11 @@ pub async fn list_saved(
         return refusal(StatusCode::BAD_REQUEST, "A query parameter is malformed.");
     };
     let alert_id = query.alert_id.as_deref().map(str::trim).unwrap_or_default();
+    let reader = CallerAlerts(&user.user_id);
     let listed = if alert_id.is_empty() {
-        saved::list(&org_id).await
+        saved::list(&org_id, &reader).await
     } else {
-        saved::list_for_alert(&org_id, alert_id).await
+        saved::list_for_alert(&org_id, alert_id, &reader).await
     };
     match listed {
         Ok(list) => MetaHttpResponse::json(list),
@@ -161,7 +164,8 @@ pub async fn create_saved(
             return refused;
         }
     }
-    match saved::save(&org_id, &user.user_id, input).await {
+    let reader = CallerAlerts(&user.user_id);
+    match saved::save(&org_id, &user.user_id, input, &reader).await {
         Ok(view) => (StatusCode::CREATED, Json(view)).into_response(),
         Err(e) => saved_error("save", e),
     }
@@ -191,11 +195,14 @@ pub async fn create_saved(
         ("x-o2-mcp" = json!({"enabled": false}))
     )
 )]
-pub async fn get_saved(Path((org_id, autoresolve_id)): Path<(String, String)>) -> Response {
+pub async fn get_saved(
+    Path((org_id, autoresolve_id)): Path<(String, String)>,
+    Headers(user): Headers<UserEmail>,
+) -> Response {
     if let Some(off) = disabled() {
         return off;
     }
-    match saved::get(&org_id, &autoresolve_id).await {
+    match saved::get(&org_id, &autoresolve_id, &CallerAlerts(&user.user_id)).await {
         Ok(view) => MetaHttpResponse::json(view),
         Err(e) => saved_error("get saved", e),
     }
@@ -241,7 +248,8 @@ pub async fn update_saved(
         Ok(input) => input,
         Err(bad) => return bad,
     };
-    match saved::update(&org_id, &user.user_id, &autoresolve_id, input).await {
+    let reader = CallerAlerts(&user.user_id);
+    match saved::update(&org_id, &user.user_id, &autoresolve_id, input, &reader).await {
         Ok(view) => MetaHttpResponse::json(view),
         Err(e) => saved_error("update saved", e),
     }
@@ -324,7 +332,8 @@ pub async fn add_saved_trigger(
     if let Err(refused) = guard_alert_update(&org_id, &user.user_id, &input.alert_id).await {
         return refused;
     }
-    match saved::add_trigger(&org_id, &user.user_id, &autoresolve_id, input).await {
+    let reader = CallerAlerts(&user.user_id);
+    match saved::add_trigger(&org_id, &user.user_id, &autoresolve_id, input, &reader).await {
         Ok(view) => MetaHttpResponse::json(view),
         Err(e) => saved_error("add trigger", e),
     }
@@ -375,7 +384,8 @@ pub async fn set_saved_trigger_enabled(
     if let Err(refused) = guard_link(org, who, &autoresolve_id, &trigger_id).await {
         return refused;
     }
-    let switched = saved::set_trigger_enabled(org, who, &autoresolve_id, &trigger_id, body.enabled);
+    let (reader, on) = (CallerAlerts(who), body.enabled);
+    let switched = saved::set_trigger_enabled(org, who, &autoresolve_id, &trigger_id, on, &reader);
     match switched.await {
         Ok(view) => MetaHttpResponse::json(view),
         Err(e) => saved_error("set trigger", e),
@@ -418,7 +428,8 @@ pub async fn remove_saved_trigger(
     if let Err(refused) = guard_link(&org_id, &user.user_id, &autoresolve_id, &trigger_id).await {
         return refused;
     }
-    match saved::remove_trigger(&org_id, &autoresolve_id, &trigger_id).await {
+    let reader = CallerAlerts(&user.user_id);
+    match saved::remove_trigger(&org_id, &autoresolve_id, &trigger_id, &reader).await {
         Ok(view) => MetaHttpResponse::json(view),
         Err(e) => saved_error("remove trigger", e),
     }
@@ -527,7 +538,8 @@ pub async fn list_corrections(
     if let Some(off) = disabled() {
         return off;
     }
-    match corrections::list(&org_id, &autoresolve_id, &user.user_id).await {
+    let reader = CallerAlerts(&user.user_id);
+    match corrections::list(&org_id, &autoresolve_id, &user.user_id, &reader).await {
         Ok(list) => MetaHttpResponse::json(list),
         Err(e) => approve_error(e),
     }
