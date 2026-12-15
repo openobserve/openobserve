@@ -42,8 +42,6 @@ test.describe("Pre-Test Cleanup", () => {
         'test_fv_alerts_dest_',    // alerts-form-validation.spec.js (custom destinations created by the test cases)
         'test_fv_alerts_slack_',   // alerts-form-validation.spec.js (slack destination created by the test cases)
         /^destination\d{1,3}$/,    // destination4, destination44, destination444, etc.
-        'wf_auto_dest_',           // Workflows v1 test destinations
-        'wf_auto_',                // Workflows v1 generic test destinations
         'pw_lib_dest_',            // alert-library.spec.js (Alert Library e2e destinations)
         'e2e_alertlist_'           // dashboard-config-alert-list.spec.js (alert list panel destination)
       ],
@@ -75,18 +73,8 @@ test.describe("Pre-Test Cleanup", () => {
       ],
       // Folder prefixes to clean up
       // e2e_alertlist_: dashboard-config-alert-list.spec.js (one alert folder per test)
-      ['auto_', 'incident_e2e_folder_', 'E2E Incidents ', 'E2E Scheduled ', 'wf_auto_', 'e2e_alertlist_']
-      // NOTE: 4th arg (workflowPrefixes) defaults to ['wf_auto_'] inside completeCascadeCleanup;
-      // STEP 5 there deletes workflows AFTER their linked alerts are removed (delete-protection).
+      ['auto_', 'incident_e2e_folder_', 'E2E Incidents ', 'E2E Scheduled ', 'e2e_alertlist_']
     );
-
-    // Clean up Workflows-feature functions & streams in the ACTIVE org (ORGNAME).
-    // Workflows E2E specs run in their own org; completeCascadeCleanup already handled
-    // alerts/destinations/folders/workflows there, but functions & streams need explicit sweeps.
-    const { getOrgIdentifier } = require('./utils/cloud-auth.js');
-    const activeOrg = getOrgIdentifier();
-    await pm.apiCleanup.cleanupFunctionsInOrg(activeOrg, [/^wf_auto_fn_/, /^wf_auto_/]);
-    await pm.apiCleanup.cleanupStreams([/^wf_auto_stream_/, /^wf_auto_sink_/], ['default']);
 
     // metrics-14238-stale-nodata.spec.js seeds one METRICS stream per run, named with a
     // timestamp so parallel runs cannot collide — which also means nothing ever reuses
