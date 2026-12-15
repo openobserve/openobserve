@@ -9,10 +9,10 @@
 // anomaly-detection-form-validation spec.
 //
 // ENTERPRISE-ONLY. `anomaly_detection_enabled` is false unless the binary is
-// built with --features enterprise, and OSS CI is not, so every test here skips
-// there. Deliberately absent from the OSS ci_matrix.json — build-ci-matrix.js
-// rejects a spec listed in both the base and the overlay — and registered in
-// o2-enterprise's ci_matrix.ent.json under `append.Alerts` instead.
+// built with --features enterprise, so every test here fails on OSS by design.
+// Deliberately absent from the OSS ci_matrix.json — build-ci-matrix.js
+// rejects a spec listed in both the base and the overlay — and run from
+// o2-enterprise's ci_matrix.ent.json `Alerts-Anomaly` shard instead.
 
 const http = require('http');
 const { test, expect, navigateToBase } = require('../utils/enhanced-baseFixtures.js');
@@ -71,10 +71,8 @@ test.describe('Anomaly Detection', () => {
       ).toBe(true);
     }
 
-    // Presence of the tab is the only honest feature check — AlertList coerces
-    // activeTab back to "all" without rewriting ?tab=, so the URL always lies.
-    const available = await pm.anomalyDetectionPage.isAnomalyDetectionAvailable();
-    test.skip(!available, 'Anomaly Detection is disabled on this build (OSS, or ZO_ANOMALY_DETECTION_DISABLED)');
+    // This spec runs only in the ENT overlay (Alerts-Anomaly shard), so a missing tab is a broken build, not a skip.
+    expect(await pm.anomalyDetectionPage.isAnomalyDetectionAvailable(), 'anomaly detection must be on; this spec runs only in the ENT overlay').toBe(true);
 
     await pm.anomalyDetectionPage.navigateToAnomalyTab();
   });
@@ -759,58 +757,6 @@ test.describe('Anomaly Detection', () => {
         expect(Array.isArray(history.data)).toBe(true);
       });
 
-      test.fixme('a completed detection run lands in history (history endpoint is a stub — src/core/src/anomaly_detection.rs:1494)', {
-        tag: ['@anomaly', '@P2', '@api', '@all'],
-      }, async ({ page }) => {
-        test.slow();
-
-        // The per-config history endpoint is a placeholder that always returns
-        // an empty array (core get_detection_history has a TODO and returns
-        // Ok(Vec::new())), so even a successful detection never lands there.
-        // Un-fixme once it queries the _anomalies stream; the assertions below
-        // then prove a completed run actually appears in this config's history.
-
-        // A successful detection needs a trained model, and a model needs
-        // backdated history — the shared e2e_automate stream is all stamped
-        // "now" and cannot train.
-        const seededStream = `anomaly_history_${randomValue}`;
-        const seed = await seedAnomalyStream(page, seededStream, {
-          hours: 4,
-          bucketSeconds: 60,
-          baseline: 10,
-          spikeValue: 120,
-          spikeBuckets: 4,
-          spikeOffset: 70,
-        });
-        expect(seed.status, `seeding ${seededStream} failed: ${JSON.stringify(seed.data)}`).toBe(200);
-        await waitForStream(page, seededStream);
-
-        const name = anomalyName('apihistory');
-        const id = await createAnomalyViaApi(page, name, {
-          streamName: seededStream,
-          histogramInterval: '1m',
-        });
-
-        const trainStarted = await triggerAnomalyTraining(page, id);
-        expect([200, 202]).toContain(trainStarted.status);
-        const trained = await waitForAnomalyTrained(page, id);
-        expect(trained.is_trained).toBe(true);
-
-        const detected = await triggerAnomalyDetection(page, id);
-        expect(detected.status).toBe(200);
-
-        // The assertion the title promises: the completed run must be visible
-        // in this config's history. The endpoint is scoped to `id`, so a
-        // non-empty array is a row for this config.
-        const history = await getAnomalyHistory(page, id);
-        expect(history.status).toBe(200);
-        expect(Array.isArray(history.data)).toBe(true);
-        expect(
-          history.data.length,
-          'a completed detection must leave a history entry',
-        ).toBeGreaterThan(0);
-      });
-
       test('deletes an anomaly', {
         tag: ['@anomaly', '@P0', '@smoke', '@all'],
       }, async ({ page }) => {
@@ -1429,14 +1375,6 @@ test.describe('Anomaly Detection', () => {
       await pm.anomalyDetectionPage.openConfigTab();
     });
 
-    // The boundary test saves successfully (wizard closes), so cancel only when
-    // the wizard is still open rather than failing on a missing cancel button.
-    test.afterEach(async () => {
-      if (await pm.anomalyDetectionPage.getSaveBtnLocator().isVisible()) {
-        await pm.anomalyDetectionPage.cancel();
-      }
-    });
-
     test('a detection window below the floor blocks save and names the minimum', {
       tag: ['@anomaly', '@anomaly-detection-lookback-window', '@P0', '@smoke', '@all'],
     }, async () => {
@@ -1452,6 +1390,7 @@ test.describe('Anomaly Detection', () => {
       await expect(error).toContainText('Look back over 1h 5m at least');
       // Rejected save keeps the wizard open — it did not create a config.
       await expect(pm.anomalyDetectionPage.getSaveBtnLocator()).toBeVisible();
+      await pm.anomalyDetectionPage.cancel();
     });
 
     test('a new config defaults the detection window to 30 minutes', {
@@ -1460,6 +1399,7 @@ test.describe('Anomaly Detection', () => {
       // 48e220f385: anomalySchedule() in utils/alerts/alertIntents.ts, 2 × (5m check + 5m bucket) + 10m = 30m.
       expect(await pm.anomalyDetectionPage.getDetectionWindowValue()).toBe('30');
       expect(await pm.anomalyDetectionPage.getDetectionWindowUnit()).toBe('m');
+      await pm.anomalyDetectionPage.cancel();
     });
 
     test('a window exactly at the floor is accepted', {
