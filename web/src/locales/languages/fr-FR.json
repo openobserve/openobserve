@@ -5495,6 +5495,8 @@
     "removeSchemaField": "Retirer du schéma défini",
     "udsFieldAlreadyInSchema": "Un ou plusieurs champs sélectionnés font déjà partie du schéma défini",
     "storeOriginalData": "Stocker les données d'origine",
+    "indexAllValues": "Indexer toutes les valeurs",
+    "indexAllValuesTooltip": "Indexe en texte intégral les valeurs de tous les champs",
     "flattenLevel": "Niveau d'aplatissement",
     "approxPartition": "Utiliser les statistiques des flux pour le partitionnement",
     "dynamicPartition": "Partition dynamique",
@@ -20200,7 +20202,7 @@
     },
     "collapseFields": "Réduire les champs",
     "openFields": "Ouvrir les champs",
-    "timeRangeUpdated": "La plage temporelle sélectionnée n'incluait pas cette trace. La plage temporelle a été mise à jour pour correspondre à l'horodatage de la trace.",
+    "timeRangeUpdated": "Plage temporelle ajustée pour correspondre à la trace.",
     "fetchingTraces": "Chargement des traces...",
     "noStream": {
       "title": "Choisissez un flux pour commencer à explorer",

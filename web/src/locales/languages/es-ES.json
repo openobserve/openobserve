@@ -5495,6 +5495,8 @@
     "removeSchemaField": "Eliminar campos de esquema definidos",
     "udsFieldAlreadyInSchema": "Uno o más campos seleccionados ya forman parte del esquema definido",
     "storeOriginalData": "Almacenar datos originales",
+    "indexAllValues": "Indexar todos los valores",
+    "indexAllValuesTooltip": "Indexa para búsqueda de texto completo los valores de todos los campos",
     "flattenLevel": "Nivel de aplanamiento",
     "approxPartition": "Usa las estadísticas de stream para particionar",
     "dynamicPartition": "Partición dinámica",
@@ -20200,7 +20202,7 @@
     },
     "collapseFields": "Contraer campos",
     "openFields": "Expandir campos",
-    "timeRangeUpdated": "El rango de tiempo seleccionado no incluía esta traza. El rango de tiempo se ha actualizado para coincidir con la marca de tiempo de la traza.",
+    "timeRangeUpdated": "El intervalo de tiempo se ha ajustado para coincidir con la traza.",
     "fetchingTraces": "Cargando trazas...",
     "noStream": {
       "title": "Elige un stream para empezar a explorar",

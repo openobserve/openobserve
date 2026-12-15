@@ -5495,6 +5495,8 @@
     "removeSchemaField": "정의된 스키마 필드 제거",
     "udsFieldAlreadyInSchema": "하나 이상의 선택된 필드가 이미 정의된 스키마의 일부입니다.",
     "storeOriginalData": "원본 데이터 저장",
+    "indexAllValues": "모든 값 인덱싱",
+    "indexAllValuesTooltip": "모든 필드의 값을 전체 텍스트 인덱싱합니다",
     "flattenLevel": "플랫튼 레벨",
     "approxPartition": "파티셔닝에 스트림 통계 사용",
     "dynamicPartition": "동적 파티션",
@@ -20200,7 +20202,7 @@
     },
     "collapseFields": "필드 축소",
     "openFields": "오픈 필드",
-    "timeRangeUpdated": "선택한 시간 범위에 이 트레이스가 포함되지 않았습니다. 트레이스의 타임스탬프에 맞게 시간 범위가 업데이트되었습니다.",
+    "timeRangeUpdated": "시간 범위가 트레이스에 맞게 조정되었습니다.",
     "fetchingTraces": "트레이스를 불러오는 중...",
     "noStream": {
       "title": "스트림을 선택하여 탐색을 시작하세요",

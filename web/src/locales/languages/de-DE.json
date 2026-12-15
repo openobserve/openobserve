@@ -5495,6 +5495,8 @@
     "removeSchemaField": "Definierte Schemafelder entfernen",
     "udsFieldAlreadyInSchema": "Ein oder mehrere ausgewählte Felder sind bereits Teil des definierten Schemas",
     "storeOriginalData": "Originaldaten speichern",
+    "indexAllValues": "Alle Werte indexieren",
+    "indexAllValuesTooltip": "Indexiert die Werte aller Felder für die Volltextsuche",
     "flattenLevel": "Ebene abflachen",
     "approxPartition": "Stream-Statistiken für die Partitionierung verwenden",
     "dynamicPartition": "Dynamische Partition",
@@ -20200,7 +20202,7 @@
     },
     "collapseFields": "Felder ausblenden",
     "openFields": "Felder öffnen",
-    "timeRangeUpdated": "Der ausgewählte Zeitbereich enthielt diesen Trace nicht. Der Zeitbereich wurde aktualisiert, um dem Zeitstempel des Traces zu entsprechen.",
+    "timeRangeUpdated": "Zeitbereich angepasst, um dem Trace zu entsprechen.",
     "fetchingTraces": "Lade Traces...",
     "noStream": {
       "title": "Wählen Sie einen Stream aus, um mit der Erkundung zu beginnen",

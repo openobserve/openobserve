@@ -5495,6 +5495,8 @@
     "removeSchemaField": "Remove Defined Schema",
     "udsFieldAlreadyInSchema": "One or more selected fields are already part of the defined schema",
     "storeOriginalData": "Store Original Data",
+    "indexAllValues": "ทำดัชนีค่าทั้งหมด",
+    "indexAllValuesTooltip": "ทำดัชนีข้อความแบบเต็มสำหรับค่าของทุกฟิลด์",
     "flattenLevel": "Flatten Level",
     "approxPartition": "Use Stream Stats for Partitioning",
     "dynamicPartition": "พาร์ติชันแบบไดนามิก",
@@ -20198,7 +20200,7 @@
     },
     "collapseFields": "Collapse Fields",
     "openFields": "Open Fields",
-    "timeRangeUpdated": "The selected time range did not include this trace. The time range has been updated to match the trace's timestamp.",
+    "timeRangeUpdated": "ปรับช่วงเวลาให้ตรงกับเทรซแล้ว.",
     "fetchingTraces": "Loading Traces...",
     "noStream": {
       "title": "Pick a stream to start exploring",

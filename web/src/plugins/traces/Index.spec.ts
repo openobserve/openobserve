@@ -427,12 +427,15 @@ vi.mock("@/utils/traces/constants", async (importOriginal) => {
   };
 });
 
+const mockTimeRanges = vi.hoisted(() => vi.fn());
+
 // Mock services
 vi.mock("@/services/search", async (importOriginal) => {
   const { overlayServiceMock } = await import("@/test/unit/helpers/mockService");
   return overlayServiceMock(await importOriginal(), {
     default: {
       get_traces: vi.fn(() => Promise.resolve({ data: mockTracesResponse })),
+      get_trace_time_ranges: mockTimeRanges,
     },
   });
 });
@@ -6598,7 +6601,7 @@ describe("Index.vue (Main Traces Page)", () => {
     });
   });
 
-  describe("SQL mode", () => {
+  describe("Traces and Spans queries", () => {
     const PARTIAL_NOTICE = "Please be aware that the response is based on partial data";
     const CAP_NOTE = "Warn: results are capped to meet default limit";
     const DIVIDE_ERROR = `code: 'Internal error', message: "External error: Arrow error: Divide by zero error"`;
@@ -7821,7 +7824,7 @@ describe("Index.vue (Main Traces Page)", () => {
       });
     });
 
-    describe("a range over the Max Query Range", () => {
+    describe("Traces and Spans search windows", () => {
       const HOUR_US = 3_600_000_000;
       const NOW = Date.UTC(2026, 11, 1, 12, 0, 0);
       const CLAMP_NOTE = "Query duration is modified due to query range restriction of 1 hours";
@@ -7899,6 +7902,259 @@ describe("Index.vue (Main Traces Page)", () => {
         dashboardLoads.mockRestore();
         Object.assign(mockSearchObj.data.datetime, savedDatetime, {
           queryRangeRestrictionInHour: undefined,
+        });
+      });
+
+      describe("exact trace ID lookup", () => {
+        const filter = `"trace_id" = 'abc'`;
+        const end = NOW * 1000;
+        const original = { startTime: end - HOUR_US, endTime: end };
+        const second = 1_000_000;
+        const start = end - 2 * second;
+        const roundedEnd = start + second;
+        const hit = {
+          trace_id: "abc",
+          stream: "default",
+          status: "found",
+          range: { start_time: start + 123_456, end_time: start + 123_498 },
+        };
+        const response = (result = {}, partial_coverage = false) => ({
+          data: { results: [{ ...hit, ...result }], partial_coverage },
+        });
+
+        beforeEach(async () => {
+          await mountWithPicker();
+          await useRealParser();
+          mockSearchObj.meta.searchMode = "traces";
+          mockSearchObj.meta.sqlMode = false;
+          mockSearchObj.data.editorValue = filter;
+          pick({ type: "absolute", ...original }, 0);
+          await flushPromises();
+          mockTimeRanges.mockReset();
+          mockFetchQueryDataWithHttpStream.mockClear();
+        });
+
+        it("narrows even an enclosing picker and reuses the same range across the page", async () => {
+          mockTimeRanges.mockResolvedValue(response());
+          const record = vi.spyOn(queryHistory, "record").mockResolvedValue({ data: {} } as never);
+          wrapper.vm.getUrlQueryParams.mockImplementationOnce(() => ({
+            from: mockSearchObj.data.datetime.startTime,
+            to: mockSearchObj.data.datetime.endTime,
+          }));
+          wrapper.findComponent(PickerBar).vm.$emit("searchdata", "run");
+          await flushPromises();
+          const [request, handlers] = mockFetchQueryDataWithHttpStream.mock.calls[0];
+          expect(mockTimeRanges).toHaveBeenCalledExactlyOnceWith({
+            org_identifier: "default",
+            streams: ["default"],
+            trace_ids: ["abc"],
+            hint_ts: end - HOUR_US / 2,
+            signal: expect.any(AbortSignal),
+          });
+          const window = { start_time: start, end_time: roundedEnd };
+          expect(request.queryReq).toMatchObject({ ...window, filter });
+          expect(picker.setAbsoluteTime).toHaveBeenCalledWith(start, roundedEnd);
+          expect(routerPushSpy.mock.calls.at(-1)?.[0].query).toMatchObject({
+            from: start,
+            to: roundedEnd,
+          });
+          expect(shownWindow()).toEqual({ startTime: start, endTime: roundedEnd });
+          expect(mockToast).toHaveBeenCalledWith(
+            expect.objectContaining({
+              variant: "info",
+              message: "Time range adjusted to match the trace.",
+            }),
+          );
+          expect(dashboardLoads).toHaveBeenCalledOnce();
+          await finish(handlers, [{ trace_id: "abc" }]);
+          expect(record.mock.calls.at(-1)?.[1]).toMatchObject({
+            query: filter,
+            context: { time: { type: "absolute", ...window } },
+          });
+          record.mockRestore();
+          expect(
+            mockFetchQueryDataWithHttpStream.mock.calls.at(-1)?.[0].queryReq.query,
+          ).toMatchObject(window);
+          wrapper.vm.runQueryOnSort();
+          await flushPromises();
+          await wrapper.vm.getMoreData();
+          expect(mockTimeRanges).toHaveBeenCalledOnce();
+          for (const [req] of mockFetchQueryDataWithHttpStream.mock.calls.slice(-2)) {
+            expect(req.queryReq).toMatchObject({ ...window, filter });
+          }
+        });
+
+        it("cancels a queued date run on a keyboard Run even while already loading", async () => {
+          const cancelPendingDateRun = vi.fn();
+          wrapper.vm.searchBarRef = { cancelPendingDateRun };
+          mockTimeRanges.mockResolvedValue(response());
+          mockSearchObj.loading = true;
+          wrapper.vm.tracesShortcuts.find((s: any) => s.id === "tracesSearch").handler();
+          expect(cancelPendingDateRun).toHaveBeenCalledOnce();
+          await flushPromises();
+          expect(mockTimeRanges).toHaveBeenCalledOnce();
+        });
+
+        it("reuses the absolute window from history without another lookup", async () => {
+          mockTimeRanges.mockResolvedValue(response());
+          await runFilter(filter);
+          await runFilter("service_name='api'");
+          routerCurrentRouteSpy.mockReturnValue({
+            value: {
+              name: "traces",
+              path: "/traces",
+              query: {
+                tab: "traces",
+                stream: "default",
+                query: b64EncodeUnicode(filter),
+                from: String(start),
+                to: String(roundedEnd),
+              },
+            },
+          } as any);
+          mockFetchQueryDataWithHttpStream.mockClear();
+          historyRestore.onRestore!();
+          await flushPromises();
+          expect(mockTimeRanges).toHaveBeenCalledOnce();
+          expect(mockFetchQueryDataWithHttpStream.mock.calls.at(-1)?.[0].queryReq).toMatchObject({
+            start_time: start,
+            end_time: roundedEnd,
+            filter,
+          });
+        });
+
+        it.each(["found", "not_found"])(
+          "sends the original trace ID and filter to the lookup and list on %s",
+          async (status) => {
+            const trace_id = "a;b--c";
+            const filter = "trace_id='a;b--c'";
+            mockTimeRanges.mockResolvedValue(response({ trace_id, status }));
+            const { request } = await runFilter(filter);
+            expect(mockTimeRanges).toHaveBeenCalledExactlyOnceWith(
+              expect.objectContaining({ trace_ids: [trace_id] }),
+            );
+            expect(request.queryReq).toMatchObject({
+              filter,
+              start_time: status === "found" ? start : original.startTime,
+              end_time: status === "found" ? roundedEnd : original.endTime,
+            });
+          },
+        );
+
+        it("keeps the server range limit when the trace spans a longer window", async () => {
+          pick({ type: "absolute", ...original }, 1);
+          mockTimeRanges.mockResolvedValue(
+            response({ range: { start_time: end - 3 * HOUR_US, end_time: roundedEnd - 100 } }),
+          );
+          const { request } = await runFilter(filter);
+          expect(request.queryReq).toMatchObject({
+            start_time: roundedEnd - HOUR_US,
+            end_time: roundedEnd,
+          });
+          expect(picker.setAbsoluteTime).toHaveBeenCalledWith(roundedEnd - HOUR_US, roundedEnd);
+          expect(clampToast()).toHaveLength(1);
+        });
+
+        it("leaves an already matching absolute picker alone", async () => {
+          pick({ type: "absolute", startTime: start, endTime: roundedEnd }, 0);
+          mockTimeRanges.mockResolvedValue(response());
+          await runFilter(filter);
+          expect(picker.setAbsoluteTime).not.toHaveBeenCalled();
+          expect(mockToast).not.toHaveBeenCalled();
+        });
+
+        it.each([
+          ["crosses a second boundary", second - 1, second + 1, 2 * second],
+          ["ends on a second boundary", 0, second, second],
+          ["is instantaneous on a second boundary", 0, 0, second],
+          ["is instantaneous within a second", 100, 100, second],
+        ] as const)("rounds outward when a trace %s", async (_name, from, to, roundedTo) => {
+          pick({ type: "relative", relativeTimePeriod: "30m" }, 0);
+          const at = end - 2 * HOUR_US;
+          mockTimeRanges.mockResolvedValue(
+            response({ range: { start_time: at + from, end_time: at + to } }),
+          );
+          const { request } = await runFilter(filter);
+          expect(mockTimeRanges.mock.calls[0][0].hint_ts).toBe(end - HOUR_US / 4);
+          expect(request.queryReq).toMatchObject({ start_time: at, end_time: at + roundedTo });
+          expect(picker.setAbsoluteTime).toHaveBeenCalledWith(at, at + roundedTo);
+          expect(mockSearchObj.data.datetime.type).toBe("absolute");
+        });
+
+        it.each([
+          response({ status: "timeout" }),
+          response({ status: "not_found" }),
+          response({ partial: true }),
+          response({}, true),
+          response({ trace_id: "other" }),
+          response({ stream: "other" }),
+          response({ range: { start_time: 9, end_time: 2 } }),
+          response({ range: { start_time: 100, end_time: 100 } }),
+          response({ range: { start_time: start, end_time: Number.MAX_SAFE_INTEGER - 1 } }),
+          response({ range: null }),
+        ])("keeps the requested window on an unusable answer %#", async (answer) => {
+          mockTimeRanges.mockResolvedValue(answer);
+          const { request } = await runFilter(filter);
+          expect(mockFetchQueryDataWithHttpStream).toHaveBeenCalledOnce();
+          expect(request.queryReq).toMatchObject({
+            start_time: original.startTime,
+            end_time: end,
+          });
+          expect(picker.setAbsoluteTime).not.toHaveBeenCalled();
+        });
+
+        it("keeps even a fractional original window unchanged when the index request fails", async () => {
+          const from = original.startTime + 123;
+          const to = original.endTime - 456;
+          pick({ type: "absolute", startTime: from, endTime: to }, 0);
+          mockTimeRanges.mockRejectedValue(new Error("offline"));
+          const { request } = await runFilter(filter);
+          expect(mockFetchQueryDataWithHttpStream).toHaveBeenCalledOnce();
+          expect(request.queryReq).toMatchObject({ start_time: from, end_time: to });
+          expect(picker.setAbsoluteTime).not.toHaveBeenCalled();
+        });
+
+        it("stops waiting for the index and ignores its late result", async () => {
+          vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+          const pending = Promise.withResolvers<any>();
+          mockTimeRanges.mockReturnValue(pending.promise);
+          wrapper.vm.searchData();
+          expect(mockFetchQueryDataWithHttpStream).not.toHaveBeenCalled();
+          await vi.advanceTimersByTimeAsync(10_000);
+          expect(mockTimeRanges.mock.calls[0][0].signal.aborted).toBe(true);
+          expect(mockFetchQueryDataWithHttpStream).toHaveBeenCalledOnce();
+          pending.resolve(response());
+          await flushPromises();
+          expect(shownWindow()).toEqual(original);
+        });
+
+        it.each(["cancel", "new query", "stream change", "navigation"])(
+          "discards stale results after %s",
+          async (action) => {
+            const pending = Promise.withResolvers<any>();
+            mockTimeRanges.mockReturnValue(pending.promise);
+            wrapper.vm.searchData();
+            expect(mockFetchQueryDataWithHttpStream).not.toHaveBeenCalled();
+            if (action === "cancel") wrapper.vm.cancelSearch();
+            if (action === "new query") await runFilter("service_name='api'");
+            if (action === "stream change")
+              mockSearchObj.data.stream.selectedStream = { label: "other", value: "other" };
+            if (action === "navigation") wrapper.unmount();
+            pending.resolve(response());
+            await flushPromises();
+            expect(shownWindow()).toEqual(original);
+            expect(mockFetchQueryDataWithHttpStream).toHaveBeenCalledTimes(
+              action === "new query" ? 1 : 0,
+            );
+          },
+        );
+
+        it("skips page landings and the spans view", async () => {
+          wrapper.vm.searchData("auto");
+          wrapper.vm.searchData("landing");
+          mockSearchObj.meta.searchMode = "spans";
+          await runFilter(filter);
+          expect(mockTimeRanges).not.toHaveBeenCalled();
         });
       });
 
