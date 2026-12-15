@@ -4066,4 +4066,113 @@ describe("Schema Component Tests", () => {
       expect(wrapper.vm.partitionTimeLevel).toBe("hourly");
     });
   });
+
+  describe("Index all values toggle", () => {
+    const toggleSelector = '[data-test="log-stream-index-all-values-toggle-btn-btn"]';
+
+    const mountWithSettings = async (streamType: string, extra: Record<string, unknown>) => {
+      const stream = {
+        name: "all-values-stream",
+        stream_type: streamType,
+        storage_type: "s3",
+        stats: {
+          doc_time_min: 0,
+          doc_time_max: 0,
+          doc_num: 0,
+          file_num: 0,
+          storage_size: 0,
+          compressed_size: 0,
+        },
+        schema: [{ name: "_timestamp", type: "Int64" }],
+        settings: {
+          full_text_search_keys: [],
+          index_fields: [],
+          bloom_filter_fields: [],
+          data_retention: 30,
+          max_query_range: 0,
+          store_original_data: false,
+          approx_partition: false,
+          defined_schema_fields: [],
+          extended_retention_days: [],
+          ...extra,
+        },
+        pattern_associations: [],
+      };
+      mockGetStream.mockResolvedValue(stream);
+      const w = mount(LogStream, {
+        props: { modelValue: { ...stream, settings: { ...stream.settings } } },
+        global: {
+          provide: { store },
+          plugins: [i18n],
+          stubs: { ODrawer: ODrawerStub },
+        },
+      });
+      await flushPromises();
+      w.vm.updateActiveMainTab("configuration");
+      await w.vm.$nextTick();
+      return w;
+    };
+
+    afterEach(() => {
+      wrapper?.unmount();
+      wrapper = undefined;
+      mockUpdateSettings.mockReset();
+      mockUpdateSettings.mockResolvedValue({ data: { code: 200 } });
+    });
+
+    it("loads the saved value and renders an enabled switch for logs", async () => {
+      wrapper = await mountWithSettings("logs", { index_all_values: true });
+
+      expect(wrapper.vm.indexAllValues).toBe(true);
+      const toggle = wrapper.find(toggleSelector);
+      expect(toggle.exists()).toBe(true);
+      expect(toggle.attributes("aria-checked")).toBe("true");
+      expect(toggle.attributes("disabled")).toBeUndefined();
+    });
+
+    it("is hidden for non-logs streams", async () => {
+      wrapper = await mountWithSettings("traces", {});
+
+      expect(wrapper.vm.showIndexAllValuesToggle).toBe(false);
+      expect(wrapper.find(toggleSelector).exists()).toBe(false);
+    });
+
+    it("sends index_all_values when the switch is turned on", async () => {
+      wrapper = await mountWithSettings("logs", {});
+
+      await wrapper.find(toggleSelector).trigger("click");
+      expect(wrapper.vm.indexAllValues).toBe(true);
+      expect(wrapper.vm.formDirtyFlag).toBe(true);
+
+      await wrapper.vm.onSubmit();
+      await flushPromises();
+
+      expect(mockUpdateSettings).toHaveBeenCalledWith(
+        expect.any(String),
+        "all-values-stream",
+        "logs",
+        expect.objectContaining({ index_all_values: true }),
+      );
+    });
+
+    it("sends false when a saved true value is turned off", async () => {
+      wrapper = await mountWithSettings("logs", { index_all_values: true });
+
+      await wrapper.find(toggleSelector).trigger("click");
+      await wrapper.vm.onSubmit();
+      await flushPromises();
+
+      expect(mockUpdateSettings.mock.calls[0][3].index_all_values).toBe(false);
+    });
+
+    it("omits index_all_values from the payload when unchanged", async () => {
+      wrapper = await mountWithSettings("logs", { index_all_values: true });
+
+      await wrapper.vm.onSubmit();
+      await flushPromises();
+
+      expect(mockUpdateSettings).toHaveBeenCalled();
+      expect(mockUpdateSettings.mock.calls[0][3]).not.toHaveProperty("index_all_values");
+    });
+  });
 });

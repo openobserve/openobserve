@@ -5494,6 +5494,8 @@
     "removeSchemaField": "Definierte Schemafelder entfernen",
     "udsFieldAlreadyInSchema": "Ein oder mehrere ausgewählte Felder sind bereits Teil des definierten Schemas",
     "storeOriginalData": "Originaldaten speichern",
+    "indexAllValues": "Alle Werte indexieren",
+    "indexAllValuesTooltip": "Indexiert die Werte aller Felder für die Volltextsuche",
     "flattenLevel": "Ebene abflachen",
     "approxPartition": "Stream-Statistiken für die Partitionierung verwenden",
     "dynamicPartition": "Dynamische Partition",

@@ -5494,6 +5494,8 @@
     "removeSchemaField": "移除已定義結構描述",
     "udsFieldAlreadyInSchema": "一個或多個選取的欄位已存在於已定義的結構描述中",
     "storeOriginalData": "儲存原始資料",
+    "indexAllValues": "索引所有值",
+    "indexAllValuesTooltip": "為所有欄位的值建立全文索引",
     "flattenLevel": "展平層級",
     "approxPartition": "使用串流統計進行分割",
     "dynamicPartition": "動態分割",
