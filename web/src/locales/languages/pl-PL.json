@@ -26473,7 +26473,9 @@
     },
     "dateTimeRange": {
       "searchTimezonePlaceholder": "Szukaj strefy czasowej...",
-      "noTimezonesFound": "Nie znaleziono stref czasowych"
+      "noTimezonesFound": "Nie znaleziono stref czasowych",
+      "previousYear": "Poprzedni rok",
+      "nextYear": "Następny rok"
     },
     "pagination": {
       "pagination": "Paginacja",
