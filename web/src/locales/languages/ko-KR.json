@@ -1364,7 +1364,6 @@
     "turnOffLiveMode": "자동 실행 끄기",
     "autoRefreshWithValue": "자동 새로고침: {value}",
     "searchHistory": "검색 기록",
-    "usageCostHistory": "사용량 및 비용 기록",
     "createScheduledSearch": "예약 검색 생성",
     "listScheduledSearch": "예약 검색 목록",
     "scheduleSearchJob": "검색 작업 예약",
@@ -16705,11 +16704,11 @@
     "select_detect_at_option": "탐지 시점 옵션을 선택하세요"
   },
   "search_history": {
-    "title": "사용량 및 비용 기록",
+    "title": "검색 기록",
     "get_history": "기록 가져오기",
     "executed_at": "실행 날짜",
     "sql_query": "SQL 쿼리",
-    "delayMessage": "사용량 및 비용 기록은 다음만큼 지연될 수 있습니다"
+    "delayMessage": "검색 기록이 지연될 수 있습니다"
   },
   "correlation": {
     "unstableDimensionNote": "불안정한 차원 - 파드 재시작 시 변경됨. 기본값: 모든 값.",
@@ -22004,7 +22003,7 @@
       "nodes": "노드",
       "modelPricing": "모델 가격",
       "searchSchedulers": "검색 스케줄러",
-      "searchHistory": "사용량 및 비용 기록",
+      "searchHistory": "검색 기록",
       "sessions": "세션",
       "evalTemplates": "온라인 평가 — 템플릿",
       "scorers": "온라인 평가 — 스코어러",
@@ -22092,7 +22091,7 @@
       "alertSourcesRefresh": "목록 새로고침",
       "alertTemplatesAdd": "새 템플릿 추가",
       "alertTemplatesRefresh": "목록 새로 고침",
-      "logsSearchHistory": "사용량 및 비용 기록 열기",
+      "logsSearchHistory": "검색 기록 열기",
       "alertsImport": "알림 가져오기",
       "panelEditorRun": "쿼리 실행/ 적용",
       "panelEditorSave": "저장 후 계속 편집",

@@ -1364,7 +1364,6 @@
     "turnOffLiveMode": "Wyłącz automatyczne uruchamianie",
     "autoRefreshWithValue": "Automatyczne odświeżanie: {value}",
     "searchHistory": "Historia wyszukiwania",
-    "usageCostHistory": "Historia użycia i kosztów",
     "createScheduledSearch": "Utwórz zaplanowane wyszukiwanie",
     "listScheduledSearch": "Lista zaplanowanych wyszukiwań",
     "scheduleSearchJob": "Zaplanuj zadanie wyszukiwania",
@@ -16705,11 +16704,11 @@
     "select_detect_at_option": "Wybierz opcję wykrywania w"
   },
   "search_history": {
-    "title": "Historia użycia i kosztów",
+    "title": "Historia wyszukiwania",
     "get_history": "Pobierz historię",
     "executed_at": "Wykonano o",
     "sql_query": "Zapytanie SQL",
-    "delayMessage": "Historia użycia i kosztów może być opóźniona o"
+    "delayMessage": "Historia wyszukiwania może być opóźniona o"
   },
   "correlation": {
     "unstableDimensionNote": "Niestabilny wymiar - zmiany po restarcie poda. Domyślnie: wszystkie wartości.",
@@ -22004,7 +22003,7 @@
       "nodes": "Węzły",
       "modelPricing": "Ceny modeli",
       "searchSchedulers": "Harmonogramy wyszukiwania",
-      "searchHistory": "Historia użycia i kosztów",
+      "searchHistory": "Historia wyszukiwania",
       "sessions": "Sesje",
       "evalTemplates": "Ewaluacje online — Szablony",
       "scorers": "Ewaluacje online — Ewaluatory",
@@ -22092,7 +22091,7 @@
       "alertSourcesRefresh": "Odśwież listę",
       "alertTemplatesAdd": "Dodaj nowy szablon",
       "alertTemplatesRefresh": "Odśwież listę",
-      "logsSearchHistory": "Otwórz historię użycia i kosztów",
+      "logsSearchHistory": "Otwórz historię wyszukiwania",
       "alertsImport": "Importuj alert",
       "panelEditorRun": "Wykonaj / zastosuj zapytanie",
       "panelEditorSave": "Zapisz i edytuj dalej",

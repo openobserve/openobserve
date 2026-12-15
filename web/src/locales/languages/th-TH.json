@@ -1364,7 +1364,6 @@
     "turnOffLiveMode": "Turn off Auto Run",
     "autoRefreshWithValue": "Auto Refresh: {value}",
     "searchHistory": "Search History",
-    "usageCostHistory": "ประวัติการใช้งานและค่าใช้จ่าย",
     "createScheduledSearch": "Create Scheduled Search",
     "listScheduledSearch": "List Scheduled Search",
     "scheduleSearchJob": "Schedule Search Job",
@@ -16703,11 +16702,11 @@
     "select_detect_at_option": "Please select detect at option"
   },
   "search_history": {
-    "title": "Search History",
+    "title": "ประวัติการค้นหา",
     "get_history": "Get History",
     "executed_at": "Executed At",
     "sql_query": "SQL Query",
-    "delayMessage": "Search History might be delayed by"
+    "delayMessage": "ประวัติการค้นหาอาจล่าช้าได้ประมาณ"
   },
   "correlation": {
     "unstableDimensionNote": "Unstable dimension - changes on pod restart. Default: All values.",
@@ -22002,7 +22001,7 @@
       "nodes": "Nodes",
       "modelPricing": "Model Pricing",
       "searchSchedulers": "Search Schedulers",
-      "searchHistory": "Search History",
+      "searchHistory": "ประวัติการค้นหา",
       "sessions": "Sessions",
       "evalTemplates": "Online Evals — Templates",
       "scorers": "Online Evals — Scorers",
@@ -22090,7 +22089,7 @@
       "alertSourcesRefresh": "Refresh list",
       "alertTemplatesAdd": "Add new template",
       "alertTemplatesRefresh": "Refresh list",
-      "logsSearchHistory": "Open search history",
+      "logsSearchHistory": "เปิดประวัติการค้นหา",
       "alertsImport": "Import alert",
       "panelEditorRun": "Run / apply query",
       "panelEditorSave": "Save and keep editing",
