@@ -128,7 +128,7 @@ pub async fn get_latest_sessions(
     {
         // the request's SQL or filter may read streams other than the one it names
         if let Err(e) = search_service::gate::check_org_search_allowed(&org_id) {
-            return MetaHttpResponse::too_many_requests(e.to_string());
+            return MetaHttpResponse::search_refused(e);
         }
     }
 
@@ -464,7 +464,7 @@ pub async fn get_session_details(
             &org_id,
             Some((&stream_name, StreamType::Traces)),
         ) {
-            return MetaHttpResponse::too_many_requests(e.to_string());
+            return MetaHttpResponse::search_refused(e);
         }
     }
 

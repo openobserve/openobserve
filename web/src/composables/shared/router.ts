@@ -424,6 +424,7 @@ const useRoutes = () => {
         prefetch: [() => import("@/plugins/logs/SearchResult.vue")],
         allowOnEmptyData: true,
         licenseFeatureFromStreamType: true,
+        lockReplacesPage: true,
       },
       beforeEnter(to: any, from: any, next: any) {
         // Back-compat: Search History / Scheduler used to be `?action=…` overlays
@@ -491,6 +492,7 @@ const useRoutes = () => {
         titleKey: "menu.metrics",
         allowOnEmptyData: true,
         licenseFeature: "metrics",
+        lockReplacesPage: true,
       },
       beforeEnter(to: any, from: any, next: any) {
         const overrides = hasMetricsOverrideParams(to.query);
@@ -533,6 +535,7 @@ const useRoutes = () => {
         titleKey: "menu.traces",
         allowOnEmptyData: true,
         licenseFeature: "traces",
+        lockReplacesPage: true,
       },
       beforeEnter(to: any, from: any, next: any) {
         const tab = supportedTraceTab(to.query?.tab);

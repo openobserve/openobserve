@@ -71,7 +71,7 @@ import { visibleNavChildren } from "./navVisibility";
 import useBreakpoint from "@/composables/useBreakpoint";
 import { flyoutTop, needsColumns } from "./flyoutLayout";
 import { useTrialPaywall } from "@/composables/useTrialPaywall";
-import { useFeatureNames } from "@/composables/useFeatureLock";
+import { useFeatureNames, useLockedLabel } from "@/composables/useFeatureLock";
 import {
   buildFeatureGateContext,
   featureGateLabelKey,
@@ -120,7 +120,8 @@ const flyoutStyle = ref<Record<string, string>>({});
 // Shared with ONavbar, which applies the same gates when deciding whether a
 // group is worth collapsing into at all.
 const gateContext = useNavGateContext();
-const { featureName, featureNames } = useFeatureNames();
+const { featureName } = useFeatureNames();
+const lockedLabel = useLockedLabel();
 
 const licenseState = (c: SubnavChild) =>
   c.feature ? featureState(gateContext.value.features, c.feature) : "enabled";
@@ -154,7 +155,7 @@ const tileLicenseLocked = computed(
 const tileLockedLabel = computed<I18nText | undefined>(() => {
   if (!tileLicenseLocked.value) return undefined;
   const keys = [...new Set(visibleChildren.value.map((c) => c.feature as string))];
-  return t("featureLock.headerLocked", { feature: raw(featureNames(keys)) });
+  return lockedLabel(keys);
 });
 
 /**
@@ -367,8 +368,8 @@ function childRowTestId(child: SubnavChild): string {
 }
 
 function childLockedLabel(child: SubnavChild): I18nText {
-  const feature = child.feature ? (featureName(child.feature) ?? child.feature) : "";
-  return t("featureLock.headerLocked", { feature: raw(feature) });
+  if (!child.feature) return t("featureLock.headerLocked", { feature: raw("") });
+  return lockedLabel([child.feature], featureName(child.feature) ?? child.feature);
 }
 
 function childLockTip(child: SubnavChild): I18nText | undefined {

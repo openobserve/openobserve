@@ -14,9 +14,15 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { addLicenseDeniedError, clearLicenseDenials } from "./useLicenseDenials";
+import {
+  addLicenseDeniedError,
+  addUsageLimitError,
+  clearLicenseDenials,
+} from "./useLicenseDenials";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { isPageLocked } from "@/composables/useFeatureLock";
+import store from "@/stores";
+import { usageBlockEnd } from "@/utils/featureGate";
 
 vi.mock("@/lib/feedback/Toast/useToast", () => ({ toast: vi.fn() }));
 vi.mock("@/composables/useFeatureLock", () => ({ isPageLocked: vi.fn(() => false) }));
@@ -24,6 +30,10 @@ vi.mock("@/composables/useFeatureLock", () => ({ isPageLocked: vi.fn(() => false
 describe("license denials", () => {
   beforeEach(() => {
     vi.useFakeTimers();
+    // a page change on this test's clock, then a moment after it, so a previous test's clock can't
+    // leave the change ahead of this test's requests
+    clearLicenseDenials();
+    vi.advanceTimersByTime(1);
     vi.mocked(isPageLocked).mockReturnValue(false);
   });
   afterEach(() => {
@@ -60,9 +70,64 @@ describe("license denials", () => {
     expect(toast).toHaveBeenCalledTimes(2);
   });
 
+  it("words a contract denial apart from a license one for the same features", () => {
+    addLicenseDeniedError(["oncall"]);
+    addLicenseDeniedError(["oncall"], Date.now(), true);
+    expect(toast).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(toast).mock.calls[0][0].title).not.toEqual(
+      vi.mocked(toast).mock.calls[1][0].title,
+    );
+  });
+
   it("stays silent on a locked page", () => {
     vi.mocked(isPageLocked).mockReturnValue(true);
     addLicenseDeniedError(["workflows"]);
     expect(toast).not.toHaveBeenCalled();
+  });
+
+  describe("usage-limit refusals", () => {
+    const zoConfig = store.state.zoConfig;
+    const message = (call = 0) => String(vi.mocked(toast).mock.calls[call][0].message);
+    afterEach(() => {
+      store.state.zoConfig = zoConfig;
+    });
+
+    it("shows once per page", () => {
+      addUsageLimitError(["ingestion"]);
+      addUsageLimitError(["ingestion"]);
+      expect(toast).toHaveBeenCalledTimes(1);
+      expect(vi.mocked(toast).mock.calls[0][0]).toMatchObject({ variant: "warning" });
+
+      vi.advanceTimersByTime(1);
+      clearLicenseDenials();
+      addUsageLimitError([]);
+      expect(toast).toHaveBeenCalledTimes(2);
+    });
+
+    it("is worded like the banner: the org's block, plain meter names and the banner's end time (B50)", () => {
+      const until = Date.UTC(2026, 11, 14, 0, 0) * 1000;
+      store.state.zoConfig = { ...zoConfig, contract_usage_block: { meters: ["ingestion"], until } };
+      addUsageLimitError(["query"]);
+      const text = message();
+      expect(text).toContain(usageBlockEnd(until));
+      expect(text).not.toContain("(ingestion)");
+      expect(text).not.toContain("query");
+      expect(text).not.toContain("account manager");
+      expect(text).not.toContain("2026-12-14 00:00 UTC");
+    });
+
+    it("names the refusal's meters until the org config has the block", () => {
+      store.state.zoConfig = { ...zoConfig, contract_usage_block: null };
+      addUsageLimitError(["data_retention"]);
+      expect(message()).not.toContain("data_retention");
+    });
+
+    it("ignores a refusal of a request the previous page started", () => {
+      const started = Date.now();
+      vi.advanceTimersByTime(10);
+      clearLicenseDenials();
+      addUsageLimitError(["ingestion"], started);
+      expect(toast).not.toHaveBeenCalled();
+    });
   });
 });
