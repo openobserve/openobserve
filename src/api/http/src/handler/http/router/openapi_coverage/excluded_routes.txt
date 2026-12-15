@@ -215,6 +215,7 @@ PATCH /api/{org_id}/query_history/{id} | backend of the query history of the Log
 GET /api/{org_id}/ratelimit/api_modules | backend of the quota page; rate-limit skip list
 GET /api/{org_id}/ratelimit/module_list | backend of the quota page; rate-limit skip list
 GET /api/{org_id}/ratelimit/role_list | backend of the quota page; rate-limit skip list
+GET /api/{org_id}/ratelimit/roles | backend of the quota page; rate-limit skip list
 PUT /api/{org_id}/ratelimit/update | backend of the quota page; rate-limit skip list
 PUT /api/{org_id}/rum/analytics/settings | exclusion settings of the RUM product analytics pages, not a public API
 DELETE /api/{org_id}/sample_data | records the loaded sample data window for the first-run and sample data UI, not a public API

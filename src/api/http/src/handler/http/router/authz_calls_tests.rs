@@ -140,7 +140,7 @@ async fn list_services_counts_the_route_check_with_handler_calls() {
 
     // The fake checker, OpenFGA config and route histogram are process-wide.
     if std::env::var_os(OPENFGA_CHILD).is_none() {
-        run_openfga_child();
+        run_openfga_child("list_services_counts_the_route_check_with_handler_calls");
         return;
     }
 
@@ -206,7 +206,122 @@ async fn list_services_counts_the_route_check_with_handler_calls() {
 }
 
 #[cfg(feature = "enterprise")]
-fn run_openfga_child() {
+#[tokio::test]
+async fn quota_discovery_requires_meta_access_and_reads_the_selected_organization() {
+    use o2_openfga::{
+        authorizer::test_support::{Reply, mock_openfga},
+        config::{OFGA, OFGA_STORE_ID},
+    };
+
+    if std::env::var_os(OPENFGA_CHILD).is_none() {
+        run_openfga_child(
+            "quota_discovery_requires_meta_access_and_reads_the_selected_organization",
+        );
+        return;
+    }
+
+    meta_store().await;
+    for org in [config::META_ORG_ID, "TargetX", "Gone", "Offline"] {
+        organizations::add(org, org, OrganizationType::Custom)
+            .await
+            .unwrap();
+    }
+    organizations::set_status("Gone", infra::coordinator::org_status::STATUS_DELETED)
+        .await
+        .unwrap();
+    let operator = seed_user(config::META_ORG_ID, UserRole::User);
+    let denied = seed_user(config::META_ORG_ID, UserRole::Viewer);
+    let outsider = seed_user("TargetX", UserRole::User);
+    let operator_id = format!("user:{operator}");
+    let mock = mock_openfga(move |path, body| {
+        if path.ends_with("/check") {
+            return Reply::allowed(body.contains(&operator_id));
+        }
+        if path.ends_with("/read") && body.contains("org:TargetX") {
+            let key =
+                json!({"user":"org:TargetX","relation":"owningOrg","object":"role:TargetX/ops"});
+            return Reply::Json(
+                200,
+                json!({
+                    "tuples": [{"key": key,"timestamp":"2026-01-01T00:00:00Z"}],
+                    "continuation_token":""
+                })
+                .to_string(),
+            );
+        }
+        Reply::error(400, "validation_error")
+    })
+    .await;
+    OFGA.set(mock.conf.clone()).unwrap();
+    OFGA_STORE_ID.insert("store_id".to_string(), "quota-test".to_string());
+    let app = create_app_router(|_| Router::new());
+    let get = |user: &str, path: &str| {
+        let credentials = BASE64_STANDARD.encode(format!("{user}:{PASSWORD}"));
+        let request = Request::get(format!("/api/_meta/{path}"))
+            .header(header::AUTHORIZATION, format!("Basic {credentials}"))
+            .body(Body::empty())
+            .unwrap();
+        app.clone().oneshot(request)
+    };
+    let orgs = "organizations?simple=true";
+    let roles = "ratelimit/roles?org_id=TargetX";
+    for path in [orgs, roles] {
+        let response = get(&outsider, path).await.unwrap();
+        assert!(
+            matches!(
+                response.status(),
+                StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN
+            ),
+            "{path}: {}",
+            response.status()
+        );
+    }
+    assert_eq!(
+        get(&denied, roles).await.unwrap().status(),
+        StatusCode::FORBIDDEN
+    );
+    assert!(mock.bodies("/read").is_empty());
+    let read = async |path: &str| {
+        let response = get(&operator, path).await.unwrap();
+        let (parts, body) = response.into_parts();
+        let bytes = to_bytes(body, usize::MAX).await.unwrap();
+        assert_eq!(
+            parts.status,
+            StatusCode::OK,
+            "{path}: {}",
+            String::from_utf8_lossy(&bytes)
+        );
+        serde_json::from_slice::<Value>(&bytes).unwrap()
+    };
+    let directory = read(orgs).await;
+    let rows = directory["data"].as_array().unwrap();
+    assert!(rows.contains(&json!({"identifier":"TargetX","name":"TargetX"})));
+    assert!(!rows.iter().any(|row| row["identifier"] == "Gone"));
+    assert_eq!(read(roles).await, json!(["ops"]));
+    assert!(mock.bodies("/check").iter().any(|check| {
+        check["tuple_key"]["relation"] == "LIST"
+            && check["tuple_key"]["object"]
+                .as_str()
+                .is_some_and(|object| object.starts_with("ratelimit:"))
+    }));
+    for (target, status) in [
+        ("", StatusCode::BAD_REQUEST),
+        ("global_rules", StatusCode::BAD_REQUEST),
+        ("Gone", StatusCode::NOT_FOUND),
+        ("Missing", StatusCode::NOT_FOUND),
+        ("Offline", StatusCode::INTERNAL_SERVER_ERROR),
+    ] {
+        let path = format!("ratelimit/roles?org_id={target}");
+        assert_eq!(
+            get(&operator, &path).await.unwrap().status(),
+            status,
+            "{target}"
+        );
+    }
+}
+
+#[cfg(feature = "enterprise")]
+fn run_openfga_child(test: &str) {
     let dir = std::env::temp_dir().join(format!(
         "o2-service-streams-authz-{}-{}",
         std::process::id(),
@@ -216,10 +331,8 @@ fn run_openfga_child() {
     // A developer's .env would override the child's SQLite and routing settings.
     std::fs::write(dir.join(".env"), "").unwrap();
     let output = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "handler::http::router::authz_calls_tests::list_services_counts_the_route_check_with_handler_calls",
-        ])
+        .arg("--exact")
+        .arg(format!("handler::http::router::authz_calls_tests::{test}"))
         .current_dir(&dir)
         .env(OPENFGA_CHILD, "1")
         .env("ZO_LOCAL_MODE", "true")
@@ -255,10 +368,14 @@ async fn seed_service_streams(org: &str, role: UserRole) -> String {
     record.last_seen = now_micros();
     let _ = service_streams::put(org, record, 10).await.unwrap();
 
+    seed_user(org, role)
+}
+
+fn seed_user(org: &str, role: UserRole) -> String {
     // The root fixture bypasses the endpoint Check while the fake still enforces stream access.
     let is_root = role == UserRole::Root;
     let membership_org = if is_root { config::DEFAULT_ORG } else { org };
-    let user = format!("{role}@{org}.test");
+    let user = format!("{role}@{org}.test").to_lowercase();
     USERS.insert(
         user.clone(),
         UserRecord {

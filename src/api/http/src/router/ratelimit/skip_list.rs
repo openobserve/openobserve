@@ -63,6 +63,7 @@ pub const SKIP_ROUTES: &[SkipRoute] = &[
     SkipRoute::new(&["GET"], "/api/{org_id}/ratelimit/api_modules", QUOTA_PAGE),
     SkipRoute::new(&["GET"], "/api/{org_id}/ratelimit/module_list", QUOTA_PAGE),
     SkipRoute::new(&["GET"], "/api/{org_id}/ratelimit/role_list", QUOTA_PAGE),
+    SkipRoute::new(&["GET"], "/api/{org_id}/ratelimit/roles", QUOTA_PAGE),
     SkipRoute::new(&["PUT"], "/api/{org_id}/ratelimit/update", QUOTA_PAGE),
     SkipRoute::new(
         &["POST"],
@@ -378,6 +379,7 @@ mod tests {
             (Method::GET, "/api/org1/ratelimit/api_modules"),
             (Method::GET, "/api/org1/ratelimit/module_list"),
             (Method::GET, "/api/org1/ratelimit/role_list"),
+            (Method::GET, "/api/_meta/ratelimit/roles"),
             (Method::PUT, "/api/org1/ratelimit/update"),
             (
                 Method::POST,

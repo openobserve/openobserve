@@ -33,7 +33,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           >
             <div class="flex items-center max-md:min-w-0 max-md:flex-wrap max-md:gap-y-1.5">
               <OSelect
+                data-test="quota-org"
                 :loading="isOrgLoading"
+                :disabled="editTable || isOrgLoading"
                 :model-value="selectedOrganization?.value"
                 :options="organizationToDisplay"
                 searchable
@@ -48,7 +50,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   data-test="quota-tabs"
                   class="tabs-selection-container"
                   :tabs="tabs"
-                  v-model:active-tab="activeTab"
+                  :active-tab="activeTab"
                   @update:active-tab="updateActiveTab"
                 />
               </div>
@@ -59,7 +61,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 data-test="edit-table-btn"
                 variant="outline"
                 size="sm"
-                :disabled="activeTab == 'role-limits' && (rolesDenied || !expandedRow)"
+                :disabled="
+                  activeTab == 'role-limits'
+                    ? rolesDenied || !expandedRow || !roleLevelModuleRows.length
+                    : !apiLimitsRows.length
+                "
                 @click="editTableWithInput"
               >
                 {{ t("iam.quotaPage.editQuota") }}
@@ -110,7 +116,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   data-test="time-unit-tabs"
                   class="tabs-selection-container"
                   :tabs="timeUnitTabs"
-                  v-model:active-tab="activeTimeUnit"
+                  :active-tab="activeTimeUnit"
                   @update:active-tab="updateTimeUnit"
                 />
               </div>
@@ -397,15 +403,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script lang="ts">
-import { rolesQuery } from "@/services/iam.queries";
-import { queryClient } from "@/composables/query/queryClient";
+import { useQuery } from "@tanstack/vue-query";
+import { quotaRolesQuery } from "@/services/iam.queries";
 import { raw, useI18nTyped } from "@/types/i18n";
 import {
   computed,
   defineComponent,
   type DirectiveBinding,
   type ObjectDirective,
-  onMounted,
   reactive,
   ref,
   watch,
@@ -422,7 +427,7 @@ import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
 import { COL } from "@/lib/core/Table/OTable.types";
 import { useStore } from "vuex";
 import { useTheme } from "@/composables/useTheme";
-import organizationsService from "@/services/organizations";
+import { adminOrgsQuery } from "@/services/organizations.queries";
 import AppTabs from "@/components/common/AppTabs.vue";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
 import ratelimitService from "@/services/rate_limit";
@@ -434,7 +439,7 @@ import useRateLimiter from "@/composables/useRateLimiter";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import OSpinner from "@/lib/feedback/Spinner/OSpinner.vue";
 import { toast } from "@/lib/feedback/Toast/useToast";
-import { featureState } from "@/utils/featureGate";
+import { featureState, forbiddenState } from "@/utils/featureGate";
 import { useLicenseLocks } from "@/composables/useFeatureLock";
 import LicenseDeniedState from "@/components/common/LicenseDeniedState.vue";
 const LockedTabIcon = () => h(OIcon, { name: "lock", size: "sm", class: "text-icon-locked" });
@@ -483,8 +488,24 @@ export default defineComponent({
     const selectedOrganization = ref<any>(null);
     const store = useStore();
     const { isDark } = useTheme();
-    const organizations = ref<any[]>([]);
-    const isOrgLoading = ref<boolean>(false);
+    const directory = useQuery(adminOrgsQuery("_meta"));
+    const organizations = computed(() =>
+      directory.isError.value
+        ? []
+        : (directory.data.value ?? []).map(({ name, identifier }) => ({
+            label: t("settings.userManagementPage.orgOption", { name, id: identifier }),
+            listLabel: raw(name),
+            suffix: raw(identifier),
+            value: identifier,
+          })),
+    );
+    watch(directory.error, (error) => {
+      if (error)
+        toast({
+          variant: "error",
+          message: t("settings.organizationManagementPage.fetchDataError"),
+        });
+    });
     const {
       getApiLimitsByOrganization,
       getRoleLimitsByOrganization,
@@ -492,9 +513,7 @@ export default defineComponent({
       isRoleLimitsLoading,
       isApiLimitsLoading,
       apiLimitsForbidden,
-      roleLimitsForbidden,
     } = useRateLimiter();
-    const rolesLimitRows = ref<any[]>([]);
     const rolesColumns = ref<any[]>([]);
     const activeType = ref<any>("table");
     const activeTimeUnit = ref<string>("second");
@@ -743,42 +762,26 @@ export default defineComponent({
     const nextType = ref<string | null>(null);
     const showConfirmDialogTypeSwitch = ref(false);
     const isSavingJson = ref<boolean>(false);
-    const filteredOrganizations = ref<any[]>([]);
     const filteredApiCategoryToDisplayOptions = ref<any[]>([]);
     const apiCategories = ref<any[]>([]);
 
-    const isRolesLoading = ref<boolean>(false);
-
-    onMounted(async () => {
-      await getOrganizations();
-      if (router.currentRoute.value.query.quota_org) {
-        selectedOrganization.value = {
-          label: router.currentRoute.value.query.quota_org,
-
-          value: router.currentRoute.value.query.quota_org,
-        };
-      } else if (organizations.value.length > 0) {
-        selectedOrganization.value = organizations.value[0];
-      }
-      if (selectedOrganization.value) {
-        if (activeTab.value === "api-limits") {
-          //here we are getting the api limits for the selected organization
-          apiLimitsRows.value = await getApiLimitsByOrganization(
-            selectedOrganization.value.value,
-            activeTimeUnit.value,
-          );
-        } else {
-          //here we are getting the role limits for the selected organization
-          await getRolesByOrganization();
-        }
-        // The module dropdown is loaded by the `selectedOrganization` watcher
-        // below, which the assignment above has already triggered. Loading it
-        // here too raced that watcher — the store guard cannot help, since
-        // neither call has resolved yet — and fetched the list twice.
-      }
+    const roleTarget = computed(() =>
+      activeTab.value === "role-limits" && rbacState.value === "enabled"
+        ? (selectedOrganization.value?.value ?? "")
+        : "",
+    );
+    const roles = useQuery(() => ({
+      ...quotaRolesQuery(roleTarget.value),
+      enabled: !!roleTarget.value && roleTarget.value !== "global_rules",
+    }));
+    const rolesLimitRows = computed(() =>
+      roles.isError.value
+        ? []
+        : (roles.data.value ?? []).map((role) => ({ role_name: role, uuid: getUUID() })),
+    );
+    watch(roles.error, (error) => {
+      if (error) toast({ variant: "error", message: t("iam.user.failedToLoadCustomRoles") });
     });
-
-    //watch here
 
     watch(
       () => uploadedRules.value,
@@ -797,84 +800,41 @@ export default defineComponent({
         }
       },
     );
-    watch(
-      () => selectedOrganization.value,
-      async (newVal) => {
-        if (newVal && !store.state.modulesToDisplay[newVal.value]) {
-          apiCategories.value = await getModulesToDisplay(newVal.value);
-        } else {
-          apiCategories.value = store.state.modulesToDisplay[newVal.value];
-        }
-      },
+    watch(selectedOrganization, async (target) => {
+      apiCategories.value = [];
+      if (!target) return;
+      const modules =
+        store.state.modulesToDisplay[target.value] ?? (await getModulesToDisplay(target.value));
+      if (target === selectedOrganization.value) apiCategories.value = modules ?? [];
+    });
+
+    const organizationToDisplay = computed(() =>
+      activeTab.value === "api-limits"
+        ? [{ label: t("iam.quotaPage.globalRules"), value: "global_rules" }, ...organizations.value]
+        : organizations.value,
     );
 
-    //computed here
-
-    const organizationToDisplay = computed(() => {
-      if (activeTab.value === "api-limits") {
-        const newArray = [...organizations.value];
-        newArray.unshift({
-          label: t("iam.quotaPage.globalRules"),
-          value: "global_rules",
-        });
-        return newArray;
+    // A previous organization, role or interval can still be loading when the target changes.
+    let latestRead = 0;
+    const loadLimits = async () => {
+      const read = ++latestRead;
+      const org = selectedOrganization.value?.value;
+      const role = activeTab.value === "role-limits" ? openedRole.value : null;
+      if (!org || (activeTab.value === "role-limits" && !role)) return;
+      const rows = role
+        ? await getRoleLimitsByOrganization(org, role, activeTimeUnit.value)
+        : await getApiLimitsByOrganization(org, activeTimeUnit.value);
+      if (read !== latestRead) return;
+      if (!rows) toast({ variant: "error", message: t("common.errorLoadingData") });
+      if (role) {
+        roleLevelModuleRows.value = rows ?? [];
+        filterModulesBasedOnCategory();
       } else {
-        return organizations.value;
+        apiLimitsRows.value = rows ?? [];
       }
-    });
-    const updateOrganization = async () => {
-      router.push({
-        ...router.currentRoute.value,
-        query: {
-          ...router.currentRoute.value.query,
-          quota_org: selectedOrganization.value.value.toLowerCase(),
-        },
-      });
+      if (activeType.value === "json") populateJsonStr();
+    };
 
-      if (activeTab.value === "api-limits") {
-        if (!store.state.allApiLimitsByOrgId[selectedOrganization.value.value]) {
-          apiLimitsRows.value = await getApiLimitsByOrganization(
-            selectedOrganization.value.value,
-            activeTimeUnit.value,
-          );
-        } else {
-          apiLimitsRows.value = store.state.allApiLimitsByOrgId[selectedOrganization.value.value];
-        }
-      } else if (activeTab.value === "role-limits") {
-        await getRolesByOrganization();
-      }
-    };
-    const getOrganizations = async () => {
-      //this is used to get the organization from the api
-      if (store.state.organizations.length === 0) {
-        try {
-          isOrgLoading.value = true;
-          const response = await organizationsService.os_list(
-            0,
-            100000,
-            "id",
-            false,
-            "",
-            "default",
-          );
-          organizations.value = response.data.data.map((org: any) => ({
-            label: raw(org.name),
-            value: org.identifier,
-          }));
-          organizations.value.sort((a: any, b: any) => a.label.localeCompare(b.label));
-          isOrgLoading.value = false;
-        } catch (error) {
-          isOrgLoading.value = false;
-        } finally {
-          isOrgLoading.value = false;
-        }
-      } else {
-        organizations.value = store.state.organizations.map((org: any) => ({
-          label: raw(org.name),
-          value: org.identifier,
-        }));
-      }
-    };
     const updateActiveTab = (tab: string) => {
       let isChanged = Object.keys(changedValues.value).length > 0;
 
@@ -885,40 +845,37 @@ export default defineComponent({
         switchTab(tab);
       }
     };
-    //this is used to switch the tab
-    const switchTab = async (tab: string) => {
-      //here when we switch the tab we need to reset the activeType and activeTab
-      //active type to table --> reason: sometimes user might have shift from api-limits to role-limits and if activeType is json then none of the row is expanded right
-      //which will lead to the issue that user will not be able to see the table data
+    let targetRevision = 0;
+    const resetTarget = () => {
+      targetRevision++;
+      isSavingJson.value = false;
       activeType.value = "table";
+      editTable.value = false;
+      changedValues.value = {};
+      jsonStrToDisplay.value = "";
+      expandedRow.value = null;
+      expandedRole.value = "";
+      openedRole.value = null;
+      toBeExpandedRow.value = null;
+      roleLevelModuleRows.value = [];
+      filteredRoleLevelModuleRows.value = [];
+      selectedApiCategory.value = null;
+      apiLimitsRows.value = [];
+    };
+
+    const switchTab = async (tab: string) => {
       activeTab.value = tab;
-      //
-      if (tab === "role-limits") {
-        //here we are checking if the organization is global_rules_meta then we need to reset the selectedOrganization to the first valid organization
-        //as we dont support global_rules_meta in role limits
-        if (router.currentRoute.value.query.quota_org == "global_rules") {
-          selectedOrganization.value = organizations.value[0];
-        }
-        //here we are getting the roles from the api
-        //as we are not storing the roles in the store
-        //so we need to get the roles from the api
-        await getRolesByOrganization();
+      if (tab === "role-limits" && selectedOrganization.value?.value === "global_rules") {
+        await handleOrgSelect(organizations.value[0]?.value);
+        return;
       }
-      if (tab === "api-limits") {
-        if (!store.state.allApiLimitsByOrgId[selectedOrganization.value.value]) {
-          apiLimitsRows.value = await getApiLimitsByOrganization(
-            selectedOrganization.value.value,
-            activeTimeUnit.value,
-          );
-        } else {
-          apiLimitsRows.value = store.state.allApiLimitsByOrgId[selectedOrganization.value.value];
-        }
-      }
+      resetTarget();
+      await loadLimits();
     };
     //this is used to save the changes and switch the tab
     //when user confirms the changes and click save in the confirm dialog
     const saveChangesAndTabSwitch = async () => {
-      await saveChanges();
+      if (!(await saveChanges())) return;
       changedValues.value = {};
       editTable.value = false;
       showConfirmDialogTabSwitch.value = false;
@@ -943,30 +900,6 @@ export default defineComponent({
     };
     const editTableWithInput = () => {
       editTable.value = true;
-    };
-    const getRolesByOrganization = async () => {
-      if (rbacLocked.value) return;
-      //here we are getting the roles from the api
-      //as we are not storing the roles in the store
-      //so we need to get the roles from the api
-      try {
-        isRolesLoading.value = true;
-        const response = await queryClient.fetchQuery(
-          rolesQuery(selectedOrganization.value?.value),
-        );
-        rolesLimitRows.value = response.map((role: any) => ({
-          role_name: role,
-          uuid: getUUID(),
-          list: 10,
-          get: 10,
-          create: 10,
-          update: 10,
-          delete: 10,
-        }));
-        isRolesLoading.value = false;
-      } catch (error) {
-        isRolesLoading.value = false;
-      }
     };
     const restrictToNumbers = (event: any) => {
       const char = String.fromCharCode(event.keyCode);
@@ -1014,10 +947,9 @@ export default defineComponent({
     };
 
     const saveChanges = async () => {
+      const revision = targetRevision;
       try {
-        if (!validateChanges(changedValues.value)) {
-          return;
-        }
+        if (!validateChanges(changedValues.value)) return false;
         let payload: any = {};
         payload = { ...changedValues.value };
         let user_role = expandedRole.value;
@@ -1039,10 +971,8 @@ export default defineComponent({
             activeTimeUnit.value,
           );
         }
-        if (selectedOrganization.value.value == "global_rules") {
-          resetStore();
-        }
-        // Here you would call your API to save the changes
+        if (revision !== targetRevision) return false;
+        if (selectedOrganization.value.value == "global_rules") resetStore();
         if (response.status === 200) {
           uploadError.value = "";
           uploadedRules.value = [];
@@ -1053,28 +983,19 @@ export default defineComponent({
           });
         }
 
-        // After successful save, refresh the data
+        await loadLimits();
+        if (revision !== targetRevision) return false;
         editTable.value = false;
-        if (activeTab.value === "api-limits") {
-          apiLimitsRows.value = await getApiLimitsByOrganization(
-            selectedOrganization.value.value,
-            activeTimeUnit.value,
-          );
-        } else if (activeTab.value === "role-limits") {
-          roleLevelModuleRows.value = await getRoleLimitsByOrganization(
-            selectedOrganization.value.value,
-            openedRole.value,
-            activeTimeUnit.value,
-          );
-          filterModulesBasedOnCategory();
-        }
         changedValues.value = {};
+        return true;
       } catch (error: any) {
+        if (revision !== targetRevision) return false;
         toast({
           variant: "error",
-          message: error.response.data.message || t("iam.quotaPage.errorUpdatingRateLimits"),
+          message: error?.response?.data?.message || t("iam.quotaPage.errorUpdatingRateLimits"),
         });
         console.error("Error saving changes:", error);
+        return false;
       }
     };
 
@@ -1089,6 +1010,7 @@ export default defineComponent({
     };
 
     const saveJsonChanges = async () => {
+      const revision = targetRevision;
       try {
         isSavingJson.value = true;
         let user_role = expandedRole.value;
@@ -1111,10 +1033,8 @@ export default defineComponent({
             activeTimeUnit.value,
           );
         }
-        if (selectedOrganization.value.value == "global_rules") {
-          resetStore();
-        }
-        // Here you would call your API to save the changes
+        if (revision !== targetRevision) return;
+        if (selectedOrganization.value.value == "global_rules") resetStore();
         if (response.status === 200) {
           toast({
             variant: "success",
@@ -1122,27 +1042,16 @@ export default defineComponent({
           });
         }
 
-        // After successful save, refresh the data
+        await loadLimits();
+        if (revision !== targetRevision) return;
         editTable.value = false;
-        if (activeTab.value === "api-limits") {
-          apiLimitsRows.value = await getApiLimitsByOrganization(
-            selectedOrganization.value.value,
-            activeTimeUnit.value,
-          );
-        } else {
-          roleLevelModuleRows.value = await getRoleLimitsByOrganization(
-            selectedOrganization.value.value,
-            openedRole.value,
-            activeTimeUnit.value,
-          );
-          filterModulesBasedOnCategory();
-        }
         isSavingJson.value = false;
       } catch (error: any) {
+        if (revision !== targetRevision) return;
         isSavingJson.value = false;
         toast({
           variant: "error",
-          message: error.response.data.message || t("iam.quotaPage.errorUpdatingRateLimits"),
+          message: error?.response?.data?.message || t("iam.quotaPage.errorUpdatingRateLimits"),
         });
         console.error("Error saving changes:", error);
       }
@@ -1261,22 +1170,10 @@ export default defineComponent({
         openedRole.value = null;
       } else {
         openedRole.value = row.role_name;
-        //expand the row at first only because we need to show the loading state for the user
         expandedRow.value = row.uuid;
-        if (
-          !store.state.allRoleLimitsByOrgIdByRole[selectedOrganization.value.value]?.[row.role_name]
-        ) {
-          roleLevelModuleRows.value = await getRoleLimitsByOrganization(
-            selectedOrganization.value.value,
-            row.role_name,
-            activeTimeUnit.value,
-          );
-        } else {
-          roleLevelModuleRows.value =
-            store.state.allRoleLimitsByOrgIdByRole[selectedOrganization.value.value][row.role_name];
-        }
-        filterModulesBasedOnCategory();
-        // Otherwise, expand the clicked row and collapse any other row
+        roleLevelModuleRows.value = [];
+        filteredRoleLevelModuleRows.value = [];
+        await loadLimits();
       }
     };
 
@@ -1308,7 +1205,7 @@ export default defineComponent({
       return true;
     };
     const saveChangesAndRoleSwitch = async () => {
-      await saveChanges();
+      if (!(await saveChanges())) return;
       showConfirmDialogRowSwitch.value = false;
       if (toBeExpandedRow.value) {
         const index = rolesLimitRows.value.findIndex(
@@ -1387,7 +1284,7 @@ export default defineComponent({
       }
     };
     const saveChangesAndTypeSwitch = async () => {
-      await saveChanges();
+      if (!(await saveChanges())) return;
       editTable.value = false;
       populateJsonStr();
       showConfirmDialogTypeSwitch.value = false;
@@ -1405,17 +1302,6 @@ export default defineComponent({
     };
     const jsonDiff = (oldJson: any, newJson: any): boolean => {
       return JSON.stringify(oldJson) !== JSON.stringify(newJson);
-    };
-    const filterOrganizations = (val: any, update: any) => {
-      if (val.length > 0) {
-        update();
-        filteredOrganizations.value = organizations.value.filter((org: any) =>
-          org.label.toLowerCase().includes(val.toLowerCase()),
-        );
-      } else {
-        update();
-        filteredOrganizations.value = organizations.value;
-      }
     };
     //this is used to search the api categories that is there role-limit
     //we do have multiple api categories so we need to filter them based on the search query
@@ -1441,16 +1327,28 @@ export default defineComponent({
         openedRole.value = null;
       }
     };
-    const handleOrgSelect = async (val: any) => {
-      if (!organizationToDisplay.value.length) {
-        selectedOrganization.value = null;
-        return;
-      }
-      selectedOrganization.value =
-        organizationToDisplay.value.find((o: any) => o.value === val) ?? null;
-      if (!selectedOrganization.value) return;
-      await updateOrganization();
-    };
+    const handleOrgSelect = (val: unknown) =>
+      router.push({
+        query: {
+          ...router.currentRoute.value.query,
+          quota_org: typeof val === "string" ? val : undefined,
+        },
+      });
+
+    watch(
+      [() => router.currentRoute.value.query.quota_org, organizations],
+      async ([requested, options]) => {
+        if (directory.isPending.value) return;
+        if (requested === "global_rules") activeTab.value = "api-limits";
+        const val = requested ?? options[0]?.value;
+        const target = organizationToDisplay.value.find((org) => org.value === val);
+        if (target?.value === selectedOrganization.value?.value) return;
+        resetTarget();
+        selectedOrganization.value = target ?? null;
+        await loadLimits();
+      },
+      { immediate: true },
+    );
     const handleApiCategorySelect = (val: any) => {
       selectedApiCategory.value = apiCategories.value.find((o: any) => o.value === val) ?? null;
       filterModulesBasedOnCategory();
@@ -1486,41 +1384,25 @@ export default defineComponent({
       }
 
       activeTimeUnit.value = newTimeUnit;
-
-      // Refresh data for new time unit
-      if (activeTab.value === "api-limits") {
-        const storeKey = `${selectedOrganization.value.value}_${newTimeUnit}`;
-        if (store.state.allApiLimitsByOrgId[storeKey]) {
-          // Use cached data
-          apiLimitsRows.value = store.state.allApiLimitsByOrgId[storeKey];
-        } else {
-          // Fetch from API
-          apiLimitsRows.value = await getApiLimitsByOrganization(
-            selectedOrganization.value.value,
-            newTimeUnit,
-          );
-        }
-      } else if (activeTab.value === "role-limits" && openedRole.value) {
-        const storeKey = `${openedRole.value}_${newTimeUnit}`;
-        if (store.state.allRoleLimitsByOrgIdByRole[selectedOrganization.value.value]?.[storeKey]) {
-          // Use cached data
-          roleLevelModuleRows.value =
-            store.state.allRoleLimitsByOrgIdByRole[selectedOrganization.value.value][storeKey];
-        } else {
-          // Fetch from API
-          roleLevelModuleRows.value = await getRoleLimitsByOrganization(
-            selectedOrganization.value.value,
-            openedRole.value,
-            newTimeUnit,
-          );
-        }
+      const org = selectedOrganization.value?.value;
+      if (!org) return;
+      const role = activeTab.value === "role-limits" ? openedRole.value : null;
+      if (activeTab.value === "role-limits" && !role) return;
+      const cached = role
+        ? store.state.allRoleLimitsByOrgIdByRole[org]?.[`${role}_${newTimeUnit}`]
+        : store.state.allApiLimitsByOrgId[`${org}_${newTimeUnit}`];
+      if (!cached) {
+        await loadLimits();
+        return;
+      }
+      latestRead++;
+      if (role) {
+        roleLevelModuleRows.value = cached;
         filterModulesBasedOnCategory();
+      } else {
+        apiLimitsRows.value = cached;
       }
-
-      // Update JSON view if in JSON mode
-      if (activeType.value === "json") {
-        populateJsonStr();
-      }
+      if (activeType.value === "json") populateJsonStr();
     };
 
     return {
@@ -1529,8 +1411,7 @@ export default defineComponent({
       t,
       selectedOrganization,
       organizations,
-      updateOrganization,
-      isOrgLoading,
+      isOrgLoading: directory.isPending,
       activeTab,
       updateActiveTab,
       tabs,
@@ -1599,8 +1480,6 @@ export default defineComponent({
       saveJsonChanges,
       cancelJsonChanges,
       isSavingJson,
-      filteredOrganizations,
-      filterOrganizations,
       filteredApiCategoryToDisplayOptions,
       filterApiCategoriesToDisplayOptions,
       organizationToDisplay,
@@ -1614,8 +1493,8 @@ export default defineComponent({
       isRoleLimitsLoading,
       isApiLimitsLoading,
       apiLimitsForbidden,
-      roleLimitsForbidden,
-      isRolesLoading,
+      roleLimitsForbidden: computed(() => forbiddenState(roles.error.value)),
+      isRolesLoading: roles.isFetching,
       activeTimeUnit,
       timeUnitTabs,
       updateTimeUnit,

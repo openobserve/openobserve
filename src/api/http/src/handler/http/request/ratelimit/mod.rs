@@ -244,6 +244,39 @@ pub async fn list_module_ratelimit(
     }
 }
 
+#[cfg(feature = "enterprise")]
+pub async fn list_quota_roles(
+    Path(org_id): Path<String>,
+    Query(query): Query<QueryParams>,
+) -> Response {
+    if org_id != QUOTA_PAGE_REQUIRED_ORG {
+        return MetaHttpResponse::forbidden("Quotas can only be managed from _meta");
+    }
+    let target = query.org_id;
+    if target.trim().is_empty() || target.eq_ignore_ascii_case(QUOTA_PAGE_GLOBAL_RULES_ORG) {
+        return MetaHttpResponse::bad_request("A target organization is required");
+    }
+    if !o2_openfga::config::get_config().enabled {
+        return MetaHttpResponse::forbidden("RBAC is disabled");
+    }
+    match infra::table::organizations::get_status_uncached(&target).await {
+        Ok(Some(status)) if status != infra::coordinator::org_status::STATUS_DELETED => {}
+        Ok(_) => return MetaHttpResponse::not_found("Organization not found"),
+        Err(e) => {
+            log::error!("Failed to check quota organization: {e}");
+            return MetaHttpResponse::internal_error("Failed to check organization");
+        }
+    }
+    // The route authorizes quota reads in _meta regardless of target membership.
+    match o2_openfga::authorizer::roles::get_all_roles(&target, None).await {
+        Ok(roles) => MetaHttpResponse::json(roles),
+        Err(e) => {
+            log::error!("Failed to list quota roles: {e}");
+            MetaHttpResponse::internal_error("Failed to list quota roles")
+        }
+    }
+}
+
 pub async fn list_role_ratelimit(
     Path(org_id): Path<String>,
     Query(query): Query<QueryParams>,

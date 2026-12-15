@@ -1220,6 +1220,7 @@ struct EnterpriseLlmEvalPaths;
 #[derive(OpenApi)]
 #[openapi(paths(
     openobserve_api_management::request::users::get,
+    openobserve_api_management::request::organization::org::all_organizations,
     openobserve_api_management::request::organization::password_policy::get_policy,
     openobserve_api_management::request::organization::password_policy::set_policy,
     openobserve_api_management::request::organization::password_policy::get_password_complexity,
@@ -1518,7 +1519,6 @@ struct EnterpriseAutoPaths;
     openobserve_api_management::request::organization::org::get_paid_overage_status,
     openobserve_api_management::request::organization::org::set_paid_overage_status,
     openobserve_api_management::request::cloud::billings::get_ai_usage,
-    openobserve_api_management::request::organization::org::all_organizations,
     openobserve_api_management::request::organization::org::initiate_org_deletion,
     openobserve_api_management::request::organization::org::set_quota_usage_limit,
 ))]

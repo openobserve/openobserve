@@ -2869,9 +2869,17 @@ fn service_route_table() -> Router {
             .route("/{org_id}/secrets/backends/{backend_id}/test", post(secret_store::test_backend))
             .route("/{org_id}/secrets/{secret_id}", get(secret_store::get_secret).put(secret_store::update_secret).delete(secret_store::delete_secret))
 
+            .route("/{org_id}/organizations", get(organization::org::all_organizations))
+
             // Rate limits
             .route("/{org_id}/ratelimit/api_modules", get(ratelimit::api_modules))
             .route("/{org_id}/ratelimit/module_list", get(ratelimit::list_module_ratelimit))
+            .route(
+                "/{org_id}/ratelimit/roles",
+                get(ratelimit::list_quota_roles).route_layer(middleware::from_fn(|req, next| {
+                    require_features(&[Feature::Rbac], req, next)
+                })),
+            )
             .route("/{org_id}/ratelimit/role_list", get(ratelimit::list_role_ratelimit))
             .route("/{org_id}/ratelimit/update", put(ratelimit::update_ratelimit))
 
@@ -3204,8 +3212,7 @@ fn service_route_table() -> Router {
             )
             .route(
                 "/{org_id}/organizations",
-                get(organization::org::all_organizations)
-                    .delete(organization::org::initiate_org_deletion),
+                delete(organization::org::initiate_org_deletion),
             )
             .route("/{org_id}/all_users", get(users::all_users))
             .route(

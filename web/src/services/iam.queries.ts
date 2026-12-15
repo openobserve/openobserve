@@ -27,6 +27,7 @@ import {
   deleteRole,
   bulkDeleteRoles,
 } from "./iam";
+import rateLimit from "./rate_limit";
 import { iamKeys } from "./iam.querykeys";
 import { userKeys } from "./users.querykeys";
 import { autoresolveKeys } from "./autoresolve.querykeys";
@@ -44,6 +45,13 @@ export const rolesQuery = (org: string) =>
   queryOptions({
     queryKey: iamKeys.roles(org),
     queryFn: async () => (await getRoles(org)).data,
+    staleTime: NORMAL_STALE_TIME,
+  });
+
+export const quotaRolesQuery = (target: string) =>
+  queryOptions({
+    queryKey: iamKeys.quotaRoles(target),
+    queryFn: async () => (await rateLimit.getRoles(target)).data,
     staleTime: NORMAL_STALE_TIME,
   });
 

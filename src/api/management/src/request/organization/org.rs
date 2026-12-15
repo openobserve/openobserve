@@ -75,6 +75,27 @@ pub struct AcceptInviteBody {
     pub accept_proof: Option<String>,
 }
 
+#[cfg(feature = "enterprise")]
+#[derive(serde::Serialize, utoipa::ToSchema)]
+struct OrganizationOption {
+    identifier: String,
+    name: String,
+}
+
+#[cfg(feature = "enterprise")]
+#[derive(serde::Serialize, utoipa::ToSchema)]
+#[serde(untagged)]
+enum AdminOrganizationList {
+    Simple {
+        data: Vec<OrganizationOption>,
+    },
+    #[cfg(feature = "cloud")]
+    Detailed(AllOrganizationResponse),
+}
+
+#[cfg(feature = "enterprise")]
+config::any_of_schema!(AdminOrganizationResponse, AdminOrganizationList);
+
 /// GetOrganizations
 
 #[utoipa::path(
@@ -238,7 +259,7 @@ pub async fn organizations(
     MetaHttpResponse::json(org_response)
 }
 
-#[cfg(feature = "cloud")]
+#[cfg(feature = "enterprise")]
 #[utoipa::path(
     get,
     path = "/{org_id}/organizations",
@@ -246,16 +267,17 @@ pub async fn organizations(
     tag = "Organizations",
     operation_id = "GetAllOrganizations",
     summary = "Get all organizations (meta only)",
-    description = "Retrieves a comprehensive list of all organizations in the system with detailed information including subscription types, trial periods, and creation dates. Only accessible through the '_meta' organization, and only to the root user or a member of '_meta'.",
+    description = "Lists organizations for authorized _meta operators. Enterprise returns names and identifiers. Cloud includes billing and trial details unless simple=true.",
     security(
         ("Authorization"= [])
     ),
     params(
         ("org_id" = String, Path, description = "Organization name"),
+        ("simple" = Option<bool>, Query, description = "Return only identifiers and names of non-deleted organizations"),
         ("page_size" = Option<i64>, Query, description = "Maximum number of organizations to return (default 100)"),
     ),
     responses(
-        (status = 200, description = "Success", content_type = "application/json", body = inline(AllOrganizationResponse)),
+        (status = 200, description = "Success", content_type = "application/json", body = inline(AdminOrganizationResponse)),
         (status = 403, description = "The caller is neither the root user nor a member of '_meta'", content_type = "application/json", body = Object),
     ),
     extensions(("x-o2-ratelimit" = json!({"module": "Organizations", "operation": "list"})), 
@@ -267,8 +289,7 @@ pub async fn all_organizations(
     Path(org_id): Path<String>,
     Query(query): Query<HashMap<String, String>>,
 ) -> Response {
-    let org = org_id;
-    if org != "_meta" {
+    if org_id != config::META_ORG_ID {
         return MetaHttpResponse::unauthorized("not authorized to access this resource");
     }
     let allowed = is_root_user(&user_email.user_id)
@@ -279,8 +300,6 @@ pub async fn all_organizations(
         return MetaHttpResponse::forbidden("Not allowed");
     }
 
-    let mut orgs = vec![];
-    let mut org_names = HashSet::new();
     let limit = query
         .get("page_size")
         .map(String::as_str)
@@ -288,7 +307,11 @@ pub async fn all_organizations(
         .parse::<i64>()
         .ok();
 
-    let filter = infra::table::organizations::ListFilter::with_limit(limit);
+    let simple = !cfg!(feature = "cloud") || query.get("simple").is_some_and(|v| v == "true");
+    let filter = infra::table::organizations::ListFilter {
+        exclude_deleted: simple,
+        ..infra::table::organizations::ListFilter::with_limit(limit)
+    };
     let all_orgs = match infra::table::organizations::list(filter).await {
         Ok(orgs) => orgs,
         Err(e) => {
@@ -296,84 +319,24 @@ pub async fn all_organizations(
         }
     };
 
-    let all_billings = match list_customer_billings().await {
-        Ok(cbs) => cbs,
-        Err(e) => {
-            return MetaHttpResponse::internal_error(e.to_string());
-        }
-    };
+    #[cfg(feature = "cloud")]
+    if !simple {
+        return detailed_organizations(all_orgs).await;
+    }
 
-    let all_billing_info: HashMap<_, _> = all_billings
-        .iter()
-        .map(|cb| {
-            (
-                cb.org_id.clone(),
-                (cb.subscription_type, cb.end_date, cb.provider.to_string()),
-            )
+    let mut data: Vec<_> = all_orgs
+        .into_iter()
+        .map(|org| OrganizationOption {
+            identifier: org.identifier,
+            name: org.org_name,
         })
         .collect();
-
-    let quota = openobserve_core::trial_quota::synthetics_quota_for_orgs(
-        all_orgs.iter().map(|org| org.identifier.clone()).collect(),
-    )
-    .await;
-
-    let mut id = 1;
-    for org in all_orgs {
-        let billing_info = all_billing_info.get(&org.identifier);
-        let contract_end_date = billing_info.and_then(|(subscription, end_date, _)| {
-            if *subscription == SubscriptionType::ExternalContract {
-                *end_date
-            } else {
-                None
-            }
-        });
-        let settings = db::organization::get_org_setting(&org.identifier)
-            .await
-            .unwrap_or_default();
-        let synthetics = quota.get(&org.identifier).copied().unwrap_or_default();
-        let org = AllOrgListDetails {
-            id,
-            identifier: org.identifier.clone(),
-            name: org.org_name,
-            org_type: org.org_type.to_string(),
-            plan: billing_info
-                .map(|(st, ..)| i16::from(*st) as i32)
-                .unwrap_or_default(),
-            credits_used: openobserve_core::trial_quota::get_used(&org.identifier),
-            credits_limit: openobserve_core::trial_quota::get_limit(&org.identifier),
-            browser_steps_used: synthetics.browser_used,
-            browser_steps_limit: synthetics.browser_limit,
-            protocol_steps_used: synthetics.protocol_used,
-            protocol_steps_limit: synthetics.protocol_limit,
-            status_steps_used: synthetics.status_used,
-            status_steps_limit: synthetics.status_limit,
-            created_at: org.created_at,
-            updated_at: org.updated_at,
-            trial_expires_at: Some(org.trial_ends_at),
-            contract_end_date,
-            billing_provider: billing_info
-                .map(|(_, _, provider)| provider.clone())
-                .unwrap_or_default(),
-            org_storage_enabled: settings.org_storage_enabled,
-            status: org.status.clone(),
-            deleted_at: org.deleted_at,
-            grace_period_days: if org.status == "pending_deletion" {
-                Some(openobserve_core::org_cleanup::grace_period_days())
-            } else {
-                None
-            },
-        };
-        if !org_names.contains(&org.identifier) {
-            org_names.insert(org.identifier.clone());
-            orgs.push(org);
-            id += 1;
-        }
-    }
-    orgs.sort_by(|a, b| a.name.cmp(&b.name));
-    let org_response = AllOrganizationResponse { data: orgs };
-
-    MetaHttpResponse::json(org_response)
+    data.sort_by(|a, b| {
+        a.name
+            .cmp(&b.name)
+            .then_with(|| a.identifier.cmp(&b.identifier))
+    });
+    MetaHttpResponse::json(AdminOrganizationList::Simple { data })
 }
 
 /// GetOrganizationSummary
@@ -777,6 +740,92 @@ pub async fn extend_trial_period(
     let key = format!("{ORG_KEY_PREFIX}{}", req.org_id);
     let _ = infra::db::put_into_db_coordinator(&key, Default::default(), true, None).await;
     ret
+}
+
+#[cfg(feature = "cloud")]
+async fn detailed_organizations(
+    all_orgs: Vec<infra::table::organizations::OrganizationRecord>,
+) -> Response {
+    let mut orgs = vec![];
+    let mut org_names = HashSet::new();
+    let all_billings = match list_customer_billings().await {
+        Ok(cbs) => cbs,
+        Err(e) => {
+            return MetaHttpResponse::internal_error(e.to_string());
+        }
+    };
+
+    let all_billing_info: HashMap<_, _> = all_billings
+        .iter()
+        .map(|cb| {
+            (
+                cb.org_id.clone(),
+                (cb.subscription_type, cb.end_date, cb.provider.to_string()),
+            )
+        })
+        .collect();
+
+    let quota = openobserve_core::trial_quota::synthetics_quota_for_orgs(
+        all_orgs.iter().map(|org| org.identifier.clone()).collect(),
+    )
+    .await;
+
+    let mut id = 1;
+    for org in all_orgs {
+        let billing_info = all_billing_info.get(&org.identifier);
+        let contract_end_date = billing_info.and_then(|(subscription, end_date, _)| {
+            if *subscription == SubscriptionType::ExternalContract {
+                *end_date
+            } else {
+                None
+            }
+        });
+        let settings = db::organization::get_org_setting(&org.identifier)
+            .await
+            .unwrap_or_default();
+        let synthetics = quota.get(&org.identifier).copied().unwrap_or_default();
+        let org = AllOrgListDetails {
+            id,
+            identifier: org.identifier.clone(),
+            name: org.org_name,
+            org_type: org.org_type.to_string(),
+            plan: billing_info
+                .map(|(st, ..)| i16::from(*st) as i32)
+                .unwrap_or_default(),
+            credits_used: openobserve_core::trial_quota::get_used(&org.identifier),
+            credits_limit: openobserve_core::trial_quota::get_limit(&org.identifier),
+            browser_steps_used: synthetics.browser_used,
+            browser_steps_limit: synthetics.browser_limit,
+            protocol_steps_used: synthetics.protocol_used,
+            protocol_steps_limit: synthetics.protocol_limit,
+            status_steps_used: synthetics.status_used,
+            status_steps_limit: synthetics.status_limit,
+            created_at: org.created_at,
+            updated_at: org.updated_at,
+            trial_expires_at: Some(org.trial_ends_at),
+            contract_end_date,
+            billing_provider: billing_info
+                .map(|(_, _, provider)| provider.clone())
+                .unwrap_or_default(),
+            org_storage_enabled: settings.org_storage_enabled,
+            status: org.status.clone(),
+            deleted_at: org.deleted_at,
+            grace_period_days: if org.status == "pending_deletion" {
+                Some(openobserve_core::org_cleanup::grace_period_days())
+            } else {
+                None
+            },
+        };
+        if !org_names.contains(&org.identifier) {
+            org_names.insert(org.identifier.clone());
+            orgs.push(org);
+            id += 1;
+        }
+    }
+    orgs.sort_by(|a, b| a.name.cmp(&b.name));
+    let org_response = AllOrganizationResponse { data: orgs };
+
+    MetaHttpResponse::json(AdminOrganizationList::Detailed(org_response))
 }
 
 /// Guards and applies a limit change for one pool, shared so the AI and

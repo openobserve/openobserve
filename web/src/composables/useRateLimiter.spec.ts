@@ -37,6 +37,26 @@ describe("useRateLimiter", () => {
     rateLimiterInstance = useRateLimiter();
   });
 
+  it("ignores late access denials from the previous organization", async () => {
+    const api = Promise.withResolvers();
+    const role = Promise.withResolvers();
+    vi.mocked(rateLimiterService.getApiLimits)
+      .mockReturnValueOnce(api.promise as any)
+      .mockResolvedValueOnce({ data: {} } as any);
+    vi.mocked(rateLimiterService.getRoleLimits)
+      .mockReturnValueOnce(role.promise as any)
+      .mockResolvedValueOnce({ data: {} } as any);
+    const first = rateLimiterInstance.getApiLimitsByOrganization("first");
+    const previousRole = rateLimiterInstance.getRoleLimitsByOrganization("first", "reader");
+    await rateLimiterInstance.getApiLimitsByOrganization("OrgX");
+    await rateLimiterInstance.getRoleLimitsByOrganization("OrgX", "reader");
+    api.reject({ response: { status: 403 } });
+    role.reject({ response: { status: 403 } });
+    await Promise.all([first, previousRole]);
+    expect(rateLimiterInstance.apiLimitsForbidden.value).toBe(false);
+    expect(rateLimiterInstance.roleLimitsForbidden.value).toBe(false);
+  });
+
   describe("getApiLimitsByOrganization", () => {
     it("should fetch and transform API limits correctly", async () => {
       const mockApiResponse = {
