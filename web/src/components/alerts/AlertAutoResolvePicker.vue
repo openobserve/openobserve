@@ -123,12 +123,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 />
               </span>
               <span
-                v-if="row.others.length"
+                v-if="row.others.names.length || row.others.hidden"
                 class="text-text-secondary text-xs font-normal wrap-anywhere"
                 data-test="alert-autoresolve-picker-also"
               >
                 {{
-                  t("alerts.autoresolve.picker.alsoStartsFrom", { alerts: andList(row.others, t) })
+                  t("alerts.autoresolve.picker.alsoStartsFrom", {
+                    alerts: alertsList(row.others, t),
+                  })
                 }}
               </span>
             </span>
@@ -249,10 +251,10 @@ import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import {
   attachableSaved,
   incidentRunner,
-  otherAlertNames,
+  linkedAlerts,
   type AlertAutoResolveTarget,
 } from "@/utils/autoresolve/alertAutoResolve";
-import { andList } from "@/utils/autoresolve/autoresolveText";
+import { alertsList } from "@/utils/autoresolve/autoresolveText";
 
 const props = withDefaults(
   defineProps<{
@@ -311,7 +313,7 @@ const savedAll = computed(() => list.data.value ?? []);
 const attachable = computed(() =>
   attachableSaved(savedAll.value, summary.data.value, props.alert.id).map((saved) => ({
     saved,
-    others: otherAlertNames(saved, props.alert.id),
+    others: linkedAlerts(saved, props.alert.id),
   })),
 );
 
@@ -320,8 +322,8 @@ const shown = computed(() => {
   const needle = search.value.trim().toLocaleLowerCase();
   if (!needle) return attachable.value;
   return attachable.value.filter(({ saved, others }) =>
-    [saved.name, saved.goal, ...saved.connections.map((c) => c.name), ...others].some((text) =>
-      text.toLocaleLowerCase().includes(needle),
+    [saved.name, saved.goal, ...saved.connections.map((c) => c.name), ...others.names].some(
+      (text) => text.toLocaleLowerCase().includes(needle),
     ),
   );
 });

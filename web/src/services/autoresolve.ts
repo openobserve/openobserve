@@ -310,6 +310,12 @@ export interface AutoResolveCorrection {
   created_at_us: number;
   /** When the run the correction came from started. */
   run_started_at_us: number | null;
+  /** The alert that started that run; null when a person started it. */
+  alert_id: string | null;
+  /** Null when a person started the run, when the alert was deleted, and when it is hidden. */
+  alert_name: string | null;
+  /** The viewer may not read the alert, so it has no name here. */
+  alert_hidden: boolean;
 }
 
 export interface AutoResolveCorrectionList {
@@ -362,10 +368,12 @@ export interface AutoResolveSavedTrigger {
   id: string;
   kind: AutoResolveLinkKind;
   alert_id: string;
-  /** Null when the alert was deleted. */
+  /** Null when the alert was deleted or is hidden. */
   alert_name: string | null;
-  /** Null when the alert was deleted. */
+  /** Null when the alert was deleted or is hidden. */
   alert_enabled: boolean | null;
+  /** The viewer may not read the alert, so it has no name here. */
+  alert_hidden: boolean;
   enabled: boolean;
   /** Who attached it, or last approved it. */
   approved_by: string | null;
@@ -441,6 +449,8 @@ export interface AutoResolveIncidentRelated {
   trigger_kind: AutoResolveTriggerKind;
   alert_id: string | null;
   alert_name: string | null;
+  /** The viewer may not read the alert, so it has no name here. */
+  alert_hidden: boolean;
   connections: AutoResolveConnectionRef[];
 }
 

@@ -77,6 +77,13 @@ const DELETED = autoresolveSavedTrigger({
   alert_name: null,
   alert_enabled: null,
 });
+const UNSEEN = autoresolveSavedTrigger({
+  id: "t-unseen",
+  alert_id: "a-unseen",
+  alert_name: null,
+  alert_enabled: null,
+  alert_hidden: true,
+});
 const SAVED = autoresolveSaved({ triggers: [FIRES, SUGGESTED, PAUSED, DELETED] });
 
 const ALERTS = [
@@ -157,6 +164,17 @@ describe("AutoResolveSavedView", () => {
     expect(switchOf("t-paused").attributes("aria-checked")).toBe("false");
     expect(row("t-deleted").find(sel("alert-name")).text()).toBe("Alert deleted");
     expect(row("t-deleted").find(sel("switch")).exists()).toBe(false);
+    expect(row("t-deleted").find(sel("remove")).exists()).toBe(true);
+  });
+
+  it("a link to an alert the person cannot see says so, with no switch and no Remove", async () => {
+    await mountView(autoresolveSaved({ triggers: [UNSEEN, DELETED] }));
+
+    expect(row("t-unseen").find(sel("alert-name")).text()).toBe("An alert you cannot see");
+    expect(row("t-unseen").find(sel("line")).text()).toContain("When it fires");
+    expect(row("t-unseen").find(sel("switch")).exists()).toBe(false);
+    expect(row("t-unseen").find(sel("remove")).exists()).toBe(false);
+    expect(row("t-deleted").find(sel("alert-name")).text()).toBe("Alert deleted");
     expect(row("t-deleted").find(sel("remove")).exists()).toBe(true);
   });
 

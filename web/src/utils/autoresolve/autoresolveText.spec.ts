@@ -46,6 +46,7 @@ import {
   removedChips,
   runConnections,
   savedImpactText,
+  savedRunsWhen,
   shownRunState,
   skippedStages,
   stageIndexFor,
@@ -570,6 +571,16 @@ describe("autoresolveText", () => {
     expect(shownRunState(run)).toBe("waiting_analysis");
   });
 
+  const unseen = (id: string, kind: "alert" | "incident" = "alert") =>
+    autoresolveSavedTrigger({
+      id: `t-${id}-${kind}`,
+      kind,
+      alert_id: id,
+      alert_name: null,
+      alert_enabled: null,
+      alert_hidden: true,
+    });
+
   describe("savedImpactText", () => {
     const CLUSTER = { id: "c-k8s", name: "Cluster" };
     const GIT = { id: "c-git", name: "github" };
@@ -625,6 +636,24 @@ describe("autoresolveText", () => {
       );
     });
 
+    it.each<[string, AutoResolveSavedTrigger[], string]>([
+      [
+        "after the names",
+        [...TWO, unseen("h1")],
+        "3 alerts: payments-5xx-rate, payments-latency-p99 and 1 alert you cannot see. Their next runs",
+      ],
+      ["alone when it is the only alert", [unseen("h1")], "1 alert you cannot see. Its next runs"],
+      [
+        "alone when there are several, each once",
+        [unseen("h1"), unseen("h1", "incident"), unseen("h2"), link(null, "gone")],
+        "2 alerts you cannot see. Their next runs",
+      ],
+    ])("counts the alerts the person cannot see %s", (_case, triggers, alerts) => {
+      expect(savedImpactText(saved(triggers), { ...SAME, name: "Fix it" }, gt)).toBe(
+        `Save changes the name on ${alerts} show the new name.`,
+      );
+    });
+
     it.each<[string, Partial<typeof SAME>, AutoResolveSavedTrigger[]]>([
       ["nothing changed", {}, TWO],
       [
@@ -638,5 +667,27 @@ describe("autoresolveText", () => {
     ])("says nothing when %s", (_case, edit, triggers) => {
       expect(savedImpactText(saved(triggers), { ...SAME, ...edit }, gt)).toBeNull();
     });
+  });
+
+  it.each<[string, AutoResolveSavedTrigger[], string]>([
+    ["fires", [unseen("h1")], "An alert you cannot see fires"],
+    ["fires, twice", [unseen("h1"), unseen("h2")], "2 alerts you cannot see fire"],
+    [
+      "fires beside a named one",
+      [autoresolveSavedTrigger(), unseen("h1")],
+      "Alerts fire: Gateway 5xx and 1 alert you cannot see",
+    ],
+    [
+      "opens an incident",
+      [unseen("h1", "incident")],
+      "An incident opens from an alert you cannot see",
+    ],
+    [
+      "fires beside a deleted one",
+      [unseen("h1"), autoresolveSavedTrigger({ id: "t-gone", alert_name: null })],
+      "An alert you cannot see fires; An alert fires, but its alert was deleted",
+    ],
+  ])("savedRunsWhen: an alert the person cannot see %s", (_case, triggers, said) => {
+    expect(savedRunsWhen(triggers, gt)).toBe(said);
   });
 });

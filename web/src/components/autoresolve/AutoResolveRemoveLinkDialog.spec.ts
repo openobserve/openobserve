@@ -21,7 +21,11 @@ import AutoResolveRemoveLinkDialog from "./AutoResolveRemoveLinkDialog.vue";
 
 let wrapper: VueWrapper | undefined;
 
-const mountDialog = (props: { alertName: string | null; others?: string[] }) => {
+const mountDialog = (props: {
+  alertName: string | null;
+  others?: string[];
+  othersHidden?: number;
+}) => {
   wrapper = mount(AutoResolveRemoveLinkDialog, {
     props: { open: true, name: "Restart payments pods", ...props },
     global: { plugins: [i18n], stubs: overlayStubs },
@@ -53,6 +57,18 @@ describe("AutoResolveRemoveLinkDialog", () => {
     [["a", "b", "c"], "a, b and c"],
   ])("says which alerts still start it: %j", (others, said) => {
     const w = mountDialog({ alertName: "payments-5xx-rate", others });
+
+    expect(body(w)).toEqual([
+      `It stops starting from payments-5xx-rate. It still starts from ${said}.`,
+      STAYS,
+    ]);
+  });
+
+  it.each([
+    [["a", "b"], 1, "a, b and 1 alert you cannot see"],
+    [[], 2, "2 alerts you cannot see"],
+  ])("counts the alerts the person cannot see: %j and %i", (others, othersHidden, said) => {
+    const w = mountDialog({ alertName: "payments-5xx-rate", others, othersHidden });
 
     expect(body(w)).toEqual([
       `It stops starting from payments-5xx-rate. It still starts from ${said}.`,

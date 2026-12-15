@@ -108,11 +108,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </template>
         </div>
         <span
-          v-if="others.length"
+          v-if="others.names.length || others.hidden"
           class="text-text-secondary text-xs wrap-anywhere"
           data-test="alert-autoresolve-row-also"
         >
-          {{ t("alerts.autoresolve.row.alsoStartsFrom", { alerts: andList(others, t) }) }}
+          {{ t("alerts.autoresolve.row.alsoStartsFrom", { alerts: alertsList(others, t) }) }}
         </span>
       </div>
       <div class="flex shrink-0 items-center gap-2">
@@ -189,7 +189,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       v-model:open="confirmRemove"
       :name="saved.name"
       :alert-name="alert.name"
-      :others="others"
+      :others="others.names"
+      :others-hidden="others.hidden"
       :nested="nested"
       @confirm="onRemove"
     />
@@ -224,14 +225,14 @@ import {
 import productAnalytics from "@/services/product_analytics";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import {
+  linkedAlerts,
   linkForAlert,
   linkStartsText,
   mayChangeThroughAll,
-  otherAlertNames,
   type AlertAutoResolveTarget,
 } from "@/utils/autoresolve/alertAutoResolve";
 import {
-  andList,
+  alertsList,
   autoresolveTime,
   savedRefusal,
   shownRunState,
@@ -260,7 +261,7 @@ const store = useStore();
 const orgId = useOrgId();
 
 const link = computed(() => linkForAlert(props.saved, props.alert.id));
-const others = computed(() => otherAlertNames(props.saved, props.alert.id));
+const others = computed(() => linkedAlerts(props.saved, props.alert.id));
 
 const summary = useQuery(() =>
   Object.assign(autoresolveSummaryQuery(orgId.value), { enabled: !!orgId.value }),

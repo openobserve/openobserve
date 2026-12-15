@@ -330,6 +330,26 @@ describe("AlertAutoResolveRow", () => {
     expect(w.find(sel("also")).text()).toBe("Also starts from Latency p99 and Disk full");
   });
 
+  it("counts the other alerts the person cannot see, on the row and in the Remove dialog", async () => {
+    const unseen = autoresolveSavedTrigger({
+      id: "t-unseen",
+      alert_id: "a-unseen",
+      alert_name: null,
+      alert_enabled: null,
+      alert_hidden: true,
+    });
+    const w = await mountRow({ saved: autoresolveSaved({ triggers: [HERE, ELSEWHERE, unseen] }) });
+
+    expect(w.find(sel("also")).text()).toBe(
+      "Also starts from Latency p99 and 1 alert you cannot see",
+    );
+
+    await w.find(sel("remove")).trigger("click");
+    expect(w.find('[data-test="autoresolve-remove-link-dialog"]').text()).toContain(
+      "It still starts from Latency p99 and 1 alert you cannot see.",
+    );
+  });
+
   it("shows the last run with its state and opens it", async () => {
     const push = vi.spyOn(router, "push");
     const w = await mountRow({ runs: [autoresolveRunRow({ id: "r-7" })] });

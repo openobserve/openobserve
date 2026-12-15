@@ -27,6 +27,7 @@ export function autoresolveSavedTrigger(
     alert_id: "a-5xx",
     alert_name: "Gateway 5xx",
     alert_enabled: true,
+    alert_hidden: false,
     enabled: true,
     approved_by: "ada@example.com",
     approved_at_us: 1_700_000_300_000_000,

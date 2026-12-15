@@ -71,7 +71,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       >
         <template #before-impact>
           <OInput
-            :model-value="editingAlerts.join(', ')"
+            :model-value="
+              editingAlerts.hidden ? alertsList(editingAlerts, t) : editingAlerts.names.join(', ')
+            "
             :label="t('autoresolve.saved.field.startsFrom')"
             :help-text="t('alerts.autoresolve.drawer.editStartsFromHint')"
             readonly
@@ -102,12 +104,13 @@ import {
 } from "@/services/autoresolve.queries";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import {
+  linkedAlerts,
   linkForAlert,
-  otherAlertNames,
   type AlertAutoResolveNotAttached,
   type AlertAutoResolveTarget,
+  type LinkedAlerts,
 } from "@/utils/autoresolve/alertAutoResolve";
-import { savedRefusal } from "@/utils/autoresolve/autoresolveText";
+import { alertsList, savedRefusal } from "@/utils/autoresolve/autoresolveText";
 
 const props = withDefaults(
   defineProps<{
@@ -191,10 +194,11 @@ const openEdit = (saved: AutoResolveSaved) => {
   mode.value = "edit";
 };
 
-const editingAlerts = computed(() => {
-  if (!editing.value) return [];
+const editingAlerts = computed<LinkedAlerts>(() => {
+  if (!editing.value) return { names: [], hidden: 0 };
   const here = linkForAlert(editing.value, props.alert.id)?.alert_name ?? props.alert.name;
-  return [here, ...otherAlertNames(editing.value, props.alert.id)];
+  const others = linkedAlerts(editing.value, props.alert.id);
+  return { names: [here, ...others.names], hidden: others.hidden };
 });
 
 const title = computed<I18nText>(() => {
@@ -210,7 +214,7 @@ const title = computed<I18nText>(() => {
 });
 const subTitle = computed<I18nText>(() => {
   if (mode.value === "edit") {
-    const count = editingAlerts.value.length;
+    const count = editingAlerts.value.names.length + editingAlerts.value.hidden;
     return t("alerts.autoresolve.drawer.editSubtitle", { count }, count);
   }
   return mode.value === "pick"

@@ -21,9 +21,9 @@ import {
   approvalAskedIn,
   attachableSaved,
   incidentRunner,
+  linkedAlerts,
   linkForAlert,
   mayChangeThroughAll,
-  otherAlertNames,
   savedByAlert,
 } from "./alertAutoResolve";
 
@@ -31,6 +31,13 @@ const FIRES = autoresolveSavedTrigger({ id: "t-fires" });
 const SUGGESTED = autoresolveSavedTrigger({ id: "t-suggested", kind: "incident" });
 const P99 = autoresolveSavedTrigger({ id: "t-p99", alert_id: "a-p99", alert_name: "Latency p99" });
 const GONE = autoresolveSavedTrigger({ id: "t-gone", alert_id: "a-gone", alert_name: null });
+const UNSEEN = autoresolveSavedTrigger({
+  id: "t-unseen",
+  alert_id: "a-unseen",
+  alert_name: null,
+  alert_enabled: null,
+  alert_hidden: true,
+});
 
 describe("alertAutoResolve", () => {
   it("an alert's link is the one that runs it when it holds both kinds", () => {
@@ -44,8 +51,17 @@ describe("alertAutoResolve", () => {
       triggers: [FIRES, P99, { ...P99, id: "t-p99-incident", kind: "incident" }, GONE],
     });
 
-    expect(otherAlertNames(saved, "a-5xx")).toEqual(["Latency p99"]);
-    expect(otherAlertNames(saved, "a-p99")).toEqual(["Gateway 5xx"]);
+    expect(linkedAlerts(saved, "a-5xx")).toEqual({ names: ["Latency p99"], hidden: 0 });
+    expect(linkedAlerts(saved, "a-p99")).toEqual({ names: ["Gateway 5xx"], hidden: 0 });
+  });
+
+  it("an alert the person cannot see is counted once, and never as a deleted one", () => {
+    const saved = autoresolveSaved({
+      triggers: [FIRES, UNSEEN, { ...UNSEEN, id: "t-unseen-incident", kind: "incident" }, GONE],
+    });
+
+    expect(linkedAlerts(saved, "a-5xx")).toEqual({ names: [], hidden: 1 });
+    expect(linkedAlerts(saved)).toEqual({ names: ["Gateway 5xx"], hidden: 1 });
   });
 
   it.each([

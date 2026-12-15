@@ -42,21 +42,36 @@ export type AlertAutoResolveBlocked = "unsupported" | "region" | "noMcps";
 type Links = Pick<AutoResolveSaved, "triggers">;
 type Approvable = Pick<AutoResolveSummary, "connections"> | null | undefined;
 
+/** The alerts behind some links: the names the person may read, and how many they may not. */
+export interface LinkedAlerts {
+  names: readonly string[];
+  hidden: number;
+}
+
+/** A linked alert without a name is hidden from the person, or else it was deleted. */
+export const linkedAlertState = (
+  alert: Pick<AutoResolveSavedTrigger, "alert_name" | "alert_hidden">,
+): "named" | "hidden" | "deleted" => {
+  if (alert.alert_hidden) return "hidden";
+  return alert.alert_name === null ? "deleted" : "named";
+};
+
+/** The alerts it starts from, each once though one may hold two links; a deleted one is left out. */
+export const linkedAlerts = (saved: Links, exceptAlertId?: string): LinkedAlerts => {
+  const names = new Map<string, string>();
+  const hidden = new Set<string>();
+  for (const link of saved.triggers) {
+    if (link.alert_id === exceptAlertId) continue;
+    if (linkedAlertState(link) === "hidden") hidden.add(link.alert_id);
+    else if (link.alert_name !== null) names.set(link.alert_id, link.alert_name);
+  }
+  return { names: [...names.values()], hidden: hidden.size };
+};
+
 /** This alert's link on a saved AutoResolve: the one that runs it when both kinds exist. */
 export const linkForAlert = (saved: Links, alertId: string): AutoResolveSavedTrigger | null => {
   const links = saved.triggers.filter((link) => link.alert_id === alertId);
   return links.find((link) => link.kind === "alert") ?? links[0] ?? null;
-};
-
-/** The other alerts it starts from, each once; a deleted alert has no name to show. */
-export const otherAlertNames = (saved: Links, alertId: string): string[] => {
-  const names = new Map<string, string>();
-  for (const link of saved.triggers) {
-    if (link.alert_id !== alertId && link.alert_name !== null) {
-      names.set(link.alert_id, link.alert_name);
-    }
-  }
-  return [...names.values()];
 };
 
 /** The person may make changes through every MCP of it, and none of them was removed. */

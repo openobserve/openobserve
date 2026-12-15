@@ -40,6 +40,11 @@ import {
 import type { RcaStep, RcaToolCall } from "@/services/incidents";
 import store from "@/stores";
 import { raw, type I18nKey, type I18nText, type TranslateFn } from "@/types/i18n";
+import {
+  linkedAlerts,
+  linkedAlertState,
+  type LinkedAlerts,
+} from "@/utils/autoresolve/alertAutoResolve";
 import { formatTimestampInTimezone } from "@/utils/date";
 import { unfoldDuration } from "@/utils/incidents/incidentUnfold";
 import type { StepperStage } from "@/utils/incidents/rcaThread";
@@ -515,20 +520,24 @@ export const andList = (parts: readonly string[], t: TranslateFn): I18nText =>
         last: raw(parts[parts.length - 1]),
       });
 
+/** Alert names as `andList`, ending with how many more the person cannot see. */
+export const alertsList = ({ names, hidden }: LinkedAlerts, t: TranslateFn): I18nText =>
+  andList(
+    hidden
+      ? [...names, t("autoresolve.saved.startsFrom.alertsHidden", { count: hidden }, hidden)]
+      : names,
+    t,
+  );
+
 /** What saving an edit changes for the alerts that start the AutoResolve; null when nothing. */
 export function savedImpactText(
   saved: Pick<AutoResolveSaved, "name" | "goal" | "connections" | "triggers">,
   edit: { name: string; goal: string; connections: readonly AutoResolveConnectionRef[] },
   t: TranslateFn,
 ): I18nText | null {
-  // One alert can hold two links (it fires, and its incident opens); it is named once.
-  const alerts = new Map<string, string>();
-  for (const link of saved.triggers) {
-    if (link.alert_name !== null && !alerts.has(link.alert_id)) {
-      alerts.set(link.alert_id, link.alert_name);
-    }
-  }
-  if (!alerts.size) return null;
+  const alerts = linkedAlerts(saved);
+  const count = alerts.names.length + alerts.hidden;
+  if (!count) return null;
 
   const namesOnlyIn = (
     list: readonly AutoResolveConnectionRef[],
@@ -562,14 +571,12 @@ export function savedImpactText(
   if (!changes.length) return null;
   if (!effects.length) effects.push(t("autoresolve.saved.impact.showName"));
 
-  const count = alerts.size;
+  const listed = alertsList(alerts, t);
   return t("autoresolve.saved.impact.sentence", {
     changes: andList(changes, t),
-    alerts: t(
-      "autoresolve.saved.impact.alerts",
-      { count, names: andList([...alerts.values()], t) },
-      count,
-    ),
+    alerts: alerts.names.length
+      ? t("autoresolve.saved.impact.alerts", { count, names: listed }, count)
+      : listed,
     next: t("autoresolve.saved.impact.nextRuns", count),
     effects: andList(effects, t),
   });
@@ -583,19 +590,30 @@ export function savedRunsWhen(
   if (!triggers.length) return t("autoresolve.saved.kind.person");
   const alerts: string[] = [];
   const incidents: string[] = [];
+  const hidden = { alert: 0, incident: 0 };
   const deleted = new Set<AutoResolveSavedTrigger["kind"]>();
   for (const link of triggers) {
-    if (link.alert_name === null) deleted.add(link.kind);
+    if (linkedAlertState(link) === "hidden") hidden[link.kind] += 1;
+    else if (link.alert_name === null) deleted.add(link.kind);
     else (link.kind === "alert" ? alerts : incidents).push(link.alert_name);
   }
   const parts: string[] = [];
-  if (alerts.length === 1) {
+  if (alerts.length && hidden.alert) {
+    const listed = alertsList({ names: alerts, hidden: hidden.alert }, t);
+    parts.push(t("autoresolve.saved.runsWhenAlerts", { alerts: listed }));
+  } else if (alerts.length === 1) {
     parts.push(t("autoresolve.saved.runsWhenAlert", { alert: raw(alerts[0]) }));
   } else if (alerts.length) {
     parts.push(t("autoresolve.saved.runsWhenAlerts", { alerts: raw(alerts.join(", ")) }));
+  } else if (hidden.alert) {
+    parts.push(t("autoresolve.saved.runsWhenAlertHidden", { count: hidden.alert }, hidden.alert));
   }
   for (const alert of incidents) {
     parts.push(t("autoresolve.saved.runsWhenIncident", { alert: raw(alert) }));
+  }
+  if (hidden.incident) {
+    const count = hidden.incident;
+    parts.push(t("autoresolve.saved.runsWhenIncidentHidden", { count }, count));
   }
   if (deleted.has("alert")) parts.push(t("autoresolve.saved.runsWhenAlertGone"));
   if (deleted.has("incident")) parts.push(t("autoresolve.saved.runsWhenIncidentGone"));

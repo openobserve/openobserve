@@ -40,11 +40,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <span class="text-text-heading font-semibold">{{ alertName }}</span>
           </template>
         </i18n-t>
-        <template v-if="others.length">
+        <template v-if="others.length || othersHidden">
           {{ " " }}
           <i18n-t keypath="autoresolve.saved.removeLink.still" tag="span" scope="global">
             <template #alerts>
-              <span class="text-text-heading font-semibold">{{ andList(others, t) }}</span>
+              <span class="text-text-heading font-semibold">{{
+                alertsList({ names: others, hidden: othersHidden }, t)
+              }}</span>
             </template>
           </i18n-t>
         </template>
@@ -57,7 +59,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <script setup lang="ts">
 import ODialog from "@/lib/overlay/Dialog/ODialog.vue";
 import { raw, useI18nTyped } from "@/types/i18n";
-import { andList } from "@/utils/autoresolve/autoresolveText";
+import { alertsList } from "@/utils/autoresolve/autoresolveText";
 
 withDefaults(
   defineProps<{
@@ -68,10 +70,12 @@ withDefaults(
     alertName: string | null;
     /** The other alerts it keeps starting from. */
     others?: readonly string[];
+    /** How many more of them the person cannot see. */
+    othersHidden?: number;
     /** Opened from a drawer that already dims the page. */
     nested?: boolean;
   }>(),
-  { others: () => [], nested: false },
+  { others: () => [], othersHidden: 0, nested: false },
 );
 
 const emit = defineEmits<{ "update:open": [value: boolean]; confirm: [] }>();

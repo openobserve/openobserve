@@ -37435,8 +37435,12 @@
       "runsWhenIncident": "An incident opens from {alert}",
       "runsWhenAlertGone": "An alert fires, but its alert was deleted",
       "runsWhenIncidentGone": "An incident opens, but its alert was deleted",
+      "runsWhenAlertHidden": "An alert you cannot see fires | {count} alerts you cannot see fire",
+      "runsWhenIncidentHidden": "An incident opens from an alert you cannot see | An incident opens from {count} alerts you cannot see",
       "startsFrom": {
         "alertDeleted": "Alert deleted",
+        "alertHidden": "An alert you cannot see",
+        "alertsHidden": "{count} alert you cannot see | {count} alerts you cannot see",
         "paused": "Paused",
         "pausedBy": "Paused by {name}, {time}",
         "thenAttachedBy": "attached by {name} on {time}",
@@ -37591,6 +37595,8 @@
       "related": "Saved AutoResolves for this incident's alerts",
       "suggestedFor": "Suggested for incidents from {alert}",
       "startsOn": "Starts on {alert}",
+      "suggestedForHidden": "Suggested for incidents from an alert you cannot see",
+      "startsOnHidden": "Starts on an alert you cannot see",
       "run": "Run",
       "runLocked": "{run} is this incident's live run. A new run can start when it ends.",
       "empty": "No AutoResolve has run on this incident, and none is saved for its alerts."

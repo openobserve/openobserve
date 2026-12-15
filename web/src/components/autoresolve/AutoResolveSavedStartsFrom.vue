@@ -44,11 +44,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               :class="link.alert_name === null ? 'text-text-secondary' : 'text-text-heading'"
               data-test="autoresolve-starts-from-alert-name"
             >
-              {{
-                link.alert_name === null
-                  ? t("autoresolve.saved.startsFrom.alertDeleted")
-                  : link.alert_name
-              }}
+              {{ alertName(link) }}
             </span>
             <OTag
               v-if="!link.enabled"
@@ -72,6 +68,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </span>
         </div>
         <OButton
+          v-if="linkedAlertState(link) !== 'hidden'"
           variant="outline"
           size="sm"
           :disabled="busy"
@@ -169,7 +166,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       v-model:open="confirmRemove"
       :name="saved.name"
       :alert-name="removing?.alert_name ?? null"
-      :others="removing ? otherAlertNames(saved, removing.alert_id) : []"
+      :others="others?.names"
+      :others-hidden="others?.hidden"
       @confirm="onRemove"
     />
   </div>
@@ -199,7 +197,7 @@ import {
   setAutoResolveSavedTriggerEnabledMutation,
 } from "@/services/autoresolve.queries";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
-import { otherAlertNames } from "@/utils/autoresolve/alertAutoResolve";
+import { linkedAlerts, linkedAlertState } from "@/utils/autoresolve/alertAutoResolve";
 import { autoresolveTime, savedRefusal } from "@/utils/autoresolve/autoresolveText";
 
 const props = defineProps<{
@@ -223,6 +221,14 @@ const busy = computed(
 
 const refusal = ref<I18nText | null>(null);
 const refuse = (err: unknown) => (refusal.value = savedRefusal(err, t));
+
+const alertName = (link: AutoResolveSavedTrigger): I18nText => {
+  const state = linkedAlertState(link);
+  if (state === "hidden") return t("autoresolve.saved.startsFrom.alertHidden");
+  return state === "deleted"
+    ? t("autoresolve.saved.startsFrom.alertDeleted")
+    : raw(link.alert_name);
+};
 
 const startsText = (link: AutoResolveSavedTrigger): I18nText =>
   link.kind === "incident"
@@ -255,6 +261,9 @@ const onSwitch = (link: AutoResolveSavedTrigger, enabled: boolean) => {
 
 const removing = ref<AutoResolveSavedTrigger | null>(null);
 const confirmRemove = ref(false);
+const others = computed(() =>
+  removing.value ? linkedAlerts(props.saved, removing.value.alert_id) : null,
+);
 
 const askRemove = (link: AutoResolveSavedTrigger) => {
   removing.value = link;

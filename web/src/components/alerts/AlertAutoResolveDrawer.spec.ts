@@ -458,6 +458,28 @@ describe("AlertAutoResolveDrawer", () => {
     expect(w.find("form").exists()).toBe(false);
   });
 
+  it("Edit counts an alert the person cannot see among the alerts it starts from", async () => {
+    const unseen = autoresolveSavedTrigger({
+      id: "t-unseen",
+      alert_id: "a-unseen",
+      alert_name: null,
+      alert_enabled: null,
+      alert_hidden: true,
+    });
+    attached = [{ ...RESTART, triggers: [HERE, P99, unseen] }];
+    saved = attached;
+    const w = await mountDrawer();
+
+    await w.find(row("s1")).find(inRow("edit")).trigger("click");
+    await flushPromises();
+
+    expect(w.find(SUBTITLE).text()).toBe("Starts from 3 alerts");
+    const startsFrom = w.find('[data-test="alert-autoresolve-drawer-starts-from"] input');
+    expect((startsFrom.element as HTMLInputElement).value).toBe(
+      "Gateway 5xx, Latency p99 and 1 alert you cannot see",
+    );
+  });
+
   it("opened from the alert list, it reads whether the alert opens incidents", async () => {
     attached = [RESTART];
     vi.mocked(alerts.get_by_alert_id).mockResolvedValue(
