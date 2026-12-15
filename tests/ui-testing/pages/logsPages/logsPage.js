@@ -332,6 +332,7 @@ export class LogsPage {
         // the hidden one and fail Playwright's visibility actionability check.
         this.fieldListSearchInput = '[data-test="logs-build-query-page"] [data-test="o-field-list-search-field"]';
         this.fieldListSearchInputWrapper = '[data-test="logs-build-query-page"] [data-test="o-field-list-search"]';
+        this.buildFieldRow = (name) => `[data-test="logs-build-query-page"] [data-test="o-field-list-row-${name}"]`;
         // Builder filter conditions — each a chip of the shared filter builder, data-test="dashboard-filter-builder-chip-{field}"
         this.filterConditionLabelItems = '[data-test^="dashboard-filter-builder-chip-"]:has([data-test$="-field"])';
 
@@ -10586,7 +10587,7 @@ export class LogsPage {
     /** A named row in the Build tab field list is visible (e.g. a custom-query alias once extraction finishes). */
     async expectBuildFieldRowVisible(name, timeout = 15000) {
         await expect(
-            this.page.locator(`[data-test="logs-build-query-page"] [data-test="o-field-list-row-${name}"]`).first()
+            this.page.locator(this.buildFieldRow(name)).first()
         ).toBeVisible({ timeout });
         testLogger.info(`Build field row visible: ${name}`);
     }

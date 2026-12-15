@@ -580,10 +580,6 @@ test.describe("Logs Query Builder — FieldList button visibility", () => {
         await pm.logsPage.searchFieldInBuilder('axis');
 
         await expect.poll(() => pm.logsPage.getAddXButtonCount()).toBeGreaterThan(0);
-        const buttonCount = await pm.logsPage.getAddXButtonCount();
-        testLogger.info(`Custom mode + search: ${buttonCount} +X buttons`);
-
-        expect(buttonCount).toBeGreaterThan(0);
 
         testLogger.info('Custom mode buttons with search - PASSED');
     });

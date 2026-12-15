@@ -6,9 +6,8 @@
  */
 
 const testLogger = require('../../playwright-tests/utils/test-logger.js');
-const { reauthenticateAlpha1 } = require('../../playwright-tests/utils/reauth-alpha1.js');
+const { reauthenticateAlpha1, landedOnAlpha1Login } = require('../../playwright-tests/utils/reauth-alpha1.js');
 
-const LOGIN_URL = /\/dex\/|\/web\/login/;
 const LANGUAGE_COOKIE = 'vue3-typescript-admin-languageKey';
 const SESSION_LOST = 'Session lost mid-crawl';
 
@@ -198,6 +197,8 @@ class LanguagePage {
   constructor(page) {
     this.page = page;
 
+    this.mainNavRail = page.locator('[data-test="navbar-main-nav"]').first();
+
     // Alerts page tabs (kept as factory key for completeness)
     this.alertsAlertsTab = page.locator('[data-test="alerts-alerts-tab"]');
     this.alertsDestinationsTab = page.locator('[data-test="alerts-destinations-tab"]');
@@ -268,14 +269,9 @@ class LanguagePage {
     await this._navigateForScrape(url, settleMs, true);
   }
 
-  /** The SPA redirects to login only after it boots, so race the logged-in nav rail against a login URL. */
+  /** A nav rail that never shows off the login page is left for the scrape to judge, not treated as session loss. */
   async _landedOnLogin(timeout = 15000) {
-    const onReady = this.page.locator('[data-test="navbar-main-nav"]').first()
-      .waitFor({ state: 'visible', timeout })
-      .then(() => false, () => LOGIN_URL.test(this.page.url()));
-    const onLogin = this.page.waitForURL(LOGIN_URL, { timeout, waitUntil: 'commit' })
-      .then(() => true, () => new Promise(() => {}));
-    return Promise.race([onReady, onLogin]);
+    return landedOnAlpha1Login(this.page, this.mainNavRail, timeout).catch(() => false);
   }
 
   /** Re-login in this context; the language cookie is lifted out so the shared auth/user.json is saved without it. */
