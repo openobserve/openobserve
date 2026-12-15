@@ -371,6 +371,7 @@ test.describe("Pre-Test Cleanup", () => {
         /^e2e_10602_/,                 // logs-v040-limit-and-stream-list.spec.js (#10602)
         /^e2e_logs_panel$/,            // dashboard-config-logs.spec.js seed stream (rows scoped by run_id, re-seeded each run)
         /^e2e_trellis_yaxis$/,         // dashboard-config-trellis-y-axis.spec.js seed stream (re-seeded each test)
+        /^e2e_hostmap$/,               // dashboard-config-hostmap.spec.js seed stream (re-seeded each test)
         /^sanitylogstream_/,           // sanitylogstream_61hj, etc.
         /^test\d+$/,                   // test1, test2, test3, etc.
         /^stress_test/,                // stress_test*, stress_test_<runId>_w0, stress_test1, etc.
