@@ -9,7 +9,7 @@ const {
 
 // Counts are org-wide and move under other specs, so only the pressed tile and the route are asserted.
 const BOXES = [
-  { box: 'critical', tile: 'firing' },
+  { box: 'critical', tile: 'firing', level: 'critical' },
   { box: 'failing', tile: 'error' },
 ];
 
@@ -49,12 +49,13 @@ test.describe('Overview alert boxes open the matching list filter (ENT#3479)', {
     await pm.homePage.openOverviewWithAlertBoxes();
   });
 
-  for (const { box, tile } of BOXES) {
+  for (const { box, tile, level } of BOXES) {
     test(`the ${box} box opens the list with the ${tile} tile pressed`, async ({ page }) => {
       await pm.homePage.expectNoNeedsAttentionLine();
       await pm.homePage.clickOverviewAlertsBox(box);
 
       await expect(page).toHaveURL(/\/web\/alerts\?/);
+      if (level) await expect(page, 'the box carries its level into the list').toHaveURL(new RegExp(`[?&]level=${level}(&|$)`));
       await pm.quickFilterCardsPage.expectCardSelected('alerts', tile, true);
       for (const other of ['total', 'active', 'paused']) await pm.quickFilterCardsPage.expectCardSelected('alerts', other, false);
     });

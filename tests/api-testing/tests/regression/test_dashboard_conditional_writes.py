@@ -66,6 +66,7 @@ def test_same_hash_saves_have_exactly_one_winner(client: OpenObserveClient, made
         ))
 
     assert codes.count(200) == 1, f"expected exactly one winner, got {sorted(codes)}"
+    assert codes.count(409) == PARALLEL_SAVES - 1, f"every loser must be a 409, got {sorted(codes)}"
     assert _panel_count(client, dashboard_id) == 2, "control panel plus the single winner"
 
 
