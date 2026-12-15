@@ -198,17 +198,20 @@ impl ReadRights for LiveRights<'_> {
     }
 
     async fn evidence(&self, streams: &[String], overflow: bool) -> bool {
+        if streams.is_empty() {
+            return false;
+        }
         let admin = access::org_wide_read(self.org_id, self.user_id).await;
-        !streams.is_empty()
-            && access::evidence(
-                self.org_id,
-                self.user_id,
-                streams,
-                overflow,
-                admin,
-                &self.evidence,
-            )
-            .await
+        let answer = access::evidence(
+            self.org_id,
+            self.user_id,
+            streams,
+            overflow,
+            admin,
+            &self.evidence,
+        )
+        .await;
+        self.latched(answer)
     }
 
     async fn security(&self) -> bool {
