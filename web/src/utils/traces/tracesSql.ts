@@ -623,6 +623,19 @@ export function fieldHasOtherCondition(
   );
 }
 
+export function exactTraceId(filter: string, parser: unknown): string | null {
+  if (!filter || hasMultipleStatements(filter)) return null;
+  const { where } = parseTracesSql(`SELECT * FROM "t" WHERE (${stripSqlComments(filter)})`, parser);
+  if (where?.type !== "binary_expr" || where.operator !== "=") return null;
+  const { left, right } = where;
+  if (left?.type !== "column_ref" || left.table || left.column?.expr?.value !== "trace_id")
+    return null;
+  if (right?.type !== "single_quote_string" || typeof right.value !== "string") return null;
+  const id = right.value.replaceAll("''", "'");
+  // The lookup API splits commas and trims IDs, so those literals would search for different keys.
+  return id && id === id.trim() && !id.includes(",") ? id : null;
+}
+
 /** A filter holding a subquery, found with the parser so a SELECT inside a string never counts. */
 export function filterHasSubquery(filter: string, parser: any): boolean {
   if (!filter.trim()) return false;

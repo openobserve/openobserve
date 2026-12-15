@@ -1407,8 +1407,7 @@ describe("SearchBar", () => {
 
       await wrapper.find('[data-test="logs-search-bar-refresh-btn"]').trigger("click");
 
-      expect(wrapper.emitted("searchdata")).toBeTruthy();
-      expect(wrapper.emitted("searchdata")).toHaveLength(1);
+      expect(wrapper.emitted("searchdata")).toEqual([["run"]]);
     });
 
     it("moves focus from Run to Cancel and back as the run starts and ends", async () => {
@@ -2464,8 +2463,7 @@ describe("SearchBar", () => {
         userChangedValue: true,
       });
 
-      expect(wrapper.emitted("searchdata")).toBeTruthy();
-      expect(wrapper.emitted("searchdata")).toHaveLength(1);
+      expect(wrapper.emitted("searchdata")).toEqual([[]]);
     });
 
     it("should NOT emit searchdata for a programmatic date change (userChangedValue false) in live mode", async () => {

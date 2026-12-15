@@ -19360,7 +19360,7 @@
     },
     "collapseFields": "Velden samenvouwen",
     "openFields": "Open velden",
-    "timeRangeUpdated": "Het geselecteerde tijdsbereik bevatte deze trace niet. Het tijdsbereik is bijgewerkt naar de tijdstempel van de trace.",
+    "timeRangeUpdated": "Het tijdsbereik is aangepast aan de trace.",
     "fetchingTraces": "Traces laden...",
     "noStream": {
       "title": "Kies een stream om te beginnen met verkennen",

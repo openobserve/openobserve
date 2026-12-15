@@ -19,6 +19,7 @@ import {
   PARTIAL_DATA_MESSAGE,
   toMessages,
 } from "@/utils/dashboard/panelDiagnostics";
+import type { OrgTraceTimeRangeResponse } from "@/ts/interfaces/traces/traceTimeRange.types";
 import { getConsumableRelativeTime } from "@/utils/date";
 import { getFunctionErrorMessage } from "@/utils/timezone";
 import { isOutOfMemoryError } from "@/utils/traces/tracesSqlErrors";
@@ -108,6 +109,34 @@ export function settleRunNotice(
     rowLimitCut: !failed && !clamped && (messages.rowCap || messages.partialWithoutMessage),
     outOfMemory: messages.failures.some((text) => isOutOfMemoryError(0, text)),
   };
+}
+
+export function indexedTraceWindow(
+  data: OrgTraceTimeRangeResponse | undefined,
+  stream: string,
+  id: string,
+) {
+  if (data?.partial_coverage !== false || data.results?.length !== 1) return null;
+  const hit = data.results[0];
+  if (
+    hit?.status !== "found" ||
+    hit.partial ||
+    hit.stream !== stream ||
+    hit.trace_id !== id ||
+    !hit.range
+  )
+    return null;
+  const { start_time: startTime, end_time: endTime } = hit.range;
+  if (
+    !Number.isSafeInteger(startTime) ||
+    startTime <= 0 ||
+    !Number.isSafeInteger(endTime) ||
+    endTime < startTime ||
+    endTime >= Number.MAX_SAFE_INTEGER
+  )
+    return null;
+  // Index bounds are inclusive. The search must include a zero-duration span at the upper bound.
+  return { startTime, endTime: endTime + 1 };
 }
 
 /** The largest relative period within the limit, or null when the pick fits or there is no limit. */

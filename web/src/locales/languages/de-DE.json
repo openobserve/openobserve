@@ -19360,7 +19360,7 @@
     },
     "collapseFields": "Felder ausblenden",
     "openFields": "Felder öffnen",
-    "timeRangeUpdated": "Der ausgewählte Zeitbereich enthielt diesen Trace nicht. Der Zeitbereich wurde aktualisiert, um dem Zeitstempel des Traces zu entsprechen.",
+    "timeRangeUpdated": "Der Zeitraum wurde an den Trace angepasst.",
     "fetchingTraces": "Lade Traces...",
     "noStream": {
       "title": "Wählen Sie einen Stream aus, um mit der Erkundung zu beginnen",

@@ -19360,7 +19360,7 @@
     },
     "collapseFields": "Comprimi campi",
     "openFields": "Mostra campi",
-    "timeRangeUpdated": "L'intervallo di tempo selezionato non includeva questa traccia. L'intervallo di tempo è stato aggiornato per corrispondere al timestamp della traccia.",
+    "timeRangeUpdated": "Intervallo di tempo adattato alla traccia.",
     "fetchingTraces": "Caricamento delle tracce...",
     "noStream": {
       "title": "Scegli uno stream per iniziare a esplorare",

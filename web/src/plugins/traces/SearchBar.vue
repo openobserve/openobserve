@@ -425,7 +425,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     ? ''
                     : 'bg-button-primary! text-button-primary-foreground! hover:ring-button-primary/70 hover:opacity-90 hover:ring-2',
                 ]"
-                @click="searchData"
+                @click="searchData()"
                 :loading="isLoading"
                 :disabled="isLoading || noStreamsInOrg"
                 :focusable-unavailable="noStreamsInOrg"
@@ -724,8 +724,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :free-text="false"
             :extra-suggestions="recentFilterSection"
             data-test="traces-search-bar-filter-builder"
-            @update:query="(sql: string) => onFilterBuilderQuery(sql) && searchData()"
-            @submit="searchData"
+            @update:query="(sql: string) => onFilterBuilderQuery(sql) && searchData('auto')"
+            @submit="searchData()"
             @exit="toggleFilterBuilder"
             @focus="onFilterBuilderFocus"
             @extra-select="pickRecentFilterRow"
@@ -763,7 +763,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           editor-height="100%"
           @update:query="updateQueryValue"
           @user-edit="onRecentEditorEdit"
-          @run-query="searchData"
+          @run-query="searchData()"
           @focus="onQueryEditorFocus"
           @blur="onQueryEditorBlur"
         />
@@ -1062,10 +1062,9 @@ export default defineComponent({
     },
   },
   methods: {
-    searchData() {
+    searchData(source: "auto" | "run" = "run") {
       if (this.searchObj?.loading == false) {
-        // this.searchObj.runQuery = true;
-        this.$emit("searchdata");
+        this.$emit("searchdata", source);
       }
     },
     cancelQueryData() {
@@ -2316,7 +2315,7 @@ export default defineComponent({
       this.searchObj.data.stream.addToFilter = "";
       if (this.queryEditorRef?.setValue) this.queryEditorRef.setValue(newValue);
       if (this.store.state.zoConfig.auto_query_enabled && this.searchObj.meta.liveMode) {
-        this.searchData();
+        this.searchData("auto");
       }
     },
     removeFieldTerm(fieldName: string) {
@@ -2331,7 +2330,7 @@ export default defineComponent({
       this.searchObj.data.stream.removeFilterField = "";
       if (this.queryEditorRef?.setValue) this.queryEditorRef.setValue(newValue);
       if (this.store.state.zoConfig.auto_query_enabled && this.searchObj.meta.liveMode) {
-        this.searchData();
+        this.searchData("auto");
       }
     },
     filters() {},

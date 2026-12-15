@@ -181,6 +181,11 @@ impl TraceListOptions {
             cache: CacheMode::from_flags(get_use_cache_from_request(query), false),
             range_error: String::new(),
         };
+        if mode == TraceListMode::Streaming
+            && query.get("use_picker_range").is_some_and(|v| v == "true")
+        {
+            return Ok(options);
+        }
         let trace_time = query
             .get("trace_id")
             .cloned()
@@ -436,6 +441,23 @@ mod tests {
                 assert_eq!(options.size, expected, "{size:?} {mode:?}");
             }
         }
+    }
+
+    #[test]
+    fn explicit_streaming_range_takes_precedence_over_uuid_time() {
+        let mut query = query();
+        let id = config::ider::generate_trace_id();
+        query.insert("filter".to_string(), format!("trace_id='{id}'"));
+        let parse = |params: &HashMap<String, String>| {
+            TraceListOptions::parse(params, TraceListMode::Streaming)
+                .unwrap()
+                .range
+        };
+        let requested = (100_000_000, 200_000_000);
+        assert_ne!(parse(&query), requested);
+
+        query.insert("use_picker_range".to_string(), "true".to_string());
+        assert_eq!(parse(&query), requested);
     }
 
     #[test]

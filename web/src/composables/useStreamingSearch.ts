@@ -262,6 +262,7 @@ const useHttpStreaming = () => {
       } = queryReq;
       url = `/${stream_name}/traces/latest_stream?filter=${encodeURIComponent(filter || "")}&start_time=${start_time}&end_time=${end_time}&from=${from ?? 0}&size=${size ?? 25}`;
       if (timeout) url += `&timeout=${timeout}`;
+      if (queryReq.use_picker_range) url += "&use_picker_range=true";
       if (sort_by) url += `&sort_by=${encodeURIComponent(sort_by)}`;
       if (sort_order) url += `&sort_order=${sort_order}`;
     }

@@ -19360,7 +19360,7 @@
     },
     "collapseFields": "Réduire les champs",
     "openFields": "Ouvrir les champs",
-    "timeRangeUpdated": "La plage temporelle sélectionnée n'incluait pas cette trace. La plage temporelle a été mise à jour pour correspondre à l'horodatage de la trace.",
+    "timeRangeUpdated": "La plage horaire a été ajustée pour correspondre à la trace.",
     "fetchingTraces": "Chargement des traces...",
     "noStream": {
       "title": "Choisissez un flux pour commencer à explorer",
