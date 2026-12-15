@@ -15256,7 +15256,7 @@
       "sensitivityBalanced": "Equilibrado",
       "sensitivityBudgetTooltip": "O número máximo de alertas que esta configuração pode entregar, aplicado na entrega. A deteção continua a pontuar todos os buckets; esgotado o orçamento, os alertas adicionais são suprimidos até ele se repor.",
       "sensitivityConservative": "Conservador",
-      "sensitivityTooltip": "Agressivo alerta sobre alterações mais pequenas; Conservador apenas sobre alterações grandes. Automático escolhe um nível com base nos seus dados. As alterações aplicam-se sem treinar novamente.",
+      "sensitivityTooltip": "Agressivo alerta sobre alterações mais pequenas; Conservador apenas sobre alterações grandes. Auto escolhe um nível com base nos seus dados. As alterações aplicam-se sem treinar novamente.",
       "seriesAnomaly": "Anomalia",
       "seriesDropAbsence": "Queda / ausência",
       "seriesDropDeviation": "Queda abaixo do esperado",

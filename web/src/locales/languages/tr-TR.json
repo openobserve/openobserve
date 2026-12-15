@@ -15256,7 +15256,7 @@
       "sensitivityBalanced": "Dengeli",
       "sensitivityBudgetTooltip": "Bu yapılandırmanın teslim edebileceği en fazla uyarı sayısı; teslimde uygulanır. Algılama her aralığı puanlamaya devam eder; bütçe tükenince, yenilenene kadar ek uyarılar bastırılır.",
       "sensitivityConservative": "Muhafazakâr",
-      "sensitivityTooltip": "Agresif, daha küçük değişikliklerde uyarı verir; Temkinli, yalnızca büyük değişikliklerde. Otomatik, verilerinize göre bir düzey seçer. Değişiklikler yeniden eğitim olmadan uygulanır.",
+      "sensitivityTooltip": "Agresif, daha küçük değişikliklerde uyarı verir; Muhafazakâr, yalnızca büyük değişikliklerde. Otomatik, verilerinize göre bir düzey seçer. Değişiklikler yeniden eğitim olmadan uygulanır.",
       "seriesAnomaly": "Anomali",
       "seriesDropAbsence": "Düşüş / yokluk",
       "seriesDropDeviation": "Beklenenin altına düşüş",

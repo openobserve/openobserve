@@ -134,6 +134,8 @@ export class AlertCreationWizard {
         const randomAlertName = 'Automation_Alert_' + randomValue;
         await this._startAlert(randomAlertName, 'logs', streamName);
         await this._selectAlertType('Real-time');
+        // The default "Each event" sentence hides the filter builder; Build It Myself shows it.
+        await openAlertBuilder(this.page);
 
         await goToAlertSection(this.page, 'watch');
         await this.conditions.addCondition(column, 'Contains', value);
@@ -154,6 +156,8 @@ export class AlertCreationWizard {
         const randomAlertName = 'Automation_Alert_' + randomValue;
         await this._startAlert(randomAlertName, 'logs', streamName);
         await this._selectAlertType('Real-time');
+        // The default "Each event" sentence hides the filter builder; Build It Myself shows it.
+        await openAlertBuilder(this.page);
 
         await goToAlertSection(this.page, 'watch');
         await this.conditions.addConditionOnListedField(0, 'Contains', 'test');
@@ -230,6 +234,8 @@ export class AlertCreationWizard {
         const randomAlertName = 'auto_multicond_alert_' + randomValue;
         await this._startAlert(randomAlertName, 'logs', streamName);
         await this._selectAlertType('Real-time');
+        // The default "Each event" sentence hides the filter builder; Build It Myself shows it.
+        await openAlertBuilder(this.page);
 
         // 'test' and 'validation' match the log field of the ingested validation data.
         await goToAlertSection(this.page, 'watch');
@@ -253,6 +259,8 @@ export class AlertCreationWizard {
     async testConditionOperatorToggle(streamName, randomValue) {
         await this._startAlert('auto_toggle_test_' + randomValue, 'logs', streamName);
         await this._selectAlertType('Real-time');
+        // The default "Each event" sentence hides the filter builder; Build It Myself shows it.
+        await openAlertBuilder(this.page);
 
         await goToAlertSection(this.page, 'watch');
         await this.conditions.addConditionOnListedField(0, 'Contains', 'test');

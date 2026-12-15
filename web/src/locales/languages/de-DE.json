@@ -15256,7 +15256,7 @@
       "sensitivityBalanced": "Ausgewogen",
       "sensitivityBudgetTooltip": "Die maximale Zahl von Alarmen, die diese Konfiguration zustellen darf — bei der Zustellung erzwungen. Die Erkennung bewertet weiterhin jeden Bucket; ist das Budget aufgebraucht, werden weitere Alarme unterdrückt, bis es sich auffüllt.",
       "sensitivityConservative": "Konservativ",
-      "sensitivityTooltip": "Aggressive alarmiert bei kleineren Änderungen; Konservativ nur bei großen. Auto wählt eine Stufe anhand Ihrer Daten. Änderungen werden ohne Neutraining übernommen.",
+      "sensitivityTooltip": "Aggressiv alarmiert bei kleineren Änderungen; Konservativ nur bei großen. Auto wählt eine Stufe anhand Ihrer Daten. Änderungen werden ohne Neutraining übernommen.",
       "seriesAnomaly": "Anomalie",
       "seriesDropAbsence": "Einbruch / Ausbleiben",
       "seriesDropDeviation": "Rückgang unter Erwartung",

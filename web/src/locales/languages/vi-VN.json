@@ -15256,7 +15256,7 @@
       "sensitivityBalanced": "Cân bằng",
       "sensitivityBudgetTooltip": "Số cảnh báo tối đa mà cấu hình này được phép gửi, được áp đặt khi gửi. Việc phát hiện vẫn chấm điểm mọi bucket; khi ngân sách cạn, các cảnh báo tiếp theo bị chặn cho đến khi ngân sách hồi phục.",
       "sensitivityConservative": "Thận trọng",
-      "sensitivityTooltip": "Nhạy sẽ cảnh báo về những thay đổi nhỏ hơn; Thận trọng chỉ cảnh báo về những thay đổi lớn. Tự động chọn mức từ dữ liệu của bạn. Các thay đổi được áp dụng mà không cần huấn luyện lại.",
+      "sensitivityTooltip": "Quyết liệt cảnh báo về những thay đổi nhỏ hơn; Thận trọng chỉ cảnh báo về những thay đổi lớn. Tự động chọn mức từ dữ liệu của bạn. Các thay đổi được áp dụng mà không cần huấn luyện lại.",
       "seriesAnomaly": "Bất thường",
       "seriesDropAbsence": "Sụt giảm / vắng mặt",
       "seriesDropDeviation": "Giảm dưới mức dự kiến",

@@ -15256,7 +15256,7 @@
       "sensitivityBalanced": "Zrównoważona",
       "sensitivityBudgetTooltip": "Maksymalna liczba alertów, jaką ta konfiguracja może dostarczyć, egzekwowana przy dostarczaniu. Wykrywanie nadal ocenia każdy przedział; po wyczerpaniu budżetu kolejne alerty są wstrzymywane, aż budżet się odnowi.",
       "sensitivityConservative": "Konserwatywna",
-      "sensitivityTooltip": "Tryb agresywny ostrzega przy mniejszych zmianach; tryb konserwatywny tylko przy dużych. Auto wybiera poziom na podstawie danych. Zmiany działają bez ponownego trenowania.",
+      "sensitivityTooltip": "Agresywna ostrzega przy mniejszych zmianach; Konserwatywna tylko przy dużych. Auto wybiera poziom na podstawie danych. Zmiany działają bez ponownego trenowania.",
       "seriesAnomaly": "Anomalia",
       "seriesDropAbsence": "Spadek / brak danych",
       "seriesDropDeviation": "Spadek poniżej wartości oczekiwanej",

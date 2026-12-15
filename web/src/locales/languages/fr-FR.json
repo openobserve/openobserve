@@ -15256,7 +15256,7 @@
       "sensitivityBalanced": "Équilibré",
       "sensitivityBudgetTooltip": "Le nombre maximal d'alertes que cette configuration peut envoyer, appliqué au moment de l'envoi. La détection continue d'évaluer chaque intervalle ; une fois le budget épuisé, les alertes suivantes sont bloquées jusqu'à ce qu'il se reconstitue.",
       "sensitivityConservative": "Conservateur",
-      "sensitivityTooltip": "Agressif alerte sur des changements plus faibles ; Conservateur uniquement sur les changements importants. Auto choisit un niveau à partir de vos données. Les modifications s'appliquent sans réentraînement.",
+      "sensitivityTooltip": "Agressif alerte sur des changements plus faibles ; Conservateur uniquement sur les changements importants. Automatique choisit un niveau à partir de vos données. Les modifications s'appliquent sans réentraînement.",
       "seriesAnomaly": "Anomalie",
       "seriesDropAbsence": "Chute / absence",
       "seriesDropDeviation": "Chute sous la valeur attendue",

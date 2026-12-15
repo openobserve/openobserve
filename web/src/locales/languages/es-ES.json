@@ -37884,7 +37884,7 @@
         "logsJump": "El volumen de logs de {stream} sube muy por encima de lo habitual",
         "logsSilent": "Sin logs de {stream} durante 15 minutos",
         "metricsJump": "{stream} sube muy por encima de lo habitual",
-        "metricsSilent": "{stream} deja de reportar durante 15 minutos",
+        "metricsSilent": "{stream} deja de enviar datos durante 15 minutos",
         "tracesSlower": "Las solicitudes de {stream} se vuelven mucho más lentas de lo habitual",
         "tracesSilent": "Sin spans de {stream} durante 15 minutos"
       },
