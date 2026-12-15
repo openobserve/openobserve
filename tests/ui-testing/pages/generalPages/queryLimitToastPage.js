@@ -1,8 +1,6 @@
 // Toast and API plumbing for the relative-range clamp message (#3782).
 
 import { expect } from "@playwright/test";
-import { getAuthHeaders } from "../../playwright-tests/utils/cloud-auth.js";
-import { orgId } from "../../playwright-tests/utils/traces-api.js";
 import { hexId, otlpAttr, otlpSpan } from "../tracesPages/tracesFixtures.js";
 
 // The picker and the Traces page word a cut the same way, so a repeat collapses into one toast.
@@ -13,18 +11,6 @@ export class QueryLimitToastPage {
     this.page = page;
     this.warningToast = '[data-test-variant="warning"]';
     this.duplicateBadge = '[data-test^="o-toast-count-"]';
-  }
-
-  static apiBase() {
-    return (process.env.INGESTION_URL || process.env.ZO_BASE_URL || "").replace(/\/+$/, "");
-  }
-
-  static async setTracesMaxQueryRange(request, stream, hours) {
-    const response = await request.put(
-      `${QueryLimitToastPage.apiBase()}/api/${orgId()}/streams/${stream}/settings?type=traces`,
-      { headers: getAuthHeaders(), data: { max_query_range: hours } },
-    );
-    expect(response.status(), `Precondition: max_query_range=${hours} must save on ${stream}`).toBe(200);
   }
 
   static spansFor(nowNs) {

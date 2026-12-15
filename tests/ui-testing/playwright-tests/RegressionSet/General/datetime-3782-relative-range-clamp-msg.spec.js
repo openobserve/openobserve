@@ -27,6 +27,12 @@ test.describe('Relative range cut by a stream query limit says why (#3782)', () 
     const org = process.env.ORGNAME || 'default';
     const nowUs = Math.floor(Date.now() / 60000) * MINUTE_US;
     const rows = Array.from({ length: 6 }, (_, k) => ({ _timestamp: nowUs - (2 + k) * MINUTE_US, seq: k }));
+    const request = await playwright.request.newContext();
+    const nowNs = BigInt(Date.now()) * 1000000n;
+    await ingestSpansAndWait(request, tracesFree, { 'svc-free': QueryLimitToastPage.spansFor(nowNs) });
+    await ingestSpansAndWait(request, tracesLimited, { 'svc-limited': QueryLimitToastPage.spansFor(nowNs) });
+    await request.dispose();
+
     const page = await browser.newPage();
     try {
       const seed = new PageManager(page);
@@ -35,21 +41,14 @@ test.describe('Relative range cut by a stream query limit says why (#3782)', () 
         await seed.logsPage.waitForStreamRowCount(org, stream, rows.length);
       }
       await seed.logsPage.setStreamMaxQueryRangeViaApi(logsLimited, LIMIT_HOURS);
+      await seed.logsPage.setStreamMaxQueryRangeViaApi(tracesLimited, LIMIT_HOURS, 'traces');
     } finally {
       await page.close();
     }
-
-    const request = await playwright.request.newContext();
-    const nowNs = BigInt(Date.now()) * 1000000n;
-    await ingestSpansAndWait(request, tracesFree, { 'svc-free': QueryLimitToastPage.spansFor(nowNs) });
-    await ingestSpansAndWait(request, tracesLimited, { 'svc-limited': QueryLimitToastPage.spansFor(nowNs) });
-    await QueryLimitToastPage.setTracesMaxQueryRange(request, tracesLimited, LIMIT_HOURS);
-    await request.dispose();
   });
 
   test.afterAll(async ({ browser, playwright }) => {
     const request = await playwright.request.newContext();
-    await QueryLimitToastPage.setTracesMaxQueryRange(request, tracesLimited, 0).catch(() => {});
     await deleteTraceStream(request, tracesFree).catch(() => {});
     await deleteTraceStream(request, tracesLimited).catch(() => {});
     await request.dispose();
@@ -58,6 +57,7 @@ test.describe('Relative range cut by a stream query limit says why (#3782)', () 
     try {
       const cleanup = new PageManager(page);
       await cleanup.logsPage.setStreamMaxQueryRangeViaApi(logsLimited, 0).catch(() => {});
+      await cleanup.logsPage.setStreamMaxQueryRangeViaApi(tracesLimited, 0, 'traces').catch(() => {});
       await cleanup.logsPage.deleteStream(logsFree);
       await cleanup.logsPage.deleteStream(logsLimited);
     } finally {
