@@ -670,7 +670,8 @@
     },
     "noSavedAutoResolve": {
       "title": "لا توجد عمليات AutoResolve محفوظة بعد",
-      "description": "افتح عملية تشغيل منتهية واختر حفظ باسم AutoResolve لإعادة تشغيل هدفها، أو لبدئها عند إطلاق تنبيه."
+      "description": "احفظ هدفًا لتشغيله مرة أخرى، أو لبدء تشغيله عند إطلاق التنبيه.",
+      "action": "AutoResolve جديد"
     }
   },
   "accessBoundary": {
@@ -13176,6 +13177,84 @@
       "template": "القالب",
       "destination": "الوجهة",
       "alert": "التنبيه"
+    },
+    "autoresolve": {
+      "label": "AutoResolve",
+      "scheduledOnly": "يبدأ AutoResolve من التنبيهات المجدولة.",
+      "chip": "يبدأ {count} AutoResolve من هذا التنبيه: {names} | تبدأ {count} AutoResolve من هذا التنبيه: {names}",
+      "deleteWarning": "سيبدأ {count} AutoResolve من هذا التنبيه: {names}. سيبقى محفوظًا ويحتفظ بتنابيه الأخرى. لن يبدأه شيء من هذا التنبيه مرة أخرى. | ستبدأ {count} AutoResolve من هذا التنبيه: {names}. ستبقى محفوظة وتحتفظ بتنابيها الأخرى. لن يبدأها شيء من هذا التنبيه مرة أخرى.",
+      "cloneNote": "لا يتم نسخ AutoResolve. تبدأ النسخة المستنسخة بدون أي منها. أرفق واحدًا بعد حفظها.",
+      "saveFirst": "احفظ التنبيه أولًا، ثم أرفق AutoResolve هنا أو من قائمة التنبيهات.",
+      "drawer": {
+        "title": "AutoResolve للتنبيه {alert}",
+        "subtitle": "تُحفظ التغييرات هنا فورًا",
+        "forAlert": "للتنبيه {alert}",
+        "swapTitle": "استبدال {name}",
+        "editTitle": "تعديل {name}",
+        "editSubtitle": "يبدأ من {count} تنبيه | يبدأ من {count} تنبيهات",
+        "editStartsFromHint": "أضف التنبيهات أو أزلها في صفحة AutoResolve."
+      },
+      "block": {
+        "attached": "مرفق · {count}",
+        "addAnother": "إضافة آخر",
+        "loadFailed": "تعذر تحميل AutoResolve الخاصة بهذا التنبيه.",
+        "notAttached": "غير مرفق"
+      },
+      "row": {
+        "switch": "بدء {name} من هذا التنبيه",
+        "pausedHere": "متوقف مؤقتًا على هذا التنبيه",
+        "notHere": "لا يُشغَّل هنا",
+        "whenFires": "يبدأ عند إطلاق هذا التنبيه",
+        "afterAnalysis": "يبدأ بعد تحليل الحادث",
+        "attachedBy": "أرفقه {name} في {time}",
+        "openRun": "فتح التشغيل",
+        "alsoStartsFrom": "يبدأ أيضًا من {alerts}",
+        "editName": "تعديل {name}",
+        "removeName": "إزالة {name} من هذا التنبيه",
+        "menu": "مزيد من الإجراءات لـ {name}",
+        "swap": "استبدال…",
+        "openInAutoResolve": "فتح في AutoResolve"
+      },
+      "add": {
+        "lead": "يبحث عن السبب عند إطلاق التنبيه. يسأل قبل تغيير أي شيء.",
+        "leadSlack": "يبحث عن السبب عند إطلاق التنبيه. يسأل في Slack قبل تغيير أي شيء.",
+        "goalLabel": "كيفية الإصلاح",
+        "placeholder": "صف كيفية الإصلاح، على سبيل المثال: أعد تشغيل نشر payments-api إذا كانت pods الخاصة به تدخل في حلقة تعطل",
+        "try": "تجربة",
+        "suggestion": {
+          "cause": "اكتشف سبب إطلاق هذا التنبيه وأصلحه",
+          "rollback": "تراجع عن آخر عملية نشر إذا بدأ هذا بعدها",
+          "restart": "أعد تشغيل ما يتعطل وتحقق من تعافيه"
+        },
+        "useSaved": "استخدام AutoResolve محفوظ",
+        "line": "تُنشئ الإضافة {name} {rename} وتربطه. يعمل في كل مرة يُطلق فيها هذا التنبيه.",
+        "lineIncident": "تُنشئ الإضافة {name} {rename} وتربطه. يفتح هذا التنبيه الحوادث، لذا يعمل بعد تحليل كل حادث.",
+        "rename": "إعادة التسمية",
+        "nameLabel": "اسم AutoResolve الجديد",
+        "nameTaken": "يوجد AutoResolve بهذا الاسم بالفعل.",
+        "onlyOne": "يفتح هذا التنبيه الحوادث، و{name} يعمل بالفعل بعد تحليل كل حادث. يحصل كل حادث على تشغيل واحد، لذا يمكن لهذا التنبيه تشغيل AutoResolve واحد فقط.",
+        "swapInstead": "استبدال بدلًا من ذلك"
+      },
+      "state": {
+        "unsupported": "@:alerts.autoresolve.scheduledOnly لا يمكن لتنبيه في الوقت الفعلي أو تنبيه شذوذ أو تنبيه مركب أن يبدأ واحدًا.",
+        "region": "لا تشغّل هذه المنطقة التنبيهات والحوادث، لذا لا تعمل عناصر AutoResolve المرفقة هنا. يتم حفظ AutoResolve لكل منطقة: افتح هذا التنبيه في المنطقة التي تشغّل التنبيهات لعرض AutoResolve التي تعمل أو لإرفاقها."
+      },
+      "picker": {
+        "count": "AutoResolves المحفوظة · {count}",
+        "alsoStartsFrom": "يبدأ أيضًا من {alerts}. الإرفاق يضيف هذا التنبيه إليه.",
+        "attaching": "الإرفاق يشغّله في كل مرة يكون فيها {alert} قيد الإطلاق. عندما يؤدي تنبيه قيد الإطلاق إلى فتح حادث، يعمل التشغيل على ذلك الحادث.",
+        "attachingIncident": "{alert} يفتح الحوادث. الإرفاق يشغّله بعد تحليل كل حادث جديد، مع نتيجة التحليل.",
+        "swapRemoves": "يزيل {name} من هذا التنبيه. ويحتفظ بتنبييهاته الأخرى.",
+        "swapAttaches": "يرفق {name}. يعمل في كل مرة يكون فيها هذا التنبيه قيد الإطلاق.",
+        "attach": "إرفاق",
+        "swap": "استبدال",
+        "noneTitle": "لا توجد AutoResolves محفوظة بعد",
+        "noneHint": "اكتب طريقة الإصلاح في النموذج. يُنشئ الحفظ أول واحد.",
+        "back": "العودة إلى مربع النص",
+        "noneAttachable": "لا يمكنك إرفاق أي من AutoResolves المحفوظة.",
+        "noMatch": "لا يوجد AutoResolve محفوظ يطابق البحث.",
+        "loadFailed": "تعذّر تحميل AutoResolves المحفوظة."
+      }
     },
     "rowAction": {
       "leftFilter": "لم يعد يطابق الفلتر",
@@ -37038,6 +37117,7 @@
       "outcome": "النتيجة"
     },
     "state": {
+      "waitingAnalysis": "ينتظر تحليل الحادث",
       "investigating": "جارٍ التحقيق",
       "waitingApproval": "بانتظار الموافقة",
       "proceeding": "جارٍ المتابعة",
@@ -37074,7 +37154,9 @@
         "payment": "ما التغييرات الأخيرة التي طالت خدمة الدفع؟",
         "ingestion": "لماذا ارتفع تأخر الاستيعاب في الساعة الأخيرة؟"
       },
-      "startFailed": "تعذّر بدء التشغيل. حاول مرة أخرى."
+      "startFailed": "تعذّر بدء التشغيل. حاول مرة أخرى.",
+      "savedNotStarted": "تم حفظ AutoResolve، لكنه لم يبدأ. {reason}",
+      "savedNotStartedRetry": "تم حفظ AutoResolve، لكنه لم يبدأ. حاول مرة أخرى."
     },
     "goalBox": {
       "heading": "ما الذي ينبغي فعله؟",
@@ -37082,6 +37164,9 @@
       "productData": "بيانات {product}",
       "canUse": "{mcps} و{data} | {mcps}، و{data}",
       "start": "ابدأ",
+      "save": "حفظ",
+      "saveAndRun": "حفظ وتشغيل",
+      "saveCannotApprove": "لا يمكنك الموافقة على التغييرات عبر {mcps}، لذا لا يمكنك حفظ هذا الهدف.",
       "asksFirst": "يمكنه البحث بحرية. يسألك قبل أن يغيّر أي شيء.",
       "addConnection": "أضف MCP",
       "connectionsLabel": "MCPs التي يمكن لهذا التشغيل استخدامها"
@@ -37142,6 +37227,8 @@
     "run": {
       "reconnecting": "إعادة الاتصال…",
       "working": "جارٍ العمل…",
+      "waitingAnalysis": "يبدأ هذا التشغيل عند انتهاء تحليل الحادث.",
+      "cancel": "إلغاء",
       "investigating": "جارٍ التحقيق",
       "investigatingNote": "الاستدعاءات التي تكتفي بالقراءة تمر مباشرة. يسألك التشغيل قبل أول تغيير.",
       "investigated": "تم التحقيق",
@@ -37168,6 +37255,7 @@
       "planChanged": "تغيّرت الخطة؛ راجعها مجددًا",
       "approveFailed": "تعذّر حفظ الموافقة. حاول مرة أخرى.",
       "declineFailed": "تعذّر رفض الطلب. حاول مرة أخرى.",
+      "cancelFailed": "تعذّر إلغاء التشغيل. حاول مرة أخرى.",
       "replanFailed": "تعذّر طلب خطة جديدة. حاول مرة أخرى.",
       "notice": {
         "stepFailed": "فشلت الخطوة {step}. تم تنفيذ: {ran}. لم يتم تنفيذ: {notRun}.",
@@ -37220,6 +37308,7 @@
         "planningAgain": "إعادة التخطيط",
         "markedFixed": "وضع {name} علامة الإصلاح",
         "declined": "رفضه {name}",
+        "cancelled": "أُلغي بواسطة {name}",
         "replanned": "طلب {name} خطة مختلفة"
       },
       "facts": {
@@ -37231,6 +37320,7 @@
         "option": "الخيار",
         "approval": "الموافقة",
         "declinedBy": "رفضه",
+        "cancelledBy": "أُلغي بواسطة",
         "check": "الفحص",
         "outcome": "النتيجة",
         "notChosen": "لم يتم اختياره بعد",
@@ -37270,6 +37360,7 @@
       "changesProduction": "يغيّر بيئة الإنتاج: {tools} عبر {mcps}",
       "aiWritten": "مكتوب بواسطة الذكاء الاصطناعي. تحقق من الأدلة والاستدعاء الدقيق قبل الموافقة.",
       "canApprove": "المخوّلون بالموافقة: {names}",
+      "onRunPage": "تظهر الموافقات في صفحة التشغيل ضمن OpenObserve. قم بإعداد Slack لاستلامها في Slack أيضًا.",
       "lapsesAt": "ينتهي عند {time}",
       "lapsesOn": "ينتهي {time}",
       "decline": "رفض",
@@ -37321,7 +37412,9 @@
     "saved": {
       "back": "AutoResolves المحفوظة",
       "newTitle": "حفظ باسم AutoResolve",
+      "newBlankTitle": "AutoResolve جديد",
       "saveAsAutoResolve": "حفظ باسم AutoResolve",
+      "newAutoResolve": "AutoResolve جديد",
       "runNow": "تشغيل الآن",
       "deleteTitle": "هل تريد حذف AutoResolve هذا؟",
       "deleteMessage": "سيتوقف مُشغِّله ولن يعود قابلاً للتشغيل. تبقى عمليات التشغيل السابقة.",
@@ -37334,38 +37427,50 @@
       "field": {
         "goal": "الهدف",
         "connections": "MCPs",
-        "runsWhen": "يعمل عندما",
-        "trigger": "المُشغِّل",
+        "startsFrom": "يبدأ من",
         "approval": "الموافقة",
         "savedBy": "حفظه"
       },
       "kind": {
-        "person": "يبدأه شخص",
-        "alert": "يُطلَق تنبيه",
-        "incident": "يُفتح حادث"
+        "person": "يبدأه شخص"
       },
       "runsWhenAlert": "عند إطلاق تنبيه: {alert}",
+      "runsWhenAlerts": "التنبيهات قيد الإطلاق: {alerts}",
       "runsWhenIncident": "عند فتح حادث من {alert}",
       "runsWhenAlertGone": "يُطلَق تنبيه، لكن التنبيه المرتبط به حُذف",
       "runsWhenIncidentGone": "يُفتح حادث، لكن التنبيه المرتبط به حُذف",
-      "triggerSwitch": "بدء عمليات التشغيل من هذا المُشغِّل",
-      "triggerApproved": "تمت الموافقة بواسطة {name} في {time}",
-      "paused": "متوقف مؤقتًا حتى إعادة الموافقة: أدى تعديل إلى إيقاف هذا المُشغِّل. تشغيله يعني الموافقة عليه باسمك.",
+      "runsWhenAlertHidden": "تنبيه لا يمكنك رؤيته قيد الإطلاق | {count} تنبيهات لا يمكنك رؤيتها قيد الإطلاق",
+      "runsWhenIncidentHidden": "يُفتح حادث من تنبيه لا يمكنك رؤيته | يُفتح حادث من {count} تنبيهات لا يمكنك رؤيتها",
+      "startsFrom": {
+        "alertDeleted": "تم حذف التنبيه",
+        "alertHidden": "تنبيه لا يمكنك رؤيته",
+        "alertsHidden": "{count} تنبيه لا يمكنك رؤيته | {count} تنبيهات لا يمكنك رؤيتها",
+        "paused": "متوقف مؤقتًا",
+        "pausedBy": "متوقف مؤقتًا بواسطة {name}، {time}",
+        "thenAttachedBy": "أُرفق بواسطة {name} في {time}",
+        "whenFires": "عندما يكون قيد الإطلاق",
+        "whenFiresBy": "عندما يكون قيد الإطلاق · أُرفق بواسطة {name} في {time}",
+        "suggested": "مقترح في Slack",
+        "suggestedBy": "مقترح في Slack · أُرفق بواسطة {name} في {time}",
+        "switch": "بدء التشغيل من {alert}",
+        "removeAlert": "إزالة {alert}",
+        "add": "إضافة تنبيه"
+      },
+      "removeLink": {
+        "title": "إزالة {name} من هذا التنبيه؟",
+        "stops": "يتوقف عن البدء من {alert}.",
+        "still": "لا يزال يبدأ من {alerts}.",
+        "deleted": "تم حذف التنبيه.",
+        "stays": "يبقى محفوظًا، وتبقى تشغيلاته السابقة."
+      },
       "approval": "طُلبت الموافقات في قناة {slack}.",
       "savedBy": "{name} في {time}",
       "openSourceRun": "افتح التشغيل الذي حُفظ منه",
-      "regionNotice": "هذه المنطقة لا تشغّل التنبيهات والحوادث، لذا لن يُطلق هذا المُشغِّل هنا.",
+      "regionNotice": "هذه المنطقة لا تشغّل التنبيهات والحوادث، لذا لا تبدأ التنبيهات هذا الـ AutoResolve هنا.",
       "connectionsRemoved": "تمت إزالة {mcps}. أزله من AutoResolve هذا أو أضفه مرة أخرى. | تمت إزالة {mcps}. أزلها من AutoResolve هذا أو أضفها مرة أخرى.",
-      "slackUnavailable": "الموافقة عبر Slack غير متاحة في هذا النشر، لذا لا يمكن تفعيل مُشغِّلات التنبيهات والحوادث.",
-      "slackUnavailableOn": "الموافقة عبر Slack غير متاحة في هذا النشر، لذا لا يمكن الموافقة على عمليات تشغيل هذا المُشغِّل في Slack. أوقفه أو وافق عليها على الشاشة.",
       "lastRuns": "عمليات التشغيل الأخيرة",
       "lastRunsMore": "عرض أحدث {shown} من أصل {total} عملية تشغيل.",
       "lastRunsEmpty": "تظهر هنا عمليات تشغيل AutoResolve هذا، سواء بدأها شخص أو بدأها المُشغِّل الخاص به.",
-      "triggerState": {
-        "on": "مفعّل",
-        "off": "غير مفعّل",
-        "paused": "متوقف مؤقتًا حتى إعادة الموافقة"
-      },
       "form": {
         "name": "الاسم",
         "goal": "الهدف",
@@ -37373,30 +37478,38 @@
         "connectionsHelp": "لا يمكن لعمليات تشغيله استخدام سوى هذه الـ MCPs.",
         "connectionsPlaceholder": "إضافة MCPs",
         "connectionsNotFilled": "استخدم هذا التشغيل {mcps}، ولكن تمت إزالته، لذا لم يتم ملؤه. | استخدم هذا التشغيل {mcps}، ولكن تمت إزالتها، لذا لم يتم ملؤها.",
-        "runsWhen": "يعمل عندما",
         "alert": "التنبيه",
-        "incidentAlert": "التنبيه الذي يفتح الحادث",
         "alertPlaceholder": "اختر تنبيهًا",
-        "alertGone": "تنبيه محذوف",
         "alertsForbidden": "ليس لديك صلاحية الوصول إلى التنبيهات، لذا لا يمكن عرض أي منها هنا.",
         "alertsFailed": "تعذّر تحميل التنبيهات. أعد فتح هذا النموذج للمحاولة مرة أخرى.",
         "connectionsFailed": "تعذّر تحميل MCPs. أعد فتح هذا النموذج للمحاولة مرة أخرى.",
         "alertsNone": "لا تحتوي هذه المؤسسة على أي تنبيهات بعد. أنشئ تنبيهًا في التنبيهات أولًا.",
-        "createTriggerHelp": "يؤدي الحفظ إلى تشغيل هذا المُشغِّل. يطلب كل تشغيل الموافقة في قناة {slack} للموافقات.",
-        "editPausesHelp": "يؤدي تغيير الهدف أو MCPs أو المُشغِّل إلى إيقاف المُشغِّل حتى يقوم شخص لديه صلاحية الموافقة بتشغيله مرة أخرى.",
         "nameRequired": "أدخل اسمًا.",
         "goalRequired": "أدخل هدفًا.",
         "tooLong": "استخدم {max} حرفًا أو أقل.",
-        "alertRequired": "اختر تنبيهًا.",
         "save": "حفظ AutoResolve",
         "saveChanges": "حفظ التغييرات"
+      },
+      "impact": {
+        "label": "الأثر.",
+        "sentence": "الحفظ {changes} على {alerts}. {next} {effects}.",
+        "list": "{head} و{last}",
+        "changesName": "يغيّر الاسم",
+        "changesGoal": "يغيّر الهدف",
+        "adds": "يضيف {mcps}",
+        "removes": "يزيل {mcps}",
+        "alerts": "{count} تنبيه: {names} | {count} تنبيهات: {names}",
+        "nextRuns": "تشغيلاته التالية | تشغيلاتها التالية",
+        "showName": "تعرض الاسم الجديد",
+        "useGoal": "تستخدم الهدف الجديد",
+        "canUse": "يمكنها طلب إجراء تغييرات عبر {mcps}",
+        "cannotUse": "لم يعد بإمكانها استخدام {mcps}"
       },
       "list": {
         "search": "ابحث في AutoResolve المحفوظة",
         "column": {
           "name": "الاسم",
           "runsWhen": "يعمل عندما",
-          "trigger": "المُشغِّل",
           "connections": "MCPs",
           "savedBy": "حفظه",
           "updated": "آخر تحديث"
@@ -37447,7 +37560,6 @@
       "cannotAdd": "يمكن فقط للأشخاص الذين يستطيعون اعتماد التغييرات عبر {mcp} إضافته.",
       "dialogAutoResolve": "AutoResolve",
       "dialogConnection": "MCP المطلوب إضافته",
-      "dialogTriggerOff": "تؤدي إضافة MCP إلى إيقاف مُشغِّل التنبيه الخاص بـ AutoResolve حتى يعيد شخص ما اعتماده.",
       "dialogThen": "ثم يعيد هذا التشغيل التخطيط باستخدام {mcp}. لن يتغير شيء حتى يعتمد شخص ما الخطة الجديدة.",
       "dialogConfirm": "أضف وأعد التخطيط",
       "addFailed": "تعذّرت إضافة {mcp}. حاول مرة أخرى.",
@@ -37487,6 +37599,8 @@
       "related": "عمليات AutoResolve المحفوظة لتنبيهات هذا الحادث",
       "suggestedFor": "مقترَح للحوادث الواردة من {alert}",
       "startsOn": "يبدأ عند {alert}",
+      "suggestedForHidden": "مقترح للحوادث من تنبيه لا يمكنك رؤيته",
+      "startsOnHidden": "يبدأ عند تنبيه لا يمكنك رؤيته",
       "run": "التشغيل",
       "runLocked": "{run} هو التشغيل المباشر لهذا الحادث. يمكن بدء تشغيل جديد عند انتهائه.",
       "empty": "لم يتم تشغيل أي AutoResolve على هذا الحادث، ولم يُحفظ أي منها لتنبيهاته."

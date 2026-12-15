@@ -670,7 +670,8 @@
     },
     "noSavedAutoResolve": {
       "title": "尚無已儲存的 AutoResolve",
-      "description": "開啟已完成的執行，並選擇「儲存為 AutoResolve」，即可再次執行其目標，或在警示觸發時啟動。"
+      "description": "儲存目標以再次執行，或在警示觸發時啟動它。",
+      "action": "新增 AutoResolve"
     }
   },
   "accessBoundary": {
@@ -13171,6 +13172,84 @@
       "template": "範本",
       "destination": "目標",
       "alert": "警示"
+    },
+    "autoresolve": {
+      "label": "AutoResolve",
+      "scheduledOnly": "AutoResolve 從排程警示啟動。",
+      "chip": "{count} 個 AutoResolve 從此警示啟動：{names} | {count} 個 AutoResolve 從此警示啟動：{names}",
+      "deleteWarning": "{count} 個 AutoResolve 從此警示啟動：{names}。它會保持儲存並保留其他警示。之後不會再由此警示啟動它。 | {count} 個 AutoResolve 從此警示啟動：{names}。它們會保持儲存並保留其他警示。之後不會再由此警示啟動它們。",
+      "cloneNote": "複製時不會複製 AutoResolve。複本一開始不含任何 AutoResolve。儲存後再附加一個。",
+      "saveFirst": "請先儲存警示，然後在此處或從警示清單附加 AutoResolve。",
+      "drawer": {
+        "title": "{alert} 的 AutoResolve",
+        "subtitle": "此處的變更會立即儲存",
+        "forAlert": "用於 {alert}",
+        "swapTitle": "替換 {name}",
+        "editTitle": "編輯 {name}",
+        "editSubtitle": "從 {count} 個警示啟動 | 從 {count} 個警示啟動",
+        "editStartsFromHint": "在 AutoResolve 頁面新增或移除警示。"
+      },
+      "block": {
+        "attached": "已附加 · {count}",
+        "addAnother": "再新增一個",
+        "loadFailed": "無法載入此警示的 AutoResolve。",
+        "notAttached": "未附加"
+      },
+      "row": {
+        "switch": "從此警示啟動 {name}",
+        "pausedHere": "已在此警示暫停",
+        "notHere": "不會在此執行",
+        "whenFires": "在此警示觸發時啟動",
+        "afterAnalysis": "在事件分析後啟動",
+        "attachedBy": "由 {name} 於 {time} 附加",
+        "openRun": "開啟執行",
+        "alsoStartsFrom": "也會從 {alerts} 啟動",
+        "editName": "編輯 {name}",
+        "removeName": "從此警示移除 {name}",
+        "menu": "{name} 的更多動作",
+        "swap": "替換…",
+        "openInAutoResolve": "在 AutoResolve 中開啟"
+      },
+      "add": {
+        "lead": "它會在警示觸發時尋找原因。變更任何內容前會先詢問。",
+        "leadSlack": "它會在警示觸發時尋找原因。變更任何內容前會在 Slack 中詢問。",
+        "goalLabel": "如何修復",
+        "placeholder": "描述如何修復，例如：如果 payments-api 部署的 Pod 正在反覆崩潰，請重新啟動該部署",
+        "try": "試試看",
+        "suggestion": {
+          "cause": "找出此警示觸發的原因並修復",
+          "rollback": "如果問題是在上次部署後開始的，請回復該次部署",
+          "restart": "重新啟動失敗的項目並檢查是否復原"
+        },
+        "useSaved": "使用已儲存的 AutoResolve",
+        "line": "新增會建立 {name} {rename} 並附加它。每次此警示觸發時都會執行。",
+        "lineIncident": "新增會建立 {name} {rename} 並附加它。此警示會開啟事件，因此會在每次事件分析後執行。",
+        "rename": "重新命名",
+        "nameLabel": "新 AutoResolve 的名稱",
+        "nameTaken": "已有同名的 AutoResolve。",
+        "onlyOne": "此警示會開啟事件，且 {name} 已在每次事件分析後執行。每個事件只有一次執行，因此此警示只能執行一個 AutoResolve。",
+        "swapInstead": "改為替換"
+      },
+      "state": {
+        "unsupported": "@:alerts.autoresolve.scheduledOnly 即時、異常或複合警示無法啟動 AutoResolve。",
+        "region": "此區域不會執行警示與事件，因此在此附加的 AutoResolve 不會執行。AutoResolve 依區域儲存：請在會執行警示的區域中開啟此警示，以查看或附加會執行的 AutoResolve。"
+      },
+      "picker": {
+        "count": "已儲存的 AutoResolve · {count}",
+        "alsoStartsFrom": "也會由 {alerts} 啟動。附加後會將此警示加入其中。",
+        "attaching": "附加後，每次 {alert} 觸發時都會執行它。當觸發中的警示開啟事件時，該次執行會處理該事件。",
+        "attachingIncident": "{alert} 會開啟事件。附加後，會在每個新事件分析完成後執行它，並傳入分析結果。",
+        "swapRemoves": "將 {name} 從此警示中移除。它會保留其他警示。",
+        "swapAttaches": "附加 {name}。每次此警示觸發時都會執行它。",
+        "attach": "附加",
+        "swap": "替換",
+        "noneTitle": "尚無已儲存的 AutoResolve",
+        "noneHint": "在表單中輸入解決方式。儲存後會建立第一個。",
+        "back": "返回文字方塊",
+        "noneAttachable": "沒有任何已儲存的 AutoResolve 可供您附加。",
+        "noMatch": "沒有符合搜尋的已儲存 AutoResolve。",
+        "loadFailed": "無法載入已儲存的 AutoResolve。"
+      }
     },
     "rowAction": {
       "leftFilter": "已不再符合篩選條件",
@@ -37033,6 +37112,7 @@
       "outcome": "結果"
     },
     "state": {
+      "waitingAnalysis": "等待事件分析",
       "investigating": "調查中",
       "waitingApproval": "等待核准",
       "proceeding": "進行中",
@@ -37069,7 +37149,9 @@
         "payment": "最近有哪些變更動到了付款服務？",
         "ingestion": "為什麼過去一小時的擷取延遲上升了？"
       },
-      "startFailed": "無法啟動執行。請再試一次。"
+      "startFailed": "無法啟動執行。請再試一次。",
+      "savedNotStarted": "AutoResolve 已儲存，但未啟動。{reason}",
+      "savedNotStartedRetry": "AutoResolve 已儲存，但未啟動。請再試一次。"
     },
     "goalBox": {
       "heading": "應該做什麼？",
@@ -37077,6 +37159,9 @@
       "productData": "{product} 數據",
       "canUse": "{mcps} 和 {data} | {mcps} 和 {data}",
       "start": "開始",
+      "save": "儲存",
+      "saveAndRun": "儲存並執行",
+      "saveCannotApprove": "您無法透過 {mcps} 核准變更，因此無法儲存此目標。",
       "asksFirst": "它可以自由查看。在變更任何內容前，會先詢問您。",
       "addConnection": "新增 MCP",
       "connectionsLabel": "此執行可使用的 MCP"
@@ -37137,6 +37222,8 @@
     "run": {
       "reconnecting": "重新連線中…",
       "working": "處理中…",
+      "waitingAnalysis": "此執行會在事件分析結束時開始。",
+      "cancel": "取消",
       "investigating": "調查中",
       "investigatingNote": "僅檢視的呼叫會直接通過。執行會在第一次變更前詢問您。",
       "investigated": "已調查",
@@ -37163,6 +37250,7 @@
       "planChanged": "計畫已變更；請再次檢閱",
       "approveFailed": "無法儲存核准。請再試一次。",
       "declineFailed": "無法拒絕此請求。請再試一次。",
+      "cancelFailed": "無法取消此執行。請再試一次。",
       "replanFailed": "無法請求新計畫。請再試一次。",
       "notice": {
         "stepFailed": "步驟 {step} 失敗。已執行：{ran}。未執行：{notRun}。",
@@ -37215,6 +37303,7 @@
         "planningAgain": "正在重新規劃",
         "markedFixed": "{name} 已標記為已修正",
         "declined": "已由 {name} 拒絕",
+        "cancelled": "已由 {name} 取消",
         "replanned": "{name} 要求改用其他計畫"
       },
       "facts": {
@@ -37226,6 +37315,7 @@
         "option": "選項",
         "approval": "核准",
         "declinedBy": "拒絕者",
+        "cancelledBy": "取消者",
         "check": "檢查",
         "outcome": "結果",
         "notChosen": "尚未選擇",
@@ -37265,6 +37355,7 @@
       "changesProduction": "變更正式環境：透過 {mcps} 執行 {tools}",
       "aiWritten": "由 AI 撰寫。核准前請檢查證據及確切呼叫。",
       "canApprove": "可核准者：{names}",
+      "onRunPage": "核准會顯示在 OpenObserve 的執行頁面上。設定 Slack 後，也能在 Slack 中收到核准。",
       "lapsesAt": "將於 {time} 失效",
       "lapsesOn": "將於 {time} 失效",
       "decline": "拒絕",
@@ -37316,7 +37407,9 @@
     "saved": {
       "back": "已儲存的 AutoResolve",
       "newTitle": "儲存為 AutoResolve",
+      "newBlankTitle": "新增 AutoResolve",
       "saveAsAutoResolve": "儲存為 AutoResolve",
+      "newAutoResolve": "新增 AutoResolve",
       "runNow": "立即執行",
       "deleteTitle": "要刪除此 AutoResolve 嗎？",
       "deleteMessage": "其觸發器會停止，且無法再執行。過去的執行記錄會保留。",
@@ -37329,38 +37422,50 @@
       "field": {
         "goal": "目標",
         "connections": "MCP",
-        "runsWhen": "執行時機",
-        "trigger": "觸發器",
+        "startsFrom": "啟動來源",
         "approval": "核准",
         "savedBy": "儲存者"
       },
       "kind": {
-        "person": "由人員啟動",
-        "alert": "警示觸發",
-        "incident": "事件開啟"
+        "person": "由人員啟動"
       },
       "runsWhenAlert": "警示觸發：{alert}",
+      "runsWhenAlerts": "警示觸發：{alerts}",
       "runsWhenIncident": "由 {alert} 開啟事件",
       "runsWhenAlertGone": "警示觸發，但其警示已被刪除",
       "runsWhenIncidentGone": "事件開啟，但其警示已被刪除",
-      "triggerSwitch": "從此觸發器啟動執行",
-      "triggerApproved": "由 {name} 於 {time} 核准",
-      "paused": "暫停至重新核准為止：某次編輯已關閉此觸發器。開啟它會以您的名義核准。",
+      "runsWhenAlertHidden": "您看不到的警示觸發 | {count} 個您看不到的警示觸發",
+      "runsWhenIncidentHidden": "事件由您看不到的警示開啟 | 事件由 {count} 個您看不到的警示開啟",
+      "startsFrom": {
+        "alertDeleted": "警示已刪除",
+        "alertHidden": "您看不到的警示",
+        "alertsHidden": "{count} 個您看不到的警示 | {count} 個您看不到的警示",
+        "paused": "已暫停",
+        "pausedBy": "由 {name} 於 {time} 暫停",
+        "thenAttachedBy": "由 {name} 於 {time} 附加",
+        "whenFires": "觸發時",
+        "whenFiresBy": "觸發時 · 由 {name} 於 {time} 附加",
+        "suggested": "在 Slack 中建議",
+        "suggestedBy": "在 Slack 中建議 · 由 {name} 於 {time} 附加",
+        "switch": "由 {alert} 啟動執行",
+        "removeAlert": "移除 {alert}",
+        "add": "新增警示"
+      },
+      "removeLink": {
+        "title": "要從此警示中移除 {name} 嗎？",
+        "stops": "它將不再由 {alert} 啟動。",
+        "still": "它仍由 {alerts} 啟動。",
+        "deleted": "此警示已刪除。",
+        "stays": "它會保持儲存狀態，過去的執行紀錄也會保留。"
+      },
       "approval": "已在 {slack} 頻道要求核准。",
       "savedBy": "{name} 於 {time}",
       "openSourceRun": "開啟其儲存來源的執行",
-      "regionNotice": "此區域不會執行警示與事件，因此此觸發器不會在這裡觸發。",
+      "regionNotice": "此區域不執行警示與事件，因此警示不會在這裡啟動此 AutoResolve。",
       "connectionsRemoved": "{mcps} 已被移除。請將其從此 AutoResolve 中移除，或重新加入。 | {mcps} 已被移除。請將其從此 AutoResolve 中移除，或重新加入。",
-      "slackUnavailable": "此部署不支援 Slack 核准，因此無法開啟警示與事件觸發器。",
-      "slackUnavailableOn": "此部署不支援 Slack 核准，因此無法在 Slack 中核准此觸發器的執行。請將其關閉，或在畫面上核准這些執行。",
       "lastRuns": "最近執行",
       "lastRunsMore": "顯示 {total} 次執行中最新的 {shown} 次。",
       "lastRunsEmpty": "此 AutoResolve 的執行記錄會顯示在這裡，無論是由人員或其觸發器啟動。",
-      "triggerState": {
-        "on": "開啟",
-        "off": "關閉",
-        "paused": "暫停至重新核准"
-      },
       "form": {
         "name": "名稱",
         "goal": "目標",
@@ -37368,30 +37473,38 @@
         "connectionsHelp": "其執行只能使用這些 MCP。",
         "connectionsPlaceholder": "新增 MCP",
         "connectionsNotFilled": "此執行使用了 {mcps}，但其已被移除，因此未填入。 | 此執行使用了 {mcps}，但其已被移除，因此未填入。",
-        "runsWhen": "執行時機",
         "alert": "警示",
-        "incidentAlert": "開啟事件的警示",
         "alertPlaceholder": "選擇警示",
-        "alertGone": "已刪除的警示",
         "alertsForbidden": "您沒有警示的存取權，因此無法在此列出任何警示。",
         "alertsFailed": "無法載入警示。請重新開啟此表單再試一次。",
         "connectionsFailed": "無法載入 MCP。請重新開啟此表單再試一次。",
         "alertsNone": "此組織尚無警示。請先在警示中建立一個。",
-        "createTriggerHelp": "儲存後會開啟此觸發條件。每次執行都會在 {slack} 核准頻道中要求核准。",
-        "editPausesHelp": "變更目標、MCP 或觸發條件會關閉觸發條件，直到有核准權限的人重新開啟。",
         "nameRequired": "請輸入名稱。",
         "goalRequired": "請輸入目標。",
         "tooLong": "請使用 {max} 個字元以內。",
-        "alertRequired": "請選擇警示。",
         "save": "儲存 AutoResolve",
         "saveChanges": "儲存變更"
+      },
+      "impact": {
+        "label": "影響。",
+        "sentence": "在 {alerts} 上儲存{changes}。{next} {effects}。",
+        "list": "{head} 和 {last}",
+        "changesName": "變更名稱",
+        "changesGoal": "變更目標",
+        "adds": "新增 {mcps}",
+        "removes": "移除 {mcps}",
+        "alerts": "{count} 個警示：{names} | {count} 個警示：{names}",
+        "nextRuns": "其後續執行 | 其後續執行",
+        "showName": "顯示新名稱",
+        "useGoal": "使用新目標",
+        "canUse": "可透過 {mcps} 要求進行變更",
+        "cannotUse": "無法再使用 {mcps}"
       },
       "list": {
         "search": "搜尋已儲存的 AutoResolve",
         "column": {
           "name": "名稱",
           "runsWhen": "執行時機",
-          "trigger": "觸發條件",
           "connections": "MCP",
           "savedBy": "儲存者",
           "updated": "更新時間"
@@ -37442,7 +37555,6 @@
       "cannotAdd": "只有能透過 {mcp} 核准變更的人才能新增它。",
       "dialogAutoResolve": "AutoResolve",
       "dialogConnection": "要新增的 MCP",
-      "dialogTriggerOff": "新增 MCP 會關閉 AutoResolve 的警示觸發器，直到有人重新核准為止。",
       "dialogThen": "本次執行接著會使用 {mcp} 重新規劃。在新計畫獲得核准前，不會有任何變更。",
       "dialogConfirm": "新增並重新規劃",
       "addFailed": "無法新增 {mcp}。請再試一次。",
@@ -37482,6 +37594,8 @@
       "related": "此事件警示的已儲存 AutoResolve",
       "suggestedFor": "建議用於來自 {alert} 的事件",
       "startsOn": "從 {alert} 開始",
+      "suggestedForHidden": "針對來自您無法看見的警示的事件所建議",
+      "startsOnHidden": "起始於您無法看見的警示",
       "run": "執行",
       "runLocked": "{run} 是此事件的即時執行。結束後即可開始新的執行。",
       "empty": "此事件尚未執行任何 AutoResolve，其警示也沒有儲存任何 AutoResolve。"

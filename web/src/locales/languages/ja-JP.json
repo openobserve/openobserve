@@ -670,7 +670,8 @@
     },
     "noSavedAutoResolve": {
       "title": "保存済みの AutoResolve はまだありません",
-      "description": "完了した実行を開き、「AutoResolve として保存」を選択すると、そのゴールを再度実行したり、アラートが発火したときに開始したりできます。"
+      "description": "ゴールを保存すると、再度実行したり、アラート発火時に開始したりできます。",
+      "action": "新規 AutoResolve"
     }
   },
   "accessBoundary": {
@@ -13176,6 +13177,84 @@
       "template": "テンプレート",
       "destination": "宛先",
       "alert": "アラート"
+    },
+    "autoresolve": {
+      "label": "AutoResolve",
+      "scheduledOnly": "AutoResolve はスケジュールされたアラートから開始されます。",
+      "chip": "{count} 件の AutoResolve がこのアラートから開始されます: {names} | {count} 件の AutoResolve がこのアラートから開始されます: {names}",
+      "deleteWarning": "{count} 件の AutoResolve がこのアラートから開始されます: {names}。保存されたまま残り、他のアラートも保持されます。このアラートから開始されることはなくなります。 | {count} 件の AutoResolve がこのアラートから開始されます: {names}。保存されたまま残り、他のアラートも保持されます。このアラートから開始されることはなくなります。",
+      "cloneNote": "AutoResolve はコピーされません。複製されたものは何もアタッチされていない状態で始まります。保存後にアタッチしてください。",
+      "saveFirst": "先にアラートを保存してから、ここまたはアラート一覧から AutoResolve をアタッチしてください。",
+      "drawer": {
+        "title": "{alert} の AutoResolve",
+        "subtitle": "ここでの変更は即座に保存されます",
+        "forAlert": "{alert} 向け",
+        "swapTitle": "{name} を入れ替え",
+        "editTitle": "{name} を編集",
+        "editSubtitle": "{count} 件のアラートから開始 | {count} 件のアラートから開始",
+        "editStartsFromHint": "AutoResolve ページでアラートを追加または削除してください。"
+      },
+      "block": {
+        "attached": "アタッチ済み · {count}",
+        "addAnother": "さらに追加",
+        "loadFailed": "このアラートの AutoResolve を読み込めませんでした。",
+        "notAttached": "未アタッチ"
+      },
+      "row": {
+        "switch": "このアラートから {name} を開始",
+        "pausedHere": "このアラートでは一時停止中",
+        "notHere": "ここでは実行されません",
+        "whenFires": "このアラートの発火時に開始",
+        "afterAnalysis": "インシデント分析後に開始",
+        "attachedBy": "{name} が {time} にアタッチ",
+        "openRun": "実行を開く",
+        "alsoStartsFrom": "{alerts} からも開始",
+        "editName": "{name} を編集",
+        "removeName": "このアラートから {name} を削除",
+        "menu": "{name} のその他の操作",
+        "swap": "入れ替え…",
+        "openInAutoResolve": "AutoResolve で開く"
+      },
+      "add": {
+        "lead": "アラート発火時に原因を調査します。何かを変更する前には確認を求めます。",
+        "leadSlack": "アラート発火時に原因を調査します。何かを変更する前には Slack で確認を求めます。",
+        "goalLabel": "修正方法",
+        "placeholder": "修正方法を入力してください。例: payments-api の Pod がクラッシュループしていたら、そのデプロイを再起動する",
+        "try": "試す",
+        "suggestion": {
+          "cause": "このアラートが発火した原因を特定して修正する",
+          "rollback": "これが最後のデプロイ後に始まった場合は、そのデプロイをロールバックする",
+          "restart": "失敗しているものを再起動し、復旧したか確認する"
+        },
+        "useSaved": "保存済みの AutoResolve を使う",
+        "line": "追加すると {name} {rename} が作成されてアタッチされます。このアラートが発火するたびに実行されます。",
+        "lineIncident": "追加すると {name} {rename} が作成されてアタッチされます。このアラートはインシデントを作成するため、各インシデントの分析後に実行されます。",
+        "rename": "名前を変更",
+        "nameLabel": "新しい AutoResolve の名前",
+        "nameTaken": "この名前の AutoResolve はすでに存在します。",
+        "onlyOne": "このアラートはインシデントを作成し、{name} がすでに各インシデント分析後に実行されています。各インシデントの実行は 1 回なので、このアラートで実行できる AutoResolve は 1 つだけです。",
+        "swapInstead": "代わりに入れ替え"
+      },
+      "state": {
+        "unsupported": "@:alerts.autoresolve.scheduledOnly リアルタイム、異常、複合アラートは開始できません。",
+        "region": "このリージョンではアラートとインシデントが実行されないため、ここでアタッチされた AutoResolve は実行されません。AutoResolve はリージョンごとに保存されます。実行されるものを表示またはアタッチするには、アラートを実行するリージョンでこのアラートを開いてください。"
+      },
+      "picker": {
+        "count": "保存済みの AutoResolve · {count}",
+        "alsoStartsFrom": "{alerts} からも開始されます。アタッチすると、このアラートが追加されます。",
+        "attaching": "アタッチすると、{alert} が発火するたびに実行されます。発火によってインシデントが作成されると、その実行はそのインシデントを対象に動作します。",
+        "attachingIncident": "{alert} はインシデントを作成します。アタッチすると、新しいインシデントの分析が終わるたびに、分析結果を使って実行されます。",
+        "swapRemoves": "このアラートから {name} を外します。他のアラートへの関連付けは維持されます。",
+        "swapAttaches": "{name} をアタッチします。このアラートが発火するたびに実行されます。",
+        "attach": "アタッチ",
+        "swap": "入れ替え",
+        "noneTitle": "保存済みの AutoResolve はまだありません",
+        "noneHint": "フォームに修正方法を入力してください。保存すると最初の AutoResolve が作成されます。",
+        "back": "テキストボックスに戻る",
+        "noneAttachable": "あなたがアタッチできる保存済みの AutoResolve はありません。",
+        "noMatch": "検索に一致する保存済みの AutoResolve はありません。",
+        "loadFailed": "保存済みの AutoResolve を読み込めませんでした。"
+      }
     },
     "rowAction": {
       "leftFilter": "フィルターに一致しなくなりました",
@@ -37038,6 +37117,7 @@
       "outcome": "結果"
     },
     "state": {
+      "waitingAnalysis": "インシデントの分析を待機します",
       "investigating": "調査中",
       "waitingApproval": "承認待ち",
       "proceeding": "続行中",
@@ -37074,7 +37154,9 @@
         "payment": "最近のどの変更が決済サービスに影響しましたか？",
         "ingestion": "過去 1 時間で取り込みの遅延が増加したのはなぜですか？"
       },
-      "startFailed": "実行を開始できませんでした。もう一度お試しください。"
+      "startFailed": "実行を開始できませんでした。もう一度お試しください。",
+      "savedNotStarted": "AutoResolve は保存されましたが、開始されませんでした。{reason}",
+      "savedNotStartedRetry": "AutoResolve は保存されましたが、開始されませんでした。もう一度お試しください。"
     },
     "goalBox": {
       "heading": "何をすべきですか？",
@@ -37082,6 +37164,9 @@
       "productData": "{product} データ",
       "canUse": "{mcps} と {data} | {mcps} と {data}",
       "start": "開始",
+      "save": "保存",
+      "saveAndRun": "保存して実行",
+      "saveCannotApprove": "{mcps} 経由では変更を承認できないため、この目標は保存できません。",
       "asksFirst": "自由に調査できます。変更を加える前に確認します。",
       "addConnection": "MCP を追加",
       "connectionsLabel": "この実行で使用できる MCP"
@@ -37142,6 +37227,8 @@
     "run": {
       "reconnecting": "再接続中…",
       "working": "処理中…",
+      "waitingAnalysis": "この実行は、インシデントの分析が終了すると開始されます。",
+      "cancel": "キャンセル",
       "investigating": "調査中",
       "investigatingNote": "参照のみの呼び出しはそのまま実行されます。実行は最初の変更の前に確認を求めます。",
       "investigated": "調査済み",
@@ -37168,6 +37255,7 @@
       "planChanged": "計画が変更されました。もう一度確認してください",
       "approveFailed": "承認を保存できませんでした。もう一度お試しください。",
       "declineFailed": "リクエストを辞退できませんでした。もう一度お試しください。",
+      "cancelFailed": "実行をキャンセルできませんでした。もう一度お試しください。",
       "replanFailed": "新しい計画を要求できませんでした。もう一度お試しください。",
       "notice": {
         "stepFailed": "ステップ {step} が失敗しました。実行済み: {ran}。未実行: {notRun}。",
@@ -37220,6 +37308,7 @@
         "planningAgain": "再計画中",
         "markedFixed": "{name} が修正済みとしてマークしました",
         "declined": "{name} により却下",
+        "cancelled": "{name} によってキャンセルされました",
         "replanned": "{name} が別の計画を求めました"
       },
       "facts": {
@@ -37231,6 +37320,7 @@
         "option": "オプション",
         "approval": "承認",
         "declinedBy": "却下したユーザー",
+        "cancelledBy": "キャンセルしたユーザー",
         "check": "チェック",
         "outcome": "結果",
         "notChosen": "まだ選択されていません",
@@ -37270,6 +37360,7 @@
       "changesProduction": "本番環境を変更: {mcps} 経由で {tools}",
       "aiWritten": "AI が作成しました。承認する前に、根拠と正確な呼び出し内容を確認してください。",
       "canApprove": "承認可能: {names}",
+      "onRunPage": "承認は OpenObserve の実行ページに表示されます。Slack でも受け取るには Slack を設定してください。",
       "lapsesAt": "{time} に失効",
       "lapsesOn": "{time} に失効",
       "decline": "拒否",
@@ -37321,7 +37412,9 @@
     "saved": {
       "back": "保存済みの AutoResolve",
       "newTitle": "AutoResolve として保存",
+      "newBlankTitle": "新規 AutoResolve",
       "saveAsAutoResolve": "AutoResolve として保存",
+      "newAutoResolve": "新規 AutoResolve",
       "runNow": "今すぐ実行",
       "deleteTitle": "この AutoResolve を削除しますか?",
       "deleteMessage": "トリガーが停止し、実行できなくなります。過去の実行は残ります。",
@@ -37334,38 +37427,50 @@
       "field": {
         "goal": "ゴール",
         "connections": "MCP",
-        "runsWhen": "実行条件",
-        "trigger": "トリガー",
+        "startsFrom": "開始元",
         "approval": "承認",
         "savedBy": "保存者"
       },
       "kind": {
-        "person": "人が開始したとき",
-        "alert": "アラートが発火したとき",
-        "incident": "インシデントがオープンしたとき"
+        "person": "人が開始したとき"
       },
       "runsWhenAlert": "アラートが発火したとき: {alert}",
+      "runsWhenAlerts": "アラートの発火: {alerts}",
       "runsWhenIncident": "{alert} からインシデントがオープンしたとき",
       "runsWhenAlertGone": "アラートが発火したとき(ただしそのアラートは削除済み)",
       "runsWhenIncidentGone": "インシデントがオープンしたとき(ただしそのアラートは削除済み)",
-      "triggerSwitch": "このトリガーからの実行を開始する",
-      "triggerApproved": "{name} が {time} に承認",
-      "paused": "再承認まで一時停止中: 編集によりこのトリガーがオフになりました。オンにすると、あなたとして承認されます。",
+      "runsWhenAlertHidden": "表示できないアラートが発火します | 表示できない {count} 件のアラートが発火します",
+      "runsWhenIncidentHidden": "表示できないアラートからインシデントが作成されます | 表示できない {count} 件のアラートからインシデントが作成されます",
+      "startsFrom": {
+        "alertDeleted": "アラートは削除されました",
+        "alertHidden": "表示できないアラート",
+        "alertsHidden": "表示できない {count} 件のアラート | 表示できない {count} 件のアラート",
+        "paused": "一時停止中",
+        "pausedBy": "{name} が {time} に一時停止",
+        "thenAttachedBy": "{name} が {time} にアタッチ",
+        "whenFires": "発火時",
+        "whenFiresBy": "発火時 · {name} が {time} にアタッチ",
+        "suggested": "Slack で提案",
+        "suggestedBy": "Slack で提案 · {name} が {time} にアタッチ",
+        "switch": "{alert} からの実行を開始",
+        "removeAlert": "{alert} を外す",
+        "add": "アラートを追加"
+      },
+      "removeLink": {
+        "title": "このアラートから {name} を外しますか？",
+        "stops": "{alert} からの開始を停止します。",
+        "still": "{alerts} からは引き続き開始されます。",
+        "deleted": "アラートは削除されました。",
+        "stays": "保存状態は維持され、過去の実行も残ります。"
+      },
       "approval": "{slack} チャンネルで承認を求めます。",
       "savedBy": "{name}({time})",
       "openSourceRun": "保存元の実行を開く",
-      "regionNotice": "このリージョンではアラートとインシデントが実行されないため、このトリガーはここでは発火しません。",
+      "regionNotice": "このリージョンではアラートとインシデントが実行されないため、アラートからこの AutoResolve はここで開始されません。",
       "connectionsRemoved": "{mcps} は削除されました。この AutoResolve から外すか、再度追加してください。 | {mcps} は削除されました。この AutoResolve から外すか、再度追加してください。",
-      "slackUnavailable": "このデプロイメントでは Slack 承認が利用できないため、アラートとインシデントのトリガーをオンにできません。",
-      "slackUnavailableOn": "このデプロイメントでは Slack 承認が利用できないため、このトリガーの実行を Slack で承認できません。オフにするか、画面上で承認してください。",
       "lastRuns": "最近の実行",
       "lastRunsMore": "{total} 件の実行のうち、新しい {shown} 件を表示しています。",
       "lastRunsEmpty": "この AutoResolve の実行は、人またはそのトリガーが開始したかを問わず、ここに表示されます。",
-      "triggerState": {
-        "on": "オン",
-        "off": "オフ",
-        "paused": "再承認まで一時停止中"
-      },
       "form": {
         "name": "名前",
         "goal": "ゴール",
@@ -37373,30 +37478,38 @@
         "connectionsHelp": "実行ではこれらの MCP のみ使用できます。",
         "connectionsPlaceholder": "MCP を追加",
         "connectionsNotFilled": "この実行では {mcps} を使用しましたが削除されたため、入力されていません。 | この実行では {mcps} を使用しましたが削除されたため、入力されていません。",
-        "runsWhen": "実行条件",
         "alert": "アラート",
-        "incidentAlert": "インシデントを作成するアラート",
         "alertPlaceholder": "アラートを選択",
-        "alertGone": "削除されたアラート",
         "alertsForbidden": "アラートへのアクセス権がないため、ここには表示できません。",
         "alertsFailed": "アラートを読み込めませんでした。このフォームを開き直して再試行してください。",
         "connectionsFailed": "MCP を読み込めませんでした。このフォームを開き直して再試行してください。",
         "alertsNone": "この組織にはまだアラートがありません。先にアラートで作成してください。",
-        "createTriggerHelp": "保存するとこのトリガーが有効になります。各実行では承認用の {slack} チャンネルで承認を求めます。",
-        "editPausesHelp": "目標、MCP、トリガーを変更すると、承認権限を持つユーザーが再度有効にするまでトリガーはオフになります。",
         "nameRequired": "名前を入力してください。",
         "goalRequired": "目標を入力してください。",
         "tooLong": "{max} 文字以内で入力してください。",
-        "alertRequired": "アラートを選択してください。",
         "save": "AutoResolve を保存",
         "saveChanges": "変更を保存"
+      },
+      "impact": {
+        "label": "影響。",
+        "sentence": "{changes} を {alerts} に保存します。{next} {effects}。",
+        "list": "{head} と {last}",
+        "changesName": "名前の変更",
+        "changesGoal": "目標の変更",
+        "adds": "{mcps} の追加",
+        "removes": "{mcps} の削除",
+        "alerts": "{count} 件のアラート: {names} | {count} 件のアラート: {names}",
+        "nextRuns": "次回の実行では | 次回の実行では",
+        "showName": "新しい名前が表示されます",
+        "useGoal": "新しい目標を使用します",
+        "canUse": "{mcps} を通じて変更を依頼できます",
+        "cannotUse": "{mcps} を使用できなくなります"
       },
       "list": {
         "search": "保存済みの AutoResolve を検索",
         "column": {
           "name": "名前",
           "runsWhen": "実行条件",
-          "trigger": "トリガー",
           "connections": "MCP",
           "savedBy": "保存者",
           "updated": "更新日時"
@@ -37447,7 +37560,6 @@
       "cannotAdd": "{mcp} を通じて変更を承認できるユーザーのみが追加できます。",
       "dialogAutoResolve": "AutoResolve",
       "dialogConnection": "追加する MCP",
-      "dialogTriggerOff": "MCP を追加すると、誰かが再承認するまで AutoResolve のアラートトリガーがオフになります。",
       "dialogThen": "その後、この実行は {mcp} で再び計画します。誰かが新しい計画を承認するまで何も変わりません。",
       "dialogConfirm": "追加して再計画",
       "addFailed": "{mcp} を追加できませんでした。もう一度お試しください。",
@@ -37487,6 +37599,8 @@
       "related": "このインシデントのアラートに対して保存された AutoResolve",
       "suggestedFor": "{alert} からのインシデントに対して提案",
       "startsOn": "{alert} で開始",
+      "suggestedForHidden": "閲覧できないアラートからのインシデント向けの提案",
+      "startsOnHidden": "閲覧できないアラートで開始されます",
       "run": "実行",
       "runLocked": "{run} はこのインシデントのライブ実行です。終了すると新しい実行を開始できます。",
       "empty": "このインシデントでは AutoResolve は実行されておらず、そのアラートに対しても保存されていません。"

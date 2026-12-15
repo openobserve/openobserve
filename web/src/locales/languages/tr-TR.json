@@ -670,7 +670,8 @@
     },
     "noSavedAutoResolve": {
       "title": "Henüz kaydedilmiş AutoResolve yok",
-      "description": "Tamamlanmış bir çalıştırmayı açın ve hedefini yeniden çalıştırmak ya da bir uyarı tetiklendiğinde başlatmak için AutoResolve olarak kaydet'i seçin."
+      "description": "Bir hedefi tekrar çalıştırmak veya bir uyarı tetiklendiğinde başlatmak için kaydedin.",
+      "action": "Yeni AutoResolve"
     }
   },
   "accessBoundary": {
@@ -13176,6 +13177,84 @@
       "template": "Şablon",
       "destination": "Hedef",
       "alert": "Uyarı"
+    },
+    "autoresolve": {
+      "label": "AutoResolve",
+      "scheduledOnly": "AutoResolve zamanlanmış uyarılardan başlar.",
+      "chip": "{count} AutoResolve bu uyarıdan başlar: {names} | {count} AutoResolve bu uyarıdan başlar: {names}",
+      "deleteWarning": "{count} AutoResolve bu uyarıdan başlar: {names}. Kaydedilmiş olarak kalır ve diğer uyarılarını korur. Artık bunu bu uyarıdan başlatan olmaz. | {count} AutoResolve bu uyarıdan başlar: {names}. Kaydedilmiş olarak kalırlar ve diğer uyarılarını korurlar. Artık bunları bu uyarıdan başlatan olmaz.",
+      "cloneNote": "AutoResolve'lar kopyalanmaz. Kopya hiçbiriyle başlamaz. Kaydedildikten sonra bir tane bağlayın.",
+      "saveFirst": "Önce uyarıyı kaydedin, ardından buradan veya uyarı listesinden bir AutoResolve bağlayın.",
+      "drawer": {
+        "title": "{alert} için AutoResolve",
+        "subtitle": "Buradaki değişiklikler hemen kaydedilir",
+        "forAlert": "{alert} için",
+        "swapTitle": "{name} ile değiştir",
+        "editTitle": "{name} öğesini düzenle",
+        "editSubtitle": "{count} uyarıdan başlar | {count} uyarıdan başlar",
+        "editStartsFromHint": "AutoResolve sayfasında uyarı ekleyin veya kaldırın."
+      },
+      "block": {
+        "attached": "Bağlı · {count}",
+        "addAnother": "Bir tane daha ekle",
+        "loadFailed": "Bu uyarının AutoResolve'ları yüklenemedi.",
+        "notAttached": "Bağlı değil"
+      },
+      "row": {
+        "switch": "{name} öğesini bu uyarıdan başlat",
+        "pausedHere": "Bu uyarıda duraklatıldı",
+        "notHere": "Burada çalışmaz",
+        "whenFires": "Bu uyarı tetiklendiğinde başlar",
+        "afterAnalysis": "Vaka analizinden sonra başlar",
+        "attachedBy": "{name} tarafından {time} tarihinde bağlandı",
+        "openRun": "Çalıştırmayı aç",
+        "alsoStartsFrom": "Şu uyarılardan da başlar: {alerts}",
+        "editName": "{name} öğesini düzenle",
+        "removeName": "{name} öğesini bu uyarıdan kaldır",
+        "menu": "{name} için daha fazla işlem",
+        "swap": "Değiştir…",
+        "openInAutoResolve": "AutoResolve'da aç"
+      },
+      "add": {
+        "lead": "Uyarı tetiklendiğinde nedeni arar. Herhangi bir şeyi değiştirmeden önce sorar.",
+        "leadSlack": "Uyarı tetiklendiğinde nedeni arar. Herhangi bir şeyi değiştirmeden önce Slack'te sorar.",
+        "goalLabel": "Nasıl düzeltilir",
+        "placeholder": "Nasıl düzeltileceğini açıklayın, örneğin: payments-api dağıtımının podları crash-loop yapıyorsa yeniden başlatın",
+        "try": "Dene",
+        "suggestion": {
+          "cause": "Bu uyarının neden tetiklendiğini bulun ve düzeltin",
+          "rollback": "Bu durum son dağıtımdan sonra başladıysa son dağıtımı geri alın",
+          "restart": "Başarısız olanı yeniden başlatın ve düzeldiğini kontrol edin"
+        },
+        "useSaved": "Kaydedilmiş bir AutoResolve kullan",
+        "line": "Ekle, {name} {rename} oluşturur ve bağlar. Bu uyarı her tetiklendiğinde çalışır.",
+        "lineIncident": "Ekle, {name} {rename} oluşturur ve bağlar. Bu uyarı vakalar açar, bu nedenle her vakanın analizinden sonra çalışır.",
+        "rename": "Yeniden adlandır",
+        "nameLabel": "Yeni AutoResolve'un adı",
+        "nameTaken": "Bu ada sahip bir AutoResolve zaten var.",
+        "onlyOne": "Bu uyarı vakalar açar ve {name} zaten her vaka analizinden sonra çalışır. Her vaka bir çalıştırma alır, bu nedenle bu uyarı yalnızca bir AutoResolve çalıştırabilir.",
+        "swapInstead": "Bunun yerine değiştir"
+      },
+      "state": {
+        "unsupported": "@:alerts.autoresolve.scheduledOnly Gerçek zamanlı, anomali veya bileşik bir uyarı bunu başlatamaz.",
+        "region": "Bu bölge uyarıları ve vakaları çalıştırmaz, bu nedenle buraya bağlanan AutoResolve'lar çalışmaz. AutoResolve'lar bölge başına kaydedilir: çalışanları görmek veya bağlamak için bu uyarıyı uyarıları çalıştıran bölgede açın."
+      },
+      "picker": {
+        "count": "Kaydedilmiş AutoResolve'lar · {count}",
+        "alsoStartsFrom": "Ayrıca {alerts} uyarılarından da başlar. Bağlamak, bu uyarıyı ona ekler.",
+        "attaching": "Bağlamak, {alert} her tetiklendiğinde bunu çalıştırır. Tetiklenmiş bir uyarı vaka açtığında, çalışma o vaka üzerinde işlem yapar.",
+        "attachingIncident": "{alert} vakalar açar. Bağlamak, her yeni vakanın analizinden sonra bunu analiz sonucuyla çalıştırır.",
+        "swapRemoves": "{name} öğesini bu uyarıdan kaldırır. Diğer uyarılarını korur.",
+        "swapAttaches": "{name} öğesini bağlar. Bu uyarı her tetiklendiğinde çalışır.",
+        "attach": "Bağla",
+        "swap": "Değiştir",
+        "noneTitle": "Henüz kaydedilmiş AutoResolve yok",
+        "noneHint": "Nasıl düzeltileceğini forma yazın. Kaydet düğmesi ilkini oluşturur.",
+        "back": "Metin kutusuna dön",
+        "noneAttachable": "Kaydedilmiş AutoResolve'ların hiçbirini bağlayamazsınız.",
+        "noMatch": "Aramayla eşleşen kaydedilmiş AutoResolve yok.",
+        "loadFailed": "Kaydedilmiş AutoResolve'lar yüklenemedi."
+      }
     },
     "rowAction": {
       "leftFilter": "Artık filtreyle eşleşmiyor",
@@ -37038,6 +37117,7 @@
       "outcome": "Sonuç"
     },
     "state": {
+      "waitingAnalysis": "Vaka analizini bekler",
       "investigating": "İnceleniyor",
       "waitingApproval": "Onay bekleniyor",
       "proceeding": "İlerliyor",
@@ -37074,7 +37154,9 @@
         "payment": "Hangi son değişiklikler ödeme hizmetini etkiledi?",
         "ingestion": "Son bir saatte veri alımı gecikmesi neden arttı?"
       },
-      "startFailed": "Çalıştırma başlatılamadı. Tekrar deneyin."
+      "startFailed": "Çalıştırma başlatılamadı. Tekrar deneyin.",
+      "savedNotStarted": "AutoResolve kaydedildi, ancak başlamadı. {reason}",
+      "savedNotStartedRetry": "AutoResolve kaydedildi, ancak başlamadı. Tekrar deneyin."
     },
     "goalBox": {
       "heading": "Ne yapılmalı?",
@@ -37082,6 +37164,9 @@
       "productData": "{product} verisi",
       "canUse": "{mcps} ve {data} | {mcps} ve {data}",
       "start": "Başlat",
+      "save": "Kaydet",
+      "saveAndRun": "Kaydet ve çalıştır",
+      "saveCannotApprove": "{mcps} üzerinden değişiklikleri onaylayamazsınız, bu nedenle bu hedefi kaydedemezsiniz.",
       "asksFirst": "Serbestçe inceleyebilir. Herhangi bir şeyi değiştirmeden önce size sorar.",
       "addConnection": "Bir MCP ekle",
       "connectionsLabel": "Bu çalıştırmanın kullanabileceği MCP'ler"
@@ -37142,6 +37227,8 @@
     "run": {
       "reconnecting": "Yeniden bağlanıyor…",
       "working": "Çalışıyor…",
+      "waitingAnalysis": "Bu çalışma, vakanın analizi bittiğinde başlar.",
+      "cancel": "İptal",
       "investigating": "İnceleniyor",
       "investigatingNote": "Yalnızca okuyan çağrılar doğrudan geçer. Çalışma, ilk değişiklikten önce size sorar.",
       "investigated": "İncelendi",
@@ -37168,6 +37255,7 @@
       "planChanged": "Plan değişti; yeniden inceleyin",
       "approveFailed": "Onay kaydedilemedi. Tekrar deneyin.",
       "declineFailed": "İstek reddedilemedi. Tekrar deneyin.",
+      "cancelFailed": "Çalışma iptal edilemedi. Tekrar deneyin.",
       "replanFailed": "Yeni bir plan talep edilemedi. Tekrar deneyin.",
       "notice": {
         "stepFailed": "Adım {step} başarısız oldu. Çalışan: {ran}. Çalışmayan: {notRun}.",
@@ -37220,6 +37308,7 @@
         "planningAgain": "Yeniden planlanıyor",
         "markedFixed": "{name} düzeltildi olarak işaretledi",
         "declined": "{name} tarafından reddedildi",
+        "cancelled": "{name} tarafından iptal edildi",
         "replanned": "{name} farklı bir plan istedi"
       },
       "facts": {
@@ -37231,6 +37320,7 @@
         "option": "Seçenek",
         "approval": "Onay",
         "declinedBy": "Reddeden",
+        "cancelledBy": "İptal eden",
         "check": "Kontrol",
         "outcome": "Sonuç",
         "notChosen": "Henüz seçilmedi",
@@ -37270,6 +37360,7 @@
       "changesProduction": "Üretimi değiştirir: {mcps} üzerinden {tools}",
       "aiWritten": "AI tarafından yazıldı. Onaylamadan önce kanıtları ve tam çağrıyı kontrol edin.",
       "canApprove": "Onaylayabilenler: {names}",
+      "onRunPage": "Onaylar, OpenObserve'daki çalışma sayfasında gösterilir. Slack'te de görmek için Slack'i ayarlayın.",
       "lapsesAt": "Süresi {time} itibarıyla doluyor",
       "lapsesOn": "{time} tarihinde sona eriyor",
       "decline": "Reddet",
@@ -37321,7 +37412,9 @@
     "saved": {
       "back": "Kaydedilmiş AutoResolve'lar",
       "newTitle": "AutoResolve olarak kaydet",
+      "newBlankTitle": "Yeni AutoResolve",
       "saveAsAutoResolve": "AutoResolve olarak kaydet",
+      "newAutoResolve": "Yeni AutoResolve",
       "runNow": "Şimdi çalıştır",
       "deleteTitle": "Bu AutoResolve silinsin mi?",
       "deleteMessage": "Tetikleyicisi durur ve artık çalıştırılamaz. Geçmiş çalışmaları kalır.",
@@ -37334,38 +37427,50 @@
       "field": {
         "goal": "Hedef",
         "connections": "MCP'ler",
-        "runsWhen": "Çalışma koşulu",
-        "trigger": "Tetikleyici",
+        "startsFrom": "Başlangıç",
         "approval": "Onay",
         "savedBy": "Kaydeden"
       },
       "kind": {
-        "person": "Bir kişi başlatır",
-        "alert": "Bir uyarı tetiklenir",
-        "incident": "Bir vaka açılır"
+        "person": "Bir kişi başlatır"
       },
       "runsWhenAlert": "Bir uyarı tetiklenir: {alert}",
+      "runsWhenAlerts": "Uyarılar tetiklenir: {alerts}",
       "runsWhenIncident": "{alert} kaynağından bir vaka açılır",
       "runsWhenAlertGone": "Bir uyarı tetiklenir, ancak bağlı uyarı silinmiş",
       "runsWhenIncidentGone": "Bir vaka açılır, ancak bağlı uyarı silinmiş",
-      "triggerSwitch": "Bu tetikleyiciden çalışma başlat",
-      "triggerApproved": "{name} tarafından {time} tarihinde onaylandı",
-      "paused": "Yeniden onaylanana kadar duraklatıldı: bir düzenleme bu tetikleyiciyi kapattı. Açmak, onu sizin adınıza onaylar.",
+      "runsWhenAlertHidden": "Göremediğiniz bir uyarı tetiklenir | Göremediğiniz {count} uyarı tetiklenir",
+      "runsWhenIncidentHidden": "Göremediğiniz bir uyarıdan vaka açılır | Göremediğiniz {count} uyarıdan vaka açılır",
+      "startsFrom": {
+        "alertDeleted": "Uyarı silindi",
+        "alertHidden": "Göremediğiniz bir uyarı",
+        "alertsHidden": "Göremediğiniz {count} uyarı | Göremediğiniz {count} uyarı",
+        "paused": "Duraklatıldı",
+        "pausedBy": "{name} tarafından {time} tarihinde duraklatıldı",
+        "thenAttachedBy": "{name} tarafından {time} tarihinde bağlandı",
+        "whenFires": "Tetiklendiğinde",
+        "whenFiresBy": "Tetiklendiğinde · {name} tarafından {time} tarihinde bağlandı",
+        "suggested": "Slack'te önerildi",
+        "suggestedBy": "Slack'te önerildi · {name} tarafından {time} tarihinde bağlandı",
+        "switch": "Çalışmaları {alert} üzerinden başlat",
+        "removeAlert": "{alert} öğesini kaldır",
+        "add": "Uyarı ekle"
+      },
+      "removeLink": {
+        "title": "Bu uyarıdan {name} kaldırılsın mı?",
+        "stops": "{alert} üzerinden başlamayı durdurur.",
+        "still": "Hâlâ {alerts} üzerinden başlar.",
+        "deleted": "Uyarı silindi.",
+        "stays": "Kaydedilmiş olarak kalır ve geçmiş çalışmaları da korunur."
+      },
       "approval": "{slack} kanalında onay istendi.",
       "savedBy": "{name}, {time}",
       "openSourceRun": "Kaydedildiği çalışmayı aç",
-      "regionNotice": "Bu bölge uyarıları ve vakaları çalıştırmaz, bu nedenle bu tetikleyici burada tetiklenmez.",
+      "regionNotice": "Bu bölge uyarıları ve vakaları çalıştırmadığı için uyarılar burada bu AutoResolve'u başlatmaz.",
       "connectionsRemoved": "{mcps} kaldırıldı. Bunu bu AutoResolve'dan çıkarın veya yeniden ekleyin. | {mcps} kaldırıldı. Bunları bu AutoResolve'dan çıkarın veya yeniden ekleyin.",
-      "slackUnavailable": "Bu dağıtımda Slack onayı kullanılamıyor, bu nedenle uyarı ve vaka tetikleyicileri açılamaz.",
-      "slackUnavailableOn": "Bu dağıtımda Slack onayı kullanılamıyor, bu nedenle bu tetikleyicinin çalışmaları Slack'te onaylanamaz. Tetikleyiciyi kapatın veya çalışmaları ekranda onaylayın.",
       "lastRuns": "Son çalışmalar",
       "lastRunsMore": "{total} çalışmanın en yeni {shown} tanesi gösteriliyor.",
       "lastRunsEmpty": "Bu AutoResolve'un çalışmaları, ister bir kişi ister tetikleyicisi başlatmış olsun, burada görünür.",
-      "triggerState": {
-        "on": "Açık",
-        "off": "Kapalı",
-        "paused": "Yeniden onaylanana kadar duraklatıldı"
-      },
       "form": {
         "name": "Ad",
         "goal": "Hedef",
@@ -37373,30 +37478,38 @@
         "connectionsHelp": "Çalışmaları yalnızca bu MCP'leri kullanabilir.",
         "connectionsPlaceholder": "MCP ekle",
         "connectionsNotFilled": "Bu çalışma {mcps} kullandı, ancak kaldırıldığı için doldurulmadı. | Bu çalışma {mcps} kullandı, ancak kaldırıldıkları için doldurulmadı.",
-        "runsWhen": "Çalışma koşulu",
         "alert": "Uyarı",
-        "incidentAlert": "Vakayı açan uyarı",
         "alertPlaceholder": "Bir uyarı seçin",
-        "alertGone": "Silinmiş uyarı",
         "alertsForbidden": "Uyarılara erişiminiz yok, bu nedenle burada hiçbiri listelenemez.",
         "alertsFailed": "Uyarılar yüklenemedi. Tekrar denemek için bu formu yeniden açın.",
         "connectionsFailed": "MCP'ler yüklenemedi. Tekrar denemek için bu formu yeniden açın.",
         "alertsNone": "Bu kuruluşta henüz uyarı yok. Önce Uyarılar bölümünde bir tane oluşturun.",
-        "createTriggerHelp": "Kaydetmek bu tetikleyiciyi etkinleştirir. Her çalıştırma, onay almak için {slack} onay kanalında onay talep eder.",
-        "editPausesHelp": "Hedefi, MCP'leri veya tetikleyiciyi değiştirmek, onaylayabilecek biri tekrar açana kadar tetikleyiciyi kapatır.",
         "nameRequired": "Bir ad girin.",
         "goalRequired": "Bir hedef girin.",
         "tooLong": "En fazla {max} karakter kullanın.",
-        "alertRequired": "Bir uyarı seçin.",
         "save": "AutoResolve'u kaydet",
         "saveChanges": "Değişiklikleri kaydet"
+      },
+      "impact": {
+        "label": "Etki.",
+        "sentence": "Kaydetme {changes} ({alerts}). {next} {effects}.",
+        "list": "{head} ve {last}",
+        "changesName": "adı değiştirir",
+        "changesGoal": "hedefi değiştirir",
+        "adds": "{mcps} ekler",
+        "removes": "{mcps} kaldırır",
+        "alerts": "{count} uyarı: {names} | {count} uyarı: {names}",
+        "nextRuns": "Sonraki çalışmaları | Sonraki çalışmaları",
+        "showName": "yeni adı gösterir",
+        "useGoal": "yeni hedefi kullanır",
+        "canUse": "Değişiklik yapmayı {mcps} aracılığıyla isteyebilir",
+        "cannotUse": "artık {mcps} kullanamaz"
       },
       "list": {
         "search": "Kaydedilmiş AutoResolve'ları ara",
         "column": {
           "name": "Ad",
           "runsWhen": "Çalışma koşulu",
-          "trigger": "Tetikleyici",
           "connections": "MCP'ler",
           "savedBy": "Kaydeden",
           "updated": "Güncellendi"
@@ -37447,7 +37560,6 @@
       "cannotAdd": "Yalnızca {mcp} üzerinden değişiklikleri onaylayabilen kişiler bunu ekleyebilir.",
       "dialogAutoResolve": "AutoResolve",
       "dialogConnection": "Eklenecek MCP",
-      "dialogTriggerOff": "Bir MCP eklemek, biri yeniden onaylayana kadar AutoResolve'un uyarı tetikleyicisini kapatır.",
       "dialogThen": "Bu çalıştırma daha sonra {mcp} ile yeniden planlar. Biri yeni planı onaylayana kadar hiçbir şey değişmez.",
       "dialogConfirm": "Ekle ve yeniden planla",
       "addFailed": "{mcp} eklenemedi. Tekrar deneyin.",
@@ -37487,6 +37599,8 @@
       "related": "Bu vakanın uyarıları için kaydedilmiş AutoResolve'lar",
       "suggestedFor": "{alert} kaynaklı vakalar için önerilir",
       "startsOn": "{alert} ile başlar",
+      "suggestedForHidden": "Göremediğiniz bir uyarıdan gelen vakalar için önerildi",
+      "startsOnHidden": "Göremediğiniz bir uyarı üzerinde başlar",
       "run": "Çalıştırma",
       "runLocked": "{run}, bu vakanın canlı çalıştırmasıdır. Bittiğinde yeni bir çalıştırma başlayabilir.",
       "empty": "Bu vakada hiçbir AutoResolve çalıştırılmadı ve uyarıları için kaydedilmiş hiçbir AutoResolve yok."
