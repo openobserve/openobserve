@@ -28,7 +28,6 @@ const testLogger = require('../../playwright-tests/utils/test-logger.js');
 const { getAuthHeaders, getOrgIdentifier, isCloudEnvironment, authedRequest } = require('../../playwright-tests/utils/cloud-auth.js');
 const MonacoEditorHelper = require('../../playwright-tests/utils/MonacoEditorHelper.js');
 const { decodeSql } = require('../../playwright-tests/utils/dashboard-auto-run-fixtures.js');
-const { FilterBuilderDriver } = require('../generalPages/filterBuilderPage.js');
 
 export class LogsPage {
     /**
@@ -617,8 +616,6 @@ export class LogsPage {
         this.visualizeRunButtonSelector = '[data-test="logs-search-bar-visualize-refresh-btn"]';
         this.noDataHistogram = '[data-test="logs-search-no-data-histogram"]';
         this.noQueryAppliedText = '[data-test="logs-search-apply-search-text"]';
-        this.filterBuilderToggle = '[data-test="logs-search-bar-filter-builder-toggle"]';
-        this.filterBuilderUnparsableBanner = '[data-test="logs-search-bar-filter-builder-unparsable"]';
         this.recentSearchesButton = '[data-test="logs-search-bar-recent-searches-btn"]';
         this.recentSearchesDrawer = '[data-test="recent-searches-drawer"]';
         this.recentSearchesDrawerSearch = `${this.recentSearchesDrawer} [data-test="recent-searches-search"] input`;
@@ -4005,15 +4002,10 @@ export class LogsPage {
     /** Opens `stream` with an empty query editor, types `word` and returns the suggest rows it offers. */
     async typeWordAndReadSuggestions(stream, word) {
         await this.openLogsWithParams(stream, { period: '15m', sql_mode: 'false', quick_mode: 'false' });
-        await this.ensureQueryEditorMode();
         await this.expectNoQueryInFlight(60000);
         await seedEditor(this.page, EDITOR_HOSTS.logs, '');
         await this.page.keyboard.type(word, { delay: 60 });
         return (await waitForMenu(this.page, 10000)).rows;
-    }
-
-    getFilterBuilderUnparsableBanner() {
-        return this.page.locator(this.filterBuilderUnparsableBanner);
     }
 
     async getLogDetailDialogText() {
@@ -15013,14 +15005,6 @@ export class LogsPage {
         await this.page.locator(this.runQueryPending).click();
     }
 
-    /** The query input mode is remembered per browser, so turn the filter builder off when a previous test left it on. */
-    async ensureQueryEditorMode() {
-        const toggle = this.page.locator(this.filterBuilderToggle);
-        if ((await toggle.getAttribute('aria-pressed').catch(() => null)) !== 'true') return;
-        await toggle.click();
-        await expect(toggle).toHaveAttribute('aria-pressed', 'false');
-    }
-
     async openRecentSearchesDrawer() {
         await this.page.locator(this.recentSearchesButton).click();
         await expect(this.page.locator(this.recentSearchesDrawer)).toBeVisible({ timeout: 15000 });
@@ -15332,15 +15316,6 @@ export class LogsPage {
         await this.dateTimeStartInput().waitFor({ state: 'visible', timeout: 10000 });
     }
 
-    /** Sets the Logs query input (`builder` or `editor`) for the next page load; the choice is remembered per browser. */
-    async setQueryInputModeBeforeLoad(mode) {
-        await this.page.addInitScript((value) => {
-            try {
-                localStorage.setItem('o2.logs.queryInput', value);
-            } catch (_) { /* storage unavailable */ }
-        }, mode);
-    }
-
     async reloadPage() {
         await this.page.reload();
         await this.page.waitForLoadState('domcontentloaded');
@@ -15351,22 +15326,7 @@ export class LogsPage {
         await this.page.addInitScript((value) => localStorage.setItem('oo_toggle_auto_run', value), String(enabled));
     }
 
-    /** Opens Logs on `stream` with the filter builder as query input; `queryText` seeds its chips. Returns the builder. */
-    async openLogsInFilterBuilder(stream, { queryText, period = '1h' } = {}) {
-        await this.setQueryInputModeBeforeLoad('builder');
-        await this.openLogsWithParams(stream, {
-            period,
-            sql_mode: 'false',
-            quick_mode: 'false',
-            ...(queryText ? { query: Buffer.from(queryText, 'utf8').toString('base64') } : {}),
-        });
-        const builder = new FilterBuilderDriver(this.page, 'logs-search-bar-filter-builder-bar');
-        await expect(builder.barInput).toBeVisible({ timeout: 30000 });
-        return builder;
-    }
-
     async openLogsInQueryEditor(stream, period = '1h') {
-        await this.setQueryInputModeBeforeLoad('editor');
         await this.openLogsWithParams(stream, { period, sql_mode: 'false', quick_mode: 'false' });
     }
 
