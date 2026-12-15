@@ -2584,9 +2584,39 @@ describe("ViewDashboard", () => {
 
       await wrapper.vm.saveJsonDashboard.execute(edited);
 
-      expect(mockSaveExecute).toHaveBeenCalledWith("dashboard.saveConflict.change.editedJson");
+      expect(mockSaveExecute).toHaveBeenCalledWith(
+        "dashboard.saveConflict.change.editedJson",
+        expect.objectContaining({ dashboard: edited }),
+      );
       expect(vi.mocked(getDashboard).mock.calls.length).toBe(loadsBefore);
       expect(panelLayout().w).toBe(48);
+    });
+
+    it("keeps the JSON editor open on my edit with the server's message when the server rejects it (#17954)", async () => {
+      await mountDashboard();
+      const edited = JSON.parse(JSON.stringify(wrapper.vm.currentDashboardData.data));
+      edited.tabs[0].panels[0].layout.w = 48;
+      const loadsBefore = vi.mocked(getDashboard).mock.calls.length;
+      const serverText = "unknown variant `bogus`, expected one of `logs`, `metrics`";
+      mockSaveExecute.mockImplementationOnce(async (_change: string, edit: any) => {
+        edit?.onRejected({
+          message: "Request failed with status code 422",
+          response: { status: 422, data: serverText },
+        });
+        return false;
+      });
+      wrapper.vm.openJsonEditor();
+      const shown = wrapper.vm.currentDashboardData.data;
+
+      // useLoading is mocked to the bare function here; the real one keeps this error for the editor.
+      await expect(wrapper.vm.saveJsonDashboard.execute(edited)).rejects.toThrow(serverText);
+
+      expect(wrapper.vm.showJsonEditorDialog).toBe(true);
+      // The editor reloads its text when this object changes, which would throw my edit away.
+      expect(wrapper.vm.currentDashboardData.data).toBe(shown);
+      expect(panelLayout().w).toBe(96);
+      expect(vi.mocked(getDashboard).mock.calls.length).toBe(loadsBefore);
+      expect(mockShowErrorNotification).not.toHaveBeenCalled();
     });
 
     it("warns on page unload only while the draft has changes", async () => {

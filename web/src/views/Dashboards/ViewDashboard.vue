@@ -3020,36 +3020,45 @@ export default defineComponent({
       showJsonEditorDialog.value = true;
     };
 
-    const saveJsonDashboard = useLoading(async (updatedJson: any) => {
-      try {
-        // Update the dashboard data
-        currentDashboardData.data = JSON.parse(JSON.stringify(updatedJson));
+    // axum answers a body it cannot read with plain text; the API's own errors carry a message.
+    const rejectionText = (error: any): string => {
+      const body = error?.response?.data;
+      if (typeof body === "string" && body.trim()) return body;
+      return body?.message || error?.message || t("dashboard.viewDashboard.failedToSaveChanges");
+    };
 
-        // Add a wait time for state update
-        await nextTick();
+    // The page takes the JSON only once the server accepts it, so the editor's text survives a rejection.
+    const saveJsonDashboard = useLoading(async (updatedJson: any) => {
+      let rejection: unknown = null;
+      try {
+        const edited = JSON.parse(JSON.stringify(updatedJson));
 
         // Save changes using existing renderDashboardChartsRef
         if (renderDashboardChartsRef?.value?.saveDashboardData?.execute) {
           const saved = await renderDashboardChartsRef.value.saveDashboardData.execute(
             t("dashboard.saveConflict.change.editedJson"),
+            { dashboard: edited, onRejected: (error: unknown) => (rejection = error) },
           );
-          // A conflict opened the dialog with my JSON; reloading here would replace it on screen with the latest.
-          if (!saved) return;
+          if (saved) {
+            // Reload the dashboard to reflect changes
+            await loadDashboard();
 
-          // Reload the dashboard to reflect changes
-          await loadDashboard();
-
-          // The grid rebuilds only when panel ids change, so a layout-only JSON edit must move the widgets itself.
-          await nextTick();
-          renderDashboardChartsRef.value?.syncGridToLayout?.();
+            // The grid rebuilds only when panel ids change, so a layout-only JSON edit must move the widgets itself.
+            await nextTick();
+            renderDashboardChartsRef.value?.syncGridToLayout?.();
+          } else if (!rejection) {
+            // A conflict opened the dialog with my JSON; reloading here would replace it on screen with the latest.
+            currentDashboardData.data = edited;
+          }
         } else {
           showErrorNotification(t("dashboard.viewDashboard.failedToUpdateJson"));
         }
       } catch (error) {
         showErrorNotification(error?.message || t("dashboard.viewDashboard.failedToSaveChanges"));
-      } finally {
-        showJsonEditorDialog.value = false;
       }
+      // useLoading keeps the thrown error, and the editor, left open, shows it under the user's JSON.
+      if (rejection) throw new Error(rejectionText(rejection));
+      showJsonEditorDialog.value = false;
     });
 
     // ── Keyboard shortcuts ────────────────────────────────────────────────
