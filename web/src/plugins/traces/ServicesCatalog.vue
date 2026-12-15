@@ -2422,8 +2422,10 @@ async function loadServicesCatalog() {
     );
   };
   // The split query returns one row per env group, so its cap counts groups.
+  const envGroups = new Map<string, Map<string | null, CatalogEnvNumbers>>();
   const capped = () =>
-    [...rows.values()].reduce((sum, r) => sum + (r.env_numbers?.length || 1), 0) >= CATALOG_ROWS;
+    (byEnv ? [...envGroups.values()].reduce((sum, groups) => sum + groups.size, 0) : rows.size) >=
+    CATALOG_ROWS;
   const finish = () => {
     // Each batch holds partial results, so the rows and every count drawn from them change once, here.
     publish();
@@ -2437,7 +2439,6 @@ async function loadServicesCatalog() {
     lastRunAt.value = Date.now();
   };
 
-  const envGroups = new Map<string, Map<string | null, CatalogEnvNumbers>>();
   await search(
     sql,
     (hits) => {
@@ -2473,12 +2474,13 @@ async function loadServicesCatalog() {
       }
     },
     () => {
-      for (const [id, groups] of envGroups) rows.get(id)!.env_numbers = [...groups.values()];
+      // A capped split can drop some of a place's envs, so no env pick may read its groups.
+      const partial = capped();
+      if (!partial)
+        for (const [id, groups] of envGroups) rows.get(id)!.env_numbers = [...groups.values()];
       // A place's percentiles cannot be rebuilt from its envs' groups, so those rows read the whole-place query.
-      // A capped split can drop some of a place's envs, so then every row reads the whole-place query.
-      const minGroups = capped() ? 0 : 1;
       const mixed = new Set(
-        [...rows.values()].filter((r) => (r.env_numbers?.length ?? 0) > minGroups).map((r) => r.id),
+        [...envGroups].filter(([, groups]) => partial || groups.size > 1).map(([id]) => id),
       );
       if (!mixed.size) return finish();
       return search(

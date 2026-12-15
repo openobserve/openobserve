@@ -4204,6 +4204,10 @@ describe("ServicesCatalog Env and Deploy verdict filters", () => {
       await mountWith([orders]);
       expect(statsSqls()).toHaveLength(2);
       expect(shown()).toMatchObject({ total_requests: 99, p95_latency_ns: 250 });
+      for (const env of ["staging", "prod"]) {
+        await pick(env);
+        expect(shown()).toMatchObject({ total_requests: 99, p95_latency_ns: 250 });
+      }
     });
 
     it("sends today's single query when the stream has no env field", async () => {
