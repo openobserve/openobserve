@@ -1,57 +1,16 @@
 const { test, expect, navigateToBase } = require('../../utils/enhanced-baseFixtures.js');
 const testLogger = require('../../utils/test-logger.js');
 const PageManager = require('../../../pages/page-manager.js');
-const { getAuthHeaders } = require('../../utils/cloud-auth.js');
-const { orgId } = require('../../utils/traces-api.js');
+const { QueryLimitToastPage } = require('../../../pages/generalPages/queryLimitToastPage.js');
 const {
-  hexId,
-  otlpAttr,
-  otlpSpan,
   uniqueTraceStream,
   ingestSpansAndWait,
   deleteTraceStream,
 } = require('../../../pages/tracesPages/tracesFixtures.js');
 
 const LIMIT_HOURS = 1;
-// The picker and the Traces page word a cut the same way, so a repeat collapses into one toast.
-const LIMIT_TEXT = /exceeds the 1-hour limit/;
 const MINUTE_US = 60 * 1e6;
 const RUN = Date.now().toString(36);
-const apiBase = () =>
-  (process.env.INGESTION_URL || process.env.ZO_BASE_URL || '').replace(/\/+$/, '');
-
-// An OToast carries its variant and message as attributes; a repeat of an open toast adds a count badge instead of a second toast.
-const limitToasts = (page) =>
-  page.locator('[data-test-variant="warning"]').filter({ hasText: LIMIT_TEXT });
-const duplicateBadges = (page) => page.locator('[data-test^="o-toast-count-"]');
-
-async function expectOneLimitToast(page) {
-  await expect(limitToasts(page)).toHaveCount(1, { timeout: 20000 });
-  await expect(duplicateBadges(page)).toHaveCount(0);
-  // A second warning with different wording would not match the limit text, so count them all.
-  await expect(page.locator('[data-test-variant="warning"]')).toHaveCount(1);
-}
-
-async function setTracesMaxQueryRange(request, stream, hours) {
-  const response = await request.put(
-    `${apiBase()}/api/${orgId()}/streams/${stream}/settings?type=traces`,
-    { headers: getAuthHeaders(), data: { max_query_range: hours } },
-  );
-  expect(response.status(), `Precondition: max_query_range=${hours} must save on ${stream}`).toBe(200);
-}
-
-function spansFor(nowNs) {
-  return Array.from({ length: 6 }, (_, i) =>
-    otlpSpan({
-      traceId: hexId(16),
-      name: i % 2 ? 'POST /reserve' : 'GET /items',
-      nowNs,
-      agoMs: 60000 + i * 15000,
-      durationNs: 20000000 + i * 1000000,
-      attributes: [otlpAttr('http.status_code', 200)],
-    }),
-  );
-}
 
 test.describe('Relative range cut by a stream query limit says why (#3782)', () => {
   // The limited streams are created once and shared, so the tests run in order on one worker.
@@ -61,12 +20,19 @@ test.describe('Relative range cut by a stream query limit says why (#3782)', () 
   const tracesFree = uniqueTraceStream('clamp_free');
   const tracesLimited = uniqueTraceStream('clamp_lim');
   let pm;
+  let toast;
 
   test.beforeAll(async ({ browser, playwright }) => {
     test.setTimeout(240000);
     const org = process.env.ORGNAME || 'default';
     const nowUs = Math.floor(Date.now() / 60000) * MINUTE_US;
     const rows = Array.from({ length: 6 }, (_, k) => ({ _timestamp: nowUs - (2 + k) * MINUTE_US, seq: k }));
+    const request = await playwright.request.newContext();
+    const nowNs = BigInt(Date.now()) * 1000000n;
+    await ingestSpansAndWait(request, tracesFree, { 'svc-free': QueryLimitToastPage.spansFor(nowNs) });
+    await ingestSpansAndWait(request, tracesLimited, { 'svc-limited': QueryLimitToastPage.spansFor(nowNs) });
+    await request.dispose();
+
     const page = await browser.newPage();
     try {
       const seed = new PageManager(page);
@@ -75,21 +41,14 @@ test.describe('Relative range cut by a stream query limit says why (#3782)', () 
         await seed.logsPage.waitForStreamRowCount(org, stream, rows.length);
       }
       await seed.logsPage.setStreamMaxQueryRangeViaApi(logsLimited, LIMIT_HOURS);
+      await seed.logsPage.setStreamMaxQueryRangeViaApi(tracesLimited, LIMIT_HOURS, 'traces');
     } finally {
       await page.close();
     }
-
-    const request = await playwright.request.newContext();
-    const nowNs = BigInt(Date.now()) * 1000000n;
-    await ingestSpansAndWait(request, tracesFree, { 'svc-free': spansFor(nowNs) });
-    await ingestSpansAndWait(request, tracesLimited, { 'svc-limited': spansFor(nowNs) });
-    await setTracesMaxQueryRange(request, tracesLimited, LIMIT_HOURS);
-    await request.dispose();
   });
 
   test.afterAll(async ({ browser, playwright }) => {
     const request = await playwright.request.newContext();
-    await setTracesMaxQueryRange(request, tracesLimited, 0).catch(() => {});
     await deleteTraceStream(request, tracesFree).catch(() => {});
     await deleteTraceStream(request, tracesLimited).catch(() => {});
     await request.dispose();
@@ -98,6 +57,7 @@ test.describe('Relative range cut by a stream query limit says why (#3782)', () 
     try {
       const cleanup = new PageManager(page);
       await cleanup.logsPage.setStreamMaxQueryRangeViaApi(logsLimited, 0).catch(() => {});
+      await cleanup.logsPage.setStreamMaxQueryRangeViaApi(tracesLimited, 0, 'traces').catch(() => {});
       await cleanup.logsPage.deleteStream(logsFree);
       await cleanup.logsPage.deleteStream(logsLimited);
     } finally {
@@ -109,6 +69,7 @@ test.describe('Relative range cut by a stream query limit says why (#3782)', () 
     testLogger.testStart(testInfo.title, testInfo.file);
     await navigateToBase(page);
     pm = new PageManager(page);
+    toast = new QueryLimitToastPage(page);
   });
 
   test.afterEach(async ({}, testInfo) => {
@@ -121,7 +82,7 @@ test.describe('Relative range cut by a stream query limit says why (#3782)', () 
     }, async ({ page }) => {
       await pm.logsPage.openLogsWithParams(logsLimited, { period: '6h' });
 
-      await expectOneLimitToast(page);
+      await toast.expectOneLimitToast();
       await expect(pm.dateTimePickerPage.triggerBtn).toContainText('Past 1 Hour', { timeout: 20000 });
     });
 
@@ -130,11 +91,12 @@ test.describe('Relative range cut by a stream query limit says why (#3782)', () 
     }, async ({ page }) => {
       await pm.logsPage.openLogsWithParams(logsFree, { period: '6h' });
       await expect(pm.dateTimePickerPage.triggerBtn).toContainText('Past 6 Hours', { timeout: 20000 });
-      await expect(limitToasts(page)).toHaveCount(0);
+      await toast.expectNoLimitToast();
 
+      await toast.armWarningRecorder();
       await pm.logsPage.selectStream(logsLimited, 5, 0, true);
 
-      await expectOneLimitToast(page);
+      await toast.expectRecordedOneLimitToast();
       await expect(pm.dateTimePickerPage.triggerBtn).toContainText('Past 1 Hour', { timeout: 20000 });
     });
 
@@ -149,7 +111,7 @@ test.describe('Relative range cut by a stream query limit says why (#3782)', () 
       await pm.dateTimePickerPage.closePickerWithEscape();
 
       await expect(pm.dateTimePickerPage.triggerBtn).toContainText('Past 15 Minutes');
-      await expect(limitToasts(page)).toHaveCount(0);
+      await toast.expectNoLimitToast();
     });
   });
 
@@ -159,7 +121,7 @@ test.describe('Relative range cut by a stream query limit says why (#3782)', () 
     }, async ({ page }) => {
       await pm.tracesPage.openSpansTab(tracesLimited, '6h');
 
-      await expectOneLimitToast(page);
+      await toast.expectOneLimitToast();
       await expect(pm.tracesPage.getDateTimeButton()).toContainText('Past 1 Hour', { timeout: 20000 });
     });
 
@@ -168,11 +130,12 @@ test.describe('Relative range cut by a stream query limit says why (#3782)', () 
     }, async ({ page }) => {
       await pm.tracesPage.openSpansTab(tracesFree, '6h');
       await expect(pm.tracesPage.getDateTimeButton()).toContainText('Past 6 Hours');
-      await expect(limitToasts(page)).toHaveCount(0);
+      await toast.expectNoLimitToast();
 
+      await toast.armWarningRecorder();
       await pm.tracesPage.selectTraceStream(tracesLimited);
 
-      await expectOneLimitToast(page);
+      await toast.expectRecordedOneLimitToast();
       await expect(pm.tracesPage.getDateTimeButton()).toContainText('Past 1 Hour', { timeout: 20000 });
     });
 
@@ -187,7 +150,7 @@ test.describe('Relative range cut by a stream query limit says why (#3782)', () 
       await pm.dateTimePickerPage.closePickerWithEscape();
 
       await expect(pm.tracesPage.getDateTimeButton()).toContainText('Past 15 Minutes');
-      await expect(limitToasts(page)).toHaveCount(0);
+      await toast.expectNoLimitToast();
     });
   });
 });

@@ -26473,7 +26473,9 @@
     },
     "dateTimeRange": {
       "searchTimezonePlaceholder": "ابحث في المنطقة الزمنية...",
-      "noTimezonesFound": "لم يتم العثور على مناطق زمنية"
+      "noTimezonesFound": "لم يتم العثور على مناطق زمنية",
+      "previousYear": "السنة السابقة",
+      "nextYear": "السنة التالية"
     },
     "pagination": {
       "pagination": "تقسيم الصفحات",

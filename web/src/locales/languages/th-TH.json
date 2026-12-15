@@ -26471,7 +26471,9 @@
     },
     "dateTimeRange": {
       "searchTimezonePlaceholder": "Search timezone...",
-      "noTimezonesFound": "No timezones found"
+      "noTimezonesFound": "No timezones found",
+      "previousYear": "ปีก่อนหน้า",
+      "nextYear": "ปีถัดไป"
     },
     "pagination": {
       "pagination": "Pagination",

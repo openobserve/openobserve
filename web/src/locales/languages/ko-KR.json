@@ -26473,7 +26473,9 @@
     },
     "dateTimeRange": {
       "searchTimezonePlaceholder": "시간대 검색...",
-      "noTimezonesFound": "시간대를 찾을 수 없음"
+      "noTimezonesFound": "시간대를 찾을 수 없음",
+      "previousYear": "이전 연도",
+      "nextYear": "다음 연도"
     },
     "pagination": {
       "pagination": "페이지네이션",
