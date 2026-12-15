@@ -1,6 +1,9 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, beforeAll, afterAll } from "vitest";
 import { mount, flushPromises } from "@vue/test-utils";
+import { nextTick } from "vue";
 import i18n from "@/locales";
+
+let uuidSeq = 0;
 
 // Stub route guard and utils before router/component are imported
 vi.mock("@/utils/zincutils", async (importOriginal) => {
@@ -9,7 +12,7 @@ vi.mock("@/utils/zincutils", async (importOriginal) => {
     ...actual,
     // minimal overrides used in Quota.vue and router guards
     getImageURL: vi.fn(() => "#"),
-    getUUID: vi.fn(() => "uuid-1"),
+    getUUID: vi.fn(() => `uuid-${++uuidSeq}`),
     routeGuard: vi.fn((_to, _from, next) => next()),
   };
 });
@@ -107,6 +110,7 @@ const mountQuota = async (routeQuery = {}) => {
   await flushPromises();
 
   return mount(Quota, {
+    attachTo: document.body,
     global: {
       plugins: [i18n, router, store],
       stubs: {
@@ -149,5 +153,160 @@ describe("Quota role limits tab under a locked rbac license", () => {
     expect(wrapper.find('[data-test="quota-role-limits-license-denied"]').exists()).toBe(true);
     wrapper.unmount();
     store.state.zoConfig = saved;
+  });
+});
+
+const placeCaretAtEnd = (el) => {
+  const range = document.createRange();
+  range.selectNodeContents(el);
+  range.collapse(false);
+  const sel = window.getSelection();
+  sel.removeAllRanges();
+  sel.addRange(range);
+};
+
+// jsdom does not type, so do the caret move a browser makes after inserting a character.
+const typeChar = async (el, ch) => {
+  const sel = window.getSelection();
+  let text = el.firstChild;
+  if (!text) {
+    text = document.createTextNode("");
+    el.appendChild(text);
+  }
+  const offset =
+    sel.anchorNode === text ? sel.anchorOffset : sel.anchorNode === el ? 0 : text.length;
+  text.insertData(offset, ch);
+  const range = document.createRange();
+  range.setStart(text, offset + 1);
+  range.collapse(true);
+  sel.removeAllRanges();
+  sel.addRange(range);
+  el.dispatchEvent(new Event("input", { bubbles: true }));
+  await nextTick();
+};
+
+const typeIntoCell = async (el, digits) => {
+  el.setAttribute("tabindex", "0");
+  el.focus();
+  el.textContent = "";
+  el.dispatchEvent(new Event("input", { bubbles: true }));
+  await nextTick();
+  placeCaretAtEnd(el);
+  for (const [i, ch] of [...digits].entries()) {
+    await typeChar(el, ch);
+    const sel = window.getSelection();
+    expect(el.textContent.trim()).toBe(digits.slice(0, i + 1));
+    expect(el.contains(sel.anchorNode)).toBe(true);
+    const end =
+      sel.anchorNode.nodeType === Node.TEXT_NODE ? sel.anchorNode.length : el.childNodes.length;
+    expect(sel.anchorOffset).toBe(end);
+  }
+};
+
+describe("Quota limit cells in edit mode", () => {
+  // jsdom has no innerText, which the cells' input handlers read
+  beforeAll(() => {
+    Object.defineProperty(HTMLElement.prototype, "innerText", {
+      configurable: true,
+      get() {
+        return this.textContent;
+      },
+    });
+  });
+
+  afterAll(() => {
+    delete HTMLElement.prototype.innerText;
+  });
+
+  it("keeps the caret at the end while digits are typed into an API limit cell", async () => {
+    const wrapper = await mountQuota();
+    await flushPromises();
+    wrapper.vm.editTableWithInput();
+    await nextTick();
+    await flushPromises();
+
+    const cell = wrapper.find(".editable-cell");
+    expect(cell.exists()).toBe(true);
+    await typeIntoCell(cell.element, "300");
+
+    expect(cell.element.textContent.trim()).toBe("300");
+    expect(wrapper.vm.changedValues.module_1.list).toBe(300);
+    wrapper.unmount();
+  });
+
+  it("keeps the caret at the end while digits are typed into a role limit cell", async () => {
+    const wrapper = await mountQuota();
+    await flushPromises();
+    await wrapper.vm.updateActiveTab("role-limits");
+    await flushPromises();
+    await wrapper.find('button[data-test^="o2-table-expand-"]').trigger("click");
+    await flushPromises();
+    await flushPromises();
+    wrapper.vm.editTableWithInput();
+    await nextTick();
+    await flushPromises();
+
+    const cell = wrapper.find(".editable-cell");
+    await typeIntoCell(cell.element, "300");
+
+    expect(cell.element.textContent.trim()).toBe("300");
+    expect(Object.values(wrapper.vm.changedValues)[0]).toMatchObject({ list: 300 });
+    wrapper.unmount();
+  });
+
+  it("leaves a focused cell alone while typing and shows the stored number once it blurs", async () => {
+    const wrapper = await mountQuota();
+    await flushPromises();
+    wrapper.vm.editTableWithInput();
+    await nextTick();
+    await flushPromises();
+
+    const el = wrapper.find(".editable-cell").element;
+    await typeIntoCell(el, "007");
+    expect(document.activeElement).toBe(el);
+    expect(el.textContent.trim()).toBe("007");
+    expect(wrapper.vm.changedValues.module_1.list).toBe(7);
+
+    el.blur();
+    await nextTick();
+    expect(el.textContent.trim()).toBe("7");
+    wrapper.unmount();
+  });
+
+  it("drops typed edits on cancel and shows the original value when editing again", async () => {
+    const wrapper = await mountQuota();
+    await flushPromises();
+    wrapper.vm.editTableWithInput();
+    await nextTick();
+    await flushPromises();
+    await typeIntoCell(wrapper.find(".editable-cell").element, "55");
+    expect(wrapper.vm.changedValues.module_1.list).toBe(55);
+
+    wrapper.vm.cancelChanges();
+    await nextTick();
+    expect(wrapper.find(".editable-cell").exists()).toBe(false);
+    wrapper.vm.editTableWithInput();
+    await nextTick();
+    await flushPromises();
+    expect(wrapper.find(".editable-cell").element.textContent.trim()).toBe("10");
+    wrapper.unmount();
+  });
+
+  it("follows edits and resets that arrive from outside while the cell is not focused", async () => {
+    const wrapper = await mountQuota();
+    await flushPromises();
+    wrapper.vm.editTableWithInput();
+    await nextTick();
+    await flushPromises();
+
+    const cell = wrapper.find(".editable-cell");
+    expect(cell.element.textContent.trim()).toBe("10");
+    wrapper.vm.changedValues = { module_1: { list: 99 } };
+    await nextTick();
+    expect(cell.element.textContent.trim()).toBe("99");
+    wrapper.vm.changedValues = {};
+    await nextTick();
+    expect(cell.element.textContent.trim()).toBe("10");
+    wrapper.unmount();
   });
 });

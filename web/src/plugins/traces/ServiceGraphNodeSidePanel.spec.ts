@@ -427,6 +427,46 @@ describe("ServiceGraphNodeSidePanel", () => {
   // -------------------------------------------------------------------------
 
   describe("health badge", () => {
+    it("shows no tier for a node with no traffic in the window, as its canvas ring does", () => {
+      wrapper = mountPanel({
+        selectedNode: { ...healthyNode, value: 0 },
+        graphData: { nodes: [{ ...healthyNode, requests: 0, no_traffic: true }], edges: [] },
+      });
+
+      expect(wrapper.find('[data-test="service-health-badge"]').exists()).toBe(false);
+      expect(wrapper.find('[data-test="service-health-none"]').exists()).toBe(true);
+    });
+
+    it("still rates a node with no calls that carries no such mark", () => {
+      wrapper = mountPanel({
+        selectedNode: { ...healthyNode, value: 0 },
+        graphData: { nodes: [{ ...healthyNode, requests: 0 }], edges: [] },
+      });
+
+      expect(wrapper.find('[data-test="service-health-badge"]').text()).toBe("Healthy");
+    });
+
+    it("hides the Traces actions when the host handles none", async () => {
+      wrapper = mountPanel({ tracesNavigable: false });
+      await flushPromises();
+
+      expect(
+        wrapper.find('[data-test="service-graph-side-panel-view-in-traces-btn"]').exists(),
+      ).toBe(false);
+      expect(
+        wrapper.find('[data-test="service-graph-node-panel-view-related-traces-btn"]').exists(),
+      ).toBe(false);
+    });
+
+    it("offers the Traces actions by default", async () => {
+      wrapper = mountPanel();
+      await flushPromises();
+
+      expect(
+        wrapper.find('[data-test="service-graph-node-panel-view-related-traces-btn"]').exists(),
+      ).toBe(true);
+    });
+
     it("should show Healthy badge when error_rate is 0", () => {
       wrapper = mountPanel({ selectedNode: healthyNode });
       const badge = wrapper.find('[data-test="service-health-badge"]');
@@ -2410,6 +2450,67 @@ describe("ServiceGraphNodeSidePanel", () => {
       }
     });
 
+    it.each([
+      { catalogEnv: "staging", fields: ["o2_service_env"], chip: "staging" },
+      { catalogEnv: NO_ENV, fields: ["o2_service_env"], chip: "No env" },
+      { catalogEnv: "", fields: ["o2_service_env"], chip: "prod" },
+      // Without the column the panel is not env-scoped, so the chip keeps the pinned env.
+      { catalogEnv: "staging", fields: [], chip: "prod" },
+    ])(
+      "names $chip in the header chip when the catalog env is '$catalogEnv' and the stream has $fields",
+      async ({ catalogEnv, fields, chip }) => {
+        const previous = config.isEnterprise;
+        config.isEnterprise = "true";
+        getStreamMock.mockResolvedValue({
+          schema: ["service_name", "o2_service_where", ...fields].map((name) => ({
+            name,
+            type: "keyword",
+          })),
+        });
+        vi.mocked(streamTraceRows).mockResolvedValue([
+          { operation_name: "GET /", request_count: 1 },
+        ]);
+        Object.assign(routeQuery, {
+          panel: "operations",
+          panelSvc: "frontend",
+          panelWhere: "k8s:c1/web",
+        });
+        panelVersions.splice(0, panelVersions.length, {
+          version_key: "2.0",
+          version: "2.0",
+          active: true,
+          first_seen: 2,
+          where_key: "k8s:c1/web",
+          where: { kind: "k8s", k8s_cluster: "c1", k8s_namespace: "web" },
+          env: "prod",
+          envs: ["prod", "staging", "default"],
+          env_source: "attribute",
+          signals: {},
+          deploys: [],
+        });
+        try {
+          wrapper = mountPanel({
+            selectedNode: { ...baseNode, where_key: "k8s:c1/web" },
+            catalogEnv,
+          });
+          await flushPromises();
+          await flushPromises();
+          const chipText = wrapper
+            .get('[data-test="svcver-panel-identity"] [data-test="svcver-env-chip"]')
+            .text();
+          expect(chipText).toContain(chip);
+          for (const other of ["prod", "staging", "No env"].filter((env) => env !== chip))
+            expect(chipText).not.toContain(other);
+        } finally {
+          vi.mocked(streamTraceRows).mockReset().mockResolvedValue([]);
+          config.isEnterprise = previous;
+          getStreamMock.mockResolvedValue({ schema: [] });
+          for (const key of Object.keys(routeQuery)) delete routeQuery[key];
+          panelVersions.splice(0);
+        }
+      },
+    );
+
     it("makes no no-spans claim for a picked place while an env filter applies", async () => {
       const previous = config.isEnterprise;
       config.isEnterprise = "true";
@@ -3403,6 +3504,31 @@ describe("ServiceGraphNodeSidePanel dependencies", () => {
       "3 callers: frontend, checkout, load-generator",
     );
     expect(chip("callees").text()).toContain("2 callees →");
+  });
+
+  it("lets the facts row wrap at a narrower panel, so the identity chip keeps its own line", async () => {
+    const facts = () => wrapper.get('[data-test="service-graph-node-panel-facts"]').classes();
+    wrapper = mountPanel({ selectedNode: cart, graphData: cartGraph });
+    await flushPromises();
+    expect(facts()).toContain("flex-nowrap");
+    expect(facts()).not.toContain("flex-wrap");
+
+    await wrapper.setProps({ width: 36 });
+    expect(facts()).toContain("flex-wrap");
+    expect(facts()).not.toContain("flex-nowrap");
+  });
+
+  it("lets the dependency chips wrap at a narrower panel, so none is clipped", async () => {
+    const group = () =>
+      wrapper.get('[data-test="service-graph-node-panel-dependencies"]').classes();
+    wrapper = mountPanel({ selectedNode: cart, graphData: cartGraph });
+    await flushPromises();
+    expect(group()).toContain("flex-nowrap");
+    expect(group()).not.toContain("flex-wrap");
+
+    await wrapper.setProps({ width: 36 });
+    expect(group()).toContain("flex-wrap");
+    expect(group()).not.toContain("flex-nowrap");
   });
 
   it("names the peer when a direction has exactly one edge, and drops an empty direction", async () => {

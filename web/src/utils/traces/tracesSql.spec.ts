@@ -29,6 +29,7 @@ import {
   fieldHasOtherCondition,
   fieldValuesCondition,
   fieldValuesSource,
+  exactTraceId,
   filterHasSubquery,
   hasMultipleStatements,
   hasOwnCondition,
@@ -55,6 +56,41 @@ beforeAll(async () => {
 });
 
 const info = (sql: string) => analyzeTracesSql(sql, parser);
+
+describe("exactTraceId", () => {
+  it.each([
+    ["trace_id='a9'", "a9"],
+    ["trace_id='a;b'", "a;b"],
+    ["trace_id='a--b'", "a--b"],
+    ["trace_id='a;b--c'", "a;b--c"],
+    [` "trace_id"  = 'ABC' `, "ABC"],
+    ["(trace_id = 't-1')", "t-1"],
+    ["trace_id='a''b'", "a'b"],
+  ])("extracts the single ID in %s", (filter, id) => {
+    expect(exactTraceId(filter, parser)).toBe(id);
+  });
+
+  it.each([
+    "trace_id=''",
+    "trace_id=' '",
+    "trace_id='x,y'",
+    "trace_id=123",
+    "trace_id=other_id",
+    "trace_id[0]='abc'",
+    "trace_id='x' OR trace_id='y'",
+    "trace_id='x' AND service_name='bar'",
+    "trace_id IN ('x')",
+    "trace_id LIKE 'x%'",
+    "service_name='x'",
+    "trace_id='x' LIMIT 1",
+    "trace_id='abc') ORDER BY (a",
+    "trace_id='abc' /*",
+    "trace_id='x'; SELECT 1",
+    "trace_id='x",
+  ])("leaves %s on the normal search path", (filter) => {
+    expect(exactTraceId(filter, parser)).toBeNull();
+  });
+});
 
 describe("analyzeTracesSql: top-level WHERE slice", () => {
   it("slices the WHERE of a plain query", () => {

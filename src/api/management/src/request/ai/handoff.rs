@@ -37,7 +37,6 @@ use openobserve_core::ai_chat::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use utoipa::ToSchema;
 
 use super::{
     branch::{carried_and_own_turns, cut_at, cut_error_response},
@@ -58,12 +57,12 @@ const SUMMARY_TIMEOUT: Duration = Duration::from_secs(180);
 const EMPTY_TURN_NOTICE: &str = "I wasn't able to produce an answer for that.";
 
 /// `POST` body: the newest answer the summary covers.
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize)]
 pub struct HandoffSummaryRequest {
     pub through_turn_id: String,
 }
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
 pub struct HandoffSummaryResponse {
     /// The prompt for a coding agent; secrets read `[redacted]`.
     pub text: String,
@@ -138,38 +137,6 @@ impl Summary<'_> {
     }
 }
 
-/// HandoffSummaryAiChat
-#[utoipa::path(
-    post,
-    path = "/{org_id}/ai/chats/{session_id}/handoff_summary",
-    context_path = "/api",
-    tag = "AI",
-    operation_id = "HandoffSummaryAiChat",
-    summary = "Summarise one of your AI conversations as a prompt for a coding agent",
-    description = "Builds the conversation's transcript through the answer of `through_turn_id` \
-                   (questions, each step's query and the answers, never result rows), redacts \
-                   secrets, and asks the AI service for a self-contained prompt. Charged as one \
-                   assistant turn; nothing is stored. Only the conversation's owner may call it, \
-                   and not while an answer is running.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("session_id" = String, Path, description = "Chat session ID"),
-    ),
-    request_body(content = inline(HandoffSummaryRequest), content_type = "application/json"),
-    responses(
-        (status = 200, description = "The summary", body = inline(HandoffSummaryResponse)),
-        (status = 400, description = "Invalid body", body = Object),
-        (status = 402, description = "AI credits exhausted", body = Object),
-        (status = 404, description = "Unknown conversation or turn", body = Object),
-        (status = 409, description = "An answer is still running (`code: turn_busy`)", body = Object),
-        (status = 412, description = "Paid usage needs organization consent", body = Object),
-        (status = 415, description = "The body is not JSON", body = Object),
-        (status = 502, description = "The AI service could not answer", body = Object),
-        (status = 503, description = "History temporarily unreadable", body = Object),
-    ),
-    extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "create"})), ("x-o2-mcp" = json!({"enabled": false})))
-)]
 pub async fn handoff_summary(
     Path((org_id, session_id)): Path<(String, String)>,
     in_req: axum::extract::Request,

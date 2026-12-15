@@ -25,34 +25,20 @@ import type { TranslateFn } from "@/types/i18n";
 export const NAME_MAX = 100;
 export const GOAL_MAX = 4000;
 
-export const TRIGGER_KINDS = ["person", "alert", "incident"] as const;
-
 export const makeAutoResolveSavedSchema = (t: TranslateFn) =>
-  z
-    .object({
-      name: z
-        .string()
-        .trim()
-        .min(1, t("autoresolve.saved.form.nameRequired"))
-        .max(NAME_MAX, t("autoresolve.saved.form.tooLong", { max: NAME_MAX })),
-      goal: z
-        .string()
-        .trim()
-        .min(1, t("autoresolve.saved.form.goalRequired"))
-        .max(GOAL_MAX, t("autoresolve.saved.form.tooLong", { max: GOAL_MAX })),
-      connection_ids: z.array(z.string()).min(1, t("autoresolve.connectionPicker.chooseOne")),
-      trigger_kind: z.enum(TRIGGER_KINDS),
-      trigger_alert_id: z.string(),
-    })
-    .superRefine((value, ctx) => {
-      if (value.trigger_kind !== "person" && !value.trigger_alert_id) {
-        ctx.addIssue({
-          code: "custom",
-          path: ["trigger_alert_id"],
-          message: t("autoresolve.saved.form.alertRequired"),
-        });
-      }
-    });
+  z.object({
+    name: z
+      .string()
+      .trim()
+      .min(1, t("autoresolve.saved.form.nameRequired"))
+      .max(NAME_MAX, t("autoresolve.saved.form.tooLong", { max: NAME_MAX })),
+    goal: z
+      .string()
+      .trim()
+      .min(1, t("autoresolve.saved.form.goalRequired"))
+      .max(GOAL_MAX, t("autoresolve.saved.form.tooLong", { max: GOAL_MAX })),
+    connection_ids: z.array(z.string()).min(1, t("autoresolve.connectionPicker.chooseOne")),
+  });
 
 export type AutoResolveSavedFormValues = z.infer<ReturnType<typeof makeAutoResolveSavedSchema>>;
 
@@ -72,18 +58,15 @@ export function runConnectionRefs(run: AutoResolveRun): AutoResolveConnectionRef
 export const removedRunConnections = (run: AutoResolveRun): AutoResolveConnectionRef[] =>
   runConnectionRefs(run).filter((c) => c.removed === true);
 
-/** A run's goal, its chosen option's live connections, and its trigger kind and alert. */
+/** A run's goal and its chosen option's live connections. */
 function fromRunDefaults(run: AutoResolveRun): AutoResolveSavedFormValues {
   const removed = new Set(removedRunConnections(run).map((c) => c.id));
-  const kind = run.trigger.kind;
   return {
     name: run.goal.split("\n")[0].trim().slice(0, NAME_MAX),
     goal: run.goal,
     connection_ids: runConnectionRefs(run)
       .map((c) => c.id)
       .filter((id) => !removed.has(id)),
-    trigger_kind: kind === "alert" || kind === "incident" ? kind : "person",
-    trigger_alert_id: run.trigger.alert_id ?? "",
   };
 }
 
@@ -97,10 +80,8 @@ export function autoresolveSavedDefaults(source: {
       name: saved.name,
       goal: saved.goal,
       connection_ids: saved.connections.map((c) => c.id),
-      trigger_kind: saved.trigger.kind,
-      trigger_alert_id: saved.trigger.alert_id ?? "",
     };
   }
   if (run) return fromRunDefaults(run);
-  return { name: "", goal: "", connection_ids: [], trigger_kind: "person", trigger_alert_id: "" };
+  return { name: "", goal: "", connection_ids: [] };
 }

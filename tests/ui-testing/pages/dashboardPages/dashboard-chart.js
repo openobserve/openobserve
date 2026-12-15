@@ -483,6 +483,18 @@ export default class ChartTypeSelector {
     await searchInput.fill(fieldName);
   }
 
+  /** Search `fieldName`, hover its row and return its add-to-axis chip (e.g. "b" for Breakdown). */
+  async revealFieldAxisButton(fieldName, axis) {
+    await this.searchField(fieldName);
+    const row = this.fieldListRow(fieldName);
+    const button = this.fieldAddButton(fieldName, axis);
+    await expect(async () => {
+      await row.hover({ timeout: 5000 });
+      await button.waitFor({ state: "visible", timeout: 2000 });
+    }).toPass({ timeout: 15000 });
+    return button;
+  }
+
   /**
    * Clear the field search input.
    */

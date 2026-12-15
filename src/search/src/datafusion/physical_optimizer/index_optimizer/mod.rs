@@ -51,7 +51,7 @@ use crate::datafusion::{
         topn::is_simple_topn,
         utils::is_complex_plan,
     },
-    physical_plan::{aggregate_topk_exec::AggregateTopkExec, empty_exec::NewEmptyExec},
+    physical_plan::empty_exec::NewEmptyExec,
 };
 
 /// this use in query follower to generate [`IndexOptimizeMode`]
@@ -279,19 +279,12 @@ impl TreeNodeRewriter for LeaderIndexOptimizer {
 #[derive(Debug)]
 struct IndexOptimizerRewrite {
     index_optimizer_mode: IndexOptimizeMode,
-    remove_aggregate_topk: bool,
 }
 
 impl IndexOptimizerRewrite {
     fn new(index_optimizer_mode: IndexOptimizeMode) -> Self {
-        // SimpleTopN produces one partial aggregate row per (file, group key).
-        // AggregateTopkExec ranks those individual rows before the final aggregate can merge
-        // duplicate group keys, so the two optimizations cannot safely be combined.
-        let remove_aggregate_topk =
-            matches!(index_optimizer_mode, IndexOptimizeMode::SimpleTopN(..));
         IndexOptimizerRewrite {
             index_optimizer_mode,
-            remove_aggregate_topk,
         }
     }
 }
@@ -300,10 +293,6 @@ impl TreeNodeRewriter for IndexOptimizerRewrite {
     type Node = Arc<dyn ExecutionPlan>;
 
     fn f_up(&mut self, node: Arc<dyn ExecutionPlan>) -> Result<Transformed<Self::Node>> {
-        if self.remove_aggregate_topk && node.downcast_ref::<AggregateTopkExec>().is_some() {
-            return Ok(Transformed::yes(node.children()[0].clone()));
-        }
-
         if let Some(remote) = node.downcast_ref::<RemoteScanExec>() {
             let remote = Arc::new(
                 remote
@@ -480,7 +469,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_leader_rule_topn_removes_conflicting_aggregate_topk() {
+    async fn test_leader_rule_topn_keeps_aggregate_topk_above_partial_reduce() {
         let schema = Arc::new(Schema::new(vec![
             Field::new("_timestamp", DataType::Int64, false),
             Field::new("name", DataType::Utf8, false),
@@ -511,19 +500,19 @@ mod tests {
         let plan = ctx.state().create_logical_plan(sql).await.unwrap();
         let plan = ctx.state().create_physical_plan(&plan).await.unwrap();
 
-        let plan_before_index_optimizer = displayable(plan.as_ref()).indent(true).to_string();
-        assert!(
-            plan_before_index_optimizer.contains("AggregateTopkExec"),
-            "the regression setup must contain AggregateTopkExec before SimpleTopN is selected:\n{plan_before_index_optimizer}"
-        );
-
         let plan = LeaderIndexOptimizerRule::new(index_fields)
             .optimize(plan, &ConfigOptions::new())
             .unwrap();
-        let plan_after_index_optimizer = displayable(plan.as_ref()).indent(true).to_string();
+        let shown = displayable(plan.as_ref()).indent(true).to_string();
+        let lines: Vec<&str> = shown.lines().collect();
+        let topk = lines
+            .iter()
+            .position(|line| line.contains("AggregateTopkExec"))
+            .unwrap_or_else(|| panic!("SimpleTopN must keep AggregateTopkExec:\n{shown}"));
+        // SimpleTopN emits rows per file; only PartialReduce merges them before the cut.
         assert!(
-            !plan_after_index_optimizer.contains("AggregateTopkExec"),
-            "SimpleTopN must not truncate file-local rows before the final aggregate:\n{plan_after_index_optimizer}"
+            lines[topk + 1].contains("AggregateExec: mode=PartialReduce"),
+            "AggregateTopkExec must read merged groups:\n{shown}"
         );
 
         let remote_scan = get_remote_scan(plan);

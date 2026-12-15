@@ -848,28 +848,14 @@ describe("freeTextFilter", () => {
       });
     });
 
-    it("keeps _original and _all_values after removeSchemaFields strips them", () => {
+    it("keeps _all_values after removeSchemaFields strips it", () => {
       const { removeSchemaFields } = useStreams((i18nInstance.global as any).t);
-      const original = removeSchemaFields({
-        name: "s",
-        schema: [
-          utf8("_timestamp"),
-          { name: "code", type: "Int64" },
-          utf8("_original"),
-          utf8("_o2_id"),
-        ],
-        settings: { index_original_data: true },
-      });
       const allValues = removeSchemaFields({
         name: "s",
         schema: [utf8("_timestamp"), utf8("_all_values")],
         settings: { index_all_values: true },
       });
-      expect(original.schema.map((f: { name: string }) => f.name)).toEqual(["_timestamp", "code"]);
-      expect(streamTextTarget(original, [])).toEqual({
-        mode: "fts",
-        fields: ["_original"],
-      });
+      expect(allValues.schema.map((f: { name: string }) => f.name)).toEqual(["_timestamp"]);
       expect(streamTextTarget(allValues, [])).toEqual({
         mode: "fts",
         fields: ["_all_values"],

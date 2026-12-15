@@ -100,6 +100,35 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             @added="reread"
           />
 
+          <div v-if="run.state === 'waiting_analysis'" class="flex flex-col gap-2">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <p
+                role="status"
+                class="text-text-body m-0 text-sm"
+                data-test="autoresolve-run-waiting-analysis"
+              >
+                {{ t("autoresolve.run.waitingAnalysis") }}
+              </p>
+              <OButton
+                variant="ghost"
+                size="sm-action"
+                :loading="decline.isPending.value"
+                data-test="autoresolve-run-cancel-waiting"
+                @click="onDecline"
+              >
+                {{ t("autoresolve.run.cancel") }}
+              </OButton>
+            </div>
+            <OInlineNotice
+              v-if="actionNotice"
+              :variant="actionNotice.variant"
+              wrap
+              :text="actionNotice.text"
+              class="self-start"
+              data-test="autoresolve-run-cancel-waiting-notice"
+            />
+          </div>
+
           <section
             v-if="run.state === 'investigating'"
             class="flex flex-col gap-2"
@@ -382,7 +411,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     class="flex min-w-0 flex-col items-start gap-0.5"
                     data-test="autoresolve-run-declined-fact"
                   >
-                    <span>{{ t("autoresolve.run.facts.declinedBy") }}</span>
+                    <span>{{
+                      t(
+                        cancelledWait
+                          ? "autoresolve.run.facts.cancelledBy"
+                          : "autoresolve.run.facts.declinedBy",
+                      )
+                    }}</span>
                     <OUserCell :value="declinedFact.by" />
                     <OTimeCell :value="declinedFact.atUs" unit="us" :timezone="timezone" />
                   </span>
@@ -534,6 +569,7 @@ import {
   CORRECTION_KIND_KEY,
   deadlineText,
   investigationSummary,
+  isCancelledWait,
   namesSentence,
   needsText,
   removedChips,
@@ -744,6 +780,9 @@ const outcomeCardError = computed(() => {
   return current.outcome?.error?.trim() || null;
 });
 
+// A cancelled wait is declined too, but it has no plan anyone declined.
+const cancelledWait = computed(() => !!run.value && isCancelledWait(run.value));
+
 const stateNotice = computed<{ variant: InlineNoticeVariant; text: I18nText } | null>(() => {
   const current = run.value;
   if (!current) return null;
@@ -793,6 +832,9 @@ const stateNotice = computed<{ variant: InlineNoticeVariant; text: I18nText } | 
       return current.plan?.options.some((o) => o.steps.some((s) => s.state === "done"))
         ? { variant: "warning", text: t("autoresolve.run.notice.held") }
         : null;
+    case "declined":
+      // A cancelled wait has no request card, so the server's reason says how the run ended.
+      return cancelledWait.value && reason ? { variant: "warning", text: reason } : null;
     default:
       return null;
   }
@@ -915,6 +957,7 @@ const checkFact = computed(() => {
       return t("autoresolve.run.facts.checkMet");
     case "worse":
       return t("autoresolve.run.facts.checkNotMet");
+    case "waiting_analysis":
     case "investigating":
     case "waiting_approval":
     case "proceeding":
@@ -1137,11 +1180,9 @@ const timeline = computed<TimelineEntry[]>(() => {
     ...(current.corrections ?? []).map(correctionEvidence),
     ...(current.added_connections ?? []).map(addedEvidence),
   ];
-  // A first investigation still running has no pass to show yet; the main column shows it live.
-  const passes =
-    current.state === "investigating" && !current.planned_at_us
-      ? []
-      : (investigation.value?.passes ?? []);
+  // A run that waits, or whose first investigation still runs, has no pass to show yet.
+  const unplanned = current.state === "waiting_analysis" || current.state === "investigating";
+  const passes = unplanned && !current.planned_at_us ? [] : (investigation.value?.passes ?? []);
   const items: TimelineEntry[] = [
     {
       key: "started",
@@ -1200,7 +1241,12 @@ const timeline = computed<TimelineEntry[]>(() => {
       key: "declined",
       kind: "declined",
       at: declined.atUs,
-      title: t("autoresolve.run.evidence.declined", { name: raw(declined.by) }),
+      title: t(
+        cancelledWait.value
+          ? "autoresolve.run.evidence.cancelled"
+          : "autoresolve.run.evidence.declined",
+        { name: raw(declined.by) },
+      ),
       time: raw(evidenceTime(declined.atUs)),
       variant: "muted",
     });
@@ -1307,7 +1353,13 @@ const onDecline = () => {
       onError: (err: unknown) => {
         actionNotice.value = {
           variant: "error",
-          text: serverMessage(err) || t("autoresolve.run.declineFailed"),
+          text:
+            serverMessage(err) ||
+            t(
+              current.state === "waiting_analysis"
+                ? "autoresolve.run.cancelFailed"
+                : "autoresolve.run.declineFailed",
+            ),
         };
         reread();
       },

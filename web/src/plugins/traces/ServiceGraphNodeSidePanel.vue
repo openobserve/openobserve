@@ -18,7 +18,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   <ODrawer
     bleed
     :open="visible"
-    :width="60"
+    :width="width"
     :seamless="true"
     :modal="false"
     :portal-target="containerEl"
@@ -41,10 +41,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           data-test="service-graph-node-agent-badges"
         />
         <span class="text-text-secondary text-xs">{{ t("serviceVersions.panel.health") }}</span>
-        <span
-          v-if="selectedNode?.health_withheld"
-          class="text-text-muted"
-          data-test="service-health-none"
+        <span v-if="healthWithheld" class="text-text-muted" data-test="service-health-none"
           >{{ raw("—") }}<OTooltip :content="t('serviceVersions.catalog.healthNoTraffic')"
         /></span>
         <OTag
@@ -82,6 +79,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           >
           <!-- Held while the schema decides the place and env scope, so the handoff never drops them. -->
           <ODropdownItem
+            v-if="tracesNavigable"
             :disabled="tracesLocked || panelScopePending"
             :focusable-unavailable="tracesLocked"
             :icon-left="tracesLocked ? 'lock' : undefined"
@@ -113,10 +111,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <div
       class="panel-content bg-surface-base dark:bg-graph-panel-scrim flex-1 overflow-x-hidden overflow-y-auto py-2.5"
     >
+      <slot name="before-content" />
       <!-- Own line, held from first paint: the title can't squeeze the chips, and chips that land later move nothing. -->
       <div
         v-if="(versionsEnabled && !isInferred) || dependencies.length || noDependencies"
-        class="px-page-edge flex min-h-8 min-w-0 flex-nowrap items-center gap-2 overflow-hidden pb-2"
+        class="px-page-edge flex min-h-8 min-w-0 items-center gap-2 overflow-hidden pb-2"
+        :class="width < 60 ? 'flex-wrap' : 'flex-nowrap'"
         data-test="service-graph-node-panel-facts"
       >
         <div
@@ -132,7 +132,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           >
           <template v-else-if="headerIdentity">
             <span v-if="!placeWithoutSpans" class="flex min-w-0 shrink"
-              ><ServiceEnvChip :identity="headerIdentity" :service="headerIdentity.service_name"
+              ><ServiceEnvChip
+                :identity="headerIdentity"
+                :service="headerIdentity.service_name"
+                :shown-env="headerShownEnv"
             /></span>
             <span class="flex min-w-0 shrink">
               <ODimensionChip
@@ -162,13 +165,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             data-test="svcver-panel-identity-loading"
           />
         </div>
-        <span v-if="identityShown && graphKnown" class="flex h-4 shrink-0" aria-hidden="true"
+        <span
+          v-if="identityShown && graphKnown"
+          class="h-4 shrink-0"
+          :class="width < 60 ? 'hidden' : 'flex'"
+          aria-hidden="true"
           ><OSeparator vertical
         /></span>
         <div
           v-if="graphKnown"
           role="group"
-          class="flex shrink-0 flex-nowrap items-center gap-1.5"
+          class="flex items-center gap-1.5"
+          :class="width < 60 ? 'max-w-full min-w-0 flex-wrap' : 'shrink-0 flex-nowrap'"
           :aria-label="t('assistant.entry.dependencies')"
           data-test="service-graph-node-panel-dependencies"
         >
@@ -253,7 +261,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <div class="flex-1" />
 
           <!-- View in Traces button -->
-          <OTooltip v-if="tracesLocked" :content="tracesLockedReason">
+          <OTooltip v-if="tracesNavigable && tracesLocked" :content="tracesLockedReason">
             <span class="inline-flex">
               <OButton
                 variant="ghost-primary"
@@ -269,7 +277,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             </span>
           </OTooltip>
           <OButton
-            v-else
+            v-else-if="tracesNavigable"
             variant="ghost-primary"
             size="sm"
             data-test="service-graph-side-panel-view-in-traces-btn"
@@ -556,7 +564,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 pagination="none"
                 @sort-change="(p: any) => handleSortChange(p.column)"
                 v-on="
-                  tracesLocked
+                  tracesLocked || !tracesNavigable
                     ? {}
                     : {
                         rowClick: (row: any) =>
@@ -601,7 +609,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   />
                 </template>
                 <template #cell-hover-actions="{ row, column, active }">
-                  <span v-if="active && tracesLocked" class="inline-flex" @click.stop>
+                  <span
+                    v-if="active && tracesNavigable && tracesLocked"
+                    class="inline-flex"
+                    @click.stop
+                  >
                     <OButton
                       variant="ghost"
                       size="icon"
@@ -614,7 +626,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     <OTooltip :content="tracesLockedReason" />
                   </span>
                   <OButton
-                    v-else-if="active"
+                    v-else-if="active && tracesNavigable"
                     variant="ghost"
                     size="icon"
                     data-test="service-graph-side-panel-view-traces-btn"
@@ -811,7 +823,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 pagination="none"
                 @sort-change="(p: any) => handleSortChange(p.column)"
                 v-on="
-                  tracesLocked
+                  tracesLocked || !tracesNavigable
                     ? {}
                     : {
                         rowClick: (row: any) =>
@@ -824,7 +836,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 "
               >
                 <template #cell-hover-actions="{ row, column, active }">
-                  <span v-if="active && tracesLocked" class="inline-flex" @click.stop>
+                  <span
+                    v-if="active && tracesNavigable && tracesLocked"
+                    class="inline-flex"
+                    @click.stop
+                  >
                     <OButton
                       variant="ghost"
                       size="icon"
@@ -837,7 +853,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     <OTooltip :content="tracesLockedReason" />
                   </span>
                   <OButton
-                    v-else-if="active"
+                    v-else-if="active && tracesNavigable"
                     variant="ghost"
                     size="icon"
                     :data-test="`service-graph-side-panel-${cfg.id}-view-traces-btn`"
@@ -1463,6 +1479,16 @@ export default defineComponent({
       type: Object as PropType<HTMLElement | null>,
       default: null,
     },
+    // False where the host handles no `view-traces`, so the action is hidden rather than dead.
+    tracesNavigable: {
+      type: Boolean,
+      default: true,
+    },
+    // Percent of the viewport; a panel with no charts to show can leave more of the graph in view.
+    width: {
+      type: Number,
+      default: 60,
+    },
     agentScope: {
       type: Object as PropType<{
         name: string;
@@ -1767,6 +1793,8 @@ export default defineComponent({
     const headerIdentity = computed(
       () => versionedIdentity.value ?? (versionCount.value ? undefined : unversionedIdentity.value),
     );
+    // An env-scoped panel counts only the picked env, so its chip names that env (NO_ENV shows No env).
+    const headerShownEnv = computed(() => panelEnvKey.value || undefined);
     const headerVersion = computed(() =>
       versionedIdentity.value
         ? versionImageLabel(
@@ -2760,6 +2788,14 @@ export default defineComponent({
       };
     });
 
+    // The canvas draws a grey, tier-less ring for a node with no traffic in the window; the badge agrees.
+    const healthWithheld = computed(() => {
+      const node = props.selectedNode;
+      if (node?.health_withheld) return true;
+      const loaded = props.graphData?.nodes?.find((n: any) => n.id === node?.id);
+      return !!node && !!(loaded ?? node).no_traffic;
+    });
+
     // Computed: Service Health
     const serviceHealth = computed(() => {
       if (!props.selectedNode) {
@@ -3733,6 +3769,7 @@ export default defineComponent({
       placeNoSpansText,
       serviceMetrics,
       serviceHealth,
+      healthWithheld,
       isAllStreamsSelected,
       isInferred,
       isGenAiNode,
@@ -3772,6 +3809,7 @@ export default defineComponent({
       versionsTabScope,
       versionsAutoPick,
       headerIdentity,
+      headerShownEnv,
       headerVersion,
       pickedPlace,
       identityNotReported,

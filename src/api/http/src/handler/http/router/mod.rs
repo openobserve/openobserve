@@ -2026,7 +2026,8 @@ fn autoresolve_routes(router: Router) -> Router {
         .route("/v2/{org_id}/autoresolve/runs/{run_id}/steps/{step_id}/result", post(autoresolve::internal::post_step_result))
         .route("/v2/{org_id}/autoresolve/saved", get(autoresolve::saved::list_saved).post(autoresolve::saved::create_saved))
         .route("/v2/{org_id}/autoresolve/saved/{autoresolve_id}", get(autoresolve::saved::get_saved).put(autoresolve::saved::update_saved).delete(autoresolve::saved::delete_saved))
-        .route("/v2/{org_id}/autoresolve/saved/{autoresolve_id}/trigger", post(autoresolve::saved::set_saved_trigger))
+        .route("/v2/{org_id}/autoresolve/saved/{autoresolve_id}/triggers", post(autoresolve::saved::add_saved_trigger))
+        .route("/v2/{org_id}/autoresolve/saved/{autoresolve_id}/triggers/{trigger_id}", put(autoresolve::saved::set_saved_trigger_enabled).delete(autoresolve::saved::remove_saved_trigger))
         .route("/v2/{org_id}/autoresolve/saved/{autoresolve_id}/run", post(autoresolve::saved::run_saved))
         .route("/v2/{org_id}/autoresolve/saved/{autoresolve_id}/corrections", get(autoresolve::saved::list_corrections))
         .route("/v2/{org_id}/autoresolve/saved/{autoresolve_id}/corrections/{correction_id}", delete(autoresolve::saved::remove_correction))
@@ -4417,6 +4418,132 @@ mod tests {
             "these routes take a parameter straight after /api/ and will panic \
              every router pod at startup; give them a static segment such as \
              /api/v2/: {offenders:?}"
+        );
+    }
+
+    /// A static `/api/<segment>/` route wins over `/api/{org_id}/...`, so an org named
+    /// `<segment>` would lose its own API (issue 17884: `status_pages_public`). Every such
+    /// segment must be a reserved org id, so auto-provisioning cannot create that org.
+    #[test]
+    fn static_api_prefixes_are_reserved_org_ids() {
+        let src = include_str!("mod.rs");
+        let (production, _) = src
+            .split_once("\n#[cfg(test)]\nmod tests {")
+            .expect("test module marker moved; this scan would read fixtures as routes");
+        let mut missing: Vec<&str> = production
+            .match_indices("\"/api/")
+            .map(|(i, m)| &production[i + m.len()..])
+            .filter_map(|rest| rest.split(['/', '"']).next())
+            .filter(|seg| !seg.is_empty() && !seg.starts_with('{'))
+            .filter(|seg| {
+                !openobserve_core::organization::RESERVED_ORG_IDS
+                    .iter()
+                    .any(|r| r.eq_ignore_ascii_case(seg))
+            })
+            .collect();
+        missing.sort_unstable();
+        missing.dedup();
+        assert!(
+            missing.is_empty(),
+            "these static /api/ segments shadow the org routes of an org with the same \
+             id; add them to RESERVED_ORG_IDS in src/core/src/organization.rs: {missing:?}"
+        );
+    }
+
+    /// The same rule for routes mounted under `/api` by `.nest`: asks the real `/api`
+    /// table which route each org path reaches when the org id is a static first segment
+    /// that this file registers anywhere, and fails when a static route wins over the
+    /// org route for an id that auto-provisioning still accepts.
+    #[tokio::test]
+    async fn nested_static_segments_are_reserved_org_ids() {
+        let (production, _) = include_str!("mod.rs")
+            .split_once("\n#[cfg(test)]\nmod tests {")
+            .expect("test module marker moved; this scan would read fixtures as routes");
+        let reserved = |seg: &str| {
+            openobserve_core::organization::RESERVED_ORG_IDS
+                .iter()
+                .any(|r| r.eq_ignore_ascii_case(seg))
+        };
+        // Every static first segment of a registered path, with or without `/api/`.
+        let mut segments: Vec<&str> = production
+            .match_indices("\"/")
+            .map(|(i, m)| &production[i + m.len()..])
+            .map(|rest| rest.strip_prefix("api/").unwrap_or(rest))
+            .filter_map(|rest| rest.split(['/', '"']).next())
+            .filter(|seg| {
+                !seg.is_empty()
+                    && seg
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+                    && !reserved(seg)
+            })
+            .collect();
+        segments.sort_unstable();
+        segments.dedup();
+        // Every org route tail, with each path parameter filled in.
+        let mut tails: Vec<String> = production
+            .match_indices("\"/{org_id}/")
+            .filter_map(|(i, m)| production[i + m.len()..].split('"').next())
+            .map(|tail| {
+                tail.split('/')
+                    .map(|part| if part.starts_with('{') { "p" } else { part })
+                    .collect::<Vec<_>>()
+                    .join("/")
+            })
+            .collect();
+        tails.sort_unstable();
+        tails.dedup();
+
+        let app = Router::new()
+            .nest("/api", service_route_table())
+            .layer(middleware::from_fn(
+                |req: Request<Body>, _next: Next| async move {
+                    req.extensions()
+                        .get::<MatchedPath>()
+                        .map(|m| m.as_str().to_owned())
+                        .unwrap_or_default()
+                        .into_response()
+                },
+            ));
+        let matched = |path: String| {
+            let app = app.clone();
+            async move {
+                let req = Request::builder().uri(path).body(Body::empty()).unwrap();
+                let resp = app.oneshot(req).await.unwrap();
+                let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+                    .await
+                    .unwrap();
+                String::from_utf8(body.to_vec()).unwrap()
+            }
+        };
+
+        let mut org_routes = Vec::new();
+        for tail in &tails {
+            let route = matched(format!("/api/probe_org_17884/{tail}")).await;
+            if route.starts_with("/api/{org_id}/") {
+                org_routes.push((tail, route));
+            }
+        }
+        assert!(
+            org_routes.len() > 100,
+            "the probe found only {} org routes; the scan is broken",
+            org_routes.len()
+        );
+        let mut offenders = Vec::new();
+        for seg in &segments {
+            for (tail, org_route) in &org_routes {
+                let route = matched(format!("/api/{seg}/{tail}")).await;
+                if &route != org_route {
+                    offenders.push(format!("{seg}: /api/{seg}/{tail} -> {route:?}"));
+                    break;
+                }
+            }
+        }
+        assert!(
+            offenders.is_empty(),
+            "an org with one of these ids loses its own routes to a static route; add the \
+             id to RESERVED_ORG_IDS in src/core/src/organization.rs:\n{}",
+            offenders.join("\n")
         );
     }
 
