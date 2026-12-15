@@ -726,10 +726,7 @@ mod tests {
             );
         }
         // A subagent's tool span does not say its type; its child spans carry no agent at all.
-        assert_eq!(
-            agent("claude_code.tool", &[sub]),
-            (None, root.clone(), run)
-        );
+        assert_eq!(agent("claude_code.tool", &[sub]), (None, root.clone(), run));
         assert_eq!(
             agent("claude_code.tool.execution", &[]),
             (None, root.clone(), None)

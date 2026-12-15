@@ -330,7 +330,8 @@ mod tests {
     fn test_root_is_the_main_agent_else_the_span_own_agent() {
         let extractor = AgentExtractor;
         let config = GenAiAgentMappingConfig::default();
-        let root = |attrs: &HashMap<String, json::Value>, resource: &HashMap<String, json::Value>| {
+        let root = |attrs: &HashMap<String, json::Value>,
+                    resource: &HashMap<String, json::Value>| {
             let identity = extractor
                 .extract(attrs, resource, &config)
                 .with_emitter_agent(None);
