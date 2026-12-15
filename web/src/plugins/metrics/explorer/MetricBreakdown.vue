@@ -487,6 +487,7 @@ import {
   defineAsyncComponent,
   defineComponent,
   onBeforeUnmount,
+  onErrorCaptured,
   ref,
   watch,
   type ComponentPublicInstance,
@@ -495,6 +496,7 @@ import {
 import { getInstanceByDom, type ECharts } from "echarts/core";
 import { useStore } from "vuex";
 import { raw, useI18nTyped } from "@/types/i18n";
+import { toast } from "@/lib/feedback/Toast/useToast";
 import { useLoadedOrg } from "@/utils/assistant/doorBinding";
 import MetricChartTile, {
   type TileCompare,
@@ -651,14 +653,16 @@ const UNCOUNTED: LabelCounts = {
   values: [],
 };
 
+// Async: the folder picker and its icon set load with the detail view, not with Explore.
+const AddToDashboard = defineAsyncComponent(() => import("../AddToDashboard.vue"));
+
 export default defineComponent({
   name: "MetricBreakdown",
   components: {
     MetricChartTile,
     MetricCardChart,
     MetricOverlayKey,
-    // Async: the folder picker and its icon set load with the detail view, not with Explore.
-    AddToDashboard: defineAsyncComponent(() => import("../AddToDashboard.vue")),
+    AddToDashboard,
     PanelBar,
     OButton,
     OIcon,
@@ -1338,6 +1342,17 @@ export default defineComponent({
       });
       dashboardDialogOpen.value = true;
     };
+
+    // The dialog's chunk loads with this view, so its failure is told on the click that needs it.
+    const dashboardDialogFailed = ref(false);
+    onErrorCaptured((_err, instance) => {
+      if (instance?.$.type === AddToDashboard) dashboardDialogFailed.value = true;
+    });
+    watch([dashboardDialogOpen, dashboardDialogFailed], ([open, failed]) => {
+      if (!open || !failed) return;
+      dashboardDialogOpen.value = false;
+      toast({ variant: "error", message: t("common.errorOccurred") });
+    });
 
     /** The focused chart as a panel: its queries, filters and topk cap included. */
     const openAddToDashboard = () => {

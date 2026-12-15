@@ -3259,7 +3259,11 @@ describe("MetricsExplorer wiring", () => {
       let release!: () => void;
       lazyVisualize.gate = new Promise<void>((r) => (release = r));
       const wrapper = await mountFresh();
+      // A link shared before the pane is ready still carries its chart.
+      const shared = new URL((wrapper.vm as any).shareUrl).searchParams.get("metrics_data");
+      expect(decodeMetricsConfig(shared)?.data.queries[0].query).toBe("up");
       const timeRange = { valueType: "relative", relativeTimePeriod: "1h" };
+      (wrapper.vm as any).onRefresh();
       (wrapper.vm as any).onHistoryLoad({ metricsData: "blob", timeRange, run: false });
       (wrapper.vm as any).onRefresh();
 
@@ -3267,12 +3271,12 @@ describe("MetricsExplorer wiring", () => {
       await settle();
       expect(wrapper.find('[data-test="metrics-visualize-loaded"]').text()).toBe("up");
       expect(lazyVisualize.applyPanelData).toHaveBeenCalledWith("blob", timeRange, false);
-      // The seeded pane runs on mount, so the Refresh is not run a second time.
-      expect(lazyVisualize.runQuery).not.toHaveBeenCalled();
+      // The pane's own first run covers the first Refresh; the one after the pick runs the picked chart.
+      expect(lazyVisualize.runQuery).toHaveBeenCalledTimes(1);
       routerState.query = {};
     });
 
-    it("does not queue a Run while a seeded pane loads, since the pane runs its seed on mount", async () => {
+    it("keeps an explicit Run made while a seeded pane loads, with its cache bypass", async () => {
       routerState.query = {
         mode: "visualize",
         metrics_data: blobFor({ type: "bar", queries: [{ query: "up", fields: {} }] }),
@@ -3280,13 +3284,35 @@ describe("MetricsExplorer wiring", () => {
       let release!: () => void;
       lazyVisualize.gate = new Promise<void>((r) => (release = r));
       const wrapper = await mountFresh();
-      (wrapper.vm as any).onVisualizeRun();
+      (wrapper.vm as any).onVisualizeRunWithoutCache();
 
       release();
       await settle();
       expect(wrapper.find('[data-test="metrics-visualize-loaded"]').text()).toBe("up");
-      expect(lazyVisualize.onUserRun).not.toHaveBeenCalled();
+      expect(lazyVisualize.onUserRun).toHaveBeenCalledTimes(1);
+      expect(lazyVisualize.onUserRun).toHaveBeenCalledWith(expect.anything(), true);
       routerState.query = {};
+    });
+
+    it("waits for a queued history pick to apply before it runs a queued Run", async () => {
+      let release!: () => void;
+      lazyVisualize.gate = new Promise<void>((r) => (release = r));
+      let applied!: () => void;
+      lazyVisualize.applyPanelData.mockReturnValueOnce(new Promise<void>((r) => (applied = r)));
+      const wrapper = await mountFresh();
+      (wrapper.vm as any).setMode("visualize");
+      await settle();
+      const timeRange = { valueType: "relative", relativeTimePeriod: "1h" };
+      (wrapper.vm as any).onHistoryLoad({ metricsData: "blob", timeRange, run: false });
+      (wrapper.vm as any).onVisualizeRun();
+
+      release();
+      await settle();
+      expect(lazyVisualize.applyPanelData).toHaveBeenCalledTimes(1);
+      expect(lazyVisualize.onUserRun).not.toHaveBeenCalled();
+      applied();
+      await settle();
+      expect(lazyVisualize.onUserRun).toHaveBeenCalledTimes(1);
     });
 
     it("does not load the pane in Explore, loads it once across Visualize > Explore > Visualize, and keeps the search", async () => {

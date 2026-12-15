@@ -1815,7 +1815,12 @@ export default defineComponent({
       void selectedDate.value;
       if (mode.value !== "visualize") return window.location.href;
       const url = new URL(window.location.href);
-      const blob = visualizeBlob.value;
+      // While the lazy pane loads, its seed is the chart to share.
+      const blob =
+        visualizeBlob.value ||
+        (visualizeSeed.value
+          ? encodeMetricsConfig(getMetricsConfig({ data: visualizeSeed.value }))
+          : "");
       if (blob) url.searchParams.set("metrics_data", blob);
       else url.searchParams.delete("metrics_data");
       // A shared chart shows the window it was shared with, so a relative range is frozen.
@@ -2615,8 +2620,8 @@ export default defineComponent({
         return;
       }
       if (mode.value !== "visualize") return;
-      // A seeded pane runs its query on mount, so queueing a run would run it twice.
-      if (kind !== "history" && visualizeSeed.value) return;
+      // A seeded pane runs its query on mount, so a refresh would only repeat it.
+      if (kind === "refresh" && visualizeSeed.value && !queuedVisualize.size) return;
       queuedVisualize.delete(kind);
       queuedVisualize.set(kind, call);
     };
@@ -2629,8 +2634,11 @@ export default defineComponent({
         // Same two ticks the pane waits on mount before its panel editor can run.
         await nextTick();
         await nextTick();
-        const pane = visualizeRef.value;
-        if (pane?.onUserRun) calls.forEach((call) => call(pane));
+        // One at a time: a history pick hands its time range over before the next run reads it.
+        for (const call of calls) {
+          const pane = visualizeRef.value;
+          if (pane?.onUserRun) await call(pane);
+        }
       },
       { flush: "post" },
     );
@@ -2639,7 +2647,13 @@ export default defineComponent({
     // A failed pane chunk (offline, or removed by a deploy) shows the load error instead of an endless placeholder and drops the queued calls.
     const visualizeLoadFailed = ref(false);
     onErrorCaptured((_err, instance) => {
-      if (instance?.$.type !== MetricsVisualize) return;
+      const type = instance?.$.type;
+      if (type === AddToDashboard) {
+        convertDialogOpen.value = false;
+        convertDialogMounted.value = false;
+        showErrorNotification(t("common.errorOccurred"));
+      }
+      if (type !== MetricsVisualize) return;
       visualizeLoadFailed.value = true;
       queuedVisualize.clear();
     });
