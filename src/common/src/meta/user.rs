@@ -230,7 +230,7 @@ pub struct UserList {
 }
 
 #[cfg(feature = "cloud")]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum InviteStatus {
     #[serde(rename = "pending")]
     Pending,
@@ -255,7 +255,7 @@ impl From<&OrgInviteStatus> for InviteStatus {
 }
 
 #[cfg(feature = "cloud")]
-#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct UserInvite {
     pub org_name: String,
     pub org_id: String,
@@ -267,7 +267,7 @@ pub struct UserInvite {
 }
 
 #[cfg(feature = "cloud")]
-#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct UserInviteList {
     pub data: Vec<UserInvite>,
 }
