@@ -5494,6 +5494,8 @@
     "removeSchemaField": "إزالة المخطط المعرفة",
     "udsFieldAlreadyInSchema": "حقل أو أكثر محدد هو بالفعل جزء من المخطط المحدد",
     "storeOriginalData": "تخزين البيانات الأصلية",
+    "indexAllValues": "فهرسة جميع القيم",
+    "indexAllValuesTooltip": "فهرسة قيم جميع الحقول للبحث في النص الكامل",
     "flattenLevel": "مستوى السطح المسطح",
     "approxPartition": "استخدم إحصائيات التدفق للتقسيم",
     "dynamicPartition": "تقسيم ديناميكي",
@@ -19439,7 +19441,7 @@
     },
     "collapseFields": "طي الحقول",
     "openFields": "فتح الحقول",
-    "timeRangeUpdated": "النطاق الزمني المحدد لم يتضمن هذا التتبع. تم تحديث النطاق الزمني ليطابق الطابع الزمني للتتبع.",
+    "timeRangeUpdated": "تم تعديل النطاق الزمني ليتطابق مع التتبع.",
     "fetchingTraces": "تحميل تتبعات...",
     "noStream": {
       "title": "اختر تدفقًا لبدء الاستكشاف",

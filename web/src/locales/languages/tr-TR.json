@@ -5494,6 +5494,8 @@
     "removeSchemaField": "Tanımlı Şema Alanlarını Kaldır",
     "udsFieldAlreadyInSchema": "Seçili bir veya daha fazla alan zaten tanımlanmış şemanın bir parçasıdır",
     "storeOriginalData": "Orijinal Verileri Sakla",
+    "indexAllValues": "Tüm değerleri dizinle",
+    "indexAllValuesTooltip": "Tüm alanların değerlerini tam metin olarak dizinler",
     "flattenLevel": "Düzleştir Seviye",
     "approxPartition": "Bölümleme için Akış İstatistiklerini Kullan",
     "dynamicPartition": "Dinamik bölümleme",
@@ -19439,7 +19441,7 @@
     },
     "collapseFields": "Alanları Daralt",
     "openFields": "Alanları aç",
-    "timeRangeUpdated": "Seçilen zaman aralığı bu izi içermiyordu. Zaman aralığı, izin zaman damgasıyla eşleşecek şekilde güncellendi.",
+    "timeRangeUpdated": "Zaman aralığı izle eşleşecek şekilde ayarlandı.",
     "fetchingTraces": "İzler yükleniyor...",
     "noStream": {
       "title": "Keşfetmeye başlamak için bir akış seçin",
