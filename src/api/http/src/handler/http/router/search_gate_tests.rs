@@ -276,10 +276,10 @@ const BACKGROUND_SEARCH_FNS: [(&str, Option<&str>); 8] = [
     ("SearchAdapter", None),
 ];
 
-const SEARCH_ENTRY: &str = r"\b(?:\w+::)*(?:search|search_service|SearchService|core_promql|promql_service)::(?:search::)?(?:search|search_with|search_request|search_multi|time_windows|estimate_scan_size)\(|\bgrpc_search\(|\bstream_(?:multi_)?search\(|eval_jobs::search::execute|execute_training_query\(|\bsearch_by_partitions\(|\bpatterns::extract\(";
+const SEARCH_ENTRY: &str = r"\b(?:\w+::)*(?:search|search_service|SearchService|core_promql|promql_service)::(?:search::)?(?:search|search_with|search_on_grid|search_request|search_multi|time_windows|estimate_scan_size)\(|\bgrpc_search\(|\bstream_(?:multi_)?search\(|eval_jobs::search::execute|execute_training_query\(|\bsearch_by_partitions\(|\bpatterns::extract\(";
 
 /// A `use` that brings a search entry fn into scope, so calls name it bare.
-const SEARCH_IMPORT: &str = r"\buse [^;]*\b(?:search|search_service|SearchService|promql_service::search)::(search|search_with|search_request|search_multi|time_windows|estimate_scan_size)(?:\s+as\s+(\w+))?\b[^;]*;";
+const SEARCH_IMPORT: &str = r"\buse [^;]*\b(?:search|search_service|SearchService|promql_service::search)::(search|search_with|search_on_grid|search_request|search_multi|time_windows|estimate_scan_size)(?:\s+as\s+(\w+))?\b[^;]*;";
 
 /// Every production fn that calls a search entry point, as (file, fn), and how it is licence-gated.
 #[rustfmt::skip]
