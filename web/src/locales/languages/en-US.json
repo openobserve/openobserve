@@ -26472,7 +26472,9 @@
     },
     "dateTimeRange": {
       "searchTimezonePlaceholder": "Search timezone...",
-      "noTimezonesFound": "No timezones found"
+      "noTimezonesFound": "No timezones found",
+      "previousYear": "Previous year",
+      "nextYear": "Next year"
     },
     "pagination": {
       "pagination": "Pagination",

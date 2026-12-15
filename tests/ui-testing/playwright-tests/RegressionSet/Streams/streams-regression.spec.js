@@ -382,6 +382,19 @@ test.describe("Streams Regression Bugs", () => {
     await pm.streamsPage.expectStreamsPaginationInfo(/Showing\s+0\s+-\s+0\s+of\s+0\b/);
   });
 
+  test("Stream Detail keeps its Cancel / Update Settings footer on screen at 1440x900 on every tab (#16023)", {
+    tag: ['@bug-16023', '@P2', '@regression', '@streamsRegression', '@logs']
+  }, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await ingestTestData(page);
+    await pm.logsPage.waitForStreamAvailable('e2e_automate', 90000, 3000);
+    await pm.streamsPage.navigateToStreamsPage(process.env.ZO_BASE_URL, getOrgIdentifier() || 'default');
+    await pm.streamsPage.searchStream('e2e_automate');
+    await pm.streamsPage.openStreamDetailDrawer('e2e_automate');
+
+    await pm.streamsPage.expectStreamDetailFooterInViewportOnEveryTab();
+  });
+
   test.afterEach(async () => {
     testLogger.info('Streams regression test completed');
   });
