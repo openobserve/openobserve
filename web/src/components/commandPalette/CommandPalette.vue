@@ -19,14 +19,22 @@ import type { IconName } from "@/lib/core/Icon/OIcon.icons";
 import type { NavItem } from "@/lib/core/Navbar/ONavbar.types";
 import { useNavGateContext } from "@/lib/core/Navbar/useNavGateContext";
 import { buildFeatureGateContext } from "@/utils/enterpriseFeatures";
+import { isOrgAdmin } from "@/utils/orgAdmin";
 import type { ResourceKind, ResourceSearchResponse } from "@/ts/interfaces/resources";
-import { palettePages } from "./palettePages";
+import { palettePages, type PalettePage } from "./palettePages";
+import { ingestionSearchIndex } from "@/utils/ingestionSearchIndex";
+import { createPaletteEnv } from "./pageTable";
+import { BROWSE_ROW_CAP, MATCHED_ROW_CAP, rankMatches } from "./pageRanking";
+import { CREATION_ACTIONS } from "./creationActions";
 import { useResourceSearch, retryable } from "@/composables/useResourceSearch";
+import { queryClient } from "@/composables/query/queryClient";
+import { templatesQuery } from "@/services/alert_templates.queries";
 import { resourceRoute, creationRoute, recentVisitRoute, markStreamPick } from "./resourceRoutes";
 import { useRecentlyViewed } from "./useRecentlyViewed";
 import { KIND_LABELS, KIND_ICONS, enabledResourceKinds } from "./presentation";
 import useBreakpoint from "@/composables/useBreakpoint";
 import { useAutobotAvailable } from "@/composables/useAutobotAvailable";
+import { useHomeAiTab } from "@/composables/useHomeAiTab";
 
 const props = defineProps<{ open: boolean; links: NavItem[]; flat?: boolean }>();
 const emit = defineEmits<{ (_e: "update:open", _open: boolean): void }>();
@@ -49,6 +57,7 @@ const fold = (value: string) => value.normalize("NFD").replace(/\p{M}/gu, "").to
 const query = ref("");
 const picked = ref<ResourceKind[]>([]);
 const autobotAvailable = useAutobotAvailable();
+const homeAiTab = useHomeAiTab();
 // "@" plus the assistant's name puts a question to it; a handle still being typed offers the same row.
 const autobotQuestion = computed<string | null>(() => {
   if (!autobotAvailable.value) return null;
@@ -74,17 +83,20 @@ const search = useResourceSearch({
   picked,
   kinds: peerKinds,
 });
-const pages = computed(() =>
-  palettePages(
-    props.links,
-    !!props.flat,
+const pages = computed(() => {
+  const featureContext = buildFeatureGateContext(store.state.zoConfig);
+  const env = createPaletteEnv(
     gate.value,
-    buildFeatureGateContext(store.state.zoConfig),
-    router,
-    org.value,
-    t,
-  ),
-);
+    featureContext,
+    store.state.zoConfig ?? {},
+    homeAiTab.value,
+    isOrgAdmin(store.state),
+  );
+  return palettePages(props.links, !!props.flat, gate.value, featureContext, router, org.value, t, {
+    env,
+    integrations: ingestionSearchIndex,
+  });
+});
 const matches = (text: string) => fold(text).includes(fold(query.value.trim()));
 interface Entry {
   id: string;
@@ -104,39 +116,41 @@ const autobotPage = computed<PageEntry[]>(() =>
     ? [{ id: "autobot:", name: t("brand.askAutobot"), icon: "assistant-spark", route: null }]
     : [],
 );
-const pageMatches = computed<PageEntry[]>(() =>
-  [...autobotPage.value, ...pages.value].filter((p) => matches(`${p.name} ${p.id}`)),
-);
-const pageEntries = computed(() => (filtering.value ? [] : pageMatches.value.slice(0, 5)));
-const actionMatches = computed<Entry[]>(() => {
+const rankedPages = computed<PalettePage[]>(() => rankMatches(pages.value, query.value, fold));
+const pageMatches = computed<PageEntry[]>(() => [
+  ...autobotPage.value.filter((p) => matches(`${p.name} ${p.id}`)),
+  ...rankedPages.value,
+]);
+const pageCap = computed(() => (query.value.trim() ? MATCHED_ROW_CAP : BROWSE_ROW_CAP));
+const shownPages = computed(() => pageMatches.value.slice(0, pageCap.value));
+const pageEntries = computed(() => (filtering.value ? [] : shownPages.value));
+// A cached empty list is how the Alerts list disables its New alert button.
+const alertTemplatesMissing = () => {
+  const cached = queryClient.getQueryData(templatesQuery(org.value).queryKey);
+  return Array.isArray(cached) && cached.length === 0;
+};
+const rankedActions = computed<Entry[]>(() => {
   void openVersion.value;
-  const kinds = ["dashboard", "alert", "function", "pipeline"] as const;
-  const routeNames = {
-    dashboard: "dashboards",
-    alert: "alertList",
-    function: "functionList",
-    pipeline: "pipelines",
-  };
-  const labels = {
-    dashboard: t("dashboard.add"),
-    alert: t("alerts.add"),
-    function: t("function.add"),
-    pipeline: t("pipeline.addPipeline"),
-  };
-  return kinds
-    .filter((kind) =>
-      pages.value.some(
-        (p) => p.id.startsWith(`${routeNames[kind]}:`) && !p.locked && !p.licenseLocked,
-      ),
-    )
-    .map((kind) => ({
-      id: `create:${kind}`,
-      name: labels[kind],
-      route: creationRoute(kind, org.value),
-      icon: "add" as const,
-    }))
-    .filter((e) => matches(`${e.name} ${e.id}`));
+  const hosted = new Map(pages.value.map((p) => [p.id, p]));
+  const typed = !!query.value.trim();
+  const rows = CREATION_ACTIONS.filter((action) => {
+    const host = hosted.get(action.page);
+    if (!host || host.locked || host.licenseLocked) return false;
+    if (action.needsTemplate && alertTemplatesMissing()) return false;
+    const target = (action.route(org.value, "") as { name: string }).name;
+    if (action.mountOnly && router.currentRoute.value.name === target) return false;
+    return router.hasRoute(target) && (typed || action.core);
+  }).map((action) => ({
+    id: `create:${action.id}`,
+    name: action.label(t),
+    route: creationRoute(action.id, org.value),
+    icon: "add" as const,
+  }));
+  return rankMatches(rows, query.value, fold);
 });
+const actionMatches = computed<Entry[]>(() =>
+  rankedActions.value.slice(0, query.value.trim() ? MATCHED_ROW_CAP : undefined),
+);
 const actionEntries = computed(() => (filtering.value ? [] : actionMatches.value));
 const recentEntries = computed<Entry[]>(() =>
   !query.value.trim() && !filtering.value
@@ -269,11 +283,14 @@ const countLabel = (count: { found: number; more: boolean } | null) =>
 const typeChips = computed<StatItem[]>(() => {
   const counts = peerKinds.value.map((kind) => ({ kind, count: kindCount(kind) }));
   const known = counts.flatMap(({ count }) => (count ? [count] : []));
-  const local = pageMatches.value.length + actionMatches.value.length;
+  const local = shownPages.value.length + actionMatches.value.length;
   const total = known.length
     ? {
         found: known.reduce((sum, count) => sum + count.found, local),
-        more: known.some((count) => count.more),
+        more:
+          known.some((count) => count.more) ||
+          pageMatches.value.length > pageCap.value ||
+          rankedActions.value.length > actionMatches.value.length,
       }
     : null;
   return [

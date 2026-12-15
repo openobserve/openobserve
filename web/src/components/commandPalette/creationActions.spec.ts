@@ -1,0 +1,189 @@
+import { describe, expect, it } from "vitest";
+import { createMemoryHistory, createRouter } from "vue-router";
+import config from "@/aws-exports";
+import i18n from "@/locales";
+import { raw, type TranslateFn } from "@/types/i18n";
+import type { NavGateContext, NavItem } from "@/lib/core/Navbar/ONavbar.types";
+import { NAV_GROUPS } from "@/lib/core/Navbar/navGroups";
+import { buildFeatureGateContext } from "@/utils/enterpriseFeatures";
+import { CREATION_ACTIONS } from "./creationActions";
+import { palettePages } from "./palettePages";
+import { PAGE_TABLE, createPaletteEnv } from "./pageTable";
+import { creationRoute } from "./resourceRoutes";
+
+const t = i18n.global.t as unknown as TranslateFn;
+const action = (id: string) => CREATION_ACTIONS.find((candidate) => candidate.id === id)!;
+
+describe("creation actions", () => {
+  it("keeps the four original rows first, as the only ones an empty search shows", () => {
+    expect(CREATION_ACTIONS.filter((a) => a.core).map((a) => a.id)).toEqual([
+      "dashboard",
+      "alert",
+      "function",
+      "pipeline",
+    ]);
+    expect(CREATION_ACTIONS.slice(0, 4).every((a) => a.core)).toBe(true);
+  });
+
+  it("gives every action its own id and its own label", () => {
+    const ids = CREATION_ACTIONS.map((a) => a.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    const labels = CREATION_ACTIONS.map((a) => a.label(t));
+    expect(new Set(labels).size).toBe(labels.length);
+    expect(action("alert:destination").label(t)).not.toBe(action("pipeline:destination").label(t));
+  });
+
+  it("keeps the intent protocol of the pages that consume it", () => {
+    expect(creationRoute("dashboard", "acme")).toMatchObject({
+      name: "dashboards",
+      query: { org_identifier: "acme", action: "add", palette_intent: expect.any(String) },
+    });
+    expect(creationRoute("pipeline", "acme")).toMatchObject({ name: "createPipeline" });
+    expect(creationRoute("alert:realtime", "acme")).toMatchObject({
+      name: "alertList",
+      query: { action: "add", alert_type: "realTime" },
+    });
+    expect(creationRoute("alert:import", "acme")).toMatchObject({
+      name: "alertList",
+      query: { action: "import" },
+    });
+  });
+
+  it("opens a fresh intent each time so a repeat pick re-fires the host page", () => {
+    const first = creationRoute("function", "acme") as { query: { palette_intent: string } };
+    const second = creationRoute("function", "acme") as { query: { palette_intent: string } };
+    expect(first.query.palette_intent).not.toBe(second.query.palette_intent);
+  });
+
+  it("opens routes with their own create page for the rest", () => {
+    expect(creationRoute("downtime", "acme")).toMatchObject({ name: "addDowntime" });
+    expect(creationRoute("slo:import", "acme")).toMatchObject({ name: "importSlo" });
+    expect(creationRoute("role", "acme")).toMatchObject({
+      name: "roles",
+      query: { startFrom: "custom" },
+    });
+    expect(creationRoute("synthetic:tls", "acme")).toMatchObject({
+      name: "synthetics-add",
+      query: { org_identifier: "acme", type: "tls" },
+    });
+    expect(action("synthetic:tls").label(t)).toBe("New SSL / TLS Certificate Check");
+  });
+
+  it("sends palette_intent only to the pages that read it", () => {
+    const withIntent = CREATION_ACTIONS.filter(
+      (a) => "palette_intent" in ((a.route("acme", "x") as { query: object }).query ?? {}),
+    ).map((a) => a.id);
+    expect(withIntent).toEqual([
+      "dashboard",
+      "alert",
+      "function",
+      "pipeline",
+      "alert:scheduled",
+      "alert:realtime",
+      "alert:import",
+    ]);
+    expect(creationRoute("cipher-key", "acme")).toEqual({
+      name: "cipherKeys",
+      query: { org_identifier: "acme", action: "add" },
+    });
+  });
+
+  it("waits for a template before offering a destination, as the Add button does", () => {
+    expect(action("alert:destination").needsTemplate).toBe(true);
+  });
+
+  it("flags the create rows whose dialog opens only when the host page mounts", () => {
+    expect(CREATION_ACTIONS.filter((a) => a.mountOnly).map((a) => a.id)).toEqual([
+      "alert:template",
+      "enrichment",
+      "pipeline:destination",
+    ]);
+  });
+
+  it("has no organization create action", () => {
+    expect(CREATION_ACTIONS.map((a) => a.id)).not.toContain("organization");
+  });
+
+  it("hosts every action on a page the palette really lists, so a renamed id or route cannot drop one silently", () => {
+    const railNames = new Set([
+      "home",
+      "logs",
+      "traces",
+      "dashboards",
+      "reports",
+      "synthetics",
+      "aiObservability",
+    ]);
+    NAV_GROUPS.forEach((group) => {
+      group.absorbs.forEach((name) => railNames.add(name));
+      group.children.forEach((child) => child.requires && railNames.add(child.requires));
+    });
+    const links: NavItem[] = [...railNames].map((name) => ({
+      name,
+      title: raw(name),
+      icon: "home",
+      link: `/${name}`,
+    }));
+    const routeNames = new Set([
+      ...railNames,
+      ...PAGE_TABLE.map((entry) => entry.route.name),
+      ...NAV_GROUPS.flatMap((group) => group.children.map((child) => child.name)),
+    ]);
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [...routeNames].map((name) => ({
+        name,
+        path: name === "correlationSettings" ? "/correlation/:tab?" : `/${name}`,
+        component: { render: () => null },
+      })),
+    });
+    const context: NavGateContext = {
+      isEnterprise: true,
+      isCloud: false,
+      isMeta: true,
+      rbac: true,
+      serviceAccount: true,
+      orgStorage: false,
+      modelPricing: false,
+      serviceStreams: true,
+      onlineEvals: true,
+      oncallEnabled: true,
+      databaseMonitoring: true,
+      downtimesEnabled: true,
+      alertCalibrationEnabled: true,
+      fleetEnabled: true,
+      telemetryAdvisorEnabled: true,
+      autoresolveEnabled: true,
+      hiddenMenus: new Set<string>(),
+      features: {},
+    };
+    const saved = { enterprise: config.isEnterprise, cloud: config.isCloud };
+    config.isEnterprise = "true";
+    config.isCloud = "false";
+    try {
+      const zoConfig = {
+        meta_org: "acme",
+        cipher_keys_enabled: true,
+        anomaly_detection_enabled: true,
+        online_evals_enabled: true,
+      };
+      const featureContext = buildFeatureGateContext(zoConfig);
+      const env = createPaletteEnv(context, featureContext, zoConfig, {
+        visible: true,
+        locked: false,
+      });
+      const listed = new Set(
+        palettePages(links, false, context, featureContext, router, "acme", t, { env }).map(
+          (page) => page.id,
+        ),
+      );
+      const missing = CREATION_ACTIONS.filter((action) => !listed.has(action.page)).map(
+        (action) => `${action.id} -> ${action.page}`,
+      );
+      expect(missing).toEqual([]);
+    } finally {
+      config.isEnterprise = saved.enterprise;
+      config.isCloud = saved.cloud;
+    }
+  });
+});

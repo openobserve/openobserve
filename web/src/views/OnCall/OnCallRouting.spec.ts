@@ -51,12 +51,28 @@ vi.mock("@/services/oncall", () => ({
 // Hoisted so every useRouter() call shares ONE spy — a fresh vi.fn() per call
 // records the navigation onto an object the test can no longer see.
 const push = vi.hoisted(() => vi.fn());
-const routeQuery = vi.hoisted(() => ({ value: {} as Record<string, string> }));
+const replace = vi.hoisted(() => vi.fn());
+// Reactive, so a test can change `?tab=` under a mounted page the way Command K does.
+const routeQuery = await vi.hoisted(async () => {
+  const { reactive } = await import("vue");
+  return reactive({ value: {} as Record<string, string> });
+});
 vi.mock("@/lib/feedback/Toast/useToast", () => ({ toast: vi.fn() }));
 
 vi.mock("vue-router", () => ({
-  useRouter: () => ({ push, resolve: () => ({ href: "" }) }),
-  useRoute: () => ({ query: routeQuery.value }),
+  useRouter: () => ({
+    push,
+    replace: (to: { query: Record<string, string> }) => {
+      replace(to);
+      routeQuery.value = to.query;
+    },
+    resolve: () => ({ href: "" }),
+  }),
+  useRoute: () => ({
+    get query() {
+      return routeQuery.value;
+    },
+  }),
 }));
 
 import { queryClient } from "@/composables/query/queryClient";
@@ -239,6 +255,13 @@ async function showSignals(w: Wrapper) {
   await flushPromises();
 }
 
+async function showRules(w: Wrapper) {
+  w.findAllComponents({ name: "OToggleGroup" })
+    .find((c) => c.attributes("data-test") === "oncall-routing-tabs")!
+    .vm.$emit("update:modelValue", "rules");
+  await flushPromises();
+}
+
 describe("OnCallRouting", () => {
   beforeEach(() => {
     // The catch-all is cached module-wide so one screen reads it once;
@@ -342,6 +365,69 @@ describe("OnCallRouting", () => {
   it("opens on the queue when linked there from a team's tab", async () => {
     routeQuery.value = { tab: "signals" };
     const wrapper = render();
+    await flushPromises();
+    expect(unrouted(wrapper).exists()).toBe(true);
+  });
+
+  it("follows a ?tab= change while mounted, the way Command K re-targets the page", async () => {
+    const wrapper = render();
+    await flushPromises();
+    expect(unrouted(wrapper).exists()).toBe(false);
+
+    routeQuery.value = { tab: "signals" };
+    await flushPromises();
+    expect(unrouted(wrapper).exists()).toBe(true);
+    expect(rulesPanel(wrapper).exists()).toBe(false);
+
+    routeQuery.value = { tab: "rules" };
+    await flushPromises();
+    expect(unrouted(wrapper).exists()).toBe(false);
+    expect(rulesPanel(wrapper).exists()).toBe(true);
+  });
+
+  it("keeps the open tab when ?tab= changes to a value the page does not have", async () => {
+    routeQuery.value = { tab: "signals" };
+    const wrapper = render();
+    await flushPromises();
+
+    routeQuery.value = { tab: "nonsense" };
+    await flushPromises();
+    expect(unrouted(wrapper).exists()).toBe(true);
+  });
+
+  it("writes the clicked tab into the URL and keeps the rest of the query", async () => {
+    routeQuery.value = { org_identifier: "acme" };
+    const wrapper = render();
+    await flushPromises();
+    await showSignals(wrapper);
+    expect(replace).toHaveBeenLastCalledWith({
+      query: { org_identifier: "acme", tab: "signals" },
+    });
+    expect(unrouted(wrapper).exists()).toBe(true);
+  });
+
+  it("returns to the Rules tab when ?tab= is removed", async () => {
+    routeQuery.value = { tab: "signals" };
+    const wrapper = render();
+    await flushPromises();
+    expect(unrouted(wrapper).exists()).toBe(true);
+
+    routeQuery.value = {};
+    await flushPromises();
+    expect(unrouted(wrapper).exists()).toBe(false);
+    expect(rulesPanel(wrapper).exists()).toBe(true);
+    expect(replace).not.toHaveBeenCalled();
+  });
+
+  it("opens a tab again when it is re-picked after another tab was clicked", async () => {
+    const wrapper = render();
+    await flushPromises();
+    routeQuery.value = { tab: "signals" };
+    await flushPromises();
+    await showRules(wrapper);
+    expect(routeQuery.value).toEqual({ tab: "rules" });
+
+    routeQuery.value = { tab: "signals" };
     await flushPromises();
     expect(unrouted(wrapper).exists()).toBe(true);
   });
