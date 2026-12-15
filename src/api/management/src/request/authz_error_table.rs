@@ -119,8 +119,11 @@ pub(super) async fn security_sources(
         &requested,
         scope,
         |requested| async move {
-            let mut readable =
-                legacy_readable_streams(checker, user_id, org_id, requested.clone()).await?;
+            let Some(mut readable) =
+                legacy_readable_streams(checker, user_id, org_id, requested.clone()).await
+            else {
+                return Ok(None);
+            };
             if let Some(source) = security_source.map(|name| (StreamType::Logs, name.to_string()))
                 && requested.contains(&source)
                 && !readable.contains(&source)
@@ -130,7 +133,7 @@ pub(super) async fn security_sources(
             {
                 readable.insert(source);
             }
-            Some(readable)
+            Ok(Some(readable))
         },
         |denied| {
             admit_security_sources_once_with(checker, org_id, user_id, denied, true, |name| {
@@ -320,9 +323,7 @@ async fn check_row(row: Row<'_>, failing: &str) {
         checker.set_small_request_objects(user, SMALL_REQUEST_OBJECTS);
         prepare(&checker, user, row, mode, failing);
     }
-    let off = read_site(&checker, off_user, site, &requested, position, failing)
-        .await
-        .unwrap();
+    let off = read_site(&checker, off_user, site, &requested, position, failing).await;
     let cap = match on_calls {
         OnCalls::AtMostOff => counted_calls(&checker.calls(off_user)) as u32,
         OnCalls::AtMost(cap) => cap,
@@ -332,17 +333,12 @@ async fn check_row(row: Row<'_>, failing: &str) {
         read_site(&checker, on_user, site, &requested, position, failing),
     )
     .await;
-    match expected {
-        Expected::Served(names) => {
-            assert_eq!(
-                on,
-                Ok(names.iter().map(|name| name.to_string()).collect()),
-                "{case}"
-            );
-            assert_eq!(on, Ok(off), "{case}");
-        }
-        Expected::Unavailable => assert_eq!(on, Err(UnavailableReason::Timeout.into()), "{case}"),
-    }
+    let want = match expected {
+        Expected::Served(names) => Ok(names.iter().map(|name| name.to_string()).collect()),
+        Expected::Unavailable => Err(UnavailableReason::Timeout.into()),
+    };
+    assert_eq!(on, want, "{case}");
+    assert_eq!(off, want, "{case}: Off");
     let calls = checker.calls(on_user);
     assert_eq!(
         calls.types_access,
@@ -372,7 +368,7 @@ async fn check_row(row: Row<'_>, failing: &str) {
 }
 
 #[tokio::test]
-async fn an_openfga_error_fails_a_management_site_only_where_it_could_change_the_answer() {
+async fn an_openfga_error_fails_a_site_in_every_mode_only_where_it_could_change_the_answer() {
     use ErrorPosition::{AfterDeny, BeforeDeny, OnAdmitted, OutOfScope, Unrequested};
     use Expected::{Served, Unavailable};
     use OnCalls::{AtMost, AtMostOff};

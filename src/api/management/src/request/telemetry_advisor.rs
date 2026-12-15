@@ -97,7 +97,7 @@ pub async fn get_advisor_config(
 ) -> Response {
     #[cfg(feature = "enterprise")]
     {
-        use crate::request::alert_grants::org_wide_allows;
+        use crate::request::alert_grants::try_org_wide_allows;
         if let Some(disabled) = deployment_disabled() {
             return disabled;
         }
@@ -106,10 +106,18 @@ pub async fn get_advisor_config(
             Err(error) => return error_response(&error),
         };
         // The PUT config and POST run routes check these grants on `telemetry_advisor:{org}`.
-        let (can_edit, can_run) = tokio::join!(
-            org_wide_allows(&org_id, &user.user_id, RESOURCE, "PUT"),
-            org_wide_allows(&org_id, &user.user_id, RESOURCE, "POST"),
-        );
+        let (can_edit, can_run) = match tokio::join!(
+            try_org_wide_allows(&org_id, &user.user_id, RESOURCE, "PUT"),
+            try_org_wide_allows(&org_id, &user.user_id, RESOURCE, "POST"),
+        ) {
+            (Ok(can_edit), Ok(can_run)) => (can_edit, can_run),
+            (Err(e), _) | (_, Err(e)) => {
+                return openobserve_core::authz::unavailable::unavailable_response(
+                    openobserve_core::authz::unavailable::SITE_PERMISSION_CHECK,
+                    e,
+                );
+            }
+        };
         MetaHttpResponse::json(AdvisorConfigView {
             config,
             can_edit,
@@ -886,7 +894,10 @@ pub async fn list_advisor_fleet_targets(
         if let Some(disabled) = deployment_disabled() {
             return disabled;
         }
-        let rights = rights(&org_id, &user.user_id).await;
+        let rights = match rights(&org_id, &user.user_id).await {
+            Ok(rights) => rights,
+            Err(unavailable) => return unavailable,
+        };
         read_response(rule_apply::fleet_targets(&org_id, &user.user_id, query, rights).await)
     }
     #[cfg(not(feature = "enterprise"))]
@@ -929,7 +940,10 @@ pub async fn diff_advisor_fleet_edit(
         if let Some(disabled) = deployment_disabled() {
             return disabled;
         }
-        let rights = rights(&org_id, &user.user_id).await;
+        let rights = match rights(&org_id, &user.user_id).await {
+            Ok(rights) => rights,
+            Err(unavailable) => return unavailable,
+        };
         read_response(rule_apply::fleet_diff(&org_id, &user.user_id, request, rights).await)
     }
     #[cfg(not(feature = "enterprise"))]
@@ -972,7 +986,10 @@ pub async fn apply_advisor_rule(
         if let Some(disabled) = deployment_disabled() {
             return disabled;
         }
-        let rights = rights(&org_id, &user.user_id).await;
+        let rights = match rights(&org_id, &user.user_id).await {
+            Ok(rights) => rights,
+            Err(unavailable) => return unavailable,
+        };
         read_response(rule_apply::apply(&org_id, &user.user_id, request, rights).await)
     }
     #[cfg(not(feature = "enterprise"))]
@@ -984,20 +1001,26 @@ pub async fn apply_advisor_rule(
 
 /// The grants on the features the Advisor writes to; it never writes past them.
 #[cfg(feature = "enterprise")]
-async fn rights(org_id: &str, user_id: &str) -> Rights {
-    use crate::request::alert_grants::org_wide_allows;
+async fn rights(org_id: &str, user_id: &str) -> Result<Rights, Response> {
+    use crate::request::alert_grants::try_org_wide_allows;
     let (fleet_read, fleet_write, pipeline_create, pipeline_update) = tokio::join!(
-        org_wide_allows(org_id, user_id, "fleet_configs", "GET"),
-        org_wide_allows(org_id, user_id, "fleet_configs", "PUT"),
-        org_wide_allows(org_id, user_id, "pipelines", "POST"),
-        org_wide_allows(org_id, user_id, "pipelines", "PUT"),
+        try_org_wide_allows(org_id, user_id, "fleet_configs", "GET"),
+        try_org_wide_allows(org_id, user_id, "fleet_configs", "PUT"),
+        try_org_wide_allows(org_id, user_id, "pipelines", "POST"),
+        try_org_wide_allows(org_id, user_id, "pipelines", "PUT"),
     );
-    Rights {
-        fleet_read,
-        fleet_write,
-        pipeline_create,
-        pipeline_update,
-    }
+    let unavailable = |e| {
+        openobserve_core::authz::unavailable::unavailable_response(
+            openobserve_core::authz::unavailable::SITE_PERMISSION_CHECK,
+            e,
+        )
+    };
+    Ok(Rights {
+        fleet_read: fleet_read.map_err(unavailable)?,
+        fleet_write: fleet_write.map_err(unavailable)?,
+        pipeline_create: pipeline_create.map_err(unavailable)?,
+        pipeline_update: pipeline_update.map_err(unavailable)?,
+    })
 }
 
 #[cfg(feature = "enterprise")]
