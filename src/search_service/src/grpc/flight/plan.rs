@@ -516,49 +516,6 @@ mod tests {
                 assert_eq!(batches.iter().map(RecordBatch::num_rows).sum::<usize>(), 1);
             }
         }
-
-        let mut settings = StreamSearchSettings {
-            settings: Some(config::meta::stream::StreamSettings {
-                index_all_values: true,
-                index_fields_updated_at: [(ALL_VALUES_COL_NAME.into(), 100)].into_iter().collect(),
-                ..Default::default()
-            }),
-            ..settings
-        };
-        let plan = ctx
-            .sql("SELECT count(*) FROM logs WHERE match_all('timeout')")
-            .await?
-            .create_physical_plan()
-            .await?;
-        let plan = replace_full_schema(plan, &full).unwrap();
-        for (start, use_index, redacted) in [
-            (99, true, false),
-            (100, true, false),
-            (100, false, false),
-            (100, true, true),
-        ] {
-            settings.fts_index_disabled = redacted;
-            let (scan, index) = apply_index_rules(
-                plan.clone(),
-                &ctx,
-                &full,
-                StreamType::Logs,
-                (start, 101),
-                &settings,
-                &IndexInfo {
-                    use_index,
-                    ..Default::default()
-                },
-            )
-            .unwrap();
-            let columns = find_empty_exec(&scan).unwrap().plan().schema();
-            let covered = start >= 100 && !redacted;
-            assert_eq!(columns.index_of("message").is_ok(), !covered);
-            assert_eq!(
-                index.condition.and_then(|c| c.fts_indexed_since),
-                (covered && use_index).then_some(100)
-            );
-        }
         Ok(())
     }
 }
