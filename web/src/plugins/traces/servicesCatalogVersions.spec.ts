@@ -33,9 +33,12 @@ import {
   catalogVersionSort,
   catalogFilterQuery,
   catalogFiltersFromQuery,
+  catalogEnvKeySql,
+  catalogEnvNumbers,
 } from "./servicesCatalogVersions";
 import type { TranslateFn } from "@/types/i18n";
 import { NO_ENV } from "@/services/service_versions.envs";
+import { serviceEnvSql } from "./viewTracesHandoff";
 import type { Scope, ServicesResponse } from "@/services/service_versions";
 import producer from "@/test/unit/fixtures/serviceVersions/producer.json";
 import { serviceKeySql } from "@/utils/serviceCount";
@@ -661,5 +664,66 @@ describe("catalog cell values", () => {
     );
     expect(query).toEqual({ tab: "services-catalog", catalogEnv: "prod" });
     expect(catalogFiltersFromQuery(query)).toEqual({ env: "prod", verdict: "", type: "" });
+  });
+});
+
+describe("catalogEnvNumbers", () => {
+  const scope = { env: "prod", envs: ["prod", "staging", "default"] } as Scope;
+  const numbers = (env: string | null, requests: number, errors: number) => ({
+    env,
+    total_requests: requests,
+    error_count: errors,
+    error_rate: (errors / requests) * 100,
+    avg_duration_ns: 1,
+    max_duration_ns: 2,
+    p50_latency_ns: 3,
+    p95_latency_ns: 4,
+    p99_latency_ns: 5,
+  });
+  const row = {
+    versionScope: scope,
+    env_numbers: [numbers("prod", 70, 0), numbers("staging", 24, 12), numbers(null, 5, 0)],
+  };
+
+  it.each([
+    ["staging", 24],
+    ["prod", 70],
+    [NO_ENV, 5],
+    // A pipeline can name an env "default", but its spans sit in the No env group.
+    ["Default", 5],
+  ])("reads the %s group", (env, requests) => {
+    expect(catalogEnvNumbers(row, env).total_requests).toBe(requests);
+  });
+
+  it("rates the picked env's health from its own errors", () => {
+    expect(catalogEnvNumbers(row, "staging")).toMatchObject({ error_rate: 50, status: "critical" });
+    expect(catalogEnvNumbers(row, "prod").status).not.toBe("critical");
+  });
+
+  it("reads zero for an env with no spans in the range", () => {
+    expect(catalogEnvNumbers(row, "qa")).toMatchObject({
+      total_requests: 0,
+      error_count: 0,
+      p99_latency_ns: 0,
+    });
+  });
+
+  it.each([
+    ["no env is picked", row, ""],
+    ["the stream has no env field", { versionScope: scope }, "staging"],
+    ["the row has no scope", { env_numbers: row.env_numbers }, "staging"],
+    [
+      "an override sets the env",
+      { ...row, versionScope: { ...scope, override_key: "r1" } },
+      "staging",
+    ],
+  ])("leaves the row's numbers when %s", (_case, input, env) => {
+    expect(catalogEnvNumbers(input, env)).toEqual({});
+  });
+
+  it("puts every span No env matches in the NULL group", () => {
+    expect(catalogEnvKeySql()).toBe(
+      `CASE WHEN ${serviceEnvSql(NO_ENV)} THEN NULL ELSE o2_service_env END`,
+    );
   });
 });

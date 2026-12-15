@@ -13772,7 +13772,9 @@
       "openCalendar": "a1ad37d0c5e801d1"
     },
     "dateTimeRange": {
+      "nextYear": "a21a5dc62ee1cde3",
       "noTimezonesFound": "689801c64d347c5e",
+      "previousYear": "91e33e3ba5c1ca1a",
       "searchTimezonePlaceholder": "4bb5f9ea8e7526e9"
     },
     "dialog": {
