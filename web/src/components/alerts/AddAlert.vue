@@ -3033,6 +3033,7 @@ export default defineComponent({
       intentActive,
       defaultCount,
       plainCount,
+      builtByHand,
       sentenceThreshold,
       libraryMatchCount,
       pickedStreamStats,
