@@ -498,6 +498,7 @@ import analytics from "@/services/product_analytics";
 import { firingAlertsQuery } from "@/services/alerts.queries";
 import { promqlDaySeriesQuery } from "@/services/alert_preview.queries";
 import {
+  QUICK_WINDOW_US,
   cachedValueCounts,
   fieldValueList,
   keepOrder,
@@ -1264,10 +1265,7 @@ const seedSlots = (id: IntentId) => {
   else slots.field ??= categoriesFor(id).fit[0];
 };
 
-// The preview's default range (3 look-back windows, at least 5 min), so its value counts are shared.
-const previewWindowUs = () => Math.max(3 * props.periodMinutes, 5) * 60_000_000;
-
-/** The value slot waits for the field's counts, then suggests the largest minority seen recently. */
+/** Suggests the largest minority of the quick look-back, so a press never waits for the 24-hour counts. */
 const seedValues = async (id: IntentId) => {
   // Which one entity a volume watches is the user's pick, so only its values load.
   if (id === "unusualVolume" && slots.field && !isMetrics.value) {
@@ -1297,15 +1295,16 @@ const seedValues = async (id: IntentId) => {
     void loadFieldValues(valueContext.value, field);
     return;
   }
-  const [day, recent] = await Promise.all([
-    loadFieldValues(valueContext.value, field),
-    loadValueCounts({ ...valueContext.value, windowUs: previewWindowUs() }, field),
-  ]);
+  void loadFieldValues(valueContext.value, field);
+  const { values: recent } = await loadValueCounts(
+    { ...valueContext.value, windowUs: QUICK_WINDOW_US },
+    field,
+  );
   if (slots.field !== field || slots.values?.length) return;
-  const value = starterValue(day.values, recent.values);
-  slots.values = value ? withCaseVariants([value], day.values) : [];
+  const value = starterValue(recent);
+  slots.values = value ? withCaseVariants([value], recent) : [];
   seeded.value = [...(slots.values ?? [])];
-  alternative.value = starterAlternative(day.values, recent.values);
+  alternative.value = starterAlternative(recent);
 };
 
 const choose = async (id: IntentId) => {

@@ -283,7 +283,7 @@ describe("alertIntents", () => {
     expect(rankMeasure(["status"], shapes).fit).toEqual([]);
   });
 
-  it("starts from the largest minority value seen recently, never a spelling of the majority", () => {
+  it("starts from the largest minority value, never a spelling of the majority", () => {
     const seen = [
       { value: "INFO", count: 75172 },
       { value: "Information", count: 3565 },
@@ -293,11 +293,7 @@ describe("alertIntents", () => {
       { value: "info", count: 604 },
       { value: "Warning", count: 2 },
     ];
-    const recent = seen.filter((v) => v.value !== "ERROR");
     expect(starterValue(seen)).toBe("ERROR");
-    expect(starterValue(seen, recent)).toBe("error");
-    expect(starterAlternative(seen, recent)).toBe("WARN");
-    expect(starterValue(seen, [])).toBe("ERROR");
     for (const none of [
       [
         { value: "a", count: 5 },

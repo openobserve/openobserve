@@ -477,29 +477,21 @@ const spellingOf = (a: string, b: string) => {
 };
 
 /** Minority values (the other side of a 60 % majority) that are not a spelling of the majority, largest
- * first, those seen in `recent` ahead so the preview has something to show. */
-function minorityValues(
-  values: readonly ValueCount[],
-  recent: readonly ValueCount[],
-): ValueCount[] {
+ * first. */
+function minorityValues(values: readonly ValueCount[]): ValueCount[] {
   const seen = values.filter((v) => v.value !== "" && v.count > 0);
   const total = seen.reduce((sum, v) => sum + v.count, 0);
   if (seen.length < 2 || !total) return [];
   const [top, ...rest] = [...seen].sort((a, b) => b.count - a.count);
-  const minority = rest.filter(
+  return rest.filter(
     (v) => v.count / total <= 1 - MAJORITY_SHARE && !spellingOf(v.value, top.value),
   );
-  const isRecent = (v: ValueCount) => recent.some((r) => r.value === v.value && r.count > 0);
-  return [...minority.filter(isRecent), ...minority.filter((v) => !isRecent(v))];
 }
 
 /** The minority values with error-like ones first, as an alert on a rare value is most often about errors;
  * values differing only in case are one choice, as picking one adds the others. */
-function starterCandidates(
-  values: readonly ValueCount[],
-  recent: readonly ValueCount[],
-): ValueCount[] {
-  const minority = minorityValues(values, recent);
+function starterCandidates(values: readonly ValueCount[]): ValueCount[] {
+  const minority = minorityValues(values);
   const isError = (v: ValueCount) => ERROR_WORD.test(v.value);
   const ordered = [...minority.filter(isError), ...minority.filter((v) => !isError(v))];
   return ordered.filter(
@@ -507,22 +499,16 @@ function starterCandidates(
   );
 }
 
-/** The starter value: an error-like minority, else the largest minority, preferring values seen in `recent`. */
-export function starterValue(
-  values: readonly ValueCount[],
-  recent: readonly ValueCount[] = [],
-): string | undefined {
-  return starterCandidates(values, recent)[0]?.value;
+/** The starter value: an error-like minority, else the largest minority. */
+export function starterValue(values: readonly ValueCount[]): string | undefined {
+  return starterCandidates(values)[0]?.value;
 }
 
 /** Offered as a swap: the largest minority an error-like value was put ahead of, else the runner-up the
  * data cannot tell from the starter value (within 10 %). */
-export function starterAlternative(
-  values: readonly ValueCount[],
-  recent: readonly ValueCount[] = [],
-): string | undefined {
-  const [first, second] = starterCandidates(values, recent);
-  const largest = minorityValues(values, recent)[0];
+export function starterAlternative(values: readonly ValueCount[]): string | undefined {
+  const [first, second] = starterCandidates(values);
+  const largest = minorityValues(values)[0];
   if (first && largest && largest !== first) return largest.value;
   return first && second && second.count >= NEAR_TIE * first.count ? second.value : undefined;
 }

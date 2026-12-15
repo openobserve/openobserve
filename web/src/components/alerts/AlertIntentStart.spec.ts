@@ -76,7 +76,8 @@ vi.mock("@/composables/alerts/useStreamDiscovery", async (importOriginal) => {
     ...(await importOriginal<object>()),
     cachedValueCounts: () => entry,
     loadValueCounts: async () => entry,
-    loadFieldValues: async () => entry,
+    // The 24-hour counts never land here, so no test passes by waiting for them.
+    loadFieldValues: () => new Promise(() => {}),
     fieldValueList: () => listed.value,
   };
 });
