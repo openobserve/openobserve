@@ -26359,7 +26359,9 @@
     },
     "dateTimeRange": {
       "searchTimezonePlaceholder": "Поиск часового пояса...",
-      "noTimezonesFound": "Часовые пояса не найдены"
+      "noTimezonesFound": "Часовые пояса не найдены",
+      "previousYear": "Предыдущий год",
+      "nextYear": "Следующий год"
     },
     "pagination": {
       "pagination": "Пагинация",
