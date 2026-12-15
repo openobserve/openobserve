@@ -494,11 +494,6 @@ const ALWAYS_FORBIDDEN: &[(&str, &str, &str)] = &[
     ("oss", "POST", "/api/{org_id}/settings/logo/text"),
     ("oss", "DELETE", "/api/{org_id}/settings/logo/text"),
     ("oss", "GET", "/api/{org_id}/starter_packs/catalog"),
-    (
-        "oss",
-        "POST",
-        "/api/{org_id}/ai/chats/{session_id}/handoff_summary",
-    ),
 ];
 
 /// `Option<Json<T>>` bodies and their schema: leaving the body out works, a JSON `null` is a 422.
@@ -2261,11 +2256,7 @@ fn agent_reads_memory_through_mcp_and_never_writes_it() {
         .iter()
         .filter(|op| op.path.contains("/ai/") && op.path.split('/').any(|s| s == "memory"))
         .collect();
-    assert!(
-        memory.len() >= 20,
-        "only {} memory operations",
-        memory.len()
-    );
+    assert!(memory.len() >= 3, "only {} memory operations", memory.len());
     let in_mcp: BTreeSet<&str> = memory
         .iter()
         .filter_map(|op| op.op["operationId"].as_str())

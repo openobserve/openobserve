@@ -295,7 +295,7 @@ pub struct GetParams {
     pub limit: Option<usize>,
 }
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
 pub struct ChatDetailResponse {
     #[serde(flatten)]
     pub chat: ChatSummary,
@@ -310,15 +310,12 @@ pub struct ChatDetailResponse {
     pub has_more: bool,
     /// Per turn: the user's words, the UI frames, and `turn_id`/`status`/`error_code` if recorded.
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[schema(value_type = Option<Vec<Object>>)]
     pub turns: Option<Vec<serde_json::Value>>,
     /// A fork's seed `{owner_name, as_of, turns}`, copied from the share when it was forked.
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[schema(value_type = Option<Object>)]
     pub seed: Option<Value>,
     /// Each approval card the chat raised (`card`) and its decision (`status`, `resolved`).
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[schema(value_type = Option<Vec<Object>>)]
     pub approvals: Option<Vec<serde_json::Value>>,
     /// `home` when the first turn came from the Home launcher; only on a read that reaches it.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -326,7 +323,7 @@ pub struct ChatDetailResponse {
 }
 
 /// `PATCH` body: a new title, a pin, the seen marker, or several.
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize)]
 pub struct RenameRequest {
     pub title: Option<String>,
     pub pinned: Option<bool>,
@@ -334,16 +331,15 @@ pub struct RenameRequest {
     pub seen: Option<bool>,
 }
 
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize)]
 pub struct ImportRequest<'a> {
     /// Each chat is read on its own, so one malformed chat fails alone.
     #[serde(borrow)]
-    #[schema(value_type = Vec<ImportChat>)]
     pub chats: Vec<&'a serde_json::value::RawValue>,
 }
 
 /// One browser-recorded chat; `turns` are stored as frames and never re-run.
-#[derive(Debug, ToSchema)]
+#[derive(Debug)]
 pub struct ImportChat {
     pub client_id: String,
     /// A missing, `null` or non-string title is taken from the first prompt.
@@ -353,7 +349,6 @@ pub struct ImportChat {
     /// `editor` | `alert` | `incident` | `none`; picks the imported chat's `agent_type`.
     pub origin: String,
     pub pinned: bool,
-    #[schema(value_type = Vec<Object>)]
     pub turns: Vec<Value>,
 }
 
@@ -400,7 +395,7 @@ impl ImportChat {
     }
 }
 
-#[derive(Debug, Default, Serialize, ToSchema)]
+#[derive(Debug, Default, Serialize)]
 pub struct ImportResponse {
     pub imported: Vec<ImportedChat>,
     /// Chats imported before; their ids are in no other list.
@@ -408,13 +403,13 @@ pub struct ImportResponse {
     pub failed: Vec<ImportFailure>,
 }
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
 pub struct ImportedChat {
     pub client_id: String,
     pub session_id: String,
 }
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
 pub struct ImportFailure {
     pub client_id: String,
     /// `payload_too_large` | `invalid_chat` | `unavailable`.
@@ -1257,36 +1252,6 @@ pub async fn list(
         .into_response()
 }
 
-/// GetAiChat
-#[utoipa::path(
-    get,
-    path = "/{org_id}/ai/chats/{session_id}",
-    context_path = "/api",
-    tag = "AI",
-    operation_id = "GetAiChat",
-    summary = "Get one AI conversation",
-    description = "The caller's stored conversation, reconstructed from its durable event \
-                   history. With `known_seq` and `known_version` equal to the stored ones the \
-                   body says `not_modified` and carries no turns. With an older `known_seq` only \
-                   the turns past it come back, plus earlier turns whose status changed since \
-                   `known_version`; with the same seq but another version, every turn does. \
-                   `active_turn_id` and `pending_approval` are as in the list; a `not_modified` \
-                   answer repeats the copy's `pending_approval` flag, without its id.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("session_id" = String, Path, description = "Chat session ID"),
-        ("known_seq" = Option<i64>, Query, description = "Sequence of the caller's cached copy"),
-        ("known_version" = Option<String>, Query, description = "`state_version` of the caller's cached copy"),
-        ("limit" = Option<usize>, Query, description = "At most this many turns, the newest"),
-    ),
-    responses(
-        (status = 200, description = "The conversation", body = inline(ChatDetailResponse)),
-        (status = 404, description = "Unknown conversation", body = Object),
-        (status = 503, description = "History temporarily unreadable", body = Object),
-    ),
-    extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "get"})), ("x-o2-mcp" = json!({"enabled": false})))
-)]
 pub async fn get(
     Path((org_id, session_id)): Path<(String, String)>,
     Query(params): Query<GetParams>,
@@ -1418,30 +1383,6 @@ pub async fn get(
     .into_response()
 }
 
-/// RenameAiChat
-#[utoipa::path(
-    patch,
-    path = "/{org_id}/ai/chats/{session_id}",
-    context_path = "/api",
-    tag = "AI",
-    operation_id = "RenameAiChat",
-    summary = "Rename or pin an AI conversation",
-    description = "Sets the title of the caller's conversation, pins or unpins it, or both. A \
-                   title set here is never replaced by the automatically generated one; a pin \
-                   shows on every device.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("session_id" = String, Path, description = "Chat session ID"),
-    ),
-    request_body(content = inline(RenameRequest), content_type = "application/json"),
-    responses(
-        (status = 200, description = "Renamed", body = Object),
-        (status = 400, description = "Invalid title", body = Object),
-        (status = 404, description = "Unknown conversation", body = Object),
-    ),
-    extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "update"})), ("x-o2-mcp" = json!({"enabled": false})))
-)]
 pub async fn rename(
     Path((org_id, session_id)): Path<(String, String)>,
     in_req: axum::extract::Request,
@@ -1495,28 +1436,6 @@ pub async fn rename(
     }
 }
 
-/// DeleteAiChat
-#[utoipa::path(
-    delete,
-    path = "/{org_id}/ai/chats/{session_id}",
-    context_path = "/api",
-    tag = "AI",
-    operation_id = "DeleteAiChat",
-    summary = "Delete an AI conversation",
-    description = "Deletes the caller's conversation: it disappears from every list and read \
-                   at once. Its stored events are physically removed by the chat stream's \
-                   retention.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("session_id" = String, Path, description = "Chat session ID"),
-    ),
-    responses(
-        (status = 200, description = "Deleted", body = Object),
-        (status = 404, description = "Unknown conversation", body = Object),
-    ),
-    extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "delete"})), ("x-o2-mcp" = json!({"enabled": false})))
-)]
 pub async fn delete(
     Path((org_id, session_id)): Path<(String, String)>,
     in_req: axum::extract::Request,
@@ -1558,21 +1477,6 @@ pub async fn delete(
     MetaHttpResponse::json(serde_json::json!({"deleted": true}))
 }
 
-/// DeleteAllAiChats
-#[utoipa::path(
-    delete,
-    path = "/{org_id}/ai/chats",
-    context_path = "/api",
-    tag = "AI",
-    operation_id = "DeleteAllAiChats",
-    summary = "Delete all of the caller's AI conversations",
-    description = "Deletes every conversation the caller owns in this organization, at once \
-                   for every read. Stored events are physically removed by retention.",
-    security(("Authorization" = [])),
-    params(("org_id" = String, Path, description = "Organization name")),
-    responses((status = 200, description = "Deleted", body = Object)),
-    extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "delete"})), ("x-o2-mcp" = json!({"enabled": false})))
-)]
 pub async fn delete_all(Path(org_id): Path<String>, in_req: axum::extract::Request) -> Response {
     let Some(user_email) = user_email(&in_req) else {
         return error::session_expired("Unauthorized");
@@ -1602,32 +1506,6 @@ pub async fn delete_all(Path(org_id): Path<String>, in_req: axum::extract::Reque
     MetaHttpResponse::json(serde_json::json!({ "deleted": deleted }))
 }
 
-/// ImportAiChats
-#[utoipa::path(
-    post,
-    path = "/{org_id}/ai/chats/import",
-    context_path = "/api",
-    tag = "AI",
-    operation_id = "ImportAiChats",
-    summary = "Move browser-recorded AI conversations to the server",
-    description = "Creates one conversation of the caller per chat, holding its recorded turns \
-                   as frames: nothing is re-run. Idempotent on `client_id` per caller: a chat \
-                   imported before and not deleted since is listed in `skipped`. A chat over the \
-                   16 MiB cap fails with `payload_too_large`, a malformed one with \
-                   `invalid_chat`, one past the organization's import quota with \
-                   `quota_exceeded`. The new chat's `agent_type` follows `origin`. One import \
-                   per member runs at a time.",
-    security(("Authorization" = [])),
-    params(("org_id" = String, Path, description = "Organization name")),
-    request_body(content = inline(ImportRequest), content_type = "application/json"),
-    responses(
-        (status = 200, description = "Each chat imported, skipped or failed", body = inline(ImportResponse)),
-        (status = 400, description = "Malformed body or too many chats", body = Object),
-        (status = 409, description = "Another import of the caller is running (`reason: import_busy`)", body = Object),
-        (status = 413, description = "The body is over 32 MiB, or the organization's import quota is full (`reason: quota_exceeded`)", body = Object),
-    ),
-    extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "create"})), ("x-o2-mcp" = json!({"enabled": false})))
-)]
 pub async fn import(Path(org_id): Path<String>, in_req: axum::extract::Request) -> Response {
     let Some(user_email) = user_email(&in_req) else {
         return error::session_expired("Unauthorized");

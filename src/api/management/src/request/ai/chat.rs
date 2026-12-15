@@ -3274,46 +3274,7 @@ pub async fn feedback(Path(org_id): Path<String>, in_req: axum::extract::Request
     }
 }
 
-/// ConfirmAction - Proxy confirmation response to o2-sre-agent
-#[utoipa::path(
-    post,
-    path = "/{org_id}/ai/confirm/{session_id}",
-    context_path = "/api",
-    tag = "AI",
-    operation_id = "ConfirmAction",
-    summary = "Confirm or reject a destructive AI tool action",
-    description = "Forwards user confirmation or rejection to the o2-sre-agent service \
-                   for a pending destructive tool call.",
-    security(
-        ("Authorization" = [])
-    ),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("session_id" = String, Path, description = "Chat session ID")
-    ),
-    request_body(
-        content = Object,
-        description = "Decision on a card: `{id, approved, scope?, items?, reply?}`, where `id` \
-                       is the card's id (or its `call_id`), `scope` is `once`, `chat` or \
-                       `always` (only for a grantable card), `items` approves a subset of a \
-                       batch and `reply` declines with text. `{id, extend: true}` asks for more \
-                       time instead (at most three times) and answers the new `expires_at`. \
-                       `{request_id, answer}` answers an `ask_user` question.",
-        example = json!({"id": "apr_3f9c2e81a0b4d5c6e7f8", "approved": true, "scope": "once"}),
-    ),
-    responses(
-        (status = StatusCode::OK, description = "Decision applied: `{id, status, items[], resolved}` \
-            with per-item results and the `confirmation_resolved` frame (plus the legacy fields)", body = Object),
-        (status = StatusCode::BAD_REQUEST, description = "Invalid session ID, malformed body, or AI agent not configured", body = Object),
-        (status = StatusCode::NOT_FOUND, description = "No such card, or it expired (`reason`: `approval_not_found` / `approval_expired`)", body = Object),
-        (status = StatusCode::CONFLICT, description = "Already decided (`reason` `approval_resolved` with `resolved_by`, `at`) or not the pending card (`approval_mismatch`)", body = Object),
-        (status = StatusCode::INTERNAL_SERVER_ERROR, description = "The decision did not reach Autobot", body = Object),
-        (status = StatusCode::GATEWAY_TIMEOUT, description = "Autobot did not answer in time; the decision may still apply", body = Object),
-    ),
-    extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "create"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
+/// Proxy confirmation response to o2-sre-agent.
 pub async fn confirm_action(
     Path((org_id, session_id)): Path<(String, String)>,
     in_req: axum::extract::Request,
@@ -3444,47 +3405,7 @@ pub async fn confirm_action(
     }
 }
 
-/// CancelChat - stop the turn running in a conversation
-#[utoipa::path(
-    post,
-    path = "/{org_id}/ai/chats/{session_id}/cancel",
-    context_path = "/api",
-    tag = "AI",
-    operation_id = "CancelChat",
-    summary = "Stop the AI turn running in a conversation",
-    description = "Stops generation for a chat session. With server-side chat persistence \
-                   enabled the browser no longer holds the connection to the agent, so \
-                   disconnecting does not stop the turn — this does, on whichever node runs it, \
-                   and what was generated up to that point stays saved. The JSON body may name \
-                   the turn (`{\"turn_id\": \"…\"}`); a turn that is not the one running is not \
-                   stopped. The answer is `{cancelled, owner_reached, turn_id}`: `owner_reached` \
-                   is false when nothing runs, or when neither the agent nor the node running \
-                   the turn answered in time. Without chat persistence only the user who started \
-                   the answer may stop it (403 `permission_denied`): a node streaming turns of \
-                   the chat refuses unless one is the caller's, and a node streaming none sends \
-                   it to the agent as the caller. Such a Stop ends the whole chat, so the answer \
-                   adds `chat_wide: true` and `stopped_turns`, the caller's own turns of it.",
-    security(
-        ("Authorization" = [])
-    ),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("session_id" = String, Path, description = "Chat session ID")
-    ),
-    request_body(content = Object, description = "Send {} or `{\"turn_id\": \"…\"}`; the handler requires a JSON content type", content_type = "application/json"),
-    responses(
-        (status = StatusCode::OK, description = "Cancellation forwarded", body = Object,
-            example = json!({"cancelled": true, "owner_reached": true, "turn_id": "0199e7b2-6f0c-7a3e-a1b2-c3d4e5f60718"})),
-        (status = StatusCode::BAD_REQUEST, description = "Invalid session ID or AI agent not configured", body = Object),
-        (status = StatusCode::FORBIDDEN, description = "The conversation belongs to another user", body = Object),
-        (status = StatusCode::NOT_FOUND, description = "Unknown conversation", body = Object),
-        (status = StatusCode::UNSUPPORTED_MEDIA_TYPE, description = "The body is not JSON (send {})", body = Object),
-        (status = StatusCode::INTERNAL_SERVER_ERROR, description = "Internal Server Error", body = Object),
-    ),
-    extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "create"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
+/// Stop the turn running in a conversation.
 pub async fn cancel(
     Path((org_id, session_id)): Path<(String, String)>,
     in_req: axum::extract::Request,
@@ -3527,41 +3448,7 @@ pub async fn cancel(
     }
 }
 
-/// SteerChat - add a message to the turn running in a conversation
-#[utoipa::path(
-    post,
-    path = "/{org_id}/ai/chats/{session_id}/steer",
-    context_path = "/api",
-    tag = "AI",
-    operation_id = "SteerChat",
-    summary = "Add a message to the running AI turn",
-    description = "Posts the user's message into the turn running in the chat without restarting \
-                   it; the agent reads it at its next step. Only the chat's owner may steer, and \
-                   only the running turn named by `turn_id`. 409 `no_active_turn` when that turn \
-                   is not running (or is ending), `turn_finalizing` when it is wrapping up; 429 \
-                   `steer_limit` when the turn takes no more messages; 503 when the agent cannot \
-                   be reached.",
-    security(
-        ("Authorization" = [])
-    ),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("session_id" = String, Path, description = "Chat session ID")
-    ),
-    request_body(content = SteerChatRequest, description = "The running turn and the message", content_type = "application/json"),
-    responses(
-        (status = StatusCode::OK, description = "The running turn holds the message", body = SteerChatResponse),
-        (status = StatusCode::BAD_REQUEST, description = "Invalid session, turn or text", body = Object),
-        (status = StatusCode::FORBIDDEN, description = "Another user's answer", body = Object),
-        (status = StatusCode::NOT_FOUND, description = "Unknown conversation", body = Object),
-        (status = StatusCode::CONFLICT, description = "No such turn is running", body = Object),
-        (status = StatusCode::TOO_MANY_REQUESTS, description = "Too many messages for this answer", body = Object),
-        (status = StatusCode::SERVICE_UNAVAILABLE, description = "The agent did not take the message", body = Object),
-    ),
-    extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "create"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
+/// Add a message to the turn running in a conversation.
 pub async fn steer(
     Path((org_id, session_id)): Path<(String, String)>,
     in_req: axum::extract::Request,
