@@ -201,7 +201,7 @@ export const intentCheck = (id: IntentId): "true" | "false" | "anomaly" =>
  */
 export function intentsFor(
   streamType: string,
-  opts: { anomaly: boolean; howItChecks?: string; bucket?: boolean },
+  opts: { anomaly: boolean; howItChecks?: string; bucket?: boolean; typeLocked?: boolean },
 ): IntentId[] {
   const metrics = opts.bucket ? BUCKET_INTENTS : PLAIN_METRIC_INTENTS;
   const all = streamType === "metrics" ? metrics : EVENT_INTENTS;
@@ -209,7 +209,7 @@ export function intentsFor(
     .filter((id) => opts.anomaly || !ANOMALY_INTENTS.has(id))
     .filter(
       (id) =>
-        !["true", "anomaly"].includes(opts.howItChecks ?? "") ||
+        (!opts.typeLocked && !["true", "anomaly"].includes(opts.howItChecks ?? "")) ||
         intentCheck(id) === opts.howItChecks,
     );
 }
@@ -982,6 +982,10 @@ export function slotsFromForm(
     const groups = promqlByLabels(promql).filter((g) => g !== BUCKET_LABEL);
     const agg = promqlAgg(promql, intent, prefer.agg);
     return agg ? { agg, groups } : { groups };
+  }
+  if (intent === "compareLastWeek") {
+    const factor = compareRule(read("query_condition.vrl_function") as string | null)?.factor;
+    return factor ? { factor } : {};
   }
   if (type !== "custom") return {};
   const aggregation = read("query_condition.aggregation") as FormAggregation | null | undefined;

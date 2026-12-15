@@ -7,9 +7,9 @@ import {
   expectNoAlertSaveWithin,
   expectSaveNamesIssues,
   fillAlertName,
-  goToAlertSection,
   openAlertAdvancedTab,
   openAlertBuilder,
+  showAlertQueryRows,
   openNewAlertForm,
   pickAlertDestination,
   selectAlertKind,
@@ -33,7 +33,7 @@ export class AlertSaveQueryModePage {
   constructor(page) {
     this.page = page;
     this.monaco = new MonacoEditorHelper(page);
-    // Set by openNewAlert/openEditor: only a new alert shows the intent sentence that hides the mode row.
+    // Set by openNewAlert/openEditor: a new alert always opens on a sentence that hides the mode row.
     this.isNewAlert = false;
     this.locators = {
       // ── the dialog ──────────────────────────────────────────────────────
@@ -96,10 +96,10 @@ export class AlertSaveQueryModePage {
     await selectAlertStreamName(this.page, streamName);
   }
 
-  /** On a new alert the "Count events" sentence hides the mode row and the filters until Build It Myself. */
+  /** The "Count events" sentence hides the mode row and the filters until Build It Myself. */
   async #showBuilderRows() {
     if (this.isNewAlert) await openAlertBuilder(this.page);
-    else await goToAlertSection(this.page, 'watch');
+    else await showAlertQueryRows(this.page);
   }
 
   async selectDestination(destinationName) {

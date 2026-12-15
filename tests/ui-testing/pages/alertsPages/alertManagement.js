@@ -39,7 +39,7 @@ export class AlertManagement {
         // Change the first condition's operator from Contains to = to verify update functionality.
         // Wait 15s: the edit page fetches the alert and renders the conditions asynchronously.
         const conditions = new FilterBuilderDriver(this.page, 'alert-conditions');
-        // Edit mode shows the builder rows directly (no intent sentence), with the saved conditions as chips.
+        // No sentence says "contains", so the alert opens on the builder rows, with its saved conditions as chips.
         await waitForAlertForm(this.page);
         await goToAlertSection(this.page, 'watch');
         await expect(conditions.chips.first()).toBeVisible({ timeout: 15000 });

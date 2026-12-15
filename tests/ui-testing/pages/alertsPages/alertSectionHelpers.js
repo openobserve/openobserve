@@ -181,7 +181,7 @@ export async function selectAlertKind(page, value) {
 
 /**
  * A new alert with a stream reads as the "Count events" sentence; Build It Myself swaps it for the raw
- * rows (query mode, filters, threshold). New alerts only: edit mode shows the rows already.
+ * rows (query mode, filters, threshold). A saved alert opens on its sentence too when one says all of it.
  */
 export async function openAlertBuilder(page) {
     await goToAlertSection(page, 'watch');

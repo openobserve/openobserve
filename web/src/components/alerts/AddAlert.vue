@@ -454,7 +454,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   :default-pick="!!defaultIntent"
                   :how-it-checks="String(formData.is_real_time)"
                   :plain-count="plainCount"
-                  :built-by-hand="builtByHand"
+                  :built-by-hand="builtByHand || (isEditing && !intentActive)"
+                  :type-locked="isEditing"
                   data-snap-stop
                   :helpers-to="intentHelpersTarget"
                   :sentence="showsSentence"
@@ -1429,6 +1430,7 @@ import {
   RATE_FN,
   carriedThreshold,
   describeIntent,
+  histogramSiblings,
   intentAlertName,
   intentCheck,
   isCounterLike,
@@ -1438,6 +1440,7 @@ import {
   type IntentId,
   type MetricStreamInfo,
 } from "@/utils/alerts/alertIntents";
+import { holdsFill, savedStarter } from "@/utils/alerts/savedStarter";
 import { useIntentState } from "@/composables/alerts/useIntentState";
 import type { AlreadySetUp } from "@/utils/alerts/librarySuggest.types";
 import type { ValueRange } from "@/utils/alerts/ratioThreshold";
@@ -2721,11 +2724,13 @@ export default defineComponent({
     // ── Intent start (section 1): a chip or a ready-made card fills sections 2–4, nothing is saved ──
     const showsIntentStart = computed(
       () =>
-        !isEditing.value &&
+        (!isEditing.value || savedStarterRead.value) &&
         !isCompositeMode.value &&
         !!alertForm.formData.value.stream_name &&
         !alertForm.isLoadingPrefill.value,
     );
+    // An edit's saved query was matched to a starter, or found to be one only the builder or an editor shows.
+    const savedStarterRead = ref(false);
     const appliedIntent = ref<{ fill: IntentFill; label: I18nText } | null>(null);
     // Build It Myself was pressed, so the default count no longer reads as the Count events chip.
     const builtByHand = ref(false);
@@ -2736,7 +2741,7 @@ export default defineComponent({
     watch(
       showsIntentStart,
       (shown) => {
-        if (!shown || filterChecked) return;
+        if (!shown || filterChecked || isEditing.value) return;
         filterChecked = true;
         if (carriesFilter(alertForm.formData.value.query_condition?.conditions))
           builtByHand.value = true;
@@ -2752,18 +2757,27 @@ export default defineComponent({
         !alertForm.isAggregationEnabled.value
       );
     });
+    const pickedMetric = computed(() =>
+      (alertForm.schemaList.value as MetricStreamInfo[]).find(
+        (s) => s.name === alertForm.formData.value.stream_name,
+      ),
+    );
+    const readsAsRate = computed(
+      () => !!pickedMetric.value?.metrics_meta?.metric_type && isCounterLike(pickedMetric.value),
+    );
+    const isBucketMetric = computed(() =>
+      (alertForm.originalStreamFields.value as { value: string }[]).some(
+        (f) => f.value === BUCKET_LABEL,
+      ),
+    );
     // A new metric alert opens on the metric's average, or its rate for a counter: what "above a value" writes.
     const readsMetricDefault = computed(() => {
       const fd = alertForm.formData.value;
       const qc = fd.query_condition;
       if (fd.is_real_time !== "false" || carriesFilter(qc?.conditions)) return false;
       // An average of a histogram's buckets means nothing, so those open in the builder.
-      const fields = alertForm.originalStreamFields.value as { value: string }[];
-      if (fields.some((f) => f.value === BUCKET_LABEL)) return false;
-      const metric = (alertForm.schemaList.value as MetricStreamInfo[]).find(
-        (s) => s.name === fd.stream_name,
-      );
-      const counter = !!metric?.metrics_meta?.metric_type && isCounterLike(metric);
+      if (isBucketMetric.value) return false;
+      const counter = readsAsRate.value;
       if (qc?.type === "promql") {
         const query = String(qc.promql ?? "");
         return (
@@ -2791,7 +2805,8 @@ export default defineComponent({
     });
     // Before any pick, the type's default condition reads as its chip and sentence; nothing is written.
     const defaultIntent = computed<IntentId | null>(() => {
-      if (appliedIntent.value || pendingIntent.value || builtByHand.value) return null;
+      if (appliedIntent.value || pendingIntent.value || builtByHand.value || isEditing.value)
+        return null;
       const fd = alertForm.formData.value;
       if (alertForm.isAnomalyMode.value) return defaultAnomalyIntent.value;
       if (fd.stream_type === "metrics") return readsMetricDefault.value ? "metricAbove" : null;
@@ -2803,11 +2818,14 @@ export default defineComponent({
       return eachEvent ? "anyEvent" : null;
     });
     // A starter only describes the form while the Alert Type is the one it runs as.
-    const currentIntent = computed(() =>
-      appliedIntent.value?.fill.howItChecks === String(alertForm.formData.value.is_real_time)
-        ? appliedIntent.value
-        : null,
-    );
+    const currentIntent = computed(() => {
+      const applied = appliedIntent.value;
+      const fd = alertForm.formData.value;
+      if (applied?.fill.howItChecks !== String(fd.is_real_time)) return null;
+      // A saved alert can change outside the sentence (its JSON, a restored draft), which then must not hide it.
+      const query = { query: fd.query_condition, aggregated: alertForm.isAggregationEnabled.value };
+      return isEditing.value && !holdsFill(applied.fill, query) ? null : applied;
+    });
     const intentActive = computed<IntentId | null>(
       () => currentIntent.value?.fill.intent ?? pendingIntent.value ?? defaultIntent.value,
     );
@@ -2843,8 +2861,7 @@ export default defineComponent({
     );
     const editAsSql = () => {
       // The query is the user's from here, so no starter describes it; its filters stay for the Filters tab.
-      appliedIntent.value = null;
-      intentPaths.clear();
+      releaseIntent();
       builtByHand.value = true;
       alertForm.updateTab("sql");
       showSql.value = false;
@@ -2878,6 +2895,12 @@ export default defineComponent({
       alertForm.sqlQueryErrorMsg.value = "";
       void nextTick(() => alertForm.previewAlertRef.value?.refreshData?.());
     };
+    // Lets go of the starter and keeps what it wrote.
+    const releaseIntent = () => {
+      pendingIntent.value = null;
+      appliedIntent.value = null;
+      intentPaths.clear();
+    };
     const holdBaseline = () => {
       if (!appliedIntent.value) intentBaseline = cloneDeep(alertForm.formData.value);
     };
@@ -2907,6 +2930,17 @@ export default defineComponent({
       const gate = perGroup
         ? { "trigger_condition.operator": ">=", "trigger_condition.threshold": 1 }
         : {};
+      // The warning value sits inside the aggregation a fill replaces.
+      const warning = before?.aggregation?.warning_value;
+      const aggregation = fill.values["query_condition.aggregation"];
+      if (aggregation && (warning ?? "") !== "" && intentActive.value === fill.intent)
+        fill = {
+          ...fill,
+          values: {
+            ...fill.values,
+            "query_condition.aggregation": { ...aggregation, warning_value: warning },
+          },
+        };
       holdBaseline();
       restoreIntent();
       builtByHand.value = false;
@@ -2981,7 +3015,9 @@ export default defineComponent({
 
     // The builder or editor sits in section 1, under the chips, so Build It Myself stays here.
     const startFromScratch = (promql?: string) => {
-      restoreIntent();
+      // A saved alert keeps its query: the builder shows what the sentence did.
+      if (isEditing.value) releaseIntent();
+      else restoreIntent();
       builtByHand.value = true;
       const queryConfig = alertForm.step2Ref.value as {
         updateTab?: (tab: "promql" | "custom") => void;
@@ -3023,6 +3059,52 @@ export default defineComponent({
         intentBaseline = null;
         intentPaths.clear();
       },
+    );
+    // Whether a metric is a counter or a histogram decides what its query reads as, so an edit waits for both lists.
+    const savedQueryReady = computed(() => {
+      const fd = alertForm.formData.value;
+      if (!alertForm.beingUpdated.value || !fd.stream_name) return false;
+      if (isCompositeMode.value || alertForm.isAnomalyMode.value || alertForm.anomalyEditMode.value)
+        return false;
+      return (
+        fd.stream_type !== "metrics" ||
+        (!!pickedMetric.value &&
+          !alertForm.streamFieldsLoading.value &&
+          alertForm.originalStreamFields.value.length > 0)
+      );
+    });
+    // A saved alert opens on the starter that says all of it, else in the builder; nothing is written.
+    watch(
+      savedQueryReady,
+      (ready) => {
+        if (!ready || savedStarterRead.value) return;
+        const fd = alertForm.formData.value;
+        const starter = savedStarter({
+          streamType: fd.stream_type,
+          stream: fd.stream_name,
+          realTime: fd.is_real_time === "true",
+          aggregated: alertForm.isAggregationEnabled.value,
+          periodMinutes: Number(fd.trigger_condition?.period) || 10,
+          query: fd.query_condition,
+          trigger: fd.trigger_condition,
+          forecast: fd._ui?.forecast,
+          counter: readsAsRate.value,
+          bucket: isBucketMetric.value,
+          histogram: histogramSiblings(
+            fd.stream_name,
+            (alertForm.schemaList.value as MetricStreamInfo[]).map((s) => s.name),
+          ),
+        });
+        if (starter) {
+          intentState.stream = `${fd.stream_type}/${fd.stream_name}`;
+          Object.assign(intentState.slots, cloneDeep(starter.slots));
+          intentBaseline = cloneDeep(fd);
+          appliedIntent.value = { fill: starter.fill, label: raw("") };
+        }
+        savedStarterRead.value = true;
+      },
+      // After the stream watcher above, which lets go of any starter as the alert loads.
+      { flush: "post" },
     );
 
     return {

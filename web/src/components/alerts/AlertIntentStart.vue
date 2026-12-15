@@ -618,6 +618,8 @@ const props = defineProps<{
   plainCount?: boolean;
   /** The form already shows the builder, pressed here or not. */
   builtByHand?: boolean;
+  /** A saved alert keeps its Alert Type, so the starters of another type are not offered. */
+  typeLocked?: boolean;
   /** `active` is the type's default starter nobody pressed yet, so nothing has been written. */
   defaultPick?: boolean;
   /** The note slot of the row the helpers explain; absent keeps them under the chips. */
@@ -669,7 +671,11 @@ const isBucket = computed(
 const intents = computed(() =>
   intentsFor(props.streamType, {
     anomaly: props.anomalyAvailable,
-    howItChecks: props.active && !props.defaultPick ? typeAtPick.value : props.howItChecks,
+    howItChecks:
+      props.active && !props.defaultPick && !props.typeLocked
+        ? typeAtPick.value
+        : props.howItChecks,
+    typeLocked: props.typeLocked,
     bucket: isBucket.value,
   }),
 );
@@ -1194,7 +1200,10 @@ const needsChoice = computed(() => missingSlot.value !== null);
 const submitAttempted = form?.useStore(
   (s: { submissionAttempts: number }) => s.submissionAttempts > 0,
 );
-const missingShown = computed(() => (submitAttempted?.value ? missingSlot.value : null));
+// A saved count of every event has no filter to miss.
+const missingShown = computed(() =>
+  submitAttempted?.value && !(props.typeLocked && props.applied) ? missingSlot.value : null,
+);
 
 // ── The threshold: step 2's own form fields, typed at the end of the sentence ──
 const formContext = inject(ALERT_FORM_CONTEXT_KEY, null);

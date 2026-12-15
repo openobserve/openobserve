@@ -2918,6 +2918,113 @@ describe("AddAlert (OForm owner)", () => {
       expect(watch().exists()).toBe(true);
     });
 
+    describe("a saved alert opens as a new one reads", () => {
+      const level = { filterType: "condition", column: "field1", operator: "=", value: "error" };
+      const tree = (...conditions: any[]) => ({
+        version: 2,
+        conditions: { filterType: "group", logicalOperator: "AND", conditions },
+      });
+      const openSaved = async (query: any, over: any = {}) => {
+        wrapper = mountAlert(
+          {
+            isUpdated: true,
+            modelValue: savedAlert({
+              query_condition: { ...savedAlert().query_condition, ...query },
+              ...over,
+            }),
+            destinations: [{ name: "email" }],
+          },
+          {
+            attachTo: document.body,
+            global: {
+              provide: { store },
+              plugins: [i18n, router],
+              stubs: { ...stubs, QueryConfig: false },
+            },
+          },
+        );
+        await flushPromises();
+      };
+      const pressed = () =>
+        wrapper
+          .findAll('[data-test^="add-alert-intent-"], [data-test="add-alert-start-from-scratch"]')
+          .filter((b: any) => b.attributes("aria-pressed") === "true")
+          .map((b: any) => b.attributes("data-test"));
+      const filters = () =>
+        wrapper.vm.form.state.values.query_condition.conditions.conditions.map((c: any) => [
+          c.column,
+          c.value,
+        ]);
+
+      it("a one-filter count shows Count events filled in, offers no other Alert Type, and saves unchanged", async () => {
+        await openSaved({ conditions: tree(level) });
+        expect(pressed()).toEqual(["add-alert-intent-countWhere"]);
+        expect(wrapper.vm.showsSentence).toBe(true);
+        expect(useIntentState(wrapper.vm.form).slots).toMatchObject({
+          field: "field1",
+          values: ["error"],
+        });
+        for (const id of ["anyEvent", "unusualVolume"])
+          expect(wrapper.find(`[data-test="add-alert-intent-${id}"]`).exists()).toBe(false);
+        await wrapper.vm.form.handleSubmit();
+        await flushPromises();
+        const payload = (alertsService.update_by_alert_id as any).mock.calls[0][1];
+        expect(payload.query_condition.conditions.conditions.conditions).toMatchObject([
+          { column: "field1", operator: "=", value: "error" },
+        ]);
+        expect(payload.trigger_condition.threshold).toBe(3);
+      });
+
+      it("Build It Myself keeps the saved filter", async () => {
+        await openSaved({ conditions: tree(level) });
+        await wrapper.find('[data-test="add-alert-start-from-scratch"]').trigger("click");
+        await flushPromises();
+        expect(pressed()).toEqual(["add-alert-start-from-scratch"]);
+        expect(wrapper.vm.showsSentence).toBe(false);
+        expect(filters()).toEqual([["field1", "error"]]);
+      });
+
+      it("two filters open in the builder with Build It Myself picked", async () => {
+        await openSaved({ conditions: tree(level, { ...level, column: "field2", value: "a" }) });
+        expect(pressed()).toEqual(["add-alert-start-from-scratch"]);
+        expect(wrapper.vm.showsSentence).toBe(false);
+        expect(filters()).toHaveLength(2);
+      });
+
+      it("a filter added outside the sentence brings the builder back instead of going unsaid", async () => {
+        await openSaved({ conditions: tree(level) });
+        const now = wrapper.vm.form.state.values.query_condition.conditions;
+        wrapper.vm.form.setFieldValue("query_condition.conditions", {
+          ...now,
+          conditions: [...now.conditions, { ...level, column: "field2", value: "a" }],
+        });
+        await flushPromises();
+        expect(wrapper.vm.showsSentence).toBe(false);
+        expect(pressed()).toEqual(["add-alert-start-from-scratch"]);
+      });
+
+      it("another pick in the sentence keeps the limit and the warning level", async () => {
+        const aggregation = {
+          function: "p95",
+          group_by: [],
+          having: { column: "took", operator: ">", value: 50 },
+          warning_value: 20,
+        };
+        await openSaved({ aggregation });
+        expect(pressed()).toEqual(["add-alert-intent-percentile"]);
+        const slots = { agg: "p99", measure: "took", groups: [] };
+        const fill = buildEventFill("percentile", slots, { stream: "app_logs", id: () => "g" });
+        await wrapper.vm.applyIntent({ fill, label: "p99" });
+        await flushPromises();
+        expect(wrapper.vm.form.state.values.query_condition.aggregation).toMatchObject({
+          function: "p99",
+          having: { operator: ">", value: 50 },
+          warning_value: 20,
+        });
+        expect(wrapper.vm.showsSentence).toBe(true);
+      });
+    });
+
     it("saving an untouched edit sends the loaded trigger values", async () => {
       const trigger = {
         period: 10,
