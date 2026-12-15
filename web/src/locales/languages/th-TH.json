@@ -1364,7 +1364,6 @@
     "turnOffLiveMode": "Turn off Auto Run",
     "autoRefreshWithValue": "Auto Refresh: {value}",
     "searchHistory": "Search History",
-    "usageCostHistory": "ประวัติการใช้งานและค่าใช้จ่าย",
     "createScheduledSearch": "Create Scheduled Search",
     "listScheduledSearch": "List Scheduled Search",
     "scheduleSearchJob": "Schedule Search Job",

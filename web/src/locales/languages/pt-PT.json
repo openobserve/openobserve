@@ -1364,7 +1364,6 @@
     "turnOffLiveMode": "Desativar a execução automática",
     "autoRefreshWithValue": "Atualização automática: {value}",
     "searchHistory": "Histórico de pesquisa",
-    "usageCostHistory": "Histórico de utilização e custos",
     "createScheduledSearch": "Criar pesquisa agendada",
     "listScheduledSearch": "Listar pesquisas agendadas",
     "scheduleSearchJob": "Agendar trabalho de pesquisa",
@@ -16705,11 +16704,11 @@
     "select_detect_at_option": "Selecione a opção de detetar em"
   },
   "search_history": {
-    "title": "Histórico de utilização e custos",
+    "title": "Histórico de pesquisa",
     "get_history": "Obter histórico",
     "executed_at": "Executado em",
     "sql_query": "Consulta SQL",
-    "delayMessage": "O histórico de utilização e custos pode sofrer um atraso de"
+    "delayMessage": "O histórico de pesquisa pode ser atrasado em"
   },
   "correlation": {
     "unstableDimensionNote": "Dimensão instável - muda quando o pod é reiniciado. Padrão: todos os valores.",
@@ -22004,7 +22003,7 @@
       "nodes": "Nós",
       "modelPricing": "Preços do modelo",
       "searchSchedulers": "Agendadores de pesquisa",
-      "searchHistory": "Histórico de utilização e custos",
+      "searchHistory": "Histórico de pesquisa",
       "sessions": "Sessões",
       "evalTemplates": "Avaliações online — Modelos",
       "scorers": "Avaliações online — Avaliadores",
@@ -22092,7 +22091,7 @@
       "alertSourcesRefresh": "Atualizar lista",
       "alertTemplatesAdd": "Adicionar novo modelo",
       "alertTemplatesRefresh": "Atualizar lista",
-      "logsSearchHistory": "Abrir histórico de utilização e custos",
+      "logsSearchHistory": "Abrir histórico de pesquisa",
       "alertsImport": "Importar alerta",
       "panelEditorRun": "Executar/aplicar consulta",
       "panelEditorSave": "Guardar e continuar a editar",

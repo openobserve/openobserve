@@ -1364,7 +1364,6 @@
     "turnOffLiveMode": "Canlı modu kapat",
     "autoRefreshWithValue": "Otomatik Yenileme: {value}",
     "searchHistory": "Arama Geçmişi",
-    "usageCostHistory": "Kullanım ve maliyet geçmişi",
     "createScheduledSearch": "Zamanlanmış Arama Oluştur",
     "listScheduledSearch": "Planlanmış Aramayı Listele",
     "scheduleSearchJob": "Arama İşi Planla",
@@ -16705,11 +16704,11 @@
     "select_detect_at_option": "Lütfen tespit zamanı seçeneğini seçin"
   },
   "search_history": {
-    "title": "Kullanım ve maliyet geçmişi",
+    "title": "Arama Geçmişi",
     "get_history": "Geçmişi Getir",
     "executed_at": "İdam Edildi",
     "sql_query": "SQL Sorgu",
-    "delayMessage": "Kullanım ve maliyet geçmişi gecikebilir:"
+    "delayMessage": "Arama Geçmişi şu şekilde gecikebilir"
   },
   "correlation": {
     "unstableDimensionNote": "Kararsız boyut - pod yeniden başlatıldığında değişir. Varsayılan: Tüm değerler.",
@@ -22004,7 +22003,7 @@
       "nodes": "düğümler",
       "modelPricing": "Model Fiyatlandırması",
       "searchSchedulers": "Arama Zamanlayıcıları",
-      "searchHistory": "Kullanım ve maliyet geçmişi",
+      "searchHistory": "Arama Geçmişi",
       "sessions": "Oturumlar",
       "evalTemplates": "Çevrimiçi Değerlendirmeler - Şablonlar",
       "scorers": "Çevrimiçi Değerlendirmeler — Puanlayıcılar",
@@ -22092,7 +22091,7 @@
       "alertSourcesRefresh": "Listeyi yenile",
       "alertTemplatesAdd": "Yeni şablon ekle",
       "alertTemplatesRefresh": "Listeyi yenile",
-      "logsSearchHistory": "Kullanım ve maliyet geçmişini aç",
+      "logsSearchHistory": "Arama geçmişini aç",
       "alertsImport": "Uyarıyı içe aktar",
       "panelEditorRun": "Sorguyu çalıştır/uygula",
       "panelEditorSave": "Kaydet ve düzenlemeye devam et",
