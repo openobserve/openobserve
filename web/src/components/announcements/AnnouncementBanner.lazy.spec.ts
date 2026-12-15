@@ -62,6 +62,9 @@ describe("AnnouncementBanner when the bar chunk fails to load", () => {
     await vi.waitFor(() => expect(errorHandler).toHaveBeenCalled());
     expect(errorHandler.mock.calls[0][2]).toBe("async component loader");
     expect(wrapper.get('[data-test="page-body"]').text()).toBe("Page");
+    expect(wrapper.get('[data-test="announcement-banner-plain-notice-1"]').text()).toContain(
+      "Maintenance tonight.",
+    );
     wrapper.unmount();
   });
 });

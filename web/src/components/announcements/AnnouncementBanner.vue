@@ -15,8 +15,20 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
+  <template v-if="barFailed">
+    <OBanner
+      v-for="banner in banners"
+      :key="banner.id"
+      bar
+      variant="info"
+      icon="info"
+      :content="banner.message"
+      :data-test="`announcement-banner-plain-${banner.id}`"
+    />
+  </template>
   <AnnouncementBar
     v-for="banner in banners"
+    v-else
     :key="banner.id"
     :variant="banner.variant"
     :text-size="banner.text_size"
@@ -98,7 +110,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
-import { defineAsyncComponent, onMounted } from "vue";
+import { defineAsyncComponent, onErrorCaptured, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import { useStore } from "vuex";
 
@@ -108,10 +120,17 @@ import OTag from "@/lib/core/Badge/OTag.vue";
 import { bannerRowCount, countChipLabel } from "@/utils/downtimes/banner";
 import DowntimeCountdown from "@/components/alerts/downtimes/DowntimeCountdown.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
+import OBanner from "@/lib/feedback/Banner/OBanner.vue";
 import { useI18nTyped } from "@/types/i18n";
 
 // Async, so the layout chunk does not carry the markdown reader when no banner is active.
 const AnnouncementBar = defineAsyncComponent(() => import("./AnnouncementBar.vue"));
+
+// A failed chunk must not hide an operator's notice, so its text shows without the markdown.
+const barFailed = ref(false);
+onErrorCaptured((_err, instance) => {
+  if (instance?.$.type === AnnouncementBar) barFailed.value = true;
+});
 
 const IN_APP_PREFIX = "/web/";
 

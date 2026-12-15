@@ -15,7 +15,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <script setup lang="ts">
-import { computed, defineAsyncComponent, watch } from "vue";
+import { computed, defineAsyncComponent, h, watch } from "vue";
 import { useStore } from "vuex";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
@@ -24,6 +24,7 @@ import OText from "@/lib/core/Typography/OText.vue";
 import OSpinner from "@/lib/feedback/Spinner/OSpinner.vue";
 import ODialog from "@/lib/overlay/Dialog/ODialog.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
+import { toast } from "@/lib/feedback/Toast/useToast";
 import { packs } from "@/composables/starterPacks/usePackCatalog";
 import { useBrowserMatches } from "@/composables/starterPacks/useBrowserMatches";
 import { usePackGate } from "@/composables/starterPacks/usePackGate";
@@ -49,9 +50,14 @@ const loadDrawer = () =>
 // component, so the close waits until the error is reported.
 const StarterPackDrawer = defineAsyncComponent({
   loader: loadDrawer,
+  loadingComponent: () =>
+    h("div", { class: "flex h-full items-center justify-center" }, h(OSpinner)),
   onError: (_error, _retry, fail) => {
     fail();
-    setTimeout(() => popup.close());
+    setTimeout(() => {
+      popup.close();
+      toast({ variant: "error", message: t("common.errorOccurred") });
+    });
   },
 });
 

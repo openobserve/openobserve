@@ -550,7 +550,6 @@ import SampleDataHeaderChip from "@/components/sampleData/SampleDataHeaderChip.v
 import StarterPackCatalogGate from "@/components/starterPacks/StarterPackCatalogGate.vue";
 import { STARTER_PACKS_ENABLED } from "@/constants/starterPacks";
 import { hasSavedMatches } from "@/composables/starterPacks/useBrowserMatches";
-
 import { packCatalogOrg, packCatalogState } from "@/composables/starterPacks/usePackCatalog";
 import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
 import ODropdownSeparator from "@/lib/overlay/Dropdown/ODropdownSeparator.vue";
