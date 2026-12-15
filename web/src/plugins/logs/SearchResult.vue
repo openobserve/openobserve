@@ -83,6 +83,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               >
                 {{ recordsChips.records }}
                 <OTooltip v-if="recordsChips.totalExact" :content="recordsChips.totalExact" />
+                <span v-if="recordsChips.totalExact" class="sr-only"
+                  >({{ recordsChips.totalExact }})</span
+                >
               </OTag>
               <OTag
                 type="logsResultChip"
@@ -112,8 +115,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 type="logsResultChip"
                 value="neutral"
                 data-test="logs-result-events-chip"
-                >{{ patternChips.events }} {{ t("logs.searchResult.events") }}</OTag
               >
+                {{ patternChips.events }} {{ t("logs.searchResult.events") }}
+                <OTooltip v-if="patternChips.eventsExact" :content="patternChips.eventsExact" />
+                <span v-if="patternChips.eventsExact" class="sr-only"
+                  >({{ patternChips.eventsExact }})</span
+                >
+              </OTag>
               <OTag type="logsResultChip" value="neutral" data-test="logs-result-patterns-chip"
                 >{{ patternChips.patterns }} {{ t("logs.searchResult.patterns") }}</OTag
               >
@@ -1438,6 +1446,8 @@ export default defineComponent({
 
       return {
         events: totalEventsStr,
+        eventsExact:
+          totalEvents !== null && totalEvents >= 1000 ? raw(totalEvents.toLocaleString()) : null,
         patterns: patternsFound,
         time: totalTimeMs,
       };
