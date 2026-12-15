@@ -25442,7 +25442,9 @@
     },
     "dateTimeRange": {
       "searchTimezonePlaceholder": "タイムゾーンを検索...",
-      "noTimezonesFound": "タイムゾーンが見つかりません"
+      "noTimezonesFound": "タイムゾーンが見つかりません",
+      "previousYear": "前の年",
+      "nextYear": "次の年"
     },
     "pagination": {
       "pagination": "ページネーション",

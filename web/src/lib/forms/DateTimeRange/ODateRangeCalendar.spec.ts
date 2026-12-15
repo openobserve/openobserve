@@ -185,4 +185,114 @@ describe("ODateRangeCalendar", () => {
 
     expect(wrapper.find('[data-test="daterangecalendar-root"]').exists()).toBe(true);
   });
+
+  // ── Month / year picker ───────────────────────────────────────
+
+  describe("month/year picker", () => {
+    const sel = (id: string) => `[data-test="daterangecalendar-${id}"]`;
+    const mountAt = (props: Record<string, string> = {}) =>
+      mount(ODateRangeCalendar, {
+        attachTo: document.body,
+        props: { startDate: "2026/12/09", endDate: "2026/12/12", ...props },
+      });
+    const openPicker = async () => {
+      await wrapper.find(sel("heading")).trigger("click");
+      await wrapper.vm.$nextTick();
+    };
+
+    it("renders the heading as a collapsed button", () => {
+      wrapper = mountAt();
+      const heading = wrapper.find(sel("heading"));
+      expect(heading.element.tagName).toBe("BUTTON");
+      expect(heading.attributes("aria-expanded")).toBe("false");
+      expect(heading.text()).toContain("December 2026");
+      expect(wrapper.find(sel("month-picker")).exists()).toBe(false);
+    });
+
+    it("opens a 12-month grid in place of the days when the heading is clicked", async () => {
+      wrapper = mountAt();
+      await openPicker();
+
+      expect(wrapper.find(sel("heading")).attributes("aria-expanded")).toBe("true");
+      expect(wrapper.find(sel("month-picker")).exists()).toBe(true);
+      expect(wrapper.findAll('button[data-test^="daterangecalendar-month-"]')).toHaveLength(12);
+      expect(wrapper.find('[data-test^="daterangecalendar-cell-"]').exists()).toBe(false);
+      expect(wrapper.find(sel("year-label")).text()).toBe("2026");
+      expect(wrapper.find(sel("month-11")).attributes("aria-current")).toBe("date");
+    });
+
+    it("reaches December 2025 with the year arrow and a month pick", async () => {
+      wrapper = mountAt();
+      await openPicker();
+      await wrapper.find(sel("year-prev")).trigger("click");
+      expect(wrapper.find(sel("year-label")).text()).toBe("2025");
+
+      await wrapper.find(sel("month-11")).trigger("click");
+      await wrapper.vm.$nextTick();
+
+      expect(wrapper.find(sel("month-picker")).exists()).toBe(false);
+      expect(wrapper.find(sel("heading")).text()).toContain("December 2025");
+      expect(wrapper.find(sel("cell-2025-12-15")).exists()).toBe(true);
+    });
+
+    it("does not change the selected range when a month is picked", async () => {
+      wrapper = mountAt();
+      await openPicker();
+      await wrapper.find(sel("month-2")).trigger("click");
+
+      expect(wrapper.emitted("update:startDate")).toBeUndefined();
+      expect(wrapper.emitted("update:endDate")).toBeUndefined();
+      expect(wrapper.emitted("update:pendingDate")).toBeUndefined();
+    });
+
+    it("closes on Escape without moving the visible month", async () => {
+      wrapper = mountAt();
+      await openPicker();
+      await wrapper.find(sel("year-prev")).trigger("click");
+      await wrapper.find(sel("month-picker")).trigger("keydown", { key: "Escape" });
+      await wrapper.vm.$nextTick();
+
+      expect(wrapper.find(sel("month-picker")).exists()).toBe(false);
+      expect(wrapper.find(sel("heading")).text()).toContain("December 2026");
+    });
+
+    it("closes when the heading is clicked a second time", async () => {
+      wrapper = mountAt();
+      await openPicker();
+      await openPicker();
+      expect(wrapper.find(sel("month-picker")).exists()).toBe(false);
+    });
+
+    it("disables months and years outside min/max", async () => {
+      wrapper = mountAt({
+        startDate: "2025/12/10",
+        endDate: "2025/12/12",
+        minDate: "2025/10/15",
+        maxDate: "2026/03/20",
+      });
+      await openPicker();
+      const disabled = (n: number) => wrapper.find(sel(`month-${n}`)).attributes("disabled");
+
+      expect(disabled(8)).toBeDefined();
+      expect(disabled(9)).toBeUndefined();
+      expect(wrapper.find(sel("year-prev")).attributes("disabled")).toBeDefined();
+      expect(wrapper.find(sel("year-next")).attributes("disabled")).toBeUndefined();
+
+      await wrapper.find(sel("year-next")).trigger("click");
+      expect(wrapper.find(sel("year-label")).text()).toBe("2026");
+      expect(disabled(2)).toBeUndefined();
+      expect(disabled(3)).toBeDefined();
+      expect(wrapper.find(sel("year-next")).attributes("disabled")).toBeDefined();
+    });
+
+    it("keeps the picker's year in step with the month arrows", async () => {
+      wrapper = mountAt({ startDate: "2026/01/10", endDate: "2026/01/12" });
+      await wrapper.find(sel("prev")).trigger("click");
+      await wrapper.vm.$nextTick();
+      expect(wrapper.find(sel("heading")).text()).toContain("December 2025");
+
+      await openPicker();
+      expect(wrapper.find(sel("year-label")).text()).toBe("2025");
+    });
+  });
 });
