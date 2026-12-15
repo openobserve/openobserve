@@ -3347,7 +3347,7 @@ export default defineComponent({
       return false;
     };
 
-    const getAlertById = async (id: string, folderId: string) => {
+    const getAlertById = async (id: string, folderId?: string) => {
       const dismiss = toast({
         variant: "loading",
         message: t("toastMessages.alerts.pleaseWaitWhileLoadingAlert"),
@@ -3725,9 +3725,17 @@ export default defineComponent({
         const alertId = router.currentRoute.value.query.alert_id as string;
         editFolderId.value = String(router.currentRoute.value.query.folder ?? "");
         try {
-          const alert = await getAlertById(alertId, editFolderId.value || activeFolderId.value);
+          // Without ?folder= the read names no folder, as /alerts/edit/<id> does: the sidebar's is not the alert's.
+          const alert = await getAlertById(alertId, editFolderId.value || undefined);
           if (!(await divertSloAlert(alert))) {
-            showAddUpdateFn({ row: alert });
+            // A link without ?folder= edits, saves and returns to the alert's own folder, as /alerts/edit/<id> does.
+            const ownFolder = editFolderId.value
+              ? ""
+              : String(alert?.folder_id || alert?.folderId || "");
+            if (ownFolder) editFolderId.value = ownFolder;
+            await showAddUpdateFn({ row: alert });
+            // Only once the URL names it: the folder-list watcher resets a folder the URL does not name.
+            if (ownFolder) activeFolderId.value = ownFolder;
           }
         } catch (error: any) {
           console.error("AlertList: Failed to load alert", error);

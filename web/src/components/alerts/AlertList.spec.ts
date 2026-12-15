@@ -1534,6 +1534,16 @@ describe("AlertList - router query behaviors", () => {
     expect(alertsSvc.get_by_alert_id).toHaveBeenCalledWith(expect.anything(), "a7", "team-b");
   });
 
+  it("the editor fetches the alert with no folder when its Edit link names none, as /alerts/edit/<id> does", async () => {
+    // The sidebar's folder is not the alert's, and a grant on the alert's folder alone could be refused for it.
+    const wrapper: any = await mountAlertList();
+    await flushPromises();
+    wrapper.vm.router.currentRoute.value.query = { action: "update", alert_id: "a7" };
+    await wrapper.vm.handleActionQuery("update");
+    await flushPromises();
+    expect(alertsSvc.get_by_alert_id).toHaveBeenCalledWith(expect.anything(), "a7", undefined);
+  });
+
   // The editor opens an alert from its detail cache (getAlertById), and a save
   // reaches the list through update:list → refreshList.
   it("refreshList marks cached alert copies stale so reopening the editor shows the save", async () => {

@@ -23,6 +23,7 @@ import alertsService from "@/services/alerts";
 import templateService from "@/services/alert_templates";
 import destinationService from "@/services/alert_destination";
 import { queryClient } from "@/composables/query/queryClient";
+import { foldersQuery } from "@/services/common.queries";
 import { readEditorDraft, type EditorDraftScope } from "@/utils/drafts/editorDraftStore";
 import AlertList from "./AlertList.vue";
 import AddAlert from "./AddAlert.vue";
@@ -162,7 +163,10 @@ let wrapper: VueWrapper | null = null;
 
 const listQuery = { org_identifier: "default", folder: "default" };
 
-const mountApp = async (query: Record<string, string>) => {
+const mountApp = async (
+  query: Record<string, string>,
+  base: Record<string, string> = listQuery,
+) => {
   router = createRouter({
     history: createMemoryHistory(),
     routes: [
@@ -170,7 +174,7 @@ const mountApp = async (query: Record<string, string>) => {
       { path: "/logs", name: "logs", component: { render: () => h("div") } },
     ],
   });
-  await router.push({ name: "alertList", query: { ...listQuery, ...query } });
+  await router.push({ name: "alertList", query: { ...base, ...query } });
   await router.isReady();
   wrapper = mount(
     { render: () => h(RouterView) },
@@ -189,36 +193,36 @@ const leaveButton = (id: string) =>
     `[data-test="editor-draft-leave-dialog"] [data-test="${id}"]`,
   );
 
+beforeEach(() => {
+  localStorage.clear();
+  queryClient.clear();
+  store.state.selectedOrganization = {
+    ...store.state.selectedOrganization,
+    identifier: "default",
+  };
+  Object.assign(store.state.organizationData, {
+    foldersByType: [{ type: "alerts", folders: [{ id: "default", name: "Default" }] }],
+    allAlertsListByFolderId: {},
+  });
+  vi.mocked(alertsService.listByFolderId).mockResolvedValue({
+    data: { list: [savedAlert] },
+  } as never);
+  vi.mocked(alertsService.get_by_alert_id).mockResolvedValue({
+    data: { ...savedAlert },
+  } as never);
+  vi.mocked(templateService.list).mockResolvedValue({ data: [{ name: "t1" }] } as never);
+  vi.mocked(destinationService.list).mockResolvedValue({
+    data: [{ name: "EndpointTest", type: "http" }],
+  } as never);
+});
+
+afterEach(() => {
+  wrapper?.unmount();
+  wrapper = null;
+  localStorage.clear();
+});
+
 describe("AlertList with the real editor: Discard on leave", () => {
-  beforeEach(() => {
-    localStorage.clear();
-    queryClient.clear();
-    store.state.selectedOrganization = {
-      ...store.state.selectedOrganization,
-      identifier: "default",
-    };
-    Object.assign(store.state.organizationData, {
-      foldersByType: [{ type: "alerts", folders: [{ id: "default", name: "Default" }] }],
-      allAlertsListByFolderId: {},
-    });
-    vi.mocked(alertsService.listByFolderId).mockResolvedValue({
-      data: { list: [savedAlert] },
-    } as never);
-    vi.mocked(alertsService.get_by_alert_id).mockResolvedValue({
-      data: { ...savedAlert },
-    } as never);
-    vi.mocked(templateService.list).mockResolvedValue({ data: [{ name: "t1" }] } as never);
-    vi.mocked(destinationService.list).mockResolvedValue({
-      data: [{ name: "EndpointTest", type: "http" }],
-    } as never);
-  });
-
-  afterEach(() => {
-    wrapper?.unmount();
-    wrapper = null;
-    localStorage.clear();
-  });
-
   it("removes the edit's autosaved draft and its list dot", async () => {
     await mountApp({ action: "update", alert_id: ALERT_ID, name: savedAlert.name });
     await vi.waitFor(() => expect(editor().exists()).toBe(true), { timeout: 5000 });
@@ -249,5 +253,33 @@ describe("AlertList with the real editor: Discard on leave", () => {
       ),
     );
     expect(readEditorDraft(editScope)).toBeNull();
+  });
+});
+
+describe("AlertList with the real editor: an edit link without a folder", () => {
+  it("opens the alert in its own folder, saves it there and returns to that folder", async () => {
+    vi.mocked(alertsService.get_by_alert_id).mockResolvedValue({
+      data: { ...savedAlert, folder_id: "team-b", folder_name: "Team B" },
+    } as never);
+    vi.mocked(alertsService.update_by_alert_id).mockResolvedValue({ data: { code: 200 } } as never);
+    // The list keeps a folder from the URL only when the user's folder list holds it.
+    queryClient.setQueryData(foldersQuery("default", "alerts").queryKey, [
+      { folderId: "default", name: "default" },
+      { folderId: "team-b", name: "Team B" },
+    ] as never);
+    await mountApp(
+      { action: "update", alert_id: ALERT_ID, name: savedAlert.name },
+      { org_identifier: "default" },
+    );
+    await vi.waitFor(() => expect(editor().exists()).toBe(true), { timeout: 5000 });
+    await flushPromises();
+    expect(router.currentRoute.value.query.folder).toBe("team-b");
+
+    await (editor().vm as unknown as { handleSave: () => Promise<void> }).handleSave();
+    await flushPromises();
+
+    expect(vi.mocked(alertsService.update_by_alert_id).mock.calls[0][2]).toBe("team-b");
+    await vi.waitFor(() => expect(editor().exists()).toBe(false));
+    expect(router.currentRoute.value.query.folder).toBe("team-b");
   });
 });
