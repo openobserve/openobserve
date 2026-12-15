@@ -1094,6 +1094,7 @@ describe("OverviewTab", () => {
           expect.stringContaining("async component loader"),
         );
         expect(wrapper.find('[data-test="overview-service-panel-stub"]').exists()).toBe(false);
+        expect(wrapper.find(".fixed.inset-0").exists()).toBe(false);
         expect(wrapper.find(card).exists()).toBe(true);
       } finally {
         vi.doMock("@/plugins/traces/ServiceGraphNodeSidePanel.vue", panelStub);
