@@ -847,8 +847,7 @@ export const buildCondition = (condition: any, dashboardPanelData: any) => {
       const fieldRef = streamAlias
         ? `${streamAlias}.${condition.column.field}`
         : condition.column.field;
-      // Not the re_match UDF: it strips escapes such as `\b`, so the pattern would not mean what was typed.
-      selectFilter += `regexp_like(${fieldRef}, ${formatValue(
+      selectFilter += `re_match(${fieldRef}, ${formatValue(
         condition.value,
         condition.column,
         dashboardPanelData,
@@ -857,7 +856,7 @@ export const buildCondition = (condition: any, dashboardPanelData: any) => {
       const fieldRef = streamAlias
         ? `${streamAlias}.${condition.column.field}`
         : condition.column.field;
-      selectFilter += `NOT regexp_like(${fieldRef}, ${formatValue(
+      selectFilter += `re_not_match(${fieldRef}, ${formatValue(
         condition.value,
         condition.column,
         dashboardPanelData,
@@ -893,12 +892,6 @@ export const buildCondition = (condition: any, dashboardPanelData: any) => {
           break;
         case "Ends With":
           selectFilter += `LIKE '%${escapeSingleQuotes(condition.value)}'`;
-          break;
-        case "Not Starts With":
-          selectFilter += `NOT LIKE '${escapeSingleQuotes(condition.value)}%'`;
-          break;
-        case "Not Ends With":
-          selectFilter += `NOT LIKE '%${escapeSingleQuotes(condition.value)}'`;
           break;
         default:
           selectFilter += `${condition.operator} ${formatValue(

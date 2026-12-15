@@ -1321,6 +1321,27 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 'fn-editor-open': showFunctionEditor,
               }"
             >
+              <OButton
+                v-if="
+                  !searchObj.meta.sqlMode &&
+                  !searchObj.meta.nlpMode &&
+                  searchObj.meta.logsVisualizeToggle === 'logs'
+                "
+                :icon-left="filterBuilderOn ? 'code' : 'filter-list'"
+                data-test="logs-search-bar-filter-builder-toggle"
+                :aria-pressed="filterBuilderOn"
+                variant="ghost"
+                size="icon-toolbar"
+                @click="toggleFilterBuilder"
+                class="rounded-default border-card-glass-border! absolute! top-0.75 z-51 h-7.5! min-h-7.5! w-7.5! min-w-7.5! border!"
+                :style="{ right: filterBuilderToggleRight }"
+              >
+                <OTooltip
+                  :content="
+                    filterBuilderOn ? t('filterBar.queryTooltip') : t('filterBar.builderTooltip')
+                  "
+                />
+              </OButton>
               <CorrelationPlaceNote
                 v-if="relatedNote"
                 class="absolute! top-1.5 z-51 max-w-3/5!"
@@ -1331,7 +1352,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <div
                 v-if="showFilterBuilder"
                 class="h-full overflow-y-auto py-0.75 ps-1.5"
-                :class="aiButtonShown ? 'pe-18' : 'pe-9.5'"
+                :class="aiButtonShown ? 'pe-26.5' : 'pe-18'"
                 @pointerdown.self.prevent="activateFilterBuilder"
               >
                 <SqlFilterBuilder
@@ -1347,6 +1368,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   @update:query="onFilterBuilderQuery"
                   @submit="handleRunQueryFn()"
                   @enter-commit="onFilterBuilderEnterCommit"
+                  @exit="toggleFilterBuilder"
                   @focus="onFilterBuilderFocus"
                   @extra-select="pickRecentFilterRow"
                 />
@@ -1869,6 +1891,7 @@ import AutoRefreshInterval from "@/components/AutoRefreshInterval.vue";
 import SqlFilterBuilder from "@/components/filterBar/SqlFilterBuilder.vue";
 import CorrelationPlaceNote from "@/plugins/correlation/CorrelationPlaceNote.vue";
 import { relatedLogsNote, relatedNoteFor } from "@/plugins/correlation/correlationHeader";
+import { useFilterBuilderPreference } from "@/components/filterBar/useFilterBuilderPreference";
 import { useFilterBarGrowth } from "@/components/filterBar/useFilterBarGrowth";
 import { toFilterFields } from "@/utils/query/filterBar";
 import { getConsumableRelativeTime } from "@/utils/date";
@@ -2376,6 +2399,8 @@ export default defineComponent({
     const recentDrawerRef = ref<InstanceType<typeof RecentSearchesDrawer> | null>(null);
     const recentFocusOpen = ref(false);
 
+    const { builderOn: filterBuilderOn, toggle: toggleFilterBuilder } =
+      useFilterBuilderPreference("o2.logs.queryInput");
     const filterBuilderRef = ref<InstanceType<typeof SqlFilterBuilder> | null>(null);
     // The query pane grows with the builder's lines (it caps itself at three), so nothing in it is cut.
     const filterBuilderGrowth = useFilterBarGrowth(filterBuilderRef);
@@ -2384,15 +2409,13 @@ export default defineComponent({
     watch(filterBuilderGrowth, (growth) => emit("filterBuilderGrowth", growth), {
       immediate: true,
     });
-    // An edit that leaves SQL mode, such as clearing the editor, must not swap the input under the caret.
-    const queryEditorFocused = ref(false);
-    // Filter mode is always the chip bar; SQL mode and the visualize/build views keep the editor.
+    // SQL mode and the visualize/build views keep the editor: the builder writes filter-mode WHERE text only.
     const showFilterBuilder = computed(
       () =>
+        filterBuilderOn.value &&
         !searchObj.meta.sqlMode &&
         !searchObj.meta.nlpMode &&
-        searchObj.meta.logsVisualizeToggle === "logs" &&
-        !queryEditorFocused.value,
+        searchObj.meta.logsVisualizeToggle === "logs",
     );
     const aiAccess = computed(() =>
       checkFeatureAccess("aiAssistant", buildFeatureGateContext(store.state.zoConfig)),
@@ -2406,6 +2429,10 @@ export default defineComponent({
     const aiButtonRight = computed(() =>
       searchObj.meta.showTransformEditor ? "0.25rem" : "2.375rem",
     );
+    const filterBuilderToggleRight = computed(() => {
+      const corner = searchObj.meta.showTransformEditor ? 0.25 : 2.375;
+      return `${aiButtonShown.value ? corner + 2.125 : corner}rem`;
+    });
     // It describes the search it came with; any other query, stream or time range is the user's own.
     const relatedNote = computed(() => {
       if (searchObj.meta.sqlMode || searchObj.meta.logsVisualizeToggle !== "logs") return null;
@@ -2419,10 +2446,7 @@ export default defineComponent({
         to: absolute ? Number(datetime.endTime) : NaN,
       });
     });
-    const relatedNoteRight = computed(() => {
-      const corner = searchObj.meta.showTransformEditor ? 0.25 : 2.375;
-      return `${aiButtonShown.value ? corner + 2.125 : corner}rem`;
-    });
+    const relatedNoteRight = computed(() => `calc(${filterBuilderToggleRight.value} + 2.375rem)`);
     // The query editor loads async, so a click that beats it opens AI mode through the flag the editor reads.
     const openAiFromBuilder = () => {
       const editor = queryEditorRef.value as { openAiMode?: () => void } | null;
@@ -2485,17 +2509,12 @@ export default defineComponent({
     onBeforeUnmount(releaseFieldTypes);
 
     const onQueryEditorFocus = () => {
-      queryEditorFocused.value = true;
       searchObj.meta.queryEditorPlaceholderFlag = false;
       _sqlOnFocus();
       openRecentOnFocus();
     };
 
     const focusEditor = () => queryEditorRef.value?.focus?.();
-    const focusQuery = () => (showFilterBuilder.value ? activateFilterBuilder() : focusEditor());
-    // Page shortcuts reach the chip bar's undo, redo and clear; SQL mode's editor keeps its own.
-    const filterHistory = (action: "undo" | "redo" | "clear") =>
-      showFilterBuilder.value ? (filterBuilderRef.value?.[action]() ?? false) : false;
 
     // Escape in the list hands focus back to the editor, and that focus must not reopen the list.
     let recentFocusDismissed = false;
@@ -2508,7 +2527,6 @@ export default defineComponent({
     };
 
     const handleQueryEditorBlur = async () => {
-      queryEditorFocused.value = false;
       searchObj.meta.queryEditorPlaceholderFlag = true;
       await _sqlOnBlur();
     };
@@ -5496,8 +5514,6 @@ export default defineComponent({
       searchObj,
       queryEditorRef,
       focusEditor,
-      focusQuery,
-      filterHistory,
       dismissRecentFocus,
       syntaxGuideRef,
       confirmDialogVisible,
@@ -5553,6 +5569,8 @@ export default defineComponent({
       effectiveKeywords,
       resolveFieldValues,
       effectiveSuggestions,
+      filterBuilderOn,
+      toggleFilterBuilder,
       showFilterBuilder,
       aiAccess,
       aiButtonShown,
@@ -5560,6 +5578,7 @@ export default defineComponent({
       relatedNote,
       relatedNoteRight,
       openAiFromBuilder,
+      filterBuilderToggleRight,
       filterBuilderFields,
       filterBuilderRef,
       activateFilterBuilder,

@@ -389,20 +389,17 @@ describe("DashboardTraceExplorer", () => {
       }
     });
 
-    it("a filter the chips cannot show stays whole as a locked chip and comes back as typed", async () => {
+    it("a filter the chips cannot show is kept, and 'keep as text' switches to text", async () => {
       mountExplorer({ filters: [] });
       await flushPromises();
       await openTextFilter();
       const input = wrapper.find("[data-test='trace-explorer-filter-input'] textarea");
       await input.setValue("upper(service_name) = 'CART'");
-      const toggle = "[data-test='trace-explorer-filter-builder-toggle']";
-      await wrapper.find(toggle).trigger("click");
+      await wrapper.find("[data-test='trace-explorer-filter-builder-toggle']").trigger("click");
       await flushPromises();
-      expect(
-        wrapper.find("[data-test='trace-explorer-filter-builder-bar-chip-locked']").text(),
-      ).toContain("upper(service_name) = 'CART'");
-      await wrapper.find(toggle).trigger("click");
-      await flushPromises();
+      const banner = "[data-test='trace-explorer-filter-builder-unparsable']";
+      expect(wrapper.find(banner).exists()).toBe(true);
+      await wrapper.find("[data-test='trace-explorer-filter-builder-keep-query']").trigger("click");
       expect(
         wrapper.find("[data-test='trace-explorer-filter-input'] textarea").element,
       ).toHaveProperty("value", "upper(service_name) = 'CART'");

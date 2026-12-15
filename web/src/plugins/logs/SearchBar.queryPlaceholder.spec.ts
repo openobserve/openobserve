@@ -44,8 +44,7 @@ describe("SearchBar — the query editor placeholder", () => {
       global: { provide: { store }, plugins: [i18n, router], stubs: { QueryEditor: true } },
     });
     const { searchObj } = wrapper.vm;
-    // Filter mode shows the chip bar, so the query editor and its placeholder are SQL mode's.
-    searchObj.meta.sqlMode = true;
+    searchObj.meta.sqlMode = false;
     searchObj.meta.nlpMode = false;
     searchObj.data.stream.selectedStream = ["e2e_automate"];
     searchObj.data.stream.selectedStreamFields = FIELDS;

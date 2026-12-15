@@ -5090,11 +5090,14 @@ export default defineComponent({
       },
       {
         id: "logsFocusQuery",
-        handler: () => searchBarRef.value?.focusQuery?.(),
+        handler: () => {
+          // The logs query editor is Monaco — focus its inner textarea.
+          const el = document.querySelector<HTMLElement>(
+            '[data-test="logs-search-bar-query-editor"] textarea, [data-test="logs-search-bar"] .monaco-editor textarea',
+          );
+          el?.focus();
+        },
       },
-      { id: "logsFilterUndo", handler: () => searchBarRef.value?.filterHistory?.("undo") },
-      { id: "logsFilterRedo", handler: () => searchBarRef.value?.filterHistory?.("redo") },
-      { id: "logsFilterClear", handler: () => searchBarRef.value?.filterHistory?.("clear") },
       {
         id: "logsRefresh",
         handler: () => {
