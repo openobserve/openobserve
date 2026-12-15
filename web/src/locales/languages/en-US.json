@@ -670,7 +670,8 @@
     },
     "noSavedAutoResolve": {
       "title": "No saved AutoResolves yet",
-      "description": "Open a finished run and choose Save as AutoResolve to run its goal again, or to start it when an alert fires."
+      "description": "Save a goal to run it again, or to start it when an alert fires.",
+      "action": "New AutoResolve"
     }
   },
   "accessBoundary": {
@@ -13174,6 +13175,84 @@
       "template": "Template",
       "destination": "Destination",
       "alert": "Alert"
+    },
+    "autoresolve": {
+      "label": "AutoResolve",
+      "scheduledOnly": "AutoResolve starts from scheduled alerts.",
+      "chip": "{count} AutoResolve starts from this alert: {names} | {count} AutoResolves start from this alert: {names}",
+      "deleteWarning": "{count} AutoResolve starts from this alert: {names}. It stays saved and keeps its other alerts. Nothing starts it from this alert again. | {count} AutoResolves start from this alert: {names}. They stay saved and keep their other alerts. Nothing starts them from this alert again.",
+      "cloneNote": "AutoResolves are not copied. The clone starts with none. Attach one after it is saved.",
+      "saveFirst": "Save the alert first, then attach an AutoResolve here or from the alert list.",
+      "drawer": {
+        "title": "AutoResolve for {alert}",
+        "subtitle": "Changes here save at once",
+        "forAlert": "for {alert}",
+        "swapTitle": "Swap {name}",
+        "editTitle": "Edit {name}",
+        "editSubtitle": "Starts from {count} alert | Starts from {count} alerts",
+        "editStartsFromHint": "Add or remove alerts on the AutoResolve page."
+      },
+      "block": {
+        "attached": "Attached · {count}",
+        "addAnother": "Add another",
+        "loadFailed": "The AutoResolves of this alert could not be loaded.",
+        "notAttached": "Not attached"
+      },
+      "row": {
+        "switch": "Start {name} from this alert",
+        "pausedHere": "Paused on this alert",
+        "notHere": "Does not run here",
+        "whenFires": "Starts when this alert fires",
+        "afterAnalysis": "Starts after the incident analysis",
+        "attachedBy": "Attached by {name} on {time}",
+        "openRun": "Open run",
+        "alsoStartsFrom": "Also starts from {alerts}",
+        "editName": "Edit {name}",
+        "removeName": "Remove {name} from this alert",
+        "menu": "More actions for {name}",
+        "swap": "Swap…",
+        "openInAutoResolve": "Open in AutoResolve"
+      },
+      "add": {
+        "lead": "It looks for the cause when the alert fires. It asks before it changes anything.",
+        "leadSlack": "It looks for the cause when the alert fires. It asks in Slack before it changes anything.",
+        "goalLabel": "How to fix it",
+        "placeholder": "Describe how to fix it, for example: restart the payments-api deployment if its pods are crash-looping",
+        "try": "Try",
+        "suggestion": {
+          "cause": "Find why this alert fired and fix it",
+          "rollback": "Roll back the last deploy if this began after it",
+          "restart": "Restart what is failing and check it recovers"
+        },
+        "useSaved": "Use a saved AutoResolve",
+        "line": "Add creates {name} {rename} and attaches it. It runs each time this alert fires.",
+        "lineIncident": "Add creates {name} {rename} and attaches it. This alert opens incidents, so it runs after each incident's analysis.",
+        "rename": "Rename",
+        "nameLabel": "Name of the new AutoResolve",
+        "nameTaken": "An AutoResolve with this name already exists.",
+        "onlyOne": "This alert opens incidents, and {name} already runs after each incident analysis. Each incident gets one run, so this alert can run only one AutoResolve.",
+        "swapInstead": "Swap instead"
+      },
+      "state": {
+        "unsupported": "@:alerts.autoresolve.scheduledOnly A real-time, anomaly or composite alert cannot start one.",
+        "region": "This region does not run alerts and incidents, so AutoResolves attached here do not run. AutoResolves are saved per region: open this alert in the region that runs alerts to see or attach the ones that run."
+      },
+      "picker": {
+        "count": "Saved AutoResolves · {count}",
+        "alsoStartsFrom": "Also starts from {alerts}. Attaching adds this alert to it.",
+        "attaching": "Attaching runs it each time {alert} fires. When a firing opens an incident, the run works on that incident.",
+        "attachingIncident": "{alert} opens incidents. Attaching runs it after the analysis of each new incident, with the analysis result.",
+        "swapRemoves": "Removes {name} from this alert. It keeps its other alerts.",
+        "swapAttaches": "Attaches {name}. It runs each time this alert fires.",
+        "attach": "Attach",
+        "swap": "Swap",
+        "noneTitle": "No saved AutoResolves yet",
+        "noneHint": "Type how to fix it in the form. Save creates the first one.",
+        "back": "Back to the text box",
+        "noneAttachable": "None of the saved AutoResolves can be attached by you.",
+        "noMatch": "No saved AutoResolve matches the search.",
+        "loadFailed": "Saved AutoResolves could not be loaded."
+      }
     },
     "rowAction": {
       "leftFilter": "No longer matches filter",
@@ -37034,6 +37113,7 @@
       "outcome": "Outcome"
     },
     "state": {
+      "waitingAnalysis": "Waits for the incident analysis",
       "investigating": "Investigating",
       "waitingApproval": "Waiting for approval",
       "proceeding": "Proceeding",
@@ -37070,7 +37150,9 @@
         "payment": "Which recent changes touched the payment service?",
         "ingestion": "Why did ingestion lag rise in the last hour?"
       },
-      "startFailed": "The run could not start. Try again."
+      "startFailed": "The run could not start. Try again.",
+      "savedNotStarted": "The AutoResolve was saved, but it did not start. {reason}",
+      "savedNotStartedRetry": "The AutoResolve was saved, but it did not start. Try again."
     },
     "goalBox": {
       "heading": "What should be done?",
@@ -37078,6 +37160,9 @@
       "productData": "{product} data",
       "canUse": "{mcps} and {data} | {mcps}, and {data}",
       "start": "Start",
+      "save": "Save",
+      "saveAndRun": "Save and run",
+      "saveCannotApprove": "You can't approve changes through {mcps}, so you can't save this goal.",
       "asksFirst": "It can look freely. It asks you before it changes anything.",
       "addConnection": "Add an MCP",
       "connectionsLabel": "MCPs this run can use"
@@ -37138,6 +37223,8 @@
     "run": {
       "reconnecting": "Reconnecting…",
       "working": "Working…",
+      "waitingAnalysis": "This run starts when the incident's analysis ends.",
+      "cancel": "Cancel",
       "investigating": "Investigating",
       "investigatingNote": "Calls that only look go straight through. The run asks you before the first change.",
       "investigated": "Investigated",
@@ -37164,6 +37251,7 @@
       "planChanged": "The plan changed; review it again",
       "approveFailed": "The approval could not be saved. Try again.",
       "declineFailed": "The request could not be declined. Try again.",
+      "cancelFailed": "The run could not be cancelled. Try again.",
       "replanFailed": "A new plan could not be requested. Try again.",
       "notice": {
         "stepFailed": "Step {step} failed. Ran: {ran}. Did not run: {notRun}.",
@@ -37216,6 +37304,7 @@
         "planningAgain": "Planning again",
         "markedFixed": "Marked fixed by {name}",
         "declined": "Declined by {name}",
+        "cancelled": "Cancelled by {name}",
         "replanned": "{name} asked for a different plan"
       },
       "facts": {
@@ -37227,6 +37316,7 @@
         "option": "Option",
         "approval": "Approval",
         "declinedBy": "Declined by",
+        "cancelledBy": "Cancelled by",
         "check": "Check",
         "outcome": "Outcome",
         "notChosen": "Not chosen yet",
@@ -37266,6 +37356,7 @@
       "changesProduction": "Changes production: {tools} through {mcps}",
       "aiWritten": "Written by AI. Check the evidence and the exact call before you approve.",
       "canApprove": "Can approve: {names}",
+      "onRunPage": "Approvals show on the run page in OpenObserve. Set up Slack to get them in Slack too.",
       "lapsesAt": "Lapses at {time}",
       "lapsesOn": "Lapses {time}",
       "decline": "Decline",
@@ -37317,7 +37408,9 @@
     "saved": {
       "back": "Saved AutoResolves",
       "newTitle": "Save as AutoResolve",
+      "newBlankTitle": "New AutoResolve",
       "saveAsAutoResolve": "Save as AutoResolve",
+      "newAutoResolve": "New AutoResolve",
       "runNow": "Run now",
       "deleteTitle": "Delete this AutoResolve?",
       "deleteMessage": "Its trigger stops and it can no longer be run. Its past runs stay.",
@@ -37330,38 +37423,50 @@
       "field": {
         "goal": "Goal",
         "connections": "MCPs",
-        "runsWhen": "Runs when",
-        "trigger": "Trigger",
+        "startsFrom": "Starts from",
         "approval": "Approval",
         "savedBy": "Saved by"
       },
       "kind": {
-        "person": "A person starts it",
-        "alert": "An alert fires",
-        "incident": "An incident opens"
+        "person": "A person starts it"
       },
       "runsWhenAlert": "An alert fires: {alert}",
+      "runsWhenAlerts": "Alerts fire: {alerts}",
       "runsWhenIncident": "An incident opens from {alert}",
       "runsWhenAlertGone": "An alert fires, but its alert was deleted",
       "runsWhenIncidentGone": "An incident opens, but its alert was deleted",
-      "triggerSwitch": "Start runs from this trigger",
-      "triggerApproved": "Approved by {name} on {time}",
-      "paused": "Paused until re-approved: an edit turned this trigger off. Turning it on approves it as you.",
+      "runsWhenAlertHidden": "An alert you cannot see fires | {count} alerts you cannot see fire",
+      "runsWhenIncidentHidden": "An incident opens from an alert you cannot see | An incident opens from {count} alerts you cannot see",
+      "startsFrom": {
+        "alertDeleted": "Alert deleted",
+        "alertHidden": "An alert you cannot see",
+        "alertsHidden": "{count} alert you cannot see | {count} alerts you cannot see",
+        "paused": "Paused",
+        "pausedBy": "Paused by {name}, {time}",
+        "thenAttachedBy": "attached by {name} on {time}",
+        "whenFires": "When it fires",
+        "whenFiresBy": "When it fires · Attached by {name} on {time}",
+        "suggested": "Suggested in Slack",
+        "suggestedBy": "Suggested in Slack · Attached by {name} on {time}",
+        "switch": "Start runs from {alert}",
+        "removeAlert": "Remove {alert}",
+        "add": "Add an alert"
+      },
+      "removeLink": {
+        "title": "Remove {name} from this alert?",
+        "stops": "It stops starting from {alert}.",
+        "still": "It still starts from {alerts}.",
+        "deleted": "The alert was deleted.",
+        "stays": "It stays saved, and its past runs stay."
+      },
       "approval": "Asked in the {slack} channel for approvals.",
       "savedBy": "{name} on {time}",
       "openSourceRun": "Open the run it was saved from",
-      "regionNotice": "This region does not run alerts and incidents, so this trigger will not fire here.",
+      "regionNotice": "This region does not run alerts and incidents, so alerts do not start this AutoResolve here.",
       "connectionsRemoved": "{mcps} was removed. Take it out of this AutoResolve or add it again. | {mcps} were removed. Take them out of this AutoResolve or add them again.",
-      "slackUnavailable": "Slack approval is not available on this deployment, so alert and incident triggers cannot be turned on.",
-      "slackUnavailableOn": "Slack approval is not available on this deployment, so this trigger's runs cannot be approved in Slack. Turn it off or approve them on screen.",
       "lastRuns": "Last runs",
       "lastRunsMore": "Showing the {shown} newest of {total} runs.",
       "lastRunsEmpty": "Runs of this AutoResolve appear here, whether a person or its trigger started them.",
-      "triggerState": {
-        "on": "On",
-        "off": "Off",
-        "paused": "Paused until re-approved"
-      },
       "form": {
         "name": "Name",
         "goal": "Goal",
@@ -37369,30 +37474,38 @@
         "connectionsHelp": "Its runs can use only these MCPs.",
         "connectionsPlaceholder": "Add MCPs",
         "connectionsNotFilled": "This run used {mcps}, which was removed, so it is not filled in. | This run used {mcps}, which were removed, so they are not filled in.",
-        "runsWhen": "Runs when",
         "alert": "Alert",
-        "incidentAlert": "Alert that opens the incident",
         "alertPlaceholder": "Choose an alert",
-        "alertGone": "Deleted alert",
         "alertsForbidden": "You don't have access to alerts, so none can be listed here.",
         "alertsFailed": "Alerts could not be loaded. Reopen this form to try again.",
         "connectionsFailed": "MCPs could not be loaded. Reopen this form to try again.",
         "alertsNone": "This organization has no alerts yet. Create one in Alerts first.",
-        "createTriggerHelp": "Saving turns this trigger on. Each run asks for approval in the {slack} channel for approvals.",
-        "editPausesHelp": "Changing the goal, MCPs or trigger turns the trigger off until someone who can approve turns it on again.",
         "nameRequired": "Enter a name.",
         "goalRequired": "Enter a goal.",
         "tooLong": "Use {max} characters or fewer.",
-        "alertRequired": "Choose an alert.",
         "save": "Save AutoResolve",
         "saveChanges": "Save changes"
+      },
+      "impact": {
+        "label": "Impact.",
+        "sentence": "Save {changes} on {alerts}. {next} {effects}.",
+        "list": "{head} and {last}",
+        "changesName": "changes the name",
+        "changesGoal": "changes the goal",
+        "adds": "adds {mcps}",
+        "removes": "removes {mcps}",
+        "alerts": "{count} alert: {names} | {count} alerts: {names}",
+        "nextRuns": "Its next runs | Their next runs",
+        "showName": "show the new name",
+        "useGoal": "use the new goal",
+        "canUse": "can ask to make changes through {mcps}",
+        "cannotUse": "can no longer use {mcps}"
       },
       "list": {
         "search": "Search saved AutoResolves",
         "column": {
           "name": "Name",
           "runsWhen": "Runs when",
-          "trigger": "Trigger",
           "connections": "MCPs",
           "savedBy": "Saved by",
           "updated": "Updated"
@@ -37443,7 +37556,6 @@
       "cannotAdd": "Only people who can approve changes through {mcp} can add it.",
       "dialogAutoResolve": "AutoResolve",
       "dialogConnection": "MCP to add",
-      "dialogTriggerOff": "Adding an MCP turns the AutoResolve's alert trigger off until someone re-approves it.",
       "dialogThen": "This run then plans again with {mcp}. Nothing changes until someone approves the new plan.",
       "dialogConfirm": "Add and plan again",
       "addFailed": "Could not add {mcp}. Try again.",
@@ -37483,6 +37595,8 @@
       "related": "Saved AutoResolves for this incident's alerts",
       "suggestedFor": "Suggested for incidents from {alert}",
       "startsOn": "Starts on {alert}",
+      "suggestedForHidden": "Suggested for incidents from an alert you cannot see",
+      "startsOnHidden": "Starts on an alert you cannot see",
       "run": "Run",
       "runLocked": "{run} is this incident's live run. A new run can start when it ends.",
       "empty": "No AutoResolve has run on this incident, and none is saved for its alerts."

@@ -28,7 +28,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :rows="3"
       autogrow
       :max-rows="10"
-      :help-text="editPausesTrigger ? t('autoresolve.saved.form.editPausesHelp') : undefined"
       required
       data-test="autoresolve-saved-form-goal"
     />
@@ -60,36 +59,21 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         data-test="autoresolve-saved-form-connections-removed"
       />
     </AutoResolveConnectionPicker>
-    <OFormSelect
-      name="trigger_kind"
-      :label="t('autoresolve.saved.form.runsWhen')"
-      :options="kindOptions"
-      :help-text="kindHelp"
-      required
-      data-test="autoresolve-saved-form-runs-when"
-    />
-    <OFormSelect
-      v-if="kind !== 'person'"
-      name="trigger_alert_id"
-      :label="
-        kind === 'incident'
-          ? t('autoresolve.saved.form.incidentAlert')
-          : t('autoresolve.saved.form.alert')
-      "
-      :placeholder="t('autoresolve.saved.form.alertPlaceholder')"
-      :options="alertOptions"
-      :loading="alerts.isPending.value"
-      :help-text="alertsHelp"
-      searchable
-      required
-      data-test="autoresolve-saved-form-alert"
-    />
+
+    <slot name="before-impact" />
+
+    <!-- A status, not a warning's alert: the sentence changes as the person types. -->
     <OBanner
-      v-if="kind !== 'person' && !triggersFireHere && slackApprovalAvailable"
-      variant="info"
-      :content="t('autoresolve.saved.regionNotice')"
-      data-test="autoresolve-saved-form-region-notice"
-    />
+      v-if="impact"
+      variant="warning"
+      dense
+      role="status"
+      class="wrap-anywhere"
+      data-test="autoresolve-saved-form-impact"
+    >
+      <span class="font-semibold">{{ t("autoresolve.saved.impact.label") }}</span>
+      {{ impact }}
+    </OBanner>
 
     <div
       class="flex flex-wrap items-center justify-end gap-2"
@@ -133,30 +117,28 @@ import OForm from "@/lib/forms/Form/OForm.vue";
 import { useOForm } from "@/lib/forms/Form/useOForm";
 import OFormInput from "@/lib/forms/Input/OFormInput.vue";
 import OFormTextarea from "@/lib/forms/Input/OFormTextarea.vue";
-import OFormSelect from "@/lib/forms/Select/OFormSelect.vue";
 import AutoResolveConnectionPicker from "@/components/autoresolve/AutoResolveConnectionPicker.vue";
 import { useOrgId } from "@/composables/query/useOrgId";
 import {
   autoresolveErrorConnection,
   autoresolveErrorStatus,
   DEFAULT_MAX_CONNECTIONS,
-  isForbidden,
   type AutoResolveConnectionRef,
   type AutoResolveRun,
   type AutoResolveSaved,
-  type AutoResolveSavedInput,
+  type AutoResolveSavedEdit,
 } from "@/services/autoresolve";
 import {
   createAutoResolveSavedMutation,
   updateAutoResolveSavedMutation,
 } from "@/services/autoresolve.queries";
-import { alertsListQuery } from "@/services/alerts.queries";
 import { mcpToolsetsQuery } from "@/services/ai_toolsets.queries";
 import productAnalytics from "@/services/product_analytics";
-import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
+import { useI18nTyped, type I18nText } from "@/types/i18n";
 import {
   connectionLimitText,
   noMcpsText,
+  savedImpactText,
   savedRefusal,
   theMcps,
   theMcpsStart,
@@ -175,22 +157,16 @@ const props = withDefaults(
     saved?: AutoResolveSaved | null;
     /** The finished run a new AutoResolve is saved from. */
     fromRun?: AutoResolveRun | null;
-    triggersFireHere: boolean;
-    /** False: alert and incident triggers cannot be turned on, so only a person can start it. */
-    slackApprovalAvailable?: boolean;
     maxConnections?: number;
   }>(),
   {
     saved: null,
     fromRun: null,
-    slackApprovalAvailable: true,
     maxConnections: DEFAULT_MAX_CONNECTIONS,
   },
 );
 
 const emit = defineEmits<{ saved: [view: AutoResolveSaved]; cancel: [] }>();
-
-const SLACK = raw("Slack");
 
 const { t } = useI18nTyped();
 const orgId = useOrgId();
@@ -206,23 +182,19 @@ const onSubmit = async (value: AutoResolveSavedFormValues) => {
     removedLine.value?.$el?.scrollIntoView?.({ block: "nearest" });
     return;
   }
-  const body: AutoResolveSavedInput = {
+  const body: AutoResolveSavedEdit = {
     name: value.name.trim(),
     goal: value.goal.trim(),
     connection_ids: [...value.connection_ids],
-    trigger_kind: value.trigger_kind,
-    trigger_alert_id: value.trigger_kind === "person" ? null : value.trigger_alert_id,
-    from_run_id: props.saved ? null : (props.fromRun?.id ?? null),
   };
   try {
-    const view = props.saved
-      ? await update.mutateAsync({ id: props.saved.id, body })
-      : await create.mutateAsync(body);
-    if (!props.saved) {
-      productAnalytics.track("autoresolve_saved", {
-        trigger_kind: body.trigger_kind,
-        from_run: !!body.from_run_id,
-      });
+    let view: AutoResolveSaved;
+    if (props.saved) {
+      view = await update.mutateAsync({ id: props.saved.id, body });
+    } else {
+      const fromRunId = props.fromRun?.id ?? null;
+      view = await create.mutateAsync({ ...body, from_run_id: fromRunId });
+      productAnalytics.track("autoresolve_saved", { from_run: !!fromRunId });
     }
     emit("saved", view);
   } catch (err) {
@@ -246,12 +218,8 @@ const form = useOForm({
   schema: makeAutoResolveSavedSchema(t),
   onSubmit,
 });
-const kind = form.useStore((s) => s.values.trigger_kind);
 const chosenIds = form.useStore((s) => s.values.connection_ids);
-
-const editPausesTrigger = computed(
-  () => !!props.saved && props.saved.trigger.kind !== "person" && props.saved.trigger.enabled,
-);
+const draft = form.useStore((s) => s.values);
 
 // A chosen MCP this person cannot update, or one since removed, stays under its stored name.
 const connectionOptions = computed<AutoResolveConnectionRef[]>(() => {
@@ -261,6 +229,21 @@ const connectionOptions = computed<AutoResolveConnectionRef[]>(() => {
   const chosen = new Set(chosenIds.value);
   for (const c of stored) if (chosen.has(c.id) && !all.has(c.id)) all.set(c.id, c);
   return [...all.values()];
+});
+
+// Named from the picker's options, which hold every chosen MCP the saved view already names.
+const impact = computed(() => {
+  if (!props.saved) return null;
+  const byId = new Map(connectionOptions.value.map((c) => [c.id, c]));
+  return savedImpactText(
+    props.saved,
+    {
+      name: draft.value.name,
+      goal: draft.value.goal,
+      connections: chosenIds.value.flatMap((id) => byId.get(id) ?? []),
+    },
+    t,
+  );
 });
 
 // A removal learned from a save refusal is said once, by the refusal in the button row.
@@ -301,59 +284,5 @@ const connectionsHelp = computed<I18nText>(() => {
     ? connectionLimitText(chosenIds.value.length, props.maxConnections, t)
     : null;
   return limit ?? t("autoresolve.saved.form.connectionsHelp");
-});
-
-const noTriggers = computed(() => !props.slackApprovalAvailable);
-const kindOptions = computed(() => [
-  { label: t("autoresolve.saved.kind.person"), value: "person" },
-  { label: t("autoresolve.saved.kind.alert"), value: "alert", disabled: noTriggers.value },
-  { label: t("autoresolve.saved.kind.incident"), value: "incident", disabled: noTriggers.value },
-]);
-
-const kindHelp = computed<I18nText | undefined>(() => {
-  if (noTriggers.value) return t("autoresolve.saved.slackUnavailable");
-  if (!props.saved && kind.value !== "person") {
-    return t("autoresolve.saved.form.createTriggerHelp", { slack: SLACK });
-  }
-  return undefined;
-});
-
-// A new AutoResolve saved from a triggered run could not be saved with that trigger here.
-watch(
-  noTriggers,
-  (off) => {
-    if (off && !props.saved && kind.value !== "person")
-      form.setFieldValue("trigger_kind", "person");
-  },
-  { immediate: true },
-);
-
-const alerts = useQuery(() =>
-  Object.assign(alertsListQuery(orgId.value, "", undefined, undefined, { silentForbidden: true }), {
-    enabled: !!orgId.value && kind.value !== "person",
-  }),
-);
-const alertOptions = computed(() => {
-  const rows = (alerts.data.value ?? []) as { alert_id: string; name: string }[];
-  const options = rows.map((a) => ({ label: raw(a.name), value: a.alert_id }));
-  const stored = props.saved?.trigger.alert_id;
-  if (stored && !rows.some((a) => a.alert_id === stored)) {
-    const name = props.saved?.trigger.alert_name;
-    options.push({
-      label: name ? raw(name) : t("autoresolve.saved.form.alertGone"),
-      value: stored,
-    });
-  }
-  return options;
-});
-
-const alertsHelp = computed<I18nText | undefined>(() => {
-  if (alerts.isPending.value && !alerts.error.value) return undefined;
-  if (alerts.error.value) {
-    return isForbidden(alerts.error.value)
-      ? t("autoresolve.saved.form.alertsForbidden")
-      : t("autoresolve.saved.form.alertsFailed");
-  }
-  return alertOptions.value.length ? undefined : t("autoresolve.saved.form.alertsNone");
 });
 </script>
