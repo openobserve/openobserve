@@ -3183,9 +3183,9 @@ const allFieldsNote = computed(() =>
 );
 
 const onSqlRewriteRun = (sql: string, message?: string) => {
-  // A named change goes through the bar's edit, which offers Undo of the exact previous text.
-  if (message && searchBarRef.value?.applySqlEdit) {
-    searchBarRef.value.applySqlEdit(String(searchObj.data.editorValue ?? ""), sql, message);
+  // A named change goes through the bar, which offers Undo of the exact previous text.
+  if (message && searchBarRef.value?.rewriteSql) {
+    searchBarRef.value.rewriteSql(sql, message);
     return;
   }
   searchObj.data.editorValue = sql;

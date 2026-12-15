@@ -2694,7 +2694,7 @@ describe("Index.vue (Main Traces Page)", () => {
     const mockApplyFilters = vi.fn();
     const mockSetEditorValue = vi.fn();
     const mockSetSqlMode = vi.fn();
-    const mockApplySqlEdit = vi.fn();
+    const mockRewriteSql = vi.fn();
 
     function mountWithSearchBarStub() {
       return mount(Index, {
@@ -2710,7 +2710,7 @@ describe("Index.vue (Main Traces Page)", () => {
                   applyFilters: mockApplyFilters,
                   setEditorValue: mockSetEditorValue,
                   setSqlMode: mockSetSqlMode,
-                  applySqlEdit: mockApplySqlEdit,
+                  rewriteSql: mockRewriteSql,
                 };
               },
             },
@@ -2747,14 +2747,10 @@ describe("Index.vue (Main Traces Page)", () => {
       mockSearchObj.data.editorValue = `SELECT * FROM "default" WHERE match_all('x') LIMIT 3`;
       wrapper = mountWithSearchBarStub();
       await flushPromises();
-      mockApplySqlEdit.mockReset();
+      mockRewriteSql.mockReset();
       const after = `SELECT * FROM "default" WHERE str_match(operation_name, 'x') LIMIT 3`;
       (wrapper.vm as any).onSqlRewriteRun(after, "Replaced");
-      expect(mockApplySqlEdit).toHaveBeenCalledWith(
-        `SELECT * FROM "default" WHERE match_all('x') LIMIT 3`,
-        after,
-        "Replaced",
-      );
+      expect(mockRewriteSql).toHaveBeenCalledWith(after, "Replaced");
     });
 
     it("should grow the query pane with the filter builder and shrink it back", async () => {

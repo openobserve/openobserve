@@ -4553,6 +4553,23 @@ describe("SearchBar", () => {
         );
       });
 
+      it("runs a fix card's rewrite with an Undo that runs the exact previous text", async () => {
+        const before = `SELECT * FROM "default" WHERE match_all('x') LIMIT 3`;
+        const after = `SELECT * FROM "default" WHERE str_match(operation_name, 'x') LIMIT 3`;
+        const setValue = await mountTyped(before);
+        (wrapper.vm as any).rewriteSql(after, "Replaced");
+        expect(searchObjInstance.data.editorValue).toBe(after);
+        expect(setValue).toHaveBeenLastCalledWith(after);
+        expect(wrapper.emitted("searchdata")).toHaveLength(1);
+        expect(lastToast()).toMatchObject({
+          message: "Replaced",
+          action: { label: "traces.sqlMode.undo" },
+        });
+        lastToast().action.handler();
+        expect(searchObjInstance.data.editorValue).toBe(before);
+        expect(wrapper.emitted("searchdata")).toHaveLength(2);
+      });
+
       describe("a SELECT typed in Traces over the stored SQL", () => {
         const stored = `SELECT * FROM "default" WHERE service_name = 'cart'`;
         const typed = `SELECT * FROM "default" WHERE service_name = 'frontend'`;
