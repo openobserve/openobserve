@@ -112,7 +112,8 @@
       "dashboard-16901-multi-query-empty-first.spec.js",
       "dashboard-16935-treemap.spec.js",
       "dashboard-2140-pin-after-move.spec.js",
-      "dashboard-2120-import-folder-lock.spec.js"
+      "dashboard-2120-import-folder-lock.spec.js",
+      "dashboard-17724-panel-id-link.spec.js"
     ],
     "disabled": []
   },
