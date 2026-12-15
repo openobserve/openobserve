@@ -670,7 +670,8 @@
     },
     "noSavedAutoResolve": {
       "title": "Brak zapisanych AutoResolve",
-      "description": "Otwórz zakończone uruchomienie i wybierz Zapisz jako AutoResolve, aby ponownie wykonać jego cel lub uruchomić je, gdy alert zostanie wyzwolony."
+      "description": "Zapisz cel, aby móc uruchomić go ponownie lub uruchomić go po wyzwoleniu alertu.",
+      "action": "Nowy AutoResolve"
     }
   },
   "accessBoundary": {
@@ -13171,6 +13172,84 @@
       "destination": "Miejsce docelowe",
       "alert": "Alert"
     },
+    "autoresolve": {
+      "label": "AutoResolve",
+      "scheduledOnly": "AutoResolve uruchamia się z zaplanowanych alertów.",
+      "chip": "{count} AutoResolve uruchamia się z tego alertu: {names} | {count} AutoResolve uruchamiają się z tego alertu: {names}",
+      "deleteWarning": "{count} AutoResolve uruchamia się z tego alertu: {names}. Pozostanie zapisany i zachowa swoje pozostałe alerty. Nic nie uruchomi go już ponownie z tego alertu. | {count} AutoResolve uruchamiają się z tego alertu: {names}. Pozostaną zapisane i zachowają swoje pozostałe alerty. Nic nie uruchomi ich już ponownie z tego alertu.",
+      "cloneNote": "AutoResolve nie są kopiowane. Klon nie ma żadnego. Dołącz jeden po jego zapisaniu.",
+      "saveFirst": "Najpierw zapisz alert, a następnie dołącz AutoResolve tutaj lub z listy alertów.",
+      "drawer": {
+        "title": "AutoResolve dla {alert}",
+        "subtitle": "Zmiany tutaj zapisują się od razu",
+        "forAlert": "dla {alert}",
+        "swapTitle": "Zamień {name}",
+        "editTitle": "Edytuj {name}",
+        "editSubtitle": "Uruchamia się z {count} alertu | Uruchamia się z {count} alertów",
+        "editStartsFromHint": "Alerty można dodawać lub usuwać na stronie AutoResolve."
+      },
+      "block": {
+        "attached": "Dołączono · {count}",
+        "addAnother": "Dodaj kolejny",
+        "loadFailed": "Nie udało się wczytać AutoResolve dla tego alertu.",
+        "notAttached": "Nie dołączono"
+      },
+      "row": {
+        "switch": "Uruchom {name} z tego alertu",
+        "pausedHere": "Wstrzymany dla tego alertu",
+        "notHere": "Nie uruchamia się tutaj",
+        "whenFires": "Uruchamia się, gdy ten alert zostanie wyzwolony",
+        "afterAnalysis": "Uruchamia się po analizie incydentu",
+        "attachedBy": "Dołączono przez {name} dnia {time}",
+        "openRun": "Otwórz uruchomienie",
+        "alsoStartsFrom": "Uruchamia się także z {alerts}",
+        "editName": "Edytuj {name}",
+        "removeName": "Usuń {name} z tego alertu",
+        "menu": "Więcej działań dla {name}",
+        "swap": "Zamień…",
+        "openInAutoResolve": "Otwórz w AutoResolve"
+      },
+      "add": {
+        "lead": "Szuka przyczyny po wyzwoleniu alertu. Pyta, zanim cokolwiek zmieni.",
+        "leadSlack": "Szuka przyczyny po wyzwoleniu alertu. Pyta na Slacku, zanim cokolwiek zmieni.",
+        "goalLabel": "Jak to naprawić",
+        "placeholder": "Opisz, jak to naprawić, na przykład: uruchom ponownie wdrożenie payments-api, jeśli jego pody są w pętli awarii",
+        "try": "Wypróbuj",
+        "suggestion": {
+          "cause": "Ustal, dlaczego ten alert został wyzwolony, i napraw problem",
+          "rollback": "Wycofaj ostatnie wdrożenie, jeśli problem zaczął się po nim",
+          "restart": "Uruchom ponownie to, co nie działa, i sprawdź, czy się odzyskało"
+        },
+        "useSaved": "Użyj zapisanego AutoResolve",
+        "line": "Dodanie tworzy {name} {rename} i dołącza go. Uruchamia się przy każdym wyzwoleniu tego alertu.",
+        "lineIncident": "Dodanie tworzy {name} {rename} i dołącza go. Ten alert otwiera incydenty, więc uruchamia się po analizie każdego incydentu.",
+        "rename": "Zmień nazwę",
+        "nameLabel": "Nazwa nowego AutoResolve",
+        "nameTaken": "AutoResolve o tej nazwie już istnieje.",
+        "onlyOne": "Ten alert otwiera incydenty, a {name} już uruchamia się po analizie każdego incydentu. Każdy incydent ma jedno uruchomienie, więc ten alert może uruchomić tylko jeden AutoResolve.",
+        "swapInstead": "Zamiast tego zamień"
+      },
+      "state": {
+        "unsupported": "@:alerts.autoresolve.scheduledOnly Alert czasu rzeczywistego, alert anomalii lub alert złożony nie może uruchomić AutoResolve.",
+        "region": "Ten region nie obsługuje alertów ani incydentów, więc dołączone tutaj AutoResolve nie działają. AutoResolve są zapisywane osobno dla każdego regionu: otwórz ten alert w regionie, który obsługuje alerty, aby zobaczyć lub dołączyć te, które działają."
+      },
+      "picker": {
+        "count": "Zapisane AutoResolve · {count}",
+        "alsoStartsFrom": "Uruchamiany również przez {alerts}. Dołączenie dodaje do niego ten alert.",
+        "attaching": "Dołączenie uruchamia go za każdym razem, gdy {alert} zostanie wyzwolony. Gdy wyzwolony alert otwiera incydent, uruchomienie pracuje na tym incydencie.",
+        "attachingIncident": "{alert} otwiera incydenty. Dołączenie uruchamia go po analizie każdego nowego incydentu, z wynikiem analizy.",
+        "swapRemoves": "Usuwa {name} z tego alertu. Zachowuje pozostałe alerty.",
+        "swapAttaches": "Dołącza {name}. Uruchamia go za każdym razem, gdy ten alert zostanie wyzwolony.",
+        "attach": "Dołącz",
+        "swap": "Zamień",
+        "noneTitle": "Brak zapisanych AutoResolve",
+        "noneHint": "Wpisz w formularzu, jak to naprawić. Zapis utworzy pierwszy.",
+        "back": "Wróć do pola tekstowego",
+        "noneAttachable": "Nie możesz dołączyć żadnego z zapisanych AutoResolve.",
+        "noMatch": "Żaden zapisany AutoResolve nie pasuje do wyszukiwania.",
+        "loadFailed": "Nie udało się wczytać zapisanych AutoResolve."
+      }
+    },
     "rowAction": {
       "leftFilter": "Nie pasuje już do filtra",
       "pausedLeftFilter": "Wstrzymano: {name}. Nie pasuje już do filtra | Wstrzymano alerty: {count}. Nie pasują już do filtra",
@@ -23970,6 +24049,42 @@
       "loadingResults": "Ładowanie wyników…",
       "previousLog": "Poprzedni log",
       "nextLog": "Następny log"
+    },
+    "fieldFirst": {
+      "title": "Wybierz znane pola. Przeszukiwane są tylko strumienie zawierające wszystkie pola.",
+      "fieldPlaceholder": "Wybierz pole",
+      "searchPlaceholder": "Wpisz nazwę pola",
+      "valuePlaceholder": "Dowolna wartość",
+      "streamCount": "w {count} strumieniu | w {count} strumieniach",
+      "mixedTypes": "Pole {field} ma różne typy w tych strumieniach, więc wartość może pasować tylko w niektórych.",
+      "noFields": "Nie znaleziono pól w strumieniach, które możesz czytać",
+      "loadFailed": "Nie udało się wczytać pól. Zamknij i otwórz listę, aby spróbować ponownie.",
+      "loadingValues": "Wczytywanie wartości…",
+      "removeField": "Usuń warunek",
+      "addField": "Dodaj warunek",
+      "noCommonStream": "Żaden strumień nie ma wszystkich tych pól. Usuń warunek, aby poszerzyć wyszukiwanie.",
+      "dialogTitle": "Szukaj według pola",
+      "cardLabel": "Szukaj według pola",
+      "cardSublabel": "Znasz pole, ale nie jego strumień",
+      "conditions": "Warunki",
+      "and": "i",
+      "operator": "Operator",
+      "opEq": "jest",
+      "opNeq": "nie jest",
+      "opContains": "zawiera",
+      "opExists": "istnieje",
+      "opMissing": "brak",
+      "noValueNeeded": "Wartość nie jest potrzebna",
+      "matchingStreams": "Pasujące strumienie",
+      "selectedOf": "Wybrano {selected} z {total}",
+      "selectAll": "Zaznacz wszystko",
+      "clear": "Wyczyść",
+      "pickFieldFirst": "Wybierz pole, aby zobaczyć, które strumienie je mają.",
+      "searchStreams": "Przeszukaj {count} strumień | Przeszukaj {count} strumienie",
+      "sqlQuery": "Zapytanie SQL",
+      "sqlEmpty": "Wybierz pole i co najmniej jeden strumień, aby zobaczyć zapytanie.",
+      "viewBuilder": "Kreator",
+      "viewSql": "SQL"
     }
   },
   "queryError": {
@@ -26353,7 +26468,9 @@
     },
     "dateTimeRange": {
       "searchTimezonePlaceholder": "Szukaj strefy czasowej...",
-      "noTimezonesFound": "Nie znaleziono stref czasowych"
+      "noTimezonesFound": "Nie znaleziono stref czasowych",
+      "previousYear": "Poprzedni rok",
+      "nextYear": "Następny rok"
     },
     "pagination": {
       "pagination": "Paginacja",
@@ -37030,6 +37147,7 @@
       "outcome": "Wynik"
     },
     "state": {
+      "waitingAnalysis": "Oczekuje na analizę incydentu",
       "investigating": "Badanie",
       "waitingApproval": "Oczekiwanie na zatwierdzenie",
       "proceeding": "Kontynuowanie",
@@ -37066,7 +37184,9 @@
         "payment": "Które ostatnie zmiany dotyczyły usługi płatności?",
         "ingestion": "Dlaczego opóźnienie pozyskiwania danych wzrosło w ciągu ostatniej godziny?"
       },
-      "startFailed": "Nie udało się rozpocząć uruchomienia. Spróbuj ponownie."
+      "startFailed": "Nie udało się rozpocząć uruchomienia. Spróbuj ponownie.",
+      "savedNotStarted": "AutoResolve został zapisany, ale nie uruchomił się. {reason}",
+      "savedNotStartedRetry": "AutoResolve został zapisany, ale nie uruchomił się. Spróbuj ponownie."
     },
     "goalBox": {
       "heading": "Co należy zrobić?",
@@ -37074,6 +37194,9 @@
       "productData": "Dane {product}",
       "canUse": "{mcps} i {data} | {mcps} i {data}",
       "start": "Rozpocznij",
+      "save": "Zapisz",
+      "saveAndRun": "Zapisz i uruchom",
+      "saveCannotApprove": "Nie możesz zatwierdzać zmian przez {mcps}, więc nie możesz zapisać tego celu.",
       "asksFirst": "Może przeglądać bez ograniczeń. Zanim cokolwiek zmieni, pyta o zgodę.",
       "addConnection": "Dodaj MCP",
       "connectionsLabel": "MCP dostępne dla tego uruchomienia"
@@ -37134,6 +37257,8 @@
     "run": {
       "reconnecting": "Ponowne łączenie…",
       "working": "W toku…",
+      "waitingAnalysis": "To uruchomienie rozpocznie się, gdy zakończy się analiza incydentu.",
+      "cancel": "Anuluj",
       "investigating": "Analizowanie",
       "investigatingNote": "Wywołania tylko do odczytu przechodzą od razu. Uruchomienie pyta cię przed pierwszą zmianą.",
       "investigated": "Przeanalizowano",
@@ -37160,6 +37285,7 @@
       "planChanged": "Plan się zmienił; przejrzyj go ponownie",
       "approveFailed": "Nie udało się zapisać zatwierdzenia. Spróbuj ponownie.",
       "declineFailed": "Nie udało się odrzucić żądania. Spróbuj ponownie.",
+      "cancelFailed": "Nie udało się anulować uruchomienia. Spróbuj ponownie.",
       "replanFailed": "Nie udało się zażądać nowego planu. Spróbuj ponownie.",
       "notice": {
         "stepFailed": "Krok {step} nie powiódł się. Wykonano: {ran}. Nie wykonano: {notRun}.",
@@ -37212,6 +37338,7 @@
         "planningAgain": "Ponowne planowanie",
         "markedFixed": "Oznaczone jako naprawione przez {name}",
         "declined": "Odrzucone przez {name}",
+        "cancelled": "Anulowane przez {name}",
         "replanned": "{name} poprosił(a) o inny plan"
       },
       "facts": {
@@ -37223,6 +37350,7 @@
         "option": "Opcja",
         "approval": "Zatwierdzenie",
         "declinedBy": "Odrzucone przez",
+        "cancelledBy": "Anulowane przez",
         "check": "Sprawdzenie",
         "outcome": "Wynik",
         "notChosen": "Nie wybrano jeszcze",
@@ -37262,6 +37390,7 @@
       "changesProduction": "Zmienia środowisko produkcyjne: {tools} przez {mcps}",
       "aiWritten": "Napisane przez AI. Przed zatwierdzeniem sprawdź dowody i dokładne wywołanie.",
       "canApprove": "Może zatwierdzić: {names}",
+      "onRunPage": "Zatwierdzenia są wyświetlane na stronie uruchomienia w OpenObserve. Skonfiguruj Slack, aby otrzymywać je także w Slacku.",
       "lapsesAt": "Wygasa o {time}",
       "lapsesOn": "Wygasa {time}",
       "decline": "Odrzuć",
@@ -37313,7 +37442,9 @@
     "saved": {
       "back": "Zapisane AutoResolve",
       "newTitle": "Zapisz jako AutoResolve",
+      "newBlankTitle": "Nowy AutoResolve",
       "saveAsAutoResolve": "Zapisz jako AutoResolve",
+      "newAutoResolve": "Nowy AutoResolve",
       "runNow": "Uruchom teraz",
       "deleteTitle": "Usunąć ten AutoResolve?",
       "deleteMessage": "Jego wyzwalacz zostanie zatrzymany i nie będzie można go już uruchomić. Wcześniejsze uruchomienia pozostaną.",
@@ -37326,38 +37457,50 @@
       "field": {
         "goal": "Cel",
         "connections": "MCP",
-        "runsWhen": "Uruchamia się, gdy",
-        "trigger": "Wyzwalacz",
+        "startsFrom": "Uruchamiany przez",
         "approval": "Zatwierdzenie",
         "savedBy": "Zapisane przez"
       },
       "kind": {
-        "person": "Osoba go uruchamia",
-        "alert": "Alert zostaje wyzwolony",
-        "incident": "Incydent zostaje otwarty"
+        "person": "Osoba go uruchamia"
       },
       "runsWhenAlert": "Alert zostaje wyzwolony: {alert}",
+      "runsWhenAlerts": "Alerty wyzwalające: {alerts}",
       "runsWhenIncident": "Incydent zostaje otwarty na podstawie alertu {alert}",
       "runsWhenAlertGone": "Alert zostaje wyzwolony, ale powiązany alert został usunięty",
       "runsWhenIncidentGone": "Incydent zostaje otwarty, ale powiązany alert został usunięty",
-      "triggerSwitch": "Uruchamiaj na podstawie tego wyzwalacza",
-      "triggerApproved": "Zatwierdzony przez {name} o {time}",
-      "paused": "Wstrzymany do ponownego zatwierdzenia: edycja wyłączyła ten wyzwalacz. Włączenie go oznacza zatwierdzenie w Twoim imieniu.",
+      "runsWhenAlertHidden": "Wyzwolenie alertu, którego nie widzisz | Wyzwolenie {count} alertów, których nie widzisz",
+      "runsWhenIncidentHidden": "Z alertu, którego nie widzisz, otwiera się incydent | Z {count} alertów, których nie widzisz, otwiera się incydent",
+      "startsFrom": {
+        "alertDeleted": "Alert usunięty",
+        "alertHidden": "Alert, którego nie widzisz",
+        "alertsHidden": "{count} alert, którego nie widzisz | {count} z alertów, których nie widzisz",
+        "paused": "Wstrzymany",
+        "pausedBy": "Wstrzymany przez {name}, {time}",
+        "thenAttachedBy": "dołączony przez {name} dnia {time}",
+        "whenFires": "Gdy zostanie wyzwolony",
+        "whenFiresBy": "Gdy zostanie wyzwolony · Dołączony przez {name} dnia {time}",
+        "suggested": "Zaproponowany w Slacku",
+        "suggestedBy": "Zaproponowany w Slacku · Dołączony przez {name} dnia {time}",
+        "switch": "Uruchamiaj przez {alert}",
+        "removeAlert": "Usuń {alert}",
+        "add": "Dodaj alert"
+      },
+      "removeLink": {
+        "title": "Usunąć {name} z tego alertu?",
+        "stops": "Przestaje być uruchamiany przez {alert}.",
+        "still": "Nadal jest uruchamiany przez {alerts}.",
+        "deleted": "Alert został usunięty.",
+        "stays": "Pozostaje zapisany, a jego poprzednie uruchomienia pozostają."
+      },
       "approval": "W kanale {slack} poproszono o zatwierdzenie.",
       "savedBy": "{name}, {time}",
       "openSourceRun": "Otwórz uruchomienie, z którego został zapisany",
-      "regionNotice": "Ten region nie obsługuje alertów i incydentów, więc ten wyzwalacz nie uruchomi się tutaj.",
+      "regionNotice": "Ten region nie obsługuje alertów ani incydentów, więc alerty nie uruchamiają tutaj AutoResolve.",
       "connectionsRemoved": "Usunięto {mcps}. Usuń go z tego AutoResolve lub dodaj go ponownie. | Usunięto {mcps}. Usuń je z tego AutoResolve lub dodaj je ponownie.",
-      "slackUnavailable": "Zatwierdzanie przez Slack nie jest dostępne w tym wdrożeniu, więc nie można włączyć wyzwalaczy alertów i incydentów.",
-      "slackUnavailableOn": "Zatwierdzanie przez Slack nie jest dostępne w tym wdrożeniu, więc uruchomień tego wyzwalacza nie można zatwierdzać w Slacku. Wyłącz go lub zatwierdź je na ekranie.",
       "lastRuns": "Ostatnie uruchomienia",
       "lastRunsMore": "Wyświetlono {shown} z {total} najnowszych uruchomień.",
       "lastRunsEmpty": "Tutaj pojawiają się uruchomienia tego AutoResolve — niezależnie od tego, czy rozpoczęła je osoba, czy jego wyzwalacz.",
-      "triggerState": {
-        "on": "Włączony",
-        "off": "Wyłączony",
-        "paused": "Wstrzymany do ponownego zatwierdzenia"
-      },
       "form": {
         "name": "Nazwa",
         "goal": "Cel",
@@ -37365,30 +37508,38 @@
         "connectionsHelp": "Jego uruchomienia mogą korzystać tylko z tych MCP.",
         "connectionsPlaceholder": "Dodaj MCP",
         "connectionsNotFilled": "To uruchomienie używało {mcps}, który został usunięty, więc pole nie jest wypełnione. | To uruchomienie używało {mcps}, które zostały usunięte, więc pole nie jest wypełnione.",
-        "runsWhen": "Uruchamia się, gdy",
         "alert": "Alert",
-        "incidentAlert": "Alert, który otwiera incydent",
         "alertPlaceholder": "Wybierz alert",
-        "alertGone": "Usunięty alert",
         "alertsForbidden": "Nie masz dostępu do alertów, więc nie można ich tutaj wyświetlić.",
         "alertsFailed": "Nie można załadować alertów. Otwórz ponownie ten formularz, aby spróbować jeszcze raz.",
         "connectionsFailed": "Nie można załadować MCPs. Otwórz ponownie ten formularz, aby spróbować jeszcze raz.",
         "alertsNone": "Ta organizacja nie ma jeszcze alertów. Najpierw utwórz alert w sekcji Alerty.",
-        "createTriggerHelp": "Zapisanie włącza ten wyzwalacz. Każde uruchomienie wymaga zatwierdzenia na kanale {slack} przeznaczonym do zatwierdzeń.",
-        "editPausesHelp": "Zmiana celu, MCPs lub wyzwalacza wyłącza wyzwalacz, dopóki ktoś uprawniony do zatwierdzania nie włączy go ponownie.",
         "nameRequired": "Wpisz nazwę.",
         "goalRequired": "Wpisz cel.",
         "tooLong": "Użyj maksymalnie {max} znaków.",
-        "alertRequired": "Wybierz alert.",
         "save": "Zapisz AutoResolve",
         "saveChanges": "Zapisz zmiany"
+      },
+      "impact": {
+        "label": "Wpływ.",
+        "sentence": "Zapisz {changes} w {alerts}. {next} {effects}.",
+        "list": "{head} i {last}",
+        "changesName": "zmienia nazwę",
+        "changesGoal": "zmienia cel",
+        "adds": "dodaje {mcps}",
+        "removes": "usuwa {mcps}",
+        "alerts": "{count} alert: {names} | {count} alerty: {names}",
+        "nextRuns": "Jego następne uruchomienia | Ich następne uruchomienia",
+        "showName": "pokażą nową nazwę",
+        "useGoal": "użyją nowego celu",
+        "canUse": "mogą poprosić o wprowadzenie zmian przez {mcps}",
+        "cannotUse": "nie mogą już korzystać z {mcps}"
       },
       "list": {
         "search": "Szukaj zapisanych AutoResolve",
         "column": {
           "name": "Nazwa",
           "runsWhen": "Uruchamia się, gdy",
-          "trigger": "Wyzwalacz",
           "connections": "MCPs",
           "savedBy": "Zapisane przez",
           "updated": "Zaktualizowano"
@@ -37439,7 +37590,6 @@
       "cannotAdd": "Tylko osoby, które mogą zatwierdzać zmiany przez {mcp}, mogą go dodać.",
       "dialogAutoResolve": "AutoResolve",
       "dialogConnection": "MCP do dodania",
-      "dialogTriggerOff": "Dodanie MCP wyłącza wyzwalacz alertu AutoResolve, dopóki ktoś go ponownie nie zatwierdzi.",
       "dialogThen": "To uruchomienie zaplanuje wtedy ponownie z {mcp}. Nic się nie zmieni, dopóki ktoś nie zatwierdzi nowego planu.",
       "dialogConfirm": "Dodaj i zaplanuj ponownie",
       "addFailed": "Nie udało się dodać {mcp}. Spróbuj ponownie.",
@@ -37479,6 +37629,8 @@
       "related": "Zapisane AutoResolve dla alertów tego incydentu",
       "suggestedFor": "Sugerowane dla incydentów z {alert}",
       "startsOn": "Rozpoczyna się dla alertu {alert}",
+      "suggestedForHidden": "Sugerowane dla incydentów z alertu, którego nie widzisz",
+      "startsOnHidden": "Rozpoczyna się od alertu, którego nie widzisz",
       "run": "Uruchomienie",
       "runLocked": "{run} to bieżące uruchomienie tego incydentu. Nowe uruchomienie może rozpocząć się po jego zakończeniu.",
       "empty": "Żadne AutoResolve nie zostało uruchomione dla tego incydentu i żadne nie jest zapisane dla jego alertów."

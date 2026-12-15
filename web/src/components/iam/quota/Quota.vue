@@ -168,6 +168,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 v-if="value != '-'"
                 contenteditable="true"
                 debounce="500"
+                v-editable-text="changedValues[row.module_name]?.[col] ?? value"
                 :class="{
                   'editable-cell': editTable,
                   'px-2.5': editTable,
@@ -185,9 +186,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 "
                 @keypress="restrictToNumbers"
                 @paste="preventNonNumericPaste"
-              >
-                {{ changedValues[row.module_name]?.[col] ?? value }}
-              </div>
+              />
               <div v-else>-</div>
             </div>
             <template v-else>
@@ -276,6 +275,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     v-else
                     contenteditable="true"
                     debounce="500"
+                    v-editable-text="changedValues[moduleRow.module_name]?.[col] ?? moduleRow[col]"
                     :class="{
                       'editable-cell': true,
                       'px-2.5': true,
@@ -301,9 +301,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     @keypress="restrictToNumbers"
                     @paste="preventNonNumericPaste"
                     class="inline-block px-2 py-0.5"
-                  >
-                    {{ changedValues[moduleRow.module_name]?.[col] ?? moduleRow[col] }}
-                  </div>
+                  />
                 </span>
               </div>
             </template>
@@ -405,6 +403,8 @@ import { raw, useI18nTyped } from "@/types/i18n";
 import {
   computed,
   defineComponent,
+  type DirectiveBinding,
+  type ObjectDirective,
   onMounted,
   reactive,
   ref,
@@ -439,8 +439,30 @@ import { useLicenseLocks } from "@/composables/useFeatureLock";
 import LicenseDeniedState from "@/components/common/LicenseDeniedState.vue";
 const LockedTabIcon = () => h(OIcon, { name: "lock", size: "sm", class: "text-icon-locked" });
 
+const editableValues = new WeakMap<HTMLElement, string>();
+
+// Vue re-patching the text node of a focused contenteditable resets its caret to the start.
+const syncEditableText = (el: HTMLElement, { value }: DirectiveBinding) => {
+  editableValues.set(el, String(value));
+  if (document.activeElement !== el && el.textContent !== String(value)) {
+    el.textContent = String(value);
+  }
+};
+// The model stores the parsed number, so a focused cell showing "007" is rewritten to "7" on blur.
+const editableText: ObjectDirective = {
+  mounted(el, binding) {
+    syncEditableText(el, binding);
+    el.addEventListener("blur", () => {
+      const stored = editableValues.get(el);
+      if (stored !== undefined && el.textContent !== stored) el.textContent = stored;
+    });
+  },
+  updated: syncEditableText,
+};
+
 export default defineComponent({
   name: "Quota",
+  directives: { editableText },
   components: {
     NoOrganizationSelected,
     LicenseDeniedState,

@@ -670,7 +670,8 @@
     },
     "noSavedAutoResolve": {
       "title": "Noch keine gespeicherten AutoResolves",
-      "description": "Öffnen Sie einen abgeschlossenen Lauf und wählen Sie Als AutoResolve speichern, um sein Ziel erneut auszuführen oder ihn zu starten, wenn ein Alarm ausgelöst wird."
+      "description": "Speichern Sie ein Ziel, um es erneut auszuführen oder zu starten, wenn ein Alarm ausgelöst wird.",
+      "action": "Neues AutoResolve"
     }
   },
   "accessBoundary": {
@@ -13171,6 +13172,84 @@
       "destination": "Ziel",
       "alert": "Alarm"
     },
+    "autoresolve": {
+      "label": "AutoResolve",
+      "scheduledOnly": "AutoResolve startet bei geplanten Alarmen.",
+      "chip": "{count} AutoResolve startet bei diesem Alarm: {names} | {count} AutoResolves starten bei diesem Alarm: {names}",
+      "deleteWarning": "{count} AutoResolve startet bei diesem Alarm: {names}. Es bleibt gespeichert und behält seine anderen Alarme. Nichts startet es wieder bei diesem Alarm. | {count} AutoResolves starten bei diesem Alarm: {names}. Sie bleiben gespeichert und behalten ihre anderen Alarme. Nichts startet sie wieder bei diesem Alarm.",
+      "cloneNote": "AutoResolves werden nicht kopiert. Der Klon startet ohne. Verknüpfen Sie eines, nachdem er gespeichert wurde.",
+      "saveFirst": "Speichern Sie zuerst den Alarm und verknüpfen Sie dann ein AutoResolve hier oder aus der Alarmliste.",
+      "drawer": {
+        "title": "AutoResolve für {alert}",
+        "subtitle": "Änderungen hier werden sofort gespeichert",
+        "forAlert": "für {alert}",
+        "swapTitle": "{name} tauschen",
+        "editTitle": "{name} bearbeiten",
+        "editSubtitle": "Startet bei {count} Alarm | Startet bei {count} Alarmen",
+        "editStartsFromHint": "Fügen Sie Alarme auf der AutoResolve-Seite hinzu oder entfernen Sie sie."
+      },
+      "block": {
+        "attached": "Verknüpft · {count}",
+        "addAnother": "Weiteres hinzufügen",
+        "loadFailed": "Die AutoResolves dieses Alarms konnten nicht geladen werden.",
+        "notAttached": "Nicht verknüpft"
+      },
+      "row": {
+        "switch": "{name} bei diesem Alarm starten",
+        "pausedHere": "Bei diesem Alarm pausiert",
+        "notHere": "Läuft hier nicht",
+        "whenFires": "Startet, wenn dieser Alarm ausgelöst wird",
+        "afterAnalysis": "Startet nach der Vorfallanalyse",
+        "attachedBy": "Verknüpft von {name} am {time}",
+        "openRun": "Lauf öffnen",
+        "alsoStartsFrom": "Startet auch bei {alerts}",
+        "editName": "{name} bearbeiten",
+        "removeName": "{name} von diesem Alarm entfernen",
+        "menu": "Weitere Aktionen für {name}",
+        "swap": "Tauschen…",
+        "openInAutoResolve": "In AutoResolve öffnen"
+      },
+      "add": {
+        "lead": "Es sucht nach der Ursache, wenn der Alarm ausgelöst wird. Es fragt nach, bevor es etwas ändert.",
+        "leadSlack": "Es sucht nach der Ursache, wenn der Alarm ausgelöst wird. Es fragt in Slack nach, bevor es etwas ändert.",
+        "goalLabel": "So beheben Sie es",
+        "placeholder": "Beschreiben Sie, wie es zu beheben ist, zum Beispiel: das payments-api-Deployment neu starten, wenn seine Pods in einer Crash-Schleife stecken",
+        "try": "Versuchen",
+        "suggestion": {
+          "cause": "Herausfinden, warum dieser Alarm ausgelöst wurde, und das Problem beheben",
+          "rollback": "Das letzte Deployment zurückrollen, wenn dies danach begann",
+          "restart": "Neu starten, was fehlschlägt, und prüfen, ob es sich erholt"
+        },
+        "useSaved": "Gespeichertes AutoResolve verwenden",
+        "line": "Hinzufügen erstellt {name} {rename} und verknüpft es. Es läuft jedes Mal, wenn dieser Alarm ausgelöst wird.",
+        "lineIncident": "Hinzufügen erstellt {name} {rename} und verknüpft es. Dieser Alarm eröffnet Vorfälle, daher läuft es nach der Analyse jedes Vorfalls.",
+        "rename": "Umbenennen",
+        "nameLabel": "Name des neuen AutoResolve",
+        "nameTaken": "Ein AutoResolve mit diesem Namen existiert bereits.",
+        "onlyOne": "Dieser Alarm eröffnet Vorfälle, und {name} läuft bereits nach jeder Vorfallanalyse. Es gibt einen Lauf pro Vorfall, daher kann dieser Alarm nur ein AutoResolve starten.",
+        "swapInstead": "Stattdessen tauschen"
+      },
+      "state": {
+        "unsupported": "@:alerts.autoresolve.scheduledOnly Ein Echtzeit-, Anomalie- oder zusammengesetzter Alarm kann kein AutoResolve starten.",
+        "region": "Diese Region führt keine Alarme und Vorfälle aus, daher werden hier verknüpfte AutoResolves nicht ausgeführt. AutoResolves werden pro Region gespeichert: Öffnen Sie diesen Alarm in der Region, die Alarme ausführt, um die anzuzeigen oder zu verknüpfen, die ausgeführt werden."
+      },
+      "picker": {
+        "count": "Gespeicherte AutoResolves · {count}",
+        "alsoStartsFrom": "Startet auch von {alerts}. Beim Anhängen wird dieser Alarm hinzugefügt.",
+        "attaching": "Beim Anhängen wird es bei jedem Auslösen von {alert} ausgeführt. Wenn ein ausgelöster Alarm einen Vorfall öffnet, arbeitet der Lauf an diesem Vorfall.",
+        "attachingIncident": "{alert} öffnet Vorfälle. Beim Anhängen wird es nach der Analyse jedes neuen Vorfalls mit dem Analyseergebnis ausgeführt.",
+        "swapRemoves": "Entfernt {name} von diesem Alarm. Die anderen Alarme bleiben erhalten.",
+        "swapAttaches": "Hängt {name} an. Es wird bei jedem Auslösen dieses Alarms ausgeführt.",
+        "attach": "Anhängen",
+        "swap": "Tauschen",
+        "noneTitle": "Noch keine gespeicherten AutoResolves",
+        "noneHint": "Geben Sie im Formular ein, wie es behoben werden soll. Speichern erstellt das erste.",
+        "back": "Zurück zum Textfeld",
+        "noneAttachable": "Sie können keines der gespeicherten AutoResolves anhängen.",
+        "noMatch": "Kein gespeichertes AutoResolve passt zur Suche.",
+        "loadFailed": "Gespeicherte AutoResolves konnten nicht geladen werden."
+      }
+    },
     "rowAction": {
       "leftFilter": "Entspricht nicht mehr dem Filter",
       "pausedLeftFilter": "{name} pausiert. Entspricht nicht mehr dem Filter | {count} Alarme pausiert. Entsprechen nicht mehr dem Filter",
@@ -23970,6 +24049,42 @@
       "loadingResults": "Ergebnisse werden geladen…",
       "previousLog": "Vorheriges Log",
       "nextLog": "Nächstes Log"
+    },
+    "fieldFirst": {
+      "title": "Wählen Sie die Felder, die Sie kennen. Es werden nur Streams durchsucht, die alle Felder enthalten.",
+      "fieldPlaceholder": "Feld auswählen",
+      "searchPlaceholder": "Feldnamen eingeben",
+      "valuePlaceholder": "Beliebiger Wert",
+      "streamCount": "in {count} Stream | in {count} Streams",
+      "mixedTypes": "{field} hat in diesen Streams unterschiedliche Typen, daher passt ein Wert möglicherweise nur in einigen davon.",
+      "noFields": "Keine Felder in den lesbaren Streams gefunden",
+      "loadFailed": "Felder konnten nicht geladen werden. Schließen Sie die Liste und öffnen Sie sie erneut.",
+      "loadingValues": "Werte werden geladen…",
+      "removeField": "Bedingung entfernen",
+      "addField": "Bedingung hinzufügen",
+      "noCommonStream": "Kein Stream enthält alle diese Felder. Entfernen Sie eine Bedingung, um die Suche zu erweitern.",
+      "dialogTitle": "Nach Feld suchen",
+      "cardLabel": "Nach Feld suchen",
+      "cardSublabel": "Sie kennen ein Feld, aber nicht den Stream",
+      "conditions": "Bedingungen",
+      "and": "und",
+      "operator": "Operator",
+      "opEq": "ist",
+      "opNeq": "ist nicht",
+      "opContains": "enthält",
+      "opExists": "ist vorhanden",
+      "opMissing": "fehlt",
+      "noValueNeeded": "Kein Wert erforderlich",
+      "matchingStreams": "Passende Streams",
+      "selectedOf": "{selected} von {total} ausgewählt",
+      "selectAll": "Alle auswählen",
+      "clear": "Leeren",
+      "pickFieldFirst": "Wählen Sie ein Feld, um zu sehen, welche Streams es enthalten.",
+      "searchStreams": "{count} Stream durchsuchen | {count} Streams durchsuchen",
+      "sqlQuery": "SQL-Abfrage",
+      "sqlEmpty": "Wählen Sie ein Feld und mindestens einen Stream, um die Abfrage zu sehen.",
+      "viewBuilder": "Builder",
+      "viewSql": "SQL"
     }
   },
   "queryError": {
@@ -26353,7 +26468,9 @@
     },
     "dateTimeRange": {
       "searchTimezonePlaceholder": "Zeitzone suchen...",
-      "noTimezonesFound": "Keine Zeitzonen gefunden"
+      "noTimezonesFound": "Keine Zeitzonen gefunden",
+      "previousYear": "Vorheriges Jahr",
+      "nextYear": "Nächstes Jahr"
     },
     "pagination": {
       "pagination": "Seitennummerierung",
@@ -37030,6 +37147,7 @@
       "outcome": "Ergebnis"
     },
     "state": {
+      "waitingAnalysis": "Wartet auf die Vorfallanalyse",
       "investigating": "Wird untersucht",
       "waitingApproval": "Wartet auf Genehmigung",
       "proceeding": "Wird fortgesetzt",
@@ -37066,7 +37184,9 @@
         "payment": "Welche kürzlichen Änderungen betrafen den Payment-Service?",
         "ingestion": "Warum ist die Verzögerung bei der Datenerfassung in der letzten Stunde gestiegen?"
       },
-      "startFailed": "Der Lauf konnte nicht gestartet werden. Versuchen Sie es erneut."
+      "startFailed": "Der Lauf konnte nicht gestartet werden. Versuchen Sie es erneut.",
+      "savedNotStarted": "Das AutoResolve wurde gespeichert, aber nicht gestartet. {reason}",
+      "savedNotStartedRetry": "Das AutoResolve wurde gespeichert, aber nicht gestartet. Versuchen Sie es erneut."
     },
     "goalBox": {
       "heading": "Was soll getan werden?",
@@ -37074,6 +37194,9 @@
       "productData": "{product}-Daten",
       "canUse": "{mcps} und {data} | {mcps} und {data}",
       "start": "Starten",
+      "save": "Speichern",
+      "saveAndRun": "Speichern und ausführen",
+      "saveCannotApprove": "Sie können Änderungen nicht über {mcps} genehmigen, daher können Sie dieses Ziel nicht speichern.",
       "asksFirst": "Es kann frei suchen. Bevor es etwas ändert, fragt es Sie.",
       "addConnection": "MCP hinzufügen",
       "connectionsLabel": "MCPs, die dieser Lauf verwenden kann"
@@ -37134,6 +37257,8 @@
     "run": {
       "reconnecting": "Verbindung wird wiederhergestellt…",
       "working": "Arbeitet…",
+      "waitingAnalysis": "Dieser Lauf startet, wenn die Analyse des Vorfalls endet.",
+      "cancel": "Abbrechen",
       "investigating": "Wird untersucht",
       "investigatingNote": "Nur lesende Aufrufe werden direkt durchgelassen. Der Lauf fragt Sie vor der ersten Änderung.",
       "investigated": "Untersucht",
@@ -37160,6 +37285,7 @@
       "planChanged": "Der Plan hat sich geändert; bitte erneut prüfen",
       "approveFailed": "Die Genehmigung konnte nicht gespeichert werden. Versuchen Sie es erneut.",
       "declineFailed": "Die Anfrage konnte nicht abgelehnt werden. Versuchen Sie es erneut.",
+      "cancelFailed": "Der Lauf konnte nicht abgebrochen werden. Versuchen Sie es erneut.",
       "replanFailed": "Ein neuer Plan konnte nicht angefordert werden. Versuchen Sie es erneut.",
       "notice": {
         "stepFailed": "Schritt {step} ist fehlgeschlagen. Ausgeführt: {ran}. Nicht ausgeführt: {notRun}.",
@@ -37212,6 +37338,7 @@
         "planningAgain": "Planung läuft erneut",
         "markedFixed": "Als behoben markiert von {name}",
         "declined": "Abgelehnt von {name}",
+        "cancelled": "Abgebrochen von {name}",
         "replanned": "{name} hat einen anderen Plan angefordert"
       },
       "facts": {
@@ -37223,6 +37350,7 @@
         "option": "Option",
         "approval": "Genehmigung",
         "declinedBy": "Abgelehnt von",
+        "cancelledBy": "Abgebrochen von",
         "check": "Prüfung",
         "outcome": "Ergebnis",
         "notChosen": "Noch nicht gewählt",
@@ -37262,6 +37390,7 @@
       "changesProduction": "Ändert die Produktion: {tools} über {mcps}",
       "aiWritten": "Von KI verfasst. Prüfen Sie die Belege und den genauen Aufruf, bevor Sie genehmigen.",
       "canApprove": "Genehmigen können: {names}",
+      "onRunPage": "Genehmigungen werden auf der Laufseite in OpenObserve angezeigt. Richten Sie Slack ein, um sie auch in Slack zu erhalten.",
       "lapsesAt": "Verfällt um {time}",
       "lapsesOn": "Verfällt {time}",
       "decline": "Ablehnen",
@@ -37313,7 +37442,9 @@
     "saved": {
       "back": "Gespeicherte AutoResolves",
       "newTitle": "Als AutoResolve speichern",
+      "newBlankTitle": "Neues AutoResolve",
       "saveAsAutoResolve": "Als AutoResolve speichern",
+      "newAutoResolve": "Neues AutoResolve",
       "runNow": "Jetzt ausführen",
       "deleteTitle": "Dieses AutoResolve löschen?",
       "deleteMessage": "Sein Trigger wird gestoppt und es kann nicht mehr ausgeführt werden. Seine bisherigen Läufe bleiben erhalten.",
@@ -37326,38 +37457,50 @@
       "field": {
         "goal": "Ziel",
         "connections": "MCPs",
-        "runsWhen": "Läuft, wenn",
-        "trigger": "Trigger",
+        "startsFrom": "Startet von",
         "approval": "Genehmigung",
         "savedBy": "Gespeichert von"
       },
       "kind": {
-        "person": "Eine Person startet den Lauf",
-        "alert": "Ein Alarm wird ausgelöst",
-        "incident": "Ein Vorfall wird eröffnet"
+        "person": "Eine Person startet den Lauf"
       },
       "runsWhenAlert": "Ein Alarm wird ausgelöst: {alert}",
+      "runsWhenAlerts": "Alarme lösen aus: {alerts}",
       "runsWhenIncident": "Ein Vorfall wird aus {alert} eröffnet",
       "runsWhenAlertGone": "Ein Alarm wird ausgelöst, aber der zugehörige Alarm wurde gelöscht.",
       "runsWhenIncidentGone": "Ein Vorfall wird eröffnet, aber der zugehörige Alarm wurde gelöscht.",
-      "triggerSwitch": "Läufe von diesem Trigger starten",
-      "triggerApproved": "Genehmigt von {name} am {time}",
-      "paused": "Bis zur erneuten Genehmigung pausiert: Eine Bearbeitung hat diesen Trigger ausgeschaltet. Beim Einschalten wird er in Ihrem Namen genehmigt.",
+      "runsWhenAlertHidden": "Ein Alarm, den Sie nicht sehen können, löst aus | {count} Alarme, die Sie nicht sehen können, lösen aus",
+      "runsWhenIncidentHidden": "Ein Vorfall entsteht durch einen Alarm, den Sie nicht sehen können | Ein Vorfall entsteht durch {count} Alarme, die Sie nicht sehen können",
+      "startsFrom": {
+        "alertDeleted": "Alarm gelöscht",
+        "alertHidden": "Ein Alarm, den Sie nicht sehen können",
+        "alertsHidden": "{count} Alarm, den Sie nicht sehen können | {count} Alarme, die Sie nicht sehen können",
+        "paused": "Pausiert",
+        "pausedBy": "Pausiert von {name}, {time}",
+        "thenAttachedBy": "angehängt von {name} am {time}",
+        "whenFires": "Wenn er auslöst",
+        "whenFiresBy": "Wenn er auslöst · Angehängt von {name} am {time}",
+        "suggested": "In Slack vorgeschlagen",
+        "suggestedBy": "In Slack vorgeschlagen · Angehängt von {name} am {time}",
+        "switch": "Läufe von {alert} starten",
+        "removeAlert": "{alert} entfernen",
+        "add": "Alarm hinzufügen"
+      },
+      "removeLink": {
+        "title": "{name} von diesem Alarm entfernen?",
+        "stops": "Es startet nicht mehr von {alert}.",
+        "still": "Es startet weiterhin von {alerts}.",
+        "deleted": "Der Alarm wurde gelöscht.",
+        "stays": "Es bleibt gespeichert, und seine vergangenen Läufe bleiben erhalten."
+      },
       "approval": "Im Kanal {slack} werden Genehmigungen angefragt.",
       "savedBy": "{name} am {time}",
       "openSourceRun": "Den Lauf öffnen, aus dem es gespeichert wurde",
-      "regionNotice": "Diese Region führt keine Alarme und Vorfälle aus, daher wird dieser Trigger hier nicht ausgelöst.",
+      "regionNotice": "In dieser Region werden keine Alarme und Vorfälle ausgeführt, daher starten Alarme dieses AutoResolve hier nicht.",
       "connectionsRemoved": "{mcps} wurde entfernt. Entfernen Sie es aus diesem AutoResolve oder fügen Sie es erneut hinzu. | {mcps} wurden entfernt. Entfernen Sie sie aus diesem AutoResolve oder fügen Sie sie erneut hinzu.",
-      "slackUnavailable": "Slack-Genehmigung ist in dieser Bereitstellung nicht verfügbar, daher können Alarm- und Vorfall-Trigger nicht eingeschaltet werden.",
-      "slackUnavailableOn": "Slack-Genehmigung ist in dieser Bereitstellung nicht verfügbar, daher können die Läufe dieses Triggers nicht in Slack genehmigt werden. Schalten Sie ihn aus oder genehmigen Sie sie auf dem Bildschirm.",
       "lastRuns": "Letzte Läufe",
       "lastRunsMore": "Es werden die {shown} neuesten von {total} Läufen angezeigt.",
       "lastRunsEmpty": "Läufe dieses AutoResolve werden hier angezeigt, unabhängig davon, ob sie von einer Person oder seinem Trigger gestartet wurden.",
-      "triggerState": {
-        "on": "Ein",
-        "off": "Aus",
-        "paused": "Pausiert bis zur erneuten Genehmigung"
-      },
       "form": {
         "name": "Name",
         "goal": "Ziel",
@@ -37365,30 +37508,38 @@
         "connectionsHelp": "Seine Läufe können nur diese MCPs verwenden.",
         "connectionsPlaceholder": "MCPs hinzufügen",
         "connectionsNotFilled": "Dieser Lauf hat {mcps} verwendet, das entfernt wurde, daher ist es nicht eingetragen. | Dieser Lauf hat {mcps} verwendet, die entfernt wurden, daher sind sie nicht eingetragen.",
-        "runsWhen": "Läuft, wenn",
         "alert": "Alarm",
-        "incidentAlert": "Alarm, der den Vorfall eröffnet",
         "alertPlaceholder": "Alarm auswählen",
-        "alertGone": "Gelöschter Alarm",
         "alertsForbidden": "Sie haben keinen Zugriff auf Alarme, daher können hier keine aufgelistet werden.",
         "alertsFailed": "Alarme konnten nicht geladen werden. Öffnen Sie dieses Formular erneut, um es noch einmal zu versuchen.",
         "connectionsFailed": "MCPs konnten nicht geladen werden. Öffnen Sie dieses Formular erneut, um es noch einmal zu versuchen.",
         "alertsNone": "Diese Organisation hat noch keine Alarme. Erstellen Sie zuerst einen im Bereich Alarme.",
-        "createTriggerHelp": "Durch das Speichern wird dieser Auslöser aktiviert. Jeder Lauf fragt im {slack}-Kanal für Genehmigungen nach einer Freigabe.",
-        "editPausesHelp": "Wenn Sie das Ziel, die MCPs oder den Auslöser ändern, wird der Auslöser deaktiviert, bis jemand mit Genehmigungsberechtigung ihn wieder aktiviert.",
         "nameRequired": "Geben Sie einen Namen ein.",
         "goalRequired": "Geben Sie ein Ziel ein.",
         "tooLong": "Verwenden Sie höchstens {max} Zeichen.",
-        "alertRequired": "Wählen Sie einen Alarm aus.",
         "save": "AutoResolve speichern",
         "saveChanges": "Änderungen speichern"
+      },
+      "impact": {
+        "label": "Auswirkung.",
+        "sentence": "Speichern {changes} bei {alerts}. {next} {effects}.",
+        "list": "{head} und {last}",
+        "changesName": "ändert den Namen",
+        "changesGoal": "ändert das Ziel",
+        "adds": "fügt {mcps} hinzu",
+        "removes": "entfernt {mcps}",
+        "alerts": "{count} Alarm: {names} | {count} Alarme: {names}",
+        "nextRuns": "Seine nächsten Läufe | Ihre nächsten Läufe",
+        "showName": "zeigen den neuen Namen",
+        "useGoal": "verwenden das neue Ziel",
+        "canUse": "können Änderungen über {mcps} anfragen",
+        "cannotUse": "können {mcps} nicht mehr verwenden"
       },
       "list": {
         "search": "Gespeicherte AutoResolves durchsuchen",
         "column": {
           "name": "Name",
           "runsWhen": "Läuft, wenn",
-          "trigger": "Auslöser",
           "connections": "MCPs",
           "savedBy": "Gespeichert von",
           "updated": "Aktualisiert"
@@ -37439,7 +37590,6 @@
       "cannotAdd": "Nur Personen, die Änderungen über {mcp} genehmigen können, können es hinzufügen.",
       "dialogAutoResolve": "AutoResolve",
       "dialogConnection": "MCP zum Hinzufügen",
-      "dialogTriggerOff": "Das Hinzufügen eines MCP deaktiviert den Alarm-Trigger von AutoResolve, bis jemand ihn erneut genehmigt.",
       "dialogThen": "Dieser Lauf plant dann erneut mit {mcp}. Nichts ändert sich, bis jemand den neuen Plan genehmigt.",
       "dialogConfirm": "Hinzufügen und erneut planen",
       "addFailed": "{mcp} konnte nicht hinzugefügt werden. Versuchen Sie es erneut.",
@@ -37479,6 +37629,8 @@
       "related": "Gespeicherte AutoResolves für die Alarme dieses Vorfalls",
       "suggestedFor": "Vorgeschlagen für Vorfälle von {alert}",
       "startsOn": "Startet bei {alert}",
+      "suggestedForHidden": "Vorgeschlagen für Vorfälle aus einem Alarm, den Sie nicht sehen können",
+      "startsOnHidden": "Startet bei einem Alarm, den Sie nicht sehen können",
       "run": "Lauf",
       "runLocked": "{run} ist der Live-Lauf dieses Vorfalls. Ein neuer Lauf kann beginnen, wenn er endet.",
       "empty": "Für diesen Vorfall wurde kein AutoResolve ausgeführt, und für seine Alarme ist keines gespeichert."

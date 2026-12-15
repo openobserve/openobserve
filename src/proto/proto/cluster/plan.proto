@@ -60,6 +60,8 @@ message AggregateTopkExecNode {
   string  sort_field = 1;
   bool    descending = 2;
   uint64       limit = 3;
+  // Inverted so a node without this field keeps NULLS FIRST, the old heap order.
+  bool    nulls_last = 4;
 }
 
 message StreamingAggsExecNode {

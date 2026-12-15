@@ -233,5 +233,5 @@ sort them out costs the suite its credibility.
 When every spec in a module is ruled out, there is no shard to hang the `disabled`
 entries on. Add a **documentation-only** entry: same shape, but `"run_files": []`.
 `generate_matrix` filters those out, so they never become a job — they exist only to
-record the verdict. See the `Workflows`, `Reports`, `SLO`, `RUM` and `Logs-SelectStar`
+record the verdict. See the `Reports`, `SLO`, `RUM` and `Logs-SelectStar`
 entries.

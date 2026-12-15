@@ -107,7 +107,7 @@ pub struct OrgRenameBody {
 }
 
 #[cfg(feature = "cloud")]
-#[derive(Serialize, Deserialize, ToSchema, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct OrganizationInvites {
     #[serde(default)]
     pub invites: Vec<String>, // user emails
@@ -115,7 +115,7 @@ pub struct OrganizationInvites {
 }
 
 /// What a batch invite did for one invitee: a member gets no invite and no email.
-#[derive(Serialize, Deserialize, ToSchema, Clone, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct InviteeResult {
     pub email: String,
     pub status: InviteeStatus,
@@ -133,7 +133,7 @@ pub struct InviteeResult {
     pub free_org_limit: Option<usize>,
 }
 
-#[derive(Serialize, Deserialize, ToSchema, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum InviteeStatus {
     Invited,
@@ -141,7 +141,7 @@ pub enum InviteeStatus {
     NotInvited,
 }
 
-#[derive(Serialize, Deserialize, ToSchema, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum NotInvitedReason {
     DomainNotAllowed,
@@ -150,7 +150,7 @@ pub enum NotInvitedReason {
 }
 
 #[cfg(feature = "cloud")]
-#[derive(Serialize, Deserialize, ToSchema, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct OrganizationInviteResponse {
     #[serde(default)]
     pub data: OrganizationInviteResponseData, // user emails
@@ -158,7 +158,7 @@ pub struct OrganizationInviteResponse {
 }
 
 #[cfg(feature = "cloud")]
-#[derive(Serialize, Deserialize, Default, ToSchema, Clone, Debug)]
+#[derive(Serialize, Deserialize, Default, Clone, Debug)]
 pub struct OrganizationInviteResponseData {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub valid_members: Option<Vec<String>>,
@@ -172,7 +172,7 @@ pub struct OrganizationInviteResponseData {
 }
 
 #[cfg(feature = "cloud")]
-#[derive(Serialize, Deserialize, ToSchema, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct OrganizationInviteUserRecord {
     pub email: String,
     pub first_name: String,
@@ -283,7 +283,7 @@ pub struct AllOrganizationResponse {
 }
 
 #[cfg(feature = "cloud")]
-#[derive(Serialize, Deserialize, ToSchema)]
+#[derive(Serialize, Deserialize)]
 pub struct ExtendTrialPeriodRequest {
     pub org_id: String,
     pub new_end_date: i64,
@@ -301,21 +301,21 @@ pub struct SetQuotaUsageLimitRequest {
 }
 
 #[cfg(feature = "cloud")]
-#[derive(Serialize, Deserialize, ToSchema)]
+#[derive(Serialize, Deserialize)]
 pub struct CreateExternalContractRequest {
     pub org_id: String,
     pub end_date: i64,
 }
 
 #[cfg(feature = "cloud")]
-#[derive(Serialize, Deserialize, ToSchema)]
+#[derive(Serialize, Deserialize)]
 pub struct ExtendExternalContractRequest {
     pub org_id: String,
     pub new_end_date: i64,
 }
 
 #[cfg(feature = "cloud")]
-#[derive(Serialize, Deserialize, ToSchema)]
+#[derive(Serialize, Deserialize)]
 pub struct EnableOrgStorageRequest {
     pub org_id: String,
 }

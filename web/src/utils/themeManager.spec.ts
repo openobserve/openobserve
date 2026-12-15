@@ -97,6 +97,41 @@ describe("themeManager", () => {
     expect(localStorage.getItem(THEME_STORAGE_KEYS.light.color)).toBe("#FF0000");
   });
 
+  it("applies the org theme color when nothing is selected and refreshes the cache", () => {
+    const store = storeWith({
+      organizationData: {
+        organizationSettings: {
+          light_mode_theme_color: "#F9CD1C",
+          dark_mode_theme_color: "#112233",
+        },
+      },
+    });
+
+    const light = applyThemeForMode("light", store);
+    expect(light.source).toBe("org");
+    expect(applyThemeColors).toHaveBeenCalledWith("#F9CD1C", "light", false, undefined);
+    expect(localStorage.getItem(THEME_STORAGE_KEYS.light.color)).toBe("#F9CD1C");
+
+    const dark = applyThemeForMode("dark", store);
+    expect(dark.source).toBe("org");
+    expect(dark.themeColor).toBe("#112233");
+  });
+
+  it("keeps the user's custom theme over the org theme color", () => {
+    localStorage.setItem(THEME_STORAGE_KEYS.light.appliedName, CUSTOM_THEME_NAME);
+    localStorage.setItem(THEME_STORAGE_KEYS.light.color, "#FF0000");
+
+    const resolved = applyThemeForMode(
+      "light",
+      storeWith({
+        organizationData: { organizationSettings: { light_mode_theme_color: "#F9CD1C" } },
+      }),
+    );
+
+    expect(resolved.source).toBe("custom");
+    expect(resolved.themeColor).toBe("#FF0000");
+  });
+
   it("does not persist the transient live preview color", () => {
     const resolved = applyThemeForMode(
       "light",

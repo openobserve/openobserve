@@ -13709,16 +13709,16 @@ export class LogsPage {
         return id;
     }
 
-    async setStreamMaxQueryRangeViaApi(streamName, hours) {
+    async setStreamMaxQueryRangeViaApi(streamName, hours, streamType = 'logs') {
         const orgId = getOrgIdentifier() || 'default';
         const base = process.env.INGESTION_URL.replace(/\/$/, '');
-        const res = await this.page.request.put(`${base}/api/${orgId}/streams/${streamName}/settings?type=logs`, {
+        const res = await this.page.request.put(`${base}/api/${orgId}/streams/${streamName}/settings?type=${streamType}`, {
             headers: getAuthHeaders(),
             data: { max_query_range: hours },
         });
         expect(res.ok(), `set max_query_range=${hours} on ${streamName} -> ${res.status()}`).toBe(true);
         await expect.poll(async () => {
-            const schema = await this.page.request.get(`${base}/api/${orgId}/streams/${streamName}/schema?type=logs`, { headers: getAuthHeaders() });
+            const schema = await this.page.request.get(`${base}/api/${orgId}/streams/${streamName}/schema?type=${streamType}`, { headers: getAuthHeaders() });
             return schema.ok() ? (await schema.json())?.settings?.max_query_range ?? 0 : null;
         }, { timeout: 15000 }).toBe(hours);
     }

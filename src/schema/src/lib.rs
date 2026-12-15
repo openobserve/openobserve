@@ -216,7 +216,7 @@ async fn refresh_local_stream_cache(org_id: &str, stream_name: &str, stream_type
     }
     let cache_key = format!("{org_id}/{stream_type}/{stream_name}");
     let settings = unwrap_stream_settings(&schema).unwrap_or_default();
-    if (settings.store_original_data || settings.index_original_data)
+    if settings.store_original_data
         && let dashmap::Entry::Vacant(entry) = STREAM_RECORD_ID_GENERATOR.entry(cache_key.clone())
     {
         entry.insert(SnowflakeIdGenerator::new(
@@ -286,15 +286,6 @@ fn validate_stream_settings(
         settings.data_retention = 0;
     }
 
-    if settings.index_original_data {
-        settings.store_original_data = true;
-    }
-    if settings.index_original_data && settings.index_all_values {
-        return Err(StreamSettingsError::BadRequest(
-            "index_original_data & index_all_values cannot be true at the same time".to_string(),
-        ));
-    }
-
     Ok(())
 }
 
@@ -354,32 +345,7 @@ async fn persist_stream_settings(
         .map(|partition| partition.field.clone())
         .collect::<HashSet<_>>();
 
-    let strict_reserved = [TIMESTAMP_COL_NAME, cfg.common.column_all.as_str()];
-    let no_search_reserved = [ALL_VALUES_COL_NAME, ORIGINAL_DATA_COL_NAME];
-    for &reserved in strict_reserved.iter().chain(no_search_reserved.iter()) {
-        if index_set.contains(reserved) {
-            return Err(StreamSettingsError::BadRequest(format!(
-                "field [{reserved}] is reserved and cannot be used for secondary index"
-            )));
-        }
-        if bloom_set.contains(reserved) {
-            return Err(StreamSettingsError::BadRequest(format!(
-                "field [{reserved}] is reserved and cannot be used for bloom filter"
-            )));
-        }
-        if pk_set.contains(reserved) {
-            return Err(StreamSettingsError::BadRequest(format!(
-                "field [{reserved}] is reserved and cannot be used as partition key"
-            )));
-        }
-    }
-    for &reserved in &strict_reserved {
-        if fts_set.contains(reserved) {
-            return Err(StreamSettingsError::BadRequest(format!(
-                "field [{reserved}] is reserved and cannot be used for full text search"
-            )));
-        }
-    }
+    refuse_reserved_fields(&settings)?;
 
     if let Some(name) = fts_set.intersection(&index_set).next() {
         return Err(StreamSettingsError::BadRequest(format!(
@@ -628,6 +594,37 @@ fn normalize_stream_settings(settings: &mut StreamSettings) {
     }
 }
 
+fn refuse_reserved_fields(
+    settings: &StreamSettings,
+) -> std::result::Result<(), StreamSettingsError> {
+    let cfg = get_config();
+    let reserved_fields = [
+        TIMESTAMP_COL_NAME,
+        cfg.common.column_all.as_str(),
+        ALL_VALUES_COL_NAME,
+        ORIGINAL_DATA_COL_NAME,
+    ];
+    for reserved in reserved_fields {
+        let lists = |fields: &[String]| fields.iter().any(|field| field == reserved);
+        let usage = if lists(&settings.index_fields) {
+            "be used for secondary index"
+        } else if lists(&settings.bloom_filter_fields) {
+            "be used for bloom filter"
+        } else if settings.partition_keys.iter().any(|p| p.field == reserved) {
+            "be used as partition key"
+        } else if lists(&settings.full_text_search_keys) {
+            // `_all_values` is searched through `index_all_values` alone, and `_original` never is.
+            "be used for full text search"
+        } else {
+            continue;
+        };
+        return Err(StreamSettingsError::BadRequest(format!(
+            "field [{reserved}] is reserved and cannot {usage}"
+        )));
+    }
+    Ok(())
+}
+
 fn dedup_preserve_order(values: &mut Vec<String>) {
     let mut seen = HashSet::new();
     values.retain(|value| seen.insert(value.clone()));
@@ -749,23 +746,20 @@ pub async fn check_for_schema(
         if !is_schema_changed {
             // check defined_schema_fields
             let stream_setting = unwrap_stream_settings(schema.schema());
-            let (defined_schema_fields, need_original, index_original_data, index_all_values) =
-                match stream_setting {
-                    Some(s) => (
-                        s.defined_schema_fields,
-                        s.store_original_data,
-                        s.index_original_data,
-                        s.index_all_values,
-                    ),
-                    None => (Vec::new(), false, false, false),
-                };
+            let (defined_schema_fields, need_original, index_all_values) = match stream_setting {
+                Some(s) => (
+                    s.defined_schema_fields,
+                    s.store_original_data,
+                    s.index_all_values,
+                ),
+                None => (Vec::new(), false, false),
+            };
             if !defined_schema_fields.is_empty() {
                 let schema = generate_schema_for_defined_schema_fields(
                     stream_type,
                     schema,
                     &defined_schema_fields,
                     need_original,
-                    index_original_data,
                     index_all_values,
                 );
                 stream_schema_map.insert(stream_name.to_string(), schema);
@@ -975,9 +969,8 @@ pub async fn handle_diff_schema(
     infra::schema::insert_latest(&mut w, cache_key.clone(), final_schema.clone());
     drop(w);
     let need_original = stream_setting.store_original_data;
-    let index_original_data = stream_setting.index_original_data;
     let index_all_values = stream_setting.index_all_values;
-    if (need_original || index_original_data)
+    if need_original
         && let dashmap::Entry::Vacant(entry) = STREAM_RECORD_ID_GENERATOR.entry(cache_key.clone())
     {
         entry.insert(SnowflakeIdGenerator::new(
@@ -992,7 +985,6 @@ pub async fn handle_diff_schema(
         &final_schema,
         &defined_schema_fields,
         need_original,
-        index_original_data,
         index_all_values,
     );
     stream_schema_map.insert(stream_name.to_string(), final_schema);
@@ -1016,7 +1008,6 @@ pub fn generate_schema_for_defined_schema_fields(
     schema: &SchemaCache,
     fields: &[String],
     need_original: bool,
-    index_original_data: bool,
     index_all_values: bool,
 ) -> SchemaCache {
     if fields.is_empty() || schema.fields_map().len() < fields.len() + 10 {
@@ -1032,7 +1023,7 @@ pub fn generate_schema_for_defined_schema_fields(
         fields.insert(O2_INGEST_TS_COL_NAME.to_string());
     }
     fields.insert(cfg.common.column_all.to_string());
-    if need_original || index_original_data {
+    if need_original {
         fields.insert(ID_COL_NAME.to_string());
         fields.insert(ORIGINAL_DATA_COL_NAME.to_string());
     }
@@ -1232,6 +1223,25 @@ mod tests {
         assert!(validate("default", 1).is_ok());
     }
 
+    #[test]
+    fn test_reserved_fields_are_refused_as_full_text_search_keys() {
+        for reserved in [
+            ORIGINAL_DATA_COL_NAME,
+            ALL_VALUES_COL_NAME,
+            TIMESTAMP_COL_NAME,
+        ] {
+            let settings = StreamSettings {
+                full_text_search_keys: vec![reserved.to_string()],
+                ..Default::default()
+            };
+            let refused = refuse_reserved_fields(&settings);
+            assert!(
+                matches!(refused, Err(StreamSettingsError::BadRequest(ref m)) if m.contains("full text search")),
+                "{reserved}: {refused:?}"
+            );
+        }
+    }
+
     use super::*;
 
     /// The predicate that lets a caller keep reporting success for the rest of a
@@ -1422,7 +1432,6 @@ mod tests {
             &schema,
             &defined_fields,
             true,
-            false,
             true,
         );
         let names: Vec<_> = result
@@ -1477,7 +1486,6 @@ mod tests {
                 &defined_fields,
                 false,
                 false,
-                false,
             )
             .schema()
             .fields()
@@ -1526,7 +1534,6 @@ mod tests {
             &defined_fields,
             false,
             false,
-            false,
         );
         assert!(
             non_llm_result
@@ -1539,7 +1546,6 @@ mod tests {
             StreamType::Traces,
             &schema_for(true),
             &defined_fields,
-            false,
             false,
             false,
         );

@@ -75,6 +75,7 @@ import { StarterPacksPage } from "./starterPacksPages/starterPacksPage.js";
 
 // ===== SANITY SPEC ADDITIONAL PAGE OBJECTS =====
 import { LogsPage } from "./logsPages/logsPage.js";
+import { QueryLimitToastPage } from "./generalPages/queryLimitToastPage.js";
 import { StreamsPage } from "./streamsPages/streamsPage.js";
 import { AlertTemplatesPage } from "./alertsPages/alertTemplatesPage.js";
 import { AlertDestinationsPage } from "./alertsPages/alertDestinationsPage.js";
@@ -160,9 +161,6 @@ import { QuickFilterCardsPage } from "./generalPages/quickFilterCardsPage.js";
 const SchemaPage = require("./generalPages/schemaPage.js");
 const SchemaLoadPage = require("./generalPages/schemaLoadPage.js");
 const APICleanup = require("./apiCleanup.js");
-const WorkflowsPage = require("./workflowsPages/workflowsPage.js");
-const WorkflowFoldersPage = require("./workflowsPages/workflowFoldersPage.js");
-const WorkflowHttpPage = require("./workflowsPages/workflowHttpPage.js");
 const FleetManagerPage = require("./fleetPages/fleetManagerPage.js");
 const FleetFleetsPage = require("./fleetPages/fleetFleetsPage.js");
 const FleetInstallPage = require("./fleetPages/fleetInstallPage.js");
@@ -302,11 +300,6 @@ class PageManager {
     // ===== API CLEANUP =====
     this.apiCleanup = new APICleanup(page);
 
-    // ===== WORKFLOWS (v1) PAGE OBJECT =====
-    this.workflowsPage = new WorkflowsPage(page);
-    this.workflowFoldersPage = new WorkflowFoldersPage(page);
-    this.workflowHttpPage = new WorkflowHttpPage(page);
-
     // ===== FLEET MANAGEMENT PAGE OBJECTS =====
     this.fleetManagerPage = new FleetManagerPage(page);
     this.fleetFleetsPage = new FleetFleetsPage(page);
@@ -321,6 +314,7 @@ class PageManager {
 
     // ===== SANITY SPEC ADDITIONAL PAGE OBJECTS =====
     this.logsPage = new LogsPage(page);
+    this.queryLimitToastPage = new QueryLimitToastPage(page);
     this.logsToolbarPinsPage = new LogsToolbarPinsPage(page);
     this.searchHistoryPage = new SearchHistoryPage(page);
     this.logsSavedViewsMenuPage = new LogsSavedViewsMenuPage(page);

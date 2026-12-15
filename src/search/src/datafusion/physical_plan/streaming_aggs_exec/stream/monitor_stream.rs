@@ -244,7 +244,6 @@ mod tests {
             cached_partition_num: 0,
             cached_buf: CacheStream::new(
                 false,
-                1,
                 Arc::new(
                     AggregateExec::try_new(
                         AggregateMode::Partial,
@@ -298,7 +297,7 @@ mod tests {
         let cache = Arc::new(Mutex::new(CacheBuf {
             total_partition_num: 1,
             cached_partition_num: 0,
-            cached_buf: CacheStream::new(false, 1, aggregate),
+            cached_buf: CacheStream::new(false, aggregate),
         }));
         let input = Box::pin(RecordBatchStreamAdapter::new(
             schema.clone(),
@@ -343,7 +342,7 @@ mod tests {
             let cache = Arc::new(Mutex::new(CacheBuf {
                 total_partition_num: 1,
                 cached_partition_num: 0,
-                cached_buf: CacheStream::new(false, 1, aggregate),
+                cached_buf: CacheStream::new(false, aggregate),
             }));
             let id = format!("monitor_{label}_{}", config::ider::generate());
             let (start, end) = (0, 60_000_000);

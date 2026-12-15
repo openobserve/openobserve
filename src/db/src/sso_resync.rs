@@ -42,7 +42,7 @@ const RETRY_MAX: Duration = Duration::from_secs(15 * 60);
 const CAP_WARN_EVERY: u32 = 4;
 
 /// What one republish sent.
-#[derive(Debug, Default, PartialEq, serde::Serialize, utoipa::ToSchema)]
+#[derive(Debug, Default, PartialEq, serde::Serialize)]
 pub struct Republished {
     pub email_records: usize,
     /// Email records that carry a deleted account's tombstone; counted in `email_records` too.
