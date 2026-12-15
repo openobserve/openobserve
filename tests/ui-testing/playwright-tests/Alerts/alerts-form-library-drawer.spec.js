@@ -163,6 +163,27 @@ test.describe('Alert form library drawer', { tag: ['@alertsForm', '@alerts', '@a
         expect(saved.alert.stream_name).toBe(LIB_STREAM);
     });
 
+    test('Keep draft from the list-hosted form lands on the library alert and the draft dialog does not come back', { tag: ['@P1'] }, async ({ page }) => {
+        const entry = libEntries[2];
+        await afs.openNewFormFromList();
+        await afs.nameAlert(fx.afsName('kept'));
+        await afs.openLibraryDrawer();
+        await afs.applyLibraryEntry(entry.id);
+        await afs.keepDraftOnLeave();
+
+        await afs.expectStreamPicked('logs', LIB_STREAM);
+        await afs.expectHeaderName(entry.name);
+        await expect(page).toHaveURL(/prefill=library/);
+        // o2-enterprise#4078 item 7: Keep draft from the list-hosted form must not re-open "Unsaved draft" either.
+        await afs.expectNoRestoreDialogFor(5000);
+
+        await afs.pickDestination(DEST);
+        const saved = await afs.saveAndReadBack();
+        created.push({ id: saved.id });
+        expect(saved.alert.name).toBe(entry.name);
+        expect(saved.alert.stream_name).toBe(LIB_STREAM);
+    });
+
     test('Stay keeps the edits: the URL drops prefill=library and a reload restores the user form', { tag: ['@P1'] }, async ({ page }) => {
         const mine = fx.afsName('stay');
         // On /alerts/add the form stays mounted, so Stay takes the path 2d6b7a7c fixed (prefill cleared from URL and storage).
