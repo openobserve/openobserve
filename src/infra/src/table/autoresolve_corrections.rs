@@ -41,6 +41,8 @@ pub struct NewCorrection {
     pub created_by: String,
     pub created_at_us: i64,
     pub active: bool,
+    /// The alert that started the run it is made on; `None` on a run a person started.
+    pub alert_id: Option<String>,
 }
 
 pub async fn insert_with<C: ConnectionTrait>(conn: &C, row: NewCorrection) -> Result<Model, Error> {
@@ -56,20 +58,13 @@ pub async fn insert_with<C: ConnectionTrait>(conn: &C, row: NewCorrection) -> Re
         created_by: Set(row.created_by),
         created_at_us: Set(row.created_at_us),
         active: Set(row.active),
+        alert_id: Set(row.alert_id),
     }
     .insert(conn)
     .await?)
 }
 
 /// The saved autoresolve's active corrections, newest first.
-pub async fn active_for_autoresolve(
-    org: &str,
-    autoresolve_id: &str,
-    limit: u64,
-) -> Result<Vec<Model>, Error> {
-    active_for_autoresolve_with(get_orm_client_ro().await, org, autoresolve_id, limit).await
-}
-
 pub async fn active_for_autoresolve_with<C: ConnectionTrait>(
     conn: &C,
     org: &str,
@@ -80,6 +75,41 @@ pub async fn active_for_autoresolve_with<C: ConnectionTrait>(
         .filter(Column::Org.eq(org))
         .filter(Column::AutoresolveId.eq(autoresolve_id))
         .filter(Column::Active.eq(true))
+        .order_by_desc(Column::CreatedAtUs)
+        .order_by_desc(Column::Id)
+        .limit(limit)
+        .all(conn)
+        .await?)
+}
+
+/// The saved AutoResolve's active corrections made on runs `alert_id` started, newest first;
+/// `None` reads the ones made on runs a person started.
+pub async fn active_for_alert(
+    org: &str,
+    autoresolve_id: &str,
+    alert_id: Option<&str>,
+    limit: u64,
+) -> Result<Vec<Model>, Error> {
+    let conn = get_orm_client_ro().await;
+    active_for_alert_with(conn, org, autoresolve_id, alert_id, limit).await
+}
+
+pub async fn active_for_alert_with<C: ConnectionTrait>(
+    conn: &C,
+    org: &str,
+    autoresolve_id: &str,
+    alert_id: Option<&str>,
+    limit: u64,
+) -> Result<Vec<Model>, Error> {
+    let from_alert = match alert_id {
+        Some(alert_id) => Column::AlertId.eq(alert_id),
+        None => Column::AlertId.is_null(),
+    };
+    Ok(Entity::find()
+        .filter(Column::Org.eq(org))
+        .filter(Column::AutoresolveId.eq(autoresolve_id))
+        .filter(Column::Active.eq(true))
+        .filter(from_alert)
         .order_by_desc(Column::CreatedAtUs)
         .order_by_desc(Column::Id)
         .limit(limit)
@@ -212,6 +242,7 @@ mod tests {
             created_by: "dana@acme.com".into(),
             created_at_us: at,
             active,
+            alert_id: None,
         }
     }
 
@@ -290,6 +321,44 @@ mod tests {
                 6,
                 "{backend}"
             );
+            drop_schema(schema).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn a_run_reads_only_the_corrections_made_on_runs_of_its_own_alert() {
+        for (backend, db, schema) in backends().await {
+            let made_on = |alert: Option<&str>, at: i64, active: bool| NewCorrection {
+                alert_id: alert.map(String::from),
+                ..row(Some("f1"), "r1", at, active)
+            };
+            for new in [
+                made_on(Some("a1"), 1, true),
+                made_on(Some("a2"), 2, true),
+                made_on(None, 3, true),
+                made_on(Some("a1"), 4, false),
+                made_on(Some("a1"), 5, true),
+            ] {
+                insert_with(&db, new).await.unwrap();
+            }
+
+            let cases: [(&str, Option<&str>, Vec<&str>); 4] = [
+                (
+                    "its alert, newest first",
+                    Some("a1"),
+                    vec!["note 5", "note 1"],
+                ),
+                ("another alert", Some("a2"), vec!["note 2"]),
+                ("a run a person started", None, vec!["note 3"]),
+                ("an alert with none", Some("a3"), vec![]),
+            ];
+            for (name, alert, want) in cases {
+                let read = active_for_alert_with(&db, "acme", "f1", alert, 5).await;
+                assert_eq!(notes(read.unwrap()), want, "{backend}: {name}");
+            }
+            let every = active_for_autoresolve_with(&db, "acme", "f1", 5).await;
+            let all = ["note 5", "note 3", "note 2", "note 1"];
+            assert_eq!(notes(every.unwrap()), all, "{backend}: the page lists all");
             drop_schema(schema).await;
         }
     }

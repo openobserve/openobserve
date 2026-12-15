@@ -34,6 +34,7 @@ import DateTimeHelper from "./dashboardPages/dashboard-time";
 import DashboardPanelTime from "./dashboardPages/dashboard-panel-time";
 import DashboardTimeRange from "./dashboardPages/dashboard-time-range.js";
 import DashboardZoomDrag from "./dashboardPages/dashboard-zoom-drag";
+import DashboardPanelLink from "./dashboardPages/dashboard-panel-link.js";
 import LogsVisualise from "./dashboardPages/visualise";
 import { DashboardPage } from "./dashboardPages/dashboardPage.js";
 import { DashboardSaveConflictPage } from "./dashboardPages/dashboard-save-conflict.js";
@@ -49,6 +50,7 @@ import { AlertSaveQueryModePage } from "./alertsPages/alertSaveQueryModePage.js"
 import { AlertNoDestinationPage } from "./alertsPages/alertNoDestinationPage.js";
 import { CompositeAlertsPage } from "./alertsPages/compositeAlertsPage.js";
 import { IncidentsPage } from "./alertsPages/incidentsPage.js";
+import { IncidentMapPage } from "./alertsPages/incidentMapPage.js";
 import { AlertCalibrationPage } from "./alertsPages/alertCalibrationPage.js";
 import { SloListPage } from "./sloPages/sloListPage.js";
 import { SloFormPage } from "./sloPages/sloFormPage.js";
@@ -142,6 +144,7 @@ import { QueueWorkbenchPage } from "./generalPages/queueWorkbenchPage.js";
 import { EditionFeaturesPage } from "./generalPages/editionFeaturesPage.js";
 import { OrganizationManagementPage } from "./generalPages/organizationManagementPage.js";
 import { LogoManagementPage } from "./generalPages/logoManagementPage.js";
+import { AnnouncementBannersPage } from "./generalPages/announcementBannersPage.js";
 import { StatusPagesPage } from "./generalPages/statusPagesPage.js";
 import { QueryManagementPage } from "./generalPages/queryManagementPage.js";
 import { BillingGroupPage } from "./generalPages/billingGroupPage.js";
@@ -248,6 +251,7 @@ class PageManager {
     this.dashboardPanelTime = new DashboardPanelTime(page);
     this.dashboardTimeRange = new DashboardTimeRange(page);
     this.dashboardZoomDrag = new DashboardZoomDrag(page);
+    this.dashboardPanelLink = new DashboardPanelLink(page);
     this.logsVisualise = new LogsVisualise(page);
     this.dashboardPage = new DashboardPage(page);
     this.dashboardSaveConflict = new DashboardSaveConflictPage(page);
@@ -266,6 +270,7 @@ class PageManager {
     this.alertNoDestinationPage = new AlertNoDestinationPage(page);
     this.compositeAlertsPage = new CompositeAlertsPage(page);
     this.incidentsPage = new IncidentsPage(page);
+    this.incidentMapPage = new IncidentMapPage(page);
     this.alertCalibrationPage = new AlertCalibrationPage(page);
 
     // ===== SLO PAGE OBJECTS =====
@@ -385,6 +390,7 @@ class PageManager {
     this.editionFeaturesPage = new EditionFeaturesPage(page);
     this.organizationManagementPage = new OrganizationManagementPage(page);
     this.logoManagementPage = new LogoManagementPage(page);
+    this.announcementBannersPage = new AnnouncementBannersPage(page);
     this.statusPagesPage = new StatusPagesPage(page);
     this.queryManagementPage = new QueryManagementPage(page);
     this.billingGroupPage = new BillingGroupPage(page);

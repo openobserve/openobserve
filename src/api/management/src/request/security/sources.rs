@@ -47,7 +47,7 @@ use o2_enterprise::enterprise::security::{
             our_node, pick_winner, pipeline_id, plan_attach, plan_detach, plan_extend,
             plan_function, pre_attach_checks, realtime_pipelines_for, setting_function_name,
         },
-        catalog::{SourceType, source_type, source_types},
+        catalog::{source_type, source_types},
         classify::{Classification, best_match, is_security_source},
         listing::{SourceListing, StreamInput, build_listing},
         selection::{
@@ -59,7 +59,7 @@ use o2_enterprise::enterprise::security::{
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::{
     auth::{UserEmail, check_permissions},
-    authz::list::{AuthzUnavailableBody, ListMode, Scope, StreamSet, authz_unavailable_response},
+    authz::list::{ListMode, Scope, StreamSet, authz_unavailable_response},
     background_access::StreamReadCheck,
     pipeline as pipeline_service,
     pipeline::db::PipelineError,
@@ -68,7 +68,6 @@ use openobserve_core::{
 use search_service::input::SearchInput;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use utoipa::ToSchema;
 
 use super::security_allowed;
 use crate::common::meta::http::HttpResponse as MetaHttpResponse;
@@ -85,14 +84,14 @@ static CLASSIFY_MEMO: LazyLock<Mutex<HashMap<(String, String), ClassifyMemo>>> =
 static STREAM_LOCKS: LazyLock<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
-#[derive(Debug, Default, Deserialize, ToSchema)]
+#[derive(Debug, Default, Deserialize)]
 pub struct ClassifyRequest {
     /// Streams to classify now; empty lets the server pick the ones that need it.
     #[serde(default)]
     pub streams: Vec<String>,
 }
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
 pub struct ClassifyResult {
     pub stream: String,
     pub verdict: StreamVerdict,
@@ -101,20 +100,19 @@ pub struct ClassifyResult {
     pub stored: bool,
 }
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
 pub struct ClassifyResponse {
     pub classified: Vec<ClassifyResult>,
 }
 
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize)]
 pub struct MatchRequest {
     pub fields: Vec<String>,
     #[serde(default)]
-    #[schema(value_type = Option<Object>)]
     pub sample: Option<Map<String, Value>>,
 }
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
 pub struct MatchResponse {
     pub classification: Option<Classification>,
     pub is_security: bool,
@@ -122,7 +120,7 @@ pub struct MatchResponse {
     pub severity: Option<SeveritySql>,
 }
 
-#[derive(Debug, Default, Deserialize, ToSchema)]
+#[derive(Debug, Default, Deserialize)]
 pub struct AttachRequest {
     /// Defaults to the full pack for the stream's source type, else the entity pack.
     #[serde(default)]
@@ -134,7 +132,7 @@ pub struct AttachRequest {
     pub dry_run: bool,
 }
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
 pub struct AttachResponse {
     pub setting: SecuritySourceSetting,
     pub pipeline_id: String,
@@ -144,36 +142,36 @@ pub struct AttachResponse {
     pub dry_run: bool,
 }
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
 pub struct DetachResponse {
     pub setting: Option<SecuritySourceSetting>,
     /// Set when the recorded pipeline was left alone because it no longer belongs to the stream.
     pub skipped: Option<DetachSkip>,
 }
 
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize)]
 pub struct InclusionRequest {
     pub included: bool,
 }
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
 pub struct InclusionResponse {
     pub setting: SecuritySourceSetting,
 }
 
-#[derive(Debug, Default, Deserialize, ToSchema)]
+#[derive(Debug, Default, Deserialize)]
 pub struct SourceTypeRequest {
     /// A catalog source type id; empty or absent hands the stream back to the classifier.
     #[serde(default)]
     pub source_type: Option<String>,
 }
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
 pub struct SourceTypeResponse {
     pub setting: SecuritySourceSetting,
 }
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
 pub struct SourcesResponse {
     #[serde(flatten)]
     pub listing: SourceListing,
@@ -181,28 +179,6 @@ pub struct SourcesResponse {
     pub streams_readable: bool,
 }
 
-/// ListSecuritySources
-#[utoipa::path(
-    get,
-    path = "/{org_id}/security/sources",
-    context_path = "/api",
-    tag = "Security",
-    operation_id = "ListSecuritySources",
-    summary = "List Security sources",
-    description = "Every log stream the caller can read with its classifier verdict, source type, health and OCSF pack, plus the pack records that disagree with the pipelines",
-    security(("Authorization" = [])),
-    params(("org_id" = String, Path, description = "Organization name")),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = SourcesResponse),
-        (status = 403, description = "Forbidden", content_type = "application/json", body = ()),
-        (status = 503, description = "Permission service unavailable", body = inline(AuthzUnavailableBody),
-            headers(("Retry-After" = u32, description = "3 seconds"), ("X-O2-Authz" = String, description = "unavailable"))),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Security", "operation": "list"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    ),
-)]
 pub async fn list_sources(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
@@ -265,25 +241,6 @@ pub async fn list_sources(
     .into_response()
 }
 
-/// ListSecuritySourceTypes
-#[utoipa::path(
-    get,
-    path = "/{org_id}/security/sources/types",
-    context_path = "/api",
-    tag = "Security",
-    operation_id = "ListSecuritySourceTypes",
-    summary = "List the Security source types",
-    description = "The built-in source-type catalog: field fingerprints, Sigma logsources and OCSF field maps; holds no org data",
-    security(("Authorization" = [])),
-    params(("org_id" = String, Path, description = "Organization name")),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = Vec<SourceType>),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Security", "operation": "list"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    ),
-)]
 pub async fn list_source_types(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
@@ -294,26 +251,6 @@ pub async fn list_source_types(
     Json(source_types()).into_response()
 }
 
-/// MatchSecuritySource
-#[utoipa::path(
-    post,
-    path = "/{org_id}/security/sources/match",
-    context_path = "/api",
-    tag = "Security",
-    operation_id = "MatchSecuritySource",
-    summary = "Classify fields as a source type",
-    description = "The best source type for a field list and an optional sample row the caller already holds; reads and stores nothing",
-    security(("Authorization" = [])),
-    params(("org_id" = String, Path, description = "Organization name")),
-    request_body(content = MatchRequest, content_type = "application/json"),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = MatchResponse),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Security", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    ),
-)]
 pub async fn match_source(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
@@ -333,29 +270,6 @@ pub async fn match_source(
     .into_response()
 }
 
-/// ClassifySecuritySources
-#[utoipa::path(
-    post,
-    path = "/{org_id}/security/sources/classify",
-    context_path = "/api",
-    tag = "Security",
-    operation_id = "ClassifySecuritySources",
-    summary = "Classify streams and store the verdicts",
-    description = "Samples each stream's last day with the caller's permissions, classifies it, and stores the verdict when it beats the stored one by the stability margin",
-    security(("Authorization" = [])),
-    params(("org_id" = String, Path, description = "Organization name")),
-    request_body(content = ClassifyRequest, content_type = "application/json"),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = ClassifyResponse),
-        (status = 403, description = "Forbidden", content_type = "application/json", body = ()),
-        (status = 503, description = "Permission service unavailable", body = inline(AuthzUnavailableBody),
-            headers(("Retry-After" = u32, description = "3 seconds"), ("X-O2-Authz" = String, description = "unavailable"))),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Security", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    ),
-)]
 pub async fn classify_sources(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
@@ -406,31 +320,6 @@ pub async fn classify_sources(
     Json(ClassifyResponse { classified }).into_response()
 }
 
-/// AttachSecuritySourcePack
-#[utoipa::path(
-    post,
-    path = "/{org_id}/security/sources/{stream_name}/attach",
-    context_path = "/api",
-    tag = "Security",
-    operation_id = "AttachSecuritySourcePack",
-    summary = "Attach an OCSF pack to a stream",
-    description = "Creates the pack's function and adds it to the stream's realtime pipeline, or creates one, with the caller's own function and pipeline permissions, then records the pack on the stream; with dry_run it only returns the plan",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("stream_name" = String, Path, description = "Logs stream name"),
-    ),
-    request_body(content = AttachRequest, content_type = "application/json"),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = AttachResponse),
-        (status = 403, description = "Missing Security, function or pipeline permission", content_type = "application/json", body = AttachError),
-        (status = 409, description = "Blocked or conflicting pipeline", content_type = "application/json", body = AttachError),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Security", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    ),
-)]
 pub async fn attach_pack(
     Path((org_id, stream_name)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,
@@ -453,30 +342,6 @@ pub async fn attach_pack(
     }
 }
 
-/// DetachSecuritySourcePack
-#[utoipa::path(
-    post,
-    path = "/{org_id}/security/sources/{stream_name}/detach",
-    context_path = "/api",
-    tag = "Security",
-    operation_id = "DetachSecuritySourcePack",
-    summary = "Detach a stream's OCSF pack",
-    description = "Removes the pack's node from the stream's pipeline, or deletes the pipeline the SIEM created for it, with the caller's own pipeline permissions, then clears the pack record",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("stream_name" = String, Path, description = "Logs stream name"),
-    ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = DetachResponse),
-        (status = 403, description = "Missing Security or pipeline permission", content_type = "application/json", body = AttachError),
-        (status = 404, description = "No pack attached", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Security", "operation": "delete"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    ),
-)]
 pub async fn detach_pack(
     Path((org_id, stream_name)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,
@@ -493,30 +358,6 @@ pub async fn detach_pack(
     }
 }
 
-/// GetSecuritySourceSchema
-#[utoipa::path(
-    get,
-    path = "/{org_id}/security/sources/{stream_name}/schema",
-    context_path = "/api",
-    tag = "Security",
-    operation_id = "GetSecuritySourceSchema",
-    summary = "Schema of a stream Security reads",
-    description = "The logs stream's schema, as the stream schema route returns it, for a caller who may read the stream or holds Security read on a Security source",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("stream_name" = String, Path, description = "Logs stream name"),
-    ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = Object),
-        (status = 403, description = "Neither a stream read nor a Security source", content_type = "application/json", body = ()),
-        (status = 404, description = "Stream not found", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Security", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    ),
-)]
 pub async fn get_source_schema(
     Path((org_id, stream_name)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,
@@ -533,31 +374,6 @@ pub async fn get_source_schema(
     crate::request::stream::schema(Path((org_id, stream_name)), query).await
 }
 
-/// SetSecuritySourceInclusion
-#[utoipa::path(
-    post,
-    path = "/{org_id}/security/sources/{stream_name}/include",
-    context_path = "/api",
-    tag = "Security",
-    operation_id = "SetSecuritySourceInclusion",
-    summary = "Include or exclude a stream as a Security source",
-    description = "Records the explicit include or exclude on the stream's security setting. Needs the Security write grant, and the Security delete grant when it takes a source off the list; it does not need stream edit rights",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("stream_name" = String, Path, description = "Logs stream name"),
-    ),
-    request_body(content = InclusionRequest, content_type = "application/json"),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = InclusionResponse),
-        (status = 403, description = "Missing Security write, or delete for an exclude", content_type = "application/json", body = ()),
-        (status = 404, description = "Stream not found", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Security", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    ),
-)]
 pub async fn set_inclusion(
     Path((org_id, stream_name)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,
@@ -589,32 +405,6 @@ pub async fn set_inclusion(
     }
 }
 
-/// SetSecuritySourceType
-#[utoipa::path(
-    post,
-    path = "/{org_id}/security/sources/{stream_name}/source_type",
-    context_path = "/api",
-    tag = "Security",
-    operation_id = "SetSecuritySourceType",
-    summary = "Set a stream's source type by hand",
-    description = "Records a catalog source type on the stream as a manual choice the classifier never replaces; an empty source_type hands the stream back to the classifier. Needs the Security write grant, and the Security delete grant when it takes a source off the list",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("stream_name" = String, Path, description = "Logs stream name"),
-    ),
-    request_body(content = SourceTypeRequest, content_type = "application/json"),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = SourceTypeResponse),
-        (status = 400, description = "Unknown source type", content_type = "application/json", body = ()),
-        (status = 403, description = "Missing Security write, or delete when the stream stops being a source", content_type = "application/json", body = ()),
-        (status = 404, description = "Stream not found", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Security", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    ),
-)]
 pub async fn set_source_type(
     Path((org_id, stream_name)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,
@@ -1709,25 +1499,6 @@ mod tests {
             if mode == ListMode::Off {
                 assert_eq!(checker.calls(&user_id).types_access, 0);
             }
-        }
-    }
-
-    #[test]
-    fn test_source_routes_document_the_authz_unavailable_response() {
-        use utoipa::Path;
-
-        for operation in [
-            __path_list_sources::operation(),
-            __path_classify_sources::operation(),
-        ] {
-            let docs = serde_json::to_value(operation).unwrap();
-            let unavailable = &docs["responses"]["503"];
-            assert!(unavailable["headers"]["Retry-After"].is_object());
-            assert!(unavailable["headers"]["X-O2-Authz"].is_object());
-            assert_eq!(
-                unavailable["content"]["application/json"]["schema"]["properties"]["error_code"]["example"],
-                "authz_unavailable"
-            );
         }
     }
 

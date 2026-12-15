@@ -61,9 +61,9 @@ describe("pointFamily", () => {
     ["sunburst", false, "category"],
     ["funnel", false, "category"],
     ["heatmap", true, "heatmap"],
-    ["metric", true, null],
-    ["gauge", false, null],
-    ["bar-gauge", false, null],
+    ["metric", true, "category"],
+    ["gauge", false, "category"],
+    ["bar-gauge", false, "category"],
     ["table", false, null],
     ["sankey", false, null],
     ["custom_chart", false, null],
@@ -72,6 +72,15 @@ describe("pointFamily", () => {
     ["state-timeline", true, null],
   ])("%s with a time axis %s is %s", (type, timeAxis, family) => {
     expect(pointFamily(type, timeAxis)).toBe(family);
+  });
+
+  it.each(["metric", "gauge", "bar-gauge"])("a PromQL %s has no point menu", (type) => {
+    expect(pointFamily(type, true, "promql")).toBeNull();
+  });
+
+  it("a PromQL chart of another type keeps its family", () => {
+    expect(pointFamily("line", true, "promql")).toBe("time");
+    expect(pointFamily("pie", true, "promql")).toBe("category");
   });
 });
 
@@ -432,6 +441,15 @@ describe("fieldPredicate / filtersWhere", () => {
     expect(filtersSummary(nulls)).toBe("service=cart, region IS NULL");
   });
 
+  it("quotes a field that is not a plain name, so the drawer's SQL reads it as one column", () => {
+    expect(fieldPredicate({ field: "user-agent", value: "curl" })).toBe(`"user-agent" = 'curl'`);
+    expect(fieldPredicate({ field: "@timestamp", value: 5 })).toBe(`"@timestamp" = 5`);
+    expect(fieldPredicate({ field: "k8s.pod", value: null })).toBe(`"k8s.pod" IS NULL`);
+    expect(fieldPredicate({ field: "5xx_count", value: 3 })).toBe(`"5xx_count" = 3`);
+    expect(fieldPredicate({ field: 'say "hi"', value: "x" })).toBe(`"say ""hi""" = 'x'`);
+    expect(fieldPredicate({ field: "level' OR '1'='1", value: 1 })).toBe(`"level' OR '1'='1" = 1`);
+  });
+
   it("wraps the panel WHERE and ANDs every condition after it", () => {
     const filters = [
       { field: "ns", value: "checkout" },
@@ -454,19 +472,37 @@ describe("logsAvailability", () => {
     [{ queryType: "sql", streamType: "metrics" }, { kind: "blocked" }],
     [{ queryType: "sql", streamType: "traces" }, { kind: "blocked" }],
     [{ queryType: "promql", streamType: "metrics" }, { kind: "blocked" }],
-    [{ queryType: "sql", streamType: "logs", joinsStreams: true }, { kind: "blocked" }],
+    [{ queryType: "sql", streamType: "logs", joinsStreams: true }, { kind: "joinsStreams" }],
     [{ queryType: "sql", streamType: "logs", joinsStreams: false }, { kind: "enabled" }],
   ])("%o gives %o", (input, expected) => {
     expect(logsAvailability({ ...base, ...input })).toEqual(expected);
   });
 
-  // The drawer refuses these names, so the menu must not offer what it cannot open.
+  // The drawer quotes the names, so only a name it cannot write as one column or stream is refused.
   it.each([
-    ["a stream with a dash", { stream: "app-logs" }, { kind: "blocked" }],
+    ["a stream with a dash", { stream: "app-logs" }, { kind: "enabled" }],
+    ["a stream with a colon", { stream: "app:logs" }, { kind: "enabled" }],
     ["no stream", { stream: "" }, { kind: "blocked" }],
+    ["a stream holding a double quote", { stream: 'app"logs' }, { kind: "blocked" }],
     [
       "a field starting with a digit",
       { filters: [{ field: "5xx_count", value: 3 }] },
+      { kind: "enabled" },
+    ],
+    ["a field with an at sign", { filters: [{ field: "@user", value: "a" }] }, { kind: "enabled" }],
+    ["a field with no name", { filters: [{ field: "", value: "a" }] }, { kind: "blocked" }],
+    ["a blank field", { filters: [{ field: "  ", value: "a" }] }, { kind: "blocked" }],
+    ["an empty quoted field", { filters: [{ field: '""', value: "a" }] }, { kind: "blocked" }],
+    ["a star field", { filters: [{ field: "*", value: "a" }] }, { kind: "blocked" }],
+    ["a quoted star field", { filters: [{ field: '"*"', value: "a" }] }, { kind: "blocked" }],
+    [
+      "a field of one space, quoted",
+      { filters: [{ field: '" "', value: "a" }] },
+      { kind: "blocked" },
+    ],
+    [
+      "a field of two spaces, quoted",
+      { filters: [{ field: '"  "', value: "a" }] },
       { kind: "blocked" },
     ],
     ["a dotted field", { filters: [{ field: "k8s.pod", value: "a" }] }, { kind: "enabled" }],

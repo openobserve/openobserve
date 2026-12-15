@@ -670,7 +670,8 @@
     },
     "noSavedAutoResolve": {
       "title": "No saved AutoResolves yet",
-      "description": "Open a finished run and choose Save as AutoResolve to run its goal again, or to start it when an alert fires."
+      "description": "Save a goal to run it again, or to start it when an alert fires.",
+      "action": "New AutoResolve"
     }
   },
   "accessBoundary": {
@@ -1473,6 +1474,7 @@
     "metrics": "Metrics",
     "selectIndex": "Select Stream First",
     "selectStreamFirst": "Select a stream first",
+    "sendDataFirst": "Send data to create a stream first",
     "selectLogsStreamFirst": "Select Logs stream first",
     "searchField": "Search for a field",
     "searchDimension": "Search Dimensions",
@@ -1535,6 +1537,7 @@
     "runQuery": "Run query",
     "refreshCacheAndRunQuery": "Refresh Cache & Run Query",
     "liveModeTooltip": "Auto-run query on filter/time changes",
+    "liveModeDescription": "{action} · {scope}",
     "autoRunEnabled": "Auto run enabled",
     "turnOnLiveMode": "Turn on Auto Run",
     "autoRefreshTitle": "Auto refresh",
@@ -1550,7 +1553,6 @@
     "autoRefreshWithValue": "Auto Refresh: {value}",
     "autoRefreshTrigger": "Auto: {interval}",
     "searchHistory": "Search History",
-    "usageCostHistory": "Usage & cost history",
     "createScheduledSearch": "Create Scheduled Search",
     "listScheduledSearch": "List Scheduled Search",
     "scheduleSearchJob": "Schedule Search Job",
@@ -2127,6 +2129,7 @@
     "data": "Data",
     "alerts": "Alerts",
     "incidents": "Incidents",
+    "incidentMap": "Incident Map",
     "docs": "Docs",
     "billings": "Billing",
     "rum": "RUM",
@@ -9987,6 +9990,10 @@
     "chartTooltipSingle": "Single",
     "chartTooltipAll": "All series",
     "tooltipSort": "Tooltip order",
+    "tooltipTimeFormat": "Tooltip time format",
+    "tooltipTimeFormatDateTime": "Date and time",
+    "tooltipTimeFormatDate": "Date only",
+    "tooltipTimeFormatTime": "Time only",
     "sortNone": "None",
     "sortUnsorted": "Unsorted",
     "connectNullsThreshold": "Connect gaps up to (seconds)",
@@ -10725,6 +10732,7 @@
       "right": "Right",
       "on": "On",
       "onStream": "On Stream",
+      "streamType": "Stream type",
       "performing": "Performing",
       "between": "between",
       "and": "and",
@@ -10749,6 +10757,7 @@
       "panelDeletionFailed": "Panel deletion failed",
       "panelMoved": "Panel moved successfully!",
       "panelMoveFailed": "Panel move failed",
+      "linkedPanelNotFound": "The linked panel is not on this dashboard",
       "failedToFetchReports": "Failed to fetch reports",
       "failedToUpdateJson": "Failed to update dashboard JSON: Save method not available",
       "failedToSaveChanges": "Failed to save dashboard changes"
@@ -10915,7 +10924,7 @@
     },
     "queryTypeSelector": {
       "changeQueryMode": "Change Query Mode",
-      "changeQueryModeConfirm": "Are you sure you want to change the query mode? The data saved for X-Axis, Y-Axis and Filters will be wiped off."
+      "changeQueryModeConfirm": "Are you sure you want to change the query mode? The fields and filters you added will be cleared."
     },
     "customChartConfirmDialog": {
       "alsoReplaceQuery": "Also replace query with example query",
@@ -10996,6 +11005,9 @@
       "flameGraphTopStacksBody": "The query reached the row limit, so only the top {count} stack is drawn and the total counts only it. | The query reached the row limit, so only the top {count} stacks are drawn and the total counts only those.",
       "flameGraphQueryOrderStacksChip": "{count} stack in query order | {count} stacks in query order",
       "flameGraphQueryOrderStacksBody": "The query reached the row limit without sorting by value, largest first, so {count} stack is drawn in the query's order, the largest can be missing, and the total counts only it. Sort by value, largest first, to keep the biggest. | The query reached the row limit without sorting by value, largest first, so {count} stacks are drawn in the query's order, the largest can be missing, and the total counts only those. Sort by value, largest first, to keep the biggest.",
+      "unmappedTextChip": "{count} unmapped value | {count} unmapped values",
+      "unmappedTextTitle": "Unmapped text values",
+      "unmappedTextBody": "Value field must be numeric or mapped: {count} cell has text with no value mapping. | Value field must be numeric or mapped: {count} cells have text with no value mapping.",
       "boxplotCappedChip": "Sampled statistics",
       "boxplotCappedTitle": "Statistics from the first rows only",
       "boxplotCappedBody": "Statistics use only the first {count} row the query returned. Builder mode gives exact statistics. | Statistics use only the first {count} rows the query returned. Builder mode gives exact statistics.",
@@ -11295,8 +11307,11 @@
       "hostmapNoData": "No data",
       "hostmapNoGroup": "(none)",
       "hostmapCellCap": "Showing {shown} of {total} cells.",
+      "hostmapCellCapAtLeast": "Showing {shown} of at least {total} cells.",
+      "hostmapRowsCut": "Results stopped at {rows} rows; some hosts may be missing.",
       "hostmapValueNotNumeric": "Value field must be numeric or mapped: add a value mapping for its text values",
       "hostmapTextUnmapped": "Not a number and no value mapping matches it",
+      "hostmapUnmappedText": "Unmapped text",
       "hostmapGroupHighest": "Highest: {value}",
       "hostmapDuplicate": "{count} cell shares this name | {count} cells share this name",
       "hostmapMoreLabels": "+{count} more label | +{count} more labels",
@@ -11628,7 +11643,8 @@
       "panelFilterNotApplied": "panel filter not applied",
       "tracesForService": "Traces for service {service} · {slice}",
       "metricsForService": "Metrics for service {service} · {slice}",
-      "findingService": "Finding the service for this point…"
+      "findingService": "Finding the service for this point…",
+      "joinedStreams": "Joined streams can't be scoped to one stream's logs"
     },
     "traceExplorer": {
       "title": "Traces Explorer",
@@ -11716,6 +11732,7 @@
     "SQL": "SQL",
     "builder": "Builder",
     "custom": "Custom",
+    "builderReadOnlyMessage": "Generated by the Builder. Switch to Custom to edit.",
     "discard": "Discard",
     "apply": "Apply",
     "collapseFields": "Collapse Fields",
@@ -13153,6 +13170,89 @@
     }
   },
   "alerts": {
+    "setupSteps": {
+      "template": "Template",
+      "destination": "Destination",
+      "alert": "Alert"
+    },
+    "autoresolve": {
+      "label": "AutoResolve",
+      "scheduledOnly": "AutoResolve starts from scheduled alerts.",
+      "chip": "{count} AutoResolve starts from this alert: {names} | {count} AutoResolves start from this alert: {names}",
+      "deleteWarning": "{count} AutoResolve starts from this alert: {names}. It stays saved and keeps its other alerts. Nothing starts it from this alert again. | {count} AutoResolves start from this alert: {names}. They stay saved and keep their other alerts. Nothing starts them from this alert again.",
+      "cloneNote": "AutoResolves are not copied. The clone starts with none. Attach one after it is saved.",
+      "saveFirst": "Save the alert first, then attach an AutoResolve here or from the alert list.",
+      "drawer": {
+        "title": "AutoResolve for {alert}",
+        "subtitle": "Changes here save at once",
+        "forAlert": "for {alert}",
+        "swapTitle": "Swap {name}",
+        "editTitle": "Edit {name}",
+        "editSubtitle": "Starts from {count} alert | Starts from {count} alerts",
+        "editStartsFromHint": "Add or remove alerts on the AutoResolve page."
+      },
+      "block": {
+        "attached": "Attached · {count}",
+        "addAnother": "Add another",
+        "loadFailed": "The AutoResolves of this alert could not be loaded.",
+        "notAttached": "Not attached"
+      },
+      "row": {
+        "switch": "Start {name} from this alert",
+        "pausedHere": "Paused on this alert",
+        "notHere": "Does not run here",
+        "whenFires": "Starts when this alert fires",
+        "afterAnalysis": "Starts after the incident analysis",
+        "attachedBy": "Attached by {name} on {time}",
+        "openRun": "Open run",
+        "alsoStartsFrom": "Also starts from {alerts}",
+        "editName": "Edit {name}",
+        "removeName": "Remove {name} from this alert",
+        "menu": "More actions for {name}",
+        "swap": "Swap…",
+        "openInAutoResolve": "Open in AutoResolve"
+      },
+      "add": {
+        "lead": "It looks for the cause when the alert fires. It asks before it changes anything.",
+        "leadSlack": "It looks for the cause when the alert fires. It asks in Slack before it changes anything.",
+        "goalLabel": "How to fix it",
+        "placeholder": "Describe how to fix it, for example: restart the payments-api deployment if its pods are crash-looping",
+        "try": "Try",
+        "suggestion": {
+          "cause": "Find why this alert fired and fix it",
+          "rollback": "Roll back the last deploy if this began after it",
+          "restart": "Restart what is failing and check it recovers"
+        },
+        "useSaved": "Use a saved AutoResolve",
+        "line": "Add creates {name} {rename} and attaches it. It runs each time this alert fires.",
+        "lineIncident": "Add creates {name} {rename} and attaches it. This alert opens incidents, so it runs after each incident's analysis.",
+        "rename": "Rename",
+        "nameLabel": "Name of the new AutoResolve",
+        "nameTaken": "An AutoResolve with this name already exists.",
+        "onlyOne": "This alert opens incidents, and {name} already runs after each incident analysis. Each incident gets one run, so this alert can run only one AutoResolve.",
+        "swapInstead": "Swap instead"
+      },
+      "state": {
+        "unsupported": "@:alerts.autoresolve.scheduledOnly A real-time, anomaly or composite alert cannot start one.",
+        "region": "This region does not run alerts and incidents, so AutoResolves attached here do not run. AutoResolves are saved per region: open this alert in the region that runs alerts to see or attach the ones that run."
+      },
+      "picker": {
+        "count": "Saved AutoResolves · {count}",
+        "alsoStartsFrom": "Also starts from {alerts}. Attaching adds this alert to it.",
+        "attaching": "Attaching runs it each time {alert} fires. When a firing opens an incident, the run works on that incident.",
+        "attachingIncident": "{alert} opens incidents. Attaching runs it after the analysis of each new incident, with the analysis result.",
+        "swapRemoves": "Removes {name} from this alert. It keeps its other alerts.",
+        "swapAttaches": "Attaches {name}. It runs each time this alert fires.",
+        "attach": "Attach",
+        "swap": "Swap",
+        "noneTitle": "No saved AutoResolves yet",
+        "noneHint": "Type how to fix it in the form. Save creates the first one.",
+        "back": "Back to the text box",
+        "noneAttachable": "None of the saved AutoResolves can be attached by you.",
+        "noMatch": "No saved AutoResolve matches the search.",
+        "loadFailed": "Saved AutoResolves could not be loaded."
+      }
+    },
     "rowAction": {
       "leftFilter": "No longer matches filter",
       "pausedLeftFilter": "{name} paused. No longer matches filter | {count} alerts paused. No longer match filter",
@@ -13212,7 +13312,7 @@
       "cronExpressionInvalid": "Alert - {index}: Cron expression should be a valid cron expression."
     },
     "composite": {
-      "child": "Child alert",
+      "child": "Sub-alert",
       "state": "State",
       "level": "Level",
       "mappedTruth": "Mapped truth",
@@ -13220,8 +13320,9 @@
       "lastComputed": "Last computed",
       "searchChildren": "Search eligible alerts",
       "unknownFolder": "Unknown folder",
-      "childCap": "{count} of {max} children",
+      "childCap": "{count} of {max} sub-alerts",
       "childrenCount": "{count} children",
+      "subAlertCount": "{count} sub-alert | {count} sub-alerts",
       "childOptionLabel": "{name}, in {folder}",
       "and": "AND",
       "or": "OR",
@@ -13238,17 +13339,19 @@
       "removeOperand": "Remove operand {id}",
       "advancedExpression": "Advanced expression",
       "advancedExpressionHelp": "Operands are stored as alert IDs; the summary resolves readable names.",
-      "unusedChildren": "Add these selected children to the expression:",
+      "unusedChildren": "Add these selected sub-alerts to the expression:",
       "placeOperand": "Place {name} into the expression",
       "previewResult": "Current preview result",
       "invalid": "Invalid",
-      "invalidExpression": "Select 2 to 10 children and use each one exactly once in a valid expression.",
+      "invalidExpression": "Select 2 to 10 sub-alerts and use each one exactly once in a valid expression.",
+      "previewEmpty": "Add at least two sub-alerts to see a preview.",
+      "saveNeedsSubAlerts": "Add at least two sub-alerts to save this alert.",
       "trueResult": "True",
       "falseResult": "False",
       "unknownResult": "Unknown",
-      "warningChildDisabled": "A selected child is disabled.",
-      "warningChildNeverEvaluated": "A selected child has never been evaluated.",
-      "warningChildStale": "A selected child is stale.",
+      "warningChildDisabled": "A selected sub-alert is disabled.",
+      "warningChildNeverEvaluated": "A selected sub-alert has never been evaluated.",
+      "warningChildStale": "A selected sub-alert is stale.",
       "warningChildStaleNamed": "{name} is stale — using its last {level} state",
       "disabledChild": "Disabled",
       "neverEvaluatedChild": "Never evaluated",
@@ -13263,18 +13366,18 @@
       "warningPolicy": "Warning behavior",
       "warningCountsAsFiring": "Warning counts as firing",
       "warningDoesNotCount": "Warning does not count as firing",
-      "stalePolicy": "Stale-child policy",
+      "stalePolicy": "Stale sub-alert policy",
       "useLastState": "Use last state",
-      "useLastStateHelp": "When freshness expires, use the child's last computed state.",
+      "useLastStateHelp": "When freshness expires, use the sub-alert's last computed state.",
       "treatStaleFalse": "Treat stale as false",
-      "treatStaleFalseHelp": "When freshness expires, treat the child as not firing.",
+      "treatStaleFalseHelp": "When freshness expires, treat the sub-alert as not firing.",
       "treatStaleTrue": "Treat stale as true",
-      "treatStaleTrueHelp": "When freshness expires, treat the child as firing.",
+      "treatStaleTrueHelp": "When freshness expires, treat the sub-alert as firing.",
       "expression": "Expression",
       "missingJobWarning": "This enabled composite has no scheduler job. Edit and save it, or disable and re-enable it, to repair evaluation.",
       "disabledNeverEvaluated": "Disabled; {state}",
       "levelOutcomeEnabled": "{level}; {outcome}; enabled",
-      "openChild": "Open child alert {name}",
+      "openChild": "Open sub-alert {name}",
       "referencedByCount": "Referenced by {count} composites",
       "openReferences": "Open {count} composite references",
       "referencesTitle": "Composite references",
@@ -13282,13 +13385,13 @@
       "deleteBlocked": "Delete blocked by composite references",
       "openParent": "Open parent composite {name}",
       "hiddenReferenceCount": "{count} additional references are hidden",
-      "expressionEmpty": "Enter an expression",
       "expressionPlaceholder": "e.g. A && B",
+      "expressionPreview": "Expression preview",
       "insert": "Insert:",
       "addAlert": "Add alert",
       "addUnavailableCap": "You can add up to {max} alerts.",
       "addUnavailableNone": "No more eligible alerts to add.",
-      "removeChild": "Remove child {name}",
+      "removeChild": "Remove sub-alert {name}",
       "noChildren": "No sub-alerts yet. Add at least two.",
       "wouldTrigger": "Would trigger",
       "wouldNotTrigger": "Would not trigger",
@@ -13617,6 +13720,8 @@
       "eventsDetected": "events detected",
       "sendsTo": "Sends to",
       "noDestination": "No destination",
+      "noDestinationOpensIncident": "No destination (opens an incident)",
+      "opensIncident": "Opens an incident",
       "cooldown": "Cooldown",
       "betweenAlerts": "between alerts",
       "noCooldown": "No cooldown",
@@ -13641,6 +13746,7 @@
         "alertMeWhenHours": "Alert me when {condition} occur in any {count}-hour period",
         "pendingPeriodClause": ", after holding for {duration}",
         "cooldownClause": ", but no more than once every {cooldown}",
+        "incidentClause": ", and open an incident",
         "defaultConditions": "Alert me when the configured conditions are met"
       }
     },
@@ -13708,13 +13814,8 @@
       "onCallAckedBy": "Acknowledged by",
       "openPage": "Open page",
       "activityTab": "Activity",
-      "alertGraph": "Alert Graph",
       "reportTab": "Report",
       "unfold": {
-        "legendAlert": "Alert",
-        "legendDependency": "Service dependency",
-        "summary": "{firings} from {alerts} over {span}",
-        "summaryNoSpan": "{firings} from {alerts}",
         "firings": "{count} firing | {count} firings",
         "alerts": "{count} alert | {count} alerts",
         "duration": {
@@ -13726,20 +13827,8 @@
           "daysHours": "{days} d {hours} h"
         },
         "firedOnce": "Fired once",
-        "streamLane": "{stream} · stream",
-        "noService": "No service",
-        "acknowledged": "Acknowledged",
-        "by": "by {user}",
-        "notAcknowledged": "Not acknowledged yet",
-        "openSince": "Open since {time}",
-        "now": "Now",
         "nowAt": "now ({time})",
-        "agoRange": "First fired {first}, last fired {last}",
         "lastFired": "last fired {age}",
-        "moreAlerts": "+{count} more alert | +{count} more alerts",
-        "moreServices": "+{count} more service | +{count} more services",
-        "showEveryService": "Show every service",
-        "andMore": "{count} more",
         "histogramCaption": "Firings per {bucket}, {from} to {to}",
         "bucket": {
           "minutes15": "15 minutes",
@@ -13749,28 +13838,14 @@
           "hours6": "6 hours",
           "day": "day"
         },
-        "emptyTitle": "No alerts yet",
-        "emptyText": "Alerts that fire into this incident show here, one card per alert.",
-        "firstToFire": "First to fire",
-        "open": "Still open",
-        "noUser": "No user recorded",
         "firingNow": "Firing now",
-        "grouped": {
-          "sameAlert": "Same alert",
-          "sameService": "Same service",
-          "sameLabels": "Matching labels",
-          "relatedLabels": "Related labels"
-        },
-        "hint": "One lane per service or stream, then your team. Select an alert for its details.",
         "quietNow": "Quiet now",
         "liveRule": "Firing now means its latest check fired. With no check result recorded, it means it fired within its last 2 checks, or in the silence after a firing.",
         "cantRun": "Can't run",
         "cantRunLong": "Can't run · last check errored",
         "cantRunWhy": "Its last check errored, so it can't fire until a check runs again.",
         "disabled": "Disabled",
-        "disabledWhy": "This alert is turned off, so it doesn't check or fire.",
-        "legendFiredLater": "Fired later",
-        "legendFiredLaterWhy": "Time order only: a later alert isn't necessarily caused by the one before it."
+        "disabledWhy": "This alert is turned off, so it doesn't check or fire."
       },
       "totalAlerts": "Total Alerts",
       "affectedServices": "Affected Services",
@@ -14596,7 +14671,65 @@
       "triggerLabel": "{key}: {value}",
       "triggerLabelKey": "{key}:",
       "findingStreamType": "Stream type",
-      "findingStreamName": "Stream name"
+      "findingStreamName": "Stream name",
+      "map": {
+        "subtitle": "Incidents active in the window, on the service graph, with the links between them",
+        "notOnGraph": "Not on the graph",
+        "notOnGraphEmpty": "Every incident in the window is on the graph.",
+        "emptyTitle": "No incidents in this window",
+        "emptyDescription": "Incidents that open will appear here.",
+        "emptyTabTitle": "No service graph data in this window",
+        "emptyTabDescription": "Try a different time range.",
+        "forbidden": "You don't have access to this map's data.",
+        "emptyNoneOnGraphTitle": "None of the incidents in this window are on the graph",
+        "emptyNoneOnGraphDescription": "The list beside the map says why each one is missing.",
+        "reason": {
+          "noService": "No service",
+          "notInGraph": "Service not in the service graph",
+          "tabNoService": "This incident has no service, so it cannot be placed on the service graph.",
+          "tabNotInGraph": "Its service, {service}, is not on the service graph in this window."
+        },
+        "nodeIncidents": "Incidents",
+        "nodeIncidentsEmpty": "No incidents on this service in the window.",
+        "noLinks": "No linked incidents.",
+        "linkedIncidents": "Linked incidents",
+        "linkItem": "{service} · {title}",
+        "untitled": "Untitled incident",
+        "more": "{count} more incident is not shown. | {count} more incidents are not shown.",
+        "neighbourhoodMissing": "Dependencies with no traffic in this window couldn't be loaded, so they aren't shown.",
+        "relation": {
+          "causedBy": "Likely caused by",
+          "causing": "Likely causing",
+          "related": "Possibly related"
+        },
+        "evidence": {
+          "errors": "Calls from {client} to {server} failing since {time}."
+        },
+        "viewOnMap": "View on Incident Map",
+        "serviceMapTab": "Service map",
+        "badgeTooltip": "{count} incident, highest {severity} | {count} incidents, highest {severity}",
+        "fold": {
+          "callers": "{count} caller | {count} callers",
+          "callees": "{count} callee | {count} callees",
+          "shared": "{count} shared service | {count} shared services",
+          "closed": "{label} ▸",
+          "open": "{label} ▾",
+          "tier": {
+            "critical": "{count} critical",
+            "warning": "{count} warning",
+            "degraded": "{count} degraded",
+            "healthy": "{count} healthy",
+            "no_traffic": "{count} with no traffic"
+          },
+          "connects": {
+            "callers": "Calling {service}",
+            "callees": "Called by {service}"
+          },
+          "connectsShared": "Connected to {services}",
+          "showHint": "Click to show them",
+          "foldHint": "Click to fold them"
+        }
+      }
     },
     "alertDetails": {
       "sql": "SQL",
@@ -14624,6 +14757,7 @@
     "continue": "Continue",
     "wouldTrigger": "WOULD TRIGGER",
     "wouldNotTrigger": "WOULD NOT TRIGGER",
+    "previewQueryFailed": "Query failed",
     "queryBuilder": "Builder",
     "saveModeDialog": {
       "title": "Choose Query Mode",
@@ -14681,6 +14815,7 @@
       "timezoneWarning": "Warning: The displayed timezone is approximate. Verify and select the correct timezone manually.",
       "destinationsTooltip": "Select one or more destinations to send alert notifications.",
       "noDestinationNote": "Optional. The alert still runs and records its history, but no destination is notified.",
+      "matchesLookBack": "Set to {value} to match the look back window",
       "sendsToStatus": "Sends to {targets} each time the alert fires.",
       "oncallTeamTarget": "an on-call team",
       "lockedWorkflowFallback": "Locked workflow",
@@ -14810,6 +14945,8 @@
     "additional_settings": "Additional Settings",
     "alertNamePlaceholder": "Alert name",
     "renameHint": "Click to rename this alert",
+    "renameHintGenerated": "Click to rename this alert. Leave it empty to use the generated name.",
+    "autoNameHint": "Click to rename. Until you do, this name follows your configuration. Leave it empty to get the generated name back.",
     "modeInFolder": "{mode} in",
     "addAlertMode": "Add Alert",
     "editAlertMode": "Edit Alert",
@@ -19087,6 +19224,7 @@
       "runsInSpans": "SQL runs in the Spans view",
       "backToTraces": "Back to Traces",
       "sqlKept": "Your SQL is kept. Turn SQL on to get it back.",
+      "sqlReplaced": "Replaced your SQL with the SELECT from the Traces view",
       "statementInTraces": {
         "title": "The Traces view takes a filter, not a SELECT",
         "subqueryTitle": "The Traces view cannot run a subquery",
@@ -19098,8 +19236,6 @@
       "openingTrace": "Opening trace",
       "firstTraces": "First {count} trace | First {count} traces",
       "firstRows": "First {count} row | First {count} rows",
-      "conditionAdded": "Added {condition} to the WHERE",
-      "conditionRemoved": "Removed the {field} condition from the WHERE",
       "editWhereToRemove": "Edit the WHERE to remove the {field} condition",
       "undo": "Undo",
       "inAllColumn": "in {column}",
@@ -19225,10 +19361,6 @@
       "searchPlaceholder": "Search Services",
       "noStreamsDetected": "No streams detected. Ensure service graph metrics include stream_name labels.",
       "dashedRingInferred": "Dashed ring: inferred dependency",
-      "nodeSize": "Node Size",
-      "nodeSizeMetric": "Requests",
-      "sizeLow": "Low",
-      "sizeHigh": "High",
       "status": {
         "healthy": "Healthy",
         "degraded": "Degraded",
@@ -19277,7 +19409,10 @@
       "errorAccessDenied": "Access denied. You may not have permission to view the service graph for this organization.",
       "errorServerError": "Server error occurred. Check server logs for details.",
       "errorNetwork": "Network error. Please check your internet connection.",
-      "errorLoadFailed": "Failed to load service graph data. Please check server logs."
+      "errorLoadFailed": "Failed to load service graph data. Please check server logs.",
+      "legendLinkedIncidents": "Linked incidents",
+      "legendLikelyCause": "Likely cause",
+      "legendPossiblyRelated": "Possibly related"
     },
     "openInFullView": "Open in full view",
     "viewLogs": "View Logs",
@@ -20295,11 +20430,11 @@
     "select_detect_at_option": "Please select detect at option"
   },
   "search_history": {
-    "title": "Usage & cost history",
+    "title": "Search History",
     "get_history": "Get History",
     "executed_at": "Executed At",
     "sql_query": "SQL Query",
-    "delayMessage": "Usage & cost history might be delayed by"
+    "delayMessage": "Search History might be delayed by"
   },
   "correlation": {
     "alertMarker": "Alert",
@@ -20471,7 +20606,10 @@
     "droppedNoField": "Field not on these streams",
     "allNoDataTitle": "No metric has data in this scope",
     "allNoDataScope": "{scope}, {window}",
-    "allNoDataAction": "Show metrics without data"
+    "allNoDataAction": "Show metrics without data",
+    "noPodMetrics": "No pod metrics for {service}",
+    "noNodeMetrics": "No node metrics for {service}",
+    "scopeMetricsElsewhere": "Its metrics are on the {tab} tab."
   },
   "search_scheduler_job": {
     "title": "Search Job Scheduler",
@@ -26004,7 +26142,7 @@
       "nodes": "Nodes",
       "modelPricing": "Model Pricing",
       "searchSchedulers": "Search Schedulers",
-      "searchHistory": "Usage & cost history",
+      "searchHistory": "Search History",
       "sessions": "Sessions",
       "evalTemplates": "Online Evals — Templates",
       "scorers": "Online Evals — Scorers",
@@ -26099,7 +26237,7 @@
       "alertSourcesRefresh": "Refresh list",
       "alertTemplatesAdd": "Add new template",
       "alertTemplatesRefresh": "Refresh list",
-      "logsSearchHistory": "Open usage & cost history",
+      "logsSearchHistory": "Open search history",
       "alertsImport": "Import alert",
       "panelEditorRun": "Run / apply query",
       "panelEditorSave": "Save and keep editing",
@@ -26268,7 +26406,9 @@
     },
     "toast": {
       "affectedSections": "Affected Sections",
-      "dismissNotification": "Dismiss notification"
+      "dismissNotification": "Dismiss notification",
+      "showDetails": "Show details",
+      "hideDetails": "Hide details"
     },
     "color": {
       "hexPlaceholder": "#000000",
@@ -30683,7 +30823,6 @@
     "rotationPreviewEmpty": "Pick people and a first handover to see who is on when.",
     "rotationPreviewNow": "Now – {until}",
     "defaultRotationName": "Rotation",
-    "teamCreatedWithoutMembers": "The team was created, but its members could not be added. Add them on the Members tab.",
     "teamCreatedWithoutRotation": "The team and its members were created, but the rotation could not be saved. Set it on the Schedule tab.",
     "membersNextStep": "Next: open Schedule to say who is Primary and how often it hands over.",
     "scheduleNeedsMembers": "Add people on the Members tab first — a rotation can only contain people who are on the team.",
@@ -31580,6 +31719,13 @@
     "removeMemberBody": "They will no longer be paged for this team.",
     "removeMemberTitleNamed": "Remove {name} from {team}?",
     "removeMemberTitlePerson": "Remove {name}?",
+    "removeLastMemberDeletesTeam": "Removing {email} deletes the team {team}.",
+    "removeLastMemberConfirm": "Remove and delete team",
+    "removeLastMemberBlocked": "{email} is the only member of {team}, and {team} can't be deleted now, so they can't be removed.",
+    "membersRequiredHint": "Add at least one person",
+    "teamDeletedWithLastMember": "{team} was deleted with its last member.",
+    "leaveImpactDeletes": "On-call teams deleted, since nobody else is on them: {teams}.",
+    "leaveImpactLeavesEmpty": "On-call teams left with nobody on them:",
     "memberRemoved": "{name} removed.",
     "memberRemovedNobody": "{name} removed. Nobody is on call now.",
     "memberRemovedOnCall": "{name} removed. On call now: {holders}.",
@@ -36966,6 +37112,7 @@
       "outcome": "Outcome"
     },
     "state": {
+      "waitingAnalysis": "Waits for the incident analysis",
       "investigating": "Investigating",
       "waitingApproval": "Waiting for approval",
       "proceeding": "Proceeding",
@@ -37002,7 +37149,9 @@
         "payment": "Which recent changes touched the payment service?",
         "ingestion": "Why did ingestion lag rise in the last hour?"
       },
-      "startFailed": "The run could not start. Try again."
+      "startFailed": "The run could not start. Try again.",
+      "savedNotStarted": "The AutoResolve was saved, but it did not start. {reason}",
+      "savedNotStartedRetry": "The AutoResolve was saved, but it did not start. Try again."
     },
     "goalBox": {
       "heading": "What should be done?",
@@ -37010,6 +37159,9 @@
       "productData": "{product} data",
       "canUse": "{mcps} and {data} | {mcps}, and {data}",
       "start": "Start",
+      "save": "Save",
+      "saveAndRun": "Save and run",
+      "saveCannotApprove": "You can't approve changes through {mcps}, so you can't save this goal.",
       "asksFirst": "It can look freely. It asks you before it changes anything.",
       "addConnection": "Add an MCP",
       "connectionsLabel": "MCPs this run can use"
@@ -37070,6 +37222,8 @@
     "run": {
       "reconnecting": "Reconnecting…",
       "working": "Working…",
+      "waitingAnalysis": "This run starts when the incident's analysis ends.",
+      "cancel": "Cancel",
       "investigating": "Investigating",
       "investigatingNote": "Calls that only look go straight through. The run asks you before the first change.",
       "investigated": "Investigated",
@@ -37096,6 +37250,7 @@
       "planChanged": "The plan changed; review it again",
       "approveFailed": "The approval could not be saved. Try again.",
       "declineFailed": "The request could not be declined. Try again.",
+      "cancelFailed": "The run could not be cancelled. Try again.",
       "replanFailed": "A new plan could not be requested. Try again.",
       "notice": {
         "stepFailed": "Step {step} failed. Ran: {ran}. Did not run: {notRun}.",
@@ -37148,6 +37303,7 @@
         "planningAgain": "Planning again",
         "markedFixed": "Marked fixed by {name}",
         "declined": "Declined by {name}",
+        "cancelled": "Cancelled by {name}",
         "replanned": "{name} asked for a different plan"
       },
       "facts": {
@@ -37159,6 +37315,7 @@
         "option": "Option",
         "approval": "Approval",
         "declinedBy": "Declined by",
+        "cancelledBy": "Cancelled by",
         "check": "Check",
         "outcome": "Outcome",
         "notChosen": "Not chosen yet",
@@ -37198,6 +37355,7 @@
       "changesProduction": "Changes production: {tools} through {mcps}",
       "aiWritten": "Written by AI. Check the evidence and the exact call before you approve.",
       "canApprove": "Can approve: {names}",
+      "onRunPage": "Approvals show on the run page in OpenObserve. Set up Slack to get them in Slack too.",
       "lapsesAt": "Lapses at {time}",
       "lapsesOn": "Lapses {time}",
       "decline": "Decline",
@@ -37249,7 +37407,9 @@
     "saved": {
       "back": "Saved AutoResolves",
       "newTitle": "Save as AutoResolve",
+      "newBlankTitle": "New AutoResolve",
       "saveAsAutoResolve": "Save as AutoResolve",
+      "newAutoResolve": "New AutoResolve",
       "runNow": "Run now",
       "deleteTitle": "Delete this AutoResolve?",
       "deleteMessage": "Its trigger stops and it can no longer be run. Its past runs stay.",
@@ -37262,38 +37422,50 @@
       "field": {
         "goal": "Goal",
         "connections": "MCPs",
-        "runsWhen": "Runs when",
-        "trigger": "Trigger",
+        "startsFrom": "Starts from",
         "approval": "Approval",
         "savedBy": "Saved by"
       },
       "kind": {
-        "person": "A person starts it",
-        "alert": "An alert fires",
-        "incident": "An incident opens"
+        "person": "A person starts it"
       },
       "runsWhenAlert": "An alert fires: {alert}",
+      "runsWhenAlerts": "Alerts fire: {alerts}",
       "runsWhenIncident": "An incident opens from {alert}",
       "runsWhenAlertGone": "An alert fires, but its alert was deleted",
       "runsWhenIncidentGone": "An incident opens, but its alert was deleted",
-      "triggerSwitch": "Start runs from this trigger",
-      "triggerApproved": "Approved by {name} on {time}",
-      "paused": "Paused until re-approved: an edit turned this trigger off. Turning it on approves it as you.",
+      "runsWhenAlertHidden": "An alert you cannot see fires | {count} alerts you cannot see fire",
+      "runsWhenIncidentHidden": "An incident opens from an alert you cannot see | An incident opens from {count} alerts you cannot see",
+      "startsFrom": {
+        "alertDeleted": "Alert deleted",
+        "alertHidden": "An alert you cannot see",
+        "alertsHidden": "{count} alert you cannot see | {count} alerts you cannot see",
+        "paused": "Paused",
+        "pausedBy": "Paused by {name}, {time}",
+        "thenAttachedBy": "attached by {name} on {time}",
+        "whenFires": "When it fires",
+        "whenFiresBy": "When it fires · Attached by {name} on {time}",
+        "suggested": "Suggested in Slack",
+        "suggestedBy": "Suggested in Slack · Attached by {name} on {time}",
+        "switch": "Start runs from {alert}",
+        "removeAlert": "Remove {alert}",
+        "add": "Add an alert"
+      },
+      "removeLink": {
+        "title": "Remove {name} from this alert?",
+        "stops": "It stops starting from {alert}.",
+        "still": "It still starts from {alerts}.",
+        "deleted": "The alert was deleted.",
+        "stays": "It stays saved, and its past runs stay."
+      },
       "approval": "Asked in the {slack} channel for approvals.",
       "savedBy": "{name} on {time}",
       "openSourceRun": "Open the run it was saved from",
-      "regionNotice": "This region does not run alerts and incidents, so this trigger will not fire here.",
+      "regionNotice": "This region does not run alerts and incidents, so alerts do not start this AutoResolve here.",
       "connectionsRemoved": "{mcps} was removed. Take it out of this AutoResolve or add it again. | {mcps} were removed. Take them out of this AutoResolve or add them again.",
-      "slackUnavailable": "Slack approval is not available on this deployment, so alert and incident triggers cannot be turned on.",
-      "slackUnavailableOn": "Slack approval is not available on this deployment, so this trigger's runs cannot be approved in Slack. Turn it off or approve them on screen.",
       "lastRuns": "Last runs",
       "lastRunsMore": "Showing the {shown} newest of {total} runs.",
       "lastRunsEmpty": "Runs of this AutoResolve appear here, whether a person or its trigger started them.",
-      "triggerState": {
-        "on": "On",
-        "off": "Off",
-        "paused": "Paused until re-approved"
-      },
       "form": {
         "name": "Name",
         "goal": "Goal",
@@ -37301,30 +37473,38 @@
         "connectionsHelp": "Its runs can use only these MCPs.",
         "connectionsPlaceholder": "Add MCPs",
         "connectionsNotFilled": "This run used {mcps}, which was removed, so it is not filled in. | This run used {mcps}, which were removed, so they are not filled in.",
-        "runsWhen": "Runs when",
         "alert": "Alert",
-        "incidentAlert": "Alert that opens the incident",
         "alertPlaceholder": "Choose an alert",
-        "alertGone": "Deleted alert",
         "alertsForbidden": "You don't have access to alerts, so none can be listed here.",
         "alertsFailed": "Alerts could not be loaded. Reopen this form to try again.",
         "connectionsFailed": "MCPs could not be loaded. Reopen this form to try again.",
         "alertsNone": "This organization has no alerts yet. Create one in Alerts first.",
-        "createTriggerHelp": "Saving turns this trigger on. Each run asks for approval in the {slack} channel for approvals.",
-        "editPausesHelp": "Changing the goal, MCPs or trigger turns the trigger off until someone who can approve turns it on again.",
         "nameRequired": "Enter a name.",
         "goalRequired": "Enter a goal.",
         "tooLong": "Use {max} characters or fewer.",
-        "alertRequired": "Choose an alert.",
         "save": "Save AutoResolve",
         "saveChanges": "Save changes"
+      },
+      "impact": {
+        "label": "Impact.",
+        "sentence": "Save {changes} on {alerts}. {next} {effects}.",
+        "list": "{head} and {last}",
+        "changesName": "changes the name",
+        "changesGoal": "changes the goal",
+        "adds": "adds {mcps}",
+        "removes": "removes {mcps}",
+        "alerts": "{count} alert: {names} | {count} alerts: {names}",
+        "nextRuns": "Its next runs | Their next runs",
+        "showName": "show the new name",
+        "useGoal": "use the new goal",
+        "canUse": "can ask to make changes through {mcps}",
+        "cannotUse": "can no longer use {mcps}"
       },
       "list": {
         "search": "Search saved AutoResolves",
         "column": {
           "name": "Name",
           "runsWhen": "Runs when",
-          "trigger": "Trigger",
           "connections": "MCPs",
           "savedBy": "Saved by",
           "updated": "Updated"
@@ -37375,7 +37555,6 @@
       "cannotAdd": "Only people who can approve changes through {mcp} can add it.",
       "dialogAutoResolve": "AutoResolve",
       "dialogConnection": "MCP to add",
-      "dialogTriggerOff": "Adding an MCP turns the AutoResolve's alert trigger off until someone re-approves it.",
       "dialogThen": "This run then plans again with {mcp}. Nothing changes until someone approves the new plan.",
       "dialogConfirm": "Add and plan again",
       "addFailed": "Could not add {mcp}. Try again.",
@@ -37415,6 +37594,8 @@
       "related": "Saved AutoResolves for this incident's alerts",
       "suggestedFor": "Suggested for incidents from {alert}",
       "startsOn": "Starts on {alert}",
+      "suggestedForHidden": "Suggested for incidents from an alert you cannot see",
+      "startsOnHidden": "Starts on an alert you cannot see",
       "run": "Run",
       "runLocked": "{run} is this incident's live run. A new run can start when it ends.",
       "empty": "No AutoResolve has run on this incident, and none is saved for its alerts."
@@ -40609,7 +40790,8 @@
       "metrics": "Metrics",
       "traces": "Traces",
       "sensitive": "Sensitive",
-      "ignored": "Ignored"
+      "ignored": "Ignored",
+      "applied": "Applied"
     },
     "sub": {
       "usage": "Usage",
@@ -40625,6 +40807,9 @@
       "unused_field": "Unused field",
       "index_remove": "Remove index",
       "index_add": "Add index",
+      "index_add_full_text": "Add full-text index",
+      "query_use_str_match": "Review substring search",
+      "query_use_match_all": "Review match_all",
       "field_count": "Too many fields",
       "sensitive_field": "Sensitive field"
     },
@@ -40633,6 +40818,9 @@
       "unused_field": "Logs. At least 5% of the stream's sampled bytes, named by no query and no checked saved object in the window",
       "index_remove": "Logs. An index set in stream settings that no query filtered on in the window",
       "index_add": "Logs. Filtered with =, IN or str_match on at least 5 days, not indexed, more than 50 distinct values in the sample",
+      "index_add_full_text": "Logs. Indexable substring filters on at least 5 days, no existing index, and more than 50 distinct values in the sample",
+      "query_use_str_match": "Logs. Repeated LIKE or ILIKE substring filters on a secondary index when the LIKE optimizer is off",
+      "query_use_match_all": "Logs. Repeated ILIKE substring filters on the only full-text field when the LIKE optimizer is off",
       "field_count": "Logs. More than 500 fields",
       "sensitive_field": "At least 2% and at least 10 of the sampled values of a field match one pattern"
     },
@@ -40642,7 +40830,8 @@
       "restore": "Restore",
       "shortenRetention": "Shorten retention",
       "streamSettings": "Stream settings",
-      "openLogs": "Open in Logs"
+      "openLogs": "Open in Logs",
+      "drop": "Drop…"
     },
     "off": {
       "title": "See where your telemetry volume goes",
@@ -40726,6 +40915,7 @@
       "gateAge": "Not judged unused yet: the stream is younger than the {window}-day window."
     },
     "period": {
+      "patternCoverage": "Text patterns cover {covered} of the last {days} days",
       "queries": "Queries: last {days} days",
       "sizes": "{queries} · Sizes: {files} files sampled from the last 7 days, {time}",
       "values": "Rows: last 24 hours, queried when you open a field",
@@ -40772,7 +40962,10 @@
     "index": {
       "empty": "No index advice for this stream",
       "removeEffect": "Saves index storage",
-      "addEffect": "Faster queries; not counted as savings"
+      "addEffect": "Faster queries; not counted as savings",
+      "fullTextEffect": "Enables full-text searches on the field",
+      "strMatchEffect": "Preserves the case sensitivity of the substring search",
+      "matchAllEffect": "Searches the stream’s only full-text field"
     },
     "services": {
       "about": "About trace volume",
@@ -40871,6 +41064,424 @@
       "storedNote": "Results are stored in this organization's own streams. The Advisor sends no notification and changes nothing by itself.",
       "rulesHeading": "How findings are decided",
       "rulesNote": "These rules are the same for every organization. If one finding does not fit your case, ignore that finding."
+    },
+    "rule": {
+      "where": "Where",
+      "and": "and",
+      "field": "Field",
+      "value": "Value",
+      "listValue": "Values, separated by commas",
+      "removeTerm": "Remove this term",
+      "addTerm": "Add a term",
+      "operators": {
+        "in": "is one of",
+        "not_in": "is none of",
+        "contains": "contains",
+        "not_contains": "does not contain",
+        "re_match": "matches regex",
+        "re_not_match": "does not match regex",
+        "is_null": "is null",
+        "is_not_null": "is not null",
+        "is_empty": "is empty",
+        "is_not_empty": "is not empty"
+      },
+      "title": {
+        "rows": "Drop rows",
+        "field": "Drop a field",
+        "stream": "Drop a metric"
+      },
+      "condition": "Condition",
+      "runAgain": "Preview again",
+      "applied": "I've applied it",
+      "existing": "This rule is already tracked: {by} registered it at {time}.",
+      "openApplied": "Open Applied",
+      "volume": "What it drops",
+      "countLine": "{matched} of {total} rows in the last 7 days match ({share}): about {perDay} rows and {bytes} a day.",
+      "countLineNoBytes": "{matched} of {total} rows in the last 7 days match ({share}): about {perDay} rows a day.",
+      "countLinePartial": "{matched} of {total} rows read so far match. The count was cut short, so no daily figure is shown.",
+      "streamLine": "{bytes} and {rows} row a day. | {bytes} and {rows} rows a day.",
+      "fieldLine": "About {bytes} a day, {share} of the stream's stored bytes; empty in {empty} of rows.",
+      "fieldNoSize": "The latest sample has no size for this field.",
+      "periodCount": "Counted now over the last {days} days, with your permissions. Bytes use the stream's average row size.",
+      "periodSample": "Field size estimated from the sample of {time}.",
+      "periodVolume": "Stream volume as of the run of {time}.",
+      "dependencies": "What would see less data (last {days} days)",
+      "dependenciesWarning": "Saved objects or searches read what this rule drops. They see less data once it applies.",
+      "dependenciesNone": "Nothing checked reads what this rule drops.",
+      "checked": "Checked: dashboards, alerts, pipelines, and searches of the last {days} days.",
+      "checkedObjects": "Checked: dashboards, alerts and pipelines.",
+      "why": "Why",
+      "reason": {
+        "names_field": "Uses a field of the rule",
+        "reads_stream": "Reads this stream",
+        "unknown_fields": "Reads the stream; fields unknown",
+        "unparsed": "Query could not be parsed"
+      },
+      "queriesAffected": "Searches that filter on a rule field with a value it drops",
+      "searches": "{count} search | {count} searches",
+      "counts": {
+        "hiddenObjects": "{count} saved object you cannot open | {count} saved objects you cannot open",
+        "collapsedObjects": "{count} saved object reads the stream without a rule field and loses the matching rows | {count} saved objects read the stream without a rule field and lose the matching rows",
+        "hiddenQueries": "{count} affected search reads a stream you cannot read | {count} affected searches read streams you cannot read",
+        "unfilteredQueries": "{count} search reads the stream without a rule field and loses the matching rows | {count} searches read the stream without a rule field and lose the matching rows",
+        "disjointQueries": "{count} search filters on values the rule keeps | {count} searches filter on values the rule keeps",
+        "unparsedQueries": "{count} search could not be parsed | {count} searches could not be parsed",
+        "streamQueries": "{count} search read this stream | {count} searches read this stream",
+        "field": {
+          "filter": "{count} filter reference to the field | {count} filter references to the field",
+          "group": "{count} search grouped or aggregated on the field | {count} searches grouped or aggregated on the field",
+          "select": "{count} search selected the field | {count} searches selected the field"
+        }
+      },
+      "notChecked": "Not checked: {kinds}",
+      "queriesTruncated": "Only the most frequent searches were checked; rarer ones were not.",
+      "queryTextsMissing": "Searches were not checked: the usage data has no search text.",
+      "pathTitle": "Where to drop it",
+      "atSender": "At the sender",
+      "inPipeline": "In a pipeline",
+      "senderNote": "Saves transfer and metered ingest. Add the block to the sender, then come back and click I've applied it.",
+      "keys": "Names at the sender",
+      "keysHelp": "The snippet and the Fleet change use the names on the right. A stored name can differ from the one your sender uses; correct it if it does.",
+      "storedName": "Stored name",
+      "senderName": "Name at the sender",
+      "pipelineNote": "Add a condition node to the stream's realtime pipeline that keeps the records matching this condition, then click I've applied it. Ingest is still metered.",
+      "vrlNote": "Add this function to the stream's realtime pipeline, then click I've applied it. Ingest is still metered.",
+      "writeCondition": "Drop rows by a condition",
+      "writeConditionHelp": "Write a condition of your own; the preview counts the rows it matches.",
+      "tracked": "The rule is tracked under Applied",
+      "trackFailed": "Could not register the rule: {message}",
+      "saveDraft": "Save as a Fleet draft",
+      "createPipeline": "Create the pipeline",
+      "extendPipeline": "Add to the pipeline",
+      "otherSenders": "For a sender Fleet does not manage, add the same block by hand.",
+      "pipelineCreate": "The Advisor creates the realtime pipeline {name}: this stream, the condition below, back into the stream. It takes the stream's only pipeline slot.",
+      "pipelineExtend": "The Advisor adds the condition below to its pipeline {name}.",
+      "pipelineAutoNote": "The pipeline keeps the records that match this condition; ingest is still metered.",
+      "draftSaved": "Saved as a Fleet draft and tracked under Applied. Publish and roll it out in Fleet.",
+      "pipelineSaved": "The pipeline is saved and the rule is tracked under Applied"
+    },
+    "applied": {
+      "count": "{count} tracked rule | {count} tracked rules",
+      "kind": {
+        "rows": "Rows",
+        "field": "Field",
+        "stream": "Metric"
+      },
+      "wholeStream": "The whole stream",
+      "path": {
+        "collector_manual": "At the sender",
+        "pipeline_manual": "In a pipeline",
+        "fleet": "Fleet draft",
+        "pipeline": "Advisor pipeline"
+      },
+      "drops": "Drops",
+      "where": "Applied",
+      "registeredBy": "Registered by",
+      "registeredAt": "Registered at",
+      "empty": "No tracked rules",
+      "emptyHelp": "A rule appears here after you apply it and click I've applied it.",
+      "effect": "Effect",
+      "stop": "Stop tracking",
+      "stopTitle": "Stop tracking this rule?",
+      "stopMessage": "The Advisor forgets the rule. The change at the sender or in the pipeline stays; undo it there.",
+      "stopped": "Stopped tracking the rule",
+      "stopFailed": "Could not stop tracking: {message}",
+      "pending": "Pending",
+      "streamDeleted": "Stream deleted"
+    },
+    "effect": {
+      "titleRows": "Dropped: {rule}",
+      "titleField": "Dropped field: {field}",
+      "titleStream": "Dropped metric: {stream}",
+      "meta": "{stream} · {path} · by {by} · registered {time}",
+      "chart": {
+        "rows": "Rows matching the condition, per day",
+        "field": "Rows where {field} is present, per day",
+        "stream": "Rows received, per day"
+      },
+      "dayValue": {
+        "rows": "{count} matching row | {count} matching rows",
+        "field": "{count} row holding the field | {count} rows holding the field",
+        "stream": "{count} row | {count} rows"
+      },
+      "markRegistered": "The dashed line marks when the rule was registered, {time}.",
+      "markRollout": "The dashed line marks when the rollout started, {time}.",
+      "chartEnds": "The chart stops 30 days after its start, on {time}; the state below compares the week before with the last day.",
+      "cards": {
+        "since": "{count} a day since",
+        "notYet": "Not yet measurable",
+        "before": "{count} a day in the week before",
+        "saved": "Saved",
+        "savedValue": "≈ {bytes} a day",
+        "nothingSaved": "Nothing saved yet",
+        "savedFrom": "Estimated from the week before, at the stream's average size.",
+        "savedLater": "Shown once the rule is in effect.",
+        "others": "Other data",
+        "notApplicable": "Not applicable",
+        "othersNote": {
+          "field": "A field rule does not change row counts.",
+          "stream": "The whole metric is removed by intent."
+        },
+        "othersLater": "Checked once the rule is in effect",
+        "othersFell": "Other rows fell",
+        "nothingElseLost": "Nothing else lost"
+      },
+      "openFleet": "Open in Fleet",
+      "openPipeline": "Open the pipeline",
+      "streamDeleted": "The stream {stream} was deleted, so there is nothing to measure. Stop tracking the rule once you no longer need it.",
+      "leftBehind": {
+        "collector_manual": "The block stays in the sender's configuration; remove it there if no sender writes this stream any more.",
+        "pipeline_manual": "The condition or function stays in the pipeline, which acts again if a stream of this name is created; remove it there if you no longer need it.",
+        "fleet": "The change stays in the Fleet configuration; publish a version without it if you no longer need it.",
+        "pipeline": "The Advisor's pipeline was not deleted with the stream and acts again if a stream of this name is created; delete it in Pipelines if you no longer need it."
+      },
+      "state": {
+        "in_effect": "In effect",
+        "not_in_effect": "Not in effect",
+        "unknown": "Unknown",
+        "no_baseline": "Nothing to measure",
+        "too_early": "Too early",
+        "incomplete": "Incomplete"
+      },
+      "explain": {
+        "in_effect": "What the rule drops has stopped arriving.",
+        "not_in_effect": "What the rule drops still arrives. Check that the change reached every sender, and the guessed keys.",
+        "unknown": "Nothing arrives, but the whole stream has stopped too, so a sender outage cannot be told apart from a working rule.",
+        "no_baseline": "Nothing the rule drops is stored for the week before it was registered: none arrived, or that week is past the stream's retention.",
+        "too_early": "The rule was registered less than an hour ago. Open it again later.",
+        "incomplete": "A count was cut short, so the rule's effect cannot be judged. Open it again later.",
+        "unknownStream": "The stream has stopped, which a broken sender also causes. It counts as in effect once a Fleet rollout of the change has finished."
+      },
+      "quantity": {
+        "rows": "Matching rows a day: {before} before, {after} since",
+        "field": "Rows holding the field a day: {before} before, {after} since",
+        "stream": "Rows a day: {before} before, {after} since"
+      },
+      "others": "Other rows a day: {before} before, {after} since",
+      "collateral": "Rows the rule does not match fell by more than half. Check that the change drops only what it should.",
+      "period": "Before: the 7 days up to {registered}, when the rule was registered. Since: from {since}.",
+      "undo": {
+        "collector_manual": "To undo, remove the block from the sender's configuration.",
+        "pipeline_manual": "To undo, remove the condition or function from the stream's pipeline.",
+        "fleet": "To undo, publish the previous version of the configuration in Fleet.",
+        "pipeline": "To undo, remove the condition from the Advisor's pipeline, or disable the pipeline."
+      },
+      "fleet": {
+        "draft_in_fleet": "Draft in Fleet",
+        "draft_discarded": "Draft discarded",
+        "published_not_rolled_out": "Published, not rolled out",
+        "rolling_out": "Rolling out",
+        "rolled_out": "Rolled out",
+        "where": "{config} · {pipeline}",
+        "explain": {
+          "draft_in_fleet": "The change is in the configuration's draft. Publish it in Fleet.",
+          "draft_discarded": "Neither the draft nor a later version has the change; it was discarded or removed.",
+          "published_not_rolled_out": "Version {version} has the change; no fleet runs it yet.",
+          "rolling_out": "Version {version} is rolling out since {time}.",
+          "rolled_out": "Version {version} runs on a fleet since {time}."
+        }
+      },
+      "tooEarlyRollout": "The rollout started less than an hour ago. Open it again later.",
+      "periodRollout": "Before: the 7 days up to {registered}, when the rollout started. Since: from {since}."
+    },
+    "fleet": {
+      "title": "Fleet",
+      "none": "No Fleet configuration sends this data to OpenObserve.",
+      "pick": "Choose a configuration and pipeline",
+      "option": "{config}: {pipeline}",
+      "blocked": "{config}: {reason}",
+      "present": "{config}: {pipeline} already runs this rule",
+      "shared": "{config}: {pipeline} also exports to {others}, so it is not offered",
+      "confirmUnresolved": "This pipeline sends to {stream}",
+      "refused": "No draft is offered: {reason}. Use the block below.",
+      "onDraft": "Edits your open draft of the configuration.",
+      "onVersion": "Edits version {version}, the latest published one.",
+      "draftNote": "Saved as a draft only. Review, publish and roll it out in Fleet."
+    },
+    "objectKinds": {
+      "dashboard": "dashboard",
+      "alert": "alert",
+      "pipeline": "pipeline",
+      "anomaly_detection": "anomaly detection",
+      "saved_views": "saved views"
+    }
+  },
+  "secrets": {
+    "title": "Secrets",
+    "subtitle": "Values your organization sends to other services, stored write-only",
+    "navDesc": "Store values other services need, write-only",
+    "tabSecrets": "Secrets",
+    "tabBackends": "External vaults",
+    "addSecret": "New secret",
+    "addBackend": "New external vault",
+    "storeDisabledTitle": "Secrets aren't available here",
+    "storeDisabledDesc": "Your licence doesn't include the secret store, or this cluster can't run it. Contact your administrator.",
+    "emptyTitle": "No secrets yet",
+    "emptyDesc": "Store a value once, then reference it by name. Values are write-only: nobody can read them back.",
+    "emptyActionDesc": "Store a value, or point at a cloud secret manager",
+    "search": "Search secrets",
+    "colName": "Name",
+    "colDescription": "Description",
+    "colSource": "Source",
+    "colAllowedHosts": "Allowed hosts",
+    "colUsedBy": "Used by",
+    "colUpdated": "Updated",
+    "sourceLocal": "Local",
+    "sourceCloud": "Cloud secret",
+    "sourceCell": "{provider} · {backend}",
+    "moreHosts": "+{count}",
+    "updatedBy": "{time} by {user}",
+    "saved": "Secret {name} saved",
+    "drawer": {
+      "addTitle": "New secret",
+      "editTitle": "Edit secret",
+      "name": "Name",
+      "nameHelp": "Letters, digits and _, starting with a letter or _. Can't be changed later.",
+      "namePlaceholder": "e.g. {example}",
+      "readOnlyHelp": "Can't be changed.",
+      "description": "Description",
+      "descriptionPlaceholder": "What this value is for",
+      "source": "Source",
+      "sourceLocal": "Local value",
+      "sourceCloud": "Cloud secret",
+      "sourceHelp": "Can't be changed later.",
+      "sourceCloudHelp": "Read from an external vault when used. Can't be changed later.",
+      "sourceNoManageHelp": "Cloud secret needs the external vault management permission. Can't be changed later.",
+      "value": "Value",
+      "valueHelp": "Write-only. At least 4 characters.",
+      "valuePlaceholder": "Enter value",
+      "showValue": "Show value",
+      "hideValue": "Hide value",
+      "stored": "Stored",
+      "keep": "Keep stored value",
+      "willReplace": "Saving replaces the stored value",
+      "backend": "External vault",
+      "backendPlaceholder": "Select an external vault",
+      "backendHelp": "Can't be changed later.",
+      "backendOption": "{name} · {provider}",
+      "locator": "Locator",
+      "locatorAws": "Secret ARN or name",
+      "locatorGcp": "Secret resource name",
+      "locatorAzure": "Secret URL",
+      "version": "Version",
+      "versionPlaceholder": "Current",
+      "versionHelpAws": "Stage label or version ID.",
+      "versionHelpGcp": "Version number.",
+      "versionHelpAzure": "Version ID.",
+      "jsonKey": "JSON key",
+      "jsonKeyHelp": "For a JSON secret: one top-level field.",
+      "hosts": "Allowed hosts",
+      "hostsHelp": "Where this value may be sent: host, host:port or *.suffix. Port 443 when none is given.",
+      "hostsPlaceholder": "Add host",
+      "pointerReadonly": "Changing where this secret is read from or sent to needs the external vault management permission."
+    },
+    "errors": {
+      "nameInvalid": "Use letters, digits and _, starting with a letter or _.",
+      "nameTaken": "A secret with this name already exists.",
+      "nameReferenced": "Something already references this name. Pick another.",
+      "valueTooShort": "Use at least 4 characters.",
+      "valueRequired": "Enter the value again to add a host.",
+      "hostsRequired": "Add at least one host.",
+      "hostNotAllowed": "Use host, host:port or *.suffix, without a scheme or path.",
+      "backendRequired": "Pick an external vault.",
+      "notFound": "This secret or external vault no longer exists.",
+      "forbiddenLead": "You don't have permission to change this secret.",
+      "forbiddenDetail": "Contact your administrator if you believe you should have access.",
+      "deleteForbiddenLead": "You don't have permission to delete this secret.",
+      "saveFailed": "Couldn't save. Try again.",
+      "deleteFailed": "Couldn't delete. Try again."
+    },
+    "delete": {
+      "title": "Delete {name}?",
+      "message": "The value is removed for good. Nothing uses this secret.",
+      "inUseTitle": "Can't delete {name}",
+      "inUseMessage": "These still use it. Remove the reference from each, then delete.",
+      "inUseOthers": "And {count} more you don't have access to. | And {count} more you don't have access to."
+    },
+    "backends": {
+      "emptyTitle": "No external vaults yet",
+      "emptyDesc": "An external vault is one cloud account OpenObserve reads secrets from. It only reads; it never writes there.",
+      "emptyActionDesc": "{first}, {second} or {third}",
+      "search": "Search external vaults",
+      "forbiddenDesc": "Managing external vaults needs its own permission. Contact your administrator if you believe you should have access.",
+      "colName": "Name",
+      "colProvider": "Provider",
+      "colConfiguration": "Configuration",
+      "colUpdated": "Updated",
+      "azureConfig": "{cloud} cloud · tenant {tenant}",
+      "cloudPublic": "Public",
+      "cloudUsgov": "US Government",
+      "cloudChina": "China",
+      "roleNotAttached": "Role not attached",
+      "mappedConfig": "{region} · {role}",
+      "testNeedsRole": "Attach a role first.",
+      "drawer": {
+        "addTitle": "New external vault",
+        "editTitle": "Edit external vault",
+        "name": "Name",
+        "nameHelp": "Can't be changed later.",
+        "readOnlyHelp": "Can't be changed.",
+        "provider": "Provider",
+        "providerHelp": "{provider}. Can't be changed later.",
+        "signIn": "Sign-in",
+        "signInKey": "Access key",
+        "signInRole": "Assume role",
+        "mappedCreateHelp": "OpenObserve creates an external ID when you save. Add it to the role's trust policy, then attach the role here.",
+        "region": "Region",
+        "cloud": "Cloud",
+        "tenantId": "Tenant ID",
+        "clientId": "Client ID",
+        "credential": "Credential",
+        "accessKeyId": "Access key ID",
+        "secretAccessKey": "Secret access key",
+        "awsKeyHelp": "Write-only. Use a key that can only read the secrets you need.",
+        "serviceAccountKey": "Service account key (JSON)",
+        "serviceAccountKeyHelp": "Paste the whole key file. Write-only.",
+        "clientSecret": "Client secret",
+        "writeOnly": "Write-only.",
+        "regionInvalid": "Use a region such as us-east-1.",
+        "externalId": "External ID",
+        "externalIdHelp": "Created by OpenObserve for this external vault. Can't be changed.",
+        "trustPolicy": "Trust policy",
+        "trustPolicyHelp": "Add this to the role in AWS before you attach it. OpenObserve can then assume the role only with this external ID.",
+        "principalUnknown": "OpenObserve couldn't read its own AWS identity. Replace the placeholder with the ARN it runs as.",
+        "roleArn": "Role ARN",
+        "roleArnHelp": "Saved only after AWS lets OpenObserve assume the role with the external ID, and refuses it without.",
+        "roleArnInvalid": "Use a role ARN such as {example}.",
+        "roleNeedsRegion": "A role needs a region."
+      },
+      "credentialNoun": {
+        "aws": "access key",
+        "gcp": "service account key",
+        "azure": "client secret",
+        "awsRole": "role"
+      },
+      "fetch": {
+        "denied": "{provider} refused the credential.",
+        "deniedDetail": "Check that the {credential} is current and enabled.",
+        "missing": "{provider} couldn't find it.",
+        "throttled": "{provider} is limiting requests.",
+        "throttledDetail": "Try again shortly.",
+        "unavailable": "{provider} couldn't be reached.",
+        "unavailableDetail": "Try again in a few minutes.",
+        "failed": "{provider} couldn't check the credential.",
+        "trustPolicyMissingExternalId": "The role's trust policy doesn't require the external ID.",
+        "trustPolicyMissingExternalIdDetail": "Add the {condition} condition shown in the trust policy, then try again."
+      },
+      "test": {
+        "okTitle": "{name}: credential works",
+        "okDetail": "Checked with {provider}, no secret read",
+        "okBanner": "Test passed: credential works.",
+        "failedTitle": "{name}: {reason}",
+        "failedBanner": "Test failed: {reason}",
+        "failedGeneric": "Couldn't run the test. Try again."
+      },
+      "delete": {
+        "title": "Delete {name}?",
+        "message": "The external vault and its stored credential are removed for good.",
+        "inUseLead": "Secrets still point at this external vault.",
+        "inUseDetail": "Delete those secrets first."
+      }
     }
   }
 }

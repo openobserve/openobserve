@@ -181,7 +181,6 @@ const search = {
     stream_type,
     regions,
     clusters,
-    is_multistream,
     traceparent,
     body,
     signal,
@@ -195,18 +194,11 @@ const search = {
     stream_type: string;
     regions: string;
     clusters: string;
-    is_multistream: boolean;
     traceparent: string;
     body: any;
     signal?: AbortSignal;
   }) => {
-    // let url = `/api/${org_identifier}/${index}/_around?key=${key}&size=${size}&sql=${query_context}&type=${stream_type}`;
-    let url: string = "";
-    if (is_multistream) {
-      url = `/api/${org_identifier}/${index}/_around_multi?key=${key}&size=${size}&sql=${query_context}&type=${stream_type}`;
-    } else {
-      url = `/api/${org_identifier}/${index}/_around?key=${key}&size=${size}&sql=${query_context}&type=${stream_type}`;
-    }
+    let url = `/api/${org_identifier}/${index}/_around?key=${key}&size=${size}&sql=${query_context}&type=${stream_type}`;
     if (query_fn.trim() != "") {
       url = url + `&query_fn=${query_fn}`;
     }

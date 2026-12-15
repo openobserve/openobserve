@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi, type Mock } from "vitest";
 import { defineComponent, h, KeepAlive, ref, type Ref } from "vue";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { createRouter, createWebHistory, type Router } from "vue-router";
@@ -2394,6 +2394,11 @@ describe("AnalyticsFunnels", () => {
       await settle();
       expect(whySql()).toHaveLength(1);
       const pa = useProductAnalytics();
+      // On the wall clock, a keystroke's render under CI load can outlast the 300 ms debounce.
+      vi.useFakeTimers();
+      onTestFinished(() => {
+        vi.useRealTimers();
+      });
       for (const v of ["a", "ab", "abc"]) {
         pa.funnel.value = {
           ...pa.funnel.value,
@@ -2402,7 +2407,8 @@ describe("AnalyticsFunnels", () => {
         await flushPromises();
       }
       expect(whySql()).toHaveLength(1);
-      await settle();
+      await vi.advanceTimersByTimeAsync(350);
+      await flushPromises();
       expect(whySql()).toHaveLength(2);
       expect(whySql()[1]).toContain("'abc'");
     });

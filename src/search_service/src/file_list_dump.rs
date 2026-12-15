@@ -18,13 +18,12 @@ use std::sync::{Arc, LazyLock as Lazy};
 use arrow::array::{Array, BooleanArray, Int64Array, RecordBatch, StringArray};
 use arrow_schema::{DataType, Field, Schema};
 use config::{
-    get_config, ider,
+    get_config,
     meta::{
         search::ScanStats,
-        stream::{FileKey, PartitionTimeLevel, StreamStats, StreamType},
+        stream::{FileKey, PartitionTimeLevel, StreamType},
     },
 };
-use hashbrown::HashMap;
 use infra::{
     errors,
     file_list::{FileId, FileRecord, calculate_max_ts_upper_bound, max_ts_bound_level},
@@ -150,36 +149,6 @@ fn record_batch_to_file_id(rb: RecordBatch) -> Vec<FileId> {
     }
     ret.par_sort_unstable_by_key(|f| f.id);
     ret.dedup_by_key(|f| f.id);
-    ret
-}
-
-fn record_batch_to_stats(rb: RecordBatch) -> Vec<(String, StreamStats)> {
-    get_col!(stream_col, "stream", StringArray, rb);
-    get_col!(min_ts_col, "min_ts", Int64Array, rb);
-    get_col!(max_ts_col, "max_ts", Int64Array, rb);
-    get_col!(file_num_col, "file_num", Int64Array, rb);
-    get_col!(records_col, "records", Int64Array, rb);
-    get_col!(original_size_col, "original_size", Int64Array, rb);
-    get_col!(compressed_size_col, "compressed_size", Int64Array, rb);
-    get_col!(index_size_col, "index_size", Int64Array, rb);
-    let mindex_size_col = optional_size_column(&rb, "mindex_size");
-
-    let mut ret = Vec::with_capacity(rb.num_rows());
-    for idx in 0..rb.num_rows() {
-        let t = StreamStats {
-            created_at: 0,
-            doc_time_min: min_ts_col.value(idx),
-            doc_time_max: max_ts_col.value(idx),
-            doc_num: records_col.value(idx),
-            file_num: file_num_col.value(idx),
-            storage_size: original_size_col.value(idx) as f64,
-            compressed_size: compressed_size_col.value(idx) as f64,
-            index_size: index_size_col.value(idx) as f64,
-            mindex_size: optional_size(mindex_size_col, idx) as f64,
-        };
-        let stream = stream_col.value(idx).to_string();
-        ret.push((stream, t));
-    }
     ret
 }
 
@@ -395,94 +364,6 @@ async fn query_inner(
 
     Ok(ret)
 }
-
-// 1. use updated_at time range to get changed file_list dump files
-// 2. group the files by deleted flag, one for added, one for deleted
-// 3. calculate the stats for each group
-// 4. return the stats
-pub async fn stats(
-    time_range: (i64, i64),
-    need_apply_time_range: bool,
-) -> Result<Vec<(String, StreamStats)>, errors::Error> {
-    if !get_config().compact.file_list_dump_enabled {
-        return Ok(vec![]);
-    }
-
-    let mut ret = Vec::new();
-    let dump_files = infra::file_list::query_for_dump_by_updated_at(time_range).await?;
-    let (deleted_files, added_files): (Vec<_>, Vec<_>) =
-        dump_files.into_iter().partition(|file| file.deleted);
-    // calculate the stats
-    let added_stats = stats_inner(added_files, time_range, need_apply_time_range).await?;
-    let deleted_stats = stats_inner(deleted_files, time_range, false).await?;
-    // we need convert deleted stats to negative
-    let deleted_stats = deleted_stats.into_iter().map(|(stream, stats)| {
-        (
-            stream,
-            StreamStats {
-                doc_num: -stats.doc_num,
-                file_num: -stats.file_num,
-                storage_size: -stats.storage_size,
-                compressed_size: -stats.compressed_size,
-                index_size: -stats.index_size,
-                mindex_size: -stats.mindex_size,
-                doc_time_min: 0,
-                doc_time_max: 0,
-                created_at: 0,
-            },
-        )
-    });
-    ret.extend(added_stats);
-    ret.extend(deleted_stats);
-    Ok(ret)
-}
-
-async fn stats_inner(
-    files: Vec<FileRecord>,
-    time_range: (i64, i64),
-    need_apply_time_range: bool,
-) -> Result<Vec<(String, StreamStats)>, errors::Error> {
-    if files.is_empty() {
-        return Ok(vec![]);
-    }
-
-    let cfg = get_config();
-    let (min_ts, max_ts) = time_range;
-    let dump_files: Vec<_> = files.iter().map(|f| f.into()).collect();
-    let filter = if need_apply_time_range {
-        format!("WHERE updated_at > {min_ts} AND updated_at <= {max_ts}")
-    } else {
-        "".to_string()
-    };
-    let sql = format!(
-        r#"
-SELECT stream, MIN(min_ts) AS min_ts, MAX(max_ts) AS max_ts, COUNT(*)::BIGINT AS file_num, 
-SUM(records)::BIGINT AS records, SUM(original_size)::BIGINT AS original_size, SUM(compressed_size)::BIGINT AS compressed_size, SUM(index_size)::BIGINT AS index_size, COALESCE(SUM(mindex_size), 0)::BIGINT AS mindex_size
-FROM file_list {filter} GROUP BY stream
-        "#
-    );
-
-    let mut stats_map = HashMap::new();
-    log::info!(
-        "[O2::FILE_DUMP::STATS] total dump file count: {}",
-        dump_files.len(),
-    );
-
-    let trace_id = ider::generate_trace_id();
-    let t = exec(&trace_id, cfg.limit.cpu_num, dump_files, &sql).await?;
-    let ret = t
-        .into_iter()
-        .flat_map(record_batch_to_stats)
-        .collect::<Vec<_>>();
-    for (stream, stats) in ret {
-        let entry = stats_map.entry(stream).or_insert(StreamStats::default());
-        *entry = &*entry + &stats;
-    }
-
-    let ret = stats_map.into_iter().collect();
-    Ok(ret)
-}
-
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -712,65 +593,6 @@ mod tests {
         assert_eq!(file_ids.len(), 2);
         assert_eq!(file_ids[0].id, 101);
         assert_eq!(file_ids[1].id, 102);
-    }
-
-    fn create_test_stats_record_batch() -> RecordBatch {
-        let schema = Arc::new(Schema::new(vec![
-            Field::new("stream", DataType::Utf8, false),
-            Field::new("min_ts", DataType::Int64, false),
-            Field::new("max_ts", DataType::Int64, false),
-            Field::new("file_num", DataType::Int64, false),
-            Field::new("records", DataType::Int64, false),
-            Field::new("original_size", DataType::Int64, false),
-            Field::new("compressed_size", DataType::Int64, false),
-            Field::new("index_size", DataType::Int64, false),
-        ]));
-
-        RecordBatch::try_new(
-            schema,
-            vec![
-                Arc::new(StringArray::from(vec!["stream1", "stream2"])),
-                Arc::new(Int64Array::from(vec![1000, 2000])),
-                Arc::new(Int64Array::from(vec![5000, 6000])),
-                Arc::new(Int64Array::from(vec![10, 20])),
-                Arc::new(Int64Array::from(vec![1000, 2000])),
-                Arc::new(Int64Array::from(vec![100000, 200000])),
-                Arc::new(Int64Array::from(vec![50000, 100000])),
-                Arc::new(Int64Array::from(vec![5000, 10000])),
-            ],
-        )
-        .unwrap()
-    }
-
-    #[test]
-    fn test_record_batch_to_stats() {
-        let rb = create_test_stats_record_batch();
-        let stats = record_batch_to_stats(rb);
-
-        assert_eq!(stats.len(), 2);
-
-        // Check first stream stats
-        let (stream1, stats1) = &stats[0];
-        assert_eq!(stream1, "stream1");
-        assert_eq!(stats1.created_at, 0);
-        assert_eq!(stats1.doc_time_min, 1000);
-        assert_eq!(stats1.doc_time_max, 5000);
-        assert_eq!(stats1.doc_num, 1000);
-        assert_eq!(stats1.file_num, 10);
-        assert_eq!(stats1.storage_size, 100000.0);
-        assert_eq!(stats1.compressed_size, 50000.0);
-        assert_eq!(stats1.index_size, 5000.0);
-
-        // Check second stream stats
-        let (stream2, stats2) = &stats[1];
-        assert_eq!(stream2, "stream2");
-        assert_eq!(stats2.doc_time_min, 2000);
-        assert_eq!(stats2.doc_time_max, 6000);
-        assert_eq!(stats2.doc_num, 2000);
-        assert_eq!(stats2.file_num, 20);
-        assert_eq!(stats2.storage_size, 200000.0);
-        assert_eq!(stats2.compressed_size, 100000.0);
-        assert_eq!(stats2.index_size, 10000.0);
     }
 
     #[test]

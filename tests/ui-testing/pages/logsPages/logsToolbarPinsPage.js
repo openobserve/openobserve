@@ -18,6 +18,7 @@ export class LogsToolbarPinsPage {
 
     // ===== LOCATORS =====
     this.moreMenuButton = '[data-test="logs-search-bar-utilities-menu-btn"]';
+    this.savedViewsSubmenu = '[data-test="logs-search-bar-menu-saved-views-content"]';
     // The bar clips its overflow, so its box is what decides "clipped" below.
     this.searchBar = '#searchBarComponent';
 
@@ -191,7 +192,17 @@ export class LogsToolbarPinsPage {
   }
 
   async closeMoreMenu() {
-    await this.page.keyboard.press('Escape');
+    // The saved-views pin sits in its submenu's trigger, so a resting pointer can open that submenu and Escape then closes only it.
+    await this.page.mouse.move(0, 0);
+    const submenu = this.page.locator(this.savedViewsSubmenu);
+    if ((await submenu.count()) > 0) {
+      await this.page.keyboard.press('Escape');
+      await expect(submenu).toBeHidden();
+    }
+    const moreButton = this.page.locator(this.moreMenuButton);
+    if ((await moreButton.getAttribute('aria-expanded')) === 'true') {
+      await this.page.keyboard.press('Escape');
+    }
     await expect(this.page.locator(this.pinToggle.histogram)).toBeHidden();
   }
 

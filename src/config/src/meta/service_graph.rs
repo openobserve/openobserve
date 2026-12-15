@@ -18,6 +18,8 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
+use super::alerts::incident_links::IncidentOverlay;
+
 /// The rollup's bookkeeping gauge: written by the product, read only by the service graph.
 pub const PROCESSED_TIMESTAMP_STREAM: &str = "traces_service_graph_processed_timestamp";
 
@@ -28,6 +30,9 @@ pub struct ServiceGraphData {
     pub edges: Vec<ServiceEdge>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub meta: Option<TopologyMeta>,
+    /// Only with `incidents=true`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub incidents: Option<IncidentOverlay>,
 }
 
 /// Node in service graph
@@ -60,6 +65,20 @@ pub struct ServiceNode {
     /// Agent nodes only: upper bound on the distinct instances seen in the range.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instances: Option<u64>,
+    /// In a view narrowed to some services, a node drawn only for an edge of the day before;
+    /// it had no calls in the window, so its counts are zero.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_traffic: bool,
+}
+
+/// How the neighbourhood read of a narrowed view ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum NeighbourhoodStatus {
+    Ok,
+    SkippedLarge,
+    Truncated,
+    Failed,
 }
 
 /// The v4 job's progress and unresolved counts behind a topology response.
@@ -74,6 +93,9 @@ pub struct TopologyMeta {
     /// Non-essential queries that failed and were read as empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub degraded: Vec<String>,
+    /// Set only when the view is narrowed to some services.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub neighbourhood: Option<NeighbourhoodStatus>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, ToSchema, PartialEq)]
@@ -85,7 +107,7 @@ pub struct UnresolvedCounts {
 }
 
 /// Edge in service graph
-#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, ToSchema)]
 pub struct ServiceEdge {
     /// Source service; None for entry-point services
     pub from: Option<String>,
@@ -109,6 +131,10 @@ pub struct ServiceEdge {
     /// service-to-service edges. Presence signals the UI to draw a dotted edge.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub connection_type: Option<String>,
+    /// In a view narrowed to some services, an edge with calls in the day before the window's
+    /// end but none in the window; its counts are zero.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_traffic: bool,
 }
 
 /// One edge identity of the v4 metrics, summed over `trace_stream` and `agent_env`.
@@ -209,6 +235,7 @@ mod tests {
             baseline_p95_latency_ns: None,
             baseline_p99_latency_ns: None,
             connection_type: None,
+            ..Default::default()
         };
         let val = serde_json::to_value(&edge).unwrap();
         // skip_serializing_if = "Option::is_none" → absent from JSON when None
@@ -233,6 +260,7 @@ mod tests {
             baseline_p95_latency_ns: Some(180),
             baseline_p99_latency_ns: Some(350),
             connection_type: None,
+            ..Default::default()
         };
         let val = serde_json::to_value(&edge).unwrap();
         assert_eq!(val["baseline_p50_latency_ns"], 40_u64);
@@ -361,11 +389,13 @@ mod tests {
             baseline_p95_latency_ns: None,
             baseline_p99_latency_ns: None,
             connection_type: None,
+            ..Default::default()
         };
         let graph = ServiceGraphData {
             nodes: vec![node],
             edges: vec![edge],
             meta: None,
+            incidents: None,
         };
         assert_eq!(graph.nodes.len(), 1);
         assert_eq!(graph.edges.len(), 1);
@@ -417,6 +447,7 @@ mod tests {
             baseline_p95_latency_ns: None,
             baseline_p99_latency_ns: None,
             connection_type: Some("database".to_string()),
+            ..Default::default()
         };
         let val = serde_json::to_value(&edge).unwrap();
         assert_eq!(val["connection_type"], "database");
@@ -431,6 +462,7 @@ mod tests {
             nodes: vec![],
             edges: vec![],
             meta: None,
+            incidents: None,
         };
         let val = serde_json::to_value(&graph).unwrap();
         assert!(val.get("meta").is_none());
@@ -453,7 +485,9 @@ mod tests {
                     cardinality: 4,
                 },
                 degraded: vec![],
+                ..Default::default()
             }),
+            incidents: None,
         };
         let val = serde_json::to_value(&graph).unwrap();
         assert_eq!(val["meta"]["source"], "v4");
@@ -524,5 +558,40 @@ mod tests {
         assert!(node.p50_server_ns.is_none());
         assert!(node.unattributed_inbound.is_none());
         assert!(node.instances.is_none());
+        assert!(!node.no_traffic);
+    }
+
+    #[test]
+    fn test_no_traffic_is_omitted_unless_set() {
+        let node = serde_json::to_value(ServiceNode::default()).unwrap();
+        assert!(node.get("no_traffic").is_none());
+        let edge = ServiceEdge {
+            no_traffic: true,
+            ..Default::default()
+        };
+        let val = serde_json::to_value(&edge).unwrap();
+        assert_eq!(val["no_traffic"], true);
+        assert_eq!(val["p95_latency_ns"], 0);
+        let back: ServiceEdge = serde_json::from_value(val).unwrap();
+        assert!(back.no_traffic);
+    }
+
+    #[test]
+    fn test_topology_meta_neighbourhood_status() {
+        let val = serde_json::to_value(TopologyMeta::default()).unwrap();
+        assert!(val.get("neighbourhood").is_none());
+        for (status, name) in [
+            (NeighbourhoodStatus::Ok, "ok"),
+            (NeighbourhoodStatus::SkippedLarge, "skipped_large"),
+            (NeighbourhoodStatus::Truncated, "truncated"),
+            (NeighbourhoodStatus::Failed, "failed"),
+        ] {
+            let meta = TopologyMeta {
+                neighbourhood: Some(status),
+                ..Default::default()
+            };
+            let val = serde_json::to_value(&meta).unwrap();
+            assert_eq!(val["neighbourhood"], name);
+        }
     }
 }

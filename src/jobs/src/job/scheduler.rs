@@ -127,6 +127,15 @@ pub async fn run() -> Result<(), anyhow::Error> {
 
 /// Runs the schedule jobs
 async fn run_schedule_jobs() -> Result<(), anyhow::Error> {
+    if let Err(error) = infra::scheduler::delete(
+        config::META_ORG_ID,
+        config::meta::triggers::TriggerModule::QueryRecommendations,
+        "QueryRecommendations",
+    )
+    .await
+    {
+        log::warn!("[SCHEDULER] Could not remove the retired query recommendations job: {error}");
+    }
     service::alerts::scheduler::run().await
 }
 

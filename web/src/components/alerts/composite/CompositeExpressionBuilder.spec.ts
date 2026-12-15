@@ -95,4 +95,53 @@ describe("CompositeExpressionBuilder", () => {
       expect(control.attributes("tabindex") ?? "0").not.toBe("-1");
     }
   });
+
+  it("waits for a sub-alert or an expression before calling the draft invalid", async () => {
+    const wrapper = mountBuilder("", []);
+    expect(wrapper.find('[data-test="alerts-composite-expression-error"]').exists()).toBe(false);
+
+    await wrapper.setProps({ selectedChildren: selectedChildren.slice(0, 1) });
+    expect(wrapper.find('[data-test="alerts-composite-expression-error"]').text()).toBe(
+      i18n.global.t("alerts.composite.invalidExpression"),
+    );
+  });
+
+  it("shows one expression field until there is an expression to render", async () => {
+    const wrapper = mountBuilder("", []);
+    expect(wrapper.find('[data-test="alerts-composite-expression-live"]').exists()).toBe(false);
+
+    await wrapper.setProps({ modelValue: "{id-a} && {id-b}", selectedChildren });
+    expect(wrapper.find('[data-test="alerts-composite-expression-live"]').exists()).toBe(true);
+  });
+
+  // A live region created together with its content is not announced.
+  it("fills the preview into a live region that is already there", async () => {
+    const wrapper = mountBuilder("", []);
+    const region = wrapper.find('[data-test="alerts-composite-expression-live-region"]');
+    expect(region.attributes("aria-live")).toBe("polite");
+    expect(region.text()).toBe("");
+
+    await wrapper.setProps({ modelValue: "{id-a} && {id-b}", selectedChildren });
+    const filled = wrapper.find('[data-test="alerts-composite-expression-live-region"]');
+    expect(filled.element).toBe(region.element);
+    expect(filled.find('[data-test="alerts-composite-expression-live"]').exists()).toBe(true);
+  });
+
+  it("names the rendered expression a preview for screen readers, with no visible caption", () => {
+    const wrapper = mountBuilder("{id-a} && {id-b}");
+    const live = wrapper.find('[data-test="alerts-composite-expression-live"]');
+
+    expect(live.attributes("role")).toBe("group");
+    expect(live.attributes("aria-label")).toBe("Expression preview");
+    expect(wrapper.text()).not.toContain("Expression preview");
+  });
+
+  it("calls the alerts it combines sub-alerts", () => {
+    const wrapper = mountBuilder("{id-a} && {id-b}");
+
+    expect(wrapper.find('[data-test="alerts-composite-expression-unused"]').text()).toMatch(
+      /sub-alerts/,
+    );
+    expect(wrapper.text()).not.toMatch(/child/i);
+  });
 });

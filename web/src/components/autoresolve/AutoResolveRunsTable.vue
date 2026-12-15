@@ -43,6 +43,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :error="loadError"
       :show-global-filter="false"
       :default-columns="false"
+      :row-actions="rowActions"
       data-test="autoresolve-runs-recent-table"
       @row-click="openRun"
     >
@@ -105,6 +106,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     :default-columns="false"
     :persist-columns="true"
     :enable-column-resize="true"
+    :row-actions="rowActions"
     table-id="autoresolve-runs"
     data-test="autoresolve-runs-table"
     @pagination-change="onPaginationChange"
@@ -211,7 +213,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
-import { useQuery } from "@tanstack/vue-query";
+import { useMutation, useQuery } from "@tanstack/vue-query";
 import { useRouter } from "vue-router";
 import { useStore } from "vuex";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
@@ -221,13 +223,14 @@ import OTag from "@/lib/core/Badge/OTag.vue";
 import OTable from "@/lib/core/Table/OTable.vue";
 import OTimeCell from "@/lib/core/Table/cells/OTimeCell.vue";
 import OUserCell from "@/lib/core/Table/cells/OUserCell.vue";
-import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
+import type { OTableColumnDef, OTableRowAction } from "@/lib/core/Table/OTable.types";
 import OToggleGroup from "@/lib/core/ToggleGroup/OToggleGroup.vue";
 import OToggleGroupItem from "@/lib/core/ToggleGroup/OToggleGroupItem.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import ORefreshButton from "@/lib/core/RefreshButton/ORefreshButton.vue";
 import ODateTimeRange from "@/lib/forms/DateTimeRange/ODateTimeRange.vue";
 import type { DateTimeRangeValue } from "@/lib/forms/DateTimeRange/ODateTimeRange.types";
+import { toast } from "@/lib/feedback/Toast/useToast";
 import OSearchInput from "@/lib/forms/SearchInput/OSearchInput.vue";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
 import {
@@ -238,7 +241,11 @@ import {
   type AutoResolveRunRow,
   type AutoResolveRunState,
 } from "@/services/autoresolve";
-import { autoresolveRunsQuery, autoresolveSummaryQuery } from "@/services/autoresolve.queries";
+import {
+  autoresolveRunsQuery,
+  autoresolveSummaryQuery,
+  declineAutoResolveRunMutation,
+} from "@/services/autoresolve.queries";
 import {
   autoresolveDuration,
   connectionsSentence,
@@ -282,7 +289,7 @@ const DEFAULT_RANGE = {
 } as const satisfies DateTimeRangeValue;
 const STATE_GROUPS: Record<StateGroup, AutoResolveRunState[] | undefined> = {
   all: undefined,
-  live: ["investigating", "proceeding", "checking"],
+  live: ["waiting_analysis", "investigating", "proceeding", "checking"],
   waiting: ["waiting_approval"],
   ended: [
     "worked",
@@ -442,6 +449,14 @@ const requesterColumn: OTableColumnDef<AutoResolveRunRow> = {
   hideable: true,
 };
 
+const actionsColumn: OTableColumnDef<AutoResolveRunRow> = {
+  id: "actions",
+  header: t("common.actions"),
+  accessorKey: "actions",
+  sortable: false,
+  isAction: true,
+};
+
 const columns: OTableColumnDef<AutoResolveRunRow>[] = [
   startedColumn,
   goalColumn,
@@ -456,6 +471,7 @@ const columns: OTableColumnDef<AutoResolveRunRow>[] = [
     hideable: true,
   },
   tookColumn,
+  actionsColumn,
 ];
 // The home column is narrow, so the goal takes what is left instead of a fixed width.
 const compactColumns: OTableColumnDef<AutoResolveRunRow>[] = [
@@ -467,6 +483,7 @@ const compactColumns: OTableColumnDef<AutoResolveRunRow>[] = [
   },
   stateColumn,
   tookColumn,
+  actionsColumn,
 ];
 
 // One saved AutoResolve's runs share its goal, so who started each one takes the goal's place.
@@ -475,6 +492,7 @@ const savedColumns: OTableColumnDef<AutoResolveRunRow>[] = [
   stateColumn,
   { ...requesterColumn, size: undefined, meta: { autoWidth: true, fillRemaining: true } },
   tookColumn,
+  actionsColumn,
 ];
 
 const openRun = (row: AutoResolveRunRow) => router.push(runRoute(row));
@@ -497,6 +515,39 @@ const refresh = () => {
   void runsList.refetch();
   if (!props.compact) void summary.refetch();
 };
+
+const decline = useMutation(() => declineAutoResolveRunMutation(props.org));
+const cancellingId = computed(() =>
+  decline.isPending.value ? (decline.variables.value?.id ?? null) : null,
+);
+
+// A run that waits for its incident's analysis has no plan to open first, so it ends from its row.
+const rowActions: OTableRowAction<AutoResolveRunRow>[] = [
+  {
+    id: "cancel",
+    label: t("autoresolve.run.cancel"),
+    icon: "cancel",
+    inline: true,
+    visible: (row) => row.state === "waiting_analysis",
+    loading: (row) => cancellingId.value === row.id,
+    disabled: (row) => !!cancellingId.value && cancellingId.value !== row.id,
+    dataTest: (row) => `autoresolve-runs-cancel-${row.id}`,
+    onSelect: (row) =>
+      decline.mutate(
+        { id: row.id, fingerprint: null },
+        {
+          onError: (err: unknown) => {
+            toast({
+              variant: "error",
+              message: raw(autoresolveErrorMessage(err)) || t("autoresolve.run.cancelFailed"),
+            });
+            // A refusal can mean the run moved on, so its row is read again.
+            refresh();
+          },
+        },
+      ),
+  },
+];
 
 const onEmptyAction = (id?: string) => {
   if (id !== "clear-filters") return;

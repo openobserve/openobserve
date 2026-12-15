@@ -20,6 +20,7 @@ import { getManager } from "@/lib/vue-shortcut-manager";
 import OPageHeader from "@/lib/core/PageHeader/OPageHeader.vue";
 import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
+import appStore from "@/stores";
 import config from "@/aws-exports";
 import router from "@/test/unit/helpers/router";
 import { http, HttpResponse } from "msw";
@@ -1088,7 +1089,7 @@ describe("TraceDetails", () => {
       await mountMap();
       await graphBtn().trigger("click");
       await flushPromises();
-      expect(series()).toMatchObject({ top: 55, bottom: 79, left: 64, right: 175 });
+      expect(series()).toMatchObject({ top: 15, bottom: 39, left: 64, right: 135 });
     });
 
     it("caps the graph label insets in a narrow chart", async () => {
@@ -1103,7 +1104,7 @@ describe("TraceDetails", () => {
       Object.defineProperty(el, "clientWidth", { configurable: true, value: 200 });
       wrapper.vm.traceGraphSearch = " ";
       await flushPromises();
-      expect(series()).toMatchObject({ left: 55, right: 55 });
+      expect(series()).toMatchObject({ left: 50, right: 50 });
     });
 
     it("zooms both views from the chart's live level and fit recreates the chart", async () => {
@@ -3476,6 +3477,19 @@ describe("TraceDetails", () => {
       expect(pushedQueryText()).toBe(
         "duration > 100 and service_name = 'frontend-app' and operation_name = 'create order'",
       );
+    });
+
+    it("quotes a field name that is an SQL word or not a plain name", () => {
+      const keywords = appStore.state.zoConfig.sql_reserved_keywords;
+      appStore.state.zoConfig = { ...appStore.state.zoConfig, sql_reserved_keywords: ["ORDER"] };
+      try {
+        wrapper.vm.addFilterFromSidebar({ field: "order", value: "o2", operator: "=" });
+        expect(wrapper.vm.localEditorValue).toBe(`"order" = 'o2'`);
+        apply("9abc", "x");
+        expect(pushedQueryText()).toBe(`"order" = 'o2' and "9abc" = 'x'`);
+      } finally {
+        appStore.state.zoConfig = { ...appStore.state.zoConfig, sql_reserved_keywords: keywords };
+      }
     });
 
     it("carries a pending sidebar filter into the query instead of dropping it", () => {

@@ -13,6 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+pub mod audit_marks;
 #[cfg(all(test, feature = "enterprise"))]
 mod authz_calls_tests;
 pub mod decompression;
@@ -47,8 +48,6 @@ use openobserve_api_ingest::request::{clusters, datadog, logs, metrics, profiles
 use openobserve_api_management::request::org_domains;
 #[cfg(feature = "cpu-profiling")]
 use openobserve_api_management::request::profiling;
-#[cfg(any(feature = "enterprise", test))]
-use openobserve_api_management::request::{OutboundAudit, url_origin_or_redacted};
 use openobserve_api_management::request::{
     ai_factory, alerts, announcements, authz, dashboards, db_monitoring, downtimes, folders,
     gen_ai_health, ingest_rejections, kv, metrics_usage, model_pricing, organization,
@@ -75,16 +74,22 @@ use {
     audit::audit,
     axum::body::{Body, to_bytes},
     common::meta::http::HttpResponse as MetaHttpResponse,
-    config::utils::time::now_micros,
+    config::{
+        meta::audit::{ActorKind, AuditChange, AuditCtx, ChangeAction, Channel, audit_ctx},
+        utils::time::now_micros,
+    },
     o2_enterprise::enterprise::{
         common::{
-            auditor::{AuditMessage, AuditTarget, DelegatedAudit, Protocol, ResponseMeta},
+            auditor::{
+                AuditFieldsV2, AuditMessage, AuditTarget, DelegatedAudit, Protocol, ResponseMeta,
+            },
             config::get_config as get_o2_config,
         },
         fleet::opamp,
         license::check_features,
         secret_store::handlers as secret_store,
     },
+    o2_openfga::meta::route_permissions::{ResolvedRoute, resolve_permission},
     openobserve_api_common::auth::delegation::DelegatedCaller,
     openobserve_api_management::request::{
         ai, alert_calibration, annotation_queues, annotations, anomaly_detection, autoobserve,
@@ -94,6 +99,13 @@ use {
     },
     openobserve_api_pipelines::request::re_pattern,
     openobserve_api_search::search::patterns,
+};
+#[cfg(any(feature = "enterprise", test))]
+use {
+    config::utils::audit_redact::{
+        is_secret_field, is_url_field, redact_secret_fields, url_origin_or_redacted,
+    },
+    openobserve_api_management::request::OutboundAudit,
 };
 
 use super::request::mcp;
@@ -126,7 +138,7 @@ const AUTORESOLVE_REFUSAL: &str = "AutoResolve needs the AutoResolve permission;
 /// named `secrets`.
 const SECRETS_STREAM_SUFFIXES: [&str; 5] =
     ["_multi", "_json", "_around", "_values", "traces/values/dag"];
-const SECRETS_SEARCH_SUFFIXES: [&str; 2] = ["_around_multi", "traces/values/details"];
+const SECRETS_SEARCH_SUFFIXES: [&str; 1] = ["traces/values/details"];
 
 /// A rerouted request's original extensions, restored under the inner router's params and route.
 #[derive(Clone)]
@@ -701,6 +713,10 @@ fn is_secret_write(method: &Method, path: &str) -> bool {
     if method == Method::POST && segments.ends_with(&["http_trigger", "test"]) {
         return true;
     }
+    // The license key is a bare `key` field, a name too common to redact on every route.
+    if method == Method::POST && path.trim_matches('/') == "license" {
+        return true;
+    }
     if paths_after_org(&segments).any(is_credential_family_write) {
         return true;
     }
@@ -723,7 +739,7 @@ fn drops_audit_body(method: &Method, path: &str, route: Option<&str>) -> bool {
     route.is_some_and(is_secret_store_route) || is_secret_write(method, path)
 }
 
-/// Agent-token, toolset, check, variable and runner-ack bodies hold credentials in
+/// Agent-token, toolset, check, variable, cipher-key and runner-ack bodies hold credentials in
 /// fields `is_secret_field` misses; AutoResolve's internal posts carry what MCPs answered.
 #[cfg(any(feature = "enterprise", test))]
 fn is_credential_family_write(rest: &[&str]) -> bool {
@@ -736,7 +752,10 @@ fn is_credential_family_write(rest: &[&str]) -> bool {
         | ["synthetics", "environments", _, "variables", ..]
         | ["synthetics", _, "variables", ..]
         | ["synthetics", "jobs", "ack"]
-        | ["synthetics"] => true,
+        | ["synthetics"]
+        | ["cipher_keys"] => true,
+        // The bulk delete body only names the keys, which the audit trail keeps.
+        ["cipher_keys", name] => *name != "bulk",
         ["synthetics", id] | ["synthetics", id, "run"] => !matches!(
             *id,
             "locations"
@@ -966,28 +985,6 @@ fn is_audit_id(name: &str, value: &str) -> bool {
 }
 
 #[cfg(any(feature = "enterprise", test))]
-fn redact_secret_fields(value: &mut serde_json::Value) {
-    match value {
-        serde_json::Value::Object(map) => {
-            for (name, field) in map.iter_mut() {
-                if field.is_boolean() || field.is_null() {
-                    continue;
-                }
-                if let Some(raw) = field.as_str().filter(|_| is_url_field(name)) {
-                    *field = serde_json::Value::String(url_origin_or_redacted(raw));
-                } else if is_secret_field(name) {
-                    *field = serde_json::Value::String("[REDACTED]".to_string());
-                } else {
-                    redact_secret_fields(field);
-                }
-            }
-        }
-        serde_json::Value::Array(items) => items.iter_mut().for_each(redact_secret_fields),
-        _ => {}
-    }
-}
-
-#[cfg(any(feature = "enterprise", test))]
 fn redact_form_fields(body: &[u8]) -> String {
     let mut out = url::form_urlencoded::Serializer::new(String::new());
     for (name, value) in url::form_urlencoded::parse(body) {
@@ -1000,39 +997,6 @@ fn redact_form_fields(body: &[u8]) -> String {
         }
     }
     out.finish()
-}
-
-/// An outbound URL field: its origin says where the server went, the rest can hold the secret.
-#[cfg(any(feature = "enterprise", test))]
-fn is_url_field(name: &str) -> bool {
-    let name = name.to_ascii_lowercase();
-    name == "url" || name == "endpoint"
-}
-
-/// Whether a field holds a credential; `url`, `endpoint` and headers carry webhook secrets.
-#[cfg(any(feature = "enterprise", test))]
-fn is_secret_field(name: &str) -> bool {
-    const SECRET_KEYS: [&str; 8] = [
-        "apikey",
-        "accesskey",
-        "privatekey",
-        "routingkey",
-        "integrationkey",
-        "signingkey",
-        "accountkey",
-        "encryptionkey",
-    ];
-    let name = name.to_ascii_lowercase().replace(['-', '_'], "");
-    matches!(
-        name.as_str(),
-        "url" | "endpoint" | "auth" | "authorization" | "cookie" | "passcode"
-    ) || name.ends_with("headers")
-        || name.ends_with("token")
-        || name.ends_with("proof")
-        || SECRET_KEYS.iter().any(|key| name.ends_with(key))
-        || ["password", "secret", "credential"]
-            .iter()
-            .any(|word| name.contains(word))
 }
 
 /// A failed call is audited only when it is a 403 or an outbound test, whose target must be on
@@ -1083,6 +1047,22 @@ fn skips_audit(method: &Method, path: &str, route: Option<&str>) -> bool {
         // The handler writes its own record: the body is the prompt, its images and context.
         || path.ends_with("ai/chat")
         || common::meta::ingestion_routes::is_ingestion_write(method, path, route)
+        || route.is_some_and(is_synthetics_runner_route)
+}
+
+/// A synthetics runner polls these with its probe or lease token, so they would flood the trail.
+#[cfg(feature = "enterprise")]
+fn is_synthetics_runner_route(route: &str) -> bool {
+    const TEMPLATES: [&str; 7] = [
+        "/{org_id}/synthetics/jobs/lease",
+        "/{org_id}/synthetics/jobs/resolve",
+        "/{org_id}/synthetics/jobs/ack",
+        "/{org_id}/synthetics/jobs/artifact-urls",
+        "/{org_id}/synthetics/jobs/upload",
+        "/{org_id}/synthetics/agent/register",
+        "/{org_id}/synthetics/agent/heartbeat",
+    ];
+    TEMPLATES.iter().any(|template| route.ends_with(template))
 }
 
 #[cfg(feature = "enterprise")]
@@ -1146,6 +1126,7 @@ fn refusal_audit(
         delegated: None,
         fleet_id: None,
         target: None,
+        v2: Default::default(),
     })
 }
 
@@ -1159,6 +1140,7 @@ pub async fn audit_middleware(request: Request, next: Next) -> Response {
     let (audit_org, _) = audit_org_and_next(&path_columns);
 
     let route = matched_route(&request);
+    let ctx = request_audit_ctx(&request);
     if get_o2_config().common.audit_enabled && !skips_audit(&http_method, &path, route.as_deref()) {
         let query_params = resource_search_audit_query(request.uri());
         let org_id = audit_org_id(audit_org);
@@ -1215,9 +1197,8 @@ pub async fn audit_middleware(request: Request, next: Next) -> Response {
             )
         };
 
-        // Call next
-        let (mut response, touched_security) =
-            o2_enterprise::enterprise::security::audit::tracked(next.run(request)).await;
+        let tracked = o2_enterprise::enterprise::security::audit::tracked(next.run(request));
+        let (mut response, touched_security) = audit_ctx::scope(ctx.clone(), tracked).await;
 
         let error_msg = response
             .headers()
@@ -1232,7 +1213,8 @@ pub async fn audit_middleware(request: Request, next: Next) -> Response {
         let trace_id = response
             .extensions_mut()
             .remove::<common::meta::http::AuditTraceId>()
-            .map(|t| t.0);
+            .map_or_else(|| ctx.trace_id.clone(), |t| t.0);
+        let change = response.extensions_mut().remove::<AuditChange>();
 
         if audits_response(response.status(), outbound.as_ref()) {
             let slack_chat = delegated_chat_audit_body(
@@ -1257,6 +1239,17 @@ pub async fn audit_middleware(request: Request, next: Next) -> Response {
                 )
             });
 
+            let permission = audited_permission(&http_method, &path, &query_params);
+            let action = audit_marks::change_action(
+                &http_method,
+                permission.as_ref().and_then(|permission| permission.audit),
+                response.status(),
+                change.as_ref(),
+            );
+            let keeps_state = !drops_audit_body(&http_method, &path, route.as_deref());
+            let routed = route_object(permission.as_ref(), &query_params, &path, route.as_deref());
+            let object = change_object(routed, change, keeps_state);
+            let v2 = request_audit_fields(&ctx, action, object);
             audit(AuditMessage {
                 login_ip,
                 user_agent,
@@ -1271,7 +1264,7 @@ pub async fn audit_middleware(request: Request, next: Next) -> Response {
                     http_query_params: query_params,
                     http_response_code: response.status().as_u16(),
                     error_msg,
-                    trace_id,
+                    trace_id: Some(trace_id),
                 },
                 delegated,
                 fleet_id: named.as_ref().and_then(|n| n.fleet_id.clone()),
@@ -1283,6 +1276,7 @@ pub async fn audit_middleware(request: Request, next: Next) -> Response {
                             o2_enterprise::enterprise::security::audit::SECURITY_TARGET.to_string()
                         })
                     }),
+                v2,
             })
             .await;
             if fleet_mutation(&http_method, &path) {
@@ -1291,10 +1285,126 @@ pub async fn audit_middleware(request: Request, next: Next) -> Response {
         }
         response
     } else {
-        let mut response = next.run(request).await;
+        let mut response = audit_ctx::scope(ctx, next.run(request)).await;
         response.headers_mut().remove(ERROR_HEADER);
         response
     }
+}
+
+/// The caller every change this request makes is recorded as; a delegated token is an agent.
+#[cfg(feature = "enterprise")]
+fn request_audit_ctx(request: &Request) -> AuditCtx {
+    let user = request
+        .headers()
+        .get("user_id")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default();
+    let trace_id = config::ider::generate_trace_id();
+    let Some(caller) = request.extensions().get::<DelegatedCaller>() else {
+        let path = audited_path(request.uri());
+        let columns: Vec<&str> = path.split('/').collect();
+        let (org, method) = (org_from_path(&columns), request.method().as_str());
+        let now = now_micros() / 1_000_000;
+        if let Some(session) =
+            audit_marks::assistant_session(request.headers(), org, method, &path, now)
+        {
+            return AuditCtx {
+                on_behalf_of: Some(user.to_string()),
+                agent_session_id: Some(session),
+                ..AuditCtx::new(ActorKind::AiAgent, "assistant", Channel::Api, trace_id)
+            };
+        }
+        let channel = audit_marks::session_channel(request.headers());
+        return AuditCtx::user(user, channel, trace_id);
+    };
+    let (agent, channel) = if caller.is_slack_action() {
+        ("slack", Channel::Slack)
+    } else if caller.is_autoresolve_run() {
+        ("autoresolve", Channel::Api)
+    } else {
+        (caller.scope.as_str(), Channel::Api)
+    };
+    AuditCtx {
+        on_behalf_of: Some(user.to_string()),
+        ..AuditCtx::new(ActorKind::AiAgent, agent, channel, trace_id)
+    }
+}
+
+/// The v2 columns of a request row: its actor, and what it changed when it changed something.
+#[cfg(feature = "enterprise")]
+fn request_audit_fields(
+    ctx: &AuditCtx,
+    action: Option<ChangeAction>,
+    object: AuditFieldsV2,
+) -> AuditFieldsV2 {
+    AuditFieldsV2 {
+        actor_kind: Some(ctx.actor_kind),
+        actor: Some(ctx.actor.clone()),
+        channel: Some(ctx.channel),
+        on_behalf_of: ctx.on_behalf_of.clone(),
+        agent_session_id: ctx.agent_session_id.clone(),
+        action,
+        ..object
+    }
+}
+
+/// The object from the handler's `AuditChange`, else as the route's authorization resolves it;
+/// `before`/`after` are kept redacted unless the route or object holds credentials.
+#[cfg(feature = "enterprise")]
+fn change_object(
+    routed: Option<(String, Option<String>)>,
+    change: Option<AuditChange>,
+    keeps_state: bool,
+) -> AuditFieldsV2 {
+    let change = change.unwrap_or_default();
+    let credential = change.object_type.is_some_and(|t| t.is_credential_family());
+    let state = |value: Option<serde_json::Value>| {
+        value
+            .filter(|_| keeps_state && !credential)
+            .map(o2_enterprise::enterprise::common::auditor::redacted_state)
+    };
+    AuditFieldsV2 {
+        object_type: change
+            .object_type
+            .map(|t| t.to_string())
+            .or_else(|| routed.as_ref().map(|(t, _)| t.clone())),
+        object_id: change.object_id.or_else(|| routed.and_then(|(_, id)| id)),
+        reason: change.reason,
+        before: state(change.before),
+        after: state(change.after),
+        ..Default::default()
+    }
+}
+
+/// The route's permission entry, resolved as the authorization check resolves it.
+#[cfg(feature = "enterprise")]
+fn audited_permission(method: &Method, path: &str, query: &str) -> Option<ResolvedRoute> {
+    let path_columns: Vec<&str> = path.trim_end_matches('/').split('/').collect();
+    let org_id = org_from_path(&path_columns);
+    let folder = url::form_urlencoded::parse(query.as_bytes())
+        .find(|(name, _)| name == "folder")
+        .map_or_else(
+            || config::meta::folder::DEFAULT_FOLDER.to_owned(),
+            |(_, folder)| folder.into_owned(),
+        );
+    resolve_permission(&path_columns, method.as_str(), org_id, &folder, None)
+}
+
+/// The object a route names, from its path and as its permission entry resolves it.
+#[cfg(feature = "enterprise")]
+fn route_object(
+    permission: Option<&ResolvedRoute>,
+    query: &str,
+    path: &str,
+    route: Option<&str>,
+) -> Option<(String, Option<String>)> {
+    let checked = permission.filter(|permission| !permission.bypass_check);
+    let authz = checked.map(|permission| (permission.o2_type.as_str(), permission.use_all_org));
+    // An org-wide route names the org, not a stream, so it takes no stream type.
+    let stream_type = checked
+        .filter(|permission| !permission.use_all_org)
+        .map(|_| audit_marks::query_stream_type(query));
+    audit_marks::request_object(path, route, authz, stream_type.as_deref())
 }
 
 #[cfg(not(feature = "enterprise"))]
@@ -1916,7 +2026,8 @@ fn autoresolve_routes(router: Router) -> Router {
         .route("/v2/{org_id}/autoresolve/runs/{run_id}/steps/{step_id}/result", post(autoresolve::internal::post_step_result))
         .route("/v2/{org_id}/autoresolve/saved", get(autoresolve::saved::list_saved).post(autoresolve::saved::create_saved))
         .route("/v2/{org_id}/autoresolve/saved/{autoresolve_id}", get(autoresolve::saved::get_saved).put(autoresolve::saved::update_saved).delete(autoresolve::saved::delete_saved))
-        .route("/v2/{org_id}/autoresolve/saved/{autoresolve_id}/trigger", post(autoresolve::saved::set_saved_trigger))
+        .route("/v2/{org_id}/autoresolve/saved/{autoresolve_id}/triggers", post(autoresolve::saved::add_saved_trigger))
+        .route("/v2/{org_id}/autoresolve/saved/{autoresolve_id}/triggers/{trigger_id}", put(autoresolve::saved::set_saved_trigger_enabled).delete(autoresolve::saved::remove_saved_trigger))
         .route("/v2/{org_id}/autoresolve/saved/{autoresolve_id}/run", post(autoresolve::saved::run_saved))
         .route("/v2/{org_id}/autoresolve/saved/{autoresolve_id}/corrections", get(autoresolve::saved::list_corrections))
         .route("/v2/{org_id}/autoresolve/saved/{autoresolve_id}/corrections/{correction_id}", delete(autoresolve::saved::remove_correction))
@@ -3262,6 +3373,16 @@ fn telemetry_advisor_routes() -> Router {
             get(telemetry_advisor::list_advisor_ignores).post(telemetry_advisor::ignore_advisor_finding),
         )
         .route("/{org_id}/advisor/ignores/{ignore_id}", delete(telemetry_advisor::restore_advisor_finding))
+        .route(
+            "/{org_id}/advisor/rules",
+            get(telemetry_advisor::list_advisor_rules).post(telemetry_advisor::track_advisor_rule),
+        )
+        .route("/{org_id}/advisor/rules/preview", post(telemetry_advisor::preview_advisor_rule))
+        .route("/{org_id}/advisor/rules/fleet-targets", get(telemetry_advisor::list_advisor_fleet_targets))
+        .route("/{org_id}/advisor/rules/fleet-diff", post(telemetry_advisor::diff_advisor_fleet_edit))
+        .route("/{org_id}/advisor/rules/apply", post(telemetry_advisor::apply_advisor_rule))
+        .route("/{org_id}/advisor/rules/{rule_id}", delete(telemetry_advisor::stop_tracking_advisor_rule))
+        .route("/{org_id}/advisor/rules/{rule_id}/effect", get(telemetry_advisor::get_advisor_rule_effect))
 }
 
 /// Security case, triage and detection tuning routes.
@@ -3300,7 +3421,6 @@ fn search_routes() -> Router {
 #[cfg_attr(not(feature = "enterprise"), allow(unused_variables))]
 fn search_routes_with(llm_eval: bool) -> Router {
     let stream_routes = Router::new()
-        .route("/{org_id}/{stream_names}/_around_multi", get(search::multi_streams::around_multi))
         .route("/{org_id}/{stream_name}/traces/{trace_id}/details", get(traces::details::get_trace_details));
     let stream_routes = with_secrets_stream_aliases(stream_routes, &SECRETS_SEARCH_SUFFIXES);
     let router = stream_routes
@@ -3444,6 +3564,14 @@ fn oncall_routes(router: Router) -> Router {
             get(oncall::list_members)
                 .post(oncall::add_member)
                 .delete(oncall::remove_member),
+        )
+        .route(
+            "/{org_id}/oncall/teams/{team_id}/delete-blocker",
+            get(oncall::get_team_delete_blocker),
+        )
+        .route(
+            "/{org_id}/oncall/leave-impact",
+            get(oncall::get_leave_impact),
         )
         .route(
             "/{org_id}/oncall/teams/{team_id}/schedule",
@@ -4074,7 +4202,8 @@ fn router_node_routes() -> Router {
     let router_routes = router_routes.layer(
         o2_ratelimit::middleware::RateLimitLayer::new_with_extractor(Some(
             crate::router::ratelimit::resource_extractor::default_extractor,
-        )),
+        ))
+        .with_skip(crate::router::ratelimit::skip_list::is_skipped),
     );
 
     // basic_routes are at root level (not under base_uri)
@@ -5366,6 +5495,40 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn a_synthetics_runner_s_own_calls_skip_the_audit_but_check_edits_do_not() {
+        for (method, route, path, skipped) in [
+            (Method::POST, "/jobs/lease", "/jobs/lease", true),
+            (Method::POST, "/jobs/resolve", "/jobs/resolve", true),
+            (Method::POST, "/jobs/ack", "/jobs/ack", true),
+            (
+                Method::POST,
+                "/jobs/artifact-urls",
+                "/jobs/artifact-urls",
+                true,
+            ),
+            (Method::POST, "/jobs/upload", "/jobs/upload", true),
+            (Method::POST, "/agent/register", "/agent/register", true),
+            (Method::POST, "/agent/heartbeat", "/agent/heartbeat", true),
+            (Method::POST, "", "", false),
+            (Method::DELETE, "", "", false),
+            (Method::PUT, "/{id}", "/jobs", false),
+            (Method::DELETE, "/{id}", "/agent", false),
+            (Method::GET, "/{id}/runs", "/jobs/runs", false),
+            (Method::POST, "/variables", "/variables", false),
+            (Method::GET, "/agent-setup", "/agent-setup", false),
+        ] {
+            let route = format!("/api/{{org_id}}/synthetics{route}");
+            let path = format!("default/synthetics{path}");
+            assert_eq!(
+                skips_audit(&method, &path, Some(&route)),
+                skipped,
+                "{method} {route}"
+            );
+        }
+    }
+
     #[test]
     fn audit_body_redacts_secret_fields_at_any_depth() {
         let body = audited(
@@ -5408,18 +5571,34 @@ mod tests {
 
     #[test]
     fn audit_body_keeps_the_route_level_rules() {
-        assert_eq!(
-            audited(
+        const DROPPED: &str = "[REDACTED: secret write]";
+        let cipher_key = r#"{"name":"k1","key":{"store":{"type":"local","local":"key-1"}}}"#;
+        for (method, path, body, want) in [
+            (
                 Method::PUT,
                 "api/org/prompts/settings/secret",
-                r#"{"secret":"x"}"#
+                r#"{"secret":"x"}"#,
+                DROPPED,
             ),
-            "[REDACTED: secret write]"
-        );
-        assert_eq!(
-            audited(Method::POST, "api/org/settings/logo", "png"),
-            "cG5n"
-        );
+            (Method::POST, "license", r#"{"key":"lic-1"}"#, DROPPED),
+            (Method::POST, "org/cipher_keys", cipher_key, DROPPED),
+            (Method::PUT, "api/org/cipher_keys/k1", cipher_key, DROPPED),
+            (
+                Method::DELETE,
+                "org/cipher_keys/bulk",
+                r#"{"ids":["k1"]}"#,
+                r#"{"ids":["k1"]}"#,
+            ),
+            (
+                Method::POST,
+                "license/refresh",
+                r#"{"key":"k"}"#,
+                r#"{"key":"k"}"#,
+            ),
+            (Method::POST, "api/org/settings/logo", "png", "cG5n"),
+        ] {
+            assert_eq!(audited(method.clone(), path, body), want, "{method} {path}");
+        }
     }
 
     #[tokio::test]
@@ -6696,29 +6875,6 @@ mod tests {
         let post = &spec["paths"]["/api/{org_id}/alerts/destinations/jira/setup"]["post"];
         assert_eq!(post["operationId"], "JiraDestinationSetup", "{post}");
         assert!(post["responses"]["403"].is_object(), "{post}");
-    }
-
-    #[test]
-    fn query_history_list_publishes_both_response_shapes() {
-        let spec = serde_json::to_value(super::openapi::ApiDoc::openapi()).unwrap();
-        let ok = &spec["paths"]["/api/{org_id}/query_history"]["get"]["responses"]["200"];
-        assert_eq!(
-            ok["content"]["application/json"]["schema"]["$ref"],
-            "#/components/schemas/QueryHistoryListResponse"
-        );
-        let shapes = spec["components"]["schemas"]["QueryHistoryListResponse"]["oneOf"]
-            .as_array()
-            .expect("the list response is a oneOf");
-        let shapes = serde_json::to_string(shapes).unwrap();
-        assert!(
-            shapes.contains("#/components/schemas/QueryHistoryEntry"),
-            "{shapes}"
-        );
-        assert!(shapes.contains("\"type\":\"array\""), "{shapes}");
-        assert!(
-            shapes.contains("#/components/schemas/QueryHistoryCountResponse"),
-            "{shapes}"
-        );
     }
 
     #[cfg(feature = "enterprise")]

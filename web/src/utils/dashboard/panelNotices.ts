@@ -22,12 +22,14 @@ import type { TreemapNotice } from "./convertTreemapData";
 import type { FunnelNotice } from "./convertFunnelData";
 import type { FlameGraphNotice } from "./convertFlameGraphPanelData";
 import type { BoxplotNotice } from "./convertBoxplotData";
+import type { HostmapNotice } from "./convertHostmapData";
 import type { PanelDiagnostics, SeriesLimitInfo } from "./panelDiagnostics";
 
 export type PanelNoticeId =
   | "function-error"
   | "series-cap"
   | "unmatched-regions"
+  | "unmapped-text"
   | "ignored-queries"
   | "return-links"
   | "skipped-rows"
@@ -61,6 +63,7 @@ export interface PanelNoticeInput {
   funnelNotice?: FunnelNotice | null;
   flameGraphNotice?: FlameGraphNotice | null;
   boxplotNotice?: BoxplotNotice | null;
+  hostmapNotice?: HostmapNotice | null;
   serverPartial?: boolean;
   partialReasons?: string[];
   interrupted?: boolean;
@@ -262,6 +265,20 @@ export const buildPanelNotices = (input: PanelNoticeInput, t: TranslateFn): Pane
   if (input.seriesLimit || input.seriesLimitMessage) notices.push(seriesCapNotice(input, t));
 
   if (input.regionJoin) notices.push(unmatchedRegionsNotice(input.regionJoin, t));
+
+  const unmappedText = input.hostmapNotice?.unmappedText ?? 0;
+  if (unmappedText) {
+    const count = addCommasToNumber(unmappedText);
+    notices.push({
+      id: "unmapped-text",
+      tone: "warning",
+      icon: "text-fields",
+      chipLabel: t("dashboard.panelErrorButtons.unmappedTextChip", { count }, unmappedText),
+      title: t("dashboard.panelErrorButtons.unmappedTextTitle"),
+      body: t("dashboard.panelErrorButtons.unmappedTextBody", { count }, unmappedText),
+      details: [],
+    });
+  }
 
   const ignoredQueries =
     (input.funnelNotice?.ignoredQueries ?? 0) +

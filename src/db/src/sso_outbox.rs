@@ -855,9 +855,9 @@ mod tests {
             };
             queue.down.store(!lose_lease, Ordering::SeqCst);
             let replica = Replica::Put(key.clone(), link(Some(3)));
-            // Another key's lock stands in for the expired lease on this one.
+            // A domain lock stands in for the lost lease; a key lock may share this key's stripe.
             let lease = format!("{key}-lease");
-            let lease = [LockKey::Key(&lease)];
+            let lease = [LockKey::Domain(&lease)];
             let writer = crate::sso_lock::serialized(
                 &lease,
                 replicate(&key, write, replica.clone(), queue.emit()),

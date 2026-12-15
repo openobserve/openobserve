@@ -49,7 +49,8 @@ import {
 } from "./heatmapDefaults";
 import { sharedHeatmapTimeAxis } from "./heatmapTimeAxis";
 import { applyPieDonutLegendLayout } from "./legendConfiguration";
-import { isTimeSeries, isTimeStamp } from "./dateTimeUtils";
+import { isTimeSeries, isTimeStamp, sharedBucketFormat } from "./dateTimeUtils";
+import type { BucketLabel } from "./sqlTimeSeriesConverter";
 import { fitStackedAxisBounds } from "./stackTotals";
 import { mergeBarTrackMax, pinBarTrackAxesPerCell } from "./barTrack";
 import { breakdownValueLabel, categoryAxisLabel } from "./sqlProcessData";
@@ -360,6 +361,7 @@ export const convertMultiSQLData = async (
   loading?: any,
   // Metric sparkline: per-query histogram hits (aligned with searchQueryData).
   sparklineData?: any,
+  autoTooltipTimeFormat = false,
 ) => {
   if (!Array.isArray(searchQueryData) || searchQueryData.length === 0) {
     // this sets a blank object until it loads
@@ -415,12 +417,20 @@ export const convertMultiSQLData = async (
         annotations,
         loading,
         Array.isArray(sparklineData) ? sparklineData[i] : undefined,
+        autoTooltipTimeFormat,
       ),
     );
     // A bar gauge labels and orders each bar by the query it came from, after the dials are merged.
     if (panelSchema.type === "gauge") {
       options.at(-1)?.options?.series?.forEach((gauge: { _queryIndex?: number }) => {
         gauge._queryIndex = panelQueryIndex;
+      });
+    }
+    // The tagging after the merge never reaches a metric cell: several results return from the metric
+    // merge first, and a lone result's cell has no series name, so it reads as an annotation.
+    if (panelSchema.type === "metric") {
+      options.at(-1)?.options?.series?.forEach((cell: { _queryIndex?: number }) => {
+        cell._queryIndex = i;
       });
     }
   }
@@ -739,6 +749,15 @@ export const convertMultiSQLData = async (
   if (mergedSeriesLimit && options[0]) {
     options[0].extras = { ...options[0].extras, ...mergedSeriesLimit };
   }
+  // The frame's tooltip names every query's points, so it shortens a time only as far as all of them allow.
+  const frameLabel = options.length > 1 ? options[0]?.extras?.bucketLabel : undefined;
+  if (frameLabel) {
+    frameLabel.format = sharedBucketFormat(
+      options.flatMap(
+        (opt: { extras?: { bucketLabel?: BucketLabel } }) => opt?.extras?.bucketLabel?.format ?? [],
+      ),
+    );
+  }
 
   // C3: X-axis merge + reindex for time-series charts
   const isHorizontal = chartType === "h-bar" || chartType === "h-stacked";
@@ -1033,6 +1052,7 @@ export const convertSQLData = async (
   loading?: any,
   // Metric sparkline: histogram hits for this query (fed to the sparkline trend).
   sparklineData?: any,
+  autoTooltipTimeFormat = false,
 ) => {
   return convertSQLChartData(
     panelSchema,
@@ -1046,5 +1066,6 @@ export const convertSQLData = async (
     annotations,
     loading,
     sparklineData,
+    autoTooltipTimeFormat,
   );
 };

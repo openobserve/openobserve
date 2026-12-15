@@ -88,8 +88,16 @@ vi.mock("@/services/alert_destination", async (importOriginal) => {
     },
   });
 });
+vi.mock("@/services/autoresolve", async (importOriginal) => {
+  const { overlayServiceMock } = await import("@/test/unit/helpers/mockService");
+  return overlayServiceMock(await importOriginal(), { default: { listSaved: vi.fn() } });
+});
 
 import AlertList from "@/components/alerts/AlertList.vue";
+import AlertListAutoResolveAction from "@/components/alerts/AlertListAutoResolveAction.vue";
+import AutoResolveService from "@/services/autoresolve";
+import { autoresolveSaved, autoresolveSavedTrigger } from "@/test/unit/fixtures/autoresolveSaved";
+import { axiosReply } from "@/test/unit/helpers/mockService";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import { TOOLTIP_DELAY_MS } from "@/lib/styles/motion";
 import config from "@/aws-exports";
@@ -267,9 +275,24 @@ async function mountAlertList({ renderTable = true, realFolders = false, keepRou
         ODrawer: ODrawerStub,
         ConfirmDialog: {
           name: "ConfirmDialog",
-          props: ["modelValue", "title", "message", "messageKeypath", "messageName", "okVariant"],
+          props: [
+            "modelValue",
+            "title",
+            "message",
+            "messageKeypath",
+            "messageName",
+            "warningMessage",
+            "okVariant",
+          ],
           emits: ["update:ok", "update:cancel", "update:modelValue"],
           template: '<div class="confirm-dialog-stub" :data-open="modelValue"></div>',
+        },
+        AlertAutoResolveDrawer: {
+          name: "AlertAutoResolveDrawer",
+          props: ["open", "alert", "canAct"],
+          emits: ["update:open"],
+          template:
+            '<div data-test="alert-autoresolve-drawer-stub" :data-open="open" :data-alert="alert.id"></div>',
         },
         // Real reka-ui toggle groups slow every mount, and this file mounts 70 times — enough to push borderline tests past their timeouts.
         OToggleGroup: {
@@ -3683,6 +3706,13 @@ describe("AlertList - ODialog/ODrawer migration", () => {
       expect(row.alert_id).toBe("composite-1");
     });
 
+    // The row's count reads this key; the dashboards Alert list keeps its own children count.
+    it("counts a composite's sub-alerts, one in the singular", () => {
+      const t = i18n.global.t as (key: string, named: Record<string, unknown>) => string;
+      expect(t("alerts.composite.subAlertCount", { count: 1 })).toBe("1 sub-alert");
+      expect(t("alerts.composite.subAlertCount", { count: 3 })).toBe("3 sub-alerts");
+    });
+
     it("exposes Composite as a distinct list filter", async () => {
       const wrapper: any = await mountAlertList();
       await waitData(wrapper);
@@ -4805,6 +4835,102 @@ describe("AlertList - first run and the alert library", () => {
     );
   });
 
+  const setupSteps = (wrapper: any) => wrapper.find('[data-test="alert-list-setup-steps"]');
+  // mountEmpty only empties the table; first run means the folder itself holds no alert.
+  const mountFirstRun = async () => {
+    const wrapper = await mountEmpty();
+    (alertsSvc.listByFolderId as any).mockResolvedValue({ data: { list: [] } });
+    await wrapper.vm.getAlertsFn(store, "default", "", true, "", true);
+    await wrapper.vm.refreshDestination();
+    await flushPromises();
+    return wrapper;
+  };
+  const stepDone = (wrapper: any) =>
+    wrapper.findAllComponents({ name: "OStep" }).map((s: any) => s.props("done"));
+
+  it("walks a first-run org through Template, Destination and Alert, Destination next", async () => {
+    destinationsSvc.list.mockResolvedValue({ data: [] } as any);
+    const wrapper = await mountFirstRun();
+    expect(setupSteps(wrapper).exists()).toBe(true);
+    expect(wrapper.findComponent({ name: "OStepper" }).props("modelValue")).toBe(2);
+    expect(stepDone(wrapper)).toEqual([true, false, false]);
+    expect(setupSteps(wrapper).text()).toContain(
+      "Optional. The alert still runs and records its history, but no destination is notified.",
+    );
+
+    const push = vi.spyOn(wrapper.vm.router, "push").mockResolvedValue(undefined);
+    await wrapper.find('[data-test="alert-list-setup-new-destination"]').trigger("click");
+    expect(push).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: "alertDestinations",
+        query: expect.objectContaining({ action: "add" }),
+      }),
+    );
+  });
+
+  it("ticks Destination once the org has one and moves on to the alert", async () => {
+    destinationsSvc.list.mockResolvedValue({ data: [{ name: "ops-email" }] } as any);
+    const wrapper = await mountFirstRun();
+
+    expect(wrapper.findComponent({ name: "OStepper" }).props("modelValue")).toBe(3);
+    expect(stepDone(wrapper)).toEqual([true, true, false]);
+    expect(wrapper.find('[data-test="alert-list-setup-new-destination"]').exists()).toBe(false);
+  });
+
+  // The type tabs read only their own type, so an empty one is no proof the folder is empty.
+  it("shows no setup steps on an empty type tab of a folder that holds other alerts", async () => {
+    const wrapper: any = await mountList();
+    await wrapper.vm.refreshDestination();
+    (alertsSvc.listByFolderId as any).mockResolvedValue({ data: { list: [] } });
+    await wrapper.vm.onAlertTabChange("composite");
+    await flushPromises();
+
+    expect(wrapper.vm.activeTab).toBe("composite");
+    expect(emptyState(wrapper)?.exists()).toBe(true);
+    expect(setupSteps(wrapper).exists()).toBe(false);
+  });
+
+  it("claims no setup step while the destination list is still loading", async () => {
+    queryClient.clear();
+    destinationsSvc.list.mockReturnValue(new Promise(() => {}) as any);
+    const wrapper = await mountFirstRun();
+
+    expect(emptyState(wrapper)?.exists()).toBe(true);
+    expect(setupSteps(wrapper).exists()).toBe(false);
+  });
+
+  it("claims no setup step when the role cannot read templates", async () => {
+    const wrapper = await mountFirstRun();
+    expect(setupSteps(wrapper).exists()).toBe(true);
+
+    templatesSvc.list.mockRejectedValue({ response: { status: 403 } });
+    await wrapper.vm.getTemplates(true);
+    await flushPromises();
+
+    expect(wrapper.find('[data-test="alert-list-create-template-text"]').exists()).toBe(false);
+    expect(setupSteps(wrapper).exists()).toBe(false);
+  });
+
+  it("claims no setup step when the role cannot read destinations", async () => {
+    const wrapper = await mountFirstRun();
+    expect(setupSteps(wrapper).exists()).toBe(true);
+
+    destinationsSvc.list.mockRejectedValue({ response: { status: 403 } });
+    await wrapper.vm.refreshDestination();
+    await flushPromises();
+
+    expect(emptyState(wrapper)?.exists()).toBe(true);
+    expect(setupSteps(wrapper).exists()).toBe(false);
+  });
+
+  it("shows no setup steps on a filtered empty list, or while the folder holds alerts", async () => {
+    const wrapper = await mountEmpty();
+    expect(setupSteps(wrapper).exists()).toBe(false);
+    wrapper.vm.filterQuery = "nothing-matches";
+    await flushPromises();
+    expect(setupSteps(wrapper).exists()).toBe(false);
+  });
+
   it("keeps the filtered empty state to Clear filters alone", async () => {
     const wrapper = await mountEmpty();
     wrapper.vm.filterQuery = "nothing-matches";
@@ -5178,5 +5304,213 @@ describe("AlertList - first run and the alert library", () => {
       expect(addAlertPushes(push)).toHaveLength(1);
       expect(toast).not.toHaveBeenCalled();
     });
+  });
+});
+
+describe("AlertList - AutoResolve", () => {
+  const autoresolveSvc = vi.mocked(AutoResolveService);
+  const SCHEDULED = "Scheduled Alert A";
+  const REAL_TIME = "RealTime Alert B";
+  const DRAWER = '[data-test="alert-autoresolve-drawer-stub"]';
+  const wrench = (name: string) => `[data-test="alert-list-${name}-autoresolve"]`;
+  const chip = (name: string) => `[data-test="alert-list-${name}-autoresolve-chip"]`;
+  const zoConfig = store.state.zoConfig as Record<string, unknown>;
+  let before = { isEnterprise: config.isEnterprise, zoConfig: { ...zoConfig } };
+
+  const onAlert1 = (id: string, name: string) =>
+    autoresolveSaved({
+      id,
+      name,
+      triggers: [autoresolveSavedTrigger({ id: `t-${id}`, alert_id: "alert-1" })],
+    });
+  const SAVED = [
+    onAlert1("s1", "Restart payments pods"),
+    onAlert1("s2", "Page the payments lead"),
+    autoresolveSaved({ id: "s3", name: "Starts from no alert" }),
+  ];
+
+  const mountList = async (saved: unknown = SAVED) => {
+    if (saved instanceof Error) autoresolveSvc.listSaved.mockRejectedValue(saved);
+    else autoresolveSvc.listSaved.mockResolvedValue(axiosReply({ autoresolve: saved }));
+    const wrapper = await mountAlertList();
+    await waitData(wrapper);
+    return wrapper;
+  };
+  const refused = (status: number) => Object.assign(new Error("refused"), { response: { status } });
+
+  beforeEach(() => {
+    before = { isEnterprise: config.isEnterprise, zoConfig: { ...zoConfig } };
+    config.isEnterprise = "true";
+    zoConfig.autoresolve_enabled = true;
+    queryClient.clear();
+  });
+
+  afterEach(() => {
+    config.isEnterprise = before.isEnterprise;
+    for (const key of Object.keys(zoConfig)) if (!(key in before.zoConfig)) delete zoConfig[key];
+    Object.assign(zoConfig, before.zoConfig);
+    queryClient.clear();
+  });
+
+  it("counts the AutoResolves of each alert from one read of the saved list", async () => {
+    const wrapper = await mountList();
+
+    expect(autoresolveSvc.listSaved.mock.calls).toEqual([["default", undefined, true]]);
+    expect(wrapper.find(chip(SCHEDULED)).text()).toBe("2");
+    expect(wrapper.find(chip(SCHEDULED)).attributes("aria-label")).toBe(
+      "2 AutoResolves start from this alert: Restart payments pods and Page the payments lead",
+    );
+    expect(wrapper.find(chip("Scheduled Alert C")).exists()).toBe(false);
+    expect(wrapper.find(chip(REAL_TIME)).exists()).toBe(false);
+  });
+
+  it.each([
+    ["an OSS build", "false", true],
+    ["autoresolve_enabled is off", "true", false],
+  ])("draws no wrench and no chip, and reads nothing, when %s", async (_case, ent, flag) => {
+    config.isEnterprise = ent;
+    zoConfig.autoresolve_enabled = flag;
+    const wrapper = await mountList();
+
+    expect(autoresolveSvc.listSaved).not.toHaveBeenCalled();
+    expect(wrapper.find(wrench(SCHEDULED)).exists()).toBe(false);
+    expect(wrapper.find(chip(SCHEDULED)).exists()).toBe(false);
+    expect(wrapper.find(`[data-test="alert-list-${SCHEDULED}-update-alert"]`).exists()).toBe(true);
+  });
+
+  it.each([403, 404])(
+    "draws nothing of AutoResolve when the read is refused with %i",
+    async (status) => {
+      const wrapper = await mountList(refused(status));
+
+      expect(wrapper.find(chip(SCHEDULED)).exists()).toBe(false);
+      expect(wrapper.find(wrench(SCHEDULED)).exists()).toBe(false);
+      expect(wrapper.find(`[data-test="alert-list-${SCHEDULED}-update-alert"]`).exists()).toBe(
+        true,
+      );
+      expect(wrapper.find(DRAWER).exists()).toBe(false);
+    },
+  );
+
+  it("keeps the wrench, without chips, when the read fails for another reason", async () => {
+    const wrapper = await mountList(refused(500));
+
+    expect(wrapper.find(chip(SCHEDULED)).exists()).toBe(false);
+    expect(wrapper.find(wrench(SCHEDULED)).attributes("disabled")).toBeUndefined();
+  });
+
+  it("the wrench sits in each row's actions and is disabled on a real-time row, with the reason", async () => {
+    const wrapper = await mountList();
+
+    expect(wrapper.find(wrench(SCHEDULED)).attributes("disabled")).toBeUndefined();
+    expect(wrapper.find(wrench(SCHEDULED)).attributes("aria-label")).toBe("AutoResolve");
+    expect(wrapper.find(wrench(REAL_TIME)).attributes("disabled")).toBeDefined();
+    const action = wrapper
+      .findAllComponents(AlertListAutoResolveAction)
+      .find((candidate) => candidate.props("name") === REAL_TIME);
+    expect(action?.findComponent(OTooltip).props("content")).toBe(
+      "AutoResolve starts from scheduled alerts.",
+    );
+  });
+
+  it.each([
+    ["an anomaly row", { type: "anomaly", is_real_time: "anomaly" }],
+    ["a composite row", { alert_type: "Composite", is_real_time: "composite" }],
+  ])("the wrench is disabled on %s", async (_case, fields) => {
+    const wrapper = await mountList();
+    const row = {
+      ...wrapper.vm.filteredResults[0],
+      alert_id: "x-1",
+      uuid: "x-1",
+      name: "Other",
+      ...fields,
+    };
+    wrapper.vm.filteredResults = [...wrapper.vm.filteredResults, row];
+    await flushPromises();
+
+    expect(wrapper.find(wrench("Other")).attributes("disabled")).toBeDefined();
+  });
+
+  it("the wrench is disabled exactly when the row's Edit is", async () => {
+    zoConfig.build_type = "enterprise";
+    zoConfig.anomaly_detection_enabled = true;
+    zoConfig.features = { anomaly_detection: "locked" };
+    const wrapper = await mountList();
+    const slo = {
+      ...wrapper.vm.filteredResults[0],
+      alert_id: "slo-1",
+      uuid: "slo-1",
+      name: "SLO burn",
+      type: "slo",
+    };
+    wrapper.vm.filteredResults = [...wrapper.vm.filteredResults, slo];
+    await flushPromises();
+    const edit = (name: string) => wrapper.find(`[data-test="alert-list-${name}-update-alert"]`);
+
+    expect(edit("SLO burn").attributes("disabled")).toBeDefined();
+    expect(wrapper.find(wrench("SLO burn")).attributes("disabled")).toBeDefined();
+    expect(edit(SCHEDULED).attributes("disabled")).toBeUndefined();
+    expect(wrapper.find(wrench(SCHEDULED)).attributes("disabled")).toBeUndefined();
+  });
+
+  it("the wrench opens the drawer for that row's alert", async () => {
+    const wrapper = await mountList();
+    expect(wrapper.find(DRAWER).exists()).toBe(false);
+
+    await wrapper.find(wrench("Scheduled Alert C")).trigger("click");
+
+    const drawer = wrapper.findComponent({ name: "AlertAutoResolveDrawer" });
+    expect(drawer.props()).toMatchObject({
+      open: true,
+      alert: { id: "alert-3", name: "Scheduled Alert C", unsupported: false },
+      canAct: true,
+    });
+
+    drawer.vm.$emit("update:open", false);
+    await flushPromises();
+    expect(wrapper.findComponent({ name: "AlertAutoResolveDrawer" }).props("open")).toBe(false);
+  });
+
+  it("the count chip opens the same drawer", async () => {
+    const wrapper = await mountList();
+
+    await wrapper.find(chip(SCHEDULED)).trigger("click");
+
+    expect(wrapper.findComponent({ name: "AlertAutoResolveDrawer" }).props()).toMatchObject({
+      open: true,
+      alert: { id: "alert-1", name: SCHEDULED },
+    });
+  });
+
+  it("the delete dialog names the AutoResolves that start from the alert", async () => {
+    const wrapper = await mountList();
+    const warning = () =>
+      wrapper
+        .findAllComponents({ name: "ConfirmDialog" })
+        .find((dialog) => dialog.props("messageKeypath") === "alerts.deleteAlertMessage")
+        ?.props("warningMessage");
+
+    await wrapper.vm.showDeleteDialogFn({ row: wrapper.vm.filteredResults[0] });
+    expect(warning()).toBe(
+      "2 AutoResolves start from this alert: Restart payments pods and Page the payments lead. They stay saved and keep their other alerts. Nothing starts them from this alert again.",
+    );
+
+    await wrapper.vm.showDeleteDialogFn({ row: wrapper.vm.filteredResults[2] });
+    expect(warning()).toBeUndefined();
+  });
+
+  it("the clone dialog says AutoResolves are not copied, only when the source has any", async () => {
+    const wrapper = await mountList();
+    const note = '[data-test="to-be-clone-autoresolve-note"]';
+
+    await wrapper.vm.duplicateAlert(wrapper.vm.filteredResults[2]);
+    await flushPromises();
+    expect(wrapper.find(note).exists()).toBe(false);
+
+    await wrapper.vm.duplicateAlert(wrapper.vm.filteredResults[0]);
+    await flushPromises();
+    expect(wrapper.find(note).text()).toBe(
+      "AutoResolves are not copied. The clone starts with none. Attach one after it is saved.",
+    );
   });
 });

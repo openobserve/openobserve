@@ -103,7 +103,7 @@ pub struct ToolsetPatch {
 }
 
 /// `POST /api/{org_id}/ai/toolsets/{id}/test`; `error.message` is a fixed sentence.
-#[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ToolsetTestResult {
     pub ok: bool,
     pub duration_ms: u64,
@@ -111,7 +111,7 @@ pub struct ToolsetTestResult {
     pub error: Option<ToolsetTestError>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ToolsetTestError {
     pub code: String,
     pub message: String,
@@ -218,7 +218,7 @@ impl ToolsetUse {
 }
 
 /// Body of `_discover`: an unsaved config, or a saved toolset by `id` with unsaved `overrides`.
-#[derive(Default, Deserialize, utoipa::ToSchema)]
+#[derive(Default, Deserialize)]
 pub struct DiscoverRequest {
     #[serde(default)]
     pub id: Option<String>,
@@ -239,7 +239,7 @@ pub struct DiscoverRequest {
     pub timeout_seconds: Option<serde_json::Value>,
 }
 
-#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[derive(Debug, Serialize)]
 pub struct DiscoverResponse {
     pub tools: Vec<DiscoveredTool>,
 }
@@ -974,37 +974,6 @@ pub async fn patch(
     }
 }
 
-#[utoipa::path(
-    post,
-    path = "/{org_id}/ai/toolsets/{id}/test",
-    context_path = "/api",
-    tag = "AI",
-    operation_id = "TestAiToolset",
-    summary = "Check that an Autobot toolset works",
-    description = "Needs Update on the toolset; without role-based access, org admins and root \
-                   only. An MCP toolset is asked to list its tools with \
-                   its stored credentials; a skill toolset has its configuration \
-                   checked, since only Autobot runs it. Creates no chat, spends no \
-                   credit and never returns a secret or the server's own text: \
-                   `error.message` is a fixed sentence and every network failure is the \
-                   same `failed` with `duration_ms: 0`. The URL must not resolve to a \
-                   loopback, private, link-local, CGNAT or metadata address unless the \
-                   operator allows it with `ZO_SSRF_ALLOWED_CIDRS` / `ZO_SSRF_ALLOWED_HOSTS`; \
-                   no redirect is followed. The result becomes the toolset's status. At most \
-                   one test per toolset and one per user every 10 s on a node.",
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("id" = String, Path, description = "Toolset id (KSUID)"),
-    ),
-    security(("Authorization" = [])),
-    responses(
-        (status = 200, description = "Test result", body = ToolsetTestResult, content_type = "application/json"),
-        (status = 403, description = "No Update on the toolset, or not an org admin without role-based access", content_type = "application/json"),
-        (status = 404, description = "Toolset not found", content_type = "application/json"),
-        (status = 429, description = "Tested moments ago (`rate_limited`)", content_type = "application/json"),
-    ),
-    extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "create"})), ("x-o2-mcp" = json!({"enabled": false})))
-)]
 pub async fn test(
     Path((org_id, id)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,
@@ -1093,42 +1062,6 @@ pub async fn prebuilt(
 // Discover
 // ---------------------------------------------------------------------------
 
-#[utoipa::path(
-    post,
-    path = "/{org_id}/ai/toolsets/_discover",
-    context_path = "/api",
-    tag = "AI",
-    operation_id = "DiscoverAiToolsetTools",
-    summary = "List an MCP toolset's tools",
-    description = "Asks the MCP server, through the AI service, which tools it offers, \
-                   without saving anything. The body is either an unsaved config \
-                   (`name`, `url`, `headers`, `auth`, `timeout_seconds`; no secret may be `***`) or a \
-                   saved toolset's `id` with optional `overrides`, merged as a `PUT` would: \
-                   `***` keeps a stored secret unless a URL it is sent to changes. With OAuth \
-                   client credentials a token is requested first; `token_request_failed` carries the \
-                   token endpoint's `error` and `error_description`. A tool with \
-                   `name_too_long` has a full name `<toolset>_<tool>` no model is offered. \
-                   A saved toolset's `id` needs Update on it, an unsaved config needs Create; \
-                   without role-based access, org admins and root only. \
-                   Only available in enterprise deployments.",
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-    ),
-    request_body(
-        content = inline(DiscoverRequest),
-        description = "The MCP server to list",
-        content_type = "application/json",
-    ),
-    security(("Authorization" = [])),
-    responses(
-        (status = 200, description = "The server's tools", content_type = "application/json", body = DiscoverResponse),
-        (status = 400, description = "`{code, message}`: `url_refused`, `discovery_failed` or `token_request_failed`", content_type = "application/json"),
-        (status = 403, description = "No Update on the named toolset, no Create for an unsaved one, or not an org admin without role-based access", content_type = "application/json"),
-        (status = 404, description = "No MCP toolset with this id", content_type = "application/json"),
-        (status = 503, description = "`{code, message}`: `ai_service_unavailable` or `internal_secret_required`", content_type = "application/json"),
-    ),
-    extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "update"})), ("x-o2-mcp" = json!({"enabled": false})))
-)]
 pub async fn discover(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
@@ -1234,32 +1167,12 @@ pub(crate) async fn delete_toolset(org_id: String, id: String) -> Response {
         .into_response()
 }
 
-#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[derive(Debug, Serialize)]
 pub struct ResyncResponse {
     /// Messages sent: one per replicated toolset, plus one per delete of the last 30 days.
     pub published: usize,
 }
 
-#[utoipa::path(
-    post,
-    path = "/{org_id}/ai/toolsets/_resync",
-    context_path = "/api",
-    tag = "AI",
-    operation_id = "ResyncAiToolsets",
-    summary = "Re-send the org's Autobot toolsets to the other regions",
-    description = "Republishes every toolset not marked \"this region only\", without secret \
-                   values, plus the deletes of the last 30 days, so a region that missed changes \
-                   catches up. Adds and updates only; never deletes a row another region lacks. \
-                   Only available in enterprise deployments with super cluster enabled.",
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-    ),
-    security(("Authorization" = [])),
-    responses(
-        (status = 200, description = "Messages sent", content_type = "application/json", body = ResyncResponse),
-    ),
-    extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "update"})), ("x-o2-mcp" = json!({"enabled": false})))
-)]
 pub async fn resync(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
@@ -1645,6 +1558,7 @@ async fn audit_discovery(
         delegated: None,
         fleet_id: None,
         target: None,
+        v2: Default::default(),
     })
     .await;
 }

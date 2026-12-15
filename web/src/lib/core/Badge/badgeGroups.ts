@@ -187,6 +187,18 @@ export const BADGE_GROUPS = {
       unusedfield: { variant: "amber-soft", labelKey: "telemetryAdvisor.kind.unused_field" },
       indexremove: { variant: "blue-soft", labelKey: "telemetryAdvisor.kind.index_remove" },
       indexadd: { variant: "teal-soft", labelKey: "telemetryAdvisor.kind.index_add" },
+      indexaddfulltext: {
+        variant: "teal-soft",
+        labelKey: "telemetryAdvisor.kind.index_add_full_text",
+      },
+      queryusestrmatch: {
+        variant: "teal-soft",
+        labelKey: "telemetryAdvisor.kind.query_use_str_match",
+      },
+      queryusematchall: {
+        variant: "teal-soft",
+        labelKey: "telemetryAdvisor.kind.query_use_match_all",
+      },
       fieldcount: { variant: "blue-soft", labelKey: "telemetryAdvisor.kind.field_count" },
       sensitivefield: { variant: "error-soft", labelKey: "telemetryAdvisor.kind.sensitive_field" },
     },
@@ -638,6 +650,7 @@ export const BADGE_GROUPS = {
     mode: "dot",
     shape: "pill",
     values: {
+      waitinganalysis: { variant: "blue-soft", labelKey: "autoresolve.state.waitingAnalysis" },
       investigating: { variant: "blue-soft", labelKey: "autoresolve.state.investigating" },
       waitingapproval: { variant: "warning-soft", labelKey: "autoresolve.state.waitingApproval" },
       proceeding: { variant: "blue-soft", labelKey: "autoresolve.state.proceeding" },
@@ -674,17 +687,6 @@ export const BADGE_GROUPS = {
       wrongfix: { variant: "default-soft", labelKey: "autoresolve.correction.kind.wrongFix" },
       outofscope: { variant: "default-soft", labelKey: "autoresolve.correction.kind.outOfScope" },
       notfixed: { variant: "default-soft", labelKey: "autoresolve.correction.kind.notFixed" },
-    },
-    fallback: { variant: "default-soft" },
-  },
-
-  autoresolveTriggerState: {
-    mode: "dot",
-    shape: "pill",
-    values: {
-      on: { variant: "success-soft", labelKey: "autoresolve.saved.triggerState.on" },
-      off: { variant: "default-soft", labelKey: "autoresolve.saved.triggerState.off" },
-      paused: { variant: "warning-soft", labelKey: "autoresolve.saved.triggerState.paused" },
     },
     fallback: { variant: "default-soft" },
   },

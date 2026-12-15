@@ -147,31 +147,6 @@ async fn validate_ratelimit_updater(
     Ok(())
 }
 
-/// listApiModule
-
-#[utoipa::path(
-    get,
-    path = "/{org_id}/ratelimit/api_modules",
-    context_path = "/api",
-    tag = "Ratelimit",
-    operation_id = "listApiModule",
-    summary = "List API modules",
-    description = "Retrieves all available API modules that can have rate limiting rules applied. Used for configuring rate limits at the module level",
-    security(
-        ("Authorization"= [])
-    ),
-    params(
-        ("org_id" = String, Path, description = "Organization Name"),
-    ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = inline(Vec<String>)),
-        (status = 400, description = "Failure", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Ratelimit", "operation": "list"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn api_modules(Path(org_id): Path<String>) -> Response {
     #[cfg(feature = "enterprise")]
     {
@@ -205,33 +180,6 @@ pub async fn api_modules(Path(org_id): Path<String>) -> Response {
     }
 }
 
-/// listModuleRatelimitRule
-
-#[utoipa::path(
-    get,
-    path = "/{org_id}/ratelimit/module_list",
-    context_path = "/api",
-    tag = "Ratelimit",
-    operation_id = "listModuleRatelimitRule",
-    summary = "List module rate limit rules",
-    description = "Retrieves rate limiting rules applied at the organization module level, including thresholds and configurations for different API groups",
-    security(
-        ("Authorization"= [])
-    ),
-    params(
-        ("org_id" = String, Path, description = "Organization Name"),
-        ("org_id" = String, Query, description = "Organization Name"),
-        ("interval" = Option<String>, Query, description = "Time interval: second/minute/hour (default: second)"),
-    ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = Object),
-        (status = 400, description = "Failure", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Ratelimit", "operation": "list"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn list_module_ratelimit(
     Path(org_id): Path<String>,
     Query(query): Query<QueryParams>,
@@ -296,34 +244,6 @@ pub async fn list_module_ratelimit(
     }
 }
 
-/// listRoleRatelimitRule
-
-#[utoipa::path(
-    get,
-    path = "/{org_id}/ratelimit/role_list",
-    context_path = "/api",
-    tag = "Ratelimit",
-    operation_id = "listRoleRatelimitRule",
-    summary = "List role-based rate limit rules",
-    description = "Retrieves rate limiting rules applied to specific user roles within the organization, showing how different roles have different API usage limits",
-    security(
-        ("Authorization"= [])
-    ),
-    params(
-        ("org_id" = String, Path, description = "Organization Name"),
-        ("org_id" = String, Query, description = "Organization Name"),
-        ("user_role" = String, Query, description = "User Role Name"),
-        ("interval" = Option<String>, Query, description = "Time interval: second/minute/hour (default: second)"),
-    ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = Object),
-        (status = 400, description = "Failure", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Ratelimit", "operation": "list"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn list_role_ratelimit(
     Path(org_id): Path<String>,
     Query(query): Query<QueryParams>,
@@ -405,36 +325,6 @@ pub async fn list_role_ratelimit(
     }
 }
 
-/// UpdateRatelimitRule
-
-#[utoipa::path(
-    put,
-    path = "/{org_id}/ratelimit/update",
-    context_path = "/api",
-    tag = "Ratelimit",
-    operation_id = "UpdateRatelimitRule",
-    summary = "Update rate limit rules",
-    description = "Updates rate limiting rules for modules or user roles. Allows setting custom thresholds for different API operations and groups",
-    security(
-        ("Authorization"= [])
-    ),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("org_id" = String, Query, description = "Organization name"),
-        ("update_type" = String, Query, description = "Update Type"),
-        ("user_role" = Option<String>, Query, description = "UserRole name"),
-        ("interval" = Option<String>, Query, description = "Time interval: second/minute/hour (default: second)"),
-    ),
-    request_body(content = String, description = "json array", content_type = "application/json", example = json!({"Key Values": {"list": 0,"create": 0,"delete": 0,"get": 0},"Service Accounts": {"update": 0,"list": 0,"create": 0,"delete": 0,"get": 0}})),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = crate::common::meta::http::HttpResponse),
-        (status = 400, description = "Failure", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Ratelimit", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn update_ratelimit(
     Path(org_id): Path<String>,
     Query(query): Query<QueryParams>,

@@ -49,6 +49,7 @@ import useDashboardPanelData from "@/composables/dashboard/useDashboardPanel";
 import { requestFieldValues } from "@/composables/fieldValueStore";
 import { useI18nTyped } from "@/types/i18n";
 import { getScopeType } from "@/utils/dashboard/variables/variablesScopeUtils";
+import { streamTypeOfAlias } from "@/utils/dashboard/dashboardAutoQueryBuilder";
 import { toFilterFieldType, type FilterField } from "@/utils/query/filterBar";
 import FilterBuilder from "@/components/filterBar/FilterBuilder.vue";
 import {
@@ -138,7 +139,7 @@ const loadValues = async (key: string, search: string): Promise<string[]> => {
   const values = await requestFieldValues(
     {
       org: store.state.selectedOrganization.identifier,
-      streamType: currentQuery.value?.fields?.stream_type ?? "logs",
+      streamType: streamTypeOfAlias(currentQuery.value, column.streamAlias) ?? "logs",
       streamName,
     },
     column.field,

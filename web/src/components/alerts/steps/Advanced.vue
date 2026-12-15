@@ -167,7 +167,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 :options="priorityOptions"
                 :searchable="false"
                 clearable
-                width="xs"
+                width="md"
                 :placeholder="
                   oncallEnabled ? t('alerts.priorityUnsetPagesAs') : t('alerts.priorityUnset')
                 "

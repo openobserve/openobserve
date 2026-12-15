@@ -65,6 +65,7 @@ const RELATED = [
     trigger_kind: "incident",
     alert_id: "a1",
     alert_name: "Checkout 5xx",
+    alert_hidden: false,
     connections: [{ id: "c1", name: "GitHub" }],
   },
   {
@@ -74,6 +75,7 @@ const RELATED = [
     trigger_kind: "alert",
     alert_id: "a2",
     alert_name: "Payments down",
+    alert_hidden: false,
     connections: [],
   },
 ];
@@ -144,6 +146,16 @@ describe("IncidentAutoResolve", () => {
     expect(push).toHaveBeenCalledWith(runPage("run-1"));
   });
 
+  it("labels a run that waits for the incident's analysis, and it is the live run", async () => {
+    service.getIncident.mockResolvedValue(
+      incident({ run: { ...LIVE_RUN, state: "waiting_analysis" } }),
+    );
+    const w = await mountSection();
+
+    expect(w.find(sel("run")).text()).toContain("Waits for the incident analysis");
+    expect(w.find(sel("new-run")).attributes("disabled")).toBeDefined();
+  });
+
   it("Run starts the saved AutoResolve for this incident and opens its run", async () => {
     service.getIncident.mockResolvedValue(incident());
     service.runSaved.mockResolvedValue(axiosReply({ run_id: "run-9" }));
@@ -160,6 +172,21 @@ describe("IncidentAutoResolve", () => {
     await flushPromises();
     expect(service.runSaved).toHaveBeenCalledWith("default", "af-2", "inc-1");
     expect(push).toHaveBeenCalledWith(runPage("run-9"));
+  });
+
+  it("a saved AutoResolve of an alert the person cannot see says so and has no Run", async () => {
+    const unseen = { ...RELATED[1], id: "af-3", alert_id: "a3", alert_name: null };
+    service.getIncident.mockResolvedValue(
+      incident({ related: [RELATED[0], { ...unseen, alert_hidden: true }] }),
+    );
+    const w = await mountSection();
+
+    expect(w.findAll(sel("related-kind")).map((k) => k.text())).toEqual([
+      "Suggested for incidents from Checkout 5xx",
+      "Starts on an alert you cannot see",
+    ]);
+    expect(w.find(sel("run-af-1")).exists()).toBe(true);
+    expect(w.find(sel("run-af-3")).exists()).toBe(false);
   });
 
   it("a 409 says the server's sentence and reads the incident again", async () => {
@@ -204,8 +231,11 @@ describe("IncidentAutoResolve", () => {
     const input = w.find('[data-test="autoresolve-goal-box-input"] textarea');
     expect((input.element as HTMLTextAreaElement).value).toBe(suggested);
 
-    await w.find('[data-test="autoresolve-goal-box-start"]').trigger("click");
+    const start = w.find('[data-test="autoresolve-goal-box-start"]');
+    expect(start.text()).toBe("Start");
+    await start.trigger("click");
     await flushPromises();
+    expect(service.createSaved).not.toHaveBeenCalled();
     expect(service.startRun).toHaveBeenCalledWith("default", {
       goal: suggested,
       connection_ids: ["c1"],

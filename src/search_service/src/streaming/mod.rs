@@ -13,15 +13,15 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-//! The streaming search engine: plan the request, split its window into partitions, search
+//! The streaming search engine: resolve the request, split its window into partitions, search
 //! them in order sending each one's chunk, then send Done.
 
 pub mod collect;
 mod emit;
 mod multi;
 mod page;
-mod plan;
 mod progress;
+mod resolve;
 pub mod sorting;
 
 use std::time::Instant;
@@ -44,8 +44,8 @@ pub use self::multi::{QueryError, stream_multi_search};
 use self::{
     emit::Emitter,
     page::Pagination,
-    plan::{ChunkFinish, SearchPlan},
     progress::TimeProgress,
+    resolve::{ChunkFinish, ResolvedSearch},
     sorting::sort_unordered_chunk,
 };
 pub use crate::vrl::is_result_array_skip_vrl;
@@ -84,15 +84,15 @@ struct PartitionedSearch<'a> {
 }
 
 impl<'a> PartitionedSearch<'a> {
-    fn new(input: &'a SearchInput, emit: Emitter, plan: SearchPlan) -> Self {
+    fn new(input: &'a SearchInput, emit: Emitter, resolved: ResolvedSearch) -> Self {
         Self {
             input,
             emit,
-            finish: plan.chunk_finish,
-            vrl: plan.vrl,
+            finish: resolved.chunk_finish,
+            vrl: resolved.vrl,
             pagination: Pagination::new(&input.req),
             progress: TimeProgress::new((input.req.query.start_time, input.req.query.end_time)),
-            row_cap: plan.row_cap,
+            row_cap: resolved.row_cap,
             streaming_id: None,
             rows_cache: None,
             scan_size: 0,
@@ -355,15 +355,15 @@ pub async fn stream_search(
 
     let emit = Emitter::new(trace_id.clone(), sender).start().await;
 
-    let plan = match SearchPlan::build(&mut input).await {
-        Ok(plan) => plan,
+    let resolved = match ResolvedSearch::resolve(&mut input).await {
+        Ok(resolved) => resolved,
         Err(e) => {
-            log::error!("[SEARCH_STREAM trace_id {trace_id}] Error planning the search: {e:?}");
+            log::error!("[SEARCH_STREAM trace_id {trace_id}] Error resolving the search: {e:?}");
             return Err(emit.fail(e).await);
         }
     };
 
-    let mut run = PartitionedSearch::new(&input, emit, plan);
+    let mut run = PartitionedSearch::new(&input, emit, resolved);
     let searched = match input.mode {
         SearchMode::WholeWindow => run.run_whole_window().await,
         SearchMode::Partitions | SearchMode::FoldedPartitions => run.run_partitions().await,
@@ -492,12 +492,12 @@ mod tests {
 
     use super::{
         CAPPED_RESULTS_MSG, ChunkFinish, Emitter, PARTIAL_ERROR_RESPONSE_MESSAGE,
-        PartitionedSearch, SearchInput, SearchPlan, SearchVrl, add_partial_error_message,
+        PartitionedSearch, ResolvedSearch, SearchInput, SearchVrl, add_partial_error_message,
         apply_range_warning, apply_row_cap, stream_search,
     };
 
-    fn plan(vrl: Option<SearchVrl>, row_cap: Option<usize>) -> SearchPlan {
-        SearchPlan {
+    fn resolved(vrl: Option<SearchVrl>, row_cap: Option<usize>) -> ResolvedSearch {
+        ResolvedSearch {
             chunk_finish: ChunkFinish {
                 all_streams: "logs".to_string(),
                 is_histogram_eligible: None,
@@ -559,12 +559,12 @@ mod tests {
         let input = SearchInput::new("t", "org", StreamType::Logs, req);
         let (tx, _rx) = mpsc::channel(1);
         let page = |vrl: &str, hits: &[i64]| {
-            let plan = plan(
+            let resolved = resolved(
                 SearchVrl::new(Some(vrl), "default", vec!["logs".to_string()]),
                 None,
             );
             let emit = Emitter::new("t".to_string(), tx.clone());
-            let mut run = PartitionedSearch::new(&input, emit, plan);
+            let mut run = PartitionedSearch::new(&input, emit, resolved);
             let fetched = hits
                 .iter()
                 .take(run.pagination.rows_to_fetch(false) as usize);
@@ -591,8 +591,8 @@ mod tests {
     async fn the_row_cap_cuts_only_the_last_streaming_aggs_chunk() {
         let input = SearchInput::new("t", "org", StreamType::Logs, Request::default());
         let (tx, mut rx) = mpsc::channel(2);
-        let plan = plan(None, Some(2));
-        let mut run = PartitionedSearch::new(&input, Emitter::new("t".to_string(), tx), plan);
+        let resolved = resolved(None, Some(2));
+        let mut run = PartitionedSearch::new(&input, Emitter::new("t".to_string(), tx), resolved);
         run.streaming_id = Some("s".to_string());
 
         let rows = |n: usize| Response {

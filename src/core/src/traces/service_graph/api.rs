@@ -17,15 +17,26 @@
 //!
 //! HTTP handlers for the service graph, read from the v4 metrics.
 
+#[cfg(feature = "enterprise")]
+use std::collections::{HashMap, HashSet};
 #[cfg(any(feature = "enterprise", test))]
 use std::future::Future;
 
 use axum::response::Response as HttpResponse;
 use common::meta::http::HttpResponse as MetaHttpResponse;
+#[cfg(feature = "enterprise")]
+use config::meta::service_graph::{
+    MetricEdge, NeighbourhoodStatus, ServiceEdge, ServiceGraphData, ServiceNode, TopologyInput,
+    TopologyMeta,
+};
 #[cfg(any(feature = "enterprise", test))]
 use config::meta::stream::StreamType;
 use serde::Deserialize;
 
+#[cfg(feature = "enterprise")]
+use super::v4::read::{Fetched, ReadBudget, ReadFilter, Source, TooManySeries};
+#[cfg(feature = "enterprise")]
+use crate::alerts::incident_links::{Listed, listed_in_window, overlay, services_of};
 #[cfg(any(feature = "enterprise", test))]
 use crate::authz::{
     StreamAccessChecker, check_each,
@@ -38,6 +49,16 @@ use crate::authz::{
 
 #[cfg(feature = "enterprise")]
 const EDGE_HISTORY_WINDOW_MICROS: i64 = 24 * 60 * 60 * 1_000_000;
+/// Past this many rows the neighbourhood read is not converted; it is checked after the engine
+/// merged them, so it bounds the response, while narrowing to the services bounds the scan.
+#[cfg(feature = "enterprise")]
+const NEIGHBOURHOOD_MAX_ROWS: usize = 3_000;
+/// Past this many services the neighbourhood is not read: its selector and scan grow with them.
+#[cfg(feature = "enterprise")]
+const NEIGHBOURHOOD_MAX_SERVICES: usize = 500;
+/// A narrowed view waits on the neighbourhood read, so the engine gives it up early.
+#[cfg(feature = "enterprise")]
+const NEIGHBOURHOOD_TIMEOUT_SECS: i64 = 10;
 // Allows clock skew while keeping every bound far from i64 overflow in the step alignment.
 #[cfg(any(feature = "enterprise", test))]
 const MAX_FUTURE_MICROS: i64 = 24 * 60 * 60 * 1_000_000;
@@ -55,8 +76,11 @@ const TRACE_STREAM_PRELUDE: OrgWideCheck<'static> = OrgWideCheck {
     use_self_parent: false,
 };
 
+#[cfg(feature = "enterprise")]
+type Graph = (Vec<ServiceNode>, Vec<ServiceEdge>);
+
 /// Query parameters for service graph API
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 pub struct ServiceGraphQuery {
     pub start_time: Option<i64>,
     pub end_time: Option<i64>,
@@ -65,6 +89,28 @@ pub struct ServiceGraphQuery {
     pub agent_id: Option<String>,
     pub agent_name: Option<String>,
     pub agent_env: Option<String>,
+    /// Comma-separated service names; the window's whole-org graph is pruned to the edges touching
+    /// them, and only the day-long neighbourhood read is narrowed to them.
+    pub around: Option<String>,
+    /// Adds the incidents active in the window, placed on the nodes, and the links among them.
+    pub incidents: Option<bool>,
+    /// With `incidents`: as `around`, for the incidents' services.
+    pub around_incidents: Option<bool>,
+}
+
+impl ServiceGraphQuery {
+    #[cfg(any(feature = "enterprise", test))]
+    fn around_services(&self) -> Option<Vec<String>> {
+        let names: std::collections::BTreeSet<String> = self
+            .around
+            .as_deref()?
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .collect();
+        (!names.is_empty()).then(|| names.into_iter().collect())
+    }
 }
 
 /// Query parameters for edge trend endpoint
@@ -103,11 +149,14 @@ struct StreamScope {
         ("start_time" = Option<i64>, Query, description = "Start of the window (microseconds); with end_time, replaces the last 60 minutes"),
         ("end_time" = Option<i64>, Query, description = "End of the window (microseconds); with start_time, replaces the last 60 minutes"),
         ("stream_name" = Option<String>, Query, description = "Optional stream name to filter service graph topology"),
+        ("around" = Option<String>, Query, description = "Comma-separated service names; the window's graph, read for the whole organization, keeps only the edges touching them, and their dependencies of the day before end_time are added without traffic from a read narrowed to them"),
+        ("incidents" = Option<bool>, Query, description = "Also return the incidents active in the window, placed on the nodes, and the links among them; needs the permission to list incidents"),
+        ("around_incidents" = Option<bool>, Query, description = "With incidents: as around, for the incidents' services"),
     ),
     responses(
         (status = 200, description = "Success", content_type = "application/json", body = config::meta::service_graph::ServiceGraphData),
         (status = 400, description = "Invalid time window (negative start_time, end_time not after start_time, end_time more than a day ahead, or longer than the data retention, at least 3650 days) or a stream name the metrics query cannot quote", content_type = "application/json", body = String),
-        (status = 403, description = "Forbidden: an enterprise feature, or the user may not read the requested trace stream or any trace stream", content_type = "application/json", body = String),
+        (status = 403, description = "Forbidden: an enterprise feature, the user may not read the requested trace stream or any trace stream, or incidents were asked for without the permission to list them", content_type = "application/json", body = String),
         (status = 500, description = "Internal Server Error", content_type = "application/json", body = ()),
         (status = 503, description = "Permission service unavailable", body = inline(crate::authz::list::AuthzUnavailableBody),
             headers(("Retry-After" = u32, description = "3 seconds"), ("X-O2-Authz" = String, description = "unavailable"))),
@@ -140,6 +189,7 @@ pub async fn get_current_topology(
             Ok(readable) => readable,
             Err(err) => return crate::authz::list::authz_unavailable_response(err),
         };
+    let viewer_streams = readable.clone();
     let Some(scope) = scope_streams(selected, readable) else {
         return MetaHttpResponse::forbidden("Unauthorized Access");
     };
@@ -147,13 +197,39 @@ pub async fn get_current_topology(
     if let Err(e) = filter.validate() {
         return MetaHttpResponse::bad_request(e);
     }
-    match topology_v4(org_id, &filter, start_time, end_time).await {
-        Ok(data) => MetaHttpResponse::json(data),
+    let listed = match listed_incidents(org_id, user_id, &query, (start_time, end_time)).await {
+        Ok(listed) => listed,
+        Err(response) => return response,
+    };
+    let around = narrowing(&query, listed.as_ref());
+    // Incidents asked for, none naming a service: nothing to draw, so nothing to read.
+    let nothing_to_draw =
+        around.is_none() && query.around_incidents == Some(true) && listed.is_some();
+    let data = if nothing_to_draw {
+        Ok(empty_graph())
+    } else {
+        topology_v4(org_id, &filter, around, (start_time, end_time)).await
+    };
+    let mut data = match data {
+        Ok(data) => data,
         Err(e) => {
             log::warn!("[ServiceGraph] v4 topology read failed for org '{org_id}': {e}");
-            MetaHttpResponse::internal_error(e)
+            return MetaHttpResponse::internal_error(e);
+        }
+    };
+    if let Some(listed) = listed {
+        let nodes: HashSet<&str> = data.nodes.iter().map(|n| n.id.as_str()).collect();
+        let narrowed = query.around_services().is_some();
+        let built = overlay(org_id, listed, &nodes, viewer_streams.as_deref(), narrowed).await;
+        match built {
+            Ok(overlay) => data.incidents = Some(overlay),
+            Err(e) => {
+                log::warn!("[ServiceGraph] incident overlay failed for org '{org_id}': {e}");
+                return MetaHttpResponse::internal_error(e);
+            }
         }
     }
+    MetaHttpResponse::json(data)
 }
 
 #[cfg(any(feature = "enterprise", test))]
@@ -390,24 +466,288 @@ pub(crate) async fn readable_among<F: Future<Output = Vec<String>>>(
     }))
 }
 
+/// The trace streams `user_id` may read in `org_id`, `None` for all of them; read once per
+/// request, for the links whose evidence names streams.
+#[cfg(feature = "enterprise")]
+pub async fn viewer_trace_streams(
+    org_id: &str,
+    user_id: &str,
+) -> Result<Option<Vec<String>>, AuthzUnavailable> {
+    readable_trace_streams(org_id, user_id, None, &Scope::every()).await
+}
+
+/// The incidents the overlay lists when asked for; a viewer who may not list incidents is
+/// refused, on top of the graph's own check.
+#[cfg(feature = "enterprise")]
+async fn listed_incidents(
+    org_id: &str,
+    user_id: &str,
+    query: &ServiceGraphQuery,
+    window: (i64, i64),
+) -> Result<Option<Listed>, HttpResponse> {
+    if query.incidents != Some(true) {
+        return Ok(None);
+    }
+    let allowed = crate::auth::check_permissions(
+        org_id,
+        org_id,
+        user_id,
+        "incidents",
+        "LIST",
+        None,
+        true,
+        false,
+        false,
+    )
+    .await;
+    if let Some(refusal) = incidents_refusal(allowed) {
+        return Err(refusal);
+    }
+    match listed_in_window(org_id, window, query.around_services().as_deref()).await {
+        Ok(listed) => Ok(Some(listed)),
+        Err(e) => {
+            log::warn!("[ServiceGraph] incident listing failed for org '{org_id}': {e}");
+            Err(MetaHttpResponse::internal_error(e))
+        }
+    }
+}
+
+#[cfg(feature = "enterprise")]
+fn incidents_refusal(allowed: bool) -> Option<HttpResponse> {
+    (!allowed).then(|| MetaHttpResponse::forbidden("Unauthorized Access"))
+}
+
+/// The services `around` names and, with `around_incidents`, the listed incidents; none when
+/// the reads are not narrowed.
+#[cfg(feature = "enterprise")]
+fn narrowing(query: &ServiceGraphQuery, listed: Option<&Listed>) -> Option<Vec<String>> {
+    let mut names: std::collections::BTreeSet<String> =
+        query.around_services().into_iter().flatten().collect();
+    if query.around_incidents == Some(true) {
+        names.extend(listed.map(services_of).into_iter().flatten());
+    }
+    (!names.is_empty()).then(|| names.into_iter().collect())
+}
+
+#[cfg(feature = "enterprise")]
+fn empty_graph() -> ServiceGraphData {
+    ServiceGraphData {
+        nodes: vec![],
+        edges: vec![],
+        meta: Some(TopologyMeta {
+            source: "v4".to_string(),
+            neighbourhood: Some(NeighbourhoodStatus::Ok),
+            ..Default::default()
+        }),
+        incidents: None,
+    }
+}
+
+/// The live graph, and when narrowed to `around`, its one-hop dependencies of the day before
+/// `end_time` that carried no calls in the window.
 #[cfg(feature = "enterprise")]
 async fn topology_v4(
     org_id: &str,
-    filter: &super::v4::read::ReadFilter,
-    start_time: i64,
-    end_time: i64,
-) -> Result<config::meta::service_graph::ServiceGraphData, anyhow::Error> {
-    use config::meta::service_graph::ServiceGraphData;
-
+    filter: &ReadFilter,
+    around: Option<Vec<String>>,
+    (start_time, end_time): (i64, i64),
+) -> Result<ServiceGraphData, anyhow::Error> {
     use super::v4::read::fetch_topology;
 
-    let (input, meta) = fetch_topology(org_id, filter, start_time, end_time).await?;
-    let (nodes, edges) = o2_enterprise::enterprise::service_graph::build_topology_v4(input);
-    Ok(ServiceGraphData {
+    let Fetched {
+        value: (input, meta, source),
+        warnings,
+    } = fetch_topology(org_id, filter, start_time, end_time).await?;
+    let live = build_live(input, around.as_deref());
+    let built = match &around {
+        Some(names) => {
+            let read = neighbourhood(org_id, filter, names, end_time, (source, &warnings));
+            Some(read.await)
+        }
+        None => None,
+    };
+    Ok(graph_with_neighbourhood(live, meta, built))
+}
+
+/// The live graph with what the neighbourhood read found; only a narrowed view made that read,
+/// so only it says how the read ended.
+#[cfg(feature = "enterprise")]
+fn graph_with_neighbourhood(
+    (mut nodes, mut edges, pruned): (Vec<ServiceNode>, Vec<ServiceEdge>, Vec<ServiceNode>),
+    mut meta: TopologyMeta,
+    built: Option<Result<Graph, NeighbourhoodStatus>>,
+) -> ServiceGraphData {
+    meta.neighbourhood = built.map(|built| match built {
+        Ok(built) => {
+            add_neighbourhood(&mut nodes, &mut edges, pruned, built);
+            NeighbourhoodStatus::Ok
+        }
+        Err(status) => status,
+    });
+    ServiceGraphData {
         nodes,
         edges,
         meta: Some(meta),
-    })
+        incidents: None,
+    }
+}
+
+/// The graph of the edges touching `names` in the day before `end_time`, read from the series
+/// the live read used; none after a partial live read, whose missed edges would show no traffic.
+#[cfg(feature = "enterprise")]
+async fn neighbourhood(
+    org_id: &str,
+    filter: &ReadFilter,
+    names: &[String],
+    end_time: i64,
+    (source, live_warnings): (Source, &[String]),
+) -> Result<Graph, NeighbourhoodStatus> {
+    if names.len() > NEIGHBOURHOOD_MAX_SERVICES {
+        log::warn!(
+            "[ServiceGraph] neighbourhood of {} services for org '{org_id}' left out, past \
+             {NEIGHBOURHOOD_MAX_SERVICES}",
+            names.len()
+        );
+        return Err(NeighbourhoodStatus::SkippedLarge);
+    }
+    if !live_warnings.is_empty() {
+        log::warn!(
+            "[ServiceGraph] live read for org '{org_id}' may be partial, neighbourhood left out: \
+             {live_warnings:?}"
+        );
+        return Err(NeighbourhoodStatus::Truncated);
+    }
+    let budget = ReadBudget {
+        max_series: NEIGHBOURHOOD_MAX_ROWS,
+        timeout_secs: NEIGHBOURHOOD_TIMEOUT_SECS,
+    };
+    let read =
+        super::v4::read::fetch_neighbourhood(org_id, filter, names, end_time, (source, budget))
+            .await;
+    let edges = settle_neighbourhood(org_id, read)?;
+    Ok(o2_enterprise::enterprise::service_graph::build_topology_v4(
+        TopologyInput {
+            edges,
+            ..Default::default()
+        },
+    ))
+}
+
+/// A truncated or partial read could leave dependencies out unseen, so it is not used.
+#[cfg(feature = "enterprise")]
+fn settle_neighbourhood(
+    org_id: &str,
+    read: anyhow::Result<Fetched<Vec<MetricEdge>>>,
+) -> Result<Vec<MetricEdge>, NeighbourhoodStatus> {
+    match read {
+        Ok(fetched) if fetched.warnings.is_empty() => Ok(fetched.value),
+        Ok(fetched) => {
+            log::warn!(
+                "[ServiceGraph] neighbourhood read for org '{org_id}' left out: {:?}",
+                fetched.warnings
+            );
+            Err(NeighbourhoodStatus::Truncated)
+        }
+        Err(e) if e.is::<TooManySeries>() => Err(NeighbourhoodStatus::SkippedLarge),
+        Err(e) => {
+            log::warn!("[ServiceGraph] neighbourhood read failed for org '{org_id}': {e}");
+            Err(NeighbourhoodStatus::Failed)
+        }
+    }
+}
+
+/// The live graph of the whole window, pruned to the neighbourhood of `around`, so a node's
+/// health is the one the full graph shows; the nodes pruned away come last.
+#[cfg(feature = "enterprise")]
+fn build_live(
+    input: TopologyInput,
+    around: Option<&[String]>,
+) -> (Vec<ServiceNode>, Vec<ServiceEdge>, Vec<ServiceNode>) {
+    let (mut nodes, mut edges) = o2_enterprise::enterprise::service_graph::build_topology_v4(input);
+    let pruned = around.map_or_else(Vec::new, |names| {
+        prune_to_services(&mut nodes, &mut edges, names)
+    });
+    (nodes, edges, pruned)
+}
+
+/// Keeps the edges touching `names` and the nodes of those and of the edges' endpoints; returns
+/// the nodes it drops.
+#[cfg(feature = "enterprise")]
+fn prune_to_services(
+    nodes: &mut Vec<ServiceNode>,
+    edges: &mut Vec<ServiceEdge>,
+    names: &[String],
+) -> Vec<ServiceNode> {
+    let wanted: HashSet<&str> = names.iter().map(String::as_str).collect();
+    edges.retain(|e| {
+        wanted.contains(e.to.as_str()) || e.from.as_deref().is_some_and(|f| wanted.contains(f))
+    });
+    let endpoints: HashSet<&str> = edges
+        .iter()
+        .flat_map(|e| [e.from.as_deref(), Some(e.to.as_str())])
+        .flatten()
+        .collect();
+    let (kept, pruned) = std::mem::take(nodes)
+        .into_iter()
+        .partition(|n| wanted.contains(n.id.as_str()) || endpoints.contains(n.id.as_str()));
+    *nodes = kept;
+    pruned
+}
+
+/// Adds the built service edges the live graph lacks, and their missing endpoints, as carrying
+/// no traffic; an endpoint the pruning dropped comes back with its own health instead.
+#[cfg(feature = "enterprise")]
+fn add_neighbourhood(
+    nodes: &mut Vec<ServiceNode>,
+    edges: &mut Vec<ServiceEdge>,
+    pruned: Vec<ServiceNode>,
+    (built_nodes, built_edges): Graph,
+) {
+    let mut pruned: HashMap<String, ServiceNode> =
+        pruned.into_iter().map(|n| (n.id.clone(), n)).collect();
+    let live: HashSet<(Option<&str>, &str)> = edges
+        .iter()
+        .map(|e| (e.from.as_deref(), e.to.as_str()))
+        .collect();
+    let quiet: Vec<ServiceEdge> = built_edges
+        .into_iter()
+        .filter(|e| e.from.is_some() && !live.contains(&(e.from.as_deref(), e.to.as_str())))
+        .map(|e| ServiceEdge {
+            from: e.from,
+            to: e.to,
+            connection_type: e.connection_type,
+            no_traffic: true,
+            ..Default::default()
+        })
+        .collect();
+    let drawn: HashSet<String> = nodes.iter().map(|n| n.id.clone()).collect();
+    let endpoints: HashSet<&str> = quiet
+        .iter()
+        .flat_map(|e| [e.from.as_deref(), Some(e.to.as_str())])
+        .flatten()
+        .filter(|id| !drawn.contains(*id))
+        .collect();
+    for node in built_nodes {
+        if !endpoints.contains(node.id.as_str()) {
+            continue;
+        }
+        let node = match pruned.remove(&node.id) {
+            Some(restored) => restored,
+            None => ServiceNode {
+                id: node.id,
+                label: node.label,
+                stream_name: node.stream_name,
+                service_type: node.service_type,
+                kind: node.kind,
+                no_traffic: true,
+                ..Default::default()
+            },
+        };
+        nodes.push(node);
+    }
+    edges.extend(quiet);
+    nodes.sort_by(|a, b| a.id.cmp(&b.id));
+    edges.sort_by(|a, b| (&a.from, &a.to).cmp(&(&b.from, &b.to)));
 }
 
 #[cfg(feature = "enterprise")]
@@ -1602,6 +1942,7 @@ mod tests {
                     agent_id: None,
                     agent_name: None,
                     agent_env: None,
+                    ..Default::default()
                 },
             ),
         )
@@ -1638,6 +1979,7 @@ mod tests {
             agent_id: Some("id".to_string()),
             agent_name: Some("name".to_string()),
             agent_env: env.map(str::to_string),
+            ..Default::default()
         };
         assert_eq!(trace_stream_filter(Some("all".to_string())), None);
         assert_eq!(trace_stream_filter(Some(String::new())), None);
@@ -1672,6 +2014,7 @@ mod tests {
                 agent_id: None,
                 agent_name: None,
                 agent_env: None,
+                ..Default::default()
             },
         )
         .await;
@@ -1716,6 +2059,7 @@ mod tests {
                 agent_id: None,
                 agent_name: None,
                 agent_env: None,
+                ..Default::default()
             },
         )
         .await;
@@ -1743,6 +2087,387 @@ mod tests {
                 schema["properties"]["error_code"]["example"],
                 "authz_unavailable"
             );
+        }
+    }
+
+    #[test]
+    fn test_around_comes_from_the_query_string() {
+        let uri: axum::http::Uri = "/x?around=%20checkout,payments,,checkout".parse().unwrap();
+        let axum::extract::Query(query) =
+            axum::extract::Query::<ServiceGraphQuery>::try_from_uri(&uri).unwrap();
+        assert_eq!(
+            query.around_services(),
+            Some(vec!["checkout".to_string(), "payments".to_string()])
+        );
+        let uri: axum::http::Uri = "/x?around=,".parse().unwrap();
+        let axum::extract::Query(query) =
+            axum::extract::Query::<ServiceGraphQuery>::try_from_uri(&uri).unwrap();
+        assert_eq!(query.around_services(), None);
+    }
+
+    #[cfg(feature = "enterprise")]
+    mod incidents {
+        use axum::http::StatusCode;
+        use infra::table::alert_incident_links::IncidentSummary;
+
+        use super::*;
+
+        fn query(uri: &str) -> ServiceGraphQuery {
+            let uri: axum::http::Uri = uri.parse().unwrap();
+            axum::extract::Query::<ServiceGraphQuery>::try_from_uri(&uri)
+                .unwrap()
+                .0
+        }
+
+        fn listed(services: &[Option<&str>]) -> Listed {
+            let rows: Vec<IncidentSummary> = services
+                .iter()
+                .enumerate()
+                .map(|(i, service)| IncidentSummary {
+                    id: format!("i{i}"),
+                    status: "open".to_string(),
+                    severity: "P2".to_string(),
+                    title: None,
+                    group_values: service
+                        .map_or(serde_json::json!({}), |s| serde_json::json!({"service": s})),
+                    first_alert_at: i as i64,
+                    last_alert_at: i as i64,
+                    resolved_at: None,
+                })
+                .collect();
+            let total = rows.len() as u64;
+            Listed { rows, total }
+        }
+
+        #[test]
+        fn test_incident_flags_come_from_the_query_string() {
+            let asked = query("/x?incidents=true&around_incidents=true");
+            assert_eq!(
+                (asked.incidents, asked.around_incidents),
+                (Some(true), Some(true))
+            );
+            let plain = query("/x?around=checkout");
+            assert_eq!((plain.incidents, plain.around_incidents), (None, None));
+        }
+
+        #[test]
+        fn test_a_viewer_who_may_not_list_incidents_is_refused_with_403() {
+            let refusal = incidents_refusal(false).expect("refused");
+            assert_eq!(refusal.status(), StatusCode::FORBIDDEN);
+            assert!(incidents_refusal(true).is_none());
+        }
+
+        #[test]
+        fn test_around_incidents_narrows_to_the_listed_incidents_services() {
+            let listed = listed(&[Some("payments"), None, Some("checkout"), Some("payments")]);
+            let asked = query("/x?incidents=true&around_incidents=true");
+            assert_eq!(
+                narrowing(&asked, Some(&listed)),
+                Some(vec!["checkout".to_string(), "payments".to_string()])
+            );
+            // without the flag the listed incidents narrow nothing
+            let plain = query("/x?incidents=true");
+            assert_eq!(narrowing(&plain, Some(&listed)), None);
+            // an explicit around joins them
+            let both = query("/x?incidents=true&around_incidents=true&around=ledger");
+            assert_eq!(
+                narrowing(&both, Some(&listed)),
+                Some(vec![
+                    "checkout".to_string(),
+                    "ledger".to_string(),
+                    "payments".to_string()
+                ])
+            );
+            // the flag alone does nothing
+            let flag_only = query("/x?around_incidents=true");
+            assert_eq!(narrowing(&flag_only, None), None);
+        }
+
+        #[test]
+        fn test_no_incident_names_a_service_leaves_an_empty_narrowing() {
+            let listed = listed(&[None, None]);
+            let asked = query("/x?incidents=true&around_incidents=true");
+            assert_eq!(narrowing(&asked, Some(&listed)), None);
+        }
+
+        #[test]
+        fn test_an_empty_narrowed_graph_reports_its_neighbourhood_as_read() {
+            let graph = empty_graph();
+            assert!(graph.nodes.is_empty() && graph.edges.is_empty());
+            assert_eq!(
+                graph.meta.unwrap().neighbourhood,
+                Some(NeighbourhoodStatus::Ok)
+            );
+        }
+
+        #[test]
+        fn test_a_response_without_the_overlay_keeps_its_shape() {
+            let json = serde_json::to_value(empty_graph()).unwrap();
+            assert!(json.get("incidents").is_none());
+        }
+    }
+
+    #[cfg(feature = "enterprise")]
+    mod neighbourhood {
+        use config::meta::service_graph::MetricNode;
+
+        use super::*;
+
+        fn metric_edge(client: &str, server: &str, requests: f64) -> MetricEdge {
+            MetricEdge {
+                client: client.to_string(),
+                server: server.to_string(),
+                requests,
+                ..Default::default()
+            }
+        }
+
+        fn built(edges: Vec<MetricEdge>) -> (Vec<ServiceNode>, Vec<ServiceEdge>) {
+            o2_enterprise::enterprise::service_graph::build_topology_v4(TopologyInput {
+                edges,
+                ..Default::default()
+            })
+        }
+
+        fn live_graph() -> (Vec<ServiceNode>, Vec<ServiceEdge>) {
+            let mut edge = metric_edge("a", "b", 10.0);
+            edge.errors = 2.0;
+            built(vec![edge])
+        }
+
+        fn ids(nodes: &[ServiceNode]) -> Vec<&str> {
+            nodes.iter().map(|n| n.id.as_str()).collect()
+        }
+
+        #[test]
+        fn test_build_live_prunes_to_the_neighbourhood_after_building_the_whole_graph() {
+            let edge = |client: &str, server: &str, errors: f64| MetricEdge {
+                errors,
+                ..metric_edge(client, server, 100.0)
+            };
+            let node = |server: &str| MetricNode {
+                server: server.to_string(),
+                requests_server: 5.0,
+                ..Default::default()
+            };
+            let input = TopologyInput {
+                edges: vec![
+                    edge("a", "b", 0.0),
+                    edge("x", "b", 100.0),
+                    edge("b", "c", 0.0),
+                    edge("p", "q", 0.0),
+                ],
+                nodes: vec![node("a"), node("p")],
+                node_only_services: false,
+                ..Default::default()
+            };
+            let (whole, ..) = build_live(input.clone(), None);
+            let health = |nodes: &[ServiceNode]| nodes.iter().find(|n| n.id == "b").unwrap().errors;
+            assert_eq!(health(&whole), 100);
+            let (nodes, edges, pruned) = build_live(input, Some(&["a".to_string()]));
+            assert_eq!(health(&nodes), 100, "x's failing calls still count for b");
+            assert_eq!(ids(&nodes), ["a", "b"]);
+            assert_eq!(edges.len(), 1);
+            assert_eq!(ids(&pruned), ["c", "p", "q", "x"]);
+        }
+
+        #[test]
+        fn test_dependencies_of_the_day_without_traffic_in_the_window_are_added_as_such() {
+            let (mut nodes, mut edges) = live_graph();
+            let mut db = metric_edge("b", "db", 4.0);
+            db.connection_type = "database".to_string();
+            let mut entry = metric_edge("user", "b", 9.0);
+            entry.client_type = "user".to_string();
+            let day = built(vec![
+                metric_edge("a", "b", 50.0),
+                db,
+                metric_edge("c", "b", 3.0),
+                entry,
+            ]);
+            add_neighbourhood(&mut nodes, &mut edges, vec![], day);
+
+            assert_eq!(ids(&nodes), ["a", "b", "c", "db"]);
+            let live = nodes.iter().find(|n| n.id == "b").unwrap();
+            assert!(!live.no_traffic);
+            assert_eq!(live.errors, 2);
+            let quiet_db = nodes.iter().find(|n| n.id == "db").unwrap();
+            assert!(quiet_db.no_traffic);
+            assert_eq!((quiet_db.kind.as_str(), quiet_db.requests), ("database", 0));
+            assert!(nodes.iter().find(|n| n.id == "c").unwrap().no_traffic);
+
+            let pairs: Vec<_> = edges
+                .iter()
+                .map(|e| (e.from.as_deref(), e.to.as_str(), e.no_traffic))
+                .collect();
+            assert_eq!(
+                pairs,
+                [
+                    (Some("a"), "b", false),
+                    (Some("b"), "db", true),
+                    (Some("c"), "b", true)
+                ]
+            );
+            let live_edge = &edges[0];
+            assert_eq!(
+                (live_edge.total_requests, live_edge.failed_requests),
+                (10, 2)
+            );
+            let added = &edges[1];
+            assert_eq!(added.connection_type.as_deref(), Some("database"));
+            assert_eq!((added.total_requests, added.p95_latency_ns), (0, 0));
+        }
+
+        #[test]
+        fn test_a_dependency_the_pruning_dropped_keeps_its_window_health() {
+            let input = TopologyInput {
+                edges: vec![
+                    MetricEdge {
+                        errors: 4.0,
+                        ..metric_edge("x", "b", 40.0)
+                    },
+                    metric_edge("b", "c", 40.0),
+                ],
+                node_only_services: true,
+                ..Default::default()
+            };
+            let (mut nodes, mut edges, pruned) = build_live(input, Some(&["a".to_string()]));
+            assert!(nodes.is_empty() && edges.is_empty());
+            let live_b = pruned.iter().find(|n| n.id == "b").unwrap().clone();
+            assert!(live_b.requests > 0);
+            add_neighbourhood(
+                &mut nodes,
+                &mut edges,
+                pruned,
+                built(vec![metric_edge("a", "b", 7.0)]),
+            );
+            let b = nodes.iter().find(|n| n.id == "b").unwrap();
+            assert!(!b.no_traffic);
+            assert_eq!(
+                (b.requests, b.errors, b.error_rate),
+                (live_b.requests, live_b.errors, live_b.error_rate)
+            );
+            assert!(nodes.iter().find(|n| n.id == "a").unwrap().no_traffic);
+            assert!(edges.iter().all(|e| e.no_traffic));
+            assert_eq!(ids(&nodes), ["a", "b"]);
+        }
+
+        #[test]
+        fn test_only_a_narrowed_view_says_how_its_neighbourhood_read_ended() {
+            let live = || {
+                let (nodes, edges) = live_graph();
+                (nodes, edges, vec![])
+            };
+            let whole = graph_with_neighbourhood(live(), TopologyMeta::default(), None);
+            assert_eq!(whole.meta.unwrap().neighbourhood, None);
+            let failed = graph_with_neighbourhood(
+                live(),
+                TopologyMeta::default(),
+                Some(Err(NeighbourhoodStatus::SkippedLarge)),
+            );
+            assert_eq!(
+                failed.meta.unwrap().neighbourhood,
+                Some(NeighbourhoodStatus::SkippedLarge)
+            );
+            assert_eq!(failed.edges.len(), 1);
+            let read = Some(Ok(built(vec![metric_edge("b", "c", 1.0)])));
+            let narrowed = graph_with_neighbourhood(live(), TopologyMeta::default(), read);
+            assert_eq!(
+                narrowed.meta.unwrap().neighbourhood,
+                Some(NeighbourhoodStatus::Ok)
+            );
+            assert!(narrowed.edges.iter().any(|e| e.no_traffic));
+        }
+
+        #[test]
+        fn test_a_partial_large_or_failed_read_is_left_out_with_its_status() {
+            let edges = vec![metric_edge("a", "b", 1.0)];
+            let fetched = |warnings: Vec<String>| -> anyhow::Result<Fetched<Vec<MetricEdge>>> {
+                Ok(Fetched {
+                    value: edges.clone(),
+                    warnings,
+                })
+            };
+            assert_eq!(
+                settle_neighbourhood("org", fetched(vec![])),
+                Ok(edges.clone())
+            );
+            assert_eq!(
+                settle_neighbourhood("org", fetched(vec!["partial".to_string()])),
+                Err(NeighbourhoodStatus::Truncated)
+            );
+            let large: anyhow::Result<Fetched<Vec<MetricEdge>>> = Err(TooManySeries(3_001).into());
+            assert_eq!(
+                settle_neighbourhood("org", large),
+                Err(NeighbourhoodStatus::SkippedLarge)
+            );
+            let down: anyhow::Result<Fetched<Vec<MetricEdge>>> = Err(anyhow::anyhow!("timeout"));
+            assert_eq!(
+                settle_neighbourhood("org", down),
+                Err(NeighbourhoodStatus::Failed)
+            );
+        }
+
+        #[tokio::test]
+        async fn test_a_partial_live_read_adds_no_dependencies_without_traffic() {
+            let names = ["a".to_string()];
+            let partial = ["a querier did not answer".to_string()];
+            let read = (Source::V4, partial.as_slice());
+            let built = neighbourhood("org", &ReadFilter::default(), &names, 0, read).await;
+            assert!(matches!(built, Err(NeighbourhoodStatus::Truncated)));
+            let (nodes, edges) = live_graph();
+            let graph = graph_with_neighbourhood(
+                (nodes, edges, vec![]),
+                TopologyMeta::default(),
+                Some(built),
+            );
+            assert_eq!(
+                graph.meta.unwrap().neighbourhood,
+                Some(NeighbourhoodStatus::Truncated)
+            );
+            assert!(graph.edges.iter().all(|e| !e.no_traffic));
+            assert!(graph.nodes.iter().all(|n| !n.no_traffic));
+        }
+
+        #[tokio::test]
+        async fn test_a_neighbourhood_of_too_many_services_is_not_read() {
+            let names: Vec<String> = (0..=NEIGHBOURHOOD_MAX_SERVICES)
+                .map(|i| format!("svc{i}"))
+                .collect();
+            let read = (Source::V4, [].as_slice());
+            let built = neighbourhood("org", &ReadFilter::default(), &names, 0, read).await;
+            assert!(matches!(built, Err(NeighbourhoodStatus::SkippedLarge)));
+            let (nodes, edges) = live_graph();
+            let graph = graph_with_neighbourhood(
+                (nodes, edges, vec![]),
+                TopologyMeta::default(),
+                Some(built),
+            );
+            assert_eq!(
+                graph.meta.unwrap().neighbourhood,
+                Some(NeighbourhoodStatus::SkippedLarge)
+            );
+            assert!(graph.edges.iter().all(|e| !e.no_traffic));
+        }
+
+        #[test]
+        fn test_a_response_without_a_neighbourhood_keeps_its_shape() {
+            let keys = |v: &serde_json::Value| {
+                let mut keys: Vec<String> = v.as_object().unwrap().keys().cloned().collect();
+                keys.sort();
+                keys
+            };
+            let (nodes, edges) = live_graph();
+            let meta = TopologyMeta {
+                source: "v4".to_string(),
+                ..Default::default()
+            };
+            let graph = graph_with_neighbourhood((nodes, edges, vec![]), meta, None);
+            let json = serde_json::to_value(&graph).unwrap();
+            assert_eq!(keys(&json), ["edges", "meta", "nodes"]);
+            assert_eq!(keys(&json["meta"]), ["source", "unresolved"]);
+            let items = json["nodes"].as_array().unwrap().iter();
+            let items = items.chain(json["edges"].as_array().unwrap());
+            assert!(items.flat_map(keys).all(|key| key != "no_traffic"));
         }
     }
 }

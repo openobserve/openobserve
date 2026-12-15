@@ -84,6 +84,7 @@ the Free Software Foundation, either version 3 of the License, or
                 variant="outline"
                 size="sm"
                 :data-test="`${activeTab}-import`"
+                icon-left="file-import"
                 icon-right="expand-more"
               >
                 {{ t(`onlineEvals.${importI18nKey}.import.button`) }}

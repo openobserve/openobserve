@@ -160,7 +160,7 @@ pub enum CodeVerdict {
 }
 
 /// One identity from Dex storage (`refresh_token` or `user_identity`) to seed.
-#[derive(Clone, Debug, Deserialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, Deserialize)]
 pub struct SeedRow {
     pub email: String,
     pub connector_id: String,
@@ -2004,6 +2004,7 @@ async fn audit_sign_in_change(email: &str, path: &str, detail: String) {
         delegated: None,
         fleet_id: None,
         target: Some(detail),
+        v2: Default::default(),
     })
     .await;
 }

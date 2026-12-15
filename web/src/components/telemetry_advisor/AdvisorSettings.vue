@@ -112,7 +112,7 @@ import { toast } from "@/lib/feedback/Toast/useToast";
 import { useOrgId } from "@/composables/query";
 import { raw, useI18nTyped } from "@/types/i18n";
 import { formatElapsed, formatOrgTime } from "@/utils/formatters";
-import { serverMessage } from "@/services/telemetry_advisor";
+import { FINDING_KINDS, serverMessage } from "@/services/telemetry_advisor";
 import {
   advisorConfigQuery,
   advisorSummaryQuery,
@@ -148,16 +148,7 @@ const lastRunLine = computed(() => {
 });
 
 const rules = computed(() =>
-  (
-    [
-      "unused_stream",
-      "unused_field",
-      "index_remove",
-      "index_add",
-      "field_count",
-      "sensitive_field",
-    ] as const
-  ).map((key) => ({ key, text: t(`telemetryAdvisor.rules.${key}`) })),
+  FINDING_KINDS.map((key) => ({ key, text: t(`telemetryAdvisor.rules.${key}`) })),
 );
 
 async function runNow() {

@@ -23,6 +23,7 @@ import type { TranslateFn } from "@/types/i18n";
 
 import { CHAT_STEERS_EXPECTED } from "./__fixtures__/projectionGoldens";
 import { STEER_FRAMES } from "./__fixtures__/steerFrames";
+import { toolLinksOf } from "./evidence";
 import { assistantFrameSchema } from "./frames";
 import { generateNavigationFromToolResult } from "./navigationRoutes";
 import {
@@ -779,6 +780,71 @@ describe("projectRecord turn agent", () => {
     });
     const [prompt] = projectRecord(detail.turns!, "owner", { timezone: "UTC" });
     expect(prompt).toMatchObject({ agentId: "sre", handoffFrom: "o2-ai" });
+  });
+});
+
+describe("projectRecord link cards after a reload", () => {
+  const history = JSON.parse(readFileSync(join(__dirname, "__fixtures__/history.json"), "utf8"));
+  // The recorded GetAlert result's `{tool, args}` wrapper, carrying a dashboard call's arguments.
+  const resultOf = (tool: string, args: Record<string, unknown>, response?: unknown) => {
+    const frame = history["decided-approval"].turns[0].frames.find(
+      (f: any) => f.type === "tool_result" && f.tool === "GetAlert",
+    );
+    return {
+      ...frame,
+      tool,
+      call_id: `call_${tool}`,
+      call_args: { ...frame.call_args, tool, args },
+      ...(response !== undefined && { response }),
+    };
+  };
+  const reload = (frames: any[]) =>
+    projectRecord(
+      [
+        {
+          turn_id: "t1",
+          user: { text: "make a checkout dashboard" },
+          frames: [
+            { type: "tool_call", tool: frames[0].tool, call_id: frames[0].call_id, context: {} },
+            ...frames,
+            { type: "message_delta", content: "Created it." },
+            { type: "complete" },
+          ],
+          status: "completed",
+        },
+      ],
+      "owner",
+      { timezone: "UTC" },
+    ).at(-1)!;
+
+  it("keeps the navigation frame's link and drops the tool link to the same dashboard", () => {
+    const answer = reload([
+      resultOf(
+        "CreateDashboard",
+        { folder: "f1", request_body: { title: "Checkout", dashboardId: "" } },
+        { v8: { dashboardId: "d1", title: "Checkout" } },
+      ),
+      {
+        type: "navigation_action",
+        resource_type: "dashboard",
+        action: "navigate_direct",
+        target: { dashboard_id: "d1", folder: "f1", name: "Checkout" },
+      },
+    ]);
+    const links = (answer.contentBlocks ?? []).filter((block) => block.type === "link");
+    expect(links.map((block) => block.link?.target)).toEqual([
+      { dashboard_id: "d1", folder: "f1", name: "Checkout" },
+    ]);
+    expect(toolLinksOf(answer)).toEqual([]);
+  });
+
+  it("keeps the link an update's nested args name when no navigation frame came", () => {
+    const answer = reload([
+      resultOf("UpdateDashboard", { dashboard_id: "d1", folder: "f1", request_body: {} }),
+    ]);
+    expect(toolLinksOf(answer).map((action) => action.target)).toEqual([
+      { dashboard_id: "d1", folder: "f1" },
+    ]);
   });
 });
 
