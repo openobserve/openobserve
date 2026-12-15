@@ -19441,7 +19441,7 @@
     },
     "collapseFields": "Recolher campos",
     "openFields": "Campos abertos",
-    "timeRangeUpdated": "O intervalo de tempo selecionado não incluía este trace. O intervalo de tempo foi atualizado para corresponder ao timestamp do trace.",
+    "timeRangeUpdated": "Intervalo de tempo ajustado para corresponder ao trace.",
     "fetchingTraces": "A carregar traces...",
     "noStream": {
       "title": "Escolha um stream para começar a explorar",

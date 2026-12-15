@@ -19441,7 +19441,7 @@
     },
     "collapseFields": "Alanları Daralt",
     "openFields": "Alanları aç",
-    "timeRangeUpdated": "Seçilen zaman aralığı bu izi içermiyordu. Zaman aralığı, izin zaman damgasıyla eşleşecek şekilde güncellendi.",
+    "timeRangeUpdated": "Zaman aralığı izle eşleşecek şekilde ayarlandı.",
     "fetchingTraces": "İzler yükleniyor...",
     "noStream": {
       "title": "Keşfetmeye başlamak için bir akış seçin",

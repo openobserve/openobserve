@@ -19441,7 +19441,7 @@
     },
     "collapseFields": "Thu gọn Trường",
     "openFields": "Mở Trường",
-    "timeRangeUpdated": "Khoảng thời gian đã chọn không bao gồm trace này. Khoảng thời gian đã được cập nhật để khớp với dấu thời gian của trace.",
+    "timeRangeUpdated": "Khoảng thời gian đã được điều chỉnh để khớp với trace.",
     "fetchingTraces": "Đang tải Trace...",
     "noStream": {
       "title": "Chọn một stream để bắt đầu khám phá",
