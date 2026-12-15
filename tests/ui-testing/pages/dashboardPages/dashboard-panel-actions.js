@@ -1093,6 +1093,55 @@ export default class DashboardactionPage {
     }
   }
 
+  // Each trellis cell is its own grid, so read every series' resolved value-axis range and label visibility.
+  async getTrellisValueAxes(scopeSelector = this.chartRendererSelector) {
+    return this._withLiveCharts(scopeSelector, (findCharts, { scopeSel }) => {
+      for (const { chart } of findCharts(scopeSel)) {
+        let seriesModels;
+        try {
+          seriesModels = chart.getModel().getSeries();
+        } catch {
+          continue; // A disposed instance throws.
+        }
+        // A cell can also hold an unnamed helper series (e.g. a bar track), so key cells by axis.
+        const byAxis = new Map();
+        for (const s of seriesModels) {
+          if (s.coordinateSystem?.type !== "cartesian2d") continue;
+          const axis = s.coordinateSystem.getAxis("y");
+          if (byAxis.has(axis.model.componentIndex)) continue;
+          const [min, max] = axis.scale.getExtent();
+          byAxis.set(axis.model.componentIndex, {
+            name: String(s.name),
+            min,
+            max,
+            labelsShown: axis.model.get(["axisLabel", "show"]) !== false,
+          });
+        }
+        if (byAxis.size) return [...byAxis.values()];
+      }
+      return null;
+    });
+  }
+
+  /** Polls until `check(cells)` holds, since the trellis re-lays out after Apply settles. */
+  async waitForTrellisValueAxes(cellCount, check, message, timeout = 30000) {
+    let cells = [];
+    try {
+      await expect
+        .poll(
+          async () => {
+            cells = (await this.getTrellisValueAxes()) ?? [];
+            return cells.length === cellCount && check(cells);
+          },
+          { timeout, message },
+        )
+        .toBe(true);
+    } catch (error) {
+      throw new Error(`${message}; last read: ${JSON.stringify(cells)}`, { cause: error });
+    }
+    return cells;
+  }
+
   // A sunburst is canvas-painted, so its rings, view root and slice positions are read off the live ECharts
   // instance; ECharts can still hand back a sector it detached on re-root, hence the `el.parent` check.
   async getSunburstState(scopeSelector = this.chartRendererSelector) {
