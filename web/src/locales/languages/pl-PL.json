@@ -18479,7 +18479,7 @@
     },
     "collapseFields": "Zwiń pola",
     "openFields": "Rozwiń pola",
-    "timeRangeUpdated": "Wybrany zakres czasu nie obejmował tego trace. Zakres czasu został zaktualizowany, aby pasował do znacznika czasu trace.",
+    "timeRangeUpdated": "Zakres czasu dostosowano do dopasowania trace.",
     "fetchingTraces": "Ładowanie trace...",
     "noStream": {
       "title": "Wybierz strumień, aby rozpocząć eksplorację",

@@ -18479,7 +18479,7 @@
     },
     "collapseFields": "折叠字段",
     "openFields": "打开字段",
-    "timeRangeUpdated": "所选时间范围未包含此追踪。时间范围已更新以匹配该追踪的时间戳。",
+    "timeRangeUpdated": "时间范围已调整以匹配该追踪。",
     "fetchingTraces": "正在加载追踪...",
     "noStream": {
       "title": "选择数据流开始探索",

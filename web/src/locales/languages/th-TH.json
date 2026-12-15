@@ -18477,7 +18477,7 @@
     },
     "collapseFields": "Collapse Fields",
     "openFields": "Open Fields",
-    "timeRangeUpdated": "The selected time range did not include this trace. The time range has been updated to match the trace's timestamp.",
+    "timeRangeUpdated": "ปรับช่วงเวลาให้ตรงกับเทรซแล้ว.",
     "fetchingTraces": "Loading Traces...",
     "noStream": {
       "title": "Pick a stream to start exploring",
