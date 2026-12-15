@@ -44,6 +44,12 @@ const effectiveExpression = computed(() =>
 const validation = computed(() =>
   validateExpression(effectiveExpression.value, props.selectedChildren),
 );
+// A fresh composite has nothing to fault yet, so the error waits for a sub-alert or an expression.
+const showInvalid = computed(
+  () =>
+    !validation.value.valid &&
+    (props.selectedChildren.length > 0 || !!effectiveExpression.value.trim()),
+);
 const unusedChildren = computed(() =>
   props.selectedChildren.filter((child) =>
     validation.value.unused_child_ids.includes(child.alert_id),
@@ -96,18 +102,22 @@ onMounted(maybeApplyDefault);
 
 <template>
   <section class="flex flex-col gap-3" data-test="alerts-composite-expression-builder">
-    <!-- Live render: operands as level-coloured pills, operators as muted text. -->
+    <!-- The preview waits for an expression, or it reads as a second input. Its live region stays
+         while empty, for screen readers only, so the preview's arrival is announced. -->
     <div
-      class="border-border-default bg-surface-subtle rounded-default flex min-h-12 flex-wrap items-center gap-1.5 border p-3"
-      data-test="alerts-composite-expression-live"
+      :class="{ 'sr-only': !effectiveExpression.trim() }"
       aria-live="polite"
+      data-test="alerts-composite-expression-live-region"
     >
-      <CompositeExpressionPills
+      <div
         v-if="effectiveExpression.trim()"
-        :expression="effectiveExpression"
-        :children="selectedChildren"
-      />
-      <span v-else class="text-text-secondary">{{ t("alerts.composite.expressionEmpty") }}</span>
+        class="border-border-default bg-surface-subtle rounded-default flex min-h-12 flex-wrap items-center gap-1.5 border p-3"
+        data-test="alerts-composite-expression-live"
+        role="group"
+        :aria-label="t('alerts.composite.expressionPreview')"
+      >
+        <CompositeExpressionPills :expression="effectiveExpression" :children="selectedChildren" />
+      </div>
     </div>
 
     <!-- Lettered expression — the editable, human-readable form. -->
@@ -201,7 +211,7 @@ onMounted(maybeApplyDefault);
     </div>
 
     <div
-      v-if="!validation.valid"
+      v-if="showInvalid"
       class="text-status-error-text text-xs"
       data-test="alerts-composite-expression-error"
     >

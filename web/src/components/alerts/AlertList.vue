@@ -369,7 +369,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       class="text-text-secondary text-xs whitespace-nowrap"
                       :data-test="`alert-list-child-count-${row.alert_id}`"
                     >
-                      {{ t("alerts.composite.childrenCount", { count: row.child_count }) }}
+                      {{ t("alerts.composite.subAlertCount", { count: row.child_count }) }}
                     </span>
                   </template>
                   <span
