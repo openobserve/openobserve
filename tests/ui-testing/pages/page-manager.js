@@ -76,6 +76,7 @@ import { StarterPacksPage } from "./starterPacksPages/starterPacksPage.js";
 
 // ===== SANITY SPEC ADDITIONAL PAGE OBJECTS =====
 import { LogsPage } from "./logsPages/logsPage.js";
+import { QueryLimitToastPage } from "./generalPages/queryLimitToastPage.js";
 import { StreamsPage } from "./streamsPages/streamsPage.js";
 import { AlertTemplatesPage } from "./alertsPages/alertTemplatesPage.js";
 import { AlertDestinationsPage } from "./alertsPages/alertDestinationsPage.js";
@@ -323,6 +324,7 @@ class PageManager {
 
     // ===== SANITY SPEC ADDITIONAL PAGE OBJECTS =====
     this.logsPage = new LogsPage(page);
+    this.queryLimitToastPage = new QueryLimitToastPage(page);
     this.logsToolbarPinsPage = new LogsToolbarPinsPage(page);
     this.searchHistoryPage = new SearchHistoryPage(page);
     this.logsSavedViewsMenuPage = new LogsSavedViewsMenuPage(page);

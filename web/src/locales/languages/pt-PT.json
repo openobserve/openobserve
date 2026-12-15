@@ -670,7 +670,8 @@
     },
     "noSavedAutoResolve": {
       "title": "Ainda não existem AutoResolves guardados",
-      "description": "Abra uma execução concluída e escolha Guardar como AutoResolve para executar novamente o seu objetivo, ou para a iniciar quando um alerta for disparado."
+      "description": "Guarde um objetivo para o executar novamente ou para o iniciar quando um alerta dispara.",
+      "action": "Novo AutoResolve"
     }
   },
   "accessBoundary": {
@@ -13176,6 +13177,84 @@
       "destination": "Destino",
       "alert": "Alerta"
     },
+    "autoresolve": {
+      "label": "AutoResolve",
+      "scheduledOnly": "O AutoResolve inicia-se a partir de alertas agendados.",
+      "chip": "{count} AutoResolve inicia-se a partir deste alerta: {names} | {count} AutoResolves iniciam-se a partir deste alerta: {names}",
+      "deleteWarning": "{count} AutoResolve inicia-se a partir deste alerta: {names}. Continua guardado e mantém os seus outros alertas. Nada o volta a iniciar a partir deste alerta. | {count} AutoResolves iniciam-se a partir deste alerta: {names}. Continuam guardados e mantêm os seus outros alertas. Nada os volta a iniciar a partir deste alerta.",
+      "cloneNote": "Os AutoResolves não são copiados. A cópia começa sem nenhum. Associe um depois de a guardar.",
+      "saveFirst": "Guarde o alerta primeiro e, depois, associe um AutoResolve aqui ou a partir da lista de alertas.",
+      "drawer": {
+        "title": "AutoResolve para {alert}",
+        "subtitle": "As alterações aqui são guardadas de imediato",
+        "forAlert": "para {alert}",
+        "swapTitle": "Substituir {name}",
+        "editTitle": "Editar {name}",
+        "editSubtitle": "Inicia-se a partir de {count} alerta | Inicia-se a partir de {count} alertas",
+        "editStartsFromHint": "Adicione ou remova alertas na página do AutoResolve."
+      },
+      "block": {
+        "attached": "Associados · {count}",
+        "addAnother": "Adicionar outro",
+        "loadFailed": "Não foi possível carregar os AutoResolves deste alerta.",
+        "notAttached": "Não associado"
+      },
+      "row": {
+        "switch": "Iniciar {name} a partir deste alerta",
+        "pausedHere": "Em pausa neste alerta",
+        "notHere": "Não é executado aqui",
+        "whenFires": "Inicia-se quando este alerta dispara",
+        "afterAnalysis": "Inicia-se após a análise do incidente",
+        "attachedBy": "Associado por {name} em {time}",
+        "openRun": "Abrir execução",
+        "alsoStartsFrom": "Inicia-se também a partir de {alerts}",
+        "editName": "Editar {name}",
+        "removeName": "Remover {name} deste alerta",
+        "menu": "Mais ações para {name}",
+        "swap": "Substituir…",
+        "openInAutoResolve": "Abrir em AutoResolve"
+      },
+      "add": {
+        "lead": "Procura a causa quando o alerta dispara. Pergunta antes de alterar alguma coisa.",
+        "leadSlack": "Procura a causa quando o alerta dispara. Pergunta no Slack antes de alterar alguma coisa.",
+        "goalLabel": "Como corrigir",
+        "placeholder": "Descreva como corrigir, por exemplo: reiniciar o deployment payments-api se os respetivos pods estiverem em ciclo de falhas",
+        "try": "Experimentar",
+        "suggestion": {
+          "cause": "Descobrir por que motivo este alerta disparou e corrigir o problema",
+          "rollback": "Reverter o último deploy se isto começou depois dele",
+          "restart": "Reiniciar o que está a falhar e verificar se recupera"
+        },
+        "useSaved": "Utilizar um AutoResolve guardado",
+        "line": "Adicionar cria {name} {rename} e associa-o. É executado sempre que este alerta dispara.",
+        "lineIncident": "Adicionar cria {name} {rename} e associa-o. Este alerta abre incidentes, por isso é executado após a análise de cada incidente.",
+        "rename": "Renomear",
+        "nameLabel": "Nome do novo AutoResolve",
+        "nameTaken": "Já existe um AutoResolve com este nome.",
+        "onlyOne": "Este alerta abre incidentes e {name} já é executado após a análise de cada incidente. Cada incidente tem uma execução, por isso este alerta só pode executar um AutoResolve.",
+        "swapInstead": "Substituir em vez disso"
+      },
+      "state": {
+        "unsupported": "@:alerts.autoresolve.scheduledOnly Um alerta em tempo real, de anomalia ou composto não pode iniciar um.",
+        "region": "Esta região não executa alertas nem incidentes, por isso os AutoResolves associados aqui não são executados. Os AutoResolves são guardados por região: abra este alerta na região que executa alertas para ver ou associar os que são executados."
+      },
+      "picker": {
+        "count": "AutoResolves guardados · {count}",
+        "alsoStartsFrom": "Também inicia a partir de {alerts}. Anexar adiciona este alerta ao mesmo.",
+        "attaching": "Anexar executa-o cada vez que {alert} dispara. Quando um disparo abre um incidente, a execução trabalha sobre esse incidente.",
+        "attachingIncident": "{alert} abre incidentes. Anexar executa-o após a análise de cada novo incidente, com o resultado da análise.",
+        "swapRemoves": "Remove {name} deste alerta. Mantém os seus outros alertas.",
+        "swapAttaches": "Anexa {name}. É executado cada vez que este alerta dispara.",
+        "attach": "Anexar",
+        "swap": "Substituir",
+        "noneTitle": "Ainda não há AutoResolves guardados",
+        "noneHint": "Escreva no formulário como corrigi-lo. Guardar cria o primeiro.",
+        "back": "Voltar à caixa de texto",
+        "noneAttachable": "Não pode anexar nenhum dos AutoResolves guardados.",
+        "noMatch": "Nenhum AutoResolve guardado corresponde à pesquisa.",
+        "loadFailed": "Não foi possível carregar os AutoResolves guardados."
+      }
+    },
     "rowAction": {
       "leftFilter": "Já não corresponde ao filtro",
       "pausedLeftFilter": "{name} colocado em pausa. Já não corresponde ao filtro | {count} alertas colocados em pausa. Já não correspondem ao filtro",
@@ -23965,6 +24044,42 @@
       "loadingResults": "A carregar resultados…",
       "previousLog": "Log anterior",
       "nextLog": "Próximo log"
+    },
+    "fieldFirst": {
+      "title": "Escolha os campos que conhece. Só são pesquisados os streams que têm todos os campos.",
+      "fieldPlaceholder": "Escolha um campo",
+      "searchPlaceholder": "Escreva o nome de um campo",
+      "valuePlaceholder": "Qualquer valor",
+      "streamCount": "em {count} stream | em {count} streams",
+      "mixedTypes": "{field} tem tipos diferentes nestes streams, por isso um valor pode corresponder apenas em alguns.",
+      "noFields": "Nenhum campo encontrado nos streams que pode ler",
+      "loadFailed": "Não foi possível carregar os campos. Feche e volte a abrir a lista para tentar novamente.",
+      "loadingValues": "A carregar valores…",
+      "removeField": "Remover condição",
+      "addField": "Adicionar condição",
+      "noCommonStream": "Nenhum stream tem todos estes campos. Remova uma condição para alargar a pesquisa.",
+      "dialogTitle": "Pesquisar por campo",
+      "cardLabel": "Pesquisar por campo",
+      "cardSublabel": "Conhece um campo mas não o seu stream",
+      "conditions": "Condições",
+      "and": "e",
+      "operator": "Operador",
+      "opEq": "é",
+      "opNeq": "não é",
+      "opContains": "contém",
+      "opExists": "existe",
+      "opMissing": "em falta",
+      "noValueNeeded": "Não é necessário valor",
+      "matchingStreams": "Streams correspondentes",
+      "selectedOf": "{selected} de {total} selecionados",
+      "selectAll": "Selecionar tudo",
+      "clear": "Limpar",
+      "pickFieldFirst": "Escolha um campo para ver que streams o têm.",
+      "searchStreams": "Pesquisar em {count} stream | Pesquisar em {count} streams",
+      "sqlQuery": "Consulta SQL",
+      "sqlEmpty": "Escolha um campo e pelo menos um stream para ver a consulta.",
+      "viewBuilder": "Construtor",
+      "viewSql": "SQL"
     }
   },
   "queryError": {
@@ -37025,6 +37140,7 @@
       "outcome": "Resultado"
     },
     "state": {
+      "waitingAnalysis": "Aguarda a análise do incidente",
       "investigating": "A investigar",
       "waitingApproval": "A aguardar aprovação",
       "proceeding": "A avançar",
@@ -37061,7 +37177,9 @@
         "payment": "Que alterações recentes afetaram o serviço de pagamentos?",
         "ingestion": "Por que aumentou o atraso de ingestão na última hora?"
       },
-      "startFailed": "Não foi possível iniciar a execução. Tente novamente."
+      "startFailed": "Não foi possível iniciar a execução. Tente novamente.",
+      "savedNotStarted": "O AutoResolve foi guardado, mas não foi iniciado. {reason}",
+      "savedNotStartedRetry": "O AutoResolve foi guardado, mas não foi iniciado. Tente novamente."
     },
     "goalBox": {
       "heading": "O que deve ser feito?",
@@ -37069,6 +37187,9 @@
       "productData": "dados de {product}",
       "canUse": "{mcps} e {data} | {mcps} e {data}",
       "start": "Iniciar",
+      "save": "Guardar",
+      "saveAndRun": "Guardar e executar",
+      "saveCannotApprove": "Não pode aprovar alterações através de {mcps}, por isso não pode guardar este objetivo.",
       "asksFirst": "Pode consultar livremente. Pede a sua autorização antes de alterar qualquer coisa.",
       "addConnection": "Adicionar um MCP",
       "connectionsLabel": "MCPs que esta execução pode utilizar"
@@ -37129,6 +37250,8 @@
     "run": {
       "reconnecting": "A restabelecer ligação…",
       "working": "A processar…",
+      "waitingAnalysis": "Esta execução começa quando a análise do incidente termina.",
+      "cancel": "Cancelar",
       "investigating": "A investigar",
       "investigatingNote": "As chamadas que apenas consultam passam diretamente. A execução pergunta-lhe antes da primeira alteração.",
       "investigated": "Investigado",
@@ -37155,6 +37278,7 @@
       "planChanged": "O plano mudou; reveja-o novamente",
       "approveFailed": "Não foi possível guardar a aprovação. Tente novamente.",
       "declineFailed": "Não foi possível recusar o pedido. Tente novamente.",
+      "cancelFailed": "Não foi possível cancelar a execução. Tente novamente.",
       "replanFailed": "Não foi possível pedir um novo plano. Tente novamente.",
       "notice": {
         "stepFailed": "O passo {step} falhou. Executado: {ran}. Não executado: {notRun}.",
@@ -37207,6 +37331,7 @@
         "planningAgain": "A planear novamente",
         "markedFixed": "Marcado como resolvido por {name}",
         "declined": "Recusado por {name}",
+        "cancelled": "Cancelado por {name}",
         "replanned": "{name} pediu um plano diferente"
       },
       "facts": {
@@ -37218,6 +37343,7 @@
         "option": "Opção",
         "approval": "Aprovação",
         "declinedBy": "Recusado por",
+        "cancelledBy": "Cancelado por",
         "check": "Verificação",
         "outcome": "Resultado",
         "notChosen": "Ainda não escolhida",
@@ -37257,6 +37383,7 @@
       "changesProduction": "Altera a produção: {tools} através de {mcps}",
       "aiWritten": "Escrito por IA. Verifique as evidências e a chamada exata antes de aprovar.",
       "canApprove": "Podem aprovar: {names}",
+      "onRunPage": "As aprovações aparecem na página de execução no OpenObserve. Configure o Slack para as receber também no Slack.",
       "lapsesAt": "Expira às {time}",
       "lapsesOn": "Expira em {time}",
       "decline": "Recusar",
@@ -37308,7 +37435,9 @@
     "saved": {
       "back": "AutoResolves guardados",
       "newTitle": "Guardar como AutoResolve",
+      "newBlankTitle": "Novo AutoResolve",
       "saveAsAutoResolve": "Guardar como AutoResolve",
+      "newAutoResolve": "Novo AutoResolve",
       "runNow": "Executar agora",
       "deleteTitle": "Eliminar este AutoResolve?",
       "deleteMessage": "O seu gatilho para e já não pode ser executado. As execuções anteriores mantêm-se.",
@@ -37321,38 +37450,50 @@
       "field": {
         "goal": "Objetivo",
         "connections": "MCPs",
-        "runsWhen": "Executa quando",
-        "trigger": "Gatilho",
+        "startsFrom": "Inicia a partir de",
         "approval": "Aprovação",
         "savedBy": "Guardado por"
       },
       "kind": {
-        "person": "Iniciado por uma pessoa",
-        "alert": "Um alerta dispara",
-        "incident": "Um incidente é aberto"
+        "person": "Iniciado por uma pessoa"
       },
       "runsWhenAlert": "Um alerta dispara: {alert}",
+      "runsWhenAlerts": "Alertas disparam: {alerts}",
       "runsWhenIncident": "Um incidente é aberto a partir de {alert}",
       "runsWhenAlertGone": "Um alerta dispara, mas o respetivo alerta foi eliminado",
       "runsWhenIncidentGone": "Um incidente é aberto, mas o respetivo alerta foi eliminado",
-      "triggerSwitch": "Iniciar execuções a partir deste gatilho",
-      "triggerApproved": "Aprovado por {name} em {time}",
-      "paused": "Em pausa até nova aprovação: uma edição desativou este gatilho. Ao ativá-lo, aprova-o em seu nome.",
+      "runsWhenAlertHidden": "Um alerta que não pode ver dispara | {count} alertas que não pode ver disparam",
+      "runsWhenIncidentHidden": "Abre-se um incidente a partir de um alerta que não pode ver | Abre-se um incidente a partir de {count} alertas que não pode ver",
+      "startsFrom": {
+        "alertDeleted": "Alerta eliminado",
+        "alertHidden": "Um alerta que não pode ver",
+        "alertsHidden": "{count} alerta que não pode ver | {count} alertas que não pode ver",
+        "paused": "Em pausa",
+        "pausedBy": "Pausado por {name}, {time}",
+        "thenAttachedBy": "anexado por {name} em {time}",
+        "whenFires": "Quando dispara",
+        "whenFiresBy": "Quando dispara · Anexado por {name} em {time}",
+        "suggested": "Sugerido no Slack",
+        "suggestedBy": "Sugerido no Slack · Anexado por {name} em {time}",
+        "switch": "Iniciar execuções a partir de {alert}",
+        "removeAlert": "Remover {alert}",
+        "add": "Adicionar um alerta"
+      },
+      "removeLink": {
+        "title": "Remover {name} deste alerta?",
+        "stops": "Deixa de iniciar a partir de {alert}.",
+        "still": "Continua a iniciar a partir de {alerts}.",
+        "deleted": "O alerta foi eliminado.",
+        "stays": "Continua guardado e as suas execuções anteriores mantêm-se."
+      },
       "approval": "Aprovações pedidas no canal {slack}.",
       "savedBy": "{name} em {time}",
       "openSourceRun": "Abrir a execução a partir da qual foi guardado",
-      "regionNotice": "Esta região não executa alertas e incidentes, pelo que este gatilho não será disparado aqui.",
+      "regionNotice": "Esta região não executa alertas nem incidentes, pelo que os alertas não iniciam este AutoResolve aqui.",
       "connectionsRemoved": "{mcps} foi removido. Remova-o deste AutoResolve ou adicione-o novamente. | {mcps} foram removidos. Remova-os deste AutoResolve ou adicione-os novamente.",
-      "slackUnavailable": "A aprovação via Slack não está disponível nesta instalação, pelo que os gatilhos de alertas e incidentes não podem ser ativados.",
-      "slackUnavailableOn": "A aprovação via Slack não está disponível nesta instalação, pelo que as execuções deste gatilho não podem ser aprovadas no Slack. Desative-o ou aprove-as no ecrã.",
       "lastRuns": "Últimas execuções",
       "lastRunsMore": "A mostrar as {shown} execuções mais recentes de {total}.",
       "lastRunsEmpty": "As execuções deste AutoResolve aparecem aqui, quer tenham sido iniciadas por uma pessoa quer pelo respetivo gatilho.",
-      "triggerState": {
-        "on": "Ativado",
-        "off": "Desativado",
-        "paused": "Em pausa até nova aprovação"
-      },
       "form": {
         "name": "Nome",
         "goal": "Objetivo",
@@ -37360,30 +37501,38 @@
         "connectionsHelp": "As suas execuções só podem usar estes MCPs.",
         "connectionsPlaceholder": "Adicionar MCPs",
         "connectionsNotFilled": "Esta execução usou {mcps}, que foi removido, pelo que não foi preenchido. | Esta execução usou {mcps}, que foram removidos, pelo que não foram preenchidos.",
-        "runsWhen": "Executa quando",
         "alert": "Alerta",
-        "incidentAlert": "Alerta que abre o incidente",
         "alertPlaceholder": "Escolha um alerta",
-        "alertGone": "Alerta eliminado",
         "alertsForbidden": "Não tem acesso aos alertas, por isso não é possível listar nenhum aqui.",
         "alertsFailed": "Não foi possível carregar os alertas. Reabra este formulário para tentar novamente.",
         "connectionsFailed": "Não foi possível carregar os MCPs. Reabra este formulário para tentar novamente.",
         "alertsNone": "Esta organização ainda não tem alertas. Crie um em Alertas primeiro.",
-        "createTriggerHelp": "Guardar ativa este acionador. Cada execução solicita aprovação no canal {slack} de aprovações.",
-        "editPausesHelp": "Alterar o objetivo, os MCPs ou o acionador desativa o acionador até que alguém que possa aprovar o volte a ativar.",
         "nameRequired": "Introduza um nome.",
         "goalRequired": "Introduza um objetivo.",
         "tooLong": "Utilize {max} caracteres ou menos.",
-        "alertRequired": "Escolha um alerta.",
         "save": "Guardar AutoResolve",
         "saveChanges": "Guardar alterações"
+      },
+      "impact": {
+        "label": "Impacto.",
+        "sentence": "Guardar {changes} em {alerts}. {next} {effects}.",
+        "list": "{head} e {last}",
+        "changesName": "altera o nome",
+        "changesGoal": "altera o objetivo",
+        "adds": "adiciona {mcps}",
+        "removes": "remove {mcps}",
+        "alerts": "{count} alerta: {names} | {count} alertas: {names}",
+        "nextRuns": "As suas próximas execuções | As suas próximas execuções",
+        "showName": "mostram o novo nome",
+        "useGoal": "utilizam o novo objetivo",
+        "canUse": "podem pedir para fazer alterações através de {mcps}",
+        "cannotUse": "já não podem utilizar {mcps}"
       },
       "list": {
         "search": "Pesquisar AutoResolves guardados",
         "column": {
           "name": "Nome",
           "runsWhen": "É executado quando",
-          "trigger": "Acionador",
           "connections": "MCPs",
           "savedBy": "Guardado por",
           "updated": "Atualizado"
@@ -37434,7 +37583,6 @@
       "cannotAdd": "Só quem pode aprovar alterações através de {mcp} o pode adicionar.",
       "dialogAutoResolve": "AutoResolve",
       "dialogConnection": "MCP a adicionar",
-      "dialogTriggerOff": "Adicionar um MCP desativa o acionador de alerta do AutoResolve até que alguém o aprove novamente.",
       "dialogThen": "Esta execução volta então a planear com {mcp}. Nada muda até que alguém aprove o novo plano.",
       "dialogConfirm": "Adicionar e planear novamente",
       "addFailed": "Não foi possível adicionar {mcp}. Tente novamente.",
@@ -37474,6 +37622,8 @@
       "related": "AutoResolves guardados para os alertas deste incidente",
       "suggestedFor": "Sugerido para incidentes de {alert}",
       "startsOn": "Começa em {alert}",
+      "suggestedForHidden": "Sugerido para incidentes de um alerta que não consegue ver",
+      "startsOnHidden": "Começa num alerta que não consegue ver",
       "run": "Executar",
       "runLocked": "{run} é a execução em tempo real deste incidente. Uma nova execução pode começar quando esta terminar.",
       "empty": "Nenhum AutoResolve foi executado neste incidente e nenhum está guardado para os seus alertas."

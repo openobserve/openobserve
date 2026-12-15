@@ -670,7 +670,8 @@
     },
     "noSavedAutoResolve": {
       "title": "Nessun AutoResolve salvato per ora",
-      "description": "Apri un'esecuzione completata e scegli Salva come AutoResolve per eseguirne di nuovo l'obiettivo o per avviarla quando si attiva un avviso."
+      "description": "Salva un obiettivo per eseguirlo di nuovo o per avviarlo quando un avviso si attiva.",
+      "action": "Nuovo AutoResolve"
     }
   },
   "accessBoundary": {
@@ -13176,6 +13177,84 @@
       "destination": "Destinazione",
       "alert": "Avviso"
     },
+    "autoresolve": {
+      "label": "AutoResolve",
+      "scheduledOnly": "AutoResolve si avvia dagli avvisi pianificati.",
+      "chip": "{count} AutoResolve si avvia da questo avviso: {names} | {count} AutoResolve si avviano da questo avviso: {names}",
+      "deleteWarning": "{count} AutoResolve si avvia da questo avviso: {names}. Resta salvato e mantiene i suoi altri avvisi. Nulla lo avvia più da questo avviso. | {count} AutoResolve si avviano da questo avviso: {names}. Restano salvati e mantengono i loro altri avvisi. Nulla li avvia più da questo avviso.",
+      "cloneNote": "Gli AutoResolve non vengono copiati. Il clone inizia senza nessuno. Collegane uno dopo averlo salvato.",
+      "saveFirst": "Salva prima l'avviso, poi collega un AutoResolve qui o dall'elenco degli avvisi.",
+      "drawer": {
+        "title": "AutoResolve per {alert}",
+        "subtitle": "Le modifiche qui vengono salvate subito",
+        "forAlert": "per {alert}",
+        "swapTitle": "Sostituisci {name}",
+        "editTitle": "Modifica {name}",
+        "editSubtitle": "Si avvia da {count} avviso | Si avvia da {count} avvisi",
+        "editStartsFromHint": "Aggiungi o rimuovi avvisi nella pagina AutoResolve."
+      },
+      "block": {
+        "attached": "Collegati · {count}",
+        "addAnother": "Aggiungine un altro",
+        "loadFailed": "Impossibile caricare gli AutoResolve di questo avviso.",
+        "notAttached": "Non collegato"
+      },
+      "row": {
+        "switch": "Avvia {name} da questo avviso",
+        "pausedHere": "In pausa su questo avviso",
+        "notHere": "Non viene eseguito qui",
+        "whenFires": "Si avvia quando questo avviso si attiva",
+        "afterAnalysis": "Si avvia dopo l'analisi dell'incidente",
+        "attachedBy": "Collegato da {name} il {time}",
+        "openRun": "Apri esecuzione",
+        "alsoStartsFrom": "Si avvia anche da {alerts}",
+        "editName": "Modifica {name}",
+        "removeName": "Rimuovi {name} da questo avviso",
+        "menu": "Altre azioni per {name}",
+        "swap": "Sostituisci…",
+        "openInAutoResolve": "Apri in AutoResolve"
+      },
+      "add": {
+        "lead": "Cerca la causa quando l'avviso si attiva. Chiede prima di cambiare qualsiasi cosa.",
+        "leadSlack": "Cerca la causa quando l'avviso si attiva. Chiede in Slack prima di cambiare qualsiasi cosa.",
+        "goalLabel": "Come risolverlo",
+        "placeholder": "Descrivi come risolverlo, ad esempio: riavvia il deployment payments-api se i suoi pod sono in crash loop",
+        "try": "Prova",
+        "suggestion": {
+          "cause": "Scopri perché questo avviso si è attivato e risolvilo",
+          "rollback": "Esegui il rollback dell'ultimo deployment se il problema è iniziato dopo di esso",
+          "restart": "Riavvia ciò che non funziona e verifica che si riprenda"
+        },
+        "useSaved": "Usa un AutoResolve salvato",
+        "line": "Aggiungi crea {name} {rename} e lo collega. Viene eseguito ogni volta che questo avviso si attiva.",
+        "lineIncident": "Aggiungi crea {name} {rename} e lo collega. Questo avviso apre incidenti, quindi viene eseguito dopo l'analisi di ogni incidente.",
+        "rename": "Rinomina",
+        "nameLabel": "Nome del nuovo AutoResolve",
+        "nameTaken": "Esiste già un AutoResolve con questo nome.",
+        "onlyOne": "Questo avviso apre incidenti e {name} viene già eseguito dopo l'analisi di ogni incidente. Ogni incidente ha un'esecuzione, quindi questo avviso può eseguire solo un AutoResolve.",
+        "swapInstead": "Sostituisci invece"
+      },
+      "state": {
+        "unsupported": "@:alerts.autoresolve.scheduledOnly Un avviso in tempo reale, di anomalia o composito non può avviarne alcuno.",
+        "region": "Questa regione non esegue avvisi e incidenti, quindi gli AutoResolve collegati qui non vengono eseguiti. Gli AutoResolve vengono salvati per regione: apri questo avviso nella regione che esegue gli avvisi per vedere o collegare quelli che vengono eseguiti."
+      },
+      "picker": {
+        "count": "AutoResolve salvati · {count}",
+        "alsoStartsFrom": "Si avvia anche da {alerts}. Il collegamento aggiunge questo avviso.",
+        "attaching": "Collegarlo lo esegue ogni volta che {alert} si attiva. Quando un avviso attivo apre un incidente, l'esecuzione lavora su quell'incidente.",
+        "attachingIncident": "{alert} apre incidenti. Collegarlo lo esegue dopo l'analisi di ogni nuovo incidente, con il risultato dell'analisi.",
+        "swapRemoves": "Rimuove {name} da questo avviso. Mantiene gli altri avvisi.",
+        "swapAttaches": "Collega {name}. Si esegue ogni volta che questo avviso si attiva.",
+        "attach": "Collega",
+        "swap": "Sostituisci",
+        "noneTitle": "Nessun AutoResolve salvato per ora",
+        "noneHint": "Scrivi come risolverlo nel modulo. Salva crea il primo.",
+        "back": "Torna alla casella di testo",
+        "noneAttachable": "Non puoi collegare nessuno degli AutoResolve salvati.",
+        "noMatch": "Nessun AutoResolve salvato corrisponde alla ricerca.",
+        "loadFailed": "Impossibile caricare gli AutoResolve salvati."
+      }
+    },
     "rowAction": {
       "leftFilter": "Non corrisponde più al filtro",
       "pausedLeftFilter": "{name} sospeso. Non corrisponde più al filtro | {count} avvisi sospesi. Non corrispondono più al filtro",
@@ -23965,6 +24044,42 @@
       "loadingResults": "Caricamento risultati…",
       "previousLog": "Log precedente",
       "nextLog": "Log successivo"
+    },
+    "fieldFirst": {
+      "title": "Scegli i campi che conosci. Vengono cercati solo gli stream che hanno tutti i campi.",
+      "fieldPlaceholder": "Scegli un campo",
+      "searchPlaceholder": "Digita il nome di un campo",
+      "valuePlaceholder": "Qualsiasi valore",
+      "streamCount": "in {count} stream | in {count} stream",
+      "mixedTypes": "{field} ha tipi diversi in questi stream, quindi un valore potrebbe corrispondere solo in alcuni.",
+      "noFields": "Nessun campo trovato negli stream che puoi leggere",
+      "loadFailed": "Impossibile caricare i campi. Chiudi e riapri l'elenco per riprovare.",
+      "loadingValues": "Caricamento dei valori…",
+      "removeField": "Rimuovi condizione",
+      "addField": "Aggiungi condizione",
+      "noCommonStream": "Nessuno stream ha tutti questi campi. Rimuovi una condizione per ampliare la ricerca.",
+      "dialogTitle": "Cerca per campo",
+      "cardLabel": "Cerca per campo",
+      "cardSublabel": "Conosci un campo ma non il suo stream",
+      "conditions": "Condizioni",
+      "and": "e",
+      "operator": "Operatore",
+      "opEq": "è",
+      "opNeq": "non è",
+      "opContains": "contiene",
+      "opExists": "esiste",
+      "opMissing": "manca",
+      "noValueNeeded": "Nessun valore necessario",
+      "matchingStreams": "Stream corrispondenti",
+      "selectedOf": "{selected} di {total} selezionati",
+      "selectAll": "Seleziona tutto",
+      "clear": "Cancella",
+      "pickFieldFirst": "Scegli un campo per vedere quali stream lo hanno.",
+      "searchStreams": "Cerca in {count} stream | Cerca in {count} stream",
+      "sqlQuery": "Query SQL",
+      "sqlEmpty": "Scegli un campo e almeno uno stream per vedere la query.",
+      "viewBuilder": "Builder",
+      "viewSql": "SQL"
     }
   },
   "queryError": {
@@ -37025,6 +37140,7 @@
       "outcome": "Esito"
     },
     "state": {
+      "waitingAnalysis": "In attesa dell'analisi dell'incidente",
       "investigating": "In analisi",
       "waitingApproval": "In attesa di approvazione",
       "proceeding": "In corso",
@@ -37061,7 +37177,9 @@
         "payment": "Quali modifiche recenti hanno interessato il servizio di pagamento?",
         "ingestion": "Perché il ritardo di ingestione è aumentato nell'ultima ora?"
       },
-      "startFailed": "Impossibile avviare l'esecuzione. Riprova."
+      "startFailed": "Impossibile avviare l'esecuzione. Riprova.",
+      "savedNotStarted": "L'AutoResolve è stato salvato, ma non si è avviato. {reason}",
+      "savedNotStartedRetry": "L'AutoResolve è stato salvato, ma non si è avviato. Riprova."
     },
     "goalBox": {
       "heading": "Cosa bisogna fare?",
@@ -37069,6 +37187,9 @@
       "productData": "Dati di {product}",
       "canUse": "{mcps} e {data} | {mcps} e {data}",
       "start": "Avvia",
+      "save": "Salva",
+      "saveAndRun": "Salva ed esegui",
+      "saveCannotApprove": "Non puoi approvare modifiche tramite {mcps}, quindi non puoi salvare questo obiettivo.",
       "asksFirst": "Può esaminare liberamente. Chiede il tuo consenso prima di modificare qualsiasi cosa.",
       "addConnection": "Aggiungi un MCP",
       "connectionsLabel": "MCP che questa esecuzione può usare"
@@ -37129,6 +37250,8 @@
     "run": {
       "reconnecting": "Riconnessione…",
       "working": "In esecuzione…",
+      "waitingAnalysis": "Questa esecuzione inizia quando termina l'analisi dell'incidente.",
+      "cancel": "Annulla",
       "investigating": "Analisi in corso",
       "investigatingNote": "Le chiamate di sola lettura passano direttamente. L'esecuzione chiede il tuo consenso prima della prima modifica.",
       "investigated": "Analizzato",
@@ -37155,6 +37278,7 @@
       "planChanged": "Il piano è cambiato; controllalo di nuovo",
       "approveFailed": "Impossibile salvare l'approvazione. Riprova.",
       "declineFailed": "Impossibile rifiutare la richiesta. Riprova.",
+      "cancelFailed": "Impossibile annullare l'esecuzione. Riprova.",
       "replanFailed": "Impossibile richiedere un nuovo piano. Riprova.",
       "notice": {
         "stepFailed": "Il passaggio {step} non è riuscito. Eseguiti: {ran}. Non eseguiti: {notRun}.",
@@ -37207,6 +37331,7 @@
         "planningAgain": "Nuova pianificazione in corso",
         "markedFixed": "Contrassegnato come risolto da {name}",
         "declined": "Rifiutato da {name}",
+        "cancelled": "Annullato da {name}",
         "replanned": "{name} ha chiesto un piano diverso"
       },
       "facts": {
@@ -37218,6 +37343,7 @@
         "option": "Opzione",
         "approval": "Approvazione",
         "declinedBy": "Rifiutato da",
+        "cancelledBy": "Annullato da",
         "check": "Verifica",
         "outcome": "Esito",
         "notChosen": "Non ancora scelto",
@@ -37257,6 +37383,7 @@
       "changesProduction": "Modifica la produzione: {tools} tramite {mcps}",
       "aiWritten": "Scritto dall'AI. Controlla le prove e la chiamata esatta prima di approvare.",
       "canApprove": "Possono approvare: {names}",
+      "onRunPage": "Le approvazioni vengono mostrate nella pagina dell'esecuzione in OpenObserve. Configura Slack per riceverle anche in Slack.",
       "lapsesAt": "Scade alle {time}",
       "lapsesOn": "Scade il {time}",
       "decline": "Rifiuta",
@@ -37308,7 +37435,9 @@
     "saved": {
       "back": "AutoResolve salvati",
       "newTitle": "Salva come AutoResolve",
+      "newBlankTitle": "Nuovo AutoResolve",
       "saveAsAutoResolve": "Salva come AutoResolve",
+      "newAutoResolve": "Nuovo AutoResolve",
       "runNow": "Esegui ora",
       "deleteTitle": "Eliminare questo AutoResolve?",
       "deleteMessage": "Il suo trigger si interrompe e non può più essere eseguito. Le esecuzioni precedenti restano.",
@@ -37321,38 +37450,50 @@
       "field": {
         "goal": "Obiettivo",
         "connections": "MCP",
-        "runsWhen": "Eseguito quando",
-        "trigger": "Trigger",
+        "startsFrom": "Si avvia da",
         "approval": "Approvazione",
         "savedBy": "Salvato da"
       },
       "kind": {
-        "person": "Una persona lo avvia",
-        "alert": "Un avviso si attiva",
-        "incident": "Un incidente si apre"
+        "person": "Una persona lo avvia"
       },
       "runsWhenAlert": "Un avviso si attiva: {alert}",
+      "runsWhenAlerts": "Avvisi attivi: {alerts}",
       "runsWhenIncident": "Un incidente si apre da {alert}",
       "runsWhenAlertGone": "Un avviso si attiva, ma l'avviso associato è stato eliminato",
       "runsWhenIncidentGone": "Un incidente si apre, ma l'avviso associato è stato eliminato",
-      "triggerSwitch": "Avvia le esecuzioni da questo trigger",
-      "triggerApproved": "Approvato da {name} il {time}",
-      "paused": "In pausa fino a nuova approvazione: una modifica ha disattivato questo trigger. Riattivandolo, lo approvi a tuo nome.",
+      "runsWhenAlertHidden": "Un avviso che non puoi vedere si attiva | {count} avvisi che non puoi vedere si attivano",
+      "runsWhenIncidentHidden": "Un incidente si apre da un avviso che non puoi vedere | Un incidente si apre da {count} avvisi che non puoi vedere",
+      "startsFrom": {
+        "alertDeleted": "Avviso eliminato",
+        "alertHidden": "Un avviso che non puoi vedere",
+        "alertsHidden": "{count} avviso che non puoi vedere | {count} avvisi che non puoi vedere",
+        "paused": "In pausa",
+        "pausedBy": "Messo in pausa da {name}, {time}",
+        "thenAttachedBy": "collegato da {name} il {time}",
+        "whenFires": "Quando si attiva",
+        "whenFiresBy": "Quando si attiva · Collegato da {name} il {time}",
+        "suggested": "Suggerito in Slack",
+        "suggestedBy": "Suggerito in Slack · Collegato da {name} il {time}",
+        "switch": "Avvia esecuzioni da {alert}",
+        "removeAlert": "Rimuovi {alert}",
+        "add": "Aggiungi un avviso"
+      },
+      "removeLink": {
+        "title": "Rimuovere {name} da questo avviso?",
+        "stops": "Smette di avviarsi da {alert}.",
+        "still": "Si avvia ancora da {alerts}.",
+        "deleted": "L'avviso è stato eliminato.",
+        "stays": "Resta salvato e le esecuzioni passate restano."
+      },
       "approval": "Approvazioni richieste nel canale {slack}.",
       "savedBy": "{name} il {time}",
       "openSourceRun": "Apri l'esecuzione da cui è stato salvato",
-      "regionNotice": "Questa regione non gestisce avvisi e incidenti, quindi questo trigger non si attiverà qui.",
+      "regionNotice": "Questa regione non esegue avvisi e incidenti, quindi gli avvisi non avviano questo AutoResolve qui.",
       "connectionsRemoved": "{mcps} è stato rimosso. Rimuovilo da questo AutoResolve o aggiungilo di nuovo. | {mcps} sono stati rimossi. Rimuovili da questo AutoResolve o aggiungili di nuovo.",
-      "slackUnavailable": "L'approvazione tramite Slack non è disponibile in questa distribuzione, quindi i trigger di avvisi e incidenti non possono essere attivati.",
-      "slackUnavailableOn": "L'approvazione tramite Slack non è disponibile in questa distribuzione, quindi le esecuzioni di questo trigger non possono essere approvate in Slack. Disattivalo o approvale nell'interfaccia.",
       "lastRuns": "Ultime esecuzioni",
       "lastRunsMore": "Visualizzazione delle {shown} esecuzioni più recenti su {total}.",
       "lastRunsEmpty": "Le esecuzioni di questo AutoResolve compaiono qui, indipendentemente dal fatto che siano state avviate da una persona o dal suo trigger.",
-      "triggerState": {
-        "on": "Attivo",
-        "off": "Disattivato",
-        "paused": "In pausa fino a nuova approvazione"
-      },
       "form": {
         "name": "Nome",
         "goal": "Obiettivo",
@@ -37360,30 +37501,38 @@
         "connectionsHelp": "Le sue esecuzioni possono usare solo questi MCP.",
         "connectionsPlaceholder": "Aggiungi MCP",
         "connectionsNotFilled": "Questa esecuzione ha usato {mcps}, che è stato rimosso, quindi non è compilato. | Questa esecuzione ha usato {mcps}, che sono stati rimossi, quindi non sono compilati.",
-        "runsWhen": "Eseguito quando",
         "alert": "Avviso",
-        "incidentAlert": "Avviso che apre l'incidente",
         "alertPlaceholder": "Scegli un avviso",
-        "alertGone": "Avviso eliminato",
         "alertsForbidden": "Non hai accesso agli avvisi, quindi non è possibile elencarne nessuno qui.",
         "alertsFailed": "Impossibile caricare gli avvisi. Riapri questo modulo per riprovare.",
         "connectionsFailed": "Impossibile caricare gli MCP. Riapri questo modulo per riprovare.",
         "alertsNone": "Questa organizzazione non ha ancora avvisi. Creane uno in Avvisi prima.",
-        "createTriggerHelp": "Il salvataggio attiva questo trigger. Ogni esecuzione richiede un'approvazione nel canale {slack} per le approvazioni.",
-        "editPausesHelp": "Modificare l'obiettivo, gli MCP o il trigger disattiva il trigger finché qualcuno che può approvare non lo riattiva.",
         "nameRequired": "Inserisci un nome.",
         "goalRequired": "Inserisci un obiettivo.",
         "tooLong": "Usa al massimo {max} caratteri.",
-        "alertRequired": "Scegli un avviso.",
         "save": "Salva AutoResolve",
         "saveChanges": "Salva modifiche"
+      },
+      "impact": {
+        "label": "Impatto.",
+        "sentence": "Salva {changes} su {alerts}. {next} {effects}.",
+        "list": "{head} e {last}",
+        "changesName": "modifica il nome",
+        "changesGoal": "modifica l'obiettivo",
+        "adds": "aggiunge {mcps}",
+        "removes": "rimuove {mcps}",
+        "alerts": "{count} avviso: {names} | {count} avvisi: {names}",
+        "nextRuns": "Le sue prossime esecuzioni | Le loro prossime esecuzioni",
+        "showName": "mostra il nuovo nome",
+        "useGoal": "usa il nuovo obiettivo",
+        "canUse": "può chiedere di apportare modifiche tramite {mcps}",
+        "cannotUse": "non può più usare {mcps}"
       },
       "list": {
         "search": "Cerca AutoResolve salvati",
         "column": {
           "name": "Nome",
           "runsWhen": "Si esegue quando",
-          "trigger": "Trigger",
           "connections": "MCP",
           "savedBy": "Salvato da",
           "updated": "Aggiornato"
@@ -37434,7 +37583,6 @@
       "cannotAdd": "Solo chi può approvare modifiche tramite {mcp} può aggiungerlo.",
       "dialogAutoResolve": "AutoResolve",
       "dialogConnection": "MCP da aggiungere",
-      "dialogTriggerOff": "L'aggiunta di un MCP disattiva il trigger dell'avviso di AutoResolve finché qualcuno non lo riapprova.",
       "dialogThen": "Questa esecuzione pianificherà quindi di nuovo con {mcp}. Nulla cambia finché qualcuno non approva il nuovo piano.",
       "dialogConfirm": "Aggiungi e pianifica di nuovo",
       "addFailed": "Impossibile aggiungere {mcp}. Riprova.",
@@ -37474,6 +37622,8 @@
       "related": "AutoResolve salvati per gli avvisi di questo incidente",
       "suggestedFor": "Suggerito per gli incidenti da {alert}",
       "startsOn": "Si avvia su {alert}",
+      "suggestedForHidden": "Suggerito per gli incidenti da un avviso che non puoi vedere",
+      "startsOnHidden": "Si avvia su un avviso che non puoi vedere",
       "run": "Esecuzione",
       "runLocked": "{run} è l'esecuzione live di questo incidente. Una nuova esecuzione può iniziare quando termina.",
       "empty": "Nessun AutoResolve è stato eseguito su questo incidente e nessuno è salvato per i suoi avvisi."

@@ -3439,6 +3439,9 @@ pub struct AggregateTopkExecNode {
     pub descending: bool,
     #[prost(uint64, tag = "3")]
     pub limit: u64,
+    /// Inverted so a node without this field keeps NULLS FIRST, the old heap order.
+    #[prost(bool, tag = "4")]
+    pub nulls_last: bool,
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct StreamingAggsExecNode {
