@@ -51,7 +51,7 @@ test.describe('nav rail hover intent', () => {
           const restOnFrom = async () => {
             await rail.resetPointer();
             await rail.setDir(dir);
-            await rail.restOn(rail.groupTile(from));
+            await rail.restOn(rail.groupTile(from), from);
             expect(await rail.openFlyoutKeys(), `${from} flyout opens on rest`).toEqual([from]);
           };
           await restOnFrom();
@@ -105,7 +105,7 @@ test.describe('nav rail hover intent', () => {
     const rail = new NavRailPage(page);
     await rail.goto('/');
     await rail.resetPointer();
-    await rail.restOn(rail.groupTile('reliability'));
+    await rail.restOn(rail.groupTile('reliability'), 'reliability');
     expect(await rail.openFlyoutKeys()).toEqual(['reliability']);
     // Park the pointer on the flyout so only the scroll can close it.
     const fb = await rail.flyout('reliability').boundingBox();

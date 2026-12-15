@@ -21,6 +21,10 @@ const THIRD_PARTY: &str = "third-party callback that cannot back off";
 const INGESTION: &str = "data ingestion from agents and log shippers";
 const QUOTA_PAGE: &str = "an admin must always reach the page that fixes a bad limit";
 const STATUS_PAGE: &str = "anonymous public status page with its own per-IP limit";
+const SLACK_OAUTH: &str =
+    "Slack OAuth round trip of the destination editor; a 429 loses the one-time code";
+const SLACK_ONE_TIME: &str =
+    "Slack app setup or account linking; the UI drops the one-time code or ticket on a 429";
 const AUTORESOLVE_WRITE_BACK: &str =
     "o2-ai writes run results back through it and does not retry a 429";
 
@@ -60,6 +64,36 @@ pub const SKIP_ROUTES: &[SkipRoute] = &[
     SkipRoute::new(&["GET"], "/api/{org_id}/ratelimit/module_list", QUOTA_PAGE),
     SkipRoute::new(&["GET"], "/api/{org_id}/ratelimit/role_list", QUOTA_PAGE),
     SkipRoute::new(&["PUT"], "/api/{org_id}/ratelimit/update", QUOTA_PAGE),
+    SkipRoute::new(
+        &["POST"],
+        "/api/{org_id}/alerts/destinations/slack/oauth/start",
+        SLACK_OAUTH,
+    ),
+    SkipRoute::new(
+        &["POST"],
+        "/api/{org_id}/alerts/destinations/slack/oauth/exchange",
+        SLACK_OAUTH,
+    ),
+    SkipRoute::new(
+        &["POST"],
+        "/api/{org_id}/slack/install/exchange",
+        SLACK_ONE_TIME,
+    ),
+    SkipRoute::new(
+        &["POST"],
+        "/api/{org_id}/slack/connection/confirm",
+        SLACK_ONE_TIME,
+    ),
+    SkipRoute::new(
+        &["POST"],
+        "/api/{org_id}/slack/installations/{installation_id}/connection",
+        SLACK_ONE_TIME,
+    ),
+    SkipRoute::new(
+        &["POST"],
+        "/api/{org_id}/slack/link-requests/confirm",
+        SLACK_ONE_TIME,
+    ),
     SkipRoute::new(&["POST"], "/api/slack/events", THIRD_PARTY),
     SkipRoute::new(&["POST"], "/api/slack/commands", THIRD_PARTY),
     SkipRoute::new(&["POST"], "/api/slack/interactions", THIRD_PARTY),
@@ -345,6 +379,18 @@ mod tests {
             (Method::GET, "/api/org1/ratelimit/module_list"),
             (Method::GET, "/api/org1/ratelimit/role_list"),
             (Method::PUT, "/api/org1/ratelimit/update"),
+            (
+                Method::POST,
+                "/api/org1/alerts/destinations/slack/oauth/start",
+            ),
+            (
+                Method::POST,
+                "/api/org1/alerts/destinations/slack/oauth/exchange",
+            ),
+            (Method::POST, "/api/org1/slack/install/exchange"),
+            (Method::POST, "/api/org1/slack/connection/confirm"),
+            (Method::POST, "/api/org1/slack/installations/i1/connection"),
+            (Method::POST, "/api/org1/slack/link-requests/confirm"),
             (Method::POST, "/api/slack/events"),
             (Method::GET, "/api/v2/org1/oncall/ack"),
             (Method::HEAD, "/api/org1/"),
@@ -396,6 +442,21 @@ mod tests {
             (Method::GET, "/api/org1/dashboards/ratelimit/x"),
             (Method::GET, "/api/v2/org1/ai/memory/agent_edits"),
             (Method::POST, "/api/org1/slack/events"),
+            (Method::POST, "/api/org1/slack/install/start"),
+            (
+                Method::DELETE,
+                "/api/org1/slack/installations/i1/connection",
+            ),
+            (
+                Method::POST,
+                "/api/org1/slack/installations/i1/connection/start",
+            ),
+            (Method::POST, "/api/org1/slack/link-requests/r1/start"),
+            (Method::POST, "/api/org1/slack/link-requests/r1/resend"),
+            (
+                Method::GET,
+                "/api/org1/alerts/destinations/slack/oauth/start",
+            ),
             (Method::GET, "/api/org1"),
             (Method::DELETE, "/api/org1/"),
             (Method::GET, "/api//config"),

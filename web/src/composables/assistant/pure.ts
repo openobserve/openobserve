@@ -184,6 +184,7 @@ export {
   MARKDOWN_LINK_ROUTES,
   rebuildMarkdownTarget,
   buildNavigationRoute,
+  navigationObjectKey,
   type LinkKind,
   type LinkTarget,
 } from "./navigationRoutes";

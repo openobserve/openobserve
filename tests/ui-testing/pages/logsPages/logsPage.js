@@ -564,6 +564,8 @@ export class LogsPage {
         // The settled status dot is the only analyze-mode id besides the in-flight elapsed counter.
         this.queryPlanAnalyzeSettled = `${this.queryPlanDialog} [data-test^="query-plan-mode-analyze-"]:not([data-test$="-elapsed"])`;
         this.queryPlanModeAnalyzeDone = `${this.queryPlanDialog} [data-test="query-plan-mode-analyze-done"]`;
+        this.queryPlanModeAnalyzeFailed = `${this.queryPlanDialog} [data-test="query-plan-mode-analyze-failed"]`;
+        this.queryPlanAnalyzeNotice = `${this.queryPlanDialog} [data-test="query-plan-analyze-notice"]`;
         this.queryPlanAnalyzeWarning = `${this.queryPlanDialog} [data-test="query-plan-analyze-warning"]`;
         this.queryPlanAnalyzeBarWarning = `${this.queryPlanDialog} [data-test="query-plan-analyze-bar-warning"]`;
         this.queryPlanAnalyzeBarSuccess = `${this.queryPlanDialog} [data-test="query-plan-analyze-bar-success"]`;
@@ -6321,6 +6323,8 @@ export class LogsPage {
         } else {
             testLogger.info('Quick Mode is already OFF');
             await this.page.keyboard.press('Escape').catch(() => {});
+            // The closed menu hands focus back to its trigger a timer tick after it unmounts; a menu opened before that loses focus and closes.
+            await expect(this.page.locator(this.utilitiesMenuButton)).toBeFocused();
         }
 
         // Check if there's a direct include button (newer UI)
@@ -11970,6 +11974,13 @@ export class LogsPage {
         await expect(this.page.locator(this.queryPlanAnalyzeBarSuccess)).toHaveCount(0);
     }
 
+    /** A failed EXPLAIN ANALYZE run must show the failed marker and the error notice, never the success bar. */
+    async expectAnalyzeShownAsFailed() {
+        await expect(this.page.locator(this.queryPlanModeAnalyzeFailed)).toBeVisible();
+        await expect(this.page.locator(this.queryPlanAnalyzeNotice)).toBeVisible();
+        await expect(this.page.locator(this.queryPlanAnalyzeBarSuccess)).toHaveCount(0);
+    }
+
     /** The logs table delegates scrolling to an unnamed ancestor, so resolve it at runtime. */
     async getResultsScrollTop() {
         return await this.page.locator(this.logsSearchResultLogsTable).evaluate((el) => {
@@ -15406,6 +15417,12 @@ export class LogsPage {
 
     recentSearchesFocusDropdown() {
         return this.page.locator('[data-test="recent-searches-focus-dropdown"]');
+    }
+
+    /** ArrowDown from an empty editor hands keyboard focus to the first recent-searches row. */
+    async focusFirstRecentSearchRow() {
+        await this.page.keyboard.press('ArrowDown');
+        await expect(this.recentSearchesFocusDropdown().locator('[data-recent-row]:focus')).toHaveCount(1);
     }
 
     async getRecentFocusRowTimes() {

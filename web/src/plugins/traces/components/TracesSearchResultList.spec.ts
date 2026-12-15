@@ -18,6 +18,10 @@ import { mount, flushPromises, VueWrapper } from "@vue/test-utils";
 import { nextTick } from "vue";
 import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
+import appStore from "@/stores";
+import { applyFilterTerm } from "@/utils/traces/filterUtils";
+import { buildTracesValueFilter } from "@/components/common/fieldPanel/tracesValueFilters";
+import { NULL_CELL_KEY } from "@/utils/query/fieldValueKeys";
 
 // ─── Clipboard mock — intercept copyToClipboard ────────────────────────────────
 // vi.mock is hoisted by Vitest, so the factory runs before any const declarations.
@@ -68,22 +72,35 @@ const sharedSearchObj = {
     },
   },
   data: {
-    stream: { selectedStreamFields: [] as string[], addToFilter: "", addToFilterMode: "replace" },
+    editorValue: "",
+    stream: {
+      selectedStream: { value: "default" },
+      selectedStreamFields: [] as any[],
+      addToFilter: "",
+      addToFilterMode: "replace",
+      sqlFieldConditions: {} as Record<string, any>,
+      sqlFieldFilter: null as any,
+    },
     resultGrid: { columns: [] as any[], pageRequest: null as any, pageLoad: null as any },
   },
 };
 
-vi.mock("@/composables/useTraces", () => ({
-  default: () => ({
-    searchObj: sharedSearchObj,
-    updatedLocalLogFilterField: vi.fn(),
-    loadLocalLogFilterField: vi.fn(),
-  }),
-  DEFAULT_TRACE_COLUMNS: {
-    traces: ["service_name", "operation_name", "duration", "spans", "status", "service_latency"],
-    spans: ["service_name", "operation_name", "duration", "span_status"],
-  },
-}));
+vi.mock("@/composables/useTraces", async () => {
+  const { Parser } = await import("@openobserve/node-sql-parser/build/datafusionsql");
+  const tracesParser = { value: new Parser() };
+  return {
+    default: () => ({
+      searchObj: sharedSearchObj,
+      tracesParser,
+      updatedLocalLogFilterField: vi.fn(),
+      loadLocalLogFilterField: vi.fn(),
+    }),
+    DEFAULT_TRACE_COLUMNS: {
+      traces: ["service_name", "operation_name", "duration", "spans", "status", "service_latency"],
+      spans: ["service_name", "operation_name", "duration", "span_status"],
+    },
+  };
+});
 
 vi.mock("@/plugins/traces/composables/useTracesTableColumns", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/plugins/traces/composables/useTracesTableColumns")>()),
@@ -215,6 +232,9 @@ describe("TracesSearchResultList", () => {
     sharedSearchObj.data.stream.addToFilter = "";
     sharedSearchObj.data.stream.addToFilterMode = "replace";
     sharedSearchObj.data.stream.selectedStreamFields = [];
+    sharedSearchObj.data.stream.sqlFieldConditions = {};
+    sharedSearchObj.data.stream.sqlFieldFilter = null;
+    sharedSearchObj.data.editorValue = "";
     sharedSearchObj.data.resultGrid.columns = [];
     // Reset the column ref so copy tests don't bleed into each other
     cellActionsColumnRef.id = undefined;
@@ -940,7 +960,7 @@ describe("TracesSearchResultList", () => {
       expect(cellActions.exists()).toBe(true);
       // value "2" maps to "Server"
       await cellActions.vm.$emit("add-search-term", "span_kind", "2", "include");
-      expect(sharedSearchObj.data.stream.addToFilter).toContain("span_kind = 'Server'");
+      expect(sharedSearchObj.data.stream.addToFilter).toContain("span_kind='Server'");
     });
 
     it("should include raw value in filter when field is span_kind and value is not in the map", async () => {
@@ -949,7 +969,7 @@ describe("TracesSearchResultList", () => {
       expect(cellActions.exists()).toBe(true);
       // value "99" has no mapping — raw string used in filter
       await cellActions.vm.$emit("add-search-term", "span_kind", "99", "include");
-      expect(sharedSearchObj.data.stream.addToFilter).toContain("span_kind = '99'");
+      expect(sharedSearchObj.data.stream.addToFilter).toContain("span_kind='99'");
     });
 
     it("should include raw value without translation when field is not span_kind", async () => {
@@ -958,16 +978,54 @@ describe("TracesSearchResultList", () => {
       expect(cellActions.exists()).toBe(true);
       // non-span_kind field — no translation
       await cellActions.vm.$emit("add-search-term", "service_name", "my-svc", "include");
-      expect(sharedSearchObj.data.stream.addToFilter).toContain("service_name = 'my-svc'");
+      expect(sharedSearchObj.data.stream.addToFilter).toContain("service_name='my-svc'");
     });
 
-    it("keeps the stored span_kind value in SQL mode, where typed SQL compares the raw column", async () => {
+    it("in SQL mode with a join, adds the cell's own condition and never takes over a typed one", async () => {
+      (sharedSearchObj.meta as any).sqlMode = true;
+      const base = `SELECT * FROM "a" JOIN "b" ON "a".k="b".k WHERE "b".level = 'info'`;
+      try {
+        sharedSearchObj.data.editorValue = base;
+        sharedSearchObj.data.stream.sqlFieldConditions = {};
+        wrapper = mount_({ hits: [hit], loading: false });
+        const cellActions = wrapper.findComponent({ name: "CellActions" });
+        await cellActions.vm.$emit("add-search-term", "level", "error", "include");
+        // No condition of its own yet, so the search bar inserts one beside the typed "b".level.
+        expect(sharedSearchObj.data.stream.sqlFieldFilter).toEqual({
+          field: "level",
+          values: ["error"],
+          exclude: false,
+        });
+        sharedSearchObj.data.editorValue = `${base} AND level = 'error'`;
+        sharedSearchObj.data.stream.sqlFieldConditions = {
+          level: { text: "level = 'error'", values: ["error"], exclude: false },
+        };
+        await cellActions.vm.$emit("add-search-term", "level", "warn", "include");
+        // A join's WHERE holds no condition the page owns, so the cell is added on its own; "b".level stays.
+        expect(sharedSearchObj.data.stream.sqlFieldFilter).toEqual({
+          field: "level",
+          values: ["warn"],
+          exclude: false,
+        });
+      } finally {
+        (sharedSearchObj.meta as any).sqlMode = false;
+        sharedSearchObj.data.editorValue = "";
+        sharedSearchObj.data.stream.sqlFieldConditions = {};
+      }
+    });
+
+    it("hands SQL mode the span_kind label the field list uses; the search bar writes the stored value", async () => {
       (sharedSearchObj.meta as any).sqlMode = true;
       try {
         wrapper = mount_({ hits: [hit], loading: false });
         const cellActions = wrapper.findComponent({ name: "CellActions" });
         await cellActions.vm.$emit("add-search-term", "span_kind", "2", "include");
-        expect(sharedSearchObj.data.stream.addToFilter).toBe("span_kind = '2'");
+        expect(sharedSearchObj.data.stream.sqlFieldFilter).toEqual({
+          field: "span_kind",
+          values: ["Server"],
+          exclude: false,
+        });
+        expect(sharedSearchObj.data.stream.addToFilter).toBe("");
       } finally {
         (sharedSearchObj.meta as any).sqlMode = false;
       }
@@ -977,11 +1035,23 @@ describe("TracesSearchResultList", () => {
       ["include", "my-svc"],
       ["exclude", "my-svc"],
       ["exclude", ""],
-    ])("writes %s of %j in append mode, so it adds to the filter", async (action, value) => {
+    ])(
+      "writes %s of %j in append mode while the field has no picked values",
+      async (action, value) => {
+        wrapper = mount_({ hits: [hit], loading: false });
+        const cellActions = wrapper.findComponent({ name: "CellActions" });
+        await cellActions.vm.$emit("add-search-term", "service_name", value, action);
+        expect(sharedSearchObj.data.stream.addToFilterMode).toBe("append");
+      },
+    );
+
+    it("writes in replace mode once the field has picked values", async () => {
+      sharedSearchObj.data.editorValue = "service_name='a'";
+      sharedSearchObj.data.stream.addToFilterMode = "append";
       wrapper = mount_({ hits: [hit], loading: false });
       const cellActions = wrapper.findComponent({ name: "CellActions" });
-      await cellActions.vm.$emit("add-search-term", "service_name", value, action);
-      expect(sharedSearchObj.data.stream.addToFilterMode).toBe("append");
+      await cellActions.vm.$emit("add-search-term", "service_name", "b", "include");
+      expect(sharedSearchObj.data.stream.addToFilterMode).toBe("replace");
     });
 
     it("should use != operator for exclude action", async () => {
@@ -989,7 +1059,7 @@ describe("TracesSearchResultList", () => {
       const cellActions = wrapper.findComponent({ name: "CellActions" });
       expect(cellActions.exists()).toBe(true);
       await cellActions.vm.$emit("add-search-term", "span_kind", "2", "exclude");
-      expect(sharedSearchObj.data.stream.addToFilter).toContain("span_kind != 'Server'");
+      expect(sharedSearchObj.data.stream.addToFilter).toContain("span_kind!='Server'");
     });
 
     it("should use fieldValue directly for start_time without needing a row shadow field", async () => {
@@ -997,7 +1067,7 @@ describe("TracesSearchResultList", () => {
       const cellActions = wrapper.findComponent({ name: "CellActions" });
       expect(cellActions.exists()).toBe(true);
       await cellActions.vm.$emit("add-search-term", "start_time", "1700000000123456789", "include");
-      expect(sharedSearchObj.data.stream.addToFilter).toBe("start_time = '1700000000123456789'");
+      expect(sharedSearchObj.data.stream.addToFilter).toBe("start_time='1700000000123456789'");
     });
 
     it("should use fieldValue directly for end_time without needing a row shadow field", async () => {
@@ -1005,10 +1075,13 @@ describe("TracesSearchResultList", () => {
       const cellActions = wrapper.findComponent({ name: "CellActions" });
       expect(cellActions.exists()).toBe(true);
       await cellActions.vm.$emit("add-search-term", "end_time", "1700000000987654321", "include");
-      expect(sharedSearchObj.data.stream.addToFilter).toBe("end_time = '1700000000987654321'");
+      expect(sharedSearchObj.data.stream.addToFilter).toBe("end_time='1700000000987654321'");
     });
 
     it("should set is null filter when fieldValue is null for start_time", async () => {
+      sharedSearchObj.data.stream.selectedStreamFields = [
+        { name: "start_time", dataType: "Int64" },
+      ];
       wrapper = mount_({ hits: [hit], loading: false });
       const cellActions = wrapper.findComponent({ name: "CellActions" });
       expect(cellActions.exists()).toBe(true);
@@ -1024,6 +1097,40 @@ describe("TracesSearchResultList", () => {
       expect(sharedSearchObj.data.stream.addToFilter).toBe("service_name is null");
     });
 
+    it("filters an empty cell by '' alone and a null cell by null alone", async () => {
+      wrapper = mount_({ hits: [hit], loading: false });
+      const cellActions = wrapper.findComponent({ name: "CellActions" });
+      await cellActions.vm.$emit("add-search-term", "customer", "", "include");
+      expect(sharedSearchObj.data.stream.addToFilter).toBe("customer=''");
+      await cellActions.vm.$emit("add-search-term", "customer", "", "exclude");
+      expect(sharedSearchObj.data.stream.addToFilter).toBe("customer!=''");
+      await cellActions.vm.$emit("add-search-term", "customer", null, "include");
+      expect(sharedSearchObj.data.stream.addToFilter).toBe("customer is null");
+    });
+
+    it("checks a blank numeric cell for null alone", async () => {
+      sharedSearchObj.data.stream.selectedStreamFields = [{ name: "http_code", dataType: "Int64" }];
+      wrapper = mount_({ hits: [hit], loading: false });
+      const cellActions = wrapper.findComponent({ name: "CellActions" });
+      await cellActions.vm.$emit("add-search-term", "http_code", null, "include");
+      expect(sharedSearchObj.data.stream.addToFilter).toBe("http_code is null");
+    });
+
+    it("quotes a field name that is an SQL word or not a plain name", async () => {
+      const keywords = appStore.state.zoConfig.sql_reserved_keywords;
+      appStore.state.zoConfig = { ...appStore.state.zoConfig, sql_reserved_keywords: ["ORDER"] };
+      try {
+        wrapper = mount_({ hits: [hit], loading: false });
+        const cellActions = wrapper.findComponent({ name: "CellActions" });
+        await cellActions.vm.$emit("add-search-term", "order", "o2", "include");
+        expect(sharedSearchObj.data.stream.addToFilter).toBe(`"order"='o2'`);
+        await cellActions.vm.$emit("add-search-term", "9abc", "null", "exclude");
+        expect(sharedSearchObj.data.stream.addToFilter).toBe(`"9abc" is not null`);
+      } finally {
+        appStore.state.zoConfig = { ...appStore.state.zoConfig, sql_reserved_keywords: keywords };
+      }
+    });
+
     it("should double an embedded single quote instead of backslash-escaping it", async () => {
       wrapper = mount_({ hits: [hit], loading: false });
       const cellActions = wrapper.findComponent({ name: "CellActions" });
@@ -1035,8 +1142,149 @@ describe("TracesSearchResultList", () => {
         "include",
       );
       expect(sharedSearchObj.data.stream.addToFilter).toBe(
-        "service_name = 'notificationHandling''s'",
+        "service_name='notificationHandling''s'",
       );
+    });
+  });
+
+  // Each pick is applied the way the search bar applies it, so the test reads the resulting filter.
+  describe("addSearchTerm — merges into the field's condition", () => {
+    const hit = makeHit("t1");
+
+    const pick = async (field: string, value: any, action: "include" | "exclude") => {
+      const cellActions = wrapper.findComponent({ name: "CellActions" });
+      await cellActions.vm.$emit("add-search-term", field, value, action);
+      const { addToFilter, addToFilterMode } = sharedSearchObj.data.stream;
+      sharedSearchObj.data.editorValue = applyFilterTerm(
+        addToFilter,
+        sharedSearchObj.data.editorValue,
+        addToFilterMode as "replace" | "append",
+      );
+      sharedSearchObj.data.stream.addToFilter = "";
+    };
+
+    beforeEach(() => {
+      wrapper = mount_({ hits: [hit], loading: false });
+    });
+
+    it("ORs a second Include on the same field into one condition", async () => {
+      sharedSearchObj.data.editorValue = "duration > 10";
+      await pick("f", "a", "include");
+      await pick("f", "b", "include");
+      expect(sharedSearchObj.data.editorValue).toBe("duration > 10 and (f='a' or f='b')");
+    });
+
+    it("ANDs an Exclude of another value onto the Include", async () => {
+      await pick("f", "a", "include");
+      await pick("f", "c", "exclude");
+      expect(sharedSearchObj.data.editorValue).toBe("(f='a' and f!='c')");
+    });
+
+    it("moves an excluded value to the included ones", async () => {
+      await pick("f", "a", "exclude");
+      await pick("f", "c", "exclude");
+      await pick("f", "a", "include");
+      expect(sharedSearchObj.data.editorValue).toBe("(f='a' and f!='c')");
+    });
+
+    it("writes the same condition the field list writes for the same picks", async () => {
+      await pick("f", "a", "include");
+      await pick("f", null, "include");
+      await pick("f", "c", "exclude");
+      expect(sharedSearchObj.data.editorValue).toBe(
+        applyFilterTerm(buildTracesValueFilter("f", ["a", NULL_CELL_KEY], ["c"]), ""),
+      );
+    });
+
+    it("keeps an empty cell's '' and a null cell's null apart when they merge", async () => {
+      await pick("f", "", "include");
+      await pick("f", "a", "include");
+      expect(sharedSearchObj.data.editorValue).toBe("(f='' or f='a')");
+      await pick("f", "", "exclude");
+      expect(sharedSearchObj.data.editorValue).toBe("(f='a' and f!='')");
+      sharedSearchObj.data.editorValue = "f is null";
+      await pick("f", "a", "include");
+      expect(sharedSearchObj.data.editorValue).toBe("(f is null or f='a')");
+    });
+
+    it("merges an empty cell into an = '' condition it already holds", async () => {
+      sharedSearchObj.data.editorValue = "app_user_id = ''";
+      await pick("app_user_id", "", "include");
+      expect(sharedSearchObj.data.editorValue).toBe("app_user_id=''");
+    });
+
+    it("merges a null cell into the field list's blank row once", async () => {
+      sharedSearchObj.data.editorValue = "(f is null or f = '')";
+      await pick("f", "a", "include");
+      expect(sharedSearchObj.data.editorValue).toBe("((f is null or f = '') or f='a')");
+    });
+
+    it("ANDs the cell onto a condition under NOT or beside another field", async () => {
+      sharedSearchObj.data.editorValue = "f = 'a' and not f = 'b'";
+      await pick("f", "c", "include");
+      expect(sharedSearchObj.data.editorValue).toBe("f = 'a' and not f = 'b' and f='c'");
+      sharedSearchObj.data.editorValue = "f = 'a' or g = 'x'";
+      await pick("f", "a", "exclude");
+      expect(sharedSearchObj.data.editorValue).toBe("(f = 'a' or g = 'x') and f!='a'");
+    });
+
+    it("keeps a typed range on the field and ANDs the cell's value onto it", async () => {
+      sharedSearchObj.data.editorValue = "duration > 10";
+      await pick("duration", 500, "include");
+      expect(sharedSearchObj.data.editorValue).toBe("duration > 10 and duration='500'");
+    });
+
+    it("appends rather than replacing while the SQL parser is not loaded", async () => {
+      const { tracesParser } = (await import("@/composables/useTraces")).default() as any;
+      const loaded = tracesParser.value;
+      tracesParser.value = null;
+      try {
+        sharedSearchObj.data.editorValue = "f='a'";
+        await pick("f", "b", "include");
+        expect(sharedSearchObj.data.editorValue).toBe("f='a' and f='b'");
+      } finally {
+        tracesParser.value = loaded;
+      }
+    });
+
+    it("merges span_kind labels with the field list's span_kind picks", async () => {
+      sharedSearchObj.data.editorValue = "span_kind='Client'";
+      await pick("span_kind", "2", "include");
+      expect(sharedSearchObj.data.editorValue).toBe("(span_kind='Client' or span_kind='Server')");
+    });
+
+    describe("in SQL mode", () => {
+      beforeEach(() => {
+        (sharedSearchObj.meta as any).sqlMode = true;
+        sharedSearchObj.data.editorValue = `SELECT * FROM "default" WHERE service_name = 'a'`;
+        sharedSearchObj.data.stream.sqlFieldConditions = {
+          service_name: { text: "service_name = 'a'", values: ["a"], exclude: false },
+        };
+      });
+      afterEach(() => {
+        (sharedSearchObj.meta as any).sqlMode = false;
+      });
+
+      it("adds an Include to the values the panel wrote for the field", async () => {
+        const cellActions = wrapper.findComponent({ name: "CellActions" });
+        await cellActions.vm.$emit("add-search-term", "service_name", "b", "include");
+        expect(sharedSearchObj.data.stream.sqlFieldFilter).toEqual({
+          field: "service_name",
+          values: ["a", "b"],
+          exclude: false,
+        });
+        expect(sharedSearchObj.data.stream.addToFilter).toBe("");
+      });
+
+      it("keeps only the included values when the field also has excluded ones, as the field list does", async () => {
+        const cellActions = wrapper.findComponent({ name: "CellActions" });
+        await cellActions.vm.$emit("add-search-term", "service_name", "c", "exclude");
+        expect(sharedSearchObj.data.stream.sqlFieldFilter).toEqual({
+          field: "service_name",
+          values: ["a"],
+          exclude: false,
+        });
+      });
     });
   });
 });

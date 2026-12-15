@@ -2851,7 +2851,15 @@ async fn resolve_alert<C: sea_orm::ConnectionTrait>(
         )
         .await
         {
-            Ok(true) => {}
+            // Only the run whose write won reports, so a replayed or raced ack reports nothing.
+            Ok(true) => crate::alerting::report_state_changes(
+                &check.org_id,
+                &check.id,
+                &prior,
+                &next,
+                gap_notice.filter(|_| suppressed_by.is_none()),
+                now_us,
+            ),
             Ok(false) => {
                 tracing::info!(
                     %synthetics_id,

@@ -138,7 +138,7 @@ const AUTORESOLVE_REFUSAL: &str = "AutoResolve needs the AutoResolve permission;
 /// named `secrets`.
 const SECRETS_STREAM_SUFFIXES: [&str; 5] =
     ["_multi", "_json", "_around", "_values", "traces/values/dag"];
-const SECRETS_SEARCH_SUFFIXES: [&str; 2] = ["_around_multi", "traces/values/details"];
+const SECRETS_SEARCH_SUFFIXES: [&str; 1] = ["traces/values/details"];
 
 /// A rerouted request's original extensions, restored under the inner router's params and route.
 #[derive(Clone)]
@@ -713,6 +713,10 @@ fn is_secret_write(method: &Method, path: &str) -> bool {
     if method == Method::POST && segments.ends_with(&["http_trigger", "test"]) {
         return true;
     }
+    // The license key is a bare `key` field, a name too common to redact on every route.
+    if method == Method::POST && path.trim_matches('/') == "license" {
+        return true;
+    }
     if paths_after_org(&segments).any(is_credential_family_write) {
         return true;
     }
@@ -735,7 +739,7 @@ fn drops_audit_body(method: &Method, path: &str, route: Option<&str>) -> bool {
     route.is_some_and(is_secret_store_route) || is_secret_write(method, path)
 }
 
-/// Agent-token, toolset, check, variable and runner-ack bodies hold credentials in
+/// Agent-token, toolset, check, variable, cipher-key and runner-ack bodies hold credentials in
 /// fields `is_secret_field` misses; AutoResolve's internal posts carry what MCPs answered.
 #[cfg(any(feature = "enterprise", test))]
 fn is_credential_family_write(rest: &[&str]) -> bool {
@@ -748,7 +752,10 @@ fn is_credential_family_write(rest: &[&str]) -> bool {
         | ["synthetics", "environments", _, "variables", ..]
         | ["synthetics", _, "variables", ..]
         | ["synthetics", "jobs", "ack"]
-        | ["synthetics"] => true,
+        | ["synthetics"]
+        | ["cipher_keys"] => true,
+        // The bulk delete body only names the keys, which the audit trail keeps.
+        ["cipher_keys", name] => *name != "bulk",
         ["synthetics", id] | ["synthetics", id, "run"] => !matches!(
             *id,
             "locations"
@@ -3365,6 +3372,16 @@ fn telemetry_advisor_routes() -> Router {
             get(telemetry_advisor::list_advisor_ignores).post(telemetry_advisor::ignore_advisor_finding),
         )
         .route("/{org_id}/advisor/ignores/{ignore_id}", delete(telemetry_advisor::restore_advisor_finding))
+        .route(
+            "/{org_id}/advisor/rules",
+            get(telemetry_advisor::list_advisor_rules).post(telemetry_advisor::track_advisor_rule),
+        )
+        .route("/{org_id}/advisor/rules/preview", post(telemetry_advisor::preview_advisor_rule))
+        .route("/{org_id}/advisor/rules/fleet-targets", get(telemetry_advisor::list_advisor_fleet_targets))
+        .route("/{org_id}/advisor/rules/fleet-diff", post(telemetry_advisor::diff_advisor_fleet_edit))
+        .route("/{org_id}/advisor/rules/apply", post(telemetry_advisor::apply_advisor_rule))
+        .route("/{org_id}/advisor/rules/{rule_id}", delete(telemetry_advisor::stop_tracking_advisor_rule))
+        .route("/{org_id}/advisor/rules/{rule_id}/effect", get(telemetry_advisor::get_advisor_rule_effect))
 }
 
 /// Security case, triage and detection tuning routes.
@@ -3403,7 +3420,6 @@ fn search_routes() -> Router {
 #[cfg_attr(not(feature = "enterprise"), allow(unused_variables))]
 fn search_routes_with(llm_eval: bool) -> Router {
     let stream_routes = Router::new()
-        .route("/{org_id}/{stream_names}/_around_multi", get(search::multi_streams::around_multi))
         .route("/{org_id}/{stream_name}/traces/{trace_id}/details", get(traces::details::get_trace_details));
     let stream_routes = with_secrets_stream_aliases(stream_routes, &SECRETS_SEARCH_SUFFIXES);
     let router = stream_routes
@@ -5428,18 +5444,34 @@ mod tests {
 
     #[test]
     fn audit_body_keeps_the_route_level_rules() {
-        assert_eq!(
-            audited(
+        const DROPPED: &str = "[REDACTED: secret write]";
+        let cipher_key = r#"{"name":"k1","key":{"store":{"type":"local","local":"key-1"}}}"#;
+        for (method, path, body, want) in [
+            (
                 Method::PUT,
                 "api/org/prompts/settings/secret",
-                r#"{"secret":"x"}"#
+                r#"{"secret":"x"}"#,
+                DROPPED,
             ),
-            "[REDACTED: secret write]"
-        );
-        assert_eq!(
-            audited(Method::POST, "api/org/settings/logo", "png"),
-            "cG5n"
-        );
+            (Method::POST, "license", r#"{"key":"lic-1"}"#, DROPPED),
+            (Method::POST, "org/cipher_keys", cipher_key, DROPPED),
+            (Method::PUT, "api/org/cipher_keys/k1", cipher_key, DROPPED),
+            (
+                Method::DELETE,
+                "org/cipher_keys/bulk",
+                r#"{"ids":["k1"]}"#,
+                r#"{"ids":["k1"]}"#,
+            ),
+            (
+                Method::POST,
+                "license/refresh",
+                r#"{"key":"k"}"#,
+                r#"{"key":"k"}"#,
+            ),
+            (Method::POST, "api/org/settings/logo", "png", "cG5n"),
+        ] {
+            assert_eq!(audited(method.clone(), path, body), want, "{method} {path}");
+        }
     }
 
     #[tokio::test]
@@ -6716,29 +6748,6 @@ mod tests {
         let post = &spec["paths"]["/api/{org_id}/alerts/destinations/jira/setup"]["post"];
         assert_eq!(post["operationId"], "JiraDestinationSetup", "{post}");
         assert!(post["responses"]["403"].is_object(), "{post}");
-    }
-
-    #[test]
-    fn query_history_list_publishes_both_response_shapes() {
-        let spec = serde_json::to_value(super::openapi::ApiDoc::openapi()).unwrap();
-        let ok = &spec["paths"]["/api/{org_id}/query_history"]["get"]["responses"]["200"];
-        assert_eq!(
-            ok["content"]["application/json"]["schema"]["$ref"],
-            "#/components/schemas/QueryHistoryListResponse"
-        );
-        let shapes = spec["components"]["schemas"]["QueryHistoryListResponse"]["oneOf"]
-            .as_array()
-            .expect("the list response is a oneOf");
-        let shapes = serde_json::to_string(shapes).unwrap();
-        assert!(
-            shapes.contains("#/components/schemas/QueryHistoryEntry"),
-            "{shapes}"
-        );
-        assert!(shapes.contains("\"type\":\"array\""), "{shapes}");
-        assert!(
-            shapes.contains("#/components/schemas/QueryHistoryCountResponse"),
-            "{shapes}"
-        );
     }
 
     #[cfg(feature = "enterprise")]

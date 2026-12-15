@@ -14,6 +14,12 @@ from support.wait import wait_until
 JSONRPC_INVALID_PARAMS = -32602
 
 
+@pytest.fixture(scope="module")
+def mcp(service_account_client: OpenObserveClient) -> OpenObserveClient:
+    """With MCP OAuth on (enterprise), /mcp refuses a person's Basic auth but admits a service account."""
+    return service_account_client
+
+
 def _rpc(client: OpenObserveClient, method: str, params: dict[str, Any], rpc_id: int = 1) -> dict[str, Any]:
     resp = client.post("mcp", json={"jsonrpc": "2.0", "id": rpc_id, "method": method, "params": params})
     assert resp.status_code == 200, f"{method}: {resp.status_code} {resp.text[:500]}"
@@ -24,10 +30,10 @@ def _call(client: OpenObserveClient, name: str, arguments: dict[str, Any]) -> di
     return _rpc(client, "tools/call", {"name": name, "arguments": arguments})
 
 
-def test_initialize_does_not_advertise_completions(client: OpenObserveClient):
+def test_initialize_does_not_advertise_completions(mcp: OpenObserveClient):
     """openobserve#16350: completion/complete was never implemented, so the capability must not be offered."""
     body = _rpc(
-        client,
+        mcp,
         "initialize",
         {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "pytest", "version": "1"}},
     )
@@ -44,16 +50,16 @@ def test_initialize_does_not_advertise_completions(client: OpenObserveClient):
         pytest.param({"name": "tool_search", "arguments": {}}, id="tool-search-without-query"),
     ],
 )
-def test_unknown_tool_and_malformed_params_are_invalid_params(client: OpenObserveClient, params: dict[str, Any]):
+def test_unknown_tool_and_malformed_params_are_invalid_params(mcp: OpenObserveClient, params: dict[str, Any]):
     """openobserve#16350: these were -32603 internal errors; a client must see -32602 to stop retrying."""
-    body = _rpc(client, "tools/call", params)
+    body = _rpc(mcp, "tools/call", params)
     assert "result" not in body, body
     assert body["error"]["code"] == JSONRPC_INVALID_PARAMS, body
 
 
-def test_tool_input_validation_failure_is_an_is_error_result(client: OpenObserveClient):
+def test_tool_input_validation_failure_is_an_is_error_result(mcp: OpenObserveClient):
     """openobserve#16350: a missing required tool argument must come back as an isError result the model can read."""
-    body = _call(client, "StreamSchema", {})
+    body = _call(mcp, "StreamSchema", {})
     assert "error" not in body, f"must not be a JSON-RPC error: {body}"
     result = body["result"]
     assert result["isError"] is True, result
@@ -69,16 +75,18 @@ def test_tool_input_validation_failure_is_an_is_error_result(client: OpenObserve
         ("dashboard list", "ListDashboards"),
     ],
 )
-def test_tool_search_matches_verb_and_plural_forms(client: OpenObserveClient, query: str, tool: str):
+def test_tool_search_matches_verb_and_plural_forms(mcp: OpenObserveClient, query: str, tool: str):
     """openobserve#16350: tool_search matched only exact word forms, so these tools were outside the top 20."""
-    body = _call(client, "tool_search", {"query": query})
+    body = _call(mcp, "tool_search", {"query": query})
     assert body["result"].get("isError") is not True, body
     names = [t["name"] for t in json.loads(body["result"]["content"][0]["text"])["tools"]]
     # Top 10, not 3: the enterprise build ranks more tools, and the old matcher left these outside the top 20.
     assert tool in names[:10], f"{query!r}: {tool} not in the top 10 of {names}"
 
 
-def test_a_tool_result_over_one_mib_is_refused_with_a_hint(client: OpenObserveClient, temp_stream_name: str):
+def test_a_tool_result_over_one_mib_is_refused_with_a_hint(
+    client: OpenObserveClient, mcp: OpenObserveClient, temp_stream_name: str
+):
     """openobserve#16350: an unbounded tool result could overflow the client; over 1 MiB must be an isError hint."""
     pad = "x" * 1024
     client.streams.ingest_json(temp_stream_name, [{"n": i, "pad": pad} for i in range(1500)])
@@ -92,7 +100,7 @@ def test_a_tool_result_over_one_mib_is_refused_with_a_hint(client: OpenObserveCl
 
     wait_until(_stored, timeout=30, msg=f"{temp_stream_name} did not store 1500 rows")
     body = _call(
-        client,
+        mcp,
         "SearchSQL",
         {"request_body": {"query": {"sql": sql, "start_time": start, "end_time": end, "from": 0, "size": 1500}}},
     )

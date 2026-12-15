@@ -8138,6 +8138,7 @@ dependencies = [
  "rcgen",
  "regex",
  "reqwest 0.13.4",
+ "rustix 1.1.4",
  "sea-orm",
  "search",
  "search_service",

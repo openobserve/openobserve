@@ -31,7 +31,12 @@ import { parseSearchError } from "@/utils/query/searchError";
 import type { QueryRef } from "./actions/types";
 import { approvalFailureText } from "./approvalRefusal";
 import type { ContextChip } from "./context/types";
-import { isFirstPartyTool } from "./navigationRoutes";
+import {
+  buildNavigationRoute,
+  isFirstPartyTool,
+  isWriteTool,
+  navigationObjectKey,
+} from "./navigationRoutes";
 import { isVendorLabel } from "./vendorTools";
 
 /** A typed query from a `query` frame or a tool result's `query`; times are epoch ms. */
@@ -619,13 +624,27 @@ export function manualRouteOf(
   return last.from && last.to ? last : { ...last, ...(range ?? {}) };
 }
 
-/** The tool-result routes worth a card: first-party create, get or update results with an id. */
+/** The tool-result routes worth a card: a first-party create or update result whose object has a page. */
 export function toolLinksOf(message: ChatMessage | null | undefined): NavigationAction[] {
-  return (message?.contentBlocks ?? []).flatMap((block) =>
+  const blocks = message?.contentBlocks ?? [];
+  // A navigation frame for the same object is the agent's own link, so the derived one steps aside.
+  const framed = new Set(
+    blocks.flatMap((block) => {
+      const link = block.type === "link" && !block.link?.redacted ? block.link : undefined;
+      const key = link
+        ? navigationObjectKey({ resource_type: link.resourceType, target: link.target })
+        : null;
+      return key ? [key] : [];
+    }),
+  );
+  return blocks.flatMap((block) =>
     block.type === "tool_call" &&
     block.navigationAction?.action === "navigate_direct" &&
     isFirstPartyTool(block.tool) &&
-    stateOf(block) === "done"
+    isWriteTool(block.tool) &&
+    stateOf(block) === "done" &&
+    !!buildNavigationRoute(block.navigationAction, "") &&
+    !framed.has(navigationObjectKey(block.navigationAction) ?? "")
       ? [block.navigationAction]
       : [],
   );

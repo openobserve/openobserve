@@ -33,6 +33,17 @@ describe("Command K resource destinations", () => {
       });
     }
   });
+  it("opens a pipeline with its name so the editor title shows it", () => {
+    expect(
+      resourceRoute(
+        { type: "pipeline", id: "p1", name: "Orders ETL", route_ref: { pipeline_id: "p1" } },
+        "acme",
+      ),
+    ).toEqual({
+      name: "pipelineEditor",
+      query: { org_identifier: "acme", id: "p1", name: "Orders ETL" },
+    });
+  });
   it("opens synthetic results with its public folder ID", () => {
     expect(
       resourceRoute(

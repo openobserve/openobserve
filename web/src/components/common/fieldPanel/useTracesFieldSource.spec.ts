@@ -6,6 +6,7 @@ import { defineComponent, h, nextTick, reactive } from "vue";
 import { createStore } from "vuex";
 import { Parser } from "@openobserve/node-sql-parser/build/datafusionsql";
 import { b64DecodeUnicode } from "@/utils/zincutils";
+import appStore from "@/stores";
 
 const awsConfig = vi.hoisted(() => ({ isEnterprise: "false", isCloud: "false" }));
 vi.mock("@/aws-exports", () => ({ default: awsConfig }));
@@ -131,6 +132,7 @@ import DurationPercentilesBody from "./DurationPercentilesBody.vue";
 import StreamFieldPanel from "./StreamFieldPanel.vue";
 import { applyFilterTerm } from "@/utils/traces/filterUtils";
 import { MISSING_VALUE_KEY } from "./valueFilterExpression";
+import { EMPTY_TEXT_KEY, NULL_CELL_KEY } from "@/utils/query/fieldValueKeys";
 import type { FieldPanelCapabilities, PanelField } from "./fieldPanel.types";
 
 const SCHEMA = [
@@ -727,13 +729,28 @@ describe("useTracesFieldSource", () => {
   });
 
   describe("pre-checked values", () => {
-    it("ignores the + placeholder f='' and keeps a real null (M3)", () => {
+    it("reads f='' and a lone IS NULL as exact picks, not the blank row (M3)", () => {
       harness = mountSource();
       harness.searchObj.data.editorValue = "zebra='' and k8s_ns IS NULL";
-      expect(harness.source.activeIncludeValues.value).toEqual({ k8s_ns: [MISSING_VALUE_KEY] });
+      expect(harness.source.activeIncludeValues.value).toEqual({
+        zebra: [EMPTY_TEXT_KEY],
+        k8s_ns: [NULL_CELL_KEY],
+      });
       expect(harness.source.activeExcludeValues.value).toEqual({});
       expect(applyFilterTerm(buildTracesValueFilter("zebra", ["a"], []), "zebra=''")).toBe(
         "zebra='a'",
+      );
+    });
+
+    it("keeps a cell's exact picks when the field list rewrites the field", () => {
+      expect(buildTracesValueFilter("level", [EMPTY_TEXT_KEY, "info"], [])).toBe(
+        "(level='' or level='info')",
+      );
+      expect(buildTracesValueFilter("level", [NULL_CELL_KEY, "info"], [])).toBe(
+        "(level is null or level='info')",
+      );
+      expect(buildTracesValueFilter("level", [NULL_CELL_KEY, MISSING_VALUE_KEY], [])).toBe(
+        "(level is null or level = '')",
       );
     });
 
@@ -741,7 +758,7 @@ describe("useTracesFieldSource", () => {
       harness = mountSource();
       harness.searchObj.data.editorValue =
         "((zebra='a' or zebra is null) and (zebra!='c' or zebra is null))";
-      expect(harness.source.activeIncludeValues.value).toEqual({ zebra: ["a", MISSING_VALUE_KEY] });
+      expect(harness.source.activeIncludeValues.value).toEqual({ zebra: ["a", NULL_CELL_KEY] });
       expect(harness.source.activeExcludeValues.value).toEqual({ zebra: ["c"] });
     });
 
@@ -751,12 +768,12 @@ describe("useTracesFieldSource", () => {
         "(service_name = 'a' OR service_name = 'b') AND zebra != 'z' AND k8s_pod <> 'p' AND k8s_ns IS NULL AND body IS NOT NULL";
       expect(harness.source.activeIncludeValues.value).toEqual({
         service_name: ["a", "b"],
-        k8s_ns: [MISSING_VALUE_KEY],
+        k8s_ns: [NULL_CELL_KEY],
       });
       expect(harness.source.activeExcludeValues.value).toEqual({
         zebra: ["z"],
         k8s_pod: ["p"],
-        body: [MISSING_VALUE_KEY],
+        body: [NULL_CELL_KEY],
       });
     });
 
@@ -865,6 +882,24 @@ describe("useTracesFieldSource", () => {
       expect(harness.searchObj.data.stream.addToFilter).toBe("zebra='a'");
       harness.source.addValueFilters("zebra", ["a"], ["b"]);
       expect(harness.searchObj.data.stream.addToFilter).toBe("(zebra='a' and zebra!='b')");
+    });
+
+    it("quotes a field name that is an SQL word or not a plain name", () => {
+      const keywords = appStore.state.zoConfig.sql_reserved_keywords;
+      appStore.state.zoConfig = { ...appStore.state.zoConfig, sql_reserved_keywords: ["ORDER"] };
+      try {
+        harness = mountSource();
+        harness.source.addValueFilters("order", ["o2"], []);
+        expect(harness.searchObj.data.stream.addToFilter).toBe(`"order"='o2'`);
+        harness.source.addValueFilters("9abc", [MISSING_VALUE_KEY], ["c"]);
+        expect(harness.searchObj.data.stream.addToFilter).toBe(
+          `(("9abc" is null or "9abc" = '') and ("9abc"!='c' or "9abc" is null))`,
+        );
+        harness.source.addFilter("order=''");
+        expect(harness.searchObj.data.stream.addToFilter).toBe(`"order"=''`);
+      } finally {
+        appStore.state.zoConfig = { ...appStore.state.zoConfig, sql_reserved_keywords: keywords };
+      }
     });
 
     it("asks the page to drop a field's conditions when every value is unchecked", () => {

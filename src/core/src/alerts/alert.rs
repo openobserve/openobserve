@@ -2764,7 +2764,8 @@ pub async fn enable_by_id<C: ConnectionTrait + TransactionTrait>(
     alert_id: Ksuid,
     should_enable: bool,
 ) -> Result<(), AlertError> {
-    let Some((_, mut alert)) = db::alerts::alert::get_by_id(conn, org_id, alert_id).await? else {
+    // The row, not the cache: a cache behind a just-made change would write its old fields back.
+    let Some((_, mut alert)) = table::alerts::get_by_id(conn, org_id, alert_id).await? else {
         return Err(AlertError::AlertNotFound);
     };
     alert.enabled = should_enable;

@@ -74,6 +74,7 @@ describe("usePanelNotices", () => {
       funnelNotice: null,
       flameGraphNotice: null,
       boxplotNotice: null,
+      hostmapNotice: null,
       serverPartial: true,
       rowsCapped: true,
       serverPartialReasons: ["Warn: results are capped to meet default limit"],
@@ -130,6 +131,15 @@ describe("usePanelNotices", () => {
 
     notices.resetNotices();
     expect(notices.noticeProps.value.boxplotNotice).toBeNull();
+  });
+
+  it("passes the host map's unmapped text count to PanelErrorButtons and clears it on reset", () => {
+    const notices = usePanelNotices(() => "UTC");
+    notices.handleHostmapNoticeUpdate({ unmappedText: 3 });
+    expect(notices.noticeProps.value.hostmapNotice).toEqual({ unmappedText: 3 });
+
+    notices.resetNotices();
+    expect(notices.noticeProps.value.hostmapNotice).toBeNull();
   });
 
   it("passes the maps region join to PanelErrorButtons and clears it on reset", () => {
