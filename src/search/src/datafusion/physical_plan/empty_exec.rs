@@ -143,6 +143,22 @@ impl NewEmptyExec {
     pub fn full_schema(&self) -> SchemaRef {
         Arc::clone(&self.full_schema)
     }
+
+    /// Projection indexes point into `full_schema`, so the new one may only append fields; a
+    /// missing projection is pinned to the old fields so the output never gains the new ones.
+    pub fn with_full_schema(&self, full_schema: SchemaRef) -> Self {
+        let all_fields = (0..self.full_schema.fields().len()).collect::<Vec<_>>();
+        Self::new(
+            &self.name,
+            Arc::clone(&self.schema),
+            Some(self.projection().unwrap_or(&all_fields)),
+            &self.filters,
+            self.limit,
+            self.sort_order,
+            full_schema,
+        )
+        .with_partitions(self.partitions)
+    }
 }
 
 impl DisplayAs for NewEmptyExec {
@@ -523,5 +539,27 @@ mod tests {
         // Should be transformed to input
         assert!(result.transformed);
         assert!(Arc::ptr_eq(&result.data, &input));
+    }
+
+    #[test]
+    fn test_with_full_schema_keeps_the_output_of_an_unprojected_exec() {
+        let leader = Arc::new(Schema::new(vec![Field::new("a", DataType::Int32, false)]));
+        let full = Arc::new(Schema::new(vec![
+            Field::new("a", DataType::Int32, false),
+            Field::new("_all_values", DataType::Utf8, true),
+        ]));
+        let exec = NewEmptyExec::new(
+            "q",
+            leader.clone(),
+            None,
+            &[],
+            None,
+            FileSortOrder::None,
+            leader.clone(),
+        )
+        .with_full_schema(full.clone());
+        assert_eq!(exec.projection(), Some([0].as_slice()));
+        assert_eq!(exec.schema(), leader);
+        assert_eq!(exec.full_schema(), full);
     }
 }

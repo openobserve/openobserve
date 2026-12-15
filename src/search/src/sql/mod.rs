@@ -18,7 +18,7 @@ use std::sync::{Arc, LazyLock as Lazy};
 
 use arrow_schema::{DataType, Field};
 use config::{
-    TIMESTAMP_COL_NAME,
+    ALL_VALUES_COL_NAME, TIMESTAMP_COL_NAME,
     datafusion::request::Request,
     get_config,
     meta::{
@@ -44,7 +44,10 @@ use sqlparser::{
 };
 
 use crate::sql::{
-    schema::{generate_schema_fields, generate_select_star_schema, has_original_column},
+    schema::{
+        generate_schema_fields, generate_select_star_schema, has_original_column,
+        without_all_values,
+    },
     visitor::{
         column::ColumnVisitor,
         histogram_interval::{HistogramIntervalVisitor, validate_and_adjust_histogram_interval},
@@ -157,6 +160,7 @@ impl Sql {
                     stream_name,
                 )));
             }
+            let schema = without_all_values(schema);
             total_schemas.insert(stream.clone(), Arc::new(SchemaCache::new(schema)));
         }
 
@@ -187,6 +191,11 @@ impl Sql {
         // 5. get column name, alias, group by, order by
         let mut column_visitor = ColumnVisitor::new(&total_schemas);
         let _ = statement.visit(&mut column_visitor);
+        if column_visitor.references_all_values {
+            return Err(Error::ErrorCode(ErrorCodes::SearchSQLNotValid(format!(
+                "{ALL_VALUES_COL_NAME} can only be searched with match_all()"
+            ))));
+        }
 
         let columns = column_visitor.columns.clone();
         let aliases = column_visitor
