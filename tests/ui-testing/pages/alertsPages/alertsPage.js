@@ -22,6 +22,7 @@ import { openOSelectDropdown } from './oselectHelpers.js';
 import { discardEditorDraftIfAsked } from './editorDraftHelpers.js';
 import {
     ALERT_FORM,
+    expectAlertFilterBuilder,
     expectNoAlertSaveWithin,
     expectSaveNamesIssues,
     fillAlertName,
@@ -110,7 +111,6 @@ export class AlertsPage {
             conditionColumnSelect: '[data-test^="alert-conditions-chip-"][data-test$="-field"]',
             operatorSelect: '[data-test^="alert-conditions-chip-"][data-test$="-operator"]',
             conditionValueInput: '[data-test^="alert-conditions-chip-"][data-test$="-value"]',
-            addConditionButton: '[data-test="alert-conditions-add-condition"]',
             addFirstConditionButton: '[data-test="alert-conditions-empty-row"]',
             addConditionGroupButton: '[data-test="alert-conditions-add-group"]',
             deleteConditionButton: '[data-test^="alert-conditions-chip-"][data-test$="-remove"]',
@@ -460,9 +460,9 @@ export class AlertsPage {
         await openAlertBuilder(this.page);
     }
 
-    /** Add Condition button (bare locator, no .first()). */
-    getAddConditionButtonLocator() {
-        return this.page.locator(this.locators.addConditionButton);
+    /** The Where filter builder; it adds conditions inline, so it has no Add Condition button. */
+    async expectFilterBuilderVisible() {
+        await expectAlertFilterBuilder(this.page);
     }
 
     /** An editor section (watch, condition, notify) on the Alert Rules tab. */
@@ -3264,13 +3264,6 @@ export class AlertsPage {
         const alertTypeSelect = this.page.locator(this.locators.alertTypeSelect);
         await expect(alertTypeSelect).toBeVisible({ timeout });
         testLogger.info('Alert type select dropdown is visible (v3 UI)');
-    }
-
-    /**
-     * Get the Add Condition button
-     */
-    getAddConditionButton() {
-        return this.page.locator(this.locators.addConditionButton).first();
     }
 
     /**

@@ -339,12 +339,10 @@ test.describe("Alerts Regression Bugs — Batch 1", () => {
     await pm.alertsPage.selectStreamByName('e2e_automate');
     testLogger.info('Selected stream: logs / e2e_automate');
 
-    // Add a condition so the inline query editor renders
+    // The Where builder adds conditions inline, and the SQL tab needs no condition first.
     await pm.alertsPage.openFilterBuilder();
-    const addConditionBtn = pm.alertsPage.getAddConditionButtonLocator();
-    await expect(addConditionBtn, 'Add Condition button should be visible').toBeVisible({ timeout: 5000 });
-    await addConditionBtn.click();
-    testLogger.info('Added condition');
+    await pm.alertsPage.expectFilterBuilderVisible();
+    testLogger.info('Filter builder shown');
 
     // Switch to SQL tab using POM selectors
     const sqlTab = pm.alertsPage.getSqlTabInQueryTabs();
