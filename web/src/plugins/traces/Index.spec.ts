@@ -4240,6 +4240,43 @@ describe("Index.vue (Main Traces Page)", () => {
         globalThis.localStorage.removeItem("oo_toggle_auto_run");
       });
 
+      it("keeps an interrupted UUID search on the indexed window after reactivation", async () => {
+        const filter = "trace_id='01890f3a000070008000000000000001'";
+        const query = {
+          stream: "default",
+          tab: "traces",
+          query: b64EncodeUnicode(filter),
+          from: "1796126400123456",
+          to: "1796126400123457",
+          use_picker_range: "true",
+        };
+        routerCurrentRouteSpy.mockReturnValue({
+          value: { query, name: "traces", path: "/traces" },
+        } as any);
+        const mod = await import("@openobserve/node-sql-parser/build/datafusionsql");
+        realTracesParser.current = new mod.default.Parser();
+        const { parentWrapper, show } = mountWithKeepAlive();
+        try {
+          await vi.waitFor(() => expect(mockFetchQueryDataWithHttpStream).toHaveBeenCalled());
+          const first = mockFetchQueryDataWithHttpStream.mock.calls.at(-1)?.[0].queryReq;
+          expect(first).toMatchObject({
+            use_picker_range: true,
+            filter,
+            start_time: Number(query.from),
+            end_time: Number(query.to),
+          });
+          show.value = false;
+          await flushPromises();
+          mockFetchQueryDataWithHttpStream.mockClear();
+          show.value = true;
+          await flushPromises();
+          expect(mockFetchQueryDataWithHttpStream.mock.calls.at(-1)?.[0].queryReq).toEqual(first);
+          expect(mockTimeRanges).not.toHaveBeenCalled();
+        } finally {
+          parentWrapper.unmount();
+        }
+      });
+
       it("should call resetSearchObj and loadPageData when org mismatch is detected on activation", async () => {
         // Mount with matching org so onBeforeMount does not reset.
         mockSearchObj.organizationIdentifier = "default";
@@ -7980,6 +8017,17 @@ describe("Index.vue (Main Traces Page)", () => {
           for (const [req] of mockFetchQueryDataWithHttpStream.mock.calls.slice(-2)) {
             expect(req.queryReq).toMatchObject({ ...window, use_picker_range: true });
           }
+        });
+
+        it("cancels a queued date run on a keyboard Run even while already loading", async () => {
+          const cancelPendingDateRun = vi.fn();
+          wrapper.vm.searchBarRef = { cancelPendingDateRun };
+          mockTimeRanges.mockResolvedValue(response());
+          mockSearchObj.loading = true;
+          wrapper.vm.tracesShortcuts.find((s: any) => s.id === "tracesSearch").handler();
+          expect(cancelPendingDateRun).toHaveBeenCalledOnce();
+          await flushPromises();
+          expect(mockTimeRanges).toHaveBeenCalledOnce();
         });
 
         it("restores the UUID picker override on Back without another lookup", async () => {

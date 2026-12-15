@@ -536,6 +536,7 @@ const useTraces = () => {
       Object.assign(query, sqlModeUrlState(), {
         query: b64EncodeUnicode(searchObj.data.editorValue),
       });
+      if (query.query !== route.query.query) delete query.use_picker_range;
     }
     // Columns belong to the URL's stream, which only a run moves to the selected one.
     if (route.query.stream !== searchObj.data.stream.selectedStream.value) {

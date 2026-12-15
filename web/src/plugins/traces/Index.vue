@@ -1502,6 +1502,14 @@ function applyTraceWindow(range: { startTime: number; endTime: number }) {
   }
 }
 
+function reuseTraceWindow() {
+  return (
+    searchObj.meta.searchMode === "traces" &&
+    searchObj.data.queryPayload?.use_picker_range &&
+    !tracesEditorIsStaged(searchObj)
+  );
+}
+
 async function getQueryData(
   isPagination: boolean = false,
   isSort: boolean = false,
@@ -1554,11 +1562,7 @@ async function getQueryData(
     } else if (traceTime === "restore") {
       resolvedWindow = resolveSearchWindow(false);
       void syncSavedViewDateTime({ ...searchObj.data.datetime });
-    } else if (
-      isSort &&
-      searchObj.data.queryPayload?.use_picker_range &&
-      !tracesEditorIsStaged(searchObj)
-    ) {
+    } else if (isSort && reuseTraceWindow()) {
       resolvedWindow = resolveSearchWindow(true);
     }
     if (!isPagination) resetTraceRowSelection();
@@ -2519,7 +2523,7 @@ onActivated(async () => {
   } else if (rerunSearch) {
     // Back must show the page the user left, as a remount would from the URL.
     pendingUrlPage = searchObj.data.resultGrid.currentPage;
-    runQueryFn(false);
+    runQueryFn(false, reuseTraceWindow() ? "restore" : undefined);
   } else if (rerunCount) {
     refreshResultCount();
   }
@@ -3113,6 +3117,7 @@ const searchData = (source: "run" | "auto" | "landing" | "recent" = "run") => {
 
   if (activeTab.value === "service-graph" || activeTab.value === "services-catalog") return;
 
+  if (source === "run") searchBarRef.value?.cancelPendingDateRun?.();
   const restore =
     (source === "landing" || source === "recent") &&
     router.currentRoute.value.query.use_picker_range === "true";

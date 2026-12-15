@@ -14,7 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { maskedSpanEnd, stripCommentLines, stripSqlComments } from "@/utils/query/sqlComments";
-import { maxParenDepth, SQL_PARSE_MAX_DEPTH } from "@/utils/query/sqlComplexity";
+import { lexicalParenDepth, maxParenDepth, SQL_PARSE_MAX_DEPTH } from "@/utils/query/sqlComplexity";
 import type { ParsedSQLResult } from "@/ts/interfaces";
 import { unwrapStatement } from "@/utils/query/sqlBrackets";
 import {
@@ -624,7 +624,8 @@ export function fieldHasOtherCondition(
 }
 
 export function exactTraceId(filter: string, parser: unknown): string | null {
-  if (!filter || hasMultipleStatements(filter)) return null;
+  if (!filter || lexicalParenDepth(filter) > SQL_PARSE_MAX_DEPTH || hasMultipleStatements(filter))
+    return null;
   const { where } = parseTracesSql(`SELECT * FROM "t" WHERE (${stripSqlComments(filter)})`, parser);
   if (where?.type !== "binary_expr" || where.operator !== "=") return null;
   const { left, right } = where;

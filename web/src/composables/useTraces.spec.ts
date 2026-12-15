@@ -2214,6 +2214,28 @@ describe("useTraces", () => {
       expect(inst.searchObj.data.stream.selectedFields).toEqual(["duration"]);
     });
 
+    it("drops the previous picker override when a different trace ID is staged", async () => {
+      const { searchObj, patchUrlViewState } = freshState();
+      const applied = "trace_id='abc'";
+      const next = "trace_id='01890f3a000070008000000000000001'";
+      searchObj.data.appliedEditorValue = applied;
+      searchObj.data.editorValue = next;
+      mockCurrentRoute.value = {
+        name: "traces",
+        query: {
+          stream: "s",
+          query: "b64uni:" + applied,
+          use_picker_range: "true",
+          from: "10",
+          to: "20",
+        },
+      };
+      await patchUrlViewState();
+      expect(mockRouterReplace).toHaveBeenCalledWith({
+        query: { stream: "s", query: "b64uni:" + next, from: "10", to: "20" },
+      });
+    });
+
     it("replaces the URL with the list state and the staged query, keeping other keys", async () => {
       const { searchObj, patchUrlViewState } = freshState();
       mockCurrentRoute.value = {

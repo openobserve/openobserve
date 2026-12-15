@@ -82,6 +82,7 @@ describe("useTracesHistoryRestore", () => {
       { group_by: "service_name" },
       { sql_mode: "true" },
       { period: "1h" },
+      { use_picker_range: "true" },
     ];
     for (const extra of steps) {
       await router.push({ name: "traces", query: { stream: "app", query: "A", ...extra } });

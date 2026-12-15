@@ -80,6 +80,8 @@ describe("exactTraceId", () => {
     "trace_id LIKE 'x%'",
     "service_name='x'",
     "trace_id='x' LIMIT 1",
+    "trace_id='abc') ORDER BY (a",
+    "trace_id='abc' /*",
     "trace_id='x'; SELECT 1",
     "trace_id='x",
   ])("leaves %s on the normal search path", (filter) => {

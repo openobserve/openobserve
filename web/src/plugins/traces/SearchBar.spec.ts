@@ -2529,6 +2529,28 @@ describe("SearchBar", () => {
       }
     });
 
+    it("discards queued absolute changes on Run without a loading transition", async () => {
+      store.state.zoConfig = { auto_query_enabled: true };
+      searchObjInstance.meta.liveMode = true;
+      wrapper = mountSearchBar({ isLoading: true });
+      await flushPromises();
+      vi.useFakeTimers();
+      try {
+        const bar = wrapper.vm as any;
+        await bar.updateDateTime({
+          startTime: 10,
+          endTime: 20,
+          valueType: "absolute",
+          userChangedValue: true,
+        });
+        bar.cancelPendingDateRun();
+        await vi.advanceTimersByTimeAsync(3000);
+        expect(wrapper.emitted("searchdata")).toBeUndefined();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it("tracks a debounced user absolute change in live mode as traces_time_range_changed", async () => {
       store.state.zoConfig = { auto_query_enabled: true };
       searchObjInstance.meta.liveMode = true;

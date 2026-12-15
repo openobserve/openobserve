@@ -1575,7 +1575,7 @@ export default defineComponent({
       if (autoRunOn()) emit("searchdata");
     }, 2500);
 
-    // A Run or keyboard shortcut supersedes the older picker edit even when the lookup finishes quickly.
+    // Automatic searches can also supersede a queued picker edit.
     watch(
       () => props.isLoading,
       (loading) => {
@@ -1643,11 +1643,6 @@ export default defineComponent({
         queryRangeRestrictionInHour: searchObj.data.datetime?.queryRangeRestrictionInHour || 0,
       };
 
-      await nextTick();
-      await nextTick();
-      await nextTick();
-      await nextTick();
-
       if (
         value.valueType === "absolute" &&
         autoRunOn() &&
@@ -1658,6 +1653,11 @@ export default defineComponent({
         triggerAbsoluteQueryDebounced(value);
         return;
       }
+
+      await nextTick();
+      await nextTick();
+      await nextTick();
+      await nextTick();
 
       // Live mode: auto-trigger search ONLY on a genuine user-driven time-range
       // change. `userChangedValue` (stamped by DateTime.vue) is the authoritative
@@ -2213,6 +2213,7 @@ export default defineComponent({
       emit,
       updateQueryValue,
       updateDateTime,
+      cancelPendingDateRun: triggerAbsoluteQueryDebounced.cancel,
       downloadLogs,
       createAlertDisabledReason,
       createAlertNote,
