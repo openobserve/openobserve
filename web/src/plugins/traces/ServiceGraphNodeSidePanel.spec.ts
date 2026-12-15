@@ -2450,6 +2450,67 @@ describe("ServiceGraphNodeSidePanel", () => {
       }
     });
 
+    it.each([
+      { catalogEnv: "staging", fields: ["o2_service_env"], chip: "staging" },
+      { catalogEnv: NO_ENV, fields: ["o2_service_env"], chip: "No env" },
+      { catalogEnv: "", fields: ["o2_service_env"], chip: "prod" },
+      // Without the column the panel is not env-scoped, so the chip keeps the pinned env.
+      { catalogEnv: "staging", fields: [], chip: "prod" },
+    ])(
+      "names $chip in the header chip when the catalog env is '$catalogEnv' and the stream has $fields",
+      async ({ catalogEnv, fields, chip }) => {
+        const previous = config.isEnterprise;
+        config.isEnterprise = "true";
+        getStreamMock.mockResolvedValue({
+          schema: ["service_name", "o2_service_where", ...fields].map((name) => ({
+            name,
+            type: "keyword",
+          })),
+        });
+        vi.mocked(streamTraceRows).mockResolvedValue([
+          { operation_name: "GET /", request_count: 1 },
+        ]);
+        Object.assign(routeQuery, {
+          panel: "operations",
+          panelSvc: "frontend",
+          panelWhere: "k8s:c1/web",
+        });
+        panelVersions.splice(0, panelVersions.length, {
+          version_key: "2.0",
+          version: "2.0",
+          active: true,
+          first_seen: 2,
+          where_key: "k8s:c1/web",
+          where: { kind: "k8s", k8s_cluster: "c1", k8s_namespace: "web" },
+          env: "prod",
+          envs: ["prod", "staging", "default"],
+          env_source: "attribute",
+          signals: {},
+          deploys: [],
+        });
+        try {
+          wrapper = mountPanel({
+            selectedNode: { ...baseNode, where_key: "k8s:c1/web" },
+            catalogEnv,
+          });
+          await flushPromises();
+          await flushPromises();
+          const chipText = wrapper
+            .get('[data-test="svcver-panel-identity"] [data-test="svcver-env-chip"]')
+            .text();
+          expect(chipText).toContain(chip);
+          for (const other of ["prod", "staging", "No env"].filter((env) => env !== chip))
+            expect(chipText).not.toContain(other);
+        } finally {
+          vi.mocked(streamTraceRows).mockReset().mockResolvedValue([]);
+          config.isEnterprise = previous;
+          getStreamMock.mockResolvedValue({ schema: [] });
+          for (const key of Object.keys(routeQuery)) delete routeQuery[key];
+          panelVersions.splice(0);
+        }
+      },
+    );
+
     it("makes no no-spans claim for a picked place while an env filter applies", async () => {
       const previous = config.isEnterprise;
       config.isEnterprise = "true";

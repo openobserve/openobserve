@@ -105,7 +105,7 @@ export async function deleteTraceStream(request, stream, type = "traces") {
 }
 
 /** One trace of `spanCount` consecutive one-second spans of `serviceName`, ending a second ago; the trace id derives from `rid`. */
-export function simpleTracesPayload(rid, serviceName, spanCount) {
+export function simpleTracesPayload(rid, serviceName, spanCount, resourceAttrs = {}) {
   const nowNs = BigInt(Date.now()) * 1_000_000n;
   const traceId = `${rid}`
     .padEnd(32, "0")
@@ -124,7 +124,7 @@ export function simpleTracesPayload(rid, serviceName, spanCount) {
   return {
     resourceSpans: [
       {
-        resource: { attributes: [stringAttr("service.name", serviceName)] },
+        resource: { attributes: [stringAttr("service.name", serviceName), ...Object.entries(resourceAttrs).map(([k, v]) => stringAttr(k, v))] },
         scopeSpans: [{ scope: { name: "e2e" }, spans }],
       },
     ],
