@@ -1309,6 +1309,44 @@
     },
     "justNow": "just now"
   },
+  "filterAssist": {
+    "fieldNumber": "number",
+    "fieldText": "text",
+    "searchAllText": "search all text",
+    "and": "both must match",
+    "or": "either one matches",
+    "contains": "contains",
+    "pickSeveral": "Pick several…",
+    "pickSeveralDetail": "tick values",
+    "ticked": "ticked",
+    "tickedAgain": "ticked · Enter again: done",
+    "notSeen": "not seen",
+    "done": "Done",
+    "doneDetail": "{count} ticked",
+    "remove": "Remove this condition",
+    "removeDetail": "and its AND/OR",
+    "run": "Run the filter",
+    "ops": {
+      "eq": "is",
+      "neq": "is not",
+      "gt": "more than",
+      "gte": "at least",
+      "lt": "less than",
+      "lte": "at most",
+      "in": "is any of",
+      "notIn": "is none of",
+      "like": "matches a pattern",
+      "notLike": "does not match a pattern",
+      "isNull": "has no value",
+      "isNotNull": "has a value"
+    },
+    "fns": {
+      "strMatch": "contains",
+      "strMatchIgnoreCase": "contains, any case",
+      "reMatch": "matches a regex",
+      "reNotMatch": "does not match a regex"
+    }
+  },
   "filterBar": {
     "ariaLabel": "Filter by field",
     "placeholder": "Filter by field, or type field=value. Press Enter to run",
