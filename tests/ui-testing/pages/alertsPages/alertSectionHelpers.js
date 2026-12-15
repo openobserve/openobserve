@@ -33,8 +33,6 @@ export const ALERT_FORM = {
     filterSentenceChange: '[data-test="add-alert-filter-sentence-change"]',
     submit: '[data-test="add-alert-submit-btn"]',
     saveReason: '[data-test="add-alert-save-reason"]',
-    destinationList: '[data-test="alert-destinations-list"]',
-    destinationListOption: '[data-test="alert-destinations-list-option"]',
     destinationSelect: '[data-test="alert-destinations-select"]',
     destinationTrigger: '[data-test="alert-destinations-select-trigger"]',
     destinationSearch: '[data-test="alert-destinations-select-search"]',
@@ -272,29 +270,17 @@ export async function closeQueryEditorDrawer(page) {
     await expect(open).toHaveCount(0, { timeout: 5000 });
 }
 
-/** Up to eight destinations render as checkboxes, more as a multi-select; true when the checkbox list shows. */
-export async function destinationsShowAsList(page) {
+/** Brings the destination dropdown into view. */
+async function showDestinationSelect(page) {
     await goToAlertSection(page, 'notify');
-    const field = page.locator(`${ALERT_FORM.destinationList}, ${ALERT_FORM.destinationSelect}`).first();
+    const field = page.locator(ALERT_FORM.destinationSelect).first();
     await expect(field).toBeVisible({ timeout: 15000 });
     await settleIntoView(page, field);
-    return (await page.locator(ALERT_FORM.destinationList).count()) > 0;
 }
 
-/** Picks exactly the named destination in either form of the field; a missing name fails. */
+/** Picks exactly the named destination; a missing name fails. */
 export async function pickAlertDestination(page, destinationName) {
-    if (await destinationsShowAsList(page)) {
-        const option = page
-            .locator(ALERT_FORM.destinationListOption)
-            .filter({ has: page.getByText(destinationName, { exact: true }) })
-            .first();
-        await expect(option).toBeVisible({ timeout: 10000 });
-        const box = option.locator('[role="checkbox"]').first();
-        if ((await box.getAttribute('aria-checked')) !== 'true') await box.click();
-        await expect(box).toHaveAttribute('aria-checked', 'true', { timeout: 5000 });
-        testLogger.info('Picked destination', { destinationName });
-        return;
-    }
+    await showDestinationSelect(page);
     const trigger = page.locator(ALERT_FORM.destinationTrigger).first();
     await trigger.click();
     await page.locator(ALERT_FORM.destinationSearch).fill(destinationName);
@@ -309,16 +295,9 @@ export async function pickAlertDestination(page, destinationName) {
     testLogger.info('Picked destination', { destinationName });
 }
 
-/** Unpicks every selected destination in either form of the field. */
+/** Unpicks every selected destination. */
 export async function clearAlertDestinations(page) {
-    if (await destinationsShowAsList(page)) {
-        const checked = page.locator(`${ALERT_FORM.destinationListOption} [role="checkbox"][aria-checked="true"]`);
-        while (await checked.count()) {
-            await checked.first().click();
-        }
-        await expect(checked).toHaveCount(0);
-        return;
-    }
+    await showDestinationSelect(page);
     await page.locator(ALERT_FORM.destinationTrigger).first().click();
     const selected = page.locator(`${ALERT_FORM.destinationOption}[aria-selected="true"]`);
     while (await selected.count()) {

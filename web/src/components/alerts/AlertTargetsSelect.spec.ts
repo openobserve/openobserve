@@ -171,12 +171,6 @@ describe("AlertTargetsSelect", () => {
       expect(select(createWrapper({ destinationOptions: options })).props("dropdownStyle")).toBe(
         undefined,
       );
-      const list = createWrapper({ destinationOptions: options, describe, list: true });
-      const meta = list.findAll('[data-test="alert-destinations-list-option-meta"]');
-      expect(meta.map((m) => m.text())).toEqual([
-        "PagerDuty · events.pagerduty.com",
-        `Slack webhook · ${i18n.global.t("alerts.form.destination.usedBy", { count: 3 }, 3)}`,
-      ]);
     });
 
     it("normalizes plain-string workflow options", () => {
@@ -567,61 +561,5 @@ describe("AlertTargetsSelect", () => {
       expect(wrapper.emitted("update:destinations")!.at(-1)).toEqual([["slack"]]);
       expect(wrapper.emitted("update:workflows")!.at(-1)).toEqual([["wf-1"]]);
     });
-  });
-});
-
-describe("AlertTargetsSelect — checkbox list", () => {
-  const list = (wrapper: any) => wrapper.find('[data-test="alert-destinations-list"]');
-
-  it("shows a short plain destination list as checkboxes", () => {
-    const wrapper = createWrapper({ list: true, destinationOptions: ["slack", "email"] });
-    expect(list(wrapper).exists()).toBe(true);
-  });
-
-  it("names the checkbox group for screen readers", () => {
-    const wrapper = createWrapper({ list: true, destinationOptions: ["slack"] });
-    expect(list(wrapper).find('[role="group"]').attributes("aria-label")).toBe("Destination");
-  });
-
-  it("keeps the dropdown when a selected destination is missing, so its Missing badge stays visible", () => {
-    const wrapper = createWrapper({
-      list: true,
-      destinations: ["deleted-dest"],
-      destinationOptions: ["slack"],
-    });
-    expect(list(wrapper).exists()).toBe(false);
-    expect(select(wrapper).exists()).toBe(true);
-  });
-
-  it("keeps the checkboxes when workflows are locked and none is selected", () => {
-    const wrapper = createWrapper({
-      list: true,
-      workflowsLocked: true,
-      destinationOptions: ["slack", "email"],
-    });
-    expect(list(wrapper).exists()).toBe(true);
-  });
-
-  it("keeps the dropdown when workflows add group headers", () => {
-    const wrapper = createWrapper({
-      list: true,
-      workflowsEnabled: true,
-      destinationOptions: ["slack"],
-      workflowOptions: [{ label: "Escalate", value: "wf-1" }],
-    });
-    expect(list(wrapper).exists()).toBe(false);
-  });
-});
-
-describe("AlertTargetsSelect list-mode usage text", () => {
-  it("shows the alert count once for a suggested destination row", () => {
-    const wrapper = createWrapper({
-      destinationOptions: ["chat"],
-      describe: { chat: { type: "Slack webhook", target: null, usedBy: 1 } },
-      suggested: [{ name: "chat", alertCount: 1 }],
-      list: true,
-    });
-    const meta = wrapper.get('[data-test="alert-destinations-list-option-meta"]').text();
-    expect(meta.match(/Used by 1 alert/gi)?.length).toBe(1);
   });
 });

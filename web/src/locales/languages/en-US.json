@@ -13342,7 +13342,6 @@
       "whenUnusual": "When unusual",
       "whenCombined": "When alerts combine",
       "onSchedule": "On a schedule",
-      "noDestinationsYet": "No destinations yet. Add one to get notified.",
       "dataTypes": {
         "logs": {
           "label": "Logs"
@@ -16846,7 +16845,6 @@
       "destination": {
         "row": "{name} · {type} · {target}",
         "rowNoTarget": "{name} · {type}",
-        "usedBy": "Not used by any alert yet | Used by {count} alert | Used by {count} alerts",
         "usedOnStream": "Used by {count} alert on this stream | Used by {count} alerts on this stream"
       },
       "window": {

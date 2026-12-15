@@ -33,49 +33,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 <template>
   <div class="flex flex-wrap items-center gap-y-2">
-    <div v-if="showsList" class="w-full" data-test="alert-destinations-list">
-      <OCheckboxGroup
-        v-if="listOptions.length"
-        :model-value="model"
-        :aria-label="t('alerts.destination')"
-        @update:model-value="onUpdate"
-      >
-        <!-- Two columns wrap each name over its meta, so they only pay off for a long list. -->
-        <div
-          class="grid gap-x-4 gap-y-1"
-          :class="
-            listOptions.length > 8
-              ? 'grid-cols-[repeat(auto-fill,minmax(15rem,1fr))]'
-              : 'grid-cols-1'
-          "
-        >
-          <OCheckbox
-            v-for="option in listOptions"
-            :key="option.value"
-            :value="option.value"
-            :label="option.listLabel ?? option.label"
-            class="py-0.5"
-            data-test="alert-destinations-list-option"
-          >
-            <template v-if="option.listMeta" #label>
-              <span class="flex min-w-0 flex-wrap items-baseline gap-x-1.5">
-                <span class="text-text-body text-sm break-words">{{ option.label }}</span>
-                <span
-                  class="text-text-secondary text-xs break-words"
-                  data-test="alert-destinations-list-option-meta"
-                  >{{ option.listMeta }}</span
-                >
-              </span>
-            </template>
-          </OCheckbox>
-        </div>
-      </OCheckboxGroup>
-      <p v-else class="text-text-secondary m-0 text-sm" data-test="alert-destinations-list-empty">
-        {{ t("alerts.sections.noDestinationsYet") }}
-      </p>
-    </div>
     <OSelect
-      v-else
       :model-value="model"
       :aria-label="t('alerts.destination')"
       :options="options"
@@ -181,8 +139,6 @@ import { computed, ref, watch } from "vue";
 import { GROUP_HEADER_CLASS, streamRowSize } from "@/composables/alerts/useStreamDiscovery";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
-import OCheckboxGroup from "@/lib/forms/Checkbox/OCheckboxGroup.vue";
-import OCheckbox from "@/lib/forms/Checkbox/OCheckbox.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
@@ -196,8 +152,6 @@ interface Option {
   label: I18nText;
   value: string;
   listLabel?: I18nText;
-  /** What the destination is, who it reaches and how many alerts already use it. */
-  listMeta?: I18nText;
   /** Second dropdown line, drawn by our #option slot. Not `subLabel`: that switches OSelect's row to a stacked layout and pushes the checkbox above the name. */
   detail?: I18nText;
   searchText?: string;
@@ -221,8 +175,6 @@ const props = defineProps<{
   placeholder?: I18nText;
   /** Let the buttons drop to a second line when the row is narrower than the controls. */
   wrap?: boolean;
-  /** Show the targets as checkboxes while there are few enough to scan. */
-  list?: boolean;
   /** The parent offers New workflow itself, so the row draws no workflow button. */
   noWorkflowButton?: boolean;
   /** The picker has the line to itself; the caller draws refresh and New destination (opt-in). */
@@ -249,7 +201,6 @@ const testPrefix = computed(() => props.dataTestPrefix ?? "");
 // Room for "<type> · <reason>" under each name.
 const DESCRIBED_MENU = { width: "min(26rem, calc(100vw - 1.5rem))" };
 const DEST = "dest:";
-const LIST_MAX = 8;
 const WF = "wf:";
 
 // Every list below is API-backed, so a failed or partially-loaded fetch can hand
@@ -301,12 +252,6 @@ const described = (name: string, label: I18nText): Partial<Option> => {
   const detail = props.describe?.[name];
   if (!detail) return {};
   const params = { name: label, type: detail.type, target: detail.target };
-  const facts = [detail.type, detail.target].filter((fact): fact is I18nText => !!fact);
-  // A suggested row already leads with its own alert count, so the org-wide one would repeat it.
-  const isSuggested = props.suggested?.some((s) => s.name === name);
-  if (typeof detail.usedBy === "number" && !isSuggested) {
-    facts.push(t("alerts.form.destination.usedBy", { count: detail.usedBy }, detail.usedBy));
-  }
   const usage =
     typeof detail.usedBy === "number" && detail.usedBy > 0
       ? t("alerts.destinationPicker.usedInOrg", { count: detail.usedBy }, detail.usedBy)
@@ -316,7 +261,6 @@ const described = (name: string, label: I18nText): Partial<Option> => {
     listLabel: detail.target
       ? t("alerts.form.destination.row", params)
       : t("alerts.form.destination.rowNoTarget", params),
-    listMeta: raw(facts.join(" · ")),
     searchText: [detail.type, detail.target].filter(Boolean).join(" "),
   };
 };
@@ -377,7 +321,6 @@ const destinationGroups = (dests: Option[], missing: Option[], headed: boolean) 
               reason: t("alerts.destinationPicker.usedOnStream", { count: alertCount }, alertCount),
             })
           : reason,
-        listMeta: option.listMeta ? raw(`${reason} · ${option.listMeta}`) : reason,
       };
     });
   const taken = new Set(suggested.map((option) => option.value));
@@ -419,17 +362,6 @@ const options = computed(() => {
   const missingWfs = missingOptions(props.workflows, wfs, WF);
   return [...destinationGroups(dests, missingDests, true), workflowsHeader, ...wfs, ...missingWfs];
 });
-
-const listOptions = computed(() =>
-  options.value.filter((option): option is Option => !("header" in option)),
-);
-// Workflow groups and missing/locked badges only render in the dropdown, so the list is for plain destinations.
-const showsList = computed(
-  () =>
-    props.list &&
-    listOptions.value.length <= LIST_MAX &&
-    listOptions.value.every((option) => !("badge" in option) && option.value.startsWith(DEST)),
-);
 
 // Split the tagged selection back into the two backend fields. Keep the control's
 // own order in `model` so the chips don't jump when props round-trip back.

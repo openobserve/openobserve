@@ -595,7 +595,7 @@ describe("AlertSettings — descendant (binds into ancestor OForm) mode", () => 
     const host = mountDescendant("false");
     for (const dt of [
       "alert-settings-silence-duration-input",
-      "alert-destinations-list",
+      "alert-destinations-select",
       "alert-settings-refresh-destinations-btn",
       "create-destination-btn",
     ]) {
@@ -920,12 +920,12 @@ describe("AlertSettings — combined destinations + workflows target control", (
     const host = mountDescendant();
     expect(findTargets(host).exists()).toBe(true);
     // The old control is gone — if it came back, both would write `destinations`.
-    expect(host.find('[data-test="alert-destinations-list"]').exists()).toBe(true);
+    expect(host.find('[data-test="alert-destinations-select"]').exists()).toBe(true);
   });
 
   it("keeps the original data-test hooks (e2e contract)", () => {
     const host = mountDescendant();
-    expect(host.find('[data-test="alert-destinations-list"]').exists()).toBe(true);
+    expect(host.find('[data-test="alert-destinations-select"]').exists()).toBe(true);
     expect(host.find('[data-test="alert-settings-refresh-destinations-btn"]').exists()).toBe(true);
     expect(host.find('[data-test="create-destination-btn"]').exists()).toBe(true);
   });

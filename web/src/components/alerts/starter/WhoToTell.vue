@@ -57,7 +57,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <div class="w-[min(34rem,calc(100vw-1.5rem))]" data-test="alerts-who-to-tell-picker">
           <AlertDestinationsField
             setting-row
-            list
             wrap
             tooltip=""
             :destinations="modelValue"
