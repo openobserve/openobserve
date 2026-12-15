@@ -191,9 +191,12 @@ fn link_indexes() -> [IndexCreateStatement; 2] {
 }
 
 /// A row had one trigger, so its link takes the row's own id; a retry skips the links it made.
+/// A trigger that was off keeps no approver, so switching its link on is a new approval.
 fn copy_links() -> Result<InsertStatement, DbErr> {
     use Autoresolve as A;
     use AutoresolveTriggers as T;
+    let was_on = || Expr::col((A::Table, A::TriggerEnabled)).eq(true);
+    let if_on = |column: A| Expr::case(was_on(), Expr::col((A::Table, column)));
     let copied = Query::select()
         .expr(Expr::val(1))
         .from(T::Table)
@@ -207,8 +210,8 @@ fn copy_links() -> Result<InsertStatement, DbErr> {
         .column((A::Table, A::TriggerKind))
         .column((A::Table, A::TriggerAlertId))
         .column((A::Table, A::TriggerEnabled))
-        .column((A::Table, A::TriggerApprovedBy))
-        .column((A::Table, A::TriggerApprovedAtUs))
+        .expr(if_on(A::TriggerApprovedBy))
+        .expr(if_on(A::TriggerApprovedAtUs))
         .column((A::Table, A::CreatedBy))
         .column((A::Table, A::CreatedAtUs))
         .column((A::Table, A::UpdatedAtUs))
@@ -472,7 +475,7 @@ mod tests {
             assert_eq!(
                 got,
                 [
-                    link("off", "incident", false, Some("bob@example.com")),
+                    link("off", "incident", false, None),
                     link("on", "alert", true, Some("ada@example.com")),
                     link("paused", "alert", false, None),
                 ],
