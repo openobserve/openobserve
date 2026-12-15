@@ -19439,7 +19439,7 @@
     },
     "collapseFields": "折叠字段",
     "openFields": "打开字段",
-    "timeRangeUpdated": "已将时间范围调整为该追踪的起止时间。",
+    "timeRangeUpdated": "时间范围已调整以匹配该追踪。",
     "fetchingTraces": "正在加载追踪...",
     "noStream": {
       "title": "选择数据流开始探索",

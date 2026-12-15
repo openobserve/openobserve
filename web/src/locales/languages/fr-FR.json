@@ -19439,7 +19439,7 @@
     },
     "collapseFields": "Réduire les champs",
     "openFields": "Ouvrir les champs",
-    "timeRangeUpdated": "La plage horaire a été ajustée pour correspondre à la trace.",
+    "timeRangeUpdated": "Plage temporelle ajustée pour correspondre à la trace.",
     "fetchingTraces": "Chargement des traces...",
     "noStream": {
       "title": "Choisissez un flux pour commencer à explorer",

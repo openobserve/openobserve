@@ -19434,7 +19434,7 @@
     },
     "collapseFields": "收合欄位",
     "openFields": "展開欄位",
-    "timeRangeUpdated": "已將時間範圍調整為此追蹤的起訖時間。",
+    "timeRangeUpdated": "時間範圍已調整以符合此追蹤。",
     "fetchingTraces": "載入追蹤中...",
     "noStream": {
       "title": "選擇一個串流以開始探索",

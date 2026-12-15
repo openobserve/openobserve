@@ -19439,7 +19439,7 @@
     },
     "collapseFields": "Thu gọn Trường",
     "openFields": "Mở Trường",
-    "timeRangeUpdated": "Đã điều chỉnh khoảng thời gian cho khớp với dấu vết.",
+    "timeRangeUpdated": "Khoảng thời gian đã được điều chỉnh để khớp với trace.",
     "fetchingTraces": "Đang tải Trace...",
     "noStream": {
       "title": "Chọn một stream để bắt đầu khám phá",

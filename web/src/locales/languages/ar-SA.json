@@ -19439,7 +19439,7 @@
     },
     "collapseFields": "طي الحقول",
     "openFields": "فتح الحقول",
-    "timeRangeUpdated": "تم ضبط النطاق الزمني ليتطابق مع التتبّع.",
+    "timeRangeUpdated": "تم تعديل النطاق الزمني ليتطابق مع التتبع.",
     "fetchingTraces": "تحميل تتبعات...",
     "noStream": {
       "title": "اختر تدفقًا لبدء الاستكشاف",

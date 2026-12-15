@@ -19439,7 +19439,7 @@
     },
     "collapseFields": "Velden samenvouwen",
     "openFields": "Open velden",
-    "timeRangeUpdated": "Het tijdsbereik is aangepast aan de trace.",
+    "timeRangeUpdated": "Tijdbereik aangepast om overeen te komen met de trace.",
     "fetchingTraces": "Traces laden...",
     "noStream": {
       "title": "Kies een stream om te beginnen met verkennen",

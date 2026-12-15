@@ -19437,7 +19437,7 @@
     },
     "collapseFields": "Collapse Fields",
     "openFields": "Open Fields",
-    "timeRangeUpdated": "ปรับช่วงเวลาให้ตรงกับเทรซแล้ว",
+    "timeRangeUpdated": "ปรับช่วงเวลาให้ตรงกับเทรซแล้ว.",
     "fetchingTraces": "Loading Traces...",
     "noStream": {
       "title": "Pick a stream to start exploring",

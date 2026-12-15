@@ -19439,7 +19439,7 @@
     },
     "collapseFields": "Felder ausblenden",
     "openFields": "Felder öffnen",
-    "timeRangeUpdated": "Der Zeitraum wurde an den Trace angepasst.",
+    "timeRangeUpdated": "Zeitbereich angepasst, um dem Trace zu entsprechen.",
     "fetchingTraces": "Lade Traces...",
     "noStream": {
       "title": "Wählen Sie einen Stream aus, um mit der Erkundung zu beginnen",

@@ -19439,7 +19439,7 @@
     },
     "collapseFields": "Zwiń pola",
     "openFields": "Rozwiń pola",
-    "timeRangeUpdated": "Dostosowano zakres czasu do śladu.",
+    "timeRangeUpdated": "Zakres czasu dostosowano do dopasowania trace.",
     "fetchingTraces": "Ładowanie trace...",
     "noStream": {
       "title": "Wybierz strumień, aby rozpocząć eksplorację",

@@ -19439,7 +19439,7 @@
     },
     "collapseFields": "Contraer campos",
     "openFields": "Expandir campos",
-    "timeRangeUpdated": "Se ajustó el intervalo de tiempo para que coincida con la traza.",
+    "timeRangeUpdated": "El intervalo de tiempo se ha ajustado para coincidir con la traza.",
     "fetchingTraces": "Cargando trazas...",
     "noStream": {
       "title": "Elige un stream para empezar a explorar",

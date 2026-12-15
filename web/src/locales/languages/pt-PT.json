@@ -19439,7 +19439,7 @@
     },
     "collapseFields": "Recolher campos",
     "openFields": "Campos abertos",
-    "timeRangeUpdated": "O intervalo de tempo foi ajustado para corresponder ao rastreio.",
+    "timeRangeUpdated": "Intervalo de tempo ajustado para corresponder ao trace.",
     "fetchingTraces": "A carregar traces...",
     "noStream": {
       "title": "Escolha um stream para começar a explorar",

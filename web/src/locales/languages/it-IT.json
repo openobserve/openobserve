@@ -19439,7 +19439,7 @@
     },
     "collapseFields": "Comprimi campi",
     "openFields": "Mostra campi",
-    "timeRangeUpdated": "Intervallo di tempo adattato alla traccia.",
+    "timeRangeUpdated": "Intervallo di tempo adattato per corrispondere alla traccia.",
     "fetchingTraces": "Caricamento delle tracce...",
     "noStream": {
       "title": "Scegli uno stream per iniziare a esplorare",

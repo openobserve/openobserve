@@ -19439,7 +19439,7 @@
     },
     "collapseFields": "필드 축소",
     "openFields": "오픈 필드",
-    "timeRangeUpdated": "트레이스에 맞게 시간 범위를 조정했습니다.",
+    "timeRangeUpdated": "시간 범위가 트레이스에 맞게 조정되었습니다.",
     "fetchingTraces": "트레이스를 불러오는 중...",
     "noStream": {
       "title": "스트림을 선택하여 탐색을 시작하세요",
