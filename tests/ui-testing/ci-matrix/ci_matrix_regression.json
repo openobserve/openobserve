@@ -34,7 +34,6 @@
       "logs-cell-menu-include-exclude.spec.js",
       "logs-drilldown-stream-switch.spec.js",
       "logs-org-switch-mid-search.spec.js",
-      "logs-17209-explore-filter-leak.spec.js",
       "logs-17656-sub-ten-second-histogram.spec.js"
     ],
     "disabled": []

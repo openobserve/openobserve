@@ -18,11 +18,6 @@ test.describe("Logs histogram under ten seconds (#17656)", () => {
   test.describe.configure({ mode: "serial" });
   let histogram;
 
-  const expectBars = async (shape) => {
-    await expect.poll(() => histogram.readBars(), { message: "the chart exposes its series via getOption() (readBars returned null)", timeout: 60000 }).not.toBeNull();
-    await histogram.expectBars(shape);
-  };
-
   test.beforeAll(async ({ request }) => {
     const rows = [EARLY + 2000, EARLY + 6000, HOUR_END + 52000, HOUR_END + 57000].map((ms, i) => ({ _timestamp: ms * 1000, seq: i }));
     await ingestRows(request, ORG, STREAM, rows);
@@ -43,20 +38,20 @@ test.describe("Logs histogram under ten seconds (#17656)", () => {
     tag: ["@logsRegression", "@regression", "@P2", "@histogram"],
   }, async () => {
     await histogram.openAbsoluteRange(STREAM, EARLY, EARLY + 9000);
-    await expectBars({ count: 9, nonZeroAt: [2, 6] });
+    await histogram.expectBarsOnceChartReady({ count: 9, nonZeroAt: [2, 6] });
   });
 
   test("a 9 s range ending at HH:59:59 keeps its empty seconds", {
     tag: ["@logsRegression", "@regression", "@P2", "@histogram"],
   }, async () => {
     await histogram.openAbsoluteRange(STREAM, HOUR_END + 50000, HOUR_END + 59000);
-    await expectBars({ count: 9, nonZeroAt: [2, 7] });
+    await histogram.expectBarsOnceChartReady({ count: 9, nonZeroAt: [2, 7] });
   });
 
   test("control: a 60 s range still draws 6 ten-second buckets", {
     tag: ["@logsRegression", "@regression", "@P2", "@histogram"],
   }, async () => {
     await histogram.openAbsoluteRange(STREAM, EARLY, EARLY + MINUTE_MS);
-    await expectBars({ count: 6, nonZeroAt: [0] });
+    await histogram.expectBarsOnceChartReady({ count: 6, nonZeroAt: [0] });
   });
 });

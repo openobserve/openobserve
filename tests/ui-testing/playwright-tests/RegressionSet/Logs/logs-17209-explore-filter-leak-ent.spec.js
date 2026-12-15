@@ -6,9 +6,11 @@ const {
 const testLogger = require("../../utils/test-logger.js");
 const PageManager = require("../../../pages/page-manager.js");
 const { CorrelationFilterPage } = require("../../../pages/logsPages/correlationFilterPage.js");
+const { seedTrackedAliasIds, restoreIdentity } = require("../../utils/correlation-api-helpers.js");
 const { ingestRows, waitForSearchable } = require("../../utils/auto-run-helpers.js");
 const { deleteStream } = require("../../utils/traces-api.js");
 const { getOrgIdentifier } = require("../../utils/cloud-auth.js");
+const { withSetupPage } = require("../../utils/correlation-ui-helpers.js");
 const { uniqueSuffix } = require("../../utils/unique-suffix.js");
 
 const ORG = getOrgIdentifier() || "default";
@@ -17,25 +19,21 @@ const STREAM_A = `e2e_17209_a_${RID}`;
 const ROWS = 30;
 const FILTER_A = "service_name='svcA'";
 
-const rowsFor = (tag) =>
-  Array.from({ length: ROWS }, (_, i) => ({
-    _timestamp: (Date.now() - (i + 1) * 1000) * 1000,
-    service_name: i % 3 === 0 ? "svcA" : "svcB",
-    level: "info",
-    message: `${tag} ${i}`,
-  }));
-
 test.describe("Saved filters do not leak into Logs (#17209)", () => {
   test.describe.configure({ mode: "serial" });
   let pm;
   let cf;
+  let originalIdentity;
 
-  test.beforeAll(async ({ request }) => {
-    await ingestRows(request, ORG, STREAM_A, rowsFor("a"));
+  test.beforeAll(async ({ browser, request }) => {
+    // Filters are only saved for tracked aliases, which is org-global config the CI org does not set.
+    originalIdentity = await withSetupPage(browser, (page) => seedTrackedAliasIds(page, ORG, ["service_name"]));
+    await ingestRows(request, ORG, STREAM_A, CorrelationFilterPage.rows("a", ROWS));
     await waitForSearchable(request, ORG, STREAM_A, ROWS);
   });
 
-  test.afterAll(async ({ request }) => {
+  test.afterAll(async ({ browser, request }) => {
+    if (originalIdentity) await withSetupPage(browser, (page) => restoreIdentity(page, ORG, originalIdentity));
     await deleteStream(request, STREAM_A, { type: "logs" });
   });
 

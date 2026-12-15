@@ -9,7 +9,8 @@ const { CorrelationFilterPage } = require("../../../pages/logsPages/correlationF
 const { ingestOtlpTraces, waitForStreamRows, deleteStream } = require("../../utils/traces-api.js");
 const { simpleTracesPayload } = require("../../../pages/tracesPages/tracesFixtures.js");
 const { getOrgIdentifier } = require("../../utils/cloud-auth.js");
-const { getIdentity } = require("../../utils/correlation-api-helpers.js");
+const { seedTrackedAliasIds, restoreIdentity } = require("../../utils/correlation-api-helpers.js");
+const { withSetupPage } = require("../../utils/correlation-ui-helpers.js");
 const { uniqueSuffix } = require("../../utils/unique-suffix.js");
 
 const ORG = getOrgIdentifier() || "default";
@@ -21,13 +22,17 @@ const TRACE_FILTER = `service_name='e2e17209nosuch${RID}'`;
 test.describe("Saved Traces filters do not leak into Logs (#17209, enterprise)", () => {
   let pm;
   let cf;
+  let originalIdentity;
 
-  test.beforeAll(async ({ request }) => {
+  test.beforeAll(async ({ browser, request }) => {
+    // Filters are only saved for tracked aliases, which is org-global config the CI org does not set.
+    originalIdentity = await withSetupPage(browser, (page) => seedTrackedAliasIds(page, ORG, ["service_name"]));
     await ingestOtlpTraces(request, TRACE_STREAM, simpleTracesPayload(RID, `svc-17209-${RID}`, SPANS));
     await waitForStreamRows(request, TRACE_STREAM, SPANS);
   });
 
-  test.afterAll(async ({ request }) => {
+  test.afterAll(async ({ browser, request }) => {
+    if (originalIdentity) await withSetupPage(browser, (page) => restoreIdentity(page, ORG, originalIdentity));
     await deleteStream(request, TRACE_STREAM, { type: "traces" });
   });
 
@@ -42,9 +47,6 @@ test.describe("Saved Traces filters do not leak into Logs (#17209, enterprise)",
     "a filter saved by the Traces page does not show up in Logs on the same stream",
     { tag: ["@logsRegression", "@regression", "@P2", "@bug-17209", "@enterprise"] },
     async ({ page }) => {
-      // The filter is only saved when the org tracks service, which is org-global and env-driven.
-      const identity = await getIdentity(page, ORG).catch(() => ({}));
-      test.skip(!(identity.tracked_alias_ids || []).some((id) => ["service", "service_name"].includes(id)), "org does not track the service correlation alias");
       await cf.openTraces(TRACE_STREAM, { where: TRACE_FILTER });
       await cf.expectSavedFilterKeys(
         TRACE_STREAM,

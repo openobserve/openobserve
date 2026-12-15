@@ -12,6 +12,16 @@ export class CorrelationFilterPage {
     this.streamSearch = '[data-test="streams-search-stream-input-field"]';
   }
 
+  /** Rows alternating svcA/svcB, stamped one second apart ending now. */
+  static rows(tag, count) {
+    return Array.from({ length: count }, (_, i) => ({
+      _timestamp: (Date.now() - (i + 1) * 1000) * 1000,
+      service_name: i % 3 === 0 ? "svcA" : "svcB",
+      level: "info",
+      message: `${tag} ${i}`,
+    }));
+  }
+
   baseUrl() {
     return (process.env.ZO_BASE_URL || "").replace(/\/+$/, "");
   }
