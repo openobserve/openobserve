@@ -39,8 +39,7 @@ test.describe('Overview open-incidents box (ENT#3479)', { tag: ['@incidents', '@
     testLogger.testStart(testInfo.title, testInfo.file);
     await navigateToBase(page);
     const pm = new PageManager(page);
-    await pm.homePage.openHomeTab('overview');
-    await pm.homePage.expectOverviewAlertsBoxesVisible();
+    await pm.homePage.openOverviewWithAlertBoxes();
     await pm.homePage.clickOverviewAlertsBox('incidents');
 
     await expect(page).toHaveURL(/\/web\/incidents\?/);
