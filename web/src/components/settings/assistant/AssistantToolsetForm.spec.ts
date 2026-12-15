@@ -268,6 +268,32 @@ describe("AssistantToolsetForm", () => {
     expect(body.data).toMatchObject({ headers: { Authorization: "Bearer typed" } });
   });
 
+  it("shows a view-only toolset with every field disabled, masked secrets and no Save", async () => {
+    vi.mocked(aiToolsets.get).mockResolvedValue({ data: STORED } as never);
+    const w = (wrapper = await mountForm({ mode: "view", editId: "ts_1" }));
+    const fields = w.get('[data-test="ai-toolset-form-fields"]');
+    expect((fields.element as HTMLFieldSetElement).disabled).toBe(true);
+    expect(inputValue(w, "ai-toolset-mcp-url")).toBe("https://pd.example/mcp");
+    expect(w.find('[data-test="ai-toolset-header-0-unchanged"]').exists()).toBe(true);
+    expect(w.html()).not.toContain("***");
+    expect(w.find('[data-test="ai-toolset-save-btn"]').exists()).toBe(false);
+    expect(aiToolsets.discover).not.toHaveBeenCalled();
+    await save(w);
+    expect(aiToolsets.update).not.toHaveBeenCalled();
+    await w.find('[data-test="ai-toolset-view-close-btn"]').trigger("click");
+    expect(w.emitted("done")).toHaveLength(1);
+  });
+
+  it("shows the no-access state, not a load error, when the toolset is forbidden", async () => {
+    vi.mocked(aiToolsets.get).mockRejectedValue({ response: { status: 403 } });
+    const w = (wrapper = await mountForm({ mode: "view", editId: "ts_1" }));
+    expect(w.find('[data-test="ai-toolset-form-forbidden"]').exists()).toBe(true);
+    expect(w.find('[data-test="ai-toolset-form-load-error"]').exists()).toBe(false);
+    expect(aiToolsets.get).toHaveBeenCalledTimes(1);
+    await w.find('[data-test="ai-toolset-form-back"]').trigger("click");
+    expect(w.emitted("done")).toHaveLength(1);
+  });
+
   it("shows a load error with Retry and Back, never a create form", async () => {
     vi.mocked(aiToolsets.get).mockRejectedValue({ response: { status: 500 } });
     const w = (wrapper = await mountForm({ editId: "ts_1" }));

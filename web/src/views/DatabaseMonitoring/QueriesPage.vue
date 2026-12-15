@@ -641,6 +641,7 @@ import { useDbmQueryDetailHop } from "@/composables/dbm/useDbmQueryDetailHop";
 import { useDbmTracePresence } from "@/composables/dbm/useDbmTracePresence";
 import useStreams from "@/composables/useStreams";
 import { useLicenseLock } from "@/composables/useFeatureLock";
+import { useLockedAffordance } from "@/composables/useLockedAffordance";
 import { tabCountProps } from "@/composables/dbm/useDbmTabCounts";
 import { useDbmListPage } from "@/composables/dbm/useDbmListPage";
 import { useDbmOwnFilterSync } from "@/composables/dbm/useDbmScopeFilters";
@@ -697,6 +698,7 @@ const route = useRoute();
 const router = useRouter();
 
 const aiLock = useLicenseLock("ai_assistant");
+const aiAccess = useLockedAffordance("aiAssistant");
 
 // The shared list-page spine: scope from the URL, the request-sequence guard,
 // the shell's badge snapshot, refresh/date-change handlers and the load
@@ -1979,7 +1981,7 @@ const rowActions = computed<DbmRowAction[]>(() => [
   { id: "copy", icon: "content-copy", label: t("dbm.queries.actions.copy") },
   { id: "alert", icon: "shield", label: t("dbm.queries.actions.alert") },
   // Locked when the license lacks it; otherwise the fix is its own door beside the row actions.
-  ...(aiLock.locked.value
+  ...(aiLock.locked.value && aiAccess.value.visible
     ? [
         {
           id: "ai",

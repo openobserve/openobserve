@@ -546,6 +546,29 @@ describe("ServiceGraphNodeSidePanel", () => {
       expect(wrapper.find('[data-test="service-graph-node-panel-tabs"]').exists()).toBe(false);
     });
 
+    it("adds the Behavior tab for an agent node only where the edition offers it", async () => {
+      const previous = config.isEnterprise;
+      const agent = { ...baseNode, service_type: "agent" };
+      try {
+        config.isEnterprise = "false";
+        wrapper = mountPanel({ selectedNode: agent, streamFilter: "default" });
+        await flushPromises();
+        expect(wrapper.find('[data-test="service-graph-node-panel-tab-behavior"]').exists()).toBe(
+          false,
+        );
+        wrapper.unmount();
+
+        config.isEnterprise = "true";
+        wrapper = mountPanel({ selectedNode: agent, streamFilter: "default" });
+        await flushPromises();
+        expect(wrapper.find('[data-test="service-graph-node-panel-tab-behavior"]').exists()).toBe(
+          true,
+        );
+      } finally {
+        config.isEnterprise = previous;
+      }
+    });
+
     it("should default to the operations tab panel", async () => {
       await flushPromises();
       expect(

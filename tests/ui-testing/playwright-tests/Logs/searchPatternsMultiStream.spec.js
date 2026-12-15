@@ -59,12 +59,13 @@ test.describe("Logs Patterns Multi-Stream Guard testcases", () => {
         await pm.logsPage.startToastRecorder();
         await page.goto(`${logsUrl}&stream_type=logs&stream=${streamA},${streamB}&logs_visualize_toggle=patterns`, { waitUntil: 'domcontentloaded' });
 
-        // The Patterns toggle is always rendered (locked on OSS), so the build is told apart by
-        // whether the link opened the Patterns tab: a locked build falls back to Logs.
-        const patternsToggle = page.locator('[data-test="logs-patterns-toggle"]');
-        await expect(patternsToggle).toBeVisible({ timeout: 30000 });
+        // The Patterns toggle is not rendered on OSS, so the build is told apart by whether the
+        // toggle exists and the link opened the Patterns tab: OSS falls back to Logs.
+        await expect(pm.logsPage.getViewModeToggle('logs')).toBeVisible({ timeout: 30000 });
         await page.waitForLoadState('networkidle', { timeout: 30000 }).catch(() => {});
-        const patternsAllowed = (await patternsToggle.getAttribute('data-state')) === 'on';
+        const patternsToggle = pm.logsPage.getViewModeToggle('patterns');
+        const patternsAllowed =
+            (await patternsToggle.count()) > 0 && (await patternsToggle.getAttribute('data-state')) === 'on';
         if (patternsAllowed) {
             await pm.logsPage.expectMultiStreamPatternsToast();
         } else {
@@ -102,7 +103,7 @@ test.describe("Logs Patterns Multi-Stream Guard testcases", () => {
             await waitForStreamListed(page, streamA, 'logs');
 
             const extractCalls = pm.logsPage.trackPatternsExtractRequests();
-            // The edition comes from /config, not from the toggle, so an OSS build that opens the locked tab fails here.
+            // The edition comes from /config, not from the toggle, so an OSS build that opens the Patterns tab fails here.
             const opened = buildType === 'opensource' ? 'logs' : 'patterns';
             const extractDone = opened === 'patterns' ? pm.logsPage.waitForPatternsExtractResponse() : null;
             // The Search tab's own query finishing is the positive sign the page settled before an absence check.

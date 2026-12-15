@@ -648,7 +648,7 @@ pub async fn search_http2_stream(
     tag = "Search",
     operation_id = "ValuesStreamHttp2",
     summary = "Get field values with HTTP/2 streaming",
-    description = "Retrieves field values from logs using HTTP/2 streaming for real-time results",
+    description = "Retrieves the values of one field over HTTP/2 streaming; more than one field is a 400, use `_values` for several",
     security(
         ("Authorization"= [])
     ),
@@ -732,6 +732,12 @@ pub async fn values_http2_stream(
     };
     if let Some(res) = super::protected_values_refusal(&values_req.stream_name, &trace_id) {
         return res;
+    }
+    // One SSE stream carries one search, so several fields would silently lose all but one.
+    if values_req.fields.len() > 1 {
+        return MetaHttpResponse::bad_request(
+            "_values_stream takes one field; use _values for several",
+        );
     }
     // check default values limit
     if values_req.size.is_none() {
@@ -1116,6 +1122,28 @@ mod tests {
         )
         .await;
         assert_protected(resp).await;
+    }
+
+    #[tokio::test]
+    async fn values_stream_refuses_more_than_one_field() {
+        let body = serde_json::json!({
+            "fields": ["a", "b"],
+            "no_count": false,
+            "start_time": 1,
+            "end_time": 2,
+            "stream_name": "logs",
+            "stream_type": "logs",
+            "sql": "",
+        });
+        let resp = super::values_http2_stream(
+            Path("default".to_string()),
+            Query(HashMap::new()),
+            caller(),
+            HeaderMap::new(),
+            Bytes::from(body.to_string()),
+        )
+        .await;
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
     }
 
     #[cfg(not(feature = "cloud"))]

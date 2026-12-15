@@ -3285,7 +3285,7 @@ pub struct Limit {
         help = "How long rows of Autobot's action ledger (Activity) are kept, in days. Their before/after snapshots are always cleared once the 24 h undo window passes. 0 or less keeps every row."
     )]
     pub ai_actions_retention_days: i64,
-    #[env_config(name = "ZO_ALERT_SCHEDULE_TIMEOUT", default = 90)] // seconds
+    #[env_config(name = "ZO_ALERT_SCHEDULE_TIMEOUT", default = 300)] // seconds
     pub alert_schedule_timeout: i64,
     #[env_config(
         name = "ZO_ALERT_PREVIEW_TIMERANGE_MINUTES",

@@ -29,4 +29,6 @@ export const aiToolsetKeys = {
   prebuilt: (org: string) => orgKey(org, "settings", "aiToolsets", "prebuilt"),
   mcps: (org: string, permission: ToolsetPermission) =>
     orgKey(org, "settings", "aiToolsets", "mcps", permission),
+  permitted: (org: string, permission: ToolsetPermission) =>
+    orgKey(org, "settings", "aiToolsets", "permitted", permission),
 };

@@ -1,6 +1,6 @@
 import config from "@/aws-exports";
 import { routeGuard } from "@/utils/zincutils";
-import { withFeatureGate } from "@/utils/enterpriseFeatures";
+import { isOssBuild, notFoundLocation, withFeatureGate } from "@/utils/enterpriseFeatures";
 import { withLicenseFeature } from "@/utils/featureGate";
 import { oncallRouteGuard } from "./oncallRouteGuard";
 import { slackRouteGuard } from "./slackRouteGuard";
@@ -109,15 +109,15 @@ const useManagementRoutes = () => {
     }),
   });
 
-  // Shared stand-in page for any enterprise/cloud-only route this build
-  // doesn't unlock — every `withFeatureGate` redirect lands here.
+  // Stand-in for a feature this build offers but doesn't unlock; an OSS build hides these, so old links 404.
   routes.push({
     path: "enterprise-locked",
     name: "enterpriseFeatureLocked",
     component: () => import("@/components/EnterpriseFeatureLocked.vue"),
     meta: { titleKey: "enterpriseFeature.lockedTitle" },
     beforeEnter(to: any, from: any, next: any) {
-      routeGuard(to, from, next);
+      if (isOssBuild()) next(notFoundLocation(to));
+      else routeGuard(to, from, next);
     },
   });
 

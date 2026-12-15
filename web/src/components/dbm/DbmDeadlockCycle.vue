@@ -169,7 +169,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
            user wants elaborated: the band says WHAT to do, this asks HOW. -->
       <!-- Without the license the door hides, so the locked button keeps the feature in sight. -->
       <DbmSuggestFixButton
-        v-if="aiLock.locked.value"
+        v-if="aiLock.locked.value && aiAccess.visible"
         :label="t('dbm.ai.deadlockFix')"
         :data-test="`${dataTest}-ask-ai`"
       />
@@ -209,6 +209,7 @@ import OButton from "@/lib/core/Button/OButton.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import { useLicenseLock } from "@/composables/useFeatureLock";
+import { useLockedAffordance } from "@/composables/useLockedAffordance";
 import type { DeadlockEvent, DeadlockParticipant } from "@/services/db_monitoring";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import { survivorOf, victimOf } from "@/utils/dbm/deadlocks";
@@ -232,6 +233,7 @@ const emit = defineEmits<{
 
 const { t } = useI18nTyped();
 const aiLock = useLicenseLock("ai_assistant");
+const aiAccess = useLockedAffordance("aiAssistant");
 const AiEntryButton = defineAsyncComponent(
   () => import("@/components/ai-assistant/entry/AiEntryButton.vue"),
 );

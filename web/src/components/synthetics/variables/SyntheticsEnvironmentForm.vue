@@ -86,7 +86,9 @@ export default defineComponent({
     const { t } = useI18nTyped();
     const store = useStore();
 
-    const schema = computed(() => makeSyntheticsEnvironmentFormSchema(t as (_k: string) => string));
+    const schema = computed(() =>
+      makeSyntheticsEnvironmentFormSchema(t as (_k: string) => string, props.isEdit),
+    );
     const defaults = computed(() => ({
       name: props.data?.name ?? "",
       description: props.data?.description ?? "",

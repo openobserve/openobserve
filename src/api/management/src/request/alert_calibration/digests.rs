@@ -1913,7 +1913,7 @@ mod tests {
             });
             common::infra::config::ALERTS.write().await.insert(
                 db::alerts::alert::cache_alert_key(&org, id),
-                (Folder::default(), alert),
+                (Folder::default(), std::sync::Arc::new(alert)),
             );
         }
         let finding = |id: &str| serde_json::json!({"kind": "finding", "alert_id": id});
@@ -1954,7 +1954,7 @@ mod tests {
             };
             common::infra::config::ALERTS.write().await.insert(
                 db::alerts::alert::cache_alert_key(&org, alert_id),
-                (folder, alert),
+                (folder, std::sync::Arc::new(alert)),
             );
         }
         let finding = |id: &str, rule: &str| serde_json::json!({"kind": "finding", "rule_id": rule, "alert_id": id});
@@ -2024,7 +2024,7 @@ mod tests {
             });
             common::infra::config::ALERTS.write().await.insert(
                 db::alerts::alert::cache_alert_key(&org, alert_id),
-                (Folder::default(), alert),
+                (Folder::default(), std::sync::Arc::new(alert)),
             );
         }
         let finding = |fid: &str, rule: &str, alert: &str| serde_json::json!({"finding_id": fid, "kind": "finding", "rule_id": rule, "alert_id": alert});
@@ -2081,7 +2081,7 @@ mod tests {
             });
             common::infra::config::ALERTS.write().await.insert(
                 db::alerts::alert::cache_alert_key(&org, alert_id),
-                (Folder::default(), alert),
+                (Folder::default(), std::sync::Arc::new(alert)),
             );
         }
         let finding = |fid: &str, rule: &str, alert: &str| serde_json::json!({"finding_id": fid, "kind": "finding", "rule_id": rule, "alert_id": alert});
