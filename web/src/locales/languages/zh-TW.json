@@ -17016,6 +17016,11 @@
       "useInstead": "改用 {value}",
       "alsoMatch": "也符合 {values}",
       "lead": "重點說明",
+      "loading": {
+        "field": "正在讀取 {stream} 中的最近事件，以建議欄位。您現在也可以自行選擇。",
+        "label": "正在讀取 {stream} 的最近序列，以建議標籤。您現在也可以自行選擇。",
+        "value": "正在讀取 {field} 的最近值，以建議一個值。您現在也可以自行選擇。"
+      },
       "rows": {
         "watch": "監看",
         "where": "條件",

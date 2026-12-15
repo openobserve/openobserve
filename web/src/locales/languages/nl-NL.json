@@ -17021,6 +17021,11 @@
       "useInstead": "Gebruik {value} in plaats daarvan",
       "alsoMatch": "Match ook {values}",
       "lead": "Wat je moet weten",
+      "loading": {
+        "field": "Recente gebeurtenissen in {stream} lezen om een veld voor te stellen. Je kunt er nu ook een kiezen.",
+        "label": "Recente reeksen van {stream} lezen om een label voor te stellen. Je kunt er nu ook een kiezen.",
+        "value": "Recente waarden van {field} lezen om er een voor te stellen. Je kunt er nu ook een kiezen."
+      },
       "rows": {
         "watch": "Volgen",
         "where": "Waar",

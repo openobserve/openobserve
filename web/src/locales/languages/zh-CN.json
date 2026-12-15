@@ -17021,6 +17021,11 @@
       "useInstead": "改用 {value}",
       "alsoMatch": "同时匹配 {values}",
       "lead": "需要了解",
+      "loading": {
+        "field": "正在读取 {stream} 中的近期事件以推荐字段。您现在也可以自行选择一个。",
+        "label": "正在读取 {stream} 的近期序列以推荐标签。您现在也可以自行选择一个。",
+        "value": "正在读取 {field} 的近期值以推荐一个值。您现在也可以自行选择一个。"
+      },
       "rows": {
         "watch": "监控",
         "where": "条件",

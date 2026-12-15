@@ -17021,6 +17021,11 @@
       "useInstead": "Usa {value} invece",
       "alsoMatch": "Abbina anche {values}",
       "lead": "Cosa sapere",
+      "loading": {
+        "field": "Lettura degli eventi recenti in {stream} per suggerire un campo. Puoi anche sceglierne uno ora.",
+        "label": "Lettura delle serie recenti di {stream} per suggerire un'etichetta. Puoi anche sceglierne una ora.",
+        "value": "Lettura dei valori recenti di {field} per suggerirne uno. Puoi anche sceglierne uno ora."
+      },
       "rows": {
         "watch": "Osserva",
         "where": "Dove",

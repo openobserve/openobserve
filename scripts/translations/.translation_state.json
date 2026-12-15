@@ -6110,13 +6110,6 @@
         "windowCovers": "88b8d43d19c40319",
         "windowStacks": "3408545b4daa0aa0"
       },
-      "incident": {
-        "defaultTag": "b3ffbbff2d64d47b",
-        "label": "36a606d4886552e8",
-        "on": "99125da0fe2c2ad0",
-        "titleDefault": "66ed5b9e98010ec4",
-        "titleLabel": "4eb1eafff3175fad"
-      },
       "keepFiring": {
         "help": "5e1610dcfeedd7f7",
         "label": "77ebcffe6989e520"
@@ -6211,7 +6204,6 @@
         "seconds": "59f006d63bd009b7"
       },
       "warning": {
-        "add": "cb037b4545783b9d",
         "label": "8ced7e44a243efdf",
         "placeholder": "256073667fdd1e78"
       },
@@ -7385,6 +7377,11 @@
       },
       "functionRate": "6e23f43fd6bddce5",
       "lead": "8248a6c6056dacfb",
+      "loading": {
+        "field": "6efc273c056b8342",
+        "label": "67a80afaf644a1bd",
+        "value": "400ad58336e96b85"
+      },
       "metricAbove": {
         "help": "4de29efc7ef15199",
         "label": "a870ce2197c72d63",
@@ -8417,7 +8414,6 @@
     "threshold": "292ec97dbe19982c",
     "tiers": {
       "add": {
-        "anomalyRetrain": "a3fff3610abdde4f",
         "filters": "e520df698000f85f",
         "forecast": "e00049656cbd146a"
       },

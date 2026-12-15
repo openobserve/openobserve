@@ -17021,6 +17021,11 @@
       "useInstead": "Utiliser plutôt {value}",
       "alsoMatch": "Correspondre aussi à {values}",
       "lead": "À savoir",
+      "loading": {
+        "field": "Lecture des événements récents dans {stream} pour suggérer un champ. Vous pouvez aussi en choisir un maintenant.",
+        "label": "Lecture des séries récentes de {stream} pour suggérer une étiquette. Vous pouvez aussi en choisir une maintenant.",
+        "value": "Lecture des valeurs récentes de {field} pour en suggérer une. Vous pouvez aussi en choisir une maintenant."
+      },
       "rows": {
         "watch": "Surveiller",
         "where": "Où",

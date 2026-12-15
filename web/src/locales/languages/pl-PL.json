@@ -17021,6 +17021,11 @@
       "useInstead": "Użyj zamiast tego {value}",
       "alsoMatch": "Dopasuj też {values}",
       "lead": "Co warto wiedzieć",
+      "loading": {
+        "field": "Odczytywanie ostatnich zdarzeń w strumieniu {stream} w celu zasugerowania pola. Możesz też wybrać jedno teraz.",
+        "label": "Odczytywanie ostatnich serii w strumieniu {stream} w celu zasugerowania etykiety. Możesz też wybrać jedną teraz.",
+        "value": "Odczytywanie ostatnich wartości {field} w celu zasugerowania jednej. Możesz też wybrać jedną teraz."
+      },
       "rows": {
         "watch": "Obserwuj",
         "where": "Gdzie",

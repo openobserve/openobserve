@@ -17021,6 +17021,11 @@
       "useInstead": "{value} stattdessen verwenden",
       "alsoMatch": "Auch {values} abgleichen",
       "lead": "Was Sie wissen sollten",
+      "loading": {
+        "field": "Liest aktuelle Ereignisse in {stream}, um ein Feld vorzuschlagen. Sie können jetzt auch eines auswählen.",
+        "label": "Liest aktuelle Zeitreihen von {stream}, um ein Label vorzuschlagen. Sie können jetzt auch eines auswählen.",
+        "value": "Liest aktuelle Werte von {field}, um einen vorzuschlagen. Sie können jetzt auch einen auswählen."
+      },
       "rows": {
         "watch": "Beobachten",
         "where": "Wo",

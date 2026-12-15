@@ -17021,6 +17021,11 @@
       "useInstead": "Dùng {value} thay thế",
       "alsoMatch": "Cũng khớp {values}",
       "lead": "Những điều cần biết",
+      "loading": {
+        "field": "Đang đọc các sự kiện gần đây trong {stream} để gợi ý một trường. Bạn cũng có thể chọn một trường ngay bây giờ.",
+        "label": "Đang đọc các chuỗi gần đây của {stream} để gợi ý một nhãn. Bạn cũng có thể chọn một nhãn ngay bây giờ.",
+        "value": "Đang đọc các giá trị gần đây của {field} để gợi ý một giá trị. Bạn cũng có thể chọn một giá trị ngay bây giờ."
+      },
       "rows": {
         "watch": "Theo dõi",
         "where": "Điều kiện",

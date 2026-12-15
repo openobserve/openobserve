@@ -17021,6 +17021,11 @@
       "useInstead": "Bunun yerine {value} kullanın",
       "alsoMatch": "Ayrıca {values} ile eşleştir",
       "lead": "Bilmeniz gerekenler",
+      "loading": {
+        "field": "Bir alan önermek için {stream} akışındaki son olaylar okunuyor. Şimdi kendiniz de bir tane seçebilirsiniz.",
+        "label": "Bir etiket önermek için {stream} akışının son serileri okunuyor. Şimdi kendiniz de bir tane seçebilirsiniz.",
+        "value": "Bir değer önermek için {field} alanının son değerleri okunuyor. Şimdi kendiniz de bir tane seçebilirsiniz."
+      },
       "rows": {
         "watch": "İzlenen",
         "where": "Nerede",
