@@ -328,20 +328,6 @@ async function saveIdentity(page, org, cfg) {
   return { status: res.status(), body };
 }
 
-/** Adds alias ids to the org's tracked set and returns the config exactly as read, for restoreIdentity. */
-async function seedTrackedAliasIds(page, org, ids) {
-  const original = await getIdentity(page, org);
-  const tracked = [...new Set([...(original.tracked_alias_ids || []), ...ids])];
-  const save = await saveIdentity(page, org, { ...original, tracked_alias_ids: tracked });
-  if (save.status !== 200) throw new Error(`seedTrackedAliasIds failed: ${save.status} ${JSON.stringify(save.body)}`);
-  return original;
-}
-
-async function restoreIdentity(page, org, original) {
-  const save = await saveIdentity(page, org, original);
-  if (save.status !== 200) throw new Error(`restoreIdentity failed: ${save.status} ${JSON.stringify(save.body)}`);
-}
-
 async function getAnalytics(page, org) {
   const res = await authedRequest(
     page,
@@ -476,8 +462,6 @@ module.exports = {
   correlate,
   getIdentity,
   saveIdentity,
-  seedTrackedAliasIds,
-  restoreIdentity,
   getAnalytics,
   reset,
   getSemanticGroups,

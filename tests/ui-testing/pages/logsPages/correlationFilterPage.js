@@ -12,11 +12,11 @@ export class CorrelationFilterPage {
     this.streamSearch = '[data-test="streams-search-stream-input-field"]';
   }
 
-  /** Rows alternating svcA/svcB, stamped one second apart ending now. */
+  /** Rows alternating nsA/nsB in k8s_namespace, a field of the default-tracked k8s-namespace group, stamped one second apart ending now. */
   static rows(tag, count) {
     return Array.from({ length: count }, (_, i) => ({
       _timestamp: (Date.now() - (i + 1) * 1000) * 1000,
-      service_name: i % 3 === 0 ? "svcA" : "svcB",
+      k8s_namespace: i % 3 === 0 ? "nsA" : "nsB",
       level: "info",
       message: `${tag} ${i}`,
     }));
@@ -68,6 +68,11 @@ export class CorrelationFilterPage {
       (name) => Object.keys(localStorage).filter((k) => k.startsWith("oo_correlation_filters") && k.endsWith(`_${name}`)),
       stream,
     );
+  }
+
+  /** Fails loudly when the org's effective identity config no longer tracks the group the spec relies on. */
+  static expectGroupTracked(identity, groupId) {
+    expect(identity.tracked_alias_ids || [], `group ${groupId} must be in the org's tracked_alias_ids`).toContain(groupId);
   }
 
   async expectSavedFilterKeys(stream, predicate, message) {
