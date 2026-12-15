@@ -532,8 +532,19 @@ function truncatedLine(r: EvaluateAlertResponse, t: TranslateFn): TestRunLine | 
 export function testRunReport(r: EvaluateAlertResponse, o: TestRunReportOptions): TestRunReport {
   const { t } = o;
   const s = r.summary;
-  const lines: TestRunLine[] = [summaryLine(r, o)];
   const truncated = truncatedLine(r, t);
+  // No check got an answer, so the day says nothing about whether the alert would have fired.
+  const day = dayVerdict(r);
+  if (day.state === "failed") {
+    const failed: TestRunLine = { id: "summary", ...dayVerdictLine(day, t) };
+    return {
+      lines: truncated ? [failed, truncated] : [failed],
+      groupsHeading: null,
+      groups: [],
+      groupsMore: 0,
+    };
+  }
+  const lines: TestRunLine[] = [summaryLine(r, o)];
   if (truncated) lines.push(truncated);
   if (s.notifications === 0 && s.pending > 0)
     lines.push({
@@ -633,10 +644,12 @@ export function testRunDay(r: EvaluateAlertResponse): TestRunDay {
     : empty
       ? 0
       : undefined;
-  const firing = ran.map((c) => c.fired);
+  // A failed check is no clear check, so it must not split one firing into two.
+  const judged = ran.filter((c) => !c.error);
+  const firing = judged.map((c) => c.fired);
   let refires = 0;
   let singleCheckSpikes = 0;
-  ran.forEach((check, i) => {
+  judged.forEach((check, i) => {
     if (!check.fired) return;
     if (i + 2 < firing.length && !firing[i + 1] && firing[i + 2]) refires += 1;
     if (check.notified && !firing[i - 1] && i + 1 < firing.length && !firing[i + 1])

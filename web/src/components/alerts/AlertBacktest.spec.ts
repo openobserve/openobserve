@@ -332,6 +332,31 @@ describe("AlertBacktest", () => {
     expect(calls).toHaveLength(1);
     wrapper.unmount();
   });
+  it("says Test it could not run when every check failed, with no advice to lower the threshold", async () => {
+    const testRun = createAlertTestRun();
+    testRun.result.value = {
+      ...grouped,
+      checks: grouped.checks.map((c: any) => ({
+        ...c,
+        fired: false,
+        notified: false,
+        error: { code: 400, message: "The query failed: Cast error" },
+      })),
+      summary: { ...grouped.summary, fired: 0, notifications: 0, errors: grouped.checks.length },
+    } as any;
+    testRun.state.value = "ready";
+    testRun.testedKey.value = testRun.currentKey.value = "k";
+    const signal = ref<BacktestSignal | null>(null);
+    const wrapper = mountBacktest('SELECT count(*) FROM "default"', signal, { testRun });
+    await vi.advanceTimersByTimeAsync(700);
+
+    const row = wrapper.find('[data-test="add-alert-backtest"]').text();
+    expect(row).toContain("Couldn't test: The query failed: Cast error");
+    expect(row).not.toMatch(/lower the threshold|would not have/i);
+    expect(signal.value).toBeNull();
+    wrapper.unmount();
+  });
+
   it("reads Test it's answer while the alert is unchanged; the panel draws that day with no row or signal, and its advice opens Must last", async () => {
     const testRun = createAlertTestRun();
     testRun.result.value = grouped as any;

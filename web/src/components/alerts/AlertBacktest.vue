@@ -40,7 +40,7 @@ import {
 } from "@/composables/alerts/useAlertSuggestions";
 import { ALERT_TEST_RUN_KEY } from "@/composables/alerts/useAlertTestRun";
 import { ALERT_FORM_CONTEXT_KEY } from "./alertFormContext";
-import { checkTimeText, testRunDay } from "@/utils/alerts/alertTestRun";
+import { checkTimeText, dayVerdict, dayVerdictLine, testRunDay } from "@/utils/alerts/alertTestRun";
 import type { EvaluateAlertResponse } from "@/utils/alerts/alertEvaluate.types";
 import store from "@/stores";
 import {
@@ -125,6 +125,11 @@ const server = computed(() => {
   return props.realTime ? null : (testRun?.fresh.value ?? null);
 });
 const serverDay = computed(() => (server.value ? testRunDay(server.value) : null));
+// Every check of the tested day failed, so the row gives the reason instead of a verdict.
+const failedDay = computed(() => {
+  const day = server.value ? dayVerdict(server.value) : null;
+  return day?.state === "failed" ? dayVerdictLine(day, t).text : null;
+});
 
 const isCron = computed(() => props.triggerCondition?.frequency_type === "cron");
 // Without a schedule the alert checks once per look-back.
@@ -285,7 +290,7 @@ watchEffect(() => {
   // Once Test it has answered, its checks are the day, so a replay never contradicts it.
   const r = serverDay.value ?? result.value;
   signal.value =
-    (sql.value || server.value) && status.value === "ready" && !props.realTime
+    (sql.value || server.value) && status.value === "ready" && !props.realTime && !failedDay.value
       ? {
           checks: r.total,
           alerts: r.alerts,
@@ -386,7 +391,7 @@ const emptyDay = computed(
 );
 const hint = computed<DayHint | null>(() => {
   const key = hintKey.value;
-  if (!key || emptyDay.value) return null;
+  if (!key || emptyDay.value || failedDay.value) return null;
   // Test it's own lines say it, and the form's Would Have Fired row already offers the Must last action.
   if (inPanel.value && SAID_BY_TEST_IT.includes(key)) return null;
   if (key === "alerts.sections.backtest.neverNoBaseline")
@@ -623,7 +628,18 @@ const hourTip = (index: number) => {
       :class="noisyDay ? 'text-status-warning-text' : 'text-text-body'"
       data-test="add-alert-backtest-result"
     >
-      <span v-if="emptyDay" class="text-text-secondary" data-test="add-alert-backtest-result-text">
+      <span
+        v-if="failedDay"
+        class="text-status-error-text"
+        data-test="add-alert-backtest-result-text"
+      >
+        {{ failedDay }}
+      </span>
+      <span
+        v-else-if="emptyDay"
+        class="text-text-secondary"
+        data-test="add-alert-backtest-result-text"
+      >
         {{
           t(
             filtered
@@ -662,7 +678,7 @@ const hourTip = (index: number) => {
       </OButton>
     </p>
     <!-- The strip shows blank while loading, so the row keeps its height when the answer lands. -->
-    <template v-if="status !== 'fixLimit' && !emptyDay">
+    <template v-if="status !== 'fixLimit' && !emptyDay && !failedDay">
       <div class="grid grid-cols-24 gap-0.5" :class="inPanel ? '' : 'mt-2'" aria-hidden="true">
         <span
           v-for="(hour, index) in day.hours"

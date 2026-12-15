@@ -445,6 +445,46 @@ describe("testRunDay", () => {
   });
 });
 
+describe("failed checks", () => {
+  const failedAt = (r: EvaluateAlertResponse, at: (i: number) => boolean) => {
+    const checks = r.checks.map((c, i) =>
+      at(i)
+        ? {
+            ...c,
+            fired: false,
+            notified: false,
+            error: { code: 400, message: "The query failed: Cast error" },
+          }
+        : c,
+    );
+    const errors = checks.filter((c) => c.error).length;
+    return { ...r, checks, summary: { ...r.summary, errors, notifications: 0, fired: 0 } };
+  };
+
+  it("says the test could not run when every check failed, not that it stayed quiet", () => {
+    const r = failedAt(errorsTruncated as EvaluateAlertResponse, () => true);
+    const { lines } = testRunReport({ ...r, truncated: false }, { t } as never);
+    expect(lines.map((l) => [l.id, String(l.text), l.tone])).toEqual([
+      ["summary", "Couldn't test: The query failed: Cast error", "error"],
+    ]);
+  });
+
+  it("does not read a failed check between two firing ones as the alert clearing", () => {
+    const base = (errorsTruncated as EvaluateAlertResponse).checks[0];
+    const check = (fired: boolean, error = false) => ({
+      ...base,
+      fired,
+      skipped: false,
+      error: error ? { code: 500, message: "x" } : null,
+    });
+    const r = {
+      ...errorsTruncated,
+      checks: [check(true), check(false, true), check(true)],
+    } as EvaluateAlertResponse;
+    expect(testRunDay(r).refires).toBe(0);
+  });
+});
+
 describe("dayVerdict", () => {
   const allFailed = {
     ...errorsTruncated,
