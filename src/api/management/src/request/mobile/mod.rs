@@ -3723,8 +3723,7 @@ pub(crate) mod tests {
         }
     }
 
-    /// A4-R4, [strong]: an admitted phone call ends the previous refresh token; a failed clear is
-    /// 500.
+    /// A4-R4, [strong]: an admitted call ends the previous refresh token; a failed clear is 500.
     #[tokio::test]
     async fn test_an_admitted_phone_call_clears_the_previous_token() {
         use config::meta::oncall::parse_receipt_request;

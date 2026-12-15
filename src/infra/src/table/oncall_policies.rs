@@ -47,6 +47,9 @@ use crate::{
 /// [`get_or_create`].
 static POLICY_CACHE: TtlCache<EscalationPolicy> = TtlCache::new(POLICY_CACHE_TTL);
 
+/// Whether push is on, set by the enterprise build; unset means off.
+static PUSH_GATE: OnceLock<fn() -> bool> = OnceLock::new();
+
 const POLICY_CACHE_TTL: Duration = Duration::from_secs(60);
 
 fn policy_cache_key(org_id: &str, team_id: &str) -> String {
@@ -134,10 +137,7 @@ fn normalize_legacy_only(mut l0: config::meta::oncall::L0Policy) -> config::meta
     l0
 }
 
-static PUSH_GATE: OnceLock<fn() -> bool> = OnceLock::new();
-
-/// Lets the enterprise build report whether push is on; unset, new defaults leave Push out.
-/// [no-fail]
+/// Lets the enterprise build report whether push is on; unset, Push stays out. [no-fail]
 pub fn set_push_gate(gate: fn() -> bool) {
     let _ = PUSH_GATE.set(gate);
 }
@@ -598,7 +598,7 @@ mod tests {
             "team_1",
             "rot_primary",
             None,
-            false,
+            true,
         );
         let old = vec![Channel::Email, Channel::Sms, Channel::Voice];
         for rung in stored.rungs.iter_mut().filter(|r| !r.channels.is_empty()) {

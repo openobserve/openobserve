@@ -89,11 +89,6 @@ pub async fn get_by_id(id: &str) -> Result<Option<PushDevice>, errors::Error> {
     get_by_id_in(get_orm_client_rw().await, id).await
 }
 
-/// Sets an empty `verified_at` to `at`; `false` if missing or already verified. [strong]
-pub async fn set_verified(id: &str, at: i64) -> Result<bool, errors::Error> {
-    set_verified_in(get_orm_client_rw().await, id, at).await
-}
-
 /// Verifies a live unverified row and replaces its live rivals (MD-10); `None` if not. [strong]
 pub async fn verify_and_replace(id: &str, at: i64) -> Result<Option<Verified>, errors::Error> {
     verify_and_replace_in(get_orm_client_rw().await, id, at).await

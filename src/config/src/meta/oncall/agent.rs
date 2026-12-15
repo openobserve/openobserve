@@ -959,8 +959,7 @@ pub fn update_channels(channels: &[Channel]) -> Vec<Channel> {
         .collect()
 }
 
-/// The channel set a downgraded firing is notified on: SMS, voice, Slack and push dropped, order
-/// kept. [pure]
+/// A downgraded firing's channels: SMS, voice, Slack and push dropped, order kept. [pure]
 pub fn quieter_channels(channels: &[Channel]) -> Vec<Channel> {
     channels
         .iter()

@@ -589,8 +589,7 @@ mod tests {
         .to_string()
     }
 
-    /// MS-1: a put stores the row sealed, a new id replaces the install, and deletes are
-    /// idempotent.
+    /// MS-1: a put stores the row sealed, a new id replaces the install, deletes are idempotent.
     #[tokio::test]
     async fn push_device_put_and_delete_messages_apply() {
         meta_store().await;

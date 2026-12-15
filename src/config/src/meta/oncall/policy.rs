@@ -492,9 +492,7 @@ impl EscalationPolicy {
     /// P4 and P5 page nobody: they are recorded and shown, and the agent still
     /// investigates them.
     ///
-    /// P1 and P2 default to Email, SMS and voice, plus push while `push_on`; P3 to Email. Push
-    /// stays out while push is off, so a deployment without push stores nothing it cannot use;
-    /// stored policies keep their channels.
+    /// P1 and P2 default to Email, SMS, voice and, while `push_on`, push; P3 to Email.
     pub fn default_for_team(
         id: impl Into<String>,
         org_id: impl Into<String>,
@@ -935,8 +933,7 @@ mod tests {
         }
     }
 
-    /// D14, MP-14: new teams ring the phone at P1 and P2, and the app too while push is on; the
-    /// fallback stays Email only.
+    /// D14, MP-14: P1 and P2 ring the phone, and the app while push is on; the fallback emails.
     #[test]
     fn test_default_channels_per_priority() {
         use Channel::*;

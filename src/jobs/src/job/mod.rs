@@ -799,8 +799,7 @@ pub async fn init() -> Result<(), anyhow::Error> {
     #[cfg(feature = "enterprise")]
     o2_enterprise::enterprise::status_pages::cert_store::spawn_tasks();
 
-    // Any node, routers included, may create a team's default policy, which rings the app only
-    // while push is on.
+    // Any node, routers included, may create a default policy, which rings the app if push is on.
     #[cfg(feature = "enterprise")]
     infra::table::oncall_policies::set_push_gate(o2_enterprise::enterprise::oncall::push::push_on);
 

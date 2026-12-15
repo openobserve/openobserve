@@ -2631,9 +2631,7 @@ mod tests {
         true
     }
 
-    /// The meta store and users-test lock for a test that adds only its own rows: no table is
-    /// cleared, so org_cleanup's tests in the same process keep their organizations, and the
-    /// cipher key is booted only when another module's test has not installed it already.
+    /// Meta store and users-test lock without clearing tables; boots the cipher key if unset.
     async fn own_rows_only() -> Option<tokio::sync::MutexGuard<'static, ()>> {
         if std::env::var("ZO_META_STORE").is_err() {
             eprintln!("skipped: needs the meta store CI configures through ZO_META_STORE");
