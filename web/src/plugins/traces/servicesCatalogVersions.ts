@@ -1,7 +1,8 @@
 import type { Scope, ServicesResponse, Tracking, Verdict } from "@/services/service_versions";
 import type { I18nKey, TranslateFn } from "@/types/i18n";
 import type { LocationQuery } from "vue-router";
-import { envEntries, inEnv, NO_ENV } from "@/services/service_versions.envs";
+import { envEntries, inEnv, NO_ENV, NO_ENV_LITERALS } from "@/services/service_versions.envs";
+import { serviceEnvSql } from "./viewTracesHandoff";
 import { verdictCode } from "@/enterprise/components/ServiceVersions/verdictText";
 import { serviceHealthFromErrorRate, type ServiceHealthStatus } from "@/utils/traces/serviceHealth";
 import { weightedCount } from "@/utils/traces/samplingWeight";
@@ -424,6 +425,56 @@ export function versionTrafficFrom(hits: Record<string, unknown>[]) {
       { requests: Number(hit.total_requests ?? 0), errors: Number(hit.error_count ?? 0) },
     );
   return traffic;
+}
+
+/** A catalog row's numbers, as its stats query returns them for one service at one place. */
+export interface CatalogNumbers {
+  total_requests: number;
+  error_count: number;
+  error_rate: number;
+  avg_duration_ns: number;
+  max_duration_ns: number;
+  p50_latency_ns: number;
+  p95_latency_ns: number;
+  p99_latency_ns: number;
+}
+
+/** One env's share of a row; env is null for the spans serviceEnvSql(NO_ENV) matches. */
+export type CatalogEnvNumbers = CatalogNumbers & { env: string | null };
+
+const NO_NUMBERS: CatalogNumbers = {
+  total_requests: 0,
+  error_count: 0,
+  error_rate: 0,
+  avg_duration_ns: 0,
+  max_duration_ns: 0,
+  p50_latency_ns: 0,
+  p95_latency_ns: 0,
+  p99_latency_ns: 0,
+};
+
+/** The env a stats row groups by: one NULL group for every span No env matches, so each pick is one group. */
+export function catalogEnvKeySql() {
+  return `CASE WHEN ${serviceEnvSql(NO_ENV)} THEN NULL ELSE o2_service_env END`;
+}
+
+/** The env group an Env pick reads; a no-env text names the NULL group, since its spans are grouped there. */
+function envGroup(env: string) {
+  return env === NO_ENV || NO_ENV_LITERALS.includes(env.trim().toLowerCase()) ? null : env;
+}
+
+/** A row's numbers for the picked env's group; scopeless and overridden rows keep the whole place's. */
+export function catalogEnvNumbers(
+  row: { versionScope?: Scope; env_numbers?: CatalogEnvNumbers[] },
+  env: string,
+): Partial<CatalogNumbers & { status: ServiceHealthStatus }> {
+  if (!env || !row.env_numbers || !row.versionScope || row.versionScope.override_key) return {};
+  const group = envGroup(env);
+  const { env: _env, ...numbers } = row.env_numbers.find((entry) => entry.env === group) ?? {
+    env: group,
+    ...NO_NUMBERS,
+  };
+  return { ...numbers, status: serviceHealthFromErrorRate(numbers.error_rate) };
 }
 
 /** Health of the version serving now, so a recovered rollback reads Healthy; else the row's whole-range health. */

@@ -41,6 +41,10 @@ export class IncidentsPage {
     }, status);
   }
 
+  async expectStatusFilterVisible() {
+    await expect(this.page.locator(this.statusFilterGroup)).toBeVisible({ timeout: 30000 });
+  }
+
   async expectOnlyStatusSelected(expected, all = ['active', 'resolved', 'all']) {
     for (const status of all) {
       const state = await this.statusTabState(status);
