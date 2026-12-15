@@ -4,6 +4,8 @@ const testLogger = require('../../playwright-tests/utils/test-logger.js');
 import { expect } from '@playwright/test';
 
 const META_ORG = '_meta';
+// aiToolset.oauth.connectedAs in web/src/locales/languages/en-US.json.
+const CONNECTED_AS_TEMPLATE = 'Connected as {name}';
 
 // Fixtures served by the stubbed routes; specs read them through `pm.aiToolsetsOAuth.stub`.
 const STUB = {
@@ -17,8 +19,8 @@ const STUB = {
     state: 'stub-state',
     slackLabel: 'Slack',
     slackMcpUrl: 'https://mcp.slack.com/mcp',
-    slackAuthorizeUrl: 'https://slack.com/oauth/v2_user/authorize',
-    slackTokenUrl: 'https://slack.com/api/oauth.v2.user.access',
+    slackAuthorizeUrl: 'https://stub-slack.example/oauth/authorize',
+    slackTokenUrl: 'https://stub-slack.example/oauth/token',
     // The status the server reports when the vendor rejected the refresh token.
     reconnectRequiredError: 'reconnect required',
 };
@@ -31,6 +33,7 @@ export class AiToolsetsOAuthPage {
         this.page = page;
         this.stub = STUB;
         this.metaOrg = META_ORG;
+        this.connectedAsText = CONNECTED_AS_TEMPLATE.replace('{name}', STUB.connectedAs);
 
         // ── List page ─────────────────────────────────────────────────────────
         this.addToolsetBtn = '[data-test="ai-toolsets-add-btn"]';
@@ -53,6 +56,9 @@ export class AiToolsetsOAuthPage {
         this.appNeedsAdmin = '[data-test="ai-toolset-oauth-app-needs-admin"]';
         this.appUseOwn = '[data-test="ai-toolset-oauth-app-use-own"]';
         this.appUseShared = '[data-test="ai-toolset-oauth-app-use-shared"]';
+
+        // ── Toolset form (AssistantToolsetForm.vue) ───────────────────────────
+        this.nameField = '[data-test="ai-toolset-name-input-field"]';
 
         // ── Own-app fields (AssistantToolsetForm.vue) ─────────────────────────
         this.ownAuthorizeUrl = '[data-test="ai-toolset-authorize-url"]';
@@ -96,6 +102,11 @@ export class AiToolsetsOAuthPage {
 
     callbackUrl() {
         return `${this.baseUrl()}/web/ai/toolsets/oauth/callback`;
+    }
+
+    /** The callback query a vendor sends back after a granted sign-in. */
+    codeCallbackQuery() {
+        return `code=${STUB.code}&state=${STUB.state}`;
     }
 
     // ── Network stubs ─────────────────────────────────────────────────────────
@@ -232,6 +243,47 @@ export class AiToolsetsOAuthPage {
         );
     }
 
+    /** Serves a catalogue holding only a Slack preset whose sign-in URLs are the stub's. */
+    async stubSlackPreset(context) {
+        testLogger.debug('Stubbing the prebuilt catalogue with a Slack preset');
+        await context.route(`**/api/${this.orgId()}/ai/toolsets/prebuilt`, (route) =>
+            route.fulfill({ json: { presets: [this.slackPreset()] } }),
+        );
+    }
+
+    slackPreset() {
+        return {
+            id: 'slack',
+            kind: 'mcp',
+            label: STUB.slackLabel,
+            revision: 1,
+            url_template: STUB.slackMcpUrl,
+            auth_options: [
+                {
+                    type: 'oauth_authorization_code',
+                    authorize_url: STUB.slackAuthorizeUrl,
+                    token_url: STUB.slackTokenUrl,
+                    scope: 'search:read.public',
+                },
+            ],
+            allowed_tools: ['slack_search_public'],
+            write_tools: [],
+            tool_classes: [],
+        };
+    }
+
+    /** The add form rejects names already listed, so an empty list keeps the preset's default name free. */
+    async stubEmptyToolsetList(context) {
+        const listPath = `/api/${this.orgId()}/ai/toolsets`;
+        await context.route(
+            (url) => url.pathname.endsWith(listPath),
+            (route) =>
+                route.request().method() === 'GET'
+                    ? route.fulfill({ json: { toolsets: [] } })
+                    : route.fallback(),
+        );
+    }
+
     /** Records toolset creates instead of saving them; list reads still reach the server. */
     async stubToolsetCreate(context, created) {
         await context.route(`**/api/${this.orgId()}/ai/toolsets`, (route) => {
@@ -257,7 +309,7 @@ export class AiToolsetsOAuthPage {
             state.connected = true;
             return route.fulfill({ json: { connected_as: STUB.connectedAs } });
         });
-        await context.route('https://slack.com/oauth/**', (route) => {
+        await context.route('https://stub-slack.example/oauth/**', (route) => {
             state.authorizeHits.push(route.request().url());
             return route.fulfill({
                 status: 302,
@@ -330,6 +382,13 @@ export class AiToolsetsOAuthPage {
         );
         await expect(this.page.locator(this.sharedAppsTab), 'the _meta org must show the Shared OAuth apps tab')
             .toBeVisible({ timeout: 30000 });
+    }
+
+    /** A full reload drops the cached settings, so the switch shows what the server now returns. */
+    async reloadSharedAppsTab() {
+        testLogger.debug('Reloading the _meta shared apps tab');
+        await this.page.reload();
+        await expect(this.page.locator(this.sharedAppsTab)).toBeVisible({ timeout: 30000 });
     }
 
     async openSharedAppsViewInOrg() {
@@ -500,6 +559,17 @@ export class AiToolsetsOAuthPage {
 
     async expectSaveDisabled() {
         await expect(this.page.locator(this.saveBtn)).toBeDisabled();
+    }
+
+    /** Enter in the name field submits the form whenever Save is enabled; fails if a create goes out within `ms`. */
+    async expectEnterInNameSendsNoCreate(ms = 5000) {
+        const listPath = `/api/${this.orgId()}/ai/toolsets`;
+        const create = this.page.waitForRequest(
+            (req) => req.method() === 'POST' && new URL(req.url()).pathname.endsWith(listPath),
+            { timeout: ms },
+        );
+        await this.page.locator(this.nameField).press('Enter');
+        await expect(create, 'a blocked save must not create the toolset').rejects.toThrow(/Timeout/);
     }
 
     async expectSlackStatus(text) {

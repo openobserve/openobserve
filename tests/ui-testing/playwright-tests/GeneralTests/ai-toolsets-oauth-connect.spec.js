@@ -7,7 +7,6 @@ const testLogger = require('../utils/test-logger.js');
 const PageManager = require('../../pages/page-manager.js');
 
 // Expected copy, from aiToolset.oauth.* in web/src/locales/languages/en-US.json.
-const CONNECTED_AS = 'Connected as stub-bot@example.com';
 const CONNECTED_TOAST = 'Toolset connected';
 const DISCONNECTED_TOAST = 'Toolset disconnected in this region';
 const AUTHORIZATION_DENIED = 'Access was not granted. Choose Connect to try again.';
@@ -32,7 +31,7 @@ test.describe('AI Toolsets OAuth Connect popup', { tag: '@enterprise' }, () => {
         tag: ['@ai-toolsets-oauth-connect', '@P1'],
     }, async ({ context }) => {
         const state = { connected: false, reconnectRequired: false, exchanges: [], disconnects: [] };
-        await pm.aiToolsetsOAuth.stubToolsetApi(context, state, { callbackQuery: 'code=stub-code&state=stub-state' });
+        await pm.aiToolsetsOAuth.stubToolsetApi(context, state, { callbackQuery: pm.aiToolsetsOAuth.codeCallbackQuery() });
         await pm.aiToolsetsOAuth.openToolset();
 
         await pm.aiToolsetsOAuth.expectNotConnected();
@@ -42,9 +41,9 @@ test.describe('AI Toolsets OAuth Connect popup', { tag: '@enterprise' }, () => {
 
         await pm.aiToolsetsOAuth.clickConnectAndWaitForPopup();
 
-        await pm.aiToolsetsOAuth.expectConnectedAs(CONNECTED_AS);
+        await pm.aiToolsetsOAuth.expectConnectedAs(pm.aiToolsetsOAuth.connectedAsText);
         await pm.aiToolsetsOAuth.expectToastText(CONNECTED_TOAST);
-        expect(state.exchanges).toEqual([{ code: 'stub-code', state: 'stub-state' }]);
+        expect(state.exchanges).toEqual([{ code: pm.aiToolsetsOAuth.stub.code, state: pm.aiToolsetsOAuth.stub.state }]);
         await pm.aiToolsetsOAuth.expectReconnectAndDisconnectVisible();
         testLogger.info('Connect exchanged the code once and shows the connected account');
     });
@@ -68,7 +67,7 @@ test.describe('AI Toolsets OAuth Connect popup', { tag: '@enterprise' }, () => {
     }, async ({ context }) => {
         const state = { connected: false, reconnectRequired: false, exchanges: [], disconnects: [] };
         await pm.aiToolsetsOAuth.stubToolsetApi(context, state, {
-            callbackQuery: 'code=stub-code&state=stub-state',
+            callbackQuery: pm.aiToolsetsOAuth.codeCallbackQuery(),
             exchangeStatus: 500,
         });
         await pm.aiToolsetsOAuth.openToolset();
@@ -76,7 +75,7 @@ test.describe('AI Toolsets OAuth Connect popup', { tag: '@enterprise' }, () => {
         await pm.aiToolsetsOAuth.clickConnectAndWaitForPopup();
 
         await pm.aiToolsetsOAuth.expectToastText(EXCHANGE_FAILED);
-        expect(state.exchanges).toEqual([{ code: 'stub-code', state: 'stub-state' }]);
+        expect(state.exchanges).toEqual([{ code: pm.aiToolsetsOAuth.stub.code, state: pm.aiToolsetsOAuth.stub.state }]);
         await pm.aiToolsetsOAuth.expectNotConnected();
         await pm.aiToolsetsOAuth.expectConnectEnabled();
     });
@@ -103,7 +102,7 @@ test.describe('AI Toolsets OAuth Connect popup', { tag: '@enterprise' }, () => {
         const state = { connected: true, reconnectRequired: false, exchanges: [], disconnects: [] };
         await pm.aiToolsetsOAuth.stubToolsetApi(context, state);
         await pm.aiToolsetsOAuth.openToolset();
-        await pm.aiToolsetsOAuth.expectConnectedAs(CONNECTED_AS);
+        await pm.aiToolsetsOAuth.expectConnectedAs(pm.aiToolsetsOAuth.connectedAsText);
 
         await pm.aiToolsetsOAuth.clickDisconnect();
 
@@ -117,17 +116,17 @@ test.describe('AI Toolsets OAuth Connect popup', { tag: '@enterprise' }, () => {
         tag: ['@ai-toolsets-oauth-connect', '@P2'],
     }, async ({ context }) => {
         const state = { connected: true, reconnectRequired: true, exchanges: [], disconnects: [] };
-        await pm.aiToolsetsOAuth.stubToolsetApi(context, state, { callbackQuery: 'code=stub-code&state=stub-state' });
+        await pm.aiToolsetsOAuth.stubToolsetApi(context, state, { callbackQuery: pm.aiToolsetsOAuth.codeCallbackQuery() });
         await pm.aiToolsetsOAuth.openToolset();
 
         await pm.aiToolsetsOAuth.expectReconnectRequired(RECONNECT_REQUIRED);
-        await pm.aiToolsetsOAuth.expectConnectedAs(CONNECTED_AS);
+        await pm.aiToolsetsOAuth.expectConnectedAs(pm.aiToolsetsOAuth.connectedAsText);
 
         await pm.aiToolsetsOAuth.clickReconnectAndWaitForPopup();
 
         await pm.aiToolsetsOAuth.expectNoReconnectRequired();
-        await pm.aiToolsetsOAuth.expectConnectedAs(CONNECTED_AS);
-        expect(state.exchanges).toEqual([{ code: 'stub-code', state: 'stub-state' }]);
+        await pm.aiToolsetsOAuth.expectConnectedAs(pm.aiToolsetsOAuth.connectedAsText);
+        expect(state.exchanges).toEqual([{ code: pm.aiToolsetsOAuth.stub.code, state: pm.aiToolsetsOAuth.stub.state }]);
         expect(state.disconnects).toEqual([]);
     });
 });

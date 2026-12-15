@@ -163,6 +163,7 @@ test.describe("AI Toolsets shared OAuth apps", { tag: "@enterprise" }, () => {
       await expect
         .poll(() => state.settingsPuts, { timeout: 15000 })
         .toEqual([{ allow_org_override: false }]);
+      await pm.aiToolsetsOAuth.reloadSharedAppsTab();
       await pm.aiToolsetsOAuth.expectAllowOverrideChecked(false);
       expect(state.puts).toEqual([]);
     },
@@ -179,6 +180,8 @@ test.describe("AI Toolsets shared OAuth apps", { tag: "@enterprise" }, () => {
         allowOrgOverride: true,
         presets: ["slack"],
       });
+      await pm.aiToolsetsOAuth.stubSlackPreset(context);
+      await pm.aiToolsetsOAuth.stubEmptyToolsetList(context);
       await pm.aiToolsetsOAuth.stubToolsetCreate(context, created);
       await pm.aiToolsetsOAuth.openAddPreset("slack");
 
@@ -207,6 +210,8 @@ test.describe("AI Toolsets shared OAuth apps", { tag: "@enterprise" }, () => {
         allowOrgOverride: false,
         presets: [],
       });
+      await pm.aiToolsetsOAuth.stubSlackPreset(context);
+      await pm.aiToolsetsOAuth.stubEmptyToolsetList(context);
       await pm.aiToolsetsOAuth.stubToolsetCreate(context, created);
       await pm.aiToolsetsOAuth.openAddPreset("slack");
 
@@ -214,6 +219,7 @@ test.describe("AI Toolsets shared OAuth apps", { tag: "@enterprise" }, () => {
       await pm.aiToolsetsOAuth.expectUseOwnHidden();
       await pm.aiToolsetsOAuth.expectOwnAppFieldsHidden();
       await pm.aiToolsetsOAuth.expectSaveDisabled();
+      await pm.aiToolsetsOAuth.expectEnterInNameSendsNoCreate();
       expect(created).toEqual([]);
     },
   );
@@ -229,6 +235,8 @@ test.describe("AI Toolsets shared OAuth apps", { tag: "@enterprise" }, () => {
         allowOrgOverride: true,
         presets: ["slack"],
       });
+      await pm.aiToolsetsOAuth.stubSlackPreset(context);
+      await pm.aiToolsetsOAuth.stubEmptyToolsetList(context);
       await pm.aiToolsetsOAuth.stubToolsetCreate(context, created);
       await pm.aiToolsetsOAuth.openAddPreset("slack");
       await pm.aiToolsetsOAuth.expectSharedAppNote(SHARED_NOTE);
@@ -251,6 +259,7 @@ test.describe("AI Toolsets shared OAuth apps", { tag: "@enterprise" }, () => {
       expect(created[0].data.auth).toMatchObject({
         type: "oauth_authorization_code",
         authorize_url: pm.aiToolsetsOAuth.stub.slackAuthorizeUrl,
+        token_url: pm.aiToolsetsOAuth.stub.slackTokenUrl,
         client_id: "stub-own-client",
         client_secret: "stub-own-secret",
       });
@@ -269,6 +278,7 @@ test.describe("AI Toolsets shared OAuth apps", { tag: "@enterprise" }, () => {
         allowOrgOverride: true,
         presets: ["slack"],
       });
+      await pm.aiToolsetsOAuth.stubSlackPreset(context);
       await pm.aiToolsetsOAuth.stubSharedToolsetApi(context, state);
       await pm.aiToolsetsOAuth.openToolset(
         pm.aiToolsetsOAuth.stub.sharedToolsetId,
@@ -280,13 +290,16 @@ test.describe("AI Toolsets shared OAuth apps", { tag: "@enterprise" }, () => {
       await pm.aiToolsetsOAuth.clickConnectAndWaitForPopup();
 
       await pm.aiToolsetsOAuth.expectConnectedAs(
-        "Connected as stub-bot@example.com",
+        pm.aiToolsetsOAuth.connectedAsText,
       );
       expect(state.authorizeHits).toEqual([
-        `${pm.aiToolsetsOAuth.stub.slackAuthorizeUrl}?state=stub-state`,
+        `${pm.aiToolsetsOAuth.stub.slackAuthorizeUrl}?state=${pm.aiToolsetsOAuth.stub.state}`,
       ]);
       expect(state.exchanges).toEqual([
-        { code: "stub-code", state: "stub-state" },
+        {
+          code: pm.aiToolsetsOAuth.stub.code,
+          state: pm.aiToolsetsOAuth.stub.state,
+        },
       ]);
     },
   );
