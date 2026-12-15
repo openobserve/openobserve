@@ -20,7 +20,7 @@ use config::{
         search::{Request, SearchEventType},
         service_identity::O2_SERVICE_VERSION,
     },
-    utils::time::now_micros,
+    utils::{sql::quote_sql_string, time::now_micros},
 };
 use hashbrown::HashMap;
 use search_service::input::CacheMode;
@@ -121,6 +121,10 @@ impl TraceListPlan {
     }
 
     fn filter(&self) -> String {
+        // The legacy streaming normalization also strips punctuation inside string literals.
+        if let Some(id) = &self.options.exact_trace_id {
+            return format!("trace_id = {}", quote_sql_string(id));
+        }
         match self.mode {
             TraceListMode::Complete => self.options.filter.clone(),
             TraceListMode::Streaming => self
@@ -136,6 +140,7 @@ impl TraceListPlan {
 
 pub struct TraceListOptions {
     pub filter: String,
+    pub(super) exact_trace_id: Option<String>,
     pub from: i64,
     pub size: i64,
     pub range: (i64, i64),
@@ -170,6 +175,7 @@ impl TraceListOptions {
             .unwrap_or_else(|| get_config().limit.query_default_limit);
         let mut options = Self {
             filter,
+            exact_trace_id: None,
             from: query
                 .get("from")
                 .map_or(0, |v| v.parse::<i64>().unwrap_or(0)),
@@ -183,7 +189,9 @@ impl TraceListOptions {
         };
         if mode == TraceListMode::Streaming
             && query.get("use_picker_range").is_some_and(|v| v == "true")
+            && let Some(id) = config::meta::traces::exact_trace_id(&options.filter)
         {
+            options.exact_trace_id = Some(id);
             return Ok(options);
         }
         let trace_time = query
@@ -682,6 +690,44 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn picker_range_preserves_only_an_exact_trace_literal() {
+        let mut query = query();
+        let mode = TraceListMode::Streaming;
+        for (filter, picker, expected) in [
+            ("trace_id='a;b--c'", true, "trace_id = 'a;b--c'"),
+            (
+                r#"("trace_id" = 'a''b;--c')"#,
+                true,
+                "trace_id = 'a''b;--c'",
+            ),
+            ("trace_id='a;b--c'", false, "trace_id='abc'"),
+            ("operation_name='a;b--c'", true, "operation_name='abc'"),
+            (
+                "trace_id='a;b--c' AND duration > 5",
+                true,
+                "trace_id='abc' AND duration > 5",
+            ),
+        ] {
+            query.insert("filter".into(), filter.into());
+            query.insert("use_picker_range".into(), picker.to_string());
+            let plan = TraceListPlan {
+                options: TraceListOptions::parse(&query, mode).unwrap(),
+                sort: TraceSort::parse(&query).unwrap(),
+                columns: TraceColumns::default(),
+                llm_schema: None,
+                mode,
+            };
+            let sql = plan.request("traces").query.sql;
+            assert!(
+                sql.contains(&format!(" WHERE {expected} GROUP BY trace_id")),
+                "{sql}"
+            );
+        }
+        query.insert("filter".into(), "trace_id='a;b--c'; SELECT 1".into());
+        assert!(TraceListOptions::parse(&query, mode).is_err());
     }
 
     #[test]

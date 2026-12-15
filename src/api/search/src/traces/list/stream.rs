@@ -497,7 +497,7 @@ async fn load_batch(
     }
     let service_range = batch.range;
     if let Err(error) = ctx
-        .fill_services(&mut batch, base_request, &plan.columns, service_range)
+        .fill_services(&mut batch, base_request, plan, service_range)
         .await
     {
         log::error!(

@@ -8065,17 +8065,24 @@ describe("Index.vue (Main Traces Page)", () => {
           });
         });
 
-        it("keeps IDs rewritten by the legacy list out of the time lookup", async () => {
-          const filter = "trace_id='a;b--c'";
-          const { request } = await runFilter(filter);
-          expect(mockTimeRanges).not.toHaveBeenCalled();
-          expect(request.queryReq).toMatchObject({
-            filter,
-            start_time: original.startTime,
-            end_time: original.endTime,
-          });
-          expect(request.queryReq.use_picker_range).toBeUndefined();
-        });
+        it.each(["found", "not_found"])(
+          "preserves punctuation in lookup and list on %s",
+          async (status) => {
+            const trace_id = "a;b--c";
+            const filter = "trace_id='a;b--c'";
+            mockTimeRanges.mockResolvedValue(response({ trace_id, status }));
+            const { request } = await runFilter(filter);
+            expect(mockTimeRanges).toHaveBeenCalledExactlyOnceWith(
+              expect.objectContaining({ trace_ids: [trace_id] }),
+            );
+            expect(request.queryReq).toMatchObject({
+              filter,
+              use_picker_range: true,
+              start_time: status === "found" ? start : original.startTime,
+              end_time: status === "found" ? start + 43 : original.endTime,
+            });
+          },
+        );
 
         it("keeps the server range limit when the trace spans a longer window", async () => {
           pick({ type: "absolute", ...original }, 1);

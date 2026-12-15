@@ -105,7 +105,7 @@ pub async fn run(ctx: &TraceSearchContext, plan: &TraceListPlan) -> Result<Trace
     let mut batch = TraceBatch::from_hits(&hits, options.range);
     drop(hits);
     let service_range = batch.range;
-    ctx.fill_services(&mut batch, &request, &plan.columns, service_range)
+    ctx.fill_services(&mut batch, &request, plan, service_range)
         .await
         .inspect_err(|error| {
             log::error!("get traces latest service-breakdown error: {error:?}");

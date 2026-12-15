@@ -60,6 +60,9 @@ const info = (sql: string) => analyzeTracesSql(sql, parser);
 describe("exactTraceId", () => {
   it.each([
     ["trace_id='a9'", "a9"],
+    ["trace_id='a;b'", "a;b"],
+    ["trace_id='a--b'", "a--b"],
+    ["trace_id='a;b--c'", "a;b--c"],
     [` "trace_id"  = 'ABC' `, "ABC"],
     ["(trace_id = 't-1')", "t-1"],
     ["trace_id='a''b'", "a'b"],
@@ -71,9 +74,6 @@ describe("exactTraceId", () => {
     "trace_id=''",
     "trace_id=' '",
     "trace_id='x,y'",
-    "trace_id='a;b'",
-    "trace_id='a--b'",
-    "trace_id='a;b--c'",
     "trace_id=123",
     "trace_id=other_id",
     "trace_id[0]='abc'",
