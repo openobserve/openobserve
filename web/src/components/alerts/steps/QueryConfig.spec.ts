@@ -1490,6 +1490,25 @@ describe("QueryConfig.vue", () => {
       expect(last.function).toBe("avg");
     });
 
+    it("hands the full editor the look-back window, not the 10-minute fallback", async () => {
+      await setQCProps({ triggerCondition: { period: 60, operator: ">=", threshold: 3 } });
+      const dialog = wrapper.findComponent({ name: "QueryEditorDialog" });
+      expect(dialog.props("period")).toBe(60);
+    });
+
+    it("keeps the row limit when the per-row threshold is typed on the SQL tab", async () => {
+      await setQCProps({ streamType: "logs" });
+      hostForm().setFieldValue("trigger_condition", { period: 10, operator: ">=", threshold: 500 });
+      await nextTick();
+      wrapper.emitted("update:triggerCondition")?.splice(0);
+
+      wrapper.vm.onConditionValueChange("0.5");
+      await nextTick();
+
+      const emits = wrapper.emitted("update:triggerCondition") ?? [];
+      expect(emits.some(([v]: any[]) => v.threshold === 0.5)).toBe(false);
+    });
+
     it("emits update:triggerCondition carrying the NEW operator", async () => {
       await seedAggregation();
       hostForm().setFieldValue("trigger_condition", {

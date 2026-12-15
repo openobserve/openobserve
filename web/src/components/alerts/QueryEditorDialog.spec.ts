@@ -28,10 +28,11 @@ vi.mock("@/services/search", async (importOriginal) => {
 });
 
 const streamFetch = vi.fn();
+const streamCancel = vi.fn();
 vi.mock("@/composables/useStreamingSearch", () => ({
   default: () => ({
     fetchQueryDataWithHttpStream: streamFetch,
-    cancelStreamQueryBasedOnRequestId: vi.fn(),
+    cancelStreamQueryBasedOnRequestId: streamCancel,
   }),
 }));
 
@@ -203,6 +204,77 @@ describe("QueryEditorDialog - canceled run", () => {
     await wrapper.setProps({ modelValue: false });
     await flushPromises();
     expect(vm.runQueryLoading).toBe(false);
+  });
+});
+
+describe("QueryEditorDialog - streamed hits", () => {
+  const hitsEvent = (hits: unknown[]) => ({
+    type: "search_response_hits",
+    content: { results: { hits } },
+  });
+  const metaEvent = (content: Record<string, unknown>) => ({
+    type: "search_response_metadata",
+    content: { ...content, results: {} },
+  });
+
+  it("replaces the rows on each batch under streaming_aggs", async () => {
+    streamFetch.mockImplementation((_req: unknown, cb: any) => {
+      cb.data({}, metaEvent({ streaming_aggs: true }));
+      cb.data({}, hitsEvent([{ g: "a", n: 1 }]));
+      cb.data(
+        {},
+        hitsEvent([
+          { g: "a", n: 2 },
+          { g: "b", n: 1 },
+        ]),
+      );
+      cb.data({}, hitsEvent([]));
+      cb.complete();
+    });
+    const wrapper = await mountComp();
+    const vm = wrapper.vm as any;
+    await vm.triggerQuery();
+    expect(JSON.parse(vm.outputEvents)).toEqual([
+      { g: "a", n: 2 },
+      { g: "b", n: 1 },
+    ]);
+  });
+
+  it("appends plain partitions", async () => {
+    streamFetch.mockImplementation((_req: unknown, cb: any) => {
+      cb.data({}, hitsEvent([{ i: 1 }]));
+      cb.data({}, hitsEvent([{ i: 2 }]));
+      cb.complete();
+    });
+    const wrapper = await mountComp();
+    const vm = wrapper.vm as any;
+    await vm.triggerQuery();
+    expect(JSON.parse(vm.outputEvents)).toEqual([{ i: 1 }, { i: 2 }]);
+  });
+});
+
+describe("QueryEditorDialog - Apply VRL during a query", () => {
+  it("does not cancel the running query", async () => {
+    streamCancel.mockClear();
+    const callbacks: any[] = [];
+    streamFetch.mockImplementation((_req: unknown, cb: any) => {
+      callbacks.push(cb);
+    });
+    const wrapper = await mountComp();
+    const vm = wrapper.vm as any;
+    const query = vm.triggerQuery();
+    await flushPromises();
+    const fn = vm.triggerQuery(true);
+    await flushPromises();
+    expect(streamCancel).not.toHaveBeenCalled();
+    callbacks[0].data(
+      {},
+      { type: "search_response_hits", content: { results: { hits: [{ a: 1 }] } } },
+    );
+    callbacks[0].complete();
+    callbacks[1].complete();
+    await Promise.all([query, fn]);
+    expect(JSON.parse(vm.outputEvents)).toEqual([{ a: 1 }]);
   });
 });
 

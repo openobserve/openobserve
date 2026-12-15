@@ -409,6 +409,7 @@ describe("insertLabelIntoPromql", () => {
     [`sum by (cpu) (rate(${m}[5m]))`, undefined, `sum by (cpu, k8s_node_name) (rate(${m}[5m]))`],
     [`sum by (k8s_node_name) (x)`, undefined, `sum by (k8s_node_name) (x)`],
     [`rate(${m}_extra[5m])`, "n1", `rate(${m}_extra[5m])`],
+    [`${m}{path=~"a{2}"}`, "n1", `${m}{path=~"a{2}", k8s_node_name="n1"}`],
   ])("%s + %s", (query, value, expected) => {
     expect(insertLabelIntoPromql(query, m, "k8s_node_name", value)).toBe(expected);
   });

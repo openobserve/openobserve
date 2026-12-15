@@ -1126,7 +1126,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :streamName="streamName"
       :streamType="streamType"
       :columns="columns"
-      :period="inputData.period"
+      :period="periodMinutes || undefined"
       :multiTimeRange="inputData.multi_time_range"
       :savedFunctions="functionsList"
       :sqlQueryErrorMsg="sqlQueryErrorMsg"
@@ -3525,15 +3525,11 @@ export default defineComponent({
     // us — so pass it to the emit explicitly rather than reading back a stale one
     // (same fix as onLogMeasureColumnChange, which overrides `having.column`).
     const onConditionOperatorChange = (value: string) => {
-      if (isEventBased.value && selectedFunction.value === "total_events") {
-        emitTriggerUpdate({ operator: value });
-      } else {
-        const aggregation = fv("query_condition.aggregation");
-        if (aggregation) {
-          emitAggregationUpdate({
-            having: { ...(aggregation.having ?? {}), operator: value },
-          });
-        }
+      const aggregation = fv("query_condition.aggregation");
+      if (aggregation) {
+        emitAggregationUpdate({
+          having: { ...(aggregation.having ?? {}), operator: value },
+        });
       }
     };
 
@@ -3550,19 +3546,11 @@ export default defineComponent({
     // branch: handleChange commits the raw string to the SAME field afterwards and
     // wins. `having.value` is therefore coerced at payload build (getAlertPayload),
     // which also keeps form state a string so typing a decimal ("5." → "5.5")
-    // isn't fought mid-keystroke. The total_events branch targets a DIFFERENT
-    // field (trigger_condition.threshold) that handleChange never touches, so the
-    // Number() does survive there.
+    // isn't fought mid-keystroke.
     const onConditionValueChange = (value: any) => {
       const parsed = value === "" || value === null || value === undefined ? null : Number(value);
-      if (isEventBased.value && selectedFunction.value === "total_events") {
-        isUserTriggerChange.value = true;
-        triggerThreshold.value = parsed;
-        emitTriggerUpdate();
-      } else {
-        conditionValue.value = parsed;
-        emitAggregationUpdate();
-      }
+      conditionValue.value = parsed;
+      emitAggregationUpdate();
     };
 
     // Legacy toggle kept for compatibility — not used in new UI

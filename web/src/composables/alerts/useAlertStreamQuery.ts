@@ -85,6 +85,8 @@ export function useAlertStreamQuery() {
           }
           if (response?.type !== "search_response_hits") return;
           const chunk = response.content?.results?.hits ?? [];
+          // An empty streaming-aggregation batch means no change.
+          if (streamingAggs && !chunk.length) return;
           hits.value = streamingAggs ? chunk : [...hits.value, ...chunk];
         },
         error: () => {

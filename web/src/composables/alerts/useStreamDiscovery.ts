@@ -733,7 +733,7 @@ export function insertLabelIntoPromql(
     if (at < 0) return text;
     const end = at + metric.length;
     if (text[end] === "{") {
-      const close = text.indexOf("}", end);
+      const close = closingBrace(text, end);
       if (close < 0) return text;
       const inner = text.slice(end + 1, close).trim();
       return `${text.slice(0, end + 1)}${inner ? `${inner}, ` : ""}${matcher}${text.slice(close)}`;
@@ -752,6 +752,20 @@ export function insertLabelIntoPromql(
     return `${text.slice(0, by.index)}by (${list})${text.slice(by.index + by[0].length)}`;
   }
   return `avg by (${label}) (${text})`;
+}
+
+// The `}` that closes the selector at `open`, skipping any `}` inside a quoted label value.
+function closingBrace(text: string, open: number): number {
+  let quote = "";
+  for (let i = open + 1; i < text.length; i++) {
+    const ch = text[i];
+    if (quote) {
+      if (ch === "\\" && quote !== "`") i++;
+      else if (ch === quote) quote = "";
+    } else if (ch === '"' || ch === "'" || ch === "`") quote = ch;
+    else if (ch === "}") return i;
+  }
+  return -1;
 }
 
 // The metric's own name, not a longer one it prefixes (node_cpu inside node_cpu_seconds_total).

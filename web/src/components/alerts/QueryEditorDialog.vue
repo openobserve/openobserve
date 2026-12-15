@@ -571,6 +571,7 @@ import { appendSqlFilter, outerWhereSpan } from "@/plugins/logs/filterUtils";
 import OSpinner from "@/lib/feedback/Spinner/OSpinner.vue";
 import OSwitch from "@/lib/forms/Switch/OSwitch.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
+import { createStreamingHits, mergeHits } from "@/utils/traces/streamingHits";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import { toast } from "@/lib/feedback/Toast/useToast";
@@ -925,30 +926,39 @@ interface StreamedRun {
 }
 
 const { fetchQueryDataWithHttpStream, cancelStreamQueryBasedOnRequestId } = useHttpStreaming();
-let runTraceId = "";
-// A canceled transport never calls back, so this settles the awaiting caller.
-let settleCanceled: (() => void) | null = null;
+// Run Query and Apply VRL each own a slot, so one never cancels the other.
+type RunPane = "query" | "fn";
+const runSlots: Record<RunPane, { traceId: string; settle: (() => void) | null }> = {
+  query: { traceId: "", settle: null },
+  fn: { traceId: "", settle: null },
+};
 let querySeq = 0;
-const stopRun = () => {
-  settleCanceled?.();
-  settleCanceled = null;
-  if (!runTraceId) return;
-  cancelStreamQueryBasedOnRequestId({
-    trace_id: runTraceId,
-    org_id: store.state.selectedOrganization.identifier,
+const stopRun = (pane?: RunPane) => {
+  (pane ? [pane] : (Object.keys(runSlots) as RunPane[])).forEach((key) => {
+    const slot = runSlots[key];
+    // A canceled transport never calls back, so this settles the awaiting caller.
+    slot.settle?.();
+    slot.settle = null;
+    if (!slot.traceId) return;
+    cancelStreamQueryBasedOnRequestId({
+      trace_id: slot.traceId,
+      org_id: store.state.selectedOrganization.identifier,
+    });
+    slot.traceId = "";
   });
-  runTraceId = "";
 };
 
 /** One run over `_search_stream` (`_search_multi_stream` for past windows); rejects with the server's error body. */
-const streamRun = (queryReq: any): Promise<StreamedRun> =>
+const streamRun = (queryReq: any, pane: RunPane = "query"): Promise<StreamedRun> =>
   new Promise((resolve, reject) => {
-    stopRun();
+    const slot = runSlots[pane];
+    stopRun(pane);
     const traceId = generateTraceContext().traceId;
-    runTraceId = traceId;
+    slot.traceId = traceId;
     const run: StreamedRun = { hitsByQuery: [], total: null, functionError: "" };
     let queryIndex = 0;
-    settleCanceled = () => resolve(run);
+    const hitsStep = createStreamingHits();
+    slot.settle = () => resolve(run);
     fetchQueryDataWithHttpStream(
       {
         queryReq,
@@ -960,6 +970,7 @@ const streamRun = (queryReq: any): Promise<StreamedRun> =>
       },
       {
         data: (_payload: unknown, response: any) => {
+          const step = hitsStep(response);
           const results = response?.content?.results ?? {};
           if (response?.type === "search_response_metadata") {
             queryIndex = results.query_index ?? queryIndex;
@@ -969,14 +980,14 @@ const streamRun = (queryReq: any): Promise<StreamedRun> =>
           }
           if (response?.type !== "search_response_hits" || !Array.isArray(results.hits)) return;
           const index = results.query_index ?? queryIndex;
-          run.hitsByQuery[index] = [...(run.hitsByQuery[index] ?? []), ...results.hits];
+          run.hitsByQuery[index] = mergeHits(run.hitsByQuery[index] ?? [], results.hits, step);
         },
         error: (_payload: unknown, response: any) => {
-          if (runTraceId === traceId) runTraceId = "";
+          if (slot.traceId === traceId) slot.traceId = "";
           reject(response?.content ?? {});
         },
         complete: () => {
-          if (runTraceId === traceId) runTraceId = "";
+          if (slot.traceId === traceId) slot.traceId = "";
           resolve(run);
         },
       },
@@ -991,16 +1002,17 @@ const streamPromqlRun = (queryReq: {
   step: string;
 }): Promise<any[]> =>
   new Promise((resolve, reject) => {
-    stopRun();
+    const slot = runSlots.query;
+    stopRun("query");
     const traceId = generateTraceContext().traceId;
-    runTraceId = traceId;
+    slot.traceId = traceId;
     // The editor shows the raw result, so no series is dropped.
     const chunks = createPromQLChunkProcessor({
       maxSeries: Number.POSITIVE_INFINITY,
       enableLogging: false,
     });
     let merged: any = null;
-    settleCanceled = () => resolve([]);
+    slot.settle = () => resolve([]);
     fetchQueryDataWithHttpStream(
       {
         queryReq,
@@ -1014,18 +1026,18 @@ const streamPromqlRun = (queryReq: {
           merged = chunks.processChunk(merged, response?.content?.results);
         },
         error: (_payload: unknown, response: any) => {
-          if (runTraceId === traceId) runTraceId = "";
+          if (slot.traceId === traceId) slot.traceId = "";
           reject(response?.content ?? {});
         },
         complete: () => {
-          if (runTraceId === traceId) runTraceId = "";
+          if (slot.traceId === traceId) slot.traceId = "";
           resolve(merged?.result ?? []);
         },
       },
     );
   });
 
-onBeforeUnmount(stopRun);
+onBeforeUnmount(() => stopRun());
 watch(
   () => props.modelValue,
   (open) => {
@@ -1077,7 +1089,7 @@ const triggerQuery = async (fn = false) => {
   delete queryReq.aggs;
 
   try {
-    const run = await streamRun(queryReq);
+    const run = await streamRun(queryReq, fn ? "fn" : "query");
     if (run.functionError) {
       localSqlQueryErrorMsg.value = runFailedText({ message: run.functionError });
       return;
