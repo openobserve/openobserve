@@ -1,4 +1,4 @@
-"""o2-enterprise#2578: an anomaly schedule off the histogram interval is refused at create; enterprise-only, skips on OSS."""
+"""o2-enterprise#2578: an anomaly schedule off the histogram interval is refused at create; enterprise-only, run by the ENT-only shard."""
 from __future__ import annotations
 
 from http import HTTPStatus
@@ -9,12 +9,7 @@ from support.client import OpenObserveClient
 from support.factories import unique_name
 
 STREAM = "anomaly_schedule_validation"
-
-
-@pytest.fixture(scope="module", autouse=True)
-def _require_anomaly_detection(client: OpenObserveClient) -> None:
-    if client.get("anomaly_detection", raise_for_status=False).status_code == HTTPStatus.NOT_FOUND:
-        pytest.skip("anomaly detection is not available on this build (OSS)")
+pytestmark = pytest.mark.enterprise
 
 
 def _create(client: OpenObserveClient, schedule: str, histogram: str):

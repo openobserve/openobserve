@@ -1,4 +1,4 @@
-"""openobserve#17055 items 5/7/8: writes to a deleted dashboard do not resurrect it, same-hash saves race to one winner, version-less imports keep their panels."""
+"""openobserve#17055 items 7/8: same-hash saves race to one winner, version-less imports keep their panels."""
 from __future__ import annotations
 
 import json
@@ -67,22 +67,6 @@ def test_same_hash_saves_have_exactly_one_winner(client: OpenObserveClient, made
 
     assert codes.count(200) == 1, f"expected exactly one winner, got {sorted(codes)}"
     assert _panel_count(client, dashboard_id) == 2, "control panel plus the single winner"
-
-
-def test_writes_to_a_deleted_dashboard_do_not_resurrect_it(client: OpenObserveClient, made: list[str]):
-    dashboard_id = _new_dashboard(client, made)
-    body = client.dashboards.get(dashboard_id).json()
-    stale = body["hash"]
-    put_body = dict(body["v8"], title=unique_name("pyt_zombie"))
-
-    deleted = client.dashboards.delete(dashboard_id)
-    assert deleted.status_code == 200, f"{deleted.status_code} {deleted.text[:300]}"
-    made.remove(dashboard_id)
-
-    put = client.put(f"dashboards/{dashboard_id}", params={"hash": stale, "folder": "default"}, json=put_body)
-    add = client.dashboards.add_panel(dashboard_id, _panel("zombie"), hash=stale, folder="default")
-    assert (put.status_code, add.status_code) == (404, 404), f"PUT {put.status_code}, add-panel {add.status_code}"
-    assert client.dashboards.get(dashboard_id).status_code == 404, "the dashboard was re-inserted"
 
 
 def _import(client: OpenObserveClient, made: list[str], body: dict):

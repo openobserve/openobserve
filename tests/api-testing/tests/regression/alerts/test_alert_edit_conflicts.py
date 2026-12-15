@@ -1,4 +1,4 @@
-"""o2-enterprise#3566 (OSS rows): stale alert saves conflict, unknown ids 404, alert folder names are case-insensitively unique."""
+"""o2-enterprise#3566 (OSS rows): stale alert saves conflict, a cross-org PUT 404s, alert folder names are case-insensitively unique."""
 from __future__ import annotations
 
 import uuid
@@ -107,14 +107,24 @@ def test_garbage_if_match_is_a_bad_request(client: OpenObserveClient, alert):
     assert resp.status_code == 400, f"{resp.status_code} {resp.text[:300]}"
 
 
-def test_put_to_an_unknown_alert_id_is_404(client: OpenObserveClient, alert):
-    alert_id, _ = alert
-    current = _get(client, alert_id)
-    body = {k: v for k, v in current.items() if k != "version"}
+@pytest.fixture(scope="module")
+def other_org(client: OpenObserveClient) -> str:
+    resp = client.post("api/organizations", prefix="", json={"name": f"pyt_conflict_{uuid.uuid4().hex[:8]}"})
+    assert resp.status_code == 200, f"org create: {resp.status_code} {resp.text[:300]}"
+    return resp.json()["identifier"]
 
-    unknown = client.put(f"alerts/{unique_name('nope')}", prefix="api/v2/", json=body)
+
+def test_put_through_another_orgs_path_is_404_and_changes_nothing(client: OpenObserveClient, alert, other_org):
+    alert_id, _ = alert
+    before = _get(client, alert_id)
+    body = {k: v for k, v in before.items() if k != "version"}
+    body["trigger_condition"] = {**body["trigger_condition"], "silence": 77}
+
+    cross = client.put(f"alerts/{alert_id}", prefix="api/v2/", org=other_org, json=body)
+    assert cross.status_code == 404, f"{cross.status_code} {cross.text[:300]}"
+    assert _get(client, alert_id)["trigger_condition"]["silence"] == before["trigger_condition"]["silence"]
+
     own = client.put(f"alerts/{alert_id}", prefix="api/v2/", json=body)
-    assert unknown.status_code == 404, f"{unknown.status_code} {unknown.text[:300]}"
     assert own.status_code == 200, f"control: {own.status_code} {own.text[:300]}"
 
 
