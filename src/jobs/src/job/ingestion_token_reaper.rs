@@ -26,8 +26,9 @@ pub fn run() {
     }
 
     spawn_pausable_job!("ingestion_token_reaper", SWEEP_INTERVAL_SECS, {
+        // The purge's deletes replicate, so in a super cluster only the job cluster sweeps.
         #[cfg(feature = "enterprise")]
-        if !is_job_cluster().await {
+        if !super::ai_factory::is_job_cluster("INGESTION_TOKEN_REAPER").await {
             continue;
         }
         match openobserve_core::ingestion_tokens::purge_deleted(now_micros()).await {
@@ -36,24 +37,4 @@ pub fn run() {
             Err(e) => log::error!("[INGESTION_TOKEN_REAPER] sweep failed: {e}"),
         }
     });
-}
-
-/// The purge's deletes replicate, so in a super cluster only the cluster holding the scheduler
-/// claim sweeps; an empty or stale claim, or a failed KV read, skips the pass.
-#[cfg(feature = "enterprise")]
-async fn is_job_cluster() -> bool {
-    use o2_enterprise::enterprise::{
-        common::config::get_config as get_o2_config, super_cluster::kv,
-    };
-
-    if !get_o2_config().super_cluster.enabled {
-        return true;
-    }
-    match kv::scheduler::get_job_cluster().await {
-        Ok(job_cluster) => job_cluster == config::get_cluster_name(),
-        Err(e) => {
-            log::error!("[INGESTION_TOKEN_REAPER] could not read the job cluster, skipping: {e}");
-            false
-        }
-    }
 }
