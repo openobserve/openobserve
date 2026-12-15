@@ -432,7 +432,7 @@ pub async fn remove_saved_trigger(
     tag = "AutoResolve",
     operation_id = "AutoResolveRunSaved",
     summary = "Run a saved AutoResolve",
-    description = "Starts a run of the AutoResolve's goal over its connections as saved now, as the caller; later edits to the AutoResolve do not change the run. With an `incident_id`, the run is the incident's one live run. The run proposes a plan; nothing changes until someone approves an option. A run started from a Slack proposal is approved in Slack.",
+    description = "Starts a run of the AutoResolve's goal over its connections as saved now, as the caller; later edits to the AutoResolve do not change the run. With an `incident_id`, the run is the incident's one live run. The run proposes a plan; nothing changes until someone approves an option on the run's page, or in Slack when the org has Slack approval.",
     security(("Authorization" = [])),
     params(
         ("org_id" = String, Path, description = "Organization name"),
@@ -443,7 +443,7 @@ pub async fn remove_saved_trigger(
         (status = 201, description = "Started", content_type = "application/json", body = StartedRun),
         (status = 403, description = "The caller may not list one of its MCPs; the body names it", content_type = "application/json", body = Object),
         (status = 404, description = "Not found, the incident is not found, or AutoResolve is not enabled", content_type = "application/json", body = Object),
-        (status = 409, description = "A run of this AutoResolve, or a run on the incident, is still in progress", content_type = "application/json", body = Object),
+        (status = 409, description = "A run of this AutoResolve that no alert started is still in progress, or a run on the incident is; runs that alerts started do not block it", content_type = "application/json", body = Object),
         (status = 422, description = "Its connections were all deleted", content_type = "application/json", body = Object),
         (status = 500, description = "Internal error", content_type = "application/json", body = Object),
         (status = 503, description = "The AI turn could not start", content_type = "application/json", body = Object),
