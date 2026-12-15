@@ -13,6 +13,8 @@ import {
   selectAlertStreamType,
 } from './alertSectionHelpers.js';
 const { FilterBuilderDriver } = require('../generalPages/filterBuilderPage.js');
+const { getAuthHeaders, getOrgIdentifier } = require('../../playwright-tests/utils/cloud-auth.js');
+import { selectOSelectOption } from './oselectHelpers.js';
 
 export class AlertsFormValidationPage {
   /**
@@ -48,6 +50,7 @@ export class AlertsFormValidationPage {
     //   -popover → dropdown panel
     //   -error   → error message span
     this.destTemplateSelectError = '[data-test="add-destination-template-select-error"]';
+    this.destTemplateSelect = '[data-test="add-destination-template-select"]';
 
     // ── AddDestination — URL field ───────────────────────────────────────────
     // OInput data-test="add-destination-url-input" generates -field / -error
@@ -65,6 +68,7 @@ export class AlertsFormValidationPage {
     // OInput data-test="slack-webhook-url-input" generates -field / -error
     this.slackWebhookField = '[data-test="slack-webhook-url-input-field"]';
     this.slackWebhookError = '[data-test="slack-webhook-url-input-error"]';
+    this.slackSetupMethodWebhook = '[data-test="slack-setup-method-webhook"]';
 
     // ── Templates list ───────────────────────────────────────────────────────
     this.addTemplateBtn   = '[data-test="template-list-add-btn"]';
@@ -78,6 +82,7 @@ export class AlertsFormValidationPage {
     // ── AddTemplate — body editor (data-test on the wrapper div) ────────────
     this.templateBodyEditorTitle = '[data-test="add-template-body-input-title"]';
     this.templateBodyEditor      = '[data-test="template-body-editor"]';
+    this.templateModeCustomTab   = '[data-test="tab-custom"]';
 
     // ── AddTemplate — action buttons ─────────────────────────────────────────
     this.templateSubmitBtn = '[data-test="add-template-submit-btn"]';
@@ -104,6 +109,7 @@ export class AlertsFormValidationPage {
     this.toastError   = '[data-test-variant="error"]';
     this.toastSuccess = '[data-test-variant="success"]';
     this.toastMessage = '[data-test="o-toast-message"]';
+    this.importJsonEmptyMessage = 'JSON string is empty';
 
     // ── Alert wizard — navigation ─────────────────────────────────────────────
 
@@ -198,13 +204,9 @@ export class AlertsFormValidationPage {
     await selector.waitFor({ state: 'visible', timeout: 10000 });
     // Prebuilt cards expose data-type="<type.id>" (slack/custom/…) — pick by id.
     await selector.locator('[data-test="destination-type-card"][data-type="slack"]').click();
-    // Slack opens on the guided flow — OAuth on Cloud, the manifest stepper on enterprise —
-    // and neither renders a webhook field. This spec validates the webhook URL, so pick that
-    // method rather than depending on which deployment's default is showing.
-    const webhookMethod = this.page.locator('[data-test="slack-setup-method-webhook"]').first();
-    if (await webhookMethod.isVisible({ timeout: 5000 }).catch(() => false)) {
-      await webhookMethod.click({ timeout: 10000 }).catch(() => {});
-    }
+    // Cloud and enterprise default to a guided method with no webhook field; the
+    // webhook card renders on every edition (SlackDestinationSetup.vue), so pick it.
+    await this.page.locator(this.slackSetupMethodWebhook).first().click({ timeout: 10000 });
     await this.page.locator(this.slackWebhookField).waitFor({ state: 'visible', timeout: 10000 });
   }
 
@@ -216,6 +218,31 @@ export class AlertsFormValidationPage {
   async fillDestinationName(name) {
     testLogger.info('Filling destination name', { name });
     await this.page.locator(this.destNameInputField).fill(name);
+  }
+
+  async selectDestinationTemplate(templateName) {
+    testLogger.info('Selecting destination template', { templateName });
+    await selectOSelectOption(this.page, this.destTemplateSelect, templateName, { search: true });
+  }
+
+  /** Reads the saved destination back from the API, the real effect of a create. */
+  async getSavedDestination(name) {
+    const baseUrl = process.env.ZO_BASE_URL || 'http://localhost:5080';
+    const res = await this.page.request.get(
+      `${baseUrl}/api/${getOrgIdentifier()}/alerts/destinations/${encodeURIComponent(name)}`,
+      { headers: getAuthHeaders() },
+    );
+    expect(res.status(), `GET destination ${name}`).toBe(200);
+    return res.json();
+  }
+
+  async deleteDestinationViaApi(name) {
+    const baseUrl = process.env.ZO_BASE_URL || 'http://localhost:5080';
+    const res = await this.page.request.delete(
+      `${baseUrl}/api/${getOrgIdentifier()}/alerts/destinations/${encodeURIComponent(name)}`,
+      { headers: getAuthHeaders() },
+    );
+    expect(res.status(), `DELETE destination ${name}`).toBe(200);
   }
 
   async fillDestinationUrl(url) {
@@ -234,6 +261,10 @@ export class AlertsFormValidationPage {
 
   async waitForDestinationUrlError() {
     await this.page.locator(this.destUrlError).waitFor({ state: 'visible', timeout: 5000 });
+  }
+
+  async waitForDestinationTemplateError() {
+    await this.page.locator(this.destTemplateSelectError).waitFor({ state: 'visible', timeout: 5000 });
   }
 
   async waitForSlackWebhookError() {
@@ -260,13 +291,11 @@ export class AlertsFormValidationPage {
 
   async fillTemplateBodyViaEditor(content) {
     testLogger.info('Filling template body via Monaco editor');
-    // Templates v2: a new template opens in the guided "content" mode, where
-    // the raw Monaco body editor does not exist — it lives under the "custom"
-    // tab. Switch there first (no-op safety check for older UIs without tabs).
-    const customTab = this.page.locator('[data-test="tab-custom"]');
-    if (await customTab.isVisible({ timeout: 5000 }).catch(() => false)) {
-      await customTab.click();
-    }
+    // A new template opens in "content" mode; the raw Monaco body lives under the
+    // always-rendered "custom" mode tab (AddTemplate.vue add-template-mode-tabs).
+    const customTab = this.page.locator(this.templateModeCustomTab);
+    await customTab.click({ timeout: 10000 });
+    await expect(customTab).toHaveAttribute('data-state', 'on', { timeout: 5000 });
     // Drive Monaco via window.monaco — typing char-by-char triggers Monaco's
     // bracket/quote auto-close and mangles the JSON. setValue writes the literal
     // string and fires onDidChangeModelContent so the editor's v-model updates.
@@ -313,6 +342,10 @@ export class AlertsFormValidationPage {
     await this.page.locator(this.alertImportJsonBtn).click();
   }
 
+  async expectEmptyAlertImportRefused() {
+    await this.expectEmptyImportRefused(this.alertImportJsonBtn);
+  }
+
   async switchToAlertFileTab() {
     testLogger.info('Switching to file import tab (Alert)');
     await this.page.locator(this.alertImportJsonFileTab).click();
@@ -333,10 +366,29 @@ export class AlertsFormValidationPage {
     await this.page.locator(this.destImportJsonBtn).click();
   }
 
+  async expectEmptyDestinationImportRefused() {
+    await this.expectEmptyImportRefused(this.destImportJsonBtn);
+  }
+
   async switchToDestinationFileTab() {
     testLogger.info('Switching to file import tab (Destination)');
     await this.page.locator(this.destImportJsonFileTab).click();
     await this.page.locator(this.destImportFileInput).waitFor({ state: 'visible', timeout: 5000 });
+  }
+
+  /**
+   * BaseImport disables Import only mid-import, so an empty editor or file tab is refused on
+   * click with en-US alerts.import / alert_destinations.import jsonStringEmpty.
+   */
+  async expectEmptyImportRefused(importBtnSelector) {
+    const importBtn = this.page.locator(importBtnSelector);
+    await expect(importBtn).toBeEnabled();
+    await importBtn.click();
+    await expect(
+      this.page.locator(this.toastError).filter({ hasText: this.importJsonEmptyMessage }).first(),
+    ).toBeVisible({ timeout: 8000 });
+    // The refusal resets BaseImport's importing flag and stays on the import page.
+    await expect(importBtn).toBeEnabled();
   }
 
   // ── Locator getters ────────────────────────────────────────────────────────
