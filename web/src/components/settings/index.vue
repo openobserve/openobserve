@@ -74,13 +74,8 @@ import { useStore } from "vuex";
 import { useRouter, useRoute } from "vue-router";
 import config from "@/aws-exports";
 import useIsMetaOrg from "@/composables/useIsMetaOrg";
-import {
-  checkFeatureAccess,
-  buildFeatureGateContext,
-  cipherKeysEnabled,
-} from "@/utils/enterpriseFeatures";
-import { featureState, menuState } from "@/utils/featureGate";
-import { isSlackSettingsVisible, readSlackOrgConfig } from "@/utils/slackSettings";
+import { menuState } from "@/utils/featureGate";
+import { settingsSectionAccess, slackSettingsVisible } from "@/utils/settingsAccess";
 import { orgDisplayName } from "@/composables/assistant/pure";
 import { PAGE_ACTIONS_SLOT_ID } from "./pageActionsSlot";
 import { SAVE_BAR_SLOT_ID } from "./saveBarSlot";
@@ -147,13 +142,7 @@ export default defineComponent({
     // Pages without a header of their own that put buttons in the shell's header.
     const HEADER_ACTION_SECTIONS = new Set(["slack"]);
 
-    const slackVisible = computed(() => {
-      const edition = buildFeatureGateContext(store.state.zoConfig);
-      return (
-        checkFeatureAccess("slack", edition).allowed &&
-        isSlackSettingsVisible(edition, readSlackOrgConfig(store.state.zoConfig))
-      );
-    });
+    const slackVisible = computed(() => slackSettingsVisible(store.state.zoConfig));
 
     const handleSettingsRouting = () => {
       const name = router.currentRoute.value.name;
@@ -231,49 +220,14 @@ export default defineComponent({
     // Feature-flag visibility stays declarative here (one array, not per-tab v-ifs).
     const settingsItems = computed<SectionHubItem[]>(() => {
       const org = store.state.selectedOrganization?.identifier;
-      const isCloud = config.isCloud == "true";
-      const meta = isMetaOrg.value;
-      const featureGateCtx = buildFeatureGateContext(store.state.zoConfig);
-      const z = store.state.zoConfig;
-
-      // Computed once per key, not per call site: `checkFeatureAccess` already
-      // folds the "Cloud never offers this" distinction into `.visible`, so
-      // nothing here re-derives its own `!isCloud` check anymore.
-      const aiToolsetsAccess = checkFeatureAccess("aiToolsets", featureGateCtx);
-      const regexPatternsAccess = checkFeatureAccess("regexPatterns", featureGateCtx);
-      const domainManagementAccess = checkFeatureAccess("domainManagement", featureGateCtx);
-      const passwordPolicyAccess = checkFeatureAccess("passwordPolicy", featureGateCtx);
-      const pipelineDestinationsAccess = checkFeatureAccess("pipelineDestinations", featureGateCtx);
-      const oncallAccess = checkFeatureAccess("oncall", featureGateCtx);
-      const storageSettingsAccess = checkFeatureAccess("storageSettings", featureGateCtx);
-      const correlationSettingsAccess = checkFeatureAccess("correlationSettings", featureGateCtx);
-      const queryManagementAccess = checkFeatureAccess("queryManagement", featureGateCtx);
-      const nodesAccess = checkFeatureAccess("nodes", featureGateCtx);
-      const licenseAccess = checkFeatureAccess("license", featureGateCtx);
-      // A locked license keeps the entry even where its runtime flag is off, so the lock stays discoverable.
-      const syntheticsLicense = menuState(
-        z?.features,
-        "synthetics",
-        z?.synthetics_enabled !== false,
-      );
-      const correlationLicense = menuState(
-        z?.features,
-        "correlation",
-        z?.service_streams_enabled !== false,
-      );
-      const queryManagementLicense = featureState(z?.features, "query_management");
-      const aiToolsetsLicense = featureState(z?.features, "ai_toolsets");
-      const aiAssistantLicense = featureState(z?.features, "ai_assistant");
-      // Toolsets and memory run inside the assistant, so either license closes both pages.
-      const aiToolsetsVisible =
-        aiToolsetsLicense !== "hidden" &&
-        aiAssistantLicense !== "hidden" &&
-        aiToolsetsAccess.visible;
-      const aiToolsetsLicenseLocked =
-        aiToolsetsLicense === "locked" || aiAssistantLicense === "locked";
-      const byobLicense = featureState(z?.features, "byob");
-      const oncallLicense = menuState(z?.features, "oncall", z?.oncall_enabled !== false);
-      const alertsLocked = featureState(z?.features, "alerts") === "locked";
+      const access = settingsSectionAccess({
+        zoConfig: store.state.zoConfig,
+        isEnterprise: config.isEnterprise == "true",
+        isCloud: config.isCloud == "true",
+        isMeta: isMetaOrg.value,
+        orgStorageEnabled:
+          store.state.organizationData?.organizationSettings?.org_storage_enabled === true,
+      });
 
       const items: (SectionHubItem & { group: string })[] = [
         {
@@ -296,79 +250,71 @@ export default defineComponent({
         },
         {
           key: "cipher-keys",
+          ...access["cipher-keys"],
           label: t("settings.cipherKeys"),
           description: t("settings.cipherKeysDesc"),
           icon: "key",
           to: { name: "cipherKeys", query: { org_identifier: org } },
-          visible: cipherKeysEnabled(z),
           dataTest: "management-cipher-key-tab",
           group: "Access & Security",
         },
         {
           key: "secrets",
+          ...access.secrets,
           label: t("secrets.title"),
           description: t("secrets.navDesc"),
           icon: "lock",
           to: { name: "secrets", query: { org_identifier: org } },
-          visible: config.isEnterprise == "true",
           dataTest: "management-secrets-tab",
           group: "Access & Security",
         },
         {
           key: "regex_patterns",
+          ...access.regex_patterns,
           label: t("regex_patterns.title"),
           description: t("settings.regexPatternsDesc"),
           icon: "pattern",
           to: { name: "regexPatterns", query: { org_identifier: org } },
-          visible: regexPatternsAccess.visible,
-          locked: !regexPatternsAccess.allowed,
-          lockedMessage: regexPatternsAccess.message,
           dataTest: "regex-patterns-tab",
           group: "Access & Security",
         },
         {
           key: "domain_management",
+          ...access.domain_management,
           label: t("settings.ssoDomainRestrictions"),
           description: t("settings.domainManagementDesc"),
           icon: "dns",
           to: { name: "domainManagement", query: { org_identifier: org } },
-          // Meta-org is a cluster-topology restriction, not an edition upsell
-          // (upgrading wouldn't fix it) — stays a hide, not a lock.
-          visible: meta && domainManagementAccess.visible,
-          locked: !domainManagementAccess.allowed,
-          lockedMessage: domainManagementAccess.message,
           dataTest: "domain-management-tab",
           group: "Access & Security",
         },
         {
           key: "org_domain_mapping",
+          ...access.org_domain_mapping,
           label: t("settings.orgDomainMapping.tabLabel"),
           description: t("settings.orgDomainMapping.tabDesc"),
           icon: "domain",
           to: { name: "orgDomainMapping", query: { org_identifier: org } },
-          visible: isCloud,
           dataTest: "org-domain-mapping-tab",
           group: "Access & Security",
         },
         {
           key: "announcements",
+          ...access.announcements,
           label: t("announcements.settings.label"),
           description: t("announcements.settings.description"),
           icon: "campaign",
           to: { name: "announcementBanners", query: { org_identifier: org } },
-          visible: config.isEnterprise == "true" && meta,
           dataTest: "announcement-banners-tab",
           group: "General",
         },
         {
           key: "password_policy",
+          ...access.password_policy,
           label: t("settings.passwordPolicy"),
           description: t("settings.passwordPolicyDesc"),
           icon: "lock",
           to: { name: "passwordPolicy", query: { org_identifier: org } },
-          visible: meta && passwordPolicyAccess.visible,
-          locked: !passwordPolicyAccess.allowed,
-          lockedMessage: passwordPolicyAccess.message,
           dataTest: "password-policy-tab",
           group: "Access & Security",
         },
@@ -378,166 +324,131 @@ export default defineComponent({
         // alerting — so the group is just "Destinations" now.
         {
           key: "pipeline_destinations",
+          ...access.pipeline_destinations,
           label: t("pipeline_destinations.header"),
           description: t("settings.pipelineDestinationsDesc"),
           icon: "person-pin-circle",
           to: { name: "pipelineDestinations", query: { org_identifier: org } },
-          visible: pipelineDestinationsAccess.visible,
-          locked: !pipelineDestinationsAccess.allowed,
-          lockedMessage: pipelineDestinationsAccess.message,
           dataTest: "pipeline-destinations-tab",
           group: "Destinations",
         },
         {
           key: "telephony",
+          ...access.telephony,
           label: t("telephony.title"),
           description: t("telephony.subtitle"),
           icon: "call",
           to: { name: "telephonySettings", query: { org_identifier: org } },
-          // The route guard's rule: only an explicit `oncall_enabled: false` closes it.
-          visible: oncallLicense !== "hidden" && oncallAccess.visible,
-          locked: !oncallAccess.allowed,
-          lockedMessage: oncallAccess.message,
-          licenseLocked: oncallLicense === "locked",
           dataTest: "telephony-settings-tab",
           group: "Destinations",
         },
         {
           key: "slack",
+          ...access.slack,
           label: t("settings.slackApp"),
           icon: "slack",
           to: { name: "slack", query: { org_identifier: org } },
-          visible: slackVisible.value,
           dataTest: "slack-settings-tab",
           description: t("settings.slackAppDesc"),
           group: "Integrations",
         },
         {
           key: "storageSettings",
+          ...access.storageSettings,
           label: t("storage_settings.tabLabel"),
           description: t("settings.storageSettingsDesc"),
           icon: "cloud",
           to: { name: "storageSettings", query: { org_identifier: org } },
-          // Cloud org-storage enablement is a separate runtime toggle, not an
-          // edition upsell: layered on top of `.visible` (which already hides
-          // this on a pure-Cloud build) for the enterprise+Cloud hybrid case.
-          visible:
-            storageSettingsAccess.visible &&
-            byobLicense !== "hidden" &&
-            (!isCloud ||
-              store.state.organizationData.organizationSettings.org_storage_enabled === true),
-          locked: !storageSettingsAccess.allowed,
-          lockedMessage: storageSettingsAccess.message,
-          licenseLocked: byobLicense === "locked",
           dataTest: "storage-settings-tab",
           group: "Data",
         },
         {
           key: "correlation_settings",
+          ...access.correlation_settings,
           label: t("settings.correlationSettings"),
           description: t("settings.correlationSettingsDesc"),
           icon: "group-work",
           to: { name: "correlationSettings", query: { org_identifier: org } },
-          visible: correlationLicense !== "hidden" && correlationSettingsAccess.visible,
-          locked: !correlationSettingsAccess.allowed,
-          lockedMessage: correlationSettingsAccess.message,
-          licenseLocked: correlationLicense === "locked" && alertsLocked,
           dataTest: "correlation-settings-tab",
           group: "Data",
         },
         {
           key: "queryManagement",
+          ...access.queryManagement,
           label: t("settings.queryManagement"),
           description: t("settings.queryManagementDesc"),
           icon: "query-stats",
           to: `/settings/query_management?org_identifier=${org}`,
-          visible: meta && queryManagementAccess.visible && queryManagementLicense !== "hidden",
-          locked: !queryManagementAccess.allowed,
-          lockedMessage: queryManagementAccess.message,
-          licenseLocked: queryManagementLicense === "locked",
           dataTest: "query-management-tab",
           group: "Operations",
         },
         {
           key: "nodes",
+          ...access.nodes,
           label: t("settings.nodes"),
           description: t("settings.nodesDesc"),
           icon: "hub",
           to: { name: "nodes", query: { org_identifier: org } },
-          visible: meta && nodesAccess.visible,
-          locked: !nodesAccess.allowed,
-          lockedMessage: nodesAccess.message,
           dataTest: "nodes-tab",
           group: "Operations",
         },
         {
           key: "synthetics_locations",
+          ...access.synthetics_locations,
           label: t("synthetics.locations.title"),
           description: t("synthetics.locations.description"),
           icon: "location-on",
           to: { name: "syntheticsLocations", query: { org_identifier: org } },
-          // Not `isEnt`: synthetics ships in OSS. Meta-org only (public rows are
-          // cluster-wide) and driven by the same `/config` flag as the feature.
-          visible: meta && syntheticsLicense !== "hidden",
-          licenseLocked: syntheticsLicense === "locked",
           dataTest: "synthetics-locations-tab",
           group: "Synthetics",
         },
         {
           key: "license",
+          ...access.license,
           label: t("settings.license"),
           description: t("settings.licenseDesc"),
           icon: "card-membership",
           to: { name: "license", query: { org_identifier: org } },
-          visible: meta && licenseAccess.visible,
-          locked: !licenseAccess.allowed,
-          lockedMessage: licenseAccess.message,
           dataTest: "license-tab",
           group: "Account",
         },
         {
           key: "organization_management",
+          ...access.organization_management,
           label: t("settings.organizationManagement"),
           description: t("settings.organizationManagementDesc"),
           icon: "lan",
           to: { name: "orgnizationManagement", query: { org_identifier: org } },
-          visible: isCloud && meta,
           dataTest: "organization-management-tab",
           group: "Account",
         },
         {
           key: "ai_toolsets",
+          ...access.ai_toolsets,
           label: t("aiToolset.header"),
           description: t("settings.aiToolsetsDesc"),
           icon: "build",
           to: { name: "aiToolsets", query: { org_identifier: org } },
-          visible: aiToolsetsVisible,
-          locked: !aiToolsetsAccess.allowed,
-          lockedMessage: aiToolsetsAccess.message,
-          licenseLocked: aiToolsetsLicenseLocked,
           dataTest: "ai-toolsets-tab",
           group: "Assistant",
         },
         {
           key: "ai_memory",
+          ...access.ai_memory,
           label: t("aiMemory.header"),
           description: t("aiMemory.subtitle"),
           icon: "psychology",
           to: { name: "aiMemory", query: { org_identifier: org } },
-          visible: aiToolsetsVisible,
-          locked: !aiToolsetsAccess.allowed,
-          lockedMessage: aiToolsetsAccess.message,
-          licenseLocked: aiToolsetsLicenseLocked,
           dataTest: "ai-memory-tab",
           group: "Assistant",
         },
         {
           key: "user_management",
+          ...access.user_management,
           label: t("settings.userManagement"),
           description: t("settings.userManagementDesc"),
           icon: "manage-accounts",
           to: { name: "userManagement", query: { org_identifier: org } },
-          visible: isCloud && meta,
           dataTest: "user-management-tab",
           group: "Account",
         },

@@ -15,10 +15,16 @@
 
 import type { RouteRecordRaw } from "vue-router";
 import { routeGuard } from "@/utils/zincutils";
-import { withFeatureGate, type FeatureKey } from "@/utils/enterpriseFeatures";
+import {
+  checkFeatureAccess,
+  withFeatureGate,
+  type FeatureGateContext,
+  type FeatureKey,
+} from "@/utils/enterpriseFeatures";
+import { hidesOnlineEvalEntries } from "@/composables/shared/useOnlineEvalsGate";
 import { promptRoutes } from "@/views/AIObservability/promptRoutes";
 import type { IconName } from "@/lib/core/Icon/OIcon.icons";
-import type { I18nKey } from "@/types/i18n";
+import type { I18nKey, I18nText } from "@/types/i18n";
 
 // Previously defined twice — once in the OSS-only router, once in the
 // enterprise one, with no gate on the enterprise copy and a `withFeatureGate`
@@ -505,6 +511,22 @@ export const ONLINE_EVAL_FEATURE_KEYS: Partial<Record<FeatureKey, true>> = {
   // `/providers`; Agent Mapping's API is registered either way.
   llmProviders: true,
 };
+
+/** Whether the AI Observability rail lists a section for this config, and whether it shows a lock. */
+export function aiSectionAccess(
+  section: AiObservabilitySection,
+  zoConfig: Record<string, any> | undefined,
+  featureContext: FeatureGateContext,
+): { visible: boolean; locked?: boolean; lockedMessage?: I18nText } {
+  const key = section.featureKey;
+  // With online evaluations off the server serves no evaluation sections, so they drop.
+  const evalsOff = !!key && !!ONLINE_EVAL_FEATURE_KEYS[key] && hidesOnlineEvalEntries(zoConfig);
+  if (evalsOff || (section.requiresConfigFlag && zoConfig?.[section.requiresConfigFlag] !== true))
+    return { visible: false };
+  if (!key) return { visible: true };
+  const access = checkFeatureAccess(key, featureContext);
+  return { visible: access.visible, locked: !access.allowed, lockedMessage: access.message };
+}
 
 /**
  * Builds the full `/ai` children array — the redirect stub, every primary

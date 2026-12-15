@@ -8,6 +8,8 @@ import { queryClient } from "@/composables/query/queryClient";
 import { raw } from "@/types/i18n";
 import resources from "@/services/resources";
 import type { ResourceSearchResponse } from "@/ts/interfaces/resources";
+import config from "@/aws-exports";
+import { templatesQuery } from "@/services/alert_templates.queries";
 import CommandPalette from "./CommandPalette.vue";
 import enUS from "@/locales/languages/en-US.json";
 
@@ -18,6 +20,13 @@ vi.mock("@/composables/useAutobotAvailable", async () => {
   const { computed, reactive } = await import("vue");
   const state = reactive(autobot);
   return { useAutobotAvailable: () => computed(() => state.available) };
+});
+vi.mock("@/composables/useHomeAiTab", async () => {
+  const { computed, reactive } = await import("vue");
+  const state = reactive(autobot);
+  return {
+    useHomeAiTab: () => computed(() => ({ visible: state.available, locked: false })),
+  };
 });
 vi.mock("@/composables/assistant", () => ({ openAssistant: autobot.open }));
 const wrappers: ReturnType<typeof mount>[] = [];
@@ -235,7 +244,7 @@ describe("Command K palette", () => {
     const href = activeOption()?.getAttribute("href");
     key(results, "Enter");
     await flushPromises();
-    expect(href).toBeTruthy();
+    expect(href).toContain("org_identifier=acme");
     expect(router.currentRoute.value.fullPath).toBe(href!.replace(/^\/web/, ""));
   });
   it("drops the latest type pick with each Backspace in an empty search", async () => {
@@ -678,5 +687,218 @@ describe("Command K palette", () => {
     await flushPromises();
     expect(wrapper.emitted("update:open")).toBeUndefined();
     expect(router.currentRoute.value.name).toBe("home");
+  });
+});
+
+describe("Command K pages table and create rows", () => {
+  const railNames = ["home", "logs", "alertList", "sloList", "iam", "settings", "synthetics"];
+  const hostRoutes = [
+    "alertDestinations",
+    "alertTemplates",
+    "cipherKeys",
+    "secrets",
+    "nodes",
+    "roles",
+    "organizations",
+    "serviceAccounts",
+    "groups",
+    "quota",
+    "synthetics-add",
+    "addSlo",
+    "functionList",
+    "organizationSettings",
+    "regexPatterns",
+    "domainManagement",
+    "orgDomainMapping",
+    "announcementBanners",
+    "passwordPolicy",
+    "pipelineDestinations",
+    "telephonySettings",
+    "slack",
+    "storageSettings",
+    "correlationSettings",
+    "query_management",
+    "syntheticsLocations",
+    "license",
+    "orgnizationManagement",
+    "aiToolsets",
+    "aiMemory",
+    "userManagement",
+  ];
+  const saved = { enterprise: config.isEnterprise, cloud: config.isCloud };
+  const pageRows = () =>
+    [
+      ...document.querySelectorAll<HTMLElement>(
+        `section[aria-label="${enUS.commandPalette.pages}"] [role="option"]`,
+      ),
+    ].map((option) => option.textContent?.trim() ?? "");
+  const createRows = () =>
+    [
+      ...document.querySelectorAll<HTMLElement>(
+        `section[aria-label="${enUS.commandPalette.actions}"] [role="option"]`,
+      ),
+    ].map((option) => option.textContent?.trim() ?? "");
+  async function setupRail(names = [...railNames, ...hostRoutes], linkNames = railNames) {
+    const view = defineComponent({ setup: () => () => h("div") });
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        ...[...new Set(names)].map((name) => ({ path: `/${name}`, name, component: view })),
+        { path: "/", name: "home", component: view },
+      ],
+    });
+    await router.push("/");
+    await router.isReady();
+    const wrapper = mount(CommandPalette, {
+      attachTo: document.body,
+      props: {
+        open: true,
+        links: linkNames.map((name) => ({
+          name,
+          title: raw(name),
+          icon: "home",
+          link: `/${name}`,
+        })),
+      },
+      global: { plugins: [store, i18n, router] },
+    });
+    wrappers.push(wrapper);
+    await flushPromises();
+    return { wrapper, router };
+  }
+  beforeEach(() => {
+    config.isEnterprise = "true";
+    config.isCloud = "false";
+    store.state.zoConfig.meta_org = "acme";
+    store.state.zoConfig.cipher_keys_enabled = true;
+    vi.mocked(resources.search).mockResolvedValue({
+      hits: [],
+      sources: [{ type: "function", status: "complete", has_more: false }],
+      took_ms: 1,
+    });
+  });
+  afterEach(() => {
+    config.isEnterprise = saved.enterprise;
+    config.isCloud = saved.cloud;
+    delete store.state.zoConfig.meta_org;
+    delete store.state.zoConfig.cipher_keys_enabled;
+  });
+
+  it("opens on the same five pages in rail order, with only the original create rows", async () => {
+    await setupRail();
+    expect(pageRows()).toHaveLength(5);
+    expect(pageRows()[0]).toBe("home");
+    expect(createRows()).toEqual([enUS.alerts.add]);
+  });
+
+  it("finds a Settings page by its child name and labels it Parent › Child", async () => {
+    await setupRail();
+    await search("cipher");
+    expect(pageRows()).toEqual([`${enUS.menu.settings} › ${enUS.settings.cipherKeys}`]);
+    expect(
+      document.querySelector('[data-test="command-entry-cipherKeys:"]')?.getAttribute("href"),
+    ).toContain("org_identifier=acme");
+  });
+
+  it("ranks matches and shows at most eight page rows, and the All count agrees", async () => {
+    await setupRail();
+    await search("settings");
+    const rows = pageRows();
+    expect(rows).toHaveLength(8);
+    expect(rows[0]).toBe(`${enUS.menu.settings} › ${enUS.menu.allSettings}`);
+    expect(typeChip("all").textContent).toContain("8+");
+  });
+
+  it("opens the Settings page for settings and the alerts list for alerts, not a tab of either", async () => {
+    const { router } = await setupRail();
+    await search("alerts");
+    expect(pageRows()[0]).toBe(`${enUS.menu.reliability} › ${enUS.alerts.allAlerts}`);
+    const input = await search("settings");
+    key(input, "Enter");
+    await flushPromises();
+    expect(router.currentRoute.value.name).toBe("settings");
+  });
+
+  it("counts the rows shown in the All chip, with a plus when more page matches are cut", async () => {
+    await setupRail();
+    const value = () =>
+      typeChip("all").querySelector('[data-test="o-stat-card-value"]')?.textContent?.trim();
+    await search("settings");
+    expect(value()).toBe(`${pageRows().length + createRows().length}+`);
+    await search("cipher");
+    expect(value()).toBe(String(pageRows().length + createRows().length));
+  });
+
+  it("offers the cheap create rows only while the page that hosts them is listed", async () => {
+    await setupRail();
+    await search("destination");
+    expect(createRows()).toEqual([
+      enUS.commandPalette.newAlertDestination,
+      enUS.commandPalette.newPipelineDestination,
+    ]);
+    await wrappers[0].unmount();
+    wrappers.pop();
+    await setupRail(undefined, ["home", "iam", "settings"]);
+    await search("destination");
+    expect(createRows()).toEqual([enUS.commandPalette.newPipelineDestination]);
+  });
+
+  it("hides the create rows that only open on mount while their host page is current", async () => {
+    const { router } = await setupRail();
+    for (const [name, hidden] of [
+      ["alertTemplates", enUS.commandPalette.newAlertTemplate],
+      ["pipelineDestinations", enUS.commandPalette.newPipelineDestination],
+    ]) {
+      await router.push({ name });
+      await search(hidden);
+      expect(createRows()).not.toContain(hidden);
+      await router.push("/");
+      await search(hidden);
+      expect(createRows()).toContain(hidden);
+    }
+  });
+
+  it("hides New alert destination while the cached template list is empty", async () => {
+    queryClient.setQueryData(templatesQuery("acme").queryKey, []);
+    try {
+      await setupRail();
+      await search("destination");
+      expect(createRows()).toEqual([enUS.commandPalette.newPipelineDestination]);
+    } finally {
+      queryClient.clear();
+    }
+  });
+
+  it("shows a plus on the All count when the create rows were cut", async () => {
+    await setupRail();
+    const value = () =>
+      typeChip("all").querySelector('[data-test="o-stat-card-value"]')?.textContent?.trim();
+    await search("new");
+    expect(createRows().length).toBe(8);
+    expect(pageRows().length).toBeLessThanOrEqual(8);
+    expect(value()).toBe(`${pageRows().length + createRows().length}+`);
+  });
+
+  it("tells the synthetic check types apart and lists the role row", async () => {
+    await setupRail();
+    await search("check");
+    expect(createRows()).toHaveLength(5);
+    await search("new role");
+    expect(createRows()).toEqual([enUS.iam.addRole]);
+    await search("new organization");
+    expect(createRows()).toEqual([]);
+  });
+
+  it("hides New alert while the cached template list is empty", async () => {
+    const { queryClient } = await import("@/composables/query/queryClient");
+    queryClient.setQueryData(templatesQuery("acme").queryKey, []);
+    try {
+      await setupRail();
+      await search("alert");
+      expect(createRows()).not.toContain(enUS.alerts.add);
+      expect(createRows()).toContain(enUS.alerts.importAlert);
+    } finally {
+      queryClient.clear();
+    }
   });
 });
