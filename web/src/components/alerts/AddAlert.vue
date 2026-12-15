@@ -730,7 +730,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   :operator="formData.trigger_condition.operator"
                   :threshold="Number(formData.trigger_condition.threshold)"
                   :trigger-condition="formData.trigger_condition"
-                  :real-time="formData.is_real_time === 'true'"
                   :compares="!!formData.query_condition?.multi_time_range?.length"
                 />
                 <div
@@ -2640,12 +2639,12 @@ export default defineComponent({
         },
       });
 
-    // Freshness is judged when the type's list lands, from the stats each row already carries.
-    // The org's alerts (the dependency view's cached read), for which streams other alerts watch.
+    // The org's alerts (the dependency view's cached read), for which streams other alerts watch; an edit cannot change its stream.
     const alertRows = useServerQuery(() => ({
       ...alertDependenciesQuery(store.state.selectedOrganization?.identifier ?? ""),
-      enabled: !!store.state.selectedOrganization?.identifier,
+      enabled: !!store.state.selectedOrganization?.identifier && !isEditing.value,
     }));
+    // Freshness is judged when the type's list lands, from the stats each row already carries.
     const streamPickerOptions = computed(() =>
       streamOptions(alertForm.schemaList.value as any[], {
         t: alertForm.t,
@@ -2695,8 +2694,6 @@ export default defineComponent({
         !alertForm.isLoadingPrefill.value,
     );
     const appliedIntent = ref<{ fill: IntentFill; label: I18nText } | null>(null);
-    // A chip's picks read as its sentence while the form is still the query it wrote; Build It Myself,
-    // another tab or alert type, and anomaly starters (whose controls only section 1 shows) use the rows.
     // Build It Myself was pressed, so the default count no longer reads as the Count events chip.
     const builtByHand = ref(false);
     // A form that arrives with a filter (Logs, a library alert) opens in the builder, which shows every condition.
@@ -2732,6 +2729,7 @@ export default defineComponent({
         pendingIntent.value ??
         (defaultCount.value ? "countWhere" : null),
     );
+    // A chip's picks read as its sentence while the form is still the query it wrote; anything else uses the rows.
     const showsSentence = computed(() => {
       const fd = alertForm.formData.value;
       if (!showsIntentStart.value || alertForm.isAnomalyMode.value) return false;
@@ -2900,7 +2898,9 @@ export default defineComponent({
       () => {
         appliedIntent.value = null;
         pendingIntent.value = null;
-        builtByHand.value = false;
+        // The filters stay, and only the builder shows more than one of them.
+        builtByHand.value =
+          builtByHand.value && carriesFilter(alertForm.formData.value.query_condition?.conditions);
         sentenceThreshold.value = false;
         intentBaseline = null;
         intentPaths.clear();

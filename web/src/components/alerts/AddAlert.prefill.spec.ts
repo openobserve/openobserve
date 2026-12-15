@@ -451,5 +451,11 @@ describe("AddAlert — a logs search prefill", () => {
     expect(wrapper.vm.formData.query_condition.conditions.conditions).toHaveLength(2);
     expect(wrapper.html()).toContain("k8s_cluster");
     expect(wrapper.html()).toContain("value");
+
+    // The filters outlive a stream change, so the builder that shows them all must too.
+    wrapper.vm.form.setFieldValue("stream_name", "k8s_other");
+    await flushPromises();
+    expect(wrapper.vm.formData.query_condition.conditions.conditions).toHaveLength(2);
+    expect(wrapper.find('[data-test="add-alert-intent-sentence"]').exists()).toBe(false);
   });
 });
