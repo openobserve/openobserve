@@ -403,6 +403,7 @@ import {
   defineComponent,
   type DirectiveBinding,
   type ObjectDirective,
+  onScopeDispose,
   reactive,
   ref,
   watch,
@@ -436,6 +437,8 @@ import { useLicenseLocks } from "@/composables/useFeatureLock";
 import LicenseDeniedState from "@/components/common/LicenseDeniedState.vue";
 const LockedTabIcon = () => h(OIcon, { name: "lock", size: "sm", class: "text-icon-locked" });
 
+// The quota API interprets global_rules case-insensitively and stores it as the .* wildcard.
+const GLOBAL_RULES = "global_rules";
 const editableValues = new WeakMap<HTMLElement, string>();
 
 // Vue re-patching the text node of a focused contenteditable resets its caret to the start.
@@ -484,12 +487,16 @@ export default defineComponent({
     const organizations = computed(() =>
       directory.isError.value
         ? []
-        : (directory.data.value ?? []).map(({ name, identifier }) => ({
-            label: t("settings.userManagementPage.orgOption", { name, id: identifier }),
-            listLabel: raw(name),
-            suffix: raw(identifier),
-            value: identifier,
-          })),
+        : (directory.data.value ?? [])
+            .filter(
+              ({ identifier }) => identifier.toLowerCase() !== GLOBAL_RULES && identifier !== ".*",
+            )
+            .map(({ name, identifier }) => ({
+              label: t("settings.userManagementPage.orgOption", { name, id: identifier }),
+              listLabel: raw(name),
+              suffix: raw(identifier),
+              value: identifier,
+            })),
     );
     watch(directory.error, (error) => {
       if (error)
@@ -763,7 +770,7 @@ export default defineComponent({
     );
     const roles = useQuery(() => ({
       ...quotaRolesQuery(roleTarget.value),
-      enabled: !!roleTarget.value && roleTarget.value !== "global_rules",
+      enabled: !!roleTarget.value && roleTarget.value !== GLOBAL_RULES,
     }));
     const rolesLimitRows = computed(() =>
       roles.isError.value ? [] : (roles.data.value ?? []).map((role) => ({ role_name: role })),
@@ -799,7 +806,7 @@ export default defineComponent({
 
     const organizationToDisplay = computed(() =>
       activeTab.value === "api-limits"
-        ? [{ label: t("iam.quotaPage.globalRules"), value: "global_rules" }, ...organizations.value]
+        ? [{ label: t("iam.quotaPage.globalRules"), value: GLOBAL_RULES }, ...organizations.value]
         : organizations.value,
     );
 
@@ -840,6 +847,10 @@ export default defineComponent({
       }
     };
     let targetRevision = 0;
+    onScopeDispose(() => {
+      latestRead++;
+      targetRevision++;
+    });
     const resetTarget = () => {
       targetRevision++;
       isSaving.value = false;
@@ -862,7 +873,7 @@ export default defineComponent({
 
     const switchTab = async (tab: string) => {
       activeTab.value = tab;
-      if (tab === "role-limits" && selectedOrganization.value?.value === "global_rules") {
+      if (tab === "role-limits" && selectedOrganization.value?.value === GLOBAL_RULES) {
         await handleOrgSelect(organizations.value[0]?.value);
         return;
       }
@@ -962,7 +973,7 @@ export default defineComponent({
           activeTimeUnit.value,
         );
         if (revision !== targetRevision) return false;
-        if (org === "global_rules") resetStore();
+        if (org === GLOBAL_RULES) resetStore();
         uploadError.value = "";
         uploadedRules.value = [];
         isBulkUpdate.value = false;
@@ -1241,7 +1252,7 @@ export default defineComponent({
       [() => router.currentRoute.value.query.quota_org, organizations],
       async ([requested, options]) => {
         if (directory.isPending.value) return;
-        if (requested === "global_rules") activeTab.value = "api-limits";
+        if (requested === GLOBAL_RULES) activeTab.value = "api-limits";
         const val = requested ?? options[0]?.value;
         const target = organizationToDisplay.value.find((org) => org.value === val);
         if (target?.value === selectedOrganization.value?.value) return;

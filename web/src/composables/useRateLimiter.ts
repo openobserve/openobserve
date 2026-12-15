@@ -14,11 +14,13 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { useStore } from "vuex";
-import { ref } from "vue";
+import { getCurrentScope, ref } from "vue";
 import rateLimiterService from "@/services/rate_limit";
 import { forbiddenState, type ForbiddenState } from "@/utils/featureGate";
 const useRateLimiter = () => {
   const store = useStore();
+  // The shared Vuex cache outlives this route and may already contain a newer view's limits.
+  const scope = getCurrentScope();
   let isApiLimitsLoading = ref<boolean>(false);
   let isRoleLimitsLoading = ref<boolean>(false);
   const apiLimitsForbidden = ref<ForbiddenState>(false);
@@ -33,7 +35,7 @@ const useRateLimiter = () => {
       isApiLimitsLoading.value = true;
       apiLimitsForbidden.value = false;
       const response = await rateLimiterService.getApiLimits(orgId, interval);
-      if (request !== apiRequest) return;
+      if (scope?.active === false || request !== apiRequest) return;
       let transformedData: any = [];
 
       //predefined operation that we get from the api
@@ -89,7 +91,7 @@ const useRateLimiter = () => {
       isRoleLimitsLoading.value = true;
       roleLimitsForbidden.value = false;
       const response = await rateLimiterService.getRoleLimits(orgId, rolename, interval);
-      if (request !== roleRequest) return;
+      if (scope?.active === false || request !== roleRequest) return;
       let transformedData: any = [];
 
       //predefined operation that we get from the api
@@ -137,6 +139,7 @@ const useRateLimiter = () => {
   const getModulesToDisplay = async (orgId: string) => {
     try {
       const response = await rateLimiterService.getModules(orgId);
+      if (scope?.active === false) return;
       const modulesToDisplay = response.data
         .map((role: any) => ({
           label: role,

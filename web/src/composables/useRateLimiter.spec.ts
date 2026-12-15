@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import useRateLimiter from "./useRateLimiter";
+import { effectScope } from "vue";
 
 // Mock dependencies
 vi.mock("vuex", () => ({
@@ -66,6 +67,44 @@ describe("useRateLimiter", () => {
     await first;
     expect(mockStore.state.allApiLimitsByOrgId.A_second[0].list).toBe(41);
     expect(mockStore.state.allRoleLimitsByOrgIdByRole.A.reader_second[0].list).toBe(41);
+  });
+
+  it("keeps the new Quotas instance's shared caches when the previous view finishes reading", async () => {
+    const oldScope = effectScope();
+    const old = oldScope.run(useRateLimiter)!;
+    const api = Promise.withResolvers();
+    const role = Promise.withResolvers();
+    const modules = Promise.withResolvers();
+    const saved = { data: { users: { list: 41 } } };
+    vi.mocked(rateLimiterService.getApiLimits)
+      .mockReturnValueOnce(api.promise as any)
+      .mockResolvedValueOnce(saved as any);
+    vi.mocked(rateLimiterService.getRoleLimits)
+      .mockReturnValueOnce(role.promise as any)
+      .mockResolvedValueOnce(saved as any);
+    vi.mocked(rateLimiterService.getModules)
+      .mockReturnValueOnce(modules.promise as any)
+      .mockResolvedValueOnce({ data: ["users"] } as any);
+    const previous = [
+      old.getApiLimitsByOrganization("A"),
+      old.getRoleLimitsByOrganization("A", "reader"),
+      old.getModulesToDisplay("A"),
+    ];
+    oldScope.stop();
+    const newScope = effectScope();
+    const current = newScope.run(useRateLimiter)!;
+    await current.getApiLimitsByOrganization("A");
+    await current.getRoleLimitsByOrganization("A", "reader");
+    await current.getModulesToDisplay("A");
+    expect(mockStore.dispatch).toHaveBeenCalledTimes(4);
+    mockStore.dispatch.mockClear();
+    const stale = { data: { users: { list: 7 } } };
+    api.resolve(stale);
+    role.resolve(stale);
+    modules.resolve({ data: ["old"] });
+    await Promise.all(previous);
+    expect(mockStore.dispatch).not.toHaveBeenCalled();
+    newScope.stop();
   });
 
   it("ignores late access denials from the previous organization", async () => {

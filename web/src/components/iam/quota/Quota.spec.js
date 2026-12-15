@@ -230,6 +230,72 @@ describe("Quota targets", () => {
     wrapper.unmount();
   });
 
+  it("reserves global targets only in Quotas and rejects ambiguous tenant links", async () => {
+    const directory = [
+      { identifier: "Global_Rules", name: "Mixed case" },
+      { identifier: "global_rules", name: "Exact" },
+      { identifier: ".*", name: "Wildcard" },
+      { identifier: "OrgX", name: "Global_Rules" },
+    ];
+    orgSvc.get_admin_org.mockResolvedValueOnce({ data: { data: directory } });
+    useRateLimiter().getApiLimitsByOrganization.mockClear();
+    rateSvc.update_batch.mockClear();
+    const wrapper = await mountQuota({ quota_org: "Global_Rules" });
+    await flushPromises();
+    expect(wrapper.vm.selectedOrganization).toBeNull();
+    expect(wrapper.vm.organizationToDisplay.map(({ value }) => value)).toEqual([
+      "global_rules",
+      "OrgX",
+    ]);
+    await wrapper.vm.handleOrgSelect(".*");
+    await flushPromises();
+    expect(wrapper.vm.selectedOrganization).toBeNull();
+    expect(useRateLimiter().getApiLimitsByOrganization).not.toHaveBeenCalled();
+    expect(await wrapper.vm.saveChanges()).toBe(false);
+    expect(rateSvc.update_batch).not.toHaveBeenCalled();
+    await wrapper.vm.handleOrgSelect("global_rules");
+    await flushPromises();
+    expect(wrapper.vm.selectedOrganization.label).toBe(i18n.global.t("iam.quotaPage.globalRules"));
+    expect(useRateLimiter().getApiLimitsByOrganization).toHaveBeenCalledWith(
+      "global_rules",
+      "second",
+    );
+    wrapper.vm.changedValues = { module_1: { list: 7 } };
+    await wrapper.vm.saveChanges();
+    expect(rateSvc.update_batch).toHaveBeenCalledWith(
+      "global_rules",
+      { module_1: { list: 7 } },
+      "module",
+      undefined,
+      "second",
+    );
+    wrapper.vm.updateActiveTab("role-limits");
+    await flushPromises();
+    expect(wrapper.vm.organizationToDisplay.map(({ value }) => value)).toEqual(["OrgX"]);
+    expect(rateSvc.getRoles).toHaveBeenLastCalledWith("OrgX");
+    const { queryClient } = await import("@/composables/query/queryClient");
+    const { adminOrgsQuery } = await import("@/services/organizations.queries");
+    expect(queryClient.getQueryData(adminOrgsQuery("_meta").queryKey)).toEqual(directory);
+    wrapper.unmount();
+  });
+
+  it("does not refresh a disposed view after its pending save finishes", async () => {
+    const wrapper = await mountQuota({ quota_org: "OrgX" });
+    await flushPromises();
+    const pending = Promise.withResolvers();
+    rateSvc.update_batch.mockReturnValueOnce(pending.promise);
+    wrapper.vm.changedValues = { module_1: { list: 7 } };
+    const saving = wrapper.vm.saveChanges();
+    wrapper.unmount();
+    const current = await mountQuota({ quota_org: "OrgX" });
+    await flushPromises();
+    useRateLimiter().getApiLimitsByOrganization.mockClear();
+    pending.resolve({ status: 200, data: { message: "Saved" } });
+    await saving;
+    expect(useRateLimiter().getApiLimitsByOrganization).not.toHaveBeenCalled();
+    current.unmount();
+  });
+
   it("does not fall back to memberships or a URL target on directory denial", async () => {
     orgSvc.get_admin_org.mockRejectedValueOnce({ response: { status: 403 } });
     const wrapper = await mountQuota({ quota_org: "OrgX" });
