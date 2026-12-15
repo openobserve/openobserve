@@ -548,9 +548,16 @@ export const emptyStatePresets = {
   },
   "no-saved-autoresolve": {
     illustration: "box",
-    variant: "neutral",
+    variant: "create",
     titleKey: "emptyState.noSavedAutoResolve.title",
     descriptionKey: "emptyState.noSavedAutoResolve.description",
+    actions: [
+      {
+        id: "create",
+        icon: "add",
+        titleKey: "emptyState.noSavedAutoResolve.action",
+      },
+    ],
   },
   "no-autoresolve-connections": {
     illustration: "connect",

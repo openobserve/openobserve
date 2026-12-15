@@ -209,7 +209,10 @@ pub type RwBTreeMap<K, V> = tokio::sync::RwLock<BTreeMap<K, V>>;
 // 194: create org_secrets and org_secret_backends, the secret store tables.
 // 195: add org_secret_backends.external_id for mapped AWS backends.
 // 196: one enabled user realtime pipeline per source stream, as a unique index.
-pub const DB_SCHEMA_VERSION: u64 = 196;
+// 197: create alert_incident_links for incident links.
+// 198: AutoResolve on alerts: create autoresolve_triggers, add autoresolve_runs.analysis_run_id
+// and alert_id and autoresolve_corrections.alert_id, count a waiting run in the live indexes.
+pub const DB_SCHEMA_VERSION: u64 = 198;
 pub const DB_SCHEMA_KEY: &str = "/db_schema_version/";
 
 // global version variables
