@@ -15,6 +15,7 @@
 
 use std::{fmt::Debug, sync::Arc};
 
+use arrow::compute::SortOptions;
 use datafusion::{
     common::{Result, internal_err, tree_node::TreeNodeRecursion},
     execution::{SendableRecordBatchStream, TaskContext},
@@ -35,7 +36,7 @@ pub struct AggregateTopkExec {
     cache: Arc<PlanProperties>,
     target_partitions: usize,
     sort_field: String,
-    descending: bool,
+    sort_options: SortOptions,
     limit: u64,
 }
 
@@ -44,7 +45,7 @@ impl AggregateTopkExec {
     pub fn try_new(
         input: Arc<dyn ExecutionPlan>,
         sort_field: &str,
-        descending: bool,
+        sort_options: SortOptions,
         limit: u64,
     ) -> Result<Self> {
         // Partial or no cache: cached partitions + input partitions
@@ -67,7 +68,7 @@ impl AggregateTopkExec {
             cache,
             target_partitions,
             sort_field,
-            descending,
+            sort_options,
             limit,
         })
     }
@@ -100,8 +101,8 @@ impl AggregateTopkExec {
         &self.sort_field
     }
 
-    pub fn descending(&self) -> bool {
-        self.descending
+    pub fn sort_options(&self) -> SortOptions {
+        self.sort_options
     }
 
     pub fn limit(&self) -> u64 {
@@ -115,14 +116,18 @@ impl DisplayAs for AggregateTopkExec {
             DisplayFormatType::Default | DisplayFormatType::Verbose => {
                 write!(
                     f,
-                    "AggregateTopkExec: target_partitions={}, limit={}, descending={}",
-                    self.target_partitions, self.limit, self.descending
+                    "AggregateTopkExec: target_partitions={}, limit={}, descending={}, nulls_first={}",
+                    self.target_partitions,
+                    self.limit,
+                    self.sort_options.descending,
+                    self.sort_options.nulls_first
                 )
             }
             DisplayFormatType::TreeRender => {
                 _ = writeln!(f, "target_partitions={}", self.target_partitions);
                 _ = writeln!(f, "limit={}", self.limit);
-                _ = writeln!(f, "descending={}", self.descending);
+                _ = writeln!(f, "descending={}", self.sort_options.descending);
+                _ = writeln!(f, "nulls_first={}", self.sort_options.nulls_first);
                 Ok(())
             }
         }
@@ -159,7 +164,7 @@ impl ExecutionPlan for AggregateTopkExec {
         Ok(Arc::new(Self::try_new(
             children[0].clone(),
             &self.sort_field,
-            self.descending,
+            self.sort_options,
             self.limit,
         )?))
     }
@@ -175,7 +180,7 @@ impl ExecutionPlan for AggregateTopkExec {
             self.input.schema(),
             self.input.execute(partition, context)?,
             self.sort_field.clone(),
-            self.descending,
+            self.sort_options,
             inflated_limit,
         )?))
     }
