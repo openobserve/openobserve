@@ -1120,6 +1120,48 @@ describe("PreviewAlert - PromQL verdict", () => {
     w.unmount();
   });
 
+  /** Edits the form the way the parent does: a new formData object, then the watchers. */
+  const editCondition = async (w: VueWrapper<any>, change: (qc: any) => void) => {
+    const formData = JSON.parse(JSON.stringify(w.props("formData")));
+    change(formData.query_condition);
+    await w.setProps({ formData });
+    await nextTick();
+  };
+
+  it("judges the drawn series again when only the comparison sign changes", async () => {
+    const w = await mountPromql({ condition: { column: "value", operator: ">=", value: 80 } });
+    await emitSeries(w, threeNodes());
+    expectVerdict(w, { matched: 1, trigger: true });
+
+    await editCondition(w, (qc) => (qc.promql_condition.operator = "<"));
+
+    expectVerdict(w, { matched: 2, trigger: true });
+    w.unmount();
+  });
+
+  it("judges the drawn series again when one per series becomes one alert", async () => {
+    const w = await mountPromql({ condition: { column: "value", operator: ">=", value: 80 } });
+    // node-a crossed and came back: only one alert, which reads the whole look-back, counts it.
+    await emitSeries(w, seriesPayload(series("node-a", ["95", "20"]), series("node-b", ["85"])));
+    expectVerdict(w, { matched: 1, trigger: true });
+
+    await editCondition(w, (qc) => (qc.promql_multi_alert = false));
+
+    expectVerdict(w, { matched: 2, trigger: true });
+    w.unmount();
+  });
+
+  it("does not judge the last query's series when the sign changes with the query", async () => {
+    const w = await mountPromql();
+    await emitSeries(w, threeNodes());
+    await w.setProps({ query: "another_metric" });
+
+    await editCondition(w, (qc) => (qc.promql_condition.operator = "<"));
+
+    expect(w.vm.evaluationStatus).toBeNull();
+    w.unmount();
+  });
+
   it("renders WOULD NOT TRIGGER when no series meets the condition", async () => {
     const w = await mountPromql({ condition: { column: "value", operator: ">=", value: 90 } });
 
@@ -4263,5 +4305,42 @@ describe("PreviewAlert metric unit", () => {
     });
     await flushPromises();
     expect(rendered(w).unit).toBe("seconds");
+  });
+});
+
+describe("PreviewAlert - SQL one alert or one per group", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("draws the chart again when the switch leaves the query text as it was", async () => {
+    vi.useFakeTimers();
+    const query = "SELECT host, count(*) AS n FROM logs GROUP BY host";
+    const formData = (multi_alert: boolean) => ({
+      ...baseFormData(),
+      query_condition: {
+        aggregation: {
+          function: "count",
+          group_by: [],
+          multi_alert,
+          having: { column: "n", operator: ">=", value: 5 },
+        },
+      },
+    });
+    const w = await mountComp({ query, selectedTab: "sql", formData: formData(false) });
+    await flushPromises();
+    const drawn = () =>
+      (w.findComponent({ name: "PanelSchemaRenderer" }).props("panelSchema") as any).queries[0]
+        .query;
+    expect(drawn()).toBe(query);
+
+    await w.setProps({ formData: formData(true) });
+    await vi.advanceTimersByTimeAsync(800);
+    await flushPromises();
+    expect(drawn()).toContain("histogram(");
+
+    await w.setProps({ formData: formData(false) });
+    await vi.advanceTimersByTimeAsync(800);
+    await flushPromises();
+    expect(drawn()).toBe(query);
+    w.unmount();
   });
 });

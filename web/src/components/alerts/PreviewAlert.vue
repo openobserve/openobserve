@@ -2131,6 +2131,9 @@ const chartDataSeries = (seriesData: any): any[] =>
     return (hasName || hasMultiplePoints) && hasData;
   });
 
+// The last result judged, kept so a new sign or grouping is answered without a new search.
+let judgedSeries: unknown = null;
+
 // Counts the drawn series in every mode; judges the verdict for PromQL only (every other mode is
 // evaluated from partition metadata in handleChartDataUpdate).
 const handleSeriesDataUpdate = (seriesData: any) => {
@@ -2149,6 +2152,7 @@ const handleSeriesDataUpdate = (seriesData: any) => {
   if (!props.formData.trigger_condition) return;
   if (props.selectedTab !== "promql") return;
   if (chartIsStale) return;
+  judgedSeries = seriesData;
 
   try {
     // PanelSchemaRenderer only ever emits panelData, i.e. the converted ECharts
@@ -2823,6 +2827,7 @@ watch(
     if (next[0] !== prev?.[0]) {
       evaluationStatus.value = null;
       chartIsStale = true;
+      judgedSeries = null;
       clearNoSeries();
       filterDrewNothing.value = false;
       cancelVerdictSearch();
@@ -2876,6 +2881,33 @@ watch(
       props.formData.trigger_condition?.operator,
     ]),
   judgeVerdictFrames,
+);
+
+// The PromQL sign and grouping change how the series are judged, not which series come back.
+watch(
+  [
+    () => props.formData.query_condition?.promql_condition?.operator,
+    () => !!props.formData.query_condition?.promql_multi_alert,
+  ],
+  () => {
+    if (props.selectedTab === "promql" && judgedSeries && !previewLoading)
+      handleSeriesDataUpdate(judgedSeries);
+  },
+);
+
+// One alert and one per group draw different charts from the same SQL text, so the switch runs again.
+watch(
+  [
+    () => props.selectedTab,
+    () => (sqlPerGroup() ? props.formData.query_condition.aggregation.having.column : null),
+  ],
+  ([tab], [previousTab]) => {
+    // The tab's own watcher already refreshes.
+    if (tab !== "sql" || tab !== previousTab) return;
+    evaluationStatus.value = null;
+    lastRunKey = "";
+    debouncedRefreshFromProps();
+  },
 );
 
 // Refresh data on mount if we already have a query
