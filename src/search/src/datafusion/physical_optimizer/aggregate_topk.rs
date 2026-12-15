@@ -268,7 +268,7 @@ mod tests {
     fn with_partial_reduce(plan: Arc<dyn ExecutionPlan>) -> Arc<dyn ExecutionPlan> {
         plan.transform_up(|node| match node.downcast_ref::<AggregateExec>() {
             Some(agg) if agg.mode() == &AggregateMode::Partial => Ok(Transformed::yes(
-                wrap_partial_reduce_for_aggregate(true, agg, Arc::clone(&node))?,
+                wrap_partial_reduce_for_aggregate(agg, Arc::clone(&node))?,
             )),
             _ => Ok(Transformed::no(node)),
         })

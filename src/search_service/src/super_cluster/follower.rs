@@ -278,11 +278,7 @@ pub async fn search(
     );
     remote_scan_node.set_is_super_cluster(false);
 
-    physical_plan = add_region_remote_scan_partial_reduce(
-        cfg.search.feature_partial_reduce_enabled,
-        physical_plan,
-        remote_scan_node,
-    )?;
+    physical_plan = add_region_remote_scan_partial_reduce(physical_plan, remote_scan_node)?;
 
     log::info!("[trace_id {trace_id}] flight->follower_leader: generate physical plan finish");
 
@@ -297,7 +293,6 @@ pub async fn search(
 }
 
 fn add_region_remote_scan_partial_reduce(
-    partial_reduce_enabled: bool,
     physical_plan: Arc<dyn ExecutionPlan>,
     remote_scan_node: RemoteScanNode,
 ) -> Result<Arc<dyn ExecutionPlan>> {
@@ -319,11 +314,7 @@ fn add_region_remote_scan_partial_reduce(
         return Ok(remote_scan_exec);
     };
 
-    Ok(wrap_partial_reduce_for_aggregate(
-        partial_reduce_enabled,
-        agg,
-        remote_scan_exec,
-    )?)
+    Ok(wrap_partial_reduce_for_aggregate(agg, remote_scan_exec)?)
 }
 
 #[tracing::instrument(
@@ -414,7 +405,7 @@ mod tests {
             ..Default::default()
         };
 
-        let result = add_region_remote_scan_partial_reduce(true, physical_plan, remote_scan_node)
+        let result = add_region_remote_scan_partial_reduce(physical_plan, remote_scan_node)
             .map_err(|e| DataFusionError::Internal(e.to_string()))?;
         let result_agg = result
             .downcast_ref::<AggregateExec>()
