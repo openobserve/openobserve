@@ -243,6 +243,51 @@ impl RequestAlerts {
     }
 }
 
+fn insert_all_values(
+    (org_id, stream_name): (&str, &str),
+    rows: &mut Vec<(i64, Map<String, Value>)>,
+    status: &mut IngestionStatus,
+    mut response_order: Option<&mut BulkResponseOrder>,
+    limit: &config::Limit,
+) {
+    let mut accepted = 0;
+    rows.retain_mut(|row| {
+        let record = &mut row.1;
+        if record.len() >= limit.req_cols_per_record_limit
+            && let Err(error) = crate::ingestion::check_record_columns_limit(
+                org_id,
+                StreamType::Logs,
+                stream_name,
+                record,
+                limit.req_cols_per_record_limit,
+                &[config::ALL_VALUES_COL_NAME],
+            )
+        {
+            let mut rejected = response_order.as_mut().map(|order| BulkResponseOrder {
+                accepted: order.accepted.remove(accepted).into_iter().collect(),
+                ..Default::default()
+            });
+            reject_stream_rows(
+                stream_name,
+                std::slice::from_ref(row),
+                None,
+                status,
+                SCHEMA_CONFORMANCE_FAILED,
+                &error.to_string(),
+                rejected.as_mut(),
+            );
+            return false;
+        }
+        let values = all_values_of(record, limit.index_all_max_value_length);
+        record.insert(
+            config::ALL_VALUES_COL_NAME.to_string(),
+            Value::String(values),
+        );
+        accepted += 1;
+        true
+    });
+}
+
 /// The `_all_values` concatenation: every field but the derived ones, space-joined.
 fn all_values_of(record: &Map<String, Value>, max_len: usize) -> String {
     const DERIVED: [&str; 4] = [
@@ -618,13 +663,16 @@ async fn write_logs(
     let stream_settings = infra::schema::unwrap_stream_settings(&schema).unwrap_or_default();
     // A batch may outlive its initial settings, so derive from the write schema after SDR.
     if stream_settings.index_all_values {
-        for (_, record) in &mut json_data {
-            let values = all_values_of(record, cfg.limit.index_all_max_value_length);
-            record.insert(
-                config::ALL_VALUES_COL_NAME.to_string(),
-                Value::String(values),
-            );
-        }
+        insert_all_values(
+            (org_id, stream_name),
+            &mut json_data,
+            status,
+            response_order.as_deref_mut(),
+            &cfg.limit,
+        );
+    }
+    if json_data.is_empty() && columnar.as_ref().is_none_or(|c| c.rows() == 0) {
+        return Ok(RequestStats::default());
     }
     let has_uds = !stream_settings.defined_schema_fields.is_empty();
     let pending_fts = stream_settings.pending_fts_field().is_some();
@@ -1319,6 +1367,54 @@ mod tests {
         assert!(ts >= before && ts <= after);
         // field should be inserted
         assert!(val.get(TIMESTAMP_COL_NAME).is_some());
+    }
+
+    #[test]
+    fn all_values_switch_rejects_only_the_row_that_no_longer_fits() {
+        let cfg = get_config();
+        let limit = &cfg.limit;
+        let small = json!({"_timestamp": 1, "message": "ok"})
+            .as_object()
+            .unwrap()
+            .clone();
+        let mut wide = json!({"_timestamp": 2, "message": "wide", "_id": "b"})
+            .as_object()
+            .unwrap()
+            .clone();
+        for i in wide.len()..limit.req_cols_per_record_limit {
+            wide.insert(format!("extra_{i}"), json!(i));
+        }
+        let rows = vec![(1, small.clone()), (2, wide), (1, small)];
+        let mut record = IngestionStatus::Record(ingestion_common::RecordStatus::default());
+        let mut accepted = rows.clone();
+        insert_all_values(("o", "s"), &mut accepted, &mut record, None, limit);
+        assert_eq!(accepted.len(), 2);
+        let IngestionStatus::Record(record) = record else {
+            unreachable!()
+        };
+        assert_eq!(record.failed, 1);
+        assert!(record.error.contains("ZO_COLS_PER_RECORD_LIMIT"));
+        let mut bulk = IngestionStatus::Bulk(ingestion_common::BulkResponse {
+            took: 0,
+            errors: false,
+            items: vec![],
+        });
+        let mut order = BulkResponseOrder {
+            accepted: [1, 3, 5].into(),
+            columnar: vec![2],
+            ..Default::default()
+        };
+        let mut rows = rows;
+        insert_all_values(("o", "s"), &mut rows, &mut bulk, Some(&mut order), limit);
+        assert_eq!(rows, accepted);
+        assert_eq!(order.accepted, [1, 5]);
+        assert_eq!(order.columnar, [2]);
+        let IngestionStatus::Bulk(bulk) = bulk else {
+            unreachable!()
+        };
+        assert!(bulk.errors);
+        assert_eq!(bulk.items[0]["index"]._id, "b");
+        assert_eq!(bulk.items[0]["index"].request_position, Some(3));
     }
 
     #[tokio::test]

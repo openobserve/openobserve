@@ -87,7 +87,6 @@ struct FinalizeRecordContext<'a> {
     columns_limit: usize,
     user_defined_schema_map: &'a HashMap<String, Option<HashSet<String>>>,
     streams_need_original_map: &'a HashMap<String, bool>,
-    streams_need_all_values_map: &'a HashMap<String, bool>,
     need_usage_report: bool,
     log_ingestion_errors: bool,
     dbm_enabled: bool,
@@ -553,7 +552,6 @@ async fn ingest_inner(
                 columns_limit,
                 user_defined_schema_map: &user_defined_schema_map,
                 streams_need_original_map: &streams_need_original_map,
-                streams_need_all_values_map: &streams_need_all_values_map,
                 need_usage_report,
                 log_ingestion_errors,
                 dbm_enabled: dbm_gate,
@@ -669,10 +667,6 @@ async fn ingest_inner(
                                 .get(&destination_stream)
                                 .is_some_and(|v| *v),
                         };
-                        let need_all_values = streams_need_all_values_map
-                            .get(&destination_stream)
-                            .is_some_and(|v| *v);
-
                         for (idx, mut res) in stream_pl_results {
                             // handle timestamp
                             let timestamp =
@@ -719,11 +713,7 @@ async fn ingest_inner(
                                 &destination_stream,
                                 &local_val,
                                 columns_limit,
-                                if need_all_values {
-                                    &[config::ALL_VALUES_COL_NAME]
-                                } else {
-                                    &[]
-                                },
+                                &[],
                             ) {
                                 stream_status.status.failed += 1;
                                 stream_status.status.error = e.to_string();
@@ -774,7 +764,6 @@ async fn ingest_inner(
                         columns_limit,
                         user_defined_schema_map: &user_defined_schema_map,
                         streams_need_original_map: &streams_need_original_map,
-                        streams_need_all_values_map: &streams_need_all_values_map,
                         need_usage_report,
                         log_ingestion_errors,
                         dbm_enabled: dbm_gate,
@@ -1154,23 +1143,14 @@ fn finalize_and_buffer_record(
             .is_some_and(|v| *v),
     };
     let local_val = settings.apply(local_val, original_data.map(Cow::Owned), None);
-    let need_all_values = ctx
-        .streams_need_all_values_map
-        .get(ctx.stream_name)
-        .is_some_and(|v| *v);
-    // after UDS packing and `_original`, and counting the `_all_values` added after SDR, so it
-    // counts the columns the batch check will see
+    // The writer checks the derived column using the settings in effect after SDR.
     if let Err(e) = crate::ingestion::check_record_columns_limit(
         ctx.org_id,
         StreamType::Logs,
         ctx.stream_name,
         &local_val,
         ctx.columns_limit,
-        if need_all_values {
-            &[config::ALL_VALUES_COL_NAME]
-        } else {
-            &[]
-        },
+        &[],
     ) {
         ctx.stream_status.status.failed += 1;
         ctx.stream_status.status.error = e.to_string();
@@ -2240,7 +2220,6 @@ mod tests {
                         columns_limit: limit,
                         user_defined_schema_map: &schema_map,
                         streams_need_original_map: &settings,
-                        streams_need_all_values_map: &settings,
                         need_usage_report: false,
                         log_ingestion_errors: false,
                         dbm_enabled: false,
@@ -2474,7 +2453,6 @@ mod tests {
                         columns_limit: usize::MAX,
                         user_defined_schema_map: &schema_map,
                         streams_need_original_map: &settings,
-                        streams_need_all_values_map: &settings,
                         need_usage_report: false,
                         log_ingestion_errors: false,
                         dbm_enabled: false,
