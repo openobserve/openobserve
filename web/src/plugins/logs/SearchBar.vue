@@ -628,7 +628,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   <OIcon name="history" size="sm" />
                 </span>
               </template>
-              {{ t("search.usageCostHistory") }}
+              {{ t("search.searchHistory") }}
             </ODropdownItem>
           </ODropdownGroup>
 

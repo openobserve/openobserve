@@ -1550,7 +1550,6 @@
     "autoRefreshWithValue": "自动刷新：{value}",
     "autoRefreshTrigger": "自动：{interval}",
     "searchHistory": "搜索历史",
-    "usageCostHistory": "用量与成本历史",
     "createScheduledSearch": "创建预设搜索",
     "listScheduledSearch": "列出预设搜索",
     "scheduleSearchJob": "安排搜索作业",
@@ -19469,11 +19468,11 @@
     "select_detect_at_option": "请选择检测位置选项"
   },
   "search_history": {
-    "title": "用量与成本历史",
+    "title": "搜索历史",
     "get_history": "获取历史记录",
     "executed_at": "执行于",
     "sql_query": "SQL 查询",
-    "delayMessage": "用量与成本历史可能会延迟"
+    "delayMessage": "搜索历史可能会延迟"
   },
   "correlation": {
     "unstableDimensionNote": "不稳定的维度 - 在 Pod 重启时变化。默认：所有值。",
@@ -25148,7 +25147,7 @@
       "nodes": "节点",
       "modelPricing": "模型定价",
       "searchSchedulers": "搜索调度器",
-      "searchHistory": "用量与成本历史",
+      "searchHistory": "搜索历史",
       "sessions": "会话",
       "evalTemplates": "在线评估—模板",
       "scorers": "在线评估 — 评分器",
@@ -25243,7 +25242,7 @@
       "alertSourcesRefresh": "刷新列表",
       "alertTemplatesAdd": "添加新模板",
       "alertTemplatesRefresh": "刷新清单",
-      "logsSearchHistory": "打开用量与成本历史",
+      "logsSearchHistory": "打开搜索历史",
       "alertsImport": "导入告警",
       "panelEditorRun": "运行/应用查询",
       "panelEditorSave": "保存并继续编辑",

@@ -1550,7 +1550,6 @@
     "autoRefreshWithValue": "自動重新整理：{value}",
     "autoRefreshTrigger": "自動：{interval}",
     "searchHistory": "搜尋歷史紀錄",
-    "usageCostHistory": "使用量與成本歷程",
     "createScheduledSearch": "建立排程搜尋",
     "listScheduledSearch": "排程搜尋列表",
     "scheduleSearchJob": "排程搜尋工作",
@@ -19464,11 +19463,11 @@
     "select_detect_at_option": "請選擇偵測於選項"
   },
   "search_history": {
-    "title": "使用量與成本歷程",
+    "title": "搜尋歷史",
     "get_history": "取得歷史紀錄",
     "executed_at": "執行於",
     "sql_query": "SQL 查詢",
-    "delayMessage": "使用量與成本歷程可能延遲"
+    "delayMessage": "搜尋歷史可能會延遲"
   },
   "correlation": {
     "unstableDimensionNote": "不穩定的維度 - 在 Pod 重新啟動時會變更。預設值：所有值。",
@@ -25143,7 +25142,7 @@
       "nodes": "節點",
       "modelPricing": "模型定價",
       "searchSchedulers": "搜尋排程器",
-      "searchHistory": "使用量與成本歷程",
+      "searchHistory": "搜尋歷史",
       "sessions": "工作階段",
       "evalTemplates": "線上評估 — 範本",
       "scorers": "線上評估 — 評分器",
@@ -25238,7 +25237,7 @@
       "alertSourcesRefresh": "重新整理清單",
       "alertTemplatesAdd": "新增範本",
       "alertTemplatesRefresh": "重新整理清單",
-      "logsSearchHistory": "開啟使用量與成本歷程",
+      "logsSearchHistory": "開啟搜尋歷史",
       "alertsImport": "匯入警示",
       "panelEditorRun": "執行/套用查詢",
       "panelEditorSave": "儲存並繼續編輯",

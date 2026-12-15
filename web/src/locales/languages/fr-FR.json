@@ -1550,7 +1550,6 @@
     "autoRefreshWithValue": "Actualisation automatique : {value}",
     "autoRefreshTrigger": "Auto : {interval}",
     "searchHistory": "Historique des recherches",
-    "usageCostHistory": "Historique d'utilisation et de coûts",
     "createScheduledSearch": "Créer une recherche planifiée",
     "listScheduledSearch": "Lister les recherches planifiées",
     "scheduleSearchJob": "Planifier une tâche de recherche",
@@ -19469,11 +19468,11 @@
     "select_detect_at_option": "Veuillez sélectionner une option de détection"
   },
   "search_history": {
-    "title": "Historique d'utilisation et de coûts",
+    "title": "Historique de recherche",
     "get_history": "Actualiser l'historique",
     "executed_at": "Exécuté le",
     "sql_query": "Requête SQL",
-    "delayMessage": "L'historique d'utilisation et de coûts peut être retardé de"
+    "delayMessage": "L'historique de recherche peut être retardé de"
   },
   "correlation": {
     "unstableDimensionNote": "Dimension instable - change au redémarrage du pod. Par défaut : toutes les valeurs.",
@@ -25148,7 +25147,7 @@
       "nodes": "Nœuds",
       "modelPricing": "Tarification des modèles",
       "searchSchedulers": "Planificateurs de recherche",
-      "searchHistory": "Historique d'utilisation et de coûts",
+      "searchHistory": "Historique de recherche",
       "sessions": "Sessions",
       "evalTemplates": "Évaluations en ligne — Modèles",
       "scorers": "Évaluations en ligne — Évaluateurs",
@@ -25243,7 +25242,7 @@
       "alertSourcesRefresh": "Actualiser la liste",
       "alertTemplatesAdd": "Ajouter un nouveau modèle",
       "alertTemplatesRefresh": "Actualiser la liste",
-      "logsSearchHistory": "Ouvrir l'historique d'utilisation et de coûts",
+      "logsSearchHistory": "Ouvrir l'historique de recherche",
       "alertsImport": "Importer une alerte",
       "panelEditorRun": "Exécuter/appliquer la requête",
       "panelEditorSave": "Enregistrer et continuer à modifier",
