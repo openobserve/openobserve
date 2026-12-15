@@ -20014,6 +20014,7 @@
       "matchAllEmpty": {
         "title": "スパンが見つかりません",
         "description": "選択した時間範囲では、このクエリに一致するものがありませんでした。ストリームにデータが入った全文検索フィールドがない場合、match_all が検索できるものがない可能性があります。",
+        "descriptionNoMatch": "選択したウィンドウ内でこのクエリに一致するものはありませんでした。match_all は全文フィールドのみを検索するため、テキストは別のフィールドにある可能性があります。",
         "searchOneField": "代わりに 1 つのフィールドを検索",
         "searchOneFieldDesc": "{call} を実行します"
       },
@@ -20064,6 +20065,7 @@
         "qualify": "QUALIFY",
         "outerWhere": "外側の WHERE",
         "bothSidesWhere": "両側にまたがる WHERE",
+        "rightWhere": "結合テーブルの WHERE",
         "join": "結合"
       }
     },

@@ -20014,6 +20014,7 @@
       "matchAllEmpty": {
         "title": "未找到 Span",
         "description": "在所选时间窗口内没有匹配此查询的内容。该数据流可能没有已填充的全文检索字段，因此 match_all 可能没有可搜索的内容。",
+        "descriptionNoMatch": "在所选时间窗口内没有匹配此查询的内容。match_all 仅搜索全文检索字段，因此文本可能位于其他字段中。",
         "searchOneField": "改为搜索单个字段",
         "searchOneFieldDesc": "运行 {call}"
       },
@@ -20064,6 +20065,7 @@
         "qualify": "QUALIFY",
         "outerWhere": "外层 WHERE",
         "bothSidesWhere": "两侧的 WHERE",
+        "rightWhere": "关联表上的 WHERE",
         "join": "join"
       }
     },

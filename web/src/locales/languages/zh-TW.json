@@ -20009,6 +20009,7 @@
       "matchAllEmpty": {
         "title": "找不到 Span",
         "description": "在所選時間範圍內沒有任何內容符合此查詢。此串流可能沒有已填入的全文欄位，因此 match_all 可能沒有可搜尋的內容。",
+        "descriptionNoMatch": "在所選時間範圍內沒有任何項目符合此查詢。match_all 僅搜尋全文欄位，因此文字可能位於其他欄位。",
         "searchOneField": "改為搜尋單一欄位",
         "searchOneFieldDesc": "執行 {call}"
       },
@@ -20059,6 +20060,7 @@
         "qualify": "QUALIFY",
         "outerWhere": "外層 WHERE",
         "bothSidesWhere": "跨兩側的 WHERE",
+        "rightWhere": "聯結資料表上的 WHERE",
         "join": "聯結"
       }
     },

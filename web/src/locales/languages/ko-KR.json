@@ -20014,6 +20014,7 @@
       "matchAllEmpty": {
         "title": "스팬을 찾을 수 없습니다",
         "description": "선택한 기간에 이 쿼리와 일치하는 항목이 없습니다. 스트림에 값이 채워진 전체 텍스트 필드가 없어 match_all이 검색할 대상이 없을 수 있습니다.",
+        "descriptionNoMatch": "선택한 기간에 이 쿼리와 일치하는 항목이 없습니다. match_all은 전체 텍스트 필드만 검색하므로 텍스트가 다른 필드에 있을 수 있습니다.",
         "searchOneField": "대신 하나의 필드 검색",
         "searchOneFieldDesc": "{call} 실행"
       },
@@ -20064,6 +20065,7 @@
         "qualify": "QUALIFY",
         "outerWhere": "외부 WHERE",
         "bothSidesWhere": "양쪽 모두에 걸친 WHERE",
+        "rightWhere": "조인된 테이블의 WHERE",
         "join": "조인"
       }
     },

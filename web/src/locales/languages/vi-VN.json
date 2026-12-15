@@ -20014,6 +20014,7 @@
       "matchAllEmpty": {
         "title": "Không tìm thấy span nào",
         "description": "Không có gì khớp với truy vấn này trong khoảng đã chọn. Stream có thể không có trường full-text nào có dữ liệu, nên match_all có thể không có gì để tìm kiếm.",
+        "descriptionNoMatch": "Không có gì khớp với truy vấn này trong cửa sổ đã chọn. match_all chỉ tìm kiếm các trường toàn văn, nên văn bản có thể nằm ở trường khác.",
         "searchOneField": "Thay vào đó, hãy tìm một trường",
         "searchOneFieldDesc": "Chạy {call}"
       },
@@ -20064,6 +20065,7 @@
         "qualify": "QUALIFY",
         "outerWhere": "WHERE bên ngoài",
         "bothSidesWhere": "WHERE trên cả hai phía",
+        "rightWhere": "WHERE trên bảng đã nối",
         "join": "join"
       }
     },

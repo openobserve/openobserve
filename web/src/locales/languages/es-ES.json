@@ -20014,6 +20014,7 @@
       "matchAllEmpty": {
         "title": "No se encontraron spans",
         "description": "Nada coincidió con esta consulta en la ventana seleccionada. Puede que el stream no tenga campos de texto completo con datos, así que puede que match_all no tenga nada que buscar.",
+        "descriptionNoMatch": "Nada coincidió con esta consulta en la ventana seleccionada. match_all solo busca en campos de texto completo, por lo que el texto podría estar en otro campo.",
         "searchOneField": "Buscar en un solo campo",
         "searchOneFieldDesc": "Ejecuta {call}"
       },
@@ -20064,6 +20065,7 @@
         "qualify": "QUALIFY",
         "outerWhere": "WHERE externo",
         "bothSidesWhere": "WHERE en ambos lados",
+        "rightWhere": "WHERE en la tabla combinada",
         "join": "join"
       }
     },

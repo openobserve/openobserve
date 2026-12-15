@@ -20014,6 +20014,7 @@
       "matchAllEmpty": {
         "title": "Aucun span trouvé",
         "description": "Rien ne correspond à cette requête dans la fenêtre sélectionnée. Le flux n'a peut-être aucun champ de texte intégral rempli, donc match_all n'a peut-être rien à rechercher.",
+        "descriptionNoMatch": "Aucun résultat ne correspond à cette requête dans la fenêtre sélectionnée. match_all recherche uniquement les champs en texte intégral, le texte peut donc se trouver dans un autre champ.",
         "searchOneField": "Rechercher dans un seul champ",
         "searchOneFieldDesc": "Exécute {call}"
       },
@@ -20064,6 +20065,7 @@
         "qualify": "QUALIFY",
         "outerWhere": "WHERE externe",
         "bothSidesWhere": "WHERE des deux côtés",
+        "rightWhere": "WHERE sur la table jointe",
         "join": "jointure"
       }
     },

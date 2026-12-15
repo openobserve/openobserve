@@ -20014,6 +20014,7 @@
       "matchAllEmpty": {
         "title": "Nessuno span trovato",
         "description": "Nessun risultato per questa query nella finestra selezionata. Lo stream potrebbe non avere campi full-text popolati, quindi match_all potrebbe non avere nulla da cercare.",
+        "descriptionNoMatch": "Nessun risultato per questa query nella finestra selezionata. match_all cerca solo nei campi full-text, quindi il testo potrebbe trovarsi in un altro campo.",
         "searchOneField": "Cerca invece in un singolo campo",
         "searchOneFieldDesc": "Esegue {call}"
       },
@@ -20064,6 +20065,7 @@
         "qualify": "QUALIFY",
         "outerWhere": "WHERE esterno",
         "bothSidesWhere": "WHERE su entrambi i lati",
+        "rightWhere": "WHERE sulla tabella unita",
         "join": "join"
       }
     },

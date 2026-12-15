@@ -20014,6 +20014,7 @@
       "matchAllEmpty": {
         "title": "Nie znaleziono spanów",
         "description": "Nic nie pasowało do tego zapytania w wybranym oknie. Strumień może nie mieć wypełnionych pól pełnotekstowych, więc match_all może nie mieć czego przeszukiwać.",
+        "descriptionNoMatch": "Nic nie pasowało do tego zapytania w wybranym oknie. match_all przeszukuje tylko pola pełnotekstowe, więc tekst może znajdować się w innym polu.",
         "searchOneField": "Wyszukaj zamiast tego jedno pole",
         "searchOneFieldDesc": "Uruchamia {call}"
       },
@@ -20064,6 +20065,7 @@
         "qualify": "QUALIFY",
         "outerWhere": "zewnętrzne WHERE",
         "bothSidesWhere": "WHERE po obu stronach",
+        "rightWhere": "WHERE na połączonej tabeli",
         "join": "złączenie"
       }
     },
