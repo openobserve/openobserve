@@ -13226,8 +13226,15 @@
       "deleteWarning": "{count} AutoResolve starts from this alert: {names}. It stays saved and keeps its other alerts. Nothing starts it from this alert again. | {count} AutoResolves start from this alert: {names}. They stay saved and keep their other alerts. Nothing starts them from this alert again.",
       "cloneNote": "AutoResolves are not copied. The clone starts with none. Attach one after it is saved.",
       "saveFirst": "Save the alert first, then attach an AutoResolve here or from the alert list.",
+      "triage": "Triage with AutoResolve",
+      "triageGoal": "Find why the alert \"{name}\" fired and fix the cause.",
+      "runs": {
+        "title": "Runs on this alert",
+        "empty": "No runs on this alert yet."
+      },
       "drawer": {
         "title": "AutoResolve for {alert}",
+        "triageTitle": "Triage {alert} with AutoResolve",
         "subtitle": "Changes here save at once",
         "forAlert": "for {alert}",
         "swapTitle": "Swap {name}",
@@ -38740,7 +38747,11 @@
       "startsOnHidden": "Starts on an alert you cannot see",
       "run": "Run",
       "runLocked": "{run} is this incident's live run. A new run can start when it ends.",
-      "empty": "No AutoResolve has run on this incident, and none is saved for its alerts."
+      "empty": "No AutoResolve has run on this incident, and none is saved for its alerts.",
+      "triage": "Triage with AutoResolve",
+      "viewRun": "View AutoResolve run",
+      "fromAnalysis": "This run starts from the incident's analysis.",
+      "noAnalysis": "No finished analysis yet. This run will investigate on its own."
     },
     "response": {
       "case": {

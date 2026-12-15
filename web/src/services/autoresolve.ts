@@ -106,8 +106,10 @@ export interface AutoResolveRunRow {
 export interface AutoResolveRunQuery {
   /** Only the runs of this saved AutoResolve. */
   autoresolve_id?: string;
-  /** Only the runs this alert started. */
+  /** Every run on this alert, whoever started it. */
   alert_id?: string;
+  /** Every run on this incident, whoever started it. */
+  incident_id?: string;
   /** Any of these states; sent as one comma list. */
   state?: AutoResolveRunState[];
   requester?: string;
@@ -447,7 +449,13 @@ export interface AutoResolveStartInput {
   connection_ids: string[];
   /** Makes it the incident's run; refused with 409 while the incident has a live run. */
   incident_id?: string;
+  /** Makes it a run on this alert; never sent with `incident_id`. */
+  alert_id?: string;
 }
+
+/** What a run of a saved AutoResolve is on: one alert or one incident, never both. */
+export type AutoResolveRunOn =
+  { alert_id: string; incident_id?: never } | { incident_id: string; alert_id?: never };
 
 /** The run `GET /incidents/{id}` shows: the incident's live run, else its latest. */
 export interface AutoResolveIncidentRun {
@@ -554,6 +562,8 @@ export interface AutoResolveIncident {
   related: AutoResolveIncidentRelated[];
   /** The RCA's probable cause, once the RCA finished. */
   suggested_goal: string | null;
+  /** A run started here gets a finished analysis to start from. */
+  prior_analysis: boolean;
   /** The case whose response this incident shows, when the case's escalation opened it. */
   home_incident_id: string | null;
   /** The response's runs, newest first, at most 20. */
@@ -870,13 +880,9 @@ const autoresolve = {
     http().delete<AutoResolveSaved>(savedTriggerPath(org, id, triggerId), rendersForbidden),
 
   /** 409 while a run no alert started is live for it; an alert's live run does not refuse it.
-   *  With `incidentId` the run becomes the incident's run; 409 while that incident has a live one. */
-  runSaved: (org: string, id: string, incidentId?: string) =>
-    http().post<{ run_id: string }>(
-      `${savedPath(org, id)}/run`,
-      incidentId ? { incident_id: incidentId } : undefined,
-      rendersForbidden,
-    ),
+   *  With `on` the run is on that alert or incident; 409 while that incident has a live one. */
+  runSaved: (org: string, id: string, on?: AutoResolveRunOn) =>
+    http().post<{ run_id: string }>(`${savedPath(org, id)}/run`, on, rendersForbidden),
 
   // The incident page hides the section on a 403, so the access toast stays quiet.
   getIncident: (org: string, incidentId: string) =>

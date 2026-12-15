@@ -104,6 +104,7 @@ import AlertListAutoResolveAction from "@/components/alerts/AlertListAutoResolve
 import AutoResolveService from "@/services/autoresolve";
 import { autoresolveSaved, autoresolveSavedTrigger } from "@/test/unit/fixtures/autoresolveSaved";
 import { axiosReply } from "@/test/unit/helpers/mockService";
+import { dropdownStubs } from "@/test/unit/helpers/dropdownStubs";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import { TOOLTIP_DELAY_MS } from "@/lib/styles/motion";
 import config from "@/aws-exports";
@@ -250,12 +251,19 @@ let alertsDB: AlertV2[] = [];
 let mountedWrappers: ReturnType<typeof mount>[] = [];
 
 // Tests that only call vm methods skip the table: its render is the slowest part of a mount.
-async function mountAlertList({ renderTable = true, realFolders = false, keepRoute = false } = {}) {
+// `openMenus` lays out every row's ⋮ items, which the real menu mounts only once it opens.
+async function mountAlertList({
+  renderTable = true,
+  realFolders = false,
+  keepRoute = false,
+  openMenus = false,
+} = {}) {
   const wrapper = mount(AlertList, {
     attachTo: node,
     global: {
       plugins: [i18n, store, router],
       stubs: {
+        ...(openMenus ? dropdownStubs : {}),
         OTable: !renderTable,
         FolderList: realFolders
           ? false
@@ -295,7 +303,7 @@ async function mountAlertList({ renderTable = true, realFolders = false, keepRou
         },
         AlertAutoResolveDrawer: {
           name: "AlertAutoResolveDrawer",
-          props: ["open", "alert", "canAct"],
+          props: ["open", "alert", "canAct", "start"],
           emits: ["update:open"],
           template:
             '<div data-test="alert-autoresolve-drawer-stub" :data-open="open" :data-alert="alert.id"></div>',
@@ -5463,10 +5471,10 @@ describe("AlertList - AutoResolve", () => {
     autoresolveSaved({ id: "s3", name: "Starts from no alert" }),
   ];
 
-  const mountList = async (saved: unknown = SAVED) => {
+  const mountList = async (saved: unknown = SAVED, openMenus = false) => {
     if (saved instanceof Error) autoresolveSvc.listSaved.mockRejectedValue(saved);
     else autoresolveSvc.listSaved.mockResolvedValue(axiosReply({ autoresolve: saved }));
-    const wrapper = await mountAlertList();
+    const wrapper = await mountAlertList({ openMenus });
     await waitData(wrapper);
     return wrapper;
   };
@@ -5603,6 +5611,36 @@ describe("AlertList - AutoResolve", () => {
     drawer.vm.$emit("update:open", false);
     await flushPromises();
     expect(wrapper.findComponent({ name: "AlertAutoResolveDrawer" }).props("open")).toBe(false);
+  });
+
+  it("the ⋮ menu's Triage item opens the drawer on the triage box, and is locked as the wrench is", async () => {
+    const wrapper = await mountList(SAVED, true);
+    const item = wrapper.find('[data-test="alert-list-Scheduled Alert C-autoresolve-triage"]');
+    const wrenchOf = wrapper
+      .findAllComponents(AlertListAutoResolveAction)
+      .filter((action) => action.props("name") === REAL_TIME);
+
+    expect(item.text()).toBe("Triage with AutoResolve");
+    expect(wrenchOf.map((action) => action.props("triage")).sort()).toEqual([false, false, true]);
+    expect(wrenchOf.every((action) => action.props("unsupported"))).toBe(true);
+    await item.trigger("click");
+
+    expect(wrapper.findComponent({ name: "AlertAutoResolveDrawer" }).props()).toMatchObject({
+      open: true,
+      alert: { id: "alert-3", name: "Scheduled Alert C" },
+      canAct: true,
+      start: "triage",
+    });
+  });
+
+  it("the ⋮ menu has no Triage item when AutoResolve is off", async () => {
+    zoConfig.autoresolve_enabled = false;
+    const wrapper = await mountList(SAVED, true);
+
+    expect(wrapper.find(`[data-test="alert-list-${SCHEDULED}-move-alert"]`).exists()).toBe(true);
+    expect(wrapper.find(`[data-test="alert-list-${SCHEDULED}-autoresolve-triage"]`).exists()).toBe(
+      false,
+    );
   });
 
   it("the count chip opens the same drawer", async () => {

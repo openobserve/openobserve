@@ -96,6 +96,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       class="max-w-215"
       :org-id="orgId"
       :incident-id="incidentId"
+      :compose="autoresolveCompose"
     />
   </div>
 
@@ -312,6 +313,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :key="incidentId"
         :org-id="orgId"
         :incident-id="incidentId"
+        :compose="autoresolveCompose"
       />
       <template v-if="recordSummary">
         <RcaWhatHappened
@@ -414,6 +416,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :key="incidentId"
         :org-id="orgId"
         :incident-id="incidentId"
+        :compose="autoresolveCompose"
       />
       <slot name="after-record" />
     </div>
@@ -629,8 +632,11 @@ const props = withDefaults(
     fromCase?: RcaFromCase | null;
     /** Cases linked into this existing incident; it keeps its own analysis. */
     linkedCases?: RcaFromCase[];
+    /** The page's count of requests to open the AutoResolve new-run box. */
+    autoresolveCompose?: number;
   }>(),
   {
+    autoresolveCompose: 0,
     view: "analysis",
     firings: () => [],
     alertsNow: null,
