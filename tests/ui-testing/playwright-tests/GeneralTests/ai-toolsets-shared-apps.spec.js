@@ -10,101 +10,27 @@ const {
 const testLogger = require("../utils/test-logger.js");
 const PageManager = require("../../pages/page-manager.js");
 
-const TOOLSET_ID = "ts_shared_stub";
-const META_ORG = "_meta";
-const SLACK_MCP_URL = "https://mcp.slack.com/mcp";
-const SLACK_AUTHORIZE = "https://slack.com/oauth/v2_user/authorize";
-
-const orgId = () => process.env["ORGNAME"] || "default";
-const baseUrl = () => process.env["ZO_BASE_URL"] || "http://localhost:5080";
-
-const slackApp = (saved) => ({
-  preset_id: "slack",
-  label: "Slack",
-  configured: !!saved,
-  ...(saved ? { client_id: saved.client_id, client_secret: "***" } : {}),
-  authorize_url: SLACK_AUTHORIZE,
-  token_url: "https://slack.com/api/oauth.v2.user.access",
-  scope: "search:read.public",
-});
-
-/** The `_meta` operator routes, backed by `state.saved` so a save shows up on the next read. */
-async function stubOperatorApi(context, state) {
-  const api = `**/api/${META_ORG}/ai/toolsets`;
-  await context.route(`${api}/shared_apps`, (route) =>
-    route.fulfill({
-      json: { allow_org_override: true, apps: [slackApp(state.saved)] },
-    }),
-  );
-  await context.route(`${api}/shared_apps/slack`, (route) => {
-    if (route.request().method() !== "PUT") return route.fallback();
-    state.saved = route.request().postDataJSON();
-    return route.fulfill({ json: slackApp(state.saved) });
-  });
-  await context.route(`${api}/oauth/redirect_uri`, (route) =>
-    route.fulfill({
-      json: { redirect_uri: `${baseUrl()}/web/ai/toolsets/oauth/callback` },
-    }),
-  );
-}
-
-/** What any org sees: Slack has an installation app. */
-async function stubAvailable(context) {
-  await context.route(
-    `**/api/${orgId()}/ai/toolsets/shared_apps/available`,
-    (route) =>
-      route.fulfill({ json: { allow_org_override: true, presets: ["slack"] } }),
-  );
-  await context.route(
-    `**/api/${orgId()}/ai/toolsets/oauth/redirect_uri`,
-    (route) =>
-      route.fulfill({
-        json: { redirect_uri: `${baseUrl()}/web/ai/toolsets/oauth/callback` },
-      }),
-  );
-}
-
-const sharedToolsetRecord = (connected) => ({
-  id: TOOLSET_ID,
-  name: "slack",
-  kind: "mcp",
-  description: "Slack",
-  needs_credentials: false,
-  data: {
-    url: SLACK_MCP_URL,
-    timeout_seconds: 30,
-    headers: {},
-    preset: { id: "slack", revision: 1 },
-    auth: {
-      type: "oauth_authorization_code",
-      app: "shared",
-      ...(connected
-        ? {
-            connected_as: "stub-bot@example.com",
-            access_token: "***",
-            refresh_token: "***",
-          }
-        : {}),
-    },
-  },
-});
+// Expected copy, from aiToolset.sharedApps.* in web/src/locales/languages/en-US.json.
+const CONFIGURED = "Configured";
+const NOT_CONFIGURED = "Not configured";
+const SAVED_TOAST = "Slack app saved";
+const DELETED_TOAST = "Slack app deleted";
+const DELETE_TITLE = "Delete the Slack app?";
+const SHARED_NOTE = "Connects through this installation's Slack app.";
+const NEEDS_ADMIN =
+  "An administrator must set up the Slack app for this installation.";
+const REGION_NOTE =
+  "Register this URL as the redirect (callback) URL of each vendor app. Each region is configured on its own: save the app in every region, with that region's URL.";
 
 test.describe("AI Toolsets shared OAuth apps", { tag: "@enterprise" }, () => {
-  test.describe.configure({ mode: "serial" });
+  test.describe.configure({ mode: "parallel" });
   let pm;
-  let available;
 
   test.beforeEach(async ({ page }, testInfo) => {
     testLogger.testStart(testInfo.title, testInfo.file);
     await navigateToBase(page);
     pm = new PageManager(page);
-    if (available === undefined) {
-      available = await pm.aiToolsetsFormValidation.navigateToAiToolsets();
-    }
-    test.skip(
-      !available,
-      "AI Toolsets is an enterprise-only feature — absent in the OSS build",
-    );
+    await pm.aiToolsetsOAuth.openAiToolsetsList();
   });
 
   test(
@@ -112,52 +38,133 @@ test.describe("AI Toolsets shared OAuth apps", { tag: "@enterprise" }, () => {
     {
       tag: ["@ai-toolsets-shared-apps", "@P1"],
     },
-    async ({ page, context }) => {
-      const state = { saved: null };
-      await stubOperatorApi(context, state);
-      await page.goto(
-        `${baseUrl()}/web/settings/ai_toolsets?org_identifier=${META_ORG}&view=shared_apps`,
+    async ({ context }) => {
+      const state = {
+        saved: null,
+        allowOrgOverride: true,
+        puts: [],
+        deletes: [],
+        settingsPuts: [],
+      };
+      await pm.aiToolsetsOAuth.stubOperatorApi(context, state);
+      await pm.aiToolsetsOAuth.openSharedAppsTab();
+
+      await pm.aiToolsetsOAuth.expectSlackStatus(NOT_CONFIGURED);
+      await pm.aiToolsetsOAuth.expectSharedAppsRedirectUri(
+        pm.aiToolsetsOAuth.callbackUrl(),
       );
-      const tab = page.locator('[data-test="ai-shared-apps-tab"]');
-      // Without the _meta org in this environment the view does not exist, as in any other org.
-      test.skip(
-        !(await tab.waitFor({ timeout: 30000 }).then(
-          () => true,
-          () => false,
-        )),
-        "the _meta org is not available to this user",
+      await pm.aiToolsetsOAuth.expectSharedAppsRegionNote(REGION_NOTE);
+
+      await pm.aiToolsetsOAuth.clickSlackEdit();
+      await pm.aiToolsetsOAuth.expectSharedAppAuthorizeUrl(
+        pm.aiToolsetsOAuth.stub.slackAuthorizeUrl,
       );
+      await pm.aiToolsetsOAuth.fillSharedAppCredentials(
+        "stub-client",
+        "stub-secret",
+      );
+      await pm.aiToolsetsOAuth.clickSharedAppSave();
 
-      await expect(
-        page.locator('[data-test="ai-shared-app-slack-status"]'),
-      ).toHaveText("Not configured");
-      await expect(
-        page.locator('[data-test="ai-shared-apps-redirect-uri"] input'),
-      ).toHaveValue(`${baseUrl()}/web/ai/toolsets/oauth/callback`);
-      await expect(
-        page.locator('[data-test="ai-shared-apps-region-note"]'),
-      ).toBeVisible();
-
-      await page.locator('[data-test="ai-shared-app-slack-edit"]').click();
-      await expect(
-        page.locator('[data-test="ai-shared-app-authorize-url"] input'),
-      ).toHaveValue(SLACK_AUTHORIZE);
-      await page
-        .locator('[data-test="ai-shared-app-client-id"] input')
-        .fill("stub-client");
-      await page
-        .locator('[data-test="ai-shared-app-client-secret"] input')
-        .fill("stub-secret");
-      await page.locator('[data-test="ai-shared-app-save"]').click();
-
-      await expect(
-        page.locator('[data-test="ai-shared-app-slack-status"]'),
-      ).toHaveText("Configured", { timeout: 15000 });
-      expect(state.saved).toMatchObject({
+      await pm.aiToolsetsOAuth.expectSlackStatus(CONFIGURED);
+      await pm.aiToolsetsOAuth.expectToastText(SAVED_TOAST);
+      await pm.aiToolsetsOAuth.expectSlackFormHidden();
+      expect(state.puts).toHaveLength(1);
+      expect(state.puts[0]).toMatchObject({
         client_id: "stub-client",
         client_secret: "stub-secret",
-        authorize_url: SLACK_AUTHORIZE,
+        authorize_url: pm.aiToolsetsOAuth.stub.slackAuthorizeUrl,
+        token_url: pm.aiToolsetsOAuth.stub.slackTokenUrl,
       });
+      expect(state.deletes).toEqual([]);
+    },
+  );
+
+  test(
+    "the operator deletes a configured app after confirming",
+    {
+      tag: ["@ai-toolsets-shared-apps", "@P1"],
+    },
+    async ({ context }) => {
+      const state = {
+        saved: { client_id: "stub-client" },
+        allowOrgOverride: true,
+        puts: [],
+        deletes: [],
+        settingsPuts: [],
+      };
+      await pm.aiToolsetsOAuth.stubOperatorApi(context, state);
+      await pm.aiToolsetsOAuth.openSharedAppsTab();
+      await pm.aiToolsetsOAuth.expectSlackStatus(CONFIGURED);
+
+      await pm.aiToolsetsOAuth.clickSlackDelete();
+      await pm.aiToolsetsOAuth.expectConfirmDialogText(DELETE_TITLE);
+      await pm.aiToolsetsOAuth.clickConfirmDialogPrimary();
+
+      await pm.aiToolsetsOAuth.expectSlackStatus(NOT_CONFIGURED);
+      await pm.aiToolsetsOAuth.expectSlackDeleteHidden();
+      await pm.aiToolsetsOAuth.expectToastText(DELETED_TOAST);
+      expect(state.deletes).toHaveLength(1);
+      expect(state.deletes[0]).toMatch(
+        /\/api\/_meta\/ai\/toolsets\/shared_apps\/slack$/,
+      );
+      expect(state.puts).toEqual([]);
+    },
+  );
+
+  test(
+    "cancelling an app edit sends nothing and keeps the app unconfigured",
+    {
+      tag: ["@ai-toolsets-shared-apps", "@P2"],
+    },
+    async ({ context }) => {
+      const state = {
+        saved: null,
+        allowOrgOverride: true,
+        puts: [],
+        deletes: [],
+        settingsPuts: [],
+      };
+      await pm.aiToolsetsOAuth.stubOperatorApi(context, state);
+      await pm.aiToolsetsOAuth.openSharedAppsTab();
+
+      await pm.aiToolsetsOAuth.clickSlackEdit();
+      await pm.aiToolsetsOAuth.fillSharedAppCredentials(
+        "stub-client",
+        "stub-secret",
+      );
+      await pm.aiToolsetsOAuth.clickSharedAppCancel();
+
+      await pm.aiToolsetsOAuth.expectSlackFormHidden();
+      await pm.aiToolsetsOAuth.expectSlackStatus(NOT_CONFIGURED);
+      expect(state.puts).toEqual([]);
+      expect(state.saved).toBeNull();
+    },
+  );
+
+  test(
+    "turning off Allow orgs to use their own app saves the setting",
+    {
+      tag: ["@ai-toolsets-shared-apps", "@P2"],
+    },
+    async ({ context }) => {
+      const state = {
+        saved: null,
+        allowOrgOverride: true,
+        puts: [],
+        deletes: [],
+        settingsPuts: [],
+      };
+      await pm.aiToolsetsOAuth.stubOperatorApi(context, state);
+      await pm.aiToolsetsOAuth.openSharedAppsTab();
+      await pm.aiToolsetsOAuth.expectAllowOverrideChecked(true);
+
+      await pm.aiToolsetsOAuth.toggleAllowOverride();
+
+      await expect
+        .poll(() => state.settingsPuts, { timeout: 15000 })
+        .toEqual([{ allow_org_override: false }]);
+      await pm.aiToolsetsOAuth.expectAllowOverrideChecked(false);
+      expect(state.puts).toEqual([]);
     },
   );
 
@@ -166,34 +173,20 @@ test.describe("AI Toolsets shared OAuth apps", { tag: "@enterprise" }, () => {
     {
       tag: ["@ai-toolsets-shared-apps", "@P1"],
     },
-    async ({ page, context }) => {
-      await stubAvailable(context);
+    async ({ context }) => {
       const created = [];
-      await context.route(`**/api/${orgId()}/ai/toolsets`, (route) => {
-        if (route.request().method() !== "POST") return route.fallback();
-        created.push(route.request().postDataJSON());
-        return route.fulfill({ json: { id: TOOLSET_ID } });
+      await pm.aiToolsetsOAuth.stubAvailable(context, {
+        allowOrgOverride: true,
+        presets: ["slack"],
       });
-      await page.goto(
-        `${baseUrl()}/web/settings/ai_toolsets?org_identifier=${orgId()}&action=add&preset=slack`,
-      );
+      await pm.aiToolsetsOAuth.stubToolsetCreate(context, created);
+      await pm.aiToolsetsOAuth.openAddPreset("slack");
 
-      await expect(
-        page.locator('[data-test="ai-toolset-oauth-app-shared"]'),
-      ).toBeVisible({
-        timeout: 30000,
-      });
-      for (const field of [
-        "authorize-url",
-        "token-url",
-        "client-id",
-        "client-secret",
-      ])
-        await expect(
-          page.locator(`[data-test="ai-toolset-${field}"]`),
-        ).toHaveCount(0);
+      await pm.aiToolsetsOAuth.expectSharedAppNote(SHARED_NOTE);
+      await pm.aiToolsetsOAuth.expectOwnAppFieldsHidden();
+      await pm.aiToolsetsOAuth.expectRedirectUriHidden();
 
-      await page.locator('[data-test="ai-toolset-save-btn"]').click();
+      await pm.aiToolsetsOAuth.clickSave();
       await expect.poll(() => created.length, { timeout: 15000 }).toBe(1);
       expect(created[0].data.auth).toEqual({
         type: "oauth_authorization_code",
@@ -204,67 +197,113 @@ test.describe("AI Toolsets shared OAuth apps", { tag: "@enterprise" }, () => {
   );
 
   test(
+    "with no shared app and overrides off, Slack needs an administrator and cannot be saved",
+    {
+      tag: ["@ai-toolsets-shared-apps", "@P1"],
+    },
+    async ({ context }) => {
+      const created = [];
+      await pm.aiToolsetsOAuth.stubAvailable(context, {
+        allowOrgOverride: false,
+        presets: [],
+      });
+      await pm.aiToolsetsOAuth.stubToolsetCreate(context, created);
+      await pm.aiToolsetsOAuth.openAddPreset("slack");
+
+      await pm.aiToolsetsOAuth.expectNeedsAdmin(NEEDS_ADMIN);
+      await pm.aiToolsetsOAuth.expectUseOwnHidden();
+      await pm.aiToolsetsOAuth.expectOwnAppFieldsHidden();
+      await pm.aiToolsetsOAuth.expectSaveDisabled();
+      expect(created).toEqual([]);
+    },
+  );
+
+  test(
+    "Use our own app swaps the installation app for the org's own client fields",
+    {
+      tag: ["@ai-toolsets-shared-apps", "@P2"],
+    },
+    async ({ context }) => {
+      const created = [];
+      await pm.aiToolsetsOAuth.stubAvailable(context, {
+        allowOrgOverride: true,
+        presets: ["slack"],
+      });
+      await pm.aiToolsetsOAuth.stubToolsetCreate(context, created);
+      await pm.aiToolsetsOAuth.openAddPreset("slack");
+      await pm.aiToolsetsOAuth.expectSharedAppNote(SHARED_NOTE);
+
+      await pm.aiToolsetsOAuth.clickUseOwnApp();
+
+      await pm.aiToolsetsOAuth.expectOwnAppFieldsVisible();
+      await pm.aiToolsetsOAuth.expectSharedAppNoteHidden();
+      await pm.aiToolsetsOAuth.expectUseSharedVisible();
+      await pm.aiToolsetsOAuth.expectRedirectUri(
+        pm.aiToolsetsOAuth.callbackUrl(),
+      );
+
+      await pm.aiToolsetsOAuth.fillOwnAppCredentials(
+        "stub-own-client",
+        "stub-own-secret",
+      );
+      await pm.aiToolsetsOAuth.clickSave();
+      await expect.poll(() => created.length, { timeout: 15000 }).toBe(1);
+      expect(created[0].data.auth).toMatchObject({
+        type: "oauth_authorization_code",
+        authorize_url: pm.aiToolsetsOAuth.stub.slackAuthorizeUrl,
+        client_id: "stub-own-client",
+        client_secret: "stub-own-secret",
+      });
+      expect(created[0].data.auth).not.toHaveProperty("app");
+    },
+  );
+
+  test(
     "Connect reaches the stub authorize URL",
     {
       tag: ["@ai-toolsets-shared-apps", "@P1"],
     },
-    async ({ page, context }) => {
-      await stubAvailable(context);
+    async ({ context }) => {
       const state = { connected: false, exchanges: [], authorizeHits: [] };
-      const api = `**/api/${orgId()}/ai/toolsets/${TOOLSET_ID}`;
-      await context.route(api, (route) =>
-        route.request().method() === "GET"
-          ? route.fulfill({ json: sharedToolsetRecord(state.connected) })
-          : route.fallback(),
-      );
-      await context.route(`${api}/oauth/start`, (route) =>
-        route.fulfill({
-          json: { authorize_url: `${SLACK_AUTHORIZE}?state=stub-state` },
-        }),
-      );
-      await context.route(`${api}/oauth/exchange`, (route) => {
-        state.exchanges.push(route.request().postDataJSON());
-        state.connected = true;
-        return route.fulfill({
-          json: { connected_as: "stub-bot@example.com" },
-        });
+      await pm.aiToolsetsOAuth.stubAvailable(context, {
+        allowOrgOverride: true,
+        presets: ["slack"],
       });
-      // The stub vendor: records the visit, then sends the browser back to the redirect URI.
-      await context.route("https://slack.com/oauth/**", (route) => {
-        state.authorizeHits.push(route.request().url());
-        return route.fulfill({
-          status: 302,
-          headers: {
-            location: `${baseUrl()}/web/ai/toolsets/oauth/callback?code=stub-code&state=stub-state`,
-          },
-        });
-      });
-      await page.goto(
-        `${baseUrl()}/web/settings/ai_toolsets?org_identifier=${orgId()}&action=edit&id=${TOOLSET_ID}`,
+      await pm.aiToolsetsOAuth.stubSharedToolsetApi(context, state);
+      await pm.aiToolsetsOAuth.openToolset(
+        pm.aiToolsetsOAuth.stub.sharedToolsetId,
       );
 
-      await expect(
-        page.locator('[data-test="ai-toolset-oauth-app-shared"]'),
-      ).toBeVisible({
-        timeout: 30000,
-      });
-      await expect(
-        page.locator('[data-test="ai-toolset-oauth-redirect-uri"]'),
-      ).toHaveCount(0);
+      await pm.aiToolsetsOAuth.expectSharedAppNote(SHARED_NOTE);
+      await pm.aiToolsetsOAuth.expectRedirectUriHidden();
 
-      const popup = page.waitForEvent("popup");
-      await page.locator('[data-test="ai-toolset-oauth-connect"]').click();
-      await popup;
+      await pm.aiToolsetsOAuth.clickConnectAndWaitForPopup();
 
-      await expect(
-        page.locator('[data-test="ai-toolset-oauth-connected-as"]'),
-      ).toHaveText("Connected as stub-bot@example.com", { timeout: 15000 });
+      await pm.aiToolsetsOAuth.expectConnectedAs(
+        "Connected as stub-bot@example.com",
+      );
       expect(state.authorizeHits).toEqual([
-        `${SLACK_AUTHORIZE}?state=stub-state`,
+        `${pm.aiToolsetsOAuth.stub.slackAuthorizeUrl}?state=stub-state`,
       ]);
       expect(state.exchanges).toEqual([
         { code: "stub-code", state: "stub-state" },
       ]);
+    },
+  );
+
+  test(
+    "an org other than _meta opening view=shared_apps gets the toolset list, not the shared apps tab",
+    {
+      tag: ["@ai-toolsets-shared-apps", "@P2"],
+    },
+    async ({ context }) => {
+      const sharedAppsReads = [];
+      await pm.aiToolsetsOAuth.stubOrgSharedAppsRead(context, sharedAppsReads);
+
+      await pm.aiToolsetsOAuth.openSharedAppsViewInOrg();
+
+      await pm.aiToolsetsOAuth.expectSharedAppsTabAbsent();
+      expect(sharedAppsReads).toEqual([]);
     },
   );
 });

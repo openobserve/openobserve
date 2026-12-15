@@ -6,136 +6,128 @@ const { test, expect, navigateToBase } = require('../utils/enhanced-baseFixtures
 const testLogger = require('../utils/test-logger.js');
 const PageManager = require('../../pages/page-manager.js');
 
-const TOOLSET_ID = 'ts_oauth_stub';
-const STUB_AUTHORIZE = 'https://stub-idp.example/oauth/authorize';
-
-const orgId = () => process.env['ORGNAME'] || 'default';
-const baseUrl = () => process.env['ZO_BASE_URL'] || 'http://localhost:5080';
-
-const toolsetRecord = (connected) => ({
-    id: TOOLSET_ID,
-    name: 'oauth-stub',
-    kind: 'mcp',
-    description: 'Stub authorization server',
-    needs_credentials: false,
-    data: {
-        url: 'https://mcp.stub-idp.example/mcp',
-        timeout_seconds: 30,
-        headers: {},
-        auth: {
-            type: 'oauth_authorization_code',
-            authorize_url: STUB_AUTHORIZE,
-            token_url: 'https://stub-idp.example/oauth/token',
-            client_id: 'stub-client',
-            client_secret: '***',
-            ...(connected
-                ? {
-                      connected_as: 'stub-bot@example.com',
-                      access_token: '***',
-                      refresh_token: '***',
-                  }
-                : {}),
-        },
-    },
-});
-
-/** Fulfills the toolset, redirect-URI and oauth/* calls; `state` records what the opener posts. */
-async function stubToolsetApi(context, state, callbackQuery) {
-    const api = `**/api/${orgId()}/ai/toolsets`;
-    await context.route(`${api}/${TOOLSET_ID}`, (route) =>
-        route.request().method() === 'GET'
-            ? route.fulfill({ json: toolsetRecord(state.connected) })
-            : route.fallback(),
-    );
-    await context.route(`${api}/oauth/redirect_uri`, (route) =>
-        route.fulfill({
-            json: { redirect_uri: `${baseUrl()}/web/ai/toolsets/oauth/callback` },
-        }),
-    );
-    await context.route(`${api}/${TOOLSET_ID}/oauth/start`, (route) =>
-        route.fulfill({
-            json: { authorize_url: `${STUB_AUTHORIZE}?client_id=stub-client&state=stub-state` },
-        }),
-    );
-    await context.route(`${api}/${TOOLSET_ID}/oauth/exchange`, (route) => {
-        state.exchanges.push(route.request().postDataJSON());
-        state.connected = true;
-        return route.fulfill({ json: { connected_as: 'stub-bot@example.com' } });
-    });
-    // The stub authorization server: sends the browser back to the redirect URI.
-    await context.route('https://stub-idp.example/**', (route) =>
-        route.fulfill({
-            status: 302,
-            headers: { location: `${baseUrl()}/web/ai/toolsets/oauth/callback?${callbackQuery}` },
-        }),
-    );
-}
-
-async function openToolset(page) {
-    await page.goto(
-        `${baseUrl()}/web/settings/ai_toolsets?org_identifier=${orgId()}&action=edit&id=${TOOLSET_ID}`,
-    );
-    await expect(page.locator('[data-test="ai-toolset-oauth-connection"]')).toBeVisible({
-        timeout: 30000,
-    });
-}
+// Expected copy, from aiToolset.oauth.* in web/src/locales/languages/en-US.json.
+const CONNECTED_AS = 'Connected as stub-bot@example.com';
+const CONNECTED_TOAST = 'Toolset connected';
+const DISCONNECTED_TOAST = 'Toolset disconnected in this region';
+const AUTHORIZATION_DENIED = 'Access was not granted. Choose Connect to try again.';
+const EXCHANGE_FAILED = 'The authorization could not be completed. Please try again.';
+const POPUP_CLOSED = 'The authorization window was closed before the connection finished.';
+const RECONNECT_REQUIRED = 'Reconnect required: the vendor rejected the saved connection.';
+const REGION_NOTE =
+    'Connection state is per region. Connect and Disconnect apply to this region only; connect each region on its own.';
 
 test.describe('AI Toolsets OAuth Connect popup', { tag: '@enterprise' }, () => {
-    test.describe.configure({ mode: 'serial' });
+    test.describe.configure({ mode: 'parallel' });
     let pm;
-    let available;
 
     test.beforeEach(async ({ page }, testInfo) => {
         testLogger.testStart(testInfo.title, testInfo.file);
         await navigateToBase(page);
         pm = new PageManager(page);
-        if (available === undefined) {
-            available = await pm.aiToolsetsFormValidation.navigateToAiToolsets();
-        }
-        test.skip(!available, 'AI Toolsets is an enterprise-only feature — absent in the OSS build');
+        await pm.aiToolsetsOAuth.openAiToolsetsList();
     });
 
     test('Connect opens the vendor popup, posts the code back and shows who is connected', {
         tag: ['@ai-toolsets-oauth-connect', '@P1'],
-    }, async ({ page, context }) => {
-        const state = { connected: false, exchanges: [] };
-        await stubToolsetApi(context, state, 'code=stub-code&state=stub-state');
-        await openToolset(page);
+    }, async ({ context }) => {
+        const state = { connected: false, reconnectRequired: false, exchanges: [], disconnects: [] };
+        await pm.aiToolsetsOAuth.stubToolsetApi(context, state, { callbackQuery: 'code=stub-code&state=stub-state' });
+        await pm.aiToolsetsOAuth.openToolset();
 
-        await expect(page.locator('[data-test="ai-toolset-oauth-not-connected"]')).toBeVisible();
-        await expect(page.locator('[data-test="ai-toolset-oauth-redirect-uri"] input')).toHaveValue(
-            `${baseUrl()}/web/ai/toolsets/oauth/callback`,
-        );
-        await expect(page.locator('[data-test="ai-toolset-oauth-region-note"]')).toBeVisible();
+        await pm.aiToolsetsOAuth.expectNotConnected();
+        await pm.aiToolsetsOAuth.expectRedirectUri(pm.aiToolsetsOAuth.callbackUrl());
+        await pm.aiToolsetsOAuth.expectRegionNote(REGION_NOTE);
+        await pm.aiToolsetsOAuth.expectNoReconnectRequired();
 
-        const popup = page.waitForEvent('popup');
-        await page.locator('[data-test="ai-toolset-oauth-connect"]').click();
-        await popup;
+        await pm.aiToolsetsOAuth.clickConnectAndWaitForPopup();
 
-        await expect(page.locator('[data-test="ai-toolset-oauth-connected-as"]')).toHaveText(
-            'Connected as stub-bot@example.com',
-            { timeout: 15000 },
-        );
+        await pm.aiToolsetsOAuth.expectConnectedAs(CONNECTED_AS);
+        await pm.aiToolsetsOAuth.expectToastText(CONNECTED_TOAST);
         expect(state.exchanges).toEqual([{ code: 'stub-code', state: 'stub-state' }]);
-        await expect(page.locator('[data-test="ai-toolset-oauth-reconnect"]')).toBeVisible();
-        await expect(page.locator('[data-test="ai-toolset-oauth-disconnect"]')).toBeVisible();
+        await pm.aiToolsetsOAuth.expectReconnectAndDisconnectVisible();
+        testLogger.info('Connect exchanged the code once and shows the connected account');
     });
 
     test('a denial in the popup exchanges nothing and leaves the toolset unconnected', {
         tag: ['@ai-toolsets-oauth-connect', '@P2'],
-    }, async ({ page, context }) => {
-        const state = { connected: false, exchanges: [] };
-        await stubToolsetApi(context, state, 'error=access_denied');
-        await openToolset(page);
+    }, async ({ context }) => {
+        const state = { connected: false, reconnectRequired: false, exchanges: [], disconnects: [] };
+        await pm.aiToolsetsOAuth.stubToolsetApi(context, state, { callbackQuery: 'error=access_denied' });
+        await pm.aiToolsetsOAuth.openToolset();
 
-        const popup = page.waitForEvent('popup');
-        await page.locator('[data-test="ai-toolset-oauth-connect"]').click();
-        await popup;
+        await pm.aiToolsetsOAuth.clickConnectAndWaitForPopup();
 
-        await expect(page.locator('[data-test="o-toast-message"]').first()).toBeVisible({
-            timeout: 15000,
-        });
+        await pm.aiToolsetsOAuth.expectToastText(AUTHORIZATION_DENIED);
         expect(state.exchanges).toEqual([]);
-        await expect(page.locator('[data-test="ai-toolset-oauth-not-connected"]')).toBeVisible();
+        await pm.aiToolsetsOAuth.expectNotConnected();
+    });
+
+    test('a failed code exchange shows the exchange error and leaves the toolset unconnected', {
+        tag: ['@ai-toolsets-oauth-connect', '@P2'],
+    }, async ({ context }) => {
+        const state = { connected: false, reconnectRequired: false, exchanges: [], disconnects: [] };
+        await pm.aiToolsetsOAuth.stubToolsetApi(context, state, {
+            callbackQuery: 'code=stub-code&state=stub-state',
+            exchangeStatus: 500,
+        });
+        await pm.aiToolsetsOAuth.openToolset();
+
+        await pm.aiToolsetsOAuth.clickConnectAndWaitForPopup();
+
+        await pm.aiToolsetsOAuth.expectToastText(EXCHANGE_FAILED);
+        expect(state.exchanges).toEqual([{ code: 'stub-code', state: 'stub-state' }]);
+        await pm.aiToolsetsOAuth.expectNotConnected();
+        await pm.aiToolsetsOAuth.expectConnectEnabled();
+    });
+
+    test('closing the popup before sign-in finishes warns and exchanges nothing', {
+        tag: ['@ai-toolsets-oauth-connect', '@P2'],
+    }, async ({ context }) => {
+        const state = { connected: false, reconnectRequired: false, exchanges: [], disconnects: [] };
+        await pm.aiToolsetsOAuth.stubToolsetApi(context, state, { vendor: 'stay' });
+        await pm.aiToolsetsOAuth.openToolset();
+
+        const popup = await pm.aiToolsetsOAuth.clickConnectAndWaitForPopup();
+        await pm.aiToolsetsOAuth.closePopupOnSignInPage(popup);
+
+        await pm.aiToolsetsOAuth.expectToastText(POPUP_CLOSED);
+        expect(state.exchanges).toEqual([]);
+        await pm.aiToolsetsOAuth.expectNotConnected();
+        await pm.aiToolsetsOAuth.expectConnectEnabled();
+    });
+
+    test('Disconnect posts oauth/disconnect and shows the toolset as not connected', {
+        tag: ['@ai-toolsets-oauth-connect', '@P1'],
+    }, async ({ context }) => {
+        const state = { connected: true, reconnectRequired: false, exchanges: [], disconnects: [] };
+        await pm.aiToolsetsOAuth.stubToolsetApi(context, state);
+        await pm.aiToolsetsOAuth.openToolset();
+        await pm.aiToolsetsOAuth.expectConnectedAs(CONNECTED_AS);
+
+        await pm.aiToolsetsOAuth.clickDisconnect();
+
+        await pm.aiToolsetsOAuth.expectNotConnected();
+        await pm.aiToolsetsOAuth.expectToastText(DISCONNECTED_TOAST);
+        expect(state.disconnects).toEqual(['POST']);
+        expect(state.exchanges).toEqual([]);
+    });
+
+    test('a rejected connection shows Reconnect required until Reconnect succeeds', {
+        tag: ['@ai-toolsets-oauth-connect', '@P2'],
+    }, async ({ context }) => {
+        const state = { connected: true, reconnectRequired: true, exchanges: [], disconnects: [] };
+        await pm.aiToolsetsOAuth.stubToolsetApi(context, state, { callbackQuery: 'code=stub-code&state=stub-state' });
+        await pm.aiToolsetsOAuth.openToolset();
+
+        await pm.aiToolsetsOAuth.expectReconnectRequired(RECONNECT_REQUIRED);
+        await pm.aiToolsetsOAuth.expectConnectedAs(CONNECTED_AS);
+
+        await pm.aiToolsetsOAuth.clickReconnectAndWaitForPopup();
+
+        await pm.aiToolsetsOAuth.expectNoReconnectRequired();
+        await pm.aiToolsetsOAuth.expectConnectedAs(CONNECTED_AS);
+        expect(state.exchanges).toEqual([{ code: 'stub-code', state: 'stub-state' }]);
+        expect(state.disconnects).toEqual([]);
     });
 });
