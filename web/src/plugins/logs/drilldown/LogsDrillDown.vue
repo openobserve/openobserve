@@ -23,11 +23,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   >
     <OSplitter
       :model-value="railInSplitter ? sidebarWidthModel : 0"
-      :limits="railInSplitter ? SPLITTER_LIMITS : [0, 0]"
+      :limits="railInSplitter ? RAIL_LIMITS : [0, 0]"
       :disable="!railInSplitter"
       class="h-full min-w-0 flex-1"
       separator-class="field-list-separator"
-      :separator-style="SEPARATOR_STYLE"
+      :separator-style="RAIL_SEPARATOR_STYLE"
       @update:model-value="onSidebarWidth"
     >
       <template #before>
@@ -45,7 +45,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <template #after>
         <div class="flex h-full min-h-0 min-w-0 flex-col">
           <div
-            class="border-card-glass-border bg-card-glass-bg flex min-h-9 shrink-0 items-center gap-1.5 border-b pe-1.5 max-lg:flex-wrap"
+            class="border-card-glass-border bg-card-glass-bg @container flex min-h-9 shrink-0 flex-wrap items-center gap-1.5 border-b pe-1.5"
           >
             <OButton
               variant="outline"
@@ -131,86 +131,99 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 </ODropdownGroup>
               </template>
             </ODropdown>
-            <span
+            <!-- Side panels narrow this pane, not the viewport, so the breakpoints are container queries. -->
+            <div
               v-if="selectedRule && !awaitingWindow"
-              ref="selectedChipRef"
-              data-test="logs-drilldown-selected-chip"
-              class="border-drilldown-selection/50 bg-drilldown-selection/15 text-text-heading rounded-default flex h-6 min-w-0 items-center gap-1.5 overflow-hidden border px-2 text-xs font-medium whitespace-nowrap"
-              @pointerenter="measureChips"
-              @focusin="measureChips"
+              data-test="logs-drilldown-chips"
+              class="flex min-w-0 flex-1 items-center gap-1.5 max-lg:contents @max-[45rem]:order-last @max-[45rem]:basis-full @max-[45rem]:flex-wrap @max-[45rem]:ps-1.5 @max-[45rem]:pb-1.5"
             >
-              <OTooltip side="bottom">
-                <template #content>
-                  <div
-                    v-if="chipCut.selected"
-                    class="font-mono"
-                    data-test="logs-drilldown-selected-chip-full"
-                  >
-                    {{ selectedRule }}
-                  </div>
-                  <div v-if="chipCut.selected && selectionCount">{{ selectionCount }}</div>
-                  <div>{{ t("drillDown.dragToSelect") }}</div>
-                </template>
-              </OTooltip>
-              <span class="bg-drilldown-selection size-2 shrink-0 rounded-full" />
-              <span class="shrink-0">{{ t("drillDown.selection") }}</span>
-              <span class="text-text-secondary shrink-0">{{ raw("·") }}</span>
               <span
-                role="button"
-                tabindex="0"
-                data-test="logs-drilldown-selected-rule"
-                class="min-w-12 cursor-pointer font-mono hover:underline"
-                @click="compareOpen = true"
-                @keydown.enter.prevent="compareOpen = true"
+                ref="selectedChipRef"
+                data-test="logs-drilldown-selected-chip"
+                class="border-drilldown-selection/50 bg-drilldown-selection/15 text-text-heading rounded-default flex h-6 max-w-96 min-w-0 items-center gap-1.5 overflow-hidden border px-2 text-xs font-medium whitespace-nowrap"
+                @pointerenter="measureChips"
+                @focusin="measureChips"
               >
-                <OTruncatedText as="div" :tooltip="false">{{ selectedRule }}</OTruncatedText>
-              </span>
-              <template v-if="selectionCount">
-                <span class="text-text-secondary shrink-0 max-xl:hidden">{{ raw("·") }}</span>
-                <span class="shrink-0 tabular-nums max-xl:hidden">{{ selectionCount }}</span>
-              </template>
-              <OButton
-                v-if="hasManualSelection"
-                variant="ghost"
-                size="icon-chip"
-                class="-me-1 size-4!"
-                data-test="logs-drilldown-strip-clear"
-                :aria-label="t('drillDown.clearSelection')"
-                @click="clearManualSelection"
-              >
-                <OIcon name="close" size="xs" />
-                <OTooltip :content="t('drillDown.clearSelection')" side="bottom" />
-              </OButton>
-            </span>
-            <span
-              v-if="baselineRule && !awaitingWindow"
-              ref="baselineChipRef"
-              data-test="logs-drilldown-baseline-chip"
-              class="border-drilldown-baseline/50 bg-drilldown-baseline/15 text-text-heading rounded-default flex h-6 max-w-96 min-w-0 items-center gap-1.5 overflow-hidden border px-2 text-xs font-medium whitespace-nowrap"
-              @pointerenter="measureChips"
-              @focusin="measureChips"
-            >
-              <OTooltip side="bottom" :disabled="!chipCut.baseline">
-                <template #content>
-                  <div class="font-mono" data-test="logs-drilldown-baseline-chip-full">
-                    {{ baselineRule }}
-                  </div>
-                  <div v-if="baselineCount">{{ baselineCount }}</div>
+                <OTooltip side="bottom">
+                  <template #content>
+                    <div
+                      v-if="chipCut.selected"
+                      class="font-mono"
+                      data-test="logs-drilldown-selected-chip-full"
+                    >
+                      {{ selectedRule }}
+                    </div>
+                    <div v-if="chipCut.selected && selectionCount">{{ selectionCount }}</div>
+                    <div>{{ t("drillDown.dragToSelect") }}</div>
+                  </template>
+                </OTooltip>
+                <span class="bg-drilldown-selection size-2 shrink-0 rounded-full" />
+                <span class="shrink-0">{{ t("drillDown.selection") }}</span>
+                <span class="text-text-secondary shrink-0">{{ raw("·") }}</span>
+                <span
+                  role="button"
+                  tabindex="0"
+                  data-test="logs-drilldown-selected-rule"
+                  class="max-w-80 min-w-12 cursor-pointer font-mono hover:underline"
+                  @click="compareOpen = true"
+                  @keydown.enter.prevent="compareOpen = true"
+                >
+                  <OTruncatedText as="div" :tooltip="false">{{ selectedRule }}</OTruncatedText>
+                </span>
+                <template v-if="selectionCount">
+                  <span class="text-text-secondary shrink-0 @max-[58rem]:hidden">{{
+                    raw("·")
+                  }}</span>
+                  <span class="shrink-0 tabular-nums @max-[58rem]:hidden">{{
+                    selectionCount
+                  }}</span>
                 </template>
-              </OTooltip>
-              <span class="bg-drilldown-baseline size-2 shrink-0 rounded-full" />
-              <span class="shrink-0">{{ t("drillDown.baseline") }}</span>
-              <span class="text-text-secondary shrink-0">{{ raw("·") }}</span>
-              <OTruncatedText as="div" class="max-w-80 min-w-12" :tooltip="false">{{
-                baselineRule
-              }}</OTruncatedText>
-              <template v-if="baselineCount">
-                <span class="text-text-secondary shrink-0 max-xl:hidden">{{ raw("·") }}</span>
-                <span class="shrink-0 tabular-nums max-xl:hidden">{{ baselineCount }}</span>
-              </template>
-            </span>
-            <span class="flex-1" />
-            <slot v-if="!awaitingWindow" name="header-end" />
+                <OButton
+                  v-if="hasManualSelection"
+                  variant="ghost"
+                  size="icon-chip"
+                  class="-me-1 size-4!"
+                  data-test="logs-drilldown-strip-clear"
+                  :aria-label="t('drillDown.clearSelection')"
+                  @click="clearManualSelection"
+                >
+                  <OIcon name="close" size="xs" />
+                  <OTooltip :content="t('drillDown.clearSelection')" side="bottom" />
+                </OButton>
+              </span>
+              <span
+                ref="baselineChipRef"
+                data-test="logs-drilldown-baseline-chip"
+                class="border-drilldown-baseline/50 bg-drilldown-baseline/15 text-text-heading rounded-default flex h-6 max-w-96 min-w-0 items-center gap-1.5 overflow-hidden border px-2 text-xs font-medium whitespace-nowrap"
+                @pointerenter="measureChips"
+                @focusin="measureChips"
+              >
+                <OTooltip side="bottom" :disabled="!chipCut.baseline">
+                  <template #content>
+                    <div class="font-mono" data-test="logs-drilldown-baseline-chip-full">
+                      {{ baselineRule }}
+                    </div>
+                    <div v-if="baselineCount">{{ baselineCount }}</div>
+                  </template>
+                </OTooltip>
+                <span class="bg-drilldown-baseline size-2 shrink-0 rounded-full" />
+                <span class="shrink-0">{{ t("drillDown.baseline") }}</span>
+                <span class="text-text-secondary shrink-0">{{ raw("·") }}</span>
+                <OTruncatedText as="div" class="max-w-80 min-w-12" :tooltip="false">{{
+                  baselineRule
+                }}</OTruncatedText>
+                <template v-if="baselineCount">
+                  <span class="text-text-secondary shrink-0 @max-[58rem]:hidden">{{
+                    raw("·")
+                  }}</span>
+                  <span class="shrink-0 tabular-nums @max-[58rem]:hidden">{{ baselineCount }}</span>
+                </template>
+              </span>
+            </div>
+            <span class="flex-1 lg:hidden" />
+            <div v-if="!awaitingWindow && $slots['header-end']" class="ms-auto flex shrink-0">
+              <slot name="header-end" />
+            </div>
           </div>
 
           <div
@@ -453,6 +466,12 @@ import OBadge from "@/lib/core/Badge/OBadge.vue";
 import QueryErrorState from "@/components/common/QueryErrorState.vue";
 import EmptyStateActionCard from "@/lib/core/EmptyState/EmptyStateActionCard.vue";
 import { errorMessage } from "./drilldownFormat";
+import {
+  RAIL_DEFAULT_WIDTH,
+  RAIL_LIMITS,
+  RAIL_SEPARATOR_STYLE,
+  railFieldNames,
+} from "./drilldownRail";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
 import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
@@ -747,7 +766,7 @@ const presentSlots = computed<GridSlot[]>(() =>
   ].sort(byRank),
 );
 
-// Empty ones keep their place in the count, so hiding one never pulls in (and queries) the next.
+// Laid out only on Load more, since the loaded rows show these fields hold mostly nothing.
 const absentSlots = computed<GridSlot[]>(() =>
   [
     ...filteredRows.value
@@ -772,9 +791,8 @@ const slots = computed<GridSlot[]>(() => {
         .map((field) => ({ field, row: null })),
     ].sort(byRank);
   }
-  const absent = absentSlots.value
-    .slice(0, absentShown.value)
-    .filter((slot) => slot.row === null || !hasNoData(slot.row));
+  // Fields Load more laid out stay as "No data" panels, so the grid never shrinks under the reader.
+  const absent = absentSlots.value.slice(0, absentShown.value);
   return [...presentSlots.value.slice(0, visibleCount.value), ...absent];
 });
 
@@ -885,15 +903,8 @@ const loadingShells = computed<{ key: string; title: I18nText }[]>(() => {
   }));
 });
 
-const SPLITTER_LIMITS: [number, number] = [15, 40];
-const SEPARATOR_STYLE = {
-  width: "0.625rem",
-  marginLeft: "-0.3125rem",
-  marginRight: "-0.3125rem",
-  zIndex: "10",
-};
 const sidebarOpen = ref(true);
-const splitterModel = ref(22);
+const splitterModel = ref(RAIL_DEFAULT_WIDTH);
 // The host's field-list width, when given, so switching between its tabs never moves the sidebar edge.
 const sidebarWidthModel = computed(() => props.sidebarWidth ?? splitterModel.value);
 // A phone has no room beside the panels, so the rail moves into a drawer that starts closed.
@@ -935,10 +946,7 @@ const dimensionItems = computed<DrilldownDimensionItem[]>(() => {
   const ts = timestampColumn();
   const rowByField = new Map(state.value.rows.map((row) => [row.field, row]));
   const names = new Set(state.value.rows.map((row) => row.field));
-  for (const field of props.fields) {
-    if (field.label === true || field.name === ts || field.name.startsWith("_")) continue;
-    names.add(field.name);
-  }
+  for (const name of railFieldNames(props.fields, ts)) names.add(name);
   const items = [...names].map((field) => {
     const row = rowByField.get(field);
     let metric = "—";
@@ -1051,6 +1059,7 @@ const showEmpty = computed(
       ? filteredRows.value.length === 0 && waitingFields.value.length === 0
       : defaultCandidates.value.length === 0 &&
         waitingFields.value.length === 0 &&
+        absentShown.value === 0 &&
         (state.value.remainingFields ?? 0) === 0),
 );
 
