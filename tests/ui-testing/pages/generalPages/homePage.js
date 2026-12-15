@@ -950,6 +950,20 @@ export class HomePage {
         await this.homeRefreshButton.click();
     }
 
+    // The overview is cached for 30 s, so a just-seeded alert shows only after a reload past that window.
+    async openOverviewWithAlertBoxes() {
+        const boxes = this.page.locator('[data-test="overview-alerts-boxes"]');
+        let attempt = 0;
+        await expect(async () => {
+            if (attempt++ > 0) await this.page.reload();
+            await this.openHomeTab('overview');
+            await expect(boxes).toBeVisible({ timeout: 5000 });
+        }, 'the overview shows the seeded alert').toPass({
+            timeout: 90000,
+            intervals: [3000],
+        });
+    }
+
     /** The Alerts card's count boxes: critical, warning, incidents (enterprise) and failing. */
     async clickOverviewAlertsBox(key) {
         const box = this.page.locator(`[data-test="overview-alerts-box-${key}"]`);

@@ -46,8 +46,7 @@ test.describe('Overview alert boxes open the matching list filter (ENT#3479)', {
     testLogger.testStart(testInfo.title, testInfo.file);
     await navigateToBase(page);
     pm = new PageManager(page);
-    await pm.homePage.openHomeTab('overview');
-    await expect(page.locator('[data-test="overview-alerts-boxes"]')).toBeVisible({ timeout: 40000 });
+    await pm.homePage.openOverviewWithAlertBoxes();
   });
 
   for (const { box, tile } of BOXES) {

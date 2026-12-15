@@ -41,6 +41,20 @@ async function getDashboard(page, dashboardId, folder = 'default') {
   return body[`v${body.version}`] || body;
 }
 
+const storedStateTimelineDisplay = async (page, dashboardId) =>
+  (await getDashboard(page, dashboardId)).tabs[0].panels[0].config.state_timeline_display;
+
+const dashboardVariable = async (page, dashboardId, name) =>
+  (await getDashboard(page, dashboardId)).variables.list.find((v) => v.name === name);
+
+// A dashboard and panel title per tag, so a copy made by one test can never be picked up by the next.
+async function seedScopedVariablesDashboard(page, { tag, stamp, stream }) {
+  const panelId = `Panel_17055_${tag}`;
+  const panelTitle = `p17055_${tag}_${stamp}`;
+  const dashboardId = await createDashboard(page, scopedVariablesDashboard(`e2e_17055_${tag}_${stamp}`, stream, panelId, panelTitle));
+  return { dashboardId, panelId, panelTitle };
+}
+
 function histogramCountQuery(stream, where = '') {
   return {
     query: `SELECT histogram(_timestamp) as "x_axis_1", count(_timestamp) as "y_axis_1" FROM "${stream}" ${where} GROUP BY x_axis_1 ORDER BY x_axis_1 ASC`,
@@ -315,6 +329,9 @@ module.exports = {
   ingestLogRows,
   createDashboard,
   getDashboard,
+  storedStateTimelineDisplay,
+  dashboardVariable,
+  seedScopedVariablesDashboard,
   unknownStateTimelineDisplayDashboard,
   scopedVariablesDashboard,
   deleteDashboard,

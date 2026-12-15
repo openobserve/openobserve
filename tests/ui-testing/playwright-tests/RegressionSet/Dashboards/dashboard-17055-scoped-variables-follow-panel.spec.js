@@ -4,11 +4,11 @@ const testLogger = require('../../utils/test-logger.js');
 const { DashboardPanelScopePage } = require('../../../pages/dashboardPages/dashboard-panel-scope.js');
 const {
   ingestLogRows,
-  createDashboard,
   getDashboard,
+  dashboardVariable,
+  seedScopedVariablesDashboard,
   deleteDashboard,
   deleteLogStream,
-  scopedVariablesDashboard,
 } = require('../../utils/dashboard-seed-api.js');
 
 test.describe('Scoped dashboard variables follow a duplicated or moved panel (OSS#17055)', { tag: ['@dashboards', '@regression', '@P2'] }, () => {
@@ -18,8 +18,6 @@ test.describe('Scoped dashboard variables follow a duplicated or moved panel (OS
   const dashboardIds = [];
   let dashboardId;
   let scope;
-
-  const variable = async (page, name) => (await getDashboard(page, dashboardId)).variables.list.find((v) => v.name === name);
 
   test.beforeAll(async ({ browser }) => {
     const context = await browser.newContext({ storageState: 'playwright-tests/utils/auth/user.json' });
@@ -46,15 +44,6 @@ test.describe('Scoped dashboard variables follow a duplicated or moved panel (OS
     }
   });
 
-  // A dashboard and panel title per test, so a copy made by one test can never be picked up by the next.
-  const seed = async (page, tag) => {
-    const panelId = `Panel_17055_${tag}`;
-    const panelTitle = `p17055_${tag}_${stamp}`;
-    dashboardId = await createDashboard(page, scopedVariablesDashboard(`e2e_17055_${tag}_${stamp}`, stream, panelId, panelTitle));
-    dashboardIds.push(dashboardId);
-    return { panelId, panelTitle };
-  };
-
   test.beforeEach(async ({ page }, testInfo) => {
     testLogger.testStart(testInfo.title, testInfo.file);
     await navigateToBase(page);
@@ -62,19 +51,23 @@ test.describe('Scoped dashboard variables follow a duplicated or moved panel (OS
   });
 
   test('a duplicated panel is added to the panel-scoped variable, and the global one is untouched', async ({ page }) => {
-    const { panelId, panelTitle } = await seed(page, 'dup');
+    const { dashboardId: id, panelId, panelTitle } = await seedScopedVariablesDashboard(page, { tag: 'dup', stamp, stream });
+    dashboardId = id;
+    dashboardIds.push(id);
     await scope.openDashboardTab(dashboardId, 'default');
     await scope.duplicatePanel(panelTitle, dashboardId);
 
     const saved = await getDashboard(page, dashboardId);
     const copyIds = saved.tabs[0].panels.map((p) => p.id).filter((id) => id !== panelId);
     expect(copyIds, 'exactly one copy was added').toHaveLength(1);
-    expect((await variable(page, 'pv')).panels, 'the copy sees the panel-scoped variable').toContain(copyIds[0]);
-    expect((await variable(page, 'gv')).tabs, 'the global variable is not scoped to anything').toEqual([]);
+    expect((await dashboardVariable(page, dashboardId, 'pv')).panels, 'the copy sees the panel-scoped variable').toContain(copyIds[0]);
+    expect((await dashboardVariable(page, dashboardId, 'gv')).tabs, 'the global variable is not scoped to anything').toEqual([]);
   });
 
   test('a moved panel brings its tab- and panel-scoped variables to the new tab', async ({ page }) => {
-    const { panelId, panelTitle } = await seed(page, 'mv');
+    const { dashboardId: id, panelId, panelTitle } = await seedScopedVariablesDashboard(page, { tag: 'mv', stamp, stream });
+    dashboardId = id;
+    dashboardIds.push(id);
     await scope.openDashboardTab(dashboardId, 'default');
     await scope.movePanelToTab(panelTitle, 'Second', dashboardId);
 
@@ -82,14 +75,13 @@ test.describe('Scoped dashboard variables follow a duplicated or moved panel (OS
     const tab = (id) => saved.tabs.find((t) => t.tabId === id);
     expect(tab('t2').panels.map((p) => p.id), 'the panel is in tab t2').toEqual([panelId]);
     expect(tab('default').panels, 'and gone from the default tab').toHaveLength(0);
-    expect((await variable(page, 'tv')).tabs, 'tab-scoped variable gains the new tab').toContain('t2');
-    expect((await variable(page, 'pv')).tabs, 'panel-scoped variable gains the new tab').toContain('t2');
-    expect((await variable(page, 'gv')).tabs).toEqual([]);
+    expect((await dashboardVariable(page, dashboardId, 'tv')).tabs, 'tab-scoped variable gains the new tab').toContain('t2');
+    expect((await dashboardVariable(page, dashboardId, 'pv')).tabs, 'panel-scoped variable gains the new tab').toContain('t2');
+    expect((await dashboardVariable(page, dashboardId, 'gv')).tabs).toEqual([]);
 
     await scope.openDashboardTab(dashboardId, 't2');
     for (const name of ['gv', 'tv', 'pv']) await expect(scope.variableChip(name), `${name} chip on the new tab`).toBeVisible({ timeout: 30000 });
     await expect(scope.panelMenu(panelTitle), 'the moved panel renders on t2').toBeVisible({ timeout: 30000 });
-    await expect(page.locator('canvas').first(), 'the moved panel drew its chart').toBeVisible({ timeout: 30000 });
-    await expect(page.locator('[data-test="no-data"]'), 'the moved panel has data').toHaveCount(0);
+    await scope.expectPanelDrewChartWithData();
   });
 });

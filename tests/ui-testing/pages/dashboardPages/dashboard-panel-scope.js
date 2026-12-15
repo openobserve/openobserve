@@ -2,12 +2,16 @@
 
 import { expect } from "@playwright/test";
 import { getOrgIdentifier } from "../../playwright-tests/utils/cloud-auth.js";
+import DashboardPanelConfigs from "./dashboard-panel-configs";
 
 export class DashboardPanelScopePage {
   constructor(page) {
     this.page = page;
     this.moveDialog = page.locator('[data-test="single-panel-move-dialog"]');
     this.moveTabSelect = page.locator('[data-test="dashboard-tab-move-select"]');
+    this.sidebar = page.locator('[data-test="dashboard-sidebar"]');
+    this.chartCanvas = page.locator("canvas").first();
+    this.noData = page.locator('[data-test="no-data"]');
     this.moveConfirm = page.locator('[data-test="single-panel-move-dialog"] [data-test="o-dialog-primary-btn"]');
   }
 
@@ -46,6 +50,22 @@ export class DashboardPanelScopePage {
     const saved = this.page.waitForResponse((r) => this.isDashboardSave(r, dashboardId), { timeout: 30000 });
     await this.moveConfirm.click();
     expect((await saved).status(), "move saves the dashboard").toBe(200);
+  }
+
+  async openPanelConfig(dashboardId, panelId) {
+    const org = getOrgIdentifier() || "default";
+    await this.page.goto(
+      `${process.env.ZO_BASE_URL.replace(/\/$/, "")}/web/dashboards/add_panel?org_identifier=${org}&dashboard=${dashboardId}&panelId=${panelId}&folder=default&tab=default`,
+    );
+    await this.sidebar.waitFor({ state: "visible", timeout: 40000 });
+    const configs = new DashboardPanelConfigs(this.page);
+    await configs.openConfigPanel();
+    await configs.scrollSidebarToElement(configs.stateTimelineDisplay);
+  }
+
+  async expectPanelDrewChartWithData() {
+    await expect(this.chartCanvas, "the moved panel drew its chart").toBeVisible({ timeout: 30000 });
+    await expect(this.noData, "the moved panel has data").toHaveCount(0);
   }
 
   variableChip(name) {

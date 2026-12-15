@@ -2,17 +2,16 @@
 const { test, expect, navigateToBase } = require('../../utils/enhanced-baseFixtures.js');
 const testLogger = require('../../utils/test-logger.js');
 const PageManager = require('../../../pages/page-manager.js');
+const { DashboardPanelScopePage } = require('../../../pages/dashboardPages/dashboard-panel-scope.js');
 const {
-  orgIdentifier,
   ingestLogRows,
   createDashboard,
-  getDashboard,
+  storedStateTimelineDisplay,
   deleteDashboard,
   deleteLogStream,
   unknownStateTimelineDisplayDashboard,
 } = require('../../utils/dashboard-seed-api.js');
 
-const UI = process.env.ZO_BASE_URL.replace(/\/$/, '');
 const PANEL_ID = 'Panel_16387';
 const UNKNOWN = 'grid';
 
@@ -22,15 +21,7 @@ test.describe('State timeline keeps an unknown Display value editable (OSS#16387
   const stream = `e2e_16387_${stamp}`;
   let dashboardId;
   let pm;
-
-  const storedDisplay = async (page) => (await getDashboard(page, dashboardId)).tabs[0].panels[0].config.state_timeline_display;
-
-  async function openPanelConfig(page) {
-    await page.goto(`${UI}/web/dashboards/add_panel?org_identifier=${orgIdentifier()}&dashboard=${dashboardId}&panelId=${PANEL_ID}&folder=default&tab=default`);
-    await page.locator('[data-test="dashboard-sidebar"]').waitFor({ state: 'visible', timeout: 40000 });
-    await pm.dashboardPanelConfigs.openConfigPanel();
-    await pm.dashboardPanelConfigs.scrollSidebarToElement(pm.dashboardPanelConfigs.stateTimelineDisplay);
-  }
+  let scope;
 
   test.beforeAll(async ({ browser }) => {
     const context = await browser.newContext({ storageState: 'playwright-tests/utils/auth/user.json' });
@@ -62,21 +53,22 @@ test.describe('State timeline keeps an unknown Display value editable (OSS#16387
     testLogger.testStart(testInfo.title, testInfo.file);
     await navigateToBase(page);
     pm = new PageManager(page);
+    scope = new DashboardPanelScopePage(page);
   });
 
   test('the picker shows the stored value and Save keeps it', async ({ page }) => {
-    await openPanelConfig(page);
+    await scope.openPanelConfig(dashboardId, PANEL_ID);
     await pm.dashboardPanelConfigs.expectConfigSelectValue(pm.dashboardPanelConfigs.stateTimelineDisplayTrigger, UNKNOWN);
 
     await pm.dashboardPanelActions.savePanel();
-    expect(await storedDisplay(page), 'Save neither rejects nor rewrites the unknown value').toBe(UNKNOWN);
+    expect(await storedStateTimelineDisplay(page, dashboardId), 'Save neither rejects nor rewrites the unknown value').toBe(UNKNOWN);
   });
 
   test('picking Default and saving removes the stored value', async ({ page }) => {
-    await openPanelConfig(page);
+    await scope.openPanelConfig(dashboardId, PANEL_ID);
     await pm.dashboardPanelConfigs.selectStateTimelineDisplay('Default (Bands)');
     await pm.dashboardPanelActions.savePanel();
 
-    expect(await storedDisplay(page), 'the key is gone, not set to the sentinel').toBeUndefined();
+    expect(await storedStateTimelineDisplay(page, dashboardId), 'the key is gone, not set to the sentinel').toBeUndefined();
   });
 });
