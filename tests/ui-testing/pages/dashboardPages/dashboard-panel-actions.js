@@ -1093,6 +1093,150 @@ export default class DashboardactionPage {
     }
   }
 
+  // Host map cells are canvas-painted: series 0 holds one item per cell in display order, and its graphic
+  // element is the drawn shape, or a group of the shape and its label when cell labels are on.
+  async getHostmapCells(scopeSelector = this.chartRendererSelector) {
+    return this._withLiveCharts(scopeSelector, (findCharts, { scopeSel }) => {
+      for (const { chart } of findCharts(scopeSel)) {
+        let model;
+        try {
+          model = chart.getModel().getSeriesByIndex(0);
+        } catch {
+          continue; // A disposed instance throws.
+        }
+        const items = chart.getOption()?.series?.[0]?.data ?? [];
+        if (model?.subType !== "custom" || !items.some((item) => item && "cellValue" in item)) continue;
+        const data = model.getData();
+        return items.map((item, index) => {
+          const el = data.getItemGraphicEl(index);
+          const shapeEl = el?.type === "group" ? el.childAt(0) : el;
+          const textEl = el?.type === "group" ? el.childAt(1) : null;
+          return {
+            name: String(item.name),
+            groups: item.groups ?? [],
+            value: item.cellValue,
+            fill: item.fill ?? null,
+            shape: shapeEl?.type ?? null,
+            label: textEl?.style?.text ?? null,
+          };
+        });
+      }
+      return null;
+    });
+  }
+
+  // Polls because freshly ingested rows can miss the panel's first query.
+  async waitForHostmapCells(cellCount, scopeSelector = this.chartRendererSelector) {
+    let cells = null;
+    await expect
+      .poll(
+        async () => {
+          cells = await this.getHostmapCells(scopeSelector);
+          return cells?.length ?? 0;
+        },
+        { timeout: 30000, message: `host map never drew ${cellCount} cells` },
+      )
+      .toBe(cellCount);
+    return cells;
+  }
+
+  /** Polls until `check(cells)` holds, since options re-render the canvas after Apply settles. */
+  async waitForHostmapCellsMatching(check, message, timeout = 15000) {
+    let cells = [];
+    await expect
+      .poll(
+        async () => {
+          cells = (await this.getHostmapCells()) ?? [];
+          return cells.length > 0 && check(cells);
+        },
+        { timeout, message },
+      )
+      .toBe(true);
+    return cells;
+  }
+
+  async expectHostmapCellNames(names) {
+    await expect
+      .poll(async () => (await this.getHostmapCells())?.map((cell) => cell.name), { timeout: 15000 })
+      .toEqual(names);
+  }
+
+  async applyAndGetHostmapCells(cellCount) {
+    await this.applyDashboardBtn();
+    await this.waitForChartToRender();
+    return this.waitForHostmapCells(cellCount);
+  }
+
+  // Each trellis cell is its own grid, so read every series' resolved value-axis range and label visibility.
+  async getTrellisValueAxes(scopeSelector = this.chartRendererSelector) {
+    return this._withLiveCharts(scopeSelector, (findCharts, { scopeSel }) => {
+      for (const { chart } of findCharts(scopeSel)) {
+        let seriesModels;
+        try {
+          seriesModels = chart.getModel().getSeries();
+        } catch {
+          continue; // A disposed instance throws.
+        }
+        // A cell can also hold an unnamed helper series (e.g. a bar track), so key cells by axis.
+        const byAxis = new Map();
+        for (const s of seriesModels) {
+          if (s.coordinateSystem?.type !== "cartesian2d") continue;
+          const axis = s.coordinateSystem.getAxis("y");
+          if (byAxis.has(axis.model.componentIndex)) continue;
+          const [min, max] = axis.scale.getExtent();
+          byAxis.set(axis.model.componentIndex, {
+            name: String(s.name),
+            min,
+            max,
+            labelsShown: axis.model.get(["axisLabel", "show"]) !== false,
+          });
+        }
+        if (byAxis.size) return [...byAxis.values()];
+      }
+      return null;
+    });
+  }
+
+  /** Polls until `check(cells)` holds, since the trellis re-lays out after Apply settles. */
+  async waitForTrellisValueAxes(cellCount, check, message, timeout = 30000) {
+    let cells = [];
+    try {
+      await expect
+        .poll(
+          async () => {
+            cells = (await this.getTrellisValueAxes()) ?? [];
+            return cells.length === cellCount && check(cells);
+          },
+          { timeout, message },
+        )
+        .toBe(true);
+    } catch (error) {
+      throw new Error(`${message}; last read: ${JSON.stringify(cells)}`, { cause: error });
+    }
+    return cells;
+  }
+
+  /** Shared scale: every cell has one Y range and only the first of `columns` columns shows labels. */
+  async waitForTrellisSharedScale(cellCount, columns, message = "trellis cells never shared one Y range") {
+    return this.waitForTrellisValueAxes(
+      cellCount,
+      (cells) =>
+        cells.every((cell) => cell.min === cells[0].min && cell.max === cells[0].max) &&
+        cells.every((cell, index) => cell.labelsShown === (index % columns === 0)),
+      message,
+    );
+  }
+
+  /** Independent scale: cells fit different Y ranges and every cell shows labels. */
+  async waitForTrellisIndependentScale(cellCount, message = "trellis cells never fitted their own Y ranges") {
+    return this.waitForTrellisValueAxes(
+      cellCount,
+      (cells) =>
+        new Set(cells.map((cell) => cell.max)).size > 1 && cells.every((cell) => cell.labelsShown),
+      message,
+    );
+  }
+
   // A sunburst is canvas-painted, so its rings, view root and slice positions are read off the live ECharts
   // instance; ECharts can still hand back a sector it detached on re-root, hence the `el.parent` check.
   async getSunburstState(scopeSelector = this.chartRendererSelector) {
