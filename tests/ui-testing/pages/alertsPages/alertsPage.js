@@ -21,21 +21,29 @@ import { AlertCreationWizard } from './alertCreationWizard.js';
 import { openOSelectDropdown } from './oselectHelpers.js';
 import { discardEditorDraftIfAsked } from './editorDraftHelpers.js';
 import {
-    destinationsShowAsList,
-    expandAlertSettingGroups,
+    ALERT_FORM,
+    expectAlertFilterBuilder,
+    expectNoAlertSaveWithin,
+    expectSaveNamesIssues,
     fillAlertName,
     goToAlertSection,
-    openAlertFilterBuilder,
-    openAlertSectionForTab,
+    openAlertAdvancedTab,
+    openAlertBuilder,
+    openAlertRulesTab,
+    openNewAlertForm,
     pickAlertDestination,
-    revealAlertSetting,
+    selectAlertStreamName,
     selectAlertStreamType,
     settleIntoView,
+    showAlertQueryRows,
+    waitForAlertForm,
+    watchAlertSaves,
 } from './alertSectionHelpers.js';
 import { AlertManagement } from './alertManagement.js';
 import { AlertBulkOperations } from './alertBulkOperations.js';
 const testLogger = require('../../playwright-tests/utils/test-logger.js');
-const { getAuthHeaders, isCloudEnvironment } = require('../../playwright-tests/utils/cloud-auth.js');
+const MonacoEditorHelper = require('../../playwright-tests/utils/MonacoEditorHelper.js');
+const { getAuthHeaders, getOrgIdentifier, isCloudEnvironment } = require('../../playwright-tests/utils/cloud-auth.js');
 
 export class AlertsPage {
     constructor(page) {
@@ -75,10 +83,12 @@ export class AlertsPage {
 
             // Alert creation locators - Alerts 2.0 Wizard UI
             addAlertButton: '[data-test="alert-list-add-alert-btn"]',
-            alertNameInput: '[data-test="add-alert-details-name-input"]',
-            // The name is typed in step 3; the header shows it as text with a pencil that jumps there.
-            alertNameInputField: '[data-test="add-alert-details-name-input-field"]',
-            alertNameValue: '[data-test="add-alert-header-title"]',
+            // The name is the header's inline edit: -trigger opens it, -input edits, -value shows it.
+            alertNameInput: '[data-test="add-alert-header-title"]',
+            alertNameTrigger: '[data-test="add-alert-header-title-trigger"]',
+            alertNameInputField: '[data-test="add-alert-header-title-input"]',
+            alertNameValue: '[data-test="add-alert-header-title-value"]',
+            alertNameError: '[data-test="add-alert-header-title-error"]',
             alertSubmitButton: '[data-test="add-alert-submit-btn"]',
             alertBackButton: '[data-test="add-alert-back-btn"]',
 
@@ -96,13 +106,11 @@ export class AlertsPage {
             // Step 2: Query/Conditions selectors
             queryTabsContainer: '[data-test="step2-query-tabs"]',
             viewEditorButton: '[data-test="step2-view-editor-btn"]',
-            conditionsTabsContainer: '[data-test="scheduled-alert-tabs"]',
             // The shared condition builder (FilterBuilder, prefix "alert-conditions"): one chip per
             // condition with -field / -operator / -value / -remove parts; the picker adds new ones.
             conditionColumnSelect: '[data-test^="alert-conditions-chip-"][data-test$="-field"]',
             operatorSelect: '[data-test^="alert-conditions-chip-"][data-test$="-operator"]',
             conditionValueInput: '[data-test^="alert-conditions-chip-"][data-test$="-value"]',
-            addConditionButton: '[data-test="alert-conditions-add-condition"]',
             addFirstConditionButton: '[data-test="alert-conditions-empty-row"]',
             addConditionGroupButton: '[data-test="alert-conditions-add-group"]',
             deleteConditionButton: '[data-test^="alert-conditions-chip-"][data-test$="-remove"]',
@@ -113,7 +121,6 @@ export class AlertsPage {
             // Step 3: Compare with Past (Scheduled only)
             multiTimeRangeAddButton: '[data-test="multi-time-range-alerts-add-btn"]',
             multiTimeRangeDeleteButton: '[data-test="multi-time-range-alerts-delete-btn"]',
-            goToViewEditorButton: '[data-test="go-to-view-editor-btn"]',
 
             // Step 5: Advanced settings
             contextAttributesAddButton: '[data-test="alert-variables-add-btn"]',
@@ -142,21 +149,33 @@ export class AlertsPage {
             promqlEditorDialog: '#alert-editor-promql',
             vrlFunctionEditorDialog: '#alert-editor-vrl',
             runQueryButton: '[data-test="alert-run-query-btn"]',
+            applyVrlButton: '[data-test="alert-apply-vrl-btn"]',
+            dialogVrlEditorId: 'alert-dialog-vrl-editor-vrl',
+            vrlOutputEditor: '[data-test="vrl-function-test-events-output-editor"]',
+            vrlOutputEditorId: 'test-function-events-output-editor',
 
             // Query mode tab selectors (OToggleGroupItem uses `query-mode-<value>` data-test)
             tabSql: '[data-test="query-mode-sql"]',
             tabPromql: '[data-test="query-mode-promql"]',
             tabBuilder: '[data-test="query-mode-custom"]',
+            queryEditorRow: '[data-test="add-alert-query-row"]',
 
             // Preview
             alertPreviewChart: '[data-test="alert-preview-chart"]',
+            previewAwaitsQueryText: 'Write a query to see a preview.',
 
             // QueryConfig "Alert if" row + group-by selectors (data-test added on rows)
             alertIfRowLogs: '[data-test="alert-if-row-logs"]',
             alertAggregationFunctionSelect: '[data-test="alert-aggregation-function-select"]',
-            alertGroupByRow: '[data-test="alert-group-by-row"]',
-            alertHavingGroupsRow: '[data-test="alert-having-groups-row"]',
-            alertGroupByAddButton: '[data-test="alert-group-by-add-btn"]',
+            // "Per" row of the Watch section: one multi-select of the fields that split the measure.
+            alertGroupByRow: '[data-test="add-alert-group-by-row"]',
+            alertGroupByPicker: '[data-test="alert-group-by-picker"]',
+            alertConditionMeasure: '[data-test="alert-condition-measure"]',
+            measureColumnSelectTrigger: 'button[name="query_condition.aggregation.having.column"]',
+            // A measure's own threshold (count/avg/... of a field); total events uses alert-trigger-operator-select instead.
+            alertHavingGroupsRow: '[data-test="alert-condition-operator-select"]',
+            alertTriggerOperatorSelect: '[data-test="alert-trigger-operator-select"]',
+            alertGroupQuestionRow: '[data-test="add-alert-group-question-row"]',
             alertTriggerOperatorSelectTrigger: '[data-test="alert-trigger-operator-select-trigger"]',
             alertTriggerOperatorSelectPopover: '[data-test="alert-trigger-operator-select-popover"]',
             alertTriggerOperatorSelectOption: '[data-test="alert-trigger-operator-select-option"]',
@@ -188,7 +207,6 @@ export class AlertsPage {
             arrowDropDownText: 'arrow_drop_down',
 
             // Clone dialog selectors
-            cloneAlertTitle: '[data-test="clone-alert-title"]',
             cloneAlertName: '[data-test="to-be-clone-alert-name"]',
             cloneStreamType: '[data-test="to-be-clone-stream-type"]',
             cloneStreamName: '[data-test="to-be-clone-stream-name"]',
@@ -254,9 +272,7 @@ export class AlertsPage {
             noTriggersMessage: '[data-test="no-triggers-message"]',
             alertNameCell: '[data-test="alert-name-cell"]',
             alertNameText: '[data-test="alert-name-text"]',
-            firedAtCell: '[data-test="fired-at-cell"]',
             firedAtTimestamp: '[data-test="fired-at-timestamp"]',
-            correlationReasonCell: '[data-test="correlation-reason-cell"]',
             correlationReasonBadge: '[data-test="correlation-reason-badge"]',
 
             // Incident detail — Overview tab locators
@@ -301,7 +317,7 @@ export class AlertsPage {
             headerCheckbox: '[data-test="o2-table-select-all"] button[role="checkbox"]',
 
             // Alert settings inline locators
-            silenceNotificationInput: '.silence-notification-input input',
+            silenceNotificationInput: '[data-test="alert-settings-silence-duration-input-field"]',
             stepAlertConditions: '.step-alert-conditions',
             stepAlertConditionsSelect: '.step-alert-conditions .alert-v3-select',
             stepAlertConditionsNumberInput: '.step-alert-conditions input[type="number"]',
@@ -332,7 +348,8 @@ export class AlertsPage {
             alertSectionTabAlertLibrary: '[data-test="alert-section-tab-alertLibrary"]',
 
             // Sectioned AddAlert editor: section list items and section containers
-            alertSectionNavItem: (id) => `[data-test="o-section-nav-item-${id}"]`,
+            addAlertTabCondition: '[data-test="add-alert-tab-condition"]',
+            addAlertTabAdvanced: '[data-test="add-alert-tab-advanced"]',
             alertSection: (id) => `[data-test="add-alert-section-${id}"]`,
 
             // OToast (alerts module - success / error variants)
@@ -348,8 +365,8 @@ export class AlertsPage {
             monacoViewLines: '.view-lines',
             alertDestinationsSelectPopover: '[data-test="alert-destinations-select-popover"]',
             alertDestinationsSelectOption: '[data-test="alert-destinations-select-option"]',
-            groupBySelectFirstTrigger: '[data-test="alert-group-by-select-0-trigger"]',
-            groupBySelectOptions: '[data-test^="alert-group-by-select-"][data-test$="-option"]',
+            groupBySelectFirstTrigger: '[data-test="alert-group-by-picker-trigger"]',
+            groupBySelectOptions: '[data-test="alert-group-by-picker-option"]',
 
             // --- Sentinel POM relocations: Additional Settings Help Drawer spec ---
             helpDrawerTemplateInfoBtn: '[data-test="advanced-template-info-btn"]',
@@ -439,19 +456,24 @@ export class AlertsPage {
         return this.page.locator(this.locators.addAlertButton);
     }
 
-    /** Add Condition button (bare locator, no .first()). */
-    /** The condition filter builder stays folded behind its sentence until opened. */
+    /** A new alert reads as the "Count events" sentence; Build It Myself shows the filter builder rows. */
     async openFilterBuilder() {
-        await openAlertFilterBuilder(this.page);
+        await openAlertBuilder(this.page);
     }
 
-    getAddConditionButtonLocator() {
-        return this.page.locator(this.locators.addConditionButton);
+    /** The Where filter builder; it adds conditions inline, so it has no Add Condition button. */
+    async expectFilterBuilderVisible() {
+        await expectAlertFilterBuilder(this.page);
     }
 
-    /** Section-list item for an editor section (watch, condition, notify). */
-    getAlertSectionNavItemLocator(sectionId) {
-        return this.page.locator(this.locators.alertSectionNavItem(sectionId)).first();
+    /** An editor section (watch, condition, notify) on the Alert Rules tab. */
+    getAlertSectionLocator(sectionId) {
+        return this.page.locator(this.locators.alertSection(sectionId)).first();
+    }
+
+    /** The Advanced tab toggle beside Alert Rules. */
+    getAdvancedTabLocator() {
+        return this.page.locator(this.locators.addAlertTabAdvanced).first();
     }
 
     /** Alert import button (bare locator). */
@@ -469,9 +491,25 @@ export class AlertsPage {
         return this.page.locator(this.locators.alertImportJsonFileInputField);
     }
 
-    /** Alert name inner input field (bare locator). */
+    /** The header name's input; it exists only while the inline edit is open. */
     getAlertNameInputFieldLocator() {
         return this.page.locator(this.locators.alertNameInputField);
+    }
+
+    /** Opens the header name editor and types without committing, so the raw draft can be read. */
+    async typeAlertNameDraft(name) {
+        await this.page.locator(this.locators.alertNameTrigger).click();
+        const input = this.page.locator(this.locators.alertNameInputField);
+        await expect(input).toBeVisible({ timeout: 5000 });
+        await input.fill(name);
+        return input;
+    }
+
+    /** Commits the open header name editor (Enter commits without submitting). */
+    async commitAlertNameDraft() {
+        const input = this.page.locator(this.locators.alertNameInputField);
+        await input.press('Enter');
+        await expect(input).toHaveCount(0, { timeout: 5000 });
     }
 
     /** Alert submit button (bare locator). */
@@ -529,8 +567,7 @@ export class AlertsPage {
         return await this.getInlineSqlEditor()
             .locator(this.locators.monacoViewLines)
             .first()
-            .textContent()
-            .catch(() => '');
+            .textContent();
     }
 
     /** Elements matching error/negative CSS classes (bug pre-check). */
@@ -558,6 +595,16 @@ export class AlertsPage {
     /** First group-by select trigger. */
     getGroupBySelectTrigger() {
         return this.page.locator(this.locators.groupBySelectFirstTrigger).first();
+    }
+
+    /** Shows the query mode, filter and threshold rows without changing the query. */
+    async showQueryRows() {
+        await showAlertQueryRows(this.page);
+    }
+
+    /** Opens the "Per" multi-select, whose options are the stream's fields. */
+    async openGroupByPicker() {
+        await openOSelectDropdown(this.page, this.page.locator(this.locators.alertGroupByPicker).first());
     }
 
     /** Group-by select suggestion options. */
@@ -598,11 +645,6 @@ export class AlertsPage {
     }
 
     /** "Learn more" help trigger next to the Additional Variables field. */
-    /** Shows the Variables block through its "+ add" link, which also adds one empty key/value row. */
-    async revealAlertVariables() {
-        await revealAlertSetting(this.page, 'variables');
-    }
-
     getHelpDrawerVariablesInfoBtn() {
         return this.page.locator(this.locators.helpDrawerVariablesInfoBtn);
     }
@@ -627,6 +669,26 @@ export class AlertsPage {
     /** First option in the in-drawer preview template select popover. */
     getHelpPreviewTemplateFirstOption() {
         return this.page.locator(this.locators.helpPreviewTemplateSelectOption).first();
+    }
+
+    /** Opens the in-drawer preview template select (its trigger can open-then-close on one click). */
+    async openHelpPreviewTemplateSelect() {
+        const select = this.getHelpPreviewTemplateSelect();
+        await expect(select).toBeVisible({ timeout: 5000 });
+        await openOSelectDropdown(this.page, select);
+    }
+
+    /**
+     * Opens a blank alert on `streamName` and switches to its Advanced tab (template, variables, tags,
+     * priority). Nothing is saved.
+     */
+    async openNewAlertOnAdvancedTab(alertName, streamName) {
+        await this.page.goto(`/web/alerts?org_identifier=${getOrgIdentifier()}&state=all`);
+        await openNewAlertForm(this.page);
+        await fillAlertName(this.page, alertName);
+        await selectAlertStreamType(this.page, 'logs');
+        await selectAlertStreamName(this.page, streamName);
+        await this.openAdvancedTab();
     }
 
     /** Help drawer dismiss overlay. */
@@ -1104,12 +1166,9 @@ export class AlertsPage {
 
     // ==================== FULL EDITOR MODAL METHODS ====================
 
-    /**
-     * Click "Open full editor" button to expand the query editor to full-screen modal.
-     * Uses data-test="step2-view-editor-btn" or "go-to-view-editor-btn".
-     */
+    /** Click "Open full editor" to expand the query editor into its drawer. */
     async clickOpenFullEditor() {
-        const openBtn = this.page.locator('[data-test="step2-view-editor-btn"], [data-test="go-to-view-editor-btn"]').first();
+        const openBtn = this.page.locator(this.locators.viewEditorButton).first();
         await openBtn.waitFor({ state: 'visible', timeout: 10000 });
         await openBtn.click();
         await this.page.waitForTimeout(1000);
@@ -1117,17 +1176,28 @@ export class AlertsPage {
     }
 
     /**
-     * Type a SQL/PromQL query into the Monaco editor inside the query editor dialog.
-     * Clicks into the editor, then types the provided text via keyboard.
-     * @param {string} queryText - The query to type into the editor
+     * Replace the query in the dialog's SQL editor and confirm the editor holds exactly it.
+     * The SQL tab opens seeded with the builder's SQL, so typing without replacing glues two queries.
+     * @param {string} queryText - The query the editor must hold
      */
-    async typeInQueryEditor(queryText) {
+    async replaceQueryInEditor(queryText) {
         const monacoEditor = this.page.locator(this.locators.sqlEditorDialog).locator('.monaco-editor').last();
         await monacoEditor.waitFor({ state: 'visible', timeout: 30000 });
-        await monacoEditor.click({ force: true });
-        await this.page.waitForTimeout(500);
-        await this.page.keyboard.type(queryText);
-        testLogger.info('Typed query into editor', { length: queryText.length });
+        await new MonacoEditorHelper(this.page).setContentVerified(monacoEditor, queryText, 30000);
+        testLogger.info('Replaced query in editor', { length: queryText.length });
+    }
+
+    /**
+     * Builder → SQL opens the SQL tab on the builder's own SQL for the stream (useAlertForm sqlTabSeed).
+     * @param {string} streamName - The stream the builder SQL reads
+     */
+    async expectSqlTabSeededFromBuilder(streamName) {
+        const inlineEditor = this.getInlineSqlEditor();
+        await expect(inlineEditor).toBeVisible({ timeout: 30000 });
+        const monaco = new MonacoEditorHelper(this.page);
+        await expect.poll(async () => (await monaco.getValue(inlineEditor)) ?? '', { timeout: 20000 })
+            .toMatch(new RegExp(`^SELECT [\\s\\S]+ FROM "${streamName}"`));
+        testLogger.info('SQL tab seeded from the builder', { streamName });
     }
 
     /**
@@ -1235,9 +1305,9 @@ export class AlertsPage {
         return (await this.page.locator(this.locators.alertNameInputField).inputValue()).trim();
     }
 
-    /** Shows every setting the old Advanced tab held (tucked groups, template override) and scrolls to "Who should hear about it?". */
+    /** Switches the editor to its Advanced tab (template, variables, tags, priority, compare with past). */
     async clickAdvancedTab() {
-        await openAlertSectionForTab(this.page, 'Advanced');
+        await openAlertAdvancedTab(this.page);
     }
 
     /**
@@ -1256,10 +1326,9 @@ export class AlertsPage {
      * container that can clip it from the viewport, so a native DOM click is used.
      */
     async submitAlertForm() {
-        await this.page.evaluate((sel) => {
-            const btn = document.querySelector(sel);
-            if (btn) btn.click();
-        }, this.locators.alertSubmitButton);
+        const submit = this.page.locator(this.locators.alertSubmitButton).first();
+        await expect(submit).toBeEnabled({ timeout: 15000 });
+        await submit.evaluate((btn) => btn.click());
         testLogger.info('Submitted alert form');
     }
 
@@ -1278,11 +1347,13 @@ export class AlertsPage {
 
     /** Assert the per-group question answers "one alert per group" (the saved multi-alert). */
     async expectMultiAlertSelected() {
+        await waitForAlertForm(this.page);
         await goToAlertSection(this.page, 'condition');
         const each = this.page.locator(this.locators.alertGroupQuestionEach).first();
         await expect(each).toBeVisible({ timeout: 15000 });
-        await expect(each).toHaveAttribute('aria-checked', 'true', { timeout: 10000 });
-        await expect(this.page.locator(this.locators.alertGroupQuestionOne).first()).toHaveAttribute('aria-checked', 'false');
+        // reka ToggleGroupItem reports its pick through data-state on/off, not aria-checked.
+        await expect(each).toHaveAttribute('data-state', 'on', { timeout: 10000 });
+        await expect(this.page.locator(this.locators.alertGroupQuestionOne).first()).toHaveAttribute('data-state', 'off');
     }
 
     // ==================== ALERTS 4.0 (PRIORITY & TAGS) HELPERS ====================
@@ -1293,12 +1364,11 @@ export class AlertsPage {
      * `_switchToTab`, which can fire before a just-closed popover settles and miss the tab.
      */
     async openConditionTab() {
-        await goToAlertSection(this.page, 'watch');
+        await openAlertRulesTab(this.page);
     }
 
     /** Assert the Advanced-panel priority select and tag input are both present. */
     async expectPriorityAndTagControlsVisible() {
-        await expandAlertSettingGroups(this.page, ['notify']);
         await expect(this.page.locator(this.locators.prioritySelect)).toBeVisible({ timeout: 10000 });
         await expect(this.page.locator(this.locators.tagsInput)).toBeVisible({ timeout: 10000 });
     }
@@ -1315,7 +1385,6 @@ export class AlertsPage {
 
     /** Select a priority by its label (e.g. "P3"). */
     async selectPriority(label) {
-        await expandAlertSettingGroups(this.page, ['notify']);
         await openOSelectDropdown(this.page, this.page.locator(this.locators.prioritySelect));
         await this.page
             .locator('[data-test$="-popover"] [data-test$="-option"]')
@@ -1332,7 +1401,6 @@ export class AlertsPage {
 
     /** Type a tag into the tag input and commit it with Enter. */
     async addTag(value) {
-        await expandAlertSettingGroups(this.page, ['notify']);
         const input = this.page.locator(`${this.locators.tagsInput} input`).first();
         await input.fill(value);
         await input.press('Enter');
@@ -1344,29 +1412,10 @@ export class AlertsPage {
      * and value inputs share a data-test across rows, so `.last()` targets the newest.
      */
     async addAlertVariable(key, value) {
-        if (!(await revealAlertSetting(this.page, 'variables'))) {
-            await this.page.locator(this.locators.contextAttributesAddButton).click();
-        }
+        await this.page.locator(this.locators.contextAttributesAddButton).click();
         await this.page.locator(`${this.locators.contextAttributeKeyInput} input`).last().fill(key);
         await this.page.locator(`${this.locators.contextAttributeValueInput} input`).last().fill(value);
         testLogger.info('Added alert variable', { key });
-    }
-
-    /** Open the destinations select and pick the first available option. */
-    async selectFirstDestination() {
-        if (await destinationsShowAsList(this.page)) {
-            await this.page.locator('[data-test="alert-destinations-list-option"]').first().click();
-            testLogger.info('Selected first available destination');
-            return;
-        }
-        const dropdown = this.page.locator(this.locators.alertDestinationsSelect);
-        await dropdown.waitFor({ state: 'visible', timeout: 10000 });
-        await openOSelectDropdown(this.page, dropdown);
-        const options = this.page.locator('[data-test$="-popover"] [data-test$="-option"]');
-        await expect(options.first()).toBeVisible({ timeout: 5000 });
-        await options.first().click();
-        await this.page.keyboard.press('Escape');
-        testLogger.info('Selected first available destination');
     }
 
     /**
@@ -1863,80 +1912,37 @@ export class AlertsPage {
 
     // ==================== UI VALIDATIONS ====================
 
+    /** A blank form's Save is blocked on the Name and the Watch section (o2-enterprise#4078 footer item). */
     async verifyInvalidAlertCreation() {
-        await this.page.locator(this.locators.addAlertButton).click();
-        await this.page.waitForLoadState('networkidle', { timeout: 10000 }).catch(() => {});
-        await this.page.waitForTimeout(1000);
-
-        // v3 UI validates non-empty name — clear step 3's Name field, then submit to trigger validation.
-        await goToAlertSection(this.page, 'notify');
-        await this.page.locator(this.locators.alertNameInputField).waitFor({ state: 'visible', timeout: 3000 });
-        await this.page.locator(this.locators.alertNameInputField).clear();
-
-        // Click Save to trigger required-field validation
+        await openNewAlertForm(this.page);
+        const saves = watchAlertSaves(this.page);
         await this.page.locator(this.locators.alertSubmitButton).click();
-        await this.page.waitForTimeout(500);
 
-        // An empty-name Save is rejected with a toast reading "Alert name is required."
-        // (alerts.nameRequired); the name OFormInput may additionally surface an inline field
-        // error (add-alert-details-name-input-error). Assert whichever signal is present — both
-        // confirm the empty-name save was blocked, which is what this validation verifies.
-        const nameError = this.page.locator('[data-test="add-alert-details-name-input-error"]');
-        const nameRequiredToast = this.page
-            .locator('[data-test="o-toast-message"]')
-            .filter({ hasText: 'Alert name is required.' });
-        await expect(nameError.or(nameRequiredToast).first()).toBeVisible({ timeout: 10000 });
-        testLogger.info('Invalid alert name validation working (empty-name save blocked)');
+        await expect(this.page.locator(this.locators.alertNameError)).toBeVisible({ timeout: 10000 });
+        await expect(this.page.locator(ALERT_FORM.sectionErrors('watch'))).toBeVisible({ timeout: 10000 });
+        await expectSaveNamesIssues(this.page, 2);
+        await expect(this.page.locator(ALERT_FORM.saveReason).first()).toContainText('2 issues in Name and What should we watch?');
+        await expectNoAlertSaveWithin(this.page, saves);
+        testLogger.info('Blank alert Save blocked on Name and the Watch section');
 
-        // Close with robust handling for dialog backdrops
         await this._closeAlertWizard();
     }
 
+    /** With a name but no stream, Save is blocked on the Watch section alone and nothing is sent. */
     async verifyFieldRequiredValidation() {
-        await this.page.locator(this.locators.addAlertButton).click();
-        await this.page.waitForLoadState('networkidle', { timeout: 10000 }).catch(() => {});
-        await this.page.waitForTimeout(1000);
-
-        await goToAlertSection(this.page, 'notify');
-        await this.page.locator(this.locators.alertNameInputField).waitFor({ state: 'visible', timeout: 3000 });
-        await this.page.locator(this.locators.alertNameInputField).fill('abc');
-
-        // Click Save to trigger field validation (v3 UI — no Continue button)
+        await openNewAlertForm(this.page);
+        await fillAlertName(this.page, 'abc');
+        const saves = watchAlertSaves(this.page);
         await this.page.locator(this.locators.alertSubmitButton).click();
-        await this.page.waitForTimeout(500);
 
-        // v3 wizard may handle validation differently:
-        //   A) Show inline field error on missing fields
-        //   B) Show a toast/notification at the top of the form
-        //   C) Submit successfully (if optional fields have defaults)
-        // Wait for any of these outcomes within the timeout window.
-        const errorFields = this.page.locator('[aria-invalid="true"]');
-        const anyToast = this.page.locator('[role="alert"], .notifications');
-        const successMsg = this.page.locator('[data-test-variant="success"] [data-test="o-toast-message"]').filter({ hasText: this.locators.alertSuccessMessage });
+        await expect(this.page.locator(ALERT_FORM.sectionErrors('watch'))).toBeVisible({ timeout: 10000 });
+        await expect(this.page.locator(this.locators.alertNameError)).toHaveCount(0);
+        await expectSaveNamesIssues(this.page, 1);
+        await expect(this.page.locator(ALERT_FORM.saveReason).first()).toContainText('1 issue in What should we watch?');
+        await expectNoAlertSaveWithin(this.page, saves);
+        testLogger.info('Save blocked until a stream is picked');
 
-        const outcomes = await Promise.race([
-            errorFields.first().waitFor({ state: 'visible', timeout: 10000 }).then(() => 'validation'),
-            anyToast.first().waitFor({ state: 'visible', timeout: 10000 }).then(() => 'toast'),
-            successMsg.first().waitFor({ state: 'visible', timeout: 10000 }).then(() => 'success'),
-        ]).catch(() => 'unknown');
-
-        testLogger.info('Field required validation outcome', { outcome: outcomes });
-        // Accept any outcome — the test intent is to verify the form responds
-        // to incomplete data, not to assert a specific UI pattern.
-
-        // Close with robust handling for dialog backdrops
         await this._closeAlertWizard();
-
-        // Error toasts (e.g. "Stream type is required.") have a 30-second auto-dismiss
-        // that is paused in headless mode — dismiss all now so they don't intercept
-        // bulk-action buttons (e.g. move drawer) later in the test.
-        const dismissBtnFRV = this.page.locator('button[aria-label="Dismiss notification"]');
-        for (let i = 0; i < 10; i++) {
-            const count = await dismissBtnFRV.count().catch(() => 0);
-            if (count === 0) break;
-            await dismissBtnFRV.first().click({ force: true }).catch(() => {});
-            await this.page.waitForTimeout(150);
-        }
     }
 
     /**
@@ -1944,33 +1950,13 @@ export class AlertsPage {
      * Handles cases where dialog backdrops may intercept clicks
      */
     async _closeAlertWizard() {
-        // First dismiss any potential open dropdowns/popovers
-        await this.page.waitForTimeout(500);
-        await this.page.locator('body').click({ position: { x: 10, y: 10 } });
-        await this.page.waitForTimeout(300);
-
-        try {
-            const backButton = this.page.locator(this.locators.alertBackButton).first();
-
-            // Wait for button to be visible
-            await backButton.waitFor({ state: 'visible', timeout: 5000 });
-
-            // Try clicking with force to bypass potential overlays
-            await backButton.click({ force: true, timeout: 10000 });
-            await discardEditorDraftIfAsked(this.page);
-            testLogger.info('Closed alert wizard via back button');
-        } catch (error) {
-            testLogger.warn('Back button click failed, trying close button', { error: error.message });
-            // Try dialog close button as fallback
-            const closeBtn = this.page.locator('[data-test="o-dialog-close-btn"]').first();
-            if (await closeBtn.isVisible({ timeout: 2000 }).catch(() => false)) {
-                await closeBtn.click();
-            } else {
-                await this.page.locator('body').click({ position: { x: 10, y: 10 } });
-            }
-        }
-
-        await this.page.waitForTimeout(500);
+        await this.page.keyboard.press('Escape');
+        const backButton = this.page.locator(this.locators.alertBackButton).first();
+        await expect(backButton).toBeVisible({ timeout: 10000 });
+        await backButton.click();
+        await discardEditorDraftIfAsked(this.page);
+        await expect(this.page.locator(ALERT_FORM.sections)).toHaveCount(0, { timeout: 15000 });
+        testLogger.info('Closed alert editor via back button');
     }
 
     async verifyCloneAlertUIValidation(alertName) {
@@ -3195,19 +3181,12 @@ export class AlertsPage {
     // Methods for comprehensive testing of PromQL alert creation and validation
     // These support the Sentinel-compliant test pattern (no raw selectors in spec files)
 
-    /**
-     * Click the Add Alert button and wait for dialog
-     */
+    /** Opens the blank alert form: Add opens the starter menu, whose "The form" row leads to the editor. */
     async clickAddAlertButton() {
-        const addAlertBtn = this.page.locator(this.locators.addAlertButton);
-        await addAlertBtn.waitFor({ state: 'visible', timeout: 10000 });
-        await expect(addAlertBtn).toBeEnabled({ timeout: 15000 });
-        await addAlertBtn.click();
-        await this.page.waitForLoadState('networkidle', { timeout: 10000 }).catch(() => {});
-        testLogger.info('Clicked Add Alert button');
+        await openNewAlertForm(this.page);
     }
 
-    /** Fill the alert name (step 3, Who to tell). */
+    /** Names the alert through the header's inline edit. */
     async fillAlertName(alertName) {
         await fillAlertName(this.page, alertName);
     }
@@ -3219,7 +3198,7 @@ export class AlertsPage {
         return ((await valueEl.textContent()) ?? '').trim();
     }
 
-    /** Header alert name (plain text). */
+    /** Header alert name (display text of the inline edit). */
     getAlertNameValueLocator() {
         return this.page.locator(this.locators.alertNameValue).first();
     }
@@ -3229,144 +3208,26 @@ export class AlertsPage {
         await selectAlertStreamType(this.page, streamType);
     }
 
-    /**
-     * Select a metrics stream from dropdown with fallback to first available
-     * Uses keyboard typing for filtering (avoids virtual scroll rendering issues)
-     */
+    /** Picks the named metrics stream; there is no first-available fallback, a missing stream fails. */
     async selectMetricsStream(streamName) {
-        const maxRetries = 3;
-        for (let attempt = 1; attempt <= maxRetries; attempt++) {
-            const streamDropdown = this.page.locator(this.locators.streamNameDropdown);
-            await expect(streamDropdown).toBeVisible({ timeout: 10000 });
-            await streamDropdown.click();
-            await this.page.waitForTimeout(500);
-            await this.page.keyboard.press('Control+a');
-            await this.page.keyboard.type(streamName, { delay: 30 });
-            await this.page.waitForTimeout(1500);
-
-            const testStreamOption = this.page.getByText(streamName, { exact: true });
-            if (await testStreamOption.isVisible({ timeout: 5000 }).catch(() => false)) {
-                await testStreamOption.click();
-                testLogger.info('Selected metrics stream', { streamName, attempt });
-                return true;
-            }
-
-            testLogger.warn('Metrics stream not found, retrying', { streamName, attempt, maxRetries });
-            await this.page.locator('body').click({ position: { x: 10, y: 10 } });
-            await this.page.waitForTimeout(1000);
-        }
-
-        // Final fallback: try first available option
-        const streamDropdown = this.page.locator(this.locators.streamNameDropdown);
-        await streamDropdown.click();
-        await this.page.waitForTimeout(500);
-        const anyStreamOption = this.page.locator('[data-test$="-popover"] [data-test$="-option"]').first();
-        if (await anyStreamOption.isVisible({ timeout: 3000 }).catch(() => false)) {
-            await anyStreamOption.click();
-            testLogger.info('Using first available metrics stream (fallback)');
-            return true;
-        }
-
-        testLogger.warn('No metrics streams available');
-        return false;
+        await selectAlertStreamName(this.page, streamName);
+        return true;
     }
 
-    /**
-     * Select a logs stream from dropdown with fallback to first available
-     */
+    /** Picks the named logs stream; there is no first-available fallback, a missing stream fails. */
     async selectLogsStream(streamName) {
-        const streamDropdown = this.page.locator(this.locators.streamNameDropdown);
-        await streamDropdown.click();
-
-        const testStreamOption = this.page.getByText(streamName, { exact: true });
-        try {
-            await expect(testStreamOption).toBeVisible({ timeout: 5000 });
-            await testStreamOption.click();
-            testLogger.info('Selected logs stream', { stream: streamName });
-            return true;
-        } catch (e) {
-            // Retry: click dropdown again
-            await streamDropdown.click();
-            await this.page.waitForTimeout(1000);
-
-            if (await testStreamOption.isVisible({ timeout: 3000 }).catch(() => false)) {
-                await testStreamOption.click();
-                testLogger.info('Selected logs stream on retry', { stream: streamName });
-                return true;
-            } else {
-                // Use first available logs stream from dropdown
-                const anyStreamOption = this.page.locator('[data-test$="-popover"] [data-test$="-option"]').first();
-                if (await anyStreamOption.isVisible({ timeout: 3000 }).catch(() => false)) {
-                    await anyStreamOption.click();
-                    testLogger.info('Using first available logs stream');
-                    return true;
-                }
-                testLogger.warn('No logs streams available');
-                return false;
-            }
-        }
+        await selectAlertStreamName(this.page, streamName);
+        return true;
     }
 
-    /**
-     * Select a stream by name from the dropdown, using keyboard typing to filter
-     * through the virtual scroll (only rendered items are in the DOM).
-     * @param {string} streamName - Exact stream name to select
-     */
+    /** Select a stream by its exact name (searched, since the option list is virtual). */
     async selectStreamByName(streamName) {
-        const streamDropdown = this.page.locator(this.locators.streamNameDropdown);
-        await expect(streamDropdown).toBeVisible({ timeout: 10000 });
-        await streamDropdown.click();
-        await this.page.waitForTimeout(500);
-        await this.page.keyboard.press('Control+a');
-        await this.page.keyboard.type(streamName, { delay: 30 });
-        await this.page.waitForTimeout(1500);
-        const streamOption = this.page.getByText(streamName, { exact: true }).first();
-        await expect(streamOption).toBeVisible({ timeout: 10000 });
-        await streamOption.click();
-        testLogger.info('Selected stream by name', { stream: streamName });
+        await selectAlertStreamName(this.page, streamName);
     }
 
-    // No first-available fallback on purpose: silently picking another stream is a false green.
-    /**
-     * Select a stream by its exact option value, filtering the virtualised list first.
-     * @param {string} streamName
-     */
+    /** Select a stream by its exact option value; no first-available fallback, a missing stream fails. */
     async selectStreamByValue(streamName) {
-        const trigger = this.page.locator(`${this.locators.streamNameDropdown} button[name="stream_name"]`).first();
-        const popover = this.page.locator(this.locators.streamNamePopover);
-        const search = this.page.locator('[data-test="add-alert-stream-name-select-dropdown-search"]');
-        const option = this.page.locator(
-            `${this.locators.streamNameOption}[data-test-value="${streamName}"]`,
-        );
-
-        for (let attempt = 1; attempt <= 3; attempt++) {
-            await trigger.waitFor({ state: 'visible', timeout: 15000 });
-            await trigger.click();
-            await popover.waitFor({ state: 'visible', timeout: 10000 }).catch(() => {});
-
-            if (await search.count() > 0) {
-                await search.fill('');
-                await search.fill(streamName);
-            } else {
-                await this.page.keyboard.type(streamName, { delay: 30 });
-            }
-            // The option list is virtualised, so only the filtered rows ever reach the DOM.
-            const appeared = await option
-                .first()
-                .waitFor({ state: 'visible', timeout: 8000 })
-                .then(() => true)
-                .catch(() => false);
-            if (appeared) {
-                await option.first().click();
-                await popover.waitFor({ state: 'hidden', timeout: 5000 }).catch(() => {});
-                testLogger.info('Selected stream by value', { streamName, attempt });
-                return;
-            }
-            testLogger.warn('Stream option not rendered, retrying', { streamName, attempt });
-            await this.page.keyboard.press('Escape').catch(() => {});
-            await this.page.waitForTimeout(1000);
-        }
-        throw new Error(`selectStreamByValue: "${streamName}" never appeared in the alert stream dropdown`);
+        await selectAlertStreamName(this.page, streamName);
     }
 
     /**
@@ -3392,9 +3253,9 @@ export class AlertsPage {
      */
     async switchStreamAndReconfirm(streamType, streamName) {
         await this.selectStreamType(streamType);
-        await this.page.waitForTimeout(2000);
         await this.selectStreamByName(streamName);
         await this.selectScheduledAlertType();
+        await showAlertQueryRows(this.page);
     }
 
     /**
@@ -3404,13 +3265,6 @@ export class AlertsPage {
         const alertTypeSelect = this.page.locator(this.locators.alertTypeSelect);
         await expect(alertTypeSelect).toBeVisible({ timeout });
         testLogger.info('Alert type select dropdown is visible (v3 UI)');
-    }
-
-    /**
-     * Get the Add Condition button
-     */
-    getAddConditionButton() {
-        return this.page.locator(this.locators.addConditionButton).first();
     }
 
     /**
@@ -3634,29 +3488,15 @@ export class AlertsPage {
         testLogger.info('Set Alert if threshold', { value });
     }
 
-    /**
-     * Add a group-by field (after enabling aggregation) by clicking the add button
-     * and selecting the first available option from the new group-by OSelect.
-     */
+    /** Ticks the first field the "Per" multi-select offers; the pick lands when the list closes. */
     async addFirstGroupByField() {
-        await expandAlertSettingGroups(this.page, ['condition']);
-        const groupByRow = this.page.locator(this.locators.alertGroupByRow);
-        await groupByRow.waitFor({ state: 'visible', timeout: 5000 });
-        const addBtn = this.page.locator(this.locators.alertGroupByAddButton);
-        await addBtn.waitFor({ state: 'visible', timeout: 5000 });
-        await addBtn.click();
-        // First OSelect with data-test "alert-group-by-select-0" (after click increments count)
-        const groupBySelect = groupByRow.locator('[data-test^="alert-group-by-select-"]').first();
-        // Click the trigger element (OSelect data-test forwards to the trigger)
-        const groupByTrigger = groupBySelect.locator('[data-test$="-trigger"]').first();
-        await groupByTrigger.waitFor({ state: 'visible', timeout: 5000 });
-        await groupByTrigger.click();
-        const groupByOption = this.page.locator('[data-test^="alert-group-by-select-"][data-test$="-option"]').first();
-        await groupByOption.waitFor({ state: 'visible', timeout: 5000 });
-        await groupByOption.click();
-        // Wait for popover dismissal
-        await this.page.locator('[data-test^="alert-group-by-select-"][data-test$="-popover"]').first()
-            .waitFor({ state: 'detached', timeout: 5000 }).catch(() => {});
+        const picker = this.page.locator(this.locators.alertGroupByPicker).first();
+        await openOSelectDropdown(this.page, picker);
+        const option = this.page.locator('[data-test="alert-group-by-picker-option"]').first();
+        await expect(option).toBeVisible({ timeout: 10000 });
+        await option.click();
+        await this.page.keyboard.press('Escape');
+        await expect(picker.locator('[data-test="alert-group-by-picker-trigger"]')).not.toHaveAttribute('data-test-selected-value', '', { timeout: 5000 });
         testLogger.info('Added first group-by field');
     }
 
@@ -3748,49 +3588,11 @@ export class AlertsPage {
         await this.clickAddAlertButton();
         await this.fillAlertName(alertName);
         await this.selectStreamType('logs');
-
-        // Select stream via OSelect popover with deterministic waits (cloud may load streams slowly).
-        // OSelect derives its popover/search/option data-tests from the trigger's VALUE, so the
-        // suffix goes inside the attribute — appending it to the bracketed selector builds
-        // invalid CSS ('[data-test="x"]-option') that matches nothing.
-        const streamDataTest = this._dataTestValue(this.locators.streamNameDropdown);
-        const popoverSelector = `[data-test="${streamDataTest}-popover"]`;
-        const searchSelector = `[data-test="${streamDataTest}-search"]`;
-        const optionByValue = `[data-test="${streamDataTest}-option"][data-test-value="${streamName}"]`;
-        let streamSelected = false;
-        for (let attempt = 0; attempt < 3 && !streamSelected; attempt++) {
-            await this.page.locator(this.locators.streamNameDropdown).click();
-            // Wait for OSelect popover to appear
-            await this.page.locator(popoverSelector).waitFor({ state: 'visible', timeout: 5000 }).catch(() => {});
-            // Filter via the popover search input (clear-before-fill canonical pattern)
-            const search = this.page.locator(searchSelector);
-            const searchVisible = await search.isVisible({ timeout: 1500 }).catch(() => false);
-            if (searchVisible) {
-                await search.click();
-                await this.page.keyboard.press('Control+a');
-                await this.page.keyboard.press('Backspace');
-                await search.fill(streamName);
-            }
-            const option = this.page.locator(optionByValue).first();
-            try {
-                await option.waitFor({ state: 'visible', timeout: 10000 });
-                await option.click({ timeout: 5000 });
-                streamSelected = true;
-            } catch (e) {
-                testLogger.debug(`Stream '${streamName}' not found in dropdown (attempt ${attempt + 1})`, { error: e.message });
-                // Dismiss popover before retrying
-                await this.page.keyboard.press('Escape').catch(() => {});
-            }
-        }
-        if (!streamSelected) {
-            // Final attempt with force click — will throw if element doesn't exist in DOM
-            testLogger.warn(`Stream '${streamName}' not found after 3 attempts, trying force-click`);
-            await this.page.locator(optionByValue).first().click({ force: true, timeout: 10000 });
-        }
-
-        // Select Scheduled alert type via v3 dropdown
+        await this.selectStreamByName(streamName);
         await this.selectScheduledAlertType();
-        testLogger.info('Wizard setup complete (v3 UI — flat tab layout)', { alertName, streamName });
+        // The query mode row, filters and threshold sit behind the default "Count events" sentence.
+        await showAlertQueryRows(this.page);
+        testLogger.info('Scheduled alert set up with its query rows showing', { alertName, streamName });
     }
 
     // ==================== QUERY TAB METHODS ====================
@@ -3838,6 +3640,23 @@ export class AlertsPage {
         await this.page.locator(this.locators.tabBuilder).click();
         await this.page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => {});
         testLogger.info('Clicked Builder tab');
+    }
+
+    /**
+     * The picked query mode is the pressed tab; SQL and PromQL show the query editor row, Filters the builder measure.
+     * @param {'custom'|'sql'|'promql'} mode - Query mode value
+     */
+    async expectQueryModeActive(mode) {
+        const tabs = { custom: this.locators.tabBuilder, sql: this.locators.tabSql, promql: this.locators.tabPromql };
+        await expect(this.page.locator(tabs[mode])).toHaveAttribute('data-state', 'on', { timeout: 10000 });
+        const editorRow = this.page.locator(this.locators.queryEditorRow);
+        if (mode === 'custom') {
+            await expect(editorRow).toHaveCount(0, { timeout: 10000 });
+            await expect(this.page.locator(this.locators.alertConditionMeasure).first()).toBeVisible({ timeout: 10000 });
+        } else {
+            await expect(editorRow.first()).toBeVisible({ timeout: 10000 });
+        }
+        testLogger.info('Query mode active', { mode });
     }
 
     /**
@@ -4003,53 +3822,14 @@ export class AlertsPage {
 
     // ==================== VRL ENCODING METHODS ====================
 
-    /**
-     * Navigate to the VRL editor in alert wizard by opening the query editor dialog
-     * The VRL editor is inside the query editor dialog (not a separate tab)
-     */
+    /** The VRL editor lives in the query editor drawer, which SQL and PromQL modes open from "Open full editor". */
     async navigateToVrlEditor() {
-        // In v3 UI, no Continue button needed — flat tab layout
-        // Try multiple selectors for View Editor button
-        const viewEditorSelectors = [
-            this.locators.viewEditorButton,           // [data-test="step2-view-editor-btn"]
-            this.locators.goToViewEditorButton,       // [data-test="go-to-view-editor-btn"]
-            '[data-test="alert-view-editor-btn"]',    // Alternative selector
-            'button:has-text("View Editor")',         // Text-based fallback
-            '.view-editor-btn'                        // Class-based fallback
-        ];
-
-        for (const selector of viewEditorSelectors) {
-            const btn = this.page.locator(selector).first();
-            if (await btn.isVisible({ timeout: 2000 }).catch(() => false)) {
-                await btn.click();
-                await this.page.waitForLoadState('networkidle', { timeout: 10000 }).catch(() => {});
-                await this.page.waitForTimeout(2000);
-                testLogger.info('Clicked View Editor button', { selector });
-                return true;
-            }
-        }
-
-        // Alternative: Try clicking on the SQL tab area first which might reveal VRL editor
-        const sqlTab = this.page.locator('[data-test="tab-sql"]');
-        if (await sqlTab.isVisible({ timeout: 3000 })) {
-            await sqlTab.click();
-            await this.page.waitForTimeout(1000);
-            testLogger.info('Clicked SQL tab');
-
-            // Now try View Editor buttons again
-            for (const selector of viewEditorSelectors) {
-                const btn = this.page.locator(selector).first();
-                if (await btn.isVisible({ timeout: 2000 }).catch(() => false)) {
-                    await btn.click();
-                    await this.page.waitForTimeout(2000);
-                    testLogger.info('Clicked View Editor after SQL tab', { selector });
-                    return true;
-                }
-            }
-        }
-
-        testLogger.warn('Could not navigate to VRL editor - View Editor button not visible');
-        return false;
+        const openEditor = this.page.locator(this.locators.viewEditorButton).first();
+        await expect(openEditor).toBeVisible({ timeout: 15000 });
+        await openEditor.click();
+        await expect(this.page.locator(this.locators.queryEditorDialog).first()).toBeVisible({ timeout: 15000 });
+        testLogger.info('Opened the query editor drawer');
+        return true;
     }
 
     /**
@@ -4210,24 +3990,36 @@ export class AlertsPage {
     }
 
     /**
-     * Click Run Query and return the status of the validating search it issues.
-     *
-     * Run Query sends `validate=true`, so a field-validation failure is a server
-     * 400 the dialog surfaces only as a transient toast. The response is awaited
-     * from BEFORE the click: clickRunQueryAndWait() syncs on the rendered preview,
-     * and a refused query renders nothing, so reading afterwards races the reply.
+     * Click Run Query and return the status and endpoint of the editor's own search.
+     * Only the dialog's run asks for 10 rows (QueryEditorDialog triggerQuery), which tells it from preview searches.
+     * @returns {Promise<{status: number, endpoint: string}>}
      */
-    async runQueryAndGetValidationStatus() {
-        const response = this.page.waitForResponse(
-            (res) => res.request().method() === 'POST'
-                && res.url().includes('/_search')
-                && /[?&]validate=true/.test(res.url()),
-            { timeout: 45000 },
-        );
+    async runQueryAndGetSearchResult() {
+        const response = this.page.waitForResponse((res) => {
+            const req = res.request();
+            if (req.method() !== 'POST' || !/\/_search(_multi)?(_stream)?$/.test(new URL(res.url()).pathname)) return false;
+            const body = req.postDataJSON();
+            return body?.query?.size === 10 || body?.size === 10;
+        }, { timeout: 45000 });
         await this.page.locator(this.locators.runQueryButton).click();
-        const status = (await response).status();
-        testLogger.info('Validating search responded', { status });
-        return status;
+        const res = await response;
+        const result = { status: res.status(), endpoint: new URL(res.url()).pathname.split('/').pop() };
+        testLogger.info('Query editor run responded', result);
+        return result;
+    }
+
+    /**
+     * Status of the `validate=true` search Save sends before it stores a SQL alert (alertValidation oneShotSqlCheck).
+     * Call before the save starts; the promise settles when that check answers.
+     * @returns {Promise<number>}
+     */
+    waitForSaveSqlValidationStatus() {
+        return this.page.waitForResponse(
+            (res) => res.request().method() === 'POST'
+                && new URL(res.url()).pathname.endsWith('/_search')
+                && /[?&]validate=true/.test(res.url()),
+            { timeout: 180000 },
+        ).then((res) => res.status());
     }
 
     /**
@@ -4259,33 +4051,68 @@ export class AlertsPage {
         testLogger.info('Query Result pane rendered without the all-windows chip');
     }
 
-    /**
-     * Click the Continue button once to advance to the next wizard step
-     * @returns {Promise<boolean>} True if Continue was clicked, false if button is not visible
-     */
-    async clickContinueButton() {
-        const continueBtn = this.page.locator('[data-test="add-alert-continue-btn"], button:has-text("Continue")').first();
-        const visible = await continueBtn.isVisible({ timeout: 3000 }).catch(() => false);
-        if (!visible) {
-            testLogger.info('Continue button not visible — stopping wizard step navigation');
-            return false;
-        }
-        await continueBtn.click();
-        await this.page.waitForTimeout(500);
-        testLogger.info('Clicked Continue button');
-        return true;
+    /** The Query Result pane flags that its rows span every Compare-with-Past window. */
+    async expectMultiWindowBadge() {
+        const dialog = this.page.locator(this.locators.queryEditorDialog).first();
+        await expect(dialog).toContainText(this.locators.multiWindowBadgeText, { timeout: 10000 });
+        testLogger.info('Query Result pane shows the all-windows chip');
+    }
+
+    /** Sets the drawer's VRL editor through Monaco, which swallows synthesized keystrokes. */
+    async setDialogVrlFunction(vrl) {
+        await expect(async () => {
+            const content = await this.page.evaluate(({ id, value }) => {
+                const container = document.getElementById(id);
+                const editors = window.monaco?.editor?.getEditors?.() || [];
+                const editor = editors.find((e) => container?.contains(e.getContainerDomNode()));
+                if (!editor) return null;
+                editor.setValue(value);
+                return editor.getValue();
+            }, { id: this.locators.dialogVrlEditorId, value: vrl });
+            expect(content).toBe(vrl);
+        }).toPass({ timeout: 15000, intervals: [1000] });
+        // Apply VRL stays disabled until the debounced editor value reaches the dialog.
+        await expect(this.page.locator(this.locators.applyVrlButton)).toBeEnabled({ timeout: 10000 });
+        testLogger.info('Set the query editor VRL function', { length: vrl.length });
     }
 
     /**
-     * Navigate through wizard steps by clicking Continue button multiple times
-     * @param {number} times - Number of times to click Continue
+     * Clicks Apply VRL; returns the `_search_multi_stream` body and its top-level VRL, decoded
+     * from b64EncodeUnicode's URL-safe base64 (web/src/utils/formatters.ts).
      */
-    async navigateThroughWizardSteps(times = 4) {
-        for (let i = 0; i < times; i++) {
-            const clicked = await this.clickContinueButton();
-            if (!clicked) break;
-            testLogger.info('Clicked Continue button', { step: i + 1 });
-        }
+    async applyVrlAndCaptureMultiSearch() {
+        const request = this.page.waitForRequest(
+            (req) => req.method() === 'POST' && new URL(req.url()).pathname.endsWith('/_search_multi_stream'),
+            { timeout: 30000 },
+        );
+        await this.page.locator(this.locators.applyVrlButton).click();
+        const body = (await request).postDataJSON();
+        const queryFn = typeof body.query_fn === 'string'
+            ? Buffer.from(body.query_fn.replace(/-/g, '+').replace(/_/g, '/').replace(/\./g, '='), 'base64').toString('utf8')
+            : null;
+        testLogger.info('Apply VRL sent a multi-window search', { queries: body?.sql?.length });
+        return { body, queryFn };
+    }
+
+    /** Combined Output's JSON; the pane mounts only once the VRL run returned rows without a function error. */
+    async readVrlOutputJson() {
+        await expect(this.page.locator(this.locators.vrlOutputEditor).first()).toBeVisible({ timeout: 45000 });
+        let text = null;
+        await expect(async () => {
+            text = await this.page.evaluate((id) => {
+                const container = document.getElementById(id);
+                const editors = window.monaco?.editor?.getEditors?.() || [];
+                const editor = editors.find((e) => container?.contains(e.getContainerDomNode()));
+                return editor ? editor.getValue() : null;
+            }, this.locators.vrlOutputEditorId);
+            expect(text).toBeTruthy();
+        }).toPass({ timeout: 15000, intervals: [1000] });
+        return JSON.parse(text);
+    }
+
+    /** The sectioned form has no wizard steps to click through: every section renders at once. */
+    async navigateThroughWizardSteps() {
+        await waitForAlertForm(this.page);
     }
 
     /**
@@ -4406,13 +4233,12 @@ export class AlertsPage {
         return [];
     }
 
-    /**
-     * Get notification element (Scheduled features test).
-     * OToast renders with data-test="o-toast-success|error|default" or message data-test="o-toast-message".
-     * @returns {Locator}
-     */
-    getNotification() {
-        return this.page.locator('[data-test-variant="success"], [data-test-variant="default"], [data-test="o-toast-message"]').first();
+    /** A copy confirms as a "Copied" bubble on its button, or as a success toast when no side has room. */
+    getCopySuccessConfirmation(message) {
+        return this.page
+            .locator('[data-test="copy-confirm"][data-test-variant="success"], [data-test^="o-toast-"][data-test-variant="success"]')
+            .filter({ hasText: message, visible: true })
+            .first();
     }
 
     /**
@@ -4423,30 +4249,14 @@ export class AlertsPage {
         return this.page.getByText('Alert Setup');
     }
 
-    /**
-     * Returns whether the legacy "Preview is not available in SQL mode" message
-     * is present in the chart preview area. PR #10470 removed this message
-     * (SQL mode now renders preview charts). Used as a negative assertion.
-     * Returns an object exposing isVisible() to keep the existing spec API stable.
-     */
+    /** The "Preview is not available in SQL mode" text PR #10470 removed, anywhere on the page; asserted absent. */
     getPreviewNotAvailableMessage() {
-        const page = this.page;
-        const chartContainer = this.locators.alertPreviewChart;
-        return {
-            isVisible: async ({ timeout = 3000 } = {}) => {
-                const start = Date.now();
-                while (Date.now() - start < timeout) {
-                    const present = await page.evaluate((sel) => {
-                        const root = document.querySelector(sel) || document.body;
-                        return /Preview is not available in SQL mode/i.test(root?.textContent || '');
-                    }, chartContainer).catch(() => false);
-                    if (present) return true;
-                    if (timeout <= 250) break;
-                    await new Promise(r => setTimeout(r, 200));
-                }
-                return false;
-            }
-        };
+        return this.page.getByText(/Preview is not available in SQL mode/i);
+    }
+
+    /** The preview's "write a query" placeholder (en-US alerts.writeQueryToSeePreview), shown instead of a chart. */
+    getPreviewAwaitingQueryPlaceholder() {
+        return this.page.locator(this.locators.alertPreviewChart).getByText(this.locators.previewAwaitsQueryText);
     }
 
     /**
@@ -4503,9 +4313,8 @@ export class AlertsPage {
      * @returns {Locator} The function dropdown select element
      */
     getAggregationToggle() {
-        // The aggregation function OSelect has no data-test. Its trigger is the first
-        // <button type="button"> inside the "Alert if" row.
-        return this.page.locator('[data-test="alert-if-row-logs"] button[type="button"]').first();
+        // The measure function OSelect has no data-test; its trigger is the first button of the Watch "measure" row.
+        return this.page.locator(`${this.locators.alertConditionMeasure} button[type="button"]`).first();
     }
 
     /**
@@ -4517,11 +4326,7 @@ export class AlertsPage {
         // OSelect with data-test emits <parent>-option attributes on options and
         // <parent>-popover on the popover. When data-test is absent (function
         // dropdown has none), fall back to data-test-value + role="option".
-        let option = this.page.locator(`[data-test$="-popover"] [data-test$="-option"][data-test-value="${functionValue}"]`).first();
-        const found = await option.isVisible({ timeout: 2000 }).catch(() => false);
-        if (!found) {
-            option = this.page.locator(`[role="option"][data-test-value="${functionValue}"]`).first();
-        }
+        const option = this.page.locator(`[role="option"][data-test-value="${functionValue}"]`).first();
         await option.waitFor({ state: 'visible', timeout: 5000 });
         await option.click();
         // Wait for popover dismissal so subsequent assertions don't race
@@ -4534,13 +4339,12 @@ export class AlertsPage {
      * This replaces the v2 behavior of clicking a toggle.
      */
     async enableAggregation() {
+        await showAlertQueryRows(this.page);
         const toggle = this.getAggregationToggle();
         await toggle.waitFor({ state: 'visible', timeout: 30000 });
         await settleIntoView(this.page, toggle);
         await toggle.click();
         await this._selectAggregationOption('count');
-        // Group by is a tucked setting of "When is it a problem?"; it renders once aggregating and expanded.
-        await expandAlertSettingGroups(this.page, ['condition']);
         testLogger.info('Aggregation enabled via count function');
     }
 
@@ -4549,6 +4353,7 @@ export class AlertsPage {
      * This replaces the v2 behavior of clicking a toggle off.
      */
     async disableAggregation() {
+        await showAlertQueryRows(this.page);
         const toggle = this.getAggregationToggle();
         await toggle.waitFor({ state: 'visible', timeout: 5000 });
         await settleIntoView(this.page, toggle);
@@ -4565,6 +4370,7 @@ export class AlertsPage {
      * @param {string} functionValue - Internal value of the aggregation function to select
      */
     async selectAggregationFunction(functionValue) {
+        await showAlertQueryRows(this.page);
         const toggle = this.getAggregationToggle();
         await toggle.waitFor({ state: 'visible', timeout: 5000 });
         await settleIntoView(this.page, toggle);
@@ -4574,17 +4380,11 @@ export class AlertsPage {
     }
 
     /**
-     * Get the locator for the aggregation field dropdown (the field selector next to
-     * the aggregation function dropdown in the "Alert if" row). After the O2 migration
-     * the OSelect has no data-test so we locate it as the second <button> trigger in
-     * the alert-if-row-logs container.
+     * The field select beside the measure function in the Watch "measure" row; its trigger carries the form field name.
      * @returns {Locator}
      */
     getAggregationFieldSelect() {
-        // O2: the field OSelect has no data-test. Its trigger is the second
-        // <button type="button"> inside the "Alert if" row (the first is the
-        // aggregation function selector).
-        return this.page.locator('[data-test="alert-if-row-logs"] button[type="button"]').nth(1);
+        return this.page.locator(`${this.locators.alertConditionMeasure} ${this.locators.measureColumnSelectTrigger}`);
     }
 
     /**
@@ -4730,60 +4530,14 @@ export class AlertsPage {
         return this.page.locator(this.locators.alertHavingGroupsRow);
     }
 
-    /**
-     * Get "Compare with Past" step container (not a toggle - it's a step in alert wizard)
-     * @returns {Locator}
-     */
-    getCompareWithPastContainer() {
-        return this.page.locator('.step-compare-with-past, [class*="multi-window"]');
+    /** The plain "total events" threshold operator, shown only while no measure is picked. */
+    getCountThresholdOperatorLocator() {
+        return this.page.locator(this.locators.alertTriggerOperatorSelect).first();
     }
 
-    /**
-     * Get multi-window option (VRL encoding test)
-     * @returns {Locator}
-     */
-    getMultiWindowOption() {
-        return this.page.locator('[data-test*="multi-window"], [data-test*="multiwindow"]');
-    }
-
-    /**
-     * Get condition tab (VRL encoding test)
-     * @returns {Locator}
-     */
-    getConditionTab() {
-        return this.page.locator('[data-test*="condition"]');
-    }
-
-    /**
-     * Get VRL editor (VRL encoding test)
-     * @returns {Locator}
-     */
-    getVrlEditorElement() {
-        return this.page.locator('[data-test*="vrl"], .vrl-editor, [class*="vrl"]');
-    }
-
-    /**
-     * Get "Apply VRL" button (VRL encoding test)
-     * @returns {Locator}
-     */
-    getApplyVrlButton() {
-        return this.page.locator('button:has-text("Apply VRL"), [data-test*="apply-vrl"]');
-    }
-
-    /**
-     * Get VRL editor input field (textarea, monaco-editor, or input)
-     * @returns {Locator}
-     */
-    getVrlEditorInput() {
-        return this.getVrlEditorElement().locator('textarea, .monaco-editor, input').first();
-    }
-
-    /**
-     * Get error message banner (VRL encoding test)
-     * @returns {Locator}
-     */
-    getErrorMessageBanner() {
-        return this.page.locator('[class*="error"], [data-test*="error"]');
+    /** "Grouped: one alert / one per group", shown once the alert is split by a field. */
+    getGroupQuestionRowLocator() {
+        return this.page.locator(this.locators.alertGroupQuestionRow).first();
     }
 
     // ==================== ALERT FORM (from-dashboard-panel) LOCATORS ====================

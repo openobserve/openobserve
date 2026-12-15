@@ -443,7 +443,7 @@ describe("PromQLTableChart", () => {
       wrapper = mountPaginated();
       await flushPromises();
 
-      expect(wrapper.find('[data-test="dashboard-table-row-count"]').text()).toBe("1-10 of 12");
+      expect(wrapper.find('[data-test="dashboard-table-row-count"]').text()).toBe("1–10 of 12");
       expect(wrapper.find('[data-test="dashboard-table-pagination-next-page"]').exists()).toBe(
         true,
       );
@@ -462,7 +462,7 @@ describe("PromQLTableChart", () => {
       await wrapper.find('[data-test="dashboard-table-pagination-next-page"]').trigger("click");
       await flushPromises();
 
-      expect(wrapper.find('[data-test="dashboard-table-row-count"]').text()).toBe("11-12 of 12");
+      expect(wrapper.find('[data-test="dashboard-table-row-count"]').text()).toBe("11–12 of 12");
       expect(wrapper.findAll('tbody tr[data-test^="o2-table-row-"]').length).toBe(2);
     });
   });

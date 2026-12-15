@@ -3,20 +3,20 @@
 /**
  * Alerts — a query that joins a table of ANOTHER stream type (#15636)
  *
- * A logs alert joining an enrichment table could not be created at all: Run
- * Query in the alert editor sends `validate=true`, and field validation looked
- * every referenced table up under the ALERT's stream type. For a table of a
- * different type that resolves to an empty schema, so every enrichment column
- * came back as `unknown field '<col>'`, the result pane stayed empty and the
- * alert could not be saved.
+ * A logs alert joining an enrichment table could not be created at all: the
+ * alert's `validate=true` search looked every referenced table up under the
+ * ALERT's stream type. For a table of a different type that resolves to an
+ * empty schema, so every enrichment column came back as `unknown field '<col>'`
+ * and the alert could not be saved. Run Query streams over `_search_stream`
+ * without `validate`; only Save sends the validating search.
  *
  * These two tests own the render surface. The server-side contract — all three
  * ways of naming an enrichment table, the controls that must still be rejected,
  * and the scheduled run that used to be skipped — lives in pytest, at
  * tests/api-testing/tests/alerts/test_cross_type_join.py.
  *
- * Both tests fail on a pre-fix build: the validating search answers 400 and the
- * output pane never mounts.
+ * The save test fails on a pre-fix build: the validating search answers 400 and
+ * the save is blocked. The editor test owns the rows the join renders.
  */
 
 const { test, expect, navigateToBase } = require('../../utils/enhanced-baseFixtures.js');
@@ -169,19 +169,22 @@ test.describe('Alerts — a join across stream types (#15636)', {
     await pm.alertsPage.clickSqlTab();
     await pm.alertsPage.clickViewEditorButton();
     await pm.alertsPage.typeSqlInEditor(JOIN_SQL);
-    const status = await pm.alertsPage.runQueryAndGetValidationStatus();
+    const run = await pm.alertsPage.runQueryAndGetSearchResult();
 
-    expect(status, 'field validation must accept the enrichment-table join (#15636)').toBe(200);
+    expect(run.endpoint, 'Run Query streams the join').toBe('_search_stream');
+    expect(run.status, 'the search must accept the enrichment-table join (#15636)').toBe(200);
     await pm.alertsPage.expectSqlOutputRendered();
-    testLogger.info('Editor accepted the cross-type join', { status });
+    testLogger.info('Editor ran the cross-type join', run);
   });
 
   test('a scheduled alert on that join saves from the wizard', {
     tag: ['@bug-15636', '@P1'],
   }, async ({ page }) => {
+    const validation = pm.alertsPage.waitForSaveSqlValidationStatus();
     createdAlertName = await pm.alertsPage.createScheduledAlertWithSQL(
       LOGS_STREAM, DEST, `15636_${RUN_ID}`, JOIN_SQL,
     );
+    expect(await validation, 'save-time field validation must accept the enrichment-table join (#15636)').toBe(200);
 
     // createScheduledAlertWithSQL already syncs on the save response; this re-reads
     // the list so the alert is asserted present after the wizard has closed.

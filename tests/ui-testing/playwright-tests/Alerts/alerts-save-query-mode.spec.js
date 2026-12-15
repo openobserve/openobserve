@@ -33,6 +33,9 @@ const {
   deleteAlertInFolder, seedAlertFixturesOnce,
 } = require('../utils/alerts-api-helpers.js');
 
+// Ingested by global setup; only a stand-in pick before STREAM in the starter-SQL test.
+const STARTER_FIRST_STREAM = 'e2e_automate';
+
 // A real query, not the `SELECT * FROM "<stream>"` starter, so it counts as content.
 const STORED_SQL = `SELECT histogram(_timestamp) as ts, count(*) as cnt FROM "${STREAM}" GROUP BY ts`;
 
@@ -116,10 +119,11 @@ test.describe('Alerts — Choose Query Mode on save', {
     await pm.alertSaveQueryModePage.expectDialogOpen();
 
     // Builder is selected but holds nothing, so it is named first and warned about.
-    await pm.alertSaveQueryModePage.expectLead('Builder is selected but empty. SQL is set up.');
+    // The Builder mode reads "Filters" since 48e220f385 (en-US alerts.queryBuilder).
+    await pm.alertSaveQueryModePage.expectLead('Filters is selected but empty. SQL is set up.');
     await pm.alertSaveQueryModePage.expectSaveModeSelected('custom');
     await pm.alertSaveQueryModePage.expectWarning(`No filters, so every row in ${STREAM} counts`);
-    await pm.alertSaveQueryModePage.expectNote('Only Builder mode runs. SQL mode is not used.');
+    await pm.alertSaveQueryModePage.expectNote('Only Filters mode runs. SQL mode is not used.');
 
     await pm.alertSaveQueryModePage.pickSaveMode('sql');
     // Switching the pick re-words the consequence and drops the empty-Builder warning.
@@ -144,7 +148,8 @@ test.describe('Alerts — Choose Query Mode on save', {
     await pm.alertSaveQueryModePage.clickSave();
     await pm.alertSaveQueryModePage.expectDialogOpen();
 
-    await pm.alertSaveQueryModePage.expectPrimaryButtonLabel('Save with Builder Mode');
+    // alerts.saveModeDialog.saveWithMode with alerts.queryBuilder = "Filters" (48e220f385).
+    await pm.alertSaveQueryModePage.expectPrimaryButtonLabel('Save with Filters Mode');
     await pm.alertSaveQueryModePage.confirmSaveMode();
 
     const saved = await getAlert(page, id);
@@ -199,10 +204,10 @@ test.describe('Alerts — Choose Query Mode on save', {
     await pm.alertSaveQueryModePage.clickSave();
     await pm.alertSaveQueryModePage.expectDialogOpen();
 
-    // Both hold content, so neither is called empty and there is no warning.
-    await pm.alertSaveQueryModePage.expectLead('Builder and SQL are both set up.');
+    // Both hold content, so neither is called empty and there is no warning ("Filters": alerts.queryBuilder, 48e220f385).
+    await pm.alertSaveQueryModePage.expectLead('Filters and SQL are both set up.');
     await pm.alertSaveQueryModePage.expectNoWarning();
-    await pm.alertSaveQueryModePage.expectNote('Only Builder mode runs. SQL mode is not used.');
+    await pm.alertSaveQueryModePage.expectNote('Only Filters mode runs. SQL mode is not used.');
     // The toggle starts on the selected mode and never moves on its own.
     await pm.alertSaveQueryModePage.expectSaveModeSelected('custom');
 
@@ -210,24 +215,26 @@ test.describe('Alerts — Choose Query Mode on save', {
     expect((await getAlert(page, id)).query_condition.type).toBe('custom');
   });
 
-  test('Enter in the alert name opens the dialog on a new alert', async ({ page }) => {
+  test('Save on a new alert with an empty SQL tab opens the dialog, and Enter in the name does not save', async ({ page }) => {
     const name = uniq('auto_qm_enter');
 
     await pm.alertSaveQueryModePage.openNewAlert();
     await pm.alertSaveQueryModePage.selectStream(STREAM);
     await pm.alertSaveQueryModePage.addBuilderCondition('city', 'paris');
     await pm.alertSaveQueryModePage.selectDestination(DEST);
-    // Opening the SQL tab after the stream is already chosen leaves it empty.
+    // The SQL tab opens on the filters' query (48e220f385); emptying it gives the state under test.
     await pm.alertSaveQueryModePage.selectQueryMode('sql');
+    await pm.alertSaveQueryModePage.clearSeededSql('paris');
 
-    // Enter goes through OFormInlineEdit's requestSubmit(), which bypasses the
-    // Save button's handler entirely — it has to reach the same gate.
-    await pm.alertSaveQueryModePage.setName(name, { submit: true });
+    // The header name commits on Enter without submitting (AddAlert.vue :submit-on-enter="false"), so nothing is sent.
+    await pm.alertSaveQueryModePage.setNameExpectingNoSave(name);
+    expect(await findAlertId(page, name)).toBeFalsy();
 
+    await pm.alertSaveQueryModePage.clickSave();
     await pm.alertSaveQueryModePage.expectDialogOpen();
-    await pm.alertSaveQueryModePage.expectLead('SQL is selected but empty. Builder is set up.');
+    await pm.alertSaveQueryModePage.expectLead('SQL is selected but empty. Filters is set up.');
     await pm.alertSaveQueryModePage.expectWarning('No query written yet');
-    await pm.alertSaveQueryModePage.expectNote('Only SQL mode runs. Builder mode is not used.');
+    await pm.alertSaveQueryModePage.expectNote('Only SQL mode runs. Filters mode is not used.');
 
     // Nothing is sent while the question is open.
     expect(await findAlertId(page, name)).toBeFalsy();
@@ -261,7 +268,8 @@ test.describe('Alerts — Choose Query Mode on save', {
     await pm.alertSaveQueryModePage.addBuilderCondition('city', 'paris');
     await pm.alertSaveQueryModePage.selectDestination(DEST);
     // The SQL tab is never opened, so only one mode is ever in play.
-    await pm.alertSaveQueryModePage.setName(name, { submit: true });
+    await pm.alertSaveQueryModePage.setName(name);
+    await pm.alertSaveQueryModePage.clickSave();
 
     await pm.alertSaveQueryModePage.expectSavedWithoutDialog();
 
@@ -273,16 +281,20 @@ test.describe('Alerts — Choose Query Mode on save', {
     const name = uniq('auto_qm_starter');
 
     await pm.alertSaveQueryModePage.openNewAlert();
-    // Opening the SQL tab BEFORE the stream is what makes the form auto-write
-    // `SELECT * FROM "<stream>"`. The other order leaves the tab empty.
+    // A stream pick while the SQL tab is open and empty auto-writes `SELECT * FROM "<stream>"`. The mode row
+    // only shows once a stream is picked, so another stream comes first and STREAM is picked with SQL open.
+    await pm.alertSaveQueryModePage.selectStream(STARTER_FIRST_STREAM);
     await pm.alertSaveQueryModePage.selectQueryMode('sql');
+    // The switch seeds the Filters query for the first stream; its FROM would pull the stream back, so it is emptied.
+    await pm.alertSaveQueryModePage.clearSeededSql(STARTER_FIRST_STREAM);
     await pm.alertSaveQueryModePage.selectStream(STREAM);
     await pm.alertSaveQueryModePage.expectSqlContains(`SELECT * FROM "${STREAM}"`);
 
     await pm.alertSaveQueryModePage.selectQueryMode('custom');
     await pm.alertSaveQueryModePage.addBuilderCondition('city', 'paris');
     await pm.alertSaveQueryModePage.selectDestination(DEST);
-    await pm.alertSaveQueryModePage.setName(name, { submit: true });
+    await pm.alertSaveQueryModePage.setName(name);
+    await pm.alertSaveQueryModePage.clickSave();
 
     // The starter is boilerplate the form wrote, not a query the user chose.
     await pm.alertSaveQueryModePage.expectSavedWithoutDialog();
@@ -306,7 +318,8 @@ test.describe('Alerts — Choose Query Mode on save', {
 
     await pm.alertSaveQueryModePage.addBuilderCondition('city', 'paris');
     await pm.alertSaveQueryModePage.selectDestination(DEST);
-    await pm.alertSaveQueryModePage.setName(name, { submit: true });
+    await pm.alertSaveQueryModePage.setName(name);
+    await pm.alertSaveQueryModePage.clickSave();
 
     await pm.alertSaveQueryModePage.expectSavedWithoutDialog();
 

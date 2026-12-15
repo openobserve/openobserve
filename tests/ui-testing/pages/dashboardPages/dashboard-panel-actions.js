@@ -51,6 +51,7 @@ export default class DashboardactionPage {
     this.addTabBtn = page.locator('[data-test="dashboard-tab-add-btn"]');
     this.dashboardBackBtn = page.locator('[data-test="dashboard-back-btn"]');
     this.dashboardTable = page.locator('[data-test="dashboard-panel-table"]');
+    this.dashboardTableDataRows = this.dashboardTable.locator('tbody tr[data-test^="o2-table-row-"]');
     this.chartRenderer = page.locator('[data-test="dashboard-panel-table"], [data-test="chart-renderer"]');
     this.chartRendererSelector = '[data-test="chart-renderer"]';
     this.chartRendererCanvas = page.locator(this.chartRendererSelector);

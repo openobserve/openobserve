@@ -83,7 +83,7 @@ test.describe('Composite alerts — builder', {
     await expect(pm.compositeAlertsPage.childEmpty()).toBeVisible();
     await expect(pm.compositeAlertsPage.childCap()).toContainText('0');
     // Two children are the minimum, so an empty form can never be saved.
-    await expect(pm.compositeAlertsPage.save()).toBeDisabled();
+    await pm.compositeAlertsPage.expectSaveBlockedByIssues(pm.compositeAlertsPage.childEmpty());
   });
 
   test('B2b · Add alert stays disabled while the child alerts load, then adds one (ENT#2996)', {
@@ -249,14 +249,14 @@ test.describe('Composite alerts — builder', {
     await expect(pm.compositeAlertsPage.expressionError()).toHaveCount(0);
   });
 
-  test('C7 · unbalanced parentheses invalidate the draft and disable Save', async ({ page }) => {
+  test('C7 · unbalanced parentheses invalidate the draft and block Save', async ({ page }) => {
     const [a, b] = await children(page, 'c7', 2);
     await openBuilderWith(page, [a, b]);
 
     await pm.compositeAlertsPage.fillExpression('( A && B');
 
     await expect(pm.compositeAlertsPage.expressionError()).toBeVisible();
-    await expect(pm.compositeAlertsPage.save()).toBeDisabled();
+    await pm.compositeAlertsPage.expectSaveBlockedByIssues(pm.compositeAlertsPage.expressionError());
   });
 
   test('C8 · an unused child is offered in the tray and places on click', async ({ page }) => {
@@ -267,7 +267,7 @@ test.describe('Composite alerts — builder', {
 
     await expect(pm.compositeAlertsPage.expressionUnused()).toBeVisible();
     await expect(pm.compositeAlertsPage.operandTray(c.id)).toBeVisible();
-    await expect(pm.compositeAlertsPage.save()).toBeDisabled();
+    await pm.compositeAlertsPage.expectSaveBlockedByIssues(pm.compositeAlertsPage.expressionUnused());
 
     await pm.compositeAlertsPage.operandTray(c.id).click();
 
@@ -283,7 +283,7 @@ test.describe('Composite alerts — builder', {
 
     // B is now unused AND A is used twice; either alone is enough to block Save.
     await expect(pm.compositeAlertsPage.expressionError()).toBeVisible();
-    await expect(pm.compositeAlertsPage.save()).toBeDisabled();
+    await pm.compositeAlertsPage.expectSaveBlockedByIssues(pm.compositeAlertsPage.expressionError());
   });
 
   test('C13 · every operator control carries an accessible name', async ({ page }) => {
