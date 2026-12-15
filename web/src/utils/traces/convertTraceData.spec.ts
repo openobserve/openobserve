@@ -22,6 +22,7 @@ import {
   convertServiceGraphToNetwork,
   getServiceIconDataUrl,
   iconSvgForType,
+  NETWORK_EDGE_WIDTH,
 } from "./convertTraceData";
 
 describe("convertTraceData", () => {
@@ -1218,5 +1219,208 @@ describe("inferred dependency nodes draw a dashed ring", () => {
       const svg = decodeSymbol(getServiceIconDataUrl("redis", false, "#22c55e", t));
       expect(svg, t).not.toContain(DASH);
     }
+  });
+});
+
+describe("graph view nodes at the tree view's size", () => {
+  const svc = (id: string, requests: number, extra: Record<string, unknown> = {}) => ({
+    id,
+    label: id,
+    requests,
+    errors: 0,
+    ...extra,
+  });
+  const graph = {
+    nodes: [
+      svc("gateway", 1),
+      svc("orders", 1_000_000),
+      svc("planner", 500, { service_type: "agent" }),
+      svc("postgres", 20, { service_type: "database" }),
+    ],
+    edges: [
+      { from: "gateway", to: "orders", total_requests: 1_000_000 },
+      { from: "orders", to: "planner", total_requests: 500 },
+      { from: "planner", to: "postgres", total_requests: 20 },
+    ],
+  };
+  const series = (layout: string, agentHighlight = false, overlay = {}) =>
+    convertServiceGraphToNetwork(
+      graph,
+      layout,
+      undefined,
+      false,
+      undefined,
+      1200,
+      700,
+      agentHighlight,
+      overlay,
+    ).options.series[0] as any;
+  const sizeOf = (s: any, id: string) => s.data.find((n: any) => n.id === id).symbolSize;
+
+  it.each(["layered", "force"])(
+    "draws every %s node at one size, whatever its traffic",
+    (layout) => {
+      const s = series(layout);
+      expect(s.data.map((n: any) => n.symbolSize)).toEqual(Array(4).fill(30));
+    },
+  );
+
+  it.each(["layered", "force"])("scales a highlighted agent on top of that size (%s)", (layout) => {
+    expect(sizeOf(series(layout, true), "planner")).toBe(72);
+    expect(sizeOf(series(layout, true), "orders")).toBe(30);
+  });
+
+  it.each(["layered", "force"])("gives a badged node room for a legible badge (%s)", (layout) => {
+    const badges = new Map([["orders", { count: 3, severity: "P1" as const }]]);
+    expect(sizeOf(series(layout, false, { badges }), "orders")).toBe(Math.round(48 * (84 / 56)));
+    expect(sizeOf(series(layout, false, { badges }), "gateway")).toBe(30);
+  });
+
+  it("labels nodes in the tree view's font and draws thin call edges", () => {
+    const s = series("layered");
+    for (const n of s.data) {
+      expect(n.label).toMatchObject({ fontSize: 12, fontWeight: 600 });
+    }
+    for (const l of s.links) {
+      expect(l.lineStyle.width).toBe(NETWORK_EDGE_WIDTH);
+      expect(l.emphasis.lineStyle.width).toBe(NETWORK_EDGE_WIDTH);
+      expect(l.lineStyle.width).toBeLessThanOrEqual(3);
+    }
+  });
+
+  describe("layered rows", () => {
+    const H = 700;
+    const column = (count: number, badged: string[] = []) => {
+      const leaves = Array.from({ length: count }, (_, i) =>
+        svc(`leaf${String(i).padStart(2, "0")}`, 5),
+      );
+      const g = {
+        nodes: [svc("root", 100), ...leaves],
+        edges: leaves.map((l) => ({ from: "root", to: l.id, total_requests: 5 })),
+      };
+      const badges = new Map(badged.map((id) => [id, { count: 1, severity: "P2" as const }]));
+      return convertServiceGraphToNetwork(
+        g,
+        "layered",
+        undefined,
+        false,
+        undefined,
+        1200,
+        H,
+        false,
+        {
+          badges,
+        },
+      ).options.series[0] as any;
+    };
+    const leaves = (s: any) => s.data.filter((n: any) => n.id !== "root");
+    const gaps = (s: any) => {
+      const ys = leaves(s)
+        .map((n: any) => n.y)
+        .sort((a: number, b: number) => a - b);
+      return ys.slice(1).map((y: number, i: number) => y - ys[i]);
+    };
+    // ECharts maps the nodes' extent onto the series box, keeping the aspect: the smaller axis scale.
+    const pixelScale = (s: any) => {
+      const span = (axis: "x" | "y") => {
+        const v = s.data.map((n: any) => n[axis]);
+        return Math.max(...v) - Math.min(...v) || 2;
+      };
+      const box = (start: string, end: string, size: number) =>
+        size * (1 - parseFloat(start) / 100 - parseFloat(end) / 100);
+      return Math.min(box(s.left, s.right, 1200) / span("x"), box(s.top, s.bottom, H) / span("y"));
+    };
+    const pixelPitch = (s: any) => gaps(s)[0] * pixelScale(s);
+    const labelLine = (n: any) => Math.ceil(n.label.fontSize * 1.35);
+    const labelBelow = (n: any) => n.label.distance + labelLine(n);
+
+    it("spreads a short column over the canvas as before", () => {
+      expect(gaps(column(3))).toEqual([175, 175]);
+    });
+
+    it("draws the layered layout 1:1, so a row gap is the pitch on screen", () => {
+      for (const count of [3, 20]) expect(pixelScale(column(count))).toBeCloseTo(1);
+    });
+
+    it("keeps the comfortable node and label size while a column has room", () => {
+      const s = column(8);
+      for (const n of s.data) {
+        expect(n.symbolSize).toBe(30);
+        expect(n.label.fontSize).toBe(12);
+        expect(n.emphasis.label.fontSize).toBe(13);
+      }
+      expect(pixelPitch(s)).toBeGreaterThanOrEqual(30 + labelBelow(s.data[0]));
+    });
+
+    it.each([12, 20, 30])("fits a node and its label line into the pitch of %i rows", (count) => {
+      const s = column(count);
+      const pitch = pixelPitch(s);
+      expect(pitch).toBeCloseTo(H / (count + 1));
+      for (const n of leaves(s)) {
+        expect(n.symbolSize).toBeLessThan(30);
+        expect(n.symbolSize + labelBelow(n)).toBeLessThanOrEqual(pitch);
+        expect(n.emphasis.label.fontSize).toBe(n.label.fontSize);
+      }
+    });
+
+    it("shrinks a badged node by the same factor, so its symbol fits the row too", () => {
+      const s = column(14, ["leaf05"]);
+      const badged = leaves(s).find((n: any) => n.id === "leaf05");
+      const plain = leaves(s).find((n: any) => n.id === "leaf06");
+      expect(badged.symbolSize + labelBelow(badged)).toBeLessThanOrEqual(pixelPitch(s));
+      expect(badged.symbolSize / (84 / 56) / 48).toBeCloseTo(plain.symbolSize / 30, 1);
+    });
+  });
+
+  it("cuts a long name short of the next column on a narrow canvas", () => {
+    const names = ["checkout-frontend-gateway", "payment-authorisation", "ledger-reconciliation"];
+    const g = {
+      nodes: names.map((n) => svc(n, 5)),
+      edges: [
+        { from: names[0], to: names[1], total_requests: 5 },
+        { from: names[1], to: names[2], total_requests: 5 },
+      ],
+    };
+    const s = convertServiceGraphToNetwork(g, "layered", undefined, false, undefined, 360, 700)
+      .options.series[0] as any;
+    const xs = s.data.map((n: any) => n.x).sort((a: number, b: number) => a - b);
+    const column = xs[1] - xs[0];
+    expect(new Set(s.data.map((n: any) => n.label.position))).toEqual(new Set(["right", "bottom"]));
+    for (const n of s.data) {
+      expect(n.label.overflow).toBe("truncate");
+      // Beside: from this disc's edge to the next column's disc; below: centred in the column.
+      const reach =
+        n.label.position === "right"
+          ? n.symbolSize / 2 + n.label.distance + n.label.width + n.symbolSize / 2
+          : n.label.width;
+      expect(reach).toBeLessThan(column);
+    }
+  });
+
+  it("moves a label below its node when a badged disc next door leaves too little room beside it", () => {
+    const names = ["gateway", "orders", "billing", "ledger"];
+    const g = {
+      nodes: names.map((n) => svc(n, 5)),
+      edges: names.slice(1).map((to, i) => ({ from: names[i], to, total_requests: 5 })),
+    };
+    const position = (badged: string[]) => {
+      const badges = new Map(badged.map((id) => [id, { count: 1, severity: "P2" as const }]));
+      const s = convertServiceGraphToNetwork(
+        g,
+        "layered",
+        undefined,
+        false,
+        undefined,
+        343,
+        590,
+        false,
+        {
+          badges,
+        },
+      ).options.series[0] as any;
+      return s.data.find((n: any) => n.id === "gateway").label.position;
+    };
+    expect(position([])).toBe("right");
+    expect(position(["orders"])).toBe("bottom");
   });
 });

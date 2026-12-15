@@ -360,6 +360,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 class="flex flex-1 flex-col gap-3 overflow-y-auto"
                 data-test="incident-overview"
               >
+                <IncidentLinksStrip
+                  :incident="incidentDetails"
+                  :links="incidentDetails.links ?? []"
+                />
                 <div class="flex shrink-0 gap-3 max-lg:flex-col">
                   <IncidentOverviewTimeline
                     class="min-w-0 lg:flex-2"
@@ -606,7 +610,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                                     </li>
                                   </ul>
                                 </OPopover>
-                                <OTooltip :content="tracesLockedReason" :disabled="!tracesLocked">
+                                <OTooltip
+                                  v-if="mapBuilt"
+                                  :content="tracesLockedReason"
+                                  :disabled="!tracesLocked"
+                                >
                                   <OButton
                                     variant="ghost-primary"
                                     size="xs"
@@ -666,7 +674,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 :format-span="spanOf"
               />
               <div v-if="activeTab === 'serviceGraph'" class="absolute inset-0 flex flex-col">
-                <IncidentUnfoldGraph :incident="incidentDetails" />
+                <IncidentServiceMapTab :key="incidentDetails.id" :incident="incidentDetails" />
               </div>
 
               <!-- Alert Triggers Tab Content -->
@@ -1343,7 +1351,9 @@ import TelemetryCorrelationDashboard from "@/plugins/correlation/TelemetryCorrel
 import ServiceNameLabel from "@/components/shared/ServiceNameLabel.vue";
 import CorrelatedLogsTable from "@/plugins/correlation/CorrelatedLogsTable.vue";
 import AiFactoryImpactCard from "@/components/aiFactory/AiFactoryImpactCard.vue";
-import IncidentUnfoldGraph from "./IncidentUnfoldGraph.vue";
+import IncidentServiceMapTab from "./incidentMap/IncidentServiceMapTab.vue";
+import IncidentLinksStrip from "./incidentMap/IncidentLinksStrip.vue";
+import { useMapIncidentNav } from "./incidentMap/useMapIncidentNav";
 import IncidentRCAAnalysis from "./IncidentRCAAnalysis.vue";
 import IncidentTimeline from "./IncidentTimeline.vue";
 import IncidentOverviewAlerts from "./IncidentOverviewAlerts.vue";
@@ -1425,7 +1435,7 @@ const TAB_TEST_IDS: Record<IncidentTab, string> = {
   report: "incident-report-tab",
   overview: "incident-overview-tab",
   activity: "incident-activity-tab",
-  serviceGraph: "incident-alert-graph-tab",
+  serviceGraph: "incident-service-map-tab",
   alertTriggers: "incident-alert-triggers-tab",
   logs: "incident-logs-tab",
   metrics: "incident-metrics-tab",
@@ -1474,7 +1484,8 @@ export default defineComponent({
     TelemetryCorrelationDashboard,
     ServiceNameLabel,
     CorrelatedLogsTable,
-    IncidentUnfoldGraph,
+    IncidentServiceMapTab,
+    IncidentLinksStrip,
     IncidentAlertTriggersTable,
     IncidentFindingDetails,
     IssueLogsLink,
@@ -1696,7 +1707,7 @@ export default defineComponent({
       report: t("alerts.incidents.reportTab"),
       overview: t("alerts.insights.tabs.overview"),
       activity: t("alerts.incidents.activityTab"),
-      serviceGraph: t("alerts.incidents.alertGraph"),
+      serviceGraph: t("alerts.incidents.map.serviceMapTab"),
       alertTriggers: t("alerts.incidents.alertTriggers"),
       logs: t("common.logs"),
       metrics: t("search.metrics"),
@@ -1850,14 +1861,21 @@ export default defineComponent({
     });
 
     // Metrics and Traces stay empty for a finding, so only incidents with alerts show them.
-    const shownTabs = computed<IncidentTab[]>(() =>
-      isFinding.value
-        ? tabOrder.value.filter(
+    const { openMap, mapBuilt } = useMapIncidentNav();
+    const { locked: tracesLocked, lockedReason: tracesLockedReason } = useLicenseLock("traces");
+    // The Service map reads the service graph, which is licensed with Traces.
+    const serviceMapShown = computed(() => mapBuilt && !tracesLocked.value);
+    const shownTabs = computed<IncidentTab[]>(() => {
+      const tabs = serviceMapShown.value
+        ? tabOrder.value
+        : tabOrder.value.filter((tab) => tab !== "serviceGraph");
+      return isFinding.value
+        ? tabs.filter(
             (tab) =>
               tab !== "metrics" && tab !== "traces" && (tab !== "logs" || !!findingLogsRoute.value),
           )
-        : tabOrder.value,
-    );
+        : tabs;
+    });
     watch(shownTabs, (tabs) => {
       if (!tabs.includes(activeTab.value as IncidentTab)) activeTab.value = tabs[0];
     });
@@ -1877,7 +1895,6 @@ export default defineComponent({
     );
     const shownServices = computed(() => services.value.slice(0, SHOWN_SERVICES));
     const moreServices = computed(() => services.value.slice(SHOWN_SERVICES));
-    const { locked: tracesLocked, lockedReason: tracesLockedReason } = useLicenseLock("traces");
     // The catalog keys a Kubernetes place as "k8s:<cluster>/<namespace>"; without both it picks the service's own.
     const serviceWhere = computed(() => {
       const values = incidentDetails.value?.group_values ?? {};
@@ -1921,7 +1938,7 @@ export default defineComponent({
     const openServiceGraph = () => {
       const [first] = services.value;
       if (tracesLocked.value || !first) return;
-      void router.push(serviceRoute(first.key, "service-graph"));
+      void openMap(incidentDetails.value ?? undefined);
     };
     // The service dimension is the Services affected row, so it is not listed twice.
     const overviewDimensions = computed(() =>
@@ -2919,6 +2936,7 @@ export default defineComponent({
       tracesLocked,
       tracesLockedReason,
       serviceRoute,
+      mapBuilt,
       openServiceGraph,
       overviewDimensions,
       alertListRows,

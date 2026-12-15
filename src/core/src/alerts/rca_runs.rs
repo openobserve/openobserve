@@ -616,6 +616,9 @@ pub(crate) mod tests {
                     schema.create_table_from_entity(alert_incidents::Entity),
                     schema.create_table_from_entity(alert_incident_alerts::Entity),
                     schema.create_table_from_entity(incident_events::Entity),
+                    schema.create_table_from_entity(
+                        infra::table::entity::alert_incident_links::Entity,
+                    ),
                     schema.create_table_from_entity(run_rows::Entity),
                     schema.create_table_from_entity(infra::table::entity::rca_steering::Entity),
                     schema.create_table_from_entity(oncall_responses::Entity),

@@ -65,6 +65,11 @@ describe("countNodesByHealth", () => {
     ]);
     expect(counts).toEqual({ healthy: 1, degraded: 1, warning: 1, critical: 2 });
   });
+
+  it("skips a node with no traffic in the window, which has no tier", () => {
+    const counts = countNodesByHealth([...graph.nodes, node("ledger", 0, { no_traffic: true })]);
+    expect(counts.healthy).toBe(1);
+  });
 });
 
 describe("countNodesByKind", () => {
@@ -108,6 +113,11 @@ describe("filterServiceGraph", () => {
     const out = filterServiceGraph(graph, { tiers: ["critical"] });
     expect(edgeIds(out.edges)).toEqual(["api>db"]);
     expect(ids(out.nodes)).toEqual(["api", "db", "lonely"]);
+  });
+
+  it("never matches a node with no traffic to a tier", () => {
+    const quiet = { nodes: [node("ledger", 0, { no_traffic: true })], edges: [] };
+    expect(filterServiceGraph(quiet, { tiers: ["healthy"] }).nodes).toEqual([]);
   });
 
   it("ORs several selected tiers", () => {

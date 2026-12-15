@@ -330,6 +330,7 @@ mod m20261231_000008_drop_old_secret_store;
 mod m20261231_000009_create_org_secrets;
 mod m20261231_000010_add_secret_backend_external_id;
 mod m20261231_000011_unique_realtime_pipeline_source;
+mod m20261231_000012_create_alert_incident_links;
 /// Shared body of the two `folder_id` migrations above; not a migration itself.
 mod workflow_folder_id;
 
@@ -1119,6 +1120,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261231_000009_create_org_secrets::Migration),
             Box::new(m20261231_000010_add_secret_backend_external_id::Migration),
             Box::new(m20261231_000011_unique_realtime_pipeline_source::Migration),
+            Box::new(m20261231_000012_create_alert_incident_links::Migration),
         ]
     }
 }
@@ -1301,6 +1303,7 @@ mod tests {
         (194, "m20261231_000009_create_org_secrets"),
         (195, "m20261231_000010_add_secret_backend_external_id"),
         (196, "m20261231_000011_unique_realtime_pipeline_source"),
+        (197, "m20261231_000012_create_alert_incident_links"),
     ];
 
     // Two branches that each claim the next version merge cleanly, so a reused number must fail
