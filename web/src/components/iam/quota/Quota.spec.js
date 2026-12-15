@@ -102,8 +102,15 @@ vi.mock("@/composables/useRateLimiter", () => {
     { module_name: "module_1", list: 10, get: 20, create: 30, update: 40, delete: 50 },
     { module_name: "module_2", list: 10, get: "-", create: "-", update: 5, delete: 1 },
   ]);
-  const getRoleLimitsByOrganization = vi.fn(async () => [
-    { module_name: "module_1", list: 11, get: 21, create: 31, update: 41, delete: 51 },
+  const getRoleLimitsByOrganization = vi.fn(async (_org, role) => [
+    {
+      module_name: "module_1",
+      list: role === "member" ? 22 : 11,
+      get: 21,
+      create: 31,
+      update: 41,
+      delete: 51,
+    },
   ]);
   const getModulesToDisplay = vi.fn(async () => [
     { label: "module_1", value: "module_1" },
@@ -294,6 +301,120 @@ describe("Quota targets", () => {
     expect(wrapper.vm.expandedRow).toBeFalsy();
     expect(wrapper.vm.roleLevelModuleRows).toEqual([]);
     expect(mockToast).toHaveBeenCalledWith(expect.objectContaining({ variant: "error" }));
+    wrapper.unmount();
+  });
+});
+
+describe("Quota confirmation targets", () => {
+  const expandButtons = (wrapper) => wrapper.findAll('button[data-test^="o2-table-expand-"]');
+  const editReader = async () => {
+    const wrapper = await mountQuota({ quota_org: "OrgX" });
+    await flushPromises();
+    wrapper.vm.updateActiveTab("role-limits");
+    await flushPromises();
+    await expandButtons(wrapper)[0].trigger("click");
+    await flushPromises();
+    wrapper.vm.editTableWithInput();
+    wrapper.vm.changedValues = { module_1: { list: 53 } };
+    rateSvc.update_batch.mockClear();
+    return wrapper;
+  };
+
+  it.each(["save", "discard"])(
+    "loads the next role after %s and writes only its own changes",
+    async (action) => {
+      const wrapper = await editReader();
+      await expandButtons(wrapper)[1].trigger("click");
+      expect(wrapper.vm.showConfirmDialogRowSwitch).toBe(true);
+      if (action === "save") {
+        await wrapper.vm.saveChangesAndRoleSwitch();
+        expect(rateSvc.update_batch).toHaveBeenCalledWith(
+          "OrgX",
+          { module_1: { list: 53 } },
+          "role",
+          "reader",
+          "second",
+        );
+      } else {
+        await wrapper.vm.discardChangesRoleSwitch();
+        expect(rateSvc.update_batch).not.toHaveBeenCalled();
+      }
+      await flushPromises();
+      expect(wrapper.vm.changedValues).toEqual({});
+      expect(wrapper.vm.editTable).toBe(false);
+      expect(expandButtons(wrapper)[1].attributes("aria-expanded")).toBe("true");
+      expect(wrapper.vm.filteredRoleLevelModuleRows[0].list).toBe(22);
+      wrapper.vm.editTableWithInput();
+      wrapper.vm.changedValues = { module_1: { get: 24 } };
+      await wrapper.vm.saveChanges();
+      expect(rateSvc.update_batch).toHaveBeenLastCalledWith(
+        "OrgX",
+        { module_1: { get: 24 } },
+        "role",
+        "member",
+        "second",
+      );
+      wrapper.unmount();
+    },
+  );
+
+  it("keeps the original role expanded with its draft if the confirmed save fails", async () => {
+    const wrapper = await editReader();
+    await expandButtons(wrapper)[1].trigger("click");
+    rateSvc.update_batch.mockRejectedValueOnce(new Error("Save failed"));
+    await wrapper.vm.saveChangesAndRoleSwitch();
+    await flushPromises();
+    expect(expandButtons(wrapper)[0].attributes("aria-expanded")).toBe("true");
+    expect(expandButtons(wrapper)[1].attributes("aria-expanded")).toBe("false");
+    expect(wrapper.vm.editTable).toBe(true);
+    expect(wrapper.vm.changedValues).toEqual({ module_1: { list: 53 } });
+    expect(wrapper.vm.filteredRoleLevelModuleRows[0].list).toBe(11);
+    wrapper.unmount();
+  });
+
+  it.each(["role", "tab", "type"])(
+    "cancels pending %s switches when navigating to another organization",
+    async (kind) => {
+      const wrapper = await editReader();
+      if (kind === "role") await expandButtons(wrapper)[1].trigger("click");
+      if (kind === "tab") wrapper.vm.updateActiveTab("api-limits");
+      if (kind === "type") wrapper.vm.updateActiveType("json");
+      const confirmations = () => [
+        wrapper.vm.showConfirmDialogRowSwitch,
+        wrapper.vm.showConfirmDialogTabSwitch,
+        wrapper.vm.showConfirmDialogTypeSwitch,
+      ];
+      expect(confirmations().filter(Boolean)).toHaveLength(1);
+      await router.push({ name: "quota", query: { quota_org: "org_a" } });
+      await flushPromises();
+      expect(confirmations().some(Boolean)).toBe(false);
+      expect(wrapper.vm.nextTab).toBeNull();
+      expect(wrapper.vm.nextType).toBeNull();
+      expect(wrapper.vm.toBeExpandedRow).toBeNull();
+      await wrapper.vm.saveChangesAndTabSwitch();
+      await wrapper.vm.saveChangesAndTypeSwitch();
+      await wrapper.vm.saveChangesAndRoleSwitch();
+      await wrapper.vm.discardChangesRoleSwitch();
+      expect(rateSvc.update_batch).not.toHaveBeenCalled();
+      expect(wrapper.vm.selectedOrganization.value).toBe("org_a");
+      wrapper.unmount();
+    },
+  );
+
+  it("does not apply a pending role save or switch after an organization change", async () => {
+    const wrapper = await editReader();
+    await expandButtons(wrapper)[1].trigger("click");
+    const pending = Promise.withResolvers();
+    rateSvc.update_batch.mockReturnValueOnce(pending.promise);
+    const saving = wrapper.vm.saveChangesAndRoleSwitch();
+    await router.push({ name: "quota", query: { quota_org: "org_a" } });
+    await flushPromises();
+    pending.resolve({ status: 200, data: { message: "Saved" } });
+    await saving;
+    expect(wrapper.vm.expandedRow).toBeFalsy();
+    expect(wrapper.vm.showConfirmDialogRowSwitch).toBe(false);
+    expect(wrapper.vm.changedValues).toEqual({});
+    expect(rateSvc.update_batch).toHaveBeenCalledTimes(1);
     wrapper.unmount();
   });
 });

@@ -33,6 +33,7 @@ const useRateLimiter = () => {
       isApiLimitsLoading.value = true;
       apiLimitsForbidden.value = false;
       const response = await rateLimiterService.getApiLimits(orgId, interval);
+      if (request !== apiRequest) return;
       let transformedData: any = [];
 
       //predefined operation that we get from the api
@@ -88,6 +89,7 @@ const useRateLimiter = () => {
       isRoleLimitsLoading.value = true;
       roleLimitsForbidden.value = false;
       const response = await rateLimiterService.getRoleLimits(orgId, rolename, interval);
+      if (request !== roleRequest) return;
       let transformedData: any = [];
 
       //predefined operation that we get from the api

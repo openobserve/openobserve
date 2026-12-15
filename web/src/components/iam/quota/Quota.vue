@@ -230,7 +230,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <OTable
           :data="rolesLimitRows"
           :columns="roleLimitsColumns"
-          row-key="uuid"
+          row-key="role_name"
+          :expanded-ids="expandedRow ? [expandedRow] : []"
           :loading="isRolesLoading"
           :forbidden="roleLimitsForbidden"
           :global-filter="searchQuery"
@@ -432,7 +433,7 @@ import AppTabs from "@/components/common/AppTabs.vue";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
 import ratelimitService from "@/services/rate_limit";
 import { useRouter } from "vue-router";
-import { getImageURL, getUUID } from "@/utils/zincutils";
+import { getImageURL } from "@/utils/zincutils";
 import ConfirmDialog from "@/components/ConfirmDialog.vue";
 
 import useRateLimiter from "@/composables/useRateLimiter";
@@ -744,20 +745,18 @@ export default defineComponent({
     const uploadingRules = ref<boolean>(false);
     const uploadError = ref<string>("");
     const focusedInputId = ref<any>(null);
-    const expandedRow = ref<any>("");
+    const expandedRow = ref<string | null>(null);
     const roleLevelModuleRows = ref<any[]>([]);
     const roleLevelLoading = ref<boolean>(false);
 
-    const openedRole = ref<any>("");
     const selectedApiCategory = ref<any>(null);
     const rolesToBeDisplayed = ref<any[]>([]);
     const isApiCategoryLoading = ref<boolean>(false);
     const filteredRoleLevelModuleRows = ref<any[]>([]);
-    const expandedRole = ref<string>("");
     const showConfirmDialogTabSwitch = ref(false);
     const showConfirmDialogRowSwitch = ref(false);
     const nextTab = ref<string | null>(null);
-    const toBeExpandedRow = ref<any>(null);
+    const toBeExpandedRow = ref<{ role_name: string } | null>(null);
     const jsonStrToDisplay = ref<string>("");
     const nextType = ref<string | null>(null);
     const showConfirmDialogTypeSwitch = ref(false);
@@ -775,9 +774,7 @@ export default defineComponent({
       enabled: !!roleTarget.value && roleTarget.value !== "global_rules",
     }));
     const rolesLimitRows = computed(() =>
-      roles.isError.value
-        ? []
-        : (roles.data.value ?? []).map((role) => ({ role_name: role, uuid: getUUID() })),
+      roles.isError.value ? [] : (roles.data.value ?? []).map((role) => ({ role_name: role })),
     );
     watch(roles.error, (error) => {
       if (error) toast({ variant: "error", message: t("iam.user.failedToLoadCustomRoles") });
@@ -819,7 +816,7 @@ export default defineComponent({
     const loadLimits = async () => {
       const read = ++latestRead;
       const org = selectedOrganization.value?.value;
-      const role = activeTab.value === "role-limits" ? openedRole.value : null;
+      const role = activeTab.value === "role-limits" ? expandedRow.value : null;
       if (!org || (activeTab.value === "role-limits" && !role)) return;
       const rows = role
         ? await getRoleLimitsByOrganization(org, role, activeTimeUnit.value)
@@ -854,9 +851,12 @@ export default defineComponent({
       changedValues.value = {};
       jsonStrToDisplay.value = "";
       expandedRow.value = null;
-      expandedRole.value = "";
-      openedRole.value = null;
+      showConfirmDialogRowSwitch.value = false;
+      showConfirmDialogTabSwitch.value = false;
+      showConfirmDialogTypeSwitch.value = false;
       toBeExpandedRow.value = null;
+      nextTab.value = null;
+      nextType.value = null;
       roleLevelModuleRows.value = [];
       filteredRoleLevelModuleRows.value = [];
       selectedApiCategory.value = null;
@@ -875,7 +875,7 @@ export default defineComponent({
     //this is used to save the changes and switch the tab
     //when user confirms the changes and click save in the confirm dialog
     const saveChangesAndTabSwitch = async () => {
-      if (!(await saveChanges())) return;
+      if (!nextTab.value || !(await saveChanges())) return;
       changedValues.value = {};
       editTable.value = false;
       showConfirmDialogTabSwitch.value = false;
@@ -887,9 +887,7 @@ export default defineComponent({
     };
 
     const discardChangesTabSwitch = () => {
-      //when user discard the changes and swith the tab we just reset the changedValues and editTable
-      //and also we need to reset the activeType
-      //we just assign the stored tab value to the activeTab
+      if (!nextTab.value) return;
       changedValues.value = {};
       editTable.value = false;
       if (nextTab.value) {
@@ -952,7 +950,7 @@ export default defineComponent({
         if (!validateChanges(changedValues.value)) return false;
         let payload: any = {};
         payload = { ...changedValues.value };
-        let user_role = expandedRole.value;
+        const user_role = expandedRow.value ?? undefined;
         let response = null;
         if (activeTab.value === "api-limits") {
           response = await ratelimitService.update_batch(
@@ -1013,7 +1011,7 @@ export default defineComponent({
       const revision = targetRevision;
       try {
         isSavingJson.value = true;
-        let user_role = expandedRole.value;
+        const user_role = expandedRow.value ?? undefined;
         const payload = JSON.parse(jsonStrToDisplay.value);
         let response = null;
         if (activeTab.value === "api-limits") {
@@ -1158,23 +1156,22 @@ export default defineComponent({
     const generateUniqueId = (row: any) => {
       return row.api_group_name + "_" + row.api_group_operation;
     };
-    const triggerExpand = async (row: any) => {
+    const selectRole = async (name: string) => {
+      targetRevision++;
+      expandedRow.value = name === expandedRow.value ? null : name;
+      roleLevelModuleRows.value = [];
+      filteredRoleLevelModuleRows.value = [];
+      cancelChanges();
+      await loadLimits();
+    };
+
+    const triggerExpand = async (row: { role_name: string }) => {
       if (Object.keys(changedValues.value).length > 0) {
         showConfirmDialogRowSwitch.value = true;
         toBeExpandedRow.value = row;
         return;
       }
-      expandedRole.value = row.role_name;
-      if (expandedRow.value === row.uuid) {
-        expandedRow.value = null;
-        openedRole.value = null;
-      } else {
-        openedRole.value = row.role_name;
-        expandedRow.value = row.uuid;
-        roleLevelModuleRows.value = [];
-        filteredRoleLevelModuleRows.value = [];
-        await loadLimits();
-      }
+      await selectRole(row.role_name);
     };
 
     const preventNonNumericPaste = (event: any) => {
@@ -1205,22 +1202,21 @@ export default defineComponent({
       return true;
     };
     const saveChangesAndRoleSwitch = async () => {
-      if (!(await saveChanges())) return;
+      const pending = toBeExpandedRow.value;
+      if (!pending) return;
       showConfirmDialogRowSwitch.value = false;
-      if (toBeExpandedRow.value) {
-        const index = rolesLimitRows.value.findIndex(
-          (row: any) => row.role_name === toBeExpandedRow.value.role_name,
-        );
-        expandedRow.value = rolesLimitRows.value[index].uuid;
-        toBeExpandedRow.value = null;
-      }
-    };
-    const discardChangesRoleSwitch = () => {
-      showConfirmDialogRowSwitch.value = false;
-      expandedRole.value = toBeExpandedRow.value.role_name;
-      expandedRow.value = toBeExpandedRow.value.uuid;
       toBeExpandedRow.value = null;
+      if (await saveChanges()) await selectRole(pending.role_name);
     };
+
+    const discardChangesRoleSwitch = async () => {
+      const pending = toBeExpandedRow.value;
+      if (!pending) return;
+      showConfirmDialogRowSwitch.value = false;
+      toBeExpandedRow.value = null;
+      await selectRole(pending.role_name);
+    };
+
     const transformData = (data: any) => {
       return data.reduce((acc: any, item: any) => {
         // Convert module_name to snake_case
@@ -1284,7 +1280,7 @@ export default defineComponent({
       }
     };
     const saveChangesAndTypeSwitch = async () => {
-      if (!(await saveChanges())) return;
+      if (!nextType.value || !(await saveChanges())) return;
       editTable.value = false;
       populateJsonStr();
       showConfirmDialogTypeSwitch.value = false;
@@ -1293,6 +1289,7 @@ export default defineComponent({
       changedValues.value = {};
     };
     const discardChangesTypeSwitch = () => {
+      if (!nextType.value) return;
       showConfirmDialogTypeSwitch.value = false;
       activeType.value = nextType.value;
       nextType.value = null;
@@ -1317,15 +1314,9 @@ export default defineComponent({
       }
     };
     const handleExpandedChange = (ids: string[]) => {
-      const newId = ids?.[0] ?? null;
-      if (newId === expandedRow.value) return;
-      if (newId) {
-        const row = rolesLimitRows.value.find((r: any) => r.uuid === newId);
-        if (row) triggerExpand(row);
-      } else {
-        expandedRow.value = null;
-        openedRole.value = null;
-      }
+      const target = ids[0] ?? expandedRow.value;
+      const row = rolesLimitRows.value.find((role) => role.role_name === target);
+      if (row) triggerExpand(row);
     };
     const handleOrgSelect = (val: unknown) =>
       router.push({
@@ -1386,7 +1377,7 @@ export default defineComponent({
       activeTimeUnit.value = newTimeUnit;
       const org = selectedOrganization.value?.value;
       if (!org) return;
-      const role = activeTab.value === "role-limits" ? openedRole.value : null;
+      const role = activeTab.value === "role-limits" ? expandedRow.value : null;
       if (activeTab.value === "role-limits" && !role) return;
       const cached = role
         ? store.state.allRoleLimitsByOrgIdByRole[org]?.[`${role}_${newTimeUnit}`]
@@ -1461,7 +1452,6 @@ export default defineComponent({
       filteredRoleLevelModuleRows,
       restrictToNumbers,
       preventNonNumericPaste,
-      expandedRole,
       showConfirmDialogTabSwitch,
       showConfirmDialogRowSwitch,
       nextTab,

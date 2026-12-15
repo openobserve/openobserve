@@ -37,6 +37,37 @@ describe("useRateLimiter", () => {
     rateLimiterInstance = useRateLimiter();
   });
 
+  it("keeps newer API and role cache entries when old reads resolve after A to B to A", async () => {
+    mockStore.dispatch.mockImplementation((action: string, payload: unknown) => {
+      if (action === "setApiLimitsByOrgId") mockStore.state.allApiLimitsByOrgId = payload;
+      if (action === "setRoleLimitsByOrgIdByRole")
+        mockStore.state.allRoleLimitsByOrgIdByRole = payload;
+    });
+    const api = Promise.withResolvers();
+    const role = Promise.withResolvers();
+    const current = { data: { users: { list: 41 } } };
+    vi.mocked(rateLimiterService.getApiLimits)
+      .mockReturnValueOnce(api.promise as any)
+      .mockResolvedValue(current as any);
+    vi.mocked(rateLimiterService.getRoleLimits)
+      .mockReturnValueOnce(role.promise as any)
+      .mockResolvedValue(current as any);
+    const first = rateLimiterInstance.getApiLimitsByOrganization("A");
+    const firstRole = rateLimiterInstance.getRoleLimitsByOrganization("A", "reader");
+    for (const org of ["B", "A"]) {
+      await rateLimiterInstance.getApiLimitsByOrganization(org);
+      await rateLimiterInstance.getRoleLimitsByOrganization(org, "reader");
+    }
+    const stale = { data: { users: { list: 7 } } };
+    role.resolve(stale);
+    await firstRole;
+    expect(mockStore.state.allRoleLimitsByOrgIdByRole.A.reader_second[0].list).toBe(41);
+    api.resolve(stale);
+    await first;
+    expect(mockStore.state.allApiLimitsByOrgId.A_second[0].list).toBe(41);
+    expect(mockStore.state.allRoleLimitsByOrgIdByRole.A.reader_second[0].list).toBe(41);
+  });
+
   it("ignores late access denials from the previous organization", async () => {
     const api = Promise.withResolvers();
     const role = Promise.withResolvers();
