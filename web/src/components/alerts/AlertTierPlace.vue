@@ -16,16 +16,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <script setup lang="ts">
 import { computed, inject } from "vue";
-import OSettingRow from "@/lib/core/SettingRow/OSettingRow.vue";
-import type { I18nText } from "@/types/i18n";
 import { ALERT_SETTING_TIERS_KEY } from "@/composables/alerts/useAlertSettingTiers";
 import type { AlertSettingId } from "./alertSettingTiers";
 
-const props = defineProps<{
-  id: AlertSettingId;
-  /** For a control that is not a row at home (a header switch): on the Advanced tab it gets this row label. */
-  rowLabel?: I18nText;
-}>();
+const props = defineProps<{ id: AlertSettingId }>();
 
 const tiers = inject(ALERT_SETTING_TIERS_KEY, null);
 const target = computed(() =>
@@ -35,9 +29,6 @@ const target = computed(() =>
 
 <template>
   <Teleport :to="target" :disabled="!target">
-    <OSettingRow v-if="target && rowLabel" :label="rowLabel" fill>
-      <slot :below="true" />
-    </OSettingRow>
-    <slot v-else :below="!!target" />
+    <slot />
   </Teleport>
 </template>

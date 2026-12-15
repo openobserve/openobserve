@@ -410,7 +410,12 @@ describe("Advanced — on-call team picker", () => {
 describe("Advanced — in the sectioned editor", () => {
   const slot = () => document.body.appendChild(document.createElement("div"));
   const mountSectioned = (values: Record<string, unknown> = {}, reveal: AlertSettingId[] = []) => {
-    const targets = { advancedMessage: slot(), advancedOncall: slot(), advancedDetails: slot() };
+    const targets = { advancedOncall: slot(), advancedDetails: slot() };
+    const advanced = {
+      template: slot(),
+      rowTemplate: slot(),
+      variables: slot(),
+    };
     const defaultValues = {
       template: "",
       context_attributes: [],
@@ -428,6 +433,8 @@ describe("Advanced — in the sectioned editor", () => {
           showAll: ref(false),
         });
         reveal.forEach(tiers.reveal);
+        for (const [id, el] of Object.entries(advanced))
+          tiers.setAdvancedSlot(id as AlertSettingId, el);
         provide(ALERT_SETTING_TIERS_KEY, tiers);
         return { schema: createAdvancedSchema(), defaultValues, targets };
       },
@@ -437,30 +444,28 @@ describe("Advanced — in the sectioned editor", () => {
     });
     const host = mount(Host, { ...globalCfg, attachTo: document.body });
     const has = (target: HTMLElement, dt: string) => !!target.querySelector(`[data-test="${dt}"]`);
-    return { host, targets, has };
+    return { host, targets, advanced, has };
   };
 
   afterEach(() => {
     document.body.innerHTML = "";
   });
 
-  it("row template and the template's refresh sit in Who to tell", () => {
-    const { host, targets, has } = mountSectioned({}, ["template", "rowTemplate"]);
-    expect(has(targets.advancedMessage, "add-alert-row-input-textarea")).toBe(true);
+  it("row template and the template's refresh sit in their Advanced tab slots", () => {
+    const { host, targets, advanced, has } = mountSectioned({}, ["template", "rowTemplate"]);
+    expect(has(advanced.rowTemplate, "add-alert-row-input-textarea")).toBe(true);
     expect(has(targets.advancedDetails, "add-alert-row-input-textarea")).toBe(false);
     (
-      targets.advancedMessage.querySelector(
-        '[data-test="advanced-template-refresh-btn"]',
-      ) as HTMLElement
+      advanced.template.querySelector('[data-test="advanced-template-refresh-btn"]') as HTMLElement
     ).click();
     expect(host.findComponent(Advanced).emitted("refresh:templates")).toHaveLength(1);
   });
 
-  it("the message rows always show in Who to tell, none behind a link", () => {
-    const { targets, has } = mountSectioned();
-    expect(has(targets.advancedMessage, "add-alert-row-input-textarea")).toBe(true);
-    expect(has(targets.advancedMessage, "advanced-template-override-select")).toBe(true);
-    expect(has(targets.advancedMessage, "advanced-variables-info-btn")).toBe(true);
+  it("the message rows always show on the Advanced tab, none behind a link", () => {
+    const { advanced, has } = mountSectioned();
+    expect(has(advanced.rowTemplate, "add-alert-row-input-textarea")).toBe(true);
+    expect(has(advanced.template, "advanced-template-override-select")).toBe(true);
+    expect(has(advanced.variables, "advanced-variables-info-btn")).toBe(true);
   });
 
   it("description always shows and grows on focus", async () => {

@@ -46,7 +46,7 @@ provide(SETTING_ROW_BARE_KEY, true);
 provide(SETTING_ROW_GRID_KEY, true);
 </script>
 
-<!-- The header band is the sticky header (data-snap-sticky), so a stuck card shows one header, never two.
+<!-- The header band is the sticky header, so a stuck card shows one header, never two.
      The body hides with v-show: steps teleport slices into it, so it stays mounted while locked. -->
 <template>
   <section
@@ -66,7 +66,6 @@ provide(SETTING_ROW_GRID_KEY, true);
       :data-test="`add-alert-section-${id}-card`"
     >
       <header
-        data-snap-sticky
         class="border-border-default sticky top-0 z-30 flex flex-wrap items-center gap-x-2 px-4 max-lg:static max-lg:z-auto"
         :class="
           lockedText

@@ -15,15 +15,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
-  <div class="step-anomaly-alerting" :class="bare ? '' : 'h-full'">
-    <div
-      class="step-content"
-      :class="
-        bare
-          ? ''
-          : 'rounded-default bg-surface-overlay border-border-default h-full overflow-y-auto border'
-      "
-    >
+  <div class="step-anomaly-alerting">
+    <div class="step-content">
       <OSettingRow
         v-if="config.alert_enabled"
         :label="t('alerts.destination')"
@@ -168,161 +161,154 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </OSettingRow>
       </AlertTierPlace>
 
-      <Teleport
-        :to="sectionTargets?.anomalyConditionMore"
-        :disabled="!sectionTargets?.anomalyConditionMore"
-      >
-        <AlertTierPlace id="anomalyDirection">
-          <OSettingRow
-            v-if="tierShows('anomalyDirection')"
-            :label="t('alerts.tiers.names.anomalyDirection')"
-            :description="t('alerts.form.anomaly.directionHelp')"
-            data-test="anomaly-alert-direction-row"
-            fill
-          >
-            <OSelect
-              v-model="directionModel"
-              :options="directionOptions"
-              labelKey="label"
-              valueKey="value"
-              :searchable="false"
-              class="w-50!"
-              :aria-label="t('alerts.anomaly.alertDirection')"
-              data-test="anomaly-alert-direction"
-            />
-          </OSettingRow>
-        </AlertTierPlace>
+      <AlertTierPlace id="anomalyDirection">
+        <OSettingRow
+          v-if="tierShows('anomalyDirection')"
+          :label="t('alerts.tiers.names.anomalyDirection')"
+          :description="t('alerts.form.anomaly.directionHelp')"
+          data-test="anomaly-alert-direction-row"
+          fill
+        >
+          <OSelect
+            v-model="directionModel"
+            :options="directionOptions"
+            labelKey="label"
+            valueKey="value"
+            :searchable="false"
+            class="w-50!"
+            :aria-label="t('alerts.anomaly.alertDirection')"
+            data-test="anomaly-alert-direction"
+          />
+        </OSettingRow>
+      </AlertTierPlace>
 
-        <AlertTierPlace id="anomalyWindow">
-          <OSettingRow
-            v-if="tierShows('anomalyWindow')"
-            :label="t('alerts.tiers.names.anomalyWindow')"
-            :description="t('alerts.form.anomaly.windowTooltip', { noun: bucketNoun(1) })"
-            data-test="anomaly-window-share-row"
-            fill
-          >
-            <div class="flex flex-col gap-2">
-              <i18n-t
-                keypath="alerts.form.anomaly.windowCountWords"
-                :plural="windowBucketCount"
-                tag="div"
-                class="text-text-body flex flex-wrap items-center gap-x-1.5 gap-y-2 text-sm"
-                data-test="anomaly-window-sentence"
-              >
-                <template #fire>
-                  <OInput
-                    v-model="fireCountModel"
-                    type="number"
-                    :model-modifiers="{ number: true }"
-                    fit-content
-                    :aria-label="t('alerts.anomaly.windowFireCount')"
-                    :placeholder="raw(String(windowBucketCount))"
-                    :error="!!windowShareErrors.fire"
-                    data-test="anomaly-window-fire-count"
-                  />
-                </template>
-                <template #buckets>
-                  <OInput
-                    v-model="bucketsModel"
-                    type="number"
-                    :model-modifiers="{ number: true }"
-                    fit-content
-                    :aria-label="t('alerts.anomaly.windowRecent')"
-                    :placeholder="raw('1')"
-                    :error="!!windowShareErrors.buckets"
-                    data-test="anomaly-window-buckets"
-                  />
-                </template>
-                <template #noun>{{ bucketNoun(windowBucketCount, false) }}</template>
-              </i18n-t>
-              <i18n-t
-                keypath="alerts.form.anomaly.windowRecoverCountWords"
-                tag="div"
-                class="text-text-body flex flex-wrap items-center gap-x-1.5 gap-y-2 text-sm"
-              >
-                <template #recover>
-                  <OInput
-                    v-model="recoverCountModel"
-                    type="number"
-                    :model-modifiers="{ number: true }"
-                    fit-content
-                    :aria-label="t('alerts.anomaly.windowRecoverCount')"
-                    :placeholder="raw(String(windowCounts.fire))"
-                    :error="!!windowShareErrors.recover"
-                    data-test="anomaly-window-recover-count"
-                  />
-                </template>
-              </i18n-t>
-              <div
-                v-for="message in windowShareMessages"
-                :key="message"
-                class="text-input-error-text text-xs"
-                data-test="anomaly-window-share-error"
-                role="alert"
-              >
-                {{ message }}
-              </div>
+      <AlertTierPlace id="anomalyWindow">
+        <OSettingRow
+          v-if="tierShows('anomalyWindow')"
+          :label="t('alerts.tiers.names.anomalyWindow')"
+          :description="t('alerts.form.anomaly.windowTooltip', { noun: bucketNoun(1) })"
+          data-test="anomaly-window-share-row"
+          fill
+        >
+          <div class="flex flex-col gap-2">
+            <i18n-t
+              keypath="alerts.form.anomaly.windowCountWords"
+              :plural="windowBucketCount"
+              tag="div"
+              class="text-text-body flex flex-wrap items-center gap-x-1.5 gap-y-2 text-sm"
+              data-test="anomaly-window-sentence"
+            >
+              <template #fire>
+                <OInput
+                  v-model="fireCountModel"
+                  type="number"
+                  :model-modifiers="{ number: true }"
+                  fit-content
+                  :aria-label="t('alerts.anomaly.windowFireCount')"
+                  :placeholder="raw(String(windowBucketCount))"
+                  :error="!!windowShareErrors.fire"
+                  data-test="anomaly-window-fire-count"
+                />
+              </template>
+              <template #buckets>
+                <OInput
+                  v-model="bucketsModel"
+                  type="number"
+                  :model-modifiers="{ number: true }"
+                  fit-content
+                  :aria-label="t('alerts.anomaly.windowRecent')"
+                  :placeholder="raw('1')"
+                  :error="!!windowShareErrors.buckets"
+                  data-test="anomaly-window-buckets"
+                />
+              </template>
+              <template #noun>{{ bucketNoun(windowBucketCount, false) }}</template>
+            </i18n-t>
+            <i18n-t
+              keypath="alerts.form.anomaly.windowRecoverCountWords"
+              tag="div"
+              class="text-text-body flex flex-wrap items-center gap-x-1.5 gap-y-2 text-sm"
+            >
+              <template #recover>
+                <OInput
+                  v-model="recoverCountModel"
+                  type="number"
+                  :model-modifiers="{ number: true }"
+                  fit-content
+                  :aria-label="t('alerts.anomaly.windowRecoverCount')"
+                  :placeholder="raw(String(windowCounts.fire))"
+                  :error="!!windowShareErrors.recover"
+                  data-test="anomaly-window-recover-count"
+                />
+              </template>
+            </i18n-t>
+            <div
+              v-for="message in windowShareMessages"
+              :key="message"
+              class="text-input-error-text text-xs"
+              data-test="anomaly-window-share-error"
+              role="alert"
+            >
+              {{ message }}
             </div>
-            <template #note>
-              <span data-test="anomaly-window-note">{{ windowNote }}</span>
-            </template>
-          </OSettingRow>
-        </AlertTierPlace>
-      </Teleport>
+          </div>
+          <template #note>
+            <span data-test="anomaly-window-note">{{ windowNote }}</span>
+          </template>
+        </OSettingRow>
+      </AlertTierPlace>
 
-      <Teleport :to="sectionTargets?.anomalyDetails" :disabled="!sectionTargets?.anomalyDetails">
-        <AlertTierPlace id="anomalyPriority">
-          <OSettingRow
-            v-if="tierShows('anomalyPriority')"
-            :label="t('alerts.priority')"
-            :description="t('alerts.sections.rows.priorityHelp')"
-            data-test="anomaly-priority-row"
-            fill
-          >
-            <OSelect
-              v-model="configModel.priority"
-              :options="priorityOptions"
-              labelKey="label"
-              valueKey="value"
-              :searchable="false"
-              clearable
-              width="sm"
-              :placeholder="
-                store.state.zoConfig?.oncall_enabled === true
-                  ? t('alerts.priorityUnsetPagesAs')
-                  : t('alerts.priorityUnset')
-              "
-              :aria-label="t('alerts.priority')"
-              data-test="anomaly-priority-select"
+      <AlertTierPlace id="anomalyPriority">
+        <OSettingRow
+          v-if="tierShows('anomalyPriority')"
+          :label="t('alerts.priority')"
+          :description="t('alerts.sections.rows.priorityHelp')"
+          data-test="anomaly-priority-row"
+          fill
+        >
+          <OSelect
+            v-model="configModel.priority"
+            :options="priorityOptions"
+            labelKey="label"
+            valueKey="value"
+            :searchable="false"
+            clearable
+            width="sm"
+            :placeholder="
+              store.state.zoConfig?.oncall_enabled === true
+                ? t('alerts.priorityUnsetPagesAs')
+                : t('alerts.priorityUnset')
+            "
+            :aria-label="t('alerts.priority')"
+            data-test="anomaly-priority-select"
+          />
+        </OSettingRow>
+      </AlertTierPlace>
+
+      <AlertTierPlace id="anomalyTags">
+        <OSettingRow
+          v-if="tierShows('anomalyTags')"
+          :label="t('alerts.tags')"
+          :description="t('alerts.sections.rows.tagsHelp')"
+          data-test="anomaly-tags-row"
+          fill
+        >
+          <div>
+            <OTagInput
+              v-model="tagsModel"
+              :aria-label="t('alerts.tags')"
+              :placeholder="t('alerts.placeholders.addTag')"
+              data-test="anomaly-tags-input"
             />
-          </OSettingRow>
-        </AlertTierPlace>
-
-        <AlertTierPlace id="anomalyTags">
-          <OSettingRow
-            v-if="tierShows('anomalyTags')"
-            :label="t('alerts.tags')"
-            :description="t('alerts.sections.rows.tagsHelp')"
-            data-test="anomaly-tags-row"
-            fill
-          >
-            <div>
-              <OTagInput
-                v-model="tagsModel"
-                :aria-label="t('alerts.tags')"
-                :placeholder="t('alerts.placeholders.addTag')"
-                data-test="anomaly-tags-input"
-              />
-            </div>
-          </OSettingRow>
-        </AlertTierPlace>
-      </Teleport>
+          </div>
+        </OSettingRow>
+      </AlertTierPlace>
     </div>
   </div>
 </template>
 
 <script lang="ts">
-import { computed, defineComponent, inject, ref, watch, type PropType } from "vue";
+import { computed, defineComponent, ref, watch, type PropType } from "vue";
 import { raw, useI18nTyped } from "@/types/i18n";
 import { useRouter } from "vue-router";
 import { useStore } from "vuex";
@@ -334,13 +320,11 @@ import OTagInput from "@/lib/forms/TagInput/OTagInput.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OSettingRow from "@/lib/core/SettingRow/OSettingRow.vue";
-import { SETTING_ROW_BARE_KEY } from "@/lib/core/SettingRow/OSettingRow.types";
 import TemplateOverridePicker from "@/components/alerts/TemplateOverridePicker.vue";
 import AlertSentenceRow from "@/components/alerts/AlertSentenceRow.vue";
 import AlertTierPlace from "@/components/alerts/AlertTierPlace.vue";
 import { useTierVisibility } from "@/composables/alerts/useAlertSettingTiers";
 import type { SelectOption } from "@/lib/forms/Select/OSelect.types";
-import type { AlertSectionTargets } from "@/components/alerts/alertFormSections";
 import { durationText } from "@/utils/alerts/alertCopy";
 import type { I18nKey, I18nText } from "@/types/i18n";
 import {
@@ -385,10 +369,6 @@ export default defineComponent({
       type: Array as PropType<(SelectOption & { name: string; destination_type_name?: string })[]>,
       default: () => [],
     },
-    sectionTargets: {
-      type: Object as PropType<AlertSectionTargets>,
-      default: undefined,
-    },
   },
 
   emits: ["refresh:destinations"],
@@ -397,8 +377,6 @@ export default defineComponent({
     const { t } = useI18nTyped();
     const router = useRouter();
     const store = useStore();
-    // The sectioned alert editor provides this; its rows sit flat on the page instead of in a card.
-    const bare = inject(SETTING_ROW_BARE_KEY, false);
     const tierShows = useTierVisibility();
 
     // Alias for the config prop; same reference, mutation stays identical.
@@ -600,7 +578,6 @@ export default defineComponent({
       t,
       raw,
       store,
-      bare,
       tierShows,
       setRecordOnly,
       configModel,

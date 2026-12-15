@@ -14,13 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { describe, expect, it } from "vitest";
-import {
-  alertThreshold,
-  installedThresholdDiffers,
-  inThresholdUnit,
-  lookAlikeAlerts,
-  type LookAlikeAlert,
-} from "./lookAlike";
+import { alertThreshold, inThresholdUnit, lookAlikeAlerts, type LookAlikeAlert } from "./lookAlike";
 
 const where = (...conditions: Record<string, unknown>[]) => ({
   type: "custom",

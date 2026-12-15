@@ -57,11 +57,8 @@ describe("CompareWithPast.vue", () => {
       },
       props: {
         multiTimeRange: [],
-        period: 10,
-        frequency: 1,
         frequencyType: "minutes",
         cron: "",
-        selectedTab: "sql",
       },
     });
   });
@@ -86,9 +83,6 @@ describe("CompareWithPast.vue", () => {
         },
         props: {
           multiTimeRange: [],
-          period: 10,
-          frequency: 1,
-          selectedTab: "sql",
         },
       });
       expect(wrapper.classes()).not.toContain("dark-mode"); // token-driven theming: no legacy theme root class
@@ -97,14 +91,6 @@ describe("CompareWithPast.vue", () => {
     it("should initialize with empty multiTimeRange", () => {
       expect(wrapper.vm.localMultiTimeRange).toEqual([]);
     });
-
-    it("should initialize with provided period", () => {
-      expect(wrapper.props("period")).toBe(10);
-    });
-
-    it("should initialize with provided frequency", () => {
-      expect(wrapper.props("frequency")).toBe(1);
-    });
   });
 
   describe("Props", () => {
@@ -112,16 +98,6 @@ describe("CompareWithPast.vue", () => {
       const timeRange = [{ offSet: "15m", uuid: "uuid-1" }];
       await wrapper.setProps({ multiTimeRange: timeRange });
       expect(wrapper.vm.localMultiTimeRange).toEqual(timeRange);
-    });
-
-    it("should accept period prop", async () => {
-      await wrapper.setProps({ period: 30 });
-      expect(wrapper.props("period")).toBe(30);
-    });
-
-    it("should accept frequency prop", async () => {
-      await wrapper.setProps({ frequency: 5 });
-      expect(wrapper.props("frequency")).toBe(5);
     });
 
     it("should accept frequencyType prop", async () => {
@@ -134,21 +110,8 @@ describe("CompareWithPast.vue", () => {
       expect(wrapper.props("cron")).toBe("0 0 * * *");
     });
 
-    it("should accept selectedTab prop", async () => {
-      await wrapper.setProps({ selectedTab: "custom" });
-      expect(wrapper.props("selectedTab")).toBe("custom");
-    });
-
     it("should use default empty array for multiTimeRange", () => {
       expect(wrapper.props("multiTimeRange")).toEqual([]);
-    });
-
-    it("should use default 10 for period", () => {
-      expect(wrapper.props("period")).toBe(10);
-    });
-
-    it("should use default 1 for frequency", () => {
-      expect(wrapper.props("frequency")).toBe(1);
     });
 
     it("should use default minutes for frequencyType", () => {
@@ -220,42 +183,6 @@ describe("CompareWithPast.vue", () => {
     });
   });
 
-  describe("Comparison Disabled State", () => {
-    it("should enable comparison for SQL tab", async () => {
-      await wrapper.setProps({ selectedTab: "sql" });
-      expect(wrapper.vm.isComparisonDisabled).toBe(false);
-    });
-
-    it("should disable comparison for custom tab", async () => {
-      await wrapper.setProps({ selectedTab: "custom" });
-      expect(wrapper.vm.isComparisonDisabled).toBe(true);
-    });
-
-    it("should disable comparison for promql tab", async () => {
-      await wrapper.setProps({ selectedTab: "promql" });
-      expect(wrapper.vm.isComparisonDisabled).toBe(true);
-    });
-
-    it("should show correct tooltip for custom tab", async () => {
-      await wrapper.setProps({ selectedTab: "custom" });
-      expect(wrapper.vm.comparisonDisabledTooltip).toContain(
-        "Comparison windows are only supported in SQL mode. Switch to SQL in the Alert Rules tab.",
-      );
-    });
-
-    it("should show correct tooltip for promql tab", async () => {
-      await wrapper.setProps({ selectedTab: "promql" });
-      expect(wrapper.vm.comparisonDisabledTooltip).toContain(
-        "Comparison windows are only supported in SQL mode. Switch to SQL in the Alert Rules tab.",
-      );
-    });
-
-    it("should show empty tooltip for sql tab", async () => {
-      await wrapper.setProps({ selectedTab: "sql" });
-      expect(wrapper.vm.comparisonDisabledTooltip).toBe("");
-    });
-  });
-
   describe("Watcher Behavior", () => {
     it("should update localMultiTimeRange when multiTimeRange prop changes", async () => {
       const timeRange = [{ offSet: "1h", uuid: "new-uuid" }];
@@ -287,10 +214,8 @@ describe("CompareWithPast.vue", () => {
   });
 
   describe("UI Rendering", () => {
-    it("a window reads as an amount and a unit, whatever type the look-back arrives as", async () => {
+    it("a window reads as an amount and a unit", async () => {
       await wrapper.setProps({
-        period: "30" as unknown as number,
-        frequency: "30" as unknown as number,
         multiTimeRange: [{ offSet: "1d", uuid: "uuid-1" }],
       });
       await flushPromises();
@@ -334,14 +259,6 @@ describe("CompareWithPast.vue", () => {
       await flushPromises();
       await wrapper.vm.removeTimeShift(0);
       expect(wrapper.vm.localMultiTimeRange.length).toBe(0);
-    });
-
-    it("should handle adding window when disabled", async () => {
-      await wrapper.setProps({ selectedTab: "custom" });
-      expect(wrapper.vm.isComparisonDisabled).toBe(true);
-      // Button should be disabled but method can still be called
-      await wrapper.vm.addTimeShift();
-      expect(wrapper.vm.localMultiTimeRange.length).toBe(1);
     });
 
     it("should handle rapid additions and removals", async () => {
@@ -410,9 +327,6 @@ describe("CompareWithPast.vue", () => {
         },
         props: {
           multiTimeRange: [],
-          period: 10,
-          frequency: 1,
-          selectedTab: "sql",
         },
       });
       expect(darkWrapper.classes()).not.toContain("dark-mode"); // token-driven theming: no legacy theme root class
@@ -446,9 +360,8 @@ describe("CompareWithPast.vue", () => {
 });
 
 // ── DESCENDANT mode: bridged into an ancestor AddAlert-like <OForm> ──────────
-// CustomDateTimePicker is a genuine NON-form widget (kept bare), so the
-// multi_time_range array is BRIDGED into the ONE form via setFieldValue (no
-// emit). An owner host mirrors AddAlert: it owns the form and feeds the row
+// Inside a form the rows are written straight into it, with no emit. The host
+// mirrors AddAlert: it owns the form and feeds the row
 // array back down as the prop so the round-trip closes.
 describe("CompareWithPast — descendant (bridged into ancestor OForm) mode", () => {
   const dtStore = () => ({
@@ -479,9 +392,6 @@ describe("CompareWithPast — descendant (bridged into ancestor OForm) mode", ()
         <OForm :form="form">
           <CompareWithPast
             :multi-time-range="rows"
-            :selected-tab="'sql'"
-            :period="10"
-            :frequency="10"
           />
         </OForm>
       `,
@@ -571,7 +481,7 @@ describe("CompareWithPast — descendant (bridged into ancestor OForm) mode", ()
     async (offSet, n, unit, labels) => {
       const wrapper: VueWrapper<any> = mount(CompareWithPast, {
         global: { plugins: [i18n] },
-        props: { multiTimeRange: [{ offSet, uuid: "u1" }], selectedTab: "sql" },
+        props: { multiTimeRange: [{ offSet, uuid: "u1" }] },
       });
       expect(
         wrapper.find('[data-test="multi-time-range-offset-input"] input').element,

@@ -24,13 +24,6 @@ const NOUN_BY_STREAM: Record<string, I18nKey> = {
   traces: "alerts.verdict.spans",
 };
 
-const FORECAST_WINDOW_WORDS: Record<string, I18nKey> = {
-  "6h": "alerts.forecast.window6h",
-  "1d": "alerts.forecast.window1d",
-  "2d": "alerts.forecast.window2d",
-  "7d": "alerts.forecast.window7d",
-};
-
 const SHORT_UNIT_KEYS: Record<string, I18nKey> = {
   percent: "alerts.units.short.percent",
   seconds: "alerts.units.short.seconds",
@@ -266,12 +259,6 @@ export const everyWords = (minutes: number, t: TranslateFn): I18nText =>
 /** A list joined the reader's way: "A, B and C". */
 export const joinList = (items: readonly string[]): I18nText =>
   raw(new Intl.ListFormat(getIntlLocale(), { type: "conjunction" }).format(items));
-
-/** A forecast's trend window in words: "2 days". */
-export const forecastWindowWords = (window: string | undefined, t: TranslateFn): I18nText => {
-  const key = FORECAST_WINDOW_WORDS[window ?? ""];
-  return key ? t(key) : raw(window ?? "");
-};
 
 /** A list of at most `max` names, the rest counted: "A, B, C, and 2 more". */
 export const joinListMore = (items: readonly string[], t: TranslateFn, max = 3): I18nText => {

@@ -15,12 +15,7 @@
 
 import { computed, onBeforeUnmount, shallowRef, toRaw, type ComputedRef, type Ref } from "vue";
 import { cloneDeep, set } from "lodash-es";
-import {
-  changedSections,
-  diffAlertValues,
-  type AlertFieldChange,
-} from "@/utils/alerts/alertFormDiff";
-import type { AlertSectionId } from "@/components/alerts/alertFormSections";
+import { diffAlertValues, type AlertFieldChange } from "@/utils/alerts/alertFormDiff";
 
 export interface AlertUnsavedChangesInput {
   /** The form's read-view of its values. */
@@ -33,7 +28,6 @@ export interface AlertUnsavedChangesInput {
 
 export interface AlertUnsavedChanges {
   changes: ComputedRef<AlertFieldChange[]>;
-  sections: ComputedRef<Set<AlertSectionId>>;
   /** The values the form held before the first edit, or null before one could happen. */
   baseline: Readonly<Ref<Record<string, unknown> | null>>;
   /** Takes the baseline now; for tests and for hosts that know the form just settled. */
@@ -87,7 +81,6 @@ export function useAlertUnsavedChanges(input: AlertUnsavedChangesInput): AlertUn
       ? diffAlertValues(baseline.value, input.values.value ?? {})
       : [],
   );
-  const sections = computed(() => changedSections(changes.value));
 
-  return { changes, sections, baseline, takeBaseline, acceptSaved };
+  return { changes, baseline, takeBaseline, acceptSaved };
 }

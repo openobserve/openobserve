@@ -15,15 +15,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
-  <div :class="['step-anomaly-config', sectionTargets ? '' : 'h-full']">
-    <div
-      :class="[
-        'step-content',
-        sectionTargets
-          ? ''
-          : 'rounded-default bg-surface-overlay border-border-default h-full overflow-x-hidden overflow-y-auto border px-3 py-4',
-      ]"
-    >
+  <div class="step-anomaly-config">
+    <div class="step-content">
       <OForm :form="form">
         <!-- Watch: the mode, the query and the measure, in section 1. -->
         <Teleport :to="sectionTargets?.anomalyMode" :disabled="!sectionTargets?.anomalyMode">
@@ -682,7 +675,7 @@ export default defineComponent({
   },
 
   props: {
-    // Opt-in: the sectioned alert editor renders the detection, schedule and training rows in its own sections.
+    // The sectioned alert editor renders the detection, schedule and training rows in its own sections.
     sectionTargets: {
       type: Object as PropType<AlertSectionTargets | null>,
       default: null,
@@ -1415,7 +1408,6 @@ export default defineComponent({
       onBudgetTier,
       sensitivityError,
       sensitivityTooltip,
-      streamDays,
       onCustomSqlChange,
       tierShows,
       tiers,

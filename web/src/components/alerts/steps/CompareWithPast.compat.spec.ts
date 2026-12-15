@@ -21,7 +21,7 @@ import i18n from "@/locales";
 const mountWith = (offSet: string) =>
   mount(CompareWithPast, {
     global: { plugins: [i18n] },
-    props: { multiTimeRange: [{ offSet, uuid: "u1" }], selectedTab: "sql" },
+    props: { multiTimeRange: [{ offSet, uuid: "u1" }] },
   });
 
 // The backend splits the last char as the unit (h, d, w, M; anything else = minutes)

@@ -84,15 +84,6 @@ export function promqlByLabels(query: string): string[] {
   return [...labels];
 }
 
-/** The comparison a PromQL rule ends with (`… > 0.85`), or null when it ends in anything else. */
-export function promqlTrailingComparison(
-  query: string,
-): { operator: string; value: number } | null {
-  // `> bool 0.85` returns every series as 0 or 1, so it is not a filter on the value.
-  const match = /(>=|<=|==|!=|>|<)\s*(-?\d+(?:\.\d+)?(?:e[+-]?\d+)?)\s*$/i.exec(query.trim());
-  return match ? { operator: match[1], value: Number(match[2]) } : null;
-}
-
 const closingParen = (text: string, open: number): number => {
   let depth = 0;
   for (let i = open; i < text.length; i++) {

@@ -683,12 +683,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   class="empty:hidden"
                   data-snap-stop
                 />
-                <div
-                  v-show="isAnomalyMode"
-                  :ref="(el) => setSectionTarget('anomalyConditionMore', el)"
-                  class="empty:hidden"
-                  data-snap-stop
-                />
                 <AlertTierPlace id="compareWithPast">
                   <div
                     v-if="formData.is_real_time === 'false' && tiers.inAdvanced('compareWithPast')"
@@ -696,11 +690,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   >
                     <CompareWithPast
                       :multiTimeRange="formData.query_condition.multi_time_range"
-                      :period="formData.trigger_condition.period"
-                      :frequency="formData.trigger_condition.frequency"
                       :frequencyType="formData.trigger_condition.frequency_type"
                       :cron="formData.trigger_condition.cron"
-                      :selectedTab="formData.query_condition.type || 'custom'"
                       :has-function="!!formData.query_condition.vrl_function?.trim()"
                       @update:multiTimeRange="updateMultiTimeRange"
                     />
@@ -814,16 +805,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   class="empty:hidden"
                   data-snap-stop
                 />
-                <div
-                  v-show="!isAnomalyMode"
-                  :ref="(el) => setSectionTarget('advancedMessage', el)"
-                  class="empty:hidden"
-                  data-snap-stop
-                />
                 <div v-show="isAnomalyMode" data-snap-stop>
                   <AnomalyAlerting
                     :config="anomalyConfig"
-                    :section-targets="sectionTargets"
                     :destinations="destinations as (SelectOption & { name: string })[]"
                     @refresh:destinations="$emit('refresh:destinations')"
                   />
@@ -859,12 +843,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   @update:warningDestinations="updateWarningDestinations"
                   @refresh:destinations="refreshDestinations"
                   @update:workflows="updateWorkflows"
-                />
-                <div
-                  v-show="isAnomalyMode"
-                  :ref="(el) => setSectionTarget('anomalyDetails', el)"
-                  class="empty:hidden"
-                  data-snap-stop
                 />
                 <div
                   v-show="!isAnomalyMode"
@@ -2879,7 +2857,7 @@ export default defineComponent({
       () => (pendingIntent.value = null),
     );
 
-    // A Look back edit in step 2, so Check every follows as in the settings.
+    // A look back edit in step 2 goes through the settings' handler, which also fills a missing timezone.
     const setLookBack = (minutes: number | "") =>
       (
         alertForm.step4Ref.value as { handlePeriodChange?: (value: unknown) => void } | null
@@ -3075,13 +3053,11 @@ export default defineComponent({
    The alert-name field is NOT listed here: OInlineEdit renders its message
    BESIDE the name (below is the subtitle band), so it adds no height either and
    needs no wrapper override. */
-.stream-type-select,
-.stream-name-select {
+.stream-type-select {
   position: relative;
 }
 
-.stream-type-select :deep([role="alert"]),
-.stream-name-select :deep([role="alert"]) {
+.stream-type-select :deep([role="alert"]) {
   position: absolute;
   top: 100%;
   left: 0;

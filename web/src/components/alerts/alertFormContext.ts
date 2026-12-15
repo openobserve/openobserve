@@ -47,7 +47,7 @@ export interface AlertFormContext {
   goToSection(id: AlertSectionId): void;
   /** Scrolls an element inside the form into view. */
   reveal(el: HTMLElement): void;
-  /** Shows a setting even from under More options, scrolls to it and focuses it. */
+  /** Shows a setting wherever it is (folded, or on the Advanced tab), scrolls to it and focuses it. */
   openSetting?(id: string): Promise<void>;
   /** What the schedule says about the condition, shown in the condition row's message line. */
   conditionNote?: Ref<AlertLineNote | null>;

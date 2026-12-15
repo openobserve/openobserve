@@ -540,6 +540,13 @@ describe("AddAlert calibration handoff", () => {
     expect(bannerText()).toBe("Opened from an Alert calibration finding.");
   });
 
+  it("a review handoff leaves the Advanced tab a restored draft opened, so its field shows", async () => {
+    await mountEditor();
+    vm().formTab = "advanced";
+    vm().focusManager.focusField("pending_period");
+    expect(vm().formTab).toBe("condition");
+  });
+
   it("Save after a handoff is the ordinary save", async () => {
     writeAlertEditHandoff(handoff());
     await mountEditor();

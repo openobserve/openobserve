@@ -2477,7 +2477,7 @@ describe("QueryConfig.vue", () => {
     const sqlLimit = ["alert-trigger-operator-select", "alert-trigger-threshold-input"];
 
     it.each([
-      ["More options", (p: any) => tiersOf(p).toggle("condition"), false],
+      ["Optional Settings", (p: any) => tiersOf(p).toggle("condition"), false],
       ["Find", (p: any) => tiersOf(p).reveal("vrl"), false],
       ["Show all settings", () => {}, true],
     ])("revealing VRL through %s leaves it off and the limit in place", async (_c, reveal, all) => {

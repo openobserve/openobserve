@@ -7,7 +7,6 @@ import {
   CONDITION_GAP_KEYS,
   describeConditionInPlainWords,
   describeQueryAlert,
-  filterPhrase,
   limitText,
   previewVerdictSentence,
   type ReadBackAlert,
@@ -541,44 +540,5 @@ describe("dataNoun", () => {
     [undefined, undefined, 2, "events"],
   ])("a %s stream in %s mode counts %s %s", (streamType, mode, count, noun) => {
     expect(dataNoun(streamType, mode, count, t)).toBe(noun);
-  });
-});
-
-describe("filterPhrase", () => {
-  const cond = (column: string, operator: string, value: unknown, logicalOperator = "AND") => ({
-    filterType: "condition",
-    column,
-    operator,
-    value,
-    logicalOperator,
-  });
-  const tree = (...conditions: unknown[]) => ({
-    filterType: "group",
-    logicalOperator: "AND",
-    conditions,
-  });
-  it.each([
-    ["no filter", tree(), null],
-    ["only the builder's blank row", tree(cond("", "=", "")), null],
-    ["one condition", tree(cond("severity", "=", "ERROR")), "severity is ERROR"],
-    [
-      "an OR inside a group",
-      tree(cond("level", "=", "error"), {
-        ...tree(cond("reason", "=", "Killing"), cond("note", "contains", "oom", "OR")),
-      }),
-      "level is error and (reason is Killing or note contains oom)",
-    ],
-    [
-      "more than three conditions, closing an open group",
-      tree(
-        cond("a", "=", "1"),
-        cond("b", "=", "2"),
-        tree(cond("c", "=", "3"), cond("d", "=", "4", "OR")),
-        cond("e", "=", "5"),
-      ),
-      "a is 1 and b is 2 and (c is 3) and 2 more",
-    ],
-  ])("reads %s", (_, conditions, phrase) => {
-    expect(filterPhrase(conditions, "alert", t)?.text ?? null).toBe(phrase);
   });
 });

@@ -2,13 +2,7 @@
 
 import { describe, it, expect } from "vitest";
 import { raw, type TranslateFn } from "@/types/i18n";
-import {
-  changeLabel,
-  changeValueText,
-  changedSections,
-  diffAlertValues,
-  sameValue,
-} from "./alertFormDiff";
+import { changeLabel, changeValueText, diffAlertValues, sameValue } from "./alertFormDiff";
 
 const t = ((key: string) => raw(key)) as unknown as TranslateFn;
 
@@ -133,17 +127,5 @@ describe("diff helpers", () => {
       "alerts.editMode.unsaved.edited",
     );
     expect(String(changeValueText("x".repeat(80), t)).length).toBe(40);
-  });
-
-  it("maps each change to the section that holds it", () => {
-    const sections = changedSections([
-      { path: "trigger_condition.threshold", before: 1, after: 2 },
-      { path: "trigger_condition.period", before: 1, after: 2 },
-      { path: "trigger_condition.silence", before: 10, after: 30 },
-      { path: "destinations", before: [], after: ["x"] },
-      { path: "stream_name", before: "a", after: "b" },
-    ]);
-    // The count threshold and period sit in Watch; the silence is an Alert Rules setting.
-    expect([...sections].sort()).toEqual(["condition", "notify", "watch"]);
   });
 });

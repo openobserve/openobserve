@@ -14,11 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { raw, type I18nKey, type I18nText, type TranslateFn } from "@/types/i18n";
-import {
-  AGGREGATION_ENABLED_FIELD,
-  sectionOfField,
-  type AlertSectionId,
-} from "@/components/alerts/alertFormSections";
+import { AGGREGATION_ENABLED_FIELD } from "@/components/alerts/alertFormSections";
 
 /** One field whose value differs from the loaded alert. */
 export interface AlertFieldChange {
@@ -177,9 +173,4 @@ export function changeValueText(value: unknown, t: TranslateFn, path = ""): I18n
       ? stableJson(value)
       : String(value);
   return raw(text.length > MAX_VALUE_CHARS ? `${text.slice(0, MAX_VALUE_CHARS - 1)}…` : text);
-}
-
-/** Sections that hold at least one unsaved change. */
-export function changedSections(changes: AlertFieldChange[]): Set<AlertSectionId> {
-  return new Set(changes.map((c) => sectionOfField(c.path)));
 }

@@ -45,7 +45,7 @@ describe("useAlertUnsavedChanges", () => {
     expect(mounted.api().changes.value).toEqual([]);
   });
 
-  it("counts each changed field once and names its section", async () => {
+  it("counts each changed field once", async () => {
     const values = ref<Record<string, any>>(loaded());
     const mounted = host(values, () => true);
     wrapper = mounted.wrapper;
@@ -59,7 +59,6 @@ describe("useAlertUnsavedChanges", () => {
       "trigger_condition.threshold",
       "trigger_condition.period",
     ]);
-    expect([...api.sections.value]).toEqual(["watch"]);
   });
 
   it("drops to zero when the values go back to the baseline (Discard)", async () => {

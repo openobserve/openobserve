@@ -2129,16 +2129,6 @@ describe("AddAlert (OForm owner)", () => {
       expect(card.compareDocumentPosition(slot) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     });
 
-    it("section 3 puts what the message says before the incident rows", async () => {
-      wrapper = mountAlert();
-      await flushPromises();
-      const { advancedMessage, settingsNotifyMore } = wrapper.vm.sectionTargets;
-      expect(
-        advancedMessage.compareDocumentPosition(settingsNotifyMore) &
-          Node.DOCUMENT_POSITION_FOLLOWING,
-      ).toBeTruthy();
-    });
-
     it("moves the preview under the condition step below lg and back beside it at lg", async () => {
       breakpoint.lgUp!.value = false;
       wrapper = mountAlert();

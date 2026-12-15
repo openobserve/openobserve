@@ -774,10 +774,6 @@ export function compareRule(
     : undefined;
 }
 
-export function compareFactor(vrl: string | null | undefined): number | undefined {
-  return compareRule(vrl)?.factor;
-}
-
 /** A metric as a PromQL query; a counter only ever grows, so it reads as its per-second rate. */
 export function metricPromql(
   metric: string,

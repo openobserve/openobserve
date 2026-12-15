@@ -395,7 +395,7 @@ describe("AlertBacktest", () => {
     expect(panel.find('[data-test="add-alert-backtest-result"]').exists()).toBe(false);
     expect(panel.findAll('[data-test="add-alert-backtest-hour-fired"]')).toHaveLength(1);
     expect(panelSignal.value).toBeNull();
-    // Must last may sit under More options, so its advice opens it by name.
+    // Must last can be folded under Optional Settings, so its advice opens it by name.
     await panel.find('[data-test="add-alert-backtest-hint-action"]').trigger("click");
     expect(formContext.openSetting).toHaveBeenCalledWith("holdFor");
     // With no row feeding step 3, the panel offers step 3's Keep firing for, at the value it names.

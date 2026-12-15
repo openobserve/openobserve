@@ -240,11 +240,6 @@ describe("AnomalyAlerting - setting rows", () => {
     expect(w.find(".step-content").classes()).not.toContain("border");
   });
 
-  it("keeps its own card when rendered outside the sectioned editor", async () => {
-    const w = await mountComp();
-    expect(w.find(".step-content").classes()).toContain("border");
-  });
-
   it.each([
     [
       { alert_window_buckets: 1 },
@@ -303,39 +298,29 @@ describe("AnomalyAlerting - in the sectioned editor", () => {
 
   async function mountSectioned(overrides: Record<string, any> = {}) {
     const config = reactive(makeConfig(overrides));
-    const targets = {
-      anomalyConditionMore: document.createElement("div"),
-      anomalyDetails: document.createElement("div"),
-    };
     const tiers = useAlertSettingTiers({
       available: (id) => tierAvailable(id, anomalyCtx),
       isSet: (id) => tierIsSet(id, { form: {}, anomaly: config }),
     });
     const w = await mountComp(
-      { config, sectionTargets: targets },
+      { config },
       { [ALERT_SETTING_TIERS_KEY]: tiers, [SETTING_ROW_BARE_KEY]: true },
     );
-    return { w, config, targets, tiers };
+    return { w, config, tiers };
   }
 
-  it.each<[AlertSettingId, string, "anomalyConditionMore" | "anomalyDetails"]>([
-    ["anomalyWindow", "anomaly-window-share-row", "anomalyConditionMore"],
-    ["anomalyPriority", "anomaly-priority-row", "anomalyDetails"],
-    ["anomalyTags", "anomaly-tags-row", "anomalyDetails"],
-  ])(
-    "%s sits on the Advanced tab, rendered into its own section target",
-    async (_id, row, slot) => {
-      const { w, targets } = await mountSectioned();
-      expect(targets[slot].querySelector(`[data-test="${row}"]`)).not.toBeNull();
-      expect(w.find(`[data-test="${row}"]`).exists()).toBe(false);
-    },
-  );
-
-  it("shows Direction on the main rows, without More options", async () => {
-    const { targets } = await mountSectioned();
-    expect(
-      targets.anomalyConditionMore.querySelector('[data-test="anomaly-alert-direction-row"]'),
-    ).not.toBeNull();
+  it.each<[AlertSettingId, string]>([
+    ["anomalyDirection", "anomaly-alert-direction-row"],
+    ["anomalyWindow", "anomaly-window-share-row"],
+    ["anomalyPriority", "anomaly-priority-row"],
+    ["anomalyTags", "anomaly-tags-row"],
+  ])("%s sits in its own Advanced tab slot", async (id, row) => {
+    const { w, tiers } = await mountSectioned();
+    const slot = document.createElement("div");
+    tiers.setAdvancedSlot(id, slot);
+    await flushPromises();
+    expect(slot.querySelector(`[data-test="${row}"]`)).not.toBeNull();
+    expect(w.find(`[data-test="${row}"]`).exists()).toBe(false);
   });
 
   it("record only replaces the destination rows, and Remove brings them back", async () => {

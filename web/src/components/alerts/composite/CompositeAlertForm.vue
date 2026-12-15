@@ -6,7 +6,6 @@ import { computed, inject, ref, watch } from "vue";
 import CompositeAlertPreview from "./CompositeAlertPreview.vue";
 import CompositeChildSelector from "./CompositeChildSelector.vue";
 import CompositeExpressionBuilder from "./CompositeExpressionBuilder.vue";
-import AlertTierPlace from "../AlertTierPlace.vue";
 import alertsService from "@/services/alerts";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
 import OSwitch from "@/lib/forms/Switch/OSwitch.vue";
@@ -21,19 +20,14 @@ import type {
   CompositeAlertValidationResponse,
   StaleChildPolicy,
 } from "@/ts/interfaces/alert";
-import { raw, useI18nTyped } from "@/types/i18n";
+import { useI18nTyped } from "@/types/i18n";
 import type { AlertSectionTargets } from "@/components/alerts/alertFormSections";
 import {
   type CompositeChildOption,
-  rawToLettered,
   removeExpressionOperand,
   validateExpression,
 } from "./expression";
-import {
-  stalePolicyHelpText,
-  stalePolicyLabel,
-  stalePolicyOptions as staleOptionsFor,
-} from "./stalePolicy";
+import { stalePolicyHelpText, stalePolicyOptions as staleOptionsFor } from "./stalePolicy";
 
 const props = withDefaults(
   defineProps<{
@@ -41,7 +35,7 @@ const props = withDefaults(
     orgIdentifier?: string;
     folderId?: string;
     availableChildren?: CompositeChildOption[];
-    /** Opt-in: the sectioned alert editor renders the expression and the preview in its own sections. */
+    /** The sectioned alert editor renders the expression and the preview in its own sections. */
     sectionTargets?: AlertSectionTargets | null;
   }>(),
   {
@@ -78,13 +72,6 @@ const expressionTouched = ref(false);
 const showProblems = computed(
   () => selectedIds.value.length > 1 || expressionTouched.value || submitAttempted.value,
 );
-const summaryExpression = computed(() => {
-  const lettered = rawToLettered(
-    draft.value.composite_condition.expression,
-    selectedChildren.value,
-  );
-  return lettered || "—";
-});
 const stalePolicyOptions = computed(() => staleOptionsFor(t));
 const stalePolicyHelp = computed(() =>
   stalePolicyHelpText(draft.value.composite_condition.stale_child_policy, t),
@@ -186,13 +173,7 @@ watch(
 </script>
 
 <template>
-  <section
-    :class="[
-      'grid grid-cols-1 gap-4',
-      sectionTargets ? '' : 'xl:grid-cols-[minmax(0,6.5fr)_minmax(0,3.5fr)]',
-    ]"
-    data-test="alerts-composite-form"
-  >
+  <section class="grid grid-cols-1 gap-4" data-test="alerts-composite-form">
     <div class="flex min-w-0 flex-col">
       <!-- Watch: the alerts to combine, in section 1. -->
       <Teleport
@@ -237,54 +218,50 @@ watch(
         :to="sectionTargets?.compositeOptional"
         :disabled="!sectionTargets?.compositeOptional"
       >
-        <AlertTierPlace id="compositeWarningCounts">
-          <OSettingRow
-            v-if="tierShows('compositeWarningCounts')"
-            :label="t('alerts.tiers.names.compositeWarningCounts')"
-            :description="t('alerts.composite.warningCountsHelp')"
-            fill
-            data-test="alerts-composite-warning-row"
-          >
-            <OSwitch
-              :model-value="draft.composite_condition.warning_counts_as_firing"
-              off-tone="neutral"
-              state-text
-              :aria-label="t('alerts.composite.warningCountsAsFiring')"
-              data-test="alerts-composite-warning-counts-as-firing"
-              @update:model-value="updateCondition({ warning_counts_as_firing: Boolean($event) })"
-            />
-          </OSettingRow>
-        </AlertTierPlace>
+        <OSettingRow
+          v-if="tierShows('compositeWarningCounts')"
+          :label="t('alerts.tiers.names.compositeWarningCounts')"
+          :description="t('alerts.composite.warningCountsHelp')"
+          fill
+          data-test="alerts-composite-warning-row"
+        >
+          <OSwitch
+            :model-value="draft.composite_condition.warning_counts_as_firing"
+            off-tone="neutral"
+            state-text
+            :aria-label="t('alerts.composite.warningCountsAsFiring')"
+            data-test="alerts-composite-warning-counts-as-firing"
+            @update:model-value="updateCondition({ warning_counts_as_firing: Boolean($event) })"
+          />
+        </OSettingRow>
 
-        <AlertTierPlace id="compositeStalePolicy">
-          <OSettingRow
-            v-if="tierShows('compositeStalePolicy')"
-            :label="t('alerts.tiers.names.compositeStalePolicy')"
-            fill
-            data-test="alerts-composite-stale-policy-row"
-          >
-            <template #description>
-              <span data-test="alerts-composite-stale-policy-help">{{ stalePolicyHelp }}</span>
-            </template>
-            <div class="w-50 max-md:w-full">
-              <OSelect
-                :model-value="draft.composite_condition.stale_child_policy"
-                :options="stalePolicyOptions"
-                :aria-label="t('alerts.composite.stalePolicy')"
-                :searchable="false"
-                data-test="alerts-composite-stale-policy"
-                :data-value="draft.composite_condition.stale_child_policy"
-                @update:model-value="
-                  updateCondition({ stale_child_policy: $event as StaleChildPolicy })
-                "
-              />
-            </div>
-          </OSettingRow>
-        </AlertTierPlace>
+        <OSettingRow
+          v-if="tierShows('compositeStalePolicy')"
+          :label="t('alerts.tiers.names.compositeStalePolicy')"
+          fill
+          data-test="alerts-composite-stale-policy-row"
+        >
+          <template #description>
+            <span data-test="alerts-composite-stale-policy-help">{{ stalePolicyHelp }}</span>
+          </template>
+          <div class="w-50 max-md:w-full">
+            <OSelect
+              :model-value="draft.composite_condition.stale_child_policy"
+              :options="stalePolicyOptions"
+              :aria-label="t('alerts.composite.stalePolicy')"
+              :searchable="false"
+              data-test="alerts-composite-stale-policy"
+              :data-value="draft.composite_condition.stale_child_policy"
+              @update:model-value="
+                updateCondition({ stale_child_policy: $event as StaleChildPolicy })
+              "
+            />
+          </div>
+        </OSettingRow>
       </Teleport>
     </div>
 
-    <!-- Right column: live preview + summary -->
+    <!-- The live preview, drawn in the editor's preview rail. -->
     <div class="flex min-w-0 flex-col gap-4 empty:hidden">
       <Teleport
         :to="sectionTargets?.compositePreview"
@@ -318,55 +295,6 @@ watch(
           </div>
         </div>
       </Teleport>
-
-      <div
-        v-if="!sectionTargets"
-        class="bg-card-glass-bg rounded-default border-border-default border"
-      >
-        <div class="border-border-default flex items-center border-b px-3 py-2.5">
-          <span class="text-text-heading text-sm font-medium">{{ t("alerts.summary.title") }}</span>
-        </div>
-        <div class="px-3 py-2">
-          <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
-            <dt class="text-text-secondary whitespace-nowrap">{{ t("alerts.composite.name") }}</dt>
-            <dd class="text-text-heading min-w-0 break-words">
-              {{ raw(draft.name) || raw("—") }}
-            </dd>
-            <dt class="text-text-secondary whitespace-nowrap">{{ t("alerts.composite.type") }}</dt>
-            <dd class="text-text-heading">{{ t("alerts.compositeAlert") }}</dd>
-            <dt class="text-text-secondary whitespace-nowrap">
-              {{ t("alerts.composite.expression") }}
-            </dt>
-            <dd class="text-text-heading min-w-0 font-mono text-xs break-all">
-              {{ raw(summaryExpression) }}
-            </dd>
-            <dt class="text-text-secondary whitespace-nowrap">
-              {{ t("alerts.composite.alertsLabel") }}
-            </dt>
-            <dd class="text-text-heading">{{ raw(String(selectedIds.length)) }}</dd>
-            <dt class="text-text-secondary whitespace-nowrap">
-              {{ t("alerts.composite.warningCountsAsFiring") }}
-            </dt>
-            <dd class="text-text-heading">
-              {{
-                draft.composite_condition.warning_counts_as_firing
-                  ? t("alerts.composite.yes")
-                  : t("alerts.composite.no")
-              }}
-            </dd>
-            <dt class="text-text-secondary whitespace-nowrap">
-              {{ t("alerts.composite.stalePolicy") }}
-            </dt>
-            <dd class="text-text-heading">
-              {{ stalePolicyLabel(draft.composite_condition.stale_child_policy, t) }}
-            </dd>
-            <dt class="text-text-secondary whitespace-nowrap">
-              {{ t("alerts.composite.levelWhenFiring") }}
-            </dt>
-            <dd class="text-text-heading">{{ t("alerts.composite.levelWhenFiringValue") }}</dd>
-          </dl>
-        </div>
-      </div>
     </div>
   </section>
 </template>

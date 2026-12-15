@@ -146,17 +146,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         variant="ghost-primary"
         size="sm"
         icon-left="add"
-        :disabled="isComparisonDisabled"
         @click="addTimeShift"
       >
         {{ t("alerts.plain.compareAddWindow") }}
-        <OTooltip
-          v-if="isComparisonDisabled"
-          :content="raw(comparisonDisabledTooltip)"
-          side="top"
-          align="center"
-          :sideOffset="8"
-        />
       </OButton>
     </OSettingRow>
   </div>
@@ -171,7 +163,6 @@ import OButton from "@/lib/core/Button/OButton.vue";
 import OInput from "@/lib/forms/Input/OInput.vue";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
 import OSettingRow from "@/lib/core/SettingRow/OSettingRow.vue";
-import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import { FORM_CONTEXT_KEY } from "@/lib/forms/Form/OForm.types";
 import { compareFunction, compareRule } from "@/utils/alerts/alertIntents";
 import OCheckbox from "@/lib/forms/Checkbox/OCheckbox.vue";
@@ -189,20 +180,11 @@ export default defineComponent({
     OInput,
     OSelect,
     OSettingRow,
-    OTooltip,
   },
   props: {
     multiTimeRange: {
       type: Array as PropType<TimeShiftPicker[]>,
       default: () => [],
-    },
-    period: {
-      type: Number,
-      default: 10,
-    },
-    frequency: {
-      type: Number,
-      default: 10,
     },
     frequencyType: {
       type: String,
@@ -211,10 +193,6 @@ export default defineComponent({
     cron: {
       type: String,
       default: "",
-    },
-    selectedTab: {
-      type: String,
-      default: "custom",
     },
     /** Past rows are only compared by a function; without one they add to the count. */
     hasFunction: {
@@ -227,19 +205,12 @@ export default defineComponent({
     const { t } = useI18nTyped();
     const store = useStore();
 
-    // CompareWithPast has no OForm* fields — its only per-row control is the
-    // CustomDateTimePicker, a non-form widget (a relative/absolute date-time
-    // dropdown, not a plain input). It stays bare and its value is bridged into
-    // the form: when a parent OForm exists (descendant mode) we write the
-    // multi_time_range array straight into that form via setFieldValue;
-    // otherwise we emit (bare) so the parent's @update:multiTimeRange→setF
-    // bridge stays the write path.
+    // The rows have no OForm* field: inside a form they write straight into it, otherwise they emit.
     const injectedForm = inject(FORM_CONTEXT_KEY, null);
     const hasParentForm = !!injectedForm;
 
     const multiWindowContainerRef = ref<HTMLElement | null>(null);
-    // Deep-clone rows into a LOCAL working copy so the bare CustomDateTimePicker
-    // mutates real local reactive objects, never the form's internal state.
+    // A local working copy, so an edit never mutates the form's internal state.
     const cloneRows = (rows: TimeShiftPicker[] | undefined): TimeShiftPicker[] =>
       (rows || []).map((p) => ({ offSet: p.offSet, uuid: p.uuid }));
     const localMultiTimeRange = ref<TimeShiftPicker[]>(cloneRows(props.multiTimeRange));
@@ -264,18 +235,6 @@ export default defineComponent({
         emit("update:multiTimeRange", rows);
       }
     };
-
-    // Check if comparison window should be disabled (only SQL mode supports comparison)
-    const isComparisonDisabled = computed(() => {
-      return props.selectedTab !== "sql";
-    });
-
-    const comparisonDisabledTooltip = computed(() => {
-      if (props.selectedTab !== "sql") {
-        return t("alerts.compareWithPast.comparisonDisabledTooltip");
-      }
-      return "";
-    });
 
     const addTimeShift = () => {
       const newTimeShift: TimeShiftPicker = {
@@ -354,8 +313,6 @@ export default defineComponent({
       noLabel,
       parseOffset,
       setOffset,
-      isComparisonDisabled,
-      comparisonDisabledTooltip,
     };
   },
 });

@@ -215,6 +215,8 @@ describe("sectionOfField", () => {
     expect(sectionOfField("children")).toBe("watch");
     expect(sectionOfField("query_condition.aggregation.having.value")).toBe("watch");
     expect(sectionOfField("query_condition.promql_warning_value")).toBe("condition");
+    expect(sectionOfField("trigger_condition.threshold")).toBe("watch");
+    expect(sectionOfField("trigger_condition.period")).toBe("watch");
     expect(sectionOfField("trigger_condition.warning_threshold")).toBe("condition");
     expect(sectionOfField("pending_period_sec")).toBe("condition");
     expect(sectionOfField("destinations")).toBe("notify");

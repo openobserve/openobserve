@@ -25,9 +25,6 @@ import {
   valueWithUnit,
 } from "./alertCopy";
 import { countRuleText } from "./countComparison";
-import { describeFilterNode, filterSentenceParts } from "./filterSentence";
-import { FILTER_PROFILES } from "@/components/filterBar/filterProfiles";
-import type { FilterGroup, FilterNode } from "@/utils/query/filterBar";
 
 /** The slice of the alert form the plain-words sentences read. */
 export interface ReadBackAlert {
@@ -120,7 +117,6 @@ const PROMQL_QUIET_KEYS: Record<"above" | "below" | "none", I18nKey> = {
   below: "alerts.verdict.promqlQuietBelow",
   none: "alerts.verdict.promqlQuietMatched",
 };
-const FILTER_CONDITIONS_SHOWN = 3;
 // Span duration is microseconds by the traces contract, whatever unit the user typed it in.
 export const SPAN_DURATION_FIELD = "duration";
 const MICROS_PER_MS = 1000;
@@ -480,48 +476,4 @@ export function previewVerdictSentence(
     window,
     limit,
   });
-}
-
-// The builder's own blank starter row is not a filter.
-const withoutBlankRows = (group: FilterGroup): FilterGroup => ({
-  ...group,
-  items: group.items.flatMap((item): FilterNode[] => {
-    if (item.kind === "group") {
-      const inner = withoutBlankRows(item);
-      return inner.items.length ? [inner] : [];
-    }
-    return item.kind === "condition" && !item.field ? [] : [item];
-  }),
-});
-
-/** A stored filter tree as plain words, the first three conditions written out and the rest counted; null when there is no filter. */
-export function filterPhrase(
-  stored: unknown,
-  profile: "alert" | "anomaly",
-  t: TranslateFn,
-): { text: I18nText; count: number } | null {
-  const { codec, dialect } = FILTER_PROFILES[profile];
-  const group = withoutBlankRows(codec.parse(stored as never, { fields: [] }));
-  const parts = filterSentenceParts(group, (n) => describeFilterNode(n, dialect, t));
-  const total = parts.filter((part) => part.kind === "condition").length;
-  if (!total) return null;
-  const words: string[] = [];
-  let shown = 0;
-  let open = 0;
-  for (const part of parts) {
-    if (shown >= FILTER_CONDITIONS_SHOWN) break;
-    if (part.kind === "connector") {
-      words.push(t(part.connector === "OR" ? "alerts.form.filter.or" : "alerts.form.filter.and"));
-      continue;
-    }
-    words.push(`${"(".repeat(part.opens)}${part.phrase.text}${")".repeat(part.closes)}`);
-    open += part.opens - part.closes;
-    shown += 1;
-  }
-  const phrase = `${words.join(" ")}${")".repeat(Math.max(0, open))}`;
-  const rest = total - shown;
-  const text = rest
-    ? joinList([phrase, t("alerts.copy.nMore", { count: formatNumber(rest) }, rest)])
-    : raw(phrase);
-  return { text, count: total };
 }

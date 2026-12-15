@@ -22,200 +22,171 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
          description, row_template, row_template_type); the composed schema in
          AddAlert.schema.ts validates on save. -->
     <div>
-      <div
-        :class="[
-          'step-content',
-          sectionTargets ? '' : 'rounded-default bg-surface-overlay border-border-default border',
-        ]"
-      >
-        <!-- Section header -->
-        <div
-          v-if="!sectionTargets"
-          class="section-header border-border-default flex items-center border-b px-3 py-2.5"
-        >
-          <div
-            class="section-header-accent rounded-default bg-theme-accent me-2 h-4 w-0.75 shrink-0"
-          />
-          <span class="section-header-title text-compact text-text-heading font-semibold">{{
-            t("alerts.additional_settings")
-          }}</span>
-        </div>
-
-        <div :class="['flex flex-col gap-4', sectionTargets ? '' : 'px-3 py-3']">
-          <Teleport
-            :to="sectionTargets?.advancedMessage"
-            :disabled="!sectionTargets?.advancedMessage"
-            ><div
-              v-if="tierShows('template') || tierShows('rowTemplate') || tierShows('variables')"
-              class="flex flex-col"
-            >
-              <AlertTierPlace id="template">
-                <OSettingRow
-                  v-if="tierShows('template')"
-                  :label="t('alerts.plain.messageTemplate')"
-                  fill
-                  ><template #description
-                    >{{ t("alerts.sections.rows.templateHelp") }}
-                    <OButton
-                      variant="link"
-                      size="xs"
-                      data-test="advanced-template-info-btn"
-                      @click="openHelp('template')"
-                      >{{ t("alerts.alertSettings.helpLearnMore") }}</OButton
-                    ></template
-                  >
-                  <div class="flex items-center gap-2">
-                    <OFormSelect
-                      name="template"
-                      :aria-label="t('alerts.template')"
-                      :options="formattedTemplates"
-                      clearable
-                      :placeholder="t('alerts.advanced.selectTemplate')"
-                      class="w-75!"
-                      data-test="advanced-template-override-select"
-                    >
-                      <template #empty>{{ t("alerts.advanced.noTemplatesAvailable") }}</template>
-                    </OFormSelect>
-                  </div>
-                  <template #actions
-                    ><OButton
-                      variant="ghost"
-                      size="icon-circle-sm"
-                      :title="t('alerts.advanced.refreshTemplates')"
-                      data-test="advanced-template-refresh-btn"
-                      @click="$emit('refresh:templates')"
-                    >
-                      <OIcon name="refresh" size="sm" /> </OButton></template
-                ></OSettingRow>
-              </AlertTierPlace>
-
-              <AlertTierPlace id="rowTemplate">
-                <OSettingRow
-                  v-if="tierShows('rowTemplate')"
-                  :label="t('alerts.plain.rowTemplate')"
-                  fill
-                  ><template #description
-                    >{{ t("alerts.sections.rows.rowTemplate") }}
-                    <OButton
-                      variant="link"
-                      size="xs"
-                      data-test="add-alert-row-input-info-btn"
-                      @click="openHelp('rowTemplate')"
-                      >{{ t("alerts.alertSettings.helpLearnMore") }}</OButton
-                    ></template
-                  >
-                  <div class="flex flex-col gap-1">
-                    <div class="flex flex-col items-start gap-2">
-                      <OFormToggleGroup
-                        data-test="add-alert-row-template-type-toggle"
-                        name="row_template_type"
-                        :aria-label="t('alerts.form.rowTemplateType')"
-                      >
-                        <OToggleGroupItem value="String" size="sm">
-                          <template #icon-left><OIcon name="title" size="sm" /></template>
-                          {{ t("alerts.advanced.templateTypeString") }}
-                        </OToggleGroupItem>
-                        <OToggleGroupItem value="Json" size="sm">
-                          <template #icon-left><OIcon name="data-object" size="sm" /></template>
-                          {{ t("alerts.advanced.templateTypeJson") }}
-                        </OToggleGroupItem>
-                      </OFormToggleGroup>
-                      <OFormTextarea
-                        :aria-label="t('alerts.row')"
-                        data-test="add-alert-row-input-textarea"
-                        @focusin="revealFocused"
-                        name="row_template"
-                        :placeholder="rowTemplatePlaceholder"
-                        autogrow
-                        class="w-full min-w-0"
-                      />
-                    </div>
-                    <span
-                      v-if="isForecastMode"
-                      class="text-text-secondary mt-1 block text-xs"
-                      data-test="add-alert-row-forecast-hint"
-                      >{{ t("alerts.forecast.rowTemplateHint") }}</span
-                    >
-                  </div></OSettingRow
+      <div class="step-content">
+        <div class="flex flex-col gap-4">
+          <AlertTierPlace id="template">
+            <OSettingRow
+              v-if="tierShows('template')"
+              :label="t('alerts.plain.messageTemplate')"
+              fill
+              ><template #description
+                >{{ t("alerts.sections.rows.templateHelp") }}
+                <OButton
+                  variant="link"
+                  size="xs"
+                  data-test="advanced-template-info-btn"
+                  @click="openHelp('template')"
+                  >{{ t("alerts.alertSettings.helpLearnMore") }}</OButton
+                ></template
+              >
+              <div class="flex items-center gap-2">
+                <OFormSelect
+                  name="template"
+                  :aria-label="t('alerts.template')"
+                  :options="formattedTemplates"
+                  clearable
+                  :placeholder="t('alerts.advanced.selectTemplate')"
+                  class="w-75!"
+                  data-test="advanced-template-override-select"
                 >
-              </AlertTierPlace>
+                  <template #empty>{{ t("alerts.advanced.noTemplatesAvailable") }}</template>
+                </OFormSelect>
+              </div>
+              <template #actions
+                ><OButton
+                  variant="ghost"
+                  size="icon-circle-sm"
+                  :title="t('alerts.advanced.refreshTemplates')"
+                  data-test="advanced-template-refresh-btn"
+                  @click="$emit('refresh:templates')"
+                >
+                  <OIcon name="refresh" size="sm" /> </OButton></template
+            ></OSettingRow>
+          </AlertTierPlace>
 
-              <AlertTierPlace id="variables">
-                <OSettingRow v-if="tierShows('variables')" :label="t('alerts.plain.variables')" fill
-                  ><template #description
-                    >{{ t("alerts.sections.rows.variablesHelp") }}
-                    <OButton
-                      variant="link"
-                      size="xs"
-                      data-test="advanced-variables-info-btn"
-                      @click="openHelp('variables')"
-                      >{{ t("alerts.alertSettings.helpLearnMore") }}</OButton
-                    ></template
+          <AlertTierPlace id="rowTemplate">
+            <OSettingRow v-if="tierShows('rowTemplate')" :label="t('alerts.plain.rowTemplate')" fill
+              ><template #description
+                >{{ t("alerts.sections.rows.rowTemplate") }}
+                <OButton
+                  variant="link"
+                  size="xs"
+                  data-test="add-alert-row-input-info-btn"
+                  @click="openHelp('rowTemplate')"
+                  >{{ t("alerts.alertSettings.helpLearnMore") }}</OButton
+                ></template
+              >
+              <div class="flex flex-col gap-1">
+                <div class="flex flex-col items-start gap-2">
+                  <OFormToggleGroup
+                    data-test="add-alert-row-template-type-toggle"
+                    name="row_template_type"
+                    :aria-label="t('alerts.form.rowTemplateType')"
                   >
-                  <div class="flex items-start gap-2 max-md:w-full">
-                    <div class="flex flex-col items-start gap-1 max-md:w-full max-md:items-stretch">
-                      <template v-if="lastVariableIndex < 0">
-                        <OButton
-                          data-test="alert-variables-add-btn"
-                          variant="outline"
-                          size="sm"
-                          @click="addVariable"
-                        >
-                          <span>{{ t("alerts.plain.addVariable") }}</span>
-                        </OButton>
-                      </template>
-                      <template v-else>
-                        <!-- Rule ①: repeatable key/value rows are FORM-OWNED. Each row's
+                    <OToggleGroupItem value="String" size="sm">
+                      <template #icon-left><OIcon name="title" size="sm" /></template>
+                      {{ t("alerts.advanced.templateTypeString") }}
+                    </OToggleGroupItem>
+                    <OToggleGroupItem value="Json" size="sm">
+                      <template #icon-left><OIcon name="data-object" size="sm" /></template>
+                      {{ t("alerts.advanced.templateTypeJson") }}
+                    </OToggleGroupItem>
+                  </OFormToggleGroup>
+                  <OFormTextarea
+                    :aria-label="t('alerts.row')"
+                    data-test="add-alert-row-input-textarea"
+                    @focusin="revealFocused"
+                    name="row_template"
+                    :placeholder="rowTemplatePlaceholder"
+                    autogrow
+                    class="w-full min-w-0"
+                  />
+                </div>
+                <span
+                  v-if="isForecastMode"
+                  class="text-text-secondary mt-1 block text-xs"
+                  data-test="add-alert-row-forecast-hint"
+                  >{{ t("alerts.forecast.rowTemplateHint") }}</span
+                >
+              </div></OSettingRow
+            >
+          </AlertTierPlace>
+
+          <AlertTierPlace id="variables">
+            <OSettingRow v-if="tierShows('variables')" :label="t('alerts.plain.variables')" fill
+              ><template #description
+                >{{ t("alerts.sections.rows.variablesHelp") }}
+                <OButton
+                  variant="link"
+                  size="xs"
+                  data-test="advanced-variables-info-btn"
+                  @click="openHelp('variables')"
+                  >{{ t("alerts.alertSettings.helpLearnMore") }}</OButton
+                ></template
+              >
+              <div class="flex items-start gap-2 max-md:w-full">
+                <div class="flex flex-col items-start gap-1 max-md:w-full max-md:items-stretch">
+                  <template v-if="lastVariableIndex < 0">
+                    <OButton
+                      data-test="alert-variables-add-btn"
+                      variant="outline"
+                      size="sm"
+                      @click="addVariable"
+                    >
+                      <span>{{ t("alerts.plain.addVariable") }}</span>
+                    </OButton>
+                  </template>
+                  <template v-else>
+                    <!-- Rule ①: repeatable key/value rows are FORM-OWNED. Each row's
                  fields bind by INDEX-based `name=` (`context_attributes[i].*`),
                  so the v-for `:key` MUST be the array INDEX — a stable-id/uuid
                  `:key` would leave surviving rows bound to their OLD index after a
                  mid-list delete (inputs shift/blank while data stays correct).
                  Proven by the delete test in Advanced.spec.ts. -->
-                        <template v-for="(variable, index) in variableRows" :key="index">
-                          <div
-                            v-if="!isLibraryAttribute(variable.key)"
-                            class="mb-2 flex min-w-0 items-center gap-2"
-                            :data-test="`alert-variables-${index + 1}`"
-                          >
-                            <OFormInput
-                              :aria-label="t('common.name')"
-                              data-test="alert-variables-key-input"
-                              :name="`context_attributes[${index}].key`"
-                              :placeholder="t('common.name')"
-                              class="min-w-35 max-md:min-w-0 max-md:flex-1"
-                            />
-                            <OFormInput
-                              :aria-label="t('common.value')"
-                              data-test="alert-variables-value-input"
-                              :name="`context_attributes[${index}].value`"
-                              :placeholder="t('common.value')"
-                              class="min-w-50 max-md:min-w-0 max-md:flex-1"
-                            />
-                            <OButton
-                              data-test="alert-variables-delete-variable-btn"
-                              variant="ghost"
-                              size="icon-circle-sm"
-                              :aria-label="t('common.delete')"
-                              @click="removeVariable(index)"
-                            >
-                              <OIcon name="delete-outline" size="sm" />
-                            </OButton>
-                            <OButton
-                              :aria-label="t('common.add')"
-                              data-test="alert-variables-add-variable-btn"
-                              v-if="index === lastVariableIndex"
-                              variant="ghost"
-                              size="icon-circle-sm"
-                              @click="addVariable"
-                            >
-                              <OIcon name="add" size="sm" />
-                            </OButton>
-                          </div>
-                        </template>
-                      </template>
-                    </div></div></OSettingRow
-              ></AlertTierPlace></div
-          ></Teleport>
+                    <template v-for="(variable, index) in variableRows" :key="index">
+                      <div
+                        v-if="!isLibraryAttribute(variable.key)"
+                        class="mb-2 flex min-w-0 items-center gap-2"
+                        :data-test="`alert-variables-${index + 1}`"
+                      >
+                        <OFormInput
+                          :aria-label="t('common.name')"
+                          data-test="alert-variables-key-input"
+                          :name="`context_attributes[${index}].key`"
+                          :placeholder="t('common.name')"
+                          class="min-w-35 max-md:min-w-0 max-md:flex-1"
+                        />
+                        <OFormInput
+                          :aria-label="t('common.value')"
+                          data-test="alert-variables-value-input"
+                          :name="`context_attributes[${index}].value`"
+                          :placeholder="t('common.value')"
+                          class="min-w-50 max-md:min-w-0 max-md:flex-1"
+                        />
+                        <OButton
+                          data-test="alert-variables-delete-variable-btn"
+                          variant="ghost"
+                          size="icon-circle-sm"
+                          :aria-label="t('common.delete')"
+                          @click="removeVariable(index)"
+                        >
+                          <OIcon name="delete-outline" size="sm" />
+                        </OButton>
+                        <OButton
+                          :aria-label="t('common.add')"
+                          data-test="alert-variables-add-variable-btn"
+                          v-if="index === lastVariableIndex"
+                          variant="ghost"
+                          size="icon-circle-sm"
+                          @click="addVariable"
+                        >
+                          <OIcon name="add" size="sm" />
+                        </OButton>
+                      </div>
+                    </template>
+                  </template>
+                </div></div></OSettingRow
+          ></AlertTierPlace>
 
           <div class="flex flex-col">
             <AlertTierPlace id="tags">
@@ -421,7 +392,7 @@ export default defineComponent({
     AlertTierPlace,
   },
   props: {
-    // Opt-in: the sectioned alert editor renders the message, on-call and details slices in its own sections.
+    // The sectioned alert editor renders the on-call and details slices in its own sections.
     sectionTargets: {
       type: Object as PropType<AlertSectionTargets | null>,
       default: null,

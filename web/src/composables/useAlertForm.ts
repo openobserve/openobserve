@@ -926,8 +926,8 @@ export function useAlertForm(
   ];
 
   const focusManager = new AlertFocusManager();
-  // AlertFocusManager waits for the DOM only when a field has this hook, and a folded setting needs that wait.
-  const onBeforeFocus = () => {};
+  // Every field registered here is on Alert Rules, which a restored draft may have left for Advanced.
+  const onBeforeFocus = () => hooks.showTab?.("condition");
 
   const previewQuery = ref("");
   const isUsingBackendSql = ref(false);
@@ -3526,7 +3526,6 @@ export function useAlertForm(
     addAlertForm,
     disableColor,
     formData,
-    indexOptions,
     schemaList,
     streams,
     editorRef,

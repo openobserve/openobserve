@@ -447,7 +447,7 @@ const flapHint = computed(() => {
 const openKeepFiring = () => suggestions?.add("keepFiring");
 const openHintTarget = async () => {
   const setting = hint.value?.setting;
-  // Must last can sit under More options, which only the setting search opens.
+  // Must last can be folded under Optional Settings, which only openSetting opens.
   if (setting && formContext?.openSetting) return formContext.openSetting(setting);
   formContext?.goToSection("condition");
   await nextTick();

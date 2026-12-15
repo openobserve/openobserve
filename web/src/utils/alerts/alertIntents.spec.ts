@@ -20,7 +20,6 @@ import {
   buildEventFill,
   buildMetricFill,
   carriedThreshold,
-  compareFactor,
   compareFunction,
   compareSql,
   compareRule,
@@ -442,9 +441,9 @@ describe("alertIntents", () => {
     expect(compareFunction(3)).toContain("previous * 3.0");
     // Saved as shown: the server appends no `.` line, and the factor reads back from either form.
     expect(compareFunction(3).endsWith("\n.")).toBe(true);
-    expect(compareFactor(compareFunction(2.5))).toBe(2.5);
-    expect(compareFactor(compareFunction(3).replace(/\n\.$/, ""))).toBe(3);
-    expect(compareFactor(compareFunction(3).replace("current > 0.0 && ", ""))).toBeUndefined();
+    expect(compareRule(compareFunction(2.5))?.factor).toBe(2.5);
+    expect(compareRule(compareFunction(3).replace(/\n\.$/, ""))?.factor).toBe(3);
+    expect(compareRule(compareFunction(3).replace("current > 0.0 && ", ""))).toBeUndefined();
     // Only fire once the past window has data: the stream's whole count, so zero matches is a baseline.
     expect(compareFunction(2, true)).toContain(
       `history = to_float(get(., [1, 0, "all_events"]) ?? 0) ?? 0.0`,

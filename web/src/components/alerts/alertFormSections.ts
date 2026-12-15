@@ -41,19 +41,16 @@ export type AlertSectionSlot =
   | "settingsNotify"
   | "settingsNotifyMore"
   | "settingsNotifyOptional"
-  | "advancedMessage"
   | "advancedOncall"
   | "advancedDetails"
   | "anomalyMode"
   | "anomalyCondition"
   | "anomalyTraining"
-  | "anomalyConditionMore"
   | "anomalySchedule"
   | "compositeCondition"
   | "compositeOptional"
   | "previewRange"
   | "compositePreview"
-  | "anomalyDetails"
   | "narrowPreview";
 
 /** Teleport targets a step renders its slices into; absent or null keeps the slice inline. */

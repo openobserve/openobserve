@@ -15,86 +15,68 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
-  <div
-    :class="[
-      'step-alert-conditions mx-auto w-full',
-      sectionTargets ? '' : 'rounded-default bg-surface-overlay border-border-default border',
-    ]"
-  >
-    <!-- Section header -->
-    <div
-      v-if="!sectionTargets"
-      class="border-border-default flex items-center border-b px-3 py-2.5"
-    >
-      <div class="rounded-default bg-theme-accent me-2 h-4 w-0.75 shrink-0" />
-      <span class="text-compact text-text-heading font-semibold tracking-[0.01em]">{{
-        t("alerts.alertSettings.sectionTitle")
-      }}</span>
-    </div>
-
+  <div class="step-alert-conditions mx-auto w-full">
     <!-- The AddAlert orchestrator owns the ONE <OForm> and provides
          FORM_CONTEXT_KEY. The OForm* fields below inject that form and bind by
          nested `name=` (trigger_condition.*, destinations, creates_incident); the
          composed schema in AddAlert.schema.ts validates them on save. -->
-    <div :class="sectionTargets ? '' : 'px-3 py-2'">
+    <div>
       <div>
         <Teleport
           v-if="isScheduled || isComposite"
           :to="sectionTargets?.settingsHold"
           :disabled="!sectionTargets?.settingsHold"
         >
-          <AlertTierPlace id="holdFor">
-            <AlertSentenceRow
-              v-if="tierShows('holdFor')"
-              ref="pendingPeriodFieldRef"
-              :label="t('alerts.form.holdFor.label')"
-              :description="t('alerts.form.holdFor.help')"
-              data-test="add-alert-hold-for-row"
-            >
-              <div class="flex flex-col gap-1">
-                <div class="flex flex-wrap items-center gap-2">
-                  <span>{{ t("alerts.form.holdFor.sentence") }}</span>
-                  <div class="flex min-w-0 items-center gap-2">
-                    <component :is="formField" v-if="formField" name="_ui.pendingPeriod">
-                      <template #default="{ field }">
-                        <OInput
-                          :aria-label="t('alerts.plain.forAtLeast')"
-                          type="number"
-                          min="0"
-                          fit-content
-                          :model-value="holdAmount(field.state.value)"
-                          :placeholder="t('common.off')"
-                          :error="fieldInvalid(field)"
-                          data-test="alert-settings-pending-period-input"
-                          @update:model-value="(v: unknown) => onHoldAmount(v, field)"
-                          @blur="field.handleBlur"
-                        />
-                      </template>
-                    </component>
-                    <OSelect
-                      :aria-label="t('common.unitFor', { label: t('alerts.plain.forAtLeast') })"
-                      class="w-32!"
-                      :model-value="pendingPeriodUnit"
-                      :options="pendingPeriodUnitOptions"
-                      labelKey="label"
-                      valueKey="value"
-                      :searchable="false"
-                      data-test="alert-settings-pending-period-unit"
-                      @update:model-value="onPendingPeriodUnitChange"
-                    />
-                  </div>
+          <AlertSentenceRow
+            v-if="tierShows('holdFor')"
+            ref="pendingPeriodFieldRef"
+            :label="t('alerts.form.holdFor.label')"
+            :description="t('alerts.form.holdFor.help')"
+            data-test="add-alert-hold-for-row"
+          >
+            <div class="flex flex-col gap-1">
+              <div class="flex flex-wrap items-center gap-2">
+                <span>{{ t("alerts.form.holdFor.sentence") }}</span>
+                <div class="flex min-w-0 items-center gap-2">
+                  <component :is="formField" v-if="formField" name="_ui.pendingPeriod">
+                    <template #default="{ field }">
+                      <OInput
+                        :aria-label="t('alerts.plain.forAtLeast')"
+                        type="number"
+                        min="0"
+                        fit-content
+                        :model-value="holdAmount(field.state.value)"
+                        :placeholder="t('common.off')"
+                        :error="fieldInvalid(field)"
+                        data-test="alert-settings-pending-period-input"
+                        @update:model-value="(v: unknown) => onHoldAmount(v, field)"
+                        @blur="field.handleBlur"
+                      />
+                    </template>
+                  </component>
+                  <OSelect
+                    :aria-label="t('common.unitFor', { label: t('alerts.plain.forAtLeast') })"
+                    class="w-32!"
+                    :model-value="pendingPeriodUnit"
+                    :options="pendingPeriodUnitOptions"
+                    labelKey="label"
+                    valueKey="value"
+                    :searchable="false"
+                    data-test="alert-settings-pending-period-unit"
+                    @update:model-value="onPendingPeriodUnitChange"
+                  />
                 </div>
-                <AlertMessageLine
-                  v-if="pendingPeriodError || pendingPeriodWarning || holdWindowNote"
-                  class="w-0 min-w-full"
-                  :error="pendingPeriodError"
-                  error-data-test="alert-settings-pending-period-error"
-                  :note="pendingPeriodWarning ?? holdWindowNote"
-                  data-test="alert-settings-pending-period-message"
-                />
               </div>
-            </AlertSentenceRow>
-          </AlertTierPlace>
+              <AlertMessageLine
+                v-if="pendingPeriodError || pendingPeriodWarning || holdWindowNote"
+                class="w-0 min-w-full"
+                :error="pendingPeriodError"
+                error-data-test="alert-settings-pending-period-error"
+                :note="pendingPeriodWarning ?? holdWindowNote"
+                data-test="alert-settings-pending-period-message"
+              />
+            </div>
+          </AlertSentenceRow>
         </Teleport>
 
         <Teleport :to="sectionTargets?.settingsNotify" :disabled="!sectionTargets?.settingsNotify">
@@ -102,11 +84,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
              form fields, so both go up through the parent's setFieldValue via
              the events below. -->
           <AlertDestinationsField
-            :wrap="!!sectionTargets"
-            :setting-row="!!sectionTargets"
-            :list="!!sectionTargets"
+            wrap
+            setting-row
+            list
             ref="destinationsFieldRef"
-            :class="sectionTargets ? '' : isScheduled ? 'me-2 mb-4!' : 'mb-4 pb-4'"
             :destinations="destinations"
             :workflows="workflows"
             :destination-options="formattedDestinations"
@@ -119,7 +100,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             tooltip=""
             :placeholder="t('alerts.summary.noDestination')"
             :destination-details="destinationDetails"
-            :suggested-destinations="sectionTargets ? destinationRanking : undefined"
+            :suggested-destinations="destinationRanking"
             @update:destinations="$emit('update:destinations', $event)"
             @update:workflows="$emit('update:workflows', $event)"
             @refresh="refreshDestinations"
@@ -194,179 +175,169 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :disabled="!sectionTargets?.settingsNotifyMore"
         >
           <!-- Creates Incident — all alert types, enterprise/cloud with Incidents on -->
-          <AlertTierPlace id="createsIncident">
-            <template v-if="incidentsEnabled && tierShows('createsIncident')">
+          <template v-if="incidentsEnabled && tierShows('createsIncident')">
+            <AlertSentenceRow
+              v-if="createsIncident && !incidentSwitchOpen"
+              :label="t('alerts.form.incident.label')"
+              data-test="add-alert-incident-row"
+              changeable
+              removable
+              @change="incidentSwitchOpen = true"
+              @remove="removeIncident"
+            >
+              {{ t("alerts.form.incident.on") }}
+            </AlertSentenceRow>
+            <OSettingRow
+              v-else
+              :label="t('alerts.plain.openIncident')"
+              :description="t('alerts.alertSettings.createsIncidentHelp')"
+              fill
+            >
+              <OFormSwitch
+                name="creates_incident"
+                off-tone="neutral"
+                state-text
+                :aria-label="t('alerts.alertSettings.createsIncident')"
+                data-test="alert-creates-incident-toggle"
+              />
+            </OSettingRow>
+
+            <template v-if="createsIncident">
               <AlertSentenceRow
-                v-if="createsIncident && !incidentSwitchOpen"
-                :label="t('alerts.form.incident.label')"
-                data-test="add-alert-incident-row"
+                v-if="!incidentTitleOpen"
+                data-test="add-alert-incident-title-row"
                 changeable
-                removable
-                @change="incidentSwitchOpen = true"
-                @remove="removeIncident"
+                @change="openIncidentTitle"
               >
-                {{ t("alerts.form.incident.on") }}
+                {{ t("alerts.form.incident.titleLabel") }}{{ " "
+                }}<strong class="text-text-heading font-semibold">{{
+                  incidentTitleTemplate || t("alerts.form.incident.titleDefault")
+                }}</strong
+                ><template v-if="!incidentTitleTemplate"
+                  >{{ " "
+                  }}<span class="text-text-secondary">{{
+                    t("alerts.form.incident.defaultTag")
+                  }}</span></template
+                >
               </AlertSentenceRow>
               <OSettingRow
                 v-else
-                :label="t('alerts.plain.openIncident')"
-                :description="t('alerts.alertSettings.createsIncidentHelp')"
+                ref="incidentTitleRowRef"
+                :label="t('alerts.alertSettings.incidentTitleTemplate')"
+                :info="t('alerts.alertSettings.incidentTitleTemplateTooltip')"
                 fill
               >
-                <OFormSwitch
-                  name="creates_incident"
-                  off-tone="neutral"
-                  state-text
-                  :aria-label="t('alerts.alertSettings.createsIncident')"
-                  data-test="alert-creates-incident-toggle"
-                />
-              </OSettingRow>
-
-              <template v-if="createsIncident">
-                <AlertSentenceRow
-                  v-if="!incidentTitleOpen"
-                  data-test="add-alert-incident-title-row"
-                  changeable
-                  @change="openIncidentTitle"
-                >
-                  {{ t("alerts.form.incident.titleLabel") }}{{ " "
-                  }}<strong class="text-text-heading font-semibold">{{
-                    incidentTitleTemplate || t("alerts.form.incident.titleDefault")
-                  }}</strong
-                  ><template v-if="!incidentTitleTemplate"
-                    >{{ " "
-                    }}<span class="text-text-secondary">{{
-                      t("alerts.form.incident.defaultTag")
-                    }}</span></template
+                <div class="flex w-100 flex-col gap-1 max-md:w-full">
+                  <OFormInput
+                    name="incident_title_template"
+                    :placeholder="t('alerts.alertSettings.incidentTitleTemplatePlaceholder')"
+                    :debounce="300"
+                    data-test="alert-incident-title-template-input"
+                  />
+                  <div
+                    v-if="incidentTitlePreview.length"
+                    class="text-xs break-words"
+                    data-test="alert-incident-title-preview"
                   >
-                </AlertSentenceRow>
-                <OSettingRow
-                  v-else
-                  ref="incidentTitleRowRef"
-                  :label="t('alerts.alertSettings.incidentTitleTemplate')"
-                  :info="t('alerts.alertSettings.incidentTitleTemplateTooltip')"
-                  fill
-                >
-                  <div class="flex w-100 flex-col gap-1 max-md:w-full">
-                    <OFormInput
-                      name="incident_title_template"
-                      :placeholder="t('alerts.alertSettings.incidentTitleTemplatePlaceholder')"
-                      :debounce="300"
-                      data-test="alert-incident-title-template-input"
-                    />
-                    <div
-                      v-if="incidentTitlePreview.length"
-                      class="text-xs break-words"
-                      data-test="alert-incident-title-preview"
+                    <span class="text-text-secondary me-1"
+                      >{{ t("alerts.alertSettings.incidentTitlePreview") }}:</span
+                    ><template v-for="(s, i) in incidentTitlePreview" :key="i"
+                      ><span :class="segmentClass(s.kind)">{{ s.text }}</span></template
                     >
-                      <span class="text-text-secondary me-1"
-                        >{{ t("alerts.alertSettings.incidentTitlePreview") }}:</span
-                      ><template v-for="(s, i) in incidentTitlePreview" :key="i"
-                        ><span :class="segmentClass(s.kind)">{{ s.text }}</span></template
-                      >
-                    </div>
-                    <div v-if="incidentTitlePreview.length" class="text-text-secondary text-xs">
-                      {{ t("alerts.alertSettings.incidentTitlePreviewHint") }}
-                    </div>
                   </div>
-                </OSettingRow>
-              </template>
+                  <div v-if="incidentTitlePreview.length" class="text-text-secondary text-xs">
+                    {{ t("alerts.alertSettings.incidentTitlePreviewHint") }}
+                  </div>
+                </div>
+              </OSettingRow>
             </template>
-          </AlertTierPlace>
+          </template>
 
           <!-- Scheduled only: realtime, composite and anomaly alerts keep no episode, so neither field can act. -->
           <template v-if="isScheduled">
-            <AlertTierPlace id="recovery">
-              <OSettingRow
-                v-if="tierShows('recovery')"
-                :label="t('alerts.plain.notifyOnRecovery')"
-                :description="
-                  notifiesNobody ? undefined : t('alerts.alertSettings.notifyOnRecoveryTooltip')
-                "
-                fill
-              >
-                <div class="flex flex-col gap-1">
-                  <!-- A recovery closes what a firing delivered; with no target nothing is
+            <OSettingRow
+              v-if="tierShows('recovery')"
+              :label="t('alerts.plain.notifyOnRecovery')"
+              :description="
+                notifiesNobody ? undefined : t('alerts.alertSettings.notifyOnRecoveryTooltip')
+              "
+              fill
+            >
+              <div class="flex flex-col gap-1">
+                <!-- A recovery closes what a firing delivered; with no target nothing is
                    delivered, so it cannot be turned on. It can still be turned off. -->
-                  <!-- The switch holds a control's height, so the lines it reveals never re-centre it. -->
-                  <div class="flex min-h-8.5 items-center">
-                    <OFormSwitch
-                      name="notify_on_recovery"
-                      off-tone="neutral"
-                      state-text
-                      :aria-label="t('alerts.alertSettings.notifyOnRecovery')"
-                      :disabled="notifiesNobody && !formData?.notify_on_recovery"
-                      data-test="alert-notify-on-recovery-toggle"
-                    />
-                  </div>
-                  <span
-                    v-if="notifiesNobody && !formData?.notify_on_recovery"
-                    class="text-text-secondary text-xs"
-                    data-test="alert-notify-on-recovery-disabled-reason"
-                  >
-                    {{ t("alerts.alertSettings.notifyOnRecoveryNeedsDestination") }}
-                  </span>
-                  <template v-if="formData?.notify_on_recovery && !notifiesNobody">
-                    <div
-                      v-for="row in recoveryPlan"
-                      :key="row.name"
-                      class="text-xs"
-                      :class="row.warn ? 'text-status-warning-text' : 'text-text-secondary'"
-                      :data-test="`alert-notify-on-recovery-plan-${row.name}`"
-                    >
-                      {{ row.name }} — {{ row.action }}
-                    </div>
-                    <div
-                      v-if="hasChatRecovery"
-                      class="text-text-secondary text-xs"
-                      data-test="alert-notify-on-recovery-hint"
-                    >
-                      {{ t("alerts.alertSettings.recoveryStatusHint") }}
-                    </div>
-                  </template>
+                <!-- The switch holds a control's height, so the lines it reveals never re-centre it. -->
+                <div class="flex min-h-8.5 items-center">
+                  <OFormSwitch
+                    name="notify_on_recovery"
+                    off-tone="neutral"
+                    state-text
+                    :aria-label="t('alerts.alertSettings.notifyOnRecovery')"
+                    :disabled="notifiesNobody && !formData?.notify_on_recovery"
+                    data-test="alert-notify-on-recovery-toggle"
+                  />
                 </div>
-              </OSettingRow>
-            </AlertTierPlace>
+                <span
+                  v-if="notifiesNobody && !formData?.notify_on_recovery"
+                  class="text-text-secondary text-xs"
+                  data-test="alert-notify-on-recovery-disabled-reason"
+                >
+                  {{ t("alerts.alertSettings.notifyOnRecoveryNeedsDestination") }}
+                </span>
+                <template v-if="formData?.notify_on_recovery && !notifiesNobody">
+                  <div
+                    v-for="row in recoveryPlan"
+                    :key="row.name"
+                    class="text-xs"
+                    :class="row.warn ? 'text-status-warning-text' : 'text-text-secondary'"
+                    :data-test="`alert-notify-on-recovery-plan-${row.name}`"
+                  >
+                    {{ row.name }} — {{ row.action }}
+                  </div>
+                  <div
+                    v-if="hasChatRecovery"
+                    class="text-text-secondary text-xs"
+                    data-test="alert-notify-on-recovery-hint"
+                  >
+                    {{ t("alerts.alertSettings.recoveryStatusHint") }}
+                  </div>
+                </template>
+              </div>
+            </OSettingRow>
 
-            <AlertTierPlace id="recovery">
-              <AlertDestinationsField
-                :wrap="!!sectionTargets"
-                :setting-row="!!sectionTargets"
-                v-if="formData?.notify_on_recovery && !notifiesNobody && tierShows('recovery')"
-                :class="sectionTargets ? '' : 'me-2 mb-4!'"
-                data-test="alert-settings-recovery-destinations"
-                :destinations="recoveryDestinations"
-                :workflows="[]"
-                :destination-options="formattedDestinations"
-                :label="t('alerts.alertSettings.recoveryDestinations')"
-                :tooltip="t('alerts.alertSettings.recoveryDestinationsTooltip')"
-                :placeholder="t('alerts.alertSettings.recoverySameAsAlert')"
-                :supports-workflows="false"
-                :destination-details="destinationDetails"
-                @update:destinations="$emit('update:recoveryDestinations', $event)"
-                @refresh="refreshDestinations"
-              />
-            </AlertTierPlace>
+            <AlertDestinationsField
+              wrap
+              setting-row
+              v-if="formData?.notify_on_recovery && !notifiesNobody && tierShows('recovery')"
+              data-test="alert-settings-recovery-destinations"
+              :destinations="recoveryDestinations"
+              :workflows="[]"
+              :destination-options="formattedDestinations"
+              :label="t('alerts.alertSettings.recoveryDestinations')"
+              :tooltip="t('alerts.alertSettings.recoveryDestinationsTooltip')"
+              :placeholder="t('alerts.alertSettings.recoverySameAsAlert')"
+              :supports-workflows="false"
+              :destination-details="destinationDetails"
+              @update:destinations="$emit('update:recoveryDestinations', $event)"
+              @refresh="refreshDestinations"
+            />
 
-            <AlertTierPlace id="warningDestinations">
-              <AlertDestinationsField
-                v-if="tierShows('warningDestinations')"
-                :wrap="!!sectionTargets"
-                :setting-row="!!sectionTargets"
-                :class="sectionTargets ? '' : 'me-2 mb-4!'"
-                data-test="alert-settings-warning-destinations"
-                :destinations="warningDestinations"
-                :workflows="[]"
-                :destination-options="formattedDestinations"
-                :label="t('alerts.alertSettings.warningDestinations')"
-                :tooltip="t('alerts.alertSettings.warningDestinationsTooltip')"
-                :supports-workflows="false"
-                :destination-details="destinationDetails"
-                data-test-prefix="warning-"
-                @update:destinations="$emit('update:warningDestinations', $event)"
-                @refresh="refreshDestinations"
-              />
-            </AlertTierPlace>
+            <AlertDestinationsField
+              v-if="tierShows('warningDestinations')"
+              wrap
+              setting-row
+              data-test="alert-settings-warning-destinations"
+              :destinations="warningDestinations"
+              :workflows="[]"
+              :destination-options="formattedDestinations"
+              :label="t('alerts.alertSettings.warningDestinations')"
+              :tooltip="t('alerts.alertSettings.warningDestinationsTooltip')"
+              :supports-workflows="false"
+              :destination-details="destinationDetails"
+              data-test-prefix="warning-"
+              @update:destinations="$emit('update:warningDestinations', $event)"
+              @refresh="refreshDestinations"
+            />
           </template>
         </Teleport>
 
@@ -377,77 +348,73 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :disabled="!sectionTargets?.conditionFiring"
         >
           <!-- The hold delays on-call and incident closure too, not only the message. -->
-          <AlertTierPlace id="keepFiring">
-            <OSettingRow
-              v-if="tierShows('keepFiring')"
-              ref="keepFiringForFieldRef"
-              :label="t('alerts.form.keepFiring.label')"
-              :description="t('alerts.form.keepFiring.help')"
-              fill
-            >
-              <div class="flex flex-col gap-1">
-                <div class="flex flex-wrap items-center gap-2">
-                  <div class="min-w-0">
-                    <component :is="formField" v-if="formField" name="keep_firing_for">
-                      <template #default="{ field }">
-                        <OInput
-                          :aria-label="t('alerts.alertSettings.keepFiringFor')"
-                          type="number"
-                          fit-content
-                          min="0"
-                          :debounce="300"
-                          :model-value="keepFiring.amount"
-                          :placeholder="t('common.off')"
-                          :error="fieldInvalid(field)"
-                          data-test="alert-settings-keep-firing-for-input"
-                          @update:model-value="(v: unknown) => keepFiring.onAmount(v, field)"
-                          @blur="field.handleBlur"
-                        />
-                      </template>
-                    </component>
-                  </div>
-                  <OSelect
-                    :aria-label="
-                      t('common.unitFor', { label: t('alerts.alertSettings.keepFiringFor') })
-                    "
-                    class="w-32!"
-                    :model-value="keepFiring.unit"
-                    :options="keepFiring.options"
-                    labelKey="label"
-                    valueKey="value"
-                    :searchable="false"
-                    data-test="alert-settings-keep-firing-unit-select"
-                    @update:model-value="keepFiring.onUnit"
-                  />
+          <OSettingRow
+            v-if="tierShows('keepFiring')"
+            ref="keepFiringForFieldRef"
+            :label="t('alerts.form.keepFiring.label')"
+            :description="t('alerts.form.keepFiring.help')"
+            fill
+          >
+            <div class="flex flex-col gap-1">
+              <div class="flex flex-wrap items-center gap-2">
+                <div class="min-w-0">
+                  <component :is="formField" v-if="formField" name="keep_firing_for">
+                    <template #default="{ field }">
+                      <OInput
+                        :aria-label="t('alerts.alertSettings.keepFiringFor')"
+                        type="number"
+                        fit-content
+                        min="0"
+                        :debounce="300"
+                        :model-value="keepFiring.amount"
+                        :placeholder="t('common.off')"
+                        :error="fieldInvalid(field)"
+                        data-test="alert-settings-keep-firing-for-input"
+                        @update:model-value="(v: unknown) => keepFiring.onAmount(v, field)"
+                        @blur="field.handleBlur"
+                      />
+                    </template>
+                  </component>
                 </div>
-                <div
-                  v-if="keepFiringError"
-                  class="text-input-error-text w-0 min-w-full text-xs"
-                  data-test="alert-settings-keep-firing-error"
-                  role="alert"
-                >
-                  {{ keepFiringError }}
-                </div>
+                <OSelect
+                  :aria-label="
+                    t('common.unitFor', { label: t('alerts.alertSettings.keepFiringFor') })
+                  "
+                  class="w-32!"
+                  :model-value="keepFiring.unit"
+                  :options="keepFiring.options"
+                  labelKey="label"
+                  valueKey="value"
+                  :searchable="false"
+                  data-test="alert-settings-keep-firing-unit-select"
+                  @update:model-value="keepFiring.onUnit"
+                />
               </div>
-            </OSettingRow>
-          </AlertTierPlace>
+              <div
+                v-if="keepFiringError"
+                class="text-input-error-text w-0 min-w-full text-xs"
+                data-test="alert-settings-keep-firing-error"
+                role="alert"
+              >
+                {{ keepFiringError }}
+              </div>
+            </div>
+          </OSettingRow>
 
-          <AlertTierPlace id="suppressRepeats">
-            <OSettingRow
-              v-if="repeatSuppressionAvailable && tierShows('suppressRepeats')"
-              :label="t('alerts.alertSettings.suppressRepeats')"
-              :description="notifyLines.suppress"
-              fill
-            >
-              <OFormSwitch
-                name="suppress_repeats"
-                off-tone="neutral"
-                state-text
-                :aria-label="t('alerts.alertSettings.suppressRepeats')"
-                data-test="alert-suppress-repeats-toggle"
-              />
-            </OSettingRow>
-          </AlertTierPlace>
+          <OSettingRow
+            v-if="repeatSuppressionAvailable && tierShows('suppressRepeats')"
+            :label="t('alerts.alertSettings.suppressRepeats')"
+            :description="notifyLines.suppress"
+            fill
+          >
+            <OFormSwitch
+              name="suppress_repeats"
+              off-tone="neutral"
+              state-text
+              :aria-label="t('alerts.alertSettings.suppressRepeats')"
+              data-test="alert-suppress-repeats-toggle"
+            />
+          </OSettingRow>
         </Teleport>
       </div>
     </div>
@@ -480,10 +447,8 @@ import OSelect from "@/lib/forms/Select/OSelect.vue";
 import type { SelectModelValue } from "@/lib/forms/Select/OSelect.types";
 import OSettingRow from "@/lib/core/SettingRow/OSettingRow.vue";
 import AlertDestinationsField from "@/components/alerts/AlertDestinationsField.vue";
-import OButton from "@/lib/core/Button/OButton.vue";
 import { useDestinationGuess } from "@/composables/alerts/useDestinationGuess";
 import AlertSentenceRow from "@/components/alerts/AlertSentenceRow.vue";
-import AlertTierPlace from "@/components/alerts/AlertTierPlace.vue";
 import AlertMessageLine from "@/components/alerts/AlertMessageLine.vue";
 import { ALERT_FORM_CONTEXT_KEY, type AlertLineNote } from "@/components/alerts/alertFormContext";
 import { describeDestinations } from "@/utils/alerts/destinationDescription";
@@ -526,13 +491,11 @@ export default defineComponent({
     OSelect,
     OSettingRow,
     AlertDestinationsField,
-    OButton,
     AlertSentenceRow,
-    AlertTierPlace,
     AlertMessageLine,
   },
   props: {
-    // Opt-in: the sectioned alert editor renders each slice of these settings in its own section.
+    // The sectioned alert editor renders each slice of these settings in its own section.
     sectionTargets: {
       type: Object as PropType<AlertSectionTargets | null>,
       default: null,
@@ -625,13 +588,7 @@ export default defineComponent({
     const pendingPeriodFieldRef = ref<any>(null);
     const keepFiringForFieldRef = ref<HTMLElement | null>(null);
 
-    // Period / silence are composite "number + Minutes addon" fields: a 5.4rem
-    // OFormInput glued to a unit block. OFormInput renders its message INSIDE
-    // that narrow width, wrapping it into a ragged column and growing the field,
-    // which pushes the addon out of line. Empty #error slot suppresses the inline
-    // text (the field keeps its red border) and we render the message in a
-    // full-width sibling below the pair. Reads the same R3-timed field errors
-    // OFormInput would have surfaced — single source of truth, wider display.
+    // Each row shows its error on its own line, full width, so the errors are read here.
     const form: any = inject(FORM_CONTEXT_KEY, null);
     const fieldError = (path: string) => shownFieldError(form, path);
     const silenceError = fieldError("trigger_condition.silence");
@@ -671,10 +628,6 @@ export default defineComponent({
       void destinationUsage.refetch();
     };
     const pendingPeriodError = fieldError("_ui.pendingPeriod");
-    // Forecast mode fixes the period and reads its own history window, so a period field would only compete with it.
-    const isForecastMode = form
-      ? form.useStore((s: any) => !!s.values?._ui?.forecast)
-      : computed(() => false);
 
     // General field get/set — same shape as QueryConfig's `fv`/`setFV`: a
     // reactive snapshot registers the dependency, the synchronous
@@ -1168,10 +1121,6 @@ export default defineComponent({
     const incidentSwitchOpen = ref(false);
     const incidentTitleOpen = ref(false);
     const incidentTitleRowRef = ref<any>(null);
-    // The focus manager's target; the row is there only once opened, which its onBeforeFocus does.
-    const incidentTitleFieldRef = computed<HTMLElement | null>(
-      () => incidentTitleRowRef.value?.$el ?? null,
-    );
 
     const removeIncident = () => {
       setFV("creates_incident", false);
@@ -1228,11 +1177,9 @@ export default defineComponent({
 
     return {
       tierShows,
-      fv,
       isScheduled,
       silenceTarget,
       isComposite,
-      isCron,
       formField,
       fieldInvalid,
       silence,
@@ -1257,7 +1204,6 @@ export default defineComponent({
       handlePeriodChange,
       silenceHint,
       holdWindowNote,
-      setPendingPeriodMinutes,
       notifyLines,
       destinationDetails,
       refreshDestinations,
@@ -1266,18 +1212,14 @@ export default defineComponent({
       destinationsFieldRef,
       pendingPeriodFieldRef,
       keepFiringForFieldRef,
-      incidentTitleFieldRef,
-      isForecastMode,
       silenceError,
       destinationsError,
       destinationRanking,
       notifiesNobody,
       pendingPeriodError,
       pendingPeriodWarning,
-      breachWarning,
       pendingPeriodUnit,
       pendingPeriodUnitOptions,
-      onPendingPeriodChange,
       holdAmount,
       onHoldAmount,
       onPendingPeriodUnitChange,
