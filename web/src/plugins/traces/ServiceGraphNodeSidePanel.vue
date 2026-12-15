@@ -132,7 +132,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           >
           <template v-else-if="headerIdentity">
             <span v-if="!placeWithoutSpans" class="flex min-w-0 shrink"
-              ><ServiceEnvChip :identity="headerIdentity" :service="headerIdentity.service_name"
+              ><ServiceEnvChip
+                :identity="headerIdentity"
+                :service="headerIdentity.service_name"
+                :shown-env="headerShownEnv"
             /></span>
             <span class="flex min-w-0 shrink">
               <ODimensionChip
@@ -1760,6 +1763,8 @@ export default defineComponent({
     const headerIdentity = computed(
       () => versionedIdentity.value ?? (versionCount.value ? undefined : unversionedIdentity.value),
     );
+    // An env-scoped panel counts only the picked env, so its chip names that env (NO_ENV shows No env).
+    const headerShownEnv = computed(() => panelEnvKey.value || undefined);
     const headerVersion = computed(() =>
       versionedIdentity.value
         ? versionImageLabel(
@@ -3740,6 +3745,7 @@ export default defineComponent({
       versionsTabScope,
       versionsAutoPick,
       headerIdentity,
+      headerShownEnv,
       headerVersion,
       pickedPlace,
       identityNotReported,
