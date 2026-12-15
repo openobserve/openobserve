@@ -354,7 +354,10 @@ pub async fn get_file_id_lists(
 mod tests {
     use std::sync::Arc;
 
-    use arrow::datatypes::{DataType, Field, Schema};
+    use arrow::{
+        compute::SortOptions,
+        datatypes::{DataType, Field, Schema},
+    };
     use datafusion::{
         error::DataFusionError,
         physical_plan::{
@@ -438,7 +441,7 @@ mod tests {
         let partial: Arc<dyn ExecutionPlan> = Arc::new(partial_aggregate()?);
         let agg = partial.downcast_ref::<AggregateExec>().unwrap();
         let node_reduce = wrap_partial_reduce_for_aggregate(agg, Arc::clone(&partial))?;
-        let topk = AggregateTopkExec::try_new(node_reduce, "a", true, 10)?;
+        let topk = AggregateTopkExec::try_new(node_reduce, "a", SortOptions::default().desc(), 10)?;
 
         assert_region_partial_reduce(Arc::new(topk))
     }

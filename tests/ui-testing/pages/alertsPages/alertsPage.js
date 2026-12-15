@@ -4634,4 +4634,11 @@ export class AlertsPage {
             return el.scrollWidth > el.clientWidth;
         }, name);
     }
+
+    async expectLevelFilterChip(level) {
+        const chip = this.page.locator('[data-test="alert-list-level-filter"]');
+        if (!level) return expect(chip).toHaveCount(0);
+        await expect(chip).toBeVisible({ timeout: 20000 });
+        await expect(chip).toContainText(new RegExp(`at ${level} level`, 'i'));
+    }
 }

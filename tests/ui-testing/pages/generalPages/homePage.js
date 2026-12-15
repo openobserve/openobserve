@@ -950,6 +950,56 @@ export class HomePage {
         await this.homeRefreshButton.click();
     }
 
+    // The overview is cached for 30 s, so a just-seeded alert shows only after a reload past that window.
+    async openOverviewWithAlertBoxes() {
+        const boxes = this.page.locator('[data-test="overview-alerts-boxes"]');
+        let attempt = 0;
+        await expect(async () => {
+            if (attempt++ > 0) await this.page.reload();
+            await this.openHomeTab('overview');
+            await expect(boxes).toBeVisible({ timeout: 5000 });
+        }, 'the overview shows the seeded alert').toPass({
+            timeout: 90000,
+            intervals: [3000],
+        });
+    }
+
+    /** The Alerts card's count boxes: critical, warning, incidents (enterprise) and failing. */
+    async clickOverviewAlertsBox(key) {
+        const box = this.page.locator(`[data-test="overview-alerts-box-${key}"]`);
+        await expect(box, `${key} box on the Overview alerts card`).toBeVisible({ timeout: 40000 });
+        await box.click();
+    }
+
+    async clickOverviewAlertsViewAll() {
+        const link = this.page.locator('[data-test="overview-alerts-view-all"]');
+        await expect(link).toBeVisible({ timeout: 40000 });
+        await link.click();
+    }
+
+    async expectNoNeedsAttentionLine() {
+        await expect(this.homeOverviewPanel).toBeVisible({ timeout: 40000 });
+        await expect(this.homeOverviewPanel).not.toContainText('Needs attention');
+    }
+
+    async expectOverviewSectionForbidden(section) {
+        const denied = this.page.locator(`[data-test="overview-${section}-forbidden"]`);
+        await expect(denied, `${section} card shows no access`).toBeVisible({ timeout: 30000 });
+        await expect(denied).toContainText("You don't have access");
+    }
+
+    async expectOverviewStreamsAccessible() {
+        await expect(this.page.locator('[data-test="overview-streams-card"]'), 'streams card renders').toBeVisible({ timeout: 40000 });
+        await expect(this.page.locator('[data-test="overview-streams-forbidden"]')).toHaveCount(0);
+    }
+
+    async expectNoOverviewErrorStates() {
+        await expect(this.page.locator('[data-test^="overview-"][data-test$="-error"]')).toHaveCount(0);
+        await expect(this.page.locator('[data-test="overview-load-error-empty-state"]')).toHaveCount(0);
+        await expect(this.page.locator('[data-test="overview-no-access-empty-state"]')).toHaveCount(0);
+        await expect(this.page.getByText('Something went wrong')).toHaveCount(0);
+    }
+
     async openPinnedDashboardTab(title) {
         await this.homePageMenu.click();
         await this.page.getByRole('tab', { name: title }).click();
